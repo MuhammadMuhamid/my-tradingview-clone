@@ -10,6 +10,10 @@
  * Stop: the `sl_ema_len` EMA (50) of the chart, less `sl_buffer_pct`.
  *   `sl_mode = "stop"`  — a stop order that follows the EMA every bar.
  *   `sl_mode = "close"` — exit at market once a chart bar CLOSES below it.
+ *   `sl_mode = "ema_atr"` — a stop order at EMA − `sl_atr_mult` × ATR, following
+ *                         the EMA every bar (a wider version of "stop").
+ *   `sl_mode = "msb_line"` — a FIXED stop at the broken structure level (the
+ *                         MSB line) − `sl_atr_mult` × ATR, set on the signal bar.
  *   A signal whose close is already at or below that level is skipped: there
  *   is no stop below price to place.
  *
@@ -28,7 +32,7 @@ import type { EquityPoint } from "../../../types/backtest";
 import { Broker, BrokerOptions } from "../../broker";
 import { buildMergeIndex, FeedStore, mergeValues, pineTfToInterval } from "../../mtf";
 import { MSB_ST_DEFAULTS, resolveParams, requiredFeeds, type MsbStParams } from "./params";
-import { ema, marketStructure, supertrend } from "../../../ta/core";
+import { atr, ema, marketStructure, supertrend } from "../../../ta/core";
 
 export { MSB_ST_DEFAULTS, MSB_ST_PRESETS, resolveParams, requiredFeeds } from "./params";
 export type { MsbStParams, FeedNeed } from "./params";
@@ -39,6 +43,9 @@ export interface MsbStSignals {
   /** Higher-timeframe Supertrend side seen by each chart bar (+1/-1/NaN). */
   stTrend: number[];
   slEma: number[];
+  /** The broken level (the MSB line) on the bar of a bullish break, else NaN. */
+  msbLevel: number[];
+  atr: number[];
   trailEma: number[];
 }
 
@@ -46,6 +53,8 @@ export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interv
   const chart = feeds.get(symbol, chartTf);
   const ms = marketStructure(chart.open, chart.high, chart.low, chart.close, p.zigzag_len, p.fib_factor);
   const msbUp = ms.market.map((m, i) => i > 0 && m === 1 && ms.market[i - 1] === -1);
+  const msbLevel = new Array<number>(chart.length).fill(NaN);
+  for (const b of ms.breaks) if (b.direction === 1) msbLevel[b.index] = b.price;
 
   const htf = pineTfToInterval(String(p.st_tf), chartTf);
   const stBars = feeds.get(symbol, htf);
@@ -57,6 +66,8 @@ export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interv
     msbUp,
     stTrend,
     slEma: ema(chart.close, p.sl_ema_len),
+    msbLevel,
+    atr: atr(chart.high, chart.low, chart.close, p.sl_atr_len),
     trailEma: ema(chart.close, p.trail_ema_len),
   };
 }
@@ -67,7 +78,7 @@ export interface RunResult {
   barsProcessed: number;
 }
 
-const EXIT_REASONS = { tp: { TP1: "TP1", RUN: "TP" } as Record<string, string>, sl: "SL 50 EMA" };
+const EXIT_REASONS = { tp: { TP1: "TP1", RUN: "TP" } as Record<string, string>, sl: "SL" };
 
 export function runBars(
   feeds: FeedStore,
@@ -81,6 +92,7 @@ export function runBars(
   const sig = computeSignals(feeds, symbol, chartTf, p);
   const broker = new Broker(brokerOpts);
 
+  let fixedStop = NaN;     // msb_line: set on the signal bar, kept for the trade
   let refPrice = NaN;      // signal close until filled, then the fill price
   let entryQty = NaN;
   let tp1Done = false;
@@ -121,7 +133,13 @@ export function runBars(
       if (broker.closed[seenClosed]!.exitReason === "TP1") tp1Done = true;
     }
 
-    const slLevel = sig.slEma[i]! * (1 - p.sl_buffer_pct / 100);
+    const atrNow = sig.atr[i]!;
+    const slLevel =
+      p.sl_mode === "msb_line"
+        ? (pos > 0 ? fixedStop : sig.msbLevel[i]! - p.sl_atr_mult * atrNow)
+        : p.sl_mode === "ema_atr"
+          ? sig.slEma[i]! - p.sl_atr_mult * atrNow
+          : sig.slEma[i]! * (1 - p.sl_buffer_pct / 100);
     const slKnown = Number.isFinite(slLevel) && slLevel > 0;
 
     const longSignal =
@@ -140,6 +158,7 @@ export function runBars(
     }
 
     if (longSignal) {
+      fixedStop = slLevel;
       refPrice = close;
       entryQty = NaN;
       tp1Done = false;
@@ -147,7 +166,7 @@ export function runBars(
     }
 
     if ((pos > 0 || longSignal) && !closeNow) {
-      const stop = p.sl_mode === "stop" && slKnown ? slLevel : 0;
+      const stop = p.sl_mode !== "close" && slKnown ? slLevel : 0;
       /*
        * On the signal bar the fill quantity is not known yet, so TP1 is sized
        * from what the broker will spend at this close; the fill bar replaces it
@@ -163,6 +182,7 @@ export function runBars(
     }
 
     if (broker.positionQty === 0 && !longSignal) {
+      fixedStop = NaN;
       refPrice = NaN;
       entryQty = NaN;
       tp1Done = false;

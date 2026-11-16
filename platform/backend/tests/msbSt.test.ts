@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FeedStore, type Bars } from "../src/engine/mtf";
-import { msbStModule, resolveParams } from "../src/engine/strategies/msb_st";
+import { computeSignals, msbStModule, resolveParams } from "../src/engine/strategies/msb_st";
+import * as Broker_ from "../src/engine/broker";
 import { INTERVAL_MS, type Interval } from "../src/types/market";
 
 /** Bars from a close path; each bar's range is ±0.2% around open/close. */
@@ -62,7 +63,7 @@ test("msb_st enters on a bullish break, takes half at +2.5% and trails the rest 
     const trigger = tp1.intendedTriggerPrice ?? tp1.exitPrice!;
     assert.ok(Math.abs(trigger / tp1.entryPrice - 1.025) < 1e-6, `zz${zz}: TP1 triggers at +2.5%`);
     const rest = sameEntry.find((l) => l !== tp1)!;
-    assert.match(String(rest.exitReason), /21 EMA|50 EMA/);
+    assert.match(String(rest.exitReason), /21 EMA|SL/);
     assert.equal(run.broker.positionQty, 0);
   }
 });
@@ -78,6 +79,29 @@ test("msb_st takes no trade while the 4h Supertrend is red", () => {
   feeds.set(red);
   const run = msbStModule.runBars(feeds, "TESTUSDT", "15m", resolveParams({}), brokerOpts, { startMs: start, endMs: end });
   assert.equal(run.broker.closed.length, 0);
+});
+
+test("msb_st msb_line stop sits below the broken level and does not move", () => {
+  const { feeds, start, end } = scenario();
+  const p = resolveParams({ zigzag_len: 10, sl_mode: "msb_line", sl_atr_mult: 1 });
+  const sig = computeSignals(feeds, "TESTUSDT", "15m", p);
+  const i = sig.msbUp.findIndex((v, k) => v && sig.stTrend[k] === 1);
+  assert.ok(i > 0 && Number.isFinite(sig.msbLevel[i]!), "a break with its level");
+  const expected = sig.msbLevel[i]! - sig.atr[i]!;
+  const stops = new Set<number>();
+  const { Broker } = Broker_;
+  const orig = Broker.prototype.setExitLeg;
+  Broker.prototype.setExitLeg = function (id, qty, limit, stop, bar) {
+    stops.add(stop);
+    return orig.call(this, id, qty, limit, stop, bar);
+  };
+  try {
+    msbStModule.runBars(feeds, "TESTUSDT", "15m", p, brokerOpts, { startMs: start, endMs: end });
+  } finally {
+    Broker.prototype.setExitLeg = orig;
+  }
+  assert.ok([...stops].some((s) => Math.abs(s - expected) < 1e-9), "stop placed at level − 1 ATR");
+  assert.ok([...stops].every((s) => Math.abs(s - expected) < 1e-9), "the same stop for the whole trade");
 });
 
 test("msb_st rejects an unknown stop mode", () => {

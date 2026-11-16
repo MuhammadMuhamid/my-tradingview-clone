@@ -3,6 +3,8 @@ import type { StrategyParams } from "../../../types/strategy";
 import type { Interval } from "../../../types/market";
 import { pineTfToInterval } from "../../mtf";
 
+export const SL_MODES = ["stop", "close", "ema_atr", "msb_line"] as const;
+
 export const MSB_ST_DEFAULTS = {
   zigzag_len: 20,
   fib_factor: 0.33,
@@ -14,6 +16,9 @@ export const MSB_ST_DEFAULTS = {
   sl_ema_len: 50,
   sl_buffer_pct: 0,
   sl_mode: "stop",
+  /** ATR used by the `ema_atr` and `msb_line` stops. */
+  sl_atr_len: 14,
+  sl_atr_mult: 1,
   tp1_pct: 2.5,
   tp1_size: 50,
   trail_ema_len: 21,
@@ -50,8 +55,8 @@ export function resolveParams(raw: StrategyParams): MsbStParams {
     out[key] = typeof def === "number" ? num(v, def) : typeof def === "boolean" ? bool(v, def) : String(v);
   }
   const p = out as unknown as MsbStParams;
-  if (p.sl_mode !== "stop" && p.sl_mode !== "close") {
-    throw new Error(`sl_mode must be "stop" or "close", got ${JSON.stringify(p.sl_mode)}`);
+  if (!(SL_MODES as readonly string[]).includes(p.sl_mode)) {
+    throw new Error(`sl_mode must be one of ${SL_MODES.join(", ")}, got ${JSON.stringify(p.sl_mode)}`);
   }
   if (!(p.tp1_size > 0 && p.tp1_size < 100)) throw new Error("tp1_size must be between 0 and 100");
   if (!(p.zigzag_len >= 1)) throw new Error("zigzag_len must be at least 1");

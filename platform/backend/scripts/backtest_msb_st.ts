@@ -7,7 +7,7 @@
  *   node --import tsx scripts/backtest_msb_st.ts \
  *     --coins BTCUSDT,ETHUSDT,... | --coins-file coins.txt \
  *     [--from 2025-11-17] [--to 2026-11-17] [--stake 1000] [--fee 0.1] \
- *     [--slippage-ticks 0] [--sl-mode stop|close] [--out reports/msb_st] \
+ *     [--slippage-ticks 0] [--sl-mode stop|close|ema_atr|msb_line] [--sl-atr-mult 1] [--out reports/msb_st] \
  *     [--cache .cache/klines]
  *
  * Every coin is traded with its own fixed stake (no compounding), so the coin
@@ -130,6 +130,8 @@ async function main(): Promise<void> {
   const fee = Number(arg("fee") ?? 0.1);
   const slippageTicks = Number(arg("slippage-ticks") ?? 0);
   const slMode = arg("sl-mode") ?? "stop";
+  const slAtrMult = Number(arg("sl-atr-mult") ?? 1);
+  const stopLabel = slMode === "ema_atr" || slMode === "msb_line" ? `${slMode} − ${slAtrMult}×ATR` : slMode;
   const outDir = resolve(arg("out") ?? "reports/msb_st");
   const cacheDir = resolve(arg("cache") ?? ".cache/klines");
   mkdirSync(outDir, { recursive: true });
@@ -137,7 +139,7 @@ async function main(): Promise<void> {
 
   console.log(describeCorrections());
   console.log(`${coins.length} coins, ${new Date(from).toISOString().slice(0, 10)} → ${new Date(to).toISOString().slice(0, 10)}, ` +
-    `stake ${stake} per coin, fee ${fee}% per side, SL mode ${slMode}`);
+    `stake ${stake} per coin, fee ${fee}% per side, SL ${stopLabel}`);
 
   const ticks = await tickSizes(coins).catch((e) => {
     console.warn(`exchangeInfo failed (${(e as Error).message}); using 1e-8 ticks`);
@@ -148,7 +150,7 @@ async function main(): Promise<void> {
   const tradeLines: string[] = ["system,symbol,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,exit_reason"];
 
   for (const symbol of coins) {
-    const params0 = resolveParams({ sl_mode: slMode });
+    const params0 = resolveParams({ sl_mode: slMode, sl_atr_mult: slAtrMult });
     const needs = msbStModule.requiredFeeds(params0, CHART_TF);
     const feeds = new FeedStore();
     try {
@@ -179,7 +181,7 @@ async function main(): Promise<void> {
        */
       const orderCash = stake;
       const account = stake * 100;
-      const p: MsbStParams = resolveParams({ ...preset, sl_mode: slMode, qty_cash: orderCash });
+      const p: MsbStParams = resolveParams({ ...preset, sl_mode: slMode, sl_atr_mult: slAtrMult, qty_cash: orderCash });
       const run = msbStModule.runBars(feeds, symbol, CHART_TF, p, {
         initialCapital: account,
         commissionPct: fee,
@@ -246,7 +248,7 @@ async function main(): Promise<void> {
     `# MSB + 4h Supertrend backtest`,
     "",
     `Period ${new Date(from).toISOString().slice(0, 10)} to ${new Date(to).toISOString().slice(0, 10)}, 15m chart, ` +
-      `${stake} USDT fixed stake per coin, ${fee}% fee per side, ${slippageTicks} ticks slippage, SL mode \`${slMode}\`.`,
+      `${stake} USDT fixed stake per coin, ${fee}% fee per side, ${slippageTicks} ticks slippage, SL \`${stopLabel}\`.`,
     `Engine: ${describeCorrections()}.`,
     "",
   ];

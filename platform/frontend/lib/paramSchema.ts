@@ -281,8 +281,10 @@ export const SCHEMAS: Record<string, Group[]> = {
     ]},
     { title: "Exits", fields: [
       { key: "sl_ema_len", label: "Stop EMA length", type: "int", default: 50, min: 1 },
-      { key: "sl_mode", label: "Stop type", type: "select", default: "stop", options: ["stop", "close"],
-        help: "stop: a stop order on the EMA; close: exit after a bar closes below it" },
+      { key: "sl_mode", label: "Stop type", type: "select", default: "stop", options: ["stop", "close", "ema_atr", "msb_line"],
+        help: "stop: a stop order on the EMA; close: exit after a bar closes below it; ema_atr: EMA minus ATR; msb_line: fixed below the broken MSB level" },
+      { key: "sl_atr_len", label: "Stop ATR length", type: "int", default: 14, min: 1 },
+      { key: "sl_atr_mult", label: "Stop ATR multiplier", type: "float", default: 1, min: 0, step: 0.25 },
       { key: "sl_buffer_pct", label: "Stop buffer below EMA %", type: "float", default: 0, min: 0, step: 0.1 },
       { key: "tp1_pct", label: "TP1 profit %", type: "float", default: 2.5, min: 0.1, step: 0.1 },
       { key: "tp1_size", label: "TP1 % of position", type: "float", default: 50, min: 1, max: 99, step: 1 },
