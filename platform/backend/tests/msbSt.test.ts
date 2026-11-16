@@ -104,6 +104,20 @@ test("msb_st msb_line stop sits below the broken level and does not move", () =>
   assert.ok([...stops].every((s) => Math.abs(s - expected) < 1e-9), "the same stop for the whole trade");
 });
 
+test("msb_st entry_above_ema only enters when the signal bar closes above the 50 EMA", () => {
+  const { feeds, start, end } = scenario();
+  const chart = feeds.get("TESTUSDT", "15m");
+  for (const sl_mode of ["msb_line", "ema_atr"]) {
+    const p = resolveParams({ zigzag_len: 10, sl_mode, sl_atr_mult: 2, entry_above_ema: true });
+    const sig = computeSignals(feeds, "TESTUSDT", "15m", p);
+    const run = msbStModule.runBars(feeds, "TESTUSDT", "15m", p, brokerOpts, { startMs: start, endMs: end });
+    for (const leg of run.broker.closed) {
+      const signalBar = leg.entryBar - 1;
+      assert.ok(chart.close[signalBar]! > sig.slEma[signalBar]!, `${sl_mode}: entered below the 50 EMA`);
+    }
+  }
+});
+
 test("msb_st rejects an unknown stop mode", () => {
   assert.throws(() => resolveParams({ sl_mode: "atr" }), /sl_mode/);
 });

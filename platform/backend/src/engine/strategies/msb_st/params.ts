@@ -14,6 +14,8 @@ export const MSB_ST_DEFAULTS = {
   /** Supertrend ATR: true = RMA ATR (the TradingView default), false = SMA of TR. */
   st_change_atr: true,
   sl_ema_len: 50,
+  /** Also require the signal bar to close above the stop EMA (50). */
+  entry_above_ema: false,
   sl_buffer_pct: 0,
   sl_mode: "stop",
   /** ATR used by the `ema_atr` and `msb_line` stops. */

@@ -275,6 +275,7 @@ export const SCHEMAS: Record<string, Group[]> = {
     { title: "Entry", fields: [
       { key: "zigzag_len", label: "MSB ZigZag length", type: "int", default: 20, min: 1, max: 200 },
       { key: "fib_factor", label: "MSB Fib factor", type: "float", default: 0.33, min: 0, max: 1, step: 0.01 },
+      { key: "entry_above_ema", label: "Require close above the stop EMA", type: "bool", default: false },
       { key: "st_tf", label: "Supertrend timeframe", type: "timeframe", default: "240", options: TF_OPTS },
       { key: "st_period", label: "Supertrend ATR period", type: "int", default: 10, min: 1 },
       { key: "st_mult", label: "Supertrend multiplier", type: "float", default: 3, min: 0.1, step: 0.1 },

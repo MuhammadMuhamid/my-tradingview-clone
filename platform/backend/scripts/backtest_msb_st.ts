@@ -7,7 +7,7 @@
  *   node --import tsx scripts/backtest_msb_st.ts \
  *     --coins BTCUSDT,ETHUSDT,... | --coins-file coins.txt \
  *     [--from 2025-11-17] [--to 2026-11-17] [--stake 1000] [--fee 0.1] \
- *     [--slippage-ticks 0] [--sl-mode stop|close|ema_atr|msb_line] [--sl-atr-mult 1] [--out reports/msb_st] \
+ *     [--slippage-ticks 0] [--sl-mode stop|close|ema_atr|msb_line] [--sl-atr-mult 1] [--entry-above-ema] [--out reports/msb_st] \
  *     [--cache .cache/klines]
  *
  * Every coin is traded with its own fixed stake (no compounding), so the coin
@@ -131,7 +131,9 @@ async function main(): Promise<void> {
   const slippageTicks = Number(arg("slippage-ticks") ?? 0);
   const slMode = arg("sl-mode") ?? "stop";
   const slAtrMult = Number(arg("sl-atr-mult") ?? 1);
-  const stopLabel = slMode === "ema_atr" || slMode === "msb_line" ? `${slMode} − ${slAtrMult}×ATR` : slMode;
+  const entryAboveEma = process.argv.includes("--entry-above-ema");
+  const stopLabel = (slMode === "ema_atr" || slMode === "msb_line" ? `${slMode} − ${slAtrMult}×ATR` : slMode)
+    + (entryAboveEma ? ", entry only on a close above the 50 EMA" : "");
   const outDir = resolve(arg("out") ?? "reports/msb_st");
   const cacheDir = resolve(arg("cache") ?? ".cache/klines");
   mkdirSync(outDir, { recursive: true });
@@ -150,7 +152,7 @@ async function main(): Promise<void> {
   const tradeLines: string[] = ["system,symbol,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,exit_reason"];
 
   for (const symbol of coins) {
-    const params0 = resolveParams({ sl_mode: slMode, sl_atr_mult: slAtrMult });
+    const params0 = resolveParams({ sl_mode: slMode, sl_atr_mult: slAtrMult, entry_above_ema: entryAboveEma });
     const needs = msbStModule.requiredFeeds(params0, CHART_TF);
     const feeds = new FeedStore();
     try {
@@ -181,7 +183,7 @@ async function main(): Promise<void> {
        */
       const orderCash = stake;
       const account = stake * 100;
-      const p: MsbStParams = resolveParams({ ...preset, sl_mode: slMode, sl_atr_mult: slAtrMult, qty_cash: orderCash });
+      const p: MsbStParams = resolveParams({ ...preset, sl_mode: slMode, sl_atr_mult: slAtrMult, entry_above_ema: entryAboveEma, qty_cash: orderCash });
       const run = msbStModule.runBars(feeds, symbol, CHART_TF, p, {
         initialCapital: account,
         commissionPct: fee,

@@ -555,8 +555,8 @@
     "semantic_hash": ""
   },
   "platform/frontend/lib/paramSchema.ts": {
-    "mtime": 1794868611.71558,
-    "ast_hash": "00f7342081011347a44f165fa3f38bdd",
+    "mtime": 1794870147.6579971,
+    "ast_hash": "06d49db6c160beb538bdd7a09ff23fb9",
     "semantic_hash": ""
   },
   "platform/frontend/lib/types.ts": {
@@ -810,8 +810,8 @@
     "semantic_hash": ""
   },
   "platform/backend/scripts/backtest_msb_st.ts": {
-    "mtime": 1794868611.7150779,
-    "ast_hash": "1650763ce2ff6938991d06c09ede92b4",
+    "mtime": 1794870147.6572964,
+    "ast_hash": "ac7173eba802cdb675b62bdca00cc436",
     "semantic_hash": ""
   },
   "platform/backend/scripts/bench_candles.ts": {
@@ -1450,13 +1450,13 @@
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/msb_st/index.ts": {
-    "mtime": 1794868611.713817,
-    "ast_hash": "99d85bb1a7cf57222453e668fe935c02",
+    "mtime": 1794870147.6566725,
+    "ast_hash": "40582e0028e2ac8b158f7a94196f6503",
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/msb_st/params.ts": {
-    "mtime": 1794868599.096144,
-    "ast_hash": "f0cda5febf69d713218b19c2168fbaba",
+    "mtime": 1794870147.6562061,
+    "ast_hash": "8233f52845353830e1313cc40f7ea66d",
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/mtf_lean/index.ts": {
@@ -2405,8 +2405,8 @@
     "semantic_hash": ""
   },
   "platform/backend/tests/msbSt.test.ts": {
-    "mtime": 1794868637.7229517,
-    "ast_hash": "b4d96f611299e6eb8c4e96ec07c5c5b7",
+    "mtime": 1794870166.9943278,
+    "ast_hash": "876d4ce9efabff430b55494128725fb4",
     "semantic_hash": ""
   },
   "platform/backend/tests/mtfConvention.test.ts": {
@@ -6640,13 +6640,63 @@
     "semantic_hash": ""
   },
   "docs/backtests/msb_st_stops_25coins/README.md": {
-    "mtime": 1794869052.8387866,
-    "ast_hash": "7981efe0afa60a9b2c84c2a9c1a9007d",
+    "mtime": 1794870261.6455147,
+    "ast_hash": "f8c2281900b7328a2f2f4add4d43884b",
     "semantic_hash": ""
   },
   "docs/backtests/msb_st_stops_25coins/coins.txt": {
     "mtime": 1794869052.8340492,
     "ast_hash": "88b8c13b871a4e735bdfa4136b18613c",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2024-11_to_2025-11/ema_atr_1/summary.md": {
+    "mtime": 1794870261.6392083,
+    "ast_hash": "a1f262a45d796dc91edda4b0b344d8f3",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2024-11_to_2025-11/ema_atr_2/summary.md": {
+    "mtime": 1794870261.6317666,
+    "ast_hash": "c1ee5c3b58a7ac5ea4ee8b57fc54d91a",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2024-11_to_2025-11/msb_line_0.5/summary.md": {
+    "mtime": 1794870261.629345,
+    "ast_hash": "65bd01c4b88ae7444b95fbe93073104b",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2024-11_to_2025-11/msb_line_0/summary.md": {
+    "mtime": 1794870261.636534,
+    "ast_hash": "68e1f534828be2f3294ec1559c206eba",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2024-11_to_2025-11/msb_line_1/summary.md": {
+    "mtime": 1794870261.6339185,
+    "ast_hash": "8d53d83857726396129be94b8de2b280",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2025-11_to_2026-11/ema_atr_1/summary.md": {
+    "mtime": 1794870261.6235723,
+    "ast_hash": "5d7b0cdb1fef32dc73239f83c02f31e4",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2025-11_to_2026-11/ema_atr_2/summary.md": {
+    "mtime": 1794870261.6171134,
+    "ast_hash": "2df780c5d948da16ff734a6cda58c53a",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2025-11_to_2026-11/msb_line_0.5/summary.md": {
+    "mtime": 1794870261.6148252,
+    "ast_hash": "35e86d12f89fe7814093a35c9f29e262",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2025-11_to_2026-11/msb_line_0/summary.md": {
+    "mtime": 1794870261.6214602,
+    "ast_hash": "ab15fd8d7c0a1e12c7744d3bbac4dd08",
+    "semantic_hash": ""
+  },
+  "docs/backtests/msb_st_stops_25coins/above_ema/2025-11_to_2026-11/msb_line_1/summary.md": {
+    "mtime": 1794870261.6192074,
+    "ast_hash": "b69d983c053dcb33f848ed6875f54603",
     "semantic_hash": ""
   }
 }

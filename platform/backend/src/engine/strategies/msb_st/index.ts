@@ -23,6 +23,8 @@
  *   (21). With `trail_after_tp1` (default) the 21 EMA only applies once TP1 has
  *   been taken; before that, only the 50 EMA stop can end the trade.
  *
+ * With `entry_above_ema`, the signal bar must also close above the 50 EMA.
+ *
  * Only one position at a time; a new break while in a trade is ignored.
  */
 import type { Interval } from "../../../types/market";
@@ -144,6 +146,7 @@ export function runBars(
 
     const longSignal =
       pos === 0 && sig.msbUp[i]! && sig.stTrend[i] === 1 && slKnown && close > slLevel &&
+      (!p.entry_above_ema || close > sig.slEma[i]!) &&
       Number.isFinite(sig.trailEma[i]!);
 
     let closeNow = false;
