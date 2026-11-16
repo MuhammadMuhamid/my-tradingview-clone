@@ -2809,6 +2809,9 @@ export interface MsbZoneHit {
 export interface MarketStructure {
   /** +1 / -1 market state per bar. */
   market: number[];
+  /** The latest confirmed swing high / low pivot as of each bar (NaN before one exists). */
+  lastHigh: number[];
+  lastLow: number[];
   /** Zig-zag segments, in bar-index coordinates. */
   zigzag: { x1: number; y1: number; x2: number; y2: number }[];
   breaks: MsbBreak[];
@@ -2869,7 +2872,12 @@ export function marketStructure(
   const lowIdx: number[] = [NaN, NaN, NaN, NaN, NaN];
   const at = (a: number[], k: number): number => a[a.length - 1 - k] ?? NaN;
 
-  const out: MarketStructure = { market: new Array<number>(n).fill(1), zigzag: [], breaks: [], zones: [], hits: [] };
+  const out: MarketStructure = {
+    market: new Array<number>(n).fill(1),
+    lastHigh: new Array<number>(n).fill(NaN),
+    lastLow: new Array<number>(n).fill(NaN),
+    zigzag: [], breaks: [], zones: [], hits: [],
+  };
   const l0iHist: number[] = new Array<number>(n).fill(NaN);
   const h0iHist: number[] = new Array<number>(n).fill(NaN);
   let trend = 1;
@@ -2927,6 +2935,8 @@ export function marketStructure(
       else if (market === -1 && h0 > h1 && h0 > h1 + Math.abs(h1 - l0) * fibFactor) market = 1;
     }
     out.market[i] = market;
+    out.lastHigh[i] = h0;
+    out.lastLow[i] = l0;
 
     const lagged = (hist: number[]) => (i - len >= 0 ? hist[i - len]! : NaN);
     buOb = lastMatch(h1i, lagged(l0iHist), bearish, i === 0 ? 0 : buOb);

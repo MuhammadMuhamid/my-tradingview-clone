@@ -3,9 +3,16 @@ import type { StrategyParams } from "../../../types/strategy";
 import type { Interval } from "../../../types/market";
 import { pineTfToInterval } from "../../mtf";
 
-export const SL_MODES = ["stop", "close", "ema_atr", "msb_line"] as const;
+export const SL_MODES = ["stop", "close", "ema_atr", "msb_line", "pct"] as const;
 
 export const MSB_ST_DEFAULTS = {
+  /**
+   * "confirmed": the bar the indicator flips to bullish (it needs the new swing
+   * high confirmed by a pullback, so it is late). "early": the first close
+   * above the level that flip would require — the old swing high plus the Fib
+   * margin — which is where the drawn MSB line is crossed on the chart.
+   */
+  entry_mode: "confirmed",
   zigzag_len: 20,
   fib_factor: 0.33,
   st_tf: "240",
@@ -13,6 +20,13 @@ export const MSB_ST_DEFAULTS = {
   st_mult: 3,
   /** Supertrend ATR: true = RMA ATR (the TradingView default), false = SMA of TR. */
   st_change_atr: true,
+  /**
+   * Read the Supertrend from the FORMING higher-timeframe candle as of each
+   * chart close (what a live chart shows), instead of only from closed ones.
+   * Not a lookahead: the forming candle is built from chart bars that have
+   * already closed.
+   */
+  st_live: false,
   sl_ema_len: 50,
   /** Also require the signal bar to close above the stop EMA (50). */
   entry_above_ema: false,
@@ -21,6 +35,8 @@ export const MSB_ST_DEFAULTS = {
   /** ATR used by the `ema_atr` and `msb_line` stops. */
   sl_atr_len: 14,
   sl_atr_mult: 1,
+  /** `pct` stop: a fixed stop this far below the entry. */
+  sl_pct: 3,
   tp1_pct: 2.5,
   tp1_size: 50,
   trail_ema_len: 21,
@@ -60,7 +76,10 @@ export function resolveParams(raw: StrategyParams): MsbStParams {
   if (!(SL_MODES as readonly string[]).includes(p.sl_mode)) {
     throw new Error(`sl_mode must be one of ${SL_MODES.join(", ")}, got ${JSON.stringify(p.sl_mode)}`);
   }
-  if (!(p.tp1_size > 0 && p.tp1_size < 100)) throw new Error("tp1_size must be between 0 and 100");
+  if (p.entry_mode !== "confirmed" && p.entry_mode !== "early") {
+    throw new Error(`entry_mode must be "confirmed" or "early", got ${JSON.stringify(p.entry_mode)}`);
+  }
+  if (!(p.tp1_size > 0 && p.tp1_size <= 100)) throw new Error("tp1_size must be above 0 and at most 100");
   if (!(p.zigzag_len >= 1)) throw new Error("zigzag_len must be at least 1");
   return p;
 }

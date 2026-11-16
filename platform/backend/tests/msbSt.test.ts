@@ -118,6 +118,66 @@ test("msb_st entry_above_ema only enters when the signal bar closes above the 50
   }
 });
 
+test("msb_st early entry fires no later than the confirmed break, at the same level", () => {
+  const { feeds } = scenario();
+  for (const zz of [10, 20]) {
+    const conf = computeSignals(feeds, "TESTUSDT", "15m", resolveParams({ zigzag_len: zz }));
+    const early = computeSignals(feeds, "TESTUSDT", "15m", resolveParams({ zigzag_len: zz, entry_mode: "early" }));
+    const c = conf.msbUp.indexOf(true);
+    const e = early.msbUp.indexOf(true);
+    assert.ok(c > 0 && e > 0, `zz${zz}: both modes fire`);
+    assert.ok(e <= c, `zz${zz}: early (${e}) is not after confirmed (${c})`);
+    assert.equal(early.msbLevel[e], conf.msbLevel[c], `zz${zz}: same broken level`);
+  }
+});
+
+test("msb_st live 4h Supertrend agrees with the closed value once the 4h candle has closed", () => {
+  const { feeds } = scenario();
+  const chart = feeds.get("TESTUSDT", "15m");
+  const h4 = feeds.get("TESTUSDT", "4h");
+  const closed = computeSignals(feeds, "TESTUSDT", "15m", resolveParams({}));
+  const live = computeSignals(feeds, "TESTUSDT", "15m", resolveParams({ st_live: true }));
+  const h4Close = new Set(h4.closeTime);
+  let checked = 0;
+  for (let i = 0; i < chart.length; i++) {
+    if (!h4Close.has(chart.closeTime[i]!)) continue;
+    assert.equal(live.stTrend[i], closed.stTrend[i], `bar ${i}`);
+    checked++;
+  }
+  assert.ok(checked > 10);
+});
+
+test("msb_st pct stop sits a fixed percentage below the fill", () => {
+  const { feeds, start, end } = scenario();
+  const p = resolveParams({ zigzag_len: 10, sl_mode: "pct", sl_pct: 3 });
+  const stops: number[] = [];
+  const { Broker } = Broker_;
+  const orig = Broker.prototype.setExitLeg;
+  let fill = NaN;
+  Broker.prototype.setExitLeg = function (id, qty, limit, stop, bar) {
+    if (this.positionQty > 0) { fill = this.avgPrice; stops.push(stop); }
+    return orig.call(this, id, qty, limit, stop, bar);
+  };
+  try {
+    msbStModule.runBars(feeds, "TESTUSDT", "15m", p, brokerOpts, { startMs: start, endMs: end });
+  } finally {
+    Broker.prototype.setExitLeg = orig;
+  }
+  assert.ok(stops.length > 0);
+  for (const s of stops) assert.ok(Math.abs(s - fill * 0.97) < 1e-9);
+});
+
+test("msb_st reused signals give the same trades as fresh ones when the trail EMA differs", () => {
+  const { feeds, start, end } = scenario();
+  const shared = computeSignals(feeds, "TESTUSDT", "15m", resolveParams({ zigzag_len: 10 }));
+  const p = resolveParams({ zigzag_len: 10, trail_ema_len: 50, sl_mode: "pct", sl_pct: 5, tp1_pct: 1 });
+  const fresh = msbStModule.runBars(feeds, "TESTUSDT", "15m", p, brokerOpts, { startMs: start, endMs: end });
+  const reused = msbStModule.runBars(feeds, "TESTUSDT", "15m", p, brokerOpts, { startMs: start, endMs: end }, shared);
+  const legs = (r: typeof fresh) => r.broker.closed.map((l) => [l.entryTime, l.exitTime, l.exitPrice, l.exitReason]);
+  assert.ok(fresh.broker.closed.length > 0);
+  assert.deepEqual(legs(reused), legs(fresh));
+});
+
 test("msb_st rejects an unknown stop mode", () => {
   assert.throws(() => resolveParams({ sl_mode: "atr" }), /sl_mode/);
 });

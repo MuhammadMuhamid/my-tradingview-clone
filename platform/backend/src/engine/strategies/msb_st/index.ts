@@ -14,6 +14,7 @@
  *                         the EMA every bar (a wider version of "stop").
  *   `sl_mode = "msb_line"` — a FIXED stop at the broken structure level (the
  *                         MSB line) − `sl_atr_mult` × ATR, set on the signal bar.
+ *   `sl_mode = "pct"`     — a fixed stop `sl_pct`% below the entry.
  *   A signal whose close is already at or below that level is skipped: there
  *   is no stop below price to place.
  *
@@ -32,7 +33,7 @@ import { INTERVAL_MS } from "../../../types/market";
 import type { StrategyParams } from "../../../types/strategy";
 import type { EquityPoint } from "../../../types/backtest";
 import { Broker, BrokerOptions } from "../../broker";
-import { buildMergeIndex, FeedStore, mergeValues, pineTfToInterval } from "../../mtf";
+import { buildMergeIndex, FeedStore, mergeValues, pineTfToInterval, type Bars } from "../../mtf";
 import { MSB_ST_DEFAULTS, resolveParams, requiredFeeds, type MsbStParams } from "./params";
 import { atr, ema, marketStructure, supertrend } from "../../../ta/core";
 
@@ -45,6 +46,9 @@ export interface MsbStSignals {
   /** Higher-timeframe Supertrend side seen by each chart bar (+1/-1/NaN). */
   stTrend: number[];
   slEma: number[];
+  /** The EMA lengths these arrays were built with, so a reuse can check them. */
+  slEmaLen: number;
+  trailEmaLen: number;
   /** The broken level (the MSB line) on the bar of a bullish break, else NaN. */
   msbLevel: number[];
   atr: number[];
@@ -54,24 +58,74 @@ export interface MsbStSignals {
 export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interval, p: MsbStParams): MsbStSignals {
   const chart = feeds.get(symbol, chartTf);
   const ms = marketStructure(chart.open, chart.high, chart.low, chart.close, p.zigzag_len, p.fib_factor);
-  const msbUp = ms.market.map((m, i) => i > 0 && m === 1 && ms.market[i - 1] === -1);
-  const msbLevel = new Array<number>(chart.length).fill(NaN);
-  for (const b of ms.breaks) if (b.direction === 1) msbLevel[b.index] = b.price;
+  const n = chart.length;
+  const msbUp = new Array<boolean>(n).fill(false);
+  const msbLevel = new Array<number>(n).fill(NaN);
+  if (p.entry_mode === "early") {
+    // While the market is bearish, the flip needs a new high above
+    // lastHigh + |lastHigh − lastLow| × fib; a CLOSE above that is the cross.
+    let firedFor = NaN;
+    for (let i = 1; i < n; i++) {
+      if (ms.market[i - 1] !== -1) { firedFor = NaN; continue; }
+      const h = ms.lastHigh[i]!, l = ms.lastLow[i]!;
+      if (!Number.isFinite(h) || !Number.isFinite(l) || h === firedFor) continue;
+      if (chart.close[i]! > h + Math.abs(h - l) * p.fib_factor) {
+        msbUp[i] = true;
+        msbLevel[i] = h;
+        firedFor = h;
+      }
+    }
+  } else {
+    for (let i = 1; i < n; i++) msbUp[i] = ms.market[i] === 1 && ms.market[i - 1] === -1;
+    for (const b of ms.breaks) if (b.direction === 1) msbLevel[b.index] = b.price;
+  }
 
   const htf = pineTfToInterval(String(p.st_tf), chartTf);
   const stBars = feeds.get(symbol, htf);
   const st = supertrend(stBars.high, stBars.low, stBars.close, p.st_period, p.st_mult, p.st_change_atr);
   // lookahead_off: a chart bar only sees a 4h bar that has already closed.
-  const stTrend = htf === chartTf ? st.trend : mergeValues(buildMergeIndex(chart, stBars), st.trend);
+  const stTrend = htf === chartTf ? st.trend
+    : p.st_live ? liveHtfTrend(chart, stBars, st)
+    : mergeValues(buildMergeIndex(chart, stBars), st.trend);
 
   return {
     msbUp,
     stTrend,
     slEma: ema(chart.close, p.sl_ema_len),
+    slEmaLen: p.sl_ema_len,
+    trailEmaLen: p.trail_ema_len,
     msbLevel,
     atr: atr(chart.high, chart.low, chart.close, p.sl_atr_len),
     trailEma: ema(chart.close, p.trail_ema_len),
   };
+}
+
+/**
+ * Supertrend side as of each chart bar's close, using the higher-timeframe
+ * candle that is still forming. The side flips when that candle's close —
+ * the chart close so far — crosses the previous candle's band, so only the
+ * last CLOSED candle's bands are needed. Once the candle has closed this
+ * equals the closed-bar value.
+ */
+function liveHtfTrend(
+  chart: Bars,
+  htf: Bars,
+  st: { trend: number[]; up: number[]; dn: number[] },
+): number[] {
+  const out = new Array<number>(chart.length).fill(NaN);
+  let j = 0;
+  for (let i = 0; i < chart.length; i++) {
+    const t = chart.time[i]!;
+    while (j + 1 < htf.length && htf.time[j + 1]! <= t) j++;
+    if (htf.time[j]! > t || t > htf.closeTime[j]!) continue;   // no HTF candle covers this bar
+    if (chart.closeTime[i]! >= htf.closeTime[j]!) { out[i] = st.trend[j]!; continue; }
+    if (j === 0) continue;
+    const up1 = st.up[j - 1]!, dn1 = st.dn[j - 1]!, prevTrend = st.trend[j - 1]!;
+    if (![up1, dn1, prevTrend].every(Number.isFinite)) continue;
+    const close = chart.close[i]!;
+    out[i] = prevTrend === -1 && close > dn1 ? 1 : prevTrend === 1 && close < up1 ? -1 : prevTrend;
+  }
+  return out;
 }
 
 export interface RunResult {
@@ -89,12 +143,17 @@ export function runBars(
   p: MsbStParams,
   brokerOpts: BrokerOptions,
   range: { startMs: number; endMs: number },
+  /** Precomputed signals for these feeds and entry inputs (research loops). */
+  signals?: MsbStSignals,
 ): RunResult {
   const chart = feeds.get(symbol, chartTf);
-  const sig = computeSignals(feeds, symbol, chartTf, p);
+  let sig = signals ?? computeSignals(feeds, symbol, chartTf, p);
+  // Reused signals carry exit EMAs for their own lengths; rebuild any that differ.
+  if (sig.trailEmaLen !== p.trail_ema_len) sig = { ...sig, trailEma: ema(chart.close, p.trail_ema_len), trailEmaLen: p.trail_ema_len };
+  if (sig.slEmaLen !== p.sl_ema_len) sig = { ...sig, slEma: ema(chart.close, p.sl_ema_len), slEmaLen: p.sl_ema_len };
   const broker = new Broker(brokerOpts);
 
-  let fixedStop = NaN;     // msb_line: set on the signal bar, kept for the trade
+  let fixedStop = NaN;     // msb_line / pct: set at entry, kept for the trade
   let refPrice = NaN;      // signal close until filled, then the fill price
   let entryQty = NaN;
   let tp1Done = false;
@@ -127,6 +186,7 @@ export function runBars(
       // Filled at this bar's open: targets are measured from the real fill.
       refPrice = broker.avgPrice;
       entryQty = pos;
+      if (p.sl_mode === "pct") fixedStop = refPrice * (1 - p.sl_pct / 100);
       tp1Done = false;
     }
     // TP1 is done when the broker actually filled it, not when price merely
@@ -137,7 +197,9 @@ export function runBars(
 
     const atrNow = sig.atr[i]!;
     const slLevel =
-      p.sl_mode === "msb_line"
+      p.sl_mode === "pct"
+        ? (pos > 0 ? fixedStop : close * (1 - p.sl_pct / 100))
+      : p.sl_mode === "msb_line"
         ? (pos > 0 ? fixedStop : sig.msbLevel[i]! - p.sl_atr_mult * atrNow)
         : p.sl_mode === "ema_atr"
           ? sig.slEma[i]! - p.sl_atr_mult * atrNow
