@@ -45,12 +45,14 @@ import { ENGINE_ORDER_SIZE, SCHEMAS, defaultParamsFor, groupsFor } from "../lib/
 import { MA_RR_V9_DEFAULTS } from "../../backend/src/engine/strategies/ma_rr_v9/params";
 import { MTF_LEAN_DEFAULTS } from "../../backend/src/engine/strategies/mtf_lean/params";
 import { SRTREND_V10_DEFAULTS } from "../../backend/src/engine/strategies/srtrend_v10/params";
+import { MSB_ST_DEFAULTS } from "../../backend/src/engine/strategies/msb_st/params";
 
 /** What the engine actually runs when a caller sends nothing. */
 const ENGINE_DEFAULTS: Record<string, Record<string, unknown>> = {
   ma_rr_v9: MA_RR_V9_DEFAULTS,
   mtf_lean: MTF_LEAN_DEFAULTS,
   srtrend_v10: SRTREND_V10_DEFAULTS,
+  msb_st: MSB_ST_DEFAULTS,
 };
 
 const KEYS = Object.keys(SCHEMAS);

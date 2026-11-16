@@ -18,6 +18,7 @@ import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint, desc
 import { maRrV9Module } from "./strategies/ma_rr_v9";
 import { srTrendV10Module } from "./strategies/srtrend_v10";
 import { mtfLeanModule } from "./strategies/mtf_lean";
+import { msbStModule } from "./strategies/msb_st";
 import type { TradeRecord, BacktestMetrics, EquityPoint, OpenTrade } from "../types/backtest";
 import { resolutionMs } from "../data/resolution";
 import { INTERVAL_MS, type Interval } from "../types/market";
@@ -33,6 +34,7 @@ const MODULES: Record<string, unknown> = {
   [maRrV9Module.key]: maRrV9Module,
   [srTrendV10Module.key]: srTrendV10Module,
   [mtfLeanModule.key]: mtfLeanModule,
+  [msbStModule.key]: msbStModule,
 };
 
 /**

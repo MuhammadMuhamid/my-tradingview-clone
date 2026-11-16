@@ -266,6 +266,30 @@ export const SCHEMAS: Record<string, Group[]> = {
       { key: "atrSpikeMaxMult", label: "Maximum ATR × average", type: "float", default: 1.8, min: 1, step: 0.1 },
     ]},
   ],
+  /*
+   * MSB + 4h Supertrend. Defaults are the engine's (`MSB_ST_DEFAULTS`); the
+   * two systems the strategy was written for differ only in ZigZag length
+   * (20 and 10).
+   */
+  msb_st: [
+    { title: "Entry", fields: [
+      { key: "zigzag_len", label: "MSB ZigZag length", type: "int", default: 20, min: 1, max: 200 },
+      { key: "fib_factor", label: "MSB Fib factor", type: "float", default: 0.33, min: 0, max: 1, step: 0.01 },
+      { key: "st_tf", label: "Supertrend timeframe", type: "timeframe", default: "240", options: TF_OPTS },
+      { key: "st_period", label: "Supertrend ATR period", type: "int", default: 10, min: 1 },
+      { key: "st_mult", label: "Supertrend multiplier", type: "float", default: 3, min: 0.1, step: 0.1 },
+    ]},
+    { title: "Exits", fields: [
+      { key: "sl_ema_len", label: "Stop EMA length", type: "int", default: 50, min: 1 },
+      { key: "sl_mode", label: "Stop type", type: "select", default: "stop", options: ["stop", "close"],
+        help: "stop: a stop order on the EMA; close: exit after a bar closes below it" },
+      { key: "sl_buffer_pct", label: "Stop buffer below EMA %", type: "float", default: 0, min: 0, step: 0.1 },
+      { key: "tp1_pct", label: "TP1 profit %", type: "float", default: 2.5, min: 0.1, step: 0.1 },
+      { key: "tp1_size", label: "TP1 % of position", type: "float", default: 50, min: 1, max: 99, step: 1 },
+      { key: "trail_ema_len", label: "TP2 trail EMA length", type: "int", default: 21, min: 1 },
+      { key: "trail_after_tp1", label: "Trail only after TP1", type: "bool", default: true },
+    ]},
+  ],
 };
 
 /**
@@ -280,6 +304,7 @@ export const ENGINE_ORDER_SIZE: Record<string, { qty_cash: number; qty_pct_equit
   ma_rr_v9: { qty_cash: 930, qty_pct_equity: 0 },
   mtf_lean: { qty_cash: 1000, qty_pct_equity: 0 },
   srtrend_v10: { qty_cash: 930, qty_pct_equity: 0 },
+  msb_st: { qty_cash: 1000, qty_pct_equity: 0 },
 };
 
 export function groupsFor(strategyKey: string): Group[] | null {

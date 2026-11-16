@@ -1,0 +1,201 @@
+/**
+ * MSB + higher-timeframe Supertrend (`msb_st`), long only, spot.
+ *
+ * Entry: the chart's market structure breaks bullish (EmreKb's "Market
+ *   Structure Break & Order Block", ported as `marketStructure` in ta/core.ts;
+ *   the same function the chart and the msb alert use) while the Supertrend on
+ *   `st_tf` (4h by default) is green. The order is placed at the signal bar's
+ *   close and fills at the next bar's open.
+ *
+ * Stop: the `sl_ema_len` EMA (50) of the chart, less `sl_buffer_pct`.
+ *   `sl_mode = "stop"`  — a stop order that follows the EMA every bar.
+ *   `sl_mode = "close"` — exit at market once a chart bar CLOSES below it.
+ *   A signal whose close is already at or below that level is skipped: there
+ *   is no stop below price to place.
+ *
+ * TP1: `tp1_size`% (50) of the original quantity at +`tp1_pct`% (2.5) from
+ *   the fill price.
+ * TP2: the rest runs until a chart bar closes below the `trail_ema_len` EMA
+ *   (21). With `trail_after_tp1` (default) the 21 EMA only applies once TP1 has
+ *   been taken; before that, only the 50 EMA stop can end the trade.
+ *
+ * Only one position at a time; a new break while in a trade is ignored.
+ */
+import type { Interval } from "../../../types/market";
+import { INTERVAL_MS } from "../../../types/market";
+import type { StrategyParams } from "../../../types/strategy";
+import type { EquityPoint } from "../../../types/backtest";
+import { Broker, BrokerOptions } from "../../broker";
+import { buildMergeIndex, FeedStore, mergeValues, pineTfToInterval } from "../../mtf";
+import { MSB_ST_DEFAULTS, resolveParams, requiredFeeds, type MsbStParams } from "./params";
+import { ema, marketStructure, supertrend } from "../../../ta/core";
+
+export { MSB_ST_DEFAULTS, MSB_ST_PRESETS, resolveParams, requiredFeeds } from "./params";
+export type { MsbStParams, FeedNeed } from "./params";
+
+export interface MsbStSignals {
+  /** True on the bar the market flips from bearish to bullish. */
+  msbUp: boolean[];
+  /** Higher-timeframe Supertrend side seen by each chart bar (+1/-1/NaN). */
+  stTrend: number[];
+  slEma: number[];
+  trailEma: number[];
+}
+
+export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interval, p: MsbStParams): MsbStSignals {
+  const chart = feeds.get(symbol, chartTf);
+  const ms = marketStructure(chart.open, chart.high, chart.low, chart.close, p.zigzag_len, p.fib_factor);
+  const msbUp = ms.market.map((m, i) => i > 0 && m === 1 && ms.market[i - 1] === -1);
+
+  const htf = pineTfToInterval(String(p.st_tf), chartTf);
+  const stBars = feeds.get(symbol, htf);
+  const st = supertrend(stBars.high, stBars.low, stBars.close, p.st_period, p.st_mult, p.st_change_atr);
+  // lookahead_off: a chart bar only sees a 4h bar that has already closed.
+  const stTrend = htf === chartTf ? st.trend : mergeValues(buildMergeIndex(chart, stBars), st.trend);
+
+  return {
+    msbUp,
+    stTrend,
+    slEma: ema(chart.close, p.sl_ema_len),
+    trailEma: ema(chart.close, p.trail_ema_len),
+  };
+}
+
+export interface RunResult {
+  broker: Broker;
+  equityCurve: EquityPoint[];
+  barsProcessed: number;
+}
+
+const EXIT_REASONS = { tp: { TP1: "TP1", RUN: "TP" } as Record<string, string>, sl: "SL 50 EMA" };
+
+export function runBars(
+  feeds: FeedStore,
+  symbol: string,
+  chartTf: Interval,
+  p: MsbStParams,
+  brokerOpts: BrokerOptions,
+  range: { startMs: number; endMs: number },
+): RunResult {
+  const chart = feeds.get(symbol, chartTf);
+  const sig = computeSignals(feeds, symbol, chartTf, p);
+  const broker = new Broker(brokerOpts);
+
+  let refPrice = NaN;      // signal close until filled, then the fill price
+  let entryQty = NaN;
+  let tp1Done = false;
+  let prevEndPos = 0;
+  let seenClosed = 0;
+
+  const plannedQty = (px: number): number => {
+    const pct = brokerOpts.qtyPctEquity ?? 0;
+    const cash = pct > 0 ? broker.equityAt(px) * (pct / 100) : brokerOpts.qtyCash;
+    return px > 0 ? cash / px : 0;
+  };
+
+  const equityCurve: EquityPoint[] = [];
+  let equityPeak = brokerOpts.initialCapital;
+  const startIdx = chart.time.findIndex((t) => t >= range.startMs);
+  if (startIdx < 0) throw new Error("no chart bars in the requested range");
+  let barsProcessed = 0;
+
+  for (let i = startIdx; i < chart.length; i++) {
+    if (chart.time[i]! > range.endMs) break;
+    barsProcessed++;
+    const close = chart.close[i]!;
+    const low = chart.low[i]!;
+
+    broker.processOpen(chart, i);
+    broker.processIntrabar(chart, i, EXIT_REASONS);
+    const pos = broker.positionQty;
+
+    if (pos > 0 && prevEndPos <= 0) {
+      // Filled at this bar's open: targets are measured from the real fill.
+      refPrice = broker.avgPrice;
+      entryQty = pos;
+      tp1Done = false;
+    }
+    // TP1 is done when the broker actually filled it, not when price merely
+    // touched a level computed here.
+    for (; seenClosed < broker.closed.length; seenClosed++) {
+      if (broker.closed[seenClosed]!.exitReason === "TP1") tp1Done = true;
+    }
+
+    const slLevel = sig.slEma[i]! * (1 - p.sl_buffer_pct / 100);
+    const slKnown = Number.isFinite(slLevel) && slLevel > 0;
+
+    const longSignal =
+      pos === 0 && sig.msbUp[i]! && sig.stTrend[i] === 1 && slKnown && close > slLevel &&
+      Number.isFinite(sig.trailEma[i]!);
+
+    let closeNow = false;
+    if (pos > 0) {
+      const slClose = p.sl_mode === "close" && slKnown && close < slLevel;
+      const trailActive = !p.trail_after_tp1 || tp1Done;
+      const trailClose = trailActive && close < sig.trailEma[i]!;
+      if (slClose || trailClose) {
+        closeNow = true;
+        broker.queueClose(slClose ? "SL 50 EMA close" : "TP2 21 EMA");
+      }
+    }
+
+    if (longSignal) {
+      refPrice = close;
+      entryQty = NaN;
+      tp1Done = false;
+      broker.queueEntry("MSB");
+    }
+
+    if ((pos > 0 || longSignal) && !closeNow) {
+      const stop = p.sl_mode === "stop" && slKnown ? slLevel : 0;
+      /*
+       * On the signal bar the fill quantity is not known yet, so TP1 is sized
+       * from what the broker will spend at this close; the fill bar replaces it
+       * with the exact quantity. The leg must exist from the signal bar so it
+       * is already working on the fill bar, as a bracket order would be.
+       */
+      const base = Number.isFinite(entryQty) ? entryQty : plannedQty(close);
+      const tp1Target = refPrice * (1 + p.tp1_pct / 100);
+      if (!tp1Done && base > 0) {
+        broker.setExitLeg("TP1", base * (p.tp1_size / 100), tp1Target, stop, i);
+      }
+      broker.setExitLeg("RUN", null, Number.POSITIVE_INFINITY, stop, i);
+    }
+
+    if (broker.positionQty === 0 && !longSignal) {
+      refPrice = NaN;
+      entryQty = NaN;
+      tp1Done = false;
+    }
+    prevEndPos = broker.positionQty;
+    broker.processClose(chart, i);
+
+    const equity = broker.equityAt(close);
+    const lowEquity = broker.equityAt(low);
+    if (equity > equityPeak) equityPeak = equity;
+    equityCurve.push({
+      t: chart.time[i]!,
+      equity,
+      drawdownPct: equityPeak > 0 ? ((equityPeak - Math.min(equity, lowEquity)) / equityPeak) * 100 : 0,
+      low: lowEquity,
+    });
+  }
+
+  let cum = 0;
+  for (const trade of broker.closed) {
+    cum += trade.pnl ?? 0;
+    trade.cumProfit = cum;
+  }
+  return { broker, equityCurve, barsProcessed };
+}
+
+export const msbStModule = {
+  key: "msb_st",
+  name: "MSB + 4h Supertrend",
+  defaultParams: MSB_ST_DEFAULTS as unknown as StrategyParams,
+  resolveParams,
+  requiredFeeds,
+  warmupMs: (need: { interval: Interval; warmupBars: number }): number =>
+    need.warmupBars * INTERVAL_MS[need.interval],
+  runBars,
+};
