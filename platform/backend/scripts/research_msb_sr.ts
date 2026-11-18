@@ -5,10 +5,12 @@
  *   node --import tsx scripts/research_msb_sr.ts --coins-file coins.txt \
  *     [--train 2024-11-17:2025-11-17] [--test 2025-11-17:2026-11-17] [--out reports/research_msb_sr]
  *
- * Grid: ZigZag 5/10 × confirmed/early × every MSB / only after a validated
+ * `--grid msb` (default) — ZigZag 5/10 × confirmed/early × every MSB / only after a validated
  * support test × candles allowed for the VWAP+EMA close (1 or 8) × target type
  * (fixed %, daily pivots, whichever is nearer) × 7 stops. Writes
- * all_settings.csv and leaderboard.json (totals and per coin, both periods).
+ * all_settings.csv and leaderboard.json. `--grid support` instead buys the
+ * validated support test itself: support timeframes × earlier tests needed ×
+ * confirmation on the test candle × target type × 4 stops. (totals and per coin, both periods).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -29,12 +31,12 @@ const span = (s: string): [number, number] => {
 };
 
 /** Each dimension: its column name, and its options as [value, params]. */
-const SIGNAL_DIMS = {
+const MSB_SIGNAL_DIMS = {
   zigzag: [["5", { zigzag_len: 5 }], ["10", { zigzag_len: 10 }]],
   timing: [["confirmed", { entry_mode: "confirmed" }], ["early", { entry_mode: "early" }]],
   entry: [["every MSB", { entry_type: "msb" }], ["after support test", { entry_type: "sr" }]],
 } as const;
-const RUN_DIMS = {
+const MSB_RUN_DIMS = {
   arm: [["same candle", { arm_bars: 1 }], ["within 8 candles", { arm_bars: 8 }]],
   tp: [["fixed %", { tp_mode: "pct" }], ["daily pivots", { tp_mode: "pivot" }], ["nearer of the two", { tp_mode: "nearest" }]],
   sl: [
@@ -45,6 +47,22 @@ const RUN_DIMS = {
     ["0.5% below last swing low", { sl_mode: "swing" }],
     ["MSB line − 1 ATR", { sl_mode: "msb_atr" }],
     ["1.5 ATR below entry", { sl_mode: "atr" }],
+  ],
+} as const;
+
+/** `--grid support`: buy the validated support test itself, no MSB. */
+const SUPPORT_SIGNAL_DIMS = {
+  support_tfs: [["15m+1h+4h", { entry_type: "support", sr_use_15m: true }], ["1h+4h", { entry_type: "support", sr_use_15m: false }]],
+  support_tests: [["1 earlier test", { sr_min_prior_tests: 1 }], ["2 earlier tests", { sr_min_prior_tests: 2 }]],
+} as const;
+const SUPPORT_RUN_DIMS = {
+  confirm: [["no confirmation", { support_confirm: "none" }], ["green candle", { support_confirm: "bullish" }], ["close above VWAP", { support_confirm: "vwap" }]],
+  tp: MSB_RUN_DIMS.tp,
+  sl: [
+    ["0.5% below the support", { sl_mode: "support" }],
+    ["support − 1 ATR", { sl_mode: "support_atr", sl_atr_mult: 1 }],
+    ["1.5 ATR below entry", { sl_mode: "atr" }],
+    ["0.5% below closest daily pivot", { sl_mode: "pivot" }],
   ],
 } as const;
 
@@ -73,6 +91,10 @@ async function main(): Promise<void> {
   const to = Math.max(train[1], test[1]);
   const ticks = await tickSizes(coins).catch(() => new Map<string, number>());
 
+  const grid = arg("grid") ?? "msb";
+  if (grid !== "msb" && grid !== "support") throw new Error("--grid must be msb or support");
+  const SIGNAL_DIMS = grid === "msb" ? MSB_SIGNAL_DIMS : SUPPORT_SIGNAL_DIMS;
+  const RUN_DIMS = grid === "msb" ? MSB_RUN_DIMS : SUPPORT_RUN_DIMS;
   const signalSets = product(SIGNAL_DIMS as never);
   const runSets = product(RUN_DIMS as never);
   const settingKey = (s: Choice, r: Choice) => JSON.stringify({ ...s.dims, ...r.dims });
@@ -145,7 +167,7 @@ async function main(): Promise<void> {
   writeFileSync(join(outDir, "all_settings.csv"), csv.join("\n") + "\n");
   writeFileSync(join(outDir, "leaderboard.json"), JSON.stringify({
     meta: {
-      strategy: "msb_sr", generated: new Date().toISOString(),
+      strategy: "msb_sr", grid, generated: new Date().toISOString(),
       train: train.map((v) => new Date(v).toISOString().slice(0, 10)),
       test: test.map((v) => new Date(v).toISOString().slice(0, 10)),
       stake, feePct: fee, coins: usedCoins, coinCols, dims: dimNames,

@@ -5,17 +5,23 @@
 import type { StrategyParams } from "../../../types/strategy";
 import type { Interval } from "../../../types/market";
 
-export const ENTRY_TYPES = ["msb", "sr"] as const;
+export const ENTRY_TYPES = ["msb", "sr", "support"] as const;
 export const TP_MODES = ["pct", "pivot", "nearest"] as const;
-export const SL_MODES = ["vwap", "ema50", "lower", "pivot", "swing", "msb_atr", "atr"] as const;
+export const SL_MODES = ["vwap", "ema50", "lower", "pivot", "swing", "msb_atr", "atr", "support", "support_atr"] as const;
+export const SUPPORT_CONFIRMS = ["none", "bullish", "vwap"] as const;
 
 export const MSB_SR_DEFAULTS = {
   zigzag_len: 10,
   fib_factor: 0.33,
   /** "confirmed": the bar the MSB indicator flips; "early": first close above the level it needs. */
   entry_mode: "confirmed",
-  /** "msb": every MSB; "sr": only an MSB that follows a validated support test. */
+  /**
+   * "msb": every MSB; "sr": only an MSB that follows a validated support test;
+   * "support": buy the validated support test itself, no MSB needed.
+   */
   entry_type: "msb",
+  /** For "support" entries, what the test candle must also show: nothing, a green candle, or a close above VWAP. */
+  support_confirm: "none",
   /** After an MSB, how many 15m bars (the break bar included) may pass before a close above VWAP and the 50 EMA. */
   arm_bars: 8,
   ema_fast: 50,
@@ -87,6 +93,10 @@ export function resolveParams(raw: StrategyParams): MsbSrParams {
   oneOf("entry_type", p.entry_type, ENTRY_TYPES);
   oneOf("tp_mode", p.tp_mode, TP_MODES);
   oneOf("sl_mode", p.sl_mode, SL_MODES);
+  oneOf("support_confirm", p.support_confirm, SUPPORT_CONFIRMS);
+  if ((p.sl_mode === "support" || p.sl_mode === "support_atr") && p.entry_type !== "support") {
+    throw new Error(`sl_mode "${p.sl_mode}" needs entry_type "support"`);
+  }
   for (const k of ["tp1_size_below", "tp1_size_above"] as const) {
     if (!(p[k] > 0 && p[k] <= 100)) throw new Error(`${k} must be above 0 and at most 100`);
   }

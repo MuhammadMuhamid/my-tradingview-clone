@@ -38,3 +38,28 @@ Average over all other choices (candle-close fills, year 1 / year 2):
 
 The best settings win 45–50% of trades, but the average win (about 1.2–1.4% after fees) is smaller than
 the average loss (about 2%), so the strategy loses about 0.3–0.4% per trade.
+
+## Entry at the support itself (no MSB)
+
+144 more settings (candle-close fills): buy at the close of the 15m candle on which a validated support
+test completes. Support timeframes 15m+1h+4h or 1h+4h × 1 or 2 earlier tests × confirmation (none, green
+candle, close above VWAP) × the three target types × 4 stops (0.5% below the support, support − 1 ATR,
+1.5 ATR below entry, 0.5% below the closest daily pivot).
+
+**Still none profitable, but the losses are the smallest of any version tested.**
+
+| | Year 1 | Year 2 |
+|---|---:|---:|
+| Smallest loss in both years: at support, 1h+4h, 2 earlier tests, close above VWAP, nearer target, 1.5 ATR stop | −3.0% | −2.9% |
+| Best MSB version (for comparison) | −4.7% | −4.9% |
+
+Average over all other choices (year 1 / year 2):
+
+| Choice | |
+|---|---|
+| Close above VWAP vs green candle vs none | −6.5 / −5.6 vs −25.8 / −22.9 vs −37.5 / −32.6 |
+| 1h+4h supports vs 15m+1h+4h | −12.9 / −10.1 vs −33.7 / −30.7 |
+| 2 earlier tests vs 1 | −17.1 / −15.9 vs −29.4 / −24.9 |
+| Stops | −19.2 to −24.8 in year 1; the closest-pivot stop is best |
+
+Each stricter filter cut the loss, which points at stronger supports (4h only, 3+ tests) as the next test.

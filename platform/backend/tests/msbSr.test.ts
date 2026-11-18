@@ -106,7 +106,7 @@ test("msb_sr counts a support as validated only from its second test on", () => 
 test("msb_sr target and stop choices", () => {
   const sig: MsbSrSignals = {
     msbUp: [false], msbLevel: [99], swingLow: [97], vwap: [99.5], emaFast: [99], emaRegime: [101], atr: [1],
-    pivots: [[95, 98, 100.2, 101, 101.8, 104, 106]], srTest: [NaN],
+    pivots: [[95, 98, 100.2, 101, 101.8, 104, 106]], srTest: [NaN], srNow: [NaN],
   };
   const base = resolveParams({});
   const px = 100;
@@ -129,4 +129,25 @@ test("msb_sr target and stop choices", () => {
   assert.ok(Math.abs(stop("msb_atr") - 98) < 1e-9);
   assert.ok(Math.abs(stop("atr") - 98.5) < 1e-9);
   assert.equal(planTrade({ ...sig, vwap: [101] }, 0, px, 99, 97, base), null, "no trade when the stop is above price");
+});
+
+test("msb_sr support entry buys on the validated test candle with the stop below the support", () => {
+  const t0 = Date.UTC(2026, 0, 1);
+  const lead = Array.from({ length: 300 }, (_, i) => 112 + Math.sin(i / 5));
+  const path = [...lead, 110, 108, 106, 104, 102, 100, 102, 104, 106, 108, 110, 108, 106, 104, 102, 100.4, 103, 106, 108, 110, 108, 106, 104, 102, 100.4, 103, 106, 108, 110, 112, 114, 116];
+  const feeds = new FeedStore();
+  feeds.set(bars("TESTUSDT", "15m", t0, path, 0.005));
+  const p = resolveParams({ entry_type: "support", sr_use_1h: false, sr_use_4h: false, sr_pivot_len: 3, sl_mode: "support", tp_mode: "pct" });
+  const sig = computeSignals(feeds, "TESTUSDT", "15m", p);
+  const tests = sig.srNow.map((v, i) => (Number.isFinite(v) ? i : -1)).filter((i) => i >= 0);
+  assert.ok(tests.length >= 1, "a validated test is seen");
+  const run = msbSrModule.runBars(feeds, "TESTUSDT", "15m", p, brokerOpts,
+    { startMs: t0, endMs: t0 + path.length * INTERVAL_MS["15m"] }, sig);
+  assert.ok(run.broker.closed.length > 0, "a trade is taken");
+  const first = run.broker.closed[0]!;
+  assert.ok(tests.includes(first.entryBar - 1), "entered on the bar after the test candle");
+  const support = sig.srNow[first.entryBar - 1]!;
+  const plan = planTrade(sig, first.entryBar - 1, first.entryPrice, NaN, NaN, p, support)!;
+  assert.ok(Math.abs(plan.stop - support * 0.995) < 1e-9, "stop 0.5% below the support");
+  assert.throws(() => resolveParams({ sl_mode: "support" }), /needs entry_type/);
 });

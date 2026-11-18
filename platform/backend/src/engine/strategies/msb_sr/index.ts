@@ -28,7 +28,14 @@
  *   vwap / ema50 / lower (lower of the two) / pivot (closest daily pivot below)
  *   / swing (the last ZigZag low): that level less `sl_buffer_pct`%.
  *   msb_atr: the broken MSB level − `sl_atr_mult` × ATR. atr: entry − `sl_atr_dist` × ATR.
+ *   support (entry_type "support" only): the tested support less `sl_buffer_pct`%.
+ *   support_atr: the tested support − `sl_atr_mult` × ATR.
  * After TP1 the stop moves to the entry price (`be_after_tp1`).
+ *
+ * `entry_type = "support"` skips the MSB: it buys at the close of the chart bar
+ * on which a validated support test completes (for a 1h or 4h support, the 15m
+ * bar that closes with that candle), optionally only if that bar is green or
+ * closes above VWAP (`support_confirm`).
  */
 import type { Interval } from "../../../types/market";
 import { INTERVAL_MS } from "../../../types/market";
@@ -60,6 +67,8 @@ export interface MsbSrSignals {
   pivots: (number[] | null)[];
   /** Price of the latest validated support tested within the window, else NaN. */
   srTest: number[];
+  /** Price of a validated support whose test completed on this very bar, else NaN. */
+  srNow: number[];
 }
 
 /** Session start = first bar of each UTC day. */
@@ -138,7 +147,8 @@ export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interv
 
   // Validated-support tests from every enabled timeframe, mapped to chart bars.
   const srTest = new Array<number>(n).fill(NaN);
-  if (p.entry_type === "sr") {
+  const srNow = new Array<number>(n).fill(NaN);
+  if (p.entry_type === "sr" || p.entry_type === "support") {
     const events: { at: number; price: number }[] = [];
     const tfs: Interval[] = [];
     if (p.sr_use_15m) tfs.push(chartTf);
@@ -153,6 +163,16 @@ export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interv
       while (k + 1 < events.length && events[k + 1]!.at <= now) k++;
       if (k >= 0 && now - events[k]!.at <= windowMs) srTest[i] = events[k]!.price;
     }
+    // Tests that completed within this bar: the highest such support is the
+    // one price is sitting on.
+    let e = 0;
+    for (let i = 0; i < n; i++) {
+      const lo = i > 0 ? chart.closeTime[i - 1]! : -Infinity, hi = chart.closeTime[i]!;
+      while (e < events.length && events[e]!.at <= lo) e++;
+      for (let q = e; q < events.length && events[q]!.at <= hi; q++) {
+        if (!(srNow[i]! >= events[q]!.price)) srNow[i] = events[q]!.price;
+      }
+    }
   }
 
   return {
@@ -165,11 +185,12 @@ export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interv
     atr: atr(chart.high, chart.low, chart.close, p.sl_atr_len),
     pivots: dailyFibPivots(chart),
     srTest,
+    srNow,
   };
 }
 
 /** Targets and stop for an entry at `px` on bar `i`. Null when no valid stop exists. */
-export function planTrade(sig: MsbSrSignals, i: number, px: number, msbLevel: number, swingLow: number, p: MsbSrParams):
+export function planTrade(sig: MsbSrSignals, i: number, px: number, msbLevel: number, swingLow: number, p: MsbSrParams, support = NaN):
   { tp1: number; tp2: number; tp1Size: number; stop: number; above200: boolean } | null {
   const above200 = px > sig.emaRegime[i]!;
   const tp1Pct = above200 ? p.tp1_pct_above : p.tp1_pct_below;
@@ -203,6 +224,8 @@ export function planTrade(sig: MsbSrSignals, i: number, px: number, msbLevel: nu
     case "swing": stop = swingLow * buf; break;
     case "msb_atr": stop = msbLevel - p.sl_atr_mult * a; break;
     case "atr": stop = px - p.sl_atr_dist * a; break;
+    case "support": stop = support * buf; break;
+    case "support_atr": stop = support - p.sl_atr_mult * a; break;
   }
   if (!(Number.isFinite(stop) && stop > 0 && stop < px)) return null;
   return { tp1, tp2, tp1Size, stop, above200 };
@@ -231,7 +254,7 @@ export function runBars(
   const sig = signals ?? computeSignals(feeds, symbol, chartTf, p);
   const broker = new Broker(brokerOpts);
 
-  let armedUntil = -1, armLevel = NaN, armSwing = NaN, armed = false, signalBar = -1;
+  let armedUntil = -1, armLevel = NaN, armSwing = NaN, armed = false, signalBar = -1, signalSupport = NaN;
   let plan: ReturnType<typeof planTrade> = null;
   let refPrice = NaN, entryQty = NaN, tp1Done = false, prevEndPos = 0, seenClosed = 0;
   const regimeCounts = { below: 0, above: 0 };
@@ -259,7 +282,7 @@ export function runBars(
       // Filled at this bar's open: plan again from the real fill price with the
       // signal bar's levels. If the fill gapped through the stop, keep the old plan.
       const fill = broker.avgPrice;
-      plan = planTrade(sig, signalBar, fill, armLevel, armSwing, p) ?? plan;
+      plan = planTrade(sig, signalBar, fill, armLevel, armSwing, p, signalSupport) ?? plan;
       refPrice = fill;
       entryQty = pos;
       tp1Done = false;
@@ -268,27 +291,40 @@ export function runBars(
       if (broker.closed[seenClosed]!.exitReason === "TP1") tp1Done = true;
     }
 
+    let longSignal = false;
+    const enter = (pl: NonNullable<ReturnType<typeof planTrade>>, why: string): void => {
+      plan = pl;
+      refPrice = close;
+      signalBar = i;
+      entryQty = NaN;
+      tp1Done = false;
+      if (pl.above200) regimeCounts.above++; else regimeCounts.below++;
+      broker.queueEntry(why);
+      longSignal = true;
+    };
+
+    // "support": buy the validated test itself.
+    if (p.entry_type === "support" && pos === 0 && Number.isFinite(sig.srNow[i]!)) {
+      const ok = p.support_confirm === "none" ? true
+        : p.support_confirm === "bullish" ? close > chart.open[i]!
+        : close > sig.vwap[i]!;
+      if (ok) {
+        const pl = planTrade(sig, i, close, NaN, sig.swingLow[i]!, p, sig.srNow[i]!);
+        if (pl) { signalSupport = sig.srNow[i]!; enter(pl, "support"); }
+      }
+    }
+
     // Arm on a break (with a recent validated support test in "sr" mode).
-    if (sig.msbUp[i]! && (p.entry_type === "msb" || Number.isFinite(sig.srTest[i]!))) {
+    if (p.entry_type !== "support" && sig.msbUp[i]! && (p.entry_type === "msb" || Number.isFinite(sig.srTest[i]!))) {
       armedUntil = i + p.arm_bars - 1;
       armLevel = sig.msbLevel[i]!;
       armSwing = sig.swingLow[i]!;
       armed = true;
     }
-    let longSignal = false;
-    if (pos === 0 && armed && i <= armedUntil && close > sig.vwap[i]! && close > sig.emaFast[i]!) {
+    if (pos === 0 && !longSignal && armed && i <= armedUntil && close > sig.vwap[i]! && close > sig.emaFast[i]!) {
       const pl = planTrade(sig, i, close, armLevel, armSwing, p);
       armed = false;   // one entry per break, taken or skipped
-      if (pl) {
-        plan = pl;
-        refPrice = close;
-        signalBar = i;
-        entryQty = NaN;
-        tp1Done = false;
-        if (pl.above200) regimeCounts.above++; else regimeCounts.below++;
-        broker.queueEntry("MSB");
-        longSignal = true;
-      }
+      if (pl) { signalSupport = NaN; enter(pl, "MSB"); }
     }
     if (i > armedUntil) armed = false;
 

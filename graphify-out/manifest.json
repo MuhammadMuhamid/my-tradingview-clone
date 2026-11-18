@@ -6725,8 +6725,8 @@
     "semantic_hash": ""
   },
   "platform/backend/scripts/research_msb_sr.ts": {
-    "mtime": 1795031921.6934557,
-    "ast_hash": "395c1c5160abf48ebc592764154d719d",
+    "mtime": 1795034174.479843,
+    "ast_hash": "aa061633830096a3dd8722a2ef23a9d4",
     "semantic_hash": ""
   },
   "platform/backend/src/db/migrations/061_msb_sr.sql": {
@@ -6735,23 +6735,23 @@
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/msb_sr/index.ts": {
-    "mtime": 1795031851.4116964,
-    "ast_hash": "5a15418b43bb1e7d43799cf00edb6948",
+    "mtime": 1795034139.355001,
+    "ast_hash": "ad4958cfe2dd30710e79d5abe38cccc6",
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/msb_sr/params.ts": {
-    "mtime": 1795031685.832325,
-    "ast_hash": "a8bc42639d38725a0a694caca8de403b",
+    "mtime": 1795034139.3531563,
+    "ast_hash": "6dc7b09391485d72ddaf5b4e3121cb94",
     "semantic_hash": ""
   },
   "platform/backend/tests/msbSr.test.ts": {
-    "mtime": 1795031851.416164,
-    "ast_hash": "92a053957ed37acdcc5c6c38acbcc400",
+    "mtime": 1795034156.632101,
+    "ast_hash": "7de60415b6067eef102b9d36bf14cc10",
     "semantic_hash": ""
   },
   "docs/backtests/msb_sr_research/README.md": {
-    "mtime": 1795033082.3459907,
-    "ast_hash": "84cf754188869d715d4a2171d05bcc2c",
+    "mtime": 1795034436.7262578,
+    "ast_hash": "8dc886ee4f97d163df136b16bea22042",
     "semantic_hash": ""
   },
   "docs/backtests/msb_sr_research/coins.txt": {
