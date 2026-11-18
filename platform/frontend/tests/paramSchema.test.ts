@@ -46,6 +46,7 @@ import { MA_RR_V9_DEFAULTS } from "../../backend/src/engine/strategies/ma_rr_v9/
 import { MTF_LEAN_DEFAULTS } from "../../backend/src/engine/strategies/mtf_lean/params";
 import { SRTREND_V10_DEFAULTS } from "../../backend/src/engine/strategies/srtrend_v10/params";
 import { MSB_ST_DEFAULTS } from "../../backend/src/engine/strategies/msb_st/params";
+import { MSB_SR_DEFAULTS } from "../../backend/src/engine/strategies/msb_sr/params";
 
 /** What the engine actually runs when a caller sends nothing. */
 const ENGINE_DEFAULTS: Record<string, Record<string, unknown>> = {
@@ -53,6 +54,7 @@ const ENGINE_DEFAULTS: Record<string, Record<string, unknown>> = {
   mtf_lean: MTF_LEAN_DEFAULTS,
   srtrend_v10: SRTREND_V10_DEFAULTS,
   msb_st: MSB_ST_DEFAULTS,
+  msb_sr: MSB_SR_DEFAULTS,
 };
 
 const KEYS = Object.keys(SCHEMAS);

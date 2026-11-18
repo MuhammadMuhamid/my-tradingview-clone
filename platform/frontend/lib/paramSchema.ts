@@ -297,6 +297,48 @@ export const SCHEMAS: Record<string, Group[]> = {
       { key: "trail_after_tp1", label: "Trail only after TP1", type: "bool", default: true },
     ]},
   ],
+  /*
+   * MSB + VWAP + pivots. Defaults are the engine's (`MSB_SR_DEFAULTS`).
+   */
+  msb_sr: [
+    { title: "Entry", fields: [
+      { key: "zigzag_len", label: "MSB ZigZag length", type: "int", default: 10, min: 1, max: 200 },
+      { key: "fib_factor", label: "MSB Fib factor", type: "float", default: 0.33, min: 0, max: 1, step: 0.01 },
+      { key: "entry_mode", label: "Entry timing", type: "select", default: "confirmed", options: ["confirmed", "early"] },
+      { key: "entry_type", label: "Entry type", type: "select", default: "msb", options: ["msb", "sr"],
+        help: "msb: every MSB; sr: only an MSB after a validated support test" },
+      { key: "arm_bars", label: "Bars allowed for the VWAP / 50 EMA close", type: "int", default: 8, min: 1 },
+      { key: "ema_fast", label: "Confirmation EMA", type: "int", default: 50, min: 1 },
+      { key: "ema_regime", label: "Regime EMA", type: "int", default: 200, min: 1 },
+    ]},
+    { title: "Support and resistance", fields: [
+      { key: "sr_pivot_len", label: "Pivot length", type: "int", default: 15, min: 2 },
+      { key: "sr_min_prior_tests", label: "Earlier tests needed to validate", type: "int", default: 1, min: 0 },
+      { key: "sr_window_bars", label: "Bars from support test to MSB", type: "int", default: 32, min: 1 },
+      { key: "sr_use_15m", label: "Use 15m supports", type: "bool", default: true },
+      { key: "sr_use_1h", label: "Use 1h supports", type: "bool", default: true },
+      { key: "sr_use_4h", label: "Use 4h supports", type: "bool", default: true },
+    ]},
+    { title: "Targets", fields: [
+      { key: "tp_mode", label: "Target type", type: "select", default: "pct", options: ["pct", "pivot", "nearest"],
+        help: "pct: fixed %; pivot: daily Fibonacci pivots; nearest: whichever is closer" },
+      { key: "tp1_pct_below", label: "TP1 % below the 200 EMA", type: "float", default: 2, min: 0.1, step: 0.1 },
+      { key: "tp1_size_below", label: "TP1 size % below the 200 EMA", type: "float", default: 80, min: 1, max: 100, step: 1 },
+      { key: "tp2_pct_below", label: "TP2 % below the 200 EMA", type: "float", default: 3, min: 0.1, step: 0.1 },
+      { key: "tp1_pct_above", label: "TP1 % above the 200 EMA", type: "float", default: 3, min: 0.1, step: 0.1 },
+      { key: "tp1_size_above", label: "TP1 size % above the 200 EMA", type: "float", default: 75, min: 1, max: 100, step: 1 },
+      { key: "tp2_pct_above", label: "TP2 % above the 200 EMA", type: "float", default: 5, min: 0.1, step: 0.1 },
+      { key: "pivot_min_gap_pct", label: "Skip pivots closer than %", type: "float", default: 0.5, min: 0, step: 0.1 },
+      { key: "be_after_tp1", label: "Stop to entry after TP1", type: "bool", default: true },
+    ]},
+    { title: "Stop", fields: [
+      { key: "sl_mode", label: "Stop type", type: "select", default: "vwap", options: ["vwap", "ema50", "lower", "pivot", "swing", "msb_atr", "atr"] },
+      { key: "sl_buffer_pct", label: "Buffer below the level %", type: "float", default: 0.5, min: 0, step: 0.1 },
+      { key: "sl_atr_len", label: "ATR length", type: "int", default: 14, min: 1 },
+      { key: "sl_atr_mult", label: "MSB line minus ATRs", type: "float", default: 1, min: 0, step: 0.25 },
+      { key: "sl_atr_dist", label: "ATR stop distance", type: "float", default: 1.5, min: 0.1, step: 0.25 },
+    ]},
+  ],
 };
 
 /**
@@ -312,6 +354,7 @@ export const ENGINE_ORDER_SIZE: Record<string, { qty_cash: number; qty_pct_equit
   mtf_lean: { qty_cash: 1000, qty_pct_equity: 0 },
   srtrend_v10: { qty_cash: 930, qty_pct_equity: 0 },
   msb_st: { qty_cash: 1000, qty_pct_equity: 0 },
+  msb_sr: { qty_cash: 1000, qty_pct_equity: 0 },
 };
 
 export function groupsFor(strategyKey: string): Group[] | null {

@@ -1,0 +1,40 @@
+# MSB + VWAP + pivots: research (17 Nov 2024 to 17 Nov 2026)
+
+Strategy key `msb_sr`, code in `platform/backend/src/engine/strategies/msb_sr/`. 25 coins (`coins.txt`),
+1000 USDT per trade, 0.1% fee per side. Year 1 picks settings; year 2 checks them.
+
+## Rules
+
+- Entry: a bullish MSB on 15m (ZigZag 5 or 10), then a 15m close above the session VWAP and the 50 EMA,
+  on the MSB candle or within 8 candles. Optionally only after a validated support test: a 15m, 1h or 4h
+  pivot support (pivot length 15) that held one earlier test and was never closed below, tested within 8
+  hours before the MSB.
+- Targets by the 15m 200 EMA at entry. Below: 80% at 2%, 20% at 3%. Above: 75% at 3%, 25% at 5%. Or the
+  closest / second-closest daily Fibonacci pivot (at least 0.5% away), or whichever is nearer.
+- Stop: 0.5% below VWAP, 50 EMA, the lower of the two, the closest daily pivot or the last swing low; MSB
+  line − 1 ATR; or 1.5 ATR below entry. Moves to entry after TP1.
+- Fills: each setting was run twice. "candle close": a touched target or stop fills at that 15m close,
+  as the live Bot executes today. "limit price": it fills at the order price.
+
+## Result
+
+**None of the 672 runs made money in either year.**
+
+| | Year 1 | Year 2 |
+|---|---:|---:|
+| Smallest loss in both years (ZZ10, confirmed, after support test, close above VWAP+EMA on the MSB candle, pivot targets, stop 0.5% below closest daily pivot, candle-close fills) | −4.7% | −4.9% |
+| Best of year 1 (ZZ10, early, after support test, within 8 candles, fixed % targets, stop 0.5% below lower of VWAP / 50 EMA) | −1.7% | −19.7% |
+
+Average over all other choices (candle-close fills, year 1 / year 2):
+
+| Choice | |
+|---|---|
+| After a support test vs every MSB | −9.9 / −16.2 vs −43.5 / −60.0 |
+| ZigZag 10 vs 5 | −17.1 / −28.1 vs −36.3 / −48.1 |
+| Close above VWAP+EMA on the MSB candle vs within 8 | −24.5 / −33.9 vs −29.0 / −42.3 |
+| Targets: fixed %, pivots, nearer | −25.7 / −39.3, −27.6 / −38.3, −26.9 / −36.7 |
+| Stops | all between −25.8 and −28.4 in year 1 |
+| Exact-price fills instead of candle close | about 1 to 2 points worse |
+
+The best settings win 45–50% of trades, but the average win (about 1.2–1.4% after fees) is smaller than
+the average loss (about 2%), so the strategy loses about 0.3–0.4% per trade.
