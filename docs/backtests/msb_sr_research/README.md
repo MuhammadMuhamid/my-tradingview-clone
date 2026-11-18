@@ -63,3 +63,28 @@ Average over all other choices (year 1 / year 2):
 | Stops | −19.2 to −24.8 in year 1; the closest-pivot stop is best |
 
 Each stricter filter cut the loss, which points at stronger supports (4h only, 3+ tests) as the next test.
+
+## Stronger supports: 4h only, 3 earlier tests
+
+108 more settings (`--grid strong`): 4h-only supports with 2 or 3 earlier tests, and 1h+4h with 3.
+
+**Close to breakeven, still not profitable in both years.** 3 settings made a little money in year 2
+(best +0.15%) but lost in year 1.
+
+| | Year 1 | Year 2 | Trades / year |
+|---|---:|---:|---:|
+| Smallest loss in both years: 4h only, 3 earlier tests, green candle, pivot targets, support − 1 ATR stop | −0.45% | −0.44% | 75 / 94 |
+| 4h only, 2 earlier tests, close above VWAP, pivot targets, stop 0.5% below closest pivot | −0.26% | −0.82% | 124 / 131 |
+
+Average with the close-above-VWAP confirmation (year 1 / year 2, trades per year):
+
+| Supports | |
+|---|---|
+| 15m+1h+4h, 1 earlier test | −8.4 / −7.7, ~790 trades |
+| 1h+4h, 2 earlier tests | −4.8 / −4.2, ~320 |
+| 1h+4h, 3 earlier tests | −3.2 / −2.1, ~190 |
+| 4h only, 2 earlier tests | −1.0 / −1.9, ~130 |
+| 4h only, 3 earlier tests | −1.1 / −0.8, ~70 |
+
+With 65–160 trades a year across 25 coins (3–6 per coin), results this close to zero cannot be told
+apart from zero: the strategy is near breakeven, not shown to have an edge.

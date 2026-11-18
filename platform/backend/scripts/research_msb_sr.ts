@@ -10,7 +10,8 @@
  * (fixed %, daily pivots, whichever is nearer) × 7 stops. Writes
  * all_settings.csv and leaderboard.json. `--grid support` instead buys the
  * validated support test itself: support timeframes × earlier tests needed ×
- * confirmation on the test candle × target type × 4 stops. (totals and per coin, both periods).
+ * confirmation on the test candle × target type × 4 stops. `--grid strong`
+ * repeats that for 4h-only supports and for supports with 3 earlier tests. (totals and per coin, both periods).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -55,6 +56,16 @@ const SUPPORT_SIGNAL_DIMS = {
   support_tfs: [["15m+1h+4h", { entry_type: "support", sr_use_15m: true }], ["1h+4h", { entry_type: "support", sr_use_15m: false }]],
   support_tests: [["1 earlier test", { sr_min_prior_tests: 1 }], ["2 earlier tests", { sr_min_prior_tests: 2 }]],
 } as const;
+/** `--grid strong`: stricter supports only (4h only, or 3 earlier tests). */
+const STRONG_SIGNAL_DIMS = {
+  support_tfs: [
+    ["1h+4h", { entry_type: "support", sr_use_15m: false, sr_use_1h: true, sr_use_4h: true }],
+    ["4h only", { entry_type: "support", sr_use_15m: false, sr_use_1h: false, sr_use_4h: true }],
+  ],
+  support_tests: [["2 earlier tests", { sr_min_prior_tests: 2 }], ["3 earlier tests", { sr_min_prior_tests: 3 }]],
+} as const;
+/** Combinations `--grid support` already covered. */
+const STRONG_SKIP = (d: Record<string, string>) => d.support_tfs === "1h+4h" && d.support_tests === "2 earlier tests";
 const SUPPORT_RUN_DIMS = {
   confirm: [["no confirmation", { support_confirm: "none" }], ["green candle", { support_confirm: "bullish" }], ["close above VWAP", { support_confirm: "vwap" }]],
   tp: MSB_RUN_DIMS.tp,
@@ -92,10 +103,10 @@ async function main(): Promise<void> {
   const ticks = await tickSizes(coins).catch(() => new Map<string, number>());
 
   const grid = arg("grid") ?? "msb";
-  if (grid !== "msb" && grid !== "support") throw new Error("--grid must be msb or support");
-  const SIGNAL_DIMS = grid === "msb" ? MSB_SIGNAL_DIMS : SUPPORT_SIGNAL_DIMS;
+  if (grid !== "msb" && grid !== "support" && grid !== "strong") throw new Error("--grid must be msb, support or strong");
+  const SIGNAL_DIMS = grid === "msb" ? MSB_SIGNAL_DIMS : grid === "support" ? SUPPORT_SIGNAL_DIMS : STRONG_SIGNAL_DIMS;
   const RUN_DIMS = grid === "msb" ? MSB_RUN_DIMS : SUPPORT_RUN_DIMS;
-  const signalSets = product(SIGNAL_DIMS as never);
+  const signalSets = product(SIGNAL_DIMS as never).filter((c) => grid !== "strong" || !STRONG_SKIP(c.dims));
   const runSets = product(RUN_DIMS as never);
   const settingKey = (s: Choice, r: Choice) => JSON.stringify({ ...s.dims, ...r.dims });
 
