@@ -1,16 +1,16 @@
-# Graph Report - my-tradingview-clone  (2026-11-17)
+# Graph Report - my-tradingview-clone  (2026-11-19)
 
 ## Corpus Check
-- 1303 files · ~2,748,144 words
+- 1303 files · ~2,748,752 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 11787 nodes · 32195 edges · 490 communities (380 shown, 110 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 737 edges (avg confidence: 0.75)
+- 11789 nodes · 32200 edges · 492 communities (382 shown, 110 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 735 edges (avg confidence: 0.75)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `04436cab`
+- Built from commit: `3166d324`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -70,7 +70,6 @@
 - Graphify Query Interface
 - Platform Handoff Rules
 - Initial Database Schema
-- Autotuner Leaderboard
 - Pine Parameter Mapping
 - Live Alert Architecture Docs
 - Pine Input Parameter Docs
@@ -452,8 +451,11 @@
 - repositories/journal.ts
 - marketFeed.test.ts
 - manualSellPosition.test.tsx
+- packageSchedulerDb.test.ts
 - repositories/tradingOverlays.ts
+- sessionGatePathDb.test.ts
 - MSB + 4h Supertrend: wider stops, 25 coins
+- journalManualDisabled.test.ts
 - providerFailureCopy.test.tsx
 - MSB + 4h Supertrend backtest
 - MSB + 4h Supertrend backtest
@@ -476,7 +478,6 @@
 - MSB + 4h Supertrend backtest
 - MSB + 4h Supertrend backtest
 - price
-- AxisChartLike
 - ShariahRequestError
 
 ## God Nodes (most connected - your core abstractions)
@@ -485,7 +486,7 @@
 3. `TvWorkspace()` - 140 edges
 4. `resetBrowser()` - 139 edges
 5. `closeBrowser()` - 129 edges
-6. `CandleChart()` - 116 edges
+6. `CandleChart()` - 115 edges
 7. `server` - 109 edges
 8. `render()` - 105 edges
 9. `Resolution` - 95 edges
@@ -511,83 +512,83 @@
 - **SR+Trend v5 long entry flow** — sr_trend_v5_claude_briefing_manual_mtf_pivot_sr, sr_trend_v5_claude_briefing_manual_retest_latch, sr_trend_v5_claude_briefing_manual_filtlong, sr_trend_v5_claude_briefing_manual_touchpathlong, sr_trend_v5_claude_briefing_manual_calclongtp [EXTRACTED 1.00]
 - **AWS Three-Layer Production Topology (app / isolated compute / private RDS)** — platform_deployment_aws_readme_three_layer_deployment, platform_deployment_aws_cloudformation_appinstance, platform_deployment_aws_cloudformation_computeinstance, platform_deployment_aws_cloudformation_database, platform_deployment_aws_compose_app_backend_service, platform_deployment_aws_compose_compute_ma1y15_service [EXTRACTED 1.00]
 
-## Communities (490 total, 110 thin omitted)
+## Communities (492 total, 110 thin omitted)
 
 ### Community 0 - "TradingView UI Automation"
 Cohesion: 0.11
 Nodes (19): devDependencies, eslint, @eslint/js, tsx, @types/node, @types/pg, @types/qrcode, @types/ws (+11 more)
 
 ### Community 1 - "Optimizer Config Apply"
-Cohesion: 0.03
-Nodes (60): ANCHORS, autoFibStudy, LEVEL_STUDIES, PIVOT_LEVEL_NAMES, PIVOT_TIMEFRAMES, pivotPeriodFor(), pivotPointsStudy, previousPeriodStudy (+52 more)
+Cohesion: 0.04
+Nodes (43): autoFib, Bands, Bars, buildZones(), cross(), crossover(), crossunder(), enteredZone() (+35 more)
 
 ### Community 2 - "Live Signal Evaluation"
-Cohesion: 0.04
-Nodes (112): main(), breakEvenExit(), isNetWin(), LIVE_COMMISSION_PCT_PER_SIDE, netPnlPct(), roundTripCostFraction(), evaluateBar(), LiveDecision (+104 more)
+Cohesion: 0.03
+Nodes (144): arg(), CoinResult, fmt(), main(), getJson(), Kline, klines(), sleep() (+136 more)
 
 ### Community 3 - "Autotuner Search Drivers"
 Cohesion: 0.03
-Nodes (134): intent(), AccountsView(), BalanceCell(), Dialog, usd(), BotDetailView(), Dialog, FIELD_NAMES (+126 more)
+Nodes (174): AccountsView(), BalanceCell(), Dialog, usd(), BotDetailView(), Dialog, FIELD_NAMES, Created (+166 more)
 
 ### Community 4 - "Coin Universe Management"
 Cohesion: 0.09
 Nodes (23): AppInstance (EC2), AppSecurityGroup, ComputeSecurityGroup (no inbound), AL2023 curl-minimal Conflict Workaround, Database (RDS PostgreSQL 16, encrypted), DbSecurityGroup, SRTrend CloudFormation Stack, App Compose: backend service (+15 more)
 
 ### Community 5 - "MA+R:R Signal Indicators"
-Cohesion: 0.05
-Nodes (54): adxLabel(), AlertCondition, bollingerLabel(), describeCondition(), evaluateCondition(), fibLabel(), filtersPass(), gated() (+46 more)
+Cohesion: 0.07
+Nodes (39): adxLabel(), bollingerLabel(), describeCondition(), fibLabel(), liquidityLabel(), macdLabel(), msbLabel(), msbTuning() (+31 more)
 
 ### Community 6 - "Pine Interpreter Core"
 Cohesion: 0.04
-Nodes (42): DrawnOutput, BreakSignal, ContinueSignal, DEFAULT_COLORS, defaultFieldValue(), inferKind(), LIMITS, NAMED_COLORS (+34 more)
+Nodes (42): DrawnOutput, BreakSignal, ContinueSignal, DEFAULT_COLORS, defaultFieldValue(), inferKind(), last(), LIMITS (+34 more)
 
 ### Community 7 - "Chart Drawing Tools"
 Cohesion: 0.03
-Nodes (125): addPx(), barsPatternSource(), dashPattern(), distToDrawing(), Drag, DrawingCanvas(), drawOne(), extendedEnds() (+117 more)
+Nodes (129): useAsk(), addPx(), barsPatternSource(), dashPattern(), distToDrawing(), Drag, DrawingCanvas(), drawOne() (+121 more)
 
 ### Community 8 - "Optimizer & Backtest UI"
-Cohesion: 0.07
-Nodes (52): CASES, END, main(), Mod, START, LayoutBody, layoutRoutes(), storedLayoutSymbol() (+44 more)
+Cohesion: 0.08
+Nodes (49): Mod, LayoutBody, layoutRoutes(), ActiveDeployment, FeedNeed, stressProvenance, createDeployment(), DbDeployment (+41 more)
 
 ### Community 9 - "Frontend Dependencies"
 Cohesion: 0.22
 Nodes (8): name, postcss, overrides, baseline-browser-mapping, nanoid, next, private, version
 
 ### Community 10 - "Backtest Records & TV Diff"
-Cohesion: 0.04
-Nodes (112): arg(), CoinResult, fmt(), main(), main(), parseCsv(), parseJson(), TvTrade (+104 more)
+Cohesion: 0.03
+Nodes (92): CASES, END, START, allEntriesSkippedReason(), BacktestOutput, BacktestSegments, computeSegments(), executeBacktest() (+84 more)
 
 ### Community 11 - "Python Feature Bank"
-Cohesion: 0.05
-Nodes (87): SecondFactor, tooManyGuesses(), adminAccount(), authenticate(), authRoutes(), checkPassword(), claimState(), cleanDisplayName() (+79 more)
+Cohesion: 0.06
+Nodes (71): adminAccount(), authenticate(), authRoutes(), checkPassword(), claimState(), cleanDisplayName(), DUMMY_HASH, finishProviderSignIn() (+63 more)
 
 ### Community 12 - "Historical Data Backfill"
-Cohesion: 0.03
-Nodes (112): COINS, main(), PLAN, refreshTail(), START, TAIL_ONLY, targetArg, clampForAccount() (+104 more)
+Cohesion: 0.02
+Nodes (147): COINS, main(), COINS, main(), PLAN, refreshTail(), START, TAIL_ONLY (+139 more)
 
 ### Community 13 - "Broker Fill Model"
-Cohesion: 0.05
-Nodes (30): Broker, BrokerOptions, Bars, RunResult, RunResult, RunOptions, acquire(), crashOutcome() (+22 more)
+Cohesion: 0.14
+Nodes (16): acquire(), crashOutcome(), MAX_CONCURRENT, MAX_HEAP_MB, MAX_QUEUED, PineBusyError, PineRunOutcome, pineWorkerEntry() (+8 more)
 
 ### Community 14 - "Backtest Detail & Chart"
 Cohesion: 0.05
-Nodes (91): RFC-4180, BacktestDetailView(), FailedRun(), BacktestsView(), STATUSES, BacktestForm(), isoDaysAgo(), CompareRuns() (+83 more)
+Nodes (79): RFC-4180, BacktestDetailView(), FailedRun(), BacktestsView(), STATUSES, CompareRuns(), Metrics(), RunSettings() (+71 more)
 
 ### Community 15 - "Deployment Apply Scripts"
-Cohesion: 0.06
-Nodes (40): main(), resolve(), main(), resolveByOrig(), main(), rankedResult(), resultAtLine(), ResultRecord (+32 more)
+Cohesion: 0.05
+Nodes (62): main(), resolve(), main(), resolveByOrig(), main(), main(), parseCsv(), parseJson() (+54 more)
 
 ### Community 16 - "Pine Lexer & Parser"
 Cohesion: 0.18
 Nodes (4): Token, Parser, QUALIFIERS, TYPE_KEYWORDS
 
 ### Community 17 - "Optimizer Eval Workers"
-Cohesion: 0.03
-Nodes (130): FavoriteIndicatorsMenu(), countsIn(), resolutionsForRanges(), visibilityRanges, IndicatorBrowser(), NativeRow(), NativeStudySettings(), NativeStudySettingsProps (+122 more)
+Cohesion: 0.04
+Nodes (113): Highlight(), IndicatorBrowser(), Kind, KINDS, Library, matchPositions(), NativeStudySettings(), NativeStudySettingsProps (+105 more)
 
 ### Community 18 - "Alert Dispatch"
-Cohesion: 0.04
-Nodes (72): buildPayload(), BuiltAlert, customDedupeKey(), deliver(), deliveryAdvancesState(), deliveryPlacedOrder(), DeliveryResult, mintShariahNonce() (+64 more)
+Cohesion: 0.03
+Nodes (89): buildPayload(), BuiltAlert, customDedupeKey(), deliver(), deliveryAdvancesState(), deliveryPlacedOrder(), DeliveryResult, mintShariahNonce() (+81 more)
 
 ### Community 19 - "Frontend TypeScript Config"
 Cohesion: 0.07
@@ -595,75 +596,75 @@ Nodes (27): compilerOptions, allowJs, esModuleInterop, incremental, isolatedModu
 
 ### Community 20 - "Chart Workspace Page"
 Cohesion: 0.03
-Nodes (136): endOfTodayISO(), NO_MARKERS, NO_PRICE_LINES, NO_TRADES, openingPanel(), optimizerRange(), Panel, PANELS (+128 more)
+Nodes (152): endOfTodayISO(), NO_MARKERS, NO_PRICE_LINES, NO_TRADES, openingPanel(), optimizerRange(), Panel, PANELS (+144 more)
 
 ### Community 21 - "MORPHO Optimization Script"
-Cohesion: 0.04
-Nodes (78): resetPaneRows(), EditListener, Listener, resetManualTradingPollingCapability(), resetMaAlertOptionsCache(), resetInstrumentStatsCache(), resetVolumeProfileRefinementCache(), hoverPlot() (+70 more)
+Cohesion: 0.02
+Nodes (186): document(), candleHistory, resetPaneRows(), DrawingStore, EditListener, Listener, resetManualTradingPollingCapability(), resetMaAlertOptionsCache() (+178 more)
 
 ### Community 22 - "Symbol & Candle Repositories"
-Cohesion: 0.07
-Nodes (39): CandleCompleteness, canonicalVenue(), compact(), marketCatalogRoutes(), registerMarketCatalogRoutes(), resolutionMs(), resolveCanonical(), safeError() (+31 more)
+Cohesion: 0.06
+Nodes (54): CandleCompleteness, canonicalVenue(), compact(), marketCatalogRoutes(), marketCatalogRoutesFor(), providerResolutionPlan, registerMarketCatalogRoutes(), resolutionMs() (+46 more)
 
 ### Community 23 - "Deployment Config Apply"
 Cohesion: 0.07
-Nodes (45): query(), markDelivery(), forgetBotWebhookSecret(), linkDeploymentToBot(), LinkedDeployment, LinkOutcome, storeBotWebhookSecret(), StoredSecretStatus (+37 more)
+Nodes (36): noteSignIn(), requestAddress(), watchlistRoutes(), query(), enableTotp(), recordLogin(), recordTotpStep(), deleteDeployment() (+28 more)
 
 ### Community 24 - "One-Year 15m GA Optimizer"
 Cohesion: 0.03
-Nodes (80): setCommandPollingForTests(), setNavigateForTests(), setBotPollMsForTests(), BotControlStatus, OpsStatus, ADMIN_ONLY_HREFS, cancelReadRetry(), fetchSession() (+72 more)
+Nodes (87): setCommandPollingForTests(), navigate(), setNavigateForTests(), OpsStatusBotControl, cancelReadRetry(), listeners, READ_RETRY_DELAYS_MS, resetSessionForTests() (+79 more)
 
 ### Community 25 - "One-Year 1h GA Optimizer"
 Cohesion: 0.08
 Nodes (51): integer(), JournalQuery, journalRoutes(), manualAccounts(), manualEvidence(), ManualRead, ManualState, ParsedJournalQuery (+43 more)
 
 ### Community 26 - "SRTrend 1h GA Optimizer"
-Cohesion: 0.05
-Nodes (63): PushMessage, PushResult, BotFeedSupport, botNotificationRoutes(), anyAdminOptedIn(), BotExecutionEvent, botSupportsFeed(), capabilityCache (+55 more)
+Cohesion: 0.09
+Nodes (38): PushMessage, PushResult, BotFeedSupport, botNotificationRoutes(), anyAdminOptedIn(), BotExecutionEvent, botSupportsFeed(), capabilityCache (+30 more)
 
 ### Community 27 - "Optuna Optimization"
 Cohesion: 0.08
-Nodes (56): AlertFilters, conditionFromRow(), filtersFromRow(), gateError(), parseStoredFilters(), parseStoredGate(), isLength(), isMultiplier() (+48 more)
+Nodes (54): AlertFilters, conditionFromRow(), filterError(), filtersFromRow(), gateError(), parseStoredFilters(), parseStoredGate(), validateCondition() (+46 more)
 
 ### Community 28 - "Frontend API & Modals"
-Cohesion: 0.07
-Nodes (36): BotPanel(), confirmedOps(), DELIVERY_STYLE, FEED_STYLE, HEALTH_STYLE, MODE_STYLE, OPS_STEP_UP_CODES, RiskLimitEditor() (+28 more)
+Cohesion: 0.06
+Nodes (61): AlertEditor(), IntInput(), intOf(), MA_TYPES, numOf(), AlertFiltersField(), GateFields(), gateName() (+53 more)
 
 ### Community 29 - "Pine Interpreter Execution"
-Cohesion: 0.13
-Nodes (9): last(), looseEq(), memberPath(), pineColor(), PineInterpreter, Series, toStr(), Expr (+1 more)
+Cohesion: 0.12
+Nodes (8): looseEq(), memberPath(), pineColor(), PineInterpreter, Series, toStr(), Expr, Stmt
 
 ### Community 30 - "Pine Series & Scoping"
-Cohesion: 0.07
-Nodes (34): stateAfterPlan(), DEFAULT_DEPENDENCIES, feedKey(), MaAlertRunner, srTouchResolver(), toSpec(), key(), adx (+26 more)
+Cohesion: 0.08
+Nodes (42): canonicalOpenTime(), isRenkoBrick(), canMovePane(), clampPaneHeight(), EMPTY_PANE_LAYOUT, isPaneCollapsed(), isPaneMaximized(), movePane() (+34 more)
 
 ### Community 31 - "Chart Layout Persistence"
-Cohesion: 0.12
-Nodes (26): IndicatorRowKind, LEVEL_ROWS, MaLook, MaRow(), OSCILLATOR_ROWS, TREND_ROWS, buildMaOverlays(), COLOR_BY_LENGTH (+18 more)
+Cohesion: 0.07
+Nodes (53): IndicatorRowKind, LEVEL_ROWS, MaLook, MaPanel(), MaRow(), OSCILLATOR_ROWS, TREND_ROWS, adxLabel() (+45 more)
 
 ### Community 32 - "Python Binance Data"
-Cohesion: 0.04
-Nodes (100): accumulationDistribution(), addSeries(), anchoredVwap(), anchoredVwapDeviation(), aroon, awesomeOscillator(), Bands, beta() (+92 more)
+Cohesion: 0.03
+Nodes (138): buildAllMas(), AlertReplayFrame, DEFAULT_DEPENDENCIES, feedKey(), MaAlertRunner, srTouchResolver(), toSpec(), accumulationDistribution() (+130 more)
 
 ### Community 33 - "Pine Builtin Dispatch"
-Cohesion: 0.05
-Nodes (103): addMainSeries(), advanceTransform(), applyColumnBase(), CandleChart(), ChartFeedState, crosshairIntervalMs(), defaultPaneHeight(), FEED_BADGE (+95 more)
+Cohesion: 0.07
+Nodes (65): advanceTransform(), alphaColor(), applyColumnBase(), areaDatum(), CandleChart(), ChartFeedState, crosshairIntervalMs(), customBarDatum() (+57 more)
 
 ### Community 34 - "Local Backtester Docs"
-Cohesion: 0.03
-Nodes (128): AlertArmedField(), AlertEvaluatorNotice(), AlertEditor(), IntInput(), intOf(), MA_TYPES, numOf(), AlertFiltersField() (+120 more)
+Cohesion: 0.05
+Nodes (72): RiskLimitEditor(), AlertArmedField(), AlertEvaluatorNotice(), AlertFilterState, emptyFilters(), filterRequest(), filterRequestForEdit(), AlertNoteField() (+64 more)
 
 ### Community 35 - "Optimizer Result Viewers"
 Cohesion: 0.04
-Nodes (80): ContextMenu(), ContextMenuProps, GLYPH_PATHS, roleOf(), CHART_TIME_ZONES, focusableIndices(), initialMenuCursor(), isSeparator() (+72 more)
+Nodes (77): ContextMenu(), ContextMenuProps, GLYPH_PATHS, roleOf(), focusableIndices(), initialMenuCursor(), isSeparator(), isSwatches() (+69 more)
 
 ### Community 36 - "Binance WebSocket Feed"
-Cohesion: 0.11
-Nodes (21): csv(), flag(), iso(), main(), parseInstant(), parseInterval(), resolveTargets(), ROLLING_PLAN (+13 more)
+Cohesion: 0.14
+Nodes (23): csv(), flag(), iso(), main(), parseInstant(), parseInterval(), resolveTargets(), ROLLING_PLAN (+15 more)
 
 ### Community 37 - "Deployment & Strategy Types"
-Cohesion: 0.04
-Nodes (80): BAR_COUNTS, buildAllMas(), fixture(), MA_LENGTHS, main(), measure(), Measurement, Row (+72 more)
+Cohesion: 0.05
+Nodes (48): BAR_COUNTS, fixture(), MA_LENGTHS, main(), measure(), Measurement, Row, timeIt() (+40 more)
 
 ### Community 38 - "Backend TypeScript Config"
 Cohesion: 0.11
@@ -671,59 +672,59 @@ Nodes (17): compilerOptions, declaration, esModuleInterop, lib, module, moduleRe
 
 ### Community 39 - "Optuna V8 Optimization"
 Cohesion: 0.05
-Nodes (56): asPlatformError(), botTradesPath(), botViewRoutes(), positiveInt(), send(), asStringArray(), isDigits(), Operator (+48 more)
+Nodes (59): asPlatformError(), botTradesPath(), botViewRoutes(), positiveInt(), send(), assertNotHalted(), assertPositionFullShape(), bodyRecord() (+51 more)
 
 ### Community 40 - "Pine Strategy Mechanics"
-Cohesion: 0.03
-Nodes (73): document(), candleHistory, saveWorkspace(), eachNumberBoxKeepsFocus(), TF, click(), row(), collapse() (+65 more)
+Cohesion: 0.18
+Nodes (10): chartsIn(), ChartView, chartViews(), Fiber, isChart(), pricePlotRange(), priceView(), rootFiber() (+2 more)
 
 ### Community 41 - "Base Optimization Script"
-Cohesion: 0.07
-Nodes (57): AlertsPage(), FrequencyField(), ORDER, MaPanel(), editsInPriceDialog(), leavesFilteredView(), ALERT_STATUS_FILTERS, ALERT_TYPE_FILTERS (+49 more)
+Cohesion: 0.15
+Nodes (27): AlertsPage(), editsInPriceDialog(), leavesFilteredView(), ALERT_STATUS_FILTERS, ALERT_TYPE_FILTERS, AlertFilters, AlertStatusFilter, AlertTimeframeFilter (+19 more)
 
 ### Community 42 - "Frontend Layout Store"
-Cohesion: 0.15
-Nodes (20): canRemember(), forget(), remember(), storage(), Store, createLayout(), deleteLayout(), forgetLayoutRecent() (+12 more)
+Cohesion: 0.10
+Nodes (36): bottomKey(), BottomTab, ChartBottomPanel(), shownTab(), storedHeight(), storedTab(), TABS, tradingStateFreshness (+28 more)
 
 ### Community 43 - "Optimizer Results API"
 Cohesion: 0.07
-Nodes (46): atTradeFloor(), baseParams(), BestRec, fullParams(), loadConfig(), minTradesFloor(), notFound(), OptConfig (+38 more)
+Nodes (51): main(), rankedResult(), resultAtLine(), ResultRecord, atTradeFloor(), baseParams(), BestRec, fullParams() (+43 more)
 
 ### Community 44 - "Pine Lexer Tokens"
-Cohesion: 0.02
-Nodes (107): dateOnly(), ENVIRONMENT_LABEL, ENVIRONMENT_MEANING, ENVIRONMENT_STYLE, JournalView(), notCountedAsReal(), rowsIn(), sourceStyle (+99 more)
+Cohesion: 0.04
+Nodes (64): CLASS_LABELS, ID_LABELS, QUANTITY_LABELS, TradeOrderTimeline(), ADMIN_ONLY_API, AdminAuditEntry, AdminPackage, BotArchivedFilter (+56 more)
 
 ### Community 45 - "SRTrend Eval Worker"
 Cohesion: 0.06
-Nodes (65): BatchReviewCard(), buyPermissionLine(), failed(), LIFECYCLE_NOTE, nowIso(), PACK_SIZES, PageFailure, PreviewRow() (+57 more)
+Nodes (64): BatchReviewCard(), buyPermissionLine(), failed(), LIFECYCLE_NOTE, nowIso(), PACK_SIZES, PageFailure, PreviewRow() (+56 more)
 
 ### Community 46 - "Live Deployment Runner"
 Cohesion: 0.05
 Nodes (81): auditTwoFactor(), Answer, archiveSpec(), auditOutcomeOf(), bodyOf(), BotCommandKind, botControlRoutes(), botControlTimeouts() (+73 more)
 
 ### Community 47 - "Pine Editor UI"
-Cohesion: 0.15
-Nodes (26): tradePanelHref(), closedReasonLabel(), fmtDuration(), formatPair(), pairsPreview(), PARTIAL_PRESETS, partialPreview, tradesCap() (+18 more)
+Cohesion: 0.12
+Nodes (32): calcHistoryStats(), CapabilityState, CLOSED_REASONS, closedReasonLabel(), fmtDuration(), formatPair(), HistoryStats, pairsPreview() (+24 more)
 
 ### Community 48 - "Server Bootstrap & Config"
 Cohesion: 0.05
-Nodes (49): operationsRoutes(), RunnerStatusDeps, DELIVERY_STATES, DeliveryHealth, DeliveryRow, DeliveryState, DeliveryStatus, summariseDelivery() (+41 more)
+Nodes (56): DEFAULT_RUNNER_STATUS_DEPS, FeedIntegrityStatusInput, formatAlertRunnerStatus(), formatFeedIntegrityStatus(), operationsRoutes(), OperatorCommandKind, readRiskLimitPatch(), RiskLimitPatch (+48 more)
 
 ### Community 49 - "Strategy Config API"
-Cohesion: 0.02
-Nodes (64): base, ownUrl, prepare(), Res, USER_FOREIGN_KEYS, base, ownUrl, prepare() (+56 more)
+Cohesion: 0.12
+Nodes (13): base, ownUrl, prepare(), base, ownUrl, prepare(), base, ownUrl (+5 more)
 
 ### Community 50 - "Live Alerts UI"
-Cohesion: 0.05
-Nodes (68): AutomationsView(), AlertFeed(), AskApi, AskContext, ConfirmRequest, Pending, PromptRequest, DeploymentForm() (+60 more)
+Cohesion: 0.10
+Nodes (38): AutomationsView(), AlertFeed(), DeploymentStatusBadge(), RunnerOffRowNote(), StaleNotice(), AlertsPanel(), EditAlertModal(), StatusBadge() (+30 more)
 
 ### Community 51 - "Graphify Export Targets"
 Cohesion: 0.33
 Nodes (7): graphify add URL ingest, Self-composed Whisper domain hint, Whisper video/audio transcription, Graph diff after update, Incremental --update flow, God nodes, Manifest stamping for incremental runs
 
 ### Community 52 - "Graphify Query Interface"
-Cohesion: 0.29
-Nodes (7): graphify MCP stdio server, graphify explain node explanation, Inline NetworkX traversal fallback, graphify path shortest-path lookup, Token budget cap on traversal output, BFS and DFS traversal modes, Python interpreter resolution
+Cohesion: 0.20
+Nodes (10): graphify MCP stdio server, graphify explain node explanation, Inline NetworkX traversal fallback, graphify path shortest-path lookup, Constrained query expansion, Token budget cap on traversal output, BFS and DFS traversal modes, Cumulative token cost tracker (+2 more)
 
 ### Community 53 - "Platform Handoff Rules"
 Cohesion: 0.06
@@ -733,17 +734,13 @@ Nodes (45): Alert dispatcher, AWS production deployment, Backtest baseline setti
 Cohesion: 0.49
 Nodes (9): alerts, backtest_trades, backtests, candles, deployments, executions, strategies, strategy_configs (+1 more)
 
-### Community 55 - "Autotuner Leaderboard"
-Cohesion: 0.03
-Nodes (35): AskProvider(), openAccount(), USER, click(), openSecurity(), text(), USER, GATES (+27 more)
-
 ### Community 56 - "Pine Parameter Mapping"
-Cohesion: 0.07
-Nodes (77): ASSET_MARKS, FilterMenu, FilterOption, SymbolResultLine(), SymbolSearch(), SymbolSearchMode, TITLES, keyOf() (+69 more)
+Cohesion: 0.06
+Nodes (84): ASSET_MARKS, FilterMenu, FilterOption, SymbolResultLine(), SymbolSearch(), SymbolSearchMode, TITLES, keyOf() (+76 more)
 
 ### Community 57 - "Live Alert Architecture Docs"
-Cohesion: 0.09
-Nodes (31): ADX / DI — §4.5, ported from the Pine v6 built-in in the reference file.      di, clean(), InsufficientData, jsonable(), Any, DataFrame, ValueError, Shared contract for indicator modules.  Every module exposes exactly one entry p (+23 more)
+Cohesion: 0.05
+Nodes (69): ModuleType, compute(), DataFrame, ADX / DI — §4.5, ported from the Pine v6 built-in in the reference file.      di, clean(), InsufficientData, jsonable(), Any (+61 more)
 
 ### Community 59 - "Pine Script Repository"
 Cohesion: 0.31
@@ -758,16 +755,16 @@ Cohesion: 0.14
 Nodes (28): automatedBotEvidenceIntents(), manualOrderFromEvidence(), ManualStateEvidence, parseTimelineLimit(), tradingTimelineRoutes(), OrderIntent, BotEvidenceClass, evidenceEvent() (+20 more)
 
 ### Community 62 - "Optimization Result Docs"
-Cohesion: 0.05
-Nodes (66): benchmarkCoverage(), BenchmarkResolution, DiscoveryBody, METHODS, prepareDiscovery(), resolveBenchmark(), stressRoutes(), tradedBuyAndHold() (+58 more)
+Cohesion: 0.04
+Nodes (104): deleteRefusal(), engineCurrency, fingerprintCorrections(), KNOWN, storedSettingsProblem(), withReadTruth(), BACKTEST_LIMITS, finite() (+96 more)
 
 ### Community 63 - "OHLC Download Script"
-Cohesion: 0.04
-Nodes (68): aligned_indicator_frames(), assess_provenance(), _bars_since(), calibrate(), calibration_fingerprint(), calibration_provenance(), Decile, Label (+60 more)
+Cohesion: 0.05
+Nodes (67): aligned_indicator_frames(), assess_provenance(), _bars_since(), calibrate(), calibration_fingerprint(), calibration_provenance(), Decile, Label (+59 more)
 
 ### Community 64 - "Alert Records"
-Cohesion: 0.07
-Nodes (72): _anchor_payload(), _boundary_payload(), Candidate, catalog(), _channels(), _close(), compute(), _cups() (+64 more)
+Cohesion: 0.09
+Nodes (62): _anchor_payload(), _boundary_payload(), Candidate, catalog(), _channels(), _close(), compute(), _cups() (+54 more)
 
 ### Community 65 - "SR Pivot Engine Docs"
 Cohesion: 0.06
@@ -782,44 +779,44 @@ Cohesion: 0.33
 Nodes (7): Agent-crawlable wiki export, Native CLAUDE.md integration, --cluster-only reclustering, Community labeling, Fast path: answer from existing graph, Graphify project usage rules, Query-first rule for codebase questions
 
 ### Community 68 - "Retest Precompute Cache"
-Cohesion: 0.11
-Nodes (30): COLUMN_DATA, COLUMN_LABEL, COLUMN_SORT, COLUMN_WIDTH, GROUP_LABEL, groupOf(), NamedWatchlist, sentenceCase() (+22 more)
+Cohesion: 0.06
+Nodes (67): PaneLegend(), PaneLegendProps, COLUMN_DATA, COLUMN_LABEL, COLUMN_SORT, COLUMN_WIDTH, GROUP_LABEL, groupOf() (+59 more)
 
 ### Community 69 - "App Shell & Navigation"
-Cohesion: 0.09
-Nodes (31): metadata, viewport, NotFound(), BARE_ROUTES, LiveDataChip(), Nav(), PageFrame(), RAIL (+23 more)
+Cohesion: 0.05
+Nodes (42): LAYER_TITLES, metadata, QUICK_START, SectionLayer, SECTIONS, SectionSpec, metadata, viewport (+34 more)
 
 ### Community 70 - "Graphify Watch & AST"
 Cohesion: 0.21
 Nodes (13): Graphify slash-command trigger, Watcher debounce window, --watch folder watcher, FalkorDB export, Neo4j Cypher export, Token reduction benchmark, Node ID format rule, Post-commit auto-rebuild hook (+5 more)
 
 ### Community 71 - "Graphify Merge Semantics"
-Cohesion: 0.33
-Nodes (6): Verbatim source_file rule, GitHub repo clone, Cross-repo graph merge, Monorepo per-subfolder extract, build_merge replace-on-re-extract, prune_sources deletion pruning
+Cohesion: 0.22
+Nodes (9): Verbatim source_file rule, GitHub repo clone, Cross-repo graph merge, Monorepo per-subfolder extract, build_merge replace-on-re-extract, prune_sources deletion pruning, Directed graph mode, Graph health check gate (+1 more)
 
 ### Community 72 - "Graphify Quality Gates"
-Cohesion: 0.33
-Nodes (6): Constrained query expansion, Cumulative token cost tracker, Directed graph mode, Graph health check gate, Honesty rules, AST + semantic merge (Part C)
+Cohesion: 0.11
+Nodes (40): AssetStateRow, EvidenceRow, getAssetByBaseSymbol(), getAssetById(), listActiveByEffectiveStatus(), listActiveUniverse(), listAllAssets(), listMaintenanceCandidates() (+32 more)
 
 ### Community 73 - "Remote Config Apply"
 Cohesion: 0.33
 Nodes (5): DRY, FRESH, manifest, pool, report
 
 ### Community 74 - "Optimization Design Principles"
-Cohesion: 0.05
-Nodes (50): ServerLayout, sourceBarsNeeded(), extraRoutes(), fixture, intervals, SCANNER_SYMBOLS, SCANNER_TIMEFRAMES, scannerRow() (+42 more)
+Cohesion: 0.06
+Nodes (34): ServerLayout, extraRoutes(), fixture, intervals, SCANNER_SYMBOLS, SCANNER_TIMEFRAMES, scannerRow(), scannerSnapshot() (+26 more)
 
 ### Community 75 - "Binance Spot Demo"
 Cohesion: 0.04
-Nodes (84): CommandPalette(), readFavourites(), altBinding(), DrawingToolbar(), FAVOURITES_BAR_HOME, GroupDef, GROUPS, HideScope (+76 more)
+Nodes (75): CommandPalette(), readFavourites(), altBinding(), DrawingToolbar(), FAVOURITES_BAR_HOME, GroupDef, GROUPS, HideScope (+67 more)
 
 ### Community 76 - "CCXT Data Download"
 Cohesion: 0.06
-Nodes (51): doc(), ChartToolbar(), ChartToolbarProps, ClusterProps, CompareButton(), ContextActions(), ctl(), EditHistory() (+43 more)
+Nodes (54): doc(), ChartToolbar(), ChartToolbarProps, ClusterProps, CompareButton(), ContextActions(), ctl(), EditHistory() (+46 more)
 
 ### Community 77 - "Coin Pine Input Presets"
-Cohesion: 0.05
-Nodes (82): duration(), JournalItem(), money(), SummaryCard(), day(), DiscoveryLine(), INTEGRITY_SKIN, IntegrityNotice() (+74 more)
+Cohesion: 0.06
+Nodes (69): duration(), JournalItem(), money(), SummaryCard(), day(), DiscoveryLine(), INTEGRITY_SKIN, IntegrityNotice() (+61 more)
 
 ### Community 78 - "One-Hour Config Replace"
 Cohesion: 0.14
@@ -830,16 +827,16 @@ Cohesion: 0.50
 Nodes (3): AppKit, Foundation, Vision
 
 ### Community 80 - "Exit Gating Docs"
-Cohesion: 0.06
-Nodes (60): alertRequestFromRow(), COMMON_EDITABLE_FIELDS, EDITABLE_CONDITION_FIELDS, GATE_FIELDS, INTERNAL_ALERT_FIELDS, mergeConditionRequest(), REFERENCE_COLUMNS, referenceChanged() (+52 more)
+Cohesion: 0.05
+Nodes (62): alertRequestFromRow(), COMMON_EDITABLE_FIELDS, EDITABLE_CONDITION_FIELDS, GATE_FIELDS, INTERNAL_ALERT_FIELDS, mergeConditionRequest(), REFERENCE_COLUMNS, referenceChanged() (+54 more)
 
 ### Community 81 - "Optimizer Dashboard Export"
-Cohesion: 0.10
-Nodes (28): getJson(), Kline, klines(), sleep(), tickSizes(), Agg, arg(), blank() (+20 more)
+Cohesion: 0.08
+Nodes (24): asStringArray(), isDigits(), resolveOperator(), shariahRoutes(), addEvidence(), getLatestSnapshotMeta(), getSnapshot(), listEvidence() (+16 more)
 
 ### Community 82 - "Parity Spec Builder"
-Cohesion: 0.14
-Nodes (17): cooldownElapsed(), decideFire(), describeFrequency(), explainFrequency(), FireDecision, FireState, initialFireState(), isBarCloseOnly() (+9 more)
+Cohesion: 0.07
+Nodes (43): AlertCondition, evaluateCondition(), requiredSeries(), Sample, Side, SrTouchGate, acceptsIntrabarSample(), AlertFrequency (+35 more)
 
 ### Community 83 - "AWS Migration Safety"
 Cohesion: 0.67
@@ -850,8 +847,8 @@ Cohesion: 0.67
 Nodes (3): Five-Stage Build Plan (schema → engine → live → UI → charting), Time/Price-Anchored Drawing Tools, TradingView-Lite Platform
 
 ### Community 86 - "SR+Trend Optimization Report"
-Cohesion: 0.08
-Nodes (40): useAsk(), TemplateMenu(), CompareControl(), CompareSettings(), MODES, placeUnder(), WINDOWED, DrawingTemplateMenu() (+32 more)
+Cohesion: 0.04
+Nodes (76): AskApi, AskContext, ConfirmRequest, Pending, PromptRequest, Modal(), openDialogs, TemplateMenu() (+68 more)
 
 ### Community 87 - "Config Resolver"
 Cohesion: 0.07
@@ -866,24 +863,24 @@ Cohesion: 0.33
 Nodes (5): CSP, MARKET_STREAM_ORIGINS, nextConfig, PROVIDER_STREAM_ORIGINS, SECURITY_HEADERS
 
 ### Community 109 - "Next Type Shim"
-Cohesion: 0.07
-Nodes (46): ChartSettingsModal(), ChartSettingsTab, PLACEMENT_LABEL, statusTitleForm(), Tab, TABS, VALUE_COLUMN, NumberField() (+38 more)
+Cohesion: 0.08
+Nodes (43): ChartSettingsModal(), ChartSettingsTab, PLACEMENT_LABEL, statusTitleForm(), Tab, TABS, VALUE_COLUMN, AuxiliaryPriceLineMode (+35 more)
 
 ### Community 110 - "Tailwind Theme"
 Cohesion: 0.06
-Nodes (51): TEXT_PX, MarketStreamConfig, abortError(), CacheEntry, CandleHistoryCache, CandleHistoryOptions, FlightEntry, historyKey() (+43 more)
+Nodes (57): MarketStreamConfig, abortError(), CacheEntry, CandleHistoryCache, CandleHistoryOptions, FlightEntry, historyKey(), HistoryLoader (+49 more)
 
 ### Community 111 - "15m Worker Bootstrap"
 Cohesion: 0.06
 Nodes (49): realizationEventRoutes(), ACCOUNTING_KEYS, boundedDecimal(), canonicalDecimal(), canonicalJson(), canonicalTimestamp(), decimalFromNumber(), declaredEnvironmentOf() (+41 more)
 
 ### Community 112 - "1h Worker Bootstrap"
-Cohesion: 0.07
-Nodes (43): healthRoutes(), asset(), exactKeys(), INDICATORS, patternAnalysisRequest(), preset(), record(), scannerConfigPatch() (+35 more)
+Cohesion: 0.08
+Nodes (42): defaultDependencies, HealthDependencies, healthRoutes(), ReadinessStatus, readReadiness(), registerHealthRoutes(), asset(), exactKeys() (+34 more)
 
 ### Community 113 - "SRTrend Worker Bootstrap"
-Cohesion: 0.09
-Nodes (46): ChartDialogs(), LegendTimeframe(), LegendTimeframeProps, PickerRow(), readList(), ResolutionMenu(), ResolutionMenuProps, RowProps (+38 more)
+Cohesion: 0.08
+Nodes (52): AlertModal(), ChartDialogs(), ChartTypeMenu(), DEFAULT_FAVOURITES, describe(), GROUP_STARTS, ICONS, readFavourites() (+44 more)
 
 ### Community 114 - "SRTrend Config Apply"
 Cohesion: 0.10
@@ -891,27 +888,27 @@ Nodes (56): compute(), Screener summary: most recent occurrence of each pattern 
 
 ### Community 118 - "canonicalMultiAssetBacktester.ts"
 Cohesion: 0.07
-Nodes (48): bars, began, instrument, request, unsupported, main(), approxInteger(), assertCanonicalIdentity() (+40 more)
+Nodes (46): bars, began, instrument, request, unsupported, main(), approxInteger(), assertCanonicalIdentity() (+38 more)
 
 ### Community 119 - "AccountSecurity.tsx"
-Cohesion: 0.07
-Nodes (32): ProfilePage(), Section, SECTIONS, downloadRecoveryCodes(), EmailVerificationCard(), errorText(), groupSetupKey(), LoginEvent (+24 more)
+Cohesion: 0.05
+Nodes (42): ERRORS, LoginForm(), DEFAULT_PICKS, Onboarding(), POPULAR, ProfilePage(), Section, SECTIONS (+34 more)
 
 ### Community 120 - "indicators.ts"
 Cohesion: 0.05
-Nodes (68): IndicatorLegend(), PineChartPayload, PineInputDef, PineRunResult, ChartBarColor, ChartDecorationPoint, ChartOverlay, ChartPaneGroup (+60 more)
+Nodes (48): PineChartPayload, api, CompactCandles, expandCompact(), PineDrawings, PineInputDef, PineRunResult, ChartBarColor (+40 more)
 
 ### Community 121 - "test_supertrend.py"
-Cohesion: 0.05
-Nodes (75): ModuleType, indicator_frames(), Per-bar indicator payloads, shaped exactly like the live `compute()` output., compute(), _dirmov(), DataFrame, Series, compute() (+67 more)
+Cohesion: 0.07
+Nodes (58): indicator_frames(), Per-bar indicator payloads, shaped exactly like the live `compute()` output., _dirmov(), Series, bands(), compute(), DataFrame, The full `up` / `dn` / `trend` series. Exposed so tests can walk the ratchet. (+50 more)
 
 ### Community 122 - "ConfigStore"
-Cohesion: 0.05
-Nodes (32): ConfigError, ConfigStore, _deep_merge(), Any, Path, ValueError, Screener configuration: load, validate, mutate, persist, hot-reload.  Config liv, Thread-safe holder for the live config. Reload swaps the document atomically. (+24 more)
+Cohesion: 0.06
+Nodes (31): ConfigError, ConfigStore, _deep_merge(), Any, Path, ValueError, Screener configuration: load, validate, mutate, persist, hot-reload.  Config liv, Thread-safe holder for the live config. Reload swaps the document atomically. (+23 more)
 
 ### Community 123 - "officialSpotAdapters.ts"
-Cohesion: 0.08
-Nodes (39): ws(), array(), candle(), canonical(), decimalPlaces(), intervalCode(), intervalMaps, Json (+31 more)
+Cohesion: 0.07
+Nodes (43): token(), ws(), array(), candle(), canonical(), decimalPlaces(), intervalCode(), intervalMaps (+35 more)
 
 ### Community 124 - "chartTransforms.ts"
 Cohesion: 0.09
@@ -919,55 +916,55 @@ Nodes (42): TransformHead, AtrState, brickTime(), createKagiState(), createLineB
 
 ### Community 125 - "replay.ts"
 Cohesion: 0.07
-Nodes (44): addDays(), CalendarField(), mondayIndex(), monthGrid(), sameDay(), startOfDay(), timeValue(), WEEKDAYS (+36 more)
+Nodes (50): addDays(), CalendarField(), mondayIndex(), monthGrid(), sameDay(), startOfDay(), timeValue(), WEEKDAYS (+42 more)
 
 ### Community 126 - "alpacaEquitiesAdapter.ts"
-Cohesion: 0.09
-Nodes (39): ALPACA_EQUITY_RESOLUTIONS, ALPACA_EQUITY_VENUES, AlpacaEquityDependencies, configuredAlpacaAdapter(), createAlpacaUsEquityAdapter(), DOCUMENTATION, NormalizedAlpacaAsset, NormalizedAlpacaTicker (+31 more)
+Cohesion: 0.08
+Nodes (48): ALLOWED_FIELDS, assertOrderShape(), choice(), equityExecutionRoutes(), payloadHash(), positive(), record(), send() (+40 more)
 
 ### Community 127 - "lib/instrument.ts"
 Cohesion: 0.08
-Nodes (47): compact(), DerivativeIdentity(), unitLabel(), EquityIdentity(), date(), TraditionalIdentity(), WorkstationOrderTicket(), CloseGlyph() (+39 more)
+Nodes (47): InstrumentLogo(), compact(), DerivativeIdentity(), unitLabel(), EquityIdentity(), date(), TraditionalIdentity(), WorkstationOrderTicket() (+39 more)
 
 ### Community 128 - "marketCatalog.ts"
-Cohesion: 0.08
-Nodes (40): COINS, main(), admitHistoryRequest, createHistoryAdmission(), HistoryAdmission, NOTHING_HELD, EDITOR_TIME_BUDGET_MS, normaliseTimeframe() (+32 more)
+Cohesion: 0.12
+Nodes (28): BacktestForm(), isoDaysAgo(), DeploymentForm(), INTERVALS, FieldInput(), ParamForm(), tfLabel(), DEFAULT_PROPERTIES (+20 more)
 
 ### Community 129 - "volumeProfileChart.test.ts"
 Cohesion: 0.09
-Nodes (37): ChartProfileDecoration, PROFILE_COLORS, PROFILE_INPUTS, PROFILE_PLOTS, PROFILE_STUDIES, profileSettingsFrom(), visibleRangeProfile, NativeProfileOutput (+29 more)
+Nodes (38): ChartProfileDecoration, PROFILE_COLORS, PROFILE_INPUTS, PROFILE_PLOTS, PROFILE_STUDIES, profileSettingsFrom(), visibleRangeProfile, NativeProfileOutput (+30 more)
 
 ### Community 130 - "officialTraditionalAdapters.ts"
-Cohesion: 0.12
-Nodes (33): ExchangeSymbol, instrument(), precision(), BinanceSpotAdapterDependencies, canonical(), canonicalIfValid(), createBinanceSpotAdapter(), decimals() (+25 more)
+Cohesion: 0.07
+Nodes (52): storedLayoutSymbol(), cleanInstrument(), cleanSymbols(), instrument(), precision(), BinanceSpotAdapterDependencies, canonical(), canonicalIfValid() (+44 more)
 
 ### Community 131 - "chartSeries.ts"
-Cohesion: 0.12
-Nodes (31): BotEvidenceEvent, StrategyExecutionEvidence, automatedConflicts(), automatedSource(), botEventQuantity(), BotEvidenceLookupSummary, botIdentifiers(), botStrategyItems() (+23 more)
+Cohesion: 0.08
+Nodes (41): DbExecution, listByDeployment(), numberOrNull(), BotEvidenceEvent, StrategyExecutionEvidence, automatedConflicts(), automatedSource(), botEventQuantity() (+33 more)
 
 ### Community 132 - "ScreenerService"
 Cohesion: 0.08
 Nodes (14): Any, §2.5 — validate every configured symbol before serving anything., Pull-based refresh. The TTL in the cache decides what actually fetches., Bring every required series up to date. Serialised — one at a time., Only resolved symbols, crossed with the timeframes actually in use., Stable Spot identity for downstream Platform consumers., Last close and 24h change, taken from the shortest cached series., The cached snapshot, rebuilt on refresh rather than per request.          Buildi (+6 more)
 
 ### Community 133 - "priceAxisText.ts"
-Cohesion: 0.18
-Nodes (19): AxisSeriesLike, closeOf(), firstVisibleClose(), lastVisibleClose(), leadingZeros(), libraryPercentageFormat(), libraryPriceFormat(), options() (+11 more)
+Cohesion: 0.16
+Nodes (20): AxisChartLike, AxisSeriesLike, closeOf(), firstVisibleClose(), lastVisibleClose(), leadingZeros(), libraryPercentageFormat(), libraryPriceFormat() (+12 more)
 
 ### Community 134 - "marketFeed.ts"
 Cohesion: 0.08
-Nodes (25): FeedEntry, feedKey(), FeedListener, FeedScheduler, FeedState, FeedStatus, FeedTransport, FoldState (+17 more)
+Nodes (25): FeedEntry, feedKey(), FeedListener, FeedScheduler, FeedSocket, FeedStatus, FeedTransport, FoldState (+17 more)
 
 ### Community 135 - "test_cache.py"
 Cohesion: 0.13
 Nodes (20): drop_forming_bar(), now_ms(), Candle cache — the deduplication layer everything else reads through.  Two rules, What the UI needs to render provenance and staleness for one series., True when the source bar is older than 2x its own timeframe., Strip any bar that has not finished forming. §2.2 — non-negotiable., SeriesStatus, Screener service — ties config, cache and indicators into rows for the API.  The (+12 more)
 
 ### Community 136 - "chartTheme.ts"
-Cohesion: 0.06
-Nodes (50): EquityCurve(), EquityView, FootprintLayer(), format(), PriceSeries, equityWindowMarks, baseChartOptions(), cachedToken() (+42 more)
+Cohesion: 0.09
+Nodes (42): EquityCurve(), EquityView, FootprintLayer(), format(), PriceSeries, equityWindowMarks, baseChartOptions(), cachedToken() (+34 more)
 
 ### Community 137 - "workspace.ts"
 Cohesion: 0.12
-Nodes (24): ChartWorkspace(), readFractions(), SOLO_CELL, writeFractions(), LayoutSelector(), availablePaneCounts(), BY_ID, cell() (+16 more)
+Nodes (22): ChartWorkspace(), readFractions(), SOLO_CELL, writeFractions(), LayoutSelector(), availablePaneCounts(), BY_ID, cell() (+14 more)
 
 ### Community 138 - "test_sr.py"
 Cohesion: 0.11
@@ -979,7 +976,7 @@ Nodes (44): §8.1 parity: what is proven and what is not, §8.4 fixtures, A bug 
 
 ### Community 140 - "scanner/types.ts"
 Cohesion: 0.10
-Nodes (33): CalibrationPanel(), Cell(), Props, RowDetail(), ruleOf(), SLOTS, StrategyPanel(), categoricalStyle() (+25 more)
+Nodes (23): CalibrationPanel(), ruleOf(), SLOTS, StrategyPanel(), api, symbolPath(), Calibration, CalibrationDecile (+15 more)
 
 ### Community 141 - "candles.py"
 Cohesion: 0.08
@@ -990,48 +987,48 @@ Cohesion: 0.16
 Nodes (20): createUser(), DbUser, EmailTakenError, getUserByEmail(), getUserByGithubId(), getUserByGoogleSub(), getUserForPassword(), inTransaction() (+12 more)
 
 ### Community 143 - "useCandleOverlay.ts"
-Cohesion: 0.06
-Nodes (59): PaneDecorations, ChartMarker, ChartPriceLine, ChartDialogsProps, ChartPaneImpl(), ChartPaneProps, NATIVE_ALERT_KIND, NO_CANDLES (+51 more)
+Cohesion: 0.05
+Nodes (82): PaneDecorations, ChartMarker, ChartPriceLine, ChartBottomPanelProps, ChartDialogsProps, ChartPaneImpl(), ChartPaneProps, NATIVE_ALERT_KIND (+74 more)
 
 ### Community 144 - "register.ts"
 Cohesion: 0.06
 Nodes (20): Box, boxes, boxOf(), BoxSize, DEFAULT_BOX, dom, entryFor(), FakeResizeObserver (+12 more)
 
 ### Community 145 - "screener/page.tsx"
-Cohesion: 0.10
-Nodes (31): ScannerPage(), applyFilters(), countActive(), EMPTY_FILTERS, FilterPanel(), Filters, NUMERIC_KINDS, NumericFilter (+23 more)
+Cohesion: 0.09
+Nodes (36): localRunner(), message(), ScannerPage(), Props, applyFilters(), countActive(), EMPTY_FILTERS, FilterPanel() (+28 more)
 
 ### Community 146 - "IndicatorPane.tsx"
-Cohesion: 0.06
-Nodes (50): adStudy, bbPercentBStudy, bbWidthStudy, choppinessStudy, cmfStudy, donchianStudy, historicalVolatilityStudy, keltnerStudy (+42 more)
+Cohesion: 0.11
+Nodes (26): accumulationDistribution(), beta(), bollinger(), bollingerBandWidth(), bollingerPercentB(), chaikinMoneyFlow(), chandeMomentum(), correlation() (+18 more)
 
 ### Community 147 - "evaluationTruth.test.tsx"
-Cohesion: 0.05
-Nodes (28): ManualTradingState, ALERT, alertsServer(), BN_ETH, BN_ETHBTC, HL_ETH, hyperliquidFirstSearch(), openAddBox() (+20 more)
+Cohesion: 0.04
+Nodes (56): dateOnly(), ENVIRONMENT_LABEL, ENVIRONMENT_MEANING, ENVIRONMENT_STYLE, JournalView(), notCountedAsReal(), rowsIn(), sourceStyle (+48 more)
 
 ### Community 148 - "OhlcvStore"
-Cohesion: 0.09
-Nodes (12): Connection, OhlcvStore, DataFrame, Path, Drop all but the newest `keep` bars, so the cache does not grow forever., Insert closed bars. Re-fetched bars overwrite — an exchange revision wins., Newest `limit` closed bars, returned oldest-first., btc_1h() (+4 more)
+Cohesion: 0.08
+Nodes (14): Connection, OhlcvStore, DataFrame, Path, Drop all but the newest `keep` bars, so the cache does not grow forever., Insert closed bars. Re-fetched bars overwrite — an exchange revision wins., Newest `limit` closed bars, returned oldest-first., btc_1h() (+6 more)
 
 ### Community 149 - "test_indicators_core.py"
-Cohesion: 0.07
-Nodes (38): bool(), lengthInput(), MA_TYPE_OPTIONS, ohlcv(), resolveSource(), sourceInput, str(), zeroLevel (+30 more)
+Cohesion: 0.06
+Nodes (45): PriceSource, lengthInput(), MA_TYPE_OPTIONS, ohlcv(), resolveSource(), sourceInput, zeroLevel, aroonStudy (+37 more)
 
 ### Community 150 - "ChartPaneImpl"
-Cohesion: 0.05
-Nodes (56): anchorBarIndex(), anchoredVwapOverlays(), anchoredVwapValues(), anchorLabel(), avwapBands, CompactCandles, expandCompact(), compareBeta() (+48 more)
+Cohesion: 0.13
+Nodes (27): anchorBarIndex(), anchoredVwapOverlays(), anchoredVwapValues(), anchorLabel(), avwapBands, compareBeta(), compareCorrelation(), compareOverlays() (+19 more)
 
 ### Community 151 - "indicatorTemplates.ts"
-Cohesion: 0.11
-Nodes (37): MenuGlyphIcon(), MenuMark(), IndicatorTemplatesMenu(), IndicatorTemplatesMenuProps, TemplateStudies, PineParams, ApplyTemplateOptions, applyTemplateTo() (+29 more)
+Cohesion: 0.12
+Nodes (33): IndicatorTemplatesMenu(), IndicatorTemplatesMenuProps, TemplateStudies, PineParams, ApplyTemplateOptions, DEFAULT_TEMPLATE_SETS, defaultTemplates(), deleteTemplate() (+25 more)
 
 ### Community 152 - "reviewPack.ts"
-Cohesion: 0.10
-Nodes (22): marketCatalogRoutesFor(), providerResolutionPlan, createOfficialSpotAdapter(), definition(), OFFICIAL_SPOT_DEFINITIONS, OfficialSpotDependencies, bar(), COINBASE (+14 more)
+Cohesion: 0.09
+Nodes (23): ConformanceFailure, ConformanceReport, runProviderConformance(), createOfficialSpotAdapter(), definition(), OFFICIAL_SPOT_DEFINITIONS, OfficialSpotDependencies, bar() (+15 more)
 
 ### Community 153 - "classicalPatterns.ts"
-Cohesion: 0.03
-Nodes (99): choice(), derivativeExecutionRoutes(), derivativePayloadHash(), ENVIRONMENTS, optionalText(), parseCommand(), positive(), record() (+91 more)
+Cohesion: 0.06
+Nodes (49): choice(), derivativeExecutionRoutes(), derivativePayloadHash(), ENVIRONMENTS, optionalText(), parseCommand(), positive(), record() (+41 more)
 
 ### Community 154 - "marketStream.ts"
 Cohesion: 0.07
@@ -1042,12 +1039,12 @@ Cohesion: 0.10
 Nodes (17): buildRunManifest(), coinSeed(), Driver, ParamDef, recordRunManifest(), repoRevision(), restoreRngState(), resumeFromResults() (+9 more)
 
 ### Community 156 - "ChartPane.tsx"
-Cohesion: 0.16
-Nodes (11): DatasetIdentity, datasetKey(), LiveTickGate, LiveTickLike, TickDecision, KlineTick, EMPTY, LivePriceState (+3 more)
+Cohesion: 0.08
+Nodes (26): DatasetIdentity, datasetKey(), LiveTickGate, LiveTickLike, TickDecision, FeedState, marketFeed, bucketOpenTime() (+18 more)
 
 ### Community 157 - "compute"
-Cohesion: 0.10
-Nodes (32): compute(), Score one row. `indicators` is the row's `{name: result}` mapping., _ind(), Confluence score — §6.1.  The two properties that matter most are negative ones:, The obvious second component is algebraically identical to the first.      `(d_r, §6.1 names DI direction as a gate input but specifies only the regime., Neutral means 50 — but only once Supertrend is out of the picture.      Supertre, Documented asymmetry: an otherwise flat row still scores off 50. (+24 more)
+Cohesion: 0.08
+Nodes (47): _clip(), compute(), _gate(), _location(), _mean(), _momentum(), _num(), Confluence score — §6.1.  **This is a score, not a probability.** It has not bee (+39 more)
 
 ### Community 158 - "bot-stack.sh"
 Cohesion: 0.15
@@ -1058,28 +1055,28 @@ Cohesion: 0.06
 Nodes (33): 0. The regression rule — read this first, 1. Product principle, 2. Tokens, 3. Density, 4. Interaction grammar, 5. Symbol display policy, 5b. The ticker's form (TVP8, owner veto OV-B / R1-08), 6. Settings (+25 more)
 
 ### Community 160 - "catalog.ts"
-Cohesion: 0.13
-Nodes (24): download(), PatternOverlayControls(), csv(), overlayNotice(), PatternAnalysis, PatternCatalog, PatternCatalogItem, PatternDirection (+16 more)
+Cohesion: 0.12
+Nodes (25): BotControlPanel, BotControlStatus, botHasCapability(), BotOperationalStatus, BotSignedCause, BotSignedState, botStatusCandidates(), BotStatusConnection (+17 more)
 
 ### Community 161 - "useTradingOverlays.ts"
-Cohesion: 0.14
-Nodes (25): recallJson(), AnchoredTradingOverlay, anchorTradingOverlays(), compactOverlaySource(), DEFAULT_OVERLAY_PREFERENCES, loadOverlayPreferences(), mergeOverlayResponses(), overlayChartContextKey() (+17 more)
+Cohesion: 0.13
+Nodes (27): recallJson(), rememberJson(), AnchoredTradingOverlay, anchorTradingOverlays(), compactOverlaySource(), DEFAULT_OVERLAY_PREFERENCES, loadOverlayPreferences(), mergeOverlayResponses() (+19 more)
 
 ### Community 162 - "routes/shariah.ts"
-Cohesion: 0.09
-Nodes (20): filterError(), nearBandError(), validateCondition(), isPivotType(), levelByName(), nearestLevel(), Period, PIVOT_TYPES (+12 more)
+Cohesion: 0.29
+Nodes (6): c, fx, h, l, o, v
 
 ### Community 163 - "officialDerivativeAdapters.ts"
 Cohesion: 0.17
-Nodes (35): runProviderConformance(), arrays(), binanceDependencies(), bybitDependencies(), candle(), createOfficialDerivativeAdapter(), date(), finite() (+27 more)
+Nodes (34): arrays(), binanceDependencies(), bybitDependencies(), candle(), createOfficialDerivativeAdapter(), date(), finite(), fundingRows() (+26 more)
 
 ### Community 164 - "pine/drawings.ts"
 Cohesion: 0.11
 Nodes (21): bad(), BarContext, callDrawing(), DrawingRegistry, DrawnBox, DrawnLabel, DrawnLine, DrawnTable (+13 more)
 
 ### Community 165 - "chartType.ts"
-Cohesion: 0.11
-Nodes (33): ChartTypeMenu(), DEFAULT_FAVOURITES, describe(), GROUP_STARTS, ICONS, readFavourites(), writeFavourites(), MenuStarGlyph() (+25 more)
+Cohesion: 0.13
+Nodes (27): addMainSeries(), updateMainSeries(), TransformKind, CHART_TYPES, ChartRenderKind, ChartTimeBase, chartTransform(), ChartTypeGroup (+19 more)
 
 ### Community 166 - "ManualTradingPanel.tsx"
 Cohesion: 0.14
@@ -1094,44 +1091,44 @@ Cohesion: 0.06
 Nodes (31): Batch review with ChatGPT (SH-3), Binance Spot USDT universe sync, Immutable universe snapshots (SH-2), Interpretation rules, Known V1 identity limit, One gate, every path, One import, one approval, Operator review surface (SH-2) (+23 more)
 
 ### Community 169 - "marketCandleBounds.test.ts"
-Cohesion: 0.06
-Nodes (26): klinePacer, alpacaUsEquityAdapter, binanceSpotAdapter, candleCacheKey(), CandleCacheOptions, CandleCacheOutcome, CandleCacheRequest, CandleCacheResult (+18 more)
+Cohesion: 0.05
+Nodes (39): candleCacheKey(), CandleCacheOptions, CandleCacheOutcome, CandleCacheRequest, CandleCacheResult, Entry, merge(), ProviderCandleCache (+31 more)
 
 ### Community 170 - "mtf_lean/index.ts"
-Cohesion: 0.08
-Nodes (39): m(), adx, atr(), cci(), clampSeries(), dema(), detrendedPriceOscillator(), elderForceIndex() (+31 more)
+Cohesion: 0.09
+Nodes (32): PortfolioPage(), m(), adx, cci(), dema(), detrendedPriceOscillator(), elderForceIndex(), ema() (+24 more)
 
 ### Community 171 - "repositories/packages.ts"
-Cohesion: 0.13
-Nodes (24): ALLOWED, bodyRecord(), decimal(), resolve(), send(), text(), traditionalExecutionRoutes(), effectiveListingStatus() (+16 more)
+Cohesion: 0.15
+Nodes (20): Operator, OperatorLookup, isManualControlChannelConfigured(), manualBotControlRequest(), getOrCreateSetting(), getSetting(), setSetting(), BotEnforcementDeps (+12 more)
 
 ### Community 172 - "reviewImport.ts"
-Cohesion: 0.07
-Nodes (44): ANSWER_KEYS, AnswerKey, assertUncertaintiesAcknowledged(), composeReason(), countByClassification(), DOCUMENT_KEYS, EVIDENCE_KEYS, evidenceUrl() (+36 more)
+Cohesion: 0.08
+Nodes (42): ANSWER_KEYS, AnswerKey, assertUncertaintiesAcknowledged(), composeReason(), countByClassification(), DOCUMENT_KEYS, EVIDENCE_KEYS, evidenceUrl() (+34 more)
 
 ### Community 173 - "policy.ts"
-Cohesion: 0.04
-Nodes (88): addEvidence(), AssetStateRow, EvidenceRow, getAssetByBaseSymbol(), getAssetById(), getLatestSnapshotMeta(), getSnapshot(), listActiveByEffectiveStatus() (+80 more)
+Cohesion: 0.07
+Nodes (36): assertValidShariahRecordInput(), isClassification(), isLifecycle(), isPolicyVersion(), isProhibitedCategory(), LIFECYCLES, POLICY_VERSIONS, PROHIBITED_CATEGORIES (+28 more)
 
 ### Community 174 - "Drawing"
-Cohesion: 0.11
-Nodes (26): decideSync(), hasImported(), heardPaneRow(), ImportKind, ImportLog, noteImported(), paneRow(), paneRows (+18 more)
+Cohesion: 0.15
+Nodes (21): decideSync(), DrawingSync, hasImported(), heardPaneRow(), ImportKind, ImportLog, noteImported(), paneRow() (+13 more)
 
 ### Community 175 - "barCountdown.test.ts"
-Cohesion: 0.09
-Nodes (12): platePlan, ADVANCE, attach(), attached(), Bar, ETH, Fake, FakeCanvas (+4 more)
+Cohesion: 0.08
+Nodes (15): series(), platePlan, ADVANCE, attach(), attached(), Bar, ETH, Fake (+7 more)
 
 ### Community 176 - "traditionalExecution.ts"
-Cohesion: 0.31
-Nodes (6): DataWindowModel, ObjectDrawingRow, ObjectsDataPanel(), ObjectStudyRow, DataWindowRow, DataWindowStudy
+Cohesion: 0.08
+Nodes (37): IndicatorLegend(), DataWindowModel, ObjectDrawingRow, ObjectsDataPanel(), ObjectStudyRow, ChartDecorationPoint, ChartOverlay, ChartPaneGroup (+29 more)
 
 ### Community 177 - "candleCache.test.ts"
 Cohesion: 0.09
-Nodes (25): awesomeStudy, cciStudy, cmoStudy, coppockStudy, dpoStudy, fisherStudy, forceIndexStudy, MOMENTUM_STUDIES (+17 more)
+Nodes (24): awesomeStudy, cciStudy, cmoStudy, coppockStudy, dpoStudy, fisherStudy, forceIndexStudy, MOMENTUM_STUDIES (+16 more)
 
 ### Community 178 - "strategyGolden.test.ts"
-Cohesion: 0.09
-Nodes (39): alphaColor(), areaDatum(), customBarDatum(), customCandleDatum(), histogramDatum(), lineDatum(), OverlaySeriesEntry, replaceOverlayData() (+31 more)
+Cohesion: 0.10
+Nodes (33): OverlaySeriesEntry, SeriesHead, alphaColor(), areaDatum(), barDatum(), candlestickDatum(), histogramDatum(), IndicatorPane() (+25 more)
 
 ### Community 179 - "CandleCache"
 Cohesion: 0.08
@@ -1142,20 +1139,20 @@ Cohesion: 0.07
 Nodes (28): 10. Production status (2026-11-13), 11. Unverified: questions only the operator can answer (added 2026-11-09), 1. The operator console, 2. Paper mode, 3. Binance testnet, 4. Deploying, and the two ways it has bitten (added 2026-08-31), 5. Platform backup and recovery, 6. What has never been verified here (+20 more)
 
 ### Community 181 - "repositories/shariah.ts"
-Cohesion: 0.10
-Nodes (21): Support, OfficialDerivativeDefinition, OfficialSpotDefinition, CandlePaginationPolicy, days(), DerivativeObservation, EquityBarSet, EquitySessionPhase (+13 more)
+Cohesion: 0.09
+Nodes (21): ANCHORS, autoFibStudy, LEVEL_STUDIES, PIVOT_LEVEL_NAMES, PIVOT_TIMEFRAMES, pivotPeriodFor(), pivotPointsStudy, previousPeriodStudy (+13 more)
 
 ### Community 182 - "layoutPresets.ts"
 Cohesion: 0.10
-Nodes (10): DrawingSync, cloneDrawing(), COMPARED_STYLE_KEYS, DrawingHistory, Entry, historyScope(), sameDrawings(), sameRemainingStyle() (+2 more)
+Nodes (9): COMPARED_STYLE_KEYS, DrawingHistory, Entry, historyScope(), HistoryState, sameDrawings(), sameRemainingStyle(), SymbolHistory (+1 more)
 
 ### Community 183 - "repositories/chartState.ts"
 Cohesion: 0.14
 Nodes (24): baseVersionOf(), chartStateRoutes(), listOr400(), messageOf(), assertScope(), drawingIdentity(), DrawingRow, DrawingState (+16 more)
 
 ### Community 184 - "WatchlistDetails.tsx"
-Cohesion: 0.16
-Nodes (21): bands(), compute(), DataFrame, The full `up` / `dn` / `trend` series. Exposed so tests can walk the ratchet., _frame(), DataFrame, Supertrend — §4.7. The port the spec says is most likely to be silently wrong., A repainting Supertrend would rewrite past flips. This one must not. (+13 more)
+Cohesion: 0.10
+Nodes (20): NativeComputeInput, NativeComputeOutput, adxStudy, atrStudy, bollingerStudy, macdStudy, movingAverageStudy, obvStudy (+12 more)
 
 ### Community 185 - "Build Prompt — Multi-Timeframe Confluence Spot Strategy (Pine Script v6)"
 Cohesion: 0.07
@@ -1178,32 +1175,32 @@ Cohesion: 0.16
 Nodes (5): error(), MarketStreamRegistry, reportListenerError(), snapshot(), StreamListener
 
 ### Community 191 - "TradingStateStrip.tsx"
-Cohesion: 0.10
-Nodes (25): n(), accountName(), activePositions(), clockLabel(), executionMode, ExecutionModeBadge, MODE_ENVIRONMENT, openOrders() (+17 more)
+Cohesion: 0.11
+Nodes (23): n(), ProtectionBadge(), accountName(), activePositions(), clockLabel(), executionMode, ExecutionModeBadge, MODE_ENVIRONMENT (+15 more)
 
 ### Community 192 - "pine_oracle.py"
 Cohesion: 0.08
 Nodes (53): compute(), DataFrame, Full `vfi` / `vfima` / `d` series, so tests can inspect the whole curve., series(), adx(), ema(), _ema_from(), _isna() (+45 more)
 
 ### Community 193 - "repositories/maAlerts.ts"
-Cohesion: 0.10
-Nodes (24): AlertFrequency, BulkAlertResult, CONFLICT_TARGET, CONFLICT_TARGETS_FOR_TEST, createEvent(), DbEvent, deleteAlert(), getAlert() (+16 more)
+Cohesion: 0.08
+Nodes (31): PriceCondition, SrZoneCondition, BulkAlertResult, CONFLICT_TARGET, CONFLICT_TARGETS_FOR_TEST, createEvent(), DbAlert, DbEvent (+23 more)
 
-### Community 195 - "shariahUniverseDb.test.ts"
-Cohesion: 0.15
-Nodes (23): InstrumentLogo(), PaneLegend(), PaneLegendProps, readPrefs(), readWidth(), recall(), StatusTitleForm, displayDescription() (+15 more)
+### Community 194 - "DrawingStore"
+Cohesion: 0.13
+Nodes (18): buildReviewPack(), BuildReviewPackOptions, INSTRUCTIONS, LIFECYCLE_PRIORITY, needsReview(), normalizeBatchSize(), RESULT_CONTRACT_REQUIRED, RESULT_EXAMPLE (+10 more)
 
 ### Community 196 - "chartClock.ts"
 Cohesion: 0.18
-Nodes (20): axisTickFormatter(), chartTimeZoneLabel(), crosshairTimeFormatter(), CrosshairTimeOptions, dayOfWeekFormatter(), dayOfWeekTickFormatter(), fmtChartBarTime(), fmtChartClock() (+12 more)
+Nodes (9): Answer, FakeAccount, FakeBotManage, FakeEnrollment, FakeManagedBot, mask(), refuse(), Run (+1 more)
 
 ### Community 197 - "fluxSr.ts"
-Cohesion: 0.12
-Nodes (23): Bar, BarInfo, cachedFluxSr(), computeFluxSr(), copyInfo(), findValRtnTime(), FluxSrOptions, fluxSrStudy (+15 more)
+Cohesion: 0.14
+Nodes (22): Bar, BarInfo, cachedFluxSr(), computeFluxSr(), copyInfo(), findValRtnTime(), FluxSrOptions, fluxSrStudy (+14 more)
 
 ### Community 198 - "operationsHealth.ts"
 Cohesion: 0.17
-Nodes (22): OperationsView(), alertRunner(), buildOperationsOverview(), compactHealth(), database(), delivery(), formatDuration(), formatTimestamp() (+14 more)
+Nodes (15): change(), deadline(), HoldingCard(), karachi, karachiDay, lastDay(), PackageOffer(), STATUS_COPY (+7 more)
 
 ### Community 199 - "Trading Scene — Shariah Screening: Final System Guide"
 Cohesion: 0.09
@@ -1226,8 +1223,8 @@ Cohesion: 0.09
 Nodes (22): 1. What this project is and where the software lives, 2. What the owner and Claude accomplished, 3. What the product actually lets users do, 4. How to review the actual evidence, 5. Mahamid's hands-on acceptance checklist, 6. Decisions Mahamid should discuss with the owner (do not auto-implement), 7. Specific risks and anomalies to watch, 8. What successful acceptance looks like (+14 more)
 
 ### Community 204 - "ExecutionNotificationsCard.tsx"
-Cohesion: 0.25
-Nodes (17): DeviceState, deviceText(), ENV_LABEL, ExecutionNotificationsCard(), FEED_TEXT, fmtExec(), PushSetup(), BotNotificationStatus (+9 more)
+Cohesion: 0.14
+Nodes (30): NewPackageForm(), DeviceState, deviceText(), ENV_LABEL, ExecutionNotificationsCard(), FEED_TEXT, fmtExec(), PushSetup() (+22 more)
 
 ### Community 205 - "dependencies"
 Cohesion: 0.10
@@ -1238,28 +1235,28 @@ Cohesion: 0.10
 Nodes (21): 10. Replacement connection — HELPER-DELIVERY-REPOINT (`f7d9720`), 11. Revocation and storage failure — HELPER-REVOKED-STORAGE (`2297cd6`), 12. Truthful UI status, 13. Security boundaries, 14. Storage, 15. Operating it, 16. Test coverage, 17. Failure modes (summary) (+13 more)
 
 ### Community 207 - "srZones.ts"
-Cohesion: 0.26
-Nodes (11): Bars, buildZones(), isPivotHigh(), isPivotLow(), nearestZones(), srMergeAtr(), SrOptions, Zone (+3 more)
+Cohesion: 0.15
+Nodes (14): Bars, buildZones(), isPivotHigh(), isPivotLow(), nearestZones(), srMergeAtr(), SrOptions, Zone (+6 more)
 
 ### Community 208 - "collections.ts"
-Cohesion: 0.21
+Cohesion: 0.20
 Nodes (15): asArray(), asMatrix(), bad(), callArray(), callMatrix(), checkSize(), compare(), finite() (+7 more)
 
 ### Community 209 - "pivotPoints.test.ts"
-Cohesion: 0.10
+Cohesion: 0.13
 Nodes (16): INDICATOR_LIBRARY, LibraryScript, seedIndicatorLibrary(), SeedOutcome, SeedResult, SeedSummary, sourceHash(), main() (+8 more)
 
 ### Community 210 - "fakeBot.ts"
-Cohesion: 0.08
-Nodes (19): canonical(), canonicalUrl(), controlStatus(), FAKE_BOT_CAPABILITIES, FakeBot, FakeBotReply, FakeEntries, RecordedBotRequest (+11 more)
+Cohesion: 0.14
+Nodes (10): canonical(), canonicalUrl(), controlStatus(), FAKE_BOT_CAPABILITIES, FakeBot, FakeBotReply, FakeEntries, RecordedBotRequest (+2 more)
 
 ### Community 211 - "getting-started/page.tsx"
-Cohesion: 0.10
-Nodes (8): LAYER_TITLES, metadata, QUICK_START, SectionLayer, SECTIONS, SectionSpec, ManualLink(), isAdminOnlyPath()
+Cohesion: 0.40
+Nodes (11): Cell(), RowDetail(), categoricalStyle(), DIRECTION_LABEL, divergingStyle(), fmtAdaptive(), fmtNum(), fmtPrice() (+3 more)
 
 ### Community 212 - "journal/page.tsx"
-Cohesion: 0.19
-Nodes (13): addSection(), bandRows(), NoteMap, readJson(), readNotes(), readSections(), removeSection(), SectionMap (+5 more)
+Cohesion: 0.24
+Nodes (10): _frame(), _hash(), DataFrame, Integrity, determinism, causality and runtime bounds for P3's corpus., Regression for R23 B1's concrete replacement/disappearance failure., test_corpus_has_required_spot_breadth_and_integrity(), test_every_cached_scene_result_recomputes_byte_for_byte(), test_every_prefix_retains_previously_emitted_occurrences_inside_horizon() (+2 more)
 
 ### Community 213 - "manualSizing.test.ts"
 Cohesion: 0.18
@@ -1275,7 +1272,7 @@ Nodes (17): assertWindowUsage(), ClearanceRules, ClearanceVerdict, evaluateClear
 
 ### Community 216 - "useWatchlistTickers.ts"
 Cohesion: 0.08
-Nodes (39): bookTickerStreamName(), browserStreamTransport, combinedStreamPath(), IDLE_STATE, MARKET_STREAM_ORIGINS, MarketStreamRegistryOptions, marketStreams, miniTickerStreamName() (+31 more)
+Nodes (43): isCanonicalInstrumentId(), MarketFeedRegistryOptions, bookTickerStreamName(), browserStreamTransport, combinedStreamPath(), IDLE_STATE, MARKET_STREAM_ORIGINS, MarketStreamRegistryOptions (+35 more)
 
 ### Community 217 - "structureStudies.ts"
 Cohesion: 0.15
@@ -1283,11 +1280,7 @@ Nodes (19): profilePresentationFrom(), num(), at80(), drawLiquiditySwings(), dra
 
 ### Community 218 - "devDependencies"
 Cohesion: 0.11
-Nodes (19): autoprefixer, jsdom, devDependencies, autoprefixer, jsdom, postcss, tailwindcss, @testing-library/dom (+11 more)
-
-### Community 219 - "BarCountdownPrimitive"
-Cohesion: 0.19
-Nodes (3): BarCountdownPrimitive, midCorrection(), roundedRect()
+Nodes (19): jsdom, devDependencies, @eslint/js, jsdom, postcss, tailwindcss, @testing-library/dom, @testing-library/react (+11 more)
 
 ### Community 220 - "stressSurface.test.tsx"
 Cohesion: 0.14
@@ -1305,65 +1298,57 @@ Nodes (12): Box, clamp(), clampPlacement(), overlaps(), Placement, PlacementOpti
 Cohesion: 0.16
 Nodes (9): ANSWERS, ASSETS, checkPastedResults(), chooseFilter(), downloads, openScreening(), pack(), PREVIEW (+1 more)
 
-### Community 224 - "drawingAxisLabels.ts"
-Cohesion: 0.11
-Nodes (12): useUserLoaderForTests(), ACCOUNTS, importApp(), ImportClient, MANUAL_REVIEW, PACK_REGISTRY, packApp(), RecordingClient (+4 more)
-
 ### Community 225 - "drawingRail.test.ts"
-Cohesion: 0.27
-Nodes (15): _clip(), _gate(), _location(), _mean(), _momentum(), _num(), Confluence score — §6.1.  **This is a score, not a probability.** It has not bee, Near support is bullish, near resistance is bearish — scaled by conviction. (+7 more)
+Cohesion: 0.18
+Nodes (7): css, PRODUCT, PRODUCT_AND_LIB, ROOT, SIDE_PANEL, WATCHLIST, WORKSTATION
 
 ### Community 226 - "Trading Scene — Final Release Acceptance (2026-10-11)"
 Cohesion: 0.12
 Nodes (16): 10. Fable final review, 11. Research and Bot, 12. Migration 047, 13. Workspace cleanup, 14. Main promotion and external actions, 15. Verdict, 1. Git preflight, 2. Objective visual / interaction review (Opus, live) (+8 more)
 
 ### Community 227 - "parseMoney"
-Cohesion: 0.08
-Nodes (69): confirmIdentity(), amount(), BadInput, confirmed(), idempotencyKey(), packageRoutes(), send(), text() (+61 more)
+Cohesion: 0.05
+Nodes (91): amount(), BadInput, confirmed(), idempotencyKey(), packageRoutes(), send(), text(), addMonths() (+83 more)
 
 ### Community 228 - "Section reference"
 Cohesion: 0.12
 Nodes (16): 11b Peak / spike filters, 14 Entry trigger, 1 General, 1b Profit-run limit, 2 Risk & position sizing, 3–6 Gates G1–G4, 6e Volume filter / 6f Higher-high structure, 7–13 Structure filters S1–S7 (+8 more)
 
 ### Community 229 - "packageRoutes"
-Cohesion: 0.15
-Nodes (17): cleanInstrument(), cleanSymbols(), watchlistRoutes(), DbRow, deleteWatchlist(), listWatchlists(), toRow(), updateWatchlist() (+9 more)
+Cohesion: 0.36
+Nodes (5): browserTimers, PollTimers, setBotPollMsForTests(), startPolling(), useVisiblePolling()
 
 ### Community 230 - "parityReport.ts"
-Cohesion: 0.22
-Nodes (13): compareParity(), Divergence, DivergenceKind, maxBar(), minBar(), normaliseReason(), overlapWindow(), ParityReport (+5 more)
+Cohesion: 0.33
+Nodes (4): EmailTransport, escapeHtml(), OutgoingEmail, sendVerificationEmail()
 
 ### Community 231 - "fakeBotManage.ts"
 Cohesion: 0.20
 Nodes (10): stream(), MarketTrade, aggregateTradeStreamName(), MarketTradesState, PartialPage, RawAggregateTrade, tradeWindowMs(), useMarketTrades() (+2 more)
-
-### Community 232 - "marketTradesLifecycle.test.tsx"
-Cohesion: 0.10
-Nodes (6): loadedBarsNote(), openSecondaryStrip(), renderWorkspace(), armedInterval(), FakeSocket, openPicker()
 
 ### Community 233 - "drawingGeometry.ts"
 Cohesion: 0.08
 Nodes (48): instant(), integer(), manualState(), ManualStateWire, number(), overlayReadPlan(), ParsedTradingOverlayQuery, ParseResult (+40 more)
 
 ### Community 234 - "drawingToolbarPlacement.ts"
-Cohesion: 0.20
-Nodes (11): averageVolume30D(), closedBars(), performance(), PERFORMANCE_PERIODS, PERIOD_BARS, StatBar, cache, CacheEntry (+3 more)
+Cohesion: 0.11
+Nodes (21): AssetMark(), DailyStats, MarketLine, metric(), WatchlistDetails(), WatchlistDetailsProps, formatQuote(), quoteDigits() (+13 more)
 
 ### Community 235 - "coldSymbolSwitch.test.tsx"
-Cohesion: 0.18
-Nodes (12): mixColors(), isDigit(), isIdentPart(), isIdentStart(), KEYWORDS, OPERATORS, PineSyntaxError, tokenize() (+4 more)
+Cohesion: 0.17
+Nodes (13): mixColors(), isDigit(), isIdentPart(), isIdentStart(), KEYWORDS, OPERATORS, PineSyntaxError, tokenize() (+5 more)
 
 ### Community 236 - "VolumeCandlePrimitive"
-Cohesion: 0.20
-Nodes (12): TickDigits(), AssetMark(), DailyStats, MarketLine, metric(), WatchlistDetails(), WatchlistDetailsProps, changedSuffix() (+4 more)
+Cohesion: 0.29
+Nodes (5): base, ownUrl, prepare(), Resource, User
 
 ### Community 237 - "premiumLock.mjs"
 Cohesion: 0.14
 Nodes (6): { chromium }, depthErrors, failed, pageErrors, results, hasExpectedCheckCount()
 
 ### Community 238 - "scoring.py"
-Cohesion: 0.11
-Nodes (36): accountSecurityRoutes(), currentAccount(), passPassword(), passSecondFactor(), realStepUp(), operatorCommand(), clearTotp(), consumeEmailToken() (+28 more)
+Cohesion: 0.08
+Nodes (52): accountSecurityRoutes(), confirmIdentity(), passPassword(), passSecondFactor(), SecondFactor, tooManyGuesses(), clearTotp(), consumeEmailToken() (+44 more)
 
 ### Community 239 - "test_no_lookahead.py"
 Cohesion: 0.20
@@ -1375,11 +1360,11 @@ Nodes (15): Accounts and the page frame (2026-10-16), Architecture, Binance Spot
 
 ### Community 241 - "evaluateTrigger"
 Cohesion: 0.05
-Nodes (73): AdxCondition, AlertFilter, BollingerCondition, CandlestickPatternCondition, crossed(), describeFilters(), describeGate(), distance() (+65 more)
+Nodes (67): AdxCondition, AlertFilter, BollingerCondition, CandlestickPatternCondition, crossed(), describeFilters(), describeGate(), distance() (+59 more)
 
 ### Community 242 - "movingAverages.test.ts"
-Cohesion: 0.14
-Nodes (9): PineVisualLayer(), valueAt(), clamp(), paint(), PriceSeries, VolumeProfileLayer(), PointFigureColumn, PointFigurePrimitive (+1 more)
+Cohesion: 0.18
+Nodes (7): clamp(), paint(), PriceSeries, VolumeProfileLayer(), PointFigureColumn, PointFigurePrimitive, width()
 
 ### Community 243 - "maLineStyle.test.ts"
 Cohesion: 0.10
@@ -1387,7 +1372,7 @@ Nodes (33): ClassicalPatternControls(), download(), BoundaryPoint, ClassicalAnal
 
 ### Community 244 - "positionProtection.tsx"
 Cohesion: 0.24
-Nodes (12): manualProtectionLines(), notCheckedReason(), positionProtection, ProtectionBadge(), ProtectionContext, protectionContextFor(), ProtectionKind, UNKNOWN_PROTECTION_CONTEXT (+4 more)
+Nodes (13): manualProtectionLines(), notCheckedReason(), positionProtection, ProtectionContext, protectionContextFor(), ProtectionKind, UNKNOWN_PROTECTION_CONTEXT, ProtectionCell() (+5 more)
 
 ### Community 245 - "scripts"
 Cohesion: 0.15
@@ -1429,13 +1414,17 @@ Nodes (10): FastAPI, _analysis_duration_ms(), create_app(), Any, FastAPI layer. 
 Cohesion: 0.29
 Nodes (11): admin_audit, admin_audit_append_only, admin_audit_no_truncate, cohort_trades, cohorts, ledger_entries, ledger_entries_append_only, ledger_entries_no_truncate (+3 more)
 
+### Community 255 - "PineDrawingLayer.tsx"
+Cohesion: 0.33
+Nodes (5): base, ownUrl, prepare(), Res, USER_FOREIGN_KEYS
+
 ### Community 256 - "chartSnapshot.ts"
-Cohesion: 0.23
-Nodes (11): DbExecution, listByDeployment(), numberOrNull(), ExecutionEvidence, at(), baseIntent(), deployment(), manualBotEvidence() (+3 more)
+Cohesion: 0.33
+Nodes (5): base, ownUrl, prepare(), Provider, Res
 
 ### Community 257 - "sessionProfileLayer.test.tsx"
-Cohesion: 0.20
-Nodes (7): BAR_TIMES, Call, calls, draw(), series, session(), stubChart()
+Cohesion: 0.22
+Nodes (6): BAR_TIMES, Call, calls, draw(), series, stubChart()
 
 ### Community 258 - "Trading Scene — brief for writing change prompts"
 Cohesion: 0.18
@@ -1454,16 +1443,16 @@ Cohesion: 0.19
 Nodes (5): volumeBodyWidth(), VolumeCandlePrimitive, VolumeCandleStyle, paint(), Rect
 
 ### Community 262 - "replace_mtf_lean15m_preserve_open.mjs"
-Cohesion: 0.26
-Nodes (10): decodePayload(), finite(), INTERVALS, isStrategy(), LINKABLE_STRATEGIES, LinkableStrategy, parseApplyLink(), STRATEGY_LABELS (+2 more)
+Cohesion: 0.24
+Nodes (11): decodePayload(), describeApply(), finite(), INTERVALS, isStrategy(), LINKABLE_STRATEGIES, LinkableStrategy, parseApplyLink() (+3 more)
 
 ### Community 263 - "lastPrice.ts"
-Cohesion: 0.29
-Nodes (8): LastPrice, LastPriceInputs, lastPriceLabel(), lastPriceNotice(), LastPriceSource, NONE, resolveLastPrice(), usable()
+Cohesion: 0.33
+Nodes (4): base, NOW, ownUrl, prepare()
 
 ### Community 264 - "chartRoleTabs.test.tsx"
-Cohesion: 0.27
-Nodes (11): account(), assertNothingAdminOnly(), automationsCell(), openBottomPanel(), reads, selected(), signIn(), stripToggleLabel() (+3 more)
+Cohesion: 0.33
+Nodes (4): base, ownUrl, prepare(), Res
 
 ### Community 265 - "seriesWriteSeams.test.ts"
 Cohesion: 0.33
@@ -1482,16 +1471,16 @@ Cohesion: 0.20
 Nodes (9): 1. What was exercised, and what was not, 2. Results, 2b. Re-run after Phase 7 and Phase 8 (2026-08-24), 3. What this found that review did not, 4. The execution bot's interface, 5. Still open, 6. Re-run with a live backend (2026-08-31), Desktop and mobile QA (+1 more)
 
 ### Community 269 - "calendar.ts"
-Cohesion: 0.16
-Nodes (19): getVapidKeys(), isAllowedPushHost(), isDiscardedSubscription(), PUSH_HOST_SUFFIXES, PUSH_HOSTS_EXACT, safeHostname(), sendPush(), validatePushEndpoint() (+11 more)
+Cohesion: 0.19
+Nodes (18): getVapidKeys(), isAllowedPushHost(), isDiscardedSubscription(), PUSH_HOST_SUFFIXES, PUSH_HOSTS_EXACT, safeHostname(), sendPush(), validatePushEndpoint() (+10 more)
 
 ### Community 270 - "mode.ts"
-Cohesion: 0.21
-Nodes (10): chipTextColor(), CountdownState, parseRgb(), PlateColors, plateGround(), PlateOptions, PlatePalette, PlateRow (+2 more)
+Cohesion: 0.19
+Nodes (12): chipTextColor(), CountdownState, midCorrection(), parseRgb(), PlateColors, plateGround(), PlateOptions, PlatePalette (+4 more)
 
 ### Community 271 - "holdoutGate.test.mjs"
-Cohesion: 0.31
-Nodes (9): bottomKey(), BottomTab, ChartBottomPanel(), shownTab(), storedHeight(), storedTab(), TABS, tradingStateFreshness (+1 more)
+Cohesion: 0.33
+Nodes (4): base, ownUrl, prepare(), Res
 
 ### Community 272 - "compilerOptions"
 Cohesion: 0.20
@@ -1510,8 +1499,8 @@ Cohesion: 0.24
 Nodes (9): OrderRow(), ManualOrder, classifyRefusal(), isRefused(), REFUSAL_LABELS, REFUSAL_TONE, RefusalClass, toTradeEvent() (+1 more)
 
 ### Community 276 - "spotScene.ts"
-Cohesion: 0.35
-Nodes (8): ScreenerRow, parseScannerAlertTarget(), parseScannerChartTarget(), platformSpotSymbol(), scannerActionHrefs, ScannerSellTarget, scannerTarget(), tradePanelSellHref()
+Cohesion: 0.42
+Nodes (6): parseScannerAlertTarget(), parseScannerChartTarget(), platformSpotSymbol(), scannerActionHrefs, ScannerSellTarget, scannerTarget()
 
 ### Community 277 - "scripts"
 Cohesion: 0.20
@@ -1579,15 +1568,11 @@ Nodes (6): base, fsw, logged, ownUrl, prepare(), realStdout
 
 ### Community 294 - "drawingStyleRender.test.ts"
 Cohesion: 0.33
-Nodes (6): Log, runPackageSchedulerOnce(), startPackageScheduler(), TickResult, cohortsDueForAdvance(), packagesShortOfCohorts()
+Nodes (3): base, ownUrl, prepare()
 
 ### Community 295 - "auth.test.tsx"
-Cohesion: 0.18
-Nodes (9): ERRORS, LoginForm(), authEnabled(), parseAuthEnabled(), safeNextPath(), config, proxy(), stubLoader() (+1 more)
-
-### Community 296 - "lib/workstation.ts"
-Cohesion: 0.31
-Nodes (8): defaultPaneSettings(), paneKey(), usePaneCandleOverlays(), defaultPaneSettings(), paneKey(), usePaneClassicalOverlays(), Harness(), paneId()
+Cohesion: 0.48
+Nodes (4): authEnabled(), parseAuthEnabled(), config, proxy()
 
 ### Community 297 - "Resource Budget — MTF Indicator Suite"
 Cohesion: 0.25
@@ -1615,7 +1600,7 @@ Nodes (8): CASES, cleared, RULES, WINDOW, assertHoldoutClearance(), clearanceVer
 
 ### Community 303 - "studyAlertSeed.ts"
 Cohesion: 0.33
-Nodes (3): calls, Harness(), note()
+Nodes (5): CANDLES, Handle, NATIVE, PINE, stale
 
 ### Community 304 - "ts-capture.mjs"
 Cohesion: 0.29
@@ -1802,8 +1787,8 @@ Cohesion: 0.50
 Nodes (3): file, flat, sql
 
 ### Community 353 - "costModel.test.ts"
-Cohesion: 0.36
-Nodes (10): choppiness(), donchian(), fisherTransform(), highest(), ichimoku, lowest(), marketStructure, monotonicWindow() (+2 more)
+Cohesion: 0.18
+Nodes (17): atr(), awesomeOscillator(), choppiness(), donchian(), fisherTransform(), highest(), hl2(), ichimoku (+9 more)
 
 ### Community 354 - "viewports.mjs"
 Cohesion: 0.50
@@ -1825,21 +1810,45 @@ Nodes (3): main(), render(), sort_key()
 Cohesion: 0.22
 Nodes (8): BotFloorPanel(), describeShariahSync(), normalizeShariahMode(), ShariahModeResponse, ShariahModeState, read(), readCode(), ROOT
 
+### Community 421 - "@eslint/js"
+Cohesion: 0.40
+Nodes (3): base, ownUrl, prepare()
+
+### Community 458 - "tradingState.test.ts"
+Cohesion: 0.08
+Nodes (20): SECURITY_HEADERS, parseAuthEnabled(), readTotp(), markDelivery(), forgetBotWebhookSecret(), linkDeploymentToBot(), LinkedDeployment, LinkOutcome (+12 more)
+
 ### Community 459 - "RequestPacer"
 Cohesion: 0.40
 Nodes (4): Conclusion, MSB + 4h Supertrend: which TP and SL work best?, Result, What was varied
 
+### Community 460 - "repositories/journal.ts"
+Cohesion: 0.40
+Nodes (3): base, ownUrl, prepare()
+
 ### Community 461 - "marketFeed.test.ts"
-Cohesion: 0.31
-Nodes (7): FeedSocket, WS_SILENCE_TIMEOUT_MS, feedKeys(), fakeScheduler(), FakeSocket, fakeTransport(), registry()
+Cohesion: 0.40
+Nodes (4): base, ownUrl, prepare(), SHA
 
 ### Community 462 - "manualSellPosition.test.tsx"
 Cohesion: 0.29
 Nodes (4): base, ownUrl, prepare(), Res
 
+### Community 463 - "packageSchedulerDb.test.ts"
+Cohesion: 0.40
+Nodes (4): base, ownUrl, prepare(), quiet
+
+### Community 465 - "sessionGatePathDb.test.ts"
+Cohesion: 0.40
+Nodes (4): base, ownUrl, prepare(), Raw
+
 ### Community 466 - "MSB + 4h Supertrend: wider stops, 25 coins"
 Cohesion: 0.33
 Nodes (5): Adding "15m close above the 50 EMA" to the entry, Last year, 17 Nov 2025 to 17 Nov 2026 (25 coins, 25,000 USDT staked), MSB + 4h Supertrend: wider stops, 25 coins, What changed with a wider stop, Year before, 17 Nov 2024 to 17 Nov 2025 (24 coins; NIGHT was not listed yet)
+
+### Community 467 - "journalManualDisabled.test.ts"
+Cohesion: 0.50
+Nodes (3): base, ownUrl, prepare()
 
 ### Community 468 - "providerFailureCopy.test.tsx"
 Cohesion: 0.50
@@ -1921,10 +1930,6 @@ Nodes (3): MSB + 4h Supertrend backtest, System 1 — ZigZag 20, System 2 — Zi
 Cohesion: 0.50
 Nodes (3): MSB + 4h Supertrend backtest, System 1 — ZigZag 20, System 2 — ZigZag 10
 
-### Community 490 - "price"
-Cohesion: 0.50
-Nodes (4): series(), climb(), drawing(), price()
-
 ## Knowledge Gaps
 - **2636 isolated node(s):** `npx`, `@playwright/mcp`, `name`, `version`, `private` (+2631 more)
   These have ≤1 connection - possible missing edges or undocumented components.
@@ -1933,12 +1938,12 @@ Nodes (4): series(), climb(), drawing(), price()
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `CandleChart()` connect `Pine Builtin Dispatch` to `marketCatalog.ts`, `officialTraditionalAdapters.ts`, `chartTheme.ts`, `Broker Fill Model`, `Backtest Detail & Chart`, `useCandleOverlay.ts`, `Pine Lexer & Parser`, `evaluationTruth.test.tsx`, `Chart Workspace Page`, `Pine Interpreter Execution`, `Deployment & Strategy Types`, `chartType.ts`, `ManualTradingPanel.tsx`, `lib/workstation.ts`, `strategyGolden.test.ts`, `layoutPresets.ts`, `error`, `shariahUniverseDb.test.ts`, `chartClock.ts`, `Coin Pine Input Presets`, `Optimizer Dashboard Export`, `holdout.ts`, `useWatchlistTickers.ts`, `BarCountdownPrimitive`, `drawingGeometry.ts`, `Next Type Shim`, `Tailwind Theme`, `movingAverages.test.ts`, `indicators.ts`, `lib/instrument.ts`?**
-  _High betweenness centrality (0.043) - this node is a cross-community bridge._
-- **Why does `TvWorkspace()` connect `Chart Workspace Page` to `Live Signal Evaluation`, `officialTraditionalAdapters.ts`, `Autotuner Search Drivers`, `replace_mtf_lean15m_preserve_open.mjs`, `Chart Drawing Tools`, `lastPrice.ts`, `Backtest Detail & Chart`, `Optimizer Eval Workers`, `spotScene.ts`, `indicatorTemplates.ts`, `Pine Series & Scoping`, `Chart Layout Persistence`, `Pine Builtin Dispatch`, `Local Backtester Docs`, `Optimizer Result Viewers`, `useTradingOverlays.ts`, `ManualTradingPanel.tsx`, `lib/workstation.ts`, `Base Optimization Script`, `Frontend Layout Store`, `Pine Strategy Mechanics`, `reviewImport.ts`, `Drawing`, `Live Alerts UI`, `layoutPresets.ts`, `TradingStateStrip.tsx`, `DrawingStore`, `chartClock.ts`, `App Shell & Navigation`, `Binance Spot Demo`, `CCXT Data Download`, `Coin Pine Input Presets`, `Exit Gating Docs`, `SR+Trend Optimization Report`, `useWatchlistTickers.ts`, `Next Type Shim`, `Tailwind Theme`, `SRTrend Worker Bootstrap`, `positionProtection.tsx`, `indicators.ts`, `replay.ts`, `lib/instrument.ts`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
-- **Why does `price()` connect `officialTraditionalAdapters.ts` to `Pine Builtin Dispatch`, `routes/shariah.ts`, `Optimizer Config Apply`, `fluxSr.ts`, `Chart Drawing Tools`, `fakeBotManage.ts`, `Optimization Design Principles`, `Alert Dispatch`, `movingAverages.test.ts`, `Chart Workspace Page`, `canonicalMultiAssetBacktester.ts`, `indicators.ts`, `Pine Series & Scoping`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `CandleChart()` connect `Pine Builtin Dispatch` to `Live Signal Evaluation`, `officialTraditionalAdapters.ts`, `Pine Interpreter Core`, `chartTheme.ts`, `Broker Fill Model`, `Backtest Detail & Chart`, `useCandleOverlay.ts`, `Pine Lexer & Parser`, `evaluationTruth.test.tsx`, `Chart Workspace Page`, `Pine Series & Scoping`, `chartType.ts`, `ManualTradingPanel.tsx`, `traditionalExecution.ts`, `strategyGolden.test.ts`, `Live Alerts UI`, `layoutPresets.ts`, `error`, `Retest Precompute Cache`, `Coin Pine Input Presets`, `holdout.ts`, `useWatchlistTickers.ts`, `BarCountdownPrimitive`, `drawingGeometry.ts`, `Next Type Shim`, `Tailwind Theme`, `officialSpotAdapters.ts`, `replay.ts`?**
+  _High betweenness centrality (0.034) - this node is a cross-community bridge._
+- **Why does `TvWorkspace()` connect `Chart Workspace Page` to `marketCatalog.ts`, `Live Signal Evaluation`, `officialTraditionalAdapters.ts`, `replace_mtf_lean15m_preserve_open.mjs`, `Chart Drawing Tools`, `useCandleOverlay.ts`, `screener/page.tsx`, `Optimizer Eval Workers`, `spotScene.ts`, `MORPHO Optimization Script`, `Chart Layout Persistence`, `Python Binance Data`, `Pine Builtin Dispatch`, `useTradingOverlays.ts`, `ManualTradingPanel.tsx`, `Base Optimization Script`, `Frontend Layout Store`, `traditionalExecution.ts`, `Live Alerts UI`, `layoutPresets.ts`, `Pine Parameter Mapping`, `TradingStateStrip.tsx`, `App Shell & Navigation`, `Binance Spot Demo`, `ExecutionNotificationsCard.tsx`, `CCXT Data Download`, `Coin Pine Input Presets`, `Exit Gating Docs`, `SR+Trend Optimization Report`, `useWatchlistTickers.ts`, `Tailwind Theme`, `SRTrend Worker Bootstrap`, `positionProtection.tsx`, `indicators.ts`, `replay.ts`, `lib/instrument.ts`?**
+  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+- **Why does `authRoutes()` connect `Python Feature Bank` to `officialTraditionalAdapters.ts`, `Retest Precompute Cache`, `parityReport.ts`, `calendar.ts`, `provider.ts`, `scoring.py`, `1h Worker Bootstrap`, `Exit Gating Docs`, `evaluationTruth.test.tsx`, `layoutPresets.ts`, `Deployment Config Apply`?**
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
 - **Are the 12 inferred relationships involving `TvWorkspace()` (e.g. with `copy()` and `price()`) actually correct?**
   _`TvWorkspace()` has 12 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `npx`, `@playwright/mcp`, `name` to the rest of the system?**
@@ -1946,4 +1951,4 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `TradingView UI Automation` be split into smaller, more focused modules?**
   _Cohesion score 0.10526315789473684 - nodes in this community are weakly interconnected._
 - **Should `Optimizer Config Apply` be split into smaller, more focused modules?**
-  _Cohesion score 0.03443169196593854 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.0440251572327044 - nodes in this community are weakly interconnected._

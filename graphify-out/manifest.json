@@ -810,8 +810,8 @@
     "semantic_hash": ""
   },
   "platform/backend/scripts/backtest_msb_st.ts": {
-    "mtime": 1794871387.9681518,
-    "ast_hash": "a1f0e349f8c74c9af457eb6b25f65a52",
+    "mtime": 1795028321.6093051,
+    "ast_hash": "32d0c9a84b263636ccab715cfc741206",
     "semantic_hash": ""
   },
   "platform/backend/scripts/bench_candles.ts": {
@@ -1450,8 +1450,8 @@
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/msb_st/index.ts": {
-    "mtime": 1794872341.8837214,
-    "ast_hash": "8704d47707439c1709ea84e80a22aa3f",
+    "mtime": 1795028423.5937405,
+    "ast_hash": "b93310267d95821c2a589a7d3af8d456",
     "semantic_hash": ""
   },
   "platform/backend/src/engine/strategies/msb_st/params.ts": {
@@ -6705,8 +6705,8 @@
     "semantic_hash": ""
   },
   "platform/backend/scripts/research_msb_st.ts": {
-    "mtime": 1794872326.9528983,
-    "ast_hash": "b6d816b6bdefcbaf43dbffa34e3b8100",
+    "mtime": 1795028321.611238,
+    "ast_hash": "bcd7af5b24e750520955e53b70c059bd",
     "semantic_hash": ""
   },
   "docs/backtests/msb_st_tp_sl_research/README.md": {

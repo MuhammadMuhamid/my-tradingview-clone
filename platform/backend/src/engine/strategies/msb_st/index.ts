@@ -218,7 +218,7 @@ export function runBars(
       const trailClose = trailActive && close < sig.trailEma[i]!;
       if (slClose || trailClose) {
         closeNow = true;
-        broker.queueClose(slClose ? "SL 50 EMA close" : "TP2 21 EMA");
+        broker.queueClose(slClose ? `SL ${p.sl_ema_len} EMA close` : `TP2 ${p.trail_ema_len} EMA`);
       }
     }
 
@@ -241,7 +241,8 @@ export function runBars(
       const base = Number.isFinite(entryQty) ? entryQty : plannedQty(close);
       const tp1Target = refPrice * (1 + p.tp1_pct / 100);
       if (!tp1Done && base > 0) {
-        broker.setExitLeg("TP1", base * (p.tp1_size / 100), tp1Target, stop, i);
+        // All out: sell whatever is held, so an estimated size cannot leave a remainder.
+        broker.setExitLeg("TP1", p.tp1_size >= 100 ? null : base * (p.tp1_size / 100), tp1Target, stop, i);
       }
       broker.setExitLeg("RUN", null, Number.POSITIVE_INFINITY, stop, i);
     }

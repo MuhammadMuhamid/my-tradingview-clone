@@ -462,8 +462,11 @@
   "460": "repositories/journal.ts",
   "461": "marketFeed.test.ts",
   "462": "manualSellPosition.test.tsx",
+  "463": "packageSchedulerDb.test.ts",
   "464": "repositories/tradingOverlays.ts",
+  "465": "sessionGatePathDb.test.ts",
   "466": "MSB + 4h Supertrend: wider stops, 25 coins",
+  "467": "journalManualDisabled.test.ts",
   "468": "providerFailureCopy.test.tsx",
   "469": "MSB + 4h Supertrend backtest",
   "470": "MSB + 4h Supertrend backtest",
@@ -487,6 +490,5 @@
   "488": "MSB + 4h Supertrend backtest",
   "489": "MSB + 4h Supertrend backtest",
   "490": "price",
-  "491": "AxisChartLike",
   "492": "ShariahRequestError"
 }

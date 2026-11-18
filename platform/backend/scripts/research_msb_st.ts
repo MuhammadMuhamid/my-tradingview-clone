@@ -17,6 +17,7 @@ import { FeedStore } from "../src/engine/mtf";
 import { klines, tickSizes } from "./lib/binanceCandles";
 import { computeSignals, msbStModule, resolveParams, type MsbStParams, type MsbStSignals } from "../src/engine/strategies/msb_st";
 import type { Interval } from "../src/types/market";
+import type { ClosedLeg } from "../src/engine/broker";
 
 const CHART_TF: Interval = "15m";
 const arg = (name: string): string | undefined => {
@@ -58,8 +59,68 @@ const FILTERS = [
   { name: "close>50EMA", p: { entry_above_ema: true } },
 ];
 
-interface Agg { net: number; entries: number; wins: number; grossWin: number; grossLoss: number; coinsUp: number; coins: number; worstDd: number }
-const blank = (): Agg => ({ net: 0, entries: 0, wins: 0, grossWin: 0, grossLoss: 0, coinsUp: 0, coins: 0, worstDd: 0 });
+/** Everything measured for one setting, summed over coins (or for one coin). */
+interface Agg {
+  net: number; entries: number; wins: number; losses: number;
+  grossWin: number; grossLoss: number;
+  /** Entries whose last exit was the stop: before TP1, or after TP1 on the runner. */
+  slHits: number; slBeforeTp1: number; slAfterTp1: number;
+  tp1Hits: number;
+  /** Entries closed entirely at the target (TP1 sized 100%). */
+  fullTp: number;
+  /** Runners closed by the trailing EMA. */
+  trailExits: number;
+  openAtEnd: number;
+  fees: number; barsHeld: number;
+  bestTrade: number; worstTrade: number; maxLossStreak: number;
+  coins: number; coinsUp: number; worstDd: number;
+}
+const blank = (): Agg => ({
+  net: 0, entries: 0, wins: 0, losses: 0, grossWin: 0, grossLoss: 0,
+  slHits: 0, slBeforeTp1: 0, slAfterTp1: 0, tp1Hits: 0, fullTp: 0, trailExits: 0, openAtEnd: 0,
+  fees: 0, barsHeld: 0, bestTrade: -Infinity, worstTrade: Infinity, maxLossStreak: 0,
+  coins: 0, coinsUp: 0, worstDd: 0,
+});
+
+/** One coin's run, measured. */
+function measure(closed: readonly ClosedLeg[], net: number, dd: number, open: boolean, fees: number): Agg {
+  const a = blank();
+  const byEntry = new Map<number, ClosedLeg[]>();
+  for (const l of closed) {
+    const list = byEntry.get(l.entryTime) ?? [];
+    list.push(l);
+    byEntry.set(l.entryTime, list);
+  }
+  let streak = 0;
+  for (const legs of [...byEntry.values()].sort((x, y) => x[0]!.entryTime - y[0]!.entryTime)) {
+    const pnl = legs.reduce((s, l) => s + (l.pnl ?? 0), 0);
+    const tp1 = legs.some((l) => l.exitReason === "TP1");
+    const last = legs.reduce((x, y) => ((y.exitTime ?? 0) >= (x.exitTime ?? 0) ? y : x));
+    const sl = (last.exitReason ?? "").startsWith("SL");
+    a.entries++;
+    if (pnl > 0) { a.wins++; a.grossWin += pnl; streak = 0; } else { a.losses++; a.grossLoss -= pnl; streak++; }
+    a.maxLossStreak = Math.max(a.maxLossStreak, streak);
+    if (tp1) a.tp1Hits++;
+    if (sl) { a.slHits++; if (tp1) a.slAfterTp1++; else a.slBeforeTp1++; }
+    if (tp1 && legs.every((l) => l.exitReason === "TP1")) a.fullTp++;
+    if ((last.exitReason ?? "").startsWith("TP2")) a.trailExits++;
+    a.barsHeld += Math.max(...legs.map((l) => l.exitBar)) - legs[0]!.entryBar;
+    a.bestTrade = Math.max(a.bestTrade, pnl);
+    a.worstTrade = Math.min(a.worstTrade, pnl);
+  }
+  a.net = net; a.fees = fees; a.worstDd = dd; a.openAtEnd = open ? 1 : 0;
+  a.coins = 1; a.coinsUp = net > 0 ? 1 : 0;
+  return a;
+}
+
+function merge(into: Agg, x: Agg): void {
+  for (const k of ["net", "entries", "wins", "losses", "grossWin", "grossLoss", "slHits", "slBeforeTp1", "slAfterTp1",
+    "tp1Hits", "fullTp", "trailExits", "openAtEnd", "fees", "barsHeld", "coins", "coinsUp"] as const) into[k] += x[k];
+  into.bestTrade = Math.max(into.bestTrade, x.bestTrade);
+  into.worstTrade = Math.min(into.worstTrade, x.worstTrade);
+  into.maxLossStreak = Math.max(into.maxLossStreak, x.maxLossStreak);
+  into.worstDd = Math.max(into.worstDd, x.worstDd);
+}
 
 async function main(): Promise<void> {
   const coinsFile = arg("coins-file");
@@ -77,18 +138,10 @@ async function main(): Promise<void> {
   const to = Math.max(train[1], test[1]);
   const ticks = await tickSizes(coins).catch(() => new Map<string, number>());
 
-  // key = entry | stop | tp | filter | period
+  // key = entry | stop | tp | filter | period → totals, and the same per coin.
   const results = new Map<string, Agg>();
-  const add = (key: string, net: number, entryPnls: number[], dd: number): void => {
-    const a = results.get(key) ?? blank();
-    a.net += net;
-    a.entries += entryPnls.length;
-    for (const v of entryPnls) { if (v > 0) { a.wins++; a.grossWin += v; } else a.grossLoss -= v; }
-    a.coins++;
-    if (net > 0) a.coinsUp++;
-    a.worstDd = Math.max(a.worstDd, dd);
-    results.set(key, a);
-  };
+  const perCoin = new Map<string, Map<string, Agg>>();
+  const usedCoins: string[] = [];
 
   const t0 = Date.now();
   for (const [ci, symbol] of coins.entries()) {
@@ -103,6 +156,7 @@ async function main(): Promise<void> {
       continue;
     }
     const chart = feeds.get(symbol, CHART_TF);
+    usedCoins.push(symbol);
     for (const entry of ENTRY_SETUPS) {
       for (const filter of FILTERS) {
         const sigParams = resolveParams({ ...entry.p, ...filter.p });
@@ -116,13 +170,18 @@ async function main(): Promise<void> {
               initialCapital: stake * 100, commissionPct: fee, slippageTicks: 0,
               tickSize: ticks.get(symbol) ?? 1e-8, qtyCash: stake, qtyPctEquity: 0,
             }, { startMs: s, endMs: e }, sig);
-            const byEntry = new Map<number, number>();
-            for (const l of run.broker.closed) byEntry.set(l.entryTime, (byEntry.get(l.entryTime) ?? 0) + (l.pnl ?? 0));
             const curve = run.equityCurve;
             const net = (curve.at(-1)?.equity ?? stake * 100) - stake * 100;
             let peak = stake * 100, dd = 0;
             for (const pt of curve) { peak = Math.max(peak, pt.equity); dd = Math.max(dd, peak - Math.min(pt.equity, pt.low ?? pt.equity)); }
-            add([entry.name, stop.name, tp.name, filter.name, period].join("|"), net, [...byEntry.values()], dd);
+            const m = measure(run.broker.closed, net, dd, run.broker.positionQty > 0, run.broker.commissionPaid);
+            const key = [entry.name, stop.name, tp.name, filter.name, period].join("|");
+            const total = results.get(key) ?? blank();
+            merge(total, m);
+            results.set(key, total);
+            const coinMap = perCoin.get(key) ?? new Map<string, Agg>();
+            coinMap.set(symbol, m);
+            perCoin.set(key, coinMap);
           }
         }
       }
@@ -140,15 +199,63 @@ async function main(): Promise<void> {
     row[period] = agg;
     rows.set(id, row);
   }
-  const pct = (a: Agg) => (a.coins ? (a.net / (a.coins * stake)) * 100 : 0);
-  const pf = (a: Agg) => (a.grossLoss > 0 ? a.grossWin / a.grossLoss : null);
   const all = [...rows.values()];
-  const header = "entry,stop,tp,filter,train_net_pct,train_coins_up,train_coins,train_trades,train_win_pct,train_pf,train_worst_dd_pct,test_net_pct,test_coins_up,test_coins,test_trades,test_win_pct,test_pf,test_worst_dd_pct";
-  const line = (r: Row) => [r.entry, r.stop, r.tp, r.filter,
-    ...[r.train, r.test].flatMap((a) => [pct(a).toFixed(2), a.coinsUp, a.coins, a.entries,
-      (a.entries ? (a.wins / a.entries) * 100 : 0).toFixed(1), pf(a)?.toFixed(2) ?? "", (a.worstDd / stake * 100).toFixed(1)])].join(",");
-  writeFileSync(join(outDir, "all_settings.csv"), [header, ...all.sort((a, b) => pct(b.train) - pct(a.train)).map(line)].join("\n") + "\n");
-  console.log(`\n${all.length} settings written to ${join(outDir, "all_settings.csv")}`);
+  const r2 = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  const figures = (a: Agg) => ({
+    netPct: r2(a.coins ? (a.net / (a.coins * stake)) * 100 : 0),
+    netUsd: r2(a.net),
+    coins: a.coins, coinsUp: a.coinsUp,
+    trades: a.entries, wins: a.wins, losses: a.losses,
+    winPct: r2(a.entries ? (a.wins / a.entries) * 100 : 0),
+    pf: a.grossLoss > 0 ? r2(a.grossWin / a.grossLoss) : null,
+    avgWin: r2(a.wins ? a.grossWin / a.wins : 0),
+    avgLoss: r2(a.losses ? -a.grossLoss / a.losses : 0),
+    expectancy: r2(a.entries ? a.net / a.entries : 0),
+    slHits: a.slHits, slBeforeTp1: a.slBeforeTp1, slAfterTp1: a.slAfterTp1,
+    tp1Hits: a.tp1Hits, fullTp: a.fullTp, trailExits: a.trailExits, openAtEnd: a.openAtEnd,
+    slPct: r2(a.entries ? (a.slHits / a.entries) * 100 : 0),
+    tp1Pct: r2(a.entries ? (a.tp1Hits / a.entries) * 100 : 0),
+    fees: r2(a.fees),
+    avgHoldHours: r2(a.entries ? (a.barsHeld / a.entries) / 4 : 0),
+    bestTrade: r2(a.bestTrade), worstTrade: r2(a.worstTrade),
+    maxLossStreak: a.maxLossStreak,
+    worstCoinDdPct: r2((a.worstDd / stake) * 100),
+  });
+  type Fig = ReturnType<typeof figures>;
+  const cols = Object.keys(figures(blank())) as (keyof Fig)[];
+  const header = ["entry", "stop", "tp", "filter", ...cols.map((c) => `train_${c}`), ...cols.map((c) => `test_${c}`)].join(",");
+  const csvRows = all.map((r) => {
+    const t = figures(r.train), u = figures(r.test);
+    return [r.entry, r.stop, r.tp, r.filter, ...cols.map((c) => t[c] ?? ""), ...cols.map((c) => u[c] ?? "")].join(",");
+  });
+  writeFileSync(join(outDir, "all_settings.csv"), [header, ...csvRows].join("\n") + "\n");
+
+  // The leaderboard page reads this: totals plus a compact per-coin table.
+  const coinCols = ["netPct", "trades", "winPct", "slHits", "tp1Hits", "trailExits", "worstCoinDdPct"] as const;
+  const json = {
+    meta: {
+      generated: new Date().toISOString(),
+      train: [new Date(train[0]).toISOString().slice(0, 10), new Date(train[1]).toISOString().slice(0, 10)],
+      test: [new Date(test[0]).toISOString().slice(0, 10), new Date(test[1]).toISOString().slice(0, 10)],
+      stake, feePct: fee, coins: usedCoins, coinCols,
+    },
+    settings: all.map((r) => {
+      const id = [r.entry, r.stop, r.tp, r.filter].join("|");
+      const coinRows = (period: "train" | "test") => {
+        const m = perCoin.get(`${id}|${period}`);
+        return usedCoins.map((c) => {
+          const a = m?.get(c);
+          if (!a) return null;
+          const f = figures(a);
+          return coinCols.map((k) => f[k]);
+        });
+      };
+      return { entry: r.entry, stop: r.stop, tp: r.tp, filter: r.filter || "none",
+        train: figures(r.train), test: figures(r.test), coinsTrain: coinRows("train"), coinsTest: coinRows("test") };
+    }),
+  };
+  writeFileSync(join(outDir, "leaderboard.json"), JSON.stringify(json));
+  console.log(`\n${all.length} settings written to ${outDir} (all_settings.csv, leaderboard.json)`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

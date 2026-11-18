@@ -158,7 +158,7 @@ async function main(): Promise<void> {
         avgTradePct: entryKeys.size ? (netUsd / entryKeys.size / stake) * 100 : 0,
         tp1HitPct: entryKeys.size ? (tp1Entries.size / entryKeys.size) * 100 : 0,
         stopOuts: closed.filter((l) => l.exitReason?.startsWith("SL")).length,
-        trailExits: closed.filter((l) => l.exitReason === "TP2 21 EMA").length,
+        trailExits: closed.filter((l) => l.exitReason?.startsWith("TP2")).length,
         buyHoldPct,
         openAtEnd,
       };
