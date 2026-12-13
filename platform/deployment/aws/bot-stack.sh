@@ -18,10 +18,11 @@ set -euo pipefail
 # The Platform instance id comes from the untracked .env beside this script (X-11).
 . "$(dirname "$0")/env.sh"
 
-REGION=ap-south-1
-OLD_BOT_REGION=ap-southeast-2
+# Override both for a different account or domain, e.g. in the untracked .env.
+REGION="${BOT_REGION:-ap-south-1}"
+OLD_BOT_REGION="${OLD_BOT_REGION:-ap-southeast-2}"
 BOT_NAME=trading-scene-execution-bot
-BOT_DOMAIN=bot.alphawebstudioz.com
+BOT_DOMAIN="${BOT_DOMAIN:-bot.alphawebstudioz.com}"
 BOT_TYPE="${BOT_TYPE:-t3.micro}"
 # Paired with Platform by `platform/scripts/release.sh gate`. Change them together.
 BOT_SHA=134037f4d833
@@ -36,6 +37,12 @@ ec2() { aws ec2 --region "$REGION" "$@"; }
 sm() { aws secretsmanager --region "$REGION" "$@"; }
 say() { printf '\n== %s ==\n' "$*"; }
 die() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
+# CloudShell is Linux; these two also let the script run from macOS.
+b64() { base64 | tr -d '\n'; }
+resolve_ipv4() {
+  if command -v getent >/dev/null 2>&1; then getent ahostsv4 "$1" | awk 'NR==1{print $1}'
+  else dig +short A "$1" | grep -E '^[0-9.]+$' | head -1; fi
+}
 backup_bucket() {
   printf 'trading-scene-bot-backups-%s' "$(aws sts get-caller-identity --query Account --output text)"
 }
@@ -71,7 +78,7 @@ app_role() {
 # Sends a script over SSM, waits for it, and prints its output.
 run_remote() {
   local instance="$1" script="$2" params id status
-  params="$(jq -n --arg c "echo $(base64 -w0 <<<"$script") | base64 -d | bash" \
+  params="$(jq -n --arg c "echo $(b64 <<<"$script") | base64 -d | bash" \
     '{commands: [$c], executionTimeout: ["2400"]}')"
   id="$(aws ssm send-command --region "$REGION" --instance-ids "$instance" \
     --document-name AWS-RunShellScript --timeout-seconds 600 \
@@ -396,7 +403,7 @@ EOF
 # ── Commands ────────────────────────────────────────────────────────────────
 cmd_inventory() {
   say "DNS"
-  local dns_ip; dns_ip="$(getent ahostsv4 "$BOT_DOMAIN" | awk 'NR==1{print $1}' || true)"
+  local dns_ip; dns_ip="$(resolve_ipv4 "$BOT_DOMAIN" || true)"
   echo "$BOT_DOMAIN -> ${dns_ip:-does not resolve}"
   for r in "$REGION" "$OLD_BOT_REGION"; do
     say "Instances in $r"
@@ -518,7 +525,7 @@ cmd_deploy() {
   local id ip resolved
   id="$(require_bot_instance)"
   ip="$(instance_ip "$id")"
-  resolved="$(getent ahostsv4 "$BOT_DOMAIN" | awk 'NR==1{print $1}' || true)"
+  resolved="$(resolve_ipv4 "$BOT_DOMAIN" || true)"
   [ "$resolved" = "$ip" ] || die "$BOT_DOMAIN resolves to '${resolved:-nothing}', not $ip. Update DNS first, or TLS cannot be issued"
   run_remote "$id" "$(remote_deploy "$(platform_ip)")" | tail -25
   say "Next: bash bot-stack.sh verify"

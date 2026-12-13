@@ -27,12 +27,22 @@ Parameters:
   DBInstanceClass:
     Type: String
     Default: db.t4g.micro
+  DatabaseDeletionProtection:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+  EnableCompute:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Create the optimizer compute instance, its security group, log group and ECR repository.
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
 
 Conditions:
   CreateDns: !Not [!Equals [!Ref HostedZoneId, ""]]
+  CreateCompute: !Equals [!Ref EnableCompute, "true"]
 
 Resources:
   Vpc:
@@ -103,6 +113,7 @@ Resources:
         - {IpProtocol: -1, CidrIp: 0.0.0.0/0}
   ComputeSecurityGroup:
     Type: AWS::EC2::SecurityGroup
+    Condition: CreateCompute
     Properties:
       GroupDescription: No inbound access; administration uses SSM
       VpcId: !Ref Vpc
@@ -115,7 +126,10 @@ Resources:
       VpcId: !Ref Vpc
       SecurityGroupIngress:
         - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppSecurityGroup}
-        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref ComputeSecurityGroup}
+        - !If
+          - CreateCompute
+          - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref ComputeSecurityGroup}
+          - !Ref AWS::NoValue
 
   BackupBucket:
     Type: AWS::S3::Bucket
@@ -152,6 +166,7 @@ Resources:
       EncryptionConfiguration: {EncryptionType: AES256}
   OptimizerRepository:
     Type: AWS::ECR::Repository
+    Condition: CreateCompute
     Properties:
       RepositoryName: !Sub "${ProjectName}-optimizer"
       ImageScanningConfiguration: {ScanOnPush: true}
@@ -161,6 +176,7 @@ Resources:
     Properties: {LogGroupName: !Sub "/${ProjectName}/app", RetentionInDays: 30}
   ComputeLogGroup:
     Type: AWS::Logs::LogGroup
+    Condition: CreateCompute
     Properties: {LogGroupName: !Sub "/${ProjectName}/compute", RetentionInDays: 30}
 
   InstanceRole:
@@ -217,9 +233,14 @@ Resources:
       MultiAZ: false
       PubliclyAccessible: false
       CopyTagsToSnapshot: true
-      # Keep this disabled until the first deployment has completed. Enable it
-      # after production verification so failed stack creation can roll back.
-      DeletionProtection: false
+      # Seven days of point-in-time recovery; RDS's default of one day is too
+      # short to notice and undo a bad migration or deletion.
+      # AWS Free-plan accounts are capped at 1 day; this needs the Paid plan.
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: "19:00-19:30"
+      # Off only for a brand-new stack, so a failed first creation can roll
+      # back: pass DatabaseDeletionProtection=false for that first deploy.
+      DeletionProtection: !Ref DatabaseDeletionProtection
       AutoMinorVersionUpgrade: true
       DBSubnetGroupName: !Ref DbSubnetGroup
       VPCSecurityGroups: [!Ref DbSecurityGroup]
@@ -249,6 +270,15 @@ Resources:
             -o /usr/local/lib/docker/cli-plugins/docker-compose
           chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose
           systemctl enable --now docker amazon-ssm-agent
+          # A t3.micro has under 1 GiB of RAM; the on-host frontend image build
+          # needs swap or it exhausts memory and wedges the SSM agent.
+          if ! swapon --show | grep -q /swapfile; then
+            [ -f /swapfile ] || { dd if=/dev/zero of=/swapfile bs=1M count=2048; chmod 600 /swapfile; mkswap /swapfile; }
+            swapon /swapfile
+          fi
+          grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          sysctl -w vm.swappiness=10
+          echo 'vm.swappiness=10' > /etc/sysctl.d/90-swappiness.conf
           mkdir -p /opt/srtrend/deployment
           chmod 750 /opt/srtrend
       Tags: [{Key: Name, Value: !Sub "${ProjectName}-app"}]
@@ -260,6 +290,7 @@ Resources:
     Properties: {AllocationId: !GetAtt AppEip.AllocationId, InstanceId: !Ref AppInstance}
   ComputeInstance:
     Type: AWS::EC2::Instance
+    Condition: CreateCompute
     Properties:
       ImageId: !Ref LatestAmiId
       InstanceType: !Ref ComputeInstanceType
@@ -296,12 +327,12 @@ Resources:
 
 Outputs:
   AppInstanceId: {Value: !Ref AppInstance}
-  ComputeInstanceId: {Value: !Ref ComputeInstance}
+  ComputeInstanceId: {Condition: CreateCompute, Value: !Ref ComputeInstance}
   AppPublicIp: {Value: !Ref AppEip}
   DatabaseEndpoint: {Value: !GetAtt Database.Endpoint.Address}
   DatabaseSecretArn: {Value: !GetAtt Database.MasterUserSecret.SecretArn}
   BackupBucket: {Value: !Ref BackupBucket}
   BackendRepositoryUri: {Value: !GetAtt BackendRepository.RepositoryUri}
   FrontendRepositoryUri: {Value: !GetAtt FrontendRepository.RepositoryUri}
-  OptimizerRepositoryUri: {Value: !GetAtt OptimizerRepository.RepositoryUri}
+  OptimizerRepositoryUri: {Condition: CreateCompute, Value: !GetAtt OptimizerRepository.RepositoryUri}
   SiteUrl: {Value: !Sub "https://${DomainName}"}

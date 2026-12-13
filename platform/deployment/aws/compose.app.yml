@@ -9,7 +9,8 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       NODE_EXTRA_CA_CERTS: /etc/ssl/certs/aws-rds-global-bundle.pem
       ALERT_ENCRYPTION_KEY: ${ALERT_ENCRYPTION_KEY}
-      ALLOWED_WEBHOOK_HOSTS: bot.alphawebstudioz.com,api.3commas.io
+      # Hosts outbound alert webhooks may target; the Bot's hostname goes here.
+      ALLOWED_WEBHOOK_HOSTS: ${ALLOWED_WEBHOOK_HOSTS:-api.3commas.io}
       LIVE_TEST_ENABLED: "false"
       WORKER_ENABLED: "true"
       OPTIMIZER_DASHBOARD_DIR: /app/optimizer-dashboard

@@ -17,6 +17,8 @@ aws cloudformation deploy \
     HostedZoneId="${HOSTED_ZONE_ID:-}" \
     AppInstanceType="${APP_INSTANCE_TYPE:-t3.micro}" \
     ComputeInstanceType="${COMPUTE_INSTANCE_TYPE:-t3.micro}" \
+    EnableCompute="${ENABLE_COMPUTE:-false}" \
+    DatabaseDeletionProtection="${DB_DELETION_PROTECTION:-true}" \
     DBInstanceClass="${DB_INSTANCE_CLASS:-db.t4g.micro}"
 
 aws cloudformation describe-stacks --region "$AWS_REGION" --stack-name "$STACK_NAME" \
