@@ -60,9 +60,16 @@ export const PROVIDER_STREAM_ORIGINS = [
   "wss://futures.kraken.com",
 ];
 
-const CSP = [
+/**
+ * React's development build calls eval() to rebuild server call stacks; with
+ * it blocked, every dev page logs a console error and Next's issue badge sits
+ * over the rail's bottom controls. `next dev` sets NODE_ENV=development; a
+ * production build never gets 'unsafe-eval' (tests/noUnsafeSinks.test.ts).
+ */
+export function contentSecurityPolicy(development = process.env.NODE_ENV === "development") {
+  return [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  development ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   // Google account pictures, on the profile and in the account menu.
   "img-src 'self' data: blob: https://*.googleusercontent.com https://avatars.githubusercontent.com",
@@ -76,7 +83,10 @@ const CSP = [
   "frame-ancestors 'none'",
   "frame-src 'none'",
   "upgrade-insecure-requests",
-].join("; ");
+  ].join("; ");
+}
+
+const CSP = contentSecurityPolicy();
 
 const SECURITY_HEADERS = [
   { key: "Content-Security-Policy", value: CSP },
