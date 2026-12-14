@@ -18,7 +18,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const body = (await response.json()) as { error?: string };
       if (body.error) message = body.error;
     } catch { /* retain safe status */ }
-    throw new Error(message);
+    // The HTTP status travels with the message: 503 is how the backend says the
+    // Scanner service is not configured or not reachable, which a caller may
+    // need to tell apart from a refused or malformed request.
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response.json() as Promise<T>;
 }

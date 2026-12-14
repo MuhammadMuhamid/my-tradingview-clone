@@ -4,6 +4,7 @@ import type { CandleOverlayState, PatternAnalysisState } from "@/lib/useCandleOv
 import { patternExportCsv, patternExportJson } from "@/lib/candleOverlay";
 import { api as platformApi } from "@/lib/api";
 import { isInterval } from "@/lib/types";
+import { requestPatternManager } from "@/lib/patternLibrary";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -40,6 +41,11 @@ export function PatternOverlayControls(props: {
         <p className="text-[11px] text-ink-muted">
           Confirmed bar-close formations. Fit describes geometry, not expected return.
         </p>
+        <button type="button" onClick={requestPatternManager}
+          data-help="Opens the Indicators dialog on its Patterns tab: every pattern, what it looks like, and its switch."
+          className="text-[11px] text-ink underline underline-offset-2 hover:text-ink-muted">
+          Manage in Indicators
+        </button>
         <label className="flex items-center justify-between gap-2">
           Direction
           <select aria-label="Candlestick pattern direction" value={props.overlay.direction}
@@ -78,6 +84,10 @@ export function PatternOverlayControls(props: {
         </div>
         {alertStatus && <p role="status" aria-live="polite">{alertStatus}</p>}
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}
+        {!props.result.loading && !props.result.error && props.result.analysis
+          && props.result.analysis.patterns.length === 0 && (
+          <p role="status" className="text-ink-muted">No recognized formation in the loaded completed bars.</p>
+        )}
         <div className="flex gap-2">
           <button type="button" disabled={!props.result.analysis} className="rounded border border-border px-2 py-1 disabled:opacity-40"
             onClick={() => props.result.analysis && download(`${safe}.json`, patternExportJson(props.result.analysis), "application/json")}>Export JSON</button>

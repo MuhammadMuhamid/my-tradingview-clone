@@ -6,6 +6,7 @@ import {
 import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
+import { requestPatternManager } from "@/lib/patternLibrary";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -57,6 +58,11 @@ export function ClassicalPatternControls(props: {
           {props.overlay.catalog?.pivot_confirmation.right_bars ?? 5} pivots. Formed structures await a close breakout;
           targets are measured geometry, not return forecasts.
         </p>
+        <button type="button" onClick={requestPatternManager}
+          data-help="Opens the Indicators dialog on its Patterns tab: every pattern, what it looks like, and its switch."
+          className="min-h-11 text-[11px] text-ink underline underline-offset-2 hover:text-ink-muted sm:min-h-0">
+          Manage in Indicators
+        </button>
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1">
             <span className="text-ink-muted">Pattern status</span>

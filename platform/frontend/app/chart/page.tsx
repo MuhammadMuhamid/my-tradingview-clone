@@ -115,6 +115,12 @@ import {
   type PriceScaleState,
 } from "@/lib/priceScale";
 import { parseScannerChartTarget, type ScannerSellTarget } from "@/lib/spotScene";
+import {
+  OPEN_PATTERN_MANAGER_EVENT, findPattern, hasPatternOccurrence, parsePatternChartLink,
+  patternBlockReason, patternEntries, setCandlePatternOn, setPatternOn,
+  type PatternKind, type PatternOccurrenceTarget,
+} from "@/lib/patternLibrary";
+import type { IndicatorBrowserKind } from "@/components/tv/IndicatorBrowser";
 import { sameSymbol } from "@/lib/manualTicket";
 import { resolveTradingTarget, tradingTargetNotice, type TradingTarget } from "@/lib/tradingTarget";
 import { datasetKey } from "@/lib/liveDataset";
@@ -571,6 +577,15 @@ export default function TvWorkspace() {
   const [moreOpen, setMoreOpen] = useState(false);
   /** The indicator library dialog. Separate from the applied-studies panel. */
   const [indicatorBrowserOpen, setIndicatorBrowserOpen] = useState(false);
+  const [indicatorBrowserKind, setIndicatorBrowserKind] = useState<IndicatorBrowserKind>("indicator");
+  const openPatternManager = useCallback(() => {
+    setIndicatorBrowserKind("pattern");
+    setIndicatorBrowserOpen(true);
+  }, []);
+  useEffect(() => {
+    window.addEventListener(OPEN_PATTERN_MANAGER_EVENT, openPatternManager);
+    return () => window.removeEventListener(OPEN_PATTERN_MANAGER_EVENT, openPatternManager);
+  }, [openPatternManager]);
   /*
    * Fullscreen for the chart workspace — the drawing rail, the charts and the
    * side panels, but not the site's own navigation bar, which is chrome the
@@ -682,7 +697,10 @@ export default function TvWorkspace() {
       setToast((e as Error).message);
     }
   }, [workspace.activePaneId, symbol, interval]);
-  const [goTo, setGoTo] = useState<{ time: number; signal: number } | null>(null);
+  const [goTo, setGoTo] = useState<{ paneId: string; time: number; signal: number } | null>(null);
+  const [scannerOccurrence, setScannerOccurrence] = useState<{
+    paneId: string; symbol: string; target: PatternOccurrenceTarget;
+  } | null>(null);
   const [drawingSettingsOpen, setDrawingSettingsOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
   /** Which pane the symbol dialog will retarget, or null when it is closed. */
@@ -1324,24 +1342,6 @@ export default function TvWorkspace() {
     setPendingApply(parseApplyLink(window.location.search));
   }, []);
 
-  // Scanner navigation is a read-only workspace prefill. It selects the exact
-  // existing Platform Spot symbol and, for Trade, opens the normal manual ticket.
-  // It never submits an order. The one side/size it may preselect (OD-7) is a
-  // SELL of exactly the position a "Close from the Trade panel" link named.
-  useEffect(() => {
-    const target = parseScannerChartTarget(window.location.search);
-    if (!target) return;
-    // Every pane, as it always did: this prefill was written against a default
-    // with symbol sync on, and B-09 moved only the default (`lib/paneSync`).
-    setWorkspace((ws) => applyPaneSymbol(ws, ws.activePaneId, target.symbol,
-      { ...DEFAULT_SYNC, symbol: true }));
-    setTrades([]);
-    if (target.panel === "manual") setPanel("manual");
-    // Prefill only: the ticket preselects this position on the SELL tab, or
-    // says it is no longer open. Nothing is sized beyond it or submitted.
-    if (target.sell) setManualSellTarget(target.sell);
-  }, []);
-
   const applyDeepLink = useCallback(async (request: ApplyRequest) => {
     setPendingApply(null);
     setLoadingBest(true);
@@ -1676,6 +1676,60 @@ export default function TvWorkspace() {
   /** Each chart owns an independent study instance; detector truth remains shared. */
   const candleOverlays = usePaneCandleOverlays(patternPaneIds);
   const classicalOverlays = usePaneClassicalOverlays(patternPaneIds);
+  const scannerPrefilled = useRef(false);
+  useEffect(() => {
+    if (!workspaceReady || scannerPrefilled.current) return;
+    scannerPrefilled.current = true;
+    const search = window.location.search;
+    const target = parseScannerChartTarget(search);
+    if (!target) return;
+    const paneId = workspace.activePaneId;
+    // Preserve the existing symbol/panel prefill, including OD-7. No order or
+    // alert is submitted. Only the originating pane gets the pattern interval.
+    const link = target.panel === null ? parsePatternChartLink(search) : null;
+    setWorkspace((ws) => {
+      const retargeted = applyPaneSymbol(ws, paneId, target.symbol, { ...DEFAULT_SYNC, symbol: true });
+      return link ? applyPaneInterval(retargeted, paneId, link.interval, DEFAULT_SYNC) : retargeted;
+    });
+    setTrades([]);
+    if (target.panel === "manual") setPanel("manual");
+    if (target.sell) setManualSellTarget(target.sell);
+    if (!link?.patternId || patternBlockReason(target.symbol, replayActive)) return;
+    if (link.kind === "candles") {
+      const overlay = candleOverlays[paneId];
+      overlay?.setSelectedIds([link.patternId]);
+      overlay?.setDirection("both");
+      overlay?.setEnabled(true);
+    } else if (link.kind === "classical") {
+      const overlay = classicalOverlays[paneId];
+      overlay?.setSelectedIds([link.patternId]);
+      overlay?.setStatus("all");
+      if (hasPatternOccurrence(link)) overlay?.setIncludeDeveloping(true);
+      overlay?.setEnabled(true);
+    }
+    if (hasPatternOccurrence(link)) setScannerOccurrence({ paneId, symbol: target.symbol, target: link });
+  }, [workspaceReady, workspace.activePaneId, candleOverlays, classicalOverlays, replayActive]);
+
+  const clearScannerOccurrence = useCallback(() => setScannerOccurrence(null), []);
+  const goToPaneTime = useCallback((paneId: string, time: number) => {
+    setGoTo((current) => ({ paneId, time, signal: (current?.signal ?? 0) + 1 }));
+  }, []);
+  const occurrencePane = scannerOccurrence ? paneById(workspace, scannerOccurrence.paneId) : null;
+  const occurrenceOverlay = scannerOccurrence?.target.kind === "candles"
+    ? candleOverlays[scannerOccurrence.paneId] : scannerOccurrence
+      ? classicalOverlays[scannerOccurrence.paneId] : null;
+  const occurrenceInScope = !!scannerOccurrence && !!occurrencePane && !replayActive
+    && datasetKey(occurrencePane) === datasetKey({
+      symbol: scannerOccurrence.symbol, interval: scannerOccurrence.target.interval,
+    })
+    && occurrenceOverlay?.enabled === true && occurrenceOverlay.selectedIds?.length === 1
+    && occurrenceOverlay.selectedIds[0] === scannerOccurrence.target.patternId
+    && ("direction" in occurrenceOverlay
+      ? occurrenceOverlay.direction === "both"
+      : occurrenceOverlay.status === "all" && occurrenceOverlay.includeDeveloping);
+  useEffect(() => {
+    if (scannerOccurrence && !occurrenceInScope) clearScannerOccurrence();
+  }, [scannerOccurrence, occurrenceInScope, clearScannerOccurrence]);
 
   /*
    * R6 A-1: `Only active alerts` is a pane setting, so the filter is a
@@ -2485,7 +2539,23 @@ export default function TvWorkspace() {
     // The keyboard's own dispatcher, through a ref: it is declared below (it
     // closes over half this component) and the palette must reach the same one.
     action: (action: ShortcutAction) => { shortcutActionRef.current?.(action); },
-  }), [activeNativeStudies, changeChartType]);
+    pattern: (kind: PatternKind, id: string) => {
+      const entry = findPattern(kind, id);
+      if (!entry) return;
+      if (patternBlockReason(symbol, replayActive)) { openPatternManager(); return; }
+      const paneId = workspace.activePaneId;
+      if (kind === "candles") {
+        const overlay = candleOverlays[paneId];
+        if (overlay) setCandlePatternOn(overlay, patternEntries(kind, overlay.catalog?.patterns).map((p) => p.id),
+          entry, true);
+      } else {
+        const overlay = classicalOverlays[paneId];
+        if (overlay) setPatternOn(overlay, patternEntries(kind, overlay.catalog?.patterns).map((p) => p.id),
+          id, true);
+      }
+    },
+  }), [activeNativeStudies, changeChartType, workspace.activePaneId, candleOverlays, classicalOverlays,
+    symbol, replayActive, openPatternManager]);
 
   const shortcutActionRef = useRef<((action: ShortcutAction) => boolean) | null>(null);
 
@@ -2790,7 +2860,10 @@ export default function TvWorkspace() {
         onViewportSettled={setPaneWindow}
         onStudyLayoutChange={setPaneStack}
         resetSignal={paneResets[pane.id] ?? 0}
-        goTo={pane.id === workspace.activePaneId ? goTo : null}
+        goTo={goTo?.paneId === pane.id ? goTo : null}
+        scannerOccurrence={occurrenceInScope && scannerOccurrence.paneId === pane.id ? scannerOccurrence.target : null}
+        onDismissScannerOccurrence={clearScannerOccurrence}
+        onLocateScannerOccurrence={goToPaneTime}
         onGoToDate={() => setGoToOpen(true)}
         drawingStyleFocusSignal={paneStyleFocus[pane.id] ?? 0}
         onDrawingSettings={(id) => { noteDrawingSelection(pane.id, id); setDrawingSettingsOpen(true); }}
@@ -2845,6 +2918,7 @@ export default function TvWorkspace() {
     registerNativeApi, registerNativeChanged, panel, reportDataWindowPlots, noteDrawingSelection, openChartMenu,
     registerIndicatorList, focusIndicator, editPine, maAction, studyAlert, maAlert, isMobile, overlays.select, overlays.setViewport,
     paneScale, setPaneScale, setPaneWindow, setPaneStack, paneResets, goTo, paneStyleFocus, changePaneCompare,
+    occurrenceInScope, scannerOccurrence, clearScannerOccurrence, goToPaneTime,
     maAlerts, candleOverlays, classicalOverlays, resolutions, replayPickerOpen, beginReplay,
     replayActive, candles, setReplayPlaying, setReplaySpeed, changeBars,
     exitReplay]);
@@ -3324,7 +3398,7 @@ export default function TvWorkspace() {
         open={goToOpen}
         onClose={() => setGoToOpen(false)}
         onGo={(time) => {
-          setGoTo((current) => ({ time, signal: (current?.signal ?? 0) + 1 }));
+          goToPaneTime(workspace.activePaneId, time);
           setGoToOpen(false);
         }}
       />
@@ -3370,10 +3444,14 @@ export default function TvWorkspace() {
         properties={properties}
         onApplyStrategy={(p, props) => { setParams(p); setProperties(props); }}
         indicatorBrowserOpen={indicatorBrowserOpen}
-        onCloseIndicatorBrowser={() => setIndicatorBrowserOpen(false)}
+        onCloseIndicatorBrowser={() => { setIndicatorBrowserOpen(false); setIndicatorBrowserKind("indicator"); }}
         indicators={activeIndicators}
         nativeStudies={activeNativeStudies}
         onOpenInEditor={openInEditor}
+        candleOverlay={candleOverlays[workspace.activePaneId] ?? null}
+        classicalOverlay={classicalOverlays[workspace.activePaneId] ?? null}
+        replayActive={replayActive}
+        indicatorBrowserKind={indicatorBrowserKind}
         searchPaneId={searchPaneId}
         searchSymbol={(searchPaneId ? paneById(workspace, searchPaneId)?.symbol : symbol) ?? symbol}
         searchSeed={searchSeed}

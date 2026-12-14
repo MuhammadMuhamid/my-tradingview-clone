@@ -131,11 +131,13 @@ export interface ClassicalAnalysisState {
 export function useClassicalAnalysis(input: {
   enabled: boolean; symbol: string; timeframe: Resolution; candles: readonly Candle[];
   includeDeveloping: boolean; status: ClassicalOverlayState["status"];
+  through?: number | null;
 }): ClassicalAnalysisState {
   const closed = useMemo(() => {
     const now = Date.now();
-    return input.candles.filter((bar) => bar.closeTime <= now).slice(-600);
-  }, [input.candles]);
+    return input.candles.filter((bar) => bar.closeTime <= now
+      && (input.through == null || bar.openTime <= input.through)).slice(-600);
+  }, [input.candles, input.through]);
   const latest = useRef(closed);
   latest.current = closed;
   const key = closed.length

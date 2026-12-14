@@ -29,8 +29,9 @@ import { CHART_TYPES, type ChartType } from "./chartType";
 import { NATIVE_STUDIES } from "./native/catalog";
 import { BINDINGS, type Binding, type ShortcutAction } from "./shortcuts";
 import type { DrawingTool } from "./drawings";
+import { CANDLESTICK_PATTERNS, CHART_PATTERNS, type PatternKind } from "./patternLibrary";
 
-export type CommandKind = "drawing" | "indicator" | "chartType" | "action";
+export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action";
 
 export interface Command {
   /** Stable across sessions: it is the favourites key. */
@@ -68,6 +69,12 @@ export interface CommandContext {
 export interface CommandHandlers {
   drawing: (tool: DrawingTool) => void;
   indicator: (studyId: string) => void;
+  /**
+   * Switch one pattern on for the focused pane — the same per-pane state the
+   * chart's right-click pattern rows use. Optional: without it a pattern
+   * command opens the Indicators dialog instead, which is where patterns live.
+   */
+  pattern?: (kind: PatternKind, patternId: string) => void;
   chartType: (type: ChartType) => void;
   action: (action: ShortcutAction) => void;
 }
@@ -156,6 +163,25 @@ export function buildCommands(
       label: study.name,
       group: "Indicators",
       keywords: [...(study.aliases ?? []), study.category],
+    });
+  }
+
+  /*
+   * PATTERNS-01: the 44 candlestick and 16 chart patterns the Screener's
+   * detectors mark. They were findable only by right-clicking the chart, so
+   * typing "engulfing" here found nothing.
+   */
+  for (const pattern of [...CANDLESTICK_PATTERNS, ...CHART_PATTERNS]) {
+    commands.push({
+      id: `pattern:${pattern.kind}:${pattern.id}`,
+      order: order++,
+      kind: "pattern",
+      label: pattern.name,
+      group: "Patterns",
+      keywords: [
+        ...pattern.aliases,
+        pattern.kind === "candles" ? "candlestick pattern" : "chart pattern",
+      ],
     });
   }
 
@@ -270,6 +296,11 @@ export function runCommand(command: Command, handlers: CommandHandlers): void {
   const value = command.id.slice(command.id.indexOf(":") + 1);
   if (command.kind === "drawing") handlers.drawing(value as DrawingTool);
   else if (command.kind === "indicator") handlers.indicator(value);
+  else if (command.kind === "pattern") {
+    const [kind, patternId] = value.split(":") as [PatternKind, string];
+    if (handlers.pattern) handlers.pattern(kind, patternId);
+    else handlers.action("indicators");
+  }
   else if (command.kind === "chartType") handlers.chartType(value as ChartType);
   else handlers.action(value as ShortcutAction);
 }

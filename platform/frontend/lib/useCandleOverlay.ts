@@ -120,11 +120,13 @@ export interface PatternAnalysisState {
 export function usePatternAnalysis(input: {
   enabled: boolean; symbol: string; timeframe: Resolution; candles: readonly Candle[];
   direction: "both" | "bull" | "bear";
+  through?: number | null;
 }): PatternAnalysisState {
   const closed = useMemo(() => {
     const now = Date.now();
-    return input.candles.filter((bar) => bar.closeTime <= now).slice(-2_000);
-  }, [input.candles]);
+    return input.candles.filter((bar) => bar.closeTime <= now
+      && (input.through == null || bar.openTime <= input.through)).slice(-2_000);
+  }, [input.candles, input.through]);
   const latestRef = useRef(closed);
   latestRef.current = closed;
   const key = closed.length

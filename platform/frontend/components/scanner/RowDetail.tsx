@@ -5,6 +5,7 @@ import { CalibrationPanel } from "./CalibrationPanel";
 import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/scanner/format";
 import { scannerActionHrefs } from "@/lib/spotScene";
+import { patternChartQuery } from "@/lib/patternLibrary";
 import type { CandlePattern, RowScore, ScreenerRow, SrLevel } from "@/lib/scanner/types";
 import type { ClassicalOccurrence } from "@/lib/classicalPatterns";
 
@@ -115,16 +116,41 @@ function ScoreBreakdown({ score }: { score: RowScore | null }) {
 
 const BACKTEST_REASON = "No exact compatible Spot backtest represents the Scanner checklist; calibration is not a backtest.";
 
-export function RowDetail({ row, span, onRemove, busy }: {
+/** A Screener candle hit carries the detector's id and exact bar, too. */
+type CandleHit = CandlePattern & { id?: string; open_time?: number };
+
+export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
   row: ScreenerRow;
   span: number;
   onRemove?: (symbol: string) => void;
   busy?: boolean;
+  /** Which timeframe each indicator was computed on — `snapshot.indicators[*].timeframe`. */
+  timeframes?: Record<string, string>;
 }) {
-  const patterns = (row.indicators.candles?.patterns ?? []) as CandlePattern[];
+  const patterns = (row.indicators.candles?.patterns ?? []) as CandleHit[];
   const classical = (row.indicators.classical?.patterns ?? []) as unknown as ClassicalOccurrence[];
   const levels = (row.indicators.sr?.levels ?? []) as SrLevel[];
   const actions = scannerActionHrefs(row);
+  /*
+   * PATTERNS-01 / I-07: "Open Chart" used to carry the symbol only, so the
+   * chart opened on whatever timeframe it had last and with the patterns off —
+   * the very thing the user expanded this row to look at was gone. It now
+   * carries the timeframe the candlestick patterns below were computed on, and
+   * each pattern row links to the chart with its overlay, its pattern and its
+   * bar. Only a timeframe the chart stores identically is carried.
+   */
+  const candleTf = timeframes.candles ?? null;
+  const classicalTf = timeframes.classical ?? null;
+  const chartHref = actions.chart
+    ? actions.chart + (patternChartQuery({ timeframe: candleTf }) || patternChartQuery({ timeframe: classicalTf })) : null;
+  const patternHref = (kind: "candles" | "classical", id: string | undefined, at: number | undefined,
+    occurrenceId?: string) => {
+    const tf = kind === "candles" ? candleTf : classicalTf;
+    const through = row.indicators[kind]?.input_end_open_time;
+    const query = patternChartQuery({ timeframe: tf, kind, patternId: id, at, occurrenceId,
+      through: typeof through === "number" ? through : null });
+    return actions.chart && query ? actions.chart + query : null;
+  };
   const marketLabel = row.market?.spot
     ? `${row.market.exchange === "binance" ? "Binance" : row.market.exchange} Spot`
     : "market identity unavailable";
@@ -140,7 +166,7 @@ export function RowDetail({ row, span, onRemove, busy }: {
           <section className="min-w-0 md:col-span-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-1 text-xs font-semibold">{row.symbol} · {marketLabel}</span>
-              {actions.chart && <Link href={actions.chart} className={linkClass}>Open Chart</Link>}
+              {chartHref && <Link href={chartHref} className={linkClass}>Open Chart</Link>}
               {actions.alert && <Link href={actions.alert} className={linkClass}>Create Alert</Link>}
               {actions.trade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
               {!actions.chart && (
@@ -203,7 +229,7 @@ export function RowDetail({ row, span, onRemove, busy }: {
             ) : (
               <ul className="space-y-1 text-xs break-words">
                 {patterns.map((p) => (
-                  <li key={p.name} title={`strength basis: ${p.basis}`}>
+                  <li key={`${p.id ?? p.name}:${p.open_time ?? p.bars_ago}`} title={`strength basis: ${p.basis}`}>
                     <span
                       className="inline-block w-14 tabular-nums"
                       style={{
@@ -222,6 +248,7 @@ export function RowDetail({ row, span, onRemove, busy }: {
                       {p.bars_ago === 0 ? "this bar" : `${p.bars_ago} bars ago`} · strength{" "}
                       {p.strength.toFixed(2)}
                     </span>
+                    <ShowOnChart href={patternHref("candles", p.id, p.open_time)} name={p.name} />
                   </li>
                 ))}
               </ul>
@@ -248,6 +275,8 @@ export function RowDetail({ row, span, onRemove, busy }: {
                         ? "text-down" : "text-ink-muted"}>
                       {pattern.status} · {(pattern.quality.score * 100).toFixed(0)}% geometry
                     </span>
+                    <ShowOnChart name={pattern.name} href={patternHref("classical", pattern.id,
+                      pattern.breakout?.open_time ?? pattern.detected_open_time, pattern.occurrence_id)} />
                   </li>
                 ))}
               </ul>
@@ -297,5 +326,22 @@ export function RowDetail({ row, span, onRemove, busy }: {
         </div>
       </td>
     </tr>
+  );
+}
+
+/**
+ * One pattern's way onto the chart: its timeframe, its overlay switched on for
+ * just this pattern, and the view moved to its bar. Absent when the Screener's
+ * timeframe is not one the chart stores (3d, 1w) — a mark on another
+ * timeframe would be a different claim.
+ */
+function ShowOnChart({ href, name }: { href: string | null; name: string }) {
+  if (!href) return null;
+  return (
+    <Link href={href} aria-label={`Show ${name} on the chart`}
+      data-help="Opens the chart on this timeframe with this pattern switched on and the view moved to its bar."
+      className="ml-2 text-ink underline underline-offset-2 hover:text-ink-muted">
+      Show on chart
+    </Link>
   );
 }

@@ -68,28 +68,42 @@ import {
   CATEGORY_LABELS, loadFavourites, loadRecents, searchStudies, toggleFavourite,
 } from "@/lib/native/catalog";
 import type { NativeStudyDef } from "@/lib/native/registry";
+import { api as scannerApi } from "@/lib/scanner/api";
+import type { PatternCatalog } from "@/lib/candleOverlay";
+import type { ClassicalCatalog } from "@/lib/classicalPatterns";
+import type { CandleOverlayState } from "@/lib/useCandleOverlay";
+import type { ClassicalOverlayState } from "@/lib/useClassicalPatterns";
+import {
+  CLASSICAL_STATUS_LABEL, isGroupOn, isPatternOn, patternBlockReason, patternEntries,
+  searchPatterns, setCandlePatternOn, setGroupOn, setPatternOn, type PatternEntry,
+} from "@/lib/patternLibrary";
 
 /** Which persisted view/library the rail is pointing at. */
 type Library = "favorites" | "technicals" | "scripts";
 
 /** Which tab of that library the pill row is showing. */
-type Kind = "indicator" | "strategy";
+type Kind = "indicator" | "strategy" | "pattern";
+export type IndicatorBrowserKind = Kind;
 
 /*
  * ── The tab row, and why it is two pills rather than seven chips ───────────
  *
  * The reference shows `Indicators · Strategies · Profiles · Patterns`, in one
- * 28px row, with no counts. Two of those four are not true here: this build
+ * 28px row, with no counts. `Profiles` is still not true here: this build
  * files its volume-profile studies under Indicators like every other overlay,
- * and it has no browsable pattern library at all — `Profiles` and `Patterns`
- * would be tabs onto nothing, which is the same empty promise a `Community`
- * heading would be. The two that ARE true are the two the Pine compiler
- * already reports for every script and the two the native registry is filed
- * under.
+ * so a `Profiles` tab would be a tab onto nothing.
+ *
+ * `Patterns` IS true now (PATTERNS-01, DEC-12). The comment that stood here
+ * said "it has no browsable pattern library at all" — but the Screener service
+ * has always shipped two versioned catalogs (44 candlestick patterns, 16 chart
+ * patterns) and the chart has always been able to mark them; they were simply
+ * reachable only through two right-click checkboxes. The tab lists those two
+ * catalogs and switches the SAME per-pane overlay state those checkboxes do.
  */
 const KINDS: { id: Kind; label: string }[] = [
   { id: "indicator", label: "Indicators" },
   { id: "strategy", label: "Strategies" },
+  { id: "pattern", label: "Patterns" },
 ];
 
 /** How many recently-used studies are worth a group. The reference shows few. */
@@ -107,7 +121,28 @@ export interface IndicatorBrowserProps {
   nativeStudies: NativeStudiesApi | null;
   /** Load a saved script into the Pine Editor tab for editing. */
   onOpenInEditor: (script: PineScript) => void;
+  /**
+   * The focused pane's candlestick-pattern overlay: the state the chart's
+   * right-click "Candlestick patterns" row and the docked "Patterns · N" panel
+   * already read and write. Absent or null while the pane is mounting.
+   */
+  candleOverlay?: CandleOverlayState | null;
+  /** The same for "Chart patterns" (the classical detector). */
+  classicalOverlay?: ClassicalOverlayState | null;
+  /** A Bar Replay is running: the pane draws no pattern marks then. */
+  replayActive?: boolean;
+  /** Which tab to open on. The docked panels' "Manage in Indicators" asks for Patterns. */
+  initialKind?: Kind;
 }
+
+/** What the dialog knows about the pattern service, from its own catalog request. */
+type CatalogStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
+interface PatternCatalogs {
+  status: CatalogStatus;
+  candles: PatternCatalog | null;
+  classical: ClassicalCatalog | null;
+}
+const NO_CATALOGS: PatternCatalogs = { status: "idle", candles: null, classical: null };
 
 /**
  * One 28px tab. Selected is a NEUTRAL chip — accent is never selection.
@@ -122,7 +157,7 @@ export interface IndicatorBrowserProps {
 const PILL = "flex h-7 items-center rounded-md px-3 text-[13px] transition-colors";
 
 export function IndicatorBrowser(props: IndicatorBrowserProps) {
-  const { open, onClose, indicators } = props;
+  const { open, onClose, indicators, candleOverlay, classicalOverlay, initialKind } = props;
   const ask = useAsk();
   const [library, setLibrary] = useState<Library>("technicals");
   const [kind, setKind] = useState<Kind>("indicator");
@@ -131,6 +166,9 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
   const [recents, setRecents] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [catalogs, setCatalogs] = useState<PatternCatalogs>(NO_CATALOGS);
+  /** Bumped on every open, so an answer to an earlier open's request is dropped. */
+  const catalogRequest = useRef(0);
   const [busy, setBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -158,11 +196,68 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     setFavourites(loadFavourites());
     setRecents(loadRecents());
     setLibrary("technicals");
-    setKind("indicator");
+    setKind(initialKind ?? "indicator");
+    catalogRequest.current += 1;
+    setCatalogs(NO_CATALOGS);
     void refresh();
     const t = setTimeout(() => searchRef.current?.focus(), 0);
     return () => clearTimeout(t);
-  }, [open, refresh]);
+  }, [open, refresh, initialKind]);
+
+  /*
+   * The two catalogs, asked for once per open — when the Patterns tab is
+   * showing or a search could list a pattern. The answer is also the honest
+   * status of the service: a 503 is the backend saying the Scanner service is
+   * not configured or not reachable, and the tab says so instead of offering
+   * switches that would turn on an overlay with nothing behind it.
+   */
+  const wantsCatalogs = open && (kind === "pattern" || searching);
+  useEffect(() => {
+    if (!wantsCatalogs || catalogs.status !== "idle") return;
+    // Not an effect cleanup: moving to "loading" re-runs this effect, and a
+    // cleanup would discard the very answer it is waiting for.
+    const request = catalogRequest.current;
+    setCatalogs({ ...NO_CATALOGS, status: "loading" });
+    void Promise.allSettled([scannerApi.patternCatalog(), scannerApi.classicalCatalog()])
+      .then(([candles, classical]) => {
+        if (request !== catalogRequest.current) return;
+        const failures = [candles, classical]
+          .filter((r): r is PromiseRejectedResult => r.status === "rejected");
+        const unavailable = failures.some((f) => (f.reason as { status?: number })?.status === 503);
+        setCatalogs({
+          status: failures.length === 0 ? "ready" : unavailable ? "unavailable" : "error",
+          candles: candles.status === "fulfilled" ? candles.value : null,
+          classical: classical.status === "fulfilled" ? classical.value : null,
+        });
+      });
+  }, [wantsCatalogs, catalogs.status]);
+
+  /** Both groups: the live catalog's names when it answered, this build's copy when not. */
+  const candleEntries = useMemo(() => patternEntries("candles",
+    catalogs.candles?.patterns ?? candleOverlay?.catalog?.patterns),
+  [catalogs.candles, candleOverlay?.catalog]);
+  const classicalEntries = useMemo(() => patternEntries("classical",
+    catalogs.classical?.patterns ?? classicalOverlay?.catalog?.patterns),
+  [catalogs.classical, classicalOverlay?.catalog]);
+  const patternHits = useMemo<PatternEntry[]>(() => searching
+    ? [...searchPatterns(candleEntries, q), ...searchPatterns(classicalEntries, q)] : [],
+  [searching, candleEntries, classicalEntries, q]);
+
+  /** Switch one pattern, through the same per-pane state the right-click rows use. */
+  const switchPattern = useCallback((entry: PatternEntry, on: boolean): void => {
+    if (entry.kind === "candles") {
+      if (candleOverlay) setCandlePatternOn(candleOverlay, candleEntries.map((e) => e.id), entry, on);
+    } else if (classicalOverlay) {
+      setPatternOn(classicalOverlay, classicalEntries.map((e) => e.id), entry.id, on);
+    }
+  }, [candleOverlay, classicalOverlay, candleEntries, classicalEntries]);
+
+  const patternBlock = patternBlockReason(props.symbol, props.replayActive === true);
+  const patternView: PatternViewModel = {
+    query: q, status: catalogs.status, block: patternBlock,
+    candleOverlay: candleOverlay ?? null, classicalOverlay: classicalOverlay ?? null,
+    onSwitch: switchPattern,
+  };
 
   /** How many instances of this script are on the chart right now. */
   const appliedCount = useCallback((script: PineScript): number =>
@@ -286,8 +381,11 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     const first = nativeList[0];
     if (first && props.nativeStudies) { addNative(first); return; }
     const script = scriptList[0];
-    if (script) void addScript(script);
-  }, [nativeList, scriptList, props.nativeStudies, addNative, addScript]);
+    if (script) { void addScript(script); return; }
+    // Only ever ON: Enter adds, and a pattern already shown stays shown.
+    const pattern = patternHits[0];
+    if (pattern) switchPattern(pattern, true);
+  }, [nativeList, scriptList, patternHits, props.nativeStudies, addNative, addScript, switchPattern]);
 
   /** The `?` tooltip: what the row's second line used to say, on demand. */
   const nativeInfo = useCallback((def: NativeStudyDef): string => {
@@ -499,7 +597,7 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
                   key={k.id}
                   role="tab"
                   aria-selected={kind === k.id}
-                  onClick={() => setKind(k.id)}
+                  onClick={() => { setKind(k.id); if (k.id === "pattern") setLibrary("technicals"); }}
                   className={`${PILL} ${
                     // accent is never selection — the contract's own rule.
                     kind === k.id
@@ -571,12 +669,23 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
                 {nativeList.map(nativeRow)}
                 {scriptList.length > 0 && <GroupHeader>My scripts</GroupHeader>}
                 {scriptList.map(scriptRow)}
-                {nativeList.length === 0 && scriptList.length === 0 && (
+                {patternHits.length > 0 && (
+                  <>
+                    <GroupHeader>Patterns</GroupHeader>
+                    <PatternStatus model={patternView} />
+                    {patternHits.map((entry) => (
+                      <PatternRow key={`${entry.kind}:${entry.id}`} entry={entry} model={patternView} />
+                    ))}
+                  </>
+                )}
+                {nativeList.length === 0 && scriptList.length === 0 && patternHits.length === 0 && (
                   <p className="py-6 pl-[30px] text-center text-[12px] text-ink-faint">
-                    Nothing in either library matches that search.
+                    Nothing in the libraries or the pattern catalogs matches that search.
                   </p>
                 )}
               </>
+            ) : kind === "pattern" ? (
+              <PatternsView model={patternView} candles={candleEntries} classical={classicalEntries} />
             ) : library === "favorites" ? (
               <>
                 <GroupHeader>Script name</GroupHeader>
@@ -965,5 +1074,194 @@ function ImportRow({ disabled, onClick }: { disabled: boolean; onClick: () => vo
       </span>
       <span className="min-w-0 flex-1 truncate text-[14px] text-ink-muted">Import…</span>
     </button>
+  );
+}
+
+/* ── Patterns (PATTERNS-01) ─────────────────────────────────────────────── */
+
+/** Everything the pattern rows need, built once per render of the dialog. */
+interface PatternViewModel {
+  query: string;
+  status: CatalogStatus;
+  /** Why this chart cannot show patterns at all — venue or Replay — or null. */
+  block: string | null;
+  candleOverlay: CandleOverlayState | null;
+  classicalOverlay: ClassicalOverlayState | null;
+  onSwitch: (entry: PatternEntry, on: boolean) => void;
+}
+
+const overlayFor = (model: PatternViewModel, entry: PatternEntry) =>
+  entry.kind === "candles" ? model.candleOverlay : model.classicalOverlay;
+
+/**
+ * Why a switch cannot turn ON, or null. Turning OFF is always allowed: an
+ * overlay switched on earlier, on another symbol, must stay removable.
+ */
+function cannotEnable(model: PatternViewModel, kind: PatternEntry["kind"]): string | null {
+  if (model.block) return model.block;
+  if (model.status === "unavailable") return "Pattern detection is not running on this server.";
+  if (model.status === "error") return "The pattern list could not be loaded right now.";
+  if (!(kind === "candles" ? model.candleOverlay : model.classicalOverlay)) {
+    return "This chart is still loading.";
+  }
+  return null;
+}
+
+/**
+ * The one visible status line. It names the FIRST thing that stops patterns
+ * from appearing on this chart — every one of them is a state the code can
+ * actually observe: the chart's instrument, a running Replay, and the answer
+ * to this dialog's own catalog request.
+ */
+function PatternStatus({ model }: { model: PatternViewModel }) {
+  const text = model.block
+    ?? (model.status === "loading" ? "Loading the pattern list…"
+      : model.status === "unavailable" ? "Pattern detection is not running on this server."
+        : model.status === "error" ? "The pattern list could not be loaded right now. Nothing on the chart changed."
+          : !model.candleOverlay || !model.classicalOverlay ? "This chart is still loading." : null);
+  if (!text) return null;
+  const warn = text !== "Loading the pattern list…";
+  return (
+    <p role="status" data-pattern-status
+      className={`mx-2 my-1 ml-[31px] rounded px-2 py-1.5 text-[12px] ${
+        warn ? "border border-warn/40 bg-warn/10 text-ink" : "text-ink-muted"}`}>
+      {text}
+    </p>
+  );
+}
+
+/** A switch with the same track the sync menu and the drawing rail draw. */
+function PatternSwitch({ label, on, disabled, help, onChange }: {
+  label: string; on: boolean; disabled: boolean; help?: string; onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      data-help={help}
+      onClick={() => onChange(!on)}
+      className="flex h-6 shrink-0 items-center rounded disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {/* accent-is-meaning: a SWITCH track. */}
+      <span aria-hidden="true"
+        className={`relative h-[18px] w-[32px] rounded-full ${on ? "bg-accent" : "bg-border"}`}>
+        <span className={`absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white ${
+          on ? "left-[16px]" : "left-[2px]"}`} />
+      </span>
+    </button>
+  );
+}
+
+/** One pattern: its name, one plain line about the shape, and its switch. */
+function PatternRow({ entry, model }: { entry: PatternEntry; model: PatternViewModel }) {
+  const on = isPatternOn(overlayFor(model, entry), entry.id);
+  const reason = cannotEnable(model, entry.kind);
+  return (
+    <div data-pattern-row={entry.id}
+      className="flex items-center gap-3 rounded py-1.5 pl-[31px] pr-2
+        hover:bg-[rgb(56,56,56)] [[data-theme=light]_&]:hover:bg-state-hover">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[14px] text-ink"><Highlight text={entry.name} query={model.query} /></div>
+        {entry.description && (
+          <div className="text-[12px] leading-4 text-ink-muted">{entry.description}</div>
+        )}
+      </div>
+      <PatternSwitch label={entry.name} on={on} disabled={!on && reason !== null}
+        help={!on && reason ? reason : on
+          ? `Shown on this chart. Switch off to remove ${entry.name} marks.`
+          : `Mark ${entry.name} on this chart.`}
+        onChange={(next) => model.onSwitch(entry, next)} />
+    </div>
+  );
+}
+
+/** A group heading with its count and its "Show all" switch. */
+function PatternGroup({ title, entries, kind, model, note, children }: {
+  title: string;
+  entries: readonly PatternEntry[];
+  kind: PatternEntry["kind"];
+  model: PatternViewModel;
+  note: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  const overlay = kind === "candles" ? model.candleOverlay : model.classicalOverlay;
+  const all = isGroupOn(overlay);
+  const reason = cannotEnable(model, kind);
+  return (
+    <section aria-label={title} className="mt-2">
+      <div className="flex h-8 items-center justify-between gap-3 pl-[31px] pr-2">
+        <h3 className="text-[11px] uppercase tracking-wide text-ink-faint">{title} ({entries.length})</h3>
+        <label className="flex items-center gap-2 text-[12px] text-ink-muted">
+          Show all
+          <PatternSwitch label={`Show all ${title.toLowerCase()}`} on={all}
+            disabled={(!all && reason !== null) || !overlay}
+            help={`Mark every one of the ${entries.length} ${title.toLowerCase()} on this chart.`}
+            onChange={(next) => { if (overlay) setGroupOn(overlay, next); }} />
+        </label>
+      </div>
+      <div className="pb-1 pl-[31px] pr-2 text-[12px] leading-4 text-ink-muted">{note}</div>
+      {children}
+      {entries.map((entry) => <PatternRow key={entry.id} entry={entry} model={model} />)}
+    </section>
+  );
+}
+
+/**
+ * The Patterns tab: the two catalogs the Screener service already ships, each
+ * switchable for the focused pane. No detection happens here.
+ */
+function PatternsView({ model, candles, classical }: {
+  model: PatternViewModel;
+  candles: readonly PatternEntry[];
+  classical: readonly PatternEntry[];
+}) {
+  const classicalOverlay = model.classicalOverlay;
+  const anyOn = model.candleOverlay?.enabled === true || classicalOverlay?.enabled === true;
+  return (
+    <div aria-label="Patterns">
+      <p className="pb-1 pl-[31px] pr-2 text-[13px] text-ink"
+        data-help={"Every mark comes from the same detector the Screener uses, run only on "
+          + "completed bars of this chart. A mark says a shape appeared; it says nothing about "
+          + "what price does next."}>
+        Marks describe what past candles looked like. They are not predictions.
+      </p>
+      <PatternStatus model={model} />
+      {anyOn && !model.block && (
+        <p className="pb-1 pl-[31px] pr-2 text-[12px] text-ink-muted">
+          What was found on this chart is listed in the Patterns panels at the top right of the chart.
+        </p>
+      )}
+      <PatternGroup title="Candlestick patterns" kind="candles" entries={candles} model={model}
+        note={
+          <span data-help={"Confirmed: the candle has closed and its shape can no longer change. "
+            + "The detector never looks at the candle that is still forming."}>
+            Checked only when a candle closes, so every mark is confirmed. The candle still forming is never marked.
+          </span>
+        } />
+      <PatternGroup title="Chart patterns" kind="classical" entries={classical} model={model}
+        note={
+          <>
+            <span data-help={"A turning point counts only after 5 more bars have closed on its "
+              + "right, so a confirmed shape's corners never move afterwards."}>
+              Confirmed shapes are drawn with solid lines. Forming shapes are dotted and can still
+              change; they appear only when “Include emerging anchors” is on in the chart&apos;s
+              Chart patterns panel.
+            </span>
+            {classicalOverlay?.enabled && (
+              <span className="block"
+                data-help={"Awaiting: confirmed, its measured target not reached yet. Reached: price "
+                  + "touched the target. Failed: price crossed the invalidation level first. "
+                  + "Indefinable: both happened in the same bar, so the order is unknown."}>
+                This chart shows {CLASSICAL_STATUS_LABEL[classicalOverlay.status]}
+                {classicalOverlay.includeDeveloping ? ", including forming shapes" : ""} — change
+                this in the Chart patterns panel.
+              </span>
+            )}
+          </>
+        } />
+    </div>
   );
 }
