@@ -3,7 +3,6 @@ import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { useEffect, useState, useCallback } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, CardHeader, Empty, PageShell, PageHeader, Notice } from "@/components/ui";
-import { Modal } from "@/components/Modal";
 import { DeploymentForm } from "@/components/DeploymentForm";
 import { AlertFeed } from "@/components/AlertFeed";
 import { EditAlertModal } from "@/components/tv/EditAlertModal";
@@ -13,14 +12,15 @@ import { api, type PaperResult } from "@/lib/api";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { freshAt, type Freshness } from "@/lib/freshness";
 import { deliversLiveOrders } from "@/lib/types";
-import { activationAcknowledgement } from "@/lib/deploymentConsent";
 import type { Alert, Deployment, SymbolInfo } from "@/lib/types";
 import { fmtAgo, fmtPrice } from "@/lib/format";
 import { fmtChartBarTime, CHART_TIME_ZONE } from "@/lib/chartClock";
 import { INTERVAL_MS } from "@/lib/types";
 import { automationsHeadline, RUNNER_OFF_NOTICE, runnerOff } from "@/lib/evaluationState";
 import { useStrategyRunner } from "@/lib/useEvaluationState";
-import { DeploymentStatusBadge, RunnerOffRowNote } from "@/components/DeploymentStatus";
+import {
+  ActivationDialog, DeploymentStatusBadge, RunnerOffRowNote, type ActivationOutcome,
+} from "@/components/DeploymentStatus";
 
 function AutomationsView() {
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
@@ -32,7 +32,6 @@ function AutomationsView() {
   const [timelineDeploymentId, setTimelineDeploymentId] = useState<string | null>(null);
   const [paper, setPaper] = useState<PaperResult | null>(null);
   const [activationTarget, setActivationTarget] = useState<Deployment | null>(null);
-  const [activationAcknowledged, setActivationAcknowledged] = useState(false);
   /**
    * FE-12/FE-13: this page used `refresh().catch(() => {})`, so a backend that
    * went away left it rendering the last successful response for as long as it
@@ -122,22 +121,23 @@ function AutomationsView() {
 
   const toggle = (d: Deployment) => {
     // Pausing is a safety action and stays one click. Starting any mode requires
-    // a fresh acknowledgement; it is never remembered between activations.
+    // a fresh acknowledgement (ActivationDialog), and step-up when it sends real
+    // orders; neither is remembered between activations.
     if (d.status === "active") {
       void act(d, "pause", () => api.pauseDeployment(d.id));
       return;
     }
-    setActivationAcknowledged(false);
+    setActionError(null);
     setActivationTarget(d);
   };
 
-  const confirmActivation = async () => {
+  /** What the activation dialog reports; the row is re-read either way. */
+  const onActivationSettled = useCallback((outcome: ActivationOutcome) => {
     const d = activationTarget;
-    if (!d || !activationAcknowledged) return;
-    await act(d, "activate", () => api.activateDeployment(d.id));
-    setActivationTarget(null);
-    setActivationAcknowledged(false);
-  };
+    if (outcome.kind === "failed" && d) setActionError(describeAction(outcome.error, `activate ${d.symbol}`));
+    void refresh();
+  }, [activationTarget, refresh]);
+  const closeActivation = useCallback(() => setActivationTarget(null), []);
 
   const remove = async (d: Deployment) => {
     if (!await ask.confirm({
@@ -363,56 +363,8 @@ function AutomationsView() {
         )}
       </Card>
 
-      <Modal
-        open={activationTarget !== null}
-        onClose={() => {
-          setActivationTarget(null);
-          setActivationAcknowledged(false);
-        }}
-        title="Activate deployment"
-        footer={
-          <>
-            <Button onClick={() => {
-              setActivationTarget(null);
-              setActivationAcknowledged(false);
-            }}>Cancel</Button>
-            <Button
-              variant="primary"
-              onClick={() => void confirmActivation()}
-              disabled={busy !== null || !activationAcknowledged}
-            >
-              {busy ? "Activating…" : "Activate"}
-            </Button>
-          </>
-        }
-      >
-        {activationTarget && (
-          <div className="space-y-3">
-            <p className="rounded-md border border-down/40 bg-down/10 px-3 py-2 text-xs text-down">
-              Activation starts this deployment immediately. Live delivery can place real orders;
-              confirm the exact mode and size below.
-            </p>
-            {runnerOff(runner) && (
-              <p className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn" data-runner-off>
-                The strategy runner is off on this install, so this automation is saved as active
-                but nothing evaluates it until the runner is turned on.
-              </p>
-            )}
-            <label className="flex items-start gap-2 text-xs text-ink">
-              <input
-                type="checkbox"
-                checked={activationAcknowledged}
-                onChange={(e) => setActivationAcknowledged(e.target.checked)}
-                // This pointed at a CSS variable the application never defines,
-                // so it always rendered at its hard-coded fallback. Named as the
-                // token it actually was.
-                className="mt-0.5 h-4 w-4 shrink-0 accent-warn"
-              />
-              <span>{activationAcknowledgement(activationTarget)}</span>
-            </label>
-          </div>
-        )}
-      </Modal>
+      <ActivationDialog deployment={activationTarget} runner={runner}
+        onClose={closeActivation} onSettled={onActivationSettled} />
 
       <Card>
         <CardHeader title="Alert telemetry" right={<span className="text-xs text-ink-faint">last {alerts.length} · auto-refresh 5s</span>} />

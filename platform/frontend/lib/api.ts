@@ -2280,3 +2280,17 @@ export interface BotNotificationStatus {
 }
 
 export type { BacktestStatus };
+
+/**
+ * SAFE-01 (X-01, X-03). Which strategies the live runner can run — read from
+ * the server, which derives it from the runner's own strategy map — and
+ * activation that can carry a step-up credential. A live-delivery activation
+ * answers `step_up_required` (or another step-up code) until confirmed; paper
+ * and log-only activation never ask.
+ */
+export const automationApi = {
+  automatableStrategies: () => req<{ keys: string[] }>("/api/deployments/automatable-strategies"),
+  activate: (id: string, credential?: BotCredential) =>
+    req<Deployment>(`/api/deployments/${id}/activate`,
+      { method: "POST", body: JSON.stringify(credential ? { credential } : {}) }),
+};
