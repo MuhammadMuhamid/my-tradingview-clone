@@ -52,7 +52,7 @@ test("workstation identity makes venue, session, feed delay and adjustment legib
   const identity = read("components/tv/EquityIdentity.tsx");
   const legend = read("components/tv/PaneLegend.tsx");
   for (const semantic of ["Regular · 09:30–16:00 ET", "holidays/early closes", "RAW · execution-compatible",
-    "Feed entitlement", "Data delay", "Historical embargo", "Explicit split/dividend events",
+    "Feed entitlement", "Declared delay", "Historical embargo", "Explicit split/dividend events",
     "Extended-hours bars are excluded", "Adjusted history is analysis-only", "never assumed"]) {
     assert.match(identity, new RegExp(semantic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -77,7 +77,10 @@ test("search and watchlists carry stock and ETF category without collapsing cano
   assert.match(search, /etf: "ETF"/);
   assert.match(search, /id: "stocks"[\s\S]*?type: "stock"/);
   assert.match(search, /id: "funds"[\s\S]*?type: "etf"/);
-  assert.match(search, /REG · RAW ·.*feedDelaySeconds\}s delay/s);
+  assert.match(search, /REG · RAW ·/);
+  // X-08: a declared delay is never printed as a measured "0s delay".
+  assert.doesNotMatch(search, /feedDelaySeconds\}s delay/);
+  assert.doesNotMatch(read("components/tv/EquityIdentity.tsx"), /feedDelaySeconds\}s delay/);
   assert.match(watchlist, /"us_equity" as const/);
   assert.match(watchlist, /canonicalDisplayParts\(s\)/);
 });

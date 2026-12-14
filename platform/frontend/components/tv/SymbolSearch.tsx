@@ -6,7 +6,7 @@ import { CaretGlyph } from "@/components/ui";
 import {
   ALL_QUOTES, ALL_TYPES, ALL_VENUES, ASSET_CLASS_CHIPS, EXPIRY_LABELS, EXPIRY_OPTIONS, LIVE_EXPIRIES,
   NO_INTENT, SEARCH_MARKET, SEARCH_VENUE, TYPE_LABELS, chipById, chipDegradedTitle, chipForInstrument,
-  chipTypeDefault, currentFirst, dialogClosed, matchParts, moveCursor,
+  chipTypeDefault, currentFirst, degradedFooter, degradedSources, dialogClosed, matchParts, moveCursor, rowAvailability,
   isInstrument, readRecentSymbols, recentRowsFor, rememberRecentSymbol, trackedRows,
   pressEnter, queryChanged, quoteFilters, rankSearchResults, reasonForSource, responseArrived, rowAtCursor, rowDescription,
   rowTicker, rowTitle, rowTypeWords, searchKey, showsExpiry, typeOptionsFor, venueOptions,
@@ -92,8 +92,11 @@ import { displayTicker, storedSymbol } from "@/lib/instrument";
  * ── Provider limitations, without a banner ─────────────────────────────────
  *
  * Provider health remains available to the filter model (including hover
- * reasons for a source that cannot answer), but is never primary dialog copy.
- * The footer is a neutral search hint and contains no counts or health state.
+ * reasons for a source that cannot answer), but is never a banner over the
+ * results. MARKET-01: the footer — the quietest line in the dialog — says in
+ * plain words when a venue cannot answer here ("Binance derivatives: Binance
+ * is not available from this location"), and a row whose provider is not
+ * connected says "Needs your connection — <reason>" after the rows that work.
  */
 
 /** A trigger in the dropdown row, and the menu it opens. */
@@ -562,6 +565,10 @@ export function SymbolSearch({
   if (!open) return null;
 
   const typeChoices = typeOptionsFor(chip);
+  // MARKET-01: a venue that cannot answer here (Binance's 451) is said in
+  // words in the footer; the chip's own reason fills an empty class.
+  const limitation = degradedFooter(degradedSources(errors, venues, reasonForSource));
+  const chipLimitation = chipDegradedTitle(chipById(chip), errors, reasonForSource);
   const sources = venueOptions({ venues, rows, chip, selected: venue, errors, reason: reasonForSource });
   const menus: FilterMenu[] = [
     {
@@ -813,7 +820,9 @@ export function SymbolSearch({
           )}
           {!err && rows.length === 0 && !busy && (
             <div className="px-5 pt-12 text-center text-sm text-ink-muted">
-              {term.trim().length === 0
+              {chipLimitation
+                ? <span data-search-class-limitation>{chipLimitation}</span>
+                : term.trim().length === 0
                 ? `Type to search crypto, U.S. stocks/ETFs, FX, futures and indices across supported venues.`
                 : <>No market instrument matches “{term}”</>}
             </div>
@@ -837,6 +846,7 @@ export function SymbolSearch({
              * says "this is the part you typed", which is the whole grammar.
              */
             const tickerHit = hit === null ? matchParts(ticker, term) : null;
+            const availability = rowAvailability(r);
             return (
               <button
                 key={r.canonicalId ?? `${r.venueId ?? "BINANCE"}:${r.symbol}`}
@@ -885,6 +895,12 @@ export function SymbolSearch({
                     <span className="text-accent">{hit.hit}</span>
                     {hit.post}
                   </>}
+                  {/* §5.4: the row's data status in text, not only in a title. */}
+                  {availability.state !== "available" && (
+                    <span data-row-availability={availability.state} className="ml-2 text-[13px] text-ink-faint">
+                      {availability.text}
+                    </span>
+                  )}
                 </span>
                 {/* R4b-12: the reference's type words are ~13px; `text-xs` is 12. */}
                 <span className="shrink-0 text-right text-[13px] text-ink-faint">{rowTypeWords(r)}</span>
@@ -899,8 +915,10 @@ export function SymbolSearch({
           The footer strip is deliberately neutral. Provider health and result
           counts are diagnostic facts, not primary symbol-search copy.
         */}
-        <div className="flex h-10 shrink-0 items-center justify-center bg-state-hover text-[13px] text-ink-faint">
-          <span>Type a ticker or name</span>
+        <div className="flex h-10 shrink-0 items-center justify-center bg-state-hover px-5 text-[13px] text-ink-faint">
+          {limitation
+            ? <span data-search-limitation className="truncate" title={limitation.title}>{limitation.text}</span>
+            : <span>Type a ticker or name</span>}
         </div>
       </div>
     </div>
@@ -928,6 +946,7 @@ export function SymbolResultLine({ row, venueLabel, term, highlighted, inList }:
 }) {
   const ticker = rowTicker(row);
   const hit = matchParts(ticker, term.trim());
+  const availability = rowAvailability(row);
   return (
     <span
       className={`grid h-10 w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-2 px-2 text-left ${
@@ -941,7 +960,10 @@ export function SymbolResultLine({ row, venueLabel, term, highlighted, inList }:
         <span className="truncate text-[12px] text-ink-faint">{rowDescription(row)}</span>
       </span>
       <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-ink-faint">
-        {inList ? <span>in list</span> : <span>{rowTypeWords(row)}</span>}
+        {inList ? <span>in list</span> : availability.state !== "available"
+          ? <span data-row-availability={availability.state} className="max-w-[120px] truncate" title={availability.text}>
+            {availability.state === "needs_connection" ? "Needs your connection" : "Not available"}</span>
+          : <span>{rowTypeWords(row)}</span>}
         <span className="max-w-[84px] truncate text-ink-muted">{venueLabel}</span>
         <VenueMark label={venueLabel} />
       </span>

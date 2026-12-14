@@ -5,6 +5,7 @@ import { venueRegistry } from "../../market/venues";
 import { INTERVAL_MS, type Candle, type Interval } from "../../types/market";
 import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
+import { ProviderUnavailableError } from "../../market/retry";
 import { foldBars, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
 import { assertEquityPricePurpose, EquitySemanticError } from "../../market/usEquities";
@@ -29,14 +30,21 @@ async function resolveCanonical(registry: ProviderRegistry, canonicalId: string)
   const venue = canonicalVenue(canonicalId);
   if (!venue) return null;
   const failures: string[] = [];
+  const unavailable: ProviderUnavailableError[] = [];
   for (const provider of registry.forVenue(venue)) {
     if (provider.catalog.availability.support !== "supported") continue;
     try {
       const instruments = await registry.catalog(provider.id);
       const found = instruments.find((item) => item.identity.canonicalId.toLowerCase() === canonicalId.toLowerCase());
       if (found) return { providerId: provider.id, providerSymbol: found.listing.providerSymbol, instrument: found };
-    } catch (error) { failures.push(`${provider.id}: ${safeError(error)}`); }
+    } catch (error) {
+      if (error instanceof ProviderUnavailableError) unavailable.push(error);
+      failures.push(`${provider.id}: ${safeError(error)}`);
+    }
   }
+  // Every source for the venue said it is unavailable here (Binance's 451):
+  // that typed reason is the answer, not an anonymous resolution failure.
+  if (failures.length > 0 && unavailable.length === failures.length) throw unavailable[0]!;
   if (failures.length > 0) throw new Error(`canonical resolution provider failures: ${failures.join("; ")}`);
   return null;
 }
@@ -240,6 +248,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         series: item.identity.series, status: effectiveListingStatus(item, now), tracked: true,
         currency: item.currency, sessions: item.sessions, equity: item.equity, fx: item.fx,
         futures: item.futures, referenceIndex: item.referenceIndex,
+        ...(item.underlyingReference ? { underlyingReference: item.underlyingReference } : {}),
         derivative: item.derivative, prices: item.prices, events: item.events, execution: item.execution,
         screener: { category: workstationCategory(item.identity.instrumentType, item.identity.assetClass),
           fields: screenerFieldsFor(item) },
@@ -259,7 +268,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     const limit = Math.min(Math.max(Number(query.limit ?? 1000) || 1000, 1), 200_000);
     let mapping;
     try { mapping = await resolveCanonical(registry, canonicalId); }
-    catch (error) { return reply.code(502).send({ error: safeError(error) }); }
+    catch (error) {
+      if (error instanceof ProviderUnavailableError) {
+        return reply.code(422).send({ error: error.reason, unavailable: { kind: error.kind, reason: error.reason } });
+      }
+      return reply.code(502).send({ error: safeError(error) });
+    }
     if (!mapping) return reply.code(404).send({ error: "canonical instrument is not available" });
     const provider = registry.get(mapping.providerId)!;
     const purpose = query.purpose ?? "chart";
@@ -381,6 +395,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         : { symbol: canonicalId, interval: requestedInterval, bars: named, completeness, marketData: traditional };
     } catch (error) {
       req.log.warn({ providerId: provider.id, err: error }, "provider candles unavailable");
+      // X-08: "not available from this location" / "needs your connection" is
+      // a fact about this installation, said typed, not a 502 fault.
+      if (error instanceof ProviderUnavailableError) {
+        return reply.code(422).send({ error: error.reason, providerId: provider.id,
+          unavailable: { kind: error.kind, reason: error.reason } });
+      }
       return reply.code(502).send({ error: safeError(error), providerId: provider.id,
         health: registry.health(provider.id) });
     } finally { req.raw.off("aborted", abort); admitted.release(); }

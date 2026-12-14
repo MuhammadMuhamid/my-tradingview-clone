@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { backfillRange, fetchAggTrades, fetchKlines } from "../../data/binanceRest";
 import { marketData } from "../../data/marketData";
+import { typedBinanceRefusal } from "../../market/binanceSpotAdapter";
 import * as candleRepo from "../../repositories/candles";
 import { parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { sourceInterval } from "../../data/resolvedCandles";
@@ -63,12 +64,17 @@ function clampForAccount(
 // Registered as `app.register(dataRoutes)`; Fastify hands the plugin options in
 // as the second argument, which is where tests inject their fakes.
 export async function dataRoutes(app: FastifyInstance, opts: DataRouteDeps = {}): Promise<void> {
+  // MARKET-01: Binance's location refusal (HTTP 451/403) reaches the caller
+  // as the typed 422 "Binance is not available from this location" — not a
+  // hidden 500 — and is remembered for the store-only candle read. The
+  // request, its host and its retries are unchanged; no other host is tried.
   const deps = {
-    fetchKlines: opts.fetchKlines ?? fetchKlines,
-    backfillRange: opts.backfillRange ?? backfillRange,
+    fetchKlines: opts.fetchKlines ?? ((...args: Parameters<typeof fetchKlines>) => typedBinanceRefusal(fetchKlines(...args))),
+    backfillRange: opts.backfillRange ??
+      ((...args: Parameters<typeof backfillRange>) => typedBinanceRefusal(backfillRange(...args))),
     ensureCoverage: opts.ensureCoverage ??
       ((symbol: string, interval: Interval, startMs: number, endMs: number) =>
-        marketData.ensureCoverage(symbol, interval, startMs, endMs)),
+        typedBinanceRefusal(marketData.ensureCoverage(symbol, interval, startMs, endMs))),
     upsertCandles: opts.upsertCandles ?? candleRepo.upsertCandles,
     countCandles: opts.countCandles ?? candleRepo.countCandles,
     registerInstrument: opts.registerInstrument ?? registerInstrument,

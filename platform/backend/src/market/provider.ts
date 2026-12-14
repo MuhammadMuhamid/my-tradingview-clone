@@ -225,6 +225,12 @@ export interface EquityBarSet {
     closedSessionGapsIgnored: true;
   };
   corporateActionIds: readonly string[];
+  /**
+   * Set on daily-and-above bars: each is the provider's own aggregate for a
+   * trading date, so the intraday session filter did not apply and
+   * `phasesIncluded` describes the request, not the bar's composition.
+   */
+  sessionFilter?: "not_applied_to_daily_bars";
 }
 
 export interface EquityMarketData {
@@ -266,6 +272,12 @@ export interface ProviderHealthSnapshot {
   lastFailureAt: number | null;
   stale: boolean;
   retryAfterMs: number | null;
+  /**
+   * Present when the latest failure was a declared unavailability, with its
+   * plain reason: "Binance is not available from this location" (HTTP 451)
+   * or "Needs your connection — …". Absent after any success.
+   */
+  unavailable?: { kind: "restricted_location" | "not_connected" | "not_supported"; reason: string };
 }
 
 export function observationFreshness(observedAt: number, now: number, staleAfterMs: number):

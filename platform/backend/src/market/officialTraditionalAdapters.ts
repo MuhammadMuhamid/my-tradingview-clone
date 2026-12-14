@@ -4,10 +4,14 @@ import {
   unknownNumber, type CanonicalInstrument, type ExecutionCapabilities,
 } from "./model";
 import type { MarketDataProviderAdapter, ProviderDocumentationSource } from "./provider";
+import { ProviderUnavailableError } from "./retry";
 
 const ACCESSED = "2026-09-10";
-const unavailable = async (): Promise<never> => {
-  throw new Error("credentialed provider handshake is UNVERIFIED_DISABLED; no fixture is served as current market data");
+/** The one-line reasons these rows show as "Needs your connection — <reason>". */
+export const OANDA_CONNECTION_REASON = "an OANDA practice account is not connected";
+export const IBKR_CONNECTION_REASON = "an IBKR session with exchange data is not connected";
+const notConnected = (reason: string) => async (): Promise<never> => {
+  throw new ProviderUnavailableError(`Needs your connection — ${reason}`, "not_connected");
 };
 const no = (reason: string) => ({ support: "unsupported" as const, reason });
 const events = (openInterest = false) => ({
@@ -68,7 +72,7 @@ function fx(providerId: string, symbol: string, base: string, quote: string, pip
     fx: { baseCurrency: base, quoteCurrency: quote, marketStructure: "otc_provider_quote",
       defaultPriceBasis: "mid", supportedPriceBases: ["bid", "ask", "mid"], pipSize,
       rollover: { capability: "provider_dependent", boundaryTime: "17:00", timezone: "America/New_York" },
-      feed: { status: "demo_practice", label: "OANDA v20 practice (authentication required)", delaySeconds: null } } };
+      feed: { status: "needs_connection", label: OANDA_CONNECTION_REASON, delaySeconds: null } } };
 }
 
 const OANDA_ID = "oanda-v20-fx-practice";
@@ -85,30 +89,30 @@ export const oandaFxPracticeAdapter: MarketDataProviderAdapter = {
   access: { mode: "authentication_required", proof: "official_contract_only", reason: "practice token/account not configured; external handshake UNVERIFIED_DISABLED" },
   documentation: OANDA_DOCS,
   catalog: { availability: supported(), list: async () => [...OANDA_FX], metadata: async (symbols) => OANDA_FX.filter((row) => symbols.includes(row.listing.providerSymbol)) },
-  candles: { availability: no("practice authentication required"), resolutions: ["1m", "5m", "15m", "1h", "1d"],
+  candles: { availability: no(`Needs your connection — ${OANDA_CONNECTION_REASON}`), resolutions: ["1m", "5m", "15m", "1h", "1d"],
     pagination: { maxPageSize: 5000, direction: "backward" }, stream: { support: "unsupported", reason: "OANDA candle stream is not modeled" },
-    fetch: unavailable as (symbol: string, interval: Interval, start: number, end: number, signal?: AbortSignal) => Promise<Candle[]> },
-  ticker: { availability: no("practice authentication required"), prices: OANDA_FX[0]!.prices,
-    fetch: unavailable, stream: { support: "unsupported", reason: "practice token/account required" } },
+    fetch: notConnected(OANDA_CONNECTION_REASON) as (symbol: string, interval: Interval, start: number, end: number, signal?: AbortSignal) => Promise<Candle[]> },
+  ticker: { availability: no(`Needs your connection — ${OANDA_CONNECTION_REASON}`), prices: OANDA_FX[0]!.prices,
+    fetch: notConnected(OANDA_CONNECTION_REASON), stream: { support: "unsupported", reason: "practice token/account required" } },
   trades: no("OTC quote feed is not represented as centralized trades"), orderBook: no("OANDA liquidity ladder is not modeled as a consolidated order book"),
   derivativeMetadata: no("spot FX has no futures terms"), derivatives: no("spot FX has no funding/OI analytics"),
   execution: paperDirections(true),
 };
 
-interface FutureSpec { venue: "NYMEX" | "COMEX" | "CME"; root: string; code: string; month: string; expiry: string;
+/**
+ * One exchange futures contract, as a contract provider reports it.
+ *
+ * There is deliberately no built-in list (X-08, §5.4 rule 7): a hard-coded
+ * table goes stale — the last one still marked CLV26, CLX26, CLZ26 and NGV26
+ * active months after they expired. Contracts come from a provider, or the
+ * class is "needs your connection".
+ */
+export interface FutureSpec { venue: "NYMEX" | "COMEX" | "CME"; root: string; code: string; month: string; expiry: string;
   firstTrade: string | null; firstNotice: string | null; lastDelivery: string | null; multiplier: number; tick: number;
   assetClass: "commodity" | "index"; chain: "front" | "next" | "other"; delivery: "cash" | "physical" }
 
 const IBKR_ID = "ibkr-tws-futures-paper";
-const FUTURES: readonly FutureSpec[] = Object.freeze([
-  { venue: "NYMEX", root: "CL", code: "CLV26", month: "2026-10", expiry: "2026-09-22", firstTrade: null, firstNotice: "2026-09-24", lastDelivery: "2026-10-31", multiplier: 1000, tick: 0.01, assetClass: "commodity", chain: "front", delivery: "physical" },
-  { venue: "NYMEX", root: "CL", code: "CLX26", month: "2026-11", expiry: "2026-10-20", firstTrade: null, firstNotice: "2026-10-22", lastDelivery: "2026-11-30", multiplier: 1000, tick: 0.01, assetClass: "commodity", chain: "next", delivery: "physical" },
-  { venue: "NYMEX", root: "CL", code: "CLZ26", month: "2026-12", expiry: "2026-11-20", firstTrade: null, firstNotice: "2026-11-23", lastDelivery: "2026-12-31", multiplier: 1000, tick: 0.01, assetClass: "commodity", chain: "other", delivery: "physical" },
-  { venue: "COMEX", root: "GC", code: "GCZ26", month: "2026-12", expiry: "2026-12-29", firstTrade: null, firstNotice: "2026-11-30", lastDelivery: "2026-12-31", multiplier: 100, tick: 0.10, assetClass: "commodity", chain: "front", delivery: "physical" },
-  { venue: "NYMEX", root: "NG", code: "NGV26", month: "2026-10", expiry: "2026-09-28", firstTrade: null, firstNotice: null, lastDelivery: "2026-10-31", multiplier: 10000, tick: 0.001, assetClass: "commodity", chain: "front", delivery: "physical" },
-  { venue: "CME", root: "ES", code: "ESZ26", month: "2026-12", expiry: "2026-12-18", firstTrade: null, firstNotice: null, lastDelivery: null, multiplier: 50, tick: 0.25, assetClass: "index", chain: "front", delivery: "cash" },
-  { venue: "CME", root: "NQ", code: "NQZ26", month: "2026-12", expiry: "2026-12-18", firstTrade: null, firstNotice: null, lastDelivery: null, multiplier: 20, tick: 0.25, assetClass: "index", chain: "front", delivery: "cash" },
-]);
+const IBKR_FEED = { status: "needs_connection" as const, label: IBKR_CONNECTION_REASON, delaySeconds: null };
 
 function future(spec: FutureSpec): CanonicalInstrument {
   const identity = { canonicalId: "", venueId: spec.venue, assetClass: spec.assetClass,
@@ -132,24 +136,24 @@ function future(spec: FutureSpec): CanonicalInstrument {
       contractMonth: spec.month, expiry: spec.expiry, firstTradeDate: spec.firstTrade, lastTradeDate: spec.expiry,
       firstNoticeDate: spec.firstNotice, lastDeliveryDate: spec.lastDelivery, multiplier: spec.multiplier,
       tickSize: spec.tick, tickValue: spec.tick * spec.multiplier, settlementCurrency: "USD", overnightSession: true,
-      openInterest: supported(), chainPosition: spec.chain,
-      feed: { status: "auth_subscription_gated", label: "IBKR market data · exchange entitlement required", delaySeconds: null } } };
+      openInterest: supported(), chainPosition: spec.chain, feed: IBKR_FEED } };
 }
 
-function continuous(root: "CL" | "ES", venue: "NYMEX" | "CME"): CanonicalInstrument {
+function continuous(front: FutureSpec): CanonicalInstrument {
+  const { root, venue } = front;
   const methodologyId = `${root.toLowerCase()}-front-calendar-unadjusted`;
-  const identity = { canonicalId: "", venueId: venue, assetClass: root === "CL" ? "commodity" as const : "index" as const,
+  const identity = { canonicalId: "", venueId: venue, assetClass: front.assetClass,
     instrumentType: "continuous_future" as const, baseAsset: root, quoteAsset: "USD", settlementAsset: "USD",
     series: { kind: "continuous" as const, methodologyId } };
   identity.canonicalId = canonicalInstrumentId(identity);
-  return { ...future(FUTURES.find((row) => row.root === root)!), identity,
+  const base = future(front);
+  return { ...base, identity,
     listing: { providerId: IBKR_ID, providerSymbol: `${root}|CONTINUOUS|RESEARCH`, status: "active" },
     derivative: { kind: "continuous_series", root, methodologyId, selection: "front", rollTrigger: "calendar",
       adjustment: "none", rollScheduleSource: "explicit registered schedule; never provider SMART routing", directlyTradable: false },
-    execution: paperDirections(false), futures: { ...future(FUTURES.find((row) => row.root === root)!).futures!,
+    execution: paperDirections(false), futures: { ...base.futures!,
       contractCode: null, monthCode: null, contractMonth: null, expiry: null, firstTradeDate: null,
-      lastTradeDate: null, firstNoticeDate: null, lastDeliveryDate: null, chainPosition: "continuous",
-      feed: { status: "fixture_only", label: "derived research series; source contracts require entitlement", delaySeconds: null } } };
+      lastTradeDate: null, firstNoticeDate: null, lastDeliveryDate: null, chainPosition: "continuous", feed: IBKR_FEED } };
 }
 
 function cashIndex(symbol: "SPX" | "NDX" | "DJI", venue: "CBOE_INDEX" | "NASDAQ_INDEX" | "DJ_INDEX"): CanonicalInstrument {
@@ -165,12 +169,11 @@ function cashIndex(symbol: "SPX" | "NDX" | "DJI", venue: "CBOE_INDEX" | "NASDAQ_
       mid: no("reference value has no executable spread"), mark: no("not a derivative mark"), index: supported() },
     events: events(), execution: paperDirections(false), compliance: UNKNOWN_COMPLIANCE,
     referenceIndex: { methodologyOwner: symbol === "SPX" ? "S&P DJI" : symbol === "NDX" ? "Nasdaq" : "S&P DJI",
-      directlyTradable: false, feed: { status: "auth_subscription_gated",
-        label: "IBKR index market data · entitlement required", delaySeconds: null } } };
+      directlyTradable: false, feed: IBKR_FEED } };
 }
 
-const IBKR_CATALOG = Object.freeze([...FUTURES.map(future), continuous("CL", "NYMEX"), continuous("ES", "CME"),
-  cashIndex("SPX", "CBOE_INDEX"), cashIndex("NDX", "NASDAQ_INDEX"), cashIndex("DJI", "DJ_INDEX")]);
+const CASH_INDICES = Object.freeze([cashIndex("SPX", "CBOE_INDEX"), cashIndex("NDX", "NASDAQ_INDEX"),
+  cashIndex("DJI", "DJ_INDEX")]);
 const IBKR_DOCS: readonly ProviderDocumentationSource[] = Object.freeze([
   { title: "IBKR current TWS API documentation", url: "https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/", accessedOn: ACCESSED,
     covers: ["paper_orders"], access: "authentication_required", limits: ["TWS/Gateway session required", "Paper execution inherits account permissions"] },
@@ -184,7 +187,17 @@ const IBKR_DOCS: readonly ProviderDocumentationSource[] = Object.freeze([
     covers: ["ticker", "candles"], access: "public", limits: ["No free real-time CME entitlement is claimed"] },
 ]);
 
-export const ibkrFuturesPaperAdapter: MarketDataProviderAdapter = {
+/**
+ * The IBKR futures/index adapter over the contracts a provider supplied.
+ * Production supplies none, so the exchange-futures class is absent rather
+ * than stale; the reference indices stay listed as "needs your connection".
+ * Continuous research series exist only for a root whose front contract was
+ * supplied.
+ */
+export function createIbkrFuturesPaperAdapter(contracts: readonly FutureSpec[] = []): MarketDataProviderAdapter {
+  const fronts = contracts.filter((spec) => spec.chain === "front" && (spec.root === "CL" || spec.root === "ES"));
+  const IBKR_CATALOG = Object.freeze([...contracts.map(future), ...fronts.map(continuous), ...CASH_INDICES]);
+  return {
   id: IBKR_ID, label: "IBKR futures/index · paper", venueIds: ["NYMEX", "COMEX", "CME", "CBOE_INDEX", "NASDAQ_INDEX", "DJ_INDEX"],
   healthPolicy: { staleAfterMs: 15_000, unavailableAfterFailures: 3 },
   rateLimits: { buckets: [{ id: "tws-session", limit: { kind: "provider_reported", source: "TWS pacing rules" }, windowMs: 600_000 }],
@@ -193,15 +206,18 @@ export const ibkrFuturesPaperAdapter: MarketDataProviderAdapter = {
   documentation: IBKR_DOCS,
   catalog: { availability: supported(), list: async () => [...IBKR_CATALOG],
     metadata: async (symbols) => IBKR_CATALOG.filter((row) => symbols.includes(row.listing.providerSymbol) || symbols.includes(row.futures?.contractCode ?? "")) },
-  candles: { availability: no("IBKR session and exchange entitlement required"), resolutions: ["1m", "5m", "15m", "1h", "1d"],
+  candles: { availability: no(`Needs your connection — ${IBKR_CONNECTION_REASON}`), resolutions: ["1m", "5m", "15m", "1h", "1d"],
     pagination: { maxPageSize: 1000, direction: "backward", limitation: "IBKR historical pacing and duration limits apply" },
-    stream: { support: "unsupported", reason: "TWS socket session is not configured" }, fetch: unavailable },
-  ticker: { availability: no("IBKR session and exchange entitlement required"), prices: IBKR_CATALOG[0]!.prices,
-    fetch: unavailable, stream: { support: "unsupported", reason: "TWS socket session is not configured" } },
+    stream: { support: "unsupported", reason: "TWS socket session is not configured" }, fetch: notConnected(IBKR_CONNECTION_REASON) },
+  ticker: { availability: no(`Needs your connection — ${IBKR_CONNECTION_REASON}`), prices: IBKR_CATALOG[0]!.prices,
+    fetch: notConnected(IBKR_CONNECTION_REASON), stream: { support: "unsupported", reason: "TWS socket session is not configured" } },
   trades: no("time-and-sales requires entitlement and is not modeled"), orderBook: no("market depth requires separate entitlement"),
   derivativeMetadata: { support: "supported", fetch: async (symbols) => IBKR_CATALOG.filter((row) =>
     row.derivative.kind === "contract" && symbols.includes(row.listing.providerSymbol)) },
   derivatives: no("runtime TWS market-data session is absent"), execution: paperDirections(true),
-};
+  };
+}
+
+export const ibkrFuturesPaperAdapter = createIbkrFuturesPaperAdapter();
 
 export const officialTraditionalAdapters = Object.freeze([oandaFxPracticeAdapter, ibkrFuturesPaperAdapter]);

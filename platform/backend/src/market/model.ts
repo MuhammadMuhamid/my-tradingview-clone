@@ -178,7 +178,7 @@ export interface CanonicalInstrument {
     supportedPriceBases: readonly ("bid" | "ask" | "mid")[];
     pipSize: number;
     rollover: { capability: "provider_dependent" | "unavailable"; boundaryTime: string; timezone: string };
-    feed: { status: "demo_practice" | "auth_subscription_gated" | "fixture_only"; label: string; delaySeconds: number | null };
+    feed: FeedStatus;
   };
   /** Exchange-listed futures and non-tradable continuous research series. */
   futures?: {
@@ -199,11 +199,36 @@ export interface CanonicalInstrument {
     overnightSession: true;
     openInterest: Support;
     chainPosition: "front" | "next" | "other" | "continuous";
-    feed: { status: "delayed" | "auth_subscription_gated" | "fixture_only"; label: string; delaySeconds: number | null };
+    feed: FeedStatus;
   };
   /** A cash/reference index quote is never itself an orderable instrument. */
-  referenceIndex?: { methodologyOwner: string; directlyTradable: false;
-    feed: { status: "auth_subscription_gated" | "delayed" | "fixture_only"; label: string; delaySeconds: number | null } };
+  referenceIndex?: { methodologyOwner: string; directlyTradable: false; feed: FeedStatus };
+  /**
+   * A crypto-venue contract that tracks a traditional underlying (Binance
+   * TradFi perpetuals). It is a derivative on the venue, never the stock,
+   * commodity, currency or index itself, and `label` says so in plain words.
+   */
+  underlyingReference?: {
+    kind: "tracks_underlying";
+    underlyingSymbol: string;
+    underlyingClass: "equity" | "commodity" | "fx" | "index" | "unknown";
+    directlyOwned: false;
+    label: string;
+  };
+}
+
+/**
+ * What a catalog row's source can do right now, in the §5.4 vocabulary.
+ *
+ * `needs_connection`: the provider exists but this installation has not
+ * connected the account it needs. `not_available`: no source this server can
+ * show. Both rows stay searchable, sorted after available rows, with `label`
+ * as the one-line reason. `delayed` carries a provider-declared delay.
+ */
+export interface FeedStatus {
+  status: "delayed" | "needs_connection" | "not_available";
+  label: string;
+  delaySeconds: number | null;
 }
 
 const TOKEN = /^[A-Z0-9][A-Z0-9._-]{0,31}$/;
