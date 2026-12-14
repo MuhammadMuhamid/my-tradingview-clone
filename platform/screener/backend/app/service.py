@@ -204,6 +204,34 @@ class ScreenerService:
             "spot": True,
         }
 
+    def data_readiness(self) -> tuple[str, str | None]:
+        """Whether the service can actually serve market data, for `/api/health`.
+
+        `ready`: every configured symbol resolved and the last refresh had no
+        failures. `partial`: some symbols or series are missing. `unavailable`:
+        no symbol resolved (typically the exchange is unreachable from this
+        host). The reason is fixed text, never raw exception output.
+        """
+        total = len(self.config.doc["symbols"])
+        resolved = len(self.resolution.native)
+        market = f"{self.cache.exchange_id} spot"
+        if total == 0:
+            return "unavailable", "no symbols are configured"
+        if resolved == 0:
+            if any(r.startswith("exchange unreachable") for r in self.resolution.unresolved.values()):
+                return "unavailable", (
+                    f"{market} market is unreachable from this host; 0 of {total} symbols resolved"
+                )
+            return "unavailable", f"0 of {total} symbols resolved on {market}"
+        problems = []
+        if resolved < total:
+            problems.append(f"{total - resolved} of {total} symbols unresolved on {market}")
+        if self.last_refresh_error:
+            problems.append(f"last refresh: {self.last_refresh_error}")
+        if problems:
+            return "partial", "; ".join(problems)
+        return "ready", None
+
     def market_identity(self, symbol: str) -> dict[str, Any]:
         return {
             **self.market_contract(),

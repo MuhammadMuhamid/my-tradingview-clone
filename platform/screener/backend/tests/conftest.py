@@ -23,6 +23,12 @@ def isolated_config(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_ambient_scanner_token(monkeypatch):
+    """A developer's exported SCANNER_SERVICE_TOKEN must not gate the suite."""
+    monkeypatch.delenv("SCANNER_SERVICE_TOKEN", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _guard_repo_config():
     """Fail loudly if any test leaves a user.json behind in the repo."""
     from app.config import USER_PATH

@@ -18,6 +18,7 @@ import pandas as pd
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import auth
 from .config import ConfigError
 from .service import ScreenerService
 from .timeframes import SUPPORTED, duration_ms
@@ -91,6 +92,8 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
         await svc.shutdown()
 
     app = FastAPI(title="Crypto Screener", version="0.6.0", lifespan=lifespan)
+    # Before CORS, so CORS stays outermost and preflight behaves as before.
+    auth.install(app)
     # Any localhost port: the dev server picks whatever is free, and pinning 3000
     # silently breaks every request the moment it lands on 3005 instead.
     app.add_middleware(
@@ -105,8 +108,15 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.get("/api/health")
     async def health() -> dict:
+        # `ok` means only "the service is up and answering". Whether it has
+        # market data to serve is `data` (ready | partial | unavailable), with
+        # `reason` saying why when it is not ready. Open without the scanner
+        # token (see app/auth.py), so it carries no raw error text.
+        data, reason = svc.data_readiness()
         return {
             "ok": True,
+            "data": data,
+            "reason": reason,
             "exchange": svc.cache.exchange_id,
             "market": svc.market_contract(),
             "symbols": len(svc.config.doc["symbols"]),
