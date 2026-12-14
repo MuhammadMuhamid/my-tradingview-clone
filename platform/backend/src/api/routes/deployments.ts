@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as deploymentRepo from "../../repositories/deployments";
 import * as alertRepo from "../../repositories/alerts";
 import * as strategyRepo from "../../repositories/strategies";
@@ -6,7 +6,12 @@ import * as symbolRepo from "../../repositories/symbols";
 import { isInterval } from "../../types/market";
 import { deliversLiveOrders, type DeliveryMode } from "../../types/deployments";
 import type { StrategyParams } from "../../types/strategy";
-import type { LiveRunner } from "../../engine/liveRunner";
+import {
+  AUTOMATION_STRATEGY_KEYS, StrategyNotAutomatableError, canAutomate, type LiveRunner,
+} from "../../engine/liveRunner";
+import { Refusal, resolveStepUp, type StepUpProof } from "../../security/stepUp";
+import { userIdOf } from "../../security/requestUser";
+import * as users from "../../repositories/users";
 import {
   buildPayload, deliver, validateWebhookUrl, withShariahEvidence, type SignalContext,
 } from "../../alerts/dispatcher";
@@ -18,6 +23,26 @@ import { PAPER_COMMISSION_PCT, summarisePaper } from "../../engine/paperBroker";
 import { evaluateShariahGate, type ShariahGateDeps, type ShariahGateDecision } from "../../shariah/gate";
 
 const DELIVERY_MODES: DeliveryMode[] = ["3commas", "custom", "off", "paper"];
+
+/**
+ * X-03: starting an automation that sends real orders is confirmed like a
+ * manual BUY — grant tier (a recent authenticator code suffices), two-factor
+ * only. Injected in tests; the real one refuses everything while
+ * AUTH_ENABLED is false. Pausing and deleting never ask.
+ */
+export type ActivationStepUp = (req: FastifyRequest, reply: FastifyReply) => Promise<StepUpProof>;
+
+const realStepUp: ActivationStepUp = async (req, reply) => {
+  const account = await users.getUser(userIdOf(req));
+  if (!account) throw new Refusal(401, "not_authenticated", "not authenticated");
+  return resolveStepUp(req, reply, account, { tier: "grant" });
+};
+
+/** X-01: the typed refusal for a strategy the live runner cannot run. */
+const notAutomatable = (reply: FastifyReply, key: string | null) => {
+  const error = new StrategyNotAutomatableError(key);
+  return reply.code(error.status).send({ code: error.code, error: error.message });
+};
 const publicDeployment = <T extends { secret: string | null; botUuid: string | null }>(d: T) => ({
   ...d,
   secret: d.secret ? "[CONFIGURED]" : null,
@@ -37,12 +62,19 @@ export function deploymentRoutes(
      * whose connection another test file's teardown can close underneath it.
      */
     getDeployment?: typeof deploymentRepo.getDeployment;
+    /** X-03: the step-up check for activating a live-delivery automation. */
+    stepUp?: ActivationStepUp;
   } = {}
 ) {
   return async function (app: FastifyInstance): Promise<void> {
     const runner = { activate: (id: string) => getRunner().activate(id), deactivate: (id: string) => getRunner().deactivate(id) };
     const readRiskLimits = deps.riskLimits ?? liveSafety.getRiskLimits;
     const readDeployment = deps.getDeployment ?? deploymentRepo.getDeployment;
+    const stepUp = deps.stepUp ?? realStepUp;
+
+    /** X-01: the strategies an automation may use — the live runner's own list. */
+    app.get("/api/deployments/automatable-strategies", async () => ({ keys: [...AUTOMATION_STRATEGY_KEYS] }));
+
     app.post("/api/deployments", async (req, reply) => {
       const body = req.body as {
         strategyKey?: string;
@@ -59,6 +91,8 @@ export function deploymentRoutes(
       if (!body?.strategyKey) return reply.code(400).send({ error: "strategyKey is required" });
       const strategy = await strategyRepo.getStrategyByKey(body.strategyKey);
       if (!strategy) return reply.code(404).send({ error: "strategy not found" });
+      // X-01: a research-only strategy can be backtested, never automated.
+      if (!canAutomate(strategy.key)) return notAutomatable(reply, strategy.key);
 
       let baseParams: StrategyParams = {};
       let symbol = body.symbol?.toUpperCase();
@@ -140,7 +174,16 @@ export function deploymentRoutes(
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
       if (!dep) return reply.code(404).send({ error: "deployment not found" });
-      const result = validateDeploymentPatch(dep, (req.body ?? {}) as DeploymentPatchInput);
+      const input = (req.body ?? {}) as DeploymentPatchInput;
+      // X-03: turning a RUNNING simulation into real orders would start live
+      // trading without the activation's acknowledgement and step-up. Pause,
+      // edit, then activate (which asks).
+      if (dep.status === "active" && !deliversLiveOrders(dep.delivery)
+        && DELIVERY_MODES.includes(input.delivery as DeliveryMode) && deliversLiveOrders(input.delivery as DeliveryMode)) {
+        return reply.code(409).send({ code: "pause_before_live_delivery",
+          error: "Pause this automation before switching it to real orders, then activate it again." });
+      }
+      const result = validateDeploymentPatch(dep, input);
       if (!result.ok) return reply.code(400).send({ error: result.error });
       // A deployment linked to a Bot carries that Bot's webhook secret (copied in
       // server-side). Pointing it somewhere else would send the secret there, so
@@ -160,7 +203,21 @@ export function deploymentRoutes(
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
       if (!dep) return reply.code(404).send({ error: "deployment not found" });
-      await runner.activate(id);
+      // X-01: refused before any credential is asked, so a code is never spent
+      // on a command that cannot run.
+      const strategy = await strategyRepo.getStrategyById(dep.strategyId);
+      if (!canAutomate(strategy?.key)) return notAutomatable(reply, strategy?.key ?? null);
+      try {
+        // X-03: real orders need step-up; paper and log-only do not.
+        if (deliversLiveOrders(dep.delivery)) await stepUp(req, reply);
+        await runner.activate(id);
+      } catch (error) {
+        if (error instanceof Refusal) {
+          return reply.code(error.status).send({ code: error.code, error: error.message, ...error.extra });
+        }
+        if (error instanceof StrategyNotAutomatableError) return notAutomatable(reply, error.strategyKey);
+        throw error;
+      }
       const updated = await deploymentRepo.getDeployment(id);
       return updated ? publicDeployment(updated) : null;
     });
