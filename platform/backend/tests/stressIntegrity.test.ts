@@ -259,6 +259,9 @@ test("a legacy run is returned without integrity or completeness — nothing is 
       created_at: new Date(T0), finished_at: new Date(T0),
     }] };
     if (sql.startsWith("SELECT * FROM backtests WHERE id = ANY")) return { rows: [] };
+    // X-11: the read sweeps stale runs and reads each window's job state.
+    if (/^\s*UPDATE backtests\s+SET status = 'error', end_reason = 'interrupted'/.test(sql)) return { rows: [] };
+    if (sql.startsWith("SELECT id, end_reason")) return { rows: [] };
     if (sql.includes("FROM candles WHERE")) return { rows: [] };
     throw new Error(`unexpected query: ${sql}`);
   });

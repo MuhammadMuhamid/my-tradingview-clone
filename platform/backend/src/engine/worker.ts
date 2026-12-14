@@ -1,12 +1,219 @@
 /**
  * Backtest worker — polls the queue and runs one backtest at a time.
  * Claiming uses FOR UPDATE SKIP LOCKED, so multiple processes stay safe.
+ *
+ * ── X-11: no run sits "running" for ever ───────────────────────────────────
+ *
+ * A process killed mid-run used to leave its row `running` permanently: no
+ * terminal state was ever written, the delete refuses a running row, and every
+ * page polled it indefinitely (P-10). Two things fix that, both here:
+ *
+ *   - While the worker owns a run it writes `heartbeat_at` every
+ *     `HEARTBEAT_MS`. A running row whose heartbeat is older than
+ *     `STALE_AFTER_MS` is marked interrupted by `sweepStaleRuns`, which this
+ *     loop calls on every tick and the read routes call on every read — so a
+ *     dead worker cannot hide its own runs, because it is not the one asked.
+ *   - Cancel is cooperative. `requestCancel` ends a queued run at once and
+ *     flags a running one; the heartbeat reads the flag back, and the engine's
+ *     progress callback stops the run at its next step. A run whose flag is
+ *     seen only after the simulation returns is still not saved.
+ *
+ * The bound is generous on purpose. The simulation itself is synchronous, so
+ * the heartbeat cannot tick while a very long run is inside it; ten minutes
+ * covers that, and a run marked interrupted that does finish afterwards keeps
+ * its real result (the interrupted reason is cleared when it is written).
+ *
+ * Interrupted and cancelled runs are `status = 'error'` with `end_reason` set
+ * (migration 063): every reader that knows only queued|running|done|error
+ * keeps working, and the ones that know more can say which kind of ending it
+ * was.
  */
 import type { FastifyBaseLogger } from "fastify";
+import { query } from "../db/pool";
 import * as backtestRepo from "../repositories/backtests";
+import type { BacktestRow } from "../types/backtest";
 import { executeBacktest } from "./backtester";
 
 const POLL_MS = 3000;
+export const HEARTBEAT_MS = 5_000;
+export const STALE_AFTER_MS = 10 * 60_000;
+
+export type EndReason = "cancelled" | "interrupted";
+
+export const INTERRUPTED_MESSAGE =
+  "Interrupted: the worker running this backtest stopped reporting for more than 10 minutes, "
+  + "usually because the server or the worker was restarted. Nothing was saved. "
+  + "Run it again with the same settings.";
+export const CANCELLED_QUEUED_MESSAGE = "Cancelled before it started. Nothing was run.";
+export const CANCELLED_RUNNING_MESSAGE = "Cancelled while it was running. Nothing was saved.";
+
+/** Thrown from the engine's progress callback once a cancel has been seen. */
+class RunCancelled extends Error {
+  constructor() { super(CANCELLED_RUNNING_MESSAGE); }
+}
+
+/**
+ * Mark every running backtest whose worker has gone quiet as interrupted.
+ *
+ * A row from before migration 063 has no heartbeat; its start time stands in,
+ * so a run left `running` by an older build is recovered too. Returns the ids
+ * it changed.
+ */
+export async function sweepStaleRuns(staleAfterMs = STALE_AFTER_MS): Promise<string[]> {
+  const { rows } = await query<{ id: string }>(
+    `UPDATE backtests
+        SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
+      WHERE status = 'running'
+        AND COALESCE(heartbeat_at, started_at, created_at) < now() - make_interval(secs => $1)
+      RETURNING id`,
+    [staleAfterMs / 1000, INTERRUPTED_MESSAGE],
+  );
+  return rows.map((r) => r.id);
+}
+
+export type CancelOutcome =
+  | { outcome: "cancelled" }   // was queued: ended now, nothing ran
+  | { outcome: "cancelling" }  // is running: the worker stops at its next check
+  | { outcome: "finished" }    // already ended; nothing to cancel
+  | { outcome: "not_found" };
+
+/**
+ * Ask a run to stop. A queued run ends immediately; a running one is flagged
+ * and the worker that owns it ends it. A running run whose worker is already
+ * gone is swept to interrupted first, so the answer is never "cancelling" for
+ * a run nobody will ever stop.
+ */
+export async function requestCancel(id: string): Promise<CancelOutcome> {
+  const queued = await query<{ id: string }>(
+    `UPDATE backtests
+        SET status = 'error', end_reason = 'cancelled', error = $2,
+            cancel_requested_at = now(), finished_at = now()
+      WHERE id = $1 AND status = 'queued'
+      RETURNING id`,
+    [id, CANCELLED_QUEUED_MESSAGE],
+  );
+  if (queued.rows.length > 0) return { outcome: "cancelled" };
+  await sweepStaleRuns();
+  const running = await query<{ id: string }>(
+    `UPDATE backtests SET cancel_requested_at = COALESCE(cancel_requested_at, now())
+      WHERE id = $1 AND status = 'running'
+      RETURNING id`,
+    [id],
+  );
+  if (running.rows.length > 0) return { outcome: "cancelling" };
+  const { rows } = await query<{ id: string }>("SELECT id FROM backtests WHERE id = $1", [id]);
+  return rows.length > 0 ? { outcome: "finished" } : { outcome: "not_found" };
+}
+
+/** What the read routes add to a backtest row (the repository does not map these columns). */
+export interface JobState {
+  endReason: EndReason | null;
+  cancelRequested: boolean;
+  heartbeatAt: string | null;
+}
+
+export async function jobStates(ids: readonly string[]): Promise<Map<string, JobState>> {
+  if (ids.length === 0) return new Map();
+  const { rows } = await query<{
+    id: string; end_reason: EndReason | null; cancel_requested_at: Date | null; heartbeat_at: Date | null;
+  }>(
+    "SELECT id, end_reason, cancel_requested_at, heartbeat_at FROM backtests WHERE id = ANY($1::uuid[])",
+    [ids],
+  );
+  return new Map(rows.map((r) => [r.id, {
+    endReason: r.end_reason,
+    cancelRequested: r.cancel_requested_at !== null,
+    heartbeatAt: r.heartbeat_at ? r.heartbeat_at.toISOString() : null,
+  }]));
+}
+
+/** The row with its job state attached, for a response. Unknown ids get the neutral state. */
+export function withJobState<T extends { id: string }>(row: T, states: Map<string, JobState>): T & JobState {
+  return { ...row, ...(states.get(row.id) ?? { endReason: null, cancelRequested: false, heartbeatAt: null }) };
+}
+
+/**
+ * Beat once; report whether a cancel has been asked for.
+ *
+ * A row that is no longer `running` was swept as interrupted while the event
+ * loop was inside a long simulation. That is not a reason to stop: the run is
+ * alive after all, and its result is written (and the interrupted reason
+ * cleared) when it finishes.
+ */
+async function beat(id: string): Promise<boolean> {
+  const { rows } = await query<{ cancel_requested_at: Date | null }>(
+    `UPDATE backtests SET heartbeat_at = now()
+      WHERE id = $1 AND status IN ('running', 'error')
+      RETURNING cancel_requested_at`,
+    [id],
+  );
+  return rows[0]?.cancel_requested_at != null;
+}
+
+async function endCancelled(id: string): Promise<void> {
+  await query(
+    `UPDATE backtests SET status = 'error', end_reason = 'cancelled', error = $2, finished_at = now()
+      WHERE id = $1 AND status IN ('running', 'error')`,
+    [id, CANCELLED_RUNNING_MESSAGE],
+  );
+}
+
+type Execute = (job: BacktestRow, log: (msg: string) => void) => ReturnType<typeof executeBacktest>;
+
+/**
+ * Claim and run one queued backtest. Returns false when the queue was empty.
+ * `execute` is injectable so the lifecycle can be tested without market data.
+ */
+export async function processNextBacktest(
+  log: Pick<FastifyBaseLogger, "info" | "error">,
+  execute: Execute = executeBacktest,
+  heartbeatMs = HEARTBEAT_MS,
+): Promise<boolean> {
+  const job = await backtestRepo.claimNextQueued();
+  if (!job) return false;
+  log.info({ backtestId: job.id, symbol: job.symbol }, "backtest started");
+  let stop = await beat(job.id);
+  const timer = setInterval(() => {
+    beat(job.id).then((s) => { if (s) stop = true; }).catch(() => { /* next beat retries */ });
+  }, heartbeatMs);
+  try {
+    const output = await execute(job, (msg) => {
+      if (stop) throw new RunCancelled();
+      log.info({ backtestId: job.id }, msg);
+    });
+    // The flag may have been set while the synchronous simulation ran.
+    if (stop || await beat(job.id)) {
+      await endCancelled(job.id);
+      log.info({ backtestId: job.id }, "backtest cancelled");
+      return true;
+    }
+    await backtestRepo.finishBacktest(job.id, output);
+    // A run swept as interrupted that did finish keeps its real result.
+    await query(
+      "UPDATE backtests SET end_reason = NULL, error = NULL WHERE id = $1 AND status = 'done' AND end_reason IS NOT NULL",
+      [job.id],
+    );
+    log.info(
+      { backtestId: job.id, trades: output.metrics.totalTrades, netPct: output.metrics.netProfitPct },
+      "backtest finished",
+    );
+  } catch (err) {
+    if (err instanceof RunCancelled) {
+      await endCancelled(job.id);
+      log.info({ backtestId: job.id }, "backtest cancelled");
+    } else {
+      const message = (err as Error).message;
+      await query(
+        "UPDATE backtests SET status = 'error', error = $2, end_reason = NULL, finished_at = now() WHERE id = $1",
+        [job.id, message],
+      );
+      log.error({ backtestId: job.id, err: message }, "backtest failed");
+    }
+  } finally {
+    clearInterval(timer);
+  }
+  return true;
+}
 
 export function startBacktestWorker(log: FastifyBaseLogger): { stop: () => void } {
   let running = false;
@@ -16,23 +223,11 @@ export function startBacktestWorker(log: FastifyBaseLogger): { stop: () => void 
     if (running || stopped) return;
     running = true;
     try {
-      for (;;) {
-        const job = await backtestRepo.claimNextQueued();
-        if (!job) break;
-        log.info({ backtestId: job.id, symbol: job.symbol }, "backtest started");
-        try {
-          const output = await executeBacktest(job, (msg) => log.info({ backtestId: job.id }, msg));
-          await backtestRepo.finishBacktest(job.id, output);
-          log.info(
-            { backtestId: job.id, trades: output.metrics.totalTrades, netPct: output.metrics.netProfitPct },
-            "backtest finished"
-          );
-        } catch (err) {
-          const message = (err as Error).message;
-          await backtestRepo.failBacktest(job.id, message);
-          log.error({ backtestId: job.id, err: message }, "backtest failed");
-        }
-      }
+      const swept = await sweepStaleRuns();
+      if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (stale heartbeat)");
+      while (!stopped && await processNextBacktest(log)) { /* next */ }
+    } catch (err) {
+      log.error({ err: (err as Error).message }, "backtest worker tick failed");
     } finally {
       running = false;
     }

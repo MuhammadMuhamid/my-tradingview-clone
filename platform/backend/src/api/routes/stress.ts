@@ -41,6 +41,7 @@ import {
 import { canonicalInstrumentId } from "../../market/model";
 import type { StrategyParams } from "../../types/strategy";
 import { pool, type query } from "../../db/pool";
+import { jobStates, requestCancel, sweepStaleRuns, withJobState, type JobState } from "../../engine/worker";
 
 const METHODS: readonly StressMethod[] = [
   "worst_return", "deepest_drawdown", "highest_volatility", "manual",
@@ -354,8 +355,12 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
    * someone happened to open each one.
    */
   app.get("/api/stress/runs", async () => {
+    // X-11: an interrupted window settles its analysis instead of holding it open.
+    await sweepStaleRuns();
     const rows = await stressRepo.listStressRuns();
-    return Promise.all(rows.map((row) => stressRepo.settleStressRun(row)));
+    const settled = await Promise.all(rows.map((row) => stressRepo.settleStressRun(row)));
+    const states = await jobStates(settled.flatMap((r) => r.windows.map((w) => w.backtestId)));
+    return settled.map((run) => explainEnding(run, states));
   });
 
   /** A stress run, its windows, and whatever the worker has made of them. */
@@ -363,19 +368,24 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     // Not a uuid cannot name a row; asking Postgres anyway was a 500.
     if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
+    await sweepStaleRuns();
     const found = await stressRepo.getStressRun(id);
     if (!found) return reply.code(404).send({ error: "stress run not found" });
     const run = await stressRepo.settleStressRun(found);
     const children = await stressRepo.stressRunBacktests(run);
+    const states = await jobStates(run.windows.map((w) => w.backtestId));
     const targets = await Promise.all(
       run.windows.map((window) => tradedBuyAndHold(run.symbol, run.timeframe, window)));
     return {
-      ...run,
-      results: run.windows.map((window, i) => ({
-        window,
-        backtest: children.get(window.backtestId) ?? null,
-        target: targets[i] ?? null,
-      })),
+      ...explainEnding(run, states),
+      results: run.windows.map((window, i) => {
+        const child = children.get(window.backtestId);
+        return {
+          window,
+          backtest: child ? withJobState(child, states) : null,
+          target: targets[i] ?? null,
+        };
+      }),
       epistemicNote: STRESS_EPISTEMIC_NOTE,
     };
   });
@@ -386,6 +396,31 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
    * Its own route rather than a field on `GET /:id`, which the page polls
    * while windows run: this is read once per opened run.
    */
+  /**
+   * X-11: stop every window of a stress analysis that has not finished.
+   *
+   * Queued windows end at once; running ones stop at the worker's next check.
+   * Finished windows keep their results. The analysis settles from its
+   * windows as before, so a partly finished one stays a partial report.
+   */
+  app.post("/api/stress/runs/:id/cancel", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
+    const found = await stressRepo.getStressRun(id);
+    if (!found) return reply.code(404).send({ error: "stress run not found" });
+    if (found.status !== "running") {
+      return reply.code(409).send({ error: "This stress analysis has already ended, so there is nothing to cancel." });
+    }
+    let stopping = 0;
+    for (const w of found.windows) {
+      const outcome = await requestCancel(w.backtestId);
+      if (outcome.outcome === "cancelled" || outcome.outcome === "cancelling") stopping += 1;
+    }
+    const run = await stressRepo.settleStressRun(found);
+    const states = await jobStates(run.windows.map((w) => w.backtestId));
+    return reply.code(run.status === "running" ? 202 : 200).send({ ...explainEnding(run, states), stopping });
+  });
+
   app.get("/api/stress/runs/:id/benchmark", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
@@ -396,6 +431,26 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
       benchmark.symbol, benchmark.interval, { from: searched.startMs, to: searched.endMs });
     return { symbol: benchmark.symbol, interval: benchmark.interval, path: benchmarkPath(candles) };
   });
+}
+
+/**
+ * The analysis's ending in words, when its windows say more than its status.
+ *
+ * The coordinator settles to `error` with "Every stress window failed to run"
+ * when no window produced a result. When the reason is that they were
+ * cancelled or interrupted, that sentence is wrong; this says what happened.
+ * Nothing is written back.
+ */
+function explainEnding<T extends stressRepo.StressRunRow>(run: T, states: Map<string, JobState>): T {
+  if (run.status !== "error" || run.windows.length === 0) return run;
+  const reasons = run.windows.map((w) => states.get(w.backtestId)?.endReason ?? null);
+  if (reasons.every((r) => r === "cancelled")) {
+    return { ...run, error: "Cancelled. No window had finished, so there is no result." };
+  }
+  if (reasons.every((r) => r === "cancelled" || r === "interrupted")) {
+    return { ...run, error: "Interrupted: the worker stopped before any window finished. Run the analysis again." };
+  }
+  return run;
 }
 
 /**
