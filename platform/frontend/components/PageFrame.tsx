@@ -6,54 +6,153 @@
  *
  * The chart, and the account screens, draw their own frame and get a plain
  * `main`.
+ *
+ * ── The rail says what its icons are, when there is room (UX-01) ───────────
+ *
+ * `7554a53` replaced the labelled header with a 52px rail of icons whose only
+ * names were native `title`s, and "it used to be easier to find things" was
+ * the result (Fable H-03). At 1280px and wider the rail now draws each
+ * destination's NAME beside its icon; below that it stays the 52px icon
+ * column, each cell named by `aria-label` and by the shared tooltip. The reader
+ * can collapse it to icons at any width with the button at its foot, and that
+ * choice is remembered in this browser (browser storage is per account — see
+ * `lib/session` — so it is effectively that account's choice).
+ *
+ * The width decision is a media query read in script rather than a Tailwind
+ * breakpoint because it decides more than paint: with the label drawn, the
+ * link's text is its name, and the name-only tooltip has nothing to add.
+ *
+ * ── When the account could not be read ─────────────────────────────────────
+ *
+ * An unreadable session is offered nothing of the administrator's
+ * (`lib/session` `roleOf`), so Trading, Research and Operations leave the rail
+ * and the menu. That used to happen in silence and read as the product having
+ * lost them. The panel now says so at its top, with a Retry; the read also
+ * retries by itself. Admin-only pages say it themselves (`AdminOnlyPage`), so
+ * the notice is not drawn twice there.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
-import { linksFor, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
-import { useIsAdmin } from "@/lib/session";
+import { useEffect, useState, type ReactNode } from "react";
+import { isAdminOnlyPath, linksFor, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
+import { refreshSession, useIsAdmin, useSession } from "@/lib/session";
+import { recall, remember } from "@/lib/browserStorage";
 import { GLYPHS } from "@/components/tv/ProductMenu";
 import { BARE_ROUTES } from "@/components/Nav";
+import { Button, ChromeTooltip, Notice } from "@/components/ui";
 
 /** The rail's destinations: the five, then the operator and reference pages. */
 const RAIL = [...PRIMARY_LINKS, ...SYSTEM_LINKS.filter((l) => l.href !== "/getting-started")];
 
+/** At and above this width the rail names its destinations. */
+export const RAIL_LABELS_QUERY = "(min-width: 1280px)";
+/** `"icons"` once the reader has collapsed the rail; absent otherwise. */
+export const RAIL_PREFERENCE_KEY = "ts.rail.labels.v1";
+
+export const SESSION_CHECK_NOTICE =
+  "We could not confirm your account, so some sections are hidden until we can. Trying again automatically.";
+
+function useWideViewport(): boolean {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia?.(RAIL_LABELS_QUERY);
+    if (!mq) return;
+    const read = (): void => setWide(mq.matches);
+    read();
+    mq.addEventListener?.("change", read);
+    return () => mq.removeEventListener?.("change", read);
+  }, []);
+  return wide;
+}
+
+function useRailCollapsed(): [boolean, (next: boolean) => void] {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => { setCollapsed(recall(RAIL_PREFERENCE_KEY) === "icons"); }, []);
+  const set = (next: boolean): void => {
+    setCollapsed(next);
+    remember(RAIL_PREFERENCE_KEY, next ? "icons" : "labels");
+  };
+  return [collapsed, set];
+}
+
 export function PageFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "";
   const admin = useIsAdmin();
-  const main = (className: string) => (
-    <main id="main" tabIndex={-1} className={className}>{children}</main>
+  const wide = useWideViewport();
+  const [collapsed, setCollapsed] = useRailCollapsed();
+  const main = (className: string, notice?: ReactNode) => (
+    <main id="main" tabIndex={-1} className={className}>{notice}{children}</main>
   );
   if (BARE_ROUTES.has(path)) {
     return main("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden outline-none");
   }
 
+  const labelled = wide && !collapsed;
   const current = primaryFor(path)?.href ?? path;
   return (
     <div className="ts-app flex min-h-0 flex-1 gap-1 bg-bg pt-1">
-      <nav aria-label="Destinations"
-        className="hidden w-[52px] shrink-0 flex-col items-center gap-0.5 bg-surface py-1 md:flex">
+      {/* One live tooltip for every page; the chart mounts its own, and only one listens. */}
+      <ChromeTooltip />
+      <nav aria-label="Destinations" data-rail-labels={labelled ? "on" : "off"}
+        className={`hidden shrink-0 flex-col gap-0.5 bg-surface py-1 md:flex ${
+          labelled ? "w-[184px] items-stretch px-1" : "w-[52px] items-center"}`}>
         {linksFor(RAIL, admin).map((l) => {
           const active = current === l.href || path === l.href || path.startsWith(`${l.href}/`);
           return (
             <Link
               key={l.href}
               href={l.href}
-              aria-label={l.label}
-              title={l.label}
+              aria-label={labelled ? undefined : l.label}
+              data-tooltip={labelled ? undefined : l.label}
+              data-help={l.help}
               aria-current={active ? "page" : undefined}
               aria-pressed={active}
-              className="tvc-control flex h-[46px] w-[45px] items-center justify-center text-ink"
+              className={labelled
+                ? "tvc-control flex h-[38px] items-center gap-2.5 px-2.5 text-[14px] text-ink"
+                : "tvc-control flex h-[46px] w-[45px] items-center justify-center text-ink"}
             >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg width={labelled ? 20 : 24} height={labelled ? 20 : 24} viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
+                aria-hidden="true" className="shrink-0">
                 {GLYPHS[l.href] ?? GLYPHS.fallback}
               </svg>
+              {labelled && <span className="min-w-0 truncate">{l.label}</span>}
             </Link>
           );
         })}
+        {wide && (
+          <button
+            type="button"
+            onClick={() => setCollapsed(!collapsed)}
+            aria-label={collapsed ? "Show page names" : "Hide page names"}
+            data-tooltip={collapsed ? "Show page names" : "Hide page names"}
+            data-help="Shows or hides the names beside these icons. Your choice is remembered in this browser."
+            className={`tvc-control mt-auto flex h-[38px] items-center text-ink-faint ${
+              labelled ? "justify-end px-2.5" : "w-[45px] justify-center"}`}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {collapsed ? <path d="M6 3.5L10.5 8 6 12.5" /> : <path d="M10 3.5L5.5 8 10 12.5" />}
+            </svg>
+          </button>
+        )}
       </nav>
-      {main("min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface outline-none")}
+      {main("min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface outline-none",
+        <SessionCheckNotice path={path} />)}
+    </div>
+  );
+}
+
+/** "We could not confirm your account. [Retry]" — at the top of the panel, never silently. */
+function SessionCheckNotice({ path }: { path: string }) {
+  const session = useSession();
+  if (!session?.readFailed || isAdminOnlyPath(path)) return null;
+  return (
+    <div className="px-4 pt-3">
+      <Notice tone="warn" role="alert">
+        <span className="mr-2">{SESSION_CHECK_NOTICE}</span>
+        <Button onClick={() => void refreshSession()}>Retry</Button>
+      </Notice>
     </div>
   );
 }

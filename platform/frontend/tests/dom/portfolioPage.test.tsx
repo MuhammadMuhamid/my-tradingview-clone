@@ -52,8 +52,10 @@ test("a member sees their holding in the ledger's own figures, with the realized
   assert.ok(body().includes("630 USDT"));
   assert.ok(body().includes("+5.00%"));
   assert.ok(body().includes("16 Nov 2026 – 30 Nov 2026"), "dates are Karachi calendar dates");
-  assert.ok(body().includes("Past performance is not a guarantee"));
-  assert.equal(/projected|expected return|guaranteed/i.test(body()), false);
+  assert.ok(body().includes("Packages are bookkeeping only. No trades are placed for members"));
+  assert.equal(/projected|expected return|guaranteed|from closed trades|what they're worth/i.test(body()), false);
+  // A result IS recorded here (630 on 600), so the no-trading line is absent.
+  assert.equal(body().includes("No trading has been recorded"), false);
 });
 
 test("an approved member with no deposit recorded yet is told so, not shown zeros", async () => {
@@ -68,9 +70,36 @@ test("settling and settled say what's happening", async () => {
   member(true);
   fixtures({ holdings: [{ ...HOLDING, status: "settling" }, { ...HOLDING, cohortId: "x", packageName: "Old", status: "settled" }] });
   await open();
-  assert.ok(body().includes("waiting for its open trades to close"));
+  assert.ok(body().includes("waiting for its recorded open trades to close"));
   assert.ok(body().includes("your payout can be arranged"));
-  assert.ok(body().includes("Final value"));
+  assert.ok(body().includes("Final recorded value"));
+});
+
+test("X-07: the page says it is bookkeeping, and no state is called Running", async () => {
+  member(true);
+  fixtures();
+  await open();
+  assert.ok(screen.getByRole("heading", { name: "My packages" }));
+  assert.ok(body().includes("Packages are bookkeeping only. No trades are placed for members"));
+  assert.ok(body().includes("In its term: deposits are closed, and payouts open when it ends"));
+  assert.ok(body().includes("Recorded value"));
+  assert.equal(/\bRunning\b|Value from closed trades/.test(body()), false, "managed-trading wording is back");
+});
+
+test("X-21: a settled cohort with no recorded trading says so", async () => {
+  member(true);
+  fixtures({ holdings: [{ ...HOLDING, status: "settled", value: "600.00000000" }] });
+  await open();
+  assert.ok(body().includes("No trading was recorded for this period."));
+  assert.ok(body().includes("Your recorded value is your deposit."));
+});
+
+test("a cancelled term with no deposit does not promise one", async () => {
+  member(true);
+  fixtures({ holdings: [{ ...HOLDING, status: "cancelled", capitalIn: "0.00000000", value: "0.00000000" }] });
+  await open();
+  assert.ok(body().includes("No deposit was recorded for you in this term."));
+  assert.equal(body().includes("Your deposit appears here"), false);
 });
 
 test("an account without email verification and two-factor can't ask to join, and is told where to fix it", async () => {
@@ -122,6 +151,6 @@ test("every signed-in account reaches it from the account menu", async () => {
   await settle(6);
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle(3);
-  const link = within(screen.getByRole("menu")).getByRole("menuitem", { name: "My portfolio" });
+  const link = within(screen.getByRole("menu")).getByRole("menuitem", { name: "My packages" });
   assert.equal(link.getAttribute("href"), "/portfolio");
 });

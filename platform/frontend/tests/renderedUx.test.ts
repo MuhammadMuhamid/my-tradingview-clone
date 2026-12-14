@@ -317,14 +317,15 @@ test("the Research link says it only opens on the Mac that runs Research", () =>
 });
 
 test("the not-found page and the chart's product menu offer every destination the nav has", () => {
-  // The not-found page renders `allNavLinks()` directly. The chart workspace,
+  // The not-found page renders `allNavLinks()` through `linksFor`. The chart workspace,
   // which has no header bar at all after FC2-H3 and is also the manifest's
   // start_url, reaches the same set through `productMenuLinks()` plus
   // `SYSTEM_LINKS` — the split exists only so section tabs can be indented
   // under their destination. What may never happen is a destination existing
   // in one list and not the other, so that is asserted as set equality rather
   // than by grepping for a call.
-  assert.match(read("app/not-found.tsx"), /allNavLinks\(\)\.map/);
+  // UX-01: it filters that list by role, like the menu (Fable U-03).
+  assert.match(read("app/not-found.tsx"), /linksFor\(allNavLinks\(\), admin\)\.map/);
   const menu = read("components/tv/ProductMenu.tsx");
   // Both lists pass through `linksFor`, which hides the administrator's pages
   // from an ordinary account and changes nothing for the admin.

@@ -26,17 +26,22 @@ export default function GlobalError({
           alignItems: "center", justifyContent: "center", gap: "1rem", padding: "1rem",
           textAlign: "center" }}>
           <h1 style={{ fontSize: "1.125rem", fontWeight: 600, margin: 0 }}>
-            The application failed to start
+            Trading Scene could not start
           </h1>
           <p style={{ fontSize: "0.875rem", color: "#a8a8a8", margin: 0, maxWidth: "32rem" }}>
-            This is a display failure in the browser. Nothing was sent to your bot and no orders
-            were affected.
+            Something went wrong while the page was loading. It is a display problem in your browser:
+            nothing was sent to your bot and no orders were affected. Try again, or reload the page.
           </p>
-          <pre style={{ maxWidth: "32rem", overflow: "auto", background: "#0f0f0f",
-            border: "1px solid #4a4a4a", borderRadius: "0.375rem", padding: "0.5rem 0.75rem",
-            fontSize: "0.75rem", color: "#a8a8a8", textAlign: "left" }}>
-            {error.message || "Unknown error"}
-          </pre>
+          {/* UX-01 (U-07): the raw message is for a support request, not the headline. */}
+          <details style={{ maxWidth: "32rem", width: "100%", fontSize: "0.75rem", color: "#a8a8a8" }}>
+            <summary style={{ cursor: "pointer" }}>Details</summary>
+            <pre style={{ overflow: "auto", background: "#0f0f0f", whiteSpace: "pre-wrap",
+              border: "1px solid #4a4a4a", borderRadius: "0.375rem", padding: "0.5rem 0.75rem",
+              textAlign: "left", marginTop: "0.5rem" }}>
+              {error.message || "Unknown error"}
+              {error.digest ? `\n\ndigest: ${error.digest}` : ""}
+            </pre>
+          </details>
           <button
             onClick={reset}
             style={{ background: "#4f8cff", color: "#fff", border: 0, borderRadius: "0.375rem",
