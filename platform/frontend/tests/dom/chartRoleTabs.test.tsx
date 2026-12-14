@@ -16,7 +16,7 @@
  */
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { fireEvent } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { closeBrowser, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
 import { api } from "@/lib/api";
@@ -62,9 +62,12 @@ async function signIn(role: "admin" | "user"): Promise<void> {
 }
 
 async function openBottomPanel(container: HTMLElement): Promise<HTMLElement> {
+  const selector = '[role="tablist"][aria-label="Bottom workstation"]';
+  const existing = container.querySelector<HTMLElement>(selector);
+  if (existing) return existing;
   fireEvent.keyDown(document, { key: "p", altKey: true, shiftKey: true });
   await settle();
-  const strip = container.querySelector<HTMLElement>('[role="tablist"][aria-label="Bottom workstation"]');
+  const strip = container.querySelector<HTMLElement>(selector);
   assert.ok(strip, "setup: the bottom panel would not open");
   return strip;
 }
@@ -218,12 +221,41 @@ test("a session read that answered 500 offers no Trade, no admin tabs and no adm
 });
 
 test("a session read that never reached the server offers no Trade and no admin tabs either", async () => {
-  server.offline = true;
+  // Keep only the session transport unavailable through automatic retries.
+  // Restoring the global network flipped /auth/me back to the harness's
+  // intentionally accountless (administrator) fallback on slow CI runs.
+  server.routes.set("GET /api/auth/me", () => { throw new TypeError("fetch failed"); });
   await loadSession();
-  server.offline = false;
   const chart = await mountChart();
   await settle(6);
   await assertNothingAdminOnly(chart.container, "for a session read that failed on the network");
+});
+
+test("a network retry never offers admin controls before or after an ordinary account answers", async () => {
+  server.routes.set("GET /api/auth/me", () => { throw new TypeError("fetch failed"); });
+  assert.equal((await loadSession()).readFailed, true);
+  const chart = await mountChart();
+  await assertNothingAdminOnly(chart.container, "before the network returned");
+
+  const previousSessionReads = server.callsTo("/api/auth/me").length;
+  account("user");
+  const release = server.hold("/api/auth/me");
+  try {
+    window.dispatchEvent(new window.Event("online"));
+    // Join the online retry (without advancing the retry timer).
+    const retried = loadSession();
+    await settle(6);
+    assert.equal(server.callsTo("/api/auth/me").length, previousSessionReads + 1);
+    await assertNothingAdminOnly(chart.container, "while the network retry was pending");
+    await act(async () => {
+      release();
+      assert.equal((await retried).user?.role, "user");
+    });
+    await settle(6);
+    await assertNothingAdminOnly(chart.container, "after the ordinary account answered");
+  } finally {
+    release();
+  }
 });
 
 test("an instance without accounts is the administrator's: Trade and all three tabs", async () => {
