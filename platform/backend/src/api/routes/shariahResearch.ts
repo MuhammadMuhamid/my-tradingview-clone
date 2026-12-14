@@ -1,0 +1,252 @@
+/**
+ * The Shariah research workflow on one page: ① choose assets ② export research
+ * files ③ import results ④ approve.
+ *
+ * Registered from `shariahRoutes` (same prefix, same session gate): every GET
+ * here is readable by a signed-in account, every write is admin-only twice —
+ * by the gate (`USER_ROUTES` admits only `GET /api/shariah/*`) and by the
+ * route's own operator check. Batches and their drafts are visible only to
+ * their creator and to administrators; another account's batch answers 404.
+ *
+ * Nothing here classifies or publishes on its own. Approval hands each
+ * returned file to the existing import/publication path (`researchBatch.ts`).
+ */
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { PoolClient } from "pg";
+import { TS_SHARIAH_V1 } from "../../shariah/policy";
+import {
+  RESEARCH_VENUE, listCatalog, refreshCatalog, researchVenueOptions, tradingUsdtListings,
+} from "../../shariah/catalog";
+import {
+  ResearchBatchError, approveBatch, buildBatchZip, closeBatch, createResearchBatch, getBatchDetail,
+  getBatchDraft, getBatchFileText, importBatchResultFile, listBatches, openAssignments,
+  parseBaseAssetSelection, type BatchViewer, type ReviewPackContextLoader,
+} from "../../shariah/researchBatch";
+import { decisionAgeDays, isDueForReReview, type ShariahReviewPolicy } from "../../shariah/freshness";
+import type { BinanceSpotSymbolMeta } from "../../shariah/sync";
+import type { AllocationRequest } from "../../shariah/allocation";
+import type { ShariahAssetState } from "../../repositories/shariah";
+import { isAdmin, userIdOf } from "../../security/requestUser";
+
+type Operator = { identity: string } | { status: 401 | 403; error: string };
+
+export interface ShariahResearchDeps {
+  connect: () => Promise<PoolClient>;
+  readExchangeSymbols: () => Promise<readonly BinanceSpotSymbolMeta[]>;
+  operatorOf: (req: FastifyRequest) => Promise<Operator>;
+  /** The registry sync the old "Sync universe" ran, given the same exchange answer. */
+  syncRegistry: (exchangeSymbols: readonly BinanceSpotSymbolMeta[]) =>
+    Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; status: number; body: Record<string, unknown> }>;
+  listAllAssets: () => Promise<ShariahAssetState[]>;
+  getReviewPolicy: () => Promise<ShariahReviewPolicy>;
+  trackedSymbols: () => Promise<string[]>;
+  loadContext: ReviewPackContextLoader;
+}
+
+const viewerOf = (req: FastifyRequest): BatchViewer => ({ userId: userIdOf(req), isAdmin: isAdmin(req) });
+
+function sendBatchError(reply: FastifyReply, error: unknown) {
+  if (error instanceof ResearchBatchError) {
+    return reply.code(error.status).send({ error: error.message, ...error.details });
+  }
+  throw error;
+}
+
+function parseSplit(body: Record<string, unknown>): AllocationRequest | string {
+  const files = body.fileCount;
+  const max = body.maxPerFile;
+  if (files !== undefined && max !== undefined) return "Choose a number of files OR a maximum per file, not both.";
+  if (files !== undefined) return { fileCount: Number(files) };
+  if (max !== undefined) return { maxPerFile: Number(max) };
+  return "Choose a number of files or a maximum number of assets per file.";
+}
+
+export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahResearchDeps): Promise<void> {
+  const withClient = async <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> => {
+    const client = await deps.connect();
+    try { return await fn(client); } finally { client.release(); }
+  };
+
+  /**
+   * ① The selection list: every listed Binance Spot USDT asset, plus every
+   * registry asset (so a delisted, already-researched one stays visible),
+   * with its status, last research and whether it is already out.
+   */
+  app.get("/api/shariah/catalog", async (req) => {
+    const viewer = viewerOf(req);
+    const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
+      [await listCatalog(client), await openAssignments(client, viewer)] as const);
+    const [registry, reviewPolicy, tracked] = await Promise.all([
+      deps.listAllAssets(), deps.getReviewPolicy(), deps.trackedSymbols(),
+    ]);
+    const trackedSet = new Set(tracked);
+    const byBase = new Map(registry.map((a) => [a.baseAsset, a]));
+    const now = Date.now();
+    const bases = new Set<string>([
+      ...listings.filter((l) => l.status === "TRADING").map((l) => l.baseAsset),
+      ...registry.map((a) => a.baseAsset),
+    ]);
+    const listingOf = new Map(listings.map((l) => [l.baseAsset, l]));
+    const assets = [...bases].sort().map((base) => {
+      const listing = listingOf.get(base) ?? null;
+      const asset = byBase.get(base) ?? null;
+      return {
+        baseAsset: base,
+        symbol: listing?.symbol ?? `${base}USDT`,
+        listed: listing?.status === "TRADING",
+        assetId: asset?.assetId ?? null,
+        lifecycle: asset?.lifecycle ?? null,
+        effectiveStatus: asset?.effectiveStatus ?? null,
+        binanceAvailable: asset?.binanceAvailable ?? null,
+        lastResearchedAt: asset?.reviewedAt ?? null,
+        decisionAgeDays: asset ? decisionAgeDays(asset, now) : null,
+        dueForReReview: asset ? isDueForReReview(asset, reviewPolicy, now) : false,
+        tracked: trackedSet.has(`${base}USDT`),
+        openBatch: assignments.get(base) ?? null,
+      };
+    });
+    return {
+      policyVersion: TS_SHARIAH_V1,
+      venue: RESEARCH_VENUE,
+      venues: researchVenueOptions(),
+      lastRefreshedAt,
+      assets,
+    };
+  });
+
+  /**
+   * "Refresh available assets": one exchangeInfo read, stored whole in the
+   * catalog, then the same registry sync as before on that same answer.
+   */
+  app.post("/api/shariah/catalog/refresh", async (req, reply) => {
+    const operator = await deps.operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    let exchangeSymbols: readonly BinanceSpotSymbolMeta[];
+    try {
+      exchangeSymbols = await deps.readExchangeSymbols();
+    } catch (error) {
+      return reply.code(502).send({
+        error: `Binance could not be reached, so the list was not changed (${(error as Error).message}). `
+          + "Check the server's internet connection, then select Refresh available assets again.",
+      });
+    }
+    const listings = tradingUsdtListings(exchangeSymbols);
+    if (listings.length === 0) {
+      return reply.code(502).send({
+        error: "Binance answered with no trading USDT pairs, so the list was not changed. "
+          + "This usually means Binance is degraded or restricted from this server. Try again later.",
+        exchangeSymbols: exchangeSymbols.length,
+      });
+    }
+    const catalog = await withClient((client) => refreshCatalog(client, listings));
+    const registry = await deps.syncRegistry(exchangeSymbols);
+    return {
+      venue: RESEARCH_VENUE,
+      catalog,
+      registry: registry.ok ? registry.result : { skipped: true, reason: registry.body.error ?? null },
+    };
+  });
+
+  app.get("/api/shariah/research-batches", async (req) => ({
+    batches: await withClient((client) => listBatches(client, viewerOf(req))),
+  }));
+
+  /** ② Export: creates the batch and its files. Nothing about the assets' status changes. */
+  app.post("/api/shariah/research-batches", async (req, reply) => {
+    const operator = await deps.operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const baseAssets = parseBaseAssetSelection(body.baseAssets);
+      const split = parseSplit(body);
+      if (typeof split === "string") return reply.code(400).send({ error: split });
+      const created = await withClient((client) => createResearchBatch(client, {
+        viewer: viewerOf(req), createdBy: operator.identity, baseAssets, split,
+        includeAlreadyOut: body.includeAlreadyOut === true, loadContext: deps.loadContext,
+      }));
+      return reply.code(201).send(created);
+    } catch (error) {
+      return sendBatchError(reply, error);
+    }
+  });
+
+  app.get("/api/shariah/research-batches/:batchId", async (req, reply) => {
+    const { batchId } = req.params as { batchId: string };
+    try {
+      return await withClient((client) => getBatchDetail(client, batchId, viewerOf(req)));
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  /** One file, byte-for-byte as first exported. */
+  app.get("/api/shariah/research-batches/:batchId/files/:fileNo", async (req, reply) => {
+    const { batchId, fileNo } = req.params as { batchId: string; fileNo: string };
+    if (!/^[0-9]{1,4}$/.test(fileNo)) return reply.code(400).send({ error: "fileNo must be a number" });
+    try {
+      const file = await withClient((client) => getBatchFileText(client, batchId, Number(fileNo), viewerOf(req)));
+      return reply
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-disposition", `attachment; filename="${file.name}"`)
+        .header("x-content-sha256", file.sha256)
+        .send(file.text);
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  /** Every file, READ_ME_FIRST.txt, AI_RESEARCH_INSTRUCTIONS.md and RETURN_TEMPLATE.json in one ZIP. */
+  app.get("/api/shariah/research-batches/:batchId/download", async (req, reply) => {
+    const { batchId } = req.params as { batchId: string };
+    try {
+      const { name, zip } = await withClient((client) => buildBatchZip(client, batchId, viewerOf(req)));
+      return reply
+        .header("content-type", "application/zip")
+        .header("content-disposition", `attachment; filename="${name}"`)
+        .send(zip);
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  /** ③ One returned file into the draft. The browser sends each chosen file in turn. */
+  app.post("/api/shariah/research-batches/:batchId/results", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
+    const operator = await deps.operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const { batchId } = req.params as { batchId: string };
+    const body = (req.body ?? {}) as { fileName?: unknown; document?: unknown };
+    try {
+      return await withClient((client) => importBatchResultFile(client, {
+        batchId, viewer: viewerOf(req), importedBy: operator.identity, document: body.document,
+        fileName: typeof body.fileName === "string" ? body.fileName.slice(0, 200) : null,
+      }));
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  app.get("/api/shariah/research-batches/:batchId/draft", async (req, reply) => {
+    const { batchId } = req.params as { batchId: string };
+    try {
+      return await withClient((client) => getBatchDraft(client, batchId, viewerOf(req)));
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  /** ④ Approve: administrator only; each file through the existing publication path. */
+  app.post("/api/shariah/research-batches/:batchId/approve", async (req, reply) => {
+    const operator = await deps.operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const { batchId } = req.params as { batchId: string };
+    const body = (req.body ?? {}) as { fileNos?: unknown; acknowledgedAssetIds?: unknown };
+    const fileNos = Array.isArray(body.fileNos) ? body.fileNos.map(Number).filter(Number.isInteger) : undefined;
+    const acks = Array.isArray(body.acknowledgedAssetIds)
+      ? body.acknowledgedAssetIds.map((v) => String(v).trim()).filter((v) => /^[0-9]+$/.test(v)) : [];
+    try {
+      return await withClient((client) => approveBatch(client, {
+        batchId, viewer: viewerOf(req), publishedBy: operator.identity, fileNos, acknowledgedAssetIds: [...new Set(acks)],
+      }));
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  app.post("/api/shariah/research-batches/:batchId/close", async (req, reply) => {
+    const operator = await deps.operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const { batchId } = req.params as { batchId: string };
+    try {
+      await withClient((client) => closeBatch(client, batchId, viewerOf(req)));
+      return { batchId, status: "closed" };
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+}

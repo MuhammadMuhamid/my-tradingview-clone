@@ -23,7 +23,6 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { config } from "../../config";
-import { pool } from "../../db/pool";
 import * as users from "../../repositories/users";
 import { listExchangeSymbols } from "../../data/binanceRest";
 import * as shariah from "../../repositories/shariah";
@@ -57,6 +56,10 @@ import {
   type BotEnforcementDeps,
 } from "../../shariah/botEnforcement";
 import { isManualControlChannelConfigured } from "../../manualTrading/client";
+import { researchSelectedSymbols } from "../../shariah/researchBatch";
+import { isAdmin } from "../../security/requestUser";
+import { pool, query } from "../../db/pool";
+import { shariahResearchRoutes } from "./shariahResearch";
 import type { PoolClient } from "pg";
 
 /**
@@ -93,6 +96,12 @@ async function resolveOperator(req: FastifyRequest, lookup: OperatorLookup): Pro
   if (user.id === users.ADMIN_USER_ID) return { identity: config.adminUsername };
   return { identity: `account:${user.id}` };
 }
+
+/*
+ * X-14: who published or changed what is an administrator's audit fact. A
+ * standard account reading the history sees the role, not the person.
+ */
+const ADMINISTRATOR = "Administrator";
 
 const asStringArray = (v: unknown): string[] =>
   Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [];
@@ -191,9 +200,10 @@ export async function shariahRoutes(
   });
 
   /** Every Shariah Mode change, newest first. Append-only; nothing edits it. */
-  app.get("/api/shariah/mode/history", async () => ({
-    changes: await shariah.listShariahModeChanges(),
-  }));
+  app.get("/api/shariah/mode/history", async (req) => {
+    const changes = await shariah.listShariahModeChanges();
+    return { changes: isAdmin(req) ? changes : changes.map((c) => ({ ...c, changedBy: ADMINISTRATOR })) };
+  });
 
   /**
    * The advisory re-review interval.
@@ -241,7 +251,28 @@ export async function shariahRoutes(
         error: `symbol directory unavailable: ${(error as Error).message}`,
       });
     }
-    const supported = new Set((await symbolRepo.listSymbols()).map((s) => s.symbol));
+    const outcome = await syncRegistry(exchangeSymbols);
+    if (!outcome.ok) return reply.code(outcome.status).send(outcome.body);
+    return outcome.result;
+  });
+
+  /*
+   * The registry sync itself, shared by this route and by "Refresh available
+   * assets" (which reads the same exchange answer once and passes it here).
+   *
+   * "Supported by Trading Scene" is the tracked `symbols` table PLUS every
+   * pair selected for research. Selecting an asset is what brings it into the
+   * registry (`shariah/researchBatch.ts`); if the sync then counted only the
+   * chart's pairs it would mark that asset unavailable, and its re-appearance
+   * would force a published decision to STALE — throwing away approved work.
+   */
+  async function syncRegistry(exchangeSymbols: readonly BinanceSpotSymbolMeta[]): Promise<
+    { ok: true; result: Record<string, unknown> } | { ok: false; status: number; body: Record<string, unknown> }
+  > {
+    const supported = new Set([
+      ...(await symbolRepo.listSymbols()).map((s) => s.symbol),
+      ...(await researchSelectedSymbols({ query })),
+    ]);
     const qualifying = qualifyingBaseAssets(exchangeSymbols, supported);
 
     /*
@@ -262,7 +293,7 @@ export async function shariahRoutes(
      * "apply this set" contract its own tests pin.
      */
     if (qualifying.length === 0) {
-      return reply.code(409).send({
+      return { ok: false, status: 409, body: {
         error: "refusing to sync an empty qualifying set: this would deactivate the "
           + "whole registry and send every published decision back to REVIEW on the "
           + "next healthy sync. Check that Binance spot metadata is reachable and "
@@ -270,7 +301,7 @@ export async function shariahRoutes(
         qualifying: 0,
         exchangeSymbols: exchangeSymbols.length,
         supportedSymbols: supported.size,
-      });
+      } };
     }
 
     const client = await connect();
@@ -286,19 +317,30 @@ export async function shariahRoutes(
       );
       const result = await syncShariahUniverse(client, qualifying);
       await client.query("COMMIT");
-      return {
+      return { ok: true, result: {
         policyVersion: TS_SHARIAH_V1,
         qualifying: qualifying.length,
         created: result.created,
         reactivated: result.reactivated,
         deactivated: result.deactivated,
-      };
+      } };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     } finally {
       client.release();
     }
+  }
+
+  await shariahResearchRoutes(app, {
+    connect,
+    readExchangeSymbols,
+    operatorOf,
+    syncRegistry,
+    listAllAssets: packReads.listAllAssets,
+    getReviewPolicy: packReads.getReviewPolicy,
+    trackedSymbols: async () => (await symbolRepo.listSymbols()).map((s) => s.symbol),
+    loadContext: packReads.loadReviewPackContext,
   });
 
   /** One asset with the facts a reviewer needs: evidence, and the full immutable decision history. */
@@ -311,7 +353,10 @@ export async function shariahRoutes(
       shariah.listEvidence(assetId),
       shariah.listPublications(assetId),
     ]);
-    return { asset, evidence, publications };
+    return {
+      asset, evidence,
+      publications: isAdmin(req) ? publications : publications.map((p) => ({ ...p, publishedBy: ADMINISTRATOR })),
+    };
   });
 
   /**

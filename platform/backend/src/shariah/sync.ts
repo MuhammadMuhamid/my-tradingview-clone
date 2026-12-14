@@ -50,7 +50,13 @@ export interface ShariahSyncResult {
   deactivated: string[];
 }
 
-async function upsertMapping(
+/**
+ * Brings one base asset into the registry with the same rules a sync uses:
+ * a new one is UNSCREENED (REVIEW), a reappearing one has any SCREENED record
+ * forced to STALE. Exported so selecting an asset for research
+ * (`researchBatch.ts`) adds it exactly as a sync would, and by no other rule.
+ */
+export async function upsertMapping(
   db: ShariahDbClient,
   baseAsset: string
 ): Promise<{ created: boolean; reactivated: boolean }> {
