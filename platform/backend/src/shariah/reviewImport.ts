@@ -611,106 +611,106 @@ export function countByClassification(
   return counts;
 }
 
-/**
- * The one explicit human act: importing IS the publication approval for the
- * whole batch. The operator approves 20 researched assets once, not 20 times.
- *
- * ALL-OR-NOTHING. Validation runs to completion first, so a file with one bad
- * entry publishes nothing at all; the whole batch then commits in a single
- * transaction. A partially applied import of a malformed research file is the
- * confusing outcome this deliberately avoids — the operator fixes the file and
- * re-imports, and there is no half-published state to reconcile.
- *
- * `db` MUST be a dedicated connection (a `pg` PoolClient), not the pool.
- */
-export async function importShariahReviewResults(
-  db: ShariahDbClient,
-  options: {
-    document: unknown;
-    publishedBy: string;
-    /**
-     * The operator's per-asset acknowledgement of ELIGIBLE results that list
-     * unresolved uncertainties — from the request, never from the document.
-     * See `assertUncertaintiesAcknowledged`.
-     */
-    acknowledgedAssetIds?: readonly string[];
-  }
-): Promise<ReviewImportSummary> {
-  const publishedBy = String(options.publishedBy ?? "").trim();
+interface ReviewImportOptions {
+  document: unknown;
+  publishedBy: string;
+  /** Explicit per-asset sign-off from the operator, not the uploaded document. */
+  acknowledgedAssetIds?: readonly string[];
+  checkReviewedRegistry?: (registry: Map<string, ImportRegistryAsset>) => void;
+}
+
+function assertPublishedBy(value: unknown): string {
+  const publishedBy = String(value ?? "").trim();
   if (publishedBy.length === 0) {
     throw new ShariahReviewImportError([{ index: null, assetId: null, baseAsset: null,
       message: "an import requires the approving operator identity" }]);
   }
+  return publishedBy;
+}
+
+/** Atomic direct import; `db` must be a dedicated connection. */
+export async function importShariahReviewResults(
+  db: ShariahDbClient, options: ReviewImportOptions,
+): Promise<ReviewImportSummary> {
+  // Preserve cheap validation before opening the transaction on the direct path.
+  assertPublishedBy(options.publishedBy);
+  const { parsed } = await previewShariahReviewResults(db, options.document);
+  assertUncertaintiesAcknowledged(parsed, options.acknowledgedAssetIds ?? []);
+  await db.query("BEGIN");
+  try {
+    const summary = await importShariahReviewResultsWithin(db, options);
+    await db.query("COMMIT");
+    return summary;
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Sync changes mappings before marking records stale. Lock the same rows,
+ * ordered by stable asset ID across every file, before revalidating. */
+export async function lockImportMappings(db: ShariahDbClient, assetIds: readonly string[]): Promise<void> {
+  await db.query(
+    `SELECT m.asset_id FROM shariah_asset_binance_mappings m
+      WHERE m.asset_id = ANY($1::bigint[])
+      ORDER BY m.asset_id FOR UPDATE`, [assetIds]);
+}
+
+/** Run the publication path inside the caller's transaction (or savepoint). */
+export async function importShariahReviewResultsWithin(
+  db: ShariahDbClient, options: ReviewImportOptions,
+): Promise<ReviewImportSummary> {
+  const publishedBy = assertPublishedBy(options.publishedBy);
 
   const parsed = parseReviewResults(options.document);
-  const registry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
-  validateAgainstRegistry(parsed, registry);
-  // Before BEGIN, like every other check: one unacknowledged row refuses the
-  // whole batch and opens no transaction.
   const acknowledged = new Set(options.acknowledgedAssetIds ?? []);
   assertUncertaintiesAcknowledged(parsed, options.acknowledgedAssetIds ?? []);
 
   const outcomes: ReviewImportOutcome[] = [];
-  await db.query("BEGIN");
-  try {
-    // A sync may have reactivated a reused ticker after the cheap preflight
-    // validation. Lock the mapping rows, then re-read lifecycle under that
-    // lock: sync updates each mapping before marking its record STALE, so it
-    // cannot withdraw a decision between this check and publication. Stable
-    // ordering also keeps concurrent batch imports from locking in file order.
-    await db.query(
-      `SELECT m.asset_id FROM shariah_asset_binance_mappings m
-        WHERE m.asset_id = ANY($1::bigint[])
-        ORDER BY m.asset_id FOR UPDATE`,
-      [parsed.results.map((r) => r.assetId)]
-    );
-    const currentRegistry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
-    validateAgainstRegistry(parsed, currentRegistry);
-    for (const result of parsed.results) {
-      const evidenceIds: string[] = [];
-      for (const entry of result.evidence) {
-        const inserted = await db.query<{ id: string }>(
-          `INSERT INTO shariah_evidence (asset_id, url, title, publisher, retrieved_at, excerpt)
-           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-          [result.assetId, entry.url, entry.title, entry.publisher, entry.retrievedAt, entry.note]
-        );
-        evidenceIds.push(String(inserted.rows[0]!.id));
-      }
-
-      /*
-       * Straight through the single publication authority — the rule, the
-       * validation and the immutability are all its, and none of that changes
-       * because the decision arrived in a batch.
-       *
-       * What DOES change is that the record now says so. The operator's name
-       * is on a typed decision and an imported one alike, so without `source`
-       * the history could not answer "which of these came out of a research
-       * pack?" — the one question a pipeline built around external research
-       * most needs to ask of itself.
-       */
-      const published: PublishedShariahDecision = await publishShariahDecisionWithin(db, {
-        assetId: result.assetId,
-        policyVersion: TS_SHARIAH_V1,
-        classification: result.classification,
-        reason: composeReason(result, { uncertaintiesAcknowledged: acknowledged.has(result.assetId) }),
-        prohibitedCategories: result.prohibitedCategories,
-        evidenceIds,
-        reviewedAt: parsed.researchCompletedAt,
-        publishedBy,
-        source: "review_import",
-      });
-      outcomes.push({
-        assetId: result.assetId,
-        baseAsset: result.baseAsset,
-        classification: result.classification,
-        publicationId: published.publicationId,
-        evidenceIds,
-      });
+  await lockImportMappings(db, parsed.results.map((r) => r.assetId));
+  const currentRegistry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
+  validateAgainstRegistry(parsed, currentRegistry);
+  options.checkReviewedRegistry?.(currentRegistry);
+  for (const result of parsed.results) {
+    const evidenceIds: string[] = [];
+    for (const entry of result.evidence) {
+      const inserted = await db.query<{ id: string }>(
+        `INSERT INTO shariah_evidence (asset_id, url, title, publisher, retrieved_at, excerpt)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [result.assetId, entry.url, entry.title, entry.publisher, entry.retrievedAt, entry.note]
+      );
+      evidenceIds.push(String(inserted.rows[0]!.id));
     }
-    await db.query("COMMIT");
-  } catch (error) {
-    await db.query("ROLLBACK");
-    throw error;
+
+    /*
+     * Straight through the single publication authority — the rule, the
+     * validation and the immutability are all its, and none of that changes
+     * because the decision arrived in a batch.
+     *
+     * What DOES change is that the record now says so. The operator's name
+     * is on a typed decision and an imported one alike, so without `source`
+     * the history could not answer "which of these came out of a research
+     * pack?" — the one question a pipeline built around external research
+     * most needs to ask of itself.
+     */
+    const published: PublishedShariahDecision = await publishShariahDecisionWithin(db, {
+      assetId: result.assetId,
+      policyVersion: TS_SHARIAH_V1,
+      classification: result.classification,
+      reason: composeReason(result, { uncertaintiesAcknowledged: acknowledged.has(result.assetId) }),
+      prohibitedCategories: result.prohibitedCategories,
+      evidenceIds,
+      reviewedAt: parsed.researchCompletedAt,
+      publishedBy,
+      source: "review_import",
+    });
+    outcomes.push({
+      assetId: result.assetId,
+      baseAsset: result.baseAsset,
+      classification: result.classification,
+      publicationId: published.publicationId,
+      evidenceIds,
+    });
   }
 
   return {

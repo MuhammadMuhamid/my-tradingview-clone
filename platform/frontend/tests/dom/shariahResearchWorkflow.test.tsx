@@ -231,7 +231,7 @@ test("Approve states the impact, needs each acknowledgement, and sends exactly t
     unresolvedUncertainties: uncertain ? ["Team is pseudonymous"] : [], requiresAcknowledgement: uncertain,
   });
   server.routes.set(`GET /api/shariah/research-batches/${BATCH}/draft`, () => ({
-    batchId: BATCH, policyVersion: "TS_SHARIAH_V1",
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision: "ab".repeat(32),
     files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z",
       results: [result("11", "T000", "ELIGIBLE", true), result("12", "T001", "REVIEW", false)] }],
   }));
@@ -253,7 +253,7 @@ test("Approve states the impact, needs each acknowledgement, and sends exactly t
   assert.equal(approved, null, "nothing is sent before the explicit confirmation");
   fireEvent.click(button("Approve 2 classifications")!);
   await settle(6);
-  assert.deepEqual(approved, { acknowledgedAssetIds: ["11"] });
+  assert.deepEqual(approved, { revision: "ab".repeat(32), acknowledgedAssetIds: ["11"] });
   assert.ok(screen.getByText(/approved 2 classifications/));
 });
 
@@ -272,4 +272,51 @@ test("a standard account reads the list and is offered no export, import or appr
   // The list itself is readable, with plain status words and the code beside them.
   assert.ok(screen.getByText("Needs fresh research (relisted)"));
   assert.ok(screen.getAllByText("STALE").length > 0);
+});
+
+
+test("a stale confirmation reloads the changed draft and requires fresh acknowledgement", async () => {
+  seed(true);
+  const path = `/api/shariah/research-batches/${BATCH}`;
+  server.routes.set(`GET ${path}`, () => batchDetail(["ready"]));
+  let revision = "a".repeat(64);
+  server.routes.set(`GET ${path}/draft`, () => ({
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision,
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, results: [{
+      assetId: "1", baseAsset: "T000", classification: "ELIGIBLE", reason: "Grounds.",
+      answers: {}, prohibitedCategories: [], evidence: [], evidenceCount: 0,
+      unresolvedUncertainties: [revision.startsWith("a") ? "Original question" : "Replaced question"],
+      requiresAcknowledgement: true,
+    }] }],
+  }));
+  server.routes.set(`POST ${path}/approve`, (body) => {
+    assert.deepEqual(body, { revision: "a".repeat(64), acknowledgedAssetIds: ["1"] });
+    revision = "b".repeat(64);
+    return new Response(JSON.stringify({ error: "The results changed after review." }), { status: 409 });
+  });
+  await mount();
+  const ack = () => screen.getByRole("checkbox", { name: /Acknowledge T000/ }) as HTMLInputElement;
+  fireEvent.click(ack());
+  await settle();
+  fireEvent.click(button("Review and approve…")!);
+  await settle();
+  fireEvent.click(button("Approve 1 classification")!);
+  await settle(8);
+  assert.ok(screen.getByText(/The results changed after review/));
+  assert.ok(screen.getByText("Replaced question"));
+  assert.equal(ack().checked, false);
+  assert.equal((button("Review and approve…") as HTMLButtonElement).disabled, true);
+  assertAbsent(screen.queryByRole("alertdialog", { name: "Confirm approval" }), "stale confirmation stays closed");
+});
+
+test("each wide table scrolls inside its own labelled, keyboard-focusable region", async () => {
+  seed(true);
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => batchDetail(["ready"]));
+  await mount();
+  for (const name of ["Available assets", "Returned research files"]) {
+    const region = screen.getByRole("region", { name });
+    assert.equal(region.tabIndex, 0, `${name} cannot be scrolled from the keyboard`);
+    assert.match(region.className, /overflow-x-auto/);
+    assert.ok(region.querySelector("table"), `${name} does not contain its table`);
+  }
 });

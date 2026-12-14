@@ -229,13 +229,25 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     const operator = await deps.operatorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const { batchId } = req.params as { batchId: string };
-    const body = (req.body ?? {}) as { fileNos?: unknown; acknowledgedAssetIds?: unknown };
-    const fileNos = Array.isArray(body.fileNos) ? body.fileNos.map(Number).filter(Number.isInteger) : undefined;
+    const body = (req.body ?? {}) as { revision?: unknown; fileNos?: unknown; acknowledgedAssetIds?: unknown };
+    if (typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)) {
+      return reply.code(409).send({ error: "Review the current drafts before approving." });
+    }
+    const revision = body.revision;
+    let fileNos: number[] | undefined;
+    if (body.fileNos !== undefined) {
+      if (!Array.isArray(body.fileNos) || body.fileNos.length === 0
+          || !body.fileNos.every((n) => Number.isSafeInteger(n) && n > 0)
+          || new Set(body.fileNos).size !== body.fileNos.length) {
+        return reply.code(400).send({ error: "fileNos must name distinct files in the reviewed draft." });
+      }
+      fileNos = body.fileNos;
+    }
     const acks = Array.isArray(body.acknowledgedAssetIds)
       ? body.acknowledgedAssetIds.map((v) => String(v).trim()).filter((v) => /^[0-9]+$/.test(v)) : [];
     try {
       return await withClient((client) => approveBatch(client, {
-        batchId, viewer: viewerOf(req), publishedBy: operator.identity, fileNos, acknowledgedAssetIds: [...new Set(acks)],
+        batchId, viewer: viewerOf(req), publishedBy: operator.identity, revision, fileNos, acknowledgedAssetIds: [...new Set(acks)],
       }));
     } catch (error) { return sendBatchError(reply, error); }
   });

@@ -83,8 +83,9 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const fileInput = useRef<HTMLInputElement>(null);
 
   const [draft, setDraft] = useState<ShariahBatchDraft | null>(null);
-  const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set());
-  const [confirming, setConfirming] = useState(false);
+  const [acknowledgements, setAcknowledgements] = useState<{ revision: string; ids: ReadonlySet<string> } | null>(null);
+  const [confirmedRevision, setConfirmedRevision] = useState<string | null>(null);
+  const confirming = !!draft && draft.batchId === activeBatchId && confirmedRevision === draft.revision;
   const [approving, setApproving] = useState(false);
   const [approveResult, setApproveResult] = useState<ShariahApproveResult | null>(null);
   const [approveError, setApproveError] = useState<string | null>(null);
@@ -122,7 +123,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
 
   useEffect(() => { void loadCatalog(); void loadBatches(); }, [loadCatalog, loadBatches]);
   useEffect(() => {
-    setUploadReports([]); setAcknowledged(new Set()); setConfirming(false); setApproveResult(null); setApproveError(null);
+    setUploadReports([]); setAcknowledgements(null); setConfirmedRevision(null); setApproveResult(null); setApproveError(null);
     if (activeBatchId) void loadBatch(activeBatchId); else { setBatch(null); setDraft(null); }
   }, [activeBatchId, loadBatch]);
 
@@ -210,8 +211,8 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       }
     }
     setUploadReports(reports);
-    setUploading(false);
     await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog()]);
+    setUploading(false);
   };
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -221,23 +222,29 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
 
   // ── ④ approve ───────────────────────────────────────────────────────────
 
-  const draftResults = draft?.files.flatMap((f) => f.results) ?? [];
+  const currentDraft = draft?.batchId === activeBatchId ? draft : null;
+  const draftResults = currentDraft?.files.flatMap((f) => f.results) ?? [];
+  const checkedIds = currentDraft && acknowledgements?.revision === currentDraft.revision ? acknowledgements.ids : new Set<string>();
   const needingAck = draftResults.filter((r) => r.requiresAcknowledgement);
-  const unacknowledged = needingAck.filter((r) => !acknowledged.has(r.assetId));
+  const unacknowledged = needingAck.filter((r) => !checkedIds.has(r.assetId));
   const tally = { ELIGIBLE: 0, EXCLUDED: 0, REVIEW: 0 };
   for (const r of draftResults) tally[r.classification] += 1;
 
   const approve = async () => {
-    if (!activeBatchId || !confirming) return;
+    if (!currentDraft || !activeBatchId || !confirming || uploading || approving || unacknowledged.length > 0) return;
     setApproving(true); setApproveError(null);
     try {
-      const result = await shariahResearchApi.approve(activeBatchId, needingAck.map((r) => r.assetId).filter((id) => acknowledged.has(id)));
+      const result = await shariahResearchApi.approve(activeBatchId, currentDraft.revision, needingAck.map((r) => r.assetId).filter((id) => checkedIds.has(id)));
       setApproveResult(result);
-      setConfirming(false);
-      setAcknowledged(new Set());
+      setConfirmedRevision(null);
+      setAcknowledgements(null);
       await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), onRegistryChanged()]);
     } catch (e) {
       setApproveError(readable(e));
+      if (e instanceof ShariahBatchError && e.status === 409) {
+        setConfirmedRevision(null); setAcknowledgements(null); setDraft(null);
+        await loadBatch(activeBatchId);
+      }
     } finally {
       setApproving(false);
     }
@@ -627,11 +634,11 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   ))}
                 </Notice>
               )}
-              {draft && draftResults.length > 0 && (<>
+              {currentDraft && draftResults.length > 0 && (<>
                 <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs">
                   <p className="font-semibold text-ink">
                     You are about to approve {countLabel(draftResults.length, "classification", "classifications")} under
-                    screening policy {draft.policyVersion}.
+                    screening policy {currentDraft.policyVersion}.
                   </p>
                   <p className="mt-0.5">
                     This changes what everyone on this installation may BUY when Shariah Mode is on.
@@ -646,18 +653,21 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                 <ul aria-label="Decisions to approve" className="max-h-[420px] overflow-y-auto text-[11px] text-ink-muted">
                   {draftResults.map((r) => (
                     <PreviewRow key={r.assetId} result={r} notInLastPack={false}
-                      acknowledged={acknowledged.has(r.assetId)}
-                      onAcknowledge={(on) => setAcknowledged((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.add(r.assetId); else next.delete(r.assetId);
-                        return next;
-                      })}
+                      acknowledged={checkedIds.has(r.assetId)}
+                      onAcknowledge={(on) => {
+                        const revision = currentDraft.revision;
+                        setAcknowledgements((prev) => {
+                          const ids = new Set(prev?.revision === revision ? prev.ids : []);
+                          if (on) ids.add(r.assetId); else ids.delete(r.assetId);
+                          return { revision, ids };
+                        });
+                      }}
                       disabled={approving} />
                   ))}
                 </ul>
                 {!confirming && (
                   <span className="self-start">
-                    <Button variant="primary" disabled={approving || unacknowledged.length > 0} onClick={() => setConfirming(true)}>
+                    <Button variant="primary" disabled={approving || uploading || unacknowledged.length > 0} onClick={() => setConfirmedRevision(currentDraft.revision)}>
                       Review and approve…
                     </Button>
                     {unacknowledged.length > 0 && (
@@ -672,10 +682,10 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                     <p className="font-semibold text-ink">Approve {countLabel(draftResults.length, "classification", "classifications")} now?</p>
                     <p>They take effect for BUY decisions immediately when Shariah Mode is on, and cannot be edited afterwards — only superseded by a later decision.</p>
                     <span className="mt-2 flex gap-2">
-                      <Button variant="primary" disabled={approving} onClick={() => void approve()}>
+                      <Button variant="primary" disabled={approving || uploading || unacknowledged.length > 0} onClick={() => void approve()}>
                         {approving ? "Approving…" : `Approve ${countLabel(draftResults.length, "classification", "classifications")}`}
                       </Button>
-                      <Button onClick={() => setConfirming(false)} disabled={approving}>Back</Button>
+                      <Button onClick={() => setConfirmedRevision(null)} disabled={approving}>Back</Button>
                     </span>
                   </div>
                 )}

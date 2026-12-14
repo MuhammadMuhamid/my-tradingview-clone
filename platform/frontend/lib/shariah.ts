@@ -1024,6 +1024,7 @@ export interface ShariahImportedFile {
 }
 
 export interface ShariahBatchDraft {
+  revision: string;
   batchId: string;
   policyVersion: string;
   files: Array<{ fileNo: number; fileId: string; researchCompletedAt: string; results: ShariahImportPreviewResult[] }>;
@@ -1094,9 +1095,9 @@ export const shariahResearchApi = {
     batchReq<ShariahImportedFile>(`${batchPath(batchId)}/results`, {
       method: "POST", body: JSON.stringify({ fileName, document }),
     }),
-  approve: (batchId: string, acknowledgedAssetIds: readonly string[]) =>
+  approve: (batchId: string, revision: string, acknowledgedAssetIds: readonly string[]) =>
     batchReq<ShariahApproveResult>(`${batchPath(batchId)}/approve`, {
-      method: "POST", body: JSON.stringify({ acknowledgedAssetIds }),
+      method: "POST", body: JSON.stringify({ revision, acknowledgedAssetIds }),
     }),
   close: (batchId: string) => batchReq<{ batchId: string; status: string }>(`${batchPath(batchId)}/close`, { method: "POST" }),
   downloadZip: (batchId: string) => downloadFrom(`${batchPath(batchId)}/download`, `${batchId}.zip`),

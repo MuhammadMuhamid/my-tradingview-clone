@@ -41,8 +41,13 @@ function maintenanceUrl(): string {
 }
 
 async function prepareDatabase(): Promise<string | null> {
-  const target = new URL(config.databaseUrl).pathname.replace(/^\//, "");
+  const url = new URL(config.databaseUrl);
+  const target = url.pathname.slice(1);
   if (!target) return "DATABASE_URL names no database";
+  // This fixture drops and recreates the database it is given: loopback only.
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    return "This fixture only resets a loopback test database.";
+  }
   const admin = new Pool({ connectionString: maintenanceUrl(), connectionTimeoutMillis: 2_000, max: 1 });
   try {
     await admin.query(`DROP DATABASE IF EXISTS ${JSON.stringify(target)} WITH (FORCE)`);
@@ -340,6 +345,33 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.deepEqual(draft.files.map((f: { fileNo: number }) => f.fileNo), [1, 2, 3]);
   });
 
+  let publisher = "";
+  const getDraft = async () => {
+    const response = await app.inject({ url: `/api/shariah/research-batches/${batchId}/draft`, headers: as("admin") });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json<{ revision: string }>();
+  };
+  const approval = (payload: Record<string, unknown>, who = "admin") => app.inject({
+    method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`, headers: as(who), payload,
+  });
+
+  await t.test("a replacement or newly returned file invalidates the whole reviewed draft revision", async () => {
+    const { revision } = await getDraft();
+    assert.equal((await approval({})).statusCode, 409, "an old client may not publish blind");
+    const changed = resultsFor(files[0]!);
+    changed.results[0] = { ...(changed.results[0] as object), reason: "Changed after the operator reviewed." };
+    assert.equal((await upload(changed)).json().status, "ready");
+    const refused = await approval({ revision, fileNos: [1] });
+    assert.equal(refused.statusCode, 409, refused.body);
+    assert.match(refused.json().error, /changed after review/);
+    const afterReplacement = await getDraft();
+    assert.notEqual(afterReplacement.revision, revision);
+    assert.equal((await upload(resultsFor(files[3]!))).json().status, "ready");
+    assert.equal((await approval(afterReplacement)).statusCode, 409);
+    assert.equal((await query("SELECT count(*)::int AS n FROM shariah_publications")).rows[0]!.n, 0);
+    assert.equal((await query("SELECT count(*)::int AS n FROM shariah_evidence")).rows[0]!.n, 0);
+  });
+
   await t.test("approval goes through the existing publication path, file by file", async () => {
     // F4 has an ELIGIBLE with open uncertainties, which needs a per-asset acknowledgement.
     const f4 = files[3]!;
@@ -352,26 +384,32 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.equal((await upload(resultsFor(f4, {}, results), "f4.json")).json().status, "ready");
     const eligibleId = f4.assets[0]!.assetId;
 
-    const refused = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`,
-      headers: as("admin"), payload: { fileNos: [4] } });
+    const { revision } = await getDraft();
+    const refused = await approval({ revision, fileNos: [4] });
     assert.equal(refused.statusCode, 200);
     assert.equal(refused.json().outcomes[0].ok, false);
     assert.match(refused.json().outcomes[0].error, /acknowledgement/);
     assert.equal((await query("SELECT count(*)::int AS n FROM shariah_publications")).rows[0]!.n, 0);
 
-    const surplus = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`,
-      headers: as("admin"), payload: { acknowledgedAssetIds: [files[0]!.assets[0]!.assetId] } });
+    assert.equal((await approval({ revision, fileNos: [4, 99] })).statusCode, 409);
+    const surplus = await approval({ revision, acknowledgedAssetIds: [files[0]!.assets[0]!.assetId] });
     assert.equal(surplus.statusCode, 400);
 
-    const approved = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`,
-      headers: as("admin"), payload: { acknowledgedAssetIds: [eligibleId] } });
+    // Race two administrators with the same reviewed bytes; exactly one wins.
+    const attempts = await Promise.all([
+      approval({ revision, acknowledgedAssetIds: [eligibleId] }),
+      approval({ revision, acknowledgedAssetIds: [eligibleId] }, "admin2"),
+    ]);
+    assert.deepEqual(attempts.map((r) => r.statusCode).sort(), [200, 409]);
+    const approved = attempts.find((r) => r.statusCode === 200)!;
+    publisher = approved === attempts[0] ? EMAILS[ADMIN]! : EMAILS[ADMIN2]!;
     assert.equal(approved.statusCode, 200, approved.body);
     assert.deepEqual(approved.json().outcomes.map((o: { ok: boolean }) => o.ok), [true, true, true, true]);
     assert.equal(approved.json().status, "closed");
 
     const pubs = await query<{ source: string; published_by: string; n: number }>(
       "SELECT source, published_by, count(*)::int AS n FROM shariah_publications GROUP BY source, published_by");
-    assert.deepEqual(pubs.rows, [{ source: "review_import", published_by: "owner@example.test", n: 100 }]);
+    assert.deepEqual(pubs.rows, [{ source: "review_import", published_by: publisher, n: 100 }]);
     const eligible = await query<{ classification: string; lifecycle: string }>(
       "SELECT classification, lifecycle FROM shariah_records WHERE asset_id = $1", [eligibleId]);
     assert.deepEqual(eligible.rows[0], { classification: "ELIGIBLE", lifecycle: "SCREENED" });
@@ -424,7 +462,7 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     const asUser = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("user") })).json();
     assert.deepEqual(asUser.publications.map((p: { publishedBy: string }) => p.publishedBy), ["Administrator"]);
     const asAdmin = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("admin") })).json();
-    assert.deepEqual(asAdmin.publications.map((p: { publishedBy: string }) => p.publishedBy), ["owner@example.test"]);
+    assert.deepEqual(asAdmin.publications.map((p: { publishedBy: string }) => p.publishedBy), [publisher]);
     await query(
       `INSERT INTO shariah_mode_changes (from_mode, to_mode, changed_by, bot_floor_pushed, policy_version)
        VALUES ('off', 'enforce', 'owner@example.test', false, 'TS_SHARIAH_V1')`);
