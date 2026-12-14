@@ -30,6 +30,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { pool, query } from "../db/pool";
 import * as aiTokens from "../repositories/aiTokens";
 
 export const AI_SCOPES = ["market:read", "workspace:read", "workspace:write", "scripts:read", "scripts:write"] as const;
@@ -80,6 +81,32 @@ export function aiRouteScope(method: string, routeUrl: string | undefined): AiSc
   return AI_ROUTES.has(key) ? AI_ROUTES.get(key)! : undefined;
 }
 
+// Writes depend on reading the current state, including the scripts used by
+// study_apply. Enforce those dependencies at the API, not only in tools/list.
+const WRITE_SCOPES: ReadonlyMap<string, readonly AiScope[]> = new Map([
+  ["PUT /api/chart-state/panes/:scope", ["workspace:write", "workspace:read", "scripts:read"]],
+  ["POST /api/pine", ["scripts:write", "scripts:read"]],
+]);
+
+function writeScopes(req: FastifyRequest): readonly AiScope[] | undefined {
+  return WRITE_SCOPES.get(`${req.method} ${req.routeOptions.url}`);
+}
+
+type AiDenial = "connection_invalid" | "not_available_to_ai" | AiScope;
+
+function deny(reply: FastifyReply, reason: AiDenial): FastifyReply {
+  if (reason === "connection_invalid") {
+    reply.header("www-authenticate", 'Bearer error="invalid_token"');
+    return reply.code(401).send({ code: reason,
+      error: "This connection was revoked, has expired, or ended when the account signed out everywhere. Create a new one in Profile → Connected applications." });
+  }
+  if (reason === "not_available_to_ai") {
+    return reply.code(403).send({ code: reason, error: "AI connections cannot use this part of Trading Scene." });
+  }
+  return reply.code(403).send({ code: "scope_missing", scope: reason,
+    error: `This connection was not allowed to do this (it needs "${reason}"). Create a connection with "Look and edit my charts" to allow changes.` });
+}
+
 export interface AiPrincipal {
   tokenId: string;
   name: string;
@@ -111,22 +138,61 @@ export function hasBearer(req: FastifyRequest): boolean {
 export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
   const raw = String(req.headers.authorization).replace(/^bearer\s+/i, "").trim();
   const token = TOKEN_SHAPE.test(raw) ? await aiTokens.findActiveToken(hashAiToken(raw)) : null;
-  if (!token) {
-    reply.header("www-authenticate", 'Bearer error="invalid_token"');
-    return reply.code(401).send({ code: "connection_invalid",
-      error: "This connection was revoked, has expired, or ended when the account signed out everywhere. Create a new one in Profile → Connected applications." });
-  }
+  if (!token) return deny(reply, "connection_invalid");
   req.user = { id: token.userId, role: "user", sessionVersion: token.sessionVersion };
   req.aiToken = { tokenId: token.id, name: token.name, scopes: token.scopes, expiresAt: token.expiresAt,
     accountRole: token.role };
   const scope = aiRouteScope(req.method, req.routeOptions.url);
-  if (scope === undefined) {
-    return reply.code(403).send({ code: "not_available_to_ai",
-      error: "AI connections cannot use this part of Trading Scene." });
+  if (scope === undefined) return deny(reply, "not_available_to_ai");
+  const missing = (writeScopes(req) ?? (scope === null ? [] : [scope])).find((s) => !token.scopes.includes(s));
+  return missing ? deny(reply, missing) : undefined;
+}
+
+/**
+ * Browser writes keep their existing session behaviour. A bearer mutation
+ * must use the supplied query runner for every DB operation; neither the
+ * route nor the repository may open a separate transaction for its write.
+ */
+export async function authorizeMutation<T>(
+  req: FastifyRequest, reply: FastifyReply, mutate: (sql: typeof query) => Promise<T>,
+): Promise<{ value: T } | { denied: FastifyReply }> {
+  const principal = req.aiToken;
+  if (!principal) return { value: await mutate(query) };
+  const required = writeScopes(req);
+  if (!required) return { denied: deny(reply, "not_available_to_ai") };
+  const identity = req.user;
+  if (!identity) return { denied: deny(reply, "connection_invalid") };
+
+  const client = await pool.connect();
+  const sql: typeof query = (text, params) => client.query(text, params);
+  const check = (scopes: string[] | null): AiDenial | undefined =>
+    scopes === null ? "connection_invalid" : required.find((s) => !scopes.includes(s));
+  let discard = false;
+  try {
+    await client.query("BEGIN");
+    // Do not hold a connection or keep revocation waiting indefinitely if a
+    // browser transaction is stuck holding the target row.
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    const args = [sql, identity.id, principal.tokenId, identity.sessionVersion] as const;
+    const before = check(await aiTokens.lockWritePrincipal(...args));
+    if (before) {
+      await client.query("ROLLBACK");
+      return { denied: deny(reply, before) };
+    }
+    const value = await mutate(sql);
+    // A write can wait on a workspace row; a connection that expired in
+    // that interval must not leave a committed mutation.
+    const after = check(await aiTokens.liveWriteScopes(...args));
+    if (after) {
+      await client.query("ROLLBACK");
+      return { denied: deny(reply, after) };
+    }
+    await client.query("COMMIT");
+    return { value };
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch { discard = true; }
+    throw error;
+  } finally {
+    client.release(discard);
   }
-  if (scope !== null && !token.scopes.includes(scope)) {
-    return reply.code(403).send({ code: "scope_missing", scope,
-      error: `This connection was not allowed to do this (it needs "${scope}"). Create a connection with "Look and edit my charts" to allow changes.` });
-  }
-  return undefined;
 }

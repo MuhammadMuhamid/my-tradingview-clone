@@ -16,6 +16,7 @@
 import type { FastifyInstance } from "fastify";
 import * as chartState from "../../repositories/chartState";
 import { userIdOf } from "../../security/requestUser";
+import { authorizeMutation } from "../../security/aiTokens";
 
 /** Reject a payload before it reaches the database, with the reason. */
 const listOr400 = (v: unknown): unknown[] | null => (Array.isArray(v) ? v : null);
@@ -90,6 +91,9 @@ export async function chartStateRoutes(app: FastifyInstance): Promise<void> {
   app.put("/api/chart-state/panes/:scope", async (req, reply) => {
     const { scope } = req.params as { scope: string };
     const b = req.body as { pine?: unknown; native?: unknown; baseVersion?: unknown };
+    if (req.aiToken && (typeof b?.baseVersion !== "number" || !Number.isSafeInteger(b.baseVersion) || b.baseVersion < 0)) {
+      return reply.code(400).send({ error: "A pane write needs an explicit non-negative integer baseVersion." });
+    }
     if (b?.pine === undefined && b?.native === undefined) {
       return reply.code(400).send({ error: "a write must carry pine, native, or both" });
     }
@@ -103,15 +107,14 @@ export async function chartStateRoutes(app: FastifyInstance): Promise<void> {
         error: `a pane may hold at most ${chartState.MAX_ITEMS} studies`,
       });
     }
-    try {
-      const result = await chartState.putPaneStudies(
-        userIdOf(req),
-        scope, pine, native, baseVersionOf(b?.baseVersion));
-      if (chartState.isConflict(result)) return reply.code(409).send(result.current);
-      return result;
-    } catch {
+    if (!chartState.isPaneScope(scope)) {
       return reply.code(400).send({ error: "invalid pane scope" });
     }
+    const result = await authorizeMutation(req, reply, (sql) => chartState.putPaneStudies(
+      userIdOf(req), scope, pine, native, baseVersionOf(b?.baseVersion), sql));
+    if ("denied" in result) return result.denied;
+    if (chartState.isConflict(result.value)) return reply.code(409).send(result.value.current);
+    return result.value;
   });
 
   /** Instruments with drawings stored — what the one-time import reads first. */

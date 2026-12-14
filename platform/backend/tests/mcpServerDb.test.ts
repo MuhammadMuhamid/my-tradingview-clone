@@ -10,6 +10,7 @@
  * Runs in its OWN database, for the reason `accountsDb.test.ts` gives.
  */
 import { test, after } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,7 +71,7 @@ test("Trading Scene MCP server", async (t) => {
   assert.equal(skip, null, skip ?? "");
 
   const { migrate } = await import("../src/db/migrate");
-  const { closePool } = await import("../src/db/pool");
+  const { closePool, pool, query } = await import("../src/db/pool");
   const { config } = await import("../src/config");
   const { buildServer } = await import("../src/api/server");
   const { useEmailTransportForTests } = await import("../src/email/mailer");
@@ -90,6 +91,16 @@ test("Trading Scene MCP server", async (t) => {
 
   const app = buildServer(() => ({} as never));
   t.after(() => app.close());
+
+  // Schedule a normal account action after admission but before the write
+  // handler. This keeps the ordering deterministic without delays or retries.
+  let beforeWrite: { route: string; action: () => Promise<void> } | undefined;
+  app.addHook("preHandler", async (req) => {
+    if (!req.aiToken || beforeWrite?.route !== `${req.method} ${req.routeOptions.url}`) return;
+    const { action } = beforeWrite;
+    beforeWrite = undefined;
+    await action();
+  });
 
   const call = (cookie: string | null, method: string, url: string, payload?: object) => {
     loginLimiter.reset("127.0.0.1");
@@ -120,9 +131,10 @@ test("Trading Scene MCP server", async (t) => {
     return new Response(res.statusCode === 204 || !res.body ? null : res.body, { status: res.statusCode, headers });
   };
 
-  const connect = async (token: string) => {
+  const connect = async (token: string, { legacy = false } = {}) => {
     const api = platformApi("http://platform.test", token, injectFetch);
     const identity = (await api<Parameters<typeof buildMcpServer>[1]>("GET", "/api/auth/ai-connections/current")).body;
+    if (legacy) delete identity.checkedWrites;
     const server = buildMcpServer(api, identity);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
@@ -166,6 +178,12 @@ test("Trading Scene MCP server", async (t) => {
     assert.ok(!r.isError);
     const me = r.structuredContent as { contract: string; account: { id: string }; can_change_charts_and_scripts: boolean };
     assert.deepEqual([me.contract, me.account.id, me.can_change_charts_and_scripts], ["ts-mcp/0", ada.id, false]);
+  });
+
+  await t.test("a Platform without the checked-write capability offers only reads", async () => {
+    const legacy = await connect(adaEditToken.token, { legacy: true });
+    assert.deepEqual((await legacy.listTools()).tools.map((x) => x.name).sort(),
+      (await look.listTools()).tools.map((x) => x.name).sort());
   });
 
   await t.test("a compile error is typed INVALID_INPUT with line diagnostics", async () => {
@@ -236,6 +254,156 @@ test("Trading Scene MCP server", async (t) => {
     assert.ok(!(await tool(edit, "change_undo", { change_set_id: r.change_set_id })).isError);
     const got = (await tool(edit, "script_get", { script_id: scriptId })).structuredContent as { source: string };
     assert.equal(got.source, EMA);
+  });
+
+  await t.test("undo preserves a browser edit, rename and equal-source save", async () => {
+    const edits: [string, { name?: string; source?: string }][] = [
+      ["Source edit check", { source: EMA.replaceAll("34", "21") }],
+      ["Rename check", { name: "Renamed in the editor" }],
+      ["Equal source check", { source: EMA }],
+    ];
+    for (const [name, patch] of edits) {
+      const first = await call(ada.cookie, "POST", "/api/pine", { name, source: EMA.replaceAll("34", "30") });
+      assert.equal(first.statusCode, 201);
+      const { id } = first.json() as { id: string };
+      const save = await tool(edit, "script_save", { name, source: EMA });
+      assert.equal(save.isError, undefined);
+      const browser = await call(ada.cookie, "PATCH", `/api/pine/${id}`, patch);
+      assert.equal(browser.statusCode, 200);
+      const undo = await tool(edit, "change_undo", { change_set_id: save.structuredContent!.change_set_id });
+      assert.equal(errorCode(undo), "STALE_REVISION");
+      const now = await call(ada.cookie, "GET", `/api/pine/${id}`);
+      assert.deepEqual(now.json(), browser.json());
+    }
+  });
+
+  await t.test("undo leaves a recreated script under the same name untouched", async () => {
+    const name = "Recreated study";
+    const created = await call(ada.cookie, "POST", "/api/pine", { name, source: EMA });
+    assert.equal(created.statusCode, 201);
+    const { id } = created.json() as { id: string };
+    const save = await tool(edit, "script_save", { name, source: EMA.replaceAll("34", "55") });
+    assert.equal(save.isError, undefined);
+    assert.equal((await call(ada.cookie, "DELETE", `/api/pine/${id}`)).statusCode, 204);
+    const recreated = await call(ada.cookie, "POST", "/api/pine", { name, source: EMA });
+    assert.equal(recreated.statusCode, 201);
+    assert.notEqual(recreated.json().id, id);
+    assert.equal(errorCode(await tool(edit, "change_undo", { change_set_id: save.structuredContent!.change_set_id })),
+      "STALE_REVISION");
+    assert.deepEqual((await call(ada.cookie, "GET", `/api/pine/${recreated.json().id}`)).json(), recreated.json());
+  });
+
+  await t.test("concurrent undos restore a script at most once", async () => {
+    const name = "Single restore";
+    const created = await call(ada.cookie, "POST", "/api/pine", { name, source: EMA });
+    assert.equal(created.statusCode, 201);
+    const { id, revision } = created.json() as { id: string; revision: string };
+    const save = await tool(edit, "script_save", { name, source: EMA.replaceAll("34", "55") });
+    assert.equal(save.isError, undefined);
+    const args = { change_set_id: save.structuredContent!.change_set_id };
+    const undos = await Promise.all([tool(edit, "change_undo", args), tool(edit, "change_undo", args)]);
+    assert.equal(undos.filter((r) => r.structuredContent?.restored === true).length, 1);
+    assert.ok(undos.some((r) => ["NOT_FOUND", "STALE_REVISION"].includes(errorCode(r) ?? "")));
+    const stored = (await call(ada.cookie, "GET", `/api/pine/${id}`)).json();
+    assert.deepEqual([stored.source, stored.revision], [EMA, String(BigInt(revision) + 2n)]);
+  });
+
+  await t.test("script save preserves a browser create or edit committed before it", async () => {
+    for (const editExisting of [false, true]) {
+      const name = editExisting ? "Browser edit first" : "Browser create first";
+      if (editExisting) assert.equal((await call(ada.cookie, "POST", "/api/pine", { name, source: EMA })).statusCode, 201);
+      const browserSource = EMA.replaceAll("34", "40");
+      beforeWrite = { route: "POST /api/pine", action: async () => {
+        assert.equal((await call(ada.cookie, "POST", "/api/pine", { name, source: browserSource })).statusCode, 201);
+      } };
+      assert.equal(errorCode(await tool(edit, "script_save", { name, source: EMA })), "STALE_REVISION");
+      const scripts = (await call(ada.cookie, "GET", "/api/pine")).json() as { name: string; source: string }[];
+      assert.equal(scripts.find((s) => s.name === name)?.source, browserSource);
+    }
+  });
+
+  await t.test("an admitted pane save respects a committed revocation", async () => {
+    const connection = await createToken(ada, "edit");
+    const client = await connect(connection.token);
+    beforeWrite = { route: "PUT /api/chart-state/panes/:scope", action: async () => {
+      assert.equal((await call(ada.cookie, "DELETE", `/api/auth/ai-connections/${connection.connection.id}`)).statusCode, 200);
+    } };
+    const applied = await tool(client, "study_apply", { pane: "p4", base_version: 0,
+      operations: [{ op: "add", script_id: scriptId }] });
+    assert.equal(errorCode(applied), "PERMISSION_DENIED");
+    assert.equal((await call(ada.cookie, "GET", "/api/chart-state/panes/p4")).json().version, 0);
+  });
+
+  await t.test("undo uses live dependent scopes, and a denied undo keeps the change", async () => {
+    const connection = await createToken(ada, "edit");
+    const client = await connect(connection.token);
+    const applied = await tool(client, "study_apply", { pane: "p5", base_version: 0,
+      operations: [{ op: "add", script_id: scriptId }] });
+    assert.equal(applied.isError, undefined);
+    beforeWrite = { route: "PUT /api/chart-state/panes/:scope", action: async () => {
+      // Profile only exposes presets in V0; model a persisted scope change.
+      await query("UPDATE ai_tokens SET scopes = array_remove(scopes, 'workspace:read') WHERE id = $1",
+        [connection.connection.id]);
+    } };
+    const args = { change_set_id: applied.structuredContent!.change_set_id };
+    const denied = await tool(client, "change_undo", args);
+    assert.equal(errorCode(denied), "PERMISSION_DENIED");
+    assert.equal((denied.structuredContent!.error as { scope: string }).scope, "workspace:read");
+    assert.equal((await call(ada.cookie, "GET", "/api/chart-state/panes/p5")).json().version, 1);
+    await query("UPDATE ai_tokens SET scopes = array_append(scopes, 'workspace:read') WHERE id = $1", [connection.connection.id]);
+    assert.equal((await tool(client, "change_undo", args)).structuredContent?.restored, true);
+    assert.equal((await call(ada.cookie, "GET", "/api/chart-state/panes/p5")).json().version, 2);
+  });
+
+  await t.test("a script write waiting on an editor transaction rolls back if its connection expires", async () => {
+    const name = "Expiry check";
+    const browser = await call(ada.cookie, "POST", "/api/pine", { name, source: EMA });
+    assert.equal(browser.statusCode, 201);
+    const { id } = browser.json() as { id: string };
+    const connection = await createToken(ada, "edit");
+    const client = await connect(connection.token);
+    const editor = await pool.connect();
+    let save: Promise<Result> | undefined;
+    try {
+      await editor.query("BEGIN");
+      await editor.query("SELECT id FROM pine_scripts WHERE id = $1 FOR UPDATE", [id]);
+      await query("UPDATE ai_tokens SET expires_at = clock_timestamp() + interval '4 seconds' WHERE id = $1",
+        [connection.connection.id]);
+      save = tool(client, "script_save", { name, source: EMA.replaceAll("34", "55") });
+      // Observe the actual mutation waiting on the editor before expiry.
+      const state = async () => (await query<{ waiting: boolean; expired: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'
+             AND query LIKE 'UPDATE pine_scripts SET source = $4%'
+         ) AS waiting, expires_at <= clock_timestamp() AS expired
+         FROM ai_tokens WHERE id = $1`, [connection.connection.id])).rows[0]!;
+      let observed = await state();
+      while (!observed.waiting && !observed.expired) {
+        await delay(15);
+        observed = await state();
+      }
+      assert.deepEqual(observed, { waiting: true, expired: false });
+      while (!observed.expired) {
+        await delay(20);
+        observed = await state();
+      }
+    } finally {
+      try { await editor.query("ROLLBACK"); } finally { editor.release(); }
+    }
+    assert.equal(errorCode(await save!), "PERMISSION_DENIED");
+    assert.deepEqual((await call(ada.cookie, "GET", `/api/pine/${id}`)).json(), browser.json());
+  });
+
+  await t.test("signing out everywhere ends an admitted script save", async () => {
+    const connection = await createToken(bob, "edit");
+    const client = await connect(connection.token);
+    const name = "Sign-out check";
+    beforeWrite = { route: "POST /api/pine", action: async () => {
+      assert.equal((await call(bob.cookie, "POST", "/api/auth/logout-all")).statusCode, 200);
+    } };
+    assert.equal(errorCode(await tool(client, "script_save", { name, source: EMA })), "PERMISSION_DENIED");
+    assert.equal((await query("SELECT 1 FROM pine_scripts WHERE user_id = $1 AND name = $2", [bob.id, name])).rowCount, 0);
   });
 
   await t.test("another account's ids are NOT_FOUND, never applied", async () => {

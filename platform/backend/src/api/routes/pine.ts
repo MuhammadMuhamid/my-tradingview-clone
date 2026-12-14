@@ -29,6 +29,7 @@ import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission"
 import { completedAtOrBefore } from "../../pine/horizon";
 import { paramsProblem, runSettingsProblem } from "../backtestRequest";
 import { isAdmin, userIdOf } from "../../security/requestUser";
+import { authorizeMutation } from "../../security/aiTokens";
 
 /** Bars of history loaded before the requested start so indicators settle. */
 const WARMUP_BARS = 1500;
@@ -50,6 +51,16 @@ const EDITOR_TIME_BUDGET_MS = Number(process.env.PINE_EDITOR_TIME_BUDGET_MS ?? 4
 /** UUID check so a malformed id 404s instead of erroring inside Postgres. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function scriptBase(value: unknown): scripts.ScriptBase | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") return undefined;
+  const { scriptId, revision } = value as Record<string, unknown>;
+  if (typeof scriptId !== "string" || !UUID_RE.test(scriptId)
+      || typeof revision !== "string" || !/^[1-9][0-9]{0,18}$/.test(revision)
+      || (revision.length === 19 && revision > "9223372036854775807")) return undefined;
+  return { scriptId, revision };
+}
+
 export async function pineRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/pine", async (req) => scripts.listScripts(userIdOf(req)));
 
@@ -62,21 +73,28 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/api/pine", async (req, reply) => {
-    const body = req.body as { name?: string; source?: string };
-    if (!body?.name?.trim() || typeof body.source !== "string") {
+    const body = req.body as { name?: string; source?: string; base?: unknown };
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    if (!name || typeof body.source !== "string") {
       return reply.code(400).send({ error: "name and source are required" });
     }
     if (body.source.length > MAX_SOURCE_BYTES) {
       return reply.code(400).send({ error: "script is too large" });
     }
+    // Browser saves retain their upsert contract. Bearer saves must opt into
+    // an explicit precondition before compilation or entering a transaction.
+    const base = req.aiToken ? scriptBase(body.base) : null;
+    if (base === undefined) {
+      return reply.code(400).send({ error: "A script save needs base: null for a new script, or its script ID and revision." });
+    }
     const { meta } = PineInterpreter.compile(body.source);
-    return reply.code(201).send(
-      await scripts.upsertScript(userIdOf(req), {
-        name: body.name.trim(),
-        source: body.source,
-        kind: meta.kind,
-      })
-    );
+    const input = { name, source: body.source, kind: meta.kind };
+    const userId = userIdOf(req);
+    if (!req.aiToken) return reply.code(201).send(await scripts.upsertScript(userId, input));
+    const result = await authorizeMutation(req, reply, (sql) => scripts.saveScriptAtRevision(sql, userId, input, base));
+    if ("denied" in result) return result.denied;
+    if (!result.value) return reply.code(409).send({ error: "The script changed or the private name is no longer available." });
+    return reply.code(201).send(result.value);
   });
 
   app.patch("/api/pine/:id", async (req, reply) => {

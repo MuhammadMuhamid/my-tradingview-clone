@@ -191,10 +191,16 @@ test("AI connection tokens", async (t) => {
     assert.deepEqual([bobAfter.version, bobAfter.pine.map((s) => s.key)], [1, ["ind_bob"]], "Bob's pane untouched");
     // A user id in the body or query is never an owner.
     const saved = await bearer(adaEdit.token, "POST", `/api/pine?userId=${bob.id}`,
-      { name: "Ada script", source: "//@version=5\nindicator(\"A\")\nplot(close)", userId: bob.id });
+      { name: "Ada script", source: "//@version=5\nindicator(\"A\")\nplot(close)", base: null, userId: bob.id });
     assert.equal(saved.statusCode, 201);
     const bobScripts = (await call(bob.cookie, "GET", "/api/pine")).json() as { name: string }[];
     assert.ok(!bobScripts.some((s) => s.name === "Ada script"));
+    // Naming Bob's script id and its current revision is still not an edit of it.
+    const bobBefore = (await call(bob.cookie, "GET", `/api/pine/${bobScript.id}`)).json() as { name: string; revision: string };
+    const takeover = await bearer(adaEdit.token, "POST", "/api/pine",
+      { name: bobBefore.name, source: "//@version=5\nindicator(\"T\")\nplot(open)", base: { scriptId: bobScript.id, revision: bobBefore.revision } });
+    assert.equal(takeover.statusCode, 409, takeover.body);
+    assert.deepEqual((await call(bob.cookie, "GET", `/api/pine/${bobScript.id}`)).json(), bobBefore, "Bob's script untouched");
   });
 
   await t.test("a token is accepted only as a bearer header, never in a URL or with a bad shape", async () => {

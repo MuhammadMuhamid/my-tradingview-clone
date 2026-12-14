@@ -183,16 +183,16 @@ const toStudyState = (r: StudyRow): PaneStudyState => ({
   nativeWritten: r.native_written ?? (Array.isArray(r.native) && r.native.length > 0),
 });
 
-const SCOPE_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+export const isPaneScope = (scope: string): boolean => /^[a-z][a-z0-9_-]{0,31}$/.test(scope);
 
 function assertScope(scope: string): string {
-  if (!SCOPE_RE.test(scope)) throw new Error(`invalid pane scope: ${JSON.stringify(scope)}`);
+  if (!isPaneScope(scope)) throw new Error(`invalid pane scope: ${JSON.stringify(scope)}`);
   return scope;
 }
 
-export async function getPaneStudies(userId: string, scope: string): Promise<PaneStudyState> {
+export async function getPaneStudies(userId: string, scope: string, sql = query): Promise<PaneStudyState> {
   const id = assertScope(scope);
-  const { rows } = await query<StudyRow>(
+  const { rows } = await sql<StudyRow>(
     "SELECT * FROM chart_pane_studies WHERE user_id = $2 AND scope = $1", [id, userId]);
   const row = rows[0];
   if (!row) {
@@ -237,7 +237,8 @@ export async function putPaneStudies(
   scope: string,
   pine: unknown[] | undefined,
   native: unknown[] | undefined,
-  baseVersion: number
+  baseVersion: number,
+  sql = query,
 ): Promise<PaneStudyState | VersionConflict<PaneStudyState>> {
   const id = assertScope(scope);
   if (pine !== undefined && !Array.isArray(pine)) throw new Error("pine must be a list");
@@ -254,7 +255,7 @@ export async function putPaneStudies(
   if (baseVersion <= 0) {
     // First write. An omitted half starts empty, because there is no stored
     // value to leave alone.
-    const { rows } = await query<StudyRow>(
+    const { rows } = await sql<StudyRow>(
       `INSERT INTO chart_pane_studies
          (user_id, scope, pine, native, version, pine_written, native_written)
        VALUES ($4, $1, COALESCE($2::jsonb, '[]'::jsonb), COALESCE($3::jsonb, '[]'::jsonb), 1,
@@ -264,10 +265,10 @@ export async function putPaneStudies(
       [id, pinePayload, nativePayload, userId]
     );
     if (rows[0]) return toStudyState(rows[0]);
-    return { conflict: true, current: await getPaneStudies(userId, id) };
+    return { conflict: true, current: await getPaneStudies(userId, id, sql) };
   }
 
-  const { rows } = await query<StudyRow>(
+  const { rows } = await sql<StudyRow>(
     `UPDATE chart_pane_studies
         SET pine = COALESCE($2::jsonb, pine),
             native = COALESCE($3::jsonb, native),
@@ -282,7 +283,7 @@ export async function putPaneStudies(
     [id, pinePayload, nativePayload, baseVersion, userId]
   );
   if (rows[0]) return toStudyState(rows[0]);
-  return { conflict: true, current: await getPaneStudies(userId, id) };
+  return { conflict: true, current: await getPaneStudies(userId, id, sql) };
 }
 
 /** Instruments that have any drawings stored, newest first. */

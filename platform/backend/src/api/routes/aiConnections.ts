@@ -55,6 +55,7 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     const token = req.aiToken;
     return {
       account: { id: account.id, displayName: account.displayName, role: token?.accountRole ?? account.role },
+      checkedWrites: true,
       connection: token
         ? { id: token.tokenId, name: token.name, scopes: token.scopes, expiresAt: token.expiresAt }
         : null,

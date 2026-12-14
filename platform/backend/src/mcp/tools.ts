@@ -27,6 +27,7 @@ export const RELOAD_NOTE = "Saved now. A chart that is already open shows it aft
 export interface Identity {
   account: { id: string; displayName: string; role: string };
   connection: { id: string; name: string; scopes: string[]; expiresAt: string } | null;
+  checkedWrites?: boolean;
 }
 
 const INSTRUCTIONS = [
@@ -69,7 +70,7 @@ async function run(fn: () => Promise<Record<string, unknown>>): Promise<CallTool
 
 // ── shapes the Platform returns (only the fields used) ─────────────────────
 
-interface ScriptRow { id: string; name: string; source: string; kind: string; origin?: string; updatedAt: string }
+interface ScriptRow { id: string; name: string; source: string; kind: string; owned: boolean; revision: string; updatedAt: string }
 interface PineItem { key?: unknown; scriptId?: unknown; name?: unknown; source?: unknown; params?: unknown; visible?: unknown }
 interface NativeItem { key?: unknown; defId?: unknown; params?: unknown; visible?: unknown }
 interface PaneState { scope: string; pine: unknown[]; native: unknown[]; version: number; updatedAt: string }
@@ -84,7 +85,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PANE = z.string().regex(/^p([1-9]|1[0-6])$/, "a pane slot p1 … p16 (p1 is the first pane)");
 const uuidArg = (what: string) => z.string().regex(UUID, `${what} (a UUID from a list tool)`);
 
-const libraryOrMine = (row: ScriptRow): "library" | "mine" => row.origin === "builtin" ? "library" : "mine";
+const libraryOrMine = (row: ScriptRow): "library" | "mine" => row.owned ? "mine" : "library";
 
 function studyView(pane: PaneState) {
   const pine = (pane.pine as PineItem[]).map((s) => ({
@@ -115,7 +116,7 @@ const instanceKey = (): string => `ind_${Date.now().toString(36)}_${randomBytes(
 
 type ChangeSet =
   | { kind: "pane"; pane: string; before: { pine?: unknown[]; native?: unknown[] }; afterVersion: number }
-  | { kind: "script"; scriptId: string; name: string; previousSource: string | null; savedSource: string };
+  | { kind: "script"; scriptId: string; name: string; previousSource: string | null; afterRevision: string };
 
 class Journal {
   private readonly sets = new Map<string, ChangeSet>();
@@ -135,6 +136,11 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
   const server = new McpServer({ name: "trading-scene", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   const scopes = new Set(identity.connection?.scopes ?? []);
   const has = (...needed: string[]) => needed.every((s) => scopes.has(s));
+  // A pre-upgrade backend ignores script preconditions. Don't offer writes
+  // unless the Platform explicitly confirms that it honors them.
+  const canWrite = (...needed: string[]) => identity.checkedWrites === true && has(...needed);
+  const scriptWrite = ["scripts:write", "scripts:read"];
+  const paneWrite = ["workspace:write", "workspace:read", "scripts:read"];
   const journal = new Journal();
   const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
@@ -149,7 +155,8 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
       contract: MCP_CONTRACT_VERSION,
       account: me.account,
       connection: me.connection,
-      can_change_charts_and_scripts: has("workspace:write") && has("scripts:write"),
+      can_change_charts_and_scripts: me.checkedWrites === true && [...scriptWrite, ...paneWrite].every((s) => me.connection?.scopes.includes(s)),
+      ...(me.checkedWrites !== true ? { write_note: "Update the Platform and reconnect to enable checked writes." } : {}),
       never: ["place or cancel orders", "see exchange keys", "control the Bot or automations",
         "approve or publish Shariah results", "manage members, packages or money", "touch another account"],
       limitations: [RELOAD_NOTE, "Undo covers changes made in this MCP session (last 50).",
@@ -295,27 +302,28 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
     }, ({ source }) => run(async () => compile(api, source)));
   }
 
-  if (has("scripts:write")) {
+  if (canWrite(...scriptWrite)) {
     server.registerTool("script_save", {
       title: "Save my script",
       description: "Create a private Pine script, or replace the source of MY script with the same name (undo with change_undo). Saving under a library script's name creates my own copy; the library is never changed. Reports compile diagnostics.",
       inputSchema: z.object({ name: z.string().min(1).max(100), source: z.string().min(1).max(200_000) }),
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     }, ({ name, source }) => run(async () => {
       const trimmed = name.trim();
       if (!trimmed) throw new ToolError("INVALID_INPUT", "name is empty.");
       const checked = await compileAnswer(api, source);
       const existing = (await api<ScriptRow[]>("GET", "/api/pine")).body
-        .find((r) => r.origin !== "builtin" && r.name.toLowerCase() === trimmed.toLowerCase());
-      const saved = (await api<ScriptRow>("POST", "/api/pine", { name: trimmed, source })).body;
+        .find((r) => r.owned && r.name.toLowerCase() === trimmed.toLowerCase());
+      const saved = (await api<ScriptRow>("POST", "/api/pine", { name: existing?.name ?? trimmed, source,
+        base: existing ? { scriptId: existing.id, revision: existing.revision } : null })).body;
       const changeSetId = journal.add({ kind: "script", scriptId: saved.id, name: saved.name,
-        previousSource: existing && existing.id === saved.id ? existing.source : null, savedSource: source });
-      return { script_id: saved.id, name: saved.name, kind: saved.kind, created: !(existing && existing.id === saved.id),
+        previousSource: existing?.source ?? null, afterRevision: saved.revision });
+      return { script_id: saved.id, name: saved.name, kind: saved.kind, created: !existing,
         compile: { ok: checked.ok, diagnostics: checked.errors.slice(0, 50) }, change_set_id: changeSetId };
     }));
   }
 
-  if (has("workspace:write", "scripts:read")) {
+  if (canWrite(...paneWrite)) {
     server.registerTool("study_apply", {
       title: "Add or remove studies on a pane",
       description: "Add a Pine script (mine or library) to one of my chart's pane slots, or remove a study by instance_id. Needs the pane's current version from chart_get as base_version; returns STALE_REVISION if it changed. Undo with change_undo. " + RELOAD_NOTE,
@@ -369,7 +377,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
     }));
   }
 
-  if (has("workspace:write") || has("scripts:write")) {
+  if (canWrite(...paneWrite) || canWrite(...scriptWrite)) {
     server.registerTool("change_undo", {
       title: "Undo a change",
       description: "Undo one change made by study_apply or script_save in this MCP session, only if nothing has changed it since (else STALE_REVISION, and nothing is undone). " + RELOAD_NOTE,
@@ -379,25 +387,23 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
       const set = journal.take(change_set_id);
       if (!set) throw new ToolError("NOT_FOUND", "No such change in this session (or it was already undone).");
       if (set.kind === "pane") {
-        if (!has("workspace:write")) throw new ToolError("PERMISSION_DENIED", "This connection cannot change charts.");
-        const current = (await api<PaneState>("GET", `/api/chart-state/panes/${set.pane}`)).body;
-        if (current.version !== set.afterVersion) throw stale(set.pane, current.version, "The pane changed after this change, so it was not undone.");
+        if (!has(...paneWrite)) throw new ToolError("PERMISSION_DENIED", "This connection cannot change charts.");
         const res = await api<PaneState>("PUT", `/api/chart-state/panes/${set.pane}`,
           { ...set.before, baseVersion: set.afterVersion }, { allow: [409] });
         if (res.status === 409) throw stale(set.pane, res.body.version, "The pane changed after this change, so it was not undone.");
         journal.done(change_set_id);
         return { restored: true, pane: set.pane, version: res.body.version, visible_in_browser: RELOAD_NOTE };
       }
-      if (!has("scripts:write")) throw new ToolError("PERMISSION_DENIED", "This connection cannot change scripts.");
-      const current = (await api<ScriptRow>("GET", `/api/pine/${set.scriptId}`)).body;
-      if (current.source !== set.savedSource) {
-        throw new ToolError("STALE_REVISION", "The script was edited after this save, so it was not undone.", "Read it with script_get.");
-      }
+      if (!has(...scriptWrite)) throw new ToolError("PERMISSION_DENIED", "This connection cannot change scripts.");
       if (set.previousSource === null) {
         throw new ToolError("UNSUPPORTED_CAPABILITY", "A newly created script cannot be deleted through an AI connection.",
           "Delete it in the Trading Scene Pine editor if you do not want it.");
       }
-      await api("POST", "/api/pine", { name: set.name, source: set.previousSource });
+      const res = await api("POST", "/api/pine", { name: set.name, source: set.previousSource,
+        base: { scriptId: set.scriptId, revision: set.afterRevision } }, { allow: [409] });
+      if (res.status === 409) {
+        throw new ToolError("STALE_REVISION", "The script changed after this save, so it was not undone.", "Read it with script_get.");
+      }
       journal.done(change_set_id);
       return { restored: true, script_id: set.scriptId };
     }));

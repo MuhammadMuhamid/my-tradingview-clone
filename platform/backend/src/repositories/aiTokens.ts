@@ -121,3 +121,36 @@ export async function findActiveToken(tokenHash: string): Promise<ActiveToken | 
     role: r.role, sessionVersion: r.session_version,
   } : null;
 }
+
+/**
+ * Hold shared locks through the caller's write transaction. The account comes
+ * first, matching account deletion (which cascades to these tokens).
+ * Row updates (revoke, scope changes, session bumps) serialize with these
+ * locks. The clock is checked separately, after any wait to acquire a lock.
+ */
+export async function lockWritePrincipal(
+  sql: typeof query, userId: string, tokenId: string, sessionVersion: number,
+): Promise<string[] | null> {
+  const account = await sql(
+    "SELECT id FROM users WHERE id = $1 AND session_version = $2 FOR SHARE",
+    [userId, sessionVersion]);
+  if (!account.rows[0]) return null;
+  const token = await sql(
+    `SELECT id FROM ai_tokens
+     WHERE id = $1 AND user_id = $2 AND session_version = $3 AND revoked_at IS NULL
+     FOR SHARE`, [tokenId, userId, sessionVersion]);
+  if (!token.rows[0]) return null;
+  return liveWriteScopes(sql, userId, tokenId, sessionVersion);
+}
+
+/** Re-read the locked principal at the write boundary, including wall-clock expiry. */
+export async function liveWriteScopes(
+  sql: typeof query, userId: string, tokenId: string, sessionVersion: number,
+): Promise<string[] | null> {
+  const { rows } = await sql<{ scopes: string[] }>(
+    `SELECT t.scopes FROM ai_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.id = $1 AND u.id = $2 AND t.session_version = $3 AND u.session_version = $3
+       AND t.revoked_at IS NULL AND t.expires_at > clock_timestamp()`,
+    [tokenId, userId, sessionVersion]);
+  return rows[0]?.scopes ?? null;
+}
