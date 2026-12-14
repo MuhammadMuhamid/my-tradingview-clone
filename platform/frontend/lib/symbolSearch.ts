@@ -394,7 +394,9 @@ export function sourceLabel(providerId: string,
   venues: readonly { id: string; label: string }[] | null | undefined): string {
   const parts = String(providerId ?? "").split("-").filter(Boolean);
   if (parts.length === 0) return String(providerId ?? "");
-  const venue = (venues ?? []).find((item) => item.id.trim().toLowerCase() === parts[0]);
+  // A venue token may carry an underscore its provider id cannot
+  // (`BINANCE_US` / `binanceus-spot`), so the two are compared without it.
+  const venue = (venues ?? []).find((item) => item.id.trim().toLowerCase().replace(/_/g, "") === parts[0]);
   const head = venue?.label.trim() || SOURCE_WORD(parts[0]!);
   // `-spot` says nothing a reader needs; `-derivatives` names a different book.
   const tail = parts.slice(1).filter((part) => part !== "spot")
@@ -425,6 +427,12 @@ export function sourceLabel(providerId: string,
 export function reasonForSource(error: string): string {
   const raw = String(error ?? "").trim();
   if (raw.length === 0) return "The source did not answer.";
+  // MARKET-01: sentences the market registry already wrote for a reader —
+  // "Binance is not available from this location", "Needs your connection —
+  // …" — are the reason as they stand; reclassifying them loses the venue.
+  if (/^[\w. ]+ is not available from this location\.?$/i.test(raw) || /^Needs your connection — /.test(raw)) {
+    return /[.!?]$/.test(raw) ? raw : `${raw}.`;
+  }
   if (/\b451\b|geo-?block|unavailable for legal/i.test(raw)) return "Not available from this region.";
   if (/credential|api[- ]?key|signature|secret|token/i.test(raw)) return "No credential is configured.";
   if (/eligible|approved|entitle|subscription|account/i.test(raw)) return "Needs an approved account.";
@@ -460,6 +468,25 @@ export function degradedSources(
 /** The footer's one-line indicator. Counts sources; never names them. */
 export function degradedSummary(count: number): string {
   return `${count} source${count === 1 ? "" : "s"} unavailable`;
+}
+
+/**
+ * The search footer's visible limitation line, or null when every source answered.
+ *
+ * MARKET-01: a venue refusing this location (Binance's HTTP 451) must be
+ * SAID, not only hovered — a reader looking for BTCUSDT on Binance otherwise
+ * sees other venues' rows and no reason. One source is named with its plain
+ * reason; several are counted after the first, and the rest are in `title`.
+ */
+export function degradedFooter(sources: readonly DegradedSource[]): { text: string; title: string } | null {
+  if (sources.length === 0) return null;
+  // A venue refusing this location leads: it is the one a reader cannot fix
+  // by connecting anything, and the reason their venue's rows are missing.
+  const refused = (item: DegradedSource) => /not available from this (location|region)/i.test(item.reason) ? 0 : 1;
+  const first = [...sources].sort((a, b) => refused(a) - refused(b))[0]!;
+  const more = sources.length > 1 ? ` · ${sources.length - 1} more unavailable` : "";
+  return { text: `${first.label}: ${first.reason.replace(/\.$/, "")}${more}`,
+    title: [first, ...sources.filter((item) => item !== first)].map((item) => `${item.label}: ${item.reason}`).join("\n") };
 }
 
 /**
@@ -552,6 +579,8 @@ export function assetName(code: string): string {
  * that makes two contracts on one underlying tell themselves apart.
  */
 export function rowDescription(row: SymbolSearchResult): string {
+  const tracked = underlyingOf(row);
+  if (tracked) return tracked.label;
   const pair = `${assetName(row.baseAsset)} / ${assetName(row.quoteAsset)}`;
   if (row.instrumentType === "perpetual") return `${pair} perpetual`;
   if (row.series?.kind === "dated") return `${pair} ${contractMonth(row.series.expiry)}`;
@@ -559,9 +588,57 @@ export function rowDescription(row: SymbolSearchResult): string {
   return pair;
 }
 
+/**
+ * A crypto-venue contract that tracks a traditional underlying (Binance TradFi
+ * perpetual), as `market/model.ts` carries it and the search route forwards it.
+ */
+export type UnderlyingReference = NonNullable<SymbolSearchResult["underlyingReference"]>;
+const underlyingOf = (row: SymbolSearchResult): UnderlyingReference | undefined => row.underlyingReference;
+
+/**
+ * Whether choosing this row can load a chart, in the §5.4 vocabulary.
+ *
+ * Read from the row's own feed declaration (`market/model.ts` FeedStatus), so
+ * an OANDA pair or a reference index whose provider is not connected says so
+ * on the row instead of looking available and opening an empty chart.
+ */
+export type RowAvailability =
+  | { state: "available" }
+  | { state: "needs_connection" | "not_available"; reason: string; text: string };
+
+export function rowAvailability(row: SymbolSearchResult): RowAvailability {
+  const feed = row.fx?.feed ?? row.futures?.feed ?? row.referenceIndex?.feed;
+  if (feed?.status === "needs_connection") {
+    return { state: "needs_connection", reason: feed.label, text: `Needs your connection — ${feed.label}` };
+  }
+  if (feed?.status === "not_available") {
+    return { state: "not_available", reason: feed.label, text: `Not available — ${feed.label}` };
+  }
+  return { state: "available" };
+}
+
+export type FeedDeclaration = { status: string; label: string; delaySeconds: number | null };
+/**
+ * A feed declaration in words (§5.4). Never "delay unknown" beside a state
+ * that has no data at all: a row that needs a connection says so, with why.
+ */
+export function feedText(feed: FeedDeclaration | undefined): string | null {
+  if (!feed) return null;
+  if (feed.status === "needs_connection") return `Needs your connection — ${feed.label}`;
+  if (feed.status === "not_available") return `Not available — ${feed.label}`;
+  if (feed.status === "delayed" && feed.delaySeconds !== null) {
+    return `Delayed ${Math.round(feed.delaySeconds / 60)} min · ${feed.label}`;
+  }
+  return feed.label;
+}
+
+const availabilityRank = (row: SymbolSearchResult): number => rowAvailability(row).state === "available" ? 0 : 1;
+
 /** What the instrument is, in quiet lowercase words: `spot crypto`, `futures`. */
 export function rowTypeWords(row: SymbolSearchResult): string {
   const type = row.instrumentType ?? "spot";
+  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks.
+  if (underlyingOf(row)) return "perpetual";
   const traditional = Boolean(row.equity ?? row.fx ?? row.futures ?? row.referenceIndex);
   const base = type === "spot" ? "spot" : type === "perpetual" ? "perpetual"
     : type === "future" || type === "commodity" ? "futures"
@@ -587,14 +664,17 @@ export function rowTitle(row: SymbolSearchResult, current: string): string {
     facts.push(`${row.derivative.settlement} · settle ${row.settlementAsset ?? row.quoteAsset}`);
   }
   if (row.equity) {
-    facts.push(`REG · RAW · ${row.equity.marketData.defaultFeed.toUpperCase()} ` +
-      `${row.equity.marketData.feedDelaySeconds}s delay`);
+    // X-08: no "0s delay" — nothing measured that. The feed and its coverage
+    // are declarations; the freshness of a price is shown where it is measured.
+    facts.push(`REG · RAW · ${row.equity.marketData.defaultFeed.toUpperCase()}` +
+      (row.equity.marketData.feedCoverage === "single_venue" ? " · single exchange" : ""));
   }
-  if (row.fx) facts.push(`MID chart · BID/ASK OTC · ${row.fx.feed.status.replaceAll("_", " ")}`);
-  if (row.futures) {
-    facts.push(`${row.futures.contractCode ?? "research series"} · ${row.futures.chainPosition} · ` +
-      `${row.futures.feed.status.replaceAll("_", " ")}`);
-  }
+  const availability = rowAvailability(row);
+  if (row.fx) facts.push("MID chart · BID/ASK OTC");
+  if (row.futures) facts.push(`${row.futures.contractCode ?? "research series"} · ${row.futures.chainPosition}`);
+  if (availability.state !== "available") facts.push(availability.text);
+  const tracked = underlyingOf(row);
+  if (tracked) facts.push(tracked.label);
   if (row.referenceIndex) facts.push("READ-ONLY REFERENCE INDEX · not directly tradable");
   if ((row.canonicalId ?? row.symbol) === current) facts.push("on this chart");
   else if (!row.canonicalId && !row.tracked) facts.push("not tracked yet — choosing it registers the pair");
@@ -676,11 +756,18 @@ export function rankSearchResults(
   rows: readonly SymbolSearchResult[], term: string,
 ): SymbolSearchResult[] {
   const q = term.trim().toUpperCase().replace(/[\s/:-]+/g, "");
-  if (q.length === 0) return [...rows];
+  // §5.4: rows that cannot load a chart are listed after every row that can,
+  // whatever the query — they stay findable, with their reason.
+  if (q.length === 0) {
+    return rows.map((row, index) => ({ row, index }))
+      .sort((a, b) => availabilityRank(a.row) - availabilityRank(b.row) || a.index - b.index)
+      .map((entry) => entry.row);
+  }
   return rows
     .map((row, index) => ({ row, index, text: textRelevance(row, q) }))
     .sort((a, b) =>
-      a.text - b.text
+      availabilityRank(a.row) - availabilityRank(b.row)
+      || a.text - b.text
       || venueRank(a.row) - venueRank(b.row)
       || productRank(a.row) - productRank(b.row)
       || quoteRank(a.row) - quoteRank(b.row)

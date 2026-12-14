@@ -41,13 +41,13 @@ test("unified search/watchlist and chart legend expose feed, contract and non-tr
   // the row's own words plus the facts it keeps in the row's `title`.
   const search = read("lib/symbolSearch.ts"); const watchlist = read("components/tv/Watchlist.tsx");
   const identity = read("components/tv/TraditionalIdentity.tsx"); const legend = read("components/tv/PaneLegend.tsx");
-  for (const token of ["continuous_future", "fx_pair", "INDEX", "MID chart", "READ-ONLY REFERENCE", "feed.status"]) {
+  for (const token of ["continuous_future", "fx_pair", "INDEX", "MID chart", "READ-ONLY REFERENCE", "rowAvailability"]) {
     assert.match(search, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   for (const asset of ["traditional_future", "reference_index", '"fx" as const']) assert.match(watchlist, new RegExp(asset));
   for (const semantic of ["OTC provider quote · not consolidated", "Chart / backtest basis", "BUY at ask · SELL at bid",
     "Sun–Fri 17:05–16:59 ET · 6m daily break · DST-aware", "First notice / last delivery", "Tick size / value",
-    "CONTINUOUS RESEARCH SERIES", "not directly tradable", "CASH/REFERENCE INDEX · READ-ONLY", "delay unknown"]) {
+    "CONTINUOUS RESEARCH SERIES", "not directly tradable", "CASH/REFERENCE INDEX · READ-ONLY", "feedText("]) {
     assert.match(identity, new RegExp(semantic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(identity, /role="status"/); assert.match(identity, /max-sm:fixed/);

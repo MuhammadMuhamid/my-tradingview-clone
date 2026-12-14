@@ -167,10 +167,14 @@ test("a class whose provider is down remains a normal filter and says why on hov
   assert.equal(chip(dialog, "Crypto").getAttribute("aria-disabled"), null);
 });
 
-test("the footer is one neutral hint with no provider health or result count", async () => {
+test("the footer is one quiet line: a venue refusing this location is named, with no result count", async () => {
   const { dialog } = await openDialog();
   const copy = (dialog.textContent ?? "").replace(/\s+/g, " ");
-  assert.match(copy, /Type a ticker or name/);
+  // MARKET-01 (OWNER_ACTIONS E): Binance's 451 is SAID, in words, not only
+  // hovered; it leads the other failures. The neutral hint returns when every
+  // source answers (tests/marketTruth.test.ts, `degradedFooter([])`).
+  const footer = dialog.querySelector("[data-search-limitation]");
+  assert.match(footer?.textContent ?? "", /^Binance derivatives: Not available from this region · 2 more unavailable$/);
   assert.doesNotMatch(copy, /sources unavailable|market instruments/i);
   assert.equal(dialog.querySelector('[role="status"]') === null, true,
     "the neutral footer must not announce changing provider/count diagnostics");

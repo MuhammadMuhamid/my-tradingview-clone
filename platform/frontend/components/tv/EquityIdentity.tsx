@@ -24,7 +24,15 @@ export function EquityIdentity({ symbol, dense }: { symbol: string; dense: boole
   const equity = metadata?.instrument.equity;
   const type = instrumentTypeLabel(identity.type);
   const feed = equity?.marketData;
-  const delay = feed ? `${feed.feedDelaySeconds}s delay` : "feed pending";
+  /*
+   * X-08: this read "IEX 0s delay" — a declared number presented as a
+   * measurement, on a chart with no equity stream. The badge now names the
+   * feed and its coverage; the provider's declared delay is in the details,
+   * labelled as declared.
+   */
+  const coverage = feed ? (feed.feedCoverage === "single_venue" ? "single exchange" : "consolidated") : "feed pending";
+  const declaredDelay = feed ? (feed.feedDelaySeconds === 0 ? "real-time per provider (not measured here)"
+    : `${Math.round(feed.feedDelaySeconds / 60)} min per provider`) : "pending";
 
   return (
     <div className="pointer-events-auto relative flex max-w-full items-center gap-1" data-equity-identity={type}>
@@ -39,7 +47,7 @@ export function EquityIdentity({ symbol, dense }: { symbol: string; dense: boole
         <span title="Regular session only">REG</span><span aria-hidden="true">·</span>
         <span title="Unadjusted provider prices; execution-compatible">RAW</span><span aria-hidden="true">·</span>
         <span title={feed?.feedCoverage === "single_venue" ? "Single-venue coverage, not the consolidated tape" : undefined}>
-          {feed?.defaultFeed.toUpperCase() ?? "IEX"} {delay}
+          {feed?.defaultFeed.toUpperCase() ?? "IEX"} · {coverage}
         </span>
       </span>}
       {!dense && error && <span className="text-[10px] text-warn" title={error}>metadata unavailable</span>}
@@ -59,7 +67,7 @@ export function EquityIdentity({ symbol, dense }: { symbol: string; dense: boole
             <dt>Adjustment</dt><dd className="text-right font-medium text-ink">RAW · execution-compatible</dd>
             <dt>Feed entitlement</dt><dd className="text-right text-ink">{feed?.feedEntitlement ?? "Alpaca Basic"}</dd>
             <dt>Feed coverage</dt><dd className="text-right text-ink">{feed?.feedCoverage === "single_venue" ? "IEX only" : "Consolidated"}</dd>
-            <dt>Data delay</dt><dd className="text-right text-ink">{delay}</dd>
+            <dt>Declared delay</dt><dd className="text-right text-ink">{declaredDelay}</dd>
             <dt>Historical embargo</dt><dd className="text-right text-ink">{feed ? `${feed.historicalEmbargoSeconds / 60} minutes` : "pending"}</dd>
             <dt>Corporate actions</dt><dd className="text-right text-ink">Explicit split/dividend events</dd>
             <dt>Short / borrow</dt><dd className="text-right text-ink">{equity
