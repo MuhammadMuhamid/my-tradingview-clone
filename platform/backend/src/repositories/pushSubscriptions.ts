@@ -34,8 +34,19 @@ export async function saveSubscription(userId: string, input: {
   auth: string;
   userAgent?: string | null;
 }): Promise<PushSubscriptionRow> {
+  /*
+   * One browser subscription belongs to ONE account: whoever registered it
+   * last (X-04). On a shared device the next account's page re-registers the
+   * same endpoint, and the previous account's row used to stay beside it — so
+   * the previous account's alerts kept arriving on a device someone else was
+   * now using. Dropped in the same statement, so there is never a moment with
+   * two owners.
+   */
   const { rows } = await query<DbRow>(
-    `INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, last_seen_at, user_id)
+    `WITH handed_over AS (
+       DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id <> $5
+     )
+     INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, last_seen_at, user_id)
      VALUES ($1,$2,$3,$4, now(), $5)
      ON CONFLICT (user_id, endpoint) DO UPDATE
        SET p256dh = EXCLUDED.p256dh,

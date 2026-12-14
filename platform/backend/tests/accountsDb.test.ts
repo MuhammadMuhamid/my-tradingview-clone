@@ -160,13 +160,19 @@ test("two accounts never see or touch each other's data", async (t) => {
     endpoint: "https://fcm.googleapis.com/fcm/send/shared-browser",
     keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" },
   };
+  const aliceDeviceCount = async () => (await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE u.email = 'alice@example.com'")).rows[0]!.n;
   assert.equal((await call(alice, "POST", "/api/push/subscribe", device)).json().devices, 1);
-  // The same browser, signed in as Bob, is a device of Bob's too.
+  // The same browser, signed in as Bob, becomes Bob's device ONLY (X-04/S-03):
+  // Alice's alerts must stop arriving on a browser someone else now uses.
   assert.equal((await call(bob, "POST", "/api/push/subscribe", device)).json().devices, 1);
+  assert.equal(await aliceDeviceCount(), 0, "the shared browser no longer receives Alice's alerts");
+  // Bob still cannot remove a registration of Alice's.
+  const aliceOwn = { ...device, endpoint: "https://fcm.googleapis.com/fcm/send/alice-phone" };
+  assert.equal((await call(alice, "POST", "/api/push/subscribe", aliceOwn)).json().devices, 1);
+  assert.equal((await call(bob, "POST", "/api/push/unsubscribe", { endpoint: aliceOwn.endpoint })).json().devices, 1);
   assert.equal((await call(bob, "POST", "/api/push/unsubscribe", { endpoint: device.endpoint })).json().devices, 0);
-  const { rows: aliceDevices } = await query<{ n: number }>(
-    "SELECT count(*)::int AS n FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE u.email = 'alice@example.com'");
-  assert.equal(aliceDevices[0]!.n, 1, "Bob unsubscribing did not remove Alice's registration");
+  assert.equal(await aliceDeviceCount(), 1, "Bob unsubscribing did not remove Alice's registration");
 
   // ── reach ────────────────────────────────────────────────────────────────
   assert.equal((await call(bob, "GET", "/api/deployments")).statusCode, 403);
