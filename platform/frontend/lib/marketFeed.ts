@@ -30,7 +30,7 @@
  * component to solve a problem that a reference count solves.
  */
 import {
-  klineStreamName, MARKET_STREAM_ORIGINS, MarketStreamRegistry, marketStreams,
+  BINANCE_SPOT_STREAM_ORIGIN, klineStreamName, MarketStreamRegistry, marketStreams,
   singleStreamPath, streamUrl, STREAM_SILENCE_TIMEOUT_MS,
   type StreamScheduler, type StreamSocket, type StreamState, type StreamStatus,
   type StreamTransport,
@@ -86,7 +86,7 @@ export function feedKey(symbol: string, interval: Resolution): string {
  * is keyed by what is actually being listened to.
  */
 export function klineStreamUrl(
-  symbol: string, interval: Resolution, origin: string = MARKET_STREAM_ORIGINS[0]!
+  symbol: string, interval: Resolution, origin: string = BINANCE_SPOT_STREAM_ORIGIN
 ): string {
   const plan = parseResolution(interval);
   const source = plan === null ? interval : plan.source;

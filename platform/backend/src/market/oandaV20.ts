@@ -1,0 +1,326 @@
+/**
+ * OANDA v20 PRACTICE market data: REST candles and pricing, and the pricing
+ * stream for the server relay.
+ *
+ * Official contract (developer.oanda.com rest-live-v20, via DATA-02):
+ *  - REST host `https://api-fxpractice.oanda.com`, stream host
+ *    `https://stream-fxpractice.oanda.com` (the live `-fxtrade` hosts are
+ *    never compiled here);
+ *  - `Authorization: Bearer <token>`;
+ *  - `GET /v3/instruments/{instrument}/candles` — `granularity` must always be
+ *    sent (the default is S5), `price` M|B|A|combinations, `count` ≤ 5000,
+ *    each candle carries `complete`; `D` aligns to 17:00 New York by default;
+ *  - `GET /v3/accounts/{id}/pricing?instruments=…` — current prices;
+ *  - `GET /v3/accounts/{id}/pricing/stream?instruments=…` — newline-delimited
+ *    JSON: `PRICE` (bids/asks/tradeable) and a `HEARTBEAT` every 5 s.
+ *
+ * Environment (same NAMES the Bot already reads): `OANDA_PRACTICE_TOKEN`,
+ * `OANDA_PRACTICE_ACCOUNT_ID`. A practice token is ALSO a demo trading token;
+ * this module builds only the three read paths above, through
+ * `oandaReadUrl`, which refuses anything else (orders, trades, positions,
+ * transactions…). See tests/liveNoTradingEndpoints.test.ts.
+ *
+ * These are indicative dealer quotes from one practice account: FX is OTC,
+ * there is no exchange tape and no consolidated last trade.
+ */
+import type { Candle, Interval } from "../types/market";
+import { supported, type CanonicalInstrument } from "./model";
+import type { MarketDataProviderAdapter, TickerObservation } from "./provider";
+import { oandaFxSessionOpen } from "./traditionalMarkets";
+import { newYorkDate, newYorkInstant, type LiveUpstream, type UpstreamFailure } from "./liveRelay";
+
+export const OANDA_PRACTICE_REST_ORIGIN = "https://api-fxpractice.oanda.com";
+export const OANDA_PRACTICE_STREAM_ORIGIN = "https://stream-fxpractice.oanda.com";
+export const OANDA_FEED_LABEL = "Indicative mid prices from an OANDA practice account — FX, not exchange-traded";
+export const OANDA_PROVIDER_ID = "oanda-v20-fx-practice";
+export const OANDA_NEEDS_CONNECTION = "Needs your connection — add your free OANDA practice account";
+export const OANDA_RELAY_MAX_INSTRUMENTS = 20;
+
+const GRANULARITY: Partial<Record<Interval, string>> = { "1m": "M1", "5m": "M5", "15m": "M15", "1h": "H1", "1d": "D" };
+const STEP: Partial<Record<Interval, number>> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "1d": 86_400_000 };
+export const OANDA_RESOLUTIONS = Object.freeze(["1m", "5m", "15m", "1h", "1d"] as const);
+/** Longest pending (unterminated) stream text held before the stream is treated as broken. */
+const MAX_STREAM_LINE_CHARS = 256 * 1024;
+const INSTRUMENT = /^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$/;
+const ACCOUNT = /^\d{3}-\d{3}-\d{4,12}-\d{3}$/;
+
+export interface OandaCredentials { token: string; accountId: string }
+
+/** Both names or neither: a half-configured account is treated as not configured. */
+export function oandaPracticeCredentials(env: NodeJS.ProcessEnv = process.env): OandaCredentials | null {
+  const token = (env.OANDA_PRACTICE_TOKEN ?? "").trim();
+  const accountId = (env.OANDA_PRACTICE_ACCOUNT_ID ?? "").trim();
+  if (!token || !ACCOUNT.test(accountId)) return null;
+  return { token, accountId };
+}
+
+export type OandaReadPath =
+  | { kind: "candles"; instrument: string; granularity: string; price: "M" | "B" | "A" | "BA" | "MBA"; from: number; count: number }
+  | { kind: "pricing"; accountId: string; instruments: readonly string[] }
+  | { kind: "pricing_stream"; accountId: string; instruments: readonly string[] };
+
+/** The ONLY URL builder in this module. Every path is a read-only market-data path. */
+export function oandaReadUrl(path: OandaReadPath, origins: { rest?: string; stream?: string } = {}): URL {
+  if (path.kind === "candles") {
+    if (!INSTRUMENT.test(path.instrument)) throw new Error("invalid OANDA instrument");
+    if (!Number.isInteger(path.count) || path.count < 1 || path.count > 5000) throw new Error("OANDA count must be 1..5000");
+    const url = new URL(`/v3/instruments/${path.instrument}/candles`, origins.rest ?? OANDA_PRACTICE_REST_ORIGIN);
+    url.searchParams.set("granularity", path.granularity);
+    url.searchParams.set("price", path.price);
+    url.searchParams.set("from", new Date(path.from).toISOString());
+    url.searchParams.set("count", String(path.count));
+    return url;
+  }
+  if (!ACCOUNT.test(path.accountId)) throw new Error("invalid OANDA practice account id");
+  if (path.instruments.length === 0 || !path.instruments.every((item) => INSTRUMENT.test(item))) {
+    throw new Error("invalid OANDA instrument list");
+  }
+  const url = path.kind === "pricing"
+    ? new URL(`/v3/accounts/${path.accountId}/pricing`, origins.rest ?? OANDA_PRACTICE_REST_ORIGIN)
+    : new URL(`/v3/accounts/${path.accountId}/pricing/stream`, origins.stream ?? OANDA_PRACTICE_STREAM_ORIGIN);
+  url.searchParams.set("instruments", path.instruments.join(","));
+  return url;
+}
+
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const rows = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.map(record) : [];
+
+/** RFC3339 with nanoseconds ("…47.960449532Z") → epoch ms. */
+export function oandaTime(value: unknown): number {
+  const text = String(value ?? "");
+  const trimmed = text.replace(/(\.\d{3})\d+/, "$1");
+  return Date.parse(trimmed);
+}
+
+export type OandaCandle = Candle & { complete: boolean };
+
+export function parseOandaCandles(payload: unknown, symbol: string, interval: Interval,
+  basis: "mid" | "bid" | "ask" = "mid"): OandaCandle[] {
+  const step = STEP[interval];
+  if (!step) throw new Error(`OANDA mapping does not support ${interval}`);
+  return rows(record(payload).candles).flatMap((row): OandaCandle[] => {
+    const prices = record(row[basis]);
+    const openTime = oandaTime(row.time);
+    const open = Number(prices.o), high = Number(prices.h), low = Number(prices.l), close = Number(prices.c);
+    const volume = Number(row.volume);
+    if (![openTime, open, high, low, close, volume].every(Number.isFinite)) return [];
+    return [{ symbol, interval, openTime, closeTime: openTime + step - 1, open, high, low, close, volume,
+      complete: row.complete === true }];
+  });
+}
+
+export type OandaStreamMessage =
+  | { kind: "price"; instrument: string; time: number; bid: number; ask: number; tradeable: boolean }
+  | { kind: "heartbeat"; time: number };
+
+export function parseOandaStreamLine(line: string): OandaStreamMessage | null {
+  let decoded: unknown;
+  try { decoded = JSON.parse(line); } catch { return null; }
+  const row = record(decoded);
+  const time = oandaTime(row.time);
+  if (!Number.isFinite(time)) return null;
+  if (row.type === "HEARTBEAT") return { kind: "heartbeat", time };
+  if (row.type !== "PRICE" || typeof row.instrument !== "string") return null;
+  const bid = Number(record(rows(row.bids)[0]).price ?? row.closeoutBid);
+  const ask = Number(record(rows(row.asks)[0]).price ?? row.closeoutAsk);
+  if (!(bid > 0) || !(ask > 0)) return null;
+  const tradeable = row.tradeable === true || (row.tradeable === undefined && row.status === "tradeable");
+  return { kind: "price", instrument: row.instrument, time, bid, ask, tradeable };
+}
+
+function httpFailure(status: number): UpstreamFailure {
+  if (status === 401 || status === 403) {
+    return { code: "auth_failed", fatal: true,
+      message: `OANDA rejected the practice token (HTTP ${status}). Check OANDA_PRACTICE_TOKEN and OANDA_PRACTICE_ACCOUNT_ID.` };
+  }
+  if (status === 400 || status === 404) {
+    return { code: "protocol", fatal: true,
+      message: `OANDA refused the request (HTTP ${status}); the practice account id or instrument is not valid for this token.` };
+  }
+  if (status === 429) return { code: "rate_limited", fatal: false, message: "OANDA is rate-limiting this connection; retrying." };
+  return { code: "network", fatal: false, message: `OANDA answered HTTP ${status}; retrying.` };
+}
+
+export class OandaHttpError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export interface OandaHttp {
+  candles(instrument: string, interval: Interval, startMs: number, endMs: number,
+    options?: { basis?: "mid" | "bid" | "ask"; signal?: AbortSignal }): Promise<OandaCandle[]>;
+  pricing(instruments: readonly string[], signal?: AbortSignal): Promise<OandaStreamMessage[]>;
+}
+
+export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeof fetch; restOrigin?: string }): OandaHttp {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const headers = { authorization: `Bearer ${input.token}`, "accept-datetime-format": "RFC3339" };
+  const get = async (url: URL, signal?: AbortSignal) => {
+    const response = await fetchImpl(url, { headers, signal });
+    if (!response.ok) throw new OandaHttpError(httpFailure(response.status).message, response.status);
+    return response.json() as Promise<unknown>;
+  };
+  return {
+    async candles(instrument, interval, startMs, endMs, options = {}) {
+      const granularity = GRANULARITY[interval];
+      const step = STEP[interval];
+      if (!granularity || !step) throw new Error(`OANDA candles do not support ${interval}`);
+      const basis = options.basis ?? "mid";
+      const price = basis === "mid" ? "M" : "BA";
+      const out: OandaCandle[] = [];
+      let from = startMs;
+      for (let page = 0; page < 200 && from <= endMs; page += 1) {
+        const count = Math.min(5000, Math.max(1, Math.ceil((endMs - from) / step) + 1));
+        const payload = await get(oandaReadUrl({ kind: "candles", instrument, granularity, price, from, count },
+          { rest: input.restOrigin }), options.signal);
+        const parsed = parseOandaCandles(payload, instrument, interval, basis)
+          .filter((bar) => bar.openTime >= from && bar.openTime <= endMs);
+        out.push(...parsed);
+        if (parsed.length < count) break;
+        from = parsed[parsed.length - 1]!.openTime + 1;
+      }
+      // Only the newest candle may be incomplete: it is the forming bar. Any other
+      // incomplete candle is not a fact about the market and is dropped.
+      return out.filter((bar, index) => bar.complete || index === out.length - 1);
+    },
+    async pricing(instruments, signal) {
+      const payload = await get(oandaReadUrl({ kind: "pricing", accountId: input.accountId, instruments },
+        { rest: input.restOrigin }), signal);
+      return rows(record(payload).prices).flatMap((row) => {
+        const parsed = parseOandaStreamLine(JSON.stringify({ ...row, type: "PRICE" }));
+        return parsed ? [parsed] : [];
+      });
+    },
+  };
+}
+
+/** One pricing-stream connection for every subscribed instrument. A new set reopens it. */
+export function createOandaPricingUpstream(input: OandaCredentials & {
+  fetchImpl?: typeof fetch; streamOrigin?: string;
+}): LiveUpstream {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  return {
+    open(initialSymbols, handlers) {
+      let controller: AbortController | null = null;
+      let closed = false;
+      let symbols = [...new Set(initialSymbols)];
+      let generation = 0;
+
+      const run = async (mine: number) => {
+        controller = new AbortController();
+        const signal = controller.signal;
+        let failure: UpstreamFailure | null = null;
+        try {
+          const response = await fetchImpl(oandaReadUrl({ kind: "pricing_stream", accountId: input.accountId,
+            instruments: symbols }, { stream: input.streamOrigin }),
+          { headers: { authorization: `Bearer ${input.token}`, "accept-datetime-format": "RFC3339" }, signal });
+          if (!response.ok || !response.body) {
+            failure = httpFailure(response.status);
+            await response.body?.cancel().catch(() => undefined);
+          } else {
+            handlers.onReady();
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done || mine !== generation) break;
+              buffer += decoder.decode(value, { stream: true });
+              if (buffer.length > MAX_STREAM_LINE_CHARS) {
+                // One PRICE line is well under 1 KB; a line this long is not the documented stream.
+                failure = { code: "protocol", fatal: false, message: "The OANDA pricing stream sent an unreadable line; reconnecting." };
+                controller?.abort();
+                break;
+              }
+              let newline = buffer.indexOf("\n");
+              while (newline >= 0) {
+                const line = buffer.slice(0, newline).trim();
+                buffer = buffer.slice(newline + 1);
+                newline = buffer.indexOf("\n");
+                if (!line) continue;
+                const message = parseOandaStreamLine(line);
+                if (!message) continue;
+                handlers.onAlive();
+                if (message.kind === "price") {
+                  handlers.onTick({ kind: "price", symbol: message.instrument, bid: message.bid, ask: message.ask,
+                    time: message.time, tradeable: message.tradeable });
+                }
+              }
+            }
+          }
+        } catch {
+          if (!signal.aborted) failure = { code: "network", fatal: false, message: "The OANDA pricing stream dropped; retrying." };
+        }
+        if (closed || mine !== generation) return; // a close or a re-subscribe we asked for
+        if (failure) handlers.onFailure(failure);
+        closed = true;
+        handlers.onClose();
+      };
+
+      void run(generation);
+      return {
+        setSymbols(next) {
+          const unique = [...new Set(next)];
+          if (closed || unique.join(",") === symbols.join(",")) return;
+          symbols = unique;
+          generation += 1;
+          controller?.abort();
+          void run(generation);
+        },
+        close() {
+          closed = true;
+          generation += 1;
+          controller?.abort();
+        },
+      };
+    },
+  };
+}
+
+/** The most recent 17:00 New York at or before `epochMs`: OANDA's default daily alignment. */
+export function fxDayBucketOpen(epochMs: number): number {
+  const today = newYorkInstant(newYorkDate(epochMs), 17);
+  if (today <= epochMs) return today;
+  return newYorkInstant(newYorkDate(epochMs - 86_400_000), 17);
+}
+
+/** Closed when OANDA says the price is not tradeable, or outside OANDA's published FX week. */
+export function fxSession(now: number, tradeable: boolean | null): { open: boolean; reason?: string } {
+  if (tradeable === false) return { open: false, reason: "FX market closed (OANDA reports the price is not tradeable)" };
+  if (!oandaFxSessionOpen(now)) return { open: false, reason: "FX market closed" };
+  return { open: true };
+}
+
+/**
+ * Switch the existing OANDA catalog stub (officialTraditionalAdapters.ts) to
+ * real practice data when OANDA_PRACTICE_TOKEN and OANDA_PRACTICE_ACCOUNT_ID
+ * are set. Without them the stub is returned unchanged: it already says
+ * "Needs your connection" and never contacts OANDA. Any other adapter is
+ * returned unchanged, so the registration loop passes every adapter through.
+ */
+export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapter,
+  http: OandaHttp | null = (() => {
+    const credentials = oandaPracticeCredentials();
+    return credentials ? createOandaV20Http(credentials) : null;
+  })()): MarketDataProviderAdapter {
+  if (adapter.id !== OANDA_PROVIDER_ID || !http) return adapter;
+  const bySymbol = async () => new Map((await adapter.catalog.list()).map((item: CanonicalInstrument) =>
+    [item.listing.providerSymbol, item.identity.canonicalId]));
+  return { ...adapter,
+    access: { mode: "authentication_required", proof: "official_contract_only",
+      reason: "OANDA practice token/account configured; read-only candles and pricing; trading paths are never built" },
+    candles: { availability: supported(), resolutions: OANDA_RESOLUTIONS,
+      pagination: { maxPageSize: 5000, direction: "forward" },
+      stream: { support: "unsupported", reason: "streamed through the server relay (/api/market/v1/live), never browser-direct" },
+      fetch: (symbol, interval, startMs, endMs, signal) => http.candles(symbol, interval, startMs, endMs, { basis: "mid", signal }) },
+    ticker: { ...adapter.ticker, availability: supported(),
+      fetch: async (symbols): Promise<TickerObservation[]> => {
+        const ids = await bySymbol();
+        return (await http.pricing(symbols)).flatMap((row) => {
+          const canonicalInstrumentId = row.kind === "price" ? ids.get(row.instrument) : undefined;
+          return row.kind === "price" && canonicalInstrumentId ? [{ canonicalInstrumentId, providerSymbol: row.instrument,
+            observedAt: row.time, values: { bid: row.bid, ask: row.ask, mid: (row.bid + row.ask) / 2 } }] : [];
+        });
+      } },
+  };
+}

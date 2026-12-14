@@ -29,6 +29,7 @@ import { resolutionMs, type Resolution } from "./resolution";
 import { describeFailure, type FailureCopy } from "./errorCopy";
 import { canonicalDisplayParts, isCanonicalInstrumentId, isEquityInstrumentId, isTraditionalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
+import type { RelayStatus } from "./marketStream";
 
 /**
  * Fetch a window, repairing thin history once and a stale tail once.
@@ -180,6 +181,12 @@ export interface CandleHistoryState {
    * `lib/useLivePrice` instead).
    */
   streamLive: boolean;
+  /**
+   * The truthful state of a server-relayed stream (stocks/ETFs, FX): live,
+   * reconnecting, market closed, delayed, unavailable or needs connection.
+   * Null for browser-direct (crypto) streams. See `describeRelayStatus`.
+   */
+  liveStatus: RelayStatus | null;
   /** Merge a live bar (and the bar it closed) into this pane's series. */
   mergeLiveBars: (closed: Candle | null, current: Candle) => void;
   /** Force a reload of this window, bypassing the cache. */
@@ -206,9 +213,14 @@ const STREAM_INTERVALS: Readonly<Record<string, readonly Resolution[]>> = {
   HYPERLIQUID: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d"],
 };
 
+/** Intervals the server relay folds from provider minutes (backend market/liveRelay.ts). */
+export const RELAY_STREAM_INTERVALS: readonly Resolution[] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"];
+
 /** Avoid asking for a stream the provider contract says cannot exist. */
 export function canonicalCandleStreamSupported(symbol: string, interval: Resolution): boolean {
   const parts = canonicalDisplayParts(symbol);
+  // Keyed providers (Alpaca stocks/ETFs, OANDA FX) stream through this app's server.
+  if (parts && ["stock", "etf", "fx_pair"].includes(parts.type)) return RELAY_STREAM_INTERVALS.includes(interval);
   if (!parts || !["spot", "perpetual", "future"].includes(parts.type)) return false;
   if (parts.venue === "BINANCE") return true;
   return STREAM_INTERVALS[parts.venue]?.includes(interval) === true;
@@ -280,6 +292,21 @@ export function mergeLiveBarsInto(
   return heldWindow(next.length > bars ? next.slice(-bars) : next, held.dataset);
 }
 
+/**
+ * Splice a relay snapshot into a held window: every slot from the snapshot's
+ * first bar on is the snapshot's (so the join with history replaces the
+ * forming bar rather than duplicating it, and a refilled gap closes), with no
+ * tail-tolerance refusal — the server built the snapshot from REST minutes.
+ * Same identity rules as `mergeLiveBarsInto`. Exported for the tests.
+ */
+export function spliceRelayBarsInto(held: HeldWindow, bars: readonly Candle[]): HeldWindow {
+  if (held.candles.length === 0) return held;
+  const own = bars.filter((bar) => datasetKey(bar) === datasetKey(held.dataset));
+  if (own.length === 0) return held;
+  const next = spliceTail(held.candles, own, held.dataset.bars);
+  return next === held.candles ? held : heldWindow(next, held.dataset);
+}
+
 export function useCandleHistory(
   request: HistoryRequest,
   options: {
@@ -326,6 +353,11 @@ export function useCandleHistory(
   const [streamWarning, setStreamWarning] =
     useState<{ message: string; detail: string | null } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  /** A relayed (keyed-provider) stream's truthful state, for the chart badge. Keyed by dataset. */
+  const [relay, setRelay] = useState<{ key: string; status: RelayStatus } | null>(null);
+  const relayStateRef = useRef<RelayStatus["state"] | null>(null);
+  const heldRef = useRef(held);
+  heldRef.current = held;
   /*
    * Which dataset's stream last delivered a frame, rather than a bare flag: a
    * key cannot go stale across a symbol or interval switch — another dataset's
@@ -447,7 +479,12 @@ export function useCandleHistory(
     let stopped = false;
     let release: (() => void) | null = null;
     const controller = new AbortController();
+    const key = datasetKey({ symbol, interval });
+    relayStateRef.current = null;
     const refresh = async () => {
+      // A live (or closed) relay is already current; polling would only race it.
+      if (relayStateRef.current === "live" || relayStateRef.current === "market_closed" ||
+        relayStateRef.current === "needs_connection") return;
       const now = Date.now();
       try {
         const tail = await api.candlesRange(symbol, interval,
@@ -466,11 +503,25 @@ export function useCandleHistory(
     };
     void api.marketStream(symbol, "candle", interval, controller.signal).then((config) => {
       if (stopped) return;
+      const tail = heldRef.current.candles;
       release = subscribeCanonicalMarket(config, "candle", interval, {
+        since: datasetKey(heldRef.current.dataset) === key ? tail[tail.length - 1]?.openTime : undefined,
+        onRelayStatus: (status) => {
+          relayStateRef.current = status.state;
+          setRelay({ key, status });
+          if (status.state !== "live") setLiveStreamKey(null);
+          setStreamWarning(null);
+        },
         onEvent: (event) => {
+          if (event.kind === "candles") {
+            setHeld((existing) => spliceRelayBarsInto(existing, event.candles));
+            for (const bar of event.candles) candleHistory.applyLiveBar(bar.symbol, bar.interval, bar);
+            if (relayStateRef.current === "live") setLiveStreamKey(key);
+            return;
+          }
           if (event.kind !== "candle") return;
           setStreamWarning(null);
-          setLiveStreamKey(datasetKey({ symbol, interval }));
+          if (relayStateRef.current === null || relayStateRef.current === "live") setLiveStreamKey(key);
           mergeLiveBars(null, event.candle);
         },
         onState: (state) => {
@@ -506,9 +557,11 @@ export function useCandleHistory(
       errorDetail: failure?.detail ?? (failure ? null : streamWarning?.detail ?? null),
       errorLevel: failure ? "error" : streamWarning ? "notice" : null,
       streamLive,
+      liveStatus: relay && relay.key === datasetKey({ symbol: request.symbol, interval: request.interval })
+        ? relay.status : null,
       mergeLiveBars, reload,
     }),
-    [held, loading, failure, streamWarning, streamLive, mergeLiveBars, reload]
+    [held, loading, failure, streamWarning, streamLive, relay, request.symbol, request.interval, mergeLiveBars, reload]
   );
 }
 

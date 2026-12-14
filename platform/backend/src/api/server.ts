@@ -32,6 +32,7 @@ import { tradingOverlayRoutes } from "./routes/tradingOverlays";
 import { realizationEventRoutes } from "./routes/realizationEvents";
 import { shariahRoutes } from "./routes/shariah";
 import { marketCatalogRoutes } from "./routes/marketCatalog";
+import { marketLiveRoutes } from "./routes/marketLive";
 import { spotExecutionRoutes } from "./routes/spotExecution";
 import { derivativeExecutionRoutes } from "./routes/derivativeExecution";
 import { equityExecutionRoutes } from "./routes/equityExecution";
@@ -216,6 +217,7 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.register(derivativeExecutionRoutes);
   app.register(equityExecutionRoutes);
   app.register(traditionalExecutionRoutes);
+  app.register(marketLiveRoutes);
 
   return app;
 }
