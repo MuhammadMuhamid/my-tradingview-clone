@@ -2121,7 +2121,6 @@ export const api = {
     delivery: DeliveryMode; webhookUrl: string; secret: string;
     botUuid: string; buyQuoteQty: number;
   }>) => req<Deployment>(`/api/deployments/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  activateDeployment: (id: string) => req<Deployment>(`/api/deployments/${id}/activate`, { method: "POST" }),
   pauseDeployment: (id: string) => req<Deployment>(`/api/deployments/${id}/pause`, { method: "POST" }),
   deleteDeployment: (id: string) => req<void>(`/api/deployments/${id}`, { method: "DELETE" }),
   deploymentAlerts: (id: string, limit = 50) => req<Alert[]>(`/api/deployments/${id}/alerts?limit=${limit}`),
@@ -2290,7 +2289,7 @@ export type { BacktestStatus };
  */
 export const automationApi = {
   automatableStrategies: () => req<{ keys: string[] }>("/api/deployments/automatable-strategies"),
-  activate: (id: string, credential?: BotCredential) =>
+  activate: (id: string, acknowledgedRevision: string, credential?: BotCredential) =>
     req<Deployment>(`/api/deployments/${id}/activate`,
-      { method: "POST", body: JSON.stringify(credential ? { credential } : {}) }),
+      { method: "POST", body: JSON.stringify({ acknowledgedRevision, ...(credential ? { credential } : {}) }) }),
 };

@@ -61,6 +61,11 @@ const STEP_UP_REFUSALS = new Set(["step_up_required", "step_up_failed", "step_up
 export const isStepUpRefusal = (e: unknown): e is ApiError =>
   e instanceof ApiError && e.code !== null && STEP_UP_REFUSALS.has(e.code);
 
+export const isActivationConflict = (e: unknown): boolean =>
+  e instanceof ApiError && e.code === "deployment_changed";
+
+type ActivationSnapshot = { id: string; revision: string };
+
 export type ActivationOutcome =
   | { kind: "activated" }
   | { kind: "failed"; error: unknown }
@@ -72,16 +77,16 @@ export type ActivationOutcome =
  * it. Render `dialog`; while `confirming`, the surface hides its own dialog.
  */
 export function useActivation(onSettled: (outcome: ActivationOutcome) => void) {
-  const [pending, setPending] = useState<{ id: string; refusal: ApiError } | null>(null);
+  const [pending, setPending] = useState<{ snapshot: ActivationSnapshot; refusal: ApiError } | null>(null);
   const settled = useRef(onSettled);
   useEffect(() => { settled.current = onSettled; }, [onSettled]);
 
-  const start = useCallback(async (id: string): Promise<void> => {
+  const start = useCallback(async (snapshot: ActivationSnapshot): Promise<void> => {
     try {
-      await automationApi.activate(id);
+      await automationApi.activate(snapshot.id, snapshot.revision);
       settled.current({ kind: "activated" });
     } catch (e) {
-      if (isStepUpRefusal(e)) setPending({ id, refusal: e });
+      if (isStepUpRefusal(e)) setPending({ snapshot, refusal: e });
       else settled.current({ kind: "failed", error: e });
     }
   }, []);
@@ -89,7 +94,7 @@ export function useActivation(onSettled: (outcome: ActivationOutcome) => void) {
   const confirmWithCredential = async (credential: BotCredential): Promise<DialogResult> => {
     if (!pending) return { close: true };
     try {
-      await automationApi.activate(pending.id, credential);
+      await automationApi.activate(pending.snapshot.id, pending.snapshot.revision, credential);
       setPending(null);
       settled.current({ kind: "activated" });
       return { close: true };
@@ -119,17 +124,19 @@ export function useActivation(onSettled: (outcome: ActivationOutcome) => void) {
  * the dialog closes itself (through `onClose`) once there is one.
  */
 export function ActivationDialog({ deployment, runner, onClose, onSettled }: {
-  deployment: (ActivationSummary & { id: string }) | null;
+  deployment: (ActivationSummary & ActivationSnapshot) | null;
   runner: StrategyRunnerStatus | null;
   onClose: () => void;
   onSettled: (outcome: ActivationOutcome) => void;
 }) {
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [acknowledgedSnapshot, setAcknowledgedSnapshot] = useState<string | null>(null);
+  const snapshotKey = deployment?.revision ? `${deployment.id}:${deployment.revision}` : null;
+  const acknowledged = snapshotKey !== null && snapshotKey === acknowledgedSnapshot;
   const [busy, setBusy] = useState(false);
   // Never remembered between activations: every activation is its own decision.
-  useEffect(() => { setAcknowledged(false); }, [deployment?.id]);
+  useEffect(() => { setAcknowledgedSnapshot(null); }, [snapshotKey]);
   const activation = useActivation(useCallback((outcome: ActivationOutcome) => {
-    setAcknowledged(false);
+    setAcknowledgedSnapshot(null);
     onSettled(outcome);
     onClose();
   }, [onSettled, onClose]));
@@ -137,9 +144,9 @@ export function ActivationDialog({ deployment, runner, onClose, onSettled }: {
   const activateNow = async () => {
     if (!deployment || !acknowledged || busy) return;
     setBusy(true);
-    try { await activation.start(deployment.id); } finally { setBusy(false); }
+    try { await activation.start(deployment); } finally { setBusy(false); }
   };
-  const close = () => { setAcknowledged(false); onClose(); };
+  const close = () => { setAcknowledgedSnapshot(null); onClose(); };
 
   return (
     <>
@@ -173,7 +180,7 @@ export function ActivationDialog({ deployment, runner, onClose, onSettled }: {
               <input
                 type="checkbox"
                 checked={acknowledged}
-                onChange={(e) => setAcknowledged(e.target.checked)}
+                onChange={(e) => setAcknowledgedSnapshot(e.target.checked ? snapshotKey : null)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-warn"
               />
               <span>{activationAcknowledgement(deployment)}</span>

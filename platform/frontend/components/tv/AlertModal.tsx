@@ -11,7 +11,7 @@ import { defaultParamsFor } from "@/lib/paramSchema";
 import { displayTicker } from "@/lib/instrument";
 import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
 import { activationAcknowledgement } from "@/lib/deploymentConsent";
-import { useActivation, type ActivationOutcome } from "@/components/DeploymentStatus";
+import { isActivationConflict, useActivation, type ActivationOutcome } from "@/components/DeploymentStatus";
 
 /** X-01: the visible reason a strategy is not offered here. */
 export const RESEARCH_ONLY_REASON = "Research only — can be backtested, not automated";
@@ -77,27 +77,36 @@ export function AlertModal({
     if (preferred) setConditionKey(preferred.key);
   }, [automatable, offered, conditionKey, strategy?.key]);
   const selected = offered.find((s) => s.key === conditionKey) ?? null;
-  /**
-   * Explicit consent to live order placement.
-   *
-   * Deliberately not remembered between openings: this dialog activates the
-   * deployment on Create, so every activation is its own decision.
-   */
-  const [acknowledged, setAcknowledged] = useState(false);
-
-  // Reopening, or changing what the consent is FOR, clears it. A checkbox left
-  // ticked from a dry run must not carry over into a live one.
-  useEffect(() => { setAcknowledged(false); }, [open, delivery, buyQuoteQty]);
-
-  /*
-   * X-03: the automation is created paused, then activated through the same
-   * path as /trading — step-up when it sends real orders. If the step-up is
-   * cancelled it stays saved and paused; pressing Start again with nothing
-   * changed retries THAT automation instead of creating a second one.
-   */
-  const created = useRef<{ id: string; name: string } | null>(null);
-  useEffect(() => { created.current = null; },
-    [open, delivery, buyQuoteQty, conditionKey, webhookUrl, secret, botUuid, symbol, timeframe]);
+  const deploymentTimeframe = storedIntervalFor(timeframe);
+  const deploymentNotice = nativeOnlyNotice(timeframe, "a deployment");
+  const draft = selected && deploymentTimeframe !== null ? {
+    strategyKey: selected.key,
+    symbol,
+    timeframe: deploymentTimeframe,
+    params: selected.key === strategy?.key ? params : defaultParamsFor(selected.key),
+    delivery,
+    webhookUrl: deliversLiveOrders(delivery) ? webhookUrl || undefined : undefined,
+    secret: deliversLiveOrders(delivery) ? secret || undefined : undefined,
+    botUuid: delivery === "3commas" ? botUuid || undefined : undefined,
+    buyQuoteQty,
+  } : null;
+  const draftKey = draft && JSON.stringify(draft);
+  const [acknowledgedDraft, setAcknowledgedDraft] = useState<string | null>(null);
+  const acknowledged = draftKey !== null && draftKey === acknowledgedDraft;
+  const [reviewSaved, setReviewSaved] = useState(false);
+  // A retry can use only the original creation receipt for this exact draft.
+  const created = useRef<{ id: string; revision: string; name: string; draftKey: string } | null>(null);
+  useEffect(() => { setAcknowledgedDraft(null); }, [draftKey]);
+  useEffect(() => {
+    setAcknowledgedDraft(null);
+    setReviewSaved(false);
+    created.current = null;
+  }, [open]);
+  const requireSavedReview = useCallback(() => {
+    setAcknowledgedDraft(null);
+    setReviewSaved(true);
+    setErr(said("Not started. Open Automations to review the saved settings and confirm them again."));
+  }, []);
   const onActivation = useCallback((outcome: ActivationOutcome) => {
     const saved = created.current;
     if (outcome.kind === "activated") {
@@ -105,38 +114,34 @@ export function AlertModal({
       if (saved) onCreated(saved.name);
       onClose();
     } else if (outcome.kind === "cancelled") {
-      setErr(said("Saved but not started: it is paused under Automations. Press Start trading to confirm it now."));
+      setAcknowledgedDraft(null);
+      setErr(said("Saved but not started: it is paused under Automations. Acknowledge the settings and press Start trading to try again."));
+    } else if (isActivationConflict(outcome.error)) {
+      requireSavedReview();
     } else {
-      setErr(describeAction(outcome.error, "start it. It was saved, paused, under Automations"));
+      setAcknowledgedDraft(null);
+      setErr(describeAction(outcome.error, "start it. It was saved under Automations"));
     }
-  }, [onCreated, onClose]);
+  }, [onCreated, onClose, requireSavedReview]);
   const activation = useActivation(onActivation);
 
-  const deploymentTimeframe = storedIntervalFor(timeframe);
-  const deploymentNotice = nativeOnlyNotice(timeframe, "a deployment");
-
   const create = async () => {
-    if (!selected || deploymentTimeframe === null) return;
+    if (!selected || !draft || !draftKey || !acknowledged || busy || reviewSaved) return;
     setBusy(true);
     setErr(null);
     try {
-      if (created.current) { await activation.start(created.current.id); return; }
-      const dep = await api.createDeployment({
-        strategyKey: selected.key,
-        symbol,
-        // A deployment runs the live engine on a stored series, so a derived
-        // chart resolution cannot be deployed. `create` is unreachable in that
-        // state — the dialog says so and its button is disabled — and this
-        // narrowing is what makes that structural rather than a convention.
-        timeframe: deploymentTimeframe,
-        params: selected.key === strategy?.key ? params : defaultParamsFor(selected.key), delivery,
-        webhookUrl: deliversLiveOrders(delivery) ? webhookUrl || undefined : undefined,
-        secret: deliversLiveOrders(delivery) ? secret || undefined : undefined,
-        botUuid: delivery === "3commas" ? botUuid || undefined : undefined,
-        buyQuoteQty,
-      });
-      created.current = { id: dep.id, name: selected.name };
-      await activation.start(dep.id);
+      if (created.current?.draftKey === draftKey) { await activation.start(created.current); return; }
+      const dep = await api.createDeployment(draft);
+      // Never start if the saved summary differs from the form the user checked.
+      if (!dep.revision || dep.status !== "paused" || dep.strategyId !== selected.id
+        || dep.symbol !== draft.symbol.toUpperCase() || dep.timeframe !== draft.timeframe
+        || dep.delivery !== draft.delivery || dep.buyQuoteQty !== draft.buyQuoteQty) {
+        requireSavedReview();
+        return;
+      }
+      const saved = { id: dep.id, revision: dep.revision, name: selected.name, draftKey };
+      created.current = saved;
+      await activation.start(saved);
     } catch (e) {
       setErr(describeAction(e, "arm the alert"));
     } finally {
@@ -153,7 +158,7 @@ export function AlertModal({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="contrast" onClick={create} disabled={busy || !selected || !acknowledged}>
+          <Button variant="contrast" onClick={create} disabled={busy || reviewSaved || !acknowledged}>
             {busy ? "Starting…" : "Start trading"}
           </Button>
         </>
@@ -237,7 +242,8 @@ export function AlertModal({
           <input
             type="checkbox"
             checked={acknowledged}
-            onChange={(e) => setAcknowledged(e.target.checked)}
+            disabled={reviewSaved}
+            onChange={(e) => setAcknowledgedDraft(e.target.checked ? draftKey : null)}
             className="mt-0.5 h-4 w-4 shrink-0 accent-warn"
           />
           {/* X-03: the same acknowledgement as /trading, word for word. */}

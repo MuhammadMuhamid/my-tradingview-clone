@@ -44,6 +44,12 @@ async function prepare(): Promise<string | null> {
   }
 }
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 const RESEARCH_ONLY = ["msb_st", "msb_sr"];
 const SECRET = "safe01-automation-test-secret-0123456789abcdef";
 
@@ -73,7 +79,7 @@ test("automation strategies, activation and step-up against a real database", as
   assert.equal(skip, null, skip ?? "");
 
   const { migrate } = await import("../src/db/migrate");
-  const { closePool, query } = await import("../src/db/pool");
+  const { closePool, pool, query } = await import("../src/db/pool");
   const { config } = await import("../src/config");
   const deploymentRepo = await import("../src/repositories/deployments");
   const strategyRepo = await import("../src/repositories/strategies");
@@ -109,7 +115,7 @@ test("automation strategies, activation and step-up against a real database", as
   await t.test("every registry entry activates, loads into the runner, and pauses again", async () => {
     for (const key of AUTOMATION_STRATEGY_KEYS) {
       const dep = await row(key);
-      await runner.activate(dep.id);
+      await runner.activate(dep);
       assert.equal(await statusOf(dep.id), "active", key);
       assert.ok(activeIds().includes(dep.id), `${key} is marked active but the runner did not load it`);
       await runner.deactivate(dep.id);
@@ -122,7 +128,7 @@ test("automation strategies, activation and step-up against a real database", as
   await t.test("a research-only strategy is refused by the runner and stays paused", async () => {
     for (const key of RESEARCH_ONLY) {
       const dep = await row(key);
-      await assert.rejects(() => runner.activate(dep.id),
+      await assert.rejects(() => runner.activate(dep),
         (e: unknown) => e instanceof StrategyNotAutomatableError && e.strategyKey === key);
       assert.equal(await statusOf(dep.id), "paused", `${key} was left active with nothing running it`);
       assert.equal(activeIds().includes(dep.id), false, key);
@@ -131,14 +137,14 @@ test("automation strategies, activation and step-up against a real database", as
 
   await t.test("a load failure leaves the deployment paused (load happens before the status is written)", async () => {
     const dep = await row("ma_rr_v9", { symbol: "SAFEUSDT" });
-    await assert.rejects(() => runner.activate(dep.id), /no tick size/);
+    await assert.rejects(() => runner.activate(dep), /no tick size/);
     assert.equal(await statusOf(dep.id), "paused");
     assert.equal(activeIds().includes(dep.id), false);
   });
 
   await t.test("X-02 a research-only deployment already marked active is never evaluated as ma_rr_v9", async () => {
     const dep = await row("msb_sr");
-    await deploymentRepo.setDeploymentStatus(dep.id, "active");
+    await deploymentRepo.setDeploymentStatus(dep.id, "active", dep.revision);
     const fresh = (await deploymentRepo.getDeployment(dep.id))!;
     const evaluate = (runner as unknown as { evaluateDeployment: (id: string, d: unknown, bar: number) => Promise<void> })
       .evaluateDeployment.bind(runner);
@@ -151,9 +157,11 @@ test("automation strategies, activation and step-up against a real database", as
 
   // ── the routes ────────────────────────────────────────────────────────────
   const stepUpCalls: string[] = [];
+  let stepUpBarrier: (() => Promise<void>) | undefined;
   let stepUpAnswer: "refuse" | "accept" = "refuse";
   const stepUp = async (req: { url: string }) => {
     stepUpCalls.push(req.url);
+    await stepUpBarrier?.();
     if (stepUpAnswer === "refuse") {
       throw new Refusal(400, "step_up_required", "Enter the code from your authenticator app to confirm.",
         { method: "totp", tier: "grant" });
@@ -164,7 +172,149 @@ test("automation strategies, activation and step-up against a real database", as
   await app.register(deploymentRoutes(() => runner, { stepUp }));
   t.after(() => app.close());
   const post = (url: string, payload: object = {}) => app.inject({ method: "POST", url, payload });
+  const activate = (dep: { id: string; revision: string }, extra = {}) =>
+    post(`/api/deployments/${dep.id}/activate`, { acknowledgedRevision: dep.revision, ...extra });
+  const read = (id: string) => deploymentRepo.getDeployment(id).then((dep) => dep!);
+  const assertPaused = async (id: string) => {
+    assert.equal(await statusOf(id), "paused");
+    assert.equal(activeIds().includes(id), false);
+  };
   const countRows = async () => Number((await query<{ n: string }>("SELECT count(*) AS n FROM deployments")).rows[0]!.n);
+
+  await t.test("a stale acknowledgement cannot start an edited automation", async () => {
+    const dep = await row("ma_rr_v9");
+    const url = `/api/deployments/${dep.id}`;
+    const acknowledged = (await app.inject({ method: "GET", url })).json();
+    const edited = await app.inject({ method: "PATCH", url, payload: { buyQuoteQty: 50 } });
+    assert.equal(edited.statusCode, 200, edited.body);
+    const res = await post(`${url}/activate`, { acknowledgedRevision: acknowledged.revision });
+    const current = (await app.inject({ method: "GET", url })).json();
+    assert.deepEqual({ http: res.statusCode, code: res.json().code, status: current.status,
+      size: current.buyQuoteQty, installed: activeIds().includes(dep.id) },
+    { http: 409, code: "deployment_changed", status: "paused", size: 50, installed: false });
+  });
+
+  await t.test("missing acknowledgement is refused for paper too", async () => {
+    const dep = await row("ma_rr_v9");
+    const res = await post(`/api/deployments/${dep.id}/activate`);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json().code, "activation_acknowledgement_required");
+    await assertPaused(dep.id);
+  });
+
+  await t.test("an edit between the challenge and credential retry needs a new acknowledgement", async () => {
+    const dep = await row("ma_rr_v9", { delivery: "custom", webhookUrl: "https://fixture.invalid/hook", secret: SECRET });
+    stepUpAnswer = "refuse";
+    assert.equal((await activate(dep)).json().code, "step_up_required");
+    assert.ok(await deploymentRepo.updateDeployment(dep.id, { buyQuoteQty: 50 }, dep.revision));
+    stepUpCalls.length = 0;
+    const retry = await activate(dep, { credential: { code: "123456" } });
+    assert.equal(retry.statusCode, 409, retry.body);
+    assert.equal(retry.json().code, "deployment_changed");
+    assert.deepEqual(stepUpCalls, [], "a stale retry must not spend a credential");
+    await assertPaused(dep.id);
+  });
+
+  await t.test("changing the target during step-up rejects the original revision", async () => {
+    const dep = await row("ma_rr_v9", { delivery: "custom", webhookUrl: "https://fixture.invalid/original", secret: SECRET });
+    const entered = deferred();
+    const resume = deferred();
+    stepUpAnswer = "accept";
+    stepUpBarrier = async () => { entered.resolve(); await resume.promise; };
+    const request = activate(dep, { credential: { code: "123456" } });
+    try {
+      await entered.promise;
+      assert.ok(await deploymentRepo.updateDeployment(dep.id, { webhookUrl: "https://fixture.invalid/edited" }, dep.revision));
+    } finally {
+      stepUpBarrier = undefined;
+      resume.resolve();
+    }
+    const res = await request;
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "deployment_changed");
+    assert.equal((await read(dep.id)).webhookUrl, "https://fixture.invalid/edited");
+    await assertPaused(dep.id);
+  });
+
+  await t.test("changing paper to live or deleting after load cannot install a runner entry", async () => {
+    const loader = runner as unknown as { loadDeployment: (dep: Awaited<ReturnType<typeof row>>) => Promise<unknown> };
+    const original = loader.loadDeployment;
+    for (const action of ["edit", "delete"]) {
+      const dep = await row("ma_rr_v9");
+      const loaded = deferred();
+      const resume = deferred();
+      loader.loadDeployment = async function (snapshot) {
+        const prepared = await original.call(this, snapshot);
+        loaded.resolve();
+        await resume.promise;
+        return prepared;
+      };
+      stepUpCalls.length = 0;
+      const request = activate(dep);
+      try {
+        await loaded.promise;
+        if (action === "edit") {
+          assert.ok(await deploymentRepo.updateDeployment(dep.id, { delivery: "custom", secret: SECRET,
+            webhookUrl: "https://fixture.invalid/new" }, dep.revision));
+        } else {
+          assert.equal(await deploymentRepo.deleteDeployment(dep.id), true);
+        }
+      } finally {
+        loader.loadDeployment = original;
+        resume.resolve();
+      }
+      const res = await request;
+      assert.equal(res.statusCode, 409, res.body);
+      assert.equal(res.json().code, "deployment_changed");
+      assert.deepEqual(stepUpCalls, [], "paper acknowledgement cannot grant a live start");
+      assert.equal(activeIds().includes(dep.id), false);
+      assert.equal((await deploymentRepo.getDeployment(dep.id))?.status, action === "edit" ? "paused" : undefined);
+    }
+  });
+
+  await t.test("two activations using one revision install at most once", async () => {
+    const dep = await row("ma_rr_v9");
+    const results = await Promise.all([activate(dep), activate(dep)]);
+    assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
+    assert.equal(await statusOf(dep.id), "active");
+    await runner.deactivate(dep.id);
+  });
+
+  await t.test("a PATCH that saw paused cannot switch to live after activation wins the row lock", async () => {
+    const dep = await row("ma_rr_v9");
+    const client = await pool.connect();
+    let patch: PromiseLike<Awaited<ReturnType<typeof post>>> | undefined;
+    const oldHosts = config.allowedWebhookHosts;
+    config.allowedWebhookHosts = [...oldHosts, "fixture.invalid"];
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM deployments WHERE id = $1 FOR UPDATE", [dep.id]);
+      patch = app.inject({ method: "PATCH", url: `/api/deployments/${dep.id}`,
+        payload: { delivery: "custom", webhookUrl: "https://fixture.invalid/new", secret: SECRET, buyQuoteQty: 10 } })
+        .then((result) => result);
+      // Wait for PATCH to complete validation and actually block on its UPDATE.
+      let blocked = false;
+      for (let i = 0; i < 200 && !blocked; i++) {
+        const waiting = await query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE deployments SET delivery = %'");
+        blocked = waiting.rows.length === 1;
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.ok(blocked, "PATCH did not reach its conditional write");
+      await client.query("UPDATE deployments SET status = 'active' WHERE id = $1", [dep.id]);
+      await client.query("COMMIT");
+      const res = await patch;
+      assert.equal(res.statusCode, 409, res.body);
+      assert.equal(res.json().code, "deployment_changed");
+      assert.equal((await read(dep.id)).delivery, "paper");
+      assert.equal(await statusOf(dep.id), "active");
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+      await patch;
+      config.allowedWebhookHosts = oldHosts;
+      await runner.deactivate(dep.id);
+    }
+  });
 
   await t.test("the routes expose the same list", async () => {
     const res = await app.inject({ method: "GET", url: "/api/deployments/automatable-strategies" });
@@ -191,7 +341,7 @@ test("automation strategies, activation and step-up against a real database", as
     for (const key of RESEARCH_ONLY) {
       const dep = await row(key, { delivery: "custom", webhookUrl: "http://127.0.0.1:9/hook", secret: SECRET });
       stepUpCalls.length = 0;
-      const res = await post(`/api/deployments/${dep.id}/activate`);
+      const res = await activate(dep);
       assert.equal(res.statusCode, 409, key);
       assert.equal(res.json().code, "strategy_not_automatable");
       assert.equal(stepUpCalls.length, 0, "a code was asked for a command that is refused anyway");
@@ -203,7 +353,7 @@ test("automation strategies, activation and step-up against a real database", as
     const dep = await row("ma_rr_v9", { delivery: "custom", webhookUrl: "http://127.0.0.1:9/hook", secret: SECRET });
     stepUpCalls.length = 0;
     stepUpAnswer = "refuse";
-    const refused = await post(`/api/deployments/${dep.id}/activate`);
+    const refused = await activate(dep);
     assert.equal(refused.statusCode, 400);
     assert.equal(refused.json().code, "step_up_required");
     assert.equal(refused.json().method, "totp");
@@ -211,7 +361,7 @@ test("automation strategies, activation and step-up against a real database", as
     assert.equal(await statusOf(dep.id), "paused");
 
     stepUpAnswer = "accept";
-    const accepted = await post(`/api/deployments/${dep.id}/activate`, { credential: { code: "123456" } });
+    const accepted = await activate(dep, { credential: { code: "123456" } });
     assert.equal(accepted.statusCode, 200, accepted.body);
     assert.equal(accepted.json().status, "active");
     assert.equal(accepted.json().secret, "[CONFIGURED]", "the secret never leaves the server");
@@ -232,7 +382,7 @@ test("automation strategies, activation and step-up against a real database", as
       const dep = await row("mtf_lean", { delivery });
       stepUpCalls.length = 0;
       stepUpAnswer = "refuse";
-      const res = await post(`/api/deployments/${dep.id}/activate`);
+      const res = await activate(dep);
       assert.equal(res.statusCode, 200, `${delivery}: ${res.body}`);
       assert.equal(stepUpCalls.length, 0, delivery);
       await post(`/api/deployments/${dep.id}/pause`);
@@ -242,7 +392,7 @@ test("automation strategies, activation and step-up against a real database", as
   await t.test("an active simulation cannot be switched to real orders by an edit", async () => {
     const dep = await row("ma_rr_v9", { delivery: "paper" });
     stepUpAnswer = "accept";
-    assert.equal((await post(`/api/deployments/${dep.id}/activate`)).statusCode, 200);
+    assert.equal((await activate(dep)).statusCode, 200);
     const res = await app.inject({ method: "PATCH", url: `/api/deployments/${dep.id}`,
       payload: { delivery: "custom", webhookUrl: "http://127.0.0.1:9/hook", secret: SECRET, buyQuoteQty: 10 } });
     assert.equal(res.statusCode, 409, res.body);
@@ -264,7 +414,7 @@ test("automation strategies, activation and step-up against a real database", as
     await real.register(deploymentRoutes(() => runner));
     t.after(() => real.close());
     const dep = await row("srtrend_v10", { delivery: "custom", webhookUrl: "http://127.0.0.1:9/hook", secret: SECRET });
-    const res = await real.inject({ method: "POST", url: `/api/deployments/${dep.id}/activate`, payload: {} });
+    const res = await real.inject({ method: "POST", url: `/api/deployments/${dep.id}/activate`, payload: { acknowledgedRevision: dep.revision } });
     assert.ok(res.statusCode === 401 || res.statusCode === 403, `${res.statusCode} ${res.body}`);
     assert.ok(["auth_disabled", "not_authenticated"].includes(res.json().code), res.body);
     assert.equal(await statusOf(dep.id), "paused");

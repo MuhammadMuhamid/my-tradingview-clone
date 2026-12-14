@@ -42,7 +42,7 @@ const AUTOMATABLE = { keys: ["ma_rr_v9", "srtrend_v10", "mtf_lean"] };
 
 const DEP_ID = "33333333-3333-4333-8333-333333333333";
 const deployment = (over: Partial<Deployment> = {}): Deployment => ({
-  id: DEP_ID, strategyId: 1, configId: null, symbol: "SOLUSDT", timeframe: "15m", params: {},
+  id: DEP_ID, revision: "fixture-revision-one", strategyId: 1, configId: null, symbol: "SOLUSDT", timeframe: "15m", params: {},
   status: "paused", delivery: "custom", webhookUrl: "https://bot.example.test/hook", botUuid: null,
   buyQuoteQty: 25, runtimeState: { position: "flat", entryPrice: null }, lastBarTime: null,
   createdAt: "2026-12-14T00:00:00.000Z", ...over,
@@ -83,7 +83,7 @@ test("X-03 starting a live automation from the chart: same acknowledgement, then
   await loadSession();
   server.routes.set("GET /api/deployments/automatable-strategies", () => AUTOMATABLE);
   server.routes.set("GET /api/auth/step-up/status", () => ({ twoFactorEnabled: true, method: "totp", grant: { valid: false } }));
-  server.routes.set("POST /api/deployments", () => json(201, deployment()));
+  server.routes.set("POST /api/deployments", () => json(201, deployment({ buyQuoteQty: 800 })));
   const activations: unknown[] = [];
   server.routes.set(`POST /api/deployments/${DEP_ID}/activate`, (body) => {
     activations.push(body);
@@ -103,7 +103,10 @@ test("X-03 starting a live automation from the chart: same acknowledgement, then
   assert.equal(created.length, 0, "it must not report started before the step-up");
   fireEvent.change(within(box).getByLabelText("Code from your authenticator app"), { target: { value: "123456" } });
   await settle(8);
-  assert.deepEqual(activations, [{}, { credential: { code: "123456" } }]);
+  assert.deepEqual(activations, [
+    { acknowledgedRevision: deployment().revision },
+    { acknowledgedRevision: deployment().revision, credential: { code: "123456" } },
+  ]);
   assert.equal(server.callsTo("/api/deployments").filter((c) => c.method === "POST" && c.path === "/api/deployments").length, 1,
     "one automation, created once");
   assert.deepEqual(created, ["MA + R:R Strategy (SR+Trend v9)"]);
@@ -176,4 +179,68 @@ test("X-03 /trading: a live activation the step-up refuses stays paused, and the
   fireEvent.click(within(stepUp).getByRole("button", { name: "Cancel" }));
   await settle(4);
   assert.equal(screen.queryByRole("dialog"), null);
+});
+
+test("a changed saved automation is not retried with the creation form's prior consent", async () => {
+  server.routes.set("GET /api/deployments/automatable-strategies", () => AUTOMATABLE);
+  server.routes.set("POST /api/deployments", () => json(201, deployment({ buyQuoteQty: 800 })));
+  const path = `/api/deployments/${DEP_ID}/activate`;
+  server.routes.set(`POST ${path}`, () => json(409, { code: "deployment_changed", error: "Settings changed." }));
+  automateDialog(STRATEGIES[0]!, () => assert.fail("a conflict cannot report started"));
+  await settle(6);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Start trading" }));
+  await settle(6);
+  assert.match(screen.getByRole("alert").textContent ?? "", /Open Automations to review the saved settings/);
+  assert.equal((screen.getByRole("checkbox") as HTMLInputElement).checked, false);
+  assert.equal((screen.getByRole("button", { name: "Start trading" }) as HTMLButtonElement).disabled, true);
+  assert.equal(server.callsTo(path).length, 1);
+});
+
+test("creation cannot auto-start when the server returns a different size than the acknowledged draft", async () => {
+  server.routes.set("GET /api/deployments/automatable-strategies", () => AUTOMATABLE);
+  server.routes.set("POST /api/deployments", () => json(201, deployment({ buyQuoteQty: 25 })));
+  automateDialog(STRATEGIES[0]!, () => assert.fail("the saved settings did not match"));
+  await settle(6);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Start trading" }));
+  await settle(6);
+  assert.equal(server.callsTo(`/api/deployments/${DEP_ID}/activate`).length, 0);
+  assert.match(screen.getByRole("alert").textContent ?? "", /Open Automations to review the saved settings/);
+});
+
+test("/trading conflict refreshes the row and requires a new acknowledgement", async () => {
+  account("admin", { twoFactorEnabled: true });
+  await loadSession();
+  let current = deployment({ delivery: "paper" });
+  railServer(current);
+  server.routes.set("GET /api/deployments", () => [current]);
+  const revisions: string[] = [];
+  const path = `/api/deployments/${DEP_ID}/activate`;
+  server.routes.set(`POST ${path}`, (body) => {
+    const revision = (body as { acknowledgedRevision: string }).acknowledgedRevision;
+    revisions.push(revision);
+    if (revision !== current.revision) return json(409, { code: "deployment_changed", error: "Review the current settings." });
+    return (current = { ...current, status: "active" });
+  });
+  render(<DeploymentsPage />);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Activate" }));
+  let box = screen.getByRole("dialog", { name: "Activate deployment" });
+  assert.match(box.textContent ?? "", /25 USDT/);
+  fireEvent.click(within(box).getByRole("checkbox"));
+  current = { ...current, revision: "fixture-revision-two", buyQuoteQty: 50 };
+  fireEvent.click(within(box).getByRole("button", { name: "Activate" }));
+  await settle(6);
+  assert.match(screen.getByRole("alert").textContent ?? "", /Review the current settings/);
+  assert.deepEqual(revisions, [deployment().revision]);
+  fireEvent.click(screen.getByRole("button", { name: "Activate" }));
+  box = screen.getByRole("dialog", { name: "Activate deployment" });
+  assert.match(box.textContent ?? "", /50 USDT/);
+  const activate = within(box).getByRole("button", { name: "Activate" }) as HTMLButtonElement;
+  assert.equal(activate.disabled, true);
+  fireEvent.click(within(box).getByRole("checkbox"));
+  fireEvent.click(activate);
+  await settle(6);
+  assert.deepEqual(revisions, [deployment().revision, "fixture-revision-two"]);
 });

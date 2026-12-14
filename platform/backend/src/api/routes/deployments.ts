@@ -4,7 +4,7 @@ import * as alertRepo from "../../repositories/alerts";
 import * as strategyRepo from "../../repositories/strategies";
 import * as symbolRepo from "../../repositories/symbols";
 import { isInterval } from "../../types/market";
-import { deliversLiveOrders, type DeliveryMode } from "../../types/deployments";
+import { deliversLiveOrders, type DeliveryMode, type DeploymentRow } from "../../types/deployments";
 import type { StrategyParams } from "../../types/strategy";
 import {
   AUTOMATION_STRATEGY_KEYS, StrategyNotAutomatableError, canAutomate, type LiveRunner,
@@ -43,6 +43,10 @@ const notAutomatable = (reply: FastifyReply, key: string | null) => {
   const error = new StrategyNotAutomatableError(key);
   return reply.code(error.status).send({ code: error.code, error: error.message });
 };
+const deploymentChanged = (reply: FastifyReply) => reply.code(409).send({
+  code: "deployment_changed",
+  error: "This automation changed. Review its current settings and acknowledge them before trying again.",
+});
 const publicDeployment = <T extends { secret: string | null; botUuid: string | null }>(d: T) => ({
   ...d,
   secret: d.secret ? "[CONFIGURED]" : null,
@@ -61,13 +65,13 @@ export function deploymentRoutes(
      * halt has to let the request continue, and continuing means a real query
      * whose connection another test file's teardown can close underneath it.
      */
-    getDeployment?: typeof deploymentRepo.getDeployment;
+    getDeployment?: (id: string) => Promise<DeploymentRow | null>;
     /** X-03: the step-up check for activating a live-delivery automation. */
     stepUp?: ActivationStepUp;
   } = {}
 ) {
   return async function (app: FastifyInstance): Promise<void> {
-    const runner = { activate: (id: string) => getRunner().activate(id), deactivate: (id: string) => getRunner().deactivate(id) };
+    const runner = { deactivate: (id: string) => getRunner().deactivate(id) };
     const readRiskLimits = deps.riskLimits ?? liveSafety.getRiskLimits;
     const readDeployment = deps.getDeployment ?? deploymentRepo.getDeployment;
     const stepUp = deps.stepUp ?? realStepUp;
@@ -195,8 +199,10 @@ export function deploymentRoutes(
         return reply.code(409).send({ code: "deployment_linked_to_bot",
           error: "This deployment carries a Bot's webhook secret. Enter the new destination's own secret to change where it sends (that unlinks it from the Bot)." });
       }
-      const updated = await deploymentRepo.updateDeployment(id, result.patch);
-      return updated ? publicDeployment(updated) : reply.code(404).send({ error: "deployment not found" });
+      const updated = await deploymentRepo.updateDeployment(id, result.patch, dep.revision);
+      return updated ? publicDeployment(updated) : reply.code(409).send({
+        code: "deployment_changed", error: "This automation changed while you were editing it. Reopen it before saving again.",
+      });
     });
 
     app.post("/api/deployments/:id/activate", async (req, reply) => {
@@ -207,10 +213,17 @@ export function deploymentRoutes(
       // on a command that cannot run.
       const strategy = await strategyRepo.getStrategyById(dep.strategyId);
       if (!canAutomate(strategy?.key)) return notAutomatable(reply, strategy?.key ?? null);
+      const { acknowledgedRevision } = (req.body ?? {}) as { acknowledgedRevision?: unknown };
+      if (typeof acknowledgedRevision !== "string" || acknowledgedRevision.length === 0) {
+        return reply.code(400).send({ code: "activation_acknowledgement_required",
+          error: "Review and acknowledge the current automation settings before starting it." });
+      }
+      if (acknowledgedRevision !== dep.revision || dep.status === "active") return deploymentChanged(reply);
       try {
-        // X-03: real orders need step-up; paper and log-only do not.
+        // Step-up and runner loading are both tied to the acknowledged snapshot.
         if (deliversLiveOrders(dep.delivery)) await stepUp(req, reply);
-        await runner.activate(id);
+        const updated = await getRunner().activate(dep);
+        return updated ? publicDeployment(updated) : deploymentChanged(reply);
       } catch (error) {
         if (error instanceof Refusal) {
           return reply.code(error.status).send({ code: error.code, error: error.message, ...error.extra });
@@ -218,8 +231,6 @@ export function deploymentRoutes(
         if (error instanceof StrategyNotAutomatableError) return notAutomatable(reply, error.strategyKey);
         throw error;
       }
-      const updated = await deploymentRepo.getDeployment(id);
-      return updated ? publicDeployment(updated) : null;
     });
 
     app.post("/api/deployments/:id/pause", async (req, reply) => {

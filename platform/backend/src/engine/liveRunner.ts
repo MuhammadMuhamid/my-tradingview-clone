@@ -355,26 +355,21 @@ export class LiveRunner {
     }
   }
 
-  /**
-   * X-01: load FIRST, write `active` second. Loading only reads (strategy,
-   * params, symbol filters, feeds), so a strategy the runner cannot run, bad
-   * params or a symbol without a tick size now fail with the row untouched —
-   * it used to be marked active and then fail, leaving an "active" automation
-   * nothing ran. The one write is the status; if installing after it fails,
-   * the previous status is put back.
-   */
-  async activate(deploymentId: string): Promise<void> {
-    const dep = await deploymentRepo.getDeployment(deploymentId);
-    if (!dep) throw new Error("deployment not found");
+  /** Load the acknowledged snapshot, then atomically activate only that row version. */
+  async activate(dep: deploymentRepo.VersionedDeployment): Promise<deploymentRepo.VersionedDeployment | null> {
+    if (dep.status === "active") return null;
     const loaded = await this.loadDeployment(dep);
-    const updated = await deploymentRepo.setDeploymentStatus(deploymentId, "active");
+    const updated = await deploymentRepo.setDeploymentStatus(dep.id, "active", dep.revision);
+    if (!updated) return null;
     try {
-      this.installDeployment({ ...loaded, row: updated ?? dep });
+      this.installDeployment({ ...loaded, row: updated });
     } catch (err) {
-      this.removeDeployment(deploymentId);
-      await deploymentRepo.setDeploymentStatus(deploymentId, dep.status);
+      this.removeDeployment(dep.id);
+      // Don't overwrite a newer pause/edit/activation while rolling back this one.
+      await deploymentRepo.setDeploymentStatus(dep.id, dep.status, updated.revision);
       throw err;
     }
+    return updated;
   }
 
   async deactivate(deploymentId: string): Promise<void> {
