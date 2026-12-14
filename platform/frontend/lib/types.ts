@@ -452,6 +452,8 @@ export type DeploymentStatus = "active" | "paused" | "stopped";
 
 export interface Deployment {
   id: string;
+  /** Opaque server snapshot; send unchanged when acknowledging activation. */
+  revision: string;
   strategyId: number;
   configId: string | null;
   symbol: string;

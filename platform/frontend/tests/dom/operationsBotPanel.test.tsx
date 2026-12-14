@@ -14,7 +14,7 @@ import { AppRoute } from "./harness/routing";
 import OperationsPage from "@/app/operations/page";
 import { resetSessionForTests } from "@/lib/session";
 import type { BotControlPanel, OpsStatus, OpsStatusBotControl } from "@/lib/api";
-import { HALT_SCOPE_TEXT } from "@/components/bot/botCopy";
+import { BOT_HALT_BLOCKS, HALT_SCOPE_TEXT, PLATFORM_HALT_BLOCKS } from "@/components/bot/botCopy";
 import { account, panel } from "./botFixtures";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
@@ -82,4 +82,19 @@ test("a configured channel with the Bot down is unreachable, not 'not configured
   assert.ok(text.includes("Unreachable"));
   assert.ok(text.includes("Set up"), "the channel is set up; the Bot did not answer");
   assert.ok(text.includes("Unknown (status not read)"), "could not read is not off");
+});
+
+test("SAFE-01 X-12 each halt states its own scope beside it, and the two pages link to each other", async () => {
+  const card = await show(ops(panel({}, { halted: false, dryRun: true })));
+  const bot = card.querySelector('[data-halt-scope="bot"]') as HTMLElement;
+  assert.ok(bot, "the Bot card does not say what the Bot halt stops");
+  assert.ok((bot.textContent ?? "").includes(BOT_HALT_BLOCKS));
+  assert.equal(within(bot).getByRole("link", { name: "Bot page" }).getAttribute("href"), "/bot");
+
+  const halt = screen.getByRole("button", { name: "Halt all trading" });
+  const platform = document.querySelector('[data-halt-scope="platform"]') as HTMLElement;
+  assert.ok(platform, "the Platform halt button has no scope sentence");
+  assert.equal(platform.parentElement, halt.parentElement, "the scope sentence must sit beside the button");
+  assert.ok((platform.textContent ?? "").includes(PLATFORM_HALT_BLOCKS));
+  assert.equal(within(platform).getByRole("link", { name: "Bot page" }).getAttribute("href"), "/bot");
 });

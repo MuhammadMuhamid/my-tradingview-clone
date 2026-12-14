@@ -1,15 +1,20 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
 import { type Resolution } from "@/lib/resolution";
 import { Modal } from "@/components/Modal";
 import { Button, FIELD } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, automationApi } from "@/lib/api";
 import { deliversLiveOrders } from "@/lib/types";
 import type { DeliveryMode, Strategy, StrategyParams } from "@/lib/types";
 import { defaultParamsFor } from "@/lib/paramSchema";
 import { displayTicker } from "@/lib/instrument";
-import { describeAction, type FailureCopy } from "@/lib/errorCopy";
+import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
+import { activationAcknowledgement } from "@/lib/deploymentConsent";
+import { isActivationConflict, useActivation, type ActivationOutcome } from "@/components/DeploymentStatus";
+
+/** X-01: the visible reason a strategy is not offered here. */
+export const RESEARCH_ONLY_REASON = "Research only — can be backtested, not automated";
 
 /**
  * Start automated trading on a strategy.
@@ -47,43 +52,96 @@ export function AlertModal({
   const [err, setErr] = useState<FailureCopy | null>(null);
   const [conditionKey, setConditionKey] = useState(strategy?.key ?? "ma_rr_v9");
   /**
-   * Explicit consent to live order placement.
-   *
-   * Deliberately not remembered between openings: this dialog activates the
-   * deployment on Create, so every activation is its own decision.
+   * SAFE-01 X-01: the strategies the live runner can run, as the server says
+   * (derived from the runner's own map). Until it answers nothing can start;
+   * the research strategies are named below the list with the reason.
    */
-  const [acknowledged, setAcknowledged] = useState(false);
-
-  // Reopening, or changing what the consent is FOR, clears it. A checkbox left
-  // ticked from a dry run must not carry over into a live one.
-  useEffect(() => { setAcknowledged(false); }, [open, delivery, buyQuoteQty]);
-
+  const [automatable, setAutomatable] = useState<string[] | null>(null);
+  const [listFailed, setListFailed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setListFailed(false);
+    automationApi.automatableStrategies()
+      .then((r) => { if (!cancelled) setAutomatable(r.keys); })
+      .catch(() => { if (!cancelled) setListFailed(true); });
+    return () => { cancelled = true; };
+  }, [open]);
+  const offered = useMemo(() => automatable === null ? [] : strategies.filter((s) => automatable.includes(s.key)),
+    [automatable, strategies]);
+  const researchOnly = automatable === null ? [] : strategies.filter((s) => !automatable.includes(s.key));
+  // The chart's strategy when it can be automated, else the first that can.
+  useEffect(() => {
+    if (automatable === null || offered.some((s) => s.key === conditionKey)) return;
+    const preferred = offered.find((s) => s.key === strategy?.key) ?? offered[0];
+    if (preferred) setConditionKey(preferred.key);
+  }, [automatable, offered, conditionKey, strategy?.key]);
+  const selected = offered.find((s) => s.key === conditionKey) ?? null;
   const deploymentTimeframe = storedIntervalFor(timeframe);
   const deploymentNotice = nativeOnlyNotice(timeframe, "a deployment");
+  const draft = selected && deploymentTimeframe !== null ? {
+    strategyKey: selected.key,
+    symbol,
+    timeframe: deploymentTimeframe,
+    params: selected.key === strategy?.key ? params : defaultParamsFor(selected.key),
+    delivery,
+    webhookUrl: deliversLiveOrders(delivery) ? webhookUrl || undefined : undefined,
+    secret: deliversLiveOrders(delivery) ? secret || undefined : undefined,
+    botUuid: delivery === "3commas" ? botUuid || undefined : undefined,
+    buyQuoteQty,
+  } : null;
+  const draftKey = draft && JSON.stringify(draft);
+  const [acknowledgedDraft, setAcknowledgedDraft] = useState<string | null>(null);
+  const acknowledged = draftKey !== null && draftKey === acknowledgedDraft;
+  const [reviewSaved, setReviewSaved] = useState(false);
+  // A retry can use only the original creation receipt for this exact draft.
+  const created = useRef<{ id: string; revision: string; name: string; draftKey: string } | null>(null);
+  useEffect(() => { setAcknowledgedDraft(null); }, [draftKey]);
+  useEffect(() => {
+    setAcknowledgedDraft(null);
+    setReviewSaved(false);
+    created.current = null;
+  }, [open]);
+  const requireSavedReview = useCallback(() => {
+    setAcknowledgedDraft(null);
+    setReviewSaved(true);
+    setErr(said("Not started. Open Automations to review the saved settings and confirm them again."));
+  }, []);
+  const onActivation = useCallback((outcome: ActivationOutcome) => {
+    const saved = created.current;
+    if (outcome.kind === "activated") {
+      created.current = null;
+      if (saved) onCreated(saved.name);
+      onClose();
+    } else if (outcome.kind === "cancelled") {
+      setAcknowledgedDraft(null);
+      setErr(said("Saved but not started: it is paused under Automations. Acknowledge the settings and press Start trading to try again."));
+    } else if (isActivationConflict(outcome.error)) {
+      requireSavedReview();
+    } else {
+      setAcknowledgedDraft(null);
+      setErr(describeAction(outcome.error, "start it. It was saved under Automations"));
+    }
+  }, [onCreated, onClose, requireSavedReview]);
+  const activation = useActivation(onActivation);
 
   const create = async () => {
-    const selected = strategies.find((s) => s.key === conditionKey) ?? strategy;
-    if (!selected || deploymentTimeframe === null) return;
+    if (!selected || !draft || !draftKey || !acknowledged || busy || reviewSaved) return;
     setBusy(true);
     setErr(null);
     try {
-      const dep = await api.createDeployment({
-        strategyKey: selected.key,
-        symbol,
-        // A deployment runs the live engine on a stored series, so a derived
-        // chart resolution cannot be deployed. `create` is unreachable in that
-        // state — the dialog says so and its button is disabled — and this
-        // narrowing is what makes that structural rather than a convention.
-        timeframe: deploymentTimeframe,
-        params: selected.key === strategy?.key ? params : defaultParamsFor(selected.key), delivery,
-        webhookUrl: deliversLiveOrders(delivery) ? webhookUrl || undefined : undefined,
-        secret: deliversLiveOrders(delivery) ? secret || undefined : undefined,
-        botUuid: delivery === "3commas" ? botUuid || undefined : undefined,
-        buyQuoteQty,
-      });
-      await api.activateDeployment(dep.id);
-      onCreated(selected.name);
-      onClose();
+      if (created.current?.draftKey === draftKey) { await activation.start(created.current); return; }
+      const dep = await api.createDeployment(draft);
+      // Never start if the saved summary differs from the form the user checked.
+      if (!dep.revision || dep.status !== "paused" || dep.strategyId !== selected.id
+        || dep.symbol !== draft.symbol.toUpperCase() || dep.timeframe !== draft.timeframe
+        || dep.delivery !== draft.delivery || dep.buyQuoteQty !== draft.buyQuoteQty) {
+        requireSavedReview();
+        return;
+      }
+      const saved = { id: dep.id, revision: dep.revision, name: selected.name, draftKey };
+      created.current = saved;
+      await activation.start(saved);
     } catch (e) {
       setErr(describeAction(e, "arm the alert"));
     } finally {
@@ -94,12 +152,13 @@ export function AlertModal({
   const box = `w-full ${FIELD}`;
 
   return (
-    <Modal open={open} onClose={onClose}
+    <>
+    <Modal open={open && !activation.confirming} onClose={onClose}
       title={<>Automate trading on {displayTicker(symbol)}</>}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="contrast" onClick={create} disabled={busy || !strategy || !acknowledged}>
+          <Button variant="contrast" onClick={create} disabled={busy || reviewSaved || !acknowledged}>
             {busy ? "Starting…" : "Start trading"}
           </Button>
         </>
@@ -113,10 +172,25 @@ export function AlertModal({
         </div>
 
         <Row label="Condition">
-          <select value={conditionKey} onChange={(e) => setConditionKey(e.target.value)} className={box}>
-            {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+          <select value={selected ? conditionKey : ""} onChange={(e) => setConditionKey(e.target.value)} className={box}
+            aria-label="Strategy to automate" disabled={automatable === null}
+            data-help="Only strategies the live runner can run are listed. The others can be backtested but not automated.">
+            {automatable === null && <option value="">{listFailed ? "Could not check" : "Checking…"}</option>}
+            {offered.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
           </select>
+          {listFailed && (
+            <p role="alert" className="col-start-2 mt-1 text-[11px] text-down">
+              Could not check which strategies can be automated, so nothing can start. Close and try again.
+            </p>
+          )}
         </Row>
+        {researchOnly.length > 0 && (
+          <Row label="">
+            <p className="text-[11px] text-ink-faint" data-research-only>
+              {RESEARCH_ONLY_REASON}: {researchOnly.map((s) => s.name).join(", ")}.
+            </p>
+          </Row>
+        )}
         <Row label="">
           <div className={`${box} bg-surface-2/60 text-ink-muted`}>Order fills only (buy / sell signals on bar close)</div>
         </Row>
@@ -168,20 +242,21 @@ export function AlertModal({
           <input
             type="checkbox"
             checked={acknowledged}
-            onChange={(e) => setAcknowledged(e.target.checked)}
+            disabled={reviewSaved}
+            onChange={(e) => setAcknowledgedDraft(e.target.checked ? draftKey : null)}
             className="mt-0.5 h-4 w-4 shrink-0 accent-warn"
           />
+          {/* X-03: the same acknowledgement as /trading, word for word. */}
           <span>
-            {delivery === "off"
-              ? "I understand this starts the strategy. Delivery is off, so signals are logged and no orders are sent."
-              : delivery === "paper"
-                ? `I understand this starts the strategy in PAPER mode: fills are simulated at ${buyQuoteQty} USDT with the live 0.1 % per-side cost model, and no order is sent anywhere.`
-                : `I understand this starts trading immediately and sends real ${buyQuoteQty} USDT buy orders to my bot.`}
+            {activationAcknowledgement({ symbol: displayTicker(symbol), timeframe: deploymentTimeframe ?? timeframe,
+              delivery, buyQuoteQty })}
           </span>
         </label>
         {err && <p className="text-sm text-down" role="alert" title={err.detail || undefined}>{err.headline}</p>}
       </div>
     </Modal>
+    {activation.dialog}
+    </>
   );
 }
 

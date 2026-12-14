@@ -5,6 +5,7 @@
 import type { StrategyParams } from "../../../types/strategy";
 import type { Interval } from "../../../types/market";
 
+export const ENTRY_MODES = ["confirmed", "early"] as const;
 export const ENTRY_TYPES = ["msb", "sr", "support"] as const;
 export const TP_MODES = ["pct", "pivot", "nearest"] as const;
 export const SL_MODES = ["vwap", "ema50", "lower", "pivot", "swing", "msb_atr", "atr", "support", "support_atr"] as const;
@@ -89,7 +90,7 @@ export function resolveParams(raw: StrategyParams): MsbSrParams {
     out[key] = typeof def === "number" ? num(v, def) : typeof def === "boolean" ? bool(v, def) : String(v);
   }
   const p = out as unknown as MsbSrParams;
-  oneOf("entry_mode", p.entry_mode, ["confirmed", "early"]);
+  oneOf("entry_mode", p.entry_mode, ENTRY_MODES);
   oneOf("entry_type", p.entry_type, ENTRY_TYPES);
   oneOf("tp_mode", p.tp_mode, TP_MODES);
   oneOf("sl_mode", p.sl_mode, SL_MODES);

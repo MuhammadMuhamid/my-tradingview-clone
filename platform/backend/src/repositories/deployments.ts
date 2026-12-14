@@ -6,7 +6,14 @@ import {
 } from "../types/deployments";
 import { decryptSecret, encryptSecret } from "../security/secrets";
 
+// An opaque row-version token, not a millisecond timestamp (which can collide).
+// Include the tuple ID so even repeated writes within one transaction differ.
+// Any writer, including Bot credential changes, invalidates a stale snapshot.
+const REVISION = "(xmin::text || ':' || ctid::text)";
+export type VersionedDeployment = DeploymentRow & { revision: string };
+
 interface DbDeployment {
+  revision: string;
   id: string;
   strategy_id: number;
   config_id: string | null;
@@ -26,9 +33,10 @@ interface DbDeployment {
   updated_at: Date;
 }
 
-function toRow(r: DbDeployment): DeploymentRow {
+function toRow(r: DbDeployment): VersionedDeployment {
   return {
     id: r.id,
+    revision: r.revision,
     strategyId: r.strategy_id,
     configId: r.config_id,
     symbol: r.symbol,
@@ -59,13 +67,13 @@ export async function createDeployment(input: {
   secret?: string;
   botUuid?: string;
   buyQuoteQty?: number;
-}): Promise<DeploymentRow> {
+}): Promise<VersionedDeployment> {
   const { rows } = await query<DbDeployment>(
     `INSERT INTO deployments
        (strategy_id, config_id, symbol, timeframe, params, delivery,
         webhook_url, secret, bot_uuid, buy_quote_qty, runtime_state, status)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'paused')
-     RETURNING *`,
+     RETURNING *, ${REVISION} AS revision`,
     [
       input.strategyId, input.configId ?? null, input.symbol, input.timeframe,
       JSON.stringify(input.params), input.delivery,
@@ -77,24 +85,27 @@ export async function createDeployment(input: {
   return toRow(rows[0]!);
 }
 
-export async function listDeployments(status?: DeploymentStatus): Promise<DeploymentRow[]> {
+export async function listDeployments(status?: DeploymentStatus): Promise<VersionedDeployment[]> {
   const { rows } = status
-    ? await query<DbDeployment>("SELECT * FROM deployments WHERE status = $1 ORDER BY created_at DESC", [status])
-    : await query<DbDeployment>("SELECT * FROM deployments ORDER BY created_at DESC");
+    ? await query<DbDeployment>(`SELECT *, ${REVISION} AS revision FROM deployments WHERE status = $1 ORDER BY created_at DESC`, [status])
+    : await query<DbDeployment>(`SELECT *, ${REVISION} AS revision FROM deployments ORDER BY created_at DESC`);
   return rows.map(toRow);
 }
 
-export async function getDeployment(id: string): Promise<DeploymentRow | null> {
-  const { rows } = await query<DbDeployment>("SELECT * FROM deployments WHERE id = $1", [id]);
+export async function getDeployment(id: string): Promise<VersionedDeployment | null> {
+  const { rows } = await query<DbDeployment>(`SELECT *, ${REVISION} AS revision FROM deployments WHERE id = $1`, [id]);
   return rows[0] ? toRow(rows[0]) : null;
 }
 
 export async function setDeploymentStatus(
-  id: string, status: DeploymentStatus
-): Promise<DeploymentRow | null> {
+  id: string, ...[status, expectedRevision]:
+    [status: "active", expectedRevision: string] | [status: Exclude<DeploymentStatus, "active">, expectedRevision?: string]
+): Promise<VersionedDeployment | null> {
   const { rows } = await query<DbDeployment>(
-    "UPDATE deployments SET status = $2, updated_at = now() WHERE id = $1 RETURNING *",
-    [id, status]
+    `UPDATE deployments SET status = $2, updated_at = now() WHERE id = $1
+     ${expectedRevision === undefined ? "" : `AND ${REVISION} = $3`}
+     RETURNING *, ${REVISION} AS revision`,
+    expectedRevision === undefined ? [id, status] : [id, status, expectedRevision]
   );
   return rows[0] ? toRow(rows[0]) : null;
 }
@@ -202,10 +213,11 @@ export async function updateDeployment(
     secret?: string;
     botUuid?: string;
     buyQuoteQty?: number;
-  }
-): Promise<DeploymentRow | null> {
+  },
+  expectedRevision: string,
+): Promise<VersionedDeployment | null> {
   const sets: string[] = [];
-  const params: unknown[] = [id];
+  const params: unknown[] = [id, expectedRevision];
   const push = (col: string, v: unknown) => {
     params.push(v);
     sets.push(`${col} = $${params.length}`);
@@ -219,11 +231,14 @@ export async function updateDeployment(
   }
   if (patch.botUuid !== undefined) push("bot_uuid", encryptSecret(patch.botUuid));
   if (patch.buyQuoteQty !== undefined) push("buy_quote_qty", patch.buyQuoteQty);
-  if (sets.length === 0) return getDeployment(id);
+  if (sets.length === 0) {
+    const current = await getDeployment(id);
+    return current?.revision === expectedRevision ? current : null;
+  }
 
   const { rows } = await query<DbDeployment>(
     `UPDATE deployments SET ${sets.join(", ")}, updated_at = now()
-     WHERE id = $1 RETURNING *`,
+     WHERE id = $1 AND ${REVISION} = $2 RETURNING *, ${REVISION} AS revision`,
     params
   );
   return rows[0] ? toRow(rows[0]) : null;
