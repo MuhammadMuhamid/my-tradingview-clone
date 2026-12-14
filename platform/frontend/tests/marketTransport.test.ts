@@ -21,6 +21,7 @@ import {
   type StreamScheduler, type StreamSocket, type StreamState, type StreamTransport,
 } from "../lib/marketStream";
 import { MarketFeedRegistry } from "../lib/marketFeed";
+import { BINANCE_SPOT_STREAM_ORIGIN, serverBinanceStreamOrigins } from "../lib/marketStream";
 import { bookQuoteStreamKey } from "../lib/useBookQuote";
 import fs from "node:fs";
 import path from "node:path";
@@ -80,7 +81,9 @@ function fakeScheduler(): StreamScheduler & { advance: (ms: number) => void; pen
 function registry() {
   const transport = fakeTransport();
   const scheduler = fakeScheduler();
-  const streams = new MarketStreamRegistry({ transport, scheduler });
+  // The generic multi-origin ladder, exercised with two candidates. The app's
+  // own Binance registry is single-origin (see the F1 tests below).
+  const streams = new MarketStreamRegistry({ transport, scheduler, origins: [MIRROR, NORMAL] });
   return { transport, scheduler, streams };
 }
 
@@ -106,7 +109,7 @@ function refuse(socket: FakeSocket): void {
   socket.handlers.onClose();
 }
 
-test("the origin list is the market-data endpoint first, the normal host second", () => {
+test("the permitted Binance origin set (for the CSP) and the stream path helpers", () => {
   assert.deepEqual([...MARKET_STREAM_ORIGINS], [MIRROR, NORMAL]);
   assert.equal(streamUrl(MIRROR, singleStreamPath(klineStreamName("BTCUSDT", "1m"))),
     `${MIRROR}/ws/btcusdt@kline_1m`);
@@ -198,7 +201,7 @@ test("WHEN EVERY ORIGIN REFUSES, THE STATE SAYS SO AND RETRIES ON THE LADDER", (
   assert.deepEqual(state.refused, [MIRROR, NORMAL]);
   assert.equal(state.everLive, false);
   const words = describeStreamState(state);
-  assert.equal(words.label, "live stream unavailable — history still updates");
+  assert.equal(words.label, "Not available from this location");
   assert.match(words.detail, /data-stream\.binance\.vision, stream\.binance\.com:9443/);
   assert.match(words.detail, /history keeps loading/i);
   assert.match(words.detail, /not streaming/);
@@ -514,4 +517,67 @@ test("IO-A9 — a handshake that IS answered is left alone", () => {
   assert.equal(transport.sockets.length, 1,
     "an open socket inside its silence budget was given up on");
   release();
+});
+
+// ── F1 (RUN-01): the browser's Binance origin is the server's choice, alone ──
+
+test("F1: by default the browser opens only the official host, and a refusal never falls back to the mirror", () => {
+  const transport = fakeTransport();
+  const scheduler = fakeScheduler();
+  const streams = new MarketStreamRegistry({ transport, scheduler });
+  assert.equal(BINANCE_SPOT_STREAM_ORIGIN, NORMAL);
+  streams.subscribe("k", "/ws/btcusdt@kline_1m", {});
+  assert.equal(transport.sockets[0]!.url, `${NORMAL}/ws/btcusdt@kline_1m`);
+  refuse(transport.sockets[0]!);
+  const words = describeStreamState(streams.stateOf("k"));
+  assert.equal(words.label, "Not available from this location");
+  assert.match(words.detail, /stream\.binance\.com:9443/);
+  assert.match(words.detail, /No other host is tried/);
+  for (let i = 0; i < 4; i += 1) {
+    scheduler.advance(31_000);
+    refuse(transport.sockets.at(-1)!);
+  }
+  assert.ok(transport.sockets.length > 1, "it keeps retrying");
+  assert.ok(transport.sockets.every((socket) => socket.url.startsWith(NORMAL)), "the mirror is never tried");
+  streams.closeAll();
+});
+
+test("F1: the server's descriptor decides; streams wait for it, and the mirror is used only when it says so", async () => {
+  const transport = fakeTransport();
+  let answer: (origins: readonly string[] | null) => void = () => {};
+  const streams = new MarketStreamRegistry({ transport, scheduler: fakeScheduler(),
+    resolveOrigins: () => new Promise((resolve) => { answer = resolve; }) });
+  const states: StreamState[] = [];
+  streams.subscribe("k", "/ws/btcusdt@kline_1m", { onState: (s) => states.push(s) });
+  assert.equal(transport.sockets.length, 0, "no socket before the server's choice is known");
+  assert.equal(states[0]!.status, "connecting");
+  answer([MIRROR]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(transport.sockets[0]!.url, `${MIRROR}/ws/btcusdt@kline_1m`, "the operator selected the mirror");
+  streams.subscribe("b", "/ws/btcusdt@bookTicker", {});
+  assert.equal(transport.sockets[1]!.url, `${MIRROR}/ws/btcusdt@bookTicker`, "later streams use it directly");
+  // A provider stream with its own descriptor origins never waits.
+  streams.subscribe("c", "", {}, { origins: ["wss://ws-feed.exchange.coinbase.com"] });
+  assert.equal(transport.sockets[2]!.url, "wss://ws-feed.exchange.coinbase.com");
+  streams.closeAll();
+
+  const failing = new MarketStreamRegistry({ transport, scheduler: fakeScheduler(),
+    resolveOrigins: () => Promise.reject(new Error("offline")) });
+  failing.subscribe("k", "/ws/ethusdt@kline_1m", {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(transport.sockets.at(-1)!.url, `${NORMAL}/ws/ethusdt@kline_1m`, "an unreadable choice keeps the official host");
+  failing.closeAll();
+});
+
+test("F1: the server's origin is read from the existing stream descriptor and must be a permitted origin", async () => {
+  const urls: string[] = [];
+  const answering = (body: unknown, ok = true) => (async (url: string | URL | Request) => {
+    urls.push(String(url));
+    return { ok, json: async () => body } as Response;
+  }) as typeof fetch;
+  assert.deepEqual(await serverBinanceStreamOrigins(answering({ request: { origins: [MIRROR] } })), [MIRROR]);
+  assert.match(urls[0]!, /^\/api\/market\/v1\/stream\/instrument%3Av1%3ABINANCE%3Aspot%3ABTC%3AUSDT%3AUSDT%3Aspot\?kind=ticker$/);
+  assert.deepEqual(await serverBinanceStreamOrigins(answering({ request: { origins: [NORMAL] } })), [NORMAL]);
+  assert.equal(await serverBinanceStreamOrigins(answering({ request: { origins: ["wss://evil.example"] } })), null);
+  assert.equal(await serverBinanceStreamOrigins(answering({}, false)), null);
 });

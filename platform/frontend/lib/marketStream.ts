@@ -48,13 +48,44 @@
  */
 
 /**
- * Supported public market-data websocket origins, in the order they are
- * tried. Both must appear in the CSP `connect-src`.
+ * Every Binance Spot stream origin the browser is PERMITTED to open — the set
+ * the CSP `connect-src` must name. Not a list that is tried in order.
+ *
+ * F1 (RUN-01): the browser used to try the `binance.vision` mirror first,
+ * whatever the server's Binance host was set to, and fell back between the
+ * two on its own. It now opens exactly ONE origin: the one the server's stream
+ * descriptor names (`GET /api/market/v1/stream/…`, which follows the
+ * operator's BINANCE_MARKET_DATA_BASE_URL). Official by default; the mirror
+ * only when the operator selected it. A refused handshake is reported as
+ * "Not available from this location" and never retried on the other host.
  */
 export const MARKET_STREAM_ORIGINS: readonly string[] = [
   "wss://data-stream.binance.vision",
   "wss://stream.binance.com:9443",
 ];
+
+/** The official Binance Spot stream host: the default until the server says otherwise. */
+export const BINANCE_SPOT_STREAM_ORIGIN = "wss://stream.binance.com:9443";
+/** Binance's market-data-only mirror: used only when the server's host choice is the mirror. */
+export const BINANCE_VISION_STREAM_ORIGIN = "wss://data-stream.binance.vision";
+
+/** A canonical Binance Spot instrument whose stream descriptor carries the server's origin choice. */
+const BINANCE_REFERENCE_INSTRUMENT = "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot";
+
+/**
+ * The server's Binance Spot stream origin, from the existing stream
+ * descriptor — the single source of the host choice. `null` when it cannot
+ * be read, in which case the official default stands.
+ */
+export async function serverBinanceStreamOrigins(fetcher: typeof fetch = fetch): Promise<readonly string[] | null> {
+  const response = await fetcher(
+    `/api/market/v1/stream/${encodeURIComponent(BINANCE_REFERENCE_INSTRUMENT)}?kind=ticker`,
+    { credentials: "same-origin", signal: AbortSignal.timeout(8_000) });
+  if (!response.ok) return null;
+  const body = await response.json() as { request?: { origins?: unknown } };
+  const origins = Array.isArray(body.request?.origins) ? body.request!.origins.map(String) : [];
+  return origins.length > 0 && origins.every((origin) => MARKET_STREAM_ORIGINS.includes(origin)) ? origins : null;
+}
 
 /** How long a stream may be silent before it is treated as dead and reopened. */
 export const STREAM_SILENCE_TIMEOUT_MS = 45_000;
@@ -117,6 +148,8 @@ export interface StreamState {
   everLive: boolean;
   /** Origins whose handshake was refused since the stream was last live. */
   refused: readonly string[];
+  /** How many origins this stream may use (1 for Binance: the server's choice). */
+  candidates?: number;
 }
 
 export interface StreamListener {
@@ -237,12 +270,21 @@ interface StreamEntry {
   watchdog: unknown;
   releaseTimer: unknown;
   closed: boolean;
+  /** Waiting for the server to say which origin the default streams use. */
+  awaitingOrigins: boolean;
 }
 
 export interface MarketStreamRegistryOptions {
   transport?: StreamTransport;
   scheduler?: StreamScheduler;
+  /** Default origins. Absent: the official Binance Spot stream host only. */
   origins?: readonly string[];
+  /**
+   * Where the default origins really come from (the server's host choice).
+   * Asked once, lazily, on the first default-origin subscription; streams
+   * wait for the answer before opening. A failure keeps `origins`.
+   */
+  resolveOrigins?: () => Promise<readonly string[] | null>;
 }
 
 export interface StreamConnection {
@@ -254,7 +296,10 @@ export class MarketStreamRegistry {
   private readonly entries = new Map<string, StreamEntry>();
   private readonly transport: StreamTransport;
   private readonly schedule: StreamScheduler;
-  private readonly origins: readonly string[];
+  private origins: readonly string[];
+  private resolveOrigins: (() => Promise<readonly string[] | null>) | null;
+  /** Pending server answer for the default origins; streams on them wait for it. */
+  private originsPending: Promise<void> | null = null;
   private readonly observers = new Set<() => void>();
   /**
    * The origin most recently proven to deliver frames. A new subscription
@@ -268,9 +313,10 @@ export class MarketStreamRegistry {
   constructor(options: MarketStreamRegistryOptions = {}) {
     this.transport = options.transport ?? browserStreamTransport;
     this.schedule = options.scheduler ?? realScheduler;
-    const origins = options.origins ?? MARKET_STREAM_ORIGINS;
+    const origins = options.origins ?? [BINANCE_SPOT_STREAM_ORIGIN];
     if (origins.length === 0) throw new Error("MarketStreamRegistry needs at least one origin");
     this.origins = origins;
+    this.resolveOrigins = options.resolveOrigins ?? null;
   }
 
   /** Distinct upstream sockets currently held (open, reconnecting or lingering). */
@@ -341,10 +387,11 @@ export class MarketStreamRegistry {
         attempt: 0, everLive: false, refused: [],
         opened: false, connectStartedAt: 0, lastMessageAt: 0,
         reconnectTimer: null, watchdog: null,
-        releaseTimer: null, closed: false,
+        releaseTimer: null, closed: false, awaitingOrigins: false,
       };
       this.entries.set(key, entry);
-      this.connect(entry);
+      // A default-origin stream waits for the server's host choice (F1).
+      if (!(entry.usesDefaultOrigins && this.awaitDefaultOrigins(entry))) this.connect(entry);
       this.startWatchdog(entry);
     }
     if (entry.releaseTimer !== null) {
@@ -371,6 +418,36 @@ export class MarketStreamRegistry {
         if (current.listeners.size === 0) this.teardown(current);
       }, RELEASE_GRACE_MS);
     };
+  }
+
+  /**
+   * Hold `entry` until the server's origin choice is known. True when it is
+   * being held (it connects once the answer, or a failure, arrives).
+   */
+  private awaitDefaultOrigins(entry: StreamEntry): boolean {
+    if (this.resolveOrigins) {
+      const resolve = this.resolveOrigins;
+      this.resolveOrigins = null;
+      this.originsPending = resolve().then((origins) => {
+        if (origins && origins.length > 0 && origins.every((origin) => /^wss:\/\//.test(origin))) {
+          this.origins = origins;
+          this.preferredIndex = 0;
+        }
+      }, () => undefined).then(() => {
+        this.originsPending = null;
+        for (const waiting of this.entries.values()) {
+          if (!waiting.awaitingOrigins || waiting.closed) continue;
+          waiting.awaitingOrigins = false;
+          waiting.origins = this.origins;
+          waiting.originIndex = 0;
+          this.connect(waiting);
+        }
+      });
+    }
+    if (!this.originsPending) return false;
+    entry.awaitingOrigins = true;
+    entry.status = "connecting";
+    return true;
   }
 
   /** Close every stream. Called when the workspace unmounts. */
@@ -565,7 +642,7 @@ const IDLE_STATE: StreamState = {
 function snapshot(entry: StreamEntry): StreamState {
   return {
     status: entry.status, origin: entry.origin, attempt: entry.attempt,
-    everLive: entry.everLive, refused: entry.refused,
+    everLive: entry.everLive, refused: entry.refused, candidates: entry.origins.length,
   };
 }
 
@@ -582,7 +659,8 @@ function reportListenerError(error: unknown): void {
  */
 export function describeStreamState(state: StreamState): { label: string; detail: string } {
   const host = (origin: string): string => origin.replace(/^wss?:\/\//, "");
-  const everyOriginRefused = state.refused.length >= MARKET_STREAM_ORIGINS.length;
+  const everyOriginRefused = state.refused.length > 0 &&
+    state.refused.length >= (state.candidates ?? MARKET_STREAM_ORIGINS.length);
   switch (state.status) {
     case "idle":
       return { label: "not live", detail: "No live stream is attached." };
@@ -606,10 +684,11 @@ export function describeStreamState(state: StreamState): { label: string; detail
     case "reconnecting": {
       if (everyOriginRefused && !state.everLive) {
         return {
-          label: "live stream unavailable — history still updates",
-          detail: `Every market stream host refused the connection (${state.refused.map(host).join(", ")}). ` +
+          label: "Not available from this location",
+          detail: `The market stream host refused the connection (${state.refused.map(host).join(", ")}); ` +
+            "Binance answers HTTP 451 from some locations and networks. " +
             "Candle history keeps loading through this app's own server; prices on screen are not streaming. " +
-            "This usually means the network blocks Binance's stream hosts. Retrying.",
+            "No other host is tried: the browser uses only the host this server is configured for. Retrying.",
         };
       }
       if (state.refused.length > 0) {
@@ -638,7 +717,9 @@ export function describeStreamState(state: StreamState): { label: string; detail
  * The registry the application uses: one per tab, module scope, because the
  * chart, the watchlist and the order ticket are not in one provider tree.
  */
-export const marketStreams = new MarketStreamRegistry();
+export const marketStreams = new MarketStreamRegistry({
+  resolveOrigins: () => serverBinanceStreamOrigins(),
+});
 
 // ── Server-relayed live data (keyed providers: Alpaca IEX, OANDA practice) ──
 //
