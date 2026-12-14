@@ -1,0 +1,275 @@
+/*
+ * SHARIAH-01: the research journey on /shariah, as the owner meets it —
+ * ① choose assets ② export research files ③ import results ④ approve.
+ *
+ * The backend is the fixture server; what is pinned here is what the page
+ * shows and what it sends, never a classification it makes itself.
+ */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
+import { AppRoute } from "./harness/routing";
+import ShariahPage from "@/app/shariah/page";
+import { resetSessionForTests } from "@/lib/session";
+import type { ShariahCatalogAsset } from "@/lib/shariah";
+
+const BATCH = "SB-2026-12-14-01";
+
+function row(base: string, over: Partial<ShariahCatalogAsset> = {}): ShariahCatalogAsset {
+  return {
+    baseAsset: base, symbol: `${base}USDT`, listed: true, assetId: null, lifecycle: null, effectiveStatus: null,
+    binanceAvailable: null, lastResearchedAt: null, decisionAgeDays: null, dueForReReview: false, tracked: false,
+    openBatch: null, ...over,
+  };
+}
+
+/** 103 listed assets: 100 never researched, 3 already in the registry. */
+function catalogAssets(): ShariahCatalogAsset[] {
+  const out = Array.from({ length: 100 }, (_, i) => row(`T${String(i).padStart(3, "0")}`));
+  out.push(row("ZBTC", { assetId: "1", lifecycle: "SCREENED", effectiveStatus: "ELIGIBLE", binanceAvailable: true,
+    lastResearchedAt: "2026-09-01T00:00:00.000Z", tracked: true }));
+  out.push(row("ZETH", { assetId: "2", lifecycle: "STALE", effectiveStatus: "REVIEW", binanceAvailable: true, tracked: true }));
+  out.push(row("ZSOL", { assetId: "3", lifecycle: "SCREENED", effectiveStatus: "EXCLUDED", binanceAvailable: true,
+    dueForReReview: true }));
+  return out;
+}
+
+let assets: ShariahCatalogAsset[] = [];
+
+const VENUES = [
+  { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null },
+  { id: "kraken", label: "Kraken", supported: false, reason: "Not supported yet — classifications are researched per Binance listing" },
+  { id: "coinbase", label: "Coinbase", supported: false, reason: "Not supported yet — classifications are researched per Binance listing" },
+];
+
+function batchDetail(states: string[] = ["not_returned", "not_returned", "not_returned", "not_returned"]) {
+  return {
+    batchId: BATCH, createdAt: "2026-12-14T09:00:00.000Z", createdBy: "owner", status: "open",
+    policyVersion: "TS_SHARIAH_V1", assetCount: 100, fileCount: 4,
+    files: states.map((state, i) => ({
+      fileNo: i + 1, fileId: `${BATCH}-F${i + 1}`, fileName: `${BATCH}-F${i + 1}.json`, assetCount: 25,
+      sha256: "ab".repeat(32), state, returnedAt: state === "ready" ? "2026-12-14T10:00:00.000Z" : null,
+      approvedAt: null, lastAttemptAt: null, lastIssues: [], assets: [],
+    })),
+  };
+}
+
+function seed(withBatch = false): void {
+  assets = catalogAssets();
+  server.routes.set("GET /api/shariah/universe", () => ({
+    policyVersion: "TS_SHARIAH_V1", prohibitedCategories: [], reviewPolicy: { reviewMaxAgeDays: 365 },
+    counts: { total: 3, active: 3, eligible: 1, review: 1, excluded: 1, dueForReReview: 1 }, assets: [],
+  }));
+  server.routes.set("GET /api/shariah/snapshots", () => ({ snapshots: [] }));
+  server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1" }));
+  server.routes.set("GET /api/shariah/mode/history", () => ({ changes: [] }));
+  server.routes.set("GET /api/shariah/catalog", () => ({
+    policyVersion: "TS_SHARIAH_V1", venue: VENUES[0], venues: VENUES,
+    lastRefreshedAt: assets.length ? "2026-12-14T08:00:00.000Z" : null, assets,
+  }));
+  server.routes.set("GET /api/shariah/research-batches", () => ({ batches: withBatch ? [{
+    batchId: BATCH, createdAt: "2026-12-14T09:00:00.000Z", createdBy: "owner", status: "open",
+    assetCount: 100, fileCount: 4, counts: { outstanding: 100, returned: 0, approved: 0 },
+  }] : [] }));
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => batchDetail());
+}
+
+function me(role: "admin" | "user"): void {
+  server.routes.set("GET /api/auth/me", () => ({
+    authenticated: true, authEnabled: true,
+    user: { id: role === "admin" ? "00000000-0000-4000-8000-000000000001" : "22222222-2222-4222-8222-222222222222",
+      email: null, displayName: role, avatarUrl: null, onboarded: true, hasPassword: true,
+      passwordManagedByServer: false, googleLinked: false, createdAt: "2026-10-16T00:00:00.000Z", role },
+    providers: { google: false, signups: true },
+  }));
+}
+
+beforeEach(() => { resetBrowser(); resetSessionForTests(); seed(); me("admin"); });
+after(closeBrowser);
+
+async function mount(): Promise<void> {
+  render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
+  await settle(6);
+}
+
+const button = (name: string | RegExp) => screen.queryByRole("button", { name });
+
+test("the page opens on Research with the numbered steps; Approve is offered to an administrator", async () => {
+  await mount();
+  assert.equal(screen.getByRole("tab", { name: "Research" }).getAttribute("aria-selected"), "true");
+  const steps = within(screen.getByRole("list", { name: "Research steps" })).getAllByRole("listitem")
+    .map((li) => li.textContent?.replace(/^\d/, "").trim());
+  assert.deepEqual(steps, ["Choose assets", "Export research files", "Import results", "Approve"]);
+  // Status and screened assets stay one tab away.
+  assert.ok(screen.getByRole("tab", { name: "Status" }));
+  assert.ok(screen.getByRole("tab", { name: "Screened assets" }));
+});
+
+test("the exchange is Binance Spot USDT; other venues are visible, disabled, and say why", async () => {
+  await mount();
+  const select = screen.getByRole("combobox", { name: "Exchange" }) as HTMLSelectElement;
+  const options = [...select.options];
+  assert.equal(options[0]!.textContent, "Binance — Spot, USDT pairs");
+  assert.equal(options[0]!.disabled, false);
+  assert.ok(options.slice(1).every((o) => o.disabled));
+  assert.ok(screen.getByText(/Not supported yet — classifications are researched per Binance listing/));
+  assert.ok(screen.getByText(/not a methodology choice/));
+});
+
+test("an empty list says what to do, and a failed refresh says why where the button is", async () => {
+  seed();
+  assets = [];
+  server.routes.set("POST /api/shariah/catalog/refresh", () => new Response(JSON.stringify({
+    error: "Binance could not be reached, so the list was not changed (getaddrinfo ENOTFOUND). Check the server's internet connection, then select Refresh available assets again.",
+  }), { status: 502 }));
+  await mount();
+  assert.ok(screen.getByText("No assets yet. Select Refresh available assets to load the list from Binance."));
+  fireEvent.click(button("Refresh available assets")!);
+  await settle(4);
+  const alert = screen.getAllByRole("alert").find((a) => /not refreshed/.test(a.textContent ?? ""));
+  assert.ok(alert, "the refresh failure is visible text");
+  assert.match(alert!.textContent ?? "", /The list was not refreshed\. Binance could not be reached/);
+});
+
+test("choose 103 assets, see the exact split, and create one batch", async () => {
+  const sent: { body: Record<string, unknown> | null } = { body: null };
+  server.routes.set("POST /api/shariah/research-batches", (body) => {
+    sent.body = body as Record<string, unknown>;
+    return { batchId: BATCH, assetCount: 103, fileCount: 4, files: [], addedToRegistry: [] };
+  });
+  await mount();
+  // The table has a labelled Select column.
+  assert.ok(screen.getByRole("columnheader", { name: "Select" }));
+  assert.ok(button(/^Not yet researched 100$/), "the count is beside the selector");
+  assert.ok(button(/^Due for re-review 2$/), "an aged decision and a relisted asset");
+  fireEvent.click(button(/^Select all shown \(103\)$/)!);
+  await settle();
+  assert.match(document.body.textContent ?? "", /103 assets selected/);
+  assert.ok(screen.getByText("Split: 4 files — 26 · 26 · 26 · 25"));
+
+  // Maximum per file instead: 103 at most 25 is 5 balanced files.
+  fireEvent.click(screen.getByRole("radio", { name: "Maximum assets per file" }));
+  await settle();
+  assert.ok(screen.getByText("Split: 5 files — 21 · 21 · 21 · 20 · 20"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Maximum assets per file" }), { target: { value: "150" } });
+  await settle();
+  assert.ok(screen.getByText(/One file can hold at most 100 assets/));
+  fireEvent.change(screen.getByRole("textbox", { name: "Maximum assets per file" }), { target: { value: "25" } });
+  await settle();
+
+  server.routes.set("GET /api/shariah/research-batches", () => ({ batches: [{
+    batchId: BATCH, createdAt: "2026-12-14T09:00:00.000Z", createdBy: "owner", status: "open",
+    assetCount: 103, fileCount: 5, counts: { outstanding: 103, returned: 0, approved: 0 },
+  }] }));
+  fireEvent.click(button("Create research files")!);
+  await settle(6);
+  const posted = sent.body;
+  assert.ok(posted, "the batch was requested");
+  assert.equal((posted.baseAssets as string[]).length, 103);
+  assert.equal(posted.maxPerFile, 25);
+  assert.equal(posted.includeAlreadyOut, false);
+  assert.ok(button("Download all (ZIP)"), "the new batch is ready to download");
+  assert.ok(screen.getByText(/AI_RESEARCH_INSTRUCTIONS\.md/));
+  // The selection was cleared once the files existed.
+  assert.doesNotMatch(document.body.textContent ?? "", /103 assets selected/);
+});
+
+test("selected assets already out in an open batch need an explicit choice", async () => {
+  seed(true);
+  assets[0] = { ...assets[0]!, openBatch: { batchId: BATCH, fileNo: 1, state: "outstanding" } };
+  await mount();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T000" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T001" }));
+  await settle();
+  fireEvent.change(screen.getByRole("textbox", { name: "Number of files" }), { target: { value: "1" } });
+  await settle();
+  assert.ok(screen.getByText(new RegExp(`1 of these is already out for research in ${BATCH}`)));
+  assert.equal((button("Create research files") as HTMLButtonElement).disabled, true);
+  fireEvent.click(button("Leave them out")!);
+  await settle();
+  assert.equal((button("Create research files") as HTMLButtonElement).disabled, false);
+  assertAbsent(screen.queryByText(/already out for research/), "warning once they are left out");
+});
+
+test("several returned files import at once, each with its own result", async () => {
+  seed(true);
+  const posts: string[] = [];
+  server.routes.set(`POST /api/shariah/research-batches/${BATCH}/results`, (body) => {
+    const { fileName } = body as { fileName: string };
+    posts.push(fileName);
+    return fileName === "f2.json"
+      ? { fileName, fileNo: 2, fileId: `${BATCH}-F2`, status: "needs_attention", unchanged: false, legacy: false, notice: null,
+        issues: [{ assetId: "9", baseAsset: "T030", message: "No answer for T030. Every asset in the file must be answered." }] }
+      : { fileName, fileNo: 1, fileId: `${BATCH}-F1`, status: "ready", unchanged: false, legacy: false, notice: null, issues: [] };
+  });
+  await mount();
+  const input = screen.getByLabelText("Choose returned results files") as HTMLInputElement;
+  assert.equal(input.multiple, true);
+  const file = (name: string, doc: unknown) => new File([JSON.stringify(doc)], name, { type: "application/json" });
+  fireEvent.change(input, { target: { files: [
+    file("f2.json", { fileId: `${BATCH}-F2` }),
+    file("f1.json", { fileId: `${BATCH}-F1` }),
+    file("copy-of-f1.json", { fileId: `${BATCH}-F1` }),
+    new File(["not json"], "notes.txt"),
+  ] } });
+  await settle(8);
+  // The two copies claiming F1 are refused in the browser; the rest go one by one.
+  assert.deepEqual(posts, ["f2.json"]);
+  const list = screen.getByRole("list", { name: "Files just checked" });
+  assert.match(list.textContent ?? "", /f2\.json.*Needs attention.*No answer for T030/);
+  assert.match(list.textContent ?? "", /More than one of the chosen files says it is SB-2026-12-14-01-F1/);
+  assert.match(list.textContent ?? "", /notes\.txt.*This file is not JSON/);
+});
+
+test("Approve states the impact, needs each acknowledgement, and sends exactly those", async () => {
+  seed(true);
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => batchDetail(["ready", "not_returned", "not_returned", "not_returned"]));
+  const result = (assetId: string, baseAsset: string, classification: string, uncertain: boolean) => ({
+    assetId, baseAsset, classification, reason: "Grounds.", answers: {}, prohibitedCategories: [], evidenceCount: 1,
+    evidence: [{ url: "https://example.test/doc", title: "Doc", publisher: "Fixture", retrievedAt: "2026-12-01T00:00:00.000Z", note: "n" }],
+    unresolvedUncertainties: uncertain ? ["Team is pseudonymous"] : [], requiresAcknowledgement: uncertain,
+  });
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}/draft`, () => ({
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1",
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z",
+      results: [result("11", "T000", "ELIGIBLE", true), result("12", "T001", "REVIEW", false)] }],
+  }));
+  let approved: unknown = null;
+  server.routes.set(`POST /api/shariah/research-batches/${BATCH}/approve`, (body) => {
+    approved = body;
+    return { batchId: BATCH, status: "open", outcomes: [{ fileNo: 1, fileId: `${BATCH}-F1`, ok: true,
+      summary: { importedCount: 2, counts: { ELIGIBLE: 1, EXCLUDED: 0, REVIEW: 1 } } }] };
+  });
+  await mount();
+  assert.ok(screen.getByText(/You are about to approve 2 classifications under\s+screening policy TS_SHARIAH_V1/));
+  assert.ok(screen.getByText(/This changes what everyone on this installation may BUY when Shariah Mode is on\./));
+  const review = button("Review and approve…") as HTMLButtonElement;
+  assert.equal(review.disabled, true, "an unacknowledged ELIGIBLE blocks approval");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Acknowledge T000's unresolved uncertainties/ }));
+  await settle();
+  fireEvent.click(button("Review and approve…")!);
+  await settle();
+  assert.equal(approved, null, "nothing is sent before the explicit confirmation");
+  fireEvent.click(button("Approve 2 classifications")!);
+  await settle(6);
+  assert.deepEqual(approved, { acknowledgedAssetIds: ["11"] });
+  assert.ok(screen.getByText(/approved 2 classifications/));
+});
+
+test("a standard account reads the list and is offered no export, import or approval", async () => {
+  me("user");
+  seed(true);
+  await mount();
+  const steps = within(screen.getByRole("list", { name: "Research steps" })).getAllByRole("listitem");
+  assert.equal(steps.length, 3);
+  assertAbsent(screen.queryByRole("columnheader", { name: "Select" }), "Select column for a user");
+  assertAbsent(button("Refresh available assets"), "Refresh for a user");
+  assertAbsent(button("Create research files"), "export for a user");
+  assertAbsent(screen.queryByLabelText("Choose returned results files"), "import for a user");
+  assertAbsent(screen.queryByText(/You are about to approve/), "approval for a user");
+  assert.ok(screen.getByText("Only an administrator can export research files on this installation."));
+  // The list itself is readable, with plain status words and the code beside them.
+  assert.ok(screen.getByText("Needs fresh research (relisted)"));
+  assert.ok(screen.getAllByText("STALE").length > 0);
+});

@@ -41,6 +41,12 @@ function seedEmptyUniverse(): void {
   // and shows nothing until all of them answer.
   server.routes.set("GET /api/shariah/snapshots", () => ({ snapshots: [] }));
   server.routes.set("GET /api/shariah/mode", () => ({ mode: "off", policyVersion: "TS_SHARIAH_V1" }));
+  server.routes.set("GET /api/shariah/catalog", () => ({
+    policyVersion: "TS_SHARIAH_V1", venue: { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs" },
+    venues: [{ id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null }],
+    lastRefreshedAt: null, assets: [],
+  }));
+  server.routes.set("GET /api/shariah/research-batches", () => ({ batches: [] }));
   server.routes.set("PUT /api/shariah/review-policy", (body) => {
     reviewMaxAgeDays = (body as { reviewMaxAgeDays: number | null }).reviewMaxAgeDays;
     return { reviewMaxAgeDays };
@@ -53,43 +59,44 @@ after(closeBrowser);
 async function mount(): Promise<void> {
   render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
   await settle();
+  // SHARIAH-01: the page opens on Research; these tests are about the Status view.
+  fireEvent.click(screen.getByRole("tab", { name: "Status" }));
+  await settle();
 }
 
-test("the registry has a populate control, and it reaches the sync route", async () => {
-  await mount();
+/** The page as it opens: on Research, where "Refresh available assets" lives (SHARIAH-01). */
+async function mountResearch(): Promise<void> {
+  render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
+  await settle(4);
+}
 
-  const sync = screen.getByRole("button", { name: /Sync universe/i });
-  assert.ok(sync, "the registry's only entry point has no control");
-
-  fireEvent.click(sync);
+test("the registry has a populate control, and it reaches the catalog refresh (which runs the sync)", async () => {
+  await mountResearch();
+  const refresh = screen.getByRole("button", { name: "Refresh available assets" });
+  fireEvent.click(refresh);
   await settle();
-
-  const calls = server.callsTo("/api/shariah/universe/sync").filter((c) => c.method === "POST");
-  assert.ok(calls.length > 0,
-    "the control exists but asks nothing — the registry is still unreachable");
+  const calls = server.callsTo("/api/shariah/catalog/refresh").filter((c) => c.method === "POST");
+  assert.ok(calls.length > 0, "the control exists but asks nothing — the registry is still unreachable");
 });
 
-test("the sync notice counts and names what moved", async () => {
-  // The route answers with base-asset lists; the notice once printed them raw.
-  server.routes.set("POST /api/shariah/universe/sync", () => ({
-    policyVersion: "TS_SHARIAH_V1", qualifying: 3, created: ["BTC", "ETH", "SOL"], reactivated: [], deactivated: [],
+test("the refresh notice counts what was loaded and says nothing was classified", async () => {
+  server.routes.set("POST /api/shariah/catalog/refresh", () => ({
+    venue: { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs" },
+    catalog: { listed: 412, added: ["AAA", "BBB"], noLongerListed: [], refreshedAt: "2026-12-14T09:00:00.000Z" },
+    registry: { policyVersion: "TS_SHARIAH_V1", qualifying: 3, created: [], reactivated: [], deactivated: [] },
   }));
-  await mount();
-  fireEvent.click(screen.getByRole("button", { name: /Sync universe/i }));
-  await settle();
-  const notice = screen.getByText(/^Universe synced against/);
-  assert.match(notice.textContent ?? "",
-    /3 newly discovered \(BTC, ETH, SOL\), 0 relisted, 0 no longer tracked\./);
+  await mountResearch();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh available assets" }));
+  await settle(4);
+  assert.ok(screen.getByText("Loaded 412 listed assets from Binance, 2 new. Nothing was classified; statuses are unchanged."));
 });
 
 test("the control says discovery is not approval", async () => {
-  await mount();
-  const sync = screen.getByRole("button", { name: /Sync universe/i });
-  const hint = sync.getAttribute("title") ?? "";
-  assert.match(hint, /Discovery only/i,
-    "an operator will read 'sync' as 'approve' unless told otherwise");
-  assert.match(hint, /nothing is classified/i);
-  assert.match(hint, /nothing becomes buyable/i);
+  await mountResearch();
+  const help = screen.getByRole("button", { name: "Refresh available assets" }).closest("[data-help]")
+    ?.getAttribute("data-help") ?? "";
+  assert.match(help, /Nothing is classified and no status changes/,
+    "an operator will read 'refresh' as 'approve' unless told otherwise");
 });
 
 test("an empty registry says what it means and what to do about it", async () => {
@@ -104,7 +111,7 @@ test("an empty registry says what it means and what to do about it", async () =>
   const text = warning.textContent ?? "";
   assert.match(text, /every asset counts as REVIEW \(UNSCREENED\) until a decision is published/i);
   assert.match(text, /would refuse every BUY/i);
-  assert.match(text, /Sync universe/,
+  assert.match(text, /Refresh available assets/,
     "the warning must name the control that fixes it");
   // And it must not overstate: syncing does not classify anything.
   assert.match(text, /classifies nothing/i);

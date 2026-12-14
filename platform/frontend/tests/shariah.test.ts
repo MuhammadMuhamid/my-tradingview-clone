@@ -133,9 +133,11 @@ test("the browser never re-derives the exposure rule", () => {
 
 test("the review console separates checking, summary review, and batch approval", () => {
   const page = read("app/shariah/page.tsx");
-  // The queue download is sized by a picker now (10/20/50, 20 by default).
-  assert.match(page, /Download next \{size\}/);
-  assert.match(page, /useState\("20"\)/);
+  // SHARIAH-01: the two competing pack downloads ("Download next N" /
+  // "Download pack for selected") are gone; exporting is Research › ②.
+  assert.doesNotMatch(page, /Download next/);
+  assert.doesNotMatch(page, /Download pack for selected/);
+  assert.match(page, /<ResearchWorkflow /);
   assert.match(page, /Review publication summary/);
   assert.match(page, /Confirm publication of/);
   assert.match(page, /Review the summary, then confirm publication for the whole batch/);

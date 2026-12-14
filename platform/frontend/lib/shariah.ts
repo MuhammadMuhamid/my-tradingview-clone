@@ -862,3 +862,270 @@ export function parseResultsFile(text: string): unknown {
     );
   }
 }
+
+// ── Research workflow (SHARIAH-01): ① choose ② export ③ import ④ approve ──────
+
+/** The one supported venue, and the others shown disabled with their reason. */
+export interface ShariahResearchVenue {
+  id: string;
+  label: string;
+  supported: boolean;
+  reason: string | null;
+}
+
+/** One row of the selection list: a listed Binance Spot USDT asset, or a registry asset. */
+export interface ShariahCatalogAsset {
+  baseAsset: string;
+  symbol: string;
+  /** Binance currently lists it as a trading USDT pair. */
+  listed: boolean;
+  /** Null until the asset is first selected for research. */
+  assetId: string | null;
+  lifecycle: ShariahLifecycle | null;
+  effectiveStatus: ShariahClassification | null;
+  binanceAvailable: boolean | null;
+  lastResearchedAt: string | null;
+  decisionAgeDays: number | null;
+  dueForReReview: boolean;
+  /** This installation already follows the pair on the chart. */
+  tracked: boolean;
+  /** Out for research in an open batch you can see, and not yet approved. */
+  openBatch: { batchId: string; fileNo: number; state: string } | null;
+}
+
+export interface ShariahCatalog {
+  policyVersion: string;
+  venue: { id: string; label: string };
+  venues: ShariahResearchVenue[];
+  lastRefreshedAt: string | null;
+  assets: ShariahCatalogAsset[];
+}
+
+export interface ShariahCatalogRefresh {
+  catalog: { listed: number; added: string[]; noLongerListed: string[]; refreshedAt: string };
+  registry: ShariahUniverseSyncResult | { skipped: true; reason: string | null };
+}
+
+export type ShariahQuickFilter = "all" | "not-researched" | "due" | "not-exported" | "tracked";
+
+export const SHARIAH_QUICK_FILTERS: ReadonlyArray<{ value: ShariahQuickFilter; label: string; help: string }> = [
+  { value: "all", label: "All listed", help: "Every Binance Spot USDT asset in the list, plus assets already in the registry." },
+  { value: "not-researched", label: "Not yet researched", help: "Assets with no published decision yet." },
+  { value: "due", label: "Due for re-review", help: "Decisions older than the re-review interval, and assets relisted on Binance that need fresh research. Their current status still stands until a new decision is approved." },
+  { value: "not-exported", label: "Not yet exported", help: "Assets that are not already out for research in an open batch." },
+  { value: "tracked", label: "Only assets I track", help: "Pairs this installation already follows on the chart." },
+];
+
+export function matchesQuickFilter(asset: ShariahCatalogAsset, filter: ShariahQuickFilter): boolean {
+  switch (filter) {
+    case "all": return true;
+    case "not-researched": return asset.lifecycle === null || asset.lifecycle === "UNSCREENED";
+    case "due": return asset.dueForReReview || asset.lifecycle === "STALE";
+    case "not-exported": return asset.openBatch === null;
+    case "tracked": return asset.tracked;
+  }
+}
+
+/** Plain-language status first; the code stays as secondary text (Fable §6.6 vocabulary). */
+export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">):
+  { label: string; code: string } {
+  if (asset.lifecycle === null) return { label: "Not researched", code: "not in registry" };
+  if (asset.lifecycle === "UNSCREENED") return { label: "Not researched", code: "UNSCREENED" };
+  if (asset.lifecycle === "STALE") return { label: "Needs fresh research (relisted)", code: "STALE" };
+  if (asset.effectiveStatus === "ELIGIBLE") return { label: "Eligible", code: "ELIGIBLE" };
+  if (asset.effectiveStatus === "EXCLUDED") return { label: "Excluded", code: "EXCLUDED" };
+  return { label: "Needs review", code: "REVIEW" };
+}
+
+/** The most assets one research file can hold — the importer's per-file limit. */
+export const MAX_ASSETS_PER_FILE = MAX_REVIEW_PACK_ASSETS;
+
+export type ShariahSplitRequest = { fileCount: number } | { maxPerFile: number };
+
+/**
+ * The split preview, by the backend's rule (`backend/src/shariah/allocation.ts`).
+ * The backend applies the same rule again and is the authority; this only lets
+ * the page show the exact split before anything is created.
+ */
+export function previewSplit(assetCount: number, request: ShariahSplitRequest):
+  { ok: true; sizes: number[] } | { ok: false; error: string } {
+  const n = assetCount;
+  if (!Number.isInteger(n) || n <= 0) return { ok: false, error: "Select at least one asset before exporting research files." };
+  let k: number;
+  if ("fileCount" in request) {
+    const files = request.fileCount;
+    if (!Number.isInteger(files) || files < 1) return { ok: false, error: "The number of files must be a whole number of at least 1." };
+    if (files > n) return { ok: false, error: `You selected ${n} asset${n === 1 ? "" : "s"}; you cannot make ${files} files.` };
+    k = files;
+  } else {
+    const max = request.maxPerFile;
+    if (!Number.isInteger(max) || max < 1) return { ok: false, error: "The maximum assets per file must be a whole number of at least 1." };
+    if (max > MAX_ASSETS_PER_FILE) return { ok: false, error: `One file can hold at most ${MAX_ASSETS_PER_FILE} assets; choose ${MAX_ASSETS_PER_FILE} or fewer per file.` };
+    k = Math.ceil(n / max);
+  }
+  const base = Math.floor(n / k);
+  const sizes = Array.from({ length: k }, (_, i) => base + (i < n % k ? 1 : 0));
+  if (sizes[0]! > MAX_ASSETS_PER_FILE) {
+    return { ok: false, error: `One file can hold at most ${MAX_ASSETS_PER_FILE} assets. Use at least ${Math.ceil(n / MAX_ASSETS_PER_FILE)} files for ${n} assets.` };
+  }
+  return { ok: true, sizes };
+}
+
+/** "25 · 25 · 25 · 25" */
+export const splitLabel = (sizes: readonly number[]): string => sizes.join(" · ");
+
+export interface ShariahBatchSummary {
+  batchId: string;
+  createdAt: string;
+  createdBy: string;
+  status: "open" | "closed";
+  assetCount: number;
+  fileCount: number;
+  counts: { outstanding: number; returned: number; approved: number };
+}
+
+export type ShariahBatchFileState = "not_returned" | "ready" | "needs_attention" | "approved";
+
+export interface ShariahBatchIssue { assetId: string | null; baseAsset: string | null; message: string }
+
+export interface ShariahBatchDetail {
+  batchId: string;
+  createdAt: string;
+  createdBy: string;
+  status: "open" | "closed";
+  policyVersion: string;
+  assetCount: number;
+  fileCount: number;
+  files: Array<{
+    fileNo: number; fileId: string; fileName: string; assetCount: number; sha256: string;
+    state: ShariahBatchFileState; returnedAt: string | null; approvedAt: string | null;
+    lastAttemptAt: string | null; lastIssues: ShariahBatchIssue[];
+    assets: Array<{ assetId: string; baseAsset: string; state: string }>;
+  }>;
+}
+
+export interface ShariahCreatedBatch {
+  batchId: string;
+  assetCount: number;
+  fileCount: number;
+  files: Array<{ fileNo: number; fileId: string; assetCount: number; sha256: string }>;
+  addedToRegistry: string[];
+}
+
+export interface ShariahImportedFile {
+  fileName: string | null;
+  fileNo: number | null;
+  fileId: string | null;
+  status: "ready" | "needs_attention";
+  unchanged: boolean;
+  legacy: boolean;
+  notice: string | null;
+  issues: ShariahBatchIssue[];
+}
+
+export interface ShariahBatchDraft {
+  batchId: string;
+  policyVersion: string;
+  files: Array<{ fileNo: number; fileId: string; researchCompletedAt: string; results: ShariahImportPreviewResult[] }>;
+}
+
+export interface ShariahApproveResult {
+  batchId: string;
+  status: "open" | "closed";
+  outcomes: Array<{ fileNo: number; fileId: string; ok: boolean; summary?: ShariahImportSummary; error?: string;
+    issues?: ShariahImportIssue[] }>;
+}
+
+/** A refusal that carries the server's extra fields (e.g. `alreadyOut`). */
+export class ShariahBatchError extends Error {
+  constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
+    super(message);
+    this.name = "ShariahBatchError";
+  }
+  get detail(): string { return this.message; }
+}
+
+async function batchReq<T>(path: string, init?: RequestInit): Promise<T> {
+  const hasBody = init?.body !== undefined && init.body !== null;
+  const res = await fetch(path, {
+    ...init, credentials: "same-origin", cache: "no-store",
+    headers: { ...(hasBody ? { "content-type": "application/json" } : {}), ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) {
+    let body: Record<string, unknown> = {};
+    try { body = (await res.json()) as Record<string, unknown>; } catch { /* keep status text */ }
+    throw new ShariahBatchError(typeof body.error === "string" ? body.error : `${res.status} ${res.statusText}`, res.status, body);
+  }
+  return res.json() as Promise<T>;
+}
+
+/** Saves a server response as a file, unchanged (the bytes are the batch's own). */
+async function downloadFrom(path: string, filename: string): Promise<boolean> {
+  const res = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    try { const body = (await res.json()) as { error?: string }; if (body.error) message = body.error; } catch { /* keep */ }
+    throw new ShariahBatchError(message, res.status, {});
+  }
+  const blob = await res.blob();
+  if (typeof window === "undefined" || typeof document === "undefined") return false;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+const batchPath = (batchId: string) => `/api/shariah/research-batches/${encodeURIComponent(batchId)}`;
+
+export const shariahResearchApi = {
+  catalog: () => batchReq<ShariahCatalog>("/api/shariah/catalog"),
+  refreshCatalog: () => batchReq<ShariahCatalogRefresh>("/api/shariah/catalog/refresh", { method: "POST" }),
+  batches: () => batchReq<{ batches: ShariahBatchSummary[] }>("/api/shariah/research-batches"),
+  createBatch: (body: { baseAssets: string[]; includeAlreadyOut: boolean } & ShariahSplitRequest) =>
+    batchReq<ShariahCreatedBatch>("/api/shariah/research-batches", { method: "POST", body: JSON.stringify(body) }),
+  batch: (batchId: string) => batchReq<ShariahBatchDetail>(batchPath(batchId)),
+  draft: (batchId: string) => batchReq<ShariahBatchDraft>(`${batchPath(batchId)}/draft`),
+  importFile: (batchId: string, fileName: string, document: unknown) =>
+    batchReq<ShariahImportedFile>(`${batchPath(batchId)}/results`, {
+      method: "POST", body: JSON.stringify({ fileName, document }),
+    }),
+  approve: (batchId: string, acknowledgedAssetIds: readonly string[]) =>
+    batchReq<ShariahApproveResult>(`${batchPath(batchId)}/approve`, {
+      method: "POST", body: JSON.stringify({ acknowledgedAssetIds }),
+    }),
+  close: (batchId: string) => batchReq<{ batchId: string; status: string }>(`${batchPath(batchId)}/close`, { method: "POST" }),
+  downloadZip: (batchId: string) => downloadFrom(`${batchPath(batchId)}/download`, `${batchId}.zip`),
+  downloadFile: (batchId: string, fileNo: number) =>
+    downloadFrom(`${batchPath(batchId)}/files/${fileNo}`, `${batchId}-F${fileNo}.json`),
+};
+
+/**
+ * Reads the chosen files before upload. Nothing here validates the contract —
+ * the backend does — it only catches what a browser can see for itself: a
+ * file that is not JSON, and two chosen files that claim to be the same one.
+ */
+export function readChosenResultFiles(files: ReadonlyArray<{ name: string; text: string }>):
+  Array<{ name: string; document: unknown; problem: string | null }> {
+  const parsed = files.map((f) => {
+    try {
+      return { name: f.name, document: JSON.parse(f.text.trim()) as unknown, problem: null as string | null };
+    } catch {
+      return { name: f.name, document: null, problem: "This file is not JSON. Upload the results document exactly as returned — no commentary or markdown fence." };
+    }
+  });
+  const idOf = (d: unknown): string | null =>
+    d && typeof d === "object" && typeof (d as { fileId?: unknown }).fileId === "string" ? (d as { fileId: string }).fileId : null;
+  const counts = new Map<string, number>();
+  for (const p of parsed) { const id = idOf(p.document); if (id) counts.set(id, (counts.get(id) ?? 0) + 1); }
+  return parsed.map((p) => {
+    const id = idOf(p.document);
+    return id && (counts.get(id) ?? 0) > 1 && !p.problem
+      ? { ...p, problem: `More than one of the chosen files says it is ${id}. Upload only one version of each file.` }
+      : p;
+  });
+}

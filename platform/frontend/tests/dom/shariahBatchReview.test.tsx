@@ -142,13 +142,12 @@ after(closeBrowser);
 async function openScreening(): Promise<void> {
   render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
   await settle();
-  fireEvent.click(screen.getByRole("tab", { name: /Screening & publication/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /Screened assets/ }));
   await settle();
 }
 
 const universeRows = (): string[] =>
-  screen.queryAllByRole("checkbox", { name: /^Choose .* for the next review pack$/ })
-    .map((box) => /^Choose (.*) for the next review pack$/.exec(box.getAttribute("aria-label") ?? "")![1]!);
+  [...document.querySelectorAll("[data-universe-asset]")].map((row) => row.getAttribute("data-universe-asset")!);
 
 async function chooseFilter(label: string): Promise<void> {
   fireEvent.click(screen.getByRole("button", { name: "Filter the screening universe" }));
@@ -180,58 +179,7 @@ test("'Needs review' matches the Review count: a published REVIEW and a STALE as
 
 // ── D-2 ─────────────────────────────────────────────────────────────────────
 
-test("the operator chooses what is researched: tick, select all, clear, download the selection", async () => {
-  await openScreening();
-  const forSelected = () => screen.getByRole("button", { name: /Download pack for selected/ });
-  assert.equal((forSelected() as HTMLButtonElement).disabled, true, "nothing is chosen yet");
 
-  fireEvent.click(screen.getByRole("checkbox", { name: "Choose CCC for the next review pack" }));
-  await settle();
-  assert.match(forSelected().textContent ?? "", /\(1\)/);
-
-  // "Select all shown" adds the visible list; switching filter keeps the earlier choice.
-  await chooseFilter("All assets");
-  fireEvent.click(screen.getByRole("checkbox", { name: "Choose EEE for the next review pack" }));
-  await settle();
-  assert.match(forSelected().textContent ?? "", /\(2\)/);
-
-  fireEvent.click(forSelected());
-  await settle();
-  const call = server.callsTo("/api/shariah/review-pack").at(-1)!;
-  assert.equal(new URL(call.path, "http://x").searchParams.get("assetIds"), "3,5");
-  assert.equal(new URL(call.path, "http://x").searchParams.get("size"), null,
-    "a selection must not carry a size the backend would refuse");
-  assert.equal(downloads.length, 1);
-  assert.match(downloads[0]!, /^shariah-review-pack-.*\.json$/);
-  // A downloaded selection is KEPT (clearing it was the only visible change,
-  // so the download read as a no-op), and the notice names what went out and
-  // says that nothing about those assets has changed yet.
-  assert.match(forSelected().textContent ?? "", /\(2\)/);
-  assert.ok(screen.getByText(/^Downloaded CCC, EEE \(2\)\. Their status does not change until you publish results — 3 still need review\./));
-
-  fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-  await settle();
-  assert.match(forSelected().textContent ?? "", /\(5\)/);
-  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
-  await settle();
-  assert.match(forSelected().textContent ?? "", /\(0\)/);
-});
-
-test("the queue download carries the chosen size and the include-settled toggle", async () => {
-  await openScreening();
-  fireEvent.click(screen.getByRole("button", { name: "Assets per pack" }));
-  await settle();
-  fireEvent.click(screen.getByRole("option", { name: "50 assets" }));
-  await settle();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Include settled decisions" }));
-  await settle();
-  fireEvent.click(screen.getByRole("button", { name: "Download next 50" }));
-  await settle();
-  const params = new URL(server.callsTo("/api/shariah/review-pack").at(-1)!.path, "http://x").searchParams;
-  assert.equal(params.get("size"), "50");
-  assert.equal(params.get("includeSettled"), "true");
-  assert.equal(params.get("assetIds"), null);
-});
 
 // ── D-1 ─────────────────────────────────────────────────────────────────────
 
@@ -333,22 +281,6 @@ test("editing the pasted file discards every acknowledgement", async () => {
 
 // ── D-7 ─────────────────────────────────────────────────────────────────────
 
-test("a result for an asset outside the last downloaded pack is flagged", async () => {
-  await openScreening();
-  await checkPastedResults();
-  assert.ok(screen.getByText(/No pack was downloaded on this page since it loaded/),
-    "with nothing to compare against, the preview must say so rather than imply a match");
-
-  // The pack held CCC and AAA; the file also answers EEE.
-  fireEvent.click(screen.getByRole("button", { name: /Download next 20/ }));
-  await settle();
-  await checkPastedResults();
-  assert.ok(screen.getByText(/1 result is for\s+an asset that was not in the pack you last downloaded/));
-  const rows = within(screen.getByRole("list", { name: "Researched decisions" })).getAllByRole("listitem")
-    .filter((li) => li.parentElement?.getAttribute("aria-label") === "Researched decisions");
-  assert.match(rows[1]!.textContent ?? "", /not in the last pack/);
-  assert.doesNotMatch(rows[0]!.textContent ?? "", /not in the last pack/);
-});
 
 // ── D-3 ─────────────────────────────────────────────────────────────────────
 

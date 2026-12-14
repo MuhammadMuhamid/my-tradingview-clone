@@ -75,12 +75,15 @@ after(closeBrowser);
 async function mount(): Promise<void> {
   render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
   await settle(4);
+  // SHARIAH-01: the page opens on Research; these tests are about the Status view.
+  fireEvent.click(screen.getByRole("tab", { name: "Status" }));
+  await settle();
 }
 
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
 
 async function openBtcPublishForm(): Promise<void> {
-  fireEvent.click(screen.getByRole("tab", { name: /Screening & publication/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /Screened assets/ }));
   await settle();
   fireEvent.click(screen.getByRole("button", { name: /^BTC/ }));
   await settle();
@@ -177,7 +180,7 @@ test("the batch import's 401 is the same honest sentence, with the same way back
   server.routes.set("POST /api/shariah/review-results/import", () => new Response(
     JSON.stringify({ error: "not authenticated" }), { status: 401 }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: /Screening & publication/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /Screened assets/ }));
   await settle();
   fireEvent.change(screen.getByLabelText(/Review results \(TS_SHARIAH_REVIEW_RESULTS_V1\)/),
     { target: { value: JSON.stringify({ format: "TS_SHARIAH_REVIEW_RESULTS_V1", results: [] }) } });
@@ -241,7 +244,7 @@ test("the legend reconciles UNSCREENED/STALE with REVIEW", async () => {
 
 // ── A6: one control selects everything needing review ─────────────────────
 
-test("'Select the N assets needing review' ticks every UNSCREENED, STALE and due asset for a pack", async () => {
+test("'Research the N assets needing review' counts every UNSCREENED, STALE and due asset and opens Research", async () => {
   seed([
     ...FRESH,
     asset({ assetId: "5", baseAsset: "ADA", lifecycle: "STALE", classification: "ELIGIBLE" }),
@@ -251,42 +254,31 @@ test("'Select the N assets needing review' ticks every UNSCREENED, STALE and due
       effectiveStatus: "EXCLUDED" }),
   ]);
   await mount();
-  const select = screen.getByRole("button", { name: "Select the 6 assets needing review" });
-  assert.equal((select as HTMLButtonElement).disabled, false);
-  fireEvent.click(select);
+  const research = screen.getByRole("button", { name: "Research the 6 assets needing review" });
+  assert.equal((research as HTMLButtonElement).disabled, false);
+  fireEvent.click(research);
   await settle();
-
-  // It opens the Screening tab with the ticks in the universe list, and the
-  // pack download carries exactly those, in queue order.
-  const forSelected = screen.getByRole("button", { name: /Download pack for selected/ });
-  assert.match(forSelected.textContent ?? "", /\(6\)/);
-  const ticked = (ticker: string) =>
-    (screen.getByRole("checkbox", { name: `Choose ${ticker} for the next review pack` }) as HTMLInputElement).checked;
-  for (const ticker of ["BTC", "ETH", "SOL", "ZEC", "ADA", "DOT"]) assert.equal(ticked(ticker), true, ticker);
-  assert.equal(ticked("XRP"), false, "a settled, not-due decision is not 'needing review'");
-
-  fireEvent.click(forSelected);
-  await settle();
-  const call = server.callsTo("/api/shariah/review-pack").at(-1)!;
-  assert.equal(new URL(call.path, "http://x").searchParams.get("assetIds"), "5,1,2,3,4,6",
-    "STALE, then UNSCREENED, then due — the queue's own order");
+  // SHARIAH-01: choosing what to research happens in Research › ① Choose assets.
+  assert.equal(screen.getByRole("tab", { name: "Research" }).getAttribute("aria-selected"), "true");
+  assert.ok(screen.getByRole("list", { name: "Research steps" }));
 });
 
 test("on a freshly synced install the control is enabled with 4 unscreened assets", async () => {
   await mount();
   assert.match(screen.getByText(/^Needs attention:/).textContent ?? "", /4 unscreened · 0 stale · 0 due for re-review/);
-  assert.equal((screen.getByRole("button", { name: "Select the 4 assets needing review" }) as HTMLButtonElement).disabled, false);
+  assert.equal((screen.getByRole("button", { name: "Research the 4 assets needing review" }) as HTMLButtonElement).disabled, false);
 });
 
 // ── A10/A12: header is stable; snapshot is optional and explained ───────────
 
 test("the header holds the same controls on both tabs; the snapshot lives in the Snapshots card", async () => {
   await mount();
+  // "Sync universe" is gone: "Refresh available assets" in Research › ① does it.
   const headerButtons = () => ["Turn on", "Sync universe", "Create universe snapshot"]
     .filter((name) => button(name) !== null);
-  assert.deepEqual(headerButtons(), ["Turn on", "Sync universe"]);
+  assert.deepEqual(headerButtons(), ["Turn on"]);
 
-  fireEvent.click(screen.getByRole("tab", { name: /Screening & publication/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /Screened assets/ }));
   await settle();
   const snapshot = screen.getByRole("button", { name: "Create universe snapshot" });
   assert.doesNotMatch(snapshot.className, /bg-accent/, "the snapshot action is not the page's primary call to action");
@@ -297,7 +289,7 @@ test("the header holds the same controls on both tabs; the snapshot lives in the
 
 test("the results file control is a product Button over a named file input, and the paste box is the shared field", async () => {
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: /Screening & publication/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /Screened assets/ }));
   await settle();
   assert.ok(button("Load a results JSON file"));
   const input = screen.getByLabelText("Load a results JSON file", { selector: "input" }) as HTMLInputElement;
@@ -306,8 +298,8 @@ test("the results file control is a product Button over a named file input, and 
   const box = screen.getByLabelText(/Review results \(TS_SHARIAH_REVIEW_RESULTS_V1\)/);
   assert.equal(box.tagName, "TEXTAREA");
   assert.match(box.className, /min-h-\[34px\]/, "the JSON box uses the shared FIELD primitive");
-  assert.ok(screen.getByText("Batch review by an external reviewer (ChatGPT or a person)"));
-  assert.ok(screen.getByText(/any reviewer may fill the results file — this app only validates its shape and never issues a ruling/));
+  assert.ok(screen.getByText("Import one results file directly"));
+  assert.ok(screen.getByText(/this app only validates the file and\s+never issues a ruling/));
   assertAbsent(button(/for ChatGPT/), "a ChatGPT-only download label");
 });
 
@@ -323,7 +315,7 @@ test("the re-review horizon is the shared 34px Select", async () => {
 test("an ordinary account sees 'No decision yet' for an unpublished asset, not 'recorded but not enforced'", async () => {
   me("user");
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Universe & decisions" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
   await settle();
   fireEvent.click(screen.getByRole("button", { name: /^BTC/ }));
   await settle();

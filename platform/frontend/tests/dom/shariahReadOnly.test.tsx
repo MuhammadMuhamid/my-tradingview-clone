@@ -74,6 +74,9 @@ after(closeBrowser);
 async function mount(): Promise<void> {
   render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
   await settle();
+  // SHARIAH-01: the page opens on Research; these tests are about the Status view.
+  fireEvent.click(screen.getByRole("tab", { name: "Status" }));
+  await settle();
 }
 
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
@@ -110,12 +113,11 @@ test("a user reads the screen and is offered no control the server refuses", asy
   assert.ok(button("Show unresolved"));
   assert.ok(button(/^Show due today/));
   assertAbsent(button(/^Review unresolved assets$/), "the operator's review wording");
-  assertAbsent(screen.queryByRole("tab", { name: /Screening & publication/ }), "the operator's tab name");
 
   // Universe view: the universe, its filter and search, and the snapshots.
-  fireEvent.click(screen.getByRole("tab", { name: "Universe & decisions" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
   await settle();
-  assertAbsent(screen.queryByText("Batch review by an external reviewer (ChatGPT or a person)"), "the batch review panel");
+  assertAbsent(screen.queryByText("Import one results file directly"), "the single-file import panel");
   assertAbsent(button(/Download pack/), "the review-pack download");
   assertAbsent(button(/Check results/), "the results check");
   assertAbsent(button(/Select all shown/), "pack selection");
@@ -152,15 +154,13 @@ test("the administrator keeps the whole operator surface", async () => {
   await mount();
   assert.ok(screen.getByText(/every classification is published deliberately by you/));
   assert.ok(button(/^Turn off$/));
-  assert.ok(button(/Sync universe/));
   assert.ok(screen.getByLabelText(/Days after which a settled decision is surfaced as due for re-review/));
 
-  fireEvent.click(screen.getByRole("tab", { name: /Screening & publication/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /Screened assets/ }));
   await settle();
-  assert.ok(screen.getByText("Batch review by an external reviewer (ChatGPT or a person)"));
+  assert.ok(screen.getByText("Import one results file directly"));
   assert.ok(button(/Create universe snapshot/));
   await showAllAssets();
-  assert.ok(screen.getByRole("checkbox", { name: "Choose AAA for the next review pack" }));
 
   fireEvent.click(screen.getByRole("button", { name: /^AAA/ }));
   await settle();
@@ -202,7 +202,6 @@ test("an unknown session shows the neutral read-only screen, then the administra
   assert.ok(screen.getByText(/^You publish evidence-backed/));
   assertAbsent(screen.queryByText(/Screening decisions are published deliberately;/), "the role-free header after the answer");
   assert.ok(button(/^Turn off$/), "the administrator's mode control");
-  assert.ok(button(/Sync universe/));
   assert.ok(screen.getByLabelText(/Days after which a settled decision is surfaced as due for re-review/));
 });
 
