@@ -474,6 +474,12 @@ export function ProductMenu(
                 className="tvc-menu-row text-left">
                 My portfolio
               </Link>
+              {account.owner && (
+                <Link href="/members" role="menuitem" onClick={() => setOpen(false)}
+                  className="tvc-menu-row text-left">
+                  Members
+                </Link>
+              )}
               <Spacer />
             </>
           )}

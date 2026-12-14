@@ -35,6 +35,9 @@ services:
       AUTH_ENABLED: "true"
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
+      # The main administrator's email: once that account is an administrator
+      # with a verified email, it alone sees the Members page and changes roles.
+      OWNER_EMAIL: ${OWNER_EMAIL:-}
       SESSION_SECRET: ${SESSION_SECRET}
       COOKIE_SECURE: "true"
       # Accounts. Google sign-in appears only when all three are set; the

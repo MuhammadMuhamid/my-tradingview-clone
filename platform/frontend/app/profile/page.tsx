@@ -164,7 +164,8 @@ export default function ProfilePage() {
         </aside>
 
         <main className="min-w-0 flex-1 space-y-5">
-          <PageHeader title="Profile" />
+          <PageHeader title="Profile"
+            actions={user.owner ? <Link href="/members" className="text-[13px] text-ink-muted underline hover:text-ink">Members</Link> : undefined} />
           {section === "profile" && (
             <Card title="Public profile">
               <div className="flex items-center gap-4">

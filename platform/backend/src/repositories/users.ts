@@ -6,6 +6,7 @@
  * writes one is scoped by it. This file owns the account rows themselves.
  */
 import type { PoolClient } from "pg";
+import { config } from "../config";
 import { pool, query } from "../db/pool";
 
 /** The owner of everything that existed before accounts (migration 050). */
@@ -19,6 +20,14 @@ export const ADMIN_USER_ID = "00000000-0000-4000-8000-000000000001";
 export const usesServerPassword = (account: { id: string }): boolean => account.id === ADMIN_USER_ID;
 
 export type UserRole = "admin" | "user";
+
+/**
+ * The main administrator: the account whose verified email is OWNER_EMAIL and
+ * which is already an administrator. Only it manages who else is one.
+ */
+export const isOwner = (account: { email: string | null; emailVerified: boolean; role: UserRole }): boolean =>
+  !!config.ownerEmail && account.role === "admin" && account.emailVerified
+  && account.email !== null && normaliseEmail(account.email) === config.ownerEmail;
 
 export interface UserRow {
   id: string;

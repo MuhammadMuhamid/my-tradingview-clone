@@ -15,6 +15,8 @@ export interface SessionUser {
   displayName: string;
   avatarUrl: string | null;
   role: "admin" | "user";
+  /** The main administrator, who manages who else is one (the Members page). */
+  owner?: boolean;
   onboarded: boolean;
   hasPassword: boolean;
   passwordManagedByServer: boolean;

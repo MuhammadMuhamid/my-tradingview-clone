@@ -74,6 +74,30 @@ export async function confirmIdentity(account: users.UserRow, body: { password?:
 }
 
 /**
+ * The signed-in account re-enters a credential (`confirmIdentity`), or the
+ * action stops here with the refusal already sent. Returns the account id.
+ */
+export async function confirmedActor(req: FastifyRequest, reply: FastifyReply): Promise<string | null> {
+  const actor = userIdOf(req);
+  const account = await users.getUser(actor);
+  if (!account) { reply.code(401).send({ error: "not authenticated" }); return null; }
+  if (!account.twoFactorEnabled && !users.usesServerPassword(account) && !account.hasPassword) {
+    reply.code(400).send({ error: "Turn on two-factor sign-in on your Profile page first, so this can be confirmed with a code." });
+    return null;
+  }
+  const result = await confirmIdentity(account, (req.body ?? {}) as { password?: unknown; code?: unknown });
+  if (result === "ok") return actor;
+  if (result === "busy") { reply.code(429).send({ error: "Busy. Try again shortly." }); return null; }
+  if (result === "wrong") {
+    reply.code(400).send({ error: account.twoFactorEnabled ? "That code isn't correct." : "Your password isn't correct." });
+    return null;
+  }
+  reply.header("retry-after", String(result.retryAfterSec));
+  reply.code(429).send({ error: "Too many attempts. Try again in a few minutes." });
+  return null;
+}
+
+/**
  * A two-factor change, recorded for detection (contract F1).
  *
  * Bot controls trust two-factor as the second factor. An attacker holding a

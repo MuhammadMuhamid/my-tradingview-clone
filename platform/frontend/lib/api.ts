@@ -1514,6 +1514,20 @@ export type BotCommandKind = "halt" | "resume" | "risk_limits" | "bot_status" | 
 /** Re-entered for every command; never stored and never sent on to the Bot. */
 export interface BotCredential { password?: string; code?: string }
 
+// ── members (the main administrator) ────────────────────────────────────────
+export interface MemberAccount {
+  id: string;
+  email: string | null;
+  displayName: string;
+  role: "admin" | "user";
+  emailVerified: boolean;
+  signedUpWith: ("password" | "google" | "github")[];
+  createdAt: string;
+  lastLoginAt: string | null;
+  /** The original administrator, whose role never changes. */
+  original: boolean;
+}
+
 // ── investor packages (administrator) ───────────────────────────────────────
 export type PackageTerm = "half_month" | "month" | "quarter" | "half_year";
 export type CohortStatus = "open" | "running" | "settling" | "settled" | "cancelled";
@@ -1586,6 +1600,12 @@ export const packagesAdminApi = {
     idempotencyKey: string } & BotCredential) =>
     postJson<{ ok: true; created?: boolean }>(`/api/admin/memberships/${membershipId}/withdrawals`, body),
   audit: () => req<{ entries: AdminAuditEntry[] }>("/api/admin/audit"),
+};
+
+export const membersApi = {
+  list: () => req<{ members: MemberAccount[]; you: string }>("/api/admin/members"),
+  setRole: (id: string, role: MemberAccount["role"], credential: BotCredential) =>
+    postJson<{ ok: true; changed: boolean }>(`/api/admin/members/${id}/role`, { role, ...credential }),
 };
 /**
  * What a command amounted to. `uncertain` is not a failure: the Bot may have

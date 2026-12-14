@@ -7,12 +7,12 @@
  * two-factor is on, otherwise their password. Joining a package asks the member
  * for a verified email and two-factor sign-in.
  */
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import * as packages from "../../repositories/packages";
 import * as users from "../../repositories/users";
 import { TERMS, type Term } from "../../packages/calendar";
 import { userIdOf } from "../../security/requestUser";
-import { confirmIdentity } from "./accountSecurity";
+import { confirmedActor as confirmed } from "./accountSecurity";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AMOUNT = /^\d{1,20}(\.\d{1,8})?$/;
@@ -53,23 +53,6 @@ async function send<T>(reply: FastifyReply, action: () => Promise<T>) {
     if (code === "23503") return reply.code(400).send({ error: "Something this refers to doesn't exist." });
     throw error;
   }
-}
-
-/** The administrator re-enters a credential, or the action stops here. */
-async function confirmed(req: FastifyRequest, reply: FastifyReply): Promise<string | null> {
-  const actor = userIdOf(req);
-  const account = await users.getUser(actor);
-  if (!account) { reply.code(401).send({ error: "not authenticated" }); return null; }
-  const result = await confirmIdentity(account, (req.body ?? {}) as { password?: unknown; code?: unknown });
-  if (result === "ok") return actor;
-  if (result === "busy") { reply.code(429).send({ error: "Busy. Try again shortly." }); return null; }
-  if (result === "wrong") {
-    reply.code(400).send({ error: account.twoFactorEnabled ? "That code isn't correct." : "Your password isn't correct." });
-    return null;
-  }
-  reply.header("retry-after", String(result.retryAfterSec));
-  reply.code(429).send({ error: "Too many attempts. Try again in a few minutes." });
-  return null;
 }
 
 export async function packageRoutes(app: FastifyInstance): Promise<void> {

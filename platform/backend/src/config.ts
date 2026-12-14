@@ -11,6 +11,13 @@ export interface AppConfig {
   /** Cookie-session auth. Opt-out only, and it fails closed when misconfigured. */
   authEnabled: boolean;
   adminUsername: string;
+  /**
+   * The main administrator's email (OWNER_EMAIL), lowercased; empty for none.
+   * That account, once it is an administrator with a verified email, is the
+   * only one that sees every account and promotes or demotes administrators
+   * from the website (the Members page).
+   */
+  ownerEmail: string;
   adminPasswordHash: string;
   sessionSecret: string;
   /** Emit `Secure` on the session cookie — must be off for plain-HTTP dev. */
@@ -213,6 +220,7 @@ export const config: AppConfig = {
   liveTestEnabled: process.env.LIVE_TEST_ENABLED === "true",
   authEnabled: parseAuthEnabled(process.env.AUTH_ENABLED),
   adminUsername: process.env.ADMIN_USERNAME ?? "admin",
+  ownerEmail: (process.env.OWNER_EMAIL ?? "").trim().toLowerCase(),
   adminPasswordHash: process.env.ADMIN_PASSWORD_HASH ?? "",
   sessionSecret: process.env.SESSION_SECRET ?? "",
   cookieSecure: process.env.COOKIE_SECURE !== "false",

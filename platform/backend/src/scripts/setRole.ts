@@ -1,7 +1,7 @@
 /**
  * Make an existing account an administrator, or an ordinary user again.
- * There is deliberately no way to do this from the app: whoever runs this
- * already holds the database.
+ * The main administrator (OWNER_EMAIL) can also do it from the Members page;
+ * this script is for whoever holds the server.
  *
  *   local:    cd platform/backend && npm run set-role -- <email> <admin|user>
  *   deployed: docker exec -i <backend> node dist/scripts/setRole.js <email> <admin|user>
@@ -16,15 +16,11 @@
  * `auth.role.changed` with actor NULL. A running server may keep its cached
  * view of the account for up to 15 seconds (`security/requestUser.ts`).
  */
-import { closePool, pool } from "../db/pool";
-import { appendAdminAudit } from "../repositories/adminAudit";
-import { ADMIN_USER_ID, normaliseEmail, type UserRole } from "../repositories/users";
+import { closePool } from "../db/pool";
+import { changeRole, type ChangeRoleResult } from "../repositories/roles";
+import { normaliseEmail, type UserRole } from "../repositories/users";
 
-export type SetRoleResult =
-  | { status: "not_found" }
-  | { status: "original_admin" }
-  | { status: "unchanged"; userId: string }
-  | { status: "changed"; userId: string; from: UserRole; sessionVersion: number };
+export type SetRoleResult = ChangeRoleResult;
 
 /** `{ email, role }` from the command line, or null when the arguments are not exactly an email and a role. */
 export function argsOf(argv: readonly string[]): { email: string; role: UserRole } | null {
@@ -35,31 +31,8 @@ export function argsOf(argv: readonly string[]): { email: string; role: UserRole
   return { email: normaliseEmail(email), role };
 }
 
-export async function setRole(email: string, role: UserRole): Promise<SetRoleResult> {
-  const client = await pool.connect();
-  let broken: Error | undefined;
-  try {
-    await client.query("BEGIN");
-    const { rows } = await client.query<{ id: string; role: UserRole }>(
-      "SELECT id, role FROM users WHERE email = $1 FOR UPDATE", [normaliseEmail(email)]);
-    const row = rows[0];
-    if (!row) { await client.query("ROLLBACK"); return { status: "not_found" }; }
-    if (row.id === ADMIN_USER_ID) { await client.query("ROLLBACK"); return { status: "original_admin" }; }
-    if (row.role === role) { await client.query("ROLLBACK"); return { status: "unchanged", userId: row.id }; }
-    const updated = await client.query<{ session_version: number }>(
-      `UPDATE users SET role = $2, session_version = session_version + 1
-        WHERE id = $1 RETURNING session_version`, [row.id, role]);
-    await client.query("DELETE FROM step_up_grants WHERE user_id = $1", [row.id]);
-    await appendAdminAudit(null, "auth.role.changed", `user:${row.id}`,
-      { from: row.role, to: role, by: "server_script" }, client);
-    await client.query("COMMIT");
-    return { status: "changed", userId: row.id, from: row.role, sessionVersion: updated.rows[0]!.session_version };
-  } catch (error) {
-    await client.query("ROLLBACK").catch((rollbackError: Error) => { broken = rollbackError; });
-    throw error;
-  } finally {
-    client.release(broken);
-  }
+export function setRole(email: string, role: UserRole): Promise<SetRoleResult> {
+  return changeRole({ email }, role, { actor: null, via: "server_script" });
 }
 
 async function main(): Promise<number> {
