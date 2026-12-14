@@ -62,30 +62,95 @@ export function phaseIncluded(phase: EquitySessionPhase, mode: EquitySessionMode
   return phase === "pre" || phase === "after";
 }
 
-export function filterEquitySessionBars(rows: readonly Candle[], mode: EquitySessionMode,
-  days: readonly MarketCalendarDay[]): Candle[] {
-  return rows.filter((row) => phaseIncluded(equitySessionPhase(row.openTime, days), mode));
+/** Daily-and-above bars are one provider aggregate per trading date, not intraday buckets. */
+export function isDailyOrAbove(interval: Interval): boolean {
+  return INTERVAL_MS[interval] >= 86_400_000;
 }
 
-/** Closed nights, weekends and holidays never enter the denominator. */
+const HOUR = 3_600_000;
+
+/** The [start, end) instants of each session phase on one calendar day. */
+function phaseRanges(day: MarketCalendarDay): Record<Exclude<EquitySessionPhase, "closed">, [number, number]> {
+  const open = instant(day.open, "market open");
+  const close = instant(day.close, "market close");
+  return { pre: [open - 5.5 * HOUR, open], regular: [open, close], after: [close, open + 10.5 * HOUR] };
+}
+
+function modePhases(mode: EquitySessionMode): readonly Exclude<EquitySessionPhase, "closed">[] {
+  return mode === "regular" ? ["regular"] : mode === "extended" ? ["pre", "after"] : ["pre", "regular", "after"];
+}
+
+/**
+ * Whether an intraday bar [openTime, openTime + step) holds any trading of a
+ * phase the mode includes. Classified by OVERLAP, not by the bar's start: a
+ * clock-aligned 09:00 ET hourly bar carries 09:30–10:00 regular-session
+ * trading, so a regular-session chart keeps it (B-08 / X-15). That bar also
+ * holds 09:00–09:30 pre-market prints; that is the provider's aggregation and
+ * is not split here.
+ */
+export function intradayBarInSession(openTime: number, stepMs: number, mode: EquitySessionMode,
+  days: readonly MarketCalendarDay[]): boolean {
+  // Every phase lies inside one New York calendar date (04:00–20:00 ET), and
+  // an intraday bucket starts on that date, so only the bar's own day counts.
+  const date = equityCalendarDate(openTime);
+  const day = days.find((item) => item.date === date);
+  if (!day) return false;
+  const end = openTime + stepMs;
+  const ranges = phaseRanges(day);
+  return modePhases(mode).some((phase) => {
+    const [from, to] = ranges[phase];
+    return openTime < to && end > from;
+  });
+}
+
+/**
+ * The bars a session mode keeps.
+ *
+ * Daily-and-above bars are exempt from the intraday filter: Alpaca stamps a
+ * daily bar at 00:00 America/New_York of its trading date, which no session
+ * phase contains, so the old start-time filter dropped every one. They are
+ * kept when their trading date is on the provider calendar.
+ */
+export function filterEquitySessionBars(rows: readonly Candle[], mode: EquitySessionMode,
+  days: readonly MarketCalendarDay[], interval?: Interval): Candle[] {
+  const step = interval ? INTERVAL_MS[interval] : null;
+  if (interval && isDailyOrAbove(interval)) {
+    const dates = new Set(days.map((day) => day.date));
+    return rows.filter((row) => dates.has(equityCalendarDate(row.openTime)));
+  }
+  return rows.filter((row) => step === null
+    ? phaseIncluded(equitySessionPhase(row.openTime, days), mode)
+    : intradayBarInSession(row.openTime, step, mode, days));
+}
+
+/**
+ * Closed nights, weekends and holidays never enter the denominator.
+ *
+ * Intraday: the clock-aligned buckets that start inside [startMs, endMs] and
+ * overlap an included phase — the same rule `filterEquitySessionBars` keeps
+ * bars by, so a complete series is complete. Daily: one per trading date
+ * whose 00:00 ET stamp (open − 9.5 h) lies in [startMs, endMs].
+ */
 export function expectedEquityBars(days: readonly MarketCalendarDay[], interval: Interval,
   startMs: number, endMs: number, mode: EquitySessionMode): number {
   const step = INTERVAL_MS[interval];
-  let count = 0;
+  if (isDailyOrAbove(interval)) {
+    return days.filter((day) => {
+      const stamp = instant(day.open, "market open") - 9.5 * HOUR;
+      return stamp >= startMs && stamp <= endMs;
+    }).length;
+  }
+  const buckets = new Set<number>();
   for (const day of days) {
-    const open = instant(day.open, "market open");
-    const close = instant(day.close, "market close");
-    const ranges: Array<[number, number]> = mode === "regular" ? [[open, close]]
-      : mode === "extended" ? [[open - 5.5 * 3_600_000, open], [close, open + 10.5 * 3_600_000]]
-      : [[open - 5.5 * 3_600_000, open + 10.5 * 3_600_000]];
-    for (const [rangeStart, rangeEnd] of ranges) {
-      const first = Math.max(rangeStart, startMs);
-      const lastExclusive = Math.min(rangeEnd, endMs + 1);
-      if (lastExclusive <= first) continue;
-      count += Math.ceil((lastExclusive - first) / step);
+    const ranges = phaseRanges(day);
+    for (const phase of modePhases(mode)) {
+      const [from, to] = ranges[phase];
+      for (let bucket = Math.floor(from / step) * step; bucket < to; bucket += step) {
+        if (bucket >= startMs && bucket <= endMs) buckets.add(bucket);
+      }
     }
   }
-  return count;
+  return buckets.size;
 }
 
 function actionApplies(mode: EquityAdjustmentMode, action: EquityCorporateAction): boolean {
