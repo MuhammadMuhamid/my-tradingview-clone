@@ -141,7 +141,7 @@ export async function credentialMethodFor(account: users.UserRow, allowsPassword
 
 /** Whether a password check would mean anything for this account (the server's hash for the administrator). */
 export async function hasPassword(account: users.UserRow): Promise<boolean> {
-  const hash = account.role === "admin" ? config.adminPasswordHash : await users.getPasswordHash(account.id);
+  const hash = users.usesServerPassword(account) ? config.adminPasswordHash : await users.getPasswordHash(account.id);
   return !!hash;
 }
 

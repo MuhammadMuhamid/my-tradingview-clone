@@ -141,9 +141,10 @@ export function publicUser(u: users.UserRow) {
     avatarUrl: u.avatarUrl,
     role: u.role,
     onboarded: u.onboardedAt !== null,
-    // The admin signs in with the server-configured password.
-    hasPassword: u.role === "admin" || u.hasPassword,
-    passwordManagedByServer: u.role === "admin",
+    // The original admin signs in with the server-configured password;
+    // accounts promoted to admin keep their own.
+    hasPassword: users.usesServerPassword(u) || u.hasPassword,
+    passwordManagedByServer: users.usesServerPassword(u),
     googleLinked: u.googleLinked,
     githubLinked: u.githubLinked,
     emailVerified,
@@ -360,7 +361,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const id = userIdOf(req);
     const account = await users.getUser(id);
     if (!account) return reply.code(404).send({ error: "account not found" });
-    if (account.role === "admin") {
+    if (users.usesServerPassword(account)) {
       return reply.code(400).send({
         error: "The administrator's password is set on the server (ADMIN_PASSWORD_HASH).",
       });

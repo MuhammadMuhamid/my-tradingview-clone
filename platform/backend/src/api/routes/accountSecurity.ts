@@ -46,7 +46,7 @@ export async function passSecondFactor(userId: string, body: SecondFactor, allow
  * no password to ask for.
  */
 export async function passPassword(account: users.UserRow, raw: unknown): Promise<"ok" | "wrong" | "busy"> {
-  const hash = account.role === "admin" ? config.adminPasswordHash : await users.getPasswordHash(account.id);
+  const hash = users.usesServerPassword(account) ? config.adminPasswordHash : await users.getPasswordHash(account.id);
   if (!hash) return "ok";
   if (typeof raw !== "string" || raw.length > 1024) return "wrong";
   const result = await checkPassword(raw, hash);

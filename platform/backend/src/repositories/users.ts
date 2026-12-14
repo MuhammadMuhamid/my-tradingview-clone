@@ -11,6 +11,13 @@ import { pool, query } from "../db/pool";
 /** The owner of everything that existed before accounts (migration 050). */
 export const ADMIN_USER_ID = "00000000-0000-4000-8000-000000000001";
 
+/**
+ * Whether this account's password is the server's ADMIN_PASSWORD_HASH rather
+ * than its own column. Only the original administrator: accounts promoted to
+ * admin later (scripts/setRole.ts) keep the password they signed up with.
+ */
+export const usesServerPassword = (account: { id: string }): boolean => account.id === ADMIN_USER_ID;
+
 export type UserRole = "admin" | "user";
 
 export interface UserRow {
@@ -276,9 +283,9 @@ export async function setPasswordIfCurrent(id: string, input: {
 }): Promise<number | null> {
   const { rows } = await query<{ session_version: number }>(
     `UPDATE users SET password_hash = $4, session_version = session_version + 1
-      WHERE id = $1 AND role <> 'admin' AND session_version = $2 AND password_hash IS NOT DISTINCT FROM $3
+      WHERE id = $1 AND id <> $5 AND session_version = $2 AND password_hash IS NOT DISTINCT FROM $3
       RETURNING session_version`,
-    [id, input.expectedVersion, input.expectedHash, input.newHash]);
+    [id, input.expectedVersion, input.expectedHash, input.newHash, ADMIN_USER_ID]);
   return rows[0]?.session_version ?? null;
 }
 
