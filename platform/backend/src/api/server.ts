@@ -40,6 +40,8 @@ import type { LiveRunner } from "../engine/liveRunner";
 import { SESSION_COOKIE, readCookie, sessionCookie } from "../security/session";
 import { DEV_ADMIN, canonicalRequestPath, userMayReachRoute } from "../security/requestUser";
 import { authenticate } from "./routes/auth";
+import { aiTokenGate, hasBearer } from "../security/aiTokens";
+import { aiConnectionRoutes } from "./routes/aiConnections";
 
 /** Reachable without a session: health probes and the sign-in flows themselves. */
 const PUBLIC_PATHS = new Set([
@@ -136,6 +138,8 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.decorateRequest("user", null);
   app.addHook("onRequest", async (req, reply) => {
     const path = req.gatePath;
+    // An AI connection token (Authorization: Bearer tsk_…): deny-by-default allowlist, see security/aiTokens.
+    if (hasBearer(req)) return aiTokenGate(req, reply);
     if (!config.authEnabled) {
       // Unauthenticated instance (development, tests): the single admin.
       req.user = DEV_ADMIN;
@@ -216,6 +220,7 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.register(derivativeExecutionRoutes);
   app.register(equityExecutionRoutes);
   app.register(traditionalExecutionRoutes);
+  app.register(aiConnectionRoutes);
 
   return app;
 }

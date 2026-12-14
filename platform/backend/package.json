@@ -10,6 +10,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json && tsc --noEmit -p tsconfig.tests.json",
     "migrate": "tsx src/db/migrate.ts",
+    "mcp": "tsx src/mcp/main.ts",
     "test": "node --env-file=tests/test.env --import tsx --test tests/*.test.ts tests/*.test.mjs",
     "hash-password": "tsx src/security/session.ts",
     "reset-admin-2fa": "tsx src/scripts/resetAdmin2fa.ts",
@@ -21,6 +22,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1162.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/web-push": "^3.6.4",
     "bcryptjs": "^3.0.3",
@@ -29,10 +31,12 @@
     "pg": "^8.12.0",
     "qrcode": "^1.5.4",
     "web-push": "^3.6.7",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "^20.14.0",
     "@types/pg": "^8.11.6",
     "@types/qrcode": "^1.5.6",

@@ -1,0 +1,132 @@
+/**
+ * AI connections: a personal token that lets an app on the account owner's own
+ * computer (Claude Code, Codex, through `src/mcp`) use THEIR account.
+ *
+ * ── The credential ──────────────────────────────────────────────────────────
+ *
+ * `tsk_` + 32 random bytes (base64url). Created by the signed-in person in
+ * Profile -> Connected applications, shown once, and stored only as its
+ * SHA-256 (`repositories/aiTokens.ts`). It is accepted ONLY in the
+ * `Authorization: Bearer` header: never from a cookie, a query string or a
+ * body, and never logged (Fastify's request log carries no headers).
+ *
+ * ── What it may reach: deny by default ─────────────────────────────────────
+ *
+ * A token request may reach only the routes in `AI_ROUTES`, each mapped to the
+ * scope it needs. Anything else — orders, the Bot, deployments, Shariah
+ * approval or mode, packages money, members and roles, operations, account
+ * security, and creating or revoking connections — is refused with 403, for
+ * administrators too. The check runs on the route the router ACTUALLY matched
+ * (`req.routeOptions.url`) and the method, so no path spelling can reach a
+ * different handler than the one allowed.
+ *
+ * A token never carries administrator power: the request is treated as an
+ * ordinary account (`role: "user"`), so every per-role limit applies and no
+ * route's admin branch (editing the shared Pine library, unbounded history)
+ * can be taken through it.
+ *
+ * Ownership is unchanged: the route reads the owner from `req.user`, which is
+ * the token's account, exactly as for a browser session.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import * as aiTokens from "../repositories/aiTokens";
+
+export const AI_SCOPES = ["market:read", "workspace:read", "workspace:write", "scripts:read", "scripts:write"] as const;
+export type AiScope = typeof AI_SCOPES[number];
+
+/** The two choices the Profile page offers. */
+export const AI_ACCESS_PRESETS: Record<"look" | "edit", readonly AiScope[]> = {
+  look: ["market:read", "workspace:read", "scripts:read"],
+  edit: ["market:read", "workspace:read", "scripts:read", "workspace:write", "scripts:write"],
+};
+
+/** 90 days, then the person makes a new one. */
+export const AI_TOKEN_TTL_MS = 90 * 86_400_000;
+export const MAX_ACTIVE_AI_TOKENS = 10;
+
+const TOKEN_PREFIX = "tsk_";
+const TOKEN_SHAPE = /^tsk_[A-Za-z0-9_-]{43}$/;
+
+export const newAiToken = (): string => TOKEN_PREFIX + randomBytes(32).toString("base64url");
+export const hashAiToken = (token: string): string => createHash("sha256").update(token).digest("hex");
+
+/**
+ * Every route a token may reach, by METHOD and the router's route pattern,
+ * and the scope it needs. `null`: any valid token (who am I).
+ */
+export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, AiScope | null>([
+  ["GET /api/auth/ai-connections/current", null],
+  ["GET /api/market/v1/search", "market:read"],
+  ["GET /api/market/v1/instrument/:canonicalId", "market:read"],
+  ["GET /api/market/v1/candles/:canonicalId", "market:read"],
+  ["GET /api/layouts", "workspace:read"],
+  ["GET /api/layouts/:id", "workspace:read"],
+  ["GET /api/chart-state/panes", "workspace:read"],
+  ["GET /api/chart-state/panes/:scope", "workspace:read"],
+  ["PUT /api/chart-state/panes/:scope", "workspace:write"],
+  ["GET /api/pine", "scripts:read"],
+  ["GET /api/pine/:id", "scripts:read"],
+  ["POST /api/pine/compile", "scripts:read"],
+  // Create, or replace the source of, the account's OWN script by name. PATCH
+  // and DELETE stay out: for an administrator they reach the shared library.
+  ["POST /api/pine", "scripts:write"],
+]);
+
+/** The scope a token needs for this request, `null` for any token, `undefined` if no token may make it. */
+export function aiRouteScope(method: string, routeUrl: string | undefined): AiScope | null | undefined {
+  if (routeUrl === undefined) return undefined;
+  const key = `${method.toUpperCase()} ${routeUrl}`;
+  return AI_ROUTES.has(key) ? AI_ROUTES.get(key)! : undefined;
+}
+
+export interface AiPrincipal {
+  tokenId: string;
+  name: string;
+  scopes: string[];
+  expiresAt: string;
+  /** The account's real role, for "who am I". The request itself runs as an ordinary account. */
+  accountRole: "admin" | "user";
+}
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Set when the request was authenticated by an AI connection token. */
+    aiToken?: AiPrincipal;
+  }
+}
+
+/** Whether this request presents a bearer credential at all. */
+export function hasBearer(req: FastifyRequest): boolean {
+  const header = req.headers.authorization;
+  return typeof header === "string" && /^bearer\s/i.test(header);
+}
+
+/**
+ * The session gate's branch for a bearer request (`hasBearer`). Resolves the
+ * token on every request and applies the allowlist. Returns the reply when it
+ * refused (the gate returns it), undefined when the request may proceed.
+ * A cookie on the same request is ignored: the token alone decides.
+ */
+export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
+  const raw = String(req.headers.authorization).replace(/^bearer\s+/i, "").trim();
+  const token = TOKEN_SHAPE.test(raw) ? await aiTokens.findActiveToken(hashAiToken(raw)) : null;
+  if (!token) {
+    reply.header("www-authenticate", 'Bearer error="invalid_token"');
+    return reply.code(401).send({ code: "connection_invalid",
+      error: "This connection was revoked, has expired, or ended when the account signed out everywhere. Create a new one in Profile → Connected applications." });
+  }
+  req.user = { id: token.userId, role: "user", sessionVersion: token.sessionVersion };
+  req.aiToken = { tokenId: token.id, name: token.name, scopes: token.scopes, expiresAt: token.expiresAt,
+    accountRole: token.role };
+  const scope = aiRouteScope(req.method, req.routeOptions.url);
+  if (scope === undefined) {
+    return reply.code(403).send({ code: "not_available_to_ai",
+      error: "AI connections cannot use this part of Trading Scene." });
+  }
+  if (scope !== null && !token.scopes.includes(scope)) {
+    return reply.code(403).send({ code: "scope_missing", scope,
+      error: `This connection was not allowed to do this (it needs "${scope}"). Create a connection with "Look and edit my charts" to allow changes.` });
+  }
+  return undefined;
+}
