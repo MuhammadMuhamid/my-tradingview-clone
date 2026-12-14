@@ -142,10 +142,13 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
   const candleTf = timeframes.candles ?? null;
   const classicalTf = timeframes.classical ?? null;
   const chartHref = actions.chart
-    ? actions.chart + patternChartQuery({ timeframe: candleTf ?? classicalTf }) : null;
-  const patternHref = (kind: "candles" | "classical", id: string | undefined, at: number | undefined) => {
+    ? actions.chart + (patternChartQuery({ timeframe: candleTf }) || patternChartQuery({ timeframe: classicalTf })) : null;
+  const patternHref = (kind: "candles" | "classical", id: string | undefined, at: number | undefined,
+    occurrenceId?: string) => {
     const tf = kind === "candles" ? candleTf : classicalTf;
-    const query = patternChartQuery({ timeframe: tf, kind, patternId: id, at });
+    const through = row.indicators[kind]?.input_end_open_time;
+    const query = patternChartQuery({ timeframe: tf, kind, patternId: id, at, occurrenceId,
+      through: typeof through === "number" ? through : null });
     return actions.chart && query ? actions.chart + query : null;
   };
   const marketLabel = row.market?.spot
@@ -226,7 +229,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
             ) : (
               <ul className="space-y-1 text-xs break-words">
                 {patterns.map((p) => (
-                  <li key={p.name} title={`strength basis: ${p.basis}`}>
+                  <li key={`${p.id ?? p.name}:${p.open_time ?? p.bars_ago}`} title={`strength basis: ${p.basis}`}>
                     <span
                       className="inline-block w-14 tabular-nums"
                       style={{
@@ -273,7 +276,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
                       {pattern.status} · {(pattern.quality.score * 100).toFixed(0)}% geometry
                     </span>
                     <ShowOnChart name={pattern.name} href={patternHref("classical", pattern.id,
-                      pattern.breakout?.open_time ?? pattern.detected_open_time)} />
+                      pattern.breakout?.open_time ?? pattern.detected_open_time, pattern.occurrence_id)} />
                   </li>
                 ))}
               </ul>

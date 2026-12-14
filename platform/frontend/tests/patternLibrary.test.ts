@@ -151,11 +151,11 @@ test("a Screener link carries timeframe, overlay, pattern and bar — and reads 
   const query = patternChartQuery({ timeframe: "1h", kind: "candles", patternId: "engulfing_bullish", at: 1_767_225_600_000 });
   assert.equal(query, "&interval=1h&patterns=candles&pattern=engulfing_bullish&at=1767225600000");
   assert.deepEqual(parsePatternChartLink(`?source=scanner&symbol=BTCUSDT${query}`), {
-    interval: "1h", kind: "candles", patternId: "engulfing_bullish", at: 1_767_225_600_000,
+    interval: "1h", kind: "candles", patternId: "engulfing_bullish", at: 1_767_225_600_000, occurrenceId: null, through: null,
   });
   assert.equal(patternChartQuery({ timeframe: "15m" }), "&interval=15m");
   assert.deepEqual(parsePatternChartLink("?source=scanner&symbol=BTCUSDT&interval=15m"),
-    { interval: "15m", kind: null, patternId: null, at: null });
+    { interval: "15m", kind: null, patternId: null, at: null, occurrenceId: null, through: null });
 });
 
 test("a timeframe the chart does not store identically carries nothing", () => {
@@ -168,7 +168,7 @@ test("malformed link parts are ignored, never guessed", () => {
   assert.equal(parsePatternChartLink("?symbol=BTCUSDT&interval=1h"), null, "not a Screener link");
   const link = parsePatternChartLink(
     "?source=scanner&symbol=BTCUSDT&interval=1h&patterns=classical&pattern=not_a_pattern&at=-4");
-  assert.deepEqual(link, { interval: "1h", kind: "classical", patternId: null, at: null });
+  assert.deepEqual(link, { interval: "1h", kind: "classical", patternId: null, at: null, occurrenceId: null, through: null });
   assert.equal(parsePatternChartLink("?source=scanner&interval=1h&patterns=oops&pattern=doji")!.patternId, null);
 });
 

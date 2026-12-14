@@ -80,7 +80,9 @@ test("Spot row actions use existing destinations and Backtest stays truthful", (
   assert.match(detail, /scannerActionHrefs\(row\)/);
   // PATTERNS-01: Open Chart is the same destination plus the timeframe the
   // patterns were computed on (`patternChartQuery`), never another target.
-  assert.match(detail, /const chartHref = actions\.chart\s+\? actions\.chart \+ patternChartQuery\(/);
+  // When the candle timeframe has no identical chart resolution, the classical
+  // detector's own timeframe is carried instead (still only `patternChartQuery`).
+  assert.match(detail, /const chartHref = actions\.chart\s+\? actions\.chart \+ \(patternChartQuery\(\{ timeframe: candleTf \}\)\s*\|\|\s*patternChartQuery\(\{ timeframe: classicalTf \}\)\)/);
   assert.match(detail, /<Link href=\{chartHref\}/);
   assert.match(detail, /<Link href=\{actions\.alert\}/);
   assert.match(detail, /<Link href=\{actions\.trade\}/);

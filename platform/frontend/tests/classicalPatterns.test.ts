@@ -54,6 +54,8 @@ test("classical geometry uses exact server times and draws measured target", () 
   ]);
   assert.deepEqual(overlays[0]!.data.map((point) => point.time), [3600, 10800, 18000]);
   assert.deepEqual(overlays[2]!.data.map((point) => point.value), [90, 90]);
+  // A far-away target is drawn, but must not squash the candles' auto-fit.
+  assert.deepEqual(overlays.map((item) => item.autoscale), [undefined, undefined, "exclude"]);
 });
 
 test("geometry refuses an anchor time that is absent instead of shifting it", () => {
@@ -92,6 +94,8 @@ test("formed bidirectional patterns draw both prospective targets", () => {
   const ids = classicalOverlays(formed, candles, null, true).map((item) => item.id);
   assert.ok(ids.includes("classical:double-1:target-bull"));
   assert.ok(ids.includes("classical:double-1:target-bear"));
+  assert.ok(classicalOverlays(formed, candles, null, true)
+    .filter((item) => item.id.includes(":target-")).every((item) => item.autoscale === "exclude"));
 });
 
 test("a target breaking on the latest bar does not emit duplicate chart times", () => {

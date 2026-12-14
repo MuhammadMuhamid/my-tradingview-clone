@@ -17,7 +17,7 @@ import { type Resolution } from "@/lib/resolution";
 import { AlertModal } from "@/components/tv/AlertModal";
 import { IndicatorAlertModal, type IndicatorKind } from "@/components/tv/IndicatorAlertModal";
 import type { IndicatorAlertSeed } from "@/lib/studyAlertSeed";
-import { IndicatorBrowser } from "@/components/tv/IndicatorBrowser";
+import { IndicatorBrowser, type IndicatorBrowserKind } from "@/components/tv/IndicatorBrowser";
 import { LevelAlertModal } from "@/components/tv/LevelAlertModal";
 import { MaAlertModal } from "@/components/tv/MaAlertModal";
 import { PriceAlertModal } from "@/components/tv/PriceAlertModal";
@@ -27,6 +27,8 @@ import type { MaAlert, PineScript } from "@/lib/api";
 import type { MaType } from "@/lib/movingAverages";
 import type { IndicatorsApi } from "@/lib/useIndicators";
 import type { NativeStudiesApi } from "@/lib/useNativeStudies";
+import type { CandleOverlayState } from "@/lib/useCandleOverlay";
+import type { ClassicalOverlayState } from "@/lib/useClassicalPatterns";
 import type { Interval, Strategy, StrategyParams } from "@/lib/types";
 import { alertIntervalFor, nativeOnlyNotice, storedFallbackFor } from "@/lib/timeframes";
 import { editsInPriceDialog } from "@/lib/alertEditing";
@@ -53,6 +55,10 @@ export interface ChartDialogsProps {
   onCloseIndicatorBrowser: () => void;
   indicators: IndicatorsApi | null;
   onOpenInEditor: (script: PineScript) => void;
+  candleOverlay: CandleOverlayState | null;
+  classicalOverlay: ClassicalOverlayState | null;
+  replayActive: boolean;
+  indicatorBrowserKind: IndicatorBrowserKind;
 
   /** Which pane the symbol dialog retargets, or null when it is closed. */
   searchPaneId: string | null;
@@ -142,6 +148,10 @@ export function ChartDialogs(props: ChartDialogsProps) {
       indicators={props.indicators}
       nativeStudies={props.nativeStudies}
       onOpenInEditor={props.onOpenInEditor}
+      candleOverlay={props.candleOverlay}
+      classicalOverlay={props.classicalOverlay}
+      replayActive={props.replayActive}
+      initialKind={props.indicatorBrowserKind}
     />
     <SymbolSearch
       open={props.searchPaneId !== null}

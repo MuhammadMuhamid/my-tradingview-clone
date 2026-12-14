@@ -133,12 +133,14 @@ export function classicalOverlays(
         paneId: "price", data,
       });
     }
+    // Targets are price levels, possibly far from the candles: drawn, but
+    // never allowed to stretch the price scale's auto-fit (CHART-01).
     if (showTargets && pattern.target && pattern.breakout
       && known.has(pattern.breakout.open_time) && pattern.breakout.open_time < last) {
       overlays.push({
         id: `classical:${pattern.occurrence_id}:target`,
         title: `Target ${pattern.target.direction === "bull" ? "↑" : "↓"} · ${pattern.name} · ${pattern.status}`,
-        color, width: 1, lineStyle: "dashed", paneId: "price",
+        color, width: 1, lineStyle: "dashed", paneId: "price", autoscale: "exclude",
         data: [
           { time: Math.floor(pattern.breakout.open_time / 1000), value: pattern.target.price },
           { time: Math.floor(last / 1000), value: pattern.target.price },
@@ -151,7 +153,7 @@ export function classicalOverlays(
         overlays.push({
           id: `classical:${pattern.occurrence_id}:target-${target.direction}`,
           title: `Prospective target ${target.direction === "bull" ? "↑" : "↓"} · ${pattern.name}`,
-          color, width: 1, lineStyle: "dashed", paneId: "price",
+          color, width: 1, lineStyle: "dashed", paneId: "price", autoscale: "exclude",
           data: [
             { time: Math.floor(pattern.detected_open_time / 1000), value: target.price },
             { time: Math.floor(last / 1000), value: target.price },

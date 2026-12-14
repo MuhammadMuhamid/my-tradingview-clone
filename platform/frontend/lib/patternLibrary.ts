@@ -369,12 +369,20 @@ export const CLASSICAL_STATUS_LABEL: Record<"all" | ClassicalStatus | ClassicalF
 /* ── Screener → chart ───────────────────────────────────────────────────── */
 
 const PATTERN_ID = /^[a-z0-9_]{1,64}$/;
+// The classical detector hashes the pattern id and exact anchor open times.
+const OCCURRENCE_ID = /^[a-f0-9]{20}$/;
+
+const validOpenTime = (value: number | null | undefined): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const parseOpenTime = (value: string | null): number | null =>
+  value && /^\d+$/.test(value) && validOpenTime(Number(value)) ? Number(value) : null;
 
 /**
  * The extra query a Screener link adds to the plain `/chart?source=scanner&
  * symbol=…` prefill: the timeframe the Screener computed on, and — for a
- * pattern row — which overlay to switch on, which pattern, and the bar it was
- * found on (open time, ms). Only stored chart intervals are carried; a `3d` or
+ * pattern row — which overlay to switch on, the exact occurrence, and the
+ * snapshot's last input bar so a later chart load scans the same moment.
+ * Only stored chart intervals are carried; a `3d` or
  * `1w` Screener timeframe has no identical chart resolution, so neither the
  * timeframe nor a pattern on it is carried (a mark on another timeframe would
  * be a different claim).
@@ -384,17 +392,19 @@ export function patternChartQuery(input: {
   kind?: PatternKind;
   patternId?: string | null;
   at?: number | null;
+  occurrenceId?: string | null;
+  through?: number | null;
 }): string {
   if (!input.timeframe || !isInterval(input.timeframe)) return "";
   let query = `&interval=${encodeURIComponent(input.timeframe)}`;
   if (input.kind) {
-    query += `&patterns=${input.kind}`;
-    if (input.patternId && PATTERN_ID.test(input.patternId)) {
-      query += `&pattern=${encodeURIComponent(input.patternId)}`;
+    if (!input.patternId || !findPattern(input.kind, input.patternId) || !validOpenTime(input.at)) return "";
+    query += `&patterns=${input.kind}&pattern=${encodeURIComponent(input.patternId)}&at=${input.at}`;
+    if (input.kind === "classical") {
+      if (!input.occurrenceId || !OCCURRENCE_ID.test(input.occurrenceId)) return "";
+      query += `&occurrence=${input.occurrenceId}`;
     }
-    if (input.at !== null && input.at !== undefined && Number.isSafeInteger(input.at) && input.at > 0) {
-      query += `&at=${input.at}`;
-    }
+    if (validOpenTime(input.through) && input.through >= input.at) query += `&through=${input.through}`;
   }
   return query;
 }
@@ -405,6 +415,21 @@ export interface PatternChartLink {
   patternId: string | null;
   /** The marked bar's open time in ms, for the chart's existing "Go to". */
   at: number | null;
+  occurrenceId: string | null;
+  /** Screener detector input end (open time in ms), not the occurrence bar. */
+  through: number | null;
+}
+
+export type PatternOccurrenceTarget = Omit<PatternChartLink, "kind" | "patternId" | "at"> & {
+  kind: PatternKind;
+  patternId: string;
+  at: number;
+};
+
+/** Don't select a classical lookalike by type or event time on older links. */
+export function hasPatternOccurrence(link: PatternChartLink): link is PatternOccurrenceTarget {
+  return link.patternId !== null && link.at !== null
+    && (link.kind === "candles" || (link.kind === "classical" && link.occurrenceId !== null));
 }
 
 /** Read what `patternChartQuery` wrote. Anything malformed is ignored. */
@@ -417,9 +442,13 @@ export function parsePatternChartLink(search: string): PatternChartLink | null {
   const kind = rawKind === "candles" || rawKind === "classical" ? rawKind : null;
   const rawId = params.get("pattern");
   const patternId = kind && rawId && PATTERN_ID.test(rawId) && findPattern(kind, rawId) ? rawId : null;
-  const rawAt = Number(params.get("at"));
-  const at = kind && Number.isSafeInteger(rawAt) && rawAt > 0 ? rawAt : null;
-  return { interval, kind, patternId, at };
+  const at = patternId ? parseOpenTime(params.get("at")) : null;
+  const rawOccurrence = params.get("occurrence");
+  const occurrenceId = at !== null && kind === "classical" && rawOccurrence && OCCURRENCE_ID.test(rawOccurrence)
+    ? rawOccurrence : null;
+  const rawThrough = parseOpenTime(params.get("through"));
+  const through = at !== null && rawThrough !== null && rawThrough >= at ? rawThrough : null;
+  return { interval, kind, patternId, at, occurrenceId, through };
 }
 
 /* ── "Manage in Indicators" ─────────────────────────────────────────────── */

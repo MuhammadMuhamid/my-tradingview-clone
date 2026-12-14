@@ -19,6 +19,9 @@ beforeEach(resetBrowser);
 after(closeBrowser);
 
 const BAR = Date.UTC(2026, 11, 1, 10);
+const THROUGH = BAR + 4 * 3_600_000;
+const FIRST = "1234567890abcdef0123";
+const SECOND = "abcdef01231234567890";
 
 function row(): ScreenerRow {
   return {
@@ -32,8 +35,10 @@ function row(): ScreenerRow {
     indicators: {
       candles: { patterns: [{ id: "engulfing_bullish", name: "Engulfing - Bullish", direction: "bull",
         strength: 0.5, basis: "b", bars_ago: 1, open_time: BAR }] },
-      classical: { patterns: [{ occurrence_id: "o1", id: "double_top", name: "Double Top",
-        status: "reached", quality: { score: 0.8 }, breakout: null, detected_open_time: BAR }] },
+      classical: { input_end_open_time: THROUGH, patterns: [FIRST, SECOND].map((occurrence_id) => ({
+        occurrence_id, id: "double_top", name: "Double Top", status: "reached",
+        quality: { score: 0.8 }, breakout: { open_time: BAR }, detected_open_time: BAR - 3_600_000,
+      })) },
     },
   } as unknown as ScreenerRow;
 }
@@ -57,11 +62,13 @@ test("a pattern row links with its overlay, pattern and bar", () => {
   assert.equal(candle,
     `/chart?source=scanner&symbol=BTCUSDT&interval=1h&patterns=candles&pattern=engulfing_bullish&at=${BAR}`);
   assert.deepEqual(parsePatternChartLink(candle.slice(candle.indexOf("?"))), {
-    interval: "1h", kind: "candles", patternId: "engulfing_bullish", at: BAR,
+    interval: "1h", kind: "candles", patternId: "engulfing_bullish", at: BAR, occurrenceId: null, through: null,
   });
-  const chart = screen.getByRole("link", { name: "Show Double Top on the chart" }).getAttribute("href")!;
-  assert.match(chart, /&interval=4h&patterns=classical&pattern=double_top&at=/,
-    "each detector's own timeframe");
+  const links = screen.getAllByRole("link", { name: "Show Double Top on the chart" });
+  assert.deepEqual(links.map((link) => parsePatternChartLink(link.getAttribute("href")!.split("?")[1]!)),
+    [FIRST, SECOND].map((occurrenceId) => ({
+      interval: "4h", kind: "classical", patternId: "double_top", at: BAR, occurrenceId, through: THROUGH,
+    })), "two same-name, same-time hits remain distinct; each uses its detector’s own timeframe");
 });
 
 test("a Screener timeframe the chart cannot show identically carries none, and offers no pattern link", () => {

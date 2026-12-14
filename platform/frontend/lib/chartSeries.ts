@@ -48,6 +48,12 @@ export interface ChartOverlay {
   statusInputVisible?: boolean;
   /** Hlines have two endpoints for the line renderer but one value at every bar. */
   constantValue?: number;
+  /**
+   * CHART-01: a LEVEL (an Auto Fib line), not a series that moves with the
+   * bars. The price chart leaves it out of auto-fit and keeps it in the
+   * candles' coordinates. Hlines (`constantValue`) are treated the same.
+   */
+  autoscale?: "exclude";
   data: ChartPoint[];
 }
 

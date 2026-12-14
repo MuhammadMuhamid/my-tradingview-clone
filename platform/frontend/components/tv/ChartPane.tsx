@@ -78,6 +78,9 @@ import {
   useClassicalAnalysis, type ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { ClassicalPatternControls } from "@/components/tv/ClassicalPatternControls";
+import { Notice } from "@/components/ui";
+import { findPattern, type PatternOccurrenceTarget } from "@/lib/patternLibrary";
+import { timeAnchoredVisualsTruthful } from "@/lib/chartType";
 import type { MaAlert } from "@/lib/api";
 import { tradesThroughHorizon } from "@/lib/tradeChartTransforms";
 
@@ -189,6 +192,9 @@ export interface ChartPaneProps {
   /** Bumped by the workspace to refit this pane. */
   resetSignal?: number;
   goTo?: { time: number; signal: number } | null;
+  scannerOccurrence?: PatternOccurrenceTarget | null;
+  onLocateScannerOccurrence?: (paneId: string, time: number) => void;
+  onDismissScannerOccurrence?: () => void;
   /** Open the go-to-date dialog — the range row's calendar button, one click. */
   onGoToDate?: () => void;
   /** Bumped to move focus into the selected drawing's style bar. */
@@ -350,8 +356,16 @@ function ChartPaneImpl(props: ChartPaneProps) {
     useState<{ fromMs: number; toMs: number } | null>(null);
 
   // ── candles, through the shared cache ──
+  const occurrence = props.scannerOccurrence;
+  // Temporarily read farther back when a saved shallow chart would cut off
+  // the occurrence or detector warm-up. Never persist a new depth or ask for
+  // an unbounded backfill from a link.
+  const barsForOccurrence = useMemo(() => occurrence
+    ? Math.min(10_000, Math.ceil((Date.now() - occurrence.at) / resolutionMs(pane.interval))
+      + (occurrence.kind === "candles" ? 2_000 : 600))
+    : 0, [occurrence, pane.interval]);
   const history = useCandleHistory({
-    symbol: pane.symbol, interval: pane.interval, bars: pane.bars,
+    symbol: pane.symbol, interval: pane.interval, bars: Math.max(pane.bars, barsForOccurrence),
   });
   const tradeMode = pane.chartType === "range" || pane.chartType === "footprint";
   const marketTrades = useMarketTrades(
@@ -987,11 +1001,17 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * says nothing rather than asking for something that cannot be answered.
    */
   const patternTicker = useMemo(() => legacyBinanceSpotTicker(pane.symbol), [pane.symbol]);
+  const occurrenceThrough = occurrence?.through ?? occurrence?.at;
+  const occurrenceBarsReady = useMemo(() => !occurrence || (holdingRequested
+    && visibleCandles.some((bar) => bar.openTime === occurrence.at && bar.closeTime <= Date.now())
+    && visibleCandles.some((bar) => bar.openTime === occurrenceThrough && bar.closeTime <= Date.now())),
+  [occurrence, occurrenceThrough, holdingRequested, visibleCandles]);
   const patternAnalysis = usePatternAnalysis({
     enabled: !replayActive && props.candleOverlay?.enabled === true && holdingRequested
-      && patternTicker !== null,
+      && patternTicker !== null && (occurrence?.kind !== "candles" || occurrenceBarsReady),
     symbol: patternTicker ?? "", timeframe: pane.interval, candles: visibleCandles,
     direction: props.candleOverlay?.direction ?? "both",
+    through: occurrence?.kind === "candles" ? occurrenceThrough : null,
   });
   const selectedPatternIds = useMemo(() => {
     const ids = props.candleOverlay?.selectedIds;
@@ -999,11 +1019,50 @@ function ChartPaneImpl(props: ChartPaneProps) {
   }, [props.candleOverlay?.selectedIds]);
   const classicalAnalysis = useClassicalAnalysis({
     enabled: !replayActive && props.classicalOverlay?.enabled === true && holdingRequested
-      && patternTicker !== null,
+      && patternTicker !== null && (occurrence?.kind !== "classical" || occurrenceBarsReady),
     symbol: patternTicker ?? "", timeframe: pane.interval, candles: visibleCandles,
     includeDeveloping: props.classicalOverlay?.includeDeveloping ?? false,
     status: props.classicalOverlay?.status ?? "all",
+    through: occurrence?.kind === "classical" ? occurrenceThrough : null,
   });
+  const canLocateOccurrence = timeAnchoredVisualsTruthful(pane.chartType);
+  const exactCandleAnalysis = useMemo(() => {
+    if (occurrence?.kind !== "candles") return patternAnalysis.analysis;
+    const analysis = patternAnalysis.analysis;
+    if (!occurrenceBarsReady || !analysis || analysis.source.symbol !== patternTicker
+      || analysis.source.timeframe !== pane.interval || analysis.input_end_open_time !== occurrenceThrough) return null;
+    return { ...analysis, patterns: analysis.patterns.filter((hit) =>
+      hit.id === occurrence.patternId && hit.open_time === occurrence.at) };
+  }, [occurrence, occurrenceBarsReady, patternAnalysis.analysis, patternTicker, pane.interval, occurrenceThrough]);
+  const exactClassicalAnalysis = useMemo(() => {
+    if (occurrence?.kind !== "classical") return classicalAnalysis.analysis;
+    const analysis = classicalAnalysis.analysis;
+    if (!occurrenceBarsReady || !analysis || analysis.source.symbol !== patternTicker
+      || analysis.source.timeframe !== pane.interval || analysis.input_end_open_time !== occurrenceThrough) return null;
+    return { ...analysis, patterns: analysis.patterns.filter((hit) => hit.id === occurrence.patternId
+      && hit.occurrence_id === occurrence.occurrenceId
+      && (hit.breakout?.open_time ?? hit.detected_open_time) === occurrence.at) };
+  }, [occurrence, occurrenceBarsReady, classicalAnalysis.analysis, patternTicker, pane.interval, occurrenceThrough]);
+  const occurrenceResult = occurrence?.kind === "candles" ? exactCandleAnalysis : exactClassicalAnalysis;
+  const occurrenceRequest = occurrence?.kind === "candles" ? patternAnalysis : classicalAnalysis;
+  const occurrenceFound = !!occurrenceResult?.patterns.length;
+  const locatedOccurrence = useRef<PatternOccurrenceTarget | null>(null);
+  const onLocateOccurrence = props.onLocateScannerOccurrence;
+  useEffect(() => {
+    if (!occurrence) { locatedOccurrence.current = null; return; }
+    if (!canLocateOccurrence || !occurrenceFound || locatedOccurrence.current === occurrence) return;
+    locatedOccurrence.current = occurrence;
+    onLocateOccurrence?.(paneId, occurrence.at);
+  }, [occurrence, occurrenceFound, canLocateOccurrence, paneId, onLocateOccurrence]);
+  const occurrenceMessage = !occurrence ? null
+    : !canLocateOccurrence ? "Use a time-based chart to see the selected Screener occurrence."
+      : history.loading && !occurrenceBarsReady ? "Loading chart history for the selected Screener occurrence…"
+        : !occurrenceBarsReady ? "The selected Screener occurrence is outside the loaded completed bars."
+          : occurrenceRequest.error ? "Could not check the selected Screener occurrence. Pattern analysis is unavailable."
+            : occurrenceRequest.loading || !occurrenceResult ? "Checking the selected Screener occurrence…"
+              : !occurrenceFound ? "The selected Screener occurrence was not found in this chart’s analysis."
+                : `Screener selection: ${findPattern(occurrence.kind, occurrence.patternId)?.name ?? occurrence.patternId} · ${
+                  new Date(occurrence.at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
   const selectedClassicalIds = useMemo(() => {
     const ids = props.classicalOverlay?.selectedIds;
     return ids === null || ids === undefined ? null : new Set(ids);
@@ -1011,11 +1070,11 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const classicalDrawingOverlays = useMemo(() => {
     if (replayActive || !props.classicalOverlay?.enabled) return [];
     return classicalOverlays(
-      classicalAnalysis.analysis, visibleCandles, selectedClassicalIds,
+      exactClassicalAnalysis, visibleCandles, selectedClassicalIds,
       props.classicalOverlay.showTargets,
     );
   }, [replayActive, props.classicalOverlay?.enabled, props.classicalOverlay?.showTargets,
-    classicalAnalysis.analysis, visibleCandles, selectedClassicalIds]);
+    exactClassicalAnalysis, visibleCandles, selectedClassicalIds]);
   const overlays = useMemo(
     () => [...baseOverlays, ...classicalDrawingOverlays],
     [baseOverlays, classicalDrawingOverlays]);
@@ -1050,13 +1109,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
    */
   const patternMarks = useMemo(() => {
     if (replayActive || !props.candleOverlay?.enabled) return NO_FIRED;
-    return patternMarkers(placePatterns(patternAnalysis.analysis, visibleCandles, selectedPatternIds));
-  }, [replayActive, props.candleOverlay?.enabled, patternAnalysis.analysis,
+    return patternMarkers(placePatterns(exactCandleAnalysis, visibleCandles, selectedPatternIds));
+  }, [replayActive, props.candleOverlay?.enabled, exactCandleAnalysis,
     visibleCandles, selectedPatternIds]);
   const classicalPatternMarks = useMemo(() => {
     if (replayActive || !props.classicalOverlay?.enabled) return NO_FIRED;
-    return classicalMarkers(classicalAnalysis.analysis, selectedClassicalIds);
-  }, [replayActive, props.classicalOverlay?.enabled, classicalAnalysis.analysis,
+    return classicalMarkers(exactClassicalAnalysis, selectedClassicalIds);
+  }, [replayActive, props.classicalOverlay?.enabled, exactClassicalAnalysis,
     selectedClassicalIds]);
 
   /*
@@ -1195,9 +1254,16 @@ function ChartPaneImpl(props: ChartPaneProps) {
           && (props.candleOverlay?.enabled || props.classicalOverlay?.enabled) && (
           <div className="absolute right-2 top-2 z-20 flex max-h-[calc(100%-1rem)]
             max-w-[calc(100%-1rem)] flex-col items-end gap-2 overflow-y-auto">
+            {occurrenceMessage && (
+              <div className="w-72 max-w-full">
+                <Notice role="status" onDismiss={props.onDismissScannerOccurrence}>{occurrenceMessage}</Notice>
+              </div>
+            )}
             {props.candleOverlay?.enabled && (
               <>
-                <PatternOverlayControls overlay={props.candleOverlay} result={patternAnalysis}
+                <PatternOverlayControls overlay={props.candleOverlay}
+                  result={occurrence?.kind === "candles"
+                    ? { ...patternAnalysis, analysis: exactCandleAnalysis } : patternAnalysis}
                   symbol={pane.symbol} timeframe={pane.interval} />
                 <span className="sr-only" role="status" aria-live="polite">
                   {overlayNotice(patternAnalysis.analysis, patternAnalysis.loading,
@@ -1208,7 +1274,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
             {props.classicalOverlay?.enabled && (
               <>
                 <ClassicalPatternControls overlay={props.classicalOverlay}
-                  result={classicalAnalysis} symbol={pane.symbol} timeframe={pane.interval} />
+                  result={occurrence?.kind === "classical"
+                    ? { ...classicalAnalysis, analysis: exactClassicalAnalysis } : classicalAnalysis}
+                  symbol={pane.symbol} timeframe={pane.interval} />
                 <span className="sr-only" role="status" aria-live="polite">
                   {classicalNotice(classicalAnalysis.analysis, classicalAnalysis.loading,
                     classicalAnalysis.error, pane.symbol)}
