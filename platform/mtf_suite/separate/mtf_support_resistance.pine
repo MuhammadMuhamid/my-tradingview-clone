@@ -1,0 +1,468 @@
+//@version=6
+// =====================================================================================
+// MTF SUPPORT & RESISTANCE                                     Standalone  —  overlay
+// -------------------------------------------------------------------------------------
+// This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0
+// at https://mozilla.org/MPL/2.0/
+// © fluxchart
+//
+// The Support & Resistance module of "MTF Overlay Suite", split out as its own
+// indicator. Adapted from "Support & Resistance (MTF) | Flux Charts" V2.12; algorithm
+// unchanged from the suite (detection, invalidation, retests, merging of close levels
+// across timeframes, render-on-last-bar).
+//
+// WHAT CHANGED: HISTORY. The suite only looked back a number of BARS (max 5000). Here
+// you choose "Months back" (default 3), a bar count, or everything the chart has loaded
+// (TradingView Premium loads more bars, so that reaches further). The level caps are
+// raised so three+ months of levels are not evicted before they are drawn.
+//
+// REPAINT: confirmation-only — every level needs srPivotLength bars to confirm and all
+// state updates are gated on barstate.isconfirmed.
+//
+// It is a visualisation tool. It is not a trading system and confers no edge.
+// =====================================================================================
+indicator("MTF Support & Resistance (history)", "MTF-SR", overlay = true,
+     max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500,
+     dynamic_requests = true)
+
+// =====================================================================================
+// ENGINE
+// =====================================================================================
+const string GRP_ENG = "Engine"
+
+string engLowerTFMode = input.string("Fall back to chart timeframe", "If a timeframe is below the chart timeframe",
+     options = ["Suppress + warn", "Fall back to chart timeframe"], group = GRP_ENG)
+
+engTfSeconds(simple string tf) =>
+    timeframe.in_seconds(tf == "" ? timeframe.period : tf)
+
+engIsLower(simple string tf) =>
+    engTfSeconds(tf) < timeframe.in_seconds(timeframe.period)
+
+engResolve(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Fall back to chart timeframe" ? "" : tf
+
+engSuppressed(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Suppress + warn"
+
+var array<string> engWarnings = array.new<string>()
+
+engWarn(string moduleName, simple string tf) =>
+    if barstate.islast and engSuppressed(tf)
+        string msg = moduleName + " (" + (tf == "" ? "chart" : tf) + ")"
+        if not engWarnings.includes(msg)
+            engWarnings.push(msg)
+    engSuppressed(tf)
+
+type engPool
+    array<line>  lines
+    array<label> labels
+    array<box>   boxes
+    int          maxLines
+    int          maxLabels
+    int          maxBoxes
+
+engNewPool(int maxLines, int maxLabels, int maxBoxes) =>
+    engPool.new(array.new<line>(), array.new<label>(), array.new<box>(), maxLines, maxLabels, maxBoxes)
+
+method own(engPool p, line ln) =>
+    if not na(ln)
+        p.lines.push(ln)
+        while p.lines.size() > p.maxLines
+            line.delete(p.lines.shift())
+    ln
+
+method own(engPool p, label lb) =>
+    if not na(lb)
+        p.labels.push(lb)
+        while p.labels.size() > p.maxLabels
+            label.delete(p.labels.shift())
+    lb
+
+method own(engPool p, box bx) =>
+    if not na(bx)
+        p.boxes.push(bx)
+        while p.boxes.size() > p.maxBoxes
+            box.delete(p.boxes.shift())
+    bx
+
+method release(engPool p, line ln) =>
+    int i = p.lines.indexof(ln)
+    if i >= 0
+        p.lines.remove(i)
+
+method release(engPool p, label lb) =>
+    int i = p.labels.indexof(lb)
+    if i >= 0
+        p.labels.remove(i)
+
+method release(engPool p, box bx) =>
+    int i = p.boxes.indexof(bx)
+    if i >= 0
+        p.boxes.remove(i)
+
+method clear(engPool p) =>
+    while p.lines.size() > 0
+        line.delete(p.lines.shift())
+    while p.labels.size() > 0
+        label.delete(p.labels.shift())
+    while p.boxes.size() > 0
+        box.delete(p.boxes.shift())
+
+method recap(engPool p, int maxLines, int maxLabels, int maxBoxes) =>
+    p.maxLines  := maxLines
+    p.maxLabels := maxLabels
+    p.maxBoxes  := maxBoxes
+    while p.lines.size()  > p.maxLines
+        line.delete(p.lines.shift())
+    while p.labels.size() > p.maxLabels
+        label.delete(p.labels.shift())
+    while p.boxes.size()  > p.maxBoxes
+        box.delete(p.boxes.shift())
+
+var label engWarnLabel = na
+
+// =====================================================================================
+// SUPPORT & RESISTANCE (MTF)
+// =====================================================================================
+const string GRP_SR = "Support & resistance"
+const string GRP_HI = "History"
+
+const int   SR_MIN_SIZE      = 5
+const int   SR_RETEST_COOL   = 3
+const float SR_TOO_CLOSE_ATR = 0.125
+const int   SR_LABEL_OFFSET  = 20
+const int   SR_ATR_LEN       = 20
+const float MONTH_MS         = 30.4375 * 86400000.0
+
+int    srPivotLength = input.int(15, "Pivot length", minval = 3, maxval = 50, group = GRP_SR)
+int    srStrength    = input.int(1, "Strength", options = [1, 2, 3], group = GRP_SR)
+string srInvalidation = input.string("Close", "Invalidation", options = ["Wick", "Close"], group = GRP_SR, display = display.none)
+string srExpand      = input.string("Only Valid", "Expand lines & zones", options = ["All", "Only Valid", "None"], group = GRP_SR, display = display.none)
+bool   srShowInvalid = input.bool(true, "Show invalidated", group = GRP_SR, display = display.none)
+bool   srKeepFull    = input.bool(true, "Keep broken levels full length", group = GRP_SR,
+     tooltip = "ON: a broken level keeps its full line / zone across the chart, with its B and R markers. OFF: the line stops at the break, like the original.")
+
+string srHistMode    = input.string("Months back", "Look for levels in", group = GRP_HI,
+     options = ["Months back", "Bars back", "All loaded history"],
+     tooltip = "Months back: levels found in the last N months (default 3).\n" +
+       "Bars back: the last N bars (the suite's original behaviour).\n" +
+       "All loaded history: every bar on the chart — with Premium that is a lot, keep the zone cap in mind.")
+int    srHistMonths  = input.int(3, "Months back", minval = 1, maxval = 120, group = GRP_HI)
+int    srHistBars    = input.int(3000, "Bars back", minval = 100, maxval = 20000, step = 100, group = GRP_HI, display = display.none)
+int    srMaxPerTf    = input.int(150, "Max levels tracked per timeframe", minval = 5, maxval = 300, group = GRP_HI,
+     tooltip = "Working set per timeframe. Longer history needs a bigger working set or old levels fall out before they can be drawn.", display = display.none)
+int    srMaxZones    = input.int(150, "Max zones drawn", minval = 1, maxval = 300, group = GRP_HI,
+     tooltip = "Hard cap on levels kept alive across all timeframes. Broken levels are evicted first, then the oldest.", display = display.none)
+int    srMaxRetests  = input.int(5, "Max retest labels per zone", minval = 0, maxval = 20, group = GRP_HI, display = display.none)
+
+bool          sr1On = input.bool(true,  "TF 1", inline = "sr1", group = GRP_SR)
+simple string sr1Tf = input.timeframe("", "",   inline = "sr1", group = GRP_SR)
+bool          sr2On = input.bool(false, "TF 2", inline = "sr2", group = GRP_SR)
+simple string sr2Tf = input.timeframe("D", "",  inline = "sr2", group = GRP_SR)
+bool          sr3On = input.bool(false, "TF 3", inline = "sr3", group = GRP_SR)
+simple string sr3Tf = input.timeframe("W", "",  inline = "sr3", group = GRP_SR)
+
+bool   srShowBreaks   = input.bool(true, "Show breaks",  inline = "srbr", group = GRP_SR, display = display.none)
+bool   srShowRetests  = input.bool(true, "Show retests", inline = "srbr", group = GRP_SR, display = display.none)
+bool   srAvoidFalse   = input.bool(false, "Avoid false breaks", group = GRP_SR, display = display.none)
+float  srBreakVolTh   = input.float(0.3, "Break volume threshold", minval = 0.1, maxval = 2.0, step = 0.1, group = GRP_SR, display = display.none)
+bool   srInverseCol   = input.bool(false, "Inverse colour after broken", group = GRP_SR, display = display.none)
+
+string srStyleMode    = input.string("Zones", "Style", options = ["Lines", "Zones"], group = GRP_SR, display = display.none)
+string srLineStyle    = input.string("____", "Line style", options = ["____", "----", "...."], group = GRP_SR, display = display.none)
+int    srLineWidth    = input.int(2, "Line width", minval = 1, maxval = 4, group = GRP_SR, display = display.none)
+float  srZoneSize     = input.float(2.0, "Zone width", minval = 0.1, maxval = 10, step = 0.1, group = GRP_SR, display = display.none)
+color  srSupCol       = input.color(#08998180, "Support", inline = "srcol", group = GRP_SR, display = display.none)
+color  srResCol       = input.color(#f2364580, "Resistance", inline = "srcol", group = GRP_SR, display = display.none)
+color  srBreakCol     = input.color(color.blue, "Break", inline = "srcol2", group = GRP_SR, display = display.none)
+color  srTextCol      = input.color(#ffffff80, "Text", inline = "srcol2", group = GRP_SR, display = display.none)
+bool   srAlertRetest  = input.bool(true, "Retest alerts", inline = "sral", group = GRP_SR, display = display.none)
+bool   srAlertBreak   = input.bool(true, "Break alerts",  inline = "sral", group = GRP_SR, display = display.none)
+
+bool sr1Blk = engWarn("S&R TF1", sr1Tf)
+bool sr2Blk = engWarn("S&R TF2", sr2Tf)
+bool sr3Blk = engWarn("S&R TF3", sr3Tf)
+
+float srAtr       = ta.atr(SR_ATR_LEN)
+float srAvgVolume = ta.sma(volume, SR_ATR_LEN)
+float srZoneAtr   = srZoneSize * 0.075
+
+var int srCurTfMs = timeframe.in_seconds(timeframe.period) * 1000
+bool srAlertRetestFired = false
+bool srAlertBreakFired  = false
+
+type srInfo
+    int          startTime
+    float        price
+    string       srType
+    int          strength
+    string       timeframeStr
+    int          tfSec
+    bool         ephemeral = false
+    int          breakTime
+    array<int>   retestTimes
+
+type srObj
+    srInfo        info
+    bool          startFixed
+    bool          breakFixed
+    bool          rendered
+    string        combinedTf
+    line          srLine
+    box           srBox
+    label         srLabel
+    label         breakLabel
+    array<label>  retestLabels
+
+var array<srObj>  srAllList     = array.new<srObj>()
+var array<srInfo> srInfoList    = array.new<srInfo>()
+var engPool       srPool        = engNewPool(srMaxZones, math.min(500, srMaxZones * (2 + srMaxRetests)), srMaxZones)
+srPool.recap(srMaxZones, math.min(500, srMaxZones * (2 + srMaxRetests)), srMaxZones)
+
+srFormatTf(int s) =>
+    s >= 604800 ? str.tostring(s / 604800) + "W" : s >= 86400 ? str.tostring(s / 86400) + "D" :
+     s >= 3600 ? str.tostring(s / 3600) + "H" : str.tostring(s / 60) + "m"
+
+srDelete(srObj sr) =>
+    if sr.rendered
+        srPool.release(sr.srLine)
+        srPool.release(sr.srBox)
+        srPool.release(sr.srLabel)
+        srPool.release(sr.breakLabel)
+        line.delete(sr.srLine)
+        box.delete(sr.srBox)
+        label.delete(sr.srLabel)
+        label.delete(sr.breakLabel)
+        if sr.retestLabels.size() > 0
+            for i = 0 to sr.retestLabels.size() - 1
+                label lb = sr.retestLabels.get(i)
+                srPool.release(lb)
+                label.delete(lb)
+            sr.retestLabels.clear()
+        sr.rendered := false
+
+srRender(srObj sr) =>
+    bool bFired = false
+    bool rFired = false
+    if na(sr.info.breakTime) or srShowInvalid
+        sr.rendered := true
+        int endTime = nz(sr.info.breakTime, time + srCurTfMs * SR_LABEL_OFFSET)
+        string extendType = na(sr.info.breakTime) ? extend.right : extend.none
+        if srExpand == "Only Valid" and na(sr.info.breakTime)
+            extendType := extend.both
+        else if srExpand == "All" or srKeepFull
+            extendType := extend.both
+            endTime := time + srCurTfMs * SR_LABEL_OFFSET
+        string title = (na(sr.combinedTf) ? srFormatTf(sr.info.tfSec) : sr.combinedTf) +
+             " | " + str.tostring(sr.info.price, format.mintick)
+        color mainCol = sr.info.srType == "Resistance" ? srResCol : srSupCol
+        if srStyleMode == "Lines"
+            sr.srLine := srPool.own(line.new(sr.info.startTime, sr.info.price, endTime, sr.info.price,
+                 xloc = xloc.bar_time, color = mainCol, width = srLineWidth, extend = extendType,
+                 style = srLineStyle == "----" ? line.style_dashed : srLineStyle == "...." ? line.style_dotted : line.style_solid))
+            sr.srLabel := srPool.own(label.new(extendType == extend.none ? (sr.info.startTime + endTime) / 2 : endTime,
+                 sr.info.price, title, xloc = xloc.bar_time, textcolor = srTextCol, style = label.style_none))
+        else
+            sr.srBox := srPool.own(box.new(sr.info.startTime, sr.info.price + srAtr * srZoneAtr, endTime,
+                 sr.info.price - srAtr * srZoneAtr, xloc = xloc.bar_time, bgcolor = mainCol, border_color = na,
+                 text = title, text_color = srTextCol, extend = extendType,
+                 text_halign = extendType != extend.none ? text.align_right : text.align_center))
+        if srShowBreaks and not na(sr.info.breakTime)
+            sr.breakLabel := srPool.own(label.new(sr.info.breakTime, sr.info.price, "B", xloc = xloc.bar_time,
+                 yloc = sr.info.srType == "Resistance" ? yloc.belowbar : yloc.abovebar,
+                 style = sr.info.srType == "Resistance" ? label.style_label_up : label.style_label_down,
+                 color = srBreakCol, textcolor = color.new(srTextCol, 0), size = size.small))
+            if time - srCurTfMs <= sr.info.breakTime and time + srCurTfMs >= sr.info.breakTime
+                bFired := true
+        if srShowRetests and sr.info.retestTimes.size() > 0
+            for i = sr.info.retestTimes.size() - 1 to 0
+                if sr.retestLabels.size() >= srMaxRetests
+                    break
+                int rt = sr.info.retestTimes.get(i)
+                bool cooldownOk = true
+                if sr.retestLabels.size() > 0
+                    if math.abs(sr.retestLabels.get(0).get_x() - rt) < srCurTfMs * SR_RETEST_COOL
+                        cooldownOk := false
+                if cooldownOk and rt >= sr.info.startTime and (na(sr.info.breakTime) or rt < sr.info.breakTime)
+                    if time - srCurTfMs <= rt and time >= rt
+                        rFired := true
+                    sr.retestLabels.unshift(srPool.own(label.new(rt, sr.info.price, "R", xloc = xloc.bar_time,
+                         yloc = sr.info.srType == "Resistance" ? yloc.abovebar : yloc.belowbar,
+                         style = sr.info.srType == "Resistance" ? label.style_label_down : label.style_label_up,
+                         color = mainCol, textcolor = color.new(srTextCol, 0), size = size.small)))
+    [bFired, rFired]
+
+// --- level detection. Also executes inside each requested context, which is how a
+// --- higher timeframe produces its own levels. The history window is TIME-based in
+// --- "Months back" mode, so it means the same span on every timeframe.
+bool srInside = switch srHistMode
+    "Months back" => time >= last_bar_time - srHistMonths * MONTH_MS
+    "Bars back"   => bar_index > last_bar_index - srHistBars
+    => true
+float srPivotHi  = ta.pivothigh(srPivotLength, srPivotLength)
+float srPivotLo  = ta.pivotlow(srPivotLength, srPivotLength)
+int   srPivotT   = time[srPivotLength]
+
+// @function Keeps the working list at its cap by dropping a BROKEN level first (oldest
+//           broken one), and only drops an unbroken level when none are broken. Popping
+//           blindly from the back meant broken levels crowded out live ones, so levels
+//           older than a few weeks vanished no matter how far back the window reached.
+srTrim(array<srInfo> lst) =>
+    while lst.size() > srMaxPerTf
+        int idx = -1
+        for i = lst.size() - 1 to 0
+            if not na(lst.get(i).breakTime)
+                idx := i
+                break
+        if idx >= 0
+            lst.remove(idx)
+        else
+            lst.pop()
+
+if srInside and barstate.isconfirmed
+    if not na(srPivotLo)
+        bool valid = true
+        if srInfoList.size() > 0
+            for i = 0 to srInfoList.size() - 1
+                srInfo cur = srInfoList.get(i)
+                if math.abs(cur.price - srPivotLo) < srAtr * SR_TOO_CLOSE_ATR and na(cur.breakTime)
+                    valid := false
+                    break
+        if valid and not na(srPivotT)
+            srInfo ni = srInfo.new(srPivotT, srPivotLo, "Support", 1, timeframe.period)
+            ni.tfSec := timeframe.in_seconds(timeframe.period)
+            ni.retestTimes := array.new<int>()
+            srInfoList.unshift(ni)
+            srTrim(srInfoList)
+    if not na(srPivotHi)
+        bool valid = true
+        if srInfoList.size() > 0
+            for i = 0 to srInfoList.size() - 1
+                srInfo cur = srInfoList.get(i)
+                if math.abs(cur.price - srPivotHi) < srAtr * SR_TOO_CLOSE_ATR and na(cur.breakTime)
+                    valid := false
+                    break
+        if valid and not na(srPivotT)
+            srInfo ni = srInfo.new(srPivotT, srPivotHi, "Resistance", 1, timeframe.period)
+            ni.tfSec := timeframe.in_seconds(timeframe.period)
+            ni.retestTimes := array.new<int>()
+            srInfoList.unshift(ni)
+            srTrim(srInfoList)
+
+if srInside and (srInvalidation == "Wick" or barstate.isconfirmed) and srInfoList.size() > 0
+    for i = 0 to srInfoList.size() - 1
+        srInfo cur = srInfoList.get(i)
+        float invHigh = srInvalidation == "Close" ? close : high
+        float invLow  = srInvalidation == "Close" ? close : low
+        if na(cur.breakTime)
+            if cur.srType == "Resistance" and invHigh > cur.price
+                if not srAvoidFalse or volume > srAvgVolume * srBreakVolTh
+                    cur.breakTime := time
+                    if srInverseCol and not cur.ephemeral and cur.strength >= srStrength
+                        srInfo eph = srInfo.new(time, cur.price, "Support", cur.strength, cur.timeframeStr, cur.tfSec, true)
+                        eph.retestTimes := array.new<int>()
+                        srInfoList.unshift(eph)
+            else if cur.srType == "Support" and invLow < cur.price
+                if not srAvoidFalse or volume > srAvgVolume * srBreakVolTh
+                    cur.breakTime := time
+                    if srInverseCol and not cur.ephemeral and cur.strength >= srStrength
+                        srInfo eph = srInfo.new(time, cur.price, "Resistance", cur.strength, cur.timeframeStr, cur.tfSec, true)
+                        eph.retestTimes := array.new<int>()
+                        srInfoList.unshift(eph)
+        if na(cur.breakTime) and time > cur.startTime and barstate.isconfirmed
+            bool isRetest = cur.srType == "Resistance" ? (high >= cur.price and close <= cur.price)
+                 : (low <= cur.price and close >= cur.price)
+            if isRetest
+                int lastRt = cur.retestTimes.size() > 0 ? cur.retestTimes.get(0) : 0
+                if lastRt != time
+                    if not cur.ephemeral
+                        cur.strength += 1
+                    cur.retestTimes.unshift(time)
+                    while cur.retestTimes.size() > srMaxRetests * 2
+                        cur.retestTimes.pop()
+
+srFind(float price, bool eph, string srType, string tfStr) =>
+    srObj rtn = na
+    if srAllList.size() > 0
+        for i = 0 to srAllList.size() - 1
+            srObj cur = srAllList.get(i)
+            if cur.info.price == price and cur.info.ephemeral == eph and cur.info.srType == srType and cur.info.timeframeStr == tfStr
+                rtn := cur
+                break
+    rtn
+
+array<srInfo> sr1List = request.security(syminfo.tickerid, engResolve(sr1Tf), srInfoList,
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+array<srInfo> sr2List = request.security(syminfo.tickerid, engResolve(sr2Tf), srInfoList,
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+array<srInfo> sr3List = request.security(syminfo.tickerid, engResolve(sr3Tf), srInfoList,
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+srHandleTf(array<srInfo> tfList, bool enabled, bool blocked) =>
+    if enabled and not blocked
+        if not na(tfList) and tfList.size() > 0
+            for i = 0 to tfList.size() - 1
+                srInfo cur = tfList.get(i)
+                srObj same = srFind(cur.price, cur.ephemeral, cur.srType, cur.timeframeStr)
+                if not na(same)
+                    same.info := cur
+                else
+                    srObj n = srObj.new(cur)
+                    n.retestLabels := array.new<label>()
+                    srAllList.unshift(n)
+    true
+
+// RENDER ON THE LAST BAR ONLY (same as the suite — keeps it inside the execution limit).
+if barstate.islast
+    srHandleTf(sr1List, sr1On, sr1Blk)
+    srHandleTf(sr2List, sr2On, sr2Blk)
+    srHandleTf(sr3List, sr3On, sr3Blk)
+
+    // Evict broken levels before live ones, oldest first within each group, so an old
+    // level that still holds is never pushed out by one that was already invalidated.
+    while srAllList.size() > srMaxZones
+        int  oldestIdx = 0
+        int  oldestT   = na
+        bool oldestBrk = false
+        for i = 0 to srAllList.size() - 1
+            srInfo inf = srAllList.get(i).info
+            bool brk = not na(inf.breakTime)
+            if na(oldestT) or (brk and not oldestBrk) or (brk == oldestBrk and inf.startTime < oldestT)
+                oldestT   := inf.startTime
+                oldestBrk := brk
+                oldestIdx := i
+        srDelete(srAllList.get(oldestIdx))
+        srAllList.remove(oldestIdx)
+
+    if srAllList.size() > 0
+        for i = 0 to srAllList.size() - 1
+            srObj cur = srAllList.get(i)
+            srDelete(cur)
+            bool tooClose = false
+            for j = 0 to srAllList.size() - 1
+                srObj other = srAllList.get(j)
+                if other.rendered and math.abs(other.info.price - cur.info.price) <= SR_TOO_CLOSE_ATR * srAtr and
+                     other.info.srType == cur.info.srType and other.info.ephemeral == cur.info.ephemeral
+                    tooClose := true
+                    string curLbl = srFormatTf(cur.info.tfSec)
+                    string otherLbl = na(other.combinedTf) ? srFormatTf(other.info.tfSec) : other.combinedTf
+                    if not str.contains(otherLbl, curLbl)
+                        other.combinedTf := otherLbl + " & " + curLbl
+                    break
+            if cur.info.strength >= srStrength and
+                 (na(cur.info.breakTime) or cur.info.breakTime - cur.info.startTime >= SR_MIN_SIZE * srCurTfMs) and not tooClose
+                [bFired, rFired] = srRender(cur)
+                srAlertBreakFired  := srAlertBreakFired or bFired
+                srAlertRetestFired := srAlertRetestFired or rFired
+
+if srAlertRetest and srAlertRetestFired
+    alert("S&R: new retest.", alert.freq_once_per_bar_close)
+if srAlertBreak and srAlertBreakFired
+    alert("S&R: new break.", alert.freq_once_per_bar_close)
+
+if barstate.islast
+    label.delete(engWarnLabel)
+    if engWarnings.size() > 0
+        engWarnLabel := label.new(bar_index, high, "timeframe below chart - suppressed:\n" + array.join(engWarnings, "\n"),
+             style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.small)

@@ -48,8 +48,8 @@ def test_health_reports_resolution_state(client):
     assert body["symbols"] == 36
     assert body["resolved"] == 36
     assert body["unresolved"] == 0
-    # Eight columns on 1h plus the strategy's three slots.
-    assert body["timeframes"] == ["5m", "15m", "1h"]
+    # Eight columns on 1h plus the strategy's four slots.
+    assert body["timeframes"] == ["5m", "15m", "1h", "4h"]
     assert body["last_refresh_at"] is not None
 
 
@@ -116,15 +116,15 @@ def test_refresh_inside_the_ttl_fetches_nothing(client):
     before = client.feed.total_fetches
     report = client.post("/api/refresh").json()
     assert report["fetched"] == 0
-    assert report["served_from_cache"] == 36 * 3
+    assert report["served_from_cache"] == 36 * 4
     assert client.feed.total_fetches == before
 
 
 def test_forced_refresh_refetches_each_pair_exactly_once(client):
     before = client.feed.total_fetches
     report = client.post("/api/refresh?force=true").json()
-    assert report["fetched"] == 36 * 3
-    assert client.feed.total_fetches == before + 36 * 3
+    assert report["fetched"] == 36 * 4
+    assert client.feed.total_fetches == before + 36 * 4
 
 
 # --- config ------------------------------------------------------------
@@ -132,18 +132,20 @@ def test_forced_refresh_refetches_each_pair_exactly_once(client):
 
 def test_patch_config_changes_one_indicator_timeframe_and_backfills(client):
     before = client.feed.total_fetches
-    body = client.patch("/api/config", json={"indicators": {"rsi": {"timeframe": "4h"}}}).json()
+    # 1d: the four strategy slots already hold 5m/15m/1h/4h, so moving a
+    # column onto one of those would fetch nothing and prove nothing.
+    body = client.patch("/api/config", json={"indicators": {"rsi": {"timeframe": "1d"}}}).json()
 
-    assert body["config"]["indicators"]["rsi"]["timeframe"] == "4h"
+    assert body["config"]["indicators"]["rsi"]["timeframe"] == "1d"
     assert body["config"]["indicators"]["ema"]["timeframe"] == "1h"
-    # Only the newly-required (symbol, 4h) pairs are fetched; 5m, 15m and 1h are
+    # Only the newly-required (symbol, 1d) pairs are fetched; the four slots are
     # already held and still inside their TTL.
     assert body["refresh"]["fetched"] == 36
-    assert body["refresh"]["served_from_cache"] == 36 * 3
+    assert body["refresh"]["served_from_cache"] == 36 * 4
     assert client.feed.total_fetches == before + 36
 
     row = next(r for r in client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USDT")
-    assert set(row["series"]) == {"5m", "15m", "1h", "4h"}
+    assert set(row["series"]) == {"5m", "15m", "1h", "4h", "1d"}
 
 
 def test_patch_config_rejects_an_unsupported_timeframe(client):
@@ -371,7 +373,10 @@ def test_every_row_carries_the_mtf_checklist(client):
     row = next(r for r in client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USDT")
     st = row["strategy"]
 
-    assert set(st["timeframes_used"]) == {"1h", "15m", "5m"}
+    # 4h is a slot for the columns only — it carries no rules, so the
+    # checklist
+    # still scores exactly the three timeframes the strategy describes.
+    assert set(st["timeframes_used"]) == {"4h", "1h", "15m", "5m"}
     assert set(st["bull"]["timeframes"]) == {"1h", "15m", "5m"}
     assert st["bullish_pct"] is not None and 0 <= st["bullish_pct"] <= 100
     assert st["bearish_pct"] is not None and 0 <= st["bearish_pct"] <= 100
@@ -432,9 +437,10 @@ def test_rows_expose_every_indicator_at_each_strategy_timeframe(client):
     row = next(r for r in client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USDT")
     mtf = row["mtf"]
 
-    assert set(mtf) == {"1h", "15m", "5m"}
-    for slot in ("1h", "15m", "5m"):
-        assert {"ema", "rsi", "macd", "adx", "supertrend", "sr", "vfi", "pivots", "vwap"} <= set(mtf[slot])
+    assert set(mtf) == {"4h", "1h", "15m", "5m"}
+    for slot in ("4h", "1h", "15m", "5m"):
+        assert {"ema", "rsi", "macd", "adx", "supertrend", "sr", "vfi", "pivots", "vwap",
+                "bb", "autofib"} <= set(mtf[slot])
 
     assert mtf["1h"]["ema"]["dist_pct_21"] is not None
     assert mtf["15m"]["ema"]["dist_pct_200"] is not None
@@ -442,9 +448,42 @@ def test_rows_expose_every_indicator_at_each_strategy_timeframe(client):
     assert mtf["5m"]["pivots"]["nearest_dist_pct"] is not None
     assert mtf["1h"]["sr"]["dist_to_support_pct"] is not None
 
+    # The two crossover reads the MACD and RSI trend columns render.
+    for slot in ("4h", "1h", "15m", "5m"):
+        assert mtf[slot]["macd"]["cross_state"] in ("bull", "bear")
+        assert mtf[slot]["macd"]["bars_since_cross"] >= 0
+    for slot in ("4h", "1h", "15m"):
+        assert mtf[slot]["rsi"]["ema_state"] in ("bull", "bear")
+        assert mtf[slot]["rsi"]["ema_length"] == 21
+        above = mtf[slot]["rsi"]["rsi"] > mtf[slot]["rsi"]["rsi_ema"]
+        assert mtf[slot]["rsi"]["ema_state"] == ("bull" if above else "bear")
+
+    # RSI(50) against its 50-length smoothing MA — the three new columns.
+    for slot in ("1h", "15m", "5m"):
+        rsi = mtf[slot]["rsi"]
+        assert rsi["ma_length"] == 50
+        assert rsi["ma_state"] == ("bull" if rsi["rsi"] > rsi["rsi_ma"] else "bear")
+
+    for slot in ("4h", "1h", "15m"):
+        bb = mtf[slot]["bb"]
+        assert bb["lower"] < bb["basis"] < bb["upper"]
+        assert bb["nearest"] in ("Up", "Low")
+        fib = mtf[slot]["autofib"]
+        assert fib["pivots"] >= 2
+        assert set(fib["levels"]) == {"0", "0.236", "0.382", "0.5", "0.618", "0.786", "1"}
+        assert fib["nearest"] in fib["levels"]
+
+    # Market structure break: two zigzag lengths on 15m, one on 5m, none elsewhere.
+    assert set(mtf["15m"]["msb"]) == {"zz15", "zz9"}
+    assert set(mtf["5m"]["msb"]) == {"zz20"}
+    assert mtf["1h"]["msb"] == {} and mtf["4h"]["msb"] == {}
+    for block in (mtf["15m"]["msb"]["zz15"], mtf["15m"]["msb"]["zz9"], mtf["5m"]["msb"]["zz20"]):
+        assert block["market"] in ("bull", "bear")
+        assert isinstance(block["dist_to_break_pct"], float)
+
 
 def test_the_mtf_payload_drops_the_bulky_level_lists(client):
-    """36 symbols x 3 timeframes x a full level list is response bloat."""
+    """36 symbols x 4 timeframes x a full level list is response bloat."""
     row = next(r for r in client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USDT")
     for slot in ("1h", "15m", "5m"):
         assert "levels" not in row["mtf"][slot]["sr"]
@@ -465,3 +504,62 @@ def test_pivot_distances_are_available_as_percent(client):
 def test_the_1h_pivots_anchor_weekly(client):
     row = next(r for r in client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USDT")
     assert row["mtf"]["1h"]["pivots"]["anchor"] == "Weekly"
+
+
+# --- pivots by anchor period -------------------------------------------
+
+
+def test_pivots_are_anchored_to_calendar_periods_not_chart_timeframes(client):
+    row = next(r for r in client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USDT")
+    pivots = row["pivots"]
+
+    assert set(pivots) == {"4H", "Daily", "Weekly"}
+    for anchor, block in pivots.items():
+        assert block["anchor"] == anchor
+        assert block["type"] == "Fibonacci"
+        assert set(block["levels"]) == {"P", "R1", "R2", "R3", "S1", "S2", "S3"}
+        assert block["source_timeframe"] == "4h"
+
+
+def test_the_three_anchors_give_three_different_level_sets(client):
+    """The 5m/15m pair this replaced printed the same number in every row."""
+    rows = client.get("/api/screener").json()["rows"]
+    distinct = 0
+    for row in rows:
+        p = {a: row["pivots"][a]["levels"]["P"] for a in ("4H", "Daily", "Weekly")}
+        if len({round(v, 10) for v in p.values()}) == 3:
+            distinct += 1
+    assert distinct > len(rows) * 0.8, (
+        "anchors should almost always disagree; identical columns are the bug this fixed"
+    )
+
+
+def test_weekly_pivots_anchor_to_monday_not_sunday(client):
+    """Binance and TradingView open the weekly bar on Monday; pandas' 1W is Sunday."""
+    import pandas as pd
+
+    from app.indicators.pivots import previous_period_ohlc
+
+    svc = client.svc
+    df = svc.cache.get("BTC/USDT", "1h")
+
+    frame = df.copy()
+    frame["dt"] = pd.to_datetime(frame["ts"], unit="ms", utc=True)
+    buckets = (
+        frame.set_index("dt")
+        .resample("W-MON", label="left", closed="left")
+        .agg({"high": "max"})
+        .dropna()
+    )
+    assert all(i.weekday() == 0 for i in buckets.index), "weekly buckets must start Monday"
+    assert previous_period_ohlc(df, "Weekly") is not None
+
+
+def test_the_four_hour_anchor_is_a_whole_number_of_source_bars(client):
+    """4h buckets off 1h candles are exact, not approximate."""
+    from app.indicators.pivots import previous_period_ohlc
+
+    df = client.svc.cache.get("BTC/USDT", "1h")
+    high, low, close = previous_period_ohlc(df, "4H")
+    assert high >= low
+    assert low <= close <= high

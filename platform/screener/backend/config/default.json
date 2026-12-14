@@ -128,6 +128,7 @@
     "enabled": true,
     "name": "MTF 1h + 15m + 5m scalping",
     "timeframes": {
+      "4h": "4h",
       "1h": "1h",
       "15m": "15m",
       "5m": "5m"
@@ -156,7 +157,9 @@
       },
       "rsi": {
         "length": 50,
-        "source": "close"
+        "source": "close",
+        "ema_length": 21,
+        "ma_length": 50
       },
       "macd": {
         "fast": 12,
@@ -189,7 +192,6 @@
       },
       "pivots": {
         "type": "Fibonacci",
-        "anchor": "Auto",
         "touch_atr": 0.25,
         "atr_length": 14
       },
@@ -197,7 +199,45 @@
         "anchor": "Daily",
         "source": "hlc3",
         "atr_length": 14
+      },
+      "bb": {
+        "length": 20,
+        "ma_type": "SMA",
+        "source": "close",
+        "mult": 2.0
+      },
+      "autofib": {
+        "deviation": 3.0,
+        "depth": 30,
+        "reverse": false,
+        "levels": [
+          0,
+          0.236,
+          0.382,
+          0.5,
+          0.618,
+          0.786,
+          1
+        ],
+        "atr_length": 10
+      },
+      "msb": {
+        "fib_factor": 0.33,
+        "lengths": {
+          "15m": [
+            15,
+            9
+          ],
+          "5m": [
+            20
+          ]
+        }
       }
-    }
+    },
+    "pivot_display_anchors": [
+      "4H",
+      "Daily",
+      "Weekly"
+    ]
   }
 }

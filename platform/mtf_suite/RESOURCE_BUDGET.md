@@ -17,7 +17,7 @@ and both run together on one chart. Verified on BINANCE:ZECUSDT, 2026-08-27/28.
 Uniqueness rule: a request is unique per **(context, expression, scope)**, and the limit counts
 calls *executed*, not compiled call sites. One call site looping over 3 timeframes costs **3**.
 
-## Script A — `mtf_overlay_suite.pine` (1281 lines)
+## Script A — `mtf_overlay_suite.pine` (1300 lines)
 
 | Resource | Cap | Compiled sites | Worst case executed | % of cap |
 |---|---|---|---|---|
@@ -30,7 +30,9 @@ calls *executed*, not compiled call sites. One call site looping over 3 timefram
 | `lookahead_on` | — | **1** (Pivot Points only, audited) | — | — |
 
 Worst-case requests: 8 MA slots + 3 Supertrend + 1 VWAP + 1 Pivots + 3 S&R timeframes
-+ 3 Trendlines timeframes + 1 Bollinger + 1 Auto fib = **21**.
++ 3 Trendlines timeframes + 1 Bollinger + 1 Auto fib = **21**. The three S&R requests are
+now issued unconditionally at global scope, so S&R costs 3 whether or not all three
+timeframe slots are ticked; the total is unchanged because 21 was already the worst case.
 
 VWAP costs 10 plot outputs (line + 3 band pairs + 3 fills) and 1 request. The built-in's
 Earnings / Dividends / Splits anchors were dropped: each is a separate `request.*()` call,
@@ -43,7 +45,7 @@ The debug table (Engine → "Show drawing-object debug table") with **every modu
 
 | Module | lines | labels | boxes | cap |
 |---|---|---|---|---|
-| Pivots | 33 | 33 | 0 | 33/33/0 |
+| Pivots | 33 | 33 | 0 | 330/330/0 (30 sets) |
 | S&R | 8 | 40 | 0 | 8/40/8 |
 | Trendlines | 30 | 0 | 0 | 30/0/0 |
 | Auto fib | 7 | 7 | 0 | 7/7/0 |
@@ -60,14 +62,48 @@ rebuilds its own on each redraw.
 its own cap, which is the eviction working rather than overflowing. Worst case with every input
 cap maxed is bounded by design at ~254 / 212 / 30 — still under 500 on all three pools.
 
-## Script B — `mtf_oscillator_suite.pine` (533 lines)
+## Execution-time budget — the limit that actually bit
+
+TradingView caps a script at **20 seconds of execution** and raises `RE10110` past it. This
+is not in the documented limits table; it was found empirically, and the full message is
+"The script takes too long to execute. The time limit is 20 seconds. To increase this
+limit, upgrade your plan."
+
+Widening S&R history to a month (3000 bars) hit it. The cost was not detection — that is a
+handful of comparisons per bar — but the render cycle, which deleted and rebuilt every zone
+on every confirmed bar, each rebuild walking a 5000-entry bar list in `srFindTime()` and an
+O(n^2) overlap scan. S&R now **detects on every bar and draws once on the last bar**. Every
+zone is placed with `xloc.bar_time`, so the picture is identical; only the number of times it
+is built changed. Alerts are unaffected — `srRender()` only reports a break or retest stamped
+on the current bar, and `barstate.islast` is true on every realtime tick.
+
+Pivot Points history (30 sets) does not have this problem: it draws only when the pivot
+period changes.
+
+## Script B — `mtf_oscillator_suite.pine` (667 lines)
+
+Rewritten 2026-09-26: ADX and VFI removed, all normalisation removed, trendlines and S/R
+split into separate per-slot toggles.
 
 | Resource | Cap | Compiled sites | Worst case executed | % of cap |
 |---|---|---|---|---|
-| `request.security()` | 40 | 7 (4 module + 3 unused engine helpers) | **4** | 10% |
-| Plot outputs | 64 | 15 plot + 3 hline + 2 fill = **20** | 20 | 31% |
-| lines / labels / boxes | 500 | — | 0 / ≤1 / 0 | <1% |
+| `request.security()` | 40 | 4 | **4** | 10% |
+| Plot outputs | 64 | 15 plot + 8 plotshape + 2 fill | **~43** | 67% |
+| lines | 500 | — | **480** (4 slots x 120 cap) | 96% |
+| labels | 500 | — | **480** | 96% |
+| boxes | 500 | — | 0 | 0% |
 | `lookahead_on` | — | **0** | — | — |
+
+Four requests: RSI 1, RSI 2, MACD 1, MACD 2 — one per slot, each on its own timeframe.
+
+Plot accounting, since it is the tightest number here: a plot whose colour is NOT a
+compile-time constant costs two outputs. The eight pivot markers therefore use literal
+hex colours rather than the S/R colour inputs — as inputs they would have cost 32 outputs
+between them and pushed the script over 64 (RE10140).
+
+The trendline/S-R pools are the other tight spot: four slots x (20 trendlines + 10 S/R
+levels) by default, and the per-slot caps go to 60 + 60. That worst case is 480 lines
+against 500, which is why seven of the eight structure toggles ship off.
 
 ## Plan constraint
 

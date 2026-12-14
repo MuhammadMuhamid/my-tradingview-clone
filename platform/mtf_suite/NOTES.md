@@ -178,6 +178,76 @@ Two consequences worth knowing:
 11. **MACD replaces two `alertcondition()` calls with one `alert()`**, per the same
     plot-budget rule applied to S&R.
 
+## 2026-09-25 changes
+
+12. **Pivot points and S&R keep history.** Both modules had drawn only the recent set.
+    Pivots: "Show previous pivot sets" + "Sets to keep" (default 30, which is about a
+    month on the Auto or Daily anchor). S&R: "Show previous zones" + "History (bars)"
+    (default 3000 — about a month of 15m bars, about 4 months of 1H). Two hard-coded
+    constants became inputs on the way: max levels tracked per timeframe and max zones
+    drawn.
+13. **S&R renders once, on the last bar.** Widening the window to a month tripped
+    `RE10110` — "The script takes too long to execute. The time limit is 20 seconds."
+    Detection still runs bar by bar, because the pivot and invalidation state is built
+    that way. The drawing does not: every zone is placed with `xloc.bar_time`, so one
+    rebuild on the last bar produces exactly the same objects at exactly the same
+    coordinates. Rebuilding on every confirmed bar of a 3000-bar window meant
+    `srFindTime()` walking a 5000-entry bar list thousands of times over, which is where
+    the 20 seconds went. Nothing was cut to make this fit.
+14. **The three S&R requests moved to global scope.** They had been inside `srHandleTf()`,
+    which put `request.security()` in a conditional scope. They are now unconditional,
+    which is also what makes (13) safe.
+15. **Two RSI slots and two MACD slots.** Slot 1 of each carries custom inputs, slot 2 the
+    stock defaults, so a tuned oscillator and a reference oscillator sit on the same pane.
+    Each slot has its own timeframe, colours and source.
+16. **MACD can show real values again.** The old "Normalise to 0-100" checkbox is now a
+    three-way Scale choice — Auto / Always normalise / Always native — on MACD 1, MACD 2
+    and VFI. "Always native" plots true MACD units, negative below zero. Stated plainly:
+    in a shared pane that scale then stretches everything else, because a Pine pane has
+    exactly one scale. That cannot be engineered away, so it is a setting rather than a
+    hidden default. "MACD only" in the Show selector gives MACD a pane of its own.
+17. **Automatic trendlines and S/R on the oscillators.** Reimplemented from "RSI Trendlines
+    with Breakouts [HG]" (© HoanGhetti, MPL 2.0) and generalised to run on any of the four
+    slots, with a per-slot toggle. The source's `HoanGhetti/SimpleTrendlines/3` library is
+    **not** imported: its Trendline object owns chart drawings, and every series here is
+    produced inside `request.security()` so it can be pinned to another timeframe — a
+    drawing-owning library instance cannot live in a requested context. The algorithm is
+    unchanged (pivot lookback, higher-low / lower-high joining, forward projection,
+    breakout past `rsiDiff`, "Br" label). Horizontal S/R at each pivot is an addition.
+    All four slot toggles are **off by default**: four slots at the maximum per-slot cap
+    is 480 lines and 480 labels against a 500 limit.
+18. **RSI's 70 / 50 / 30 bands became plots.** An `hline` is drawn whether or not RSI is
+    displayed and pins the pane scale to 0-100, which would flatten a native-scale MACD.
+
+## 2026-09-26 changes  (Script B rewritten)
+
+19. **ADX and VFI removed entirely** — inputs, calculations, plots and the LazyBear
+    licence block. Script B is now RSI x2 + MACD x2 and nothing else.
+20. **All normalisation deleted.** RSI plots 0-100, MACD plots price units and crosses
+    zero, and there is no scale dropdown any more because there is nothing left to
+    choose. The honest consequence: one Pine pane has one scale, so on a shared pane
+    whichever series has the wider range wins and the other flattens. No setting can fix
+    that. The "Show" selector is the fix — add the indicator twice, one copy on
+    "RSI only", one on "MACD only", and each gets its own pane and its own scale.
+21. **Trendlines and S/R are now separate checkboxes, per slot** — eight toggles in all,
+    two on each of RSI 1, RSI 2, MACD 1 and MACD 2. A slot can draw levels with no lines
+    or lines with no levels.
+22. **S/R levels merge and extend.** A pivot within the merge tolerance of an existing
+    level no longer draws a second line beside it; it pulls that level to the midpoint of
+    the touches and reaches its left end back to the earlier pivot. Levels are drawn with
+    `extend.both`, so one line sits on several touches and runs the width of the chart —
+    which is what the reference screenshot shows.
+23. **Both thresholds are percentages of the series' own recent range**, not absolute
+    numbers. RSI moves in points of 0-100; a native MACD on the same chart may move in
+    hundredths of a dollar. One absolute figure cannot serve both, so "2% of range" is
+    read per slot against that slot's own high-low window.
+24. **Pivot markers** (the circles in the reference) are `plotshape` calls with
+    compile-time constant colours. Constant, because a plot whose colour is not a
+    constant costs two of the 64 plot outputs rather than one, and sixteen markers with
+    input colours would have cost 32 on their own. They do not follow the colour pickers.
+25. **Only MACD 1's S/R ships on.** Four slots at the maximum per-slot cap is 480 lines
+    against a 500 limit, so the other seven toggles default off.
+
 ## Usability note
 
 With S&R set to weekly on a low-timeframe chart, the levels it returns are genuinely months old
@@ -189,7 +259,8 @@ chart. Consider daily as the highest S&R timeframe for intraday work.
 
 - **Two scripts, not one** — price scale and an unbounded volume-scaled series cannot share a
   pane legibly.
-- **VFI scale collision** — "Normalise to 0-100" toggle, ON by default. Both VFI and its signal
+- **VFI scale collision** — now the same three-way Scale choice as MACD; "Auto" reproduces
+  the old ON-by-default behaviour. Both VFI and its signal
   are scaled by the same window, so crossovers and relative sign are preserved exactly, and the
   zero reference moves with the transform. It creates no signal.
 - **Bollinger Bands and Auto Fib Retracement added** at the user's request, outside original scope.
@@ -202,6 +273,7 @@ Derivative works. Keep both scripts **private / invite-only**; do not publish as
 - Support & Resistance — Mozilla Public License 2.0, © fluxchart
 - Trendlines — © Copyright 2019 to present, Joris Duyck (JD)
 - Volume Flow Indicator — © LazyBear
+- Oscillator trendlines & breakouts — Mozilla Public License 2.0, © HoanGhetti
 - Supertrend, Pivot Points Standard, Bollinger Bands, RSI, ADX, moving averages — adapted from
   the TradingView built-ins
 

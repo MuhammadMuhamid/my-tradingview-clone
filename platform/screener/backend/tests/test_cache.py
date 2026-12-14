@@ -73,18 +73,18 @@ def test_second_refresh_within_the_bar_hits_zero_network(store, cfg):
 
 
 def test_the_strategy_adds_its_timeframes_but_still_one_fetch_per_pair(store, cfg):
-    """Three slots x 36 symbols = 108 fetches, not 108 x the indicator count."""
+    """Four slots x 36 symbols = 144 fetches, not 144 x the indicator count."""
     symbols = cfg.doc["symbols"]
-    assert cfg.active_timeframes() == ["5m", "15m", "1h"]
+    assert cfg.active_timeframes() == ["5m", "15m", "1h", "4h"]
 
     pairs = cfg.required_series()
-    assert len(pairs) == len(symbols) * 3
+    assert len(pairs) == len(symbols) * 4
 
     feed = FakeFeed(symbols)
     cache = CandleCache(feed, store)
     asyncio.run(cache.refresh(pairs))
 
-    assert feed.total_fetches == len(symbols) * 3
+    assert feed.total_fetches == len(symbols) * 4
     assert max(feed.calls.values()) == 1
 
 

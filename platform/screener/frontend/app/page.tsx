@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/FilterPanel";
+import { RankPanel } from "@/components/RankPanel";
+import type { Criterion } from "@/lib/ranking";
 import { ScreenerTable } from "@/components/ScreenerTable";
-import { COLUMNS } from "@/lib/columns";
+import { COLUMNS, DEFAULT_COLLAPSED_GROUPS, DEFAULT_COLLAPSED_SUBGROUPS } from "@/lib/columns";
 import { api } from "@/lib/api";
 import { fmtAge } from "@/lib/format";
 import { TIMEFRAMES } from "@/lib/types";
@@ -16,8 +18,22 @@ export default function Page() {
   const [busy, setBusy] = useState(false);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
-  const [hiddenGroups, setHiddenGroups] = useState<Set<string>>(new Set());
+  const [showRank, setShowRank] = useState(false);
+  /** Columns the composite rank averages. Empty = no Rank column. */
+  const [criteria, setCriteria] = useState<Criterion[]>([]);
+  const [hiddenGroups, setHiddenGroups] = useState<Set<string>>(
+    () => new Set(DEFAULT_COLLAPSED_GROUPS),
+  );
   const [showExtras, setShowExtras] = useState(false);
+  /**
+   * Bands within a group that are collapsed, keyed `"<group>/<subgroup>"`.
+   * The Cross columns double the width of RSI and MACD and are only wanted
+   * when hunting fresh crossovers, so each group's band folds on its own —
+   * independently of the group and of the two other Cross bands.
+   */
+  const [hiddenSubgroups, setHiddenSubgroups] = useState<Set<string>>(
+    () => new Set(DEFAULT_COLLAPSED_SUBGROUPS),
+  );
   const [presets, setPresets] = useState<string[]>([]);
   const [newSymbol, setNewSymbol] = useState("");
 
@@ -63,12 +79,19 @@ export default function Page() {
     run(() => api.patchConfig({ indicators: { [indicator]: { timeframe } } }));
 
   /**
-   * The three strategy slots drive most of the table now, so they are set once
-   * here rather than per column group — a per-group selector cannot express
-   * "1h and 15m and 5m at the same time", which is the point of the layout.
+   * The slots drive most of the table now, so they are set once here rather
+   * than per column group — a per-group selector cannot express "4h and 1h and
+   * 15m and 5m at the same time", which is the point of the layout.
    */
   const onSlotChange = (slot: string, timeframe: string) =>
     run(() => api.patchConfig({ strategy: { timeframes: { [slot]: timeframe } } }));
+
+  const toggleSubgroup = (key: string) =>
+    setHiddenSubgroups((prev) => {
+      const next = new Set(prev);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
 
   const toggleGroup = (group: string) =>
     setHiddenGroups((prev) => {
@@ -102,7 +125,7 @@ export default function Page() {
           {snapshot?.strategy?.enabled && (
             <span className="flex items-center gap-1" title="The three timeframes every MTF column reads from">
               <span className="text-[var(--color-ink-dim)]">TFs</span>
-              {(["1h", "15m", "5m"] as const).map((slot) => (
+              {(["4h", "1h", "15m", "5m"] as const).map((slot) => (
                 <select
                   key={slot}
                   aria-label={`${slot} slot timeframe`}
@@ -130,7 +153,15 @@ export default function Page() {
           </button>
 
           <button
-            onClick={() => setShowFilters((v) => !v)}
+            onClick={() => { setShowRank((v) => !v); setShowFilters(false); }}
+            className="rounded border border-[var(--color-line)] px-2 py-0.5 hover:bg-[var(--color-surface-3)]"
+            title="Order the table by several columns at once, by average rank"
+          >
+            Rank{criteria.length > 0 ? ` (${criteria.length})` : ""}
+          </button>
+
+          <button
+            onClick={() => { setShowFilters((v) => !v); setShowRank(false); }}
             className="rounded border border-[var(--color-line)] px-2 py-0.5 hover:bg-[var(--color-surface-3)]"
           >
             Filters{countActive(filters) > 0 ? ` (${countActive(filters)})` : ""}
@@ -202,8 +233,15 @@ export default function Page() {
             snapshot={snapshot}
             filters={filters}
             hiddenGroups={hiddenGroups}
+            hiddenSubgroups={hiddenSubgroups}
+            criteria={criteria}
+            onRemoveSymbol={(symbol) => {
+              if (!window.confirm(`Remove ${symbol} from the watchlist?`)) return;
+              void run(() => api.removeSymbol(symbol));
+            }}
             showExtras={showExtras}
             onToggleGroup={toggleGroup}
+            onToggleSubgroup={toggleSubgroup}
             onTimeframeChange={onTimeframeChange}
             busy={busy}
           />
@@ -211,6 +249,15 @@ export default function Page() {
           <p className="p-6 text-sm text-[var(--color-ink-dim)]">
             {error ? "Backend unreachable." : "Loading…"}
           </p>
+        )}
+
+        {showRank && (
+          <RankPanel
+            specs={COLUMNS}
+            criteria={criteria}
+            onChange={setCriteria}
+            onClose={() => setShowRank(false)}
+          />
         )}
 
         {showFilters && (

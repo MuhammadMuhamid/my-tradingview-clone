@@ -21,19 +21,18 @@ that indicator rather than one selectable timeframe:
 | Group | Columns |
 |---|---|
 | Symbol | symbol, price, 24h % *(sticky)* |
-| Strategy | Bias, Setup, Bull %, Bear %, 1h, 15m, 5m |
-| EMA | 1h 21/50/100/200 **%**, 1h Stack · 15m 200 %, 15m Stack · 5m 200 % |
-| RSI | 1h / 15m / 5m RSI(50) each with its state |
-| MACD | 1h / 15m / 5m MACD **line** value |
-| VFI | 5m VFI line value |
-| ADX | 5m ADX, +DI, −DI |
-| VWAP | 5m bias (above = bull, below = bear) and distance % |
+| EMA | 200 **%** on each of 4h / 1h / 15m / 5m |
+| MSB | Market Structure Break: 15m zigzag 15, 15m zigzag 9, 5m zigzag 20 — `Bull (12) 3.09` |
+| RSI | RSI(50) on 4h / 1h / 15m / 5m · **vs MA** (RSI above/below its own 50 EMA) on 1h / 15m / 5m · foldable **Cross** band (bars since RSI crossed its 21 EMA) on 4h / 1h / 15m |
+| MACD | **4h Trend** (MACD line above/below signal) and the **Cross** band on 4h / 1h / 15m, open by default. MACD % is under More columns |
 | Candles | unchanged — pattern and bias, with its own timeframe selector |
-| Supertrend | 1h / 15m / 5m direction, separately |
-| S&R | distance to the 1h / 15m / 5m support zone, in % |
-| Pivots | distance to the nearest 1h / 15m / 5m Fibonacci pivot, in %, plus which level |
+| Supertrend | 4h / 1h / 15m / 5m direction, separately |
+| S&R | distance to the 4h / 1h / 15m / 5m support zone, in % |
+| Pivots | nearest Daily Fibonacci pivot — its name and the signed % distance |
+| BB | 4h / 1h / 15m: the nearer Bollinger Band (20, SMA, 2.0) and the signed % distance to it |
+| Fib | 4h / 1h / 15m: the nearest Auto Fib level (Deviation 3, Depth 30) and the signed % distance to it |
 
-The **Score group was removed** from the table. The confluence score, its bucket breakdown and the
+The **Strategy, VFI, ADX, VWAP and Score groups were removed** from the table. The confluence score, its bucket breakdown and the
 §6.2 empirical probability all still exist — they live in the row-expand panel and on the API, which
 is where a number that needs three paragraphs of caveats belongs.
 
@@ -57,9 +56,153 @@ is where a number that needs three paragraphs of caveats belongs.
    asserts the raw values then differ by five orders of magnitude while the percent form is
    unchanged.
 
-   VFI needs none of this — it is already a volume ratio, so it renders readably as-is. Both columns
-   are still **coloured by sign only**: which side of zero is the question the strategy asks, and
-   scaling colour by magnitude would make the column read as "BTC is the only thing happening".
+   The MACD % column is **coloured by sign only**: which side of zero is the question, and scaling
+   colour by magnitude would make the column read as "BTC is the only thing happening".
+
+### Crossover state vs. the crossover itself
+
+Two new reads, and both are deliberately split into a *state* column and a *bars-since* column:
+
+- **MACD Trend** (4h / 1h / 15m) — `bull` while the MACD line sits above its signal line, `bear`
+  while it sits below. It flips on the crossover. **MACD Cross** is how many closed bars ago the two
+  last swapped sides, so `0` is a cross on the most recent closed bar.
+- **RSI Trend** (4h / 1h only) — RSI(50) against a **21 EMA of the RSI series itself**, the yellow
+  line on your pane. `bull` above, `bear` below, with **RSI Cross** counting the bars since.
+
+The split matters. "Bullish crossover" and "in a bullish trend" are the same state one bar apart, and
+a state column alone cannot tell a cross that just happened from one thirty bars old — which is
+exactly the difference between an entry and a position you already missed. Sorting on the Cross
+column puts the fresh ones at the top.
+
+`rsi_ema` is an EMA *of the RSI*, which is not RSI of a smoothed price;
+`test_rsi_ema_is_an_ema_of_the_rsi_not_of_price` computes both and asserts they differ. The RSI
+series opens with `length` NaNs, so its EMA needs that many bars again before it seeds — too little
+history leaves the column **blank rather than wrong**.
+
+RSI trend is 4h / 1h / 15m only. On 5m and 1m the two lines cross constantly and the column would
+carry no information; the RSI *value* is still there on both.
+
+**4h and 1m are read-only slots.** They were added to `strategy.timeframes` so the cache fetches them
+and the columns can read them, but the checklist still scores 1h/15m/5m — `STRATEGY_SLOTS` in
+`config.py` allows the names, and no rule is keyed to either. Supertrend and S&R deliberately stay on
+the three scored slots: a 1m support zone is noise. Supertrend does carry 4h — it is the frame the
+4h EMA and MACD columns already read, and a direction is cheap where a zone set is not.
+
+### Two columns that were removed, and why
+
+- **1h 21 / 50 / 100 %.** They answered "where in the ladder is price", which is exactly what the
+  **Stack** column says in one word. Five numeric columns for one reading. The 200 is the line the
+  strategy actually gates on, so it is the one that kept a column — now on every slot.
+- **RSI state** (oversold / neutral / overbought). These are RSI(**14**) thresholds. A 50-length RSI
+  reaches 30 or 70 rarely enough that the column read `neutral` in almost every row on every
+  timeframe. 50 is the level this strategy gates on, and the number itself shows that.
+
+### Ranking by several columns at once
+
+**Rank** in the toolbar opens a panel of every orderable column. Pick as many as you like — `4h 200%`,
+`1h 200%`, the five RSIs, `4h MACD%`, `1h MACD%`, both MACD Trends — and a **Rank** column appears
+next to the symbol and takes over the sort. Each criterion carries an arrow: ↑ ranks high values
+first, ↓ low. Clicking the Rank header reverses the whole table, so the same selection reads
+top-to-bottom or bottom-to-top.
+
+**It averages ranks, not values**, and that choice is the whole design:
+
+- *Not a multi-column sort.* Sorting by A then B consults B only where A ties, and continuous values
+  almost never tie — every column after the first would be decoration. Averaging lets all of them
+  move a coin.
+- *Not an average of the raw numbers.* RSI is 0–100, an EMA distance is a percent that reaches ±90,
+  a trend is a word. Averaged directly, whichever column happened to have the widest spread would
+  decide the ordering on its own. Ranking each column first puts every criterion on the same 0–1
+  footing, so each carries equal weight.
+- *Categories* map onto the same axis: bull = 1, bear = 0, and `mixed` / `none` / `neutral` sit at
+  0.5 rather than being dropped — "the ladder is mixed" is a middling reading, not a missing one.
+- *A missing value is left out*, and the cell's hover says "average of 9 of 11 columns". Scoring a
+  blank as zero would push a coin down for having no data rather than for a reading.
+
+The percentile is taken over the **filtered** rows, so it answers "where does this coin sit among the
+ones on screen". Filter first, then rank.
+
+The Rank number is an ordering of current indicator state. It is not calibrated against forward
+returns, it is not a probability, and §6.1 applies to it exactly as it does to the confluence score.
+
+Verified against an independent implementation on a frozen snapshot: all 40 rows matched to the
+integer, in descending order.
+
+**One bug worth recording.** The rank first lived in a lookup that the column's accessor closed over.
+TanStack memoises its sorted row model on the *data array* and the sorting state — changing an
+accessor behind its back leaves that model untouched, so the table kept the previous ordering while
+rendering the new numbers: rows visibly out of order against their own Rank column. The rank is now
+carried on the row object, so a new value means a new array and the sort re-runs.
+
+### Removing a symbol
+
+Every row's symbol cell carries a `×`. It confirms first, calls `DELETE /api/symbols/{base}/{quote}`,
+and reloads. The click is stopped from bubbling — removing a coin and expanding its detail panel are
+not the same gesture. Unresolved rows get the same `×`, since a symbol that will not resolve is
+precisely the one you want gone.
+
+### Market Structure Break
+
+A port of the structure logic in EmreKb's *Market Structure Break & Order Block* (fib factor 0.33).
+The order-block boxes are drawing only and are not ported. There are three columns: **15m zz15**,
+**15m zz9** and **5m zz20**, configured in `strategy.indicators.msb.lengths` by timeframe.
+
+A cell reads `Bull (39) 3.09`:
+
+- **Bull / Bear** (green / red) — the current structure. **(39)** — closed candles since that MSB.
+  A small number means structure broke recently.
+- **3.09** — % distance from price to the level the *opposite* MSB is measured against with the
+  current swings: bull → `l0 − |h0 − l0| × 0.33`, bear → `h0 + |h0 − l0| × 0.33`. Small means near a
+  break. **Negative means price is already past that level**: the script only confirms an MSB once
+  the zigzag registers the swing, so that is a break waiting to confirm. Sort ascending to put the
+  nearest breaks first.
+
+**The guard, ported as written.** The script holds `market` while `l0` or `h0` is unchanged since the
+last MSB, via `ta.valuewhen(ta.change(market) != 0, …)`. That `ta.change` runs *before* `market` is
+updated on the bar, and Pine's `ta.*` functions record the value passed at each call — so it sees the
+previous bar's flip. In effect, after an MSB the next one cannot fire until a fresh swing high **and**
+a fresh swing low have both formed. On a sample of real series it suppresses about 60% of the flips
+the unguarded rule would produce, so reading it the other way would change the answer.
+`test_after_an_msb_the_next_needs_a_fresh_high_and_a_fresh_low` pins that behaviour.
+
+Not yet cross-checked against the script running on a TradingView chart.
+
+### Bollinger Bands and Auto Fib
+
+Both read like the pivot cells: a dimmed label naming the level, then the signed distance from the
+close to it, in percent of that level. **Positive means the close is above it.** So `Up −0.3` is just
+under the upper band and `Up +0.4` has broken through; `Low +0.2` is just above the lower band;
+`0.618 +0.29` is 0.29% above the 0.618 fib.
+
+**Bollinger** is TradingView's built-in: SMA basis, `ta.stdev` (population, not sample) × 2.0, on the
+close. `%B` is under More columns.
+
+**Auto Fib** is a port of TradingView's `ZigZag/7` library, which is where all the subtlety is:
+
+- Depth is *halved*. Depth 30 means a pivot needs 15 bars on each side.
+- Newer bars may tie the pivot; older bars must be strictly beyond it.
+- The deviation threshold is dynamic — `atr(10) / close × 100 × 3` — and taken on the bar that
+  *confirms* the pivot, 15 bars after it.
+- Level 0 sits on the most recent pivot, level 1 on the one before.
+
+Because a pivot needs 15 bars to its right before it counts, the leg the levels hang off can be well
+behind price. `0 +20.5` on a 4h cell means price has run 20% past the last *confirmed* pivot — on 4h
+that is up to 60 hours of bars that cannot yet be a pivot. TradingView draws exactly the same thing.
+
+`test_vectorised_zigzag_matches_the_bar_by_bar_library` checks the numpy pivot detection against a
+naive port written straight from the library's loops, across four deviation/depth combinations.
+
+### Folding the Cross band
+
+The bars-since-cross columns sit in a **subgroup**: `subgroup: CROSS_SUBGROUP` on the spec, a chip in
+the group header, and a `hiddenSubgroups` set keyed `"<group>/<subgroup>"`. RSI's band and MACD's
+band fold independently of each other and of their groups, and both start folded — the Trend column
+beside them already says which side the lines are on, so the count only earns its width when you are
+hunting a cross that just happened.
+
+This is a third axis of visibility, alongside the group toggle and "More columns". It is not the same
+as `hiddenByDefault`: that one global switch reveals every group's extras at once, which is the wrong
+control for a band you want open in MACD and shut in RSI.
 
 ### Pivot Points Standard, per timeframe
 
@@ -231,7 +374,16 @@ python3 -m venv .venv
 The tests use the frozen CSV fixture and in-memory fake market feeds; running
 pytest does not refresh Scanner data or contact Binance.
 
-Two details that took a couple of attempts to get right, recorded so they are not re-broken:
+If port 3000 or 8000 is taken by another project:
+
+```bash
+./start.sh --web-port 3100
+```
+
+The chosen ports are remembered in `logs/ports.env`, so `--stop` and `--logs` work afterwards
+without repeating the flag.
+
+Three details that took a couple of attempts to get right, recorded so they are not re-broken:
 
 - **`setsid` does not exist on macOS.** The servers are launched through a tiny `python3` shim that
   calls `os.setsid()` and `execvp`s, so they get their own session and survive the script exiting.
@@ -240,6 +392,11 @@ Two details that took a couple of attempts to get right, recorded so they are no
   `--stop` therefore kills by *port*, resolving the listener to its process group so the supervisor
   goes with it, escalating to `SIGKILL` after a few attempts. That also catches servers started
   outside the script, or left over from a session whose pidfile is gone.
+- **`--stop` only kills processes whose working directory is inside this project.** Killing by port
+  alone is too blunt: another app in this repo also runs a Next dev server on 3000, and an earlier
+  version of `--stop` took it down. Anything on the port from elsewhere is now reported and left
+  running. The UI port lives only in `start.sh`, never in `package.json`, or `--web-port` is
+  silently ignored.
 
 ## Notes on the data layer
 
@@ -646,3 +803,45 @@ A second defect fixed alongside it: `tests/test_cache.py` used the production co
 `config/user.json` in the repo, which made results order-dependent and stomped on a locally running
 server. Tests now use an isolated store, and an autouse fixture fails any test that leaves the
 repo's config modified.
+
+
+## Pivot Points Standard — anchors, not chart timeframes
+
+The Pivots group is anchored to **4h / Daily / Weekly calendar periods**, not to the strategy's
+chart timeframes.
+
+The earlier version anchored per chart timeframe using the built-in's "Auto" rule, which sends
+anything at or under 15 minutes to the previous day. Both the 5m and the 15m column therefore
+derived from the same previous-day OHLC and printed **an identical number in every row** — two
+columns carrying one fact. Live on 2026-09-07 the 4h/Daily and Daily/Weekly pairs now agree in
+**0 of 40 rows**, against 40 of 40 for the pair they replaced.
+
+All three anchors resample from the coarsest cached series (1h): it covers the most calendar time
+for a given bar count, which is what a weekly anchor needs — 1800 bars of 1h is 75 days, while 1800
+bars of 5m is barely six. Every anchor is a whole number of 1h bars, so the resampling is exact
+rather than approximate.
+
+**Weekly is `W-MON`, not `1W`.** pandas' plain `1W` buckets on **Sunday**, while Binance and
+TradingView both open the weekly bar on Monday — so the previous implementation anchored every
+weekly pivot to the wrong day. `test_weekly_pivots_anchor_to_monday_not_sunday` pins it.
+
+`4H` is not one of the built-in's anchor options, which stop at Daily. It is included because the
+screen asks for a 4-hour pivot set, and the formula is unchanged — only the bucket differs.
+
+Each anchor is **one cell**, reading `P +0.54` or `R1 −1.22`: the level name says *which* pivot, the
+percentage says how far price sits from it, positive meaning above. The name is dimmed so the number
+reads first. The cell **sorts by distance, not by name** — the sortable value stays numeric, because
+ordering `R1 +0.34` as a string would sort by first letter.
+
+## Column groups collapsed on load
+
+`Strategy`, `MACD`, `VFI`, `ADX`, `VWAP`, `Candles` and `Supertrend` start collapsed. The default
+view answers "where is price relative to structure" — Symbol, EMA, RSI, S&R and Pivots — and every
+other group is one click away in its own header.
+
+Collapsing hides a group by **column visibility, not by removing the column**. Filtering collapsed
+columns out of the table model silently killed any sort applied to one, and the default sort is
+Bull % inside the now-collapsed Strategy group. Keeping every column defined means a hidden column
+can still order the rows: verified live on 2026-09-07, the table's order matched the API's
+`bullish_pct` ranking exactly (LINK, AVAX, SUI, ONDO, INJ, PUMP, FET, ALLO) with the column not
+rendered.

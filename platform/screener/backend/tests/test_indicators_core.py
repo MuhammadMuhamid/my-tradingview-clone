@@ -187,6 +187,70 @@ def test_rsi_prev_is_the_previous_closed_bar(btc_1h):
     assert out["rsi_prev"] == pytest.approx(one_bar_back["rsi"])
 
 
+def test_rsi_ema_is_an_ema_of_the_rsi_not_of_price(btc_1h):
+    """The yellow line on the pane is EMA(RSI), which is not RSI(EMA(price))."""
+    out = rsi.compute(btc_1h, {"length": 50, "ema_length": 21})
+    series = ta.rsi(btc_1h["close"], 50).dropna()
+    assert out["rsi_ema"] == pytest.approx(ta.last(ta.ema(series, 21)))
+
+    on_smoothed_price = ta.last(ta.rsi(ta.ema(btc_1h["close"], 21), 50))
+    assert out["rsi_ema"] != pytest.approx(on_smoothed_price)
+
+
+def test_rsi_ema_state_matches_which_side_the_rsi_sits_on(btc_1h):
+    out = rsi.compute(btc_1h, {"length": 50, "ema_length": 21})
+    assert out["ema_state"] == ("bull" if out["rsi"] > out["rsi_ema"] else "bear")
+    assert out["ema_dist"] == pytest.approx(out["rsi"] - out["rsi_ema"])
+
+
+def test_rsi_ema_cross_count_is_the_bar_the_sides_last_swapped(btc_1h):
+    out = rsi.compute(btc_1h, {"length": 50, "ema_length": 21})
+    bars = out["bars_since_ema_cross"]
+    assert bars is not None and bars >= 0
+
+    # The cross bar itself already carries the new state, so the bar *before*
+    # it must carry the old one. Anything else and the count is off by a bar.
+    if bars > 0:
+        params = {"length": 50, "ema_length": 21}
+        cross_bar = rsi.compute(
+            btc_1h.iloc[: len(btc_1h) - bars].reset_index(drop=True), params)
+        before = rsi.compute(
+            btc_1h.iloc[: len(btc_1h) - bars - 1].reset_index(drop=True), params)
+        assert cross_bar["ema_state"] == out["ema_state"]
+        assert before["ema_state"] != out["ema_state"]
+
+
+def test_rsi_ema_is_blank_rather_than_wrong_without_enough_history(btc_1h):
+    short = btc_1h.iloc[:60].reset_index(drop=True)
+    out = rsi.compute(short, {"length": 50, "ema_length": 21})
+    assert out["rsi"] is not None
+    assert out["rsi_ema"] is None
+    assert out["ema_state"] is None
+
+
+def test_bars_above_ma_counts_candles_since_the_cross_up_and_zero_when_below(btc_1h):
+    params = {"length": 50, "ma_length": 50}
+    out = rsi.compute(btc_1h, params)
+    if out["ma_state"] == "bear":
+        assert out["bars_above_ma"] == 0
+    else:
+        # Cross on the latest bar is 1 candle above, so the count is one more
+        # than bars-since-cross.
+        assert out["bars_above_ma"] == out["bars_since_ma_cross"] + 1
+
+    # Walk back through history: every bar's count must equal the previous
+    # bar's + 1 while above, and reset to 0 the moment the RSI drops below.
+    prev = None
+    for end in range(len(btc_1h) - 60, len(btc_1h) + 1):
+        cur = rsi.compute(btc_1h.iloc[:end].reset_index(drop=True), params)
+        n = cur["bars_above_ma"]
+        if cur["ma_state"] == "bear":
+            assert n == 0
+        elif prev is not None:
+            assert n == prev + 1
+        prev = n
+
+
 # --- §4.3 MACD --------------------------------------------------------
 
 

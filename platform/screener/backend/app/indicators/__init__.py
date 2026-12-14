@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from . import adx, candles, ema, macd, pivots, rsi, sr, supertrend, vfi, vwap
+from . import adx, autofib, bollinger, candles, ema, macd, msb, pivots, rsi, sr, supertrend, vfi, vwap
 
 REGISTRY: dict[str, ModuleType] = {
     "ema": ema,
@@ -27,6 +27,12 @@ REGISTRY: dict[str, ModuleType] = {
 STRATEGY_EXTRAS: dict[str, ModuleType] = {
     "pivots": pivots,
     "vwap": vwap,
+    # Asked for directly by the user, overriding §5's original exclusion of
+    # Bollinger Bands. Still kept out of REGISTRY: they are per-slot columns,
+    # not members of the eight-indicator main table.
+    "bb": bollinger,
+    "autofib": autofib,
+    "msb": msb,
 }
 
 PLANNED: tuple[str, ...] = ()

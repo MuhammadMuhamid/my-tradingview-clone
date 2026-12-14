@@ -8,9 +8,13 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
-import { COLUMNS, GROUPS, GROUP_INDICATOR, type ColumnSpec, type GroupName } from "@/lib/columns";
+import {
+  COLUMNS, GROUPS, GROUP_INDICATOR, RANK_COLUMN, subgroupsOf,
+  type ColumnSpec, type GroupName,
+} from "@/lib/columns";
+import { rankRows, type Criterion, type RankResult } from "@/lib/ranking";
 import { TIMEFRAMES } from "@/lib/types";
 import type { IndicatorKey, ScreenerRow, Snapshot } from "@/lib/types";
 import { Cell } from "./Cell";
@@ -21,33 +25,134 @@ interface Props {
   snapshot: Snapshot;
   filters: Filters;
   hiddenGroups: Set<string>;
+  /** Collapsed bands, keyed `"<group>/<subgroup>"`. */
+  hiddenSubgroups: Set<string>;
   /** Show the secondary columns each group hides by default. */
   showExtras: boolean;
+  /** Columns the composite rank averages. Empty = no Rank column at all. */
+  criteria: Criterion[];
+  onRemoveSymbol: (symbol: string) => void;
   onToggleGroup: (group: string) => void;
+  onToggleSubgroup: (key: string) => void;
   onTimeframeChange: (indicator: IndicatorKey, timeframe: string) => void;
   busy: boolean;
+}
+
+/** A row carrying its composite rank, so the sorted model sees it change. */
+type RankedRow = ScreenerRow & { rank?: number | null; rankNote?: string };
+
+/** Hover text for a Rank cell: what went into it, and what was missing. */
+function rankNote(result: RankResult | undefined): string | undefined {
+  if (!result) return undefined;
+  const lines = result.parts.map(
+    (p) => `${p.group} ${p.header}: ${p.pct === null ? "—" : Math.round(p.pct * 100)}`,
+  );
+  const missing = result.total - result.used;
+  return [
+    `Average of ${result.used} of ${result.total} columns`,
+    missing > 0 ? `${missing} had no value and were left out` : null,
+    ...lines,
+  ].filter(Boolean).join("\n");
 }
 
 export function ScreenerTable({
   snapshot,
   filters,
   hiddenGroups,
+  hiddenSubgroups,
+  criteria,
+  onRemoveSymbol,
   showExtras,
   onToggleGroup,
+  onToggleSubgroup,
   onTimeframeChange,
   busy,
 }: Props) {
-  // The MTF checklist is why this screen exists now, so it leads the sort.
-  // Confluence Score remains one click away in its own group header.
-  const [sorting, setSorting] = useState<SortingState>([{ id: "mtf_bull_pct", desc: true }]);
+  // 24h change leads the sort. The old default was the strategy checklist's
+  // Bull %, and that column no longer exists.
+  const [sorting, setSorting] = useState<SortingState>([{ id: "change_24h", desc: true }]);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const specs = useMemo(
+  /**
+   * Picking criteria sorts by Rank; clearing them hands the sort back.
+   *
+   * Without this, selecting columns to rank by would compute a Rank column and
+   * leave the table in whatever order it was already in — the ranking would be
+   * visible but not applied, which is not what "rank by these" means.
+   */
+  const ranking = criteria.length > 0;
+  useEffect(() => {
+    setSorting((prev) => {
+      const onRank = prev[0]?.id === "rank";
+      if (ranking && !onRank) return [{ id: "rank", desc: true }];
+      if (!ranking && onRank) return [{ id: "change_24h", desc: true }];
+      return prev;
+    });
+  }, [ranking]);
+
+  /**
+   * Filter, then rank, and carry the rank **on the row**.
+   *
+   * The rank has to live in the data rather than in a lookup the column's
+   * accessor closes over. TanStack memoises the sorted row model on the data
+   * array and the sorting state; changing an accessor behind its back leaves
+   * that model untouched, so the table kept the previous ordering while showing
+   * the new numbers — rows visibly out of order against their own Rank column.
+   * A new row object per rank change invalidates it properly.
+   *
+   * Ranked over the filtered rows, not the whole watchlist: the percentile is
+   * "where this coin sits among the ones on screen", which is what you are
+   * looking at.
+   */
+  const rows = useMemo<RankedRow[]>(() => {
+    const filtered = applyFilters(
+      snapshot.rows, COLUMNS, filters, (spec, row) => spec.accessor(row),
+    );
+    if (criteria.length === 0) return filtered;
+    const ranks = rankRows(filtered, COLUMNS, criteria);
+    return filtered.map((row) => ({
+      ...row,
+      rank: ranks.get(row.symbol)?.score ?? null,
+      rankNote: rankNote(ranks.get(row.symbol)),
+    }));
+  }, [snapshot.rows, filters, criteria]);
+
+  /** COLUMNS plus the Rank column, which only exists while criteria are set. */
+  const allSpecs = useMemo<ColumnSpec[]>(() => {
+    if (criteria.length === 0) return COLUMNS;
+    const rank: ColumnSpec = {
+      ...RANK_COLUMN,
+      accessor: (row) => (row as RankedRow).rank ?? null,
+    };
+    const head = COLUMNS.filter((s) => s.group === "Symbol");
+    return [...head, rank, ...COLUMNS.filter((s) => s.group !== "Symbol")];
+  }, [criteria.length]);
+
+  /**
+   * Visibility rather than removal.
+   *
+   * Filtering collapsed columns out of the column list dropped them from the
+   * table model entirely, which silently killed any sort applied to one.
+   * Keeping every
+   * column defined and toggling `columnVisibility` means a hidden column can
+   * still order the rows.
+   */
+  const columnVisibility = useMemo(
     () =>
-      COLUMNS.filter(
-        (s) => !hiddenGroups.has(s.group) && (showExtras || !s.hiddenByDefault),
+      Object.fromEntries(
+        allSpecs.map((s) => [
+          s.id,
+          !hiddenGroups.has(s.group)
+            && !(s.subgroup && hiddenSubgroups.has(`${s.group}/${s.subgroup}`))
+            && (showExtras || !s.hiddenByDefault),
+        ]),
       ),
-    [hiddenGroups, showExtras],
+    [allSpecs, hiddenGroups, hiddenSubgroups, showExtras],
+  );
+
+  const specs = useMemo(
+    () => allSpecs.filter((s) => columnVisibility[s.id]),
+    [allSpecs, columnVisibility],
   );
 
   /** Which timeframe each single-timeframe indicator's values came from. */
@@ -73,14 +178,9 @@ export function ScreenerTable({
     [tfByIndicator],
   );
 
-  const rows = useMemo(
-    () => applyFilters(snapshot.rows, COLUMNS, filters, (spec, row) => spec.accessor(row)),
-    [snapshot.rows, filters],
-  );
-
   const columns = useMemo<ColumnDef<ScreenerRow>[]>(
     () =>
-      specs.map((spec) => ({
+      allSpecs.map((spec) => ({
         id: spec.id,
         accessorFn: (row) => spec.accessor(row),
         header: spec.header,
@@ -91,16 +191,17 @@ export function ScreenerTable({
             spec={spec}
             row={row.original}
             series={seriesFor(row.original, spec)}
+            note={spec.id === "rank" ? (row.original as RankedRow).rankNote : undefined}
           />
         ),
       })),
-    [specs, tfByIndicator],
+    [allSpecs, seriesFor],
   );
 
   const table = useReactTable({
     data: rows,
     columns,
-    state: { sorting },
+    state: { sorting, columnVisibility },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -120,6 +221,9 @@ export function ScreenerTable({
               const groupSpecs = specs.filter((s) => s.group === group);
               const hidden = hiddenGroups.has(group);
               const indicator = GROUP_INDICATOR[group as GroupName];
+              // Rank has no columns until criteria are picked, and a group with
+              // nothing in it must not claim a header cell.
+              if (groupSpecs.length === 0 && !hidden) return null;
               if (hidden) {
                 return (
                   <th
@@ -153,6 +257,24 @@ export function ScreenerTable({
                     >
                       ▾ {group}
                     </button>
+                    {subgroupsOf(group).map((band) => {
+                      const key = `${group}/${band}`;
+                      const folded = hiddenSubgroups.has(key);
+                      return (
+                        <button
+                          key={band}
+                          onClick={() => onToggleSubgroup(key)}
+                          title={`${folded ? "Show" : "Hide"} the ${band} columns in ${group}`}
+                          className={`rounded border border-[var(--color-line)] px-1 text-[11px] ${
+                            folded
+                              ? "text-[var(--color-ink-dim)]"
+                              : "bg-[var(--color-surface-3)]"
+                          }`}
+                        >
+                          {folded ? "▸" : "▾"} {band}
+                        </button>
+                      );
+                    })}
                     {indicator && (
                       <select
                         aria-label={`${group} timeframe`}
@@ -181,7 +303,7 @@ export function ScreenerTable({
           {/* Column header row. */}
           <tr>
             {table.getHeaderGroups()[0].headers.map((header) => {
-              const spec = specs.find((s) => s.id === header.id)!;
+              const spec = allSpecs.find((s) => s.id === header.id)!;
               const sorted = header.column.getIsSorted();
               return (
                 <th
@@ -208,7 +330,16 @@ export function ScreenerTable({
             if (data.state === "unresolved") {
               return (
                 <tr key={data.symbol} className="text-[var(--color-ink-dim)]">
-                  <td className="sticky-col">{data.symbol}</td>
+                  <td className="sticky-col">
+                    {data.symbol}
+                    <button
+                      onClick={() => onRemoveSymbol(data.symbol)}
+                      title={`Remove ${data.symbol} from the watchlist`}
+                      className="ml-1 hover:text-[var(--color-neg)]"
+                    >
+                      ×
+                    </button>
+                  </td>
                   <td colSpan={colCount - 1} className="italic" title={data.note ?? ""}>
                     unresolved — {data.note}
                   </td>
@@ -223,7 +354,7 @@ export function ScreenerTable({
                   onClick={() => setExpanded(isOpen ? null : data.symbol)}
                 >
                   {row.getVisibleCells().map((cell) => {
-                    const spec = specs.find((s) => s.id === cell.column.id)!;
+                    const spec = allSpecs.find((s) => s.id === cell.column.id)!;
                     if (spec.id === "symbol") {
                       return (
                         <td key={cell.id} className="sticky-col font-medium">
@@ -231,6 +362,18 @@ export function ScreenerTable({
                             {isOpen ? "▾" : "▸"}
                           </span>
                           {data.symbol.replace("/USDT", "")}
+                          {/* Stops the row-expand handler: removing a coin and
+                              opening its detail panel are not the same click. */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveSymbol(data.symbol);
+                            }}
+                            title={`Remove ${data.symbol} from the watchlist`}
+                            className="remove-symbol ml-1 text-[var(--color-ink-dim)] hover:text-[var(--color-neg)]"
+                          >
+                            ×
+                          </button>
                         </td>
                       );
                     }
