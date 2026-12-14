@@ -60,6 +60,7 @@ import { useCandleHistory } from "@/lib/useCandleHistory";
 import { useMarketTrades } from "@/lib/useMarketTrades";
 import { api } from "@/lib/api";
 import { datasetKey } from "@/lib/liveDataset";
+import { describeRelayStatus, relayBadgeShown } from "@/lib/marketStream";
 import { paneDensity, type PaneDensity } from "@/lib/layoutPresets";
 import type { PaneState } from "@/lib/workspace";
 import { drawingsAtReplayHorizon, replayCandles, type ReplaySession } from "@/lib/replay";
@@ -1159,6 +1160,29 @@ function ChartPaneImpl(props: ChartPaneProps) {
       )}
 
       <div className="relative min-h-0 flex-1">
+        {/*
+          LIVE-01: a server-relayed feed's (stocks/ETFs, FX) own state, in the
+          same top-right chip slot as the notice below. Plain streaming is not
+          rendered (the FE-09 rule); every state where the price on screen is
+          not current is, with the feed and last update in the tooltip.
+        */}
+        {history.liveStatus && relayBadgeShown(history.liveStatus)
+          && !(history.error && history.errorLevel === "notice") && ((status) => {
+          const words = describeRelayStatus(status);
+          return (
+            <div
+              role="status"
+              title={words.detail}
+              className={`pointer-events-auto absolute bottom-2 right-2 z-20 flex max-w-[calc(100%-1rem)] items-center
+                gap-1.5 rounded border px-1.5 py-0.5 text-[11px] backdrop-blur-sm sm:bottom-auto sm:top-2 ${
+                words.tone === "error" ? "border-down/30 bg-down/10 text-down"
+                  : words.tone === "closed" ? "border-border bg-surface/90 text-ink-muted"
+                    : "border-warn/40 bg-warn/15 text-warn"}`}
+            >
+              <span className="truncate">{words.label}</span>
+            </div>
+          );
+        })(history.liveStatus)}
         {history.error && history.errorLevel === "notice" && (
           <div
             role="status"

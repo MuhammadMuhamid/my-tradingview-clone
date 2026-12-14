@@ -639,3 +639,241 @@ export function describeStreamState(state: StreamState): { label: string; detail
  * chart, the watchlist and the order ticket are not in one provider tree.
  */
 export const marketStreams = new MarketStreamRegistry();
+
+// ── Server-relayed live data (keyed providers: Alpaca IEX, OANDA practice) ──
+//
+// A keyed provider's key never reaches the browser, so its live data arrives
+// from this app's own server as Server-Sent Events
+// (`GET /api/market/v1/live/:canonicalId`), not from the provider. The stream
+// descriptor says so with `transport: "relay"`. One EventSource per
+// (instrument, interval) is shared by every pane in the tab; the browser's own
+// EventSource reconnect resends `Last-Event-ID`, and the server answers with
+// exactly the bars that were missed.
+
+export type RelayLiveState = "live" | "reconnecting" | "market_closed" | "delayed" | "unavailable" | "needs_connection";
+
+export interface RelayStatus {
+  state: RelayLiveState;
+  reasonCode: string;
+  reason: string;
+  /** Provider timestamp of the newest data, epoch ms. */
+  lastUpdateAt: number | null;
+  feed: string;
+  delaySeconds: number;
+}
+
+export interface RelayBar {
+  time: number; open: number; high: number; low: number; close: number; volume: number;
+  providerTime: number; final: boolean;
+}
+
+export interface RelayQuote { observedAt: number; last?: number; bid?: number; ask?: number; mid?: number }
+
+export interface RelayDescriptor {
+  contractVersion: string;
+  canonicalId: string;
+  providerId: string;
+  providerSymbol: string | null;
+  interval: string;
+  transport: "relay";
+  relay: { path: string | null; available: boolean; feed: string; status: RelayStatus };
+}
+
+export function isRelayDescriptor(value: unknown): value is RelayDescriptor {
+  const row = value as Partial<RelayDescriptor> | null;
+  return row !== null && typeof row === "object" && row.transport === "relay" &&
+    typeof row.relay === "object" && row.relay !== null;
+}
+
+export interface RelayListener {
+  onBar?: (interval: string, bar: RelayBar) => void;
+  /** A snapshot (history join, or bars refilled after a reconnect): splice, do not append. */
+  onBars?: (interval: string, bars: RelayBar[]) => void;
+  onQuote?: (quote: RelayQuote) => void;
+  onStatus?: (status: RelayStatus) => void;
+}
+
+/** The slice of the browser's EventSource the registry uses; injectable for tests. */
+export interface EventSourceLike {
+  readonly readyState: number;
+  onerror: ((event: unknown) => void) | null;
+  onopen: ((event: unknown) => void) | null;
+  addEventListener(type: string, listener: (event: { data: string }) => void): void;
+  close(): void;
+}
+
+export type EventSourceFactory = (url: string) => EventSourceLike;
+
+const EVENT_SOURCE_CLOSED = 2;
+/**
+ * Per tab. Over HTTP/1.1 a browser holds at most six connections per origin,
+ * and every other request of this app shares them.
+ */
+export const MAX_RELAY_STREAMS = 4;
+
+interface RelayEntry {
+  path: string;
+  source: EventSourceLike;
+  listeners: Set<RelayListener>;
+  status: RelayStatus | null;
+  releaseTimer: unknown;
+}
+
+function relayStatus(state: RelayLiveState, reasonCode: string, reason: string, previous: RelayStatus | null): RelayStatus {
+  return { state, reasonCode, reason, lastUpdateAt: previous?.lastUpdateAt ?? null,
+    feed: previous?.feed ?? "", delaySeconds: previous?.delaySeconds ?? 0 };
+}
+
+export class RelayStreamRegistry {
+  private readonly entries = new Map<string, RelayEntry>();
+  private readonly create: EventSourceFactory;
+  private readonly schedule: StreamScheduler;
+  private readonly maxStreams: number;
+
+  constructor(options: { create?: EventSourceFactory; scheduler?: StreamScheduler; maxStreams?: number } = {}) {
+    this.create = options.create ?? ((url) => new EventSource(url) as unknown as EventSourceLike);
+    this.schedule = options.scheduler ?? realScheduler;
+    this.maxStreams = options.maxStreams ?? MAX_RELAY_STREAMS;
+  }
+
+  get activeStreams(): number { return this.entries.size; }
+
+  /**
+   * Attach to the relay stream at `path` (from the descriptor). `since` is the
+   * open time of the newest bar the caller already holds, so the server's
+   * first snapshot joins history exactly. Returns the detach function.
+   */
+  subscribe(path: string, listener: RelayListener, options: { since?: number } = {}): () => void {
+    let entry = this.entries.get(path);
+    if (!entry) {
+      if (this.entries.size >= this.maxStreams) {
+        listener.onStatus?.(relayStatus("unavailable", "tab_limit",
+          `Too many live charts in this tab (at most ${this.maxStreams} stocks/FX at once); close one to stream this.`, null));
+        return () => {};
+      }
+      const url = Number.isFinite(options.since) ? `${path}${path.includes("?") ? "&" : "?"}since=${options.since}` : path;
+      const source = this.create(url);
+      const created: RelayEntry = { path, source, listeners: new Set(), status: null, releaseTimer: null };
+      entry = created;
+      this.entries.set(path, created);
+      const each = (fn: (item: RelayListener) => void) => {
+        for (const item of created.listeners) {
+          try { fn(item); } catch (error) { reportListenerError(error); }
+        }
+      };
+      const json = (raw: string): unknown => { try { return JSON.parse(raw); } catch { return null; } };
+      source.addEventListener("status", (event) => {
+        const status = json(event.data) as RelayStatus | null;
+        if (!status || typeof status.state !== "string") return;
+        created.status = status;
+        each((item) => item.onStatus?.(status));
+      });
+      source.addEventListener("bars", (event) => {
+        const body = json(event.data) as { interval?: string; bars?: RelayBar[] } | null;
+        if (body?.interval && Array.isArray(body.bars)) each((item) => item.onBars?.(body.interval!, body.bars!));
+      });
+      source.addEventListener("bar", (event) => {
+        const body = json(event.data) as { interval?: string; bar?: RelayBar } | null;
+        if (body?.interval && body.bar) each((item) => item.onBar?.(body.interval!, body.bar!));
+      });
+      source.addEventListener("quote", (event) => {
+        const quote = json(event.data) as RelayQuote | null;
+        if (quote && Number.isFinite(quote.observedAt)) each((item) => item.onQuote?.(quote));
+      });
+      source.onerror = () => {
+        // CLOSED: the server refused the stream (signed out, no keys, unknown
+        // instrument); the browser will not retry. Otherwise the browser is
+        // already reconnecting to this app's server on its own.
+        // The server's own last word wins while the browser waits: a refusal it
+        // explained (symbol limit, rejected key) stays on screen until a new status
+        // arrives, rather than turning into a generic "reconnecting".
+        const said = created.status?.state === "needs_connection" || created.status?.state === "unavailable"
+          ? created.status : null;
+        const status = source.readyState === EVENT_SOURCE_CLOSED
+          ? said ?? relayStatus("unavailable", "relay_refused", "This app's server refused the live stream " +
+            "(signed out, too many live charts open, or no live feed for this market); reload the page to retry.", created.status)
+          : said ?? relayStatus("reconnecting", "relay_reconnecting", "The connection to this app's server dropped; reconnecting…", created.status);
+        created.status = status;
+        each((item) => item.onStatus?.(status));
+      };
+    }
+    if (entry.releaseTimer !== null) {
+      this.schedule.clearTimeout(entry.releaseTimer);
+      entry.releaseTimer = null;
+    }
+    entry.listeners.add(listener);
+    if (entry.status) listener.onStatus?.(entry.status);
+
+    let released = false;
+    const held = entry;
+    return () => {
+      if (released) return;
+      released = true;
+      held.listeners.delete(listener);
+      if (held.listeners.size > 0 || held.releaseTimer !== null) return;
+      held.releaseTimer = this.schedule.setTimeout(() => {
+        held.releaseTimer = null;
+        if (held.listeners.size > 0) return;
+        held.source.close();
+        this.entries.delete(held.path);
+      }, RELEASE_GRACE_MS);
+    };
+  }
+
+  closeAll(): void {
+    for (const entry of this.entries.values()) {
+      if (entry.releaseTimer !== null) this.schedule.clearTimeout(entry.releaseTimer);
+      entry.source.close();
+    }
+    this.entries.clear();
+  }
+}
+
+function clock(epochMs: number): string {
+  return new Date(epochMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+/**
+ * The chart badge's words for a relayed stream. `label` is the chip;
+ * `detail` the sentence (feed, reason, last update time).
+ */
+export function describeRelayStatus(status: RelayStatus): {
+  label: string; detail: string; tone: "live" | "warn" | "closed" | "error"; lastUpdate: string | null;
+} {
+  const lastUpdate = status.lastUpdateAt ? clock(status.lastUpdateAt) : null;
+  const tail = [status.feed, lastUpdate ? `Last update ${lastUpdate}.` : "No update yet."].filter(Boolean).join(". ");
+  switch (status.state) {
+    case "live":
+      if (status.reasonCode === "gap_unfilled") {
+        return { label: "Live — recent bars missing", tone: "warn", lastUpdate, detail: `${status.reason} ${tail}` };
+      }
+      return { label: "● Live", tone: "live", lastUpdate,
+        detail: status.reasonCode === "session_unknown" ? `${status.reason}. ${tail}` : tail };
+    case "reconnecting":
+      return { label: status.reasonCode === "connecting" ? "Connecting…" : "Reconnecting…", tone: "warn", lastUpdate,
+        detail: `${status.reason} ${tail}` };
+    case "market_closed":
+      return { label: "Market closed", tone: "closed", lastUpdate, detail: `${status.reason}. ${status.feed}`.trim() };
+    case "delayed":
+      return { label: `Delayed ${Math.max(1, Math.round(status.delaySeconds / 60))} min`, tone: "warn", lastUpdate,
+        detail: `${status.reason} ${tail}` };
+    case "needs_connection":
+      return { label: status.reason, tone: "closed", lastUpdate: null,
+        detail: `${status.reason}. No prices are shown for this market until a free account is connected; nothing is substituted.` };
+    case "unavailable":
+    default:
+      return { label: `Unavailable — ${status.reason}`, tone: "error", lastUpdate, detail: `${status.reason} ${tail}` };
+  }
+}
+
+/**
+ * Whether the chart shows a badge for this relayed status. Plain streaming is
+ * the normal state and is not drawn (as for browser-direct streams); every
+ * state in which the price on screen may not be current is.
+ */
+export function relayBadgeShown(status: RelayStatus): boolean {
+  return status.state !== "live" || status.reasonCode === "gap_unfilled";
+}
+
+/** The relayed streams of this tab. */
+export const relayStreams = new RelayStreamRegistry();
