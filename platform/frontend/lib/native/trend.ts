@@ -18,8 +18,8 @@
  *     computed from the fit rather than from a rolling window.
  */
 import {
-  aroon, envelopes, genericMa, ichimoku, kama, linregSlope, mcginley,
-  parabolicSar, vortex,
+  alma, aroon, chandeKrollStop, chandelierExit, envelopes, genericMa, ichimoku, kama,
+  linregSlope, mcginley, parabolicSar, volatilityStop, vortex, williamsAlligator,
   type GenericMaType,
 } from "@/lib/ta/core";
 import type { NativeStudyDef } from "@/lib/native/registry";
@@ -226,7 +226,7 @@ export const vortexStudy: NativeStudyDef = {
 export const linregCurveStudy: NativeStudyDef = {
   id: "linregcurve",
   name: "Linear Regression Curve",
-  aliases: ["linreg", "regression"],
+  aliases: ["linreg", "regression", "LSMA", "least squares moving average", "least squares"],
   category: "trend",
   overlay: true,
   description: "The end point of a rolling least-squares fit, plotted per bar.",
@@ -353,7 +353,158 @@ export const envelopesStudy: NativeStudyDef = {
   },
 };
 
+// ── TA-01 additions ─────────────────────────────────────────────────────────
+//
+// Reference vectors for every study below: `tests/fixtures/ta01/<id>.json`,
+// checked by `tests/ta01ReferenceVectors.test.ts`.
+
+export const almaStudy: NativeStudyDef = {
+  id: "alma",
+  name: "Arnaud Legoux Moving Average",
+  aliases: ["ALMA", "arnaud legoux", "legoux"],
+  category: "moving-average",
+  overlay: true,
+  description: "A Gaussian-weighted moving average that leans towards recent bars.",
+  inputs: [
+    lengthInput(9),
+    { kind: "number", key: "offset", title: "Offset", defval: 0.85, min: 0, max: 1, integer: false, step: 0.01 },
+    { kind: "number", key: "sigma", title: "Sigma", defval: 6, min: 0.1, max: 100, integer: false, step: 0.1 },
+    sourceInput,
+  ],
+  plots: [{ id: "alma", title: "ALMA", style: "line", color: ACCENT, width: 2 }],
+  precision: null,
+  warmup: (p) => num(p, "length", 9) * 2,
+  compute: ({ candles, params, sources }) => ({
+    plots: {
+      alma: alma(
+        resolveSource(candles, str(params, "source", "close"), sources),
+        num(params, "length", 9), num(params, "offset", 0.85), num(params, "sigma", 6)),
+    },
+  }),
+};
+
+export const alligatorStudy: NativeStudyDef = {
+  id: "alligator",
+  name: "Williams Alligator",
+  aliases: ["alligator", "jaw teeth lips", "bill williams"],
+  category: "trend",
+  overlay: true,
+  description: "Three smoothed averages of the median price, each shifted forward.",
+  inputs: [
+    { kind: "number", key: "jawLength", title: "Jaw length", defval: 13, min: 1, max: 500, integer: true },
+    { kind: "number", key: "jawOffset", title: "Jaw offset", defval: 8, min: 0, max: 500, integer: true },
+    { kind: "number", key: "teethLength", title: "Teeth length", defval: 8, min: 1, max: 500, integer: true },
+    { kind: "number", key: "teethOffset", title: "Teeth offset", defval: 5, min: 0, max: 500, integer: true },
+    { kind: "number", key: "lipsLength", title: "Lips length", defval: 5, min: 1, max: 500, integer: true },
+    { kind: "number", key: "lipsOffset", title: "Lips offset", defval: 3, min: 0, max: 500, integer: true },
+  ],
+  plots: [
+    { id: "jaw", title: "Jaw", style: "line", color: ACCENT, width: 2 },
+    { id: "teeth", title: "Teeth", style: "line", color: DOWN, width: 2 },
+    { id: "lips", title: "Lips", style: "line", color: UP, width: 2 },
+  ],
+  precision: null,
+  warmup: (p) => Math.max(num(p, "jawLength", 13), num(p, "teethLength", 8), num(p, "lipsLength", 5)) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low } = ohlcv(candles);
+    const a = williamsAlligator(
+      high, low,
+      num(params, "jawLength", 13), num(params, "teethLength", 8), num(params, "lipsLength", 5));
+    return {
+      plots: { jaw: a.jaw, teeth: a.teeth, lips: a.lips },
+      // Shifted forward at plot time, like Ichimoku's spans: the value at a
+      // bar is still the average of the bars up to it.
+      plotOffsets: {
+        jaw: num(params, "jawOffset", 8),
+        teeth: num(params, "teethOffset", 5),
+        lips: num(params, "lipsOffset", 3),
+      },
+    };
+  },
+};
+
+export const chandelierStudy: NativeStudyDef = {
+  id: "chandelier",
+  name: "Chandelier Exit",
+  aliases: ["chandelier", "ATR trailing stop", "lebeau"],
+  category: "trend",
+  overlay: true,
+  description: "Exit levels a multiple of ATR below the highest high and above the lowest low.",
+  inputs: [
+    lengthInput(22, "ATR period"),
+    { kind: "number", key: "mult", title: "ATR multiplier", defval: 3, min: 0.1, max: 50, integer: false, step: 0.1 },
+  ],
+  plots: [
+    { id: "long", title: "Long exit", style: "line", color: UP },
+    { id: "short", title: "Short exit", style: "line", color: DOWN },
+  ],
+  precision: null,
+  warmup: (p) => num(p, "length", 22) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const c = chandelierExit(high, low, close, num(params, "length", 22), num(params, "mult", 3));
+    return { plots: { long: c.long, short: c.short } };
+  },
+};
+
+export const chandeKrollStudy: NativeStudyDef = {
+  id: "chande_kroll",
+  name: "Chande Kroll Stop",
+  aliases: ["chande kroll", "kroll stop", "CKS"],
+  category: "trend",
+  overlay: true,
+  description: "ATR stops off the recent extremes, then the extreme of those stops.",
+  inputs: [
+    { kind: "number", key: "p", title: "ATR length", defval: 10, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "x", title: "ATR coefficient", defval: 1, min: 0.1, max: 50, integer: false, step: 0.1 },
+    { kind: "number", key: "q", title: "Stop length", defval: 9, min: 1, max: 1000, integer: true },
+  ],
+  plots: [
+    { id: "highStop", title: "Stop below highs", style: "line", color: UP },
+    { id: "lowStop", title: "Stop above lows", style: "line", color: DOWN },
+  ],
+  precision: null,
+  warmup: (p) => (num(p, "p", 10) + num(p, "q", 9)) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const s = chandeKrollStop(
+      high, low, close, num(params, "p", 10), num(params, "x", 1), num(params, "q", 9));
+    return { plots: { highStop: s.highStop, lowStop: s.lowStop } };
+  },
+};
+
+export const volatilityStopStudy: NativeStudyDef = {
+  id: "volatility_stop",
+  name: "Volatility Stop",
+  aliases: ["vstop", "volatility stop", "ATR stop"],
+  category: "trend",
+  overlay: true,
+  description: "An ATR trailing stop that flips side when price closes through it.",
+  inputs: [
+    lengthInput(20),
+    { kind: "number", key: "factor", title: "Multiplier", defval: 2, min: 0.1, max: 50, integer: false, step: 0.1 },
+    sourceInput,
+  ],
+  plots: [{ id: "stop", title: "Stop", style: "circles", color: UP }],
+  precision: null,
+  // A ratcheting state machine, like Supertrend: the side it is on was decided
+  // by a flip that may be far back, so it must see every bar.
+  unbounded: true,
+  warmup: (p) => num(p, "length", 20) * 20,
+  compute: ({ candles, params, sources }) => {
+    const { high, low, close } = ohlcv(candles);
+    const v = volatilityStop(
+      resolveSource(candles, str(params, "source", "close"), sources), high, low, close,
+      num(params, "length", 20), num(params, "factor", 2));
+    return {
+      plots: { stop: v.stop },
+      colors: { stop: v.trend.map((t) => (Number.isNaN(t) ? null : t === 1 ? UP : DOWN)) },
+    };
+  },
+};
+
 export const TREND_STUDIES: readonly NativeStudyDef[] = [
   kamaStudy, mcginleyStudy, ichimokuStudy, aroonStudy, psarStudy, vortexStudy,
   linregCurveStudy, linregChannelStudy, envelopesStudy,
+  almaStudy, alligatorStudy, chandelierStudy, chandeKrollStudy, volatilityStopStudy,
 ];

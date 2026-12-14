@@ -6,7 +6,7 @@ export const INDICATOR_KEYS: IndicatorKey[] = [
 ];
 
 export const TIMEFRAMES = [
-  "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w",
+  "1m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w",
 ] as const;
 export type Timeframe = (typeof TIMEFRAMES)[number];
 
@@ -163,6 +163,8 @@ export interface ScreenerRow {
   strategy: StrategyResult | null;
   /** Every indicator at each strategy timeframe: mtf[slot][indicator][field]. */
   mtf: Record<string, Record<string, IndicatorResult | null>>;
+  /** Fibonacci pivot sets by anchor period: pivots["4H" | "Daily" | "Weekly"]. */
+  pivots: Record<string, IndicatorResult>;
   note: string | null;
 }
 
