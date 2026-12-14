@@ -171,7 +171,7 @@ test("a 403 is a different refusal: no sign-in offered, it says who may do this"
 
 test("the batch import's 401 is the same honest sentence, with the same way back", async () => {
   server.routes.set("POST /api/shariah/review-results/preview", () => ({
-    policyVersion: "TS_SHARIAH_V1", researchCompletedAt: "2026-11-02T00:00:00.000Z", packGeneratedAt: null,
+    reviewReceipt: "fixture-receipt",    policyVersion: "TS_SHARIAH_V1", researchCompletedAt: "2026-11-02T00:00:00.000Z", packGeneratedAt: null,
     assetCount: 1, counts: { ELIGIBLE: 0, EXCLUDED: 0, REVIEW: 1 }, acknowledgementRequired: [],
     results: [{ assetId: "1", baseAsset: "BTC", classification: "REVIEW", reason: "Thin.", answers: {},
       prohibitedCategories: [], evidenceCount: 0, evidence: [], unresolvedUncertainties: [],

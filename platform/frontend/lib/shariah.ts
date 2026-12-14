@@ -293,6 +293,7 @@ export interface ShariahImportPreviewResult {
 }
 
 export interface ShariahImportPreview {
+  reviewReceipt: string;
   policyVersion: string;
   researchCompletedAt: string;
   /** The pack the file says it answers, when it echoes one. */
@@ -671,10 +672,11 @@ export class ResultsFileError extends Error {
   }
 }
 
-async function reqWithIssues<T>(path: string, body: unknown): Promise<T> {
+async function reqWithIssues<T>(path: string, body: unknown, reviewReceipt?: string): Promise<T> {
   const res = await fetch(path, {
     method: "POST", credentials: "same-origin", cache: "no-store",
-    headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    headers: { "content-type": "application/json", ...(reviewReceipt ? { "x-shariah-review-receipt": reviewReceipt } : {}) },
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
@@ -779,8 +781,8 @@ export const shariahApi = {
     req<ShariahReviewPack>(reviewPackPath(request)),
   previewResults: (document: unknown) =>
     reqWithIssues<ShariahImportPreview>("/api/shariah/review-results/preview", document),
-  importResults: (document: unknown, acknowledgedAssetIds: readonly string[] = []) =>
-    reqWithIssues<ShariahImportSummary>(importResultsPath(acknowledgedAssetIds), document),
+  importResults: (document: unknown, reviewReceipt: string, acknowledgedAssetIds: readonly string[] = []) =>
+    reqWithIssues<ShariahImportSummary>(importResultsPath(acknowledgedAssetIds), document, reviewReceipt),
 
   mode: () => req<ShariahModeResponse>("/api/shariah/mode"),
   /* Append-only: who changed the mode, when, and whether the Bot floor moved. */

@@ -143,7 +143,7 @@ test("the review console separates checking, summary review, and batch approval"
   assert.match(page, /Review the summary, then confirm publication for the whole batch/);
   assert.match(page, /STALE asset always needs a full\s*\n?\s*fresh screening/);
   // Editing the pasted text invalidates a checked preview.
-  assert.match(page, /setPreview\(null\);/);
+  assert.match(page, /setChecked\(null\);/);
 });
 
 test("the Shariah Mode toggle renders the server's value, never a local one", () => {

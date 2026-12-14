@@ -887,7 +887,9 @@ function BatchReviewCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [resultsText, setResultsText] = useState("");
-  const [preview, setPreview] = useState<ShariahImportPreview | null>(null);
+  const [checked, setChecked] = useState<{ preview: ShariahImportPreview; document: unknown } | null>(null);
+  const preview = checked?.preview ?? null;
+  const checkGeneration = useRef(0);
   const [issues, setIssues] = useState<ShariahImportIssue[]>([]);
   /** A check/import failure that is not a per-row issue; said under the paste box. */
   const [fileProblem, setFileProblem] = useState<
@@ -904,10 +906,11 @@ function BatchReviewCard({
 
   /** Any edit invalidates a checked preview: you cannot approve text you did not check. */
   const editResults = (text: string) => {
+    checkGeneration.current++;
     setResultsText(text);
     setConfirming(false);
     setCorrection(null);
-    setPreview(null);
+    setChecked(null);
     setIssues([]);
     setFileProblem(null);
     setAcknowledged(new Set());
@@ -961,12 +964,15 @@ function BatchReviewCard({
   };
 
   const check = async () => {
-    setConfirming(false); setBusy(true); onError(null); onNotice(null); setPreview(null); setIssues([]); setFileProblem(null);
+    const generation = ++checkGeneration.current;
+    setConfirming(false); setBusy(true); onError(null); onNotice(null); setChecked(null); setIssues([]); setFileProblem(null);
     setAcknowledged(new Set());
     try {
-      setPreview(await shariahApi.previewResults(parseResultsFile(resultsText)));
+      const document = parseResultsFile(resultsText);
+      const preview = await shariahApi.previewResults(document);
+      if (generation === checkGeneration.current) setChecked({ preview, document });
     } catch (e) {
-      reportFileFailure(e, "checked");
+      if (generation === checkGeneration.current) reportFileFailure(e, "checked");
     } finally {
       setBusy(false);
     }
@@ -976,13 +982,13 @@ function BatchReviewCard({
   const unacknowledged = needingAck.filter((r) => !acknowledged.has(r.assetId));
 
   const publish = async () => {
-    if (!preview || !confirming) return;
+    if (!checked || !confirming) return;
     setBusy(true); onError(null); onNotice(null); setIssues([]); setFileProblem(null);
     try {
       // Only the rows that need one, so a stale tick from an earlier preview
       // can never ride along — the backend refuses a surplus acknowledgement.
       const acks = needingAck.map((r) => r.assetId).filter((id) => acknowledged.has(id));
-      const summary = await shariahApi.importResults(parseResultsFile(resultsText), acks);
+      const summary = await shariahApi.importResults(checked.document, checked.preview.reviewReceipt, acks);
       onNotice(`Published ${summary.importedCount} decision${summary.importedCount === 1 ? "" : "s"} `
         + `— ${summary.counts.ELIGIBLE} ELIGIBLE, ${summary.counts.EXCLUDED} EXCLUDED, `
         + `${summary.counts.REVIEW} REVIEW. Each one is an immutable publication with its own evidence. `

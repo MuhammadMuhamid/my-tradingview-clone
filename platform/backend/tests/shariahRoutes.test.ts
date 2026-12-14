@@ -10,7 +10,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import type { QueryResult, QueryResultRow } from "pg";
 import type { PoolClient } from "pg";
 import { config } from "../src/config";
@@ -180,6 +180,12 @@ function withAuthOn(t: { after: (fn: () => void) => void }) {
 
 const sessionFor = (id: string) => ({ cookie: `${SESSION_COOKIE}=${signUserSession(id, 1, config.sessionSecret)}` });
 
+async function previewReceipt(app: FastifyInstance, payload: object, headers: Record<string, string> = {}) {
+  const preview = await app.inject({ method: "POST", url: "/api/shariah/review-results/preview", headers, payload });
+  assert.equal(preview.statusCode, 200, preview.body);
+  return { ...headers, "x-shariah-review-receipt": preview.json<{ reviewReceipt: string }>().reviewReceipt };
+}
+
 const MANUAL_REVIEW = {
   classification: "REVIEW", reason: "Evidence is incomplete; kept in REVIEW.",
   reviewedAt: "2026-09-01T12:00:00.000Z", evidenceIds: [],
@@ -198,9 +204,10 @@ test("an administrator's account session publishes, imports and snapshots, attri
   assert.equal(manual.statusCode, 201, manual.body);
   assert.equal(manual.json().publishedBy, "owner");
 
+  const document = uncertainEligibleDocument();
   const imported = await app.inject({
     method: "POST", url: "/api/shariah/review-results/import?acknowledgedAssetIds=1",
-    headers: sessionFor(ADMIN_USER_ID), payload: uncertainEligibleDocument(),
+    headers: await previewReceipt(app, document, sessionFor(ADMIN_USER_ID)), payload: document,
   });
   assert.equal(imported.statusCode, 201, imported.body);
   assert.equal(imported.json().importedCount, 1);
@@ -505,8 +512,10 @@ test("an import refuses an unacknowledged ELIGIBLE-with-uncertainties as a 400 n
   const app = await importApp(client, connects);
   t.after(() => app.close());
 
+  const document = uncertainEligibleDocument();
+  const headers = await previewReceipt(app, document);
   const refused = await app.inject({
-    method: "POST", url: "/api/shariah/review-results/import", payload: uncertainEligibleDocument(),
+    method: "POST", url: "/api/shariah/review-results/import", headers, payload: document,
   });
   assert.equal(refused.statusCode, 400);
   const issue = refused.json().issues.find((i: { field?: string }) => i.field === "unresolvedUncertainties");
@@ -519,7 +528,7 @@ test("an import refuses an unacknowledged ELIGIBLE-with-uncertainties as a 400 n
   const before = connects.n;
   const malformed = await app.inject({
     method: "POST", url: "/api/shariah/review-results/import?acknowledgedAssetIds=AAA",
-    payload: uncertainEligibleDocument(),
+    headers, payload: document,
   });
   assert.equal(malformed.statusCode, 400);
   assert.equal(malformed.json().issues[0].field, "acknowledgedAssetIds");
@@ -528,10 +537,29 @@ test("an import refuses an unacknowledged ELIGIBLE-with-uncertainties as a 400 n
   // And with the operator's acknowledgement, the same file publishes.
   const accepted = await app.inject({
     method: "POST", url: "/api/shariah/review-results/import?acknowledgedAssetIds=1",
-    payload: uncertainEligibleDocument(),
+    headers, payload: document,
   });
   assert.equal(accepted.statusCode, 201, accepted.body);
   assert.equal(accepted.json().importedCount, 1);
+});
+
+test("legacy import refuses missing receipts, changed documents, and another administrator's receipt", async (t) => {
+  withAuthOn(t);
+  const client = new AuditClient();
+  const app = await signedInApp(client);
+  t.after(() => app.close());
+  const document = uncertainEligibleDocument();
+  const owner = sessionFor(ADMIN_USER_ID);
+  const receipt = await previewReceipt(app, document, owner);
+  const edited = uncertainEligibleDocument();
+  (edited.results as Array<Record<string, unknown>>)[0]!.reason = "Changed after preview.";
+  const url = "/api/shariah/review-results/import?acknowledgedAssetIds=1";
+  for (const [headers, payload] of [[owner, document], [receipt, edited],
+    [{ ...receipt, ...sessionFor(OTHER_ADMIN) }, document]] as const) {
+    const response = await app.inject({ method: "POST", url, headers, payload });
+    assert.equal(response.statusCode, 409, response.body);
+  }
+  assert.deepEqual(client.publishedBy(), []);
 });
 
 test("a publication's source is read back: manual, review_import, or unknown for old rows", () => {

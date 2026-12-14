@@ -18,7 +18,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
+import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import ShariahPage from "@/app/shariah/page";
 import type { ShariahAssetState } from "@/lib/shariah";
@@ -68,6 +68,7 @@ function previewResult(over: Record<string, unknown>) {
 }
 
 const PREVIEW = {
+  reviewReceipt: "fixture-receipt",
   policyVersion: "TS_SHARIAH_V1", researchCompletedAt: "2026-09-01T12:00:00.000Z",
   packGeneratedAt: "2026-09-01T08:00:00.000Z", assetCount: 2,
   counts: { ELIGIBLE: 1, EXCLUDED: 0, REVIEW: 1 },
@@ -220,6 +221,43 @@ test("an ELIGIBLE with open questions blocks the batch until that row is acknowl
   const call = server.callsTo("/api/shariah/review-results/import").at(-1)!;
   assert.equal(new URL(call.path, "http://x").searchParams.get("acknowledgedAssetIds"), "1",
     "the backend enforces the acknowledgement, so it must be sent");
+});
+
+test("publishing sends exactly the checked document with its preview receipt; a check overtaken by an edit is discarded", async (t) => {
+  const sentReceipts: Array<string | null> = [];
+  const harnessFetch = globalThis.fetch;
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/api/shariah/review-results/import")) {
+      sentReceipts.push(new Headers(init?.headers).get("x-shariah-review-receipt"));
+    }
+    return harnessFetch(input, init);
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = harnessFetch; });
+
+  await openScreening();
+  const box = () => screen.getByLabelText(/Review results \(TS_SHARIAH_REVIEW_RESULTS_V1\)/);
+  const checked = { format: "x", results: PREVIEW.results };
+  // A check still in flight when the operator edits must not show (or later publish) its preview.
+  const release = server.hold("/api/shariah/review-results/preview");
+  fireEvent.change(box(), { target: { value: JSON.stringify({ format: "stale", results: [] }) } });
+  fireEvent.click(screen.getByRole("button", { name: "Check results" }));
+  await settle();
+  fireEvent.change(box(), { target: { value: JSON.stringify(checked) } });
+  release();
+  await settle(6);
+  assertAbsent(screen.queryByRole("list", { name: "Researched decisions" }), "a stale check was shown after the edit");
+
+  await checkPastedResults();
+  fireEvent.click(screen.getByRole("checkbox", {
+    name: "Acknowledge AAA's unresolved uncertainties and publish it as ELIGIBLE" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Review publication summary/ }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Confirm publication of/ }));
+  await settle();
+  const call = server.callsTo("/api/shariah/review-results/import").at(-1)!;
+  assert.deepEqual(call.body, checked);
+  assert.deepEqual(sentReceipts, ["fixture-receipt"]);
 });
 
 // ── C-03: a bad paste is the file's problem, not the universe's ──────────────

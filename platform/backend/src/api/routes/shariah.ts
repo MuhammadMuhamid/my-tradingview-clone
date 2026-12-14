@@ -33,6 +33,7 @@ import {
   type PublishShariahDecisionInput,
 } from "../../shariah/publication";
 import { createShariahUniverseSnapshot } from "../../shariah/snapshot";
+import { issueReviewReceipt, matchesReviewReceipt } from "../../shariah/reviewReceipt";
 import {
   DEFAULT_REVIEW_BATCH_SIZE, buildReviewPack, normalizeBatchSize, parseAssetIdSelection,
   selectReviewBatch, unknownAssetIds, type ReviewPackSource,
@@ -535,10 +536,13 @@ export async function shariahRoutes(
    * the operator approved verdicts whose grounds they had no way to read.
    */
   app.post("/api/shariah/review-results/preview", async (req, reply) => {
+    const operator = await operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const client = await connect();
     try {
       const { parsed, counts } = await previewShariahReviewResults(client, req.body);
       return {
+        reviewReceipt: issueReviewReceipt(req.user?.id ?? operator.identity, req.body),
         policyVersion: parsed.policyVersion,
         researchCompletedAt: parsed.researchCompletedAt,
         packGeneratedAt: parsed.packGeneratedAt,
@@ -593,6 +597,9 @@ export async function shariahRoutes(
         return reply.code(400).send({ error: error.message, issues: error.issues });
       }
       throw error;
+    }
+    if (!matchesReviewReceipt(req.headers["x-shariah-review-receipt"], req.user?.id ?? publishedBy, req.body)) {
+      return reply.code(409).send({ error: "The checked results changed or the review expired. Check the file again before publishing." });
     }
     const client = await connect();
     try {
