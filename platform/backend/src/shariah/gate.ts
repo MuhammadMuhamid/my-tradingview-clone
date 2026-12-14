@@ -28,6 +28,7 @@
  */
 import { TS_SHARIAH_V1, type Classification, type PolicyVersion } from "./policy";
 import { getShariahMode, type ShariahMode } from "./mode";
+import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../market/model";
 import * as shariahRepo from "../repositories/shariah";
 
 /** Spot sides. Deliberately only two — no futures, margin or short semantics exist here. */
@@ -71,20 +72,28 @@ export class ShariahExposureBlockedError extends Error {
   }
 }
 
-/**
- * Trading Scene's Shariah universe is the Binance Spot USDT base-asset set, so
- * the base asset of a tradable pair is the symbol minus its USDT quote. A
- * symbol that is not USDT-quoted has no registry identity at all, which is a
- * REVIEW (blocked when enforcing), never an exemption.
- */
+/** No cross-venue aliases: only the Binance Spot USDT listing can resolve to
+ * this registry's stable asset ID. Keep venue, type, quote and series intact. */
+function screenedBinanceBase(canonical: string | null): string | null {
+  return /^instrument:v1:BINANCE:spot:([A-Z0-9]{1,20}):USDT:USDT:spot$/.exec(canonical ?? "")?.[1] ?? null;
+}
+
+/** Bare symbols are supported only on the legacy Binance Spot boundary. */
 export function baseAssetOfSymbol(symbol: string): string | null {
-  const upper = String(symbol ?? "").trim().toUpperCase();
-  // Legacy suffix split, kept deliberately: this gate screens USDT pairs and
-  // only USDT pairs, so the suffix IS the condition rather than a guess at
-  // the quote asset. New code reads assets from metadata — `types/instrument`.
-  if (!upper.endsWith("USDT")) return null;
-  const base = upper.slice(0, -4);
-  return base.length > 0 ? base : null;
+  return screenedBinanceBase(canonicalizeLegacySpotSymbol(symbol));
+}
+
+type ShariahSpotIntent = { symbol: string; side: SpotSide } & (
+  { canonicalInstrumentId?: never; venue?: never } |
+  { canonicalInstrumentId: string; venue: string }
+);
+
+function screenedBaseOfIntent(intent: ShariahSpotIntent): string | null {
+  if (intent.canonicalInstrumentId === undefined) return baseAssetOfSymbol(intent.symbol);
+  const base = screenedBinanceBase(normalizeCanonicalInstrumentId(intent.canonicalInstrumentId));
+  // On multi-venue routes, classify the listing actually being routed, not
+  // merely the client's claimed canonical ID. A mismatch is unclassified.
+  return base && intent.venue === "binance" && intent.symbol.toUpperCase() === `${base}USDT` ? base : null;
 }
 
 /** Normalises the many spellings the call sites use ("buy", "BUY", "Sell"). */
@@ -145,15 +154,15 @@ export interface ShariahGateDeps {
  * outbound Bot request.
  */
 export async function evaluateShariahGate(
-  intent: { symbol: string; side: SpotSide },
+  intent: ShariahSpotIntent,
   deps: ShariahGateDeps = {}
 ): Promise<ShariahGateDecision> {
   const readMode = deps.readMode ?? getShariahMode;
   const lookup = deps.lookupBaseAsset
-    ?? (async (base: string) => shariahRepo.getAssetByBaseSymbol(base));
+    ?? (async (base: string) => shariahRepo.getActiveBinanceAssetByBaseSymbol(base));
 
   const mode = await readMode();
-  const baseAsset = baseAssetOfSymbol(intent.symbol);
+  const baseAsset = screenedBaseOfIntent(intent);
   const asset = baseAsset ? await lookup(baseAsset) : null;
 
   const context: ShariahRequestContext = {
@@ -268,7 +277,7 @@ export async function assertShariahScopeAllowed(
  * onto the outbound request when allowed.
  */
 export async function assertShariahExposureAllowed(
-  intent: { symbol: string; side: SpotSide },
+  intent: ShariahSpotIntent,
   deps: ShariahGateDeps = {}
 ): Promise<ShariahRequestContext> {
   const decision = await evaluateShariahGate(intent, deps);

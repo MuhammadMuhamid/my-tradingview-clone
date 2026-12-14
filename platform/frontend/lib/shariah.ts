@@ -865,6 +865,14 @@ export function parseResultsFile(text: string): unknown {
   }
 }
 
+/** Legacy Screener rows may use a config symbol such as BTC/USDT. Never
+ * interpret one as the Binance registry listing on another or unknown venue. */
+export function binanceScreenerPair(symbol: string, market: { exchange: string; spot: boolean; market_type: string } | undefined): string | null {
+  if (market?.exchange.toLowerCase() !== "binance" || !market.spot || market.market_type !== "spot") return null;
+  const match = /^(?:BINANCE:)?([A-Z0-9]{1,20})[/-]?USDT$/i.exec(symbol);
+  return match ? `${match[1]!.toUpperCase()}USDT` : null;
+}
+
 // ── Research workflow (SHARIAH-01): ① choose ② export ③ import ④ approve ──────
 
 /** The one supported venue, and the others shown disabled with their reason. */

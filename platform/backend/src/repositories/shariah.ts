@@ -100,6 +100,13 @@ export async function getAssetByBaseSymbol(baseAsset: string): Promise<ShariahAs
   return rows[0] ? toAssetState(rows[0]) : null;
 }
 
+/** Enforcement never inherits a classification from a delisted Binance alias. */
+export async function getActiveBinanceAssetByBaseSymbol(baseAsset: string): Promise<ShariahAssetState | null> {
+  const { rows } = await query<AssetStateRow>(
+    `${SELECT_ASSET_STATE} WHERE m.base_asset = $1 AND m.binance_available`, [baseAsset]);
+  return rows[0] ? toAssetState(rows[0]) : null;
+}
+
 /** Resolve by stable identity — the form every mutation path uses, since ticker text is not identity. */
 export async function getAssetById(assetId: string): Promise<ShariahAssetState | null> {
   const { rows } = await query<AssetStateRow>(

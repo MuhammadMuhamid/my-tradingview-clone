@@ -1,3 +1,4 @@
+import { binanceScreenerPair } from "../lib/shariah";
 /**
  * The browser side of the Shariah workflow.
  *
@@ -234,4 +235,16 @@ test("an ended session is told apart from every other refusal, and the way back 
   assert.equal(failureReason(refused), "ELIGIBLE requires at least one evidence item.");
   // The login page accepts the target as-is: it is a same-origin path.
   assert.equal(safeNextPath(new URL(SHARIAH_SIGN_IN_HREF, "http://x").searchParams.get("next")), "/shariah?view=screening");
+});
+
+
+test("Screener status only joins a verified Binance Spot USDT pair", () => {
+  const spot = { exchange: "binance", spot: true, market_type: "spot" };
+  assert.equal(binanceScreenerPair("BTC/USDT", spot), "BTCUSDT");
+  assert.equal(binanceScreenerPair("BINANCE:BTCUSDT", spot), "BTCUSDT");
+  assert.equal(binanceScreenerPair("BTCUSDT", { ...spot, exchange: "kraken" }), null);
+  assert.equal(binanceScreenerPair("BTCUSDT", { ...spot, market_type: "perpetual" }), null);
+  assert.equal(binanceScreenerPair("COINBASE:BTCUSDT", spot), null);
+  assert.equal(binanceScreenerPair("BTC/USDC", spot), null);
+  assert.equal(binanceScreenerPair("BTCUSDT", undefined), null);
 });

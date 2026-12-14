@@ -26,6 +26,7 @@ import {
   type ShariahGateDeps,
 } from "../src/shariah/gate";
 import { coerceShariahMode, DEFAULT_SHARIAH_MODE, type ShariahMode } from "../src/shariah/mode";
+import { defaultExecutionTarget, type ExecutionTarget } from "../src/market/execution";
 
 const SRC = path.join(__dirname, "..", "src");
 const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), "utf8");
@@ -105,6 +106,24 @@ test("an asset with no registry identity fails closed, never open", async () => 
   assert.equal(baseAssetOfSymbol("ethusdt"), "ETH");
   assert.equal(baseAssetOfSymbol("ETHBTC"), null);
   assert.equal(baseAssetOfSymbol("USDT"), null);
+});
+
+test("a Binance BTC verdict is never inherited by another venue, quote or market type", async () => {
+  assert.equal(baseAssetOfSymbol("BINANCE:BTCUSDT"), "BTC");
+  assert.equal(baseAssetOfSymbol("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot"), "BTC");
+  for (const symbol of [
+    "COINBASE:BTCUSDT", "KRAKEN:BTCUSDT", "BTCUSDC", "BTC/USDT",
+    "instrument:v1:KRAKEN:spot:BTC:USDT:USDT:spot",
+    "instrument:v1:BINANCE:spot:BTC:USDC:USDC:spot",
+    "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual",
+  ]) {
+    assert.equal(baseAssetOfSymbol(symbol), null, `${symbol} resolved to Binance's BTC`);
+    const buy = await evaluateShariahGate({ symbol, side: "BUY" }, deps("enforce", "ELIGIBLE"));
+    assert.equal(buy.allowed, false, `${symbol} inherited Binance's ELIGIBLE verdict`);
+    assert.equal(buy.context.assetId, null);
+    assert.equal((await evaluateShariahGate({ symbol, side: "SELL" }, deps("enforce", "ELIGIBLE"))).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol, side: "BUY" }, deps("off", "ELIGIBLE"))).allowed, true);
+  }
 });
 
 // ── 15-16: exits are never blocked, and nothing ever liquidates ────────────
@@ -261,9 +280,10 @@ test("the browser is never trusted to have applied the rule", () => {
 
 // ── 19-20: the signed Platform -> Bot context block ───────────────────────
 
-async function manualApp(gateDeps: ShariahGateDeps) {
+async function manualApp(gateDeps: ShariahGateDeps, executionTarget?: (instrument: string) => ExecutionTarget) {
   const app = Fastify({ logger: false });
   await app.register(manualTradingRoutes, {
+    ...(executionTarget ? { executionTarget } : {}),
     // Step-up is not what this test is about (stepUpGrantsDb / manualOrderStepUpDb cover it).
     stepUp: async () => ({ method: "grant" as const, at: "2026-11-09T00:00:00.000Z" }),
     shariah: gateDeps,
@@ -350,6 +370,40 @@ test("a blocked manual BUY is a 403 with the reason, and never reaches the Bot",
   const sell = await app.inject({ method: "POST", url: "/api/manual-trading/orders",
     payload: { ...ORDER, side: "SELL", baseQuantity: 1 } });
   assert.notEqual(sell.statusCode, 403);
+});
+
+test("a manual order routed to another venue never inherits Binance's verdict for the same ticker", async (t) => {
+  const previous = { ...config };
+  config.manualTradingEnabled = true;
+  config.manualTradingBotUrl = "http://127.0.0.1:9";
+  config.manualTradingHmacSecret = "test-only-manual-hmac-secret-0000000000";
+  t.after(() => Object.assign(config, previous));
+
+  const realFetch = globalThis.fetch;
+  const sent: Array<Record<string, unknown>> = [];
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+
+  const elsewhere = (raw: string): ExecutionTarget => ({ ...defaultExecutionTarget(raw), venueId: "KRAKEN" });
+  const enforcing = await manualApp(deps("enforce", "ELIGIBLE"), elsewhere);
+  t.after(() => enforcing.close());
+  const blocked = await enforcing.inject({ method: "POST", url: "/api/manual-trading/orders", payload: ORDER });
+  assert.equal(blocked.statusCode, 403, blocked.body);
+  assert.equal(blocked.json().shariah.effectiveStatus, "REVIEW");
+  assert.equal(blocked.json().shariah.assetId, null);
+  assert.equal(sent.length, 0, "a new BUY on another venue reached the Bot on Binance's verdict");
+
+  const sell = await enforcing.inject({ method: "POST", url: "/api/manual-trading/orders",
+    payload: { ...ORDER, side: "SELL", baseQuantity: 1 } });
+  assert.equal(sell.statusCode, 200, sell.body);
+
+  const off = await manualApp(deps("off", "ELIGIBLE"), elsewhere);
+  t.after(() => off.close());
+  assert.equal((await off.inject({ method: "POST", url: "/api/manual-trading/orders", payload: ORDER })).statusCode, 200);
+  assert.equal(sent.length, 2);
 });
 
 test("the outbound Bot request carries exactly the agreed Shariah context, inside the signed body", async (t) => {

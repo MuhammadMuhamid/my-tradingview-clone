@@ -7,7 +7,6 @@ import * as liveSafety from "../../repositories/liveSafety";
 import {
   assertShariahExposureAllowed, ShariahExposureBlockedError, type ShariahGateDeps, type ShariahRequestContext,
 } from "../../shariah/gate";
-import { normalizeCanonicalInstrumentId } from "../../market/model";
 
 const VENUES = ["binance", "coinbase", "bybit", "okx", "kraken", "kucoin", "gateio", "robinhood", "hyperliquid"] as const;
 const ENVIRONMENTS = ["paper", "testnet", "demo"] as const;
@@ -43,27 +42,6 @@ async function send<T>(reply: FastifyReply, action: () => Promise<T>): Promise<T
     if (error instanceof ManualBotError) return reply.code(error.status).send({ error: error.message });
     throw error;
   }
-}
-
-/**
- * The registry key for a canonical spot instrument, or null.
- *
- * X3A routes spot orders at nine venues, and a Shariah classification is about
- * the ASSET rather than the venue it is bought at: BTC is BTC whether the order
- * goes to Binance or to Kraken. The registry is keyed on the Binance Spot USDT
- * base-asset set, so the base is lifted out of the canonical id and asked about
- * in the form the registry holds. A non-spot id, or one whose base cannot be
- * read, yields null — which the gate resolves to REVIEW and refuses while
- * enforcing, never to an exemption.
- */
-function registrySymbolFor(canonicalInstrumentId: string): string | null {
-  const canonical = normalizeCanonicalInstrumentId(canonicalInstrumentId);
-  if (!canonical) return null;
-  const parts = canonical.split(":");
-  // instrument:v1:<venue>:<type>:<base>:<quote>:<settlement>:<series>
-  if (parts.length !== 8 || parts[3] !== "spot") return null;
-  const base = parts[4];
-  return base && base.length > 0 ? `${base}USDT` : null;
 }
 
 export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
@@ -105,30 +83,12 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
           || !(TIME_IN_FORCE as readonly string[]).includes(command.timeInForce))) {
       throw new ManualBotError("unsupported time in force", 422);
     }
-    /*
-     * X3A creates Spot exposure at nine venues and called no gate at all — the
-     * one claim `gate.ts` makes about itself ("every Platform path capable of
-     * producing a Spot BUY calls this") was not true of this file, and the test
-     * asserting it inspected two other routes by name. It is gated before the
-     * intent is claimed, so a refused order consumes no dedupe identity.
-     */
-    /*
-     * No `?? command.venueSymbol` fallback.
-     *
-     * `registrySymbolFor` answers null for a canonical id that is not spot, and
-     * the comment on it says null "refuses while enforcing, never an exemption".
-     * Falling back to the venue symbol broke exactly that: a perpetual's venue
-     * symbol reduces to a base asset, so a derivative would have been cleared on
-     * BTC's SPOT verdict — structurally the same defect the derivatives route
-     * was just repaired for.
-     *
-     * An empty string resolves to no registry identity, which `gate.ts` maps to
-     * REVIEW and refuses while enforcing. That is the intended fail-closed path.
-     */
+    // Keep venue and pair identity intact; screening happens before claiming
+    // an intent or reaching the Bot boundary.
     let shariah: ShariahRequestContext | undefined;
     try {
       shariah = await assertShariahExposureAllowed(
-        { symbol: registrySymbolFor(command.canonicalInstrumentId) ?? "", side: command.side },
+        { symbol: command.venueSymbol, canonicalInstrumentId: command.canonicalInstrumentId, venue, side: command.side },
         shariahDeps,
       );
     } catch (error) {

@@ -437,6 +437,17 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.equal((await evaluateShariahGate({ symbol: `${LISTED[105]}USDT`, side: "BUY" }, enforcing)).allowed, false);
     assert.equal((await evaluateShariahGate({ symbol: `${LISTED[105]}USDT`, side: "SELL" }, enforcing)).allowed, true);
 
+    const canonical = `instrument:v1:BINANCE:spot:${eligible}:USDT:USDT:spot`;
+    const decision = await evaluateShariahGate({ symbol: canonical, side: "BUY" }, enforcing);
+    assert.equal(decision.allowed, true);
+    assert.equal(String(decision.context.assetId), files[3]!.assets[0]!.assetId);
+    assert.equal((await evaluateShariahGate({ symbol: canonical.replace("BINANCE", "COINBASE"), side: "BUY" }, enforcing)).allowed, false);
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = false WHERE base_asset = $1", [eligible]);
+    const delisted = await evaluateShariahGate({ symbol: canonical, side: "BUY" }, enforcing);
+    assert.equal(delisted.context.effectiveStatus, "REVIEW");
+    assert.equal(delisted.allowed, false);
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = true WHERE base_asset = $1", [eligible]);
+
     // Snapshots: research-added assets appear as REVIEW (or their approved status); never-selected ones do not.
     const client = await pool.connect();
     try {
