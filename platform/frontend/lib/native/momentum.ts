@@ -7,15 +7,12 @@
  * are worth drawing (an oscillator with no reference line is a wiggle) and
  * what precision its readings deserve — a CCI in the hundreds and a TSI in
  * the tens do not want the same number of decimals.
- *
- * Relative Vigor Index and Balance of Power are deliberately NOT here: the
- * catalog files them under Pine, and adding them natively would be feature
- * count rather than capability.
  */
 import {
-  awesomeOscillator, cci, chandeMomentum, coppock, detrendedPriceOscillator,
-  elderForceIndex, fisherTransform, hlc3, momentum, ppo, roc, trix, tsi,
-  ultimateOscillator, williamsR,
+  awesomeOscillator, balanceOfPower, bullBearPower, cci, chandeMomentum, connorsRsi, coppock,
+  detrendedPriceOscillator, elderForceIndex, fisherTransform, hlc3, knowSureThing, momentum,
+  ppo, relativeVigorIndex, roc, stochasticMomentumIndex, trix, tsi, ultimateOscillator,
+  williamsR,
 } from "@/lib/ta/core";
 import type { NativeStudyDef } from "@/lib/native/registry";
 import {
@@ -167,7 +164,9 @@ export const ppoStudy: NativeStudyDef = {
 export const tsiStudy: NativeStudyDef = {
   id: "tsi",
   name: "True Strength Index",
-  aliases: ["TSI"],
+  // TradingView's SMI Ergodic Indicator is this TSI with long 20, short 5,
+  // signal 5, plotted unscaled (−1..1) where this one is ×100.
+  aliases: ["TSI", "SMI ergodic", "SMI ergodic indicator"],
   category: "momentum",
   overlay: false,
   description: "Double-smoothed momentum over double-smoothed absolute momentum.",
@@ -386,10 +385,178 @@ export const forceIndexStudy: NativeStudyDef = {
   },
 };
 
+// ── TA-01 additions ─────────────────────────────────────────────────────────
+//
+// Reference vectors for every study below: `tests/fixtures/ta01/<id>.json`,
+// checked by `tests/ta01ReferenceVectors.test.ts`.
+
+export const smiStudy: NativeStudyDef = {
+  id: "smi",
+  name: "Stochastic Momentum Index",
+  aliases: ["SMI", "stochastic momentum", "blau"],
+  category: "momentum",
+  overlay: false,
+  description: "Where the close sits relative to the middle of the recent range, double-smoothed.",
+  inputs: [
+    { kind: "number", key: "kLength", title: "%K length", defval: 10, min: 1, max: 2000, integer: true },
+    { kind: "number", key: "dLength", title: "%D length", defval: 3, min: 1, max: 500, integer: true },
+    { kind: "number", key: "emaLength", title: "EMA length", defval: 3, min: 1, max: 500, integer: true },
+  ],
+  plots: [
+    { id: "smi", title: "SMI", style: "line", color: ACCENT, width: 2 },
+    { id: "signal", title: "Signal", style: "line", color: AMBER },
+  ],
+  levels: [
+    { id: "upper", title: "40", value: 40, color: MUTED, dashed: true },
+    zeroLevel,
+    { id: "lower", title: "-40", value: -40, color: MUTED, dashed: true },
+  ],
+  precision: 2,
+  warmup: (p) => (num(p, "kLength", 10) + num(p, "dLength", 3) + num(p, "emaLength", 3)) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const s = stochasticMomentumIndex(
+      high, low, close,
+      num(params, "kLength", 10), num(params, "dLength", 3), num(params, "emaLength", 3));
+    return { plots: { smi: s.smi, signal: s.signal } };
+  },
+};
+
+export const connorsRsiStudy: NativeStudyDef = {
+  id: "connors_rsi",
+  name: "Connors RSI",
+  aliases: ["CRSI", "connors"],
+  category: "momentum",
+  overlay: false,
+  description: "The average of a short RSI, an RSI of the up/down streak and a rank of the last change.",
+  inputs: [
+    { kind: "number", key: "rsiLength", title: "RSI length", defval: 3, min: 1, max: 500, integer: true },
+    { kind: "number", key: "streakLength", title: "Up/down length", defval: 2, min: 1, max: 500, integer: true },
+    { kind: "number", key: "rankLength", title: "ROC rank length", defval: 100, min: 1, max: 2000, integer: true },
+    sourceInput,
+  ],
+  plots: [{ id: "crsi", title: "CRSI", style: "line", color: VIOLET, width: 2 }],
+  levels: [
+    { id: "upper", title: "70", value: 70, color: MUTED, dashed: true },
+    { id: "lower", title: "30", value: 30, color: MUTED, dashed: true },
+  ],
+  precision: 2,
+  warmup: (p) => num(p, "rankLength", 100) + 1
+    + Math.max(num(p, "rsiLength", 3), num(p, "streakLength", 2)) * 40 + 200,
+  compute: ({ candles, params, sources }) => ({
+    plots: {
+      crsi: connorsRsi(
+        resolveSource(candles, str(params, "source", "close"), sources),
+        num(params, "rsiLength", 3), num(params, "streakLength", 2),
+        num(params, "rankLength", 100)).crsi,
+    },
+  }),
+};
+
+export const kstStudy: NativeStudyDef = {
+  id: "kst",
+  name: "Know Sure Thing",
+  aliases: ["KST", "pring"],
+  category: "momentum",
+  overlay: false,
+  description: "A weighted sum of four smoothed rates of change, with a signal line.",
+  inputs: [
+    { kind: "number", key: "roc1", title: "ROC length 1", defval: 10, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "roc2", title: "ROC length 2", defval: 15, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "roc3", title: "ROC length 3", defval: 20, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "roc4", title: "ROC length 4", defval: 30, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "sma1", title: "SMA length 1", defval: 10, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "sma2", title: "SMA length 2", defval: 10, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "sma3", title: "SMA length 3", defval: 10, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "sma4", title: "SMA length 4", defval: 15, min: 1, max: 1000, integer: true },
+    { kind: "number", key: "signal", title: "Signal length", defval: 9, min: 1, max: 1000, integer: true },
+    sourceInput,
+  ],
+  plots: [
+    { id: "kst", title: "KST", style: "line", color: UP, width: 2 },
+    { id: "signal", title: "Signal", style: "line", color: DOWN },
+  ],
+  levels: [zeroLevel],
+  precision: 2,
+  warmup: (p) => (Math.max(num(p, "roc4", 30) + num(p, "sma4", 15), num(p, "roc3", 20) + num(p, "sma3", 10))
+    + num(p, "signal", 9)) * 2,
+  compute: ({ candles, params, sources }) => {
+    const k = knowSureThing(
+      resolveSource(candles, str(params, "source", "close"), sources),
+      [num(params, "roc1", 10), num(params, "roc2", 15), num(params, "roc3", 20), num(params, "roc4", 30)],
+      [num(params, "sma1", 10), num(params, "sma2", 10), num(params, "sma3", 10), num(params, "sma4", 15)],
+      num(params, "signal", 9));
+    return { plots: { kst: k.kst, signal: k.signal } };
+  },
+};
+
+export const rvgiStudy: NativeStudyDef = {
+  id: "rvgi",
+  name: "Relative Vigor Index",
+  aliases: ["RVGI", "RVI", "relative vigor", "vigor"],
+  category: "momentum",
+  overlay: false,
+  description: "How far closes finish from opens, relative to the bar's range, smoothed.",
+  inputs: [lengthInput(10)],
+  plots: [
+    { id: "rvi", title: "RVGI", style: "line", color: UP, width: 2 },
+    { id: "signal", title: "Signal", style: "line", color: DOWN },
+  ],
+  levels: [zeroLevel],
+  precision: 4,
+  warmup: (p) => (num(p, "length", 10) + 6) * 2,
+  compute: ({ candles, params }) => {
+    const { open, high, low, close } = ohlcv(candles);
+    const r = relativeVigorIndex(open, high, low, close, num(params, "length", 10));
+    return { plots: { rvi: r.rvi, signal: r.signal } };
+  },
+};
+
+export const bopStudy: NativeStudyDef = {
+  id: "bop",
+  name: "Balance of Power",
+  aliases: ["BOP", "balance of market power"],
+  category: "momentum",
+  overlay: false,
+  description: "Close minus open as a share of the bar's range: who won the bar.",
+  inputs: [],
+  plots: [{ id: "bop", title: "BOP", style: "line", color: DOWN, width: 2 }],
+  levels: [zeroLevel],
+  precision: 3,
+  warmup: () => 1,
+  compute: ({ candles }) => {
+    const { open, high, low, close } = ohlcv(candles);
+    return { plots: { bop: balanceOfPower(open, high, low, close) } };
+  },
+};
+
+export const bullBearPowerStudy: NativeStudyDef = {
+  id: "bull_bear_power",
+  name: "Bull Bear Power",
+  aliases: ["BBP", "elder ray", "bull power", "bear power"],
+  category: "momentum",
+  overlay: false,
+  description: "How far the high and the low reach beyond an EMA, added together.",
+  inputs: [lengthInput(13)],
+  plots: [{ id: "bbp", title: "Bull Bear Power", style: "histogram", color: MUTED }],
+  levels: [zeroLevel],
+  precision: null,
+  warmup: (p) => num(p, "length", 13) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const b = bullBearPower(high, low, close, num(params, "length", 13));
+    return {
+      plots: { bbp: b.power },
+      colors: { bbp: b.power.map((v) => (Number.isNaN(v) ? null : v >= 0 ? UP : DOWN)) },
+    };
+  },
+};
+
 export const MOMENTUM_STUDIES: readonly NativeStudyDef[] = [
   cciStudy, williamsRStudy, rocStudy, momentumStudy, trixStudy, ppoStudy, tsiStudy,
   ultimateStudy, awesomeStudy, fisherStudy, cmoStudy, dpoStudy, coppockStudy,
   forceIndexStudy,
+  smiStudy, connorsRsiStudy, kstStudy, rvgiStudy, bopStudy, bullBearPowerStudy,
 ];
 
 /** Imported lazily to keep the import list above readable. */
