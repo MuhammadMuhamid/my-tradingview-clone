@@ -78,7 +78,10 @@ test("expanded details retain both checklists, score disclaimer, provenance, and
 test("Spot row actions use existing destinations and Backtest stays truthful", () => {
   const detail = read("components/scanner/RowDetail.tsx");
   assert.match(detail, /scannerActionHrefs\(row\)/);
-  assert.match(detail, /<Link href=\{actions\.chart\}/);
+  // PATTERNS-01: Open Chart is the same destination plus the timeframe the
+  // patterns were computed on (`patternChartQuery`), never another target.
+  assert.match(detail, /const chartHref = actions\.chart\s+\? actions\.chart \+ patternChartQuery\(/);
+  assert.match(detail, /<Link href=\{chartHref\}/);
   assert.match(detail, /<Link href=\{actions\.alert\}/);
   assert.match(detail, /<Link href=\{actions\.trade\}/);
   assert.match(detail, /Backtest · unavailable/);

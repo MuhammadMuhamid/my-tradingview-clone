@@ -110,11 +110,13 @@ test("the rail has Favorites first, then the two real libraries; tabs are kinds"
     assert.doesNotMatch(source, gone, `${gone} is a filter, not a library`);
   }
 
-  // The tabs: the kinds the compiler and the registry actually report.
+  // The tabs: the kinds the compiler and the registry actually report, and —
+  // PATTERNS-01 / DEC-12 — the two pattern catalogs the Screener service ships.
   assert.match(source, /id: "indicator", label: "Indicators"/);
   assert.match(source, /id: "strategy", label: "Strategies"/);
-  assert.equal((source.match(/\{ id: "[a-z]+", label: "[^"]+" \}/g) ?? []).length, 2,
-    "a Profiles or Patterns tab would be a tab onto nothing");
+  assert.match(source, /id: "pattern", label: "Patterns"/);
+  assert.equal((source.match(/\{ id: "[a-z]+", label: "[^"]+" \}/g) ?? []).length, 3,
+    "a Profiles tab would still be a tab onto nothing");
   assert.match(source, /s\.kind === kind/, "the tab filters by the compiler's own kind");
 
   // Favorites has a dedicated view; recents remains a list group.

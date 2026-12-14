@@ -193,7 +193,7 @@ export const COLUMNS: ColumnSpec[] = [
     header: "Family", title: "Filterable canonical family of the most recent formation.",
     kind: "category", accessor: (r) => ind(r, "classical", "top_family") },
   { id: "classical_status", group: "Chart Patterns", slot: null, indicator: "classical",
-    header: "Status", title: "developing, awaiting measured target, reached, or failed.",
+    header: "Status", title: "Awaiting its measured target, reached, failed, or indefinable (target and failure on the same bar).",
     kind: "category", accessor: (r) => ind(r, "classical", "top_status") },
   { id: "classical_direction", group: "Chart Patterns", slot: null, indicator: "classical",
     header: "Direction", title: "Structural measured-move direction; both means breakout decides.",
@@ -261,7 +261,9 @@ export const CATEGORY_OPTIONS: Record<string, string[]> = {
   vwap_5m_bias: ["bull", "bear"],
   candles_bias: ["bull", "bear", "none"],
   classical_family: ["flag", "pennant", "double", "triple", "head_and_shoulders", "wedge", "triangle", "rectangle", "cup_and_handle"],
-  classical_status: ["developing", "awaiting", "reached", "failed"],
+  // The values `classical.py` actually returns as `top_status` (it never
+  // returns "developing"; a formation that is still emerging has its own field).
+  classical_status: ["awaiting", "reached", "failed", "indefinable"],
   classical_direction: ["bull", "bear", "both"],
   st_1h: ["bull", "bear"],
   st_15m: ["bull", "bear"],

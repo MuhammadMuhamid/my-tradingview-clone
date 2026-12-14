@@ -293,7 +293,8 @@ export function ScreenerTable({
                     );
                   })}
                 </tr>
-                {isOpen && <RowDetail row={data} span={colCount} busy={busy} onRemove={onRemoveSymbol} />}
+                {isOpen && <RowDetail row={data} span={colCount} busy={busy} onRemove={onRemoveSymbol}
+                  timeframes={tfByIndicator} />}
               </Fragment>
             );
           })}
