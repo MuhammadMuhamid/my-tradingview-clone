@@ -7,6 +7,19 @@
  * Nothing here moves money. Joining asks the administrator, who records a
  * deposit only after checking it arrived. Values are realized results the
  * administrator's ledger holds, never a projection.
+ *
+ * ── UX-01 (Fable X-07 / X-21): bookkeeping, said plainly ───────────────────
+ *
+ * The page read as a managed-trading product — "Running", "Value from closed
+ * trades", "what they're worth" — and nothing trades for a package. The
+ * ledger's trade-recording functions (`backend/src/repositories/packages.ts`
+ * `planBuy`, `recordTradeOpen`, `recordTradeClose`) have no callers, while the
+ * cohort scheduler (`backend/src/packages/scheduler.ts`, on unless
+ * `PACKAGE_SCHEDULER_ENABLED=false`) still moves each cohort from open to
+ * running at its start and to settled at its end, fixing the closing value at
+ * the ledger's sum — the deposits. So the page says it is bookkeeping, names
+ * each state for what the ledger does in it, and says when a period had no
+ * recorded trading at all. Behaviour is unchanged; only the words are.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -41,14 +54,41 @@ function change(h: Holding): { text: string; className: string } | null {
   return { text: `${sign}${Math.abs(pct).toFixed(2)}%`, className: diff > 0 ? "text-up" : diff < 0 ? "text-down" : "text-ink-muted" };
 }
 
+const BOOKKEEPING_NOTICE =
+  "Packages are bookkeeping only. No trades are placed for members: this page shows the deposits, "
+  + "values and payouts the administrator has recorded, and nothing else.";
+
+const NO_TRADING_RECORDED = "No trading was recorded for this period.";
+
+/*
+ * What the ledger does in each state (`cohortRules.nextStatus`, `withdrawable`):
+ * deposits are recorded only while a cohort is open; at its start the deposits
+ * are fixed and nothing more can be added; at its end it settles — or waits
+ * while a recorded trade is still open — and only then can a payout be
+ * recorded. A cohort with no deposit at its start is cancelled.
+ */
 const STATUS_COPY: Record<Holding["status"], string> = {
-  open: "Waiting to start", running: "Running", settling: "Settling: waiting for its open trades to close",
-  settled: "Settled: your payout can be arranged", cancelled: "Cancelled",
+  open: "Not started yet",
+  running: "In its term: deposits are closed, and payouts open when it ends",
+  settling: "Term ended: waiting for its recorded open trades to close",
+  settled: "Settled: your payout can be arranged",
+  cancelled: "Cancelled: no deposit was recorded before it started",
+};
+
+const BADGE: Record<Holding["status"], { status: string; label: string }> = {
+  open: { status: "pending", label: "Not started" },
+  running: { status: "running", label: "In term" },
+  settling: { status: "running", label: "Closing" },
+  settled: { status: "settled", label: "Settled" },
+  cancelled: { status: "cancelled", label: "Cancelled" },
 };
 
 function HoldingCard({ h }: { h: Holding }) {
   const delta = change(h);
   const noMoneyYet = Number(h.capitalIn) === 0;
+  // With no trade result in the ledger a member's value is exactly their
+  // deposit (`valuesOf` splits deposits + recorded results by deposit).
+  const untraded = !noMoneyYet && Number(h.value) === Number(h.capitalIn);
   return (
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-3">
@@ -58,19 +98,27 @@ function HoldingCard({ h }: { h: Holding }) {
             {karachiDay.format(new Date(h.startsAt))} – {lastDay(h.endsAt)} · {STATUS_COPY[h.status]}
           </p>
         </div>
-        <StatusBadge status={h.status === "open" ? "pending" : h.status === "settling" ? "running" : h.status} />
+        <StatusBadge status={BADGE[h.status].status} label={BADGE[h.status].label} />
       </div>
       {noMoneyYet ? (
         <p className="px-4 py-3 text-[13px] text-ink-muted">
-          You&apos;re approved. Your deposit appears here once the administrator has recorded it.
+          {h.status === "cancelled"
+            ? "No deposit was recorded for you in this term."
+            : "You're approved. Your deposit appears here once the administrator has recorded it."}
         </p>
       ) : (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-[13px] sm:grid-cols-4">
           <div><dt className="text-xs text-ink-muted">You put in</dt><dd className="tabular text-ink">{usdt(h.capitalIn)}</dd></div>
-          <div><dt className="text-xs text-ink-muted">{h.status === "settled" ? "Final value" : "Value from closed trades"}</dt>
+          <div><dt className="text-xs text-ink-muted">{h.status === "settled" ? "Final recorded value" : "Recorded value"}</dt>
             <dd className="tabular text-ink">{usdt(h.value)}</dd></div>
           <div><dt className="text-xs text-ink-muted">Change</dt><dd className={`tabular ${delta?.className ?? "text-ink-muted"}`}>{delta?.text ?? "—"}</dd></div>
           <div><dt className="text-xs text-ink-muted">Paid out to you</dt><dd className="tabular text-ink">{usdt(h.paidOut)}</dd></div>
+          {untraded && (h.status === "settled" || h.status === "running" || h.status === "settling") && (
+            <p className="col-span-full text-[13px] text-ink-muted">
+              {h.status === "settled" ? NO_TRADING_RECORDED : "No trading has been recorded for this period."}
+              {" "}Your recorded value is your deposit.
+            </p>
+          )}
         </dl>
       )}
     </Card>
@@ -138,18 +186,19 @@ export default function PortfolioPage() {
 
   return (
     <PageShell width="narrow">
-      <PageHeader title="My portfolio"
-        description="Your packages and what they're worth. Values are recorded by the administrator from closed trades. Past performance is not a guarantee of future results." />
+      <PageHeader title="My packages"
+        description="The packages you belong to, and the amounts the administrator has recorded for you. Dates are in Pakistan time." />
+      <Notice>{BOOKKEEPING_NOTICE}</Notice>
       {!session && <Loading>Checking your account…</Loading>}
-      {session && !user && <Notice>Sign in to see your portfolio. <Link href="/login?next=/portfolio" className="underline">Sign in</Link></Notice>}
+      {session && !user && <Notice>Sign in to see your packages. <Link href="/login?next=/portfolio" className="underline">Sign in</Link></Notice>}
       {user && !unlocked && (
         <Notice tone="warn">
           To join a package, verify your email and turn on two-factor sign-in.{" "}
           <Link href="/profile" className="underline">Open your profile</Link>
         </Notice>
       )}
-      {!!error && <ErrorNotice error={String((error as Error).message ?? error)} what="your portfolio" />}
-      {user && !mine && !error && <Loading>Reading your portfolio…</Loading>}
+      {!!error && <ErrorNotice error={String((error as Error).message ?? error)} what="your packages" />}
+      {user && !mine && !error && <Loading>Reading your packages…</Loading>}
 
       {mine && (
         <section aria-label="Your holdings" className="space-y-3">
@@ -178,8 +227,8 @@ export default function PortfolioPage() {
               onJoined={() => void load()} />
           ))}
           <p className="text-xs text-ink-faint">
-            Joining sends a request; it moves no money. Send your deposit as the instructions say, before the deadline.
-            A deposit that arrives late goes into the next term.
+            Joining sends a request; it moves no money and places no trades. Send your deposit as the instructions
+            say, before the deadline. A deposit that arrives late goes into the next term.
           </p>
         </section>
       )}

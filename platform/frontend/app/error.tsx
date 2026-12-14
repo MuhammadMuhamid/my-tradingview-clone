@@ -30,15 +30,24 @@ export default function RouteError({
 
   return (
     <div className="ts-app mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center gap-4 px-4 text-center">
-      <h1 className="text-lg font-semibold text-ink">This page stopped working</h1>
+      <h1 className="text-lg font-semibold text-ink">Something went wrong on this page</h1>
       <p className="text-sm text-ink-muted">
-        Something in the page threw an error. Nothing was sent to your bot and no orders were
-        affected — this is a display failure.
+        This page could not be shown. It is a display problem in your browser: nothing was sent to
+        your bot and no orders were affected. Try again, or go back to the chart.
       </p>
-      <pre className="max-h-40 w-full overflow-auto rounded-md border border-border bg-surface-2 px-3 py-2 text-left text-xs text-ink-muted">
-        {error.message || "Unknown error"}
-        {error.digest ? `\n\ndigest: ${error.digest}` : ""}
-      </pre>
+      {/*
+        UX-01 (Fable U-07 / X-14): the thrown message used to be the page's
+        second paragraph, in a code box — a reader saw "Cannot read properties
+        of undefined (reading 'note')" before they saw what to do. It is kept,
+        because it is what a support request needs, behind a disclosure.
+      */}
+      <details className="w-full text-left text-xs text-ink-muted">
+        <summary className="cursor-pointer text-center">Details</summary>
+        <pre className="mt-2 max-h-40 w-full overflow-auto whitespace-pre-wrap rounded-md border border-border bg-surface-2 px-3 py-2">
+          {error.message || "Unknown error"}
+          {error.digest ? `\n\ndigest: ${error.digest}` : ""}
+        </pre>
+      </details>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           onClick={reset}
