@@ -12,6 +12,9 @@ import { refreshSession, useSession } from "@/lib/session";
 import { AuthShell } from "@/components/AuthShell";
 import { Button, TextInput } from "@/components/ui";
 import { PRODUCT_NAME } from "@/lib/navigation";
+import { accountFailure, failedResponse } from "@/lib/accountCopy";
+import type { FailureCopy } from "@/lib/errorCopy";
+import { ErrorDetails } from "@/components/ErrorDetails";
 
 /** Liquid Binance spot pairs a new watchlist commonly starts from. */
 const POPULAR = [
@@ -28,7 +31,7 @@ function Onboarding() {
   const [name, setName] = useState("");
   const [picks, setPicks] = useState<Set<string>>(new Set(DEFAULT_PICKS));
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<FailureCopy | null>(null);
 
   useEffect(() => {
     if (session?.user && !name) setName(session.user.displayName);
@@ -54,14 +57,11 @@ function Onboarding() {
           ...(withList ? { symbols: [...picks], watchlistName: "My watchlist" } : {}),
         }),
       });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? "Could not finish setup");
-      }
+      if (!res.ok) throw await failedResponse(res);
       await refreshSession();
       window.location.href = next;
     } catch (error) {
-      setErr((error as Error).message);
+      setErr(accountFailure(error, "onboarding"));
       setBusy(false);
     }
   };
@@ -88,7 +88,11 @@ function Onboarding() {
           <label className="mt-6 block text-[13px] text-ink-muted" htmlFor="name">Display name</label>
           {/* The shared 34px field and button, as on every other page. */}
           <TextInput id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus
-            className="mt-1.5 block w-full" />
+            className="mt-1.5 block w-full" aria-describedby="name-hint"
+            data-help="How your name appears on your profile. You can change it later from your profile." />
+          <p id="name-hint" className="mt-1.5 text-[12px] text-ink-faint">
+            {name.trim() ? "You can change it later from your profile." : "Enter a name to continue."}
+          </p>
           <Button variant="primary" disabled={!name.trim()} onClick={() => setStep(2)}
             className="mt-6 w-full">Continue</Button>
         </>
@@ -111,7 +115,15 @@ function Onboarding() {
               );
             })}
           </div>
-          {err && <p role="alert" title={err} className="mt-4 text-[13px] text-down">{err}</p>}
+          {picks.size === 0 && (
+            <p className="mt-4 text-[13px] text-ink-muted">Pick at least one coin, or choose Skip for now.</p>
+          )}
+          {err && (
+            <div role="alert" className="mt-4 text-[13px] text-down">
+              <p>Setup isn&apos;t finished. {err.headline}</p>
+              <ErrorDetails detail={err.detail} shown={err.headline} />
+            </div>
+          )}
           <Button variant="primary" disabled={busy || picks.size === 0} onClick={() => void finish(true)}
             className="mt-6 w-full">
             {busy ? "Setting up…" : `Create watchlist with ${picks.size} coin${picks.size === 1 ? "" : "s"}`}

@@ -124,9 +124,11 @@ test("a refused sign-in says why, and lets the user try again", async () => {
   fireEvent.click(screen.getByRole("button", { name: /Sign in/ }));
   await settle();
 
+  // ACCT-01: a plain sentence first; the server's own words stay reachable under Details.
   const alert = screen.getByRole("alert");
-  assert.match(alert.textContent ?? "", /fixture server has no route/,
-    "the server's own reason must reach the user rather than a generic failure");
+  assert.match(alert.querySelector("p")?.textContent ?? "", /^That wasn't found\. Reload the page and try again\.$/);
+  assert.match(alert.querySelector("details")?.textContent ?? "", /fixture server has no route/,
+    "the server's own reason must still reach the user, behind Details");
   assert.equal((screen.getByRole("button", { name: /Sign in/ }) as HTMLButtonElement).disabled,
     false, "a failed attempt must not leave the form stuck");
 });

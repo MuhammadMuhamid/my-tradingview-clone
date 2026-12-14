@@ -126,7 +126,7 @@ test("sign-in's second step uses the shared field and submits on the sixth digit
   fireEvent.paste(code, { clipboardData: { getData: () => "123-456" } });
   await settle(4);
   assert.deepEqual(attempts, [{ code: "123456" }]);
-  assert.match(screen.getByRole("alert").textContent ?? "", /isn't correct/);
+  assert.match(screen.getByRole("alert").textContent ?? "", /That code didn.t work\. Enter the code your app shows now/);
 });
 
 test("enrollment: Apple Passwords copy, one-tap otpauth link, grouped key with Copy, the honest trade-off, sixth digit turns it on", async () => {

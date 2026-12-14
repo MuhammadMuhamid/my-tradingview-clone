@@ -13,16 +13,27 @@
  * `freshness.ts` is pure and cannot import a `.tsx`, so the rule lives here and
  * `ui.tsx` re-exports it. One implementation, reachable from both sides.
  *
- * The raw cause is never discarded — it is the tooltip, and it is what a
- * support request needs. It is just not the headline. A route path or a stack
- * frame as the most prominent line on a page tells the reader nothing they can
- * do and everything about our plumbing.
+ * The raw cause is never discarded — it is what a support request needs, and
+ * a page shows it under a "Details" disclosure (`components/ErrorDetails`).
+ * It is just not the headline. A route path or a stack frame as the most
+ * prominent line on a page tells the reader nothing they can do and
+ * everything about our plumbing.
+ *
+ * ── ACCT-01: no sentence here may send the reader to hover ────────────────
+ *
+ * The fallback used to be "Hover for the reason reported." A reason that
+ * exists only on hover does not exist on a phone, with a keyboard, or for a
+ * screen reader (Fable U-05, §12.4: errors are a visible sentence, technical
+ * detail behind "Details"). When nothing is recognised the sentence says what
+ * the reader can do, and the cause travels beside it for the Details line.
  */
+export const UNRECOGNISED_FAILURE = "Something unexpected went wrong. Try again.";
+
 export function shortReason(raw: string): string {
   if (/\b(401|403|unauthor|forbidden)/i.test(raw)) return "You may need to sign in again.";
   if (/\b(404|no route)/i.test(raw)) return "This environment does not serve it.";
   if (/\b(5\d\d|timeout|fetch failed|network)/i.test(raw)) return "The service did not answer. Try again shortly.";
-  return "Hover for the reason reported.";
+  return UNRECOGNISED_FAILURE;
 }
 
 /**
@@ -42,7 +53,7 @@ export function shortReason(raw: string): string {
  *
  * The shape returned is deliberately two fields. `headline` is what the page
  * says — one sentence, the reader's vocabulary, no endpoint and no exception
- * text. `detail` is the cause VERBATIM, for the tooltip and for a bug report.
+ * text. `detail` is the cause VERBATIM, for the Details line and for a bug report.
  * Neither is optional: a failure that is summarised and then thrown away is
  * how a support request becomes unanswerable, and a failure quoted raw is the
  * defect this function exists to end.
@@ -66,7 +77,7 @@ function reasonForStatus(status: number): string {
   if (status === 429) return "The service is rate-limiting us. Try again shortly.";
   if (status >= 500) return "The service did not answer. Try again shortly.";
   if (status >= 400) return "The request was refused.";
-  return "Hover for the reason reported.";
+  return UNRECOGNISED_FAILURE;
 }
 
 /** The cause exactly as it arrived, whatever shape it arrived in. */
@@ -100,8 +111,8 @@ export function causeText(cause: unknown): string {
  *     is about the session, the environment or the rate, not the request.
  *   - 5xx is never inlined: it is a provider's or the stack's words.
  *
- * And within those statuses, what is NOT a sentence of ours stays in the
- * tooltip: the status-line fallback `lib/api.ts` uses when there is no body
+ * And within those statuses, what is NOT a sentence of ours stays out of the
+ * headline (it is the detail): the status-line fallback `lib/api.ts` uses when there is no body
  * ("400 Bad Request"), the HTTP framework's own validation text ("body must
  * have required property …", "Body is not valid JSON …"), anything naming a
  * route or the test fixture, and anything long or multi-line enough to be a
@@ -119,7 +130,17 @@ const NOT_OUR_SENTENCE = [
 export function ownRefusal(cause: unknown): string | null {
   const status = statusOf(cause);
   if (status === null || !OWN_REFUSAL_STATUSES.has(status)) return null;
-  const detail = String((cause as { detail?: unknown }).detail ?? "").trim();
+  return ourSentence(String((cause as { detail?: unknown }).detail ?? ""));
+}
+
+/**
+ * `text` as page copy — capitalised, with its full stop — when it reads as a
+ * sentence this product wrote, else null. The status test is the caller's:
+ * this only rules out the shapes above (status lines, framework validation,
+ * routes, dumps).
+ */
+export function ourSentence(text: string): string | null {
+  const detail = text.trim();
   if (!detail || detail.length > 320) return null;
   if (NOT_OUR_SENTENCE.some((re) => re.test(detail))) return null;
   const sentence = detail[0]!.toUpperCase() + detail.slice(1);

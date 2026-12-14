@@ -26,7 +26,7 @@ export function normaliseOneTimeCode(raw: string): string {
 }
 
 export function OneTimeCodeInput({
-  id, label, value, onChange, onComplete, disabled, autoFocus, className = "", hint, plainClassName,
+  id, label, value, onChange, onComplete, disabled, autoFocus, className = "", hint, plainClassName, help,
 }: {
   id: string;
   label: string;
@@ -41,6 +41,8 @@ export function OneTimeCodeInput({
   hint?: string;
   /** A page with its own field style (the sign-in screen): used instead of the shared field. */
   plainClassName?: string;
+  /** The field's explanation for the shared contextual help (`data-help`). Essential limits stay in `hint`. */
+  help?: string;
 }) {
   // The last complete code handed to onComplete, so a re-render cannot submit it twice.
   const submitted = useRef<string | null>(null);
@@ -77,6 +79,7 @@ export function OneTimeCodeInput({
           id, name: "one-time-code", type: "text", inputMode: "numeric" as const, pattern: "[0-9]*",
           autoComplete: "one-time-code", enterKeyHint: "done" as const, maxLength: CODE_LENGTH, spellCheck: false,
           autoCorrect: "off", autoCapitalize: "off", value, disabled, autoFocus, "aria-describedby": hintId,
+          "data-help": help,
           onChange: (e: { target: { value: string } }) => accept(e.target.value), onPaste, onKeyDown,
         };
         return plainClassName !== undefined

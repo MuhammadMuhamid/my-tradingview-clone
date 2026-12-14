@@ -347,7 +347,9 @@ test("controls that speak, and failures that are announced", () => {
   assert.match(read("app/shariah/page.tsx"), /aria-label="Load a results JSON file"/);
   // A shared `Dropdown` now, whose `label` IS its accessible name.
   assert.match(read("app/shariah/page.tsx"), /label="Filter the screening universe"/);
-  assert.match(read("app/login/page.tsx"), /\{err && <p role="alert"/);
+  // ACCT-01: the sign-in failure is one announced block (sentence + Details).
+  assert.match(read("app/login/page.tsx"), /function FormError[\s\S]*?<div role="alert"/);
+  assert.match(read("app/login/page.tsx"), /\{err && <FormError error=\{err\} \/>\}/);
   /*
    * The intent here is "a failure is ANNOUNCED", not "a failure has these
    * Tailwind classes". It used to pin the exact class string, which made it a
