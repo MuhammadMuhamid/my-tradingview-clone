@@ -14,6 +14,18 @@ function upstreamMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/**
+ * Shared secret for the Platform -> Scanner channel (X-13). When
+ * SCANNER_SERVICE_TOKEN is set it is sent on every request; a Scanner started
+ * with the same value refuses any other caller. Unset on both sides keeps the
+ * channel as it was (network isolation only). The value is never logged.
+ */
+export const SCANNER_TOKEN_HEADER = "x-scanner-token";
+
+function configuredScannerToken(): string {
+  return (process.env.SCANNER_SERVICE_TOKEN ?? "").trim();
+}
+
 /** Service-to-service request. No browser headers or credentials are forwarded. */
 export async function scannerRequest<T>(input: {
   method: ScannerMethod;
@@ -23,6 +35,7 @@ export async function scannerRequest<T>(input: {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  token?: string;
 } = {}): Promise<T> {
   const baseUrl = options.baseUrl ?? config.scannerServiceUrl;
   if (!baseUrl) {
@@ -30,13 +43,15 @@ export async function scannerRequest<T>(input: {
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
+  const token = options.token ?? configuredScannerToken();
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (input.body !== undefined) headers["content-type"] = "application/json";
+  if (token) headers[SCANNER_TOKEN_HEADER] = token;
   let response: Response;
   try {
     response = await fetchImpl(`${baseUrl}${input.path}`, {
       method: input.method,
-      headers: input.body === undefined ? { accept: "application/json" } : {
-        accept: "application/json", "content-type": "application/json",
-      },
+      headers,
       ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
       signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
     });
@@ -46,6 +61,12 @@ export async function scannerRequest<T>(input: {
 
   let payload: unknown = null;
   try { payload = await response.json(); } catch { /* mapped below without upstream internals */ }
+  if (response.status === 401 || response.status === 403) {
+    // The Scanner refused the Platform itself (token missing or mismatched).
+    // Never pass that through as 401: the browser would read it as "your
+    // session ended" and sign the user out for an operator misconfiguration.
+    throw new ScannerServiceError("Scanner service refused the Platform's credentials", 502);
+  }
   if (!response.ok) {
     const status = response.status >= 400 && response.status < 500 ? response.status : 502;
     const fallback = response.status >= 500
