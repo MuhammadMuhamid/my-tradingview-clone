@@ -142,3 +142,25 @@ export async function disablePush(): Promise<void> {
   await api.unsubscribePush(subscription.endpoint);
   await subscription.unsubscribe();
 }
+
+/**
+ * Signing out: this device stops receiving the account's alerts (X-04).
+ *
+ * Unlike `disablePush`, the browser subscription is cancelled even when the
+ * server cannot be told — the browser's cancellation is what actually stops
+ * the notifications (the push service then refuses the endpoint and the
+ * server forgets it). Bounded, so sign-out never waits on a dead network.
+ */
+export async function releasePushOnSignOut(timeoutMs = 3_000): Promise<void> {
+  if (!pushSupported()) return;
+  const work = (async () => {
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return;
+    await api.unsubscribePush(subscription.endpoint).catch(() => undefined);
+    await subscription.unsubscribe().catch(() => false);
+  })().catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+  if (timer !== undefined) clearTimeout(timer);
+}

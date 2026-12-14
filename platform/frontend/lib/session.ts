@@ -8,6 +8,10 @@
  * a profile change.
  */
 import { useEffect, useState } from "react";
+import {
+  ORIGINAL_ADMIN_ID, OWNER_KEY, bootAccountStorage, claimOwnerMarker, forgetAccountData, readOwnerMarker,
+  settleAccountStorage, stashOnSignOut, storageAvailable,
+} from "@/lib/accountStorage";
 
 export interface SessionUser {
   id: string;
@@ -125,7 +129,7 @@ export function loadSession(): Promise<SessionState> {
   pending ??= fetchSession().then((s) => {
     current = s;
     pending = null;
-    forgetOtherAccountsCache(s.user?.id ?? null, s.user?.role === "admin");
+    settleStorage(s);
     listeners.forEach((fn) => fn(s));
     if (s.readFailed) scheduleReadRetry();
     else retryAttempt = 0;
@@ -208,56 +212,123 @@ export function useIsAdmin(): boolean {
 }
 
 export async function signOut(everywhere = false): Promise<void> {
+  const id = current?.user?.id ?? null;
+  // While the session still answers: the device stops receiving this
+  // account's alerts, and the server forgets it. Bounded, so a dead network
+  // never keeps anyone signed in.
+  try {
+    const { releasePushOnSignOut } = await import("@/lib/push");
+    await releasePushOnSignOut();
+  } catch { /* push unavailable: nothing subscribed */ }
   await fetch(everywhere ? "/api/auth/logout-all" : "/api/auth/logout", {
     method: "POST", credentials: "same-origin",
   }).catch(() => undefined);
   cancelReadRetry();
   current = null;
+  settled = null;
+  // Put away, not deleted: the next account starts clean, and this one gets
+  // its unsynced work back when it signs in here again.
+  stashOnSignOut(id);
   window.location.href = "/login";
 }
 
 /*
- * Browser storage belongs to an ACCOUNT, not to a browser. The chart caches
- * layouts, studies, drawings and watchlists locally; on a shared computer the
- * next person to sign in must not open the previous one's chart. When the
- * signed-in account differs from the one this storage was written for, the
- * app's cached state is cleared. Display preferences (theme) are kept.
+ * ── Browser storage belongs to an ACCOUNT, not to a browser (X-04) ────────
+ *
+ * See `lib/accountStorage`. The live keys belong to one account; another
+ * account's are kept under its own namespace. Moves happen when a page's code
+ * is first evaluated — before any component reads storage — and a page whose
+ * session answer shows that the live keys are someone else's reloads rather
+ * than swapping storage under components that have already read it.
  */
-const OWNER_KEY = "ts.account.owner";
-const KEEP = new Set([OWNER_KEY, "theme", "tv.theme"]);
+let settled: { id: string | null; ready: boolean } | null = null;
+let reloading = false;
 
-function forgetOtherAccountsCache(userId: string | null, isAdmin: boolean): void {
-  if (!userId || typeof window === "undefined") return;
+/** At most a few automatic reloads per tab per half-minute: never a loop. */
+const RELOAD_GUARD_KEY = "ts.account.reloads";
+function reloadForAccount(): void {
+  if (reloading || typeof window === "undefined") return;
   try {
-    const owner = window.localStorage.getItem(OWNER_KEY);
-    if (owner === userId) return;
-    // Storage written before accounts existed is the admin's: kept for the
-    // admin, cleared for anyone else.
-    if (owner !== null || !isAdmin) {
-      for (const key of Object.keys(window.localStorage)) {
-        if (!KEEP.has(key) && !key.toLowerCase().includes("theme")) window.localStorage.removeItem(key);
-      }
-    }
-    window.localStorage.setItem(OWNER_KEY, userId);
-  } catch { /* storage unavailable — nothing cached to leak */ }
+    const now = Date.now();
+    const raw = JSON.parse(window.sessionStorage.getItem(RELOAD_GUARD_KEY) ?? "null") as { n: number; t: number } | null;
+    const recent = raw && now - raw.t < 30_000 ? raw : { n: 0, t: now };
+    if (recent.n >= 3) return;
+    window.sessionStorage.setItem(RELOAD_GUARD_KEY, JSON.stringify({ n: recent.n + 1, t: recent.t }));
+  } catch { /* no tab storage: the reload is still right */ }
+  reloading = true;
+  window.location.reload();
+}
+
+function settleStorage(s: SessionState): void {
+  if (s.readFailed) return; // nothing is known; sync stays local
+  const id = s.user?.id ?? (s.authEnabled ? null : ORIGINAL_ADMIN_ID);
+  const onSignInPage = typeof window !== "undefined" && SIGN_IN_PAGES.has(window.location.pathname);
+  const result = settleAccountStorage(s.authenticated || !s.authEnabled ? id : null, onSignInPage);
+  if (result.outcome === "reload") {
+    settled = { id, ready: false };
+    reloadForAccount();
+    return;
+  }
+  settled = result.outcome === "ready" ? { id: result.id, ready: true } : { id: null, ready: false };
+}
+
+/**
+ * The account whose browser storage this page may read and upload, once the
+ * session has answered: `null` when nobody is signed in or the session could
+ * not be read (sync then stays local). Never resolves while the page is about
+ * to reload for another account — nothing is read or sent in that window.
+ */
+export async function accountStorageOwner(): Promise<string | null> {
+  await loadSession();
+  if (reloading) return new Promise<never>(() => undefined);
+  return settled?.ready ? settled.id : null;
+}
+
+/**
+ * `accountStorageOwner` without waiting, once it is known: lets a save on its
+ * way out (`pagehide`) go in the same task, exactly as it did before.
+ */
+export function settledAccountOwner(): string | null {
+  return !reloading && settled?.ready ? settled.id : null;
+}
+
+/**
+ * Whether `id` still owns this browser's storage — checked again after every
+ * await, so a response for an account that has since signed out, or been
+ * replaced in another tab, is neither stored nor uploaded.
+ */
+export function ownsAccountStorage(id: string | null): boolean {
+  if (!id || reloading || !settled?.ready || settled.id !== id) return false;
+  if (!storageAvailable()) return true;
+  const marker = readOwnerMarker();
+  // Storage wiped since this page settled (site data cleared): what is live
+  // now, this page wrote — the same rule `settleAccountStorage` applies.
+  if (marker === null) return claimOwnerMarker(id);
+  return marker === id;
+}
+
+if (typeof window !== "undefined") {
+  bootAccountStorage();
+  // Another tab signed out, or signed in as someone else: this tab's memory
+  // holds the old account's state, so it reloads rather than write it back.
+  window.addEventListener("storage", (e) => {
+    if (e.key !== OWNER_KEY && e.key !== null) return;
+    // Not answered yet: that answer compares the marker itself.
+    if (current === null) return;
+    if (settled?.ready && readOwnerMarker() === settled.id) return;
+    reloadForAccount();
+  });
 }
 
 /**
  * After this account is deleted (OD-6): everything the app cached in this
  * browser for it goes too, the owner marker included, so nothing of it is left
- * for whoever uses the browser next. Display preferences (theme) are kept,
- * as when another account signs in.
+ * for whoever uses the browser next. Display preferences (theme) are kept, and
+ * other accounts' put-away data is not touched.
  */
 export function forgetAccountStorage(): void {
-  if (typeof window === "undefined") return;
-  try {
-    for (const key of Object.keys(window.localStorage)) {
-      if (key === OWNER_KEY || (!KEEP.has(key) && !key.toLowerCase().includes("theme"))) {
-        window.localStorage.removeItem(key);
-      }
-    }
-  } catch { /* storage unavailable: nothing cached */ }
-  try { window.sessionStorage.clear(); } catch { /* storage unavailable */ }
+  forgetAccountData(current?.user?.id ?? settled?.id ?? null);
+  settled = null;
 }
 
 /** Initials for an avatar without a picture. */
@@ -273,4 +344,6 @@ export function resetSessionForTests(): void {
   retryAttempt = 0;
   current = null;
   pending = null;
+  settled = null;
+  reloading = false;
 }

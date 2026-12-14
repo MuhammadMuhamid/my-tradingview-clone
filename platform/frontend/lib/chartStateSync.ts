@@ -42,6 +42,20 @@ import {
   type StoredNativeStudy,
 } from "@/lib/native/storage";
 import type { StoredIndicator as StoredPineStudy } from "@/lib/indicators";
+import { accountStorageOwner, ownsAccountStorage, settledAccountOwner } from "@/lib/session";
+
+/*
+ * ── Whose state is being synced (X-04) ─────────────────────────────────────
+ *
+ * Nothing here reads browser storage or talks to the server until the session
+ * has said whose browser storage this is (`accountStorageOwner`), and every
+ * answer is checked again on arrival (`ownsAccountStorage`): a response that
+ * lands after the account signed out — or after another tab signed in as
+ * someone else — is neither written to storage nor followed by an upload.
+ * Without that, a chart that read one account's drawings before the session
+ * answered could import them into the next account's server rows.
+ */
+const STALE: SyncDecision = { action: "nothing", reason: "both-empty" };
 
 /** Which instruments and panes have already been imported, per browser. */
 const IMPORTED_KEY = "tv.chartState.imported.v1";
@@ -210,7 +224,9 @@ export async function syncDrawings(
   symbol: string,
   state: { localDirty?: boolean; lastSeenVersion?: number } = {}
 ): Promise<DrawingSync> {
+  const owner = settledAccountOwner() ?? await accountStorageOwner();
   const local = loadDrawings(symbol);
+  if (!owner) return { drawings: local, version: 0, offline: true, decision: STALE };
   let server: { drawings: unknown[]; version: number };
   try {
     server = await api.getChartDrawings(symbol);
@@ -220,6 +236,7 @@ export async function syncDrawings(
       decision: { action: "nothing", reason: "both-empty" },
     };
   }
+  if (!ownsAccountStorage(owner)) return { drawings: local, version: 0, offline: true, decision: STALE };
 
   const decision = decideSync({
     serverVersion: server.version,
@@ -251,6 +268,7 @@ export async function syncDrawings(
   if (decision.action === "import") {
     try {
       const saved = await api.putChartDrawings(symbol, local, server.version);
+      if (!ownsAccountStorage(owner)) return { drawings: local, version: 0, offline: true, decision: STALE };
       noteImported("drawings", symbol);
       // A 409 comes back as the CURRENT state, which is the right answer:
       // another device got there first, so adopt rather than retry.
@@ -277,8 +295,11 @@ export async function pushDrawings(
   symbol: string, drawings: Drawing[], baseVersion: number
 ): Promise<{ drawings: Drawing[]; version: number; conflicted: boolean; offline: boolean }> {
   saveDrawings(symbol, drawings);
+  const owner = settledAccountOwner() ?? await accountStorageOwner();
+  if (!ownsAccountStorage(owner)) return { drawings, version: baseVersion, conflicted: false, offline: true };
   try {
     const saved = await api.putChartDrawings(symbol, drawings, baseVersion);
+    if (!ownsAccountStorage(owner)) return { drawings, version: baseVersion, conflicted: false, offline: true };
     // The server's own answer, not arithmetic over the version. A first write
     // refused because the row already exists comes back at version 1 with
     // `baseVersion` 0, and 0 + 1 is 1 — so the refusal used to be
@@ -373,7 +394,9 @@ export interface PaneSync {
 export async function syncPaneStudies(
   scope: string = PRIMARY_SCOPE, localPine: unknown[] = []
 ): Promise<PaneSync> {
+  const owner = settledAccountOwner() ?? await accountStorageOwner();
   const localNative = loadStoredNative(scope);
+  if (!owner) return { native: localNative, pine: localPine, version: 0, offline: true, decision: STALE };
   let server: {
     pine: unknown[]; native: unknown[]; version: number;
     pineWritten: boolean; nativeWritten: boolean;
@@ -385,6 +408,9 @@ export async function syncPaneStudies(
       native: localNative, pine: localPine, version: 0, offline: true,
       decision: { action: "nothing", reason: "both-empty" },
     };
+  }
+  if (!ownsAccountStorage(owner)) {
+    return { native: localNative, pine: localPine, version: 0, offline: true, decision: STALE };
   }
   heardPaneRow(scope, server);
 
@@ -421,9 +447,14 @@ export async function syncPaneStudies(
       // The built-in half only. `localPine` is this caller's view of somebody
       // else's list, and writing it here is how the Pine half's own import
       // came to be pre-empted by an empty one.
-      const saved = await queuePaneWrite(scope, (row) => api.putChartPaneStudies(scope, {
-        native: localNative, baseVersion: Math.max(server.version, row.version),
-      }));
+      const saved = await queuePaneWrite(scope, (row) => ownsAccountStorage(owner)
+        ? api.putChartPaneStudies(scope, {
+          native: localNative, baseVersion: Math.max(server.version, row.version),
+        })
+        : Promise.reject(new Error("account changed")));
+      if (!ownsAccountStorage(owner)) {
+        return { native: localNative, pine: localPine, version: 0, offline: true, decision: STALE };
+      }
       heardPaneRow(scope, saved);
       noteImported("panes", scope);
       const native = saved.native as StoredNativeStudy[];
@@ -470,6 +501,8 @@ export async function pushPaneStudies(
   offline: boolean;
 }> {
   saveStoredNative(native, scope);
+  const owner = settledAccountOwner() ?? await accountStorageOwner();
+  if (!ownsAccountStorage(owner)) return { native, version: baseVersion, conflicted: false, adopted: false, offline: true };
   try {
     /*
      * Including the rows this build cannot run.
@@ -480,6 +513,7 @@ export async function pushPaneStudies(
      */
     const payload = [...native, ...unknownStoredNative(scope)];
     return await queuePaneWrite(scope, async (row) => {
+      if (!ownsAccountStorage(owner)) throw new Error("account changed");
       let saved = await api.putChartPaneStudies(scope, {
         native: payload, baseVersion: Math.max(baseVersion, row.version),
       });
@@ -514,6 +548,7 @@ export async function pushPaneStudies(
       ) {
         saved = await api.putChartPaneStudies(scope, { native: payload, baseVersion: saved.version });
       }
+      if (!ownsAccountStorage(owner)) throw new Error("account changed");
       const { conflicted } = saved;
       /*
        * Adopt only a half the server has actually held.
@@ -555,6 +590,8 @@ export async function syncPanePine(
 ): Promise<{
   pine: StoredPineStudy[]; version: number; decision: SyncDecision; offline: boolean;
 }> {
+  const owner = settledAccountOwner() ?? await accountStorageOwner();
+  if (!owner) return { pine: [...localPine], version: 0, offline: true, decision: STALE };
   let server: { pine: unknown[]; native?: unknown[]; version: number; pineWritten: boolean };
   try {
     server = await api.getChartPaneStudies(scope);
@@ -564,6 +601,7 @@ export async function syncPanePine(
       decision: { action: "nothing", reason: "both-empty" },
     };
   }
+  if (!ownsAccountStorage(owner)) return { pine: [...localPine], version: 0, offline: true, decision: STALE };
   heardPaneRow(scope, server);
 
   const decision = decideSync({
@@ -584,6 +622,7 @@ export async function syncPanePine(
 
   if (decision.action === "import") {
     const pushed = await pushPanePine(scope, [...localPine], server.version);
+    if (!ownsAccountStorage(owner)) return { pine: [...localPine], version: 0, offline: true, decision: STALE };
     noteImported("pine", scope);
     return {
       pine: pushed.pine as StoredPineStudy[], version: pushed.version,
@@ -608,8 +647,11 @@ export async function pushPanePine(
   adopted: boolean;
   offline: boolean;
 }> {
+  const owner = settledAccountOwner() ?? await accountStorageOwner();
+  if (!ownsAccountStorage(owner)) return { pine, version: baseVersion, conflicted: false, adopted: false, offline: true };
   try {
     return await queuePaneWrite(scope, async (row) => {
+      if (!ownsAccountStorage(owner)) throw new Error("account changed");
       let saved = await api.putChartPaneStudies(scope, {
         pine, baseVersion: Math.max(baseVersion, row.version),
       });
@@ -629,6 +671,7 @@ export async function pushPanePine(
       ) {
         saved = await api.putChartPaneStudies(scope, { pine, baseVersion: saved.version });
       }
+      if (!ownsAccountStorage(owner)) throw new Error("account changed");
       const { conflicted } = saved;
       const adopted = conflicted && saved.pineWritten;
       heardPaneRow(scope, saved);
