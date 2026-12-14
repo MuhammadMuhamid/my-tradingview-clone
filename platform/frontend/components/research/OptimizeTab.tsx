@@ -1,0 +1,649 @@
+"use client";
+/**
+ * Research → Optimize: "Find better settings".
+ *
+ * Pick a strategy, a market, a timeframe and dates; choose up to four of the
+ * strategy's own settings and the values to try for each; the page shows the
+ * exact number of settings that will be tested (the server's count, from
+ * `POST /api/optimizer/runs/preview`) before anything runs. Each tested
+ * setting is an ordinary backtest on the native engine; the run reports real
+ * progress, can be cancelled (finished settings are kept), and ranks its own
+ * results on the in-sample part of the period only.
+ *
+ * Below it, collapsed, are the Research service's fixed recipes (the GA trees)
+ * for whoever needs them — reached through the Platform's server, not a
+ * loopback link.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Button, Card, CardHeader, Field, Notice, Select, StatusBadge, TextInput } from "@/components/ui";
+import {
+  ApiError, researchApi,
+  type OptimizationDetail, type OptimizationMetric, type OptimizationPreview, type OptimizationValue, type OptimizationVaried,
+  type ResearchRecipe, type ResearchRecipeRun, type ResearchRecipeStrategy,
+} from "@/lib/api";
+import { describeAction } from "@/lib/errorCopy";
+import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaField } from "@/lib/paramSchema";
+import { displayTicker } from "@/lib/instrument";
+import { fmtDate } from "@/lib/format";
+import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
+
+export const MAX_SETTINGS = 200;
+const DEFAULT_BUDGET = 50;
+const DEFAULT_MIN_TRADES = 10;
+const HOLDOUT_FRACTION = 0.2;
+const POLL_MS = 2500;
+
+/** "Rank by", in the words the form and the results use. In-sample only, every one. */
+export const METRIC_LABEL: Record<OptimizationMetric, string> = {
+  score: "Overall score (net result − worst drop)",
+  netPct: "Net result",
+  profitFactor: "Profit factor",
+};
+const METRIC_COLUMN: Record<OptimizationMetric, string> = { score: "Overall score", netPct: "Net result", profitFactor: "Profit factor" };
+
+/** Settings a beginner most often tunes first, per strategy; else the first two numbers in the schema. */
+const PREFERRED: Record<string, string[]> = {
+  ma_rr_v9: ["rrRatio", "rrSwingLb"],
+  srtrend_v10: ["rrRatio"],
+  mtf_lean: ["rrRatio"],
+};
+
+function isoDaysAgo(days: number): string {
+  return new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+}
+
+/** The values offered by default: half, the default, one and a half — on the field's own step and bounds. */
+export function defaultValues(f: SchemaField): OptimizationValue[] {
+  if (f.type === "bool") return [true, false];
+  if (f.type === "select" || f.type === "timeframe") {
+    const opts = f.options ?? [];
+    const i = opts.indexOf(String(f.default));
+    return [...new Set([String(f.default), ...(i >= 0 && opts[i + 1] ? [opts[i + 1]!] : [])])];
+  }
+  const d = Number(f.default);
+  const step = f.step ?? (f.type === "int" ? 1 : 0.1);
+  const snap = (v: number) => {
+    let x = Math.round(v / step) * step;
+    if (f.min !== undefined) x = Math.max(f.min, x);
+    if (f.max !== undefined) x = Math.min(f.max, x);
+    return f.type === "int" ? Math.round(x) : Number(x.toFixed(6));
+  };
+  return [...new Set([snap(d * 0.5), snap(d), snap(d * 1.5)])];
+}
+
+/** Parse a comma-separated value list for one field; null with a sentence when it cannot be read. */
+export function parseValues(f: SchemaField, text: string): { values: OptimizationValue[] } | { error: string } {
+  const parts = text.split(",").map((p) => p.trim()).filter((p) => p !== "");
+  if (parts.length === 0) return { error: `Give at least one value for ${f.label}.` };
+  if (f.type === "bool") {
+    const out: boolean[] = [];
+    for (const p of parts) {
+      if (!/^(true|false|on|off|yes|no)$/i.test(p)) return { error: `${f.label} takes on or off.` };
+      out.push(/^(true|on|yes)$/i.test(p));
+    }
+    return { values: out };
+  }
+  if (f.type === "select" || f.type === "timeframe") {
+    const bad = parts.find((p) => f.options && !f.options.includes(p));
+    return bad ? { error: `${f.label} has no option "${bad}". Options: ${f.options!.join(", ")}.` } : { values: parts };
+  }
+  const nums = parts.map(Number);
+  const bad = parts.find((_, i) => !Number.isFinite(nums[i]!));
+  if (bad !== undefined) return { error: `${f.label} takes numbers; "${bad}" is not one.` };
+  if (f.type === "int" && nums.some((n) => !Number.isInteger(n))) return { error: `${f.label} takes whole numbers.` };
+  return { values: nums };
+}
+
+const show = (v: OptimizationValue) => (typeof v === "boolean" ? (v ? "on" : "off") : String(v));
+const pct = (v: number | null, digits = 1) => (v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(digits)} %`);
+
+function fieldsOf(strategyKey: string): SchemaField[] {
+  return (groupsFor(strategyKey) ?? []).flatMap((g) => g.fields);
+}
+
+function initialVaried(strategyKey: string): Record<string, string> {
+  const fields = fieldsOf(strategyKey);
+  const preferred = (PREFERRED[strategyKey] ?? []).filter((k) => fields.some((f) => f.key === k));
+  const keys = preferred.length > 0 ? preferred
+    : fields.filter((f) => f.type === "int" || f.type === "float").slice(0, 2).map((f) => f.key);
+  return Object.fromEntries(keys.map((k) => {
+    const f = fields.find((x) => x.key === k)!;
+    return [k, defaultValues(f).map(show).join(", ")];
+  }));
+}
+
+export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = true }: {
+  strategies: Strategy[];
+  symbols: SymbolInfo[];
+  initialRunId?: string | null;
+  /**
+   * False for an ordinary account: its searches are its own, but the
+   * per-combination backtest pages, Stress and the Research recipes are the
+   * administrator's, so no link to them is drawn.
+   */
+  admin?: boolean;
+}) {
+  const [strategyKey, setStrategyKey] = useState("ma_rr_v9");
+  const [symbol, setSymbol] = useState(symbols.find((s) => s.symbol === "SOLUSDT")?.symbol ?? symbols[0]?.symbol ?? "SOLUSDT");
+  const [timeframe, setTimeframe] = useState<Interval>("15m");
+  const [start, setStart] = useState(isoDaysAgo(90));
+  const [end, setEnd] = useState(isoDaysAgo(0));
+  const [varied, setVaried] = useState<Record<string, string>>(() => initialVaried("ma_rr_v9"));
+  const [budget, setBudget] = useState(DEFAULT_BUDGET);
+  const [minTrades, setMinTrades] = useState(DEFAULT_MIN_TRADES);
+  const [metric, setMetric] = useState<OptimizationMetric>("score");
+  /** Text, so empty can mean "no limit". */
+  const [ddLimit, setDdLimit] = useState("");
+  const [capital, setCapital] = useState(1000);
+  const [commissionPct, setCommissionPct] = useState(0.1);
+  const [slippageTicks, setSlippageTicks] = useState(2);
+  const [changing, setChanging] = useState(false);
+  const [preview, setPreview] = useState<OptimizationPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(initialRunId);
+  const [detail, setDetail] = useState<OptimizationDetail | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const fields = useMemo(() => fieldsOf(strategyKey), [strategyKey]);
+  const strategyName = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
+
+  const parsed = useMemo(() => {
+    const out: OptimizationVaried[] = [];
+    for (const [key, text] of Object.entries(varied)) {
+      const f = fields.find((x) => x.key === key);
+      if (!f) continue;
+      const r = parseValues(f, text);
+      if ("error" in r) return { error: r.error };
+      out.push({ key, values: r.values });
+    }
+    if (out.length === 0) return { error: "Choose at least one setting to vary." };
+    return { varied: out };
+  }, [varied, fields]);
+
+  const body = useMemo(() => {
+    if ("error" in parsed) return null;
+    const sizing = ENGINE_ORDER_SIZE[strategyKey] ?? { qty_cash: 1000, qty_pct_equity: 0 };
+    return {
+      strategyKey, symbol, timeframe,
+      startTime: new Date(start).toISOString(), endTime: new Date(`${end}T23:59:59Z`).toISOString(),
+      baseParams: { ...defaultParamsFor(strategyKey), qty_cash: sizing.qty_cash, qty_pct_equity: 0 },
+      varied: parsed.varied!, budget,
+      objective: { metric, minTrades, ddWeight: 1, maxDrawdownPct: ddLimit.trim() === "" ? null : Number(ddLimit) },
+      initialCapital: capital, commissionPct, slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
+    };
+  }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, commissionPct, slippageTicks]);
+
+  // The exact count, from the server, before anything runs.
+  useEffect(() => {
+    if (!body) { setPreview(null); setPreviewError("error" in parsed ? parsed.error! : null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      researchApi.previewOptimization(body)
+        .then((p) => { if (live) { setPreview(p); setPreviewError(null); } })
+        .catch((e) => { if (live) { setPreview(null); setPreviewError(e instanceof ApiError ? e.detail : describeAction(e, "count the settings").headline); } });
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [body, parsed]);
+
+  // Follow the run that is open, while it runs.
+  useEffect(() => {
+    if (!runId) return;
+    let live = true;
+    let timer: number | undefined;
+    const load = async () => {
+      try {
+        const d = await researchApi.getOptimization(runId);
+        if (!live) return;
+        setDetail(d); setErr(null);
+        if (d.run.status === "running" || d.progress.running + d.progress.waiting > 0) {
+          timer = window.setTimeout(() => void load(), POLL_MS);
+        }
+      } catch (e) { if (live) setErr(describeAction(e, "read the search").headline); }
+    };
+    void load();
+    return () => { live = false; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [runId]);
+
+  const chooseStrategy = (key: string) => {
+    setStrategyKey(key);
+    setVaried(initialVaried(key));
+  };
+
+  const run = async () => {
+    if (!body) return;
+    setBusy(true); setErr(null);
+    try {
+      const created = await researchApi.createOptimization(body);
+      setDetail(null);
+      setRunId(created.run.id);
+    } catch (e) {
+      setErr(e instanceof ApiError && e.status === 400 ? e.detail : describeAction(e, "start the search").headline);
+    } finally { setBusy(false); }
+  };
+
+  const cancel = async () => {
+    if (!runId) return;
+    try {
+      await researchApi.cancelOptimization(runId);
+      setDetail(await researchApi.getOptimization(runId));
+    } catch (e) { setErr(describeAction(e, "cancel the search").headline); }
+  };
+
+  const unused = fields.filter((f) => !(f.key in varied) && f.key !== "qty_cash" && f.key !== "qty_pct_equity");
+  const startMs = new Date(start).getTime();
+  // The server fixes the end at the last closed bar; show the range it will actually run.
+  const endMs = preview?.endTime ? Date.parse(preview.endTime) : new Date(`${end}T23:59:59Z`).getTime();
+  const splitMs = startMs + ((endMs - startMs) * (1 - HOLDOUT_FRACTION)) / 2;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader title="Find better settings" />
+        <div className="space-y-4 p-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <Field label="Strategy">
+              <Select aria-label="Strategy to optimize" value={strategyKey} onChange={(e) => chooseStrategy(e.target.value)}>
+                {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Market">
+              <Select aria-label="Market to optimize on" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+                {(symbols.length > 0 ? symbols : [{ symbol } as SymbolInfo]).map((s) => (
+                  <option key={s.symbol} value={s.symbol}>{displayTicker(s.symbol)}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Timeframe">
+              <Select aria-label="Timeframe to optimize on" value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
+                {INTERVAL_VALUES.map((i) => <option key={i} value={i}>{i}</option>)}
+              </Select>
+            </Field>
+            <Field label="From (UTC)">
+              <TextInput type="date" aria-label="Search from" value={start} onChange={(e) => setStart(e.target.value)} />
+            </Field>
+            <Field label="To (UTC)">
+              <TextInput type="date" aria-label="Search to" value={end} onChange={(e) => setEnd(e.target.value)} />
+            </Field>
+          </div>
+
+          <div>
+            <p className="mb-2 text-sm font-medium text-ink">Settings to try</p>
+            {fields.length === 0 && (
+              <p className="text-sm text-ink-muted">This strategy has no settings form yet, so there is nothing to vary.</p>
+            )}
+            <div className="space-y-2">
+              {Object.entries(varied).map(([key, text]) => {
+                const f = fields.find((x) => x.key === key);
+                if (!f) return null;
+                return (
+                  <div key={key} className="flex flex-wrap items-center gap-2">
+                    <span className="w-56 text-sm text-ink">{f.label}</span>
+                    <TextInput aria-label={`Values to try for ${f.label}`} value={text} className="w-72 max-w-full"
+                      onChange={(e) => setVaried((v) => ({ ...v, [key]: e.target.value }))} />
+                    <span className="text-xs text-ink-faint">
+                      default {show(f.default)}{f.type === "bool" ? " · on, off" : f.options ? ` · ${f.options.join(", ")}` : ""}
+                    </span>
+                    <Button variant="ghost" label={`Stop varying ${f.label}`}
+                      onClick={() => setVaried((v) => Object.fromEntries(Object.entries(v).filter(([k]) => k !== key)))}>
+                      Remove
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+            {Object.keys(varied).length < 4 && unused.length > 0 && (
+              <div className="mt-2">
+                <Select aria-label="Add a setting to vary" value=""
+                  onChange={(e) => {
+                    const f = fields.find((x) => x.key === e.target.value);
+                    if (f) setVaried((v) => ({ ...v, [f.key]: defaultValues(f).map(show).join(", ") }));
+                  }}>
+                  <option value="">Add a setting to vary…</option>
+                  {unused.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </Select>
+              </div>
+            )}
+            <p className="mt-1 text-xs text-ink-faint">Up to 4 settings, values separated by commas. Every other setting stays at its default.</p>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label={`Most settings to test (1–${MAX_SETTINGS})`}>
+              <TextInput type="number" aria-label="Most settings to test" min={1} max={MAX_SETTINGS} value={budget}
+                onChange={(e) => setBudget(Math.round(Number(e.target.value)))} className="w-32" />
+            </Field>
+            <Field label="Rank by (in-sample part)">
+              <Select aria-label="Rank by" value={metric} onChange={(e) => setMetric(e.target.value as OptimizationMetric)}
+                data-help="What decides the order of the results. Only the first part of the period is used; the rest is kept to check the result.">
+                {(Object.keys(METRIC_LABEL) as OptimizationMetric[]).map((k) => <option key={k} value={k}>{METRIC_LABEL[k]}</option>)}
+              </Select>
+            </Field>
+          </div>
+
+          <p data-optimize-defaults className="text-sm text-ink-muted">
+            Using defaults: {capital.toLocaleString("en-US")} USDT starting balance · fixed{" "}
+            {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} USDT per trade ·
+            fees {commissionPct} % per order · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
+            trades are not scored{ddLimit.trim() !== "" ? `, nor any with an in-sample worst drop above ${ddLimit} %` : ""}.{" "}
+            {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
+            <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
+              onClick={() => setChanging((c) => !c)}>{changing ? "Done" : "Change"}</button>
+          </p>
+          {changing && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <Field label="Starting balance (USDT)">
+                <TextInput type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
+              </Field>
+              <Field label="Fees, % per order">
+                <TextInput type="number" step={0.01} value={commissionPct} onChange={(e) => setCommissionPct(Number(e.target.value))} />
+              </Field>
+              <Field label="Slippage, ticks">
+                <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))} />
+              </Field>
+              <Field label="Fewest in-sample trades to score">
+                <TextInput type="number" value={minTrades} onChange={(e) => setMinTrades(Math.round(Number(e.target.value)))} />
+              </Field>
+              <Field label="Worst-drop limit, % (empty = none)">
+                <TextInput type="number" aria-label="Worst-drop limit" min={0} max={100} step={0.5} value={ddLimit}
+                  placeholder="none" onChange={(e) => setDdLimit(e.target.value)} />
+              </Field>
+            </div>
+          )}
+
+          <div role="status" data-optimize-review className="rounded-md border border-border px-3 py-2 text-sm">
+            {previewError ? <span className="text-down">{previewError}</span> : !preview ? (
+              <span className="text-ink-faint">Counting the settings…</span>
+            ) : (
+              <>
+                <p className="text-ink">
+                  {preview.sampled
+                    ? `${preview.gridSize.toLocaleString("en-US")} combinations are possible; ${preview.total} of them, chosen at random (seed ${preview.seed}), will be tested`
+                    : `${preview.total} setting${preview.total === 1 ? "" : "s"} will be tested`}{" "}
+                  on {strategyName}, {displayTicker(symbol)} {timeframe}, {fmtDate(new Date(startMs).toISOString())} → {fmtDate(new Date(endMs).toISOString())}.
+                  Each is an ordinary backtest of {preview.barsPerRun.toLocaleString("en-US")} bars.
+                </p>
+                <p className="mt-1 text-ink-muted">
+                  {preview.objectiveText} The in-sample part is {fmtDate(new Date(startMs).toISOString())} → {fmtDate(new Date(splitMs).toISOString())};
+                  the rest of the period is reported beside each row and is not used to rank.
+                </p>
+              </>
+            )}
+          </div>
+
+          {err && <Notice tone="error" role="alert">{err}</Notice>}
+          <div>
+            <Button variant="primary" onClick={() => void run()}
+              disabled={busy || !preview || previewError !== null || detail?.run.status === "running"}>
+              {busy ? "Starting…" : preview ? `Test ${preview.total} setting${preview.total === 1 ? "" : "s"}` : "Test settings"}
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      {detail && <SearchResult detail={detail} admin={admin}
+        strategyName={strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
+
+      {admin && <RecipeSection strategyKey={strategyKey} />}
+    </div>
+  );
+}
+
+function SearchResult({ detail, strategyName, onCancel, admin }: {
+  detail: OptimizationDetail; strategyName: string; onCancel: () => void; admin: boolean;
+}) {
+  const { run, progress, rows, caution, inputs, dataset } = detail;
+  const metric = run.objective?.metric ?? "score";
+  const active = progress.running + progress.waiting > 0;
+  const keys = run.varied.map((v) => v.key);
+  return (
+    <Card>
+      <CardHeader
+        title={`${strategyName} · ${displayTicker(run.symbol)} ${run.timeframe} — ${run.total} settings`}
+        right={<StatusBadge status={run.status} />}
+      />
+      <div className="space-y-3 p-4">
+        <div role="status" data-optimize-progress className="flex flex-wrap items-center gap-3 text-sm">
+          <span>
+            Tested {progress.finished} of {progress.total} settings
+            {progress.failed > 0 ? ` · ${progress.failed} failed` : ""}
+            {progress.cancelled > 0 ? ` · ${progress.cancelled} cancelled` : ""}
+            {progress.interrupted > 0 ? ` · ${progress.interrupted} interrupted` : ""}
+          </span>
+          <span aria-hidden="true" className="h-1.5 w-40 overflow-hidden rounded bg-border">
+            <span className="block h-full bg-accent" style={{ width: `${(100 * progress.finished) / Math.max(1, progress.total)}%` }} />
+          </span>
+          {active && run.status === "running" && (
+            <Button variant="ghost" label="Cancel this search" onClick={onCancel}>Cancel</Button>
+          )}
+          {active && progress.finished === 0 && progress.running === 0 && (
+            <span className="text-xs text-ink-faint">Waiting for the backtest worker; runs queued earlier go first.</span>
+          )}
+        </div>
+        {run.status === "cancelled" && <p className="text-sm text-ink-muted">Cancelled. The settings that finished are kept and ranked below; the rest were not tested.</p>}
+        {run.error && <p className="text-sm text-down">{run.error}</p>}
+
+        <Notice tone="warn"><span data-optimize-caution>{caution}</span></Notice>
+        <p className="text-xs text-ink-faint">{run.objectiveText}</p>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] text-sm tabular" aria-label="Tested settings, ranked">
+            <thead>
+              <tr className="text-xs text-ink-muted">
+                <th className="px-2 py-1" />
+                <th className="px-2 py-1" />
+                <th colSpan={4} className="border-b border-border px-2 py-1 text-left font-medium">In-sample (used to rank)</th>
+                <th colSpan={3} className="border-b border-l border-border px-2 py-1 text-left font-medium">Out-of-sample (not used to rank)</th>
+                <th className="px-2 py-1" />
+              </tr>
+              <tr className="border-b border-border text-left text-xs text-ink-muted">
+                <th className="px-2 py-1 font-medium">Rank</th>
+                <th className="px-2 py-1 font-medium">Settings</th>
+                <th className="px-2 py-1 text-right font-medium">Net result</th>
+                <th className="px-2 py-1 text-right font-medium">Worst drop</th>
+                <th className="px-2 py-1 text-right font-medium">Trades</th>
+                <th className="px-2 py-1 text-right font-medium">{METRIC_COLUMN[metric]}</th>
+                <th className="border-l border-border px-2 py-1 text-right font-medium">Net result</th>
+                <th className="px-2 py-1 text-right font-medium">Trades</th>
+                <th className="px-2 py-1 font-medium">Held up?</th>
+                <th className="px-2 py-1"><span className="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.backtestId} className="border-b border-border/50">
+                  <td className="px-2 py-1 text-ink-faint">{r.rank ?? "—"}</td>
+                  <td className="px-2 py-1">{keys.map((k) => `${k} ${show(r.settings[k]!)}`).join(" · ")}</td>
+                  <td className="px-2 py-1 text-right">{pct(r.inSample.netPct)}</td>
+                  <td className="px-2 py-1 text-right">{r.inSample.worstDropPct === null ? "—" : `${r.inSample.worstDropPct.toFixed(1)} %`}</td>
+                  <td className="px-2 py-1 text-right">
+                    {r.inSample.trades ?? "—"}
+                    {r.fewTrades && r.score !== null && (
+                      <span className="ml-1 rounded bg-warn/20 px-1 text-[10px] text-ink"
+                        title="Fewer than 30 trades: much of this result can be luck.">few trades</span>
+                    )}
+                  </td>
+                  <td className="px-2 py-1 text-right">{r.score === null ? <span className="text-xs text-ink-faint">{r.unscored}</span> : r.score.toFixed(metric === "profitFactor" ? 2 : 1)}</td>
+                  <td className="border-l border-border px-2 py-1 text-right">{pct(r.later.netPct)}</td>
+                  <td className="px-2 py-1 text-right">{r.later.trades ?? "—"}</td>
+                  <td className="px-2 py-1">{r.heldUp === "yes" ? "Yes" : r.heldUp === "no" ? "No" : "—"}</td>
+                  <td className="whitespace-nowrap px-2 py-1 text-right">
+                    {admin && r.inSample.netPct !== null && (<>
+                      {/* accent-is-meaning: links to this row's run and to the prefilled Backtest form */}
+                      <Link className="text-accent underline-offset-2 hover:underline" href={`/research/${r.backtestId}`}>Open</Link>
+                      {" · "}
+                      {/* Apply: the Backtest form, prefilled with exactly these settings, to try them on other dates. */}
+                      <Link className="text-accent underline-offset-2 hover:underline" href={`/research?from=${encodeURIComponent(r.backtestId)}`}
+                        aria-label={`Backtest settings ${keys.map((k) => `${k} ${show(r.settings[k]!)}`).join(", ")}`}>Backtest these</Link>
+                    </>)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-ink-faint">
+          {run.total} settings were compared{run.sampled ? ` (a random sample of ${run.gridSize.toLocaleString("en-US")} possible)` : ""}.
+          {admin
+            ? " Before using a row, check it on dates it was not chosen on: Stress, or Backtest these on later dates."
+            : " Before using a row, check it on dates it was not chosen on: run a new search over later dates."}
+        </p>
+        {dataset?.warning && <Notice tone="warn"><span data-optimize-dataset-warning>{dataset.warning}</span></Notice>}
+        {inputs && (
+          <p data-optimize-inputs className="text-xs text-ink-faint">
+            Recorded inputs: {displayTicker(inputs.dataset.symbol)} {inputs.dataset.timeframe},{" "}
+            {fmtDate(new Date(inputs.dataset.startMs).toISOString())} → {fmtDate(new Date(inputs.dataset.endMs).toISOString())}
+            {" "}(in-sample to {fmtDate(new Date(inputs.dataset.inSample.endMs).toISOString())}) · engine {inputs.engine.version}
+            {" "}· settings {inputs.configDigest.slice(0, 12)}
+            {dataset?.fingerprint ? ` · candles ${dataset.fingerprint.slice(0, 12)} (same for all ${dataset.recorded} tested)` : ""}
+            {run.seed !== null ? ` · sample seed ${run.seed}` : ""}.
+          </p>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// ── Advanced research recipes (the Research service's fixed GA trees) ──────
+
+const EFFORTS = [["quick", "Quick"], ["standard", "Standard"], ["thorough", "Thorough"]] as const;
+
+function minutesSince(iso: string | null): number | null {
+  return iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : null;
+}
+
+export function RecipeSection({ strategyKey }: { strategyKey: string }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<{ strategies: ResearchRecipeStrategy[] } | { unavailable: string } | null>(null);
+  const [treeId, setTreeId] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [effort, setEffort] = useState<"quick" | "standard" | "thorough">("quick");
+  const [runs, setRuns] = useState<ResearchRecipeRun[]>([]);
+  const [mine, setMine] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const asked = useRef(false);
+
+  useEffect(() => {
+    if (!open || asked.current) return;
+    asked.current = true;
+    researchApi.recipes()
+      .then((r) => setState({ strategies: r.strategies }))
+      .catch((e) => setState({ unavailable: e instanceof ApiError && e.status === 503 ? e.detail : describeAction(e, "reach the Research service").headline }));
+    researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {});
+  }, [open]);
+
+  const entry = state && "strategies" in state ? state.strategies.find((s) => s.key === strategyKey) ?? null : null;
+  const recipe: ResearchRecipe | null = entry?.recipes.find((r) => r.treeId === treeId) ?? entry?.recipes[0] ?? null;
+  useEffect(() => {
+    if (recipe) { setTreeId(recipe.treeId); setPicked((p) => (p.length > 0 && p.every((s) => recipe.symbols.includes(s)) ? p : recipe.symbols.slice(0, 1))); }
+  }, [recipe?.treeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const current = runs.find((r) => r.id === mine) ?? null;
+  const live = current !== null && ["created", "launching", "starting", "running", "stop_requested"].includes(current.state);
+  useEffect(() => {
+    if (!live) return;
+    const t = setInterval(() => { researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {}); }, 10_000);
+    return () => clearInterval(t);
+  }, [live]);
+
+  const start = async () => {
+    if (!recipe) return;
+    setErr(null);
+    try {
+      const r = await researchApi.startRecipe({ treeId: recipe.treeId, symbols: picked, effort });
+      setMine(r.run.id);
+      setRuns((await researchApi.recipeRuns()).runs);
+    } catch (e) { setErr(e instanceof ApiError ? e.detail : describeAction(e, "start the recipe").headline); }
+  };
+  const stop = async () => {
+    if (!mine) return;
+    try { await researchApi.stopRecipe(mine); setRuns((await researchApi.recipeRuns()).runs); }
+    catch (e) { setErr(e instanceof ApiError ? e.detail : describeAction(e, "stop the recipe").headline); }
+  };
+
+  const dateText = (r: ResearchRecipe) => {
+    const s = r.dates.start ? fmtDate(r.dates.start) : "?";
+    const e = !r.dates.end || r.dates.end === "now" ? "today" : fmtDate(r.dates.end);
+    return `${s} → ${e}${r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is out-of-sample` : ""}`;
+  };
+
+  return (
+    <Card>
+      <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-ink">
+          Advanced research recipes
+          <span className="ml-2 text-xs font-normal text-ink-faint">fixed search recipes run by the Research service</span>
+        </summary>
+        <div className="space-y-3 border-t border-border p-4 text-sm">
+          {!state ? <p role="status" className="text-ink-faint">Asking the Research service…</p>
+            : "unavailable" in state ? <p role="status" data-recipes-unavailable className="text-ink-muted">{state.unavailable}</p>
+            : !entry || entry.recipes.length === 0 ? (
+              <p role="status" data-no-recipe className="text-ink-muted">
+                {entry?.unavailable ?? "No research recipe exists for this strategy yet."}
+              </p>
+            ) : recipe && (
+              <>
+                <p className="text-ink-muted">
+                  A recipe tests fixed lists of values over fixed dates. Changing dates or ranges needs an advanced recipe
+                  in the Research app.
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Field label="Recipe">
+                    <Select aria-label="Recipe" value={recipe.treeId} onChange={(e) => setTreeId(e.target.value)}>
+                      {entry.recipes.map((r) => (
+                        <option key={r.treeId} value={r.treeId}>
+                          {r.timeframe} — {r.label}{r.status !== "current" ? ` (${r.status})` : ""}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Effort">
+                    <Select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value as typeof effort)}>
+                      {EFFORTS.map(([k, label]) => (
+                        <option key={k} value={k}>{label} ({recipe.effort[k]} settings per symbol)</option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                <fieldset>
+                  <legend className="mb-1 text-xs text-ink-muted">Symbols (this recipe&rsquo;s list)</legend>
+                  <div className="flex flex-wrap gap-3">
+                    {recipe.symbols.map((s) => (
+                      <label key={s} className="flex items-center gap-1 text-xs">
+                        <input type="checkbox" checked={picked.includes(s)}
+                          onChange={(e) => setPicked((p) => e.target.checked ? [...p, s] : p.filter((x) => x !== s))} />
+                        {displayTicker(s)}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <p data-recipe-review className="rounded-md border border-border px-3 py-2">
+                  {recipe.effort[effort]} settings per symbol will be tested on {picked.map(displayTicker).join(", ") || "no symbol"},{" "}
+                  {recipe.timeframe}, on this recipe&rsquo;s fixed dates ({dateText(recipe)}).
+                  Earlier runs of this recipe are included in the ranking
+                  {recipe.earlierSettings !== null ? ` (${recipe.earlierSettings.toLocaleString("en-US")} earlier settings)` : ""}.
+                </p>
+                {err && <Notice tone="error" role="alert">{err}</Notice>}
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button onClick={() => void start()} disabled={picked.length === 0 || live}>Run recipe</Button>
+                  <Link className="text-accent underline-offset-2 hover:underline" href={`/research?tab=results&tree=${encodeURIComponent(recipe.treeId)}`}>
+                    This recipe&rsquo;s leaderboard →
+                  </Link>
+                </div>
+                {current && (
+                  <p role="status" data-recipe-progress className="text-ink">
+                    {live
+                      ? current.state === "created"
+                        ? "Waiting — another research run is using this computer; this one starts after it. "
+                        : `Running — this recipe reports its result when it finishes. Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
+                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. What it wrote is in the leaderboard. `}
+                    {live && <Button variant="ghost" label="Stop this recipe run" onClick={() => void stop()}>Stop</Button>}
+                  </p>
+                )}
+              </>
+            )}
+        </div>
+      </details>
+    </Card>
+  );
+}

@@ -207,7 +207,8 @@ test("a placeholder stops claiming that an answer is coming", () => {
     "the provenance line must consult whether anything actually resolved");
   assert.match(scanner, /no instrument resolved against the exchange/);
 
-  const optimizers = read("app/optimizers/page.tsx");
+  // RES-01: the leaderboards moved into one component, shared by /optimizers and Research → Results.
+  const optimizers = read("components/research/RecipeLeaderboards.tsx");
   assert.match(optimizers, /treesError \? "Optimizer trees unavailable" : "Loading trees…"/);
   assert.doesNotMatch(optimizers, /\(data\?\.totalBacktests \?\? 0\)\.toLocaleString\(\)/,
     "a failed read is not a total of zero");
@@ -236,9 +237,12 @@ test("EVERY PAGE ROOT IS THE SHELL, AND THE SHELL IS BOUNDED", () => {
     "the shell's own width, which is what the constraint actually is");
   assert.match(ui, /ts-app mx-auto w-full \$\{max\} space-y-5 px-4 py-5 sm:px-6/);
 
-  const optimizers = read("app/optimizers/page.tsx");
-  assert.equal((optimizers.match(/<PageShell/g) ?? []).length, 2,
+  // RES-01: both roots render through one `Shell`, which is `PageShell` when standalone (/optimizers)
+  // and a plain stack inside Research → Results, where the page's own PageShell bounds it.
+  const optimizers = read("components/research/RecipeLeaderboards.tsx");
+  assert.equal((optimizers.match(/<Shell embedded=\{embedded\}>/g) ?? []).length, 2,
     "both the empty and populated optimizer roots need an explicit width inside the flex main");
+  assert.match(optimizers, /: <PageShell>\{children\}<\/PageShell>/);
 
   // And nothing anywhere re-implements it.
   const copies = sourceFiles("app")
@@ -291,7 +295,7 @@ test("the product has one word for paper trading, and one name per subsystem", (
   assert.match(ops, /\/>Live runner</);
 
   assert.doesNotMatch(read("app/journal/page.tsx"), /Simulation evidence/);
-  assert.doesNotMatch(read("app/optimizers/page.tsx"), /optimiser/i);
+  assert.doesNotMatch(read("components/research/RecipeLeaderboards.tsx"), /optimiser/i);
   for (const f of ["app/trading/page.tsx", "app/operations/page.tsx"]) {
     assert.doesNotMatch(read(f), />Realised</, `${f} still spells the label two ways`);
   }

@@ -17,11 +17,13 @@ import { olderEngineNotice, refusedSettingsNotice, runFailure } from "@/lib/back
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
 import { fmtDate, fmtPrice, UTC_DATE_NOTE } from "@/lib/format";
+import { CancelRunButton, jobEnding, jobStatusLabel, waitingNote } from "@/components/research/jobState";
+import type { JobFields } from "@/lib/api";
 
 function BacktestDetailView() {
   const id = useParams<{ id: string }>().id;
   const router = useRouter();
-  const [bt, setBt] = useState<Backtest | null>(null);
+  const [bt, setBt] = useState<(Backtest & JobFields) | null>(null);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [equityView, setEquityView] = useState<EquityView>("equity");
   const [trades, setTrades] = useState<Trade[]>([]);
@@ -147,7 +149,7 @@ function BacktestDetailView() {
         title={`${bt.symbol} · ${bt.timeframe}`}
         leading={<Link href="/research"><Button variant="ghost">← Backtests</Button></Link>}
         actions={<>
-          <StatusBadge status={bt.status} />
+          <StatusBadge status={jobStatusLabel(bt)} />
           <span className="text-sm text-ink-faint" title={UTC_DATE_NOTE}>
             {fmtDate(bt.startTime)} → {fmtDate(bt.endTime)} <span className="text-ink-faint">UTC</span>
           </span>
@@ -168,9 +170,13 @@ function BacktestDetailView() {
 
       {bt.status !== "done" ? (
         <>
-          {bt.status === "error" ? <FailedRun raw={bt.error} id={bt.id} /> : (
-            <Card><div role="status" className="px-4 py-10 text-center text-ink-faint">
-              Backtest is still running…
+          {bt.status === "error" ? <FailedRun raw={bt.error} id={bt.id} ending={jobEnding(bt)} /> : (
+            <Card><div role="status" className="space-y-2 px-4 py-10 text-center text-ink-faint">
+              <p>{bt.cancelRequested ? "Cancelling — the run stops at its next step and saves nothing."
+                : bt.status === "queued" ? "Backtest is waiting to start…" : "Backtest is still running…"}</p>
+              {waitingNote(bt, Date.now()) && <p className="text-xs">{waitingNote(bt, Date.now())}</p>}
+              {/* X-11: a run nobody wants any more can be stopped. */}
+              <CancelRunButton run={bt} onChanged={setBt} />
             </div></Card>
           )}
           <RunSettings bt={bt} strategies={strategies} onRerun={rerun} />
@@ -335,12 +341,16 @@ function BacktestDetailView() {
  * backfill: empty_series`. The engine's words are kept, verbatim and one
  * click away, but the card leads with what happened and what to change.
  */
-function FailedRun({ raw, id }: { raw: string | null; id: string }) {
-  const copy = runFailure(raw);
+function FailedRun({ raw, id, ending = null }: {
+  raw: string | null; id: string;
+  /** X-11: interrupted or cancelled — said as such, not as an engine failure. */
+  ending?: { headline: string; action: string } | null;
+}) {
+  const copy = ending ? { ...ending, detail: "" } : runFailure(raw);
   return (
     <Card>
       <div role="alert" className="space-y-2 px-4 py-6">
-        <p className="font-medium text-down">This backtest did not finish. {copy.headline}</p>
+        <p className="font-medium text-down">{ending ? copy.headline : `This backtest did not finish. ${copy.headline}`}</p>
         <p className="text-sm text-ink-muted">
           {copy.action}{" "}
           <Link href={`/research?from=${encodeURIComponent(id)}`}
