@@ -15,12 +15,14 @@ import {
 } from "@/components/AccountSecurity";
 import { Button, Card as Panel, CardHeader, PageHeader, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
+import { ConnectedApps } from "./ConnectedApps";
 
-type Section = "profile" | "security" | "account";
+type Section = "profile" | "security" | "apps" | "account";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "profile", label: "Public profile" },
   { id: "security", label: "Password & sign-in" },
+  { id: "apps", label: "Connected applications" },
   { id: "account", label: "Account" },
 ];
 
@@ -292,6 +294,11 @@ export default function ProfilePage() {
 
               <LoginHistoryCard />
             </>
+          )}
+
+          {section === "apps" && (
+            <ConnectedApps twoFactorEnabled={user.twoFactorEnabled}
+              hasPassword={user.hasPassword || user.passwordManagedByServer} />
           )}
 
           {section === "account" && (

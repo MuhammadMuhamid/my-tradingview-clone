@@ -1,0 +1,90 @@
+/**
+ * Profile → Connected applications (MCP-01): plain copy, "Look only" by
+ * default, creation confirmed with the password, the key shown once with the
+ * exact Claude Code and Codex commands, and revocation.
+ */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { fireEvent, screen } from "@testing-library/react";
+import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
+import { AppRoute } from "./harness/routing";
+import ProfilePage from "@/app/profile/page";
+import { resetSessionForTests } from "@/lib/session";
+
+beforeEach(() => { resetBrowser(); resetSessionForTests(); });
+after(closeBrowser);
+
+const USER = {
+  id: "33333333-3333-4333-8333-333333333333", email: "ada@example.test", displayName: "Ada",
+  avatarUrl: null, role: "user", onboarded: true, hasPassword: true, passwordManagedByServer: false,
+  googleLinked: false, githubLinked: false, emailVerified: true, twoFactorEnabled: false,
+  moneyFeaturesUnlocked: false, createdAt: "2026-10-16T00:00:00.000Z",
+};
+const TOKEN = `tsk_${"k".repeat(43)}`;
+const CONNECTION = { id: "44444444-4444-4444-8444-444444444444", name: "Claude Code", scopes: ["market:read", "workspace:read", "scripts:read"],
+  createdAt: "2026-12-14T00:00:00.000Z", lastUsedAt: null, expiresAt: "2027-03-14T00:00:00.000Z", status: "active" };
+
+function me() {
+  server.routes.set("GET /api/auth/me", () => ({
+    authenticated: true, authEnabled: true, user: USER,
+    providers: { google: false, github: false, signups: true, email: true },
+  }));
+  server.routes.set("GET /api/auth/login-history", () => ({ logins: [] }));
+}
+
+const open = async () => {
+  render(<AppRoute path="/profile"><ProfilePage /></AppRoute>);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Connected applications" }));
+  await settle(4);
+};
+
+test("create a Look-only connection with the password; the key and commands are shown once", async () => {
+  me();
+  let list: unknown[] = [];
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: list }));
+  server.routes.set("POST /api/auth/ai-connections", (body) => {
+    sent = body as Record<string, unknown>;
+    list = [CONNECTION];
+    return { connection: CONNECTION, token: TOKEN, connect: { url: "http://127.0.0.1:4000", backendDir: "/work/platform/backend" } };
+  });
+  await open();
+  assert.match(document.body.textContent ?? "", /It can never place orders, see exchange keys, or touch another person's account\./);
+  assert.match(document.body.textContent ?? "", /No apps are connected\./);
+  assert.equal((screen.getByLabelText(/Look only/) as HTMLInputElement).checked, true, "Look only is the default");
+  const create = () => screen.getByRole("button", { name: /Create connection|Creating/ }) as HTMLButtonElement;
+  assert.equal(create().disabled, true, "the password is required");
+  fireEvent.change(screen.getByLabelText("Your password, to confirm"), { target: { value: "correct horse battery" } });
+  await settle();
+  fireEvent.click(create());
+  await settle(6);
+  assert.deepEqual(sent, { name: "Claude Code", access: "look", credential: { password: "correct horse battery" } });
+  const text = document.body.textContent ?? "";
+  assert.ok(text.includes(TOKEN), "the key is shown");
+  assert.ok(text.includes(`claude mcp add trading-scene -e TRADING_SCENE_TOKEN_FILE="$HOME/.trading-scene/mcp-token" -e TRADING_SCENE_URL=http://127.0.0.1:4000 -- npm --silent --prefix "/work/platform/backend" run mcp`));
+  assert.ok(text.includes("codex mcp add trading-scene --env"));
+  assert.ok(text.includes("[mcp_servers.trading-scene]"));
+  assert.ok(text.includes("after you reload the page"));
+  fireEvent.click(screen.getByRole("button", { name: "Done — I saved the key" }));
+  await settle(3);
+  assert.ok(!(document.body.textContent ?? "").includes(TOKEN), "and then never again");
+  assert.match(document.body.textContent ?? "", /Look only · created/);
+  assert.equal(window.localStorage.length === 0 || !JSON.stringify({ ...window.localStorage }).includes(TOKEN), true);
+});
+
+test("revoke asks once more, then removes the connection", async () => {
+  me();
+  let list: unknown[] = [{ ...CONNECTION, status: "ended" }];
+  let revoked = "";
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: list }));
+  server.routes.set(`DELETE /api/auth/ai-connections/${CONNECTION.id}`, () => { revoked = CONNECTION.id; list = []; return { ok: true }; });
+  await open();
+  assert.match(document.body.textContent ?? "", /Disconnected — you signed out everywhere/);
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Revoke now" }));
+  await settle(5);
+  assert.equal(revoked, CONNECTION.id);
+  assert.match(document.body.textContent ?? "", /No apps are connected\./);
+});
