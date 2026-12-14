@@ -19,6 +19,7 @@ import type { Trade } from "@/lib/types";
 import { resolutionMs, type Resolution } from "@/lib/resolution";
 import { legacyBinanceSpotTicker } from "@/lib/instrument";
 import { isAbortError } from "@/lib/requestGuard";
+import { datasetKey } from "@/lib/liveDataset";
 
 export type PineParams = Record<string, number | string | boolean>;
 
@@ -534,6 +535,10 @@ export async function runIndicator(
         overlays: [], decorations: [], barColors: [], markers: [], drawings: NO_DRAWINGS, trades: [],
       };
     }
+    const output = toChartOutput(ind.key, r, ind.params);
+    // What these numbers describe, so the chart can refuse to draw them on
+    // any other bars (CHART-01, the dataset gate).
+    const dataset = datasetKey({ symbol: ctx.symbol, interval: ctx.timeframe });
     return {
       ...ind,
       loading: false,
@@ -545,7 +550,8 @@ export async function runIndicator(
       precision: r.meta.precision,
       inputs: r.meta.inputs,
       warnings: r.meta.warnings ?? [],
-      ...toChartOutput(ind.key, r, ind.params),
+      ...output,
+      overlays: output.overlays.map((overlay) => ({ ...overlay, dataset })),
     };
   } catch (e) {
     if (isAbortError(e)) throw e;

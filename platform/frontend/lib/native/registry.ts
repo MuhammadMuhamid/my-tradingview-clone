@@ -389,6 +389,15 @@ export interface NativeStudyDef {
    */
   acceptsStudySource?: boolean;
 
+  /**
+   * CHART-01: `"exclude"` for a study whose plots are LEVELS — prices to read
+   * against the bars, not a series that moves with them. Its lines then never
+   * join the price scale's auto-fit (and on a Percent / Indexed scale they are
+   * drawn in the candles' own coordinates), so a level far from the bars on
+   * screen cannot squash the candles into a thin band. Absent means include.
+   */
+  autoscale?: "exclude";
+
   compute: (input: NativeComputeInput) => NativeComputeOutput;
 }
 

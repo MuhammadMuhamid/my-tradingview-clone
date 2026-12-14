@@ -1921,10 +1921,27 @@ export class PineInterpreter {
        * chart-timeframe data there would produce plausible, wrong numbers.
        */
       case "request.security": case "request.security_lower_tf": {
-        const [, tf, expr, gaps, lookahead] = this.args(
+        const [sym, tf, expr, gaps, lookahead] = this.args(
           e,
           ["symbol", "timeframe", "expression", "gaps", "lookahead"]
         );
+        /*
+         * X-20: the symbol is not ignored. Every feed this engine is handed is
+         * the chart's own instrument, so a request for ANOTHER symbol used to
+         * be evaluated on the chart's bars and returned plausible, wrong
+         * numbers. Until other symbols can be loaded, it is a script error.
+         * The declaration pass has no symbol to compare against (and must
+         * still compile the script), so it is checked when bars are real.
+         */
+        if (!this.declaring && this.bars.symbol !== "") {
+          const asked = S(sym, "").trim();
+          if (!sameSymbol(asked, this.bars.symbol)) {
+            throw new PineRuntimeError(
+              `This script asks for data from another symbol (${asked}), which is not supported yet.`,
+              line
+            );
+          }
+        }
         const want = S(tf, "").trim();
         const own = this.bars.interval;
         /*
@@ -2714,6 +2731,31 @@ const POINT_NEW_PARAMS: Record<string, string[]> = {
   label: ["point", "text", "xloc", "yloc", "color", "style", "textcolor", "size",
     "textalign", "tooltip"],
 };
+
+/**
+ * Whether a `request.security` symbol names the chart's own instrument.
+ *
+ * Accepts the spellings a script uses for the chart itself: the bare ticker,
+ * `syminfo.tickerid` / `syminfo.ticker` (which read as the chart's ticker
+ * here), and the `BINANCE:` prefix — the store every run reads from. Any
+ * other exchange prefix is another instrument even with the same ticker, so it
+ * is NOT the chart's: `COINBASE:BTCUSDT` would be priced by different trades.
+ * An empty symbol is the chart's own (no other symbol was named).
+ */
+export function sameSymbol(asked: string, chart: string): boolean {
+  const norm = (raw: string): { exchange: string | null; ticker: string } => {
+    const text = raw.trim().toUpperCase();
+    const at = text.lastIndexOf(":");
+    return at < 0
+      ? { exchange: null, ticker: text }
+      : { exchange: text.slice(0, at), ticker: text.slice(at + 1) };
+  };
+  const want = norm(asked);
+  if (want.ticker === "") return true;
+  const own = norm(chart);
+  if (want.exchange !== null && want.exchange !== (own.exchange ?? "BINANCE")) return false;
+  return want.ticker === own.ticker;
+}
 
 function memberPath(e: Expr): string | null {
   if (e.k === "ident") return e.name;
