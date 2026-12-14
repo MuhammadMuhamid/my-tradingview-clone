@@ -5,11 +5,20 @@ import { config } from "../src/config";
 import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
 import { traditionalExecutionRoutes } from "../src/api/routes/traditionalExecution";
 import { canonicalInstrumentId, effectiveListingStatus, normalizeCanonicalInstrumentId } from "../src/market/model";
-import { ibkrFuturesPaperAdapter, oandaFxPracticeAdapter } from "../src/market/officialTraditionalAdapters";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  createIbkrFuturesPaperAdapter, ibkrFuturesPaperAdapter, oandaFxPracticeAdapter, type FutureSpec,
+} from "../src/market/officialTraditionalAdapters";
 import { ProviderRegistry } from "../src/market/registry";
 import { assertTraditionalResearchSemantics, buildContinuousSeries, cmeGlobexSessionOpen,
   fxSideAwareFill, normalizeFxQuote, oandaFxSessionOpen } from "../src/market/traditionalMarkets";
 import type { Candle } from "../src/types/market";
+
+/** Contracts a futures provider would supply; production ships none (X-08). */
+const CONTRACTS = (JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ibkrFuturesContracts.fixture.json"), "utf8")) as
+  { contracts: FutureSpec[] }).contracts;
+const IBKR_FIXTURE = createIbkrFuturesPaperAdapter(CONTRACTS);
 
 const EURUSD = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
 const CLX = "instrument:v1:NYMEX:future:CL:USD:USD:dated-20261020";
@@ -17,7 +26,7 @@ const CLC = "instrument:v1:NYMEX:continuous_future:CL:USD:USD:continuous-cl-fron
 const SPX = "instrument:v1:CBOE_INDEX:index:SPX:USD:USD:cash";
 
 test("official OANDA/IBKR catalogs preserve FX, contract, continuous and reference identities", async () => {
-  const fx = await oandaFxPracticeAdapter.catalog.list(); const rows = await ibkrFuturesPaperAdapter.catalog.list();
+  const fx = await oandaFxPracticeAdapter.catalog.list(); const rows = await IBKR_FIXTURE.catalog.list();
   assert.equal(fx[0]!.identity.canonicalId, EURUSD); assert.equal(fx[0]!.prices.last.support, "unsupported");
   assert.equal(fx[0]!.fx?.marketStructure, "otc_provider_quote"); assert.equal(fx[0]!.fx?.defaultPriceBasis, "mid");
   assert.equal(rows.some((row) => row.identity.canonicalId === CLX), true);
@@ -84,7 +93,7 @@ test("continuous futures roll and adjustment are explicit and reproducible", () 
 
 test("chart/backtest semantics require FX basis and registered continuous roll method", async () => {
   const fx = (await oandaFxPracticeAdapter.catalog.list())[0]!;
-  const continuous = (await ibkrFuturesPaperAdapter.catalog.list()).find((row) => row.identity.canonicalId === CLC)!;
+  const continuous = (await IBKR_FIXTURE.catalog.list()).find((row) => row.identity.canonicalId === CLC)!;
   assert.throws(() => assertTraditionalResearchSemantics(fx, { purpose: "backtest" }), /must state bid, ask, or mid/);
   assert.doesNotThrow(() => assertTraditionalResearchSemantics(fx, { purpose: "backtest", priceBasis: "mid" }));
   assert.throws(() => assertTraditionalResearchSemantics(fx, { purpose: "execution", priceBasis: "mid" }), /cannot fill at mid/);
@@ -95,13 +104,13 @@ test("chart/backtest semantics require FX basis and registered continuous roll m
 });
 
 test("expired futures are economically delisted even when provider status is stale", async () => {
-  const ng = (await ibkrFuturesPaperAdapter.catalog.list()).find((row) => row.futures?.contractCode === "NGV26")!;
+  const ng = (await IBKR_FIXTURE.catalog.list()).find((row) => row.futures?.contractCode === "NGV26")!;
   assert.equal(effectiveListingStatus(ng, Date.parse("2026-09-28T23:59:59Z")), "active");
   assert.equal(effectiveListingStatus(ng, Date.parse("2026-09-29T00:00:00Z")), "delisted");
 });
 
 test("unified search exposes clear feed/type metadata and isolates one provider failure", async () => {
-  const registry = new ProviderRegistry(); registry.register(oandaFxPracticeAdapter); registry.register(ibkrFuturesPaperAdapter);
+  const registry = new ProviderRegistry(); registry.register(oandaFxPracticeAdapter); registry.register(IBKR_FIXTURE);
   registry.register({ ...oandaFxPracticeAdapter, id: "broken-fx", catalog: { ...oandaFxPracticeAdapter.catalog,
     list: async () => { throw new Error("fixture outage"); } } });
   const app = Fastify(); await app.register(marketCatalogRoutesFor(registry)); await app.ready();
@@ -127,7 +136,7 @@ const baseOrder = { deploymentId: pending.deploymentId, dedupeKey: pending.dedup
 
 test("Platform-to-Bot paper boundary derives futures truth and rejects invalid instruments/sessions pre-Bot", async () => {
   const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
-  const registry = new ProviderRegistry(); registry.register(ibkrFuturesPaperAdapter); let calls = 0; const sent: Record<string, unknown>[] = [];
+  const registry = new ProviderRegistry(); registry.register(IBKR_FIXTURE); let calls = 0; const sent: Record<string, unknown>[] = [];
   const make = async (clock: string) => { const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, {
     registry, now: () => Date.parse(clock), shariah: { readMode: async () => "off" },
     claimIntent: async () => ({ claimed: true, intent: pending }),

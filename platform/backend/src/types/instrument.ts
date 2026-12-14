@@ -40,8 +40,10 @@
  * It is a different venue with a different listing set, different filters and
  * a different feed. Treating it as an alias — or as a "host variant" of the
  * same venue — would silently price one exchange's instrument from another's
- * tape. It is therefore an UNREGISTERED venue here: parseable as a name,
- * refused as a target, and left as a deliberate future decision.
+ * tape. It is therefore an UNREGISTERED venue in this legacy store:
+ * parseable as a name, refused as a target. The canonical market registry
+ * carries it as its own venue under the same token (`instrument:v1:BINANCE_US:…`,
+ * provider `binanceus-spot`, `market/officialSpotAdapters`), never as Binance.
  */
 
 /** The one venue this installation has a feed for. */

@@ -20,10 +20,11 @@
  *
  * ── Binance.US ─────────────────────────────────────────────────────────────
  *
- * Absent, deliberately. It is a different venue (see `types/instrument`), not
- * a host variant of this one, and it is not registered.
+ * Absent from this profile, deliberately. It is a different venue (see
+ * `types/instrument`), not a host variant of this one; it has its own
+ * read-only market-data provider, `binanceus-spot`, with distinct ids.
  */
-import { BINANCE_MARKET_DATA_HOSTS, DEFAULT_BINANCE_MARKET_DATA_BASE_URL } from "../config";
+import { BINANCE_MARKET_DATA_HOSTS, DEFAULT_BINANCE_MARKET_DATA_BASE_URL, config } from "../config";
 import { CRYPTO_SPOT, DEFAULT_VENUE, type AssetClass } from "../types/instrument";
 
 export interface ProviderProfile {
@@ -36,19 +37,20 @@ export interface ProviderProfile {
   /** Default REST origin when nothing is configured. */
   restPrimary: string;
   /**
-   * Public market-data-only origins that serve the identical REST surface.
-   * Present so an operator can be shown the supported escape hatch rather than
-   * inventing one; selection remains `BINANCE_MARKET_DATA_BASE_URL`'s job.
+   * Public market-data-only origins that serve the identical REST surface,
+   * under the same Terms and location eligibility. Selection is only ever an
+   * explicit `BINANCE_MARKET_DATA_BASE_URL` choice where Binance is
+   * permitted; never an automatic fallback after a 451/403.
    */
   restAlternates: readonly string[];
   /** Every host the REST allowlist accepts. A value outside it fails at boot. */
   restAllowedHosts: readonly string[];
 
   /**
-   * Websocket origins the BROWSER tries, in order. The first is Binance's
-   * public market-data mirror, which answers on networks where the main stream
-   * host is fenced; the fallback is the main host. Mirrored here so the
-   * profile is complete, and asserted against the browser's own list by test.
+   * Websocket origins this installation advertises for Binance Spot, from
+   * `binanceStreamOriginsFor` (the operator's explicit host choice; official
+   * by default). The browser consumes the server-provided origins rather than
+   * its own list (LIVE-01); a test asserts each is one the browser allows.
    */
   streamOrigins: readonly string[];
 
@@ -61,17 +63,21 @@ export interface ProviderProfile {
 }
 
 /**
- * The browser's stream origins.
+ * The Binance Spot stream origin this installation advertises.
  *
- * Duplicated rather than imported because the backend does not import browser
- * modules and vice versa; `tests/instrumentIdentity.test.ts` reads the
- * browser's own list and asserts the two are identical, in order, so the
- * duplication cannot drift silently.
+ * Follows the operator's explicit REST host choice: the official stream host
+ * by default; `data-stream.binance.vision` only when
+ * `BINANCE_MARKET_DATA_BASE_URL` is deliberately set to
+ * `data-api.binance.vision` — Binance's documented equivalent public host,
+ * under the same Terms and location eligibility (DATA-03). One origin: there
+ * is no second host to fall back to after a refusal.
  */
-export const BINANCE_STREAM_ORIGINS: readonly string[] = [
-  "wss://data-stream.binance.vision",
-  "wss://stream.binance.com:9443",
-];
+export function binanceStreamOriginsFor(restBaseUrl: string): readonly string[] {
+  return new URL(restBaseUrl).hostname === "data-api.binance.vision"
+    ? ["wss://data-stream.binance.vision"] : ["wss://stream.binance.com:9443"];
+}
+
+export const BINANCE_STREAM_ORIGINS: readonly string[] = binanceStreamOriginsFor(config.binanceMarketDataBaseUrl);
 
 export const BINANCE_SPOT_PROFILE: ProviderProfile = Object.freeze({
   id: "binance-spot",
@@ -88,10 +94,13 @@ export const BINANCE_SPOT_PROFILE: ProviderProfile = Object.freeze({
   notes: Object.freeze([
     "Public endpoints only: no credential is ever attached, and no account or " +
       "order endpoint is reachable through this profile.",
-    "api.binance.com answers HTTP 451 from some regions; data-api.binance.vision " +
-      "serves the identical public market-data surface and is the supported " +
-      "alternative. Selecting it is a deployment decision, not a runtime bypass.",
-    "Binance.US is a separate venue and is not registered — see types/instrument.",
+    "api.binance.com answers HTTP 451 where Binance's Terms restrict the location " +
+      "(for example the United States). data-api.binance.vision is under the same " +
+      "Terms and eligibility, so it is not an alternative there: a 451 stops and is " +
+      "reported as \"Binance is not available from this location\". Selecting the " +
+      "vision host is an explicit deployment choice where Binance is permitted.",
+    "Binance.US is a separate venue with its own provider (market/officialSpotAdapters, " +
+      "binanceus-spot); it is never a host variant of, or fallback for, this profile.",
   ]),
 }) as ProviderProfile;
 

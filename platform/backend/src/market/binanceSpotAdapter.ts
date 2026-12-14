@@ -9,6 +9,41 @@ import {
   supported, unsupported, unknownNumber, type CanonicalInstrument, type PrecisionRules,
 } from "./model";
 import type { MarketDataProviderAdapter, TickerObservation } from "./provider";
+import { ProviderUnavailableError } from "./retry";
+
+/**
+ * `data/binanceRest` reports a refused request as `Binance <status>: <body>`.
+ * A 451 (or the 403 Binance's edge also uses) is the location refusal: say it
+ * as the typed reason. The transport and its host selection are unchanged —
+ * nothing here retries or tries another host.
+ */
+export function typedBinanceRefusal<T>(operation: Promise<T>): Promise<T> {
+  return operation.then((value) => { lastRefusalAt = null; return value; }, (error: unknown) => {
+    if (error instanceof Error && /^Binance (451|403)\b/.test(error.message)) {
+      lastRefusalAt = Date.now();
+      throw new ProviderUnavailableError(BINANCE_RESTRICTED_REASON, "restricted_location");
+    }
+    throw error;
+  });
+}
+
+export const BINANCE_RESTRICTED_REASON = "Binance is not available from this location";
+/** How long an observed Binance Spot refusal is believed without a new answer. */
+export const BINANCE_SPOT_REFUSAL_MEMORY_MS = 10 * 60_000;
+let lastRefusalAt: number | null = null;
+
+/**
+ * The reason the last Binance Spot answer was a location refusal, while it
+ * is recent and no request has succeeded since; otherwise null. Lets a route
+ * that only reads the local candle store (`/api/symbols/:symbol/candles`)
+ * say WHY it holds nothing, without asking Binance again.
+ */
+export function binanceSpotRefusal(now = Date.now()): string | null {
+  return lastRefusalAt !== null && now - lastRefusalAt < BINANCE_SPOT_REFUSAL_MEMORY_MS ? BINANCE_RESTRICTED_REASON : null;
+}
+
+/** Test seam: forget any observed refusal. */
+export function resetBinanceSpotRefusal(): void { lastRefusalAt = null; }
 
 export interface BinanceSpotAdapterDependencies {
   listSymbols(): Promise<ExchangeSymbol[]>;
@@ -127,10 +162,10 @@ export function createBinanceSpotAdapter(deps: BinanceSpotAdapterDependencies): 
     },
     catalog: {
       availability: supported(),
-      list: async () => (await deps.listSymbols()).flatMap((row) => {
+      list: async () => (await typedBinanceRefusal(deps.listSymbols())).flatMap((row) => {
         const item = canonicalIfValid(row); return item ? [item] : [];
       }),
-      metadata: async (symbols) => (await deps.metadata([...symbols])).flatMap((row) => {
+      metadata: async (symbols) => (await typedBinanceRefusal(deps.metadata([...symbols]))).flatMap((row) => {
         const item = canonicalIfValid(row, {
         priceTick: knownNumber(row.priceTick, "PRICE_FILTER missing"),
         quantityLot: knownNumber(row.qtyStep, "LOT_SIZE missing"),
@@ -154,13 +189,13 @@ export function createBinanceSpotAdapter(deps: BinanceSpotAdapterDependencies): 
         protocol: "url_subscription", topic: "{symbol}@kline_{interval}" },
       // `fetchKlines` drops the still-forming kline (see `klinePages`).
       closedBarsOnly: true,
-      fetch: (symbol, interval, startMs, endMs, signal) => deps.candles(symbol, interval, startMs, endMs, signal),
+      fetch: (symbol, interval, startMs, endMs, signal) => typedBinanceRefusal(deps.candles(symbol, interval, startMs, endMs, signal)),
     },
     ticker: {
       availability: supported(),
       prices: canonical({ symbol: "BTCUSDT", baseAsset: "BTC", quoteAsset: "USDT", status: "TRADING" }).prices,
       fetch: async (symbols): Promise<TickerObservation[]> => {
-        const [rows, metadata] = await Promise.all([deps.tickers(symbols), deps.metadata([...symbols])]);
+        const [rows, metadata] = await typedBinanceRefusal(Promise.all([deps.tickers(symbols), deps.metadata([...symbols])]));
         const canonicalBySymbol = new Map(metadata.flatMap((row) => {
           const item = canonicalIfValid(row);
           return item ? [[row.symbol, item.identity.canonicalId] as const] : [];

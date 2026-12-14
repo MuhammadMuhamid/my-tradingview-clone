@@ -15,9 +15,9 @@ import {
   resolveInstrument, sameInstrument, splitInstrumentId, storedSymbol,
   tryResolveInstrument, VENUES,
 } from "../src/types/instrument";
-import { BINANCE_SPOT_PROFILE, providerProfileFor, PROVIDER_PROFILES } from "../src/data/providerProfile";
+import { BINANCE_SPOT_PROFILE, binanceStreamOriginsFor, providerProfileFor, PROVIDER_PROFILES } from "../src/data/providerProfile";
 import { marketData, marketDataFor } from "../src/data/marketData";
-import { BINANCE_MARKET_DATA_HOSTS } from "../src/config";
+import { BINANCE_MARKET_DATA_HOSTS, config } from "../src/config";
 import { requiredMigrationFiles } from "../src/db/migrate";
 
 // ── bare stays canonical ────────────────────────────────────────────────────
@@ -99,18 +99,19 @@ test("the provider profile adds no endpoint the allowlist did not already permit
   assert.equal(providerProfileFor("BINANCE_US"), null);
 });
 
-test("the browser's stream origins and the profile's are the same list", () => {
+test("the advertised stream origin follows the configured host and the browser allows it", () => {
+  // MARKET-01 host rule (DATA-03): official by default; the vision host only
+  // as the operator's explicit equivalent choice; never a second host to try.
+  assert.deepEqual([...binanceStreamOriginsFor("https://api.binance.com")], ["wss://stream.binance.com:9443"]);
+  assert.deepEqual([...binanceStreamOriginsFor("https://api3.binance.com")], ["wss://stream.binance.com:9443"]);
+  assert.deepEqual([...binanceStreamOriginsFor("https://data-api.binance.vision")], ["wss://data-stream.binance.vision"]);
+  assert.deepEqual([...BINANCE_SPOT_PROFILE.streamOrigins], [...binanceStreamOriginsFor(config.binanceMarketDataBaseUrl)]);
   const browser = fs.readFileSync(
     path.join(__dirname, "..", "..", "frontend", "lib", "marketStream.ts"), "utf8");
   const block = browser.slice(browser.indexOf("MARKET_STREAM_ORIGINS"));
   for (const origin of BINANCE_SPOT_PROFILE.streamOrigins) {
-    assert.ok(block.includes(origin),
-      `${origin} is in the profile but not in the browser's origin list`);
+    assert.ok(block.includes(origin), `${origin} is advertised but not an origin the browser knows`);
   }
-  const declared = [...block.slice(0, block.indexOf("];")).matchAll(/"(wss:\/\/[^"]+)"/g)]
-    .map((m) => m[1]);
-  assert.deepEqual(declared, [...BINANCE_SPOT_PROFILE.streamOrigins],
-    "the two lists must not drift; the profile mirrors the browser's, in order");
 });
 
 // ── the facade is a seam, not a second implementation ──────────────────────

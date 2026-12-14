@@ -1,6 +1,7 @@
 import { INTERVAL_MS, type Candle, type Interval } from "../types/market";
 import type { NormalizedSpotTicker } from "./officialSpotAdapters";
 import { ProviderHttpError, withProviderRetry } from "./retry";
+import { BINANCE_STREAM_ORIGINS } from "../data/providerProfile";
 
 export type SpotStreamKind = "ticker" | "candle";
 
@@ -41,7 +42,8 @@ export function spotStreamRequest(providerId: string, kind: SpotStreamKind,
     case "binance-spot": {
       const stream = kind === "ticker" ? `${symbol.toLowerCase()}@miniTicker`
         : `${symbol.toLowerCase()}@kline_${interval}`;
-      return { origins: ["wss://data-stream.binance.vision", "wss://stream.binance.com:9443"], path: `/ws/${stream}`,
+      // One origin, from the operator's host choice; never a mirror to fall back to (MARKET-01).
+      return { origins: [...BINANCE_STREAM_ORIGINS], path: `/ws/${stream}`,
         subscribeMessage: null, requiresBootstrapToken: false };
     }
     case "coinbase-spot":

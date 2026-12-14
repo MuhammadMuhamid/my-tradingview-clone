@@ -10,7 +10,7 @@ import { cleanSymbols } from "../src/api/routes/watchlists";
 import { createBinanceSpotAdapter } from "../src/market/binanceSpotAdapter";
 import { canonicalizeLegacySpotSymbol } from "../src/market/model";
 import { ProviderRegistry } from "../src/market/registry";
-import { ibkrFuturesPaperAdapter, oandaFxPracticeAdapter } from "../src/market/officialTraditionalAdapters";
+import { createIbkrFuturesPaperAdapter, oandaFxPracticeAdapter, type FutureSpec } from "../src/market/officialTraditionalAdapters";
 import { SCREENER_FIELDS, screenerFieldsFor } from "../src/market/workstation";
 
 const BTC = "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot";
@@ -50,7 +50,10 @@ test("Screener field contracts do not leak category-specific semantics", async (
   assert.deepEqual(screenerFieldsFor(fx).map((field) => field.id),
     ["listing_status", "session", "feed", "bid", "ask", "mid"],
     "OTC FX must not imply a consolidated last trade");
-  const futures = await ibkrFuturesPaperAdapter.catalog.list();
+  // Contract specs a provider would supply (fixture); production ships none.
+  const contracts = (JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ibkrFuturesContracts.fixture.json"),
+    "utf8")) as { contracts: FutureSpec[] }).contracts;
+  const futures = await createIbkrFuturesPaperAdapter(contracts).catalog.list();
   const dated = futures.find((item) => item.identity.series.kind === "dated")!;
   assert.equal(screenerFieldsFor(dated).some((field) => field.id === "expiry"), true);
   assert.equal(screenerFieldsFor(dated).some((field) => field.id === "roll"), false);

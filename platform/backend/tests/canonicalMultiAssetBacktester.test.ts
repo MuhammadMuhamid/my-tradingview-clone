@@ -262,7 +262,7 @@ test("FX uses ask/bid spread, provider week boundaries, and explicit rollover ev
     fx: { baseCurrency: "EUR", quoteCurrency: "USD", marketStructure: "otc_provider_quote", defaultPriceBasis: "mid",
       supportedPriceBases: ["bid", "ask", "mid"], pipSize: 0.0001,
       rollover: { capability: "provider_dependent", boundaryTime: "17:00", timezone: "America/New_York" },
-      feed: { status: "fixture_only", label: "fixture", delaySeconds: null } },
+      feed: { status: "not_available", label: "fixture", delaySeconds: null } },
   });
   const bars = [bar(t, 1.1, { bidOpen: 1.099, askOpen: 1.101 }),
     bar(t + MINUTE, 1.1, { bidOpen: 1.099, askOpen: 1.101 }),
@@ -307,7 +307,7 @@ test("traditional futures roll specific contracts and retain continuous signal-s
     futures: { exchange: "CME", root: "ES", contractCode: code, monthCode: code.at(-3) ?? null, contractMonth: expiry.slice(0, 7),
       expiry, firstTradeDate: null, lastTradeDate: expiry, firstNoticeDate: null, lastDeliveryDate: expiry,
       multiplier: 50, tickSize: 0.25, tickValue: 12.5, settlementCurrency: "USD", overnightSession: true,
-      openInterest: supported(), chainPosition: "front", feed: { status: "fixture_only", label: "fixture", delaySeconds: null } },
+      openInterest: supported(), chainPosition: "front", feed: { status: "not_available", label: "fixture", delaySeconds: null } },
   });
   const front = future("ESH27", "2027-03-19"); const next = future("ESM27", "2027-06-18");
   const value = input(front, [bar(t, 4_990), bar(t + MINUTE, 5_000), bar(t + 2 * MINUTE, 5_020)], method({

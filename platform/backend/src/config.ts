@@ -108,11 +108,13 @@ export function parseAuthEnabled(raw: string | null | undefined): boolean {
  * The official Binance public Spot market-data hosts.
  *
  * `api.binance.com` and its `api1`–`api4` / `api-gcp` siblings are the normal
- * authority. `data-api.binance.vision` is Binance's public market-data-only
- * mirror: it serves the identical `/api/v3/klines` and `/api/v3/exchangeInfo`
- * surfaces and exposes no account, order, or credentialed endpoint at all, so
- * it is the supported escape hatch on a machine where the main API answers
- * HTTP 451.
+ * authority. `data-api.binance.vision` is Binance's documented public
+ * market-data-only host: it serves the identical `/api/v3/klines` and
+ * `/api/v3/exchangeInfo` surfaces and exposes no account, order, or
+ * credentialed endpoint. It is under the same Binance Terms and the same
+ * location eligibility as the main API, so it is used only when an operator
+ * sets it explicitly where Binance is permitted — never as a way around an
+ * HTTP 451/403 refusal, and nothing switches to it automatically.
  *
  * This is an allowlist rather than a free-form URL because the value is the
  * destination of every outbound market-data request: a mistyped or attacker
