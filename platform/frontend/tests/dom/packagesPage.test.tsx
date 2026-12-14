@@ -130,3 +130,15 @@ test("a deposit is recorded only with the code, and a retry reuses the same key"
   assert.equal(sent[0]!.idempotencyKey, sent[1]!.idempotencyKey, "a retry of the same form is the same deposit");
   assert.equal(screen.queryByRole("dialog"), null);
 });
+
+test("X-07/X-21: the page says bookkeeping only, and a settled cohort with no trades says none were recorded", async () => {
+  account("admin");
+  fixtures();
+  server.routes.set(`GET /api/admin/cohorts/${COHORT_ID}`, () => ({
+    ...DETAIL, status: "settled", openingCapital: "500.00000000", closingValue: "500.00000000", equity: "500.00000000",
+    members: [{ ...MEMBER, capitalIn: "500.00000000", value: "500.00000000" }], trades: [],
+  }));
+  await openCohort();
+  assert.ok(body().includes("Bookkeeping only."));
+  assert.ok(body().includes("No trading was recorded for this period, so the closing value is the deposits."));
+});

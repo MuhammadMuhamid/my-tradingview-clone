@@ -4,7 +4,7 @@ export type CellKind =
   | "number" | "signed" | "int" | "category" | "bool" | "text" | "price" | "adaptive";
 
 /** Which strategy slot a column reads from. `null` = not timeframe-scoped. */
-export type Slot = "1h" | "15m" | "5m" | null;
+export type Slot = "4h" | "1h" | "15m" | "5m" | "1m" | null;
 
 export interface ColumnSpec {
   id: string;
@@ -22,8 +22,45 @@ export interface ColumnSpec {
   /** "magnitude" scales colour by size; "sign" colours by side of zero only. */
   colorMode?: "magnitude" | "sign";
   hiddenByDefault?: boolean;
+  /**
+   * Optional band within a group, toggled on its own from the group header.
+   * Used for the "Cross" bars-since columns, which double the width of RSI and
+   * MACD and are only wanted when you are hunting fresh crossovers.
+   */
+  subgroup?: string;
   accessor: (row: ScreenerRow) => unknown;
+  /**
+   * Optional label rendered before the value in the same cell.
+   *
+   * The sortable value stays numeric — sorting a "R1 +0.34" string would order
+   * by first letter, which is meaningless. The label is presentation only.
+   */
+  labelAccessor?: (row: ScreenerRow) => unknown;
+  /** Colour for the label: "pos" green, "neg" red. Used by MSB's Bull/Bear. */
+  labelTone?: (row: ScreenerRow) => "pos" | "neg" | null;
 }
+
+/** Read `row.pivots[anchor][field]`. */
+const pv = (anchor: string, field: string) =>
+  (row: ScreenerRow): unknown => {
+    const block = row.pivots?.[anchor];
+    if (!block || typeof block !== "object") return null;
+    return (block as Record<string, unknown>)[field] ?? null;
+  };
+
+/** Read `row.mtf[slot].msb[key][field]` — one zigzag length's MSB block. */
+const mz = (slot: Exclude<Slot, null>, key: string, field: string) =>
+  (row: ScreenerRow): unknown => {
+    const msb = row.mtf?.[slot]?.msb as Record<string, Record<string, unknown>> | undefined;
+    return msb?.[key]?.[field] ?? null;
+  };
+
+/** The three MSB columns: timeframe and zigzag length. */
+const MSB_COLUMNS: [Exclude<Slot, null>, number][] = [
+  ["15m", 15],
+  ["15m", 9],
+  ["5m", 20],
+];
 
 /** Read `row.mtf[slot][indicator][field]`. */
 const m = (slot: Exclude<Slot, null>, indicator: string, field: string) =>
@@ -37,8 +74,7 @@ const ind = (row: ScreenerRow, key: IndicatorKey, field: string): unknown =>
   row.indicators[key]?.[field] ?? null;
 
 export const GROUPS = [
-  "Symbol", "Strategy", "EMA", "RSI", "MACD", "VFI", "ADX", "VWAP",
-  "Candles", "Supertrend", "S&R", "Pivots",
+  "Symbol", "Rank", "EMA", "MSB", "RSI", "MACD", "Candles", "Supertrend", "S&R", "Pivots", "BB", "Fib",
 ] as const;
 export type GroupName = (typeof GROUPS)[number];
 
@@ -52,7 +88,54 @@ export const GROUP_INDICATOR: Partial<Record<GroupName, IndicatorKey>> = {
   Candles: "candles",
 };
 
-const SLOTS = ["1h", "15m", "5m"] as const;
+/** Slots the EMA 200 column covers, coarsest first. 1m was dropped. */
+const SLOTS = ["4h", "1h", "15m", "5m"] as const;
+
+/** Slots for RSI(50) against its 50-length smoothing MA. */
+const RSI_MA_SLOTS = ["1h", "15m", "5m"] as const;
+
+/** Slots for the Bollinger Band and Auto Fib proximity columns. */
+const BAND_SLOTS = ["4h", "1h", "15m"] as const;
+
+/** Slots the S&R support/resistance distance covers. */
+const SR_SLOTS = ["4h", "1h", "15m", "5m"] as const;
+
+/** Slots the RSI(50) value covers. 1m was dropped — too noisy to read. */
+const RSI_SLOTS = ["4h", "1h", "15m", "5m"] as const;
+
+/** Slots the MACD line and its crossover read cover. */
+const MACD_SLOTS = ["4h", "1h", "15m"] as const;
+
+/** Slots the RSI-vs-its-own-EMA trend read covers. */
+const RSI_TREND_SLOTS = ["4h", "1h", "15m"] as const;
+
+/**
+ * Slots the Supertrend direction covers.
+ */
+const ST_SLOTS = ["4h", "1h", "15m", "5m"] as const;
+
+/** Name of the band holding the bars-since-cross columns. */
+export const CROSS_SUBGROUP = "Cross";
+
+/** Pivot anchor periods, with the label shown in the column header. */
+const PIVOT_ANCHORS: [string, string][] = [
+  ["Daily", "D"],
+];
+
+/**
+ * The composite-rank column, present only while criteria are selected.
+ *
+ * Kept out of COLUMNS because its value is not a property of a row — it depends
+ * on every other row in the table, and on which criteria are active. The
+ * accessor here is a placeholder; ScreenerTable substitutes one bound to the
+ * computed scores.
+ */
+export const RANK_COLUMN: ColumnSpec = {
+  id: "rank", group: "Rank", slot: null, indicator: null, header: "Rank",
+  title: "Average percentile across the columns you selected, 0–100. "
+       + "An ordering of current indicator state — not a probability, and not a forecast.",
+  kind: "number", digits: 0, accessor: () => null,
+};
 
 export const COLUMNS: ColumnSpec[] = [
   // --- Symbol (sticky) ---------------------------------------------
@@ -64,62 +147,101 @@ export const COLUMNS: ColumnSpec[] = [
     title: "Change over the last 24 hours of closed bars",
     kind: "signed", digits: 2, saturateAt: 8, accessor: (r) => r.change_24h_pct },
 
-  // --- Strategy ------------------------------------------------------
-  { id: "mtf_bias", group: "Strategy", slot: null, indicator: null, header: "Bias",
-    title: "Which side more of the checklist currently favours. Not a signal on its own.",
-    kind: "category", accessor: (r) => r.strategy?.bias ?? null },
-  { id: "mtf_setup", group: "Strategy", slot: null, indicator: null, header: "Setup",
-    title: "Every required rule on all three timeframes passes. Blank means it does not.",
-    kind: "category", accessor: (r) => r.strategy?.setup ?? null },
-  { id: "mtf_bull_pct", group: "Strategy", slot: null, indicator: null, header: "Bull %",
-    title: "Share of the 20 required conditions passing for a long, right now. "
-         + "A count of current conditions — not a probability and not a forecast.",
-    kind: "number", digits: 1, accessor: (r) => r.strategy?.bullish_pct ?? null },
-  { id: "mtf_bear_pct", group: "Strategy", slot: null, indicator: null, header: "Bear %",
-    title: "Share of the 20 required conditions passing for a short, right now. "
-         + "A count of current conditions — not a probability and not a forecast.",
-    kind: "number", digits: 1, accessor: (r) => r.strategy?.bearish_pct ?? null },
+  // --- EMA: the 200 on every slot --------------------------------------
+  // The 200 is the line the strategy actually gates on. The 21/50/100 ladder
+  // and its Stack columns were removed.
   ...SLOTS.map<ColumnSpec>((slot) => ({
-    id: `mtf_${slot}`, group: "Strategy", slot, indicator: null, header: slot,
-    title: `Required rules passing on ${slot}, for the side shown in Bias.`,
-    kind: "number", digits: 0,
-    accessor: (r) => {
-      const st = r.strategy;
-      if (!st) return null;
-      const side = st.bias === "bear" ? st.bear : st.bull;
-      return side.timeframes[slot]?.passed ?? null;
+    id: `ema_${slot}_200`, group: "EMA", slot, indicator: null,
+    header: `${slot} 200%`,
+    title: `Signed distance from the ${slot} 200 EMA, in percent. Negative = price below.`,
+    kind: "signed", digits: 2, saturateAt: 4,
+    accessor: m(slot, "ema", "dist_pct_200"),
+  })),
+
+  // --- Market Structure Break (EmreKb MSB-OB, fib factor 0.33) -----
+  // The label is the current structure and how many closed candles ago it
+  // broke: "Bull (12)" = a bullish MSB 12 candles ago. The number is how far price
+  // is from the level the *opposite* MSB is measured against, in percent:
+  // positive = still room, small = near a break, negative = price is already
+  // past the level and the break is waiting for the zigzag to confirm a swing.
+  // Sort ascending to put the nearest breaks first.
+  ...MSB_COLUMNS.map<ColumnSpec>(([slot, len]) => ({
+    id: `msb_${slot}_zz${len}`, group: "MSB", slot, indicator: null,
+    header: `${slot} zz${len}`,
+    title: `${slot} market structure, zigzag length ${len}. Label: Bull/Bear and candles `
+         + `since that MSB. Number: % distance to the opposite break level — small `
+         + `means near a break, negative means price is already past it, waiting `
+         + `for the swing to confirm.`,
+    kind: "number", digits: 2,
+    accessor: mz(slot, `zz${len}`, "dist_to_break_pct"),
+    labelAccessor: (r) => {
+      const state = mz(slot, `zz${len}`, "market")(r);
+      if (state !== "bull" && state !== "bear") return null;
+      const bars = mz(slot, `zz${len}`, "bars_since_msb")(r);
+      // Parenthesised so the candle count does not read as a second number
+      // next to the distance: "Bull (39) 3.09".
+      return `${state === "bull" ? "Bull" : "Bear"} (${typeof bars === "number" ? bars : "—"})`;
+    },
+    labelTone: (r) => {
+      const state = mz(slot, `zz${len}`, "market")(r);
+      return state === "bull" ? "pos" : state === "bear" ? "neg" : null;
     },
   })),
-
-  // --- EMA: 1h full ladder, 15m and 5m the 200 only ------------------
-  ...[21, 50, 100, 200].map<ColumnSpec>((n) => ({
-    id: `ema_1h_${n}`, group: "EMA", slot: "1h", indicator: null,
-    header: `1h ${n}%`,
-    title: `Signed distance from the 1h ${n} EMA, in percent. Negative = price below.`,
-    kind: "signed", digits: 2, saturateAt: 6,
-    accessor: m("1h", "ema", `dist_pct_${n}`),
+  ...MSB_COLUMNS.map<ColumnSpec>(([slot, len]) => ({
+    id: `msb_state_${slot}_zz${len}`, group: "MSB", slot, indicator: null,
+    header: `${slot} zz${len} St`, title: `${slot} zz${len} market structure.`,
+    kind: "category", hiddenByDefault: true,
+    accessor: mz(slot, `zz${len}`, "market"),
   })),
-  { id: "ema_1h_stack", group: "EMA", slot: "1h", indicator: null, header: "1h Stack",
-    title: "bull = 21>50>100>200, bear = the reverse, mixed = neither",
-    kind: "category", accessor: m("1h", "ema", "stack") },
-  { id: "ema_15m_200", group: "EMA", slot: "15m", indicator: null, header: "15m 200%",
-    title: "Signed distance from the 15m 200 EMA, in percent.",
-    kind: "signed", digits: 2, saturateAt: 4, accessor: m("15m", "ema", "dist_pct_200") },
-  { id: "ema_15m_stack", group: "EMA", slot: "15m", indicator: null, header: "15m Stack",
-    kind: "category", accessor: m("15m", "ema", "stack") },
-  { id: "ema_5m_200", group: "EMA", slot: "5m", indicator: null, header: "5m 200%",
-    title: "Signed distance from the 5m 200 EMA, in percent.",
-    kind: "signed", digits: 2, saturateAt: 3, accessor: m("5m", "ema", "dist_pct_200") },
+  ...MSB_COLUMNS.map<ColumnSpec>(([slot, len]) => ({
+    id: `msb_bars_${slot}_zz${len}`, group: "MSB", slot, indicator: null,
+    header: `${slot} zz${len} bars`,
+    title: `Closed candles since the last ${slot} zz${len} market structure break.`,
+    kind: "int", hiddenByDefault: true,
+    accessor: mz(slot, `zz${len}`, "bars_since_msb"),
+  })),
 
-  // --- RSI(50) with state, per timeframe -----------------------------
-  ...SLOTS.flatMap<ColumnSpec>((slot) => [
-    { id: `rsi_${slot}`, group: "RSI", slot, indicator: null, header: `${slot} RSI`,
-      title: `RSI(50) on ${slot}. Length 50, matching the strategy — not the 14 used elsewhere.`,
-      kind: "number", digits: 1, accessor: m(slot, "rsi", "rsi") },
-    { id: `rsi_state_${slot}`, group: "RSI", slot, indicator: null, header: `${slot} St`,
-      title: "oversold <30, neutral, overbought >70",
-      kind: "category", accessor: m(slot, "rsi", "state") },
-  ]),
+  // --- RSI(50), per timeframe ---------------------------------------
+  // The state column (oversold / neutral / overbought) is gone. On RSI(50) it
+  // read "neutral" in almost every row — 30 and 70 are RSI(14) thresholds, and
+  // a 50-length RSI reaches them rarely enough that the column carried no
+  // information. The number itself is still there, and 50 is the level the
+  // strategy gates on.
+  ...RSI_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `rsi_${slot}`, group: "RSI", slot, indicator: null, header: `${slot} RSI`,
+    title: `RSI(50) on ${slot}. Length 50, matching the strategy — not the 14 used elsewhere.`,
+    kind: "number", digits: 1, accessor: m(slot, "rsi", "rsi"),
+  })),
+
+  // RSI(50) against a 50-length EMA drawn on the RSI series itself — the
+  // "Smoothing MA: EMA, MA length 50" setting on the RSI pane. The number is
+  // how many closed candles the RSI has been above its MA since it crossed up,
+  // counting the cross candle, so a cross on the latest bar reads 1. 0 means
+  // the RSI is below the MA.
+  ...RSI_MA_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `rsi_ma_${slot}`, group: "RSI", slot, indicator: null,
+    header: `${slot} vs MA`,
+    title: `Candles the ${slot} RSI(50) has been above its 50 EMA since crossing up. `
+         + `1 = crossed on the latest closed candle. 0 = RSI is below the MA.`,
+    kind: "int", accessor: m(slot, "rsi", "bars_above_ma"),
+  })),
+
+  // RSI(50) against a 21 EMA drawn on the RSI series itself — the yellow line
+  // on the pane, not an EMA of price. The Trend column was removed; the EMA21
+  // value (under More columns) and the bars since the last cross remain.
+  ...RSI_TREND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `rsi_ema_${slot}`, group: "RSI", slot, indicator: null,
+    header: `${slot} EMA21`,
+    title: `The 21 EMA of the ${slot} RSI series.`,
+    kind: "number", digits: 1, hiddenByDefault: true,
+    accessor: m(slot, "rsi", "rsi_ema"),
+  })),
+  ...RSI_TREND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `rsi_cross_${slot}`, group: "RSI", slot, indicator: null,
+    subgroup: CROSS_SUBGROUP, header: `${slot} Cross`,
+    title: `Closed bars since the ${slot} RSI last crossed its 21 EMA.`,
+    kind: "int", accessor: m(slot, "rsi", "bars_since_ema_cross"),
+  })),
 
   // --- MACD line, per timeframe --------------------------------------
   // Shown as a percent of price. The raw line is a difference of two EMAs and so
@@ -128,15 +250,15 @@ export const COLUMNS: ColumnSpec[] = [
   // anyway. Dividing by price keeps the sign and the shape and makes every coin
   // land in the same legible range. The raw value stays a click away under
   // "More columns", and is on the cell's hover text.
-  ...SLOTS.map<ColumnSpec>((slot) => ({
+  ...MACD_SLOTS.map<ColumnSpec>((slot) => ({
     id: `macd_${slot}`, group: "MACD", slot, indicator: null, header: `${slot} MACD%`,
     title: `MACD line on ${slot}, as a percent of price. Positive means the line `
          + `is above zero. Normalised so the column is readable and comparable `
          + `across coins — the raw line is in price units.`,
-    kind: "signed", digits: 3, colorMode: "sign",
+    kind: "signed", digits: 3, colorMode: "sign", hiddenByDefault: true,
     accessor: m(slot, "macd", "macd_pct"),
   })),
-  ...SLOTS.map<ColumnSpec>((slot) => ({
+  ...MACD_SLOTS.map<ColumnSpec>((slot) => ({
     id: `macd_raw_${slot}`, group: "MACD", slot, indicator: null,
     header: `${slot} raw`,
     title: `Raw MACD line on ${slot}, in price units.`,
@@ -144,32 +266,25 @@ export const COLUMNS: ColumnSpec[] = [
     accessor: m(slot, "macd", "macd"),
   })),
 
-  // --- VFI, 5m only --------------------------------------------------
-  { id: "vfi_5m", group: "VFI", slot: "5m", indicator: null, header: "5m VFI",
-    title: "VFI line on 5m. Colour shows which side of zero it is on.",
-    kind: "adaptive", colorMode: "sign", accessor: m("5m", "vfi", "vfi") },
-  { id: "vfi_5m_signal", group: "VFI", slot: "5m", indicator: null, header: "5m Sig",
-    title: "VFI signal line on 5m", kind: "adaptive", hiddenByDefault: true,
-    accessor: m("5m", "vfi", "vfima") },
+  // The 4h MACD state: bull while the MACD line is above its signal line,
+  // bear while it is below. The MACD section shows only this and the three
+  // Cross columns; the MACD% values are under "More columns".
+  { id: "macd_trend_4h", group: "MACD", slot: "4h", indicator: null,
+    header: "4h Trend",
+    title: "4h MACD: bull while the MACD line is above the signal line, bear while "
+         + "it is below. It flips on the crossover.",
+    kind: "category", accessor: m("4h", "macd", "cross_state") },
 
-  // --- ADX, 5m only --------------------------------------------------
-  { id: "adx_5m", group: "ADX", slot: "5m", indicator: null, header: "5m ADX",
-    kind: "number", digits: 1, accessor: m("5m", "adx", "adx") },
-  { id: "adx_5m_plus", group: "ADX", slot: "5m", indicator: null, header: "5m +DI",
-    kind: "number", digits: 1, accessor: m("5m", "adx", "plus_di") },
-  { id: "adx_5m_minus", group: "ADX", slot: "5m", indicator: null, header: "5m −DI",
-    kind: "number", digits: 1, accessor: m("5m", "adx", "minus_di") },
-  { id: "adx_5m_regime", group: "ADX", slot: "5m", indicator: null, header: "Regime",
-    title: "ranging <20, transitional 20–25, trending >25",
-    kind: "category", hiddenByDefault: true, accessor: m("5m", "adx", "regime") },
-
-  // --- VWAP, 5m ------------------------------------------------------
-  { id: "vwap_5m_bias", group: "VWAP", slot: "5m", indicator: null, header: "5m Bias",
-    title: "Close above the 5m session VWAP reads bullish, below reads bearish.",
-    kind: "category", accessor: m("5m", "vwap", "bias") },
-  { id: "vwap_5m_pct", group: "VWAP", slot: "5m", indicator: null, header: "5m %",
-    title: "Signed distance from the 5m session VWAP, in percent.",
-    kind: "signed", digits: 2, saturateAt: 1.5, accessor: m("5m", "vwap", "dist_pct") },
+  // "Cross" is how many closed bars ago the MACD line and its signal last
+  // swapped sides, so 0 is a cross on this bar and a large number is an old,
+  // settled trend.
+  ...MACD_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `macd_cross_${slot}`, group: "MACD", slot, indicator: null,
+    subgroup: CROSS_SUBGROUP, header: `${slot} Cross`,
+    title: `Closed bars since the ${slot} MACD line last crossed its signal `
+         + `line. 0 means it crossed on the most recent closed bar.`,
+    kind: "int", accessor: m(slot, "macd", "bars_since_cross"),
+  })),
 
   // --- Candles (unchanged; reads its own configured timeframe) -------
   { id: "candles_top", group: "Candles", slot: null, indicator: "candles", header: "Pattern",
@@ -180,7 +295,7 @@ export const COLUMNS: ColumnSpec[] = [
     kind: "category", accessor: (r) => ind(r, "candles", "net_bias") },
 
   // --- Supertrend, per timeframe -------------------------------------
-  ...SLOTS.map<ColumnSpec>((slot) => ({
+  ...ST_SLOTS.map<ColumnSpec>((slot) => ({
     id: `st_${slot}`, group: "Supertrend", slot, indicator: null, header: slot,
     title: `Supertrend direction on ${slot}.`,
     kind: "category",
@@ -189,7 +304,7 @@ export const COLUMNS: ColumnSpec[] = [
       return typeof dir === "number" ? (dir === 1 ? "bull" : "bear") : null;
     },
   })),
-  ...SLOTS.map<ColumnSpec>((slot) => ({
+  ...ST_SLOTS.map<ColumnSpec>((slot) => ({
     id: `st_bars_${slot}`, group: "Supertrend", slot, indicator: null,
     header: `${slot} bars`, title: `Bars since the ${slot} Supertrend last flipped.`,
     kind: "int", hiddenByDefault: true,
@@ -197,49 +312,133 @@ export const COLUMNS: ColumnSpec[] = [
   })),
 
   // --- S&R: distance to the support zone, per timeframe --------------
-  ...SLOTS.map<ColumnSpec>((slot) => ({
+  ...SR_SLOTS.map<ColumnSpec>((slot) => ({
     id: `sr_sup_${slot}`, group: "S&R", slot, indicator: null, header: `${slot} Sup%`,
     title: `How far price sits above the nearest ${slot} support zone, in percent. `
          + `Smaller is closer. Blank when no surviving support sits below price.`,
     kind: "number", digits: 2,
     accessor: m(slot, "sr", "dist_to_support_pct"),
   })),
-  ...SLOTS.map<ColumnSpec>((slot) => ({
+  ...SR_SLOTS.map<ColumnSpec>((slot) => ({
     id: `sr_res_${slot}`, group: "S&R", slot, indicator: null, header: `${slot} Res%`,
     title: `Distance to the nearest ${slot} resistance zone, in percent.`,
     kind: "number", digits: 2, hiddenByDefault: true,
     accessor: m(slot, "sr", "dist_to_resistance_pct"),
   })),
 
-  // --- Pivot Points Standard (Fibonacci), per timeframe --------------
-  ...SLOTS.map<ColumnSpec>((slot) => ({
-    id: `pivot_${slot}`, group: "Pivots", slot, indicator: null, header: `${slot} %`,
-    title: `Signed distance to the nearest Fibonacci pivot level on ${slot}. `
-         + `Negative means price is below it. 5m and 15m anchor to the previous day, `
-         + `1h to the previous week, following the built-in's Auto rule.`,
+  // --- Pivot Points Standard (Fibonacci), by anchor period -----------
+  // Anchored to calendar periods, not to a chart timeframe. Only the Daily set
+  // is shown; 4h and Weekly were removed.
+  ...PIVOT_ANCHORS.map<ColumnSpec>(([anchor, label]) => ({
+    id: `pivot_${anchor}`, group: "Pivots", slot: null, indicator: null,
+    header: `${label}`,
+    title: `Nearest ${label} Fibonacci pivot level and how far price sits from it, `
+         + `in percent. Positive means price is above the level. Levels come from `
+         + `the previous completed ${label} period, so they do not move during the `
+         + `current one. Sorts by distance, not by level name.`,
     kind: "signed", digits: 2, saturateAt: 2,
-    accessor: m(slot, "pivots", "nearest_dist_pct"),
+    accessor: pv(anchor, "nearest_dist_pct"),
+    labelAccessor: pv(anchor, "nearest"),
   })),
-  ...SLOTS.map<ColumnSpec>((slot) => ({
-    id: `pivot_name_${slot}`, group: "Pivots", slot, indicator: null, header: `${slot} Lvl`,
-    title: `Which Fibonacci pivot level is nearest on ${slot} (P, R1–R3, S1–S3).`,
-    kind: "text",
-    accessor: m(slot, "pivots", "nearest"),
+  ...PIVOT_ANCHORS.map<ColumnSpec>(([anchor, label]) => ({
+    id: `pivot_p_${anchor}`, group: "Pivots", slot: null, indicator: null,
+    header: `${label} →P %`,
+    title: `Distance from the ${label} central pivot (P), in percent.`,
+    kind: "signed", digits: 2, saturateAt: 3, hiddenByDefault: true,
+    accessor: (r) => {
+      const levels = r.pivots?.[anchor]?.levels as Record<string, number> | undefined;
+      const pp = levels?.P;
+      return typeof pp === "number" && r.price ? ((r.price - pp) / pp) * 100 : null;
+    },
+  })),
+
+  // --- Bollinger Bands (20, SMA, close, 2.0) -------------------------
+  // The nearer band and the signed distance from the close to it, in percent.
+  // Same sign convention as the pivots: positive means the close is above the
+  // band. So "Up −0.3" is just under the upper band, "Up +0.4" has broken
+  // through it, "Low +0.2" is just above the lower band.
+  ...BAND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `bb_${slot}`, group: "BB", slot, indicator: null, header: slot,
+    title: `Nearer ${slot} Bollinger Band (20, 2.0) and how far the close is from `
+         + `it, in percent. Positive = close above that band. Sorts by distance.`,
+    kind: "signed", digits: 2, saturateAt: 2,
+    accessor: m(slot, "bb", "nearest_dist_pct"),
+    labelAccessor: m(slot, "bb", "nearest"),
+  })),
+  ...BAND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `bb_pctb_${slot}`, group: "BB", slot, indicator: null, header: `${slot} %B`,
+    title: `${slot} %B: 0 at the lower band, 1 at the upper. Above 1 or below 0 is `
+         + `outside the bands.`,
+    kind: "number", digits: 2, hiddenByDefault: true,
+    accessor: m(slot, "bb", "pct_b"),
+  })),
+
+  // --- Auto Fib Retracement (Deviation 3, Depth 30) -------------------
+  // Levels hang off the last zigzag leg: 0 on the latest pivot, 1 on the one
+  // before. The cell shows the nearest of the seven ticked levels and the signed
+  // distance from the close to it.
+  ...BAND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `fib_${slot}`, group: "Fib", slot, indicator: null, header: slot,
+    title: `Nearest ${slot} auto-fib level (0 / 0.236 / 0.382 / 0.5 / 0.618 / 0.786 / 1) `
+         + `and how far the close is from it, in percent. Positive = close above `
+         + `the level. Sorts by distance, not by level.`,
+    kind: "signed", digits: 2, saturateAt: 2,
+    accessor: m(slot, "autofib", "nearest_dist_pct"),
+    labelAccessor: m(slot, "autofib", "nearest"),
+  })),
+  ...BAND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `fib_retr_${slot}`, group: "Fib", slot, indicator: null, header: `${slot} Retr`,
+    title: `Where the close sits on the ${slot} fib scale: 0 at the latest pivot, `
+         + `1 at the one before, 0.5 halfway back.`,
+    kind: "number", digits: 2, hiddenByDefault: true,
+    accessor: m(slot, "autofib", "retracement"),
+  })),
+  ...BAND_SLOTS.map<ColumnSpec>((slot) => ({
+    id: `fib_leg_${slot}`, group: "Fib", slot, indicator: null, header: `${slot} Leg`,
+    title: `Direction of the ${slot} leg the levels are drawn on: up ended at a `
+         + `high, down at a low.`,
+    kind: "category", hiddenByDefault: true,
+    accessor: m(slot, "autofib", "leg"),
   })),
 ];
 
+/**
+ * Groups collapsed on load.
+ *
+ * Open on load: Symbol, EMA, MSB, RSI and S&R. The rest are one click away in their own group header. A
+ * collapsed group's columns stay defined, so a sort applied to one of them keeps
+ * working while it is hidden.
+ */
+export const DEFAULT_COLLAPSED_GROUPS: string[] = [
+  "MACD", "Candles", "Supertrend", "Pivots", "BB", "Fib",
+];
+
+/**
+ * Bands collapsed on load, as `"<group>/<subgroup>"`.
+ *
+ * RSI's Cross band starts folded. MACD's starts open: with the MACD% values
+ * moved under "More columns", 4h Trend and the three Cross columns are what the
+ * MACD section is for.
+ */
+export const DEFAULT_COLLAPSED_SUBGROUPS: string[] = [
+  `RSI/${CROSS_SUBGROUP}`,
+];
+
+/** The bands present in a group, in column order. */
+export function subgroupsOf(group: string): string[] {
+  const seen: string[] = [];
+  for (const spec of COLUMNS) {
+    if (spec.group === group && spec.subgroup && !seen.includes(spec.subgroup)) {
+      seen.push(spec.subgroup);
+    }
+  }
+  return seen;
+}
+
 export const CATEGORY_OPTIONS: Record<string, string[]> = {
-  mtf_bias: ["bull", "bear", "none"],
-  mtf_setup: ["bull", "bear"],
-  ema_1h_stack: ["bull", "bear", "mixed"],
-  ema_15m_stack: ["bull", "bear", "mixed"],
-  rsi_state_1h: ["oversold", "neutral", "overbought"],
-  rsi_state_15m: ["oversold", "neutral", "overbought"],
-  rsi_state_5m: ["oversold", "neutral", "overbought"],
-  adx_5m_regime: ["ranging", "transitional", "trending"],
-  vwap_5m_bias: ["bull", "bear"],
+  ...Object.fromEntries(ST_SLOTS.map((slot) => [`st_${slot}`, ["bull", "bear"]])),
+  ...Object.fromEntries(BAND_SLOTS.map((slot) => [`fib_leg_${slot}`, ["up", "down"]])),
+  macd_trend_4h: ["bull", "bear"],
+  ...Object.fromEntries(MSB_COLUMNS.map(([slot, len]) => [`msb_state_${slot}_zz${len}`, ["bull", "bear"]])),
   candles_bias: ["bull", "bear", "none"],
-  st_1h: ["bull", "bear"],
-  st_15m: ["bull", "bear"],
-  st_5m: ["bull", "bear"],
 };

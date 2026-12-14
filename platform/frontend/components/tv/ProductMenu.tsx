@@ -72,6 +72,15 @@ import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { THEME_KEY, type ThemeName } from "@/components/ThemeToggle";
 import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
 
+/*
+ * UX-01: the trigger used to carry a native `title` listing "Screener, Trading,
+ * Alerts, Research, Operations" — to every account, including the ones the
+ * menu then correctly withheld three of those from (Fable U-03). It names
+ * itself through the shared tooltip now, and the explanation promises nothing
+ * a particular account cannot open.
+ */
+const MENU_HELP = "Your account, every page you can open, the theme and sign out.";
+
 /** The manual. Read once, and then it stops asking. */
 const HELP_HREF = "/getting-started";
 const FIRST_RUN_KEY = "ts.firstRun.v1";
@@ -321,7 +330,8 @@ export function ProductMenu(
           aria-expanded={open}
           aria-haspopup="menu"
           aria-label={`${PRODUCT_NAME} — go to another part of the application`}
-          title={`${PRODUCT_NAME} — Screener, Trading, Alerts, Research, Operations`}
+          data-tooltip="Menu"
+          data-help={MENU_HELP}
           className="tvc-control flex h-[38px] w-[52px] shrink-0 items-center justify-center text-ink"
         >
           {/*
@@ -360,7 +370,8 @@ export function ProductMenu(
           aria-expanded={open}
           aria-haspopup="menu"
           aria-label={`${PRODUCT_NAME} — go to another part of the application`}
-          title={`${PRODUCT_NAME} — Screener, Trading, Alerts, Research, Operations`}
+          data-tooltip="Menu"
+          data-help={MENU_HELP}
           className={`${buttonClass} gap-1 pl-2 pr-1.5 text-ink ${
             open ? "bg-surface-2" : "hover:bg-state-hover"
           }`}
@@ -472,7 +483,7 @@ export function ProductMenu(
               </Link>
               <Link href="/portfolio" role="menuitem" onClick={() => setOpen(false)}
                 className="tvc-menu-row text-left">
-                My portfolio
+                My packages
               </Link>
               {account.owner && (
                 <Link href="/members" role="menuitem" onClick={() => setOpen(false)}

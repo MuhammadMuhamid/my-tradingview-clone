@@ -1,0 +1,682 @@
+//@version=6
+// =====================================================================================
+// MTF MSB-OB + LIQUIDITY SWINGS                              Standalone  —  price overlay
+// -------------------------------------------------------------------------------------
+// Two published indicators in one script, each on its own timeframe.
+//
+//   Market Structure Break & Order Block:
+//     This source code is subject to the terms of the Mozilla Public License 2.0 at
+//     https://mozilla.org/MPL/2.0/
+//     © EmreKb
+//
+//   Liquidity Swings [LuxAlgo]:
+//     This work is licensed under a Attribution-NonCommercial-ShareAlike 4.0
+//     International (CC BY-NC-SA 4.0) https://creativecommons.org/licenses/by-nc-sa/4.0/
+//     © LuxAlgo
+//
+// LICENCE OF THE COMBINED WORK: the Liquidity Swings half is CC BY-NC-SA 4.0, so this
+// script as a whole is NonCommercial and ShareAlike. Keep it private / invite-only, do
+// not sell access to it, and do not publish it as original work.
+//
+// HOW THE MULTI-TIMEFRAME PART WORKS
+// Both sources are stateful and draw by bar_index, which only means something on the
+// chart's own bars. Here each one's logic runs INSIDE request.security() on its chosen
+// timeframe and hands back what it would have drawn, with every x-coordinate converted
+// to a timestamp. The drawing is then done on the chart with xloc.bar_time, so a 4H
+// order block lands on the right 15m bars. On the chart's own timeframe the result is
+// the same as the original.
+//
+// REPAINT: "Confirm HTF values on close" = true (default) hands over only CLOSED
+// higher-timeframe bars, so nothing drawn from them changes afterwards. False uses the
+// forming bar, and an MSB or a swing can then appear and vanish within that bar. On the
+// chart's own timeframe the shift is never applied. No lookahead_on anywhere.
+//
+// It is a visualisation tool. It is not a trading system and confers no edge.
+// =====================================================================================
+indicator("MTF MSB-OB + Liquidity Swings", "MTF-MSB-LQ", overlay = true,
+     max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500,
+     max_bars_back = 4900, dynamic_requests = true)
+
+// =====================================================================================
+// ENGINE
+// =====================================================================================
+const string GRP_ENG = "Engine"
+
+bool engConfirmHTF = input.bool(true, "Confirm HTF values on close", group = GRP_ENG,
+     tooltip = "ON (recommended): only CLOSED higher-timeframe bars are used, so nothing drawn from them changes afterwards.\n\nOFF: the forming higher-timeframe bar is used. MSBs and swings can then appear and disappear before it closes.")
+string engLowerTFMode = input.string("Fall back to chart timeframe", "If a timeframe is below the chart timeframe",
+     options = ["Suppress + warn", "Fall back to chart timeframe"], group = GRP_ENG)
+
+engTfSeconds(simple string tf) =>
+    timeframe.in_seconds(tf == "" ? timeframe.period : tf)
+
+engIsLower(simple string tf) =>
+    engTfSeconds(tf) < timeframe.in_seconds(timeframe.period)
+
+engResolve(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Fall back to chart timeframe" ? "" : tf
+
+engSuppressed(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Suppress + warn"
+
+var array<string> engWarnings = array.new<string>()
+
+engWarn(string moduleName, simple string tf) =>
+    if barstate.islast and engSuppressed(tf)
+        string msg = moduleName + " (" + (tf == "" ? "chart" : tf) + ")"
+        if not engWarnings.includes(msg)
+            engWarnings.push(msg)
+    engSuppressed(tf)
+
+engConfirm(simple string tf) =>
+    engConfirmHTF and engTfSeconds(engResolve(tf)) > timeframe.in_seconds(timeframe.period)
+
+// Drawing-object pool: caps how many lines / labels / boxes one feature may own, so
+// the two indicators cannot crowd each other out of the 500-per-type limits.
+type engPool
+    array<line>  lines
+    array<label> labels
+    array<box>   boxes
+    int          maxLines
+    int          maxLabels
+    int          maxBoxes
+
+engNewPool(int maxLines, int maxLabels, int maxBoxes) =>
+    engPool.new(array.new<line>(), array.new<label>(), array.new<box>(), maxLines, maxLabels, maxBoxes)
+
+method own(engPool p, line ln) =>
+    if not na(ln)
+        p.lines.push(ln)
+        while p.lines.size() > p.maxLines
+            line.delete(p.lines.shift())
+    ln
+
+method own(engPool p, label lb) =>
+    if not na(lb)
+        p.labels.push(lb)
+        while p.labels.size() > p.maxLabels
+            label.delete(p.labels.shift())
+    lb
+
+method own(engPool p, box bx) =>
+    if not na(bx)
+        p.boxes.push(bx)
+        while p.boxes.size() > p.maxBoxes
+            box.delete(p.boxes.shift())
+    bx
+
+method release(engPool p, line ln) =>
+    int i = p.lines.indexof(ln)
+    if i >= 0
+        p.lines.remove(i)
+
+method release(engPool p, box bx) =>
+    int i = p.boxes.indexof(bx)
+    if i >= 0
+        p.boxes.remove(i)
+
+method clear(engPool p) =>
+    while p.lines.size() > 0
+        line.delete(p.lines.shift())
+    while p.labels.size() > 0
+        label.delete(p.labels.shift())
+    while p.boxes.size() > 0
+        box.delete(p.boxes.shift())
+
+var label engWarnLabel = na
+int chartMs = timeframe.in_seconds(timeframe.period) * 1000
+
+// =====================================================================================
+// INDICATOR 1 — MARKET STRUCTURE BREAK & ORDER BLOCK  (© EmreKb, MPL 2.0)
+// -------------------------------------------------------------------------------------
+// Ported from Pine v5. The zigzag, the market-structure state machine, the four order
+// block searches and the box handling are all the source's own logic.
+//
+// CHANGES, each for a reason:
+//   * MSB line colour and width are now inputs (asked for). The "MSB" label text follows
+//     the line colour, as it did in the source.
+//   * Zigzag colour is an input; the source left it at the default line colour.
+//   * A broken box deletes ITSELF. The source's helper always shifted the OLDEST box out
+//     of the array, whichever box had actually been broken, so a break on a new block
+//     could delete an old, still-valid one.
+//   * The source's bearish-OB loop was missing an `else` (`if close > top` followed by a
+//     separate `if close > bottom`), so a broken bear block also fired the "in zone"
+//     alert. Here it is else-if, like the other three loops.
+//   * The source seeded its box arrays with five `na` boxes and read their tops and
+//     bottoms. Pine v6 stops on that, so the arrays here start empty.
+//   * alertcondition is kept for MSB. alert() calls for "price in zone" are kept too.
+// =====================================================================================
+const string GRP_MSB = "MSB & order blocks"
+
+bool          msbOn       = input.bool(true, "Enable MSB & order blocks", group = GRP_MSB)
+simple string msbTf       = input.timeframe("", "Timeframe", group = GRP_MSB,
+     tooltip = "Blank = chart timeframe. Set it higher to draw that timeframe's structure on this chart.")
+simple int    msbZzLen    = input.int(9, "ZigZag Length", minval = 2, group = GRP_MSB)
+bool          msbShowZz   = input.bool(true, "Show Zigzag", inline = "zz", group = GRP_MSB)
+color         msbZzCol    = input.color(color.blue, "", inline = "zz", group = GRP_MSB)
+simple float  msbFib      = input.float(0.33, "Fib Factor for breakout confirmation", minval = 0, maxval = 1, step = 0.01, group = GRP_MSB)
+string        msbTextSize = input.string(size.tiny, "Text Size", options = [size.tiny, size.small, size.normal, size.large, size.huge], group = GRP_MSB)
+bool          msbDelete   = input.bool(true, "Delete Old/Broken Boxes", group = GRP_MSB)
+
+const string GRP_MSBL = "MSB lines"
+color         msbBullCol  = input.color(color.green, "Bullish MSB", inline = "msbl", group = GRP_MSBL)
+color         msbBearCol  = input.color(color.red, "Bearish MSB", inline = "msbl", group = GRP_MSBL)
+int           msbWidth    = input.int(2, "Width", minval = 1, maxval = 4, inline = "msbl", group = GRP_MSBL)
+
+const string GRP_BUOB = "Bu-OB Display Settings"
+color buObColor  = input.color(color.new(color.green, 70), "Color", inline = "buob", group = GRP_BUOB)
+color buObBorder = input.color(color.green, "Border Color", inline = "buob", group = GRP_BUOB)
+color buObText   = input.color(color.green, "Text Color", inline = "buob", group = GRP_BUOB)
+
+const string GRP_BEOB = "Be-OB Display Settings"
+color beObColor  = input.color(color.new(color.red, 70), "Color", inline = "beob", group = GRP_BEOB)
+color beObBorder = input.color(color.red, "Border Color", inline = "beob", group = GRP_BEOB)
+color beObText   = input.color(color.red, "Text Color", inline = "beob", group = GRP_BEOB)
+
+const string GRP_BUBB = "Bu-BB & Bu-MB Display Settings"
+color buBbColor  = input.color(color.new(color.green, 70), "Color", inline = "bubb", group = GRP_BUBB)
+color buBbBorder = input.color(color.green, "Border Color", inline = "bubb", group = GRP_BUBB)
+color buBbText   = input.color(color.green, "Text Color", inline = "bubb", group = GRP_BUBB)
+
+const string GRP_BEBB = "Be-BB & Be-MB Display Settings"
+color beBbColor  = input.color(color.new(color.red, 70), "Color", inline = "bebb", group = GRP_BEBB)
+color beBbBorder = input.color(color.red, "Border Color", inline = "bebb", group = GRP_BEBB)
+color beBbText   = input.color(color.red, "Text Color", inline = "bebb", group = GRP_BEBB)
+
+// What one bar of the requested timeframe would have drawn. Every x is a timestamp.
+type msbEvt
+    int   t
+    bool  zz = false
+    int   zzX1
+    float zzY1
+    int   zzX2
+    float zzY2
+    int   mkt = 0           // 0 = no MSB on this bar, 1 = bullish, -1 = bearish
+    int   msbX1
+    int   msbX2
+    float msbY
+    int   msbLx
+    int   obX
+    float obTop
+    float obBot
+    int   bbX
+    float bbTop
+    float bbBot
+    bool  bbIsBB = false    // true = breaker block, false = mitigation block
+
+// The timestamp of a bar given by its bar_index, in whatever context this runs in.
+msbTimeAt(int idx) =>
+    int off = na(idx) ? na : bar_index - idx
+    na(off) or off < 0 ? int(na) : time[off]
+
+msbCalc(simple int zzLen, simple float fib, simple bool confirm) =>
+    var array<float> hiPx = array.new_float(5)
+    var array<int>   hiIx = array.new_int(5)
+    var array<float> loPx = array.new_float(5)
+    var array<int>   loIx = array.new_int(5)
+    var msbEvt prev = msbEvt.new()
+
+    // --- zigzag --------------------------------------------------------------------
+    bool toUp   = high >= ta.highest(zzLen)
+    bool toDown = low <= ta.lowest(zzLen)
+
+    var int trend = 1
+    trend := trend == 1 and toDown ? -1 : trend == -1 and toUp ? 1 : trend
+
+    int   upSince = ta.barssince(toUp[1])
+    float lowVal  = ta.lowest(nz(upSince > 0 ? upSince : 1, 1))
+    int   lowIdx  = bar_index - ta.barssince(lowVal == low)
+    int   dnSince = ta.barssince(toDown[1])
+    float highVal = ta.highest(nz(dnSince > 0 ? dnSince : 1, 1))
+    int   highIdx = bar_index - ta.barssince(highVal == high)
+
+    bool trendChg = nz(ta.change(trend)) != 0
+    if trendChg
+        if trend == 1
+            loPx.push(lowVal)
+            loIx.push(lowIdx)
+        if trend == -1
+            hiPx.push(highVal)
+            hiIx.push(highIdx)
+    // Only the last two of each are ever read; the source let these grow forever.
+    while hiPx.size() > 10
+        hiPx.shift()
+        hiIx.shift()
+    while loPx.size() > 10
+        loPx.shift()
+        loIx.shift()
+
+    float h0  = hiPx.get(hiPx.size() - 1)
+    int   h0i = hiIx.get(hiIx.size() - 1)
+    float h1  = hiPx.get(hiPx.size() - 2)
+    int   h1i = hiIx.get(hiIx.size() - 2)
+    float l0  = loPx.get(loPx.size() - 1)
+    int   l0i = loIx.get(loIx.size() - 1)
+    float l1  = loPx.get(loPx.size() - 2)
+    int   l1i = loIx.get(loIx.size() - 2)
+
+    msbEvt cur = msbEvt.new(time)
+    if trendChg
+        cur.zz := true
+        if trend == 1
+            cur.zzX1 := msbTimeAt(h0i)
+            cur.zzY1 := h0
+            cur.zzX2 := msbTimeAt(l0i)
+            cur.zzY2 := l0
+        else
+            cur.zzX1 := msbTimeAt(l0i)
+            cur.zzY1 := l0
+            cur.zzX2 := msbTimeAt(h0i)
+            cur.zzY2 := h0
+
+    // --- market structure ----------------------------------------------------------
+    // Reproduced line for line, including the order: the source reads ta.change(market)
+    // BEFORE reassigning market on this bar, so these two values come from the previous
+    // bar's state. Moving it would change which breaks qualify.
+    var int market = 1
+    float lastL0 = ta.valuewhen(nz(ta.change(market)) != 0, l0, 0)
+    float lastH0 = ta.valuewhen(nz(ta.change(market)) != 0, h0, 0)
+    market := lastL0 == l0 or lastH0 == h0 ? market :
+         market == 1 and l0 < l1 and l0 < l1 - math.abs(h0 - l1) * fib ? -1 :
+         market == -1 and h0 > h1 and h0 > h1 + math.abs(h1 - l0) * fib ? 1 : market
+
+    // --- order-block searches: the last opposite-coloured candle in each window ------
+    var int buObIdx = bar_index
+    int l0iLag = l0i[zzLen]
+    if not na(h1i) and not na(l0iLag)
+        for i = h1i to l0iLag
+            int k = bar_index - i
+            if k >= 0 and k <= bar_index and open[k] > close[k]
+                buObIdx := i
+
+    var int beObIdx = bar_index
+    int h0iLag = h0i[zzLen]
+    if not na(l1i) and not na(h0iLag)
+        for i = l1i to h0iLag
+            int k = bar_index - i
+            if k >= 0 and k <= bar_index and open[k] < close[k]
+                beObIdx := i
+
+    var int beBbIdx = bar_index
+    if not na(h1i) and not na(l1i)
+        for i = h1i - zzLen to l1i
+            int k = bar_index - i
+            if k >= 0 and k <= bar_index and open[k] > close[k]
+                beBbIdx := i
+
+    var int buBbIdx = bar_index
+    if not na(l1i) and not na(h1i)
+        for i = l1i - zzLen to h1i
+            int k = bar_index - i
+            if k >= 0 and k <= bar_index and open[k] < close[k]
+                buBbIdx := i
+
+    int buObSince = bar_index - buObIdx
+    int beObSince = bar_index - beObIdx
+    int beBbSince = bar_index - beBbIdx
+    int buBbSince = bar_index - buBbIdx
+
+    bool mktChg = nz(ta.change(market)) != 0
+    if mktChg
+        cur.mkt := market
+        if market == 1
+            cur.msbX1 := msbTimeAt(h1i)
+            cur.msbX2 := msbTimeAt(h0i)
+            cur.msbY  := h1
+            cur.msbLx := msbTimeAt(int(math.avg(h1i, l0i)))
+            cur.obX   := msbTimeAt(buObIdx)
+            cur.obTop := high[buObSince]
+            cur.obBot := low[buObSince]
+            cur.bbX   := msbTimeAt(buBbIdx)
+            cur.bbTop := high[buBbSince]
+            cur.bbBot := low[buBbSince]
+            cur.bbIsBB := l0 < l1
+        else
+            cur.msbX1 := msbTimeAt(l1i)
+            cur.msbX2 := msbTimeAt(l0i)
+            cur.msbY  := l1
+            cur.msbLx := msbTimeAt(int(math.avg(l1i, h0i)))
+            cur.obX   := msbTimeAt(beObIdx)
+            cur.obTop := high[beObSince]
+            cur.obBot := low[beObSince]
+            cur.bbX   := msbTimeAt(beBbIdx)
+            cur.bbTop := high[beBbSince]
+            cur.bbBot := low[beBbSince]
+            cur.bbIsBB := h0 > h1
+
+    // Confirm-on-close without the history operator on an object: hand back the
+    // record built on the PREVIOUS bar, which is by definition closed.
+    msbEvt out = prev
+    prev := cur
+    confirm ? out : cur
+
+bool msbBlk  = engWarn("MSB & order blocks", msbTf)
+bool msbLive = msbOn and not msbBlk
+
+msbEvt msbEv = request.security(syminfo.tickerid, engResolve(msbTf),
+     msbCalc(msbZzLen, msbFib, engConfirm(msbTf)),
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+var engPool msbZzPool  = engNewPool(150, 0, 0)
+var engPool msbLnPool  = engNewPool(60, 60, 0)
+
+// Every tracked block remembers which way it breaks and what its alert should say.
+type obTrack
+    box    b
+    bool   bull
+    string kind
+
+var array<obTrack> msbBoxes = array.new<obTrack>()
+const int MSB_MAX_BOXES = 120
+
+msbTrack(box b, bool bull, string kind) =>
+    if not na(b)
+        msbBoxes.push(obTrack.new(b, bull, kind))
+        while msbBoxes.size() > MSB_MAX_BOXES
+            obTrack old = msbBoxes.shift()
+            if msbDelete
+                box.delete(old.b)
+
+// Two separate dedupe keys: on a realtime bar the zigzag and the MSB can arrive on
+// different ticks of the same bar, and one key would let the first swallow the second.
+var int msbLastZzT  = na
+var int msbLastMsbT = na
+bool msbFiredNow = false
+
+if msbLive and not na(msbEv)
+    if msbEv.zz and msbShowZz and msbEv.t != nz(msbLastZzT, 0) and not na(msbEv.zzX1) and not na(msbEv.zzX2)
+        msbLastZzT := msbEv.t
+        msbZzPool.own(line.new(msbEv.zzX1, msbEv.zzY1, msbEv.zzX2, msbEv.zzY2, xloc = xloc.bar_time, color = msbZzCol))
+
+    if msbEv.mkt != 0 and msbEv.t != nz(msbLastMsbT, 0) and not na(msbEv.msbX1)
+        msbLastMsbT := msbEv.t
+        msbFiredNow := true
+        bool  bull  = msbEv.mkt == 1
+        color mCol  = bull ? msbBullCol : msbBearCol
+        int   rEdge = time + 10 * chartMs
+        msbLnPool.own(line.new(msbEv.msbX1, msbEv.msbY, msbEv.msbX2, msbEv.msbY, xloc = xloc.bar_time, color = mCol, width = msbWidth))
+        if not na(msbEv.msbLx)
+            msbLnPool.own(label.new(msbEv.msbLx, msbEv.msbY, "MSB", xloc = xloc.bar_time, color = color.new(color.black, 100),
+                 style = bull ? label.style_label_down : label.style_label_up, textcolor = mCol, size = size.small))
+        if not na(msbEv.obX)
+            box ob = box.new(msbEv.obX, msbEv.obTop, rEdge, msbEv.obBot, xloc = xloc.bar_time,
+                 bgcolor = bull ? buObColor : beObColor, border_color = bull ? buObBorder : beObBorder,
+                 text = bull ? "Bu-OB" : "Be-OB", text_color = bull ? buObText : beObText,
+                 text_halign = text.align_right, text_size = msbTextSize)
+            msbTrack(ob, bull, bull ? "BU-OB" : "BE-OB")
+        if not na(msbEv.bbX)
+            string bbTxt = bull ? (msbEv.bbIsBB ? "Bu-BB" : "Bu-MB") : (msbEv.bbIsBB ? "Be-BB" : "Be-MB")
+            box bb = box.new(msbEv.bbX, msbEv.bbTop, rEdge, msbEv.bbBot, xloc = xloc.bar_time,
+                 bgcolor = bull ? buBbColor : beBbColor, border_color = bull ? buBbBorder : beBbBorder,
+                 text = bbTxt, text_color = bull ? buBbText : beBbText,
+                 text_halign = text.align_right, text_size = msbTextSize)
+            msbTrack(bb, bull, bull ? "BU-BB" : "BE-BB")
+
+// Box handling on the CHART timeframe, so a block is broken by the candle you see.
+// Walked backwards so a removal does not skip the next block.
+if msbLive and msbBoxes.size() > 0
+    for i = msbBoxes.size() - 1 to 0
+        obTrack tr = msbBoxes.get(i)
+        float top = tr.b.get_top()
+        float bot = tr.b.get_bottom()
+        bool broken = tr.bull ? close < bot : close > top
+        bool inZone = tr.bull ? close < top : close > bot
+        if broken
+            if msbDelete
+                box.delete(tr.b)
+            msbBoxes.remove(i)
+        else if inZone
+            alert("Price in the " + tr.kind + " zone", alert.freq_once_per_bar)
+        else
+            tr.b.set_right(time + 10 * chartMs)
+
+if not msbLive and msbBoxes.size() > 0
+    for tr in msbBoxes
+        box.delete(tr.b)
+    msbBoxes.clear()
+    msbZzPool.clear()
+    msbLnPool.clear()
+
+alertcondition(msbFiredNow, "MSB", "MSB")
+
+// =====================================================================================
+// INDICATOR 2 — LIQUIDITY SWINGS [LuxAlgo]  (CC BY-NC-SA 4.0)
+// -------------------------------------------------------------------------------------
+// Ported from Pine v5. Pivot detection, the swing-area rule, the touch count and
+// volume, the filter and the level / zone / label behaviour are the source's own.
+//
+// The counting runs on the swing timeframe's bars, so "Count" means candles OF THAT
+// TIMEFRAME that traded through the area, as in the source. Zone width is drawn as that
+// many bars of that timeframe.
+//
+// INTRABAR PRECISION: when on, volume is summed from the lower-timeframe candles that
+// actually traded inside the area, instead of the whole candle's volume. That needs a
+// lower-timeframe request NESTED inside the swing-timeframe request. It is only issued
+// while the box is ticked, because a 1-minute request across a long higher-timeframe
+// history is a lot of data. The intrabar timeframe must be LOWER than the swing
+// timeframe; if it is not, the bar's own volume is used, which is exactly the source's
+// behaviour with precision off.
+// =====================================================================================
+const string GRP_LS = "Liquidity swings"
+
+bool          lsOn       = input.bool(true, "Enable liquidity swings", group = GRP_LS)
+simple string lsTf       = input.timeframe("", "Timeframe", group = GRP_LS,
+     tooltip = "Blank = chart timeframe. Set it higher to draw that timeframe's swings on this chart.")
+simple int    lsLen      = input.int(20, "Pivot Lookback", minval = 1, group = GRP_LS)
+simple string lsArea     = input.string("Full Range", "Swing Area", options = ["Wick Extremity", "Full Range"], group = GRP_LS)
+simple bool   lsPrec     = input.bool(false, "Intrabar Precision", inline = "intrabar", group = GRP_LS)
+simple string lsLtf      = input.timeframe("15", "", inline = "intrabar", group = GRP_LS)
+string        lsFilterBy = input.string("Count", "Filter Areas By", options = ["Count", "Volume"], inline = "filter", group = GRP_LS)
+float         lsFilterV  = input.float(0, "", inline = "filter", group = GRP_LS)
+
+const string GRP_LSS = "Liquidity swings style"
+bool   lsShowTop  = input.bool(true, "Swing High", inline = "top", group = GRP_LSS)
+color  lsTopCss   = input.color(color.red, "", inline = "top", group = GRP_LSS)
+color  lsTopArea  = input.color(color.new(color.red, 50), "Area", inline = "top", group = GRP_LSS)
+bool   lsShowBtm  = input.bool(true, "Swing Low", inline = "btm", group = GRP_LSS)
+color  lsBtmCss   = input.color(color.teal, "", inline = "btm", group = GRP_LSS)
+color  lsBtmArea  = input.color(color.new(color.teal, 50), "Area", inline = "btm", group = GRP_LSS)
+string lsLblSize  = input.string("Tiny", "Labels Size", options = ["Tiny", "Small", "Normal"], group = GRP_LSS)
+
+// One side's state on one bar of the swing timeframe.
+type lsSide
+    int   t
+    int   x1          // timestamp of the pivot bar
+    float top
+    float btm
+    bool  crossed = false
+    int   crossT      // timestamp of the bar that first closed through the level
+    int   count = 0
+    float vol = 0.0
+
+// One bar's lower-timeframe candles, kept so the count can look `lookback` bars back.
+type ltfBar
+    array<float> h
+    array<float> l
+    array<float> v
+
+lsCalc(simple int len, simple string areaMode, simple bool prec, simple string ltf, simple bool confirm) =>
+    var lsSide phPrev = lsSide.new()
+    var lsSide plPrev = lsSide.new()
+
+    // Lower-timeframe candles, only fetched while precision is on.
+    var array<ltfBar> ring = array.new<ltfBar>()
+    if prec
+        [ah, al, av] = request.security_lower_tf(syminfo.tickerid, ltf, [high, low, volume])
+        ring.push(ltfBar.new(ah, al, av))
+        while ring.size() > len + 1
+            ring.shift()
+    ltfBar old = prec and ring.size() == len + 1 ? ring.get(0) : na
+
+    float ph = ta.pivothigh(len, len)
+    float pl = ta.pivotlow(len, len)
+
+    var float phTop = na
+    var float phBtm = na
+    var bool  phCross = false
+    var int   phX1 = na
+    var int   phCrossT = na
+    var int   phCount = 0
+    var float phVol = 0.0
+
+    var float plTop = na
+    var float plBtm = na
+    var bool  plCross = false
+    var int   plX1 = na
+    var int   plCrossT = na
+    var int   plCount = 0
+    var float plVol = 0.0
+
+    // Counts first, against the PREVIOUS area — the source's get_counts() runs before
+    // the area is moved on a pivot bar, and resets on it.
+    bool phTouch = low[len] < phTop and high[len] > phBtm
+    bool plTouch = low[len] < plTop and high[len] > plBtm
+    float phAdd = 0.0
+    float plAdd = 0.0
+    if not na(old)
+        for [k, e] in old.v
+            phAdd += old.l.get(k) < phTop and old.h.get(k) > phBtm ? e : 0
+            plAdd += old.l.get(k) < plTop and old.h.get(k) > plBtm ? e : 0
+    else
+        phAdd := phTouch ? volume[len] : 0
+        plAdd := plTouch ? volume[len] : 0
+
+    if not na(ph)
+        phCount := 0
+        phVol := 0.0
+    else
+        phVol += phAdd
+        phCount += phTouch ? 1 : 0
+
+    if not na(pl)
+        plCount := 0
+        plVol := 0.0
+    else
+        plVol += plAdd
+        plCount += plTouch ? 1 : 0
+
+    // Then the areas themselves.
+    if not na(ph)
+        phTop := high[len]
+        phBtm := areaMode == "Wick Extremity" ? math.max(close[len], open[len]) : low[len]
+        phX1 := time[len]
+        phCross := false
+        phCrossT := na
+    else if not phCross and close > phTop
+        phCross := true
+        phCrossT := time
+
+    if not na(pl)
+        plTop := areaMode == "Wick Extremity" ? math.min(close[len], open[len]) : high[len]
+        plBtm := low[len]
+        plX1 := time[len]
+        plCross := false
+        plCrossT := na
+    else if not plCross and close < plBtm
+        plCross := true
+        plCrossT := time
+
+    lsSide phCur = lsSide.new(time, phX1, phTop, phBtm, phCross, phCrossT, phCount, phVol)
+    lsSide plCur = lsSide.new(time, plX1, plTop, plBtm, plCross, plCrossT, plCount, plVol)
+    lsSide phOut = phPrev
+    lsSide plOut = plPrev
+    phPrev := phCur
+    plPrev := plCur
+    [confirm ? phOut : phCur, confirm ? plOut : plCur]
+
+bool lsBlk  = engWarn("Liquidity swings", lsTf)
+bool lsLive = lsOn and not lsBlk
+
+// Precision only makes sense with a timeframe below the swing timeframe.
+simple bool lsPrecOk = lsPrec and timeframe.in_seconds(lsLtf) < engTfSeconds(engResolve(lsTf))
+
+[lsHi, lsLo] = request.security(syminfo.tickerid, engResolve(lsTf),
+     lsCalc(lsLen, lsArea, lsPrecOk, lsLtf, engConfirm(lsTf)),
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+int lsTfMs = engTfSeconds(engResolve(lsTf)) * 1000
+
+var engPool lsHiPool = engNewPool(100, 100, 100)
+var engPool lsLoPool = engNewPool(100, 100, 100)
+
+// Draws one side. Each call site keeps its own `var` state, so the high side and the
+// low side share this code without sharing drawings.
+lsDraw(lsSide s, bool show, bool isHigh, color lineCss, color areaCss, engPool pool) =>
+    var line  lvl = na
+    var box   zone = na
+    var label lbl = na
+    var bool  shown = false
+    var bool  wasCrossed = false
+    var int   lastX1 = na
+    // The live area box of the most recent swing, as in the source.
+    var box   area = box.new(na, na, na, na, xloc = xloc.bar_time, bgcolor = color.new(areaCss, 80), border_color = na)
+
+    string lblStyle = isHigh ? label.style_label_down : label.style_label_up
+    string lblSize  = switch lsLblSize
+        "Small"  => size.small
+        "Normal" => size.normal
+        => size.tiny
+
+    if show and lsLive and not na(s) and not na(s.x1)
+        float price  = isHigh ? s.top : s.btm
+        float target = lsFilterBy == "Count" ? s.count : s.vol
+
+        // A new swing. Settle the previous level the way the source does: drop it if it
+        // never qualified, otherwise end it here unless price already broke it.
+        if s.x1 != nz(lastX1, 0)
+            if not na(lvl)
+                if not shown
+                    pool.release(lvl)
+                    line.delete(lvl)
+                else if not wasCrossed
+                    lvl.set_x2(s.x1)
+            lvl := pool.own(line.new(s.x1, price, time, price, xloc = xloc.bar_time, color = na))
+            zone := na
+            lbl := na
+            shown := false
+            wasCrossed := false
+            lastX1 := s.x1
+            area.set_lefttop(s.x1, s.top)
+            area.set_rightbottom(s.x1, s.btm)
+
+        if target > lsFilterV and not shown
+            shown := true
+            zone := pool.own(box.new(s.x1, s.top, s.x1 + s.count * lsTfMs, s.btm, xloc = xloc.bar_time,
+                 border_color = na, bgcolor = areaCss))
+            lbl := pool.own(label.new(s.x1, price, str.tostring(s.vol, format.volume), xloc = xloc.bar_time,
+                 style = lblStyle, size = lblSize, color = #00000000, textcolor = lineCss))
+
+        if shown
+            zone.set_right(s.x1 + s.count * lsTfMs)
+            lbl.set_text(str.tostring(s.vol, format.volume))
+            lvl.set_color(lineCss)
+
+        if not wasCrossed
+            if s.crossed
+                lvl.set_x2(nz(s.crossT, time))
+                lvl.set_style(line.style_dashed)
+                area.set_right(s.x1)
+                wasCrossed := true
+            else
+                lvl.set_x2(time + 3 * chartMs)
+                area.set_right(time + 3 * chartMs)
+    true
+
+lsDraw(lsHi, lsShowTop, true,  lsTopCss, lsTopArea, lsHiPool)
+lsDraw(lsLo, lsShowBtm, false, lsBtmCss, lsBtmArea, lsLoPool)
+
+if not lsLive
+    lsHiPool.clear()
+    lsLoPool.clear()
+
+// =====================================================================================
+// WARNINGS
+// =====================================================================================
+if barstate.islast
+    label.delete(engWarnLabel)
+    string extra = lsPrec and not lsPrecOk ? "Liquidity swings: intrabar timeframe is not below the swing timeframe - using bar volume" : ""
+    if engWarnings.size() > 0 or extra != ""
+        string body = (engWarnings.size() > 0 ? "timeframe below chart - suppressed:\n" + array.join(engWarnings, "\n") : "") +
+             (engWarnings.size() > 0 and extra != "" ? "\n" : "") + extra
+        engWarnLabel := label.new(bar_index, high, body,
+             style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.small)

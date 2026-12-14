@@ -13,7 +13,8 @@
  */
 import type { FastifyBaseLogger } from "fastify";
 import type { Interval } from "../types/market";
-import type { DeploymentRow } from "../types/deployments";
+import type { DeploymentRow, RuntimeState } from "../types/deployments";
+import type { StrategyParams } from "../types/strategy";
 import * as deploymentRepo from "../repositories/deployments";
 import * as strategyRepo from "../repositories/strategies";
 import * as symbolRepo from "../repositories/symbols";
@@ -22,7 +23,7 @@ import * as candleRepo from "../repositories/candles";
 import { ensureCandles } from "../data/binanceRest";
 import { BinanceWsManager, BarCloseEvent } from "../data/binanceWs";
 import { FeedStore, toBars } from "./mtf";
-import { evaluateBar } from "./liveEvaluator";
+import { evaluateBar, type LiveDecision } from "./liveEvaluator";
 import {
   buildPayload, deliver, deliveryAdvancesState, deliveryPlacedOrder, platformCorrelationHeaders,
   withShariahEvidence,
@@ -39,7 +40,7 @@ import { maRrV9Module } from "./strategies/ma_rr_v9";
 import { srTrendV10Module } from "./strategies/srtrend_v10";
 import { evaluateSrTrendBar } from "./srTrendLiveEvaluator";
 import { mtfLeanModule } from "./strategies/mtf_lean";
-import { evaluateMtfLeanBar, type MtfLeanDecision } from "./mtfLeanLiveEvaluator";
+import { evaluateMtfLeanBar, type MtfLeanDecision, type MtfLeanStep } from "./mtfLeanLiveEvaluator";
 import { INTERVAL_MS } from "../types/market";
 import { deliversLiveOrders } from "../types/deployments";
 import { applyPaperSignal } from "./paperBroker";
@@ -75,11 +76,77 @@ function exitedPctSoFar(dep: DeploymentRow): number {
   return (dep.runtimeState.tp1Done ? tp1 : 0) + (dep.runtimeState.tp2Done ? tp2 : 0);
 }
 
-const MODULES: Record<string, unknown> = {
-  [maRrV9Module.key]: maRrV9Module,
-  [srTrendV10Module.key]: srTrendV10Module,
-  [mtfLeanModule.key]: mtfLeanModule,
+/**
+ * One closed bar, evaluated: the ordered legs to emit (none, one, or for
+ * mtf_lean several partial exits) and the state to keep when there are none.
+ */
+type LiveEvaluate = (
+  feeds: FeedStore, symbol: string, chartTf: Interval, params: never,
+  state: RuntimeState, barTime: number, priceTick: number,
+) => { next: RuntimeState; steps: MtfLeanStep[] };
+
+/** A strategy the live runner can run: how to load it, and its OWN evaluator. */
+export interface LiveStrategy {
+  module: {
+    key: string;
+    resolveParams: (raw: StrategyParams) => unknown;
+    requiredFeeds: (params: never, chartTf: Interval) => { symbol: string | null; interval: Interval; warmupBars: number }[];
+  };
+  evaluate: LiveEvaluate;
+}
+
+/** A one-decision evaluator as zero or one leg; the state after the leg is the bar's state. */
+const oneLeg = (
+  evaluate: (feeds: FeedStore, symbol: string, chartTf: Interval, params: never,
+    state: RuntimeState, barTime: number, priceTick: number) => { next: RuntimeState; decision: LiveDecision | null },
+): LiveEvaluate => (...args) => {
+  const { next, decision } = evaluate(...args);
+  return { next, steps: decision ? [{ decision, stateAfter: next }] : [] };
 };
+
+/*
+ * SAFE-01 X-01 / X-02: the strategies this runner can run, each with its own
+ * live evaluator. This map is the ONLY source of "can be automated": the
+ * deployment routes and the chart's Automate dialog read
+ * `AUTOMATION_STRATEGY_KEYS`, which is derived from it.
+ *
+ * msb_st and msb_sr are deliberately absent: they are research strategies
+ * (backtestable, no live evaluator, no demonstrated edge). Before this map
+ * existed, creating one as an automation was accepted, activation wrote
+ * `active` and then failed to load, and the row stayed "active" with nothing
+ * running it; and any strategy that was not srtrend_v10 or mtf_lean fell
+ * through to ma_rr_v9's evaluator, so adding a module here without its own
+ * evaluator would have traded another strategy's logic.
+ */
+const LIVE_STRATEGIES: Record<string, LiveStrategy> = {
+  [maRrV9Module.key]: { module: maRrV9Module, evaluate: oneLeg(evaluateBar) },
+  [srTrendV10Module.key]: { module: srTrendV10Module, evaluate: oneLeg(evaluateSrTrendBar) },
+  [mtfLeanModule.key]: { module: mtfLeanModule, evaluate: evaluateMtfLeanBar },
+};
+
+/** The keys of every strategy that can run as an automation, in registry order. */
+export const AUTOMATION_STRATEGY_KEYS: readonly string[] = Object.freeze(Object.keys(LIVE_STRATEGIES));
+
+/** True only for a strategy in the live map (never for an inherited object key). */
+export function canAutomate(key: string | null | undefined): boolean {
+  return typeof key === "string" && Object.prototype.hasOwnProperty.call(LIVE_STRATEGIES, key);
+}
+
+/** Refused: this strategy cannot run live. Typed so routes can answer 409 with a code. */
+export class StrategyNotAutomatableError extends Error {
+  readonly code = "strategy_not_automatable";
+  readonly status = 409;
+  constructor(readonly strategyKey: string | null) {
+    super(`${strategyKey ?? "This strategy"} is Research only — it can be backtested, not automated.`);
+    this.name = "StrategyNotAutomatableError";
+  }
+}
+
+/** The live strategy for `key`, or a typed refusal. There is no default strategy. */
+export function liveStrategyFor(key: string | null | undefined): LiveStrategy {
+  if (!canAutomate(key)) throw new StrategyNotAutomatableError(key ?? null);
+  return LIVE_STRATEGIES[key as string]!;
+}
 
 interface ActiveDeployment {
   row: DeploymentRow;
@@ -153,7 +220,10 @@ export class LiveRunner {
       try {
         await this.addDeployment(dep);
       } catch (err) {
-        this.log.error({ deploymentId: dep.id, err: (err as Error).message }, "failed to activate deployment");
+        this.log.error({ deploymentId: dep.id, err: (err as Error).message },
+          err instanceof StrategyNotAutomatableError
+            ? "deployment is marked active but its strategy cannot run live — nothing evaluates it; pause it"
+            : "failed to activate deployment");
       }
     }
     const limits = await liveSafety.getRiskLimits();
@@ -285,11 +355,21 @@ export class LiveRunner {
     }
   }
 
-  async activate(deploymentId: string): Promise<void> {
-    const dep = await deploymentRepo.getDeployment(deploymentId);
-    if (!dep) throw new Error("deployment not found");
-    const updated = await deploymentRepo.setDeploymentStatus(deploymentId, "active");
-    await this.addDeployment(updated ?? dep);
+  /** Load the acknowledged snapshot, then atomically activate only that row version. */
+  async activate(dep: deploymentRepo.VersionedDeployment): Promise<deploymentRepo.VersionedDeployment | null> {
+    if (dep.status === "active") return null;
+    const loaded = await this.loadDeployment(dep);
+    const updated = await deploymentRepo.setDeploymentStatus(dep.id, "active", dep.revision);
+    if (!updated) return null;
+    try {
+      this.installDeployment({ ...loaded, row: updated });
+    } catch (err) {
+      this.removeDeployment(dep.id);
+      // Don't overwrite a newer pause/edit/activation while rolling back this one.
+      await deploymentRepo.setDeploymentStatus(dep.id, dep.status, updated.revision);
+      throw err;
+    }
+    return updated;
   }
 
   async deactivate(deploymentId: string): Promise<void> {
@@ -298,32 +378,40 @@ export class LiveRunner {
   }
 
   private async addDeployment(dep: DeploymentRow): Promise<void> {
-    if (this.active.has(dep.id)) this.removeDeployment(dep.id);
+    this.installDeployment(await this.loadDeployment(dep));
+  }
+
+  /** Everything activation needs, read and validated; writes nothing, subscribes nothing. */
+  private async loadDeployment(dep: DeploymentRow): Promise<ActiveDeployment> {
     const strategy = await strategyRepo.getStrategyById(dep.strategyId);
-    const module = (strategy ? MODULES[strategy.key] : undefined) as typeof maRrV9Module | undefined;
-    if (!module) throw new Error(`no engine module for strategy id ${dep.strategyId}`);
-    const params = module.resolveParams(dep.params);
+    const { module } = liveStrategyFor(strategy?.key);
+    const params = module.resolveParams(dep.params) as Record<string, unknown>;
     const symbol = await symbolRepo.getSymbol(dep.symbol);
     if (!symbol?.priceTick || symbol.priceTick <= 0) {
       throw new Error(`no tick size available for ${dep.symbol}`);
     }
-    const needs = module.requiredFeeds(params, dep.timeframe).map((n) => ({
+    const needs = module.requiredFeeds(params as never, dep.timeframe).map((n) => ({
       symbol: n.symbol ?? dep.symbol,
       interval: n.interval,
       warmupBars: n.warmupBars,
     }));
-
-    this.active.set(dep.id, {
+    return {
       row: dep,
       params,
-      strategyKey: strategy!.key,
+      strategyKey: module.key,
       priceTick: symbol.priceTick,
       feeds: needs,
       barIndexBase: 0,
-    });
-    for (const feed of needs) this.subscribeFeed(feed.symbol, feed.interval);
+    };
+  }
+
+  private installDeployment(loaded: ActiveDeployment): void {
+    const dep = loaded.row;
+    if (this.active.has(dep.id)) this.removeDeployment(dep.id);
+    this.active.set(dep.id, loaded);
+    for (const feed of loaded.feeds) this.subscribeFeed(feed.symbol, feed.interval);
     this.log.info(
-      { deploymentId: dep.id, symbol: dep.symbol, tf: dep.timeframe, feeds: needs.length },
+      { deploymentId: dep.id, symbol: dep.symbol, tf: dep.timeframe, feeds: loaded.feeds.length },
       "deployment activated"
     );
   }
@@ -447,41 +535,30 @@ export class LiveRunner {
     // Skip if we already processed this bar (idempotent on restart / duplicate msg).
     if (fresh.lastBarTime && new Date(fresh.lastBarTime).getTime() >= barTime) return;
 
-    if (dep.strategyKey === mtfLeanModule.key) {
-      const result = evaluateMtfLeanBar(
-        feeds, dep.row.symbol, chartTf, dep.params as never, fresh.runtimeState, barTime, dep.priceTick
-      );
-      if (result.steps.length === 0) {
-        await deploymentRepo.saveRuntimeState(id, result.next, barTime);
-        return;
-      }
-      for (let idx = 0; idx < result.steps.length; idx++) {
-        const step = result.steps[idx]!;
-        const accepted = await this.fireAlert(fresh, step.decision, step.stateAfter);
-        if (!accepted) return;
-        // Persist each accepted leg immediately. Do not mark this candle done
-        // until every ordered leg has been accepted downstream.
-        if (idx < result.steps.length - 1) {
-          await deploymentRepo.saveRuntimeStateOnly(id, step.stateAfter);
-        } else {
-          await deploymentRepo.saveRuntimeState(id, step.stateAfter, barTime);
-        }
-      }
+    // X-02: the strategy's OWN evaluator, from the explicit map; an unknown
+    // or research-only key throws a typed error instead of running ma_rr_v9.
+    const result = liveStrategyFor(dep.strategyKey).evaluate(
+      feeds, dep.row.symbol, chartTf, dep.params as never, fresh.runtimeState, barTime, dep.priceTick
+    );
+    if (result.steps.length === 0) {
+      await deploymentRepo.saveRuntimeState(id, result.next, barTime);
       return;
     }
-
-    const { next, decision } = dep.strategyKey === srTrendV10Module.key
-      ? evaluateSrTrendBar(feeds, dep.row.symbol, chartTf, dep.params as never, fresh.runtimeState, barTime, dep.priceTick)
-      : evaluateBar(feeds, dep.row.symbol, chartTf, dep.params as never, fresh.runtimeState, barTime, dep.priceTick);
-    if (!decision) {
-      await deploymentRepo.saveRuntimeState(id, next, barTime);
-      return;
+    for (let idx = 0; idx < result.steps.length; idx++) {
+      const step = result.steps[idx]!;
+      // Advance live strategy state only after the downstream bot accepted the
+      // order. A failed webhook must not make the clone believe it owns a
+      // position that was never opened (or closed).
+      const accepted = await this.fireAlert(fresh, step.decision, step.stateAfter);
+      if (!accepted) return;
+      // Persist each accepted leg immediately. Do not mark this candle done
+      // until every ordered leg has been accepted downstream.
+      if (idx < result.steps.length - 1) {
+        await deploymentRepo.saveRuntimeStateOnly(id, step.stateAfter);
+      } else {
+        await deploymentRepo.saveRuntimeState(id, step.stateAfter, barTime);
+      }
     }
-    // Advance live strategy state only after the downstream bot accepted the
-    // order. A failed webhook must not make the clone believe it owns a
-    // position that was never opened (or closed).
-    const accepted = await this.fireAlert(fresh, decision, next);
-    if (accepted) await deploymentRepo.saveRuntimeState(id, next, barTime);
   }
 
   /** The risk picture at this instant, read once per emission. */

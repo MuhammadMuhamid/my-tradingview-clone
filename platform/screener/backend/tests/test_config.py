@@ -89,9 +89,11 @@ def test_active_timeframes_are_ordered_shortest_first(cfg):
 
 
 def test_the_strategy_contributes_its_timeframes_to_the_fetch_set(cfg):
-    """1h, 15m and 5m need candles too, and they share the column cache."""
-    assert cfg.strategy_timeframes() == {"1h": "1h", "15m": "15m", "5m": "5m"}
-    assert cfg.active_timeframes() == ["5m", "15m", "1h"]
+    """Every slot needs candles too, and they share the column cache."""
+    assert cfg.strategy_timeframes() == {
+        "4h": "4h", "1h": "1h", "15m": "15m", "5m": "5m",
+    }
+    assert cfg.active_timeframes() == ["5m", "15m", "1h", "4h"]
 
     cfg.update({"strategy": {"enabled": False}})
     assert cfg.strategy_timeframes() == {}
@@ -103,12 +105,23 @@ def test_the_strategy_rejects_an_unsupported_slot_timeframe(cfg):
         cfg.update({"strategy": {"timeframes": {"1h": "9m", "15m": "15m", "5m": "5m"}}})
 
 
-def test_the_strategy_slots_are_exactly_three():
+def test_the_strategy_keeps_its_three_scored_slots():
     """Validated on the whole document — a PATCH cannot remove a slot by omission."""
     doc = json.loads(DEFAULT_PATH.read_text())
     doc["symbols"] = ["BTC/USDT"]
     doc["strategy"]["timeframes"] = {"1h": "1h", "15m": "15m"}
-    with pytest.raises(ConfigError, match="exactly the three slots"):
+    with pytest.raises(ConfigError, match="at least the three slots"):
+        validate(doc)
+
+
+def test_an_unknown_strategy_slot_is_rejected():
+    """4h is allowed because columns read it; an arbitrary slot name is not."""
+    doc = json.loads(DEFAULT_PATH.read_text())
+    doc["symbols"] = ["BTC/USDT"]
+    doc["strategy"]["timeframes"] = {
+        "1h": "1h", "15m": "15m", "5m": "5m", "3d": "1d",
+    }
+    with pytest.raises(ConfigError, match="unknown strategy slot"):
         validate(doc)
 
 

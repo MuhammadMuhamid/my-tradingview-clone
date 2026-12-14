@@ -504,6 +504,46 @@ test("one missing bar does not end Parabolic SAR for the rest of the series", ()
     "the state machine must restart after the gap rather than be poisoned by it");
 });
 
+/**
+ * TA-02 edge cases, hand-worked in exact fractions (see
+ * frontend/tests/ta02EdgeCases.test.ts for the derivations). A gap must not
+ * advance one half of a state machine, and a flat window must read zero.
+ */
+test("TA-02: gaps and float residue do not move Volatility Stop, Connors RSI, SMI or Ulcer", () => {
+  const same = (got: number[], want: number[], label: string): void => {
+    assert.equal(got.length, want.length, label);
+    want.forEach((w, i) => {
+      if (Number.isNaN(w)) assert.ok(Number.isNaN(got[i]!), `${label} bar ${i}: ${got[i]} should be na`);
+      else closeTo(got[i]!, w, 1e-12, `${label} bar ${i}: ${got[i]} vs ${w}`);
+    });
+  };
+  const hl = (c: number[]) => ({ high: c.map((x) => x + 1), low: c.map((x) => x - 1) });
+
+  // Leading na on a chained source; first stop = 100 - TR(2), then Wilder ATR.
+  const c1 = [100, 100, 110, 104, 105];
+  const v1 = core.volatilityStop([NaN, 100, 110, 104, 105], hl(c1).high, hl(c1).low, c1, 3, 2);
+  same(v1.stop, [NaN, 98, 100, 100, 910 / 9], "vstop leading na");
+  // Negative source seeds long at -10 - 2·2, never against a hardcoded zero.
+  const c2 = [-10, -8, -12, -12, -20, -19, -1];
+  const v2 = core.volatilityStop([-10, -8, -12, NaN, -20, -19, -1], hl(c2).high, hl(c2).low, c2, 1, 2);
+  same(v2.stop, [-14, -14, -14, NaN, -2, -16, -39], "vstop negative");
+  same(v2.trend, [1, 1, 1, NaN, -1, -1, 1], "vstop trend");
+
+  const crsi = core.connorsRsi([10, 9, 8, NaN, 10, 11, 10, 9, 11], 1, 2, 1);
+  same(crsi.streak, [-1, -2, -3, NaN, NaN, 1, -1, -2, 1], "crsi streak");
+  same(crsi.crsi, [NaN, NaN, 0, NaN, NaN, NaN, 0, 0, 4600 / 51], "crsi");
+
+  const smi = core.stochasticMomentumIndex([10, 10, 40, 10, 10, 10, 10], Array(7).fill(0),
+    [10, 10, NaN, 10, 10, 0, 0], 1, 2, 2);
+  same(smi.smi, [NaN, NaN, NaN, NaN, 100, 100 / 9, -1300 / 27], "smi");
+  same(smi.signal, [NaN, NaN, NaN, NaN, NaN, 500 / 9, -1100 / 81], "smi signal");
+
+  const mixed = Math.sqrt((4.9 ** 2 + 8 ** 2) / 3);
+  same(core.ulcerIndex([100, 100, 100, 95.1, 92, 100, 100, 100, 100], 3),
+    [NaN, NaN, NaN, NaN, mixed, mixed, 8 / Math.sqrt(3), 0, 0], "ulcer flat tail");
+  assert.equal(core.ulcerIndex([100, 100, 100, 95.1, 92, 100, 100, 100, 100], 3)[8], 0);
+});
+
 test("VFI caps and normalises against the same volume average", () => {
   const source = readFileSync(join(__dirname, "..", "src", "ta", "core.ts"), "utf8");
   const body = source.slice(source.indexOf("export function volumeFlowIndicator"));

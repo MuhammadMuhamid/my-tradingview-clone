@@ -609,7 +609,7 @@ test("a path-dependent study is computed over the whole series, not a window", (
     "vwap",
     // Ratcheting state machines: the current state was decided by a flip that
     // may be thousands of bars back, and re-seeding invents a different one.
-    "psar", "supertrend",
+    "psar", "supertrend", "volatility_stop",
     // Adaptive recursions with no seed they converge back to.
     "kama", "mcginley", "fisher",
     // Structure: a level is defined by where it FORMED, and a window that does

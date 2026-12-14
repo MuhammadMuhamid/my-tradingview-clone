@@ -22,6 +22,11 @@ DEFAULT_PATH = CONFIG_DIR / "default.json"
 USER_PATH = CONFIG_DIR / "user.json"
 SYMBOLS_PATH = CONFIG_DIR / "symbols.json"
 
+#: Slots `strategy.timeframes` may name. "4h" carries no checklist rules — it
+#: feeds columns only. "1m" is still allowed but no longer configured: the
+#: 1m 200% EMA column was its last reader.
+STRATEGY_SLOTS = {"4h", "1h", "15m", "5m", "1m"}
+
 INDICATOR_KEYS = (
     "ema", "rsi", "macd", "vfi", "adx", "candles", "supertrend", "sr", "classical",
 )
@@ -108,10 +113,19 @@ def validate(doc: dict[str, Any]) -> None:
     if strategy:
         if not isinstance(strategy, dict):
             raise ConfigError("`strategy` must be an object")
+        # The checklist scores 1h/15m/5m; 4h is an extra read-only slot the MACD
+        # and RSI trend columns use. It carries no rules, so it is optional —
+        # but the three the rule engine indexes by name are not.
         slots = strategy.get("timeframes", {})
-        if not isinstance(slots, dict) or set(slots) != {"1h", "15m", "5m"}:
+        if not isinstance(slots, dict) or not {"1h", "15m", "5m"} <= set(slots):
             raise ConfigError(
-                "strategy.timeframes must name exactly the three slots: 1h, 15m, 5m"
+                "strategy.timeframes must name at least the three slots: 1h, 15m, 5m"
+            )
+        extra = set(slots) - STRATEGY_SLOTS
+        if extra:
+            raise ConfigError(
+                f"unknown strategy slot(s): {', '.join(sorted(extra))} "
+                f"(allowed: {', '.join(sorted(STRATEGY_SLOTS))})"
             )
         for slot, tf in slots.items():
             if not is_supported(tf):
@@ -120,7 +134,7 @@ def validate(doc: dict[str, Any]) -> None:
                     f"(supported: {', '.join(SUPPORTED)})"
                 )
         unknown = set(strategy.get("indicators", {})) - (
-            set(INDICATOR_KEYS) | {"pivots", "vwap"}
+            set(INDICATOR_KEYS) | {"pivots", "vwap", "bb", "autofib", "msb"}
         )
         if unknown:
             raise ConfigError(

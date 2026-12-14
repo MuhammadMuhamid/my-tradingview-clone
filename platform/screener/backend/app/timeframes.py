@@ -10,7 +10,7 @@ week case is handled explicitly below).
 from __future__ import annotations
 
 SUPPORTED: tuple[str, ...] = (
-    "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w",
+    "1m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w",
 )
 
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}

@@ -453,6 +453,8 @@ export const autoFibStudy: NativeStudyDef = {
     notASource: true,
   })),
   precision: null,
+  // Levels: a swing taller than the bars on screen must not refit the scale (CHART-01).
+  autoscale: "exclude",
   warmup: () => 0,
   // Path-dependent, like any zig-zag: the latest swing depends on every pivot
   // before it, so it is computed over the whole loaded series.

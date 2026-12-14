@@ -1,0 +1,364 @@
+//@version=6
+// =====================================================================================
+// MTF RSI  (+ trendlines & support / resistance)            Standalone  —  separate pane
+// -------------------------------------------------------------------------------------
+// The RSI half of "MTF Oscillator Suite", split out as its own indicator. Logic is
+// unchanged: two RSI slots, each on its own timeframe, with automatic oscillator
+// trendlines + breakouts and merging horizontal support / resistance per slot.
+//
+// This is a DERIVATIVE WORK. Keep it private / invite-only.
+//   RSI: ported / adapted from the TradingView built-in script.
+//   Oscillator trendlines & breakouts: © HoanGhetti — "RSI Trendlines with Breakouts
+//   [HG]", MPL 2.0. Reimplemented natively. Merging horizontal S/R is an addition.
+//
+// REPAINT: "Confirm HTF values on close" = true (default) uses the last CLOSED
+// higher-timeframe value; false uses live values that WILL change intrabar. The shift
+// only applies to slots above the chart timeframe. No lookahead_on in this file.
+//
+// It is a visualisation tool. It is not a trading system and confers no edge.
+// =====================================================================================
+indicator("MTF RSI + Trendlines & S/R", "MTF-RSI", overlay = false,
+     max_lines_count = 500, max_labels_count = 500, dynamic_requests = true)
+
+// =====================================================================================
+// ENGINE
+// =====================================================================================
+const string GRP_ENG = "Engine"
+
+bool engConfirmHTF = input.bool(true, "Confirm HTF values on close", group = GRP_ENG,
+     tooltip = "ON (recommended): use the last CLOSED higher-timeframe value. Historical " +
+       "values never change.\n\nOFF: use live higher-timeframe values. They WILL change intrabar.")
+string engLowerTFMode = input.string("Fall back to chart timeframe", "If a slot timeframe is below the chart timeframe",
+     options = ["Suppress + warn", "Fall back to chart timeframe"], group = GRP_ENG)
+
+engTfSeconds(simple string tf) =>
+    timeframe.in_seconds(tf == "" ? timeframe.period : tf)
+
+engIsLower(simple string tf) =>
+    engTfSeconds(tf) < timeframe.in_seconds(timeframe.period)
+
+engResolve(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Fall back to chart timeframe" ? "" : tf
+
+engSuppressed(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Suppress + warn"
+
+var array<string> engWarnings = array.new<string>()
+
+engWarn(string moduleName, simple string tf) =>
+    if barstate.islast and engSuppressed(tf)
+        string msg = moduleName + " (" + (tf == "" ? "chart" : tf) + ")"
+        if not engWarnings.includes(msg)
+            engWarnings.push(msg)
+    engSuppressed(tf)
+
+engConfirm(simple string tf) =>
+    engConfirmHTF and engTfSeconds(engResolve(tf)) > timeframe.in_seconds(timeframe.period)
+
+// Drawing-object pool: caps how many lines / labels one slot may own.
+type engPool
+    array<line>  lines
+    array<label> labels
+    int          maxLines
+    int          maxLabels
+
+engNewPool(int maxLines, int maxLabels) =>
+    engPool.new(array.new<line>(), array.new<label>(), maxLines, maxLabels)
+
+method own(engPool p, line ln) =>
+    if not na(ln)
+        p.lines.push(ln)
+        while p.lines.size() > p.maxLines
+            line.delete(p.lines.shift())
+    ln
+
+method own(engPool p, label lb) =>
+    if not na(lb)
+        p.labels.push(lb)
+        while p.labels.size() > p.maxLabels
+            label.delete(p.labels.shift())
+    lb
+
+method release(engPool p, line ln) =>
+    int i = p.lines.indexof(ln)
+    if i >= 0
+        p.lines.remove(i)
+
+method clear(engPool p) =>
+    while p.lines.size() > 0
+        line.delete(p.lines.shift())
+    while p.labels.size() > 0
+        label.delete(p.labels.shift())
+
+method recap(engPool p, int maxLines, int maxLabels) =>
+    p.maxLines  := maxLines
+    p.maxLabels := maxLabels
+    while p.lines.size()  > p.maxLines
+        line.delete(p.lines.shift())
+    while p.labels.size() > p.maxLabels
+        label.delete(p.labels.shift())
+
+var label engWarnLabel = na
+
+// =====================================================================================
+// RSI CALCULATION
+// =====================================================================================
+oscMa(float src, simple int len, simple string maType) =>
+    switch maType
+        "SMA"                    => ta.sma(src, len)
+        "SMA + Bollinger Bands"  => ta.sma(src, len)
+        "EMA"                    => ta.ema(src, len)
+        "SMMA (RMA)"             => ta.rma(src, len)
+        "WMA"                    => ta.wma(src, len)
+        "VWMA"                   => ta.vwma(src, len)
+        => na
+
+rsiCalc(float src, simple int len, simple int maLen, simple string maType, simple float bbMult, simple bool confirm) =>
+    float r   = ta.rsi(src, len)
+    float m   = oscMa(r, maLen, maType)
+    float dev = maType == "SMA + Bollinger Bands" ? bbMult * ta.stdev(r, maLen) : na
+    [confirm ? r[1] : r, confirm ? m[1] : m, confirm ? dev[1] : dev]
+
+// =====================================================================================
+// TRENDLINES & SUPPORT / RESISTANCE  (same algorithm as MTF Oscillator Suite)
+// =====================================================================================
+const string GRP_STR = "Trendlines & S/R  (shared settings)"
+
+simple int   strPLen   = input.int(4, "Pivot lookback", minval = 1, maxval = 50, inline = "str1", group = GRP_STR)
+simple int   strRngLen = input.int(300, "Range window", minval = 20, maxval = 2000, inline = "str1", group = GRP_STR)
+float        strTolPct = input.float(2.0, "Merge tolerance (% of range)", minval = 0.1, maxval = 25, step = 0.5, inline = "str2", group = GRP_STR)
+float        strDiffPct = input.float(3.0, "Breakout difference (% of range)", minval = 0, maxval = 25, step = 0.5, inline = "str2", group = GRP_STR)
+int          strMaxTL  = input.int(20, "Max trendlines per slot", minval = 1, maxval = 120, inline = "str3", group = GRP_STR, display = display.none)
+int          strMaxSR  = input.int(10, "Max S/R levels per slot", minval = 1, maxval = 120, inline = "str3", group = GRP_STR, display = display.none)
+color        strLowCol = input.color(#089981, "Support / rising lows", inline = "str4", group = GRP_STR, display = display.none)
+color        strHighCol = input.color(#f23645, "Resistance / falling highs", inline = "str4", group = GRP_STR, display = display.none)
+int          strTlWidth = input.int(1, "Trendline width", minval = 1, maxval = 4, inline = "str5", group = GRP_STR, display = display.none)
+int          strSrWidth = input.int(2, "S/R width", minval = 1, maxval = 4, inline = "str5", group = GRP_STR, display = display.none)
+bool         strPivots = input.bool(true, "Mark pivots", inline = "str6", group = GRP_STR, display = display.none)
+bool         strLabels = input.bool(true, "Breakout labels", inline = "str6", group = GRP_STR, display = display.none)
+string       strLblTxt = input.string("Br", "Label text", options = ["Br", "Break"], inline = "str6", group = GRP_STR, display = display.none)
+bool         strAlerts = input.bool(false, "Breakout alerts", group = GRP_STR, display = display.none)
+
+oscStructure(float src, bool liveTL, bool liveSR, engPool pool, float tol, float diff) =>
+    float pl = ta.pivotlow(src, 1, strPLen)
+    float ph = ta.pivothigh(src, 1, strPLen)
+    bool  on = liveTL or liveSR
+
+    var array<float> supPx = array.new<float>()
+    var array<line>  supLn = array.new<line>()
+    if liveSR and not na(pl)
+        int px  = bar_index - strPLen
+        int hit = -1
+        for [i, lv] in supPx
+            if math.abs(lv - pl) <= tol
+                hit := i
+                break
+        if hit >= 0
+            float merged = (supPx.get(hit) + pl) / 2
+            supPx.set(hit, merged)
+            line l = supLn.get(hit)
+            l.set_xy1(math.min(l.get_x1(), px), merged)
+            l.set_xy2(bar_index, merged)
+        else
+            supPx.push(pl)
+            supLn.push(pool.own(line.new(px, pl, bar_index, pl, color = strLowCol, width = strSrWidth, extend = extend.both)))
+            while supPx.size() > strMaxSR
+                line dead = supLn.shift()
+                pool.release(dead)
+                line.delete(dead)
+                supPx.shift()
+
+    var array<float> resPx = array.new<float>()
+    var array<line>  resLn = array.new<line>()
+    if liveSR and not na(ph)
+        int px  = bar_index - strPLen
+        int hit = -1
+        for [i, lv] in resPx
+            if math.abs(lv - ph) <= tol
+                hit := i
+                break
+        if hit >= 0
+            float merged = (resPx.get(hit) + ph) / 2
+            resPx.set(hit, merged)
+            line l = resLn.get(hit)
+            l.set_xy1(math.min(l.get_x1(), px), merged)
+            l.set_xy2(bar_index, merged)
+        else
+            resPx.push(ph)
+            resLn.push(pool.own(line.new(px, ph, bar_index, ph, color = strHighCol, width = strSrWidth, extend = extend.both)))
+            while resPx.size() > strMaxSR
+                line dead = resLn.shift()
+                pool.release(dead)
+                line.delete(dead)
+                resPx.shift()
+
+    var float loPx    = na
+    var int   loBar   = na
+    var line  loLine  = na
+    var float loY1    = na
+    var int   loX1    = na
+    var float loSlope = na
+    var bool  loLive  = false
+    bool brokeLow = false
+    if not na(pl)
+        int px = bar_index - strPLen
+        if liveTL and not na(loPx) and pl > loPx and px > loBar
+            loSlope := (pl - loPx) / (px - loBar)
+            loX1    := loBar
+            loY1    := loPx
+            loLine  := pool.own(line.new(loBar, loPx, px, pl, color = strLowCol, width = strTlWidth))
+            loLive  := true
+        loPx  := pl
+        loBar := px
+    if loLive and not na(loLine)
+        float proj = loY1 + loSlope * (bar_index - loX1)
+        loLine.set_xy2(bar_index, proj)
+        if src < proj - diff
+            loLive := false
+            brokeLow := true
+            if strLabels
+                pool.own(label.new(bar_index, proj, strLblTxt, color = color.new(strLowCol, 50),
+                     textcolor = strLowCol, style = label.style_label_upper_left, size = size.small))
+
+    var float hiPx    = na
+    var int   hiBar   = na
+    var line  hiLine  = na
+    var float hiY1    = na
+    var int   hiX1    = na
+    var float hiSlope = na
+    var bool  hiLive  = false
+    bool brokeHigh = false
+    if not na(ph)
+        int px = bar_index - strPLen
+        if liveTL and not na(hiPx) and ph < hiPx and px > hiBar
+            hiSlope := (ph - hiPx) / (px - hiBar)
+            hiX1    := hiBar
+            hiY1    := hiPx
+            hiLine  := pool.own(line.new(hiBar, hiPx, px, ph, color = strHighCol, width = strTlWidth))
+            hiLive  := true
+        hiPx  := ph
+        hiBar := px
+    if hiLive and not na(hiLine)
+        float proj = hiY1 + hiSlope * (bar_index - hiX1)
+        hiLine.set_xy2(bar_index, proj)
+        if src > proj + diff
+            hiLive := false
+            brokeHigh := true
+            if strLabels
+                pool.own(label.new(bar_index, proj, strLblTxt, color = color.new(strHighCol, 50),
+                     textcolor = strHighCol, style = label.style_label_lower_left, size = size.small))
+
+    if not on
+        pool.clear()
+        supPx.clear()
+        supLn.clear()
+        resPx.clear()
+        resLn.clear()
+        loLive := false
+        hiLive := false
+        loLine := na
+        hiLine := na
+
+    [brokeLow, brokeHigh]
+
+oscRange(float src, simple int len) =>
+    float r = ta.highest(src, len) - ta.lowest(src, len)
+    nz(r) <= 0 ? na : r
+
+// =====================================================================================
+// RSI  (two independent slots)
+// =====================================================================================
+const string GRP_RSI1 = "RSI 1  (custom)"
+const string GRP_RSI2 = "RSI 2  (defaults)"
+
+bool          rsi1On    = input.bool(true, "Enable RSI 1", group = GRP_RSI1)
+simple int    rsi1Len   = input.int(50, "Length", minval = 1, inline = "r1a", group = GRP_RSI1, display = display.none)
+float         rsi1Src   = input.source(close, "Source", inline = "r1a", group = GRP_RSI1, display = display.none)
+simple string rsi1Tf    = input.timeframe("", "Timeframe", inline = "r1a", group = GRP_RSI1, display = display.none)
+color         rsi1Col   = input.color(#7e57c2, "Colour", group = GRP_RSI1, display = display.none)
+bool          rsi1TL    = input.bool(true, "Trendlines", inline = "r1s", group = GRP_RSI1)
+bool          rsi1SR    = input.bool(true, "Support & resistance", inline = "r1s", group = GRP_RSI1)
+simple string rsi1MaType = input.string("EMA", "Smoothing MA", group = GRP_RSI1,
+     options = ["None", "SMA", "SMA + Bollinger Bands", "EMA", "SMMA (RMA)", "WMA", "VWMA"], display = display.none)
+simple int    rsi1MaLen  = input.int(14, "MA length", minval = 1, inline = "r1c", group = GRP_RSI1, display = display.none)
+simple float  rsi1BbMult = input.float(2.0, "BB StdDev", minval = 0.001, maxval = 50, step = 0.1, inline = "r1c", group = GRP_RSI1, display = display.none)
+bool          rsiBands   = input.bool(true, "Show 70 / 50 / 30 bands", group = GRP_RSI1, display = display.none)
+
+bool          rsi2On    = input.bool(true, "Enable RSI 2", group = GRP_RSI2)
+simple int    rsi2Len   = input.int(14, "Length", minval = 1, inline = "r2a", group = GRP_RSI2, display = display.none)
+float         rsi2Src   = input.source(close, "Source", inline = "r2a", group = GRP_RSI2, display = display.none)
+simple string rsi2Tf    = input.timeframe("", "Timeframe", inline = "r2a", group = GRP_RSI2, display = display.none)
+color         rsi2Col   = input.color(#2962ff, "Colour", group = GRP_RSI2, display = display.none)
+bool          rsi2TL    = input.bool(false, "Trendlines", inline = "r2s", group = GRP_RSI2)
+bool          rsi2SR    = input.bool(false, "Support & resistance", inline = "r2s", group = GRP_RSI2)
+simple string rsi2MaType = input.string("None", "Smoothing MA", group = GRP_RSI2,
+     options = ["None", "SMA", "SMA + Bollinger Bands", "EMA", "SMMA (RMA)", "WMA", "VWMA"], display = display.none)
+simple int    rsi2MaLen  = input.int(14, "MA length", minval = 1, group = GRP_RSI2, display = display.none)
+
+bool rsi1Live = rsi1On and not engWarn("RSI 1", rsi1Tf)
+bool rsi2Live = rsi2On and not engWarn("RSI 2", rsi2Tf)
+
+[rsi1Val, rsi1MaVal, rsi1Dev] = request.security(syminfo.tickerid, engResolve(rsi1Tf),
+     rsiCalc(rsi1Src, rsi1Len, rsi1MaLen, rsi1MaType, rsi1BbMult, engConfirm(rsi1Tf)),
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[rsi2Val, rsi2MaVal, _rsi2Dev] = request.security(syminfo.tickerid, engResolve(rsi2Tf),
+     rsiCalc(rsi2Src, rsi2Len, rsi2MaLen, rsi2MaType, 2.0, engConfirm(rsi2Tf)),
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+bool rsi1IsBb = rsi1MaType == "SMA + Bollinger Bands"
+
+plot(rsi1Live ? rsi1Val : na, "RSI 1", rsi1Col, 2)
+plot(rsi1Live and rsi1MaType != "None" ? rsi1MaVal : na, "RSI 1 MA", color.yellow)
+rsi1BbUp = plot(rsi1Live and rsi1IsBb ? rsi1MaVal + rsi1Dev : na, "RSI 1 BB upper", color.green)
+rsi1BbLo = plot(rsi1Live and rsi1IsBb ? rsi1MaVal - rsi1Dev : na, "RSI 1 BB lower", color.green)
+fill(rsi1BbUp, rsi1BbLo, rsi1Live and rsi1IsBb ? color.new(color.green, 90) : na, "RSI 1 BB fill")
+
+plot(rsi2Live ? rsi2Val : na, "RSI 2", rsi2Col, 2)
+plot(rsi2Live and rsi2MaType != "None" ? rsi2MaVal : na, "RSI 2 MA", color.orange)
+
+bool rsiBandsOn = rsiBands and (rsi1Live or rsi2Live)
+rsiB70 = plot(rsiBandsOn ? 70 : na, "RSI 70", color.new(#787b86, 50))
+plot(rsiBandsOn ? 50 : na, "RSI 50", color.new(#787b86, 70))
+rsiB30 = plot(rsiBandsOn ? 30 : na, "RSI 30", color.new(#787b86, 50))
+fill(rsiB70, rsiB30, rsiBandsOn ? color.new(rsi1Col, 94) : na, "RSI band fill")
+
+// =====================================================================================
+// STRUCTURE CALL SITES  (one per slot, each with its own state and drawing pool)
+// =====================================================================================
+var engPool strP1 = engNewPool(240, 240)
+var engPool strP2 = engNewPool(240, 240)
+int strCap = strMaxTL + strMaxSR
+strP1.recap(strCap, strCap)
+strP2.recap(strCap, strCap)
+
+float rng1 = oscRange(rsi1Val, strRngLen)
+float rng2 = oscRange(rsi2Val, strRngLen)
+
+[s1Lo, s1Hi] = oscStructure(rsi1Val, rsi1TL and rsi1Live, rsi1SR and rsi1Live, strP1,
+     rng1 * strTolPct / 100, rng1 * strDiffPct / 100)
+[s2Lo, s2Hi] = oscStructure(rsi2Val, rsi2TL and rsi2Live, rsi2SR and rsi2Live, strP2,
+     rng2 * strTolPct / 100, rng2 * strDiffPct / 100)
+
+float pvA = ta.pivotlow(rsi1Val, 1, strPLen)
+float pvB = ta.pivothigh(rsi1Val, 1, strPLen)
+float pvC = ta.pivotlow(rsi2Val, 1, strPLen)
+float pvD = ta.pivothigh(rsi2Val, 1, strPLen)
+
+bool p1 = strPivots and (rsi1TL or rsi1SR) and rsi1Live
+bool p2 = strPivots and (rsi2TL or rsi2SR) and rsi2Live
+plotshape(p1 and not na(pvA) ? rsi1Val[strPLen] : na, "RSI 1 pivot low",  shape.circle, location.absolute, #089981, offset = -strPLen, size = size.tiny)
+plotshape(p1 and not na(pvB) ? rsi1Val[strPLen] : na, "RSI 1 pivot high", shape.circle, location.absolute, #f23645, offset = -strPLen, size = size.tiny)
+plotshape(p2 and not na(pvC) ? rsi2Val[strPLen] : na, "RSI 2 pivot low",  shape.circle, location.absolute, #089981, offset = -strPLen, size = size.tiny)
+plotshape(p2 and not na(pvD) ? rsi2Val[strPLen] : na, "RSI 2 pivot high", shape.circle, location.absolute, #f23645, offset = -strPLen, size = size.tiny)
+
+if strAlerts and barstate.isconfirmed
+    if s1Lo or s2Lo
+        alert("RSI structure: " + syminfo.ticker + " broke a rising trendline downward.", alert.freq_once_per_bar_close)
+    if s1Hi or s2Hi
+        alert("RSI structure: " + syminfo.ticker + " broke a falling trendline upward.", alert.freq_once_per_bar_close)
+
+if barstate.islast
+    label.delete(engWarnLabel)
+    if engWarnings.size() > 0
+        engWarnLabel := label.new(bar_index, 50, "timeframe below chart - suppressed:\n" + array.join(engWarnings, "\n"),
+             style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.small)

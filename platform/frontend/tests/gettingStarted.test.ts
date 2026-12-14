@@ -94,7 +94,8 @@ test("it is reachable from permanent navigation, and forces itself on nobody", (
   assert.ok(allNavLinks().some((l) => l.href === "/getting-started"));
   // A stale or mistyped URL should be able to reach it too: the not-found
   // page renders the same shared list.
-  assert.match(read("app/not-found.tsx"), /allNavLinks\(\)\.map/,
+  // (Filtered by account role with `linksFor`, like the menu; the manual is not admin-only.)
+  assert.match(read("app/not-found.tsx"), /linksFor\(allNavLinks\(\), admin\)\.map/,
     "the not-found page must offer Getting started");
 
   // Nothing may send a user here who did not ask. The brief is explicit that

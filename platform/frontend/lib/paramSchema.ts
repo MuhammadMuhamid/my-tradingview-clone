@@ -304,9 +304,14 @@ export const SCHEMAS: Record<string, Group[]> = {
     { title: "Entry", fields: [
       { key: "zigzag_len", label: "MSB ZigZag length", type: "int", default: 10, min: 1, max: 200 },
       { key: "fib_factor", label: "MSB Fib factor", type: "float", default: 0.33, min: 0, max: 1, step: 0.01 },
-      { key: "entry_mode", label: "Entry timing", type: "select", default: "confirmed", options: ["confirmed", "early"] },
-      { key: "entry_type", label: "Entry type", type: "select", default: "msb", options: ["msb", "sr"],
-        help: "msb: every MSB; sr: only an MSB after a validated support test" },
+      { key: "entry_mode", label: "Entry timing", type: "select", default: "confirmed", options: ["confirmed", "early"],
+        help: "confirmed: when the indicator flips (late); early: first close above the level it will break" },
+      /* Option lists mirror `msb_sr/params.ts` (ENTRY_TYPES, SUPPORT_CONFIRMS, TP_MODES, SL_MODES);
+         `tests/paramSchema.test.ts` fails if they differ. */
+      { key: "entry_type", label: "Entry type", type: "select", default: "msb", options: ["msb", "sr", "support"],
+        help: "msb: every MSB; sr: only an MSB after a validated support test; support: buy the validated support test itself, no MSB needed" },
+      { key: "support_confirm", label: "Support entry confirmation", type: "select", default: "none", options: ["none", "bullish", "vwap"],
+        help: "Only for entry type support. none: no extra check; bullish: the test candle closes green; vwap: it closes above VWAP" },
       { key: "arm_bars", label: "Bars allowed for the VWAP / 50 EMA close", type: "int", default: 8, min: 1 },
       { key: "ema_fast", label: "Confirmation EMA", type: "int", default: 50, min: 1 },
       { key: "ema_regime", label: "Regime EMA", type: "int", default: 200, min: 1 },
@@ -315,7 +320,8 @@ export const SCHEMAS: Record<string, Group[]> = {
       { key: "sr_pivot_len", label: "Pivot length", type: "int", default: 15, min: 2 },
       { key: "sr_min_prior_tests", label: "Earlier tests needed to validate", type: "int", default: 1, min: 0 },
       { key: "sr_window_bars", label: "Bars from support test to MSB", type: "int", default: 32, min: 1 },
-      { key: "sr_use_15m", label: "Use 15m supports", type: "bool", default: true },
+      { key: "sr_use_15m", label: "Use chart-timeframe supports", type: "bool", default: true,
+        help: "Supports found on the chart's own timeframe (15m only when the chart is 15m)" },
       { key: "sr_use_1h", label: "Use 1h supports", type: "bool", default: true },
       { key: "sr_use_4h", label: "Use 4h supports", type: "bool", default: true },
     ]},
@@ -332,7 +338,9 @@ export const SCHEMAS: Record<string, Group[]> = {
       { key: "be_after_tp1", label: "Stop to entry after TP1", type: "bool", default: true },
     ]},
     { title: "Stop", fields: [
-      { key: "sl_mode", label: "Stop type", type: "select", default: "vwap", options: ["vwap", "ema50", "lower", "pivot", "swing", "msb_atr", "atr"] },
+      { key: "sl_mode", label: "Stop type", type: "select", default: "vwap",
+        options: ["vwap", "ema50", "lower", "pivot", "swing", "msb_atr", "atr", "support", "support_atr"],
+        help: "support and support_atr place the stop below the tested support, so they need entry type support; any other entry type is refused" },
       { key: "sl_buffer_pct", label: "Buffer below the level %", type: "float", default: 0.5, min: 0, step: 0.1 },
       { key: "sl_atr_len", label: "ATR length", type: "int", default: 14, min: 1 },
       { key: "sl_atr_mult", label: "MSB line minus ATRs", type: "float", default: 1, min: 0, step: 0.25 },

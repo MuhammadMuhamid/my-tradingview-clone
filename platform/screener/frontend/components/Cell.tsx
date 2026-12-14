@@ -19,6 +19,8 @@ interface Props {
   row: ScreenerRow;
   /** The series this column's value came from — the indicator's own timeframe. */
   series?: SeriesInfo;
+  /** Extra hover text, appended after the column's own. Used by the Rank cell. */
+  note?: string;
 }
 
 /**
@@ -28,7 +30,7 @@ interface Props {
  * number always rendered beside it, and every cell exposes the close time of the
  * bar its value came from, with stale cells visibly greyed rather than hidden.
  */
-export function Cell({ spec, row, series }: Props) {
+export function Cell({ spec, row, series, note }: Props) {
   const err = spec.indicator ? row.errors[spec.indicator] : undefined;
   if (err) {
     return (
@@ -39,6 +41,7 @@ export function Cell({ spec, row, series }: Props) {
   }
 
   const value = spec.accessor(row);
+  const label = spec.labelAccessor ? spec.labelAccessor(row) : null;
   const stale = series?.stale ?? false;
 
   let text: string;
@@ -88,6 +91,7 @@ export function Cell({ spec, row, series }: Props) {
 
   const title = [
     `${spec.header}${spec.title ? ` — ${spec.title}` : ""}`,
+    note ?? null,
     typeof raw === "number" ? `raw MACD line ${fmtAdaptive(raw)}` : null,
     series ? `timeframe ${series.timeframe}` : null,
     series ? `source bar closed ${fmtTime(series.last_close_ts)}` : null,
@@ -98,6 +102,23 @@ export function Cell({ spec, row, series }: Props) {
 
   return (
     <td className={`num ${stale ? "stale" : ""}`} style={style} title={title}>
+      {typeof label === "string" && label ? (
+        // Dimmed so the number still reads first — the label says *which* level,
+        // the number says how far.
+        <span
+          className="mr-1"
+          style={{
+            color:
+              spec.labelTone?.(row) === "pos"
+                ? "var(--color-pos)"
+                : spec.labelTone?.(row) === "neg"
+                  ? "var(--color-neg)"
+                  : "var(--color-ink-dim)",
+          }}
+        >
+          {label}
+        </span>
+      ) : null}
       {text}
     </td>
   );

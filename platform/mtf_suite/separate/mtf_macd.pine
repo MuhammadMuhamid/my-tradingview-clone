@@ -1,0 +1,368 @@
+//@version=6
+// =====================================================================================
+// MTF MACD  (+ trendlines & support / resistance)           Standalone  —  separate pane
+// -------------------------------------------------------------------------------------
+// The MACD half of "MTF Oscillator Suite", split out as its own indicator. Logic is
+// unchanged: two MACD slots in NATIVE price units, each on its own timeframe, with
+// automatic oscillator trendlines + breakouts and merging horizontal S/R per slot.
+// Because this pane holds only MACD, its scale is never flattened by RSI.
+//
+// This is a DERIVATIVE WORK. Keep it private / invite-only.
+//   MACD: ported / adapted from the TradingView built-in script.
+//   Oscillator trendlines & breakouts: © HoanGhetti — "RSI Trendlines with Breakouts
+//   [HG]", MPL 2.0. Reimplemented natively. Merging horizontal S/R is an addition.
+//
+// REPAINT: "Confirm HTF values on close" = true (default) uses the last CLOSED
+// higher-timeframe value; false uses live values that WILL change intrabar. The shift
+// only applies to slots above the chart timeframe. No lookahead_on in this file.
+//
+// It is a visualisation tool. It is not a trading system and confers no edge.
+// =====================================================================================
+indicator("MTF MACD + Trendlines & S/R", "MTF-MACD", overlay = false,
+     max_lines_count = 500, max_labels_count = 500, dynamic_requests = true)
+
+// =====================================================================================
+// ENGINE
+// =====================================================================================
+const string GRP_ENG = "Engine"
+
+bool engConfirmHTF = input.bool(true, "Confirm HTF values on close", group = GRP_ENG,
+     tooltip = "ON (recommended): use the last CLOSED higher-timeframe value. Historical " +
+       "values never change.\n\nOFF: use live higher-timeframe values. They WILL change intrabar.")
+string engLowerTFMode = input.string("Fall back to chart timeframe", "If a slot timeframe is below the chart timeframe",
+     options = ["Suppress + warn", "Fall back to chart timeframe"], group = GRP_ENG)
+
+engTfSeconds(simple string tf) =>
+    timeframe.in_seconds(tf == "" ? timeframe.period : tf)
+
+engIsLower(simple string tf) =>
+    engTfSeconds(tf) < timeframe.in_seconds(timeframe.period)
+
+engResolve(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Fall back to chart timeframe" ? "" : tf
+
+engSuppressed(simple string tf) =>
+    engIsLower(tf) and engLowerTFMode == "Suppress + warn"
+
+var array<string> engWarnings = array.new<string>()
+
+engWarn(string moduleName, simple string tf) =>
+    if barstate.islast and engSuppressed(tf)
+        string msg = moduleName + " (" + (tf == "" ? "chart" : tf) + ")"
+        if not engWarnings.includes(msg)
+            engWarnings.push(msg)
+    engSuppressed(tf)
+
+engConfirm(simple string tf) =>
+    engConfirmHTF and engTfSeconds(engResolve(tf)) > timeframe.in_seconds(timeframe.period)
+
+type engPool
+    array<line>  lines
+    array<label> labels
+    int          maxLines
+    int          maxLabels
+
+engNewPool(int maxLines, int maxLabels) =>
+    engPool.new(array.new<line>(), array.new<label>(), maxLines, maxLabels)
+
+method own(engPool p, line ln) =>
+    if not na(ln)
+        p.lines.push(ln)
+        while p.lines.size() > p.maxLines
+            line.delete(p.lines.shift())
+    ln
+
+method own(engPool p, label lb) =>
+    if not na(lb)
+        p.labels.push(lb)
+        while p.labels.size() > p.maxLabels
+            label.delete(p.labels.shift())
+    lb
+
+method release(engPool p, line ln) =>
+    int i = p.lines.indexof(ln)
+    if i >= 0
+        p.lines.remove(i)
+
+method clear(engPool p) =>
+    while p.lines.size() > 0
+        line.delete(p.lines.shift())
+    while p.labels.size() > 0
+        label.delete(p.labels.shift())
+
+method recap(engPool p, int maxLines, int maxLabels) =>
+    p.maxLines  := maxLines
+    p.maxLabels := maxLabels
+    while p.lines.size()  > p.maxLines
+        line.delete(p.lines.shift())
+    while p.labels.size() > p.maxLabels
+        label.delete(p.labels.shift())
+
+var label engWarnLabel = na
+
+// =====================================================================================
+// MACD CALCULATION  (native units, no normalisation)
+// =====================================================================================
+oscMa(float src, simple int len, simple string maType) =>
+    switch maType
+        "SMA" => ta.sma(src, len)
+        "EMA" => ta.ema(src, len)
+        => na
+
+macdCalc(float src, simple int fast, simple int slow, simple int sigLen,
+     simple string oscType, simple string sigType, simple bool confirm) =>
+    float maFast = oscMa(src, fast, oscType)
+    float maSlow = oscMa(src, slow, oscType)
+    float m      = maFast - maSlow
+    float sg     = oscMa(m, sigLen, sigType)
+    float h      = m - sg
+    [confirm ? m[1] : m, confirm ? sg[1] : sg, confirm ? h[1] : h]
+
+// =====================================================================================
+// TRENDLINES & SUPPORT / RESISTANCE  (same algorithm as MTF Oscillator Suite)
+// Thresholds are a % of the series' own recent range, so they fit MACD's price units.
+// =====================================================================================
+const string GRP_STR = "Trendlines & S/R  (shared settings)"
+
+simple int   strPLen   = input.int(4, "Pivot lookback", minval = 1, maxval = 50, inline = "str1", group = GRP_STR)
+simple int   strRngLen = input.int(300, "Range window", minval = 20, maxval = 2000, inline = "str1", group = GRP_STR)
+float        strTolPct = input.float(2.0, "Merge tolerance (% of range)", minval = 0.1, maxval = 25, step = 0.5, inline = "str2", group = GRP_STR)
+float        strDiffPct = input.float(3.0, "Breakout difference (% of range)", minval = 0, maxval = 25, step = 0.5, inline = "str2", group = GRP_STR)
+int          strMaxTL  = input.int(20, "Max trendlines per slot", minval = 1, maxval = 120, inline = "str3", group = GRP_STR, display = display.none)
+int          strMaxSR  = input.int(10, "Max S/R levels per slot", minval = 1, maxval = 120, inline = "str3", group = GRP_STR, display = display.none)
+color        strLowCol = input.color(#089981, "Support / rising lows", inline = "str4", group = GRP_STR, display = display.none)
+color        strHighCol = input.color(#f23645, "Resistance / falling highs", inline = "str4", group = GRP_STR, display = display.none)
+int          strTlWidth = input.int(1, "Trendline width", minval = 1, maxval = 4, inline = "str5", group = GRP_STR, display = display.none)
+int          strSrWidth = input.int(2, "S/R width", minval = 1, maxval = 4, inline = "str5", group = GRP_STR, display = display.none)
+bool         strPivots = input.bool(true, "Mark pivots", inline = "str6", group = GRP_STR, display = display.none)
+bool         strLabels = input.bool(true, "Breakout labels", inline = "str6", group = GRP_STR, display = display.none)
+string       strLblTxt = input.string("Br", "Label text", options = ["Br", "Break"], inline = "str6", group = GRP_STR, display = display.none)
+bool         strAlerts = input.bool(false, "Breakout alerts", group = GRP_STR, display = display.none)
+
+oscStructure(float src, bool liveTL, bool liveSR, engPool pool, float tol, float diff) =>
+    float pl = ta.pivotlow(src, 1, strPLen)
+    float ph = ta.pivothigh(src, 1, strPLen)
+    bool  on = liveTL or liveSR
+
+    var array<float> supPx = array.new<float>()
+    var array<line>  supLn = array.new<line>()
+    if liveSR and not na(pl)
+        int px  = bar_index - strPLen
+        int hit = -1
+        for [i, lv] in supPx
+            if math.abs(lv - pl) <= tol
+                hit := i
+                break
+        if hit >= 0
+            float merged = (supPx.get(hit) + pl) / 2
+            supPx.set(hit, merged)
+            line l = supLn.get(hit)
+            l.set_xy1(math.min(l.get_x1(), px), merged)
+            l.set_xy2(bar_index, merged)
+        else
+            supPx.push(pl)
+            supLn.push(pool.own(line.new(px, pl, bar_index, pl, color = strLowCol, width = strSrWidth, extend = extend.both)))
+            while supPx.size() > strMaxSR
+                line dead = supLn.shift()
+                pool.release(dead)
+                line.delete(dead)
+                supPx.shift()
+
+    var array<float> resPx = array.new<float>()
+    var array<line>  resLn = array.new<line>()
+    if liveSR and not na(ph)
+        int px  = bar_index - strPLen
+        int hit = -1
+        for [i, lv] in resPx
+            if math.abs(lv - ph) <= tol
+                hit := i
+                break
+        if hit >= 0
+            float merged = (resPx.get(hit) + ph) / 2
+            resPx.set(hit, merged)
+            line l = resLn.get(hit)
+            l.set_xy1(math.min(l.get_x1(), px), merged)
+            l.set_xy2(bar_index, merged)
+        else
+            resPx.push(ph)
+            resLn.push(pool.own(line.new(px, ph, bar_index, ph, color = strHighCol, width = strSrWidth, extend = extend.both)))
+            while resPx.size() > strMaxSR
+                line dead = resLn.shift()
+                pool.release(dead)
+                line.delete(dead)
+                resPx.shift()
+
+    var float loPx    = na
+    var int   loBar   = na
+    var line  loLine  = na
+    var float loY1    = na
+    var int   loX1    = na
+    var float loSlope = na
+    var bool  loLive  = false
+    bool brokeLow = false
+    if not na(pl)
+        int px = bar_index - strPLen
+        if liveTL and not na(loPx) and pl > loPx and px > loBar
+            loSlope := (pl - loPx) / (px - loBar)
+            loX1    := loBar
+            loY1    := loPx
+            loLine  := pool.own(line.new(loBar, loPx, px, pl, color = strLowCol, width = strTlWidth))
+            loLive  := true
+        loPx  := pl
+        loBar := px
+    if loLive and not na(loLine)
+        float proj = loY1 + loSlope * (bar_index - loX1)
+        loLine.set_xy2(bar_index, proj)
+        if src < proj - diff
+            loLive := false
+            brokeLow := true
+            if strLabels
+                pool.own(label.new(bar_index, proj, strLblTxt, color = color.new(strLowCol, 50),
+                     textcolor = strLowCol, style = label.style_label_upper_left, size = size.small))
+
+    var float hiPx    = na
+    var int   hiBar   = na
+    var line  hiLine  = na
+    var float hiY1    = na
+    var int   hiX1    = na
+    var float hiSlope = na
+    var bool  hiLive  = false
+    bool brokeHigh = false
+    if not na(ph)
+        int px = bar_index - strPLen
+        if liveTL and not na(hiPx) and ph < hiPx and px > hiBar
+            hiSlope := (ph - hiPx) / (px - hiBar)
+            hiX1    := hiBar
+            hiY1    := hiPx
+            hiLine  := pool.own(line.new(hiBar, hiPx, px, ph, color = strHighCol, width = strTlWidth))
+            hiLive  := true
+        hiPx  := ph
+        hiBar := px
+    if hiLive and not na(hiLine)
+        float proj = hiY1 + hiSlope * (bar_index - hiX1)
+        hiLine.set_xy2(bar_index, proj)
+        if src > proj + diff
+            hiLive := false
+            brokeHigh := true
+            if strLabels
+                pool.own(label.new(bar_index, proj, strLblTxt, color = color.new(strHighCol, 50),
+                     textcolor = strHighCol, style = label.style_label_lower_left, size = size.small))
+
+    if not on
+        pool.clear()
+        supPx.clear()
+        supLn.clear()
+        resPx.clear()
+        resLn.clear()
+        loLive := false
+        hiLive := false
+        loLine := na
+        hiLine := na
+
+    [brokeLow, brokeHigh]
+
+oscRange(float src, simple int len) =>
+    float r = ta.highest(src, len) - ta.lowest(src, len)
+    nz(r) <= 0 ? na : r
+
+// =====================================================================================
+// MACD  (two independent slots, NATIVE SCALE)
+// =====================================================================================
+const string GRP_MACD1 = "MACD 1  (custom)"
+const string GRP_MACD2 = "MACD 2  (defaults)"
+
+bool          mac1On      = input.bool(true, "Enable MACD 1", group = GRP_MACD1)
+float         mac1Src     = input.source(close, "Source", inline = "m1a", group = GRP_MACD1, display = display.none)
+simple string mac1Tf      = input.timeframe("", "Timeframe", inline = "m1a", group = GRP_MACD1, display = display.none)
+simple int    mac1Fast    = input.int(12, "Fast", minval = 1, inline = "m1b", group = GRP_MACD1, display = display.none)
+simple int    mac1Slow    = input.int(26, "Slow", minval = 1, inline = "m1b", group = GRP_MACD1, display = display.none)
+simple int    mac1SigLen  = input.int(9, "Signal", minval = 1, inline = "m1b", group = GRP_MACD1, display = display.none)
+simple string mac1OscType = input.string("EMA", "Oscillator MA", options = ["EMA", "SMA"], inline = "m1c", group = GRP_MACD1, display = display.none)
+simple string mac1SigType = input.string("EMA", "Signal MA", options = ["EMA", "SMA"], inline = "m1c", group = GRP_MACD1, display = display.none)
+color         mac1Col     = input.color(#2962ff, "MACD", inline = "m1d", group = GRP_MACD1, display = display.none)
+color         mac1SigCol  = input.color(#ff6d00, "Signal", inline = "m1d", group = GRP_MACD1, display = display.none)
+bool          mac1Hist    = input.bool(true, "Histogram", inline = "m1d", group = GRP_MACD1, display = display.none)
+bool          mac1TL      = input.bool(true, "Trendlines", inline = "m1s", group = GRP_MACD1)
+bool          mac1SR      = input.bool(true, "Support & resistance", inline = "m1s", group = GRP_MACD1)
+bool          mac1Alerts  = input.bool(false, "Alert on histogram flips", group = GRP_MACD1, display = display.none)
+
+bool          mac2On      = input.bool(false, "Enable MACD 2", group = GRP_MACD2)
+float         mac2Src     = input.source(close, "Source", inline = "m2a", group = GRP_MACD2, display = display.none)
+simple string mac2Tf      = input.timeframe("", "Timeframe", inline = "m2a", group = GRP_MACD2, display = display.none)
+simple int    mac2Fast    = input.int(12, "Fast", minval = 1, inline = "m2b", group = GRP_MACD2, display = display.none)
+simple int    mac2Slow    = input.int(26, "Slow", minval = 1, inline = "m2b", group = GRP_MACD2, display = display.none)
+simple int    mac2SigLen  = input.int(9, "Signal", minval = 1, inline = "m2b", group = GRP_MACD2, display = display.none)
+color         mac2Col     = input.color(#787b86, "MACD", inline = "m2d", group = GRP_MACD2, display = display.none)
+color         mac2SigCol  = input.color(#9c27b0, "Signal", inline = "m2d", group = GRP_MACD2, display = display.none)
+bool          mac2Hist    = input.bool(false, "Histogram", inline = "m2d", group = GRP_MACD2, display = display.none)
+bool          mac2TL      = input.bool(false, "Trendlines", inline = "m2s", group = GRP_MACD2)
+bool          mac2SR      = input.bool(false, "Support & resistance", inline = "m2s", group = GRP_MACD2)
+
+bool mac1Live = mac1On and not engWarn("MACD 1", mac1Tf)
+bool mac2Live = mac2On and not engWarn("MACD 2", mac2Tf)
+
+[mac1Val, mac1Sig, mac1Hst] = request.security(syminfo.tickerid, engResolve(mac1Tf),
+     macdCalc(mac1Src, mac1Fast, mac1Slow, mac1SigLen, mac1OscType, mac1SigType, engConfirm(mac1Tf)),
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[mac2Val, mac2Sig, mac2Hst] = request.security(syminfo.tickerid, engResolve(mac2Tf),
+     macdCalc(mac2Src, mac2Fast, mac2Slow, mac2SigLen, "EMA", "EMA", engConfirm(mac2Tf)),
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+macdHistCol(float h) =>
+    h >= 0 ? (h > h[1] ? #26a69a : #b2dfdb) : (h > h[1] ? #ffcdd2 : #ff5252)
+
+plot(mac1Live and mac1Hist ? mac1Hst : na, "MACD 1 histogram", macdHistCol(mac1Hst), 1, plot.style_columns)
+plot(mac1Live or mac2Live ? 0 : na, "MACD zero", color.new(color.gray, 40), 1)
+plot(mac1Live ? mac1Val : na, "MACD 1", mac1Col, 2)
+plot(mac1Live ? mac1Sig : na, "MACD 1 signal", mac1SigCol)
+
+plot(mac2Live and mac2Hist ? mac2Hst : na, "MACD 2 histogram", color.new(color.gray, 60), 1, plot.style_columns)
+plot(mac2Live ? mac2Val : na, "MACD 2", mac2Col, 2)
+plot(mac2Live ? mac2Sig : na, "MACD 2 signal", mac2SigCol)
+
+if mac1Live and mac1Alerts and barstate.isconfirmed
+    if mac1Hst[1] >= 0 and mac1Hst < 0
+        alert("MACD 1: " + syminfo.ticker + " histogram turned negative.", alert.freq_once_per_bar_close)
+    else if mac1Hst[1] <= 0 and mac1Hst > 0
+        alert("MACD 1: " + syminfo.ticker + " histogram turned positive.", alert.freq_once_per_bar_close)
+
+// =====================================================================================
+// STRUCTURE CALL SITES  (one per slot, each with its own state and drawing pool)
+// =====================================================================================
+var engPool strP1 = engNewPool(240, 240)
+var engPool strP2 = engNewPool(240, 240)
+int strCap = strMaxTL + strMaxSR
+strP1.recap(strCap, strCap)
+strP2.recap(strCap, strCap)
+
+float rng1 = oscRange(mac1Val, strRngLen)
+float rng2 = oscRange(mac2Val, strRngLen)
+
+[s1Lo, s1Hi] = oscStructure(mac1Val, mac1TL and mac1Live, mac1SR and mac1Live, strP1,
+     rng1 * strTolPct / 100, rng1 * strDiffPct / 100)
+[s2Lo, s2Hi] = oscStructure(mac2Val, mac2TL and mac2Live, mac2SR and mac2Live, strP2,
+     rng2 * strTolPct / 100, rng2 * strDiffPct / 100)
+
+float pvA = ta.pivotlow(mac1Val, 1, strPLen)
+float pvB = ta.pivothigh(mac1Val, 1, strPLen)
+float pvC = ta.pivotlow(mac2Val, 1, strPLen)
+float pvD = ta.pivothigh(mac2Val, 1, strPLen)
+
+bool p1 = strPivots and (mac1TL or mac1SR) and mac1Live
+bool p2 = strPivots and (mac2TL or mac2SR) and mac2Live
+plotshape(p1 and not na(pvA) ? mac1Val[strPLen] : na, "MACD 1 pivot low",  shape.circle, location.absolute, #089981, offset = -strPLen, size = size.tiny)
+plotshape(p1 and not na(pvB) ? mac1Val[strPLen] : na, "MACD 1 pivot high", shape.circle, location.absolute, #f23645, offset = -strPLen, size = size.tiny)
+plotshape(p2 and not na(pvC) ? mac2Val[strPLen] : na, "MACD 2 pivot low",  shape.circle, location.absolute, #089981, offset = -strPLen, size = size.tiny)
+plotshape(p2 and not na(pvD) ? mac2Val[strPLen] : na, "MACD 2 pivot high", shape.circle, location.absolute, #f23645, offset = -strPLen, size = size.tiny)
+
+if strAlerts and barstate.isconfirmed
+    if s1Lo or s2Lo
+        alert("MACD structure: " + syminfo.ticker + " broke a rising trendline downward.", alert.freq_once_per_bar_close)
+    if s1Hi or s2Hi
+        alert("MACD structure: " + syminfo.ticker + " broke a falling trendline upward.", alert.freq_once_per_bar_close)
+
+if barstate.islast
+    label.delete(engWarnLabel)
+    if engWarnings.size() > 0
+        engWarnLabel := label.new(bar_index, 0, "timeframe below chart - suppressed:\n" + array.join(engWarnings, "\n"),
+             style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.small)

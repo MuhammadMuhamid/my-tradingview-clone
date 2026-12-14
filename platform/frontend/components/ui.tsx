@@ -16,7 +16,7 @@
  * unchanged.
  */
 import {
-  useCallback, useEffect, useLayoutEffect, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
   type ReactNode, type RefObject,
 } from "react";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
@@ -360,7 +360,11 @@ export function PlusGlyph({ size = 10 }: { size?: number }) {
   );
 }
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: {
+  status: string;
+  /** The words, when the stored status is not what a reader should be told (the colour still follows `status`). */
+  label?: string;
+}) {
   const map: Record<string, string> = {
     active: "bg-up/15 text-up border-up/30",
     done: "bg-up/15 text-up border-up/30",
@@ -383,7 +387,7 @@ export function StatusBadge({ status }: { status: string }) {
   };
   return (
     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium capitalize ${map[status] ?? map.pending}`}>
-      {status.replaceAll("_", " ")}
+      {label ?? status.replaceAll("_", " ")}
     </span>
   );
 }
@@ -1317,60 +1321,308 @@ export function NumberField({
  *
  * Geometry is the reference's, measured 2026-09-18: 24px tall, 13px text,
  * `--ts-tooltip-bg`, radius 2, padding 3px 8px, 4px below the control.
+ *
+ * ── Two stages: the name, then what it does (UX-01) ───────────────────────
+ *
+ * A control may also carry `data-help` — one or two plain sentences saying
+ * what it is or what happens when you use it. The NAME still appears after
+ * 260 ms; if the pointer keeps resting on the control, the explanation joins
+ * it in the same bubble after `HELP_DWELL_MS`. Nobody waits for the name, and
+ * nobody who already knows the control is shown a paragraph on the way past.
+ * A control with `data-help` and no `data-tooltip` (a text link, which names
+ * itself) gets the explanation alone, at the same dwell.
+ *
+ * Keyboard focus is hovering without the wait: tabbing onto a control shows
+ * the name and the explanation at once, and points the control's
+ * `aria-describedby` at the bubble so a screen reader reads the explanation
+ * too. A focus that a click caused does not — the pointer path already
+ * handles that control, and a paragraph popping up under every click is
+ * noise.
+ *
+ * Escape, any pointer press, any scroll and the window losing focus close it;
+ * so does focus leaving the control. With the explanation showing, the bubble
+ * can be moved onto (WCAG 1.4.13) — a short grace lets the pointer cross the
+ * 4px gap. It is always placed against the CONTROL, below it or above it when
+ * there is no room, and clamped 8px inside the window: never at the pointer,
+ * so it cannot sit on a chart's crosshair. Candles and table cells carry no
+ * attribute, so they never get one. There is no animation, so a
+ * reduced-motion preference has nothing to turn off.
+ *
+ * Mounted by `PageFrame` for every page and by the chart for itself; however
+ * many are mounted, only the first one listens and draws, so a control never
+ * gets two bubbles.
  */
+export const TOOLTIP_NAME_DELAY_MS = 260;
+export const HELP_DWELL_MS = 1750;
+/** How long a bubble showing an explanation survives the pointer leaving its control. */
+const HELP_LEAVE_GRACE_MS = 150;
+const TOOLTIP_MAX_WIDTH = 320;
+const VIEWPORT_MARGIN = 8;
+
+const TOOLTIP_TARGET = "[data-tooltip],[data-help]";
+
+/** Only one mounted `ChromeTooltip` is live; the rest wait their turn. */
+const tooltipHosts: symbol[] = [];
+const tooltipHostListeners = new Set<() => void>();
+
+function useIsTooltipHost(): boolean {
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const me = Symbol("chrome-tooltip");
+    const check = (): void => setActive(tooltipHosts[0] === me);
+    tooltipHosts.push(me);
+    tooltipHostListeners.add(check);
+    tooltipHostListeners.forEach((fn) => fn());
+    return () => {
+      tooltipHosts.splice(tooltipHosts.indexOf(me), 1);
+      tooltipHostListeners.delete(check);
+      tooltipHostListeners.forEach((fn) => fn());
+    };
+  }, []);
+  return active;
+}
+
+interface TipState {
+  name: string | null;
+  help: string | null;
+  box: { left: number; top: number; bottom: number; width: number };
+}
+
+function addToken(el: Element, attr: string, token: string): void {
+  const tokens = (el.getAttribute(attr) ?? "").split(/\s+/).filter(Boolean);
+  if (!tokens.includes(token)) el.setAttribute(attr, [...tokens, token].join(" "));
+}
+
+function removeToken(el: Element, attr: string, token: string): void {
+  const tokens = (el.getAttribute(attr) ?? "").split(/\s+/).filter((t) => t && t !== token);
+  if (tokens.length) el.setAttribute(attr, tokens.join(" "));
+  else el.removeAttribute(attr);
+}
+
 export function ChromeTooltip() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const active = useIsTooltipHost();
+  const [tip, setTip] = useState<TipState | null>(null);
+  const [left, setLeft] = useState<number | null>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  const id = `ts-chrome-tooltip-${useId().replace(/:/g, "")}`;
 
   useEffect(() => {
-    const clear = () => {
-      if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    };
-    const hide = () => { clear(); setTip(null); };
+    if (!active) return;
+    let target: HTMLElement | null = null;
+    let described: HTMLElement | null = null;
+    let helpShown = false;
+    // A focus that a pointer press caused is not a keyboard visit.
+    let pointerDriven = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let leaveTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const over = (event: PointerEvent) => {
-      const target = (event.target as Element | null)?.closest?.("[data-tooltip]");
-      if (!(target instanceof HTMLElement)) { hide(); return; }
-      const text = target.getAttribute("data-tooltip");
-      if (!text) { hide(); return; }
+    const clearTimers = (): void => { timers.splice(0).forEach(clearTimeout); };
+    const cancelLeave = (): void => { if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; } };
+    const undescribe = (): void => {
+      if (described) removeToken(described, "aria-describedby", id);
+      described = null;
+    };
+    const hide = (): void => {
+      clearTimers();
+      cancelLeave();
+      undescribe();
+      target = null;
+      helpShown = false;
+      setTip(null);
+    };
+
+    const show = (el: HTMLElement, withHelp: boolean): void => {
+      if (!el.isConnected) { hide(); return; }
+      const name = el.getAttribute("data-tooltip") || null;
+      const help = withHelp ? el.getAttribute("data-help") || null : null;
+      if (!name && !help) return;
+      const box = el.getBoundingClientRect();
+      helpShown = !!help;
+      if (help) { described = el; addToken(el, "aria-describedby", id); }
+      setTip({ name, help, box: { left: box.left, top: box.top, bottom: box.bottom, width: box.width } });
+    };
+
+    const targetOf = (node: EventTarget | null): HTMLElement | null => {
+      const el = (node as Element | null)?.closest?.(TOOLTIP_TARGET);
+      if (!(el instanceof HTMLElement)) return null;
+      return el.getAttribute("data-tooltip") || el.getAttribute("data-help") ? el : null;
+    };
+
+    const over = (event: PointerEvent): void => {
+      if (bubble.current?.contains(event.target as Node)) { cancelLeave(); return; }
+      const el = targetOf(event.target);
+      if (el && el === target) { cancelLeave(); return; }
+      if (!el) {
+        if (!target) return;
+        if (helpShown) {
+          cancelLeave();
+          leaveTimer = setTimeout(hide, HELP_LEAVE_GRACE_MS);
+        } else hide();
+        return;
+      }
       // A disabled control still explains itself — that is usually when the
       // reader most wants to know what it is.
-      clear();
-      timer.current = setTimeout(() => {
-        const box = target.getBoundingClientRect();
-        setTip({ text, x: Math.round(box.left + box.width / 2), y: Math.round(box.bottom + 4) });
-      }, 260);
+      hide();
+      target = el;
+      if (el.getAttribute("data-tooltip")) {
+        timers.push(setTimeout(() => show(el, false), TOOLTIP_NAME_DELAY_MS));
+      }
+      if (el.getAttribute("data-help")) {
+        timers.push(setTimeout(() => show(el, true), HELP_DWELL_MS));
+      }
+    };
+
+    const focusIn = (event: FocusEvent): void => {
+      if (pointerDriven) return;
+      const el = targetOf(event.target);
+      if (!el) return;
+      hide();
+      target = el;
+      show(el, true);
+    };
+
+    const focusOut = (event: FocusEvent): void => {
+      if (!target) return;
+      const next = event.relatedTarget as Node | null;
+      if (next && (target.contains(next) || bubble.current?.contains(next))) return;
+      if (target.contains(event.target as Node)) hide();
+    };
+
+    const down = (): void => { pointerDriven = true; hide(); };
+    const key = (event: KeyboardEvent): void => {
+      pointerDriven = false;
+      if (event.key === "Escape" && target) hide();
     };
 
     document.addEventListener("pointerover", over, true);
-    document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("focusin", focusIn, true);
+    document.addEventListener("focusout", focusOut, true);
+    document.addEventListener("keydown", key, true);
     // A control that scrolls or unmounts under the pointer must not leave its
     // chip behind.
     window.addEventListener("scroll", hide, true);
     window.addEventListener("blur", hide);
     return () => {
-      clear();
+      hide();
       document.removeEventListener("pointerover", over, true);
-      document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("focusin", focusIn, true);
+      document.removeEventListener("focusout", focusOut, true);
+      document.removeEventListener("keydown", key, true);
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("blur", hide);
     };
-  }, []);
+  }, [active, id]);
+
+  // Clamp inside the window once the bubble's width is known. Runs before
+  // paint, so an unclamped bubble is never seen.
+  useLayoutEffect(() => {
+    if (!tip || !bubble.current) { setLeft(null); return; }
+    const width = Math.min(bubble.current.getBoundingClientRect().width, TOOLTIP_MAX_WIDTH);
+    const centre = tip.box.left + tip.box.width / 2;
+    const max = window.innerWidth - VIEWPORT_MARGIN - width;
+    setLeft(Math.round(Math.max(VIEWPORT_MARGIN, Math.min(centre - width / 2, max))));
+  }, [tip]);
 
   if (!tip) return null;
+  const { box } = tip;
+  const below = box.bottom + 4;
+  const roomBelow = window.innerHeight - box.bottom;
+  // Above the control only when below is cramped and above is roomier.
+  const flip = !!tip.help && roomBelow < 160 && box.top > roomBelow;
   return (
     <div
+      ref={bubble}
+      id={id}
       role="tooltip"
       data-chrome-tooltip="true"
+      data-placement={flip ? "above" : "below"}
       style={{
-        position: "fixed", left: tip.x, top: tip.y,
-        transform: "translateX(-50%)",
+        position: "fixed",
+        left: left ?? Math.round(box.left + box.width / 2),
+        ...(flip ? { bottom: Math.round(window.innerHeight - box.top + 4) } : { top: Math.round(below) }),
+        transform: left === null ? "translateX(-50%)" : undefined,
         backgroundColor: "var(--ts-tooltip-bg)",
       }}
-      className="pointer-events-none z-[200] flex h-[24px] max-w-[320px] items-center
-        overflow-hidden whitespace-nowrap rounded-[2px] px-2 text-[13px] leading-none text-white"
+      className={`${tip.help ? "pointer-events-auto" : "pointer-events-none"} z-[200] max-w-[320px]
+        rounded-[2px] text-[13px] text-white`}
     >
-      {tip.text}
+      {tip.name && (
+        <div className="flex h-[24px] items-center overflow-hidden whitespace-nowrap px-2 leading-none">
+          {tip.name}
+        </div>
+      )}
+      {tip.help && (
+        <p data-chrome-help="true"
+          className={`whitespace-normal px-2 pb-1.5 leading-[18px] text-white/85 ${tip.name ? "" : "pt-1.5"}`}>
+          {tip.help}
+        </p>
+      )}
     </div>
+  );
+}
+
+/**
+ * An explanation for someone who cannot hover: a small ⓘ that opens the same
+ * kind of text on tap or click, for a touch screen and for an explanation too
+ * long or too important to leave to a dwell.
+ *
+ * A disclosure, not a dialog: the button says whether it is open
+ * (`aria-expanded`) and which element it opened (`aria-controls`); focus stays
+ * on the button; Escape, a press outside, or the button again close it. It goes
+ * through the exclusive-popover registry like every other popover, so opening
+ * one closes whatever else was open.
+ *
+ * Put it AFTER a field's control, or outside the `<label>`: a button is itself
+ * a labelable element, so one placed before the input inside a `<label>` would
+ * become what the label points at.
+ *
+ * Help is never the only carrier of a limit or a reason — those are visible
+ * text on the page. This is for "what does this mean".
+ */
+export function InfoTip({ label, children }: {
+  /** What the explanation is about; the button is named "About <label>". */
+  label: string;
+  children: ReactNode;
+}) {
+  const popoverId = `ts-infotip-${useId().replace(/:/g, "")}`;
+  const [open, setOpen] = useExclusivePopover(`ui-infotip:${popoverId}`);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLSpanElement>(null);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  useDismiss(open, close, triggerRef, popRef);
+  const pos = useAnchor(open, triggerRef, popRef);
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={`About ${label}`}
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        onClick={() => setOpen(!open)}
+        className="tvc-control inline-flex h-6 w-6 shrink-0 items-center justify-center align-middle text-ink-faint"
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
+          strokeLinecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.3" />
+          <path d="M8 7.2v4" />
+          <path d="M8 4.8h.01" />
+        </svg>
+      </button>
+      {open && (
+        // A span, so an ⓘ can sit inside a sentence without breaking its <p>.
+        <span
+          ref={popRef}
+          id={popoverId}
+          role="note"
+          style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 60 }}
+          className="tvc-popover ts-app block max-w-[320px] whitespace-normal px-3 py-2 text-left text-[13px] font-normal leading-[18px] text-ink"
+        >
+          {children}
+        </span>
+      )}
+    </>
   );
 }

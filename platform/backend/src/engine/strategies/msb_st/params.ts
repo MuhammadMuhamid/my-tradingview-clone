@@ -4,6 +4,7 @@ import type { Interval } from "../../../types/market";
 import { pineTfToInterval } from "../../mtf";
 
 export const SL_MODES = ["stop", "close", "ema_atr", "msb_line", "pct"] as const;
+export const ENTRY_MODES = ["confirmed", "early"] as const;
 
 export const MSB_ST_DEFAULTS = {
   /**
@@ -76,7 +77,7 @@ export function resolveParams(raw: StrategyParams): MsbStParams {
   if (!(SL_MODES as readonly string[]).includes(p.sl_mode)) {
     throw new Error(`sl_mode must be one of ${SL_MODES.join(", ")}, got ${JSON.stringify(p.sl_mode)}`);
   }
-  if (p.entry_mode !== "confirmed" && p.entry_mode !== "early") {
+  if (!(ENTRY_MODES as readonly string[]).includes(p.entry_mode)) {
     throw new Error(`entry_mode must be "confirmed" or "early", got ${JSON.stringify(p.entry_mode)}`);
   }
   if (!(p.tp1_size > 0 && p.tp1_size <= 100)) throw new Error("tp1_size must be above 0 and at most 100");

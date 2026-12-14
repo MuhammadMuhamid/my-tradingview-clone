@@ -7,7 +7,7 @@ import { ApiError, api, type BotCredential, type OpsStatus, type OpsStatusBotCon
 import { BotStatusStrip } from "@/components/bot/BotStatusStrip";
 import { StepUpDialog } from "@/components/bot/StepUpDialog";
 import type { DialogResult } from "@/components/bot/commandRunner";
-import { HALT_SCOPE_TEXT } from "@/components/bot/botCopy";
+import { BOT_HALT_BLOCKS, HALT_SCOPE_TEXT, PLATFORM_HALT_BLOCKS } from "@/components/bot/botCopy";
 import { api as scannerApi } from "@/lib/scanner/api";
 import { describeAction, said, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import {
@@ -155,8 +155,11 @@ function BotPanel({ status }: { status: OpsStatus }) {
             The Bot is halted{panel?.facts?.halt.haltedReason ? ` (${panel.facts.halt.haltedReason})` : ""}. TP/SL protection is NOT being checked.
           </Notice>
         )}
-        <p className="text-xs text-ink-faint">
-          {HALT_SCOPE_TEXT} The Bot halt is a separate switch from the Platform halt above; change it on the Bot page.
+        {/* X-12: the Bot halt's own scope sentence (botCopy.ts), the same words /bot shows beside its button. */}
+        <p className="text-xs text-ink-faint" data-halt-scope="bot">
+          <strong className="font-medium text-ink-muted">Bot halt:</strong> {BOT_HALT_BLOCKS} {HALT_SCOPE_TEXT} The Bot
+          halt is a separate switch from the Platform halt above; change it on the{" "}
+          <Link href="/bot" className="underline hover:text-ink">Bot page</Link>.
         </p>
         {bot.state === "CONNECTED" && (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-ink-muted md:grid-cols-4">
@@ -574,12 +577,17 @@ function OperationsView() {
               >
                 Halt all trading
               </Button>
+              {/* X-12: say beside the button what it does NOT reach (botCopy.ts, shared with /bot). */}
+              <p className="basis-full text-xs text-ink-muted" data-halt-scope="platform">
+                {PLATFORM_HALT_BLOCKS} To stop the Bot&apos;s own automation, use Halt Bot on the{" "}
+                <Link href="/bot" className="underline hover:text-ink">Bot page</Link>.
+              </p>
               {/* OD-2: confirmed like the Bot's halt: a code (or a recent code's grant), or the password while two-factor is off. */}
               <StepUpDialog open={confirmHalt} title="Halt all trading" confirmLabel="Halt all trading" danger
                 tier="grant" allowsPassword autoSubmit onCancel={() => setConfirmHalt(false)}
                 onConfirm={(credential) => confirmed(() => api.opsHalt(haltReason.trim(), credential), "Trading halted.")}
-                intro={<p>Halting refuses every automated emission, and any new exposure from the manual ticket and
-                  the live test signal. Reason: {haltReason.trim()}</p>} />
+                intro={<><p>Halting refuses every automated emission, and any new exposure from the manual ticket and
+                  the live test signal. Reason: {haltReason.trim()}</p><p className="text-ink-muted">{PLATFORM_HALT_BLOCKS}</p></>} />
             </div>
           )}
           <p className="text-xs text-ink-faint">

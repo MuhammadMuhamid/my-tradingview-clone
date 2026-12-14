@@ -21,9 +21,9 @@ import { resolutionMs } from "@/lib/resolution";
  */
 import {
   accumulationDistribution, bollingerBandWidth, bollingerPercentB, chaikinMoneyFlow,
-  choppiness, donchian, hlc3, historicalVolatility, keltner, linregSlope, mfi,
-  percentileRank, priceVolumeTrend, rSquared, stdev, variance, volumeFlowIndicator,
-  volumeOscillator, zscore,
+  chaikinOscillator, choppiness, donchian, easeOfMovement, hlc3, historicalVolatility,
+  keltner, linregSlope, massIndex, mfi, percentileRank, priceVolumeTrend, rSquared, stdev,
+  ulcerIndex, variance, volumeFlowIndicator, volumeOscillator, zscore,
   type GenericMaType,
 } from "@/lib/ta/core";
 import type { NativeStudyDef } from "@/lib/native/registry";
@@ -263,7 +263,7 @@ export const adStudy: NativeStudyDef = {
 export const volumeOscStudy: NativeStudyDef = {
   id: "volosc",
   name: "Volume Oscillator",
-  aliases: ["volume oscillator", "PVO"],
+  aliases: ["volume oscillator", "PVO", "percentage volume oscillator"],
   category: "volume",
   overlay: false,
   description: "The spread between a fast and a slow volume average, in percent.",
@@ -472,12 +472,110 @@ export const rSquaredStudy: NativeStudyDef = {
   }),
 };
 
+// ── TA-01 additions ─────────────────────────────────────────────────────────
+//
+// Reference vectors for every study below: `tests/fixtures/ta01/<id>.json`,
+// checked by `tests/ta01ReferenceVectors.test.ts`.
+
+export const ulcerStudy: NativeStudyDef = {
+  id: "ulcer",
+  name: "Ulcer Index",
+  aliases: ["UI", "ulcer", "drawdown"],
+  category: "volatility",
+  overlay: false,
+  description: "The depth and duration of drawdowns from the recent high, in percent.",
+  inputs: [lengthInput(14), sourceInput],
+  plots: [{ id: "ui", title: "Ulcer Index", style: "line", color: DOWN, width: 2 }],
+  precision: 2,
+  warmup: (p) => num(p, "length", 14) * 3,
+  compute: ({ candles, params, sources }) => ({
+    plots: {
+      ui: ulcerIndex(
+        resolveSource(candles, str(params, "source", "close"), sources), num(params, "length", 14)),
+    },
+  }),
+};
+
+export const massIndexStudy: NativeStudyDef = {
+  id: "mass_index",
+  name: "Mass Index",
+  aliases: ["mass", "dorsey", "range expansion"],
+  category: "volatility",
+  overlay: false,
+  description: "A sum of the ratio of two smoothings of the bar range; bulges flag reversals.",
+  inputs: [
+    lengthInput(10, "Sum length"),
+    { kind: "number", key: "emaLength", title: "EMA length", defval: 9, min: 1, max: 500, integer: true },
+  ],
+  plots: [{ id: "mi", title: "Mass Index", style: "line", color: ACCENT, width: 2 }],
+  precision: 3,
+  warmup: (p) => num(p, "length", 10) + num(p, "emaLength", 9) * 40,
+  compute: ({ candles, params }) => {
+    const { high, low } = ohlcv(candles);
+    return { plots: { mi: massIndex(high, low, num(params, "length", 10), num(params, "emaLength", 9)) } };
+  },
+};
+
+export const chaikinOscStudy: NativeStudyDef = {
+  id: "chaikin_osc",
+  name: "Chaikin Oscillator",
+  aliases: ["chaikin osc", "chaikin oscillator", "ADL oscillator"],
+  category: "volume",
+  overlay: false,
+  description: "The momentum of accumulation/distribution: a fast EMA of it minus a slow one.",
+  inputs: [
+    { kind: "number", key: "fast", title: "Fast length", defval: 3, min: 1, max: 500, integer: true },
+    { kind: "number", key: "slow", title: "Slow length", defval: 10, min: 1, max: 1000, integer: true },
+  ],
+  plots: [{ id: "osc", title: "Chaikin Osc", style: "line", color: DOWN, width: 2 }],
+  levels: [zeroLevel],
+  precision: null,
+  // The A/D line accumulates from the first bar, but the oscillator is an EMA
+  // difference, so the constant it starts from cancels: bounded, not path-dependent.
+  warmup: (p) => Math.max(num(p, "fast", 3), num(p, "slow", 10)) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close, volume } = ohlcv(candles);
+    return {
+      plots: {
+        osc: chaikinOscillator(high, low, close, volume, num(params, "fast", 3), num(params, "slow", 10)),
+      },
+    };
+  },
+};
+
+export const eomStudy: NativeStudyDef = {
+  id: "eom",
+  name: "Ease of Movement",
+  aliases: ["EOM", "EMV", "ease of movement", "arms"],
+  category: "volume",
+  overlay: false,
+  description: "How far the midpoint moved per unit of volume, averaged.",
+  inputs: [
+    lengthInput(14),
+    { kind: "number", key: "divisor", title: "Divisor", defval: 10000, min: 1, max: 1e12, integer: true },
+  ],
+  plots: [{ id: "eom", title: "EOM", style: "line", color: UP, width: 2 }],
+  levels: [zeroLevel],
+  precision: null,
+  warmup: (p) => (num(p, "length", 14) + 1) * 2,
+  compute: ({ candles, params }) => {
+    const { high, low, volume } = ohlcv(candles);
+    return {
+      plots: {
+        eom: easeOfMovement(high, low, volume, num(params, "length", 14), num(params, "divisor", 10000)),
+      },
+    };
+  },
+};
+
 export const VOLATILITY_STUDIES: readonly NativeStudyDef[] = [
   bbPercentBStudy, bbWidthStudy, keltnerStudy, donchianStudy, choppinessStudy,
+  ulcerStudy, massIndexStudy,
 ];
 
 export const VOLUME_STUDIES: readonly NativeStudyDef[] = [
   mfiStudy, cmfStudy, adStudy, volumeOscStudy, pvtStudy, vfiStudy,
+  chaikinOscStudy, eomStudy,
 ];
 
 export const STATISTICS_STUDIES: readonly NativeStudyDef[] = [
