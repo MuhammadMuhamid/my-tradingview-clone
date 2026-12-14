@@ -69,6 +69,7 @@ export function ParamForm({
   );
 }
 
+/** `field.help` is the schema's own explanation; `data-help` shows it on dwell or focus (CONTRACTS.md). */
 function FieldInput({
   field, value, onChange,
 }: {
@@ -81,7 +82,7 @@ function FieldInput({
       // The box stays 16px so the form still reads as a form; the label
       // carries a 32px hit area, which is where a user aims anyway and is what
       // makes this reachable with a thumb.
-      <label className="flex min-h-[32px] cursor-pointer items-center gap-2 py-1 text-sm">
+      <label className="flex min-h-[32px] cursor-pointer items-center gap-2 py-1 text-sm" data-help={field.help}>
         <input
           type="checkbox"
           checked={Boolean(value ?? field.default)}
@@ -97,6 +98,7 @@ function FieldInput({
       <label className="flex flex-col gap-1">
         <span className="text-xs text-ink-muted">{field.label}</span>
         <select
+          data-help={field.help}
           value={String(value ?? field.default)}
           onChange={(e) => onChange(e.target.value)}
           className="rounded-md border border-border bg-surface-2 px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
@@ -111,6 +113,7 @@ function FieldInput({
       <span className="text-xs text-ink-muted">{field.label}</span>
       <input
         type="number"
+        data-help={field.help}
         value={Number(value ?? field.default)}
         min={field.min}
         max={field.max}
