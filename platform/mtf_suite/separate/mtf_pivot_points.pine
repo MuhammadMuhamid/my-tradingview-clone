@@ -1,0 +1,125 @@
+//@version=6
+// =====================================================================================
+// MTF PIVOT POINTS STANDARD                                    Standalone  —  overlay
+// -------------------------------------------------------------------------------------
+// The Pivot Points module of "MTF Overlay Suite", split out as its own indicator.
+// Same calculation: ta.pivot_point_levels() on the pivot timeframe, requested with
+// lookahead_on exactly like the TradingView built-in (it does not leak future data: the
+// current period's levels come solely from the COMPLETED previous period).
+//
+// WHAT CHANGED: HISTORY. The suite drew levels with line objects, and Pine allows 500
+// lines per script — about 45 sets, i.e. ~1.5 months of daily pivots. Here every level
+// is a PLOT, and plots have no object cap, so you can keep 3 months, 6 months, or the
+// entire loaded chart history. Only the text labels are objects, so they are limited to
+// the most recent sets (setting below).
+//
+// With TradingView Premium more bars are loaded, so "All loaded history" reaches further.
+//
+// It is a visualisation tool. It is not a trading system and confers no edge.
+// =====================================================================================
+indicator("MTF Pivot Points (history)", "MTF-PIV", overlay = true,
+     max_labels_count = 500, max_bars_back = 5000, dynamic_requests = true)
+
+const string GRP_PV = "Pivot points"
+const string GRP_HI = "History"
+
+string pvType   = input.string("Fibonacci", "Type", group = GRP_PV,
+     options = ["Traditional", "Fibonacci", "Woodie", "Classic", "DM", "Camarilla"])
+string pvAnchor = input.string("Auto", "Pivots timeframe", group = GRP_PV,
+     options = ["Auto", "Daily", "Weekly", "Monthly", "Quarterly", "Yearly"])
+int    pvWidth  = input.int(1, "Line width", minval = 1, maxval = 4, group = GRP_PV, display = display.none)
+color  pvColor  = input.color(#fb8c00, "Colour", group = GRP_PV, display = display.none)
+bool   pvShowP  = input.bool(true, "P",     inline = "lv", group = GRP_PV, display = display.none)
+bool   pvShow1  = input.bool(true, "R1/S1", inline = "lv", group = GRP_PV, display = display.none)
+bool   pvShow2  = input.bool(true, "R2/S2", inline = "lv", group = GRP_PV, display = display.none)
+bool   pvShow3  = input.bool(true, "R3/S3", inline = "lv", group = GRP_PV, display = display.none)
+bool   pvShow4  = input.bool(true, "R4/S4", inline = "lv2", group = GRP_PV, display = display.none)
+bool   pvShow5  = input.bool(true, "R5/S5", inline = "lv2", group = GRP_PV, display = display.none)
+
+string hiMode   = input.string("Months back", "Show pivots from", group = GRP_HI,
+     options = ["Months back", "All loaded history", "Current period only"],
+     tooltip = "Months back: only periods that started within the last N months.\n" +
+       "All loaded history: every period on the chart (more with Premium).\n" +
+       "Current period only: like the built-in with 1 set.")
+int    hiMonths = input.int(3, "Months back", minval = 1, maxval = 120, group = GRP_HI,
+     tooltip = "3 = the previous three months of pivot levels. Raise it for more.")
+bool   pvShowNames = input.bool(true, "Show level names", inline = "lab", group = GRP_HI, display = display.none)
+bool   pvShowPrice = input.bool(true, "Show prices",      inline = "lab", group = GRP_HI, display = display.none)
+int    pvLabelSets = input.int(10, "Label the last N sets", minval = 0, maxval = 45, group = GRP_HI,
+     tooltip = "Labels are drawing objects (500 max = 45 sets of 11). Lines themselves are plots and have no limit.",
+     display = display.none)
+
+var string pvTf = switch pvAnchor
+    "Auto"      => timeframe.isintraday ? (timeframe.multiplier <= 15 ? "1D" : "1W") : timeframe.isdaily ? "1M" : "12M"
+    "Daily"     => "1D"
+    "Weekly"    => "1W"
+    "Monthly"   => "1M"
+    "Quarterly" => "3M"
+    => "12M"
+
+var array<string> PV_NAMES = array.from("P", "R1", "S1", "R2", "S2", "R3", "S3", "R4", "S4", "R5", "S5")
+
+pvCounter(bool isNewPeriod) =>
+    var int c = 0
+    if isNewPeriod and bar_index > 0
+        c += 1
+    c
+
+[pvLevels, pvCount] = request.security(syminfo.tickerid, pvTf,
+     [ta.pivot_point_levels(pvType, timeframe.change(timeframe.period)),
+      pvCounter(timeframe.change(timeframe.period))],
+     gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+
+// --- history window -----------------------------------------------------------------
+const float MONTH_MS = 30.4375 * 86400000.0
+
+bool  pvNew     = pvCount != nz(pvCount[1], pvCount)
+var int pvStart = na                 // time the current pivot period began on this chart
+if pvNew or na(pvStart)
+    pvStart := time
+
+float cutoff   = last_bar_time - hiMonths * MONTH_MS
+bool  inWin    = switch hiMode
+    "All loaded history"  => true
+    "Months back"         => pvStart >= cutoff
+    => false
+// "Current period only": the period that is still open on the last bar, i.e. one that
+// started less than one pivot-timeframe length before the last bar.
+bool inCurrent = hiMode == "Current period only" and
+     (last_bar_time - pvStart) < timeframe.in_seconds(pvTf) * 1000
+bool show = (inWin or inCurrent) and not na(pvLevels)
+
+lvl(int i) =>
+    show and pvLevels.size() > i ? pvLevels.get(i) : na
+
+// The segment that joins the old period to the new one is drawn with an na colour, so
+// each period's levels read as separate horizontal steps like the built-in.
+color c = pvNew ? na : pvColor
+
+plot(pvShowP ? lvl(0)  : na, "P",  c, pvWidth)
+plot(pvShow1 ? lvl(1)  : na, "R1", c, pvWidth)
+plot(pvShow1 ? lvl(2)  : na, "S1", c, pvWidth)
+plot(pvShow2 ? lvl(3)  : na, "R2", c, pvWidth)
+plot(pvShow2 ? lvl(4)  : na, "S2", c, pvWidth)
+plot(pvShow3 ? lvl(5)  : na, "R3", c, pvWidth)
+plot(pvShow3 ? lvl(6)  : na, "S3", c, pvWidth)
+plot(pvShow4 ? lvl(7)  : na, "R4", c, pvWidth)
+plot(pvShow4 ? lvl(8)  : na, "S4", c, pvWidth)
+plot(pvShow5 ? lvl(9)  : na, "R5", c, pvWidth)
+plot(pvShow5 ? lvl(10) : na, "S5", c, pvWidth)
+
+// --- labels on the most recent sets -------------------------------------------------
+levelOn(int i) =>
+    i == 0 ? pvShowP : i <= 2 ? pvShow1 : i <= 4 ? pvShow2 : i <= 6 ? pvShow3 : i <= 8 ? pvShow4 : pvShow5
+
+var array<label> pvLabels = array.new<label>()
+
+if pvNew and show and pvLabelSets > 0 and (pvShowNames or pvShowPrice)
+    for [i, v] in pvLevels
+        if not na(v) and levelOn(i)
+            string t = (pvShowNames ? PV_NAMES.get(i) + " " : "") +
+                 (pvShowPrice ? "(" + str.tostring(v, format.mintick) + ")" : "")
+            pvLabels.push(label.new(time, v, t, xloc = xloc.bar_time, style = label.style_label_right,
+                 textcolor = pvColor, color = #00000000, size = size.small))
+    while pvLabels.size() > pvLabelSets * 11
+        label.delete(pvLabels.shift())

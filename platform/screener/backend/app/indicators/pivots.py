@@ -34,7 +34,19 @@ DEFAULTS = {
 
 _ANCHOR_RULE = "15m"         # <= this multiplier anchors daily, above anchors weekly
 
-_RESAMPLE = {"Daily": "1D", "Weekly": "1W", "Monthly": "1MS"}
+#: Anchor period -> pandas resample rule.
+#:
+#: "Weekly" is **W-MON**, not "1W". Plain "1W" buckets on Sunday, but Binance and
+#: TradingView both open the weekly bar on Monday, so "1W" silently anchors every
+#: weekly pivot to the wrong day.
+#:
+#: "4H" is not one of the built-in's anchor options — it stops at Daily. It is
+#: here because the screen asks for a 4-hour pivot set, and the arithmetic is the
+#: same formula over a 4-hour bucket.
+_RESAMPLE = {"4H": "4h", "Daily": "1D", "Weekly": "W-MON", "Monthly": "1MS"}
+
+#: Anchors shown in the Pivots column group, coarsest last.
+DISPLAY_ANCHORS = ("4H", "Daily", "Weekly")
 
 
 def auto_anchor(timeframe: str) -> str:
@@ -120,6 +132,31 @@ def levels_for(kind: str, high: float, low: float, close: float) -> dict[str, fl
         return {"P": x / 4.0, "R1": x / 2.0 - low, "S1": x / 2.0 - high}
 
     raise ValueError(f"unknown pivot type: {kind!r}")
+
+
+def compute_for_anchors(
+    df: pd.DataFrame,
+    params: dict | None = None,
+    anchors: tuple[str, ...] = DISPLAY_ANCHORS,
+) -> dict[str, dict]:
+    """Pivot sets for several explicit anchor periods off one source series.
+
+    All anchors are derived from the same candles, which is exact rather than
+    approximate: a 4-hour, daily or weekly bucket is a whole number of 1-hour
+    bars, so resampling loses nothing.
+
+    This exists because anchoring pivots to the *chart* timeframe produced
+    duplicate columns — under the built-in's Auto rule both 5m and 15m anchor to
+    the previous day, so the two columns printed the same number in every row.
+    """
+    out: dict[str, dict] = {}
+    for anchor in anchors:
+        try:
+            out[anchor] = compute(df, {**(params or {}), "anchor": anchor})
+        except Exception:
+            out[anchor] = {"anchor": anchor, "levels": {}, "nearest": None,
+                           "nearest_dist_pct": None, "unavailable": True}
+    return out
 
 
 def compute(df: pd.DataFrame, params: dict | None = None, timeframe: str = "1h") -> dict:

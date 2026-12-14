@@ -24,6 +24,7 @@ from .config import CONFIG_DIR, ConfigStore
 from .exchange import CcxtFeed, MarketFeed, SymbolResolution, resolve_symbols
 from . import strategy as strat
 from .indicators import REGISTRY, STRATEGY_EXTRAS
+from .indicators import pivots as pivots_mod
 from .indicators.base import InsufficientData
 from .scoring import compute as compute_score
 from .store import OhlcvStore
@@ -59,6 +60,10 @@ class ScreenerRow:
     score: dict[str, Any] | None = None
     empirical: dict[str, Any] | None = None
     strategy: dict[str, Any] | None = None
+    #: Fibonacci pivot sets by anchor period (4H / Daily / Weekly), keyed
+    #: pivots[anchor]. Anchored to calendar periods rather than to a chart
+    #: timeframe, so the three columns are genuinely different levels.
+    pivots: dict[str, Any] = field(default_factory=dict)
     #: Every indicator at each of the strategy's timeframes, keyed
     #: mtf[timeframe][indicator]. The table's columns are per-timeframe now, so
     #: this is what they read; it reuses the contexts the strategy already built
@@ -78,6 +83,7 @@ class ScreenerRow:
             "empirical": self.empirical,
             "strategy": self.strategy,
             "mtf": self.mtf,
+            "pivots": self.pivots,
             "series": {
                 tf: {
                     "timeframe": s.timeframe,
@@ -294,6 +300,12 @@ class ScreenerService:
             log.exception("strategy failed on %s", symbol)
             row.errors["strategy"] = f"{type(exc).__name__}: {exc}"
 
+        try:
+            row.pivots = self.build_pivots(symbol)
+        except Exception as exc:
+            log.exception("pivots failed on %s", symbol)
+            row.errors["pivots"] = f"{type(exc).__name__}: {exc}"
+
         if row.errors:
             row.state = "partial" if row.indicators else "no_data"
         return row
@@ -380,7 +392,7 @@ class ScreenerService:
             if name in {"candles", "classical"}:
                 continue          # the strategy has no automatic-pattern rule
             try:
-                if name == "pivots":
+                if name in ("pivots", "msb"):
                     ctx[name] = module.compute(df, params.get(name), timeframe=timeframe)
                 else:
                     ctx[name] = module.compute(df, params.get(name))
@@ -408,6 +420,31 @@ class ScreenerService:
                 out[name] = {k: v for k, v in block.items() if k not in drop}
             slim[slot] = out
         return slim
+
+    def build_pivots(self, symbol: str) -> dict[str, Any]:
+        """Pivot sets by anchor period, off the coarsest cached series.
+
+        The coarsest timeframe covers the most calendar time for a given bar
+        count, which is what a weekly anchor needs: 1800 bars of 1h is 75 days,
+        while 1800 bars of 5m is barely six. Every anchor is a whole number of
+        those bars, so resampling is exact.
+        """
+        spec = self.config.doc.get("strategy") or {}
+        anchors = tuple(spec.get("pivot_display_anchors") or pivots_mod.DISPLAY_ANCHORS)
+        params = (spec.get("indicators") or {}).get("pivots")
+
+        tfs = self.config.active_timeframes()
+        if not tfs:
+            return {}
+        source_tf = tfs[-1]
+        df = self.cache.get(symbol, source_tf)
+        if df.empty:
+            return {}
+
+        out = pivots_mod.compute_for_anchors(df, params, anchors)
+        for block in out.values():
+            block["source_timeframe"] = source_tf
+        return out
 
     def build_strategy(self, symbol: str) -> tuple[dict[str, Any] | None, dict[str, dict]]:
         slots = self.config.strategy_timeframes()

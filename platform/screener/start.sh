@@ -2,11 +2,15 @@
 #
 # Start the screener: FastAPI backend on :8000, Next.js UI on :3000.
 #
-#   ./start.sh          start both, wait until they answer, print the URL
-#   ./start.sh --stop   stop both
-#   ./start.sh --logs   tail both logs
+#   ./start.sh                     start both, wait until they answer, print the URL
+#   ./start.sh --web-port 3100     use a different UI port (3000 taken by another app)
+#   ./start.sh --api-port 8100     use a different API port
+#   ./start.sh --stop              stop both
+#   ./start.sh --logs              tail both logs
 #
 # Safe to run twice: it stops anything it previously started before starting again.
+# Ports are remembered in logs/ports.env, so --stop and --logs work without
+# repeating the flags.
 
 set -euo pipefail
 
@@ -19,6 +23,20 @@ WEB_PORT=3000
 
 mkdir -p "$LOGS"
 
+# Remember the ports a previous run used, so --stop finds the right ones.
+# shellcheck disable=SC1091
+[ -f "$LOGS/ports.env" ] && . "$LOGS/ports.env"
+
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --web-port) WEB_PORT="$2"; shift 2 ;;
+    --api-port) API_PORT="$2"; shift 2 ;;
+    *)          args+=("$1"); shift ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+
 say()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m!!!\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31mxxx\033[0m %s\n' "$*" >&2; exit 1; }
@@ -29,11 +47,31 @@ die()  { printf '\033[31mxxx\033[0m %s\n' "$*" >&2; exit 1; }
 # immediately respawns it under a new PID, so the port never frees. The port is
 # also the only handle that catches a server started outside this script, or one
 # left over from a previous session whose pidfile is gone.
+# Is this PID one of ours? Compared by working directory, so a completely
+# unrelated app that happens to hold the port is never killed. Learned the hard
+# way: an earlier version of --stop took down a different Next app on :3000.
+owned_by_us() {
+  local pid="$1" cwd
+  cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  [ -n "$cwd" ] && case "$cwd" in "$ROOT"*) return 0 ;; esac
+  return 1
+}
+
 kill_port() {
-  local port="$1" attempt sig pids pgids
+  local port="$1" attempt sig pids pgids mine skipped
   for attempt in 1 2 3 4 5 6; do
     pids="$(lsof -ti "tcp:$port" -sTCP:LISTEN 2>/dev/null || true)"
     [ -z "$pids" ] && return 0
+
+    mine=""; skipped=""
+    for pid in $pids; do
+      if owned_by_us "$pid"; then mine="$mine $pid"; else skipped="$skipped $pid"; fi
+    done
+    if [ -n "$skipped" ] && [ "$attempt" = 1 ]; then
+      warn "port $port also has process(es)$skipped from another project — leaving them alone"
+    fi
+    [ -z "$mine" ] && return 0
+    pids="$mine"
 
     # Group leaders first, so the supervisor dies with its worker.
     pgids="$(ps -o pgid= -p $pids 2>/dev/null | tr -d ' ' | sort -u || true)"
@@ -122,6 +160,8 @@ esac
 command -v python3 >/dev/null || die "python3 not found"
 command -v npm     >/dev/null || die "npm not found — install Node 20 or newer"
 
+printf 'API_PORT=%s\nWEB_PORT=%s\n' "$API_PORT" "$WEB_PORT" > "$LOGS/ports.env"
+
 say "Stopping anything already running"
 stop_all
 
@@ -157,7 +197,9 @@ printf '\n'
 
 # --- frontend ----------------------------------------------------------
 say "Starting the UI on :$WEB_PORT"
-spawn "$FRONTEND" "$LOGS/web.log" "$LOGS/web.pid" npm run dev
+# `--` passes the port through npm to `next dev`. package.json deliberately
+# does not hardcode one, so this flag is the single source of truth.
+spawn "$FRONTEND" "$LOGS/web.log" "$LOGS/web.pid" npm run dev -- -p "$WEB_PORT"
 
 printf '    waiting for Next.js'
 if ! wait_for "http://127.0.0.1:$WEB_PORT" "$LOGS/web.pid" 120; then
