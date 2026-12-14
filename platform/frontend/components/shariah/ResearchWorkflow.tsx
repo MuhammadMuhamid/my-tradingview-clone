@@ -344,8 +344,9 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   </Button>
                 )}
               </div>
-              <div className="max-h-[480px] overflow-auto rounded-md border border-border">
-                <table className="w-full text-left text-sm">
+              <div role="region" aria-label="Available assets" tabIndex={0}
+                className="max-h-[480px] w-full min-w-0 overflow-x-auto overflow-y-auto rounded-md border border-border">
+                <table className="w-full min-w-[34rem] text-left text-sm">
                   <thead className="sticky top-0 bg-surface text-xs text-ink-faint">
                     <tr>
                       {canManage && <th scope="col" className="w-16 px-2 py-1.5 font-medium">Select</th>}
@@ -567,33 +568,35 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             )}
 
             {batch && (
-              <table className="w-full text-left text-xs">
-                <thead className="text-ink-faint">
-                  <tr><th scope="col" className="py-1 font-medium">File</th><th scope="col" className="py-1 font-medium">Assets</th>
-                    <th scope="col" className="py-1 font-medium">Result</th></tr>
-                </thead>
-                <tbody>
-                  {batch.files.map((f) => (
-                    <tr key={f.fileNo} className="border-t border-border align-top">
-                      <td className="py-1 font-medium text-ink">{f.fileId}</td>
-                      <td className="py-1 text-ink-muted">{f.assetCount}</td>
-                      <td className="py-1">
-                        <span className={FILE_STATE[f.state].tone}>{FILE_STATE[f.state].label}</span>
-                        {f.returnedAt && f.state !== "not_returned" && <span className="ml-1 text-ink-faint">returned {fmtUtcStamp(f.returnedAt)}</span>}
-                        {f.state === "needs_attention" && f.lastIssues.length > 0 && (
-                          <ul className="mt-0.5 list-disc pl-4 text-warn">
-                            {f.lastIssues.slice(0, 10).map((issue, j) => (
-                              <li key={j}>{issue.baseAsset ? `${issue.baseAsset}: ` : ""}{issue.message}</li>
-                            ))}
-                            {f.lastIssues.length > 10 && <li>… and {f.lastIssues.length - 10} more</li>}
-                          </ul>
-                        )}
-                        {f.state === "needs_attention" && <span className="block text-ink-muted">Fix the file and upload it again.</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div role="region" aria-label="Returned research files" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
+                <table className="w-full min-w-[25rem] text-left text-xs">
+                  <thead className="text-ink-faint">
+                    <tr><th scope="col" className="py-1 font-medium">File</th><th scope="col" className="py-1 font-medium">Assets</th>
+                      <th scope="col" className="py-1 font-medium">Result</th></tr>
+                  </thead>
+                  <tbody>
+                    {batch.files.map((f) => (
+                      <tr key={f.fileNo} className="border-t border-border align-top">
+                        <td className="py-1 font-medium text-ink">{f.fileId}</td>
+                        <td className="py-1 text-ink-muted">{f.assetCount}</td>
+                        <td className="py-1">
+                          <span className={FILE_STATE[f.state].tone}>{FILE_STATE[f.state].label}</span>
+                          {f.returnedAt && f.state !== "not_returned" && <span className="ml-1 text-ink-faint">returned {fmtUtcStamp(f.returnedAt)}</span>}
+                          {f.state === "needs_attention" && f.lastIssues.length > 0 && (
+                            <ul className="mt-0.5 list-disc pl-4 text-warn">
+                              {f.lastIssues.slice(0, 10).map((issue, j) => (
+                                <li key={j}>{issue.baseAsset ? `${issue.baseAsset}: ` : ""}{issue.message}</li>
+                              ))}
+                              {f.lastIssues.length > 10 && <li>… and {f.lastIssues.length - 10} more</li>}
+                            </ul>
+                          )}
+                          {f.state === "needs_attention" && <span className="block text-ink-muted">Fix the file and upload it again.</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             {batch && canManage && batch.status === "open" && (
               <span className="self-start" data-help="Stop waiting for the files not returned yet. Their assets become selectable as 'Not yet exported' again. Approved decisions are kept.">
