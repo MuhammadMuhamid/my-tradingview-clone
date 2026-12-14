@@ -93,6 +93,10 @@ const SECURITY_HEADERS = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // The dev-only route indicator sits bottom-left, on top of the rail's
+  // "Hide page names" button (and every other corner holds chart controls).
+  // Build and runtime errors still open the dev overlay.
+  devIndicators: false,
   // The framework version is not something an attacker needs to be told.
   poweredByHeader: false,
   // Produce a minimal self-contained Node server for the production container.
