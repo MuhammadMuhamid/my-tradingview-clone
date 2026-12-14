@@ -22,6 +22,13 @@
 export interface NavLink {
   href: string;
   label: string;
+  /**
+   * One or two plain sentences: what the destination is for. Rendered as the
+   * link's `data-help` (the explanation `ChromeTooltip` shows after a pointer
+   * dwell, or at once on keyboard focus). Written from what the route does,
+   * not from what its name suggests — re-read the page before changing one.
+   */
+  help?: string;
 }
 
 /**
@@ -36,18 +43,18 @@ export interface NavLink {
  * permanently, so no link anyone already has is broken.
  */
 export const PRIMARY_LINKS: readonly NavLink[] = [
-  { href: "/chart", label: "Chart" },
-  { href: "/screener", label: "Screener" },
-  { href: "/trading", label: "Trading" },
-  { href: "/alerts", label: "Alerts" },
-  { href: "/research", label: "Research" },
+  { href: "/chart", label: "Chart", help: "Your charting workspace: prices, indicators and drawings for the markets you pick." },
+  { href: "/screener", label: "Screener", help: "Ranks Spot markets against a multi-timeframe checklist, to find something worth a closer look." },
+  { href: "/trading", label: "Trading", help: "Strategies that watch one market and act on each closed bar, with the Journal, the Execution Bot and Packages." },
+  { href: "/alerts", label: "Alerts", help: "Price and moving-average alerts that notify your devices when they trigger. An alert never places a trade." },
+  { href: "/research", label: "Research", help: "Test a strategy on past prices before trusting it: quick backtests, stress tests and optimizer results." },
 ];
 
 /** Operator and reference surfaces, under the System menu. */
 export const SYSTEM_LINKS: readonly NavLink[] = [
-  { href: "/operations", label: "Operations" },
-  { href: "/shariah", label: "Shariah screening" },
-  { href: "/getting-started", label: "Manual" },
+  { href: "/operations", label: "Operations", help: "Whether market data, signals and the Execution Bot are working, and the switches that halt trading." },
+  { href: "/shariah", label: "Shariah screening", help: "Which assets meet the Shariah screening policy, with the evidence for each decision. The administrator reviews and publishes the decisions." },
+  { href: "/getting-started", label: "Manual", help: "How to do things in Trading Scene, and what its terms mean." },
 ];
 
 /**
@@ -56,15 +63,15 @@ export const SYSTEM_LINKS: readonly NavLink[] = [
  */
 export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
   "/trading": [
-    { href: "/trading", label: "Automations" },
-    { href: "/journal", label: "Journal" },
-    { href: "/bot", label: "Bot" },
-    { href: "/packages", label: "Packages" },
+    { href: "/trading", label: "Automations", help: "Strategies that watch one market and act on each closed bar. Paper simulates the fills; Live sends real orders." },
+    { href: "/journal", label: "Journal", help: "Every order, signal and paper fill that happened, newest first, with the result where the record proves it." },
+    { href: "/bot", label: "Bot", help: "The Execution Bot, which places orders on the exchange: what it is doing, its limits, and how to halt it." },
+    { href: "/packages", label: "Packages", help: "Bookkeeping for members in fixed-term cohorts: the money you record in and out. No trades are placed for members." },
   ],
   "/research": [
-    { href: "/research", label: "Quick backtest" },
-    { href: "/stress", label: "Stress analysis" },
-    { href: "/optimizers", label: "Optimizer results" },
+    { href: "/research", label: "Quick backtest", help: "Run one strategy over one market and period, and inspect every trade it took." },
+    { href: "/stress", label: "Stress analysis", help: "Run a strategy through the periods when the market behaved worst." },
+    { href: "/optimizers", label: "Optimizer results", help: "Read-only rankings of settings found by optimizer runs, beside the out-of-sample check for each." },
   ],
 };
 

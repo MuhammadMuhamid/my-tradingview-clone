@@ -2121,7 +2121,6 @@ export const api = {
     delivery: DeliveryMode; webhookUrl: string; secret: string;
     botUuid: string; buyQuoteQty: number;
   }>) => req<Deployment>(`/api/deployments/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  activateDeployment: (id: string) => req<Deployment>(`/api/deployments/${id}/activate`, { method: "POST" }),
   pauseDeployment: (id: string) => req<Deployment>(`/api/deployments/${id}/pause`, { method: "POST" }),
   deleteDeployment: (id: string) => req<void>(`/api/deployments/${id}`, { method: "DELETE" }),
   deploymentAlerts: (id: string, limit = 50) => req<Alert[]>(`/api/deployments/${id}/alerts?limit=${limit}`),
@@ -2280,3 +2279,17 @@ export interface BotNotificationStatus {
 }
 
 export type { BacktestStatus };
+
+/**
+ * SAFE-01 (X-01, X-03). Which strategies the live runner can run — read from
+ * the server, which derives it from the runner's own strategy map — and
+ * activation that can carry a step-up credential. A live-delivery activation
+ * answers `step_up_required` (or another step-up code) until confirmed; paper
+ * and log-only activation never ask.
+ */
+export const automationApi = {
+  automatableStrategies: () => req<{ keys: string[] }>("/api/deployments/automatable-strategies"),
+  activate: (id: string, acknowledgedRevision: string, credential?: BotCredential) =>
+    req<Deployment>(`/api/deployments/${id}/activate`,
+      { method: "POST", body: JSON.stringify({ acknowledgedRevision, ...(credential ? { credential } : {}) }) }),
+};

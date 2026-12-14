@@ -45,8 +45,13 @@ import { ENGINE_ORDER_SIZE, SCHEMAS, defaultParamsFor, groupsFor } from "../lib/
 import { MA_RR_V9_DEFAULTS } from "../../backend/src/engine/strategies/ma_rr_v9/params";
 import { MTF_LEAN_DEFAULTS } from "../../backend/src/engine/strategies/mtf_lean/params";
 import { SRTREND_V10_DEFAULTS } from "../../backend/src/engine/strategies/srtrend_v10/params";
-import { MSB_ST_DEFAULTS } from "../../backend/src/engine/strategies/msb_st/params";
-import { MSB_SR_DEFAULTS } from "../../backend/src/engine/strategies/msb_sr/params";
+import {
+  MSB_ST_DEFAULTS, ENTRY_MODES as MSB_ST_ENTRY_MODES, SL_MODES as MSB_ST_SL_MODES,
+} from "../../backend/src/engine/strategies/msb_st/params";
+import {
+  MSB_SR_DEFAULTS, ENTRY_MODES as MSB_SR_ENTRY_MODES, ENTRY_TYPES as MSB_SR_ENTRY_TYPES,
+  SL_MODES as MSB_SR_SL_MODES, SUPPORT_CONFIRMS as MSB_SR_SUPPORT_CONFIRMS, TP_MODES as MSB_SR_TP_MODES,
+} from "../../backend/src/engine/strategies/msb_sr/params";
 
 /** What the engine actually runs when a caller sends nothing. */
 const ENGINE_DEFAULTS: Record<string, Record<string, unknown>> = {
@@ -157,4 +162,49 @@ test("no strategy-blind default survives in the schema module", async () => {
   const mod = await import("../lib/paramSchema");
   assert.equal("defaultParams" in mod, false,
     "a strategy-blind defaultParams() is back; use defaultParamsFor(strategyKey)");
+});
+
+/**
+ * SAFE-01 X-10 (P-08): the msb_sr form offered `entry_type` msb|sr and seven
+ * stop types, while the engine (since 124a165) also accepts `entry_type:
+ * "support"`, `support_confirm` and the `support` / `support_atr` stops. The
+ * tests above compare DEFAULTS, so a form missing whole options stayed green.
+ *
+ * The option lists the engine validates against are exported constants in the
+ * strategy's own params module; they are the single source, and every select
+ * field of these strategies must offer exactly that set — no more (the run
+ * would be refused) and no fewer (an engine feature hidden from the form).
+ */
+const ENGINE_OPTIONS: Record<string, Record<string, readonly string[]>> = {
+  msb_sr: {
+    entry_mode: MSB_SR_ENTRY_MODES,
+    entry_type: MSB_SR_ENTRY_TYPES,
+    support_confirm: MSB_SR_SUPPORT_CONFIRMS,
+    tp_mode: MSB_SR_TP_MODES,
+    sl_mode: MSB_SR_SL_MODES,
+  },
+  msb_st: {
+    entry_mode: MSB_ST_ENTRY_MODES,
+    sl_mode: MSB_ST_SL_MODES,
+  },
+};
+
+test("X-10 every select option set is exactly the engine's", () => {
+  for (const [key, engine] of Object.entries(ENGINE_OPTIONS)) {
+    const selects = groupsFor(key)!.flatMap((g) => g.fields).filter((f) => f.type === "select");
+    const formKeys = selects.map((f) => f.key).sort();
+    assert.deepEqual(formKeys, Object.keys(engine).sort(),
+      `${key}: every engine option set has a form field, and every select field has an engine option set`);
+    for (const field of selects) {
+      assert.deepEqual([...field.options!].sort(), [...engine[field.key]!].sort(),
+        `${key}.${field.key} offers options the engine does not run, or hides ones it does`);
+      assert.ok(engine[field.key]!.includes(String(field.default)), `${key}.${field.key} default is not an option`);
+    }
+  }
+});
+
+test("X-10 the msb_sr support toggle says what it uses: the chart timeframe, not a fixed 15m", () => {
+  const field = groupsFor("msb_sr")!.flatMap((g) => g.fields).find((f) => f.key === "sr_use_15m")!;
+  assert.doesNotMatch(field.label, /15m/, "the engine reads supports from the CHART timeframe (msb_sr/index.ts)");
+  assert.match(field.label, /chart/i);
 });

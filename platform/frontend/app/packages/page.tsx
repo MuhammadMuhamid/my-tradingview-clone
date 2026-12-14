@@ -314,6 +314,12 @@ function CohortPanel({ cohortId, onChanged }: { cohortId: string; onChanged: () 
         </div>
       )}
 
+      {detail.status === "settled" && detail.trades.length === 0 && (
+        <p className="px-4 pt-3 text-[13px] text-ink-muted">
+          No trading was recorded for this period, so the closing value is the deposits.
+        </p>
+      )}
+
       {detail.status === "settling" && (
         <div className="px-4 py-3"><Notice tone="warn">
           Settling: waiting for {detail.trades.filter((t) => t.status === "open").length} open trade(s) to close.
@@ -399,8 +405,9 @@ function PackagesView() {
         description="Strategies members can join for a fixed term. You record each member's money after checking it arrived; nothing here moves funds. Dates are in Pakistan time."
         actions={<Button variant="primary" onClick={() => setCreating(!creating)}>{creating ? "Cancel" : "New package"}</Button>} />
       <Notice tone="warn">
-        Packages aren&apos;t connected to live trading yet. Orders aren&apos;t sized from cohort equity, and trade results
-        aren&apos;t recorded here automatically.
+        Bookkeeping only. Packages aren&apos;t connected to live trading yet: no trades are placed for members, orders
+        aren&apos;t sized from cohort equity, and trade results aren&apos;t recorded here automatically. Cohorts still
+        start and settle on their dates by themselves, so a settled cohort&apos;s closing value is what was deposited.
       </Notice>
       {creating && <NewPackageForm onCreated={() => { setCreating(false); void load(); }} />}
       {!!error && <ErrorNotice error={String((error as Error).message ?? error)} what="the packages" />}

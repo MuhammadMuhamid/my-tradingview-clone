@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useStreamSummary } from "@/lib/navStatus";
-import { allNavLinks, linksFor, primaryFor, sectionTabsFor } from "@/lib/navigation";
+import { allNavLinks, linksFor, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { useIsAdmin } from "@/lib/session";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
@@ -28,6 +28,7 @@ import { ProductMenu } from "@/components/tv/ProductMenu";
 
 /** The in-product manual, reachable from the bar on every page. */
 const HELP_HREF = "/getting-started";
+const MANUAL_HELP = SYSTEM_LINKS.find((l) => l.href === HELP_HREF)?.help;
 
 /** Routes that draw their own full frame, or none. */
 export const BARE_ROUTES = new Set(["/chart", "/login", "/signup", "/verify-email", "/onboarding", "/profile"]);
@@ -86,6 +87,7 @@ export function Nav() {
                   href={t.href}
                   aria-current={active ? "page" : undefined}
                   aria-pressed={active}
+                  data-help={t.help}
                   className="tvc-control my-1 flex shrink-0 items-center whitespace-nowrap px-3 text-[14px] text-ink"
                 >
                   {t.label}
@@ -102,6 +104,7 @@ export function Nav() {
           href={HELP_HREF}
           aria-label="Manual"
           data-tooltip="Manual"
+          data-help={MANUAL_HELP}
           aria-current={path === HELP_HREF ? "page" : undefined}
           className="tvc-control flex h-[30px] w-[30px] shrink-0 items-center justify-center text-ink"
         >

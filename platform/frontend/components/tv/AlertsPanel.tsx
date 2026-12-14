@@ -7,7 +7,9 @@ import { freshAt, type Freshness } from "@/lib/freshness";
 import type { Alert, Deployment } from "@/lib/types";
 import { fmtAgo, fmtPrice } from "@/lib/format";
 import { Notice, StatusBadge } from "@/components/ui";
-import { DeploymentStatusBadge, RunnerOffRowNote } from "@/components/DeploymentStatus";
+import {
+  ActivationDialog, DeploymentStatusBadge, RunnerOffRowNote, type ActivationOutcome,
+} from "@/components/DeploymentStatus";
 import { automationsRailCount, RUNNER_OFF_NOTICE, runnerOff } from "@/lib/evaluationState";
 import { useStrategyRunner } from "@/lib/useEvaluationState";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
@@ -31,6 +33,8 @@ export function AlertsPanel({ onCreateAlert }: { onCreateAlert: () => void }) {
   const [log, setLog] = useState<Alert[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<Deployment | null>(null);
+  /** SAFE-01 X-03: the paused automation being resumed, behind the same acknowledgement as /trading. */
+  const [activating, setActivating] = useState<Deployment | null>(null);
   /**
    * A swallowed poll failure left this panel showing a deployment as "active"
    * for as long as the chart stayed open, which on the panel that says whether
@@ -81,9 +85,24 @@ export function AlertsPanel({ onCreateAlert }: { onCreateAlert: () => void }) {
     }
   };
 
-  const toggle = (d: Deployment) =>
-    act(d, d.status === "active" ? "pause" : "activate",
-      () => (d.status === "active" ? api.pauseDeployment(d.id) : api.activateDeployment(d.id)));
+  /*
+   * Pause stays one click: it is the safety action. Resume used to start the
+   * automation with one click too — live orders included — while /trading
+   * asked for an acknowledgement. It now opens the same dialog (and step-up
+   * when the automation sends real orders).
+   */
+  const toggle = (d: Deployment) => {
+    if (d.status === "active") return act(d, "pause", () => api.pauseDeployment(d.id));
+    setActionError(null);
+    setActivating(d);
+  };
+  const onActivationSettled = useCallback((outcome: ActivationOutcome) => {
+    if (outcome.kind === "failed" && activating) {
+      setActionError(describeAction(outcome.error, `activate ${activating.symbol}`));
+    }
+    void refresh();
+  }, [activating, refresh]);
+  const closeActivation = useCallback(() => setActivating(null), []);
 
   const remove = async (d: Deployment) => {
     if (!await ask.confirm({
@@ -194,6 +213,9 @@ export function AlertsPanel({ onCreateAlert }: { onCreateAlert: () => void }) {
                       onClick={() => void toggle(d)}
                       disabled={busy === d.id}
                       aria-label={`${d.status === "active" ? "Pause" : "Resume"} the automation on ${d.symbol} ${d.timeframe}`}
+                      data-help={d.status === "active"
+                        ? "Stops evaluating now. Nothing already sent is recalled."
+                        : "Asks you to confirm first; one that sends real orders also asks for your authenticator code."}
                       className="rounded px-1.5 py-0.5 text-[11px] text-ink-muted hover:bg-border hover:text-ink"
                     >
                       {d.status === "active" ? "Pause" : "Resume"}
@@ -238,6 +260,8 @@ export function AlertsPanel({ onCreateAlert }: { onCreateAlert: () => void }) {
         )}
       </div>
 
+      <ActivationDialog deployment={activating} runner={runner}
+        onClose={closeActivation} onSettled={onActivationSettled} />
       <EditAlertModal
         deployment={editing}
         onClose={() => setEditing(null)}

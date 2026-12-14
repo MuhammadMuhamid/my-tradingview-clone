@@ -1,7 +1,6 @@
 "use client";
 
 import { CalibrationPanel } from "./CalibrationPanel";
-import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/format";
 import type { CandlePattern, RowScore, ScreenerRow, SrLevel } from "@/lib/types";
 
@@ -119,10 +118,6 @@ export function RowDetail({ row, span }: { row: ScreenerRow; span: number }) {
             the panel is pinned to the left edge — otherwise the breakdown sits
             off-screen and the whole point of showing it is lost. */}
         <div className="sticky left-0 grid w-[min(1180px,100vw)] gap-6 px-4 py-3 md:grid-cols-3">
-          <section className="min-w-0 md:col-span-2">
-            <StrategyPanel strategy={row.strategy} />
-          </section>
-
           <section className="min-w-0">
             <ScoreBreakdown score={row.score} />
 

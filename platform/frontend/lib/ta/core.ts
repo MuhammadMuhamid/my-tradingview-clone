@@ -705,8 +705,46 @@ export function mcginley(src: number[], len: number): number[] {
   return out;
 }
 
+/**
+ * Arnaud Legoux moving average — a Gaussian-weighted window, Pine's `ta.alma`.
+ *
+ * Weight `w_i = exp(−(i − m)² / 2s²)` with `m = offset·(len − 1)` and
+ * `s = len / sigma`, where i = 0 is the OLDEST bar of the window. An offset
+ * near 1 leans the weights towards the newest bar (responsive); sigma sets
+ * how sharp the bell is. `floor` rounds m down, as Pine's optional argument
+ * does. NaN until a full window of non-NaN values exists, like every window
+ * function here.
+ */
+export function alma(
+  src: number[], len: number, offset = 0.85, sigma = 6, floor = false
+): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  if (len <= 0 || !(sigma > 0)) return out;
+  const m = floor ? Math.floor(offset * (len - 1)) : offset * (len - 1);
+  const s = len / sigma;
+  const weights: number[] = [];
+  let norm = 0;
+  for (let i = 0; i < len; i++) {
+    const w = Math.exp(-((i - m) ** 2) / (2 * s * s));
+    weights.push(w);
+    norm += w;
+  }
+  outer: for (let t = len - 1; t < n; t++) {
+    let acc = 0;
+    for (let i = 0; i < len; i++) {
+      const v = src[t - (len - 1 - i)]!;
+      if (Number.isNaN(v)) continue outer;
+      acc += weights[i]! * v;
+    }
+    out[t] = finite(acc / norm);
+  }
+  return out;
+}
+
 /** Every moving average the generic MA study offers. */
-export type GenericMaType = "SMA" | "EMA" | "RMA" | "WMA" | "HMA" | "VWMA" | "DEMA" | "TEMA";
+export type GenericMaType =
+  "SMA" | "EMA" | "RMA" | "WMA" | "HMA" | "VWMA" | "DEMA" | "TEMA" | "ALMA";
 
 export function genericMa(
   type: GenericMaType, src: number[], len: number, volume: number[]
@@ -720,6 +758,7 @@ export function genericMa(
     case "VWMA": return vwma(src, volume, len);
     case "DEMA": return dema(src, len);
     case "TEMA": return tema(src, len);
+    case "ALMA": return alma(src, len);
   }
 }
 
@@ -3124,4 +3163,299 @@ export function liquiditySwings(
     }
   }
   return { swings, liveHigh, liveLow };
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+ * TA-01 ADDITIONS — ordinary chart studies that were missing
+ *
+ * Each is a published formula over existing primitives (ema, rma, sma,
+ * rollSum, highest, lowest, atr, trueRange, rsi, roc, accumulationDistribution)
+ * plus `alma` above and `swma` below. Reference vectors computed by an
+ * independent implementation live in `frontend/tests/fixtures/ta01/` and are
+ * checked by `frontend/tests/ta01ReferenceVectors.test.ts`.
+ * ════════════════════════════════════════════════════════════════════════════ */
+
+/** Pine `ta.swma`: x[3]·1/6 + x[2]·2/6 + x[1]·2/6 + x·1/6. */
+export function swma(src: number[]): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  for (let i = 3; i < n; i++) {
+    out[i] = finite(src[i - 3]! / 6 + (src[i - 2]! * 2) / 6 + (src[i - 1]! * 2) / 6 + src[i]! / 6);
+  }
+  return out;
+}
+
+/** Williams Alligator: three SMMAs (= RMA) of the median price. Unshifted; the study offsets them. */
+export function williamsAlligator(
+  high: number[], low: number[], jawLen = 13, teethLen = 8, lipsLen = 5
+): { jaw: number[]; teeth: number[]; lips: number[] } {
+  const median = hl2(high, low);
+  return { jaw: rma(median, jawLen), teeth: rma(median, teethLen), lips: rma(median, lipsLen) };
+}
+
+/**
+ * Chandelier Exit (LeBeau): long = HH(len) − mult·ATR(len), short = LL(len) + mult·ATR(len).
+ * The classic, non-ratcheting definition on highs and lows.
+ */
+export function chandelierExit(
+  high: number[], low: number[], close: number[], len = 22, mult = 3
+): { long: number[]; short: number[] } {
+  const range = atr(high, low, close, len);
+  return {
+    long: zip(highest(high, len), range, (h, a) => h - mult * a),
+    short: zip(lowest(low, len), range, (l, a) => l + mult * a),
+  };
+}
+
+/**
+ * Chande Kroll Stop: highStop = highest(HH(p) − x·ATR(p), q),
+ * lowStop = lowest(LL(p) + x·ATR(p), q).
+ *
+ * The second pass needs q real first-stage stops. `highest`/`lowest` skip NaN,
+ * so without the mask below the line would start q − 1 bars early as the
+ * extreme of a partial window — a number the definition does not describe.
+ */
+export function chandeKrollStop(
+  high: number[], low: number[], close: number[], p = 10, x = 1, q = 9
+): { highStop: number[]; lowStop: number[] } {
+  const range = atr(high, low, close, p);
+  const firstHigh = zip(highest(high, p), range, (h, a) => h - x * a);
+  const firstLow = zip(lowest(low, p), range, (l, a) => l + x * a);
+  const full = rollSum(firstHigh.map((v) => (Number.isNaN(v) ? NaN : 0)), q);
+  const masked = (s: number[]): number[] => s.map((v, i) => (Number.isNaN(full[i]!) ? NaN : v));
+  return { highStop: masked(highest(firstHigh, q)), lowStop: masked(lowest(firstLow, q)) };
+}
+
+/**
+ * Volatility Stop: an ATR trailing stop on `src` that flips when price closes
+ * through it. A ratcheting state machine, so a study must hand it every bar.
+ *
+ * Before ATR(len) exists the band is the bar's true range. Seed long from
+ * the first usable source, or at that price if no band is available yet.
+ * Missing inputs do not advance established state. On a flip the running
+ * extreme resets to the flip bar's price. `trend` is +1 long, −1 short.
+ */
+export function volatilityStop(
+  src: number[], high: number[], low: number[], close: number[], len = 20, factor = 2
+): { stop: number[]; trend: number[] } {
+  const n = src.length;
+  const stopOut = new Array<number>(n).fill(NaN);
+  const trendOut = new Array<number>(n).fill(NaN);
+  if (n === 0) return { stop: stopOut, trend: trendOut };
+  const range = atr(high, low, close, len);
+  const tr = trueRange(high, low, close);
+  let long = true;
+  let max = NaN;
+  let min = NaN;
+  let stop = NaN;
+  for (let i = 0; i < n; i++) {
+    const v = src[i]!;
+    if (!Number.isFinite(v)) continue;
+    let band = range[i]! * factor;
+    if (!Number.isFinite(band)) band = tr[i]!;
+    if (Number.isNaN(stop)) {
+      max = min = v;
+      stop = Number.isFinite(band) ? v - band : v;
+    } else {
+      if (!Number.isFinite(band)) continue;
+      max = Math.max(max, v);
+      min = Math.min(min, v);
+      stop = long ? Math.max(stop, max - band) : Math.min(stop, min + band);
+      const nextLong = v >= stop;
+      if (nextLong !== long) {
+        max = min = v;
+        stop = nextLong ? v - band : v + band;
+      }
+      long = nextLong;
+    }
+    stopOut[i] = finite(stop);
+    trendOut[i] = long ? 1 : -1;
+  }
+  return { stop: stopOut, trend: trendOut };
+}
+
+/** Chaikin Oscillator: EMA(ADL, fast) − EMA(ADL, slow). */
+export function chaikinOscillator(
+  high: number[], low: number[], close: number[], volume: number[], fast = 3, slow = 10
+): number[] {
+  const ad = accumulationDistribution(high, low, close, volume);
+  return subSeries(ema(ad, fast), ema(ad, slow));
+}
+
+/**
+ * Stochastic Momentum Index (Blau):
+ * 200 · EMA(EMA(close − (HH+LL)/2, d), d) / EMA(EMA(HH − LL, d), d).
+ */
+export function stochasticMomentumIndex(
+  high: number[], low: number[], close: number[], kLen = 10, dLen = 3, signalLen = 3
+): { smi: number[]; signal: number[] } {
+  const hh = highest(high, kLen);
+  const ll = lowest(low, kLen);
+  const range = new Array<number>(close.length).fill(NaN);
+  const relative = close.map((c, i) => {
+    const h = hh[i]!;
+    const l = ll[i]!;
+    // Both EMAs must see the same usable bars. A finite rolling extreme
+    // alone does not mean this bar has a complete high, low and close.
+    if (!Number.isFinite(c) || !Number.isFinite(high[i]) || !Number.isFinite(low[i])
+      || !Number.isFinite(h) || !Number.isFinite(l)) return NaN;
+    range[i] = h - l;
+    return c - (h + l) / 2;
+  });
+  const num = ema(ema(relative, dLen), dLen);
+  const den = ema(ema(range, dLen), dLen);
+  const smi = num.map((v, i) => div(200 * v, den[i]!));
+  return { smi, signal: ema(smi, signalLen) };
+}
+
+/**
+ * Connors RSI: (RSI(src, 3) + RSI(streak, 2) + PercentRank(ROC(src, 1), 100)) / 3.
+ *
+ * The streak counts consecutive up (+) or down (−) closes and is 0 on an
+ * unchanged close. On the first bar there is no previous close; under Pine's
+ * rule that comparisons with na are false the bar is treated as falling, so
+ * a finite bar 0 starts at −1. After a missing observation the streak
+ * needs a new pair of adjacent observations. PercentRank is the share of
+ * the PREVIOUS `rankLen` values that are ≤ the current one.
+ */
+export function connorsRsi(
+  src: number[], rsiLen = 3, streakLen = 2, rankLen = 100
+): { crsi: number[]; streak: number[] } {
+  const n = src.length;
+  const streak = new Array<number>(n).fill(NaN);
+  let last = 0;
+  for (let i = 0; i < n; i++) {
+    const v = src[i]!;
+    const p = i > 0 ? src[i - 1]! : NaN;
+    if (!Number.isFinite(v) || (i > 0 && !Number.isFinite(p))) {
+      last = 0;
+      continue;
+    }
+    let cur: number;
+    if (v === p) cur = 0;
+    else if (v > p) cur = last <= 0 ? 1 : last + 1;
+    else cur = last >= 0 ? -1 : last - 1;
+    streak[i] = cur;
+    last = cur;
+  }
+  const r1 = rsi(src, rsiLen);
+  const r2 = rsi(streak, streakLen);
+  const change1 = roc(src, 1);
+  const rank = new Array<number>(n).fill(NaN);
+  outer: for (let t = rankLen; t < n; t++) {
+    const v = change1[t]!;
+    if (Number.isNaN(v)) continue;
+    let count = 0;
+    for (let k = t - rankLen; k < t; k++) {
+      const w = change1[k]!;
+      if (Number.isNaN(w)) continue outer;
+      if (w <= v) count += 1;
+    }
+    rank[t] = (100 * count) / rankLen;
+  }
+  const crsi = r1.map((a, i) => {
+    const b = r2[i]!;
+    const c = rank[i]!;
+    return Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c) ? NaN : finite((a + b + c) / 3);
+  });
+  return { crsi, streak };
+}
+
+/** Ulcer Index: √(Σ_len DD² / len), DD = 100·(src − HH(src, len)) / HH(src, len). */
+export function ulcerIndex(src: number[], len = 14): number[] {
+  const out = new Array<number>(src.length).fill(NaN);
+  if (!Number.isInteger(len) || len < 1 || len > src.length) return out;
+  const hh = highest(src, len);
+  const squared = src.map((v, i) => {
+    const d = div(100 * (v - hh[i]!), hh[i]!);
+    return finite(d * d);
+  });
+  // An add/remove sum can erase a small drawdown or become negative when
+  // a much larger squared drawdown leaves. Split each window into a suffix
+  // of the previous len-sized block and a prefix of the current block.
+  // Each element is added at most twice; no subtraction or clamp is needed.
+  const suffix = new Array<number>(len + 1).fill(0);
+  let prefix = 0;
+  for (let i = 0; i < squared.length; i++) {
+    const pos = i % len;
+    if (pos === 0) {
+      prefix = 0;
+      if (i > 0) {
+        for (let k = len - 1; k >= 0; k--) {
+          suffix[k] = suffix[k + 1]! + squared[i - len + k]!;
+        }
+      }
+    }
+    prefix += squared[i]!;
+    if (i >= len - 1) out[i] = finite(Math.sqrt((suffix[pos + 1]! + prefix) / len));
+  }
+  return out;
+}
+
+/**
+ * Know Sure Thing (Pring): SMA(ROC r1, s1) + 2·SMA(ROC r2, s2)
+ * + 3·SMA(ROC r3, s3) + 4·SMA(ROC r4, s4); signal = SMA(KST, signal).
+ */
+export function knowSureThing(
+  src: number[],
+  rocs: readonly [number, number, number, number] = [10, 15, 20, 30],
+  smas: readonly [number, number, number, number] = [10, 10, 10, 15],
+  signalLen = 9
+): { kst: number[]; signal: number[] } {
+  const parts = rocs.map((r, k) => sma(roc(src, r), smas[k]!));
+  const kst = src.map((_, i) => {
+    const a = parts[0]![i]!;
+    const b = parts[1]![i]!;
+    const c = parts[2]![i]!;
+    const d = parts[3]![i]!;
+    return Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c) || Number.isNaN(d)
+      ? NaN : finite(a + 2 * b + 3 * c + 4 * d);
+  });
+  return { kst, signal: sma(kst, signalLen) };
+}
+
+/** Mass Index (Dorsey): Σ_len EMA(H−L, e) / EMA(EMA(H−L, e), e). */
+export function massIndex(high: number[], low: number[], len = 10, emaLen = 9): number[] {
+  const single = ema(subSeries(high, low), emaLen);
+  const double = ema(single, emaLen);
+  return rollSum(divSeries(single, double), len);
+}
+
+/** Balance of Power: (close − open) / (high − low); NaN on a bar with no range. */
+export function balanceOfPower(
+  open: number[], high: number[], low: number[], close: number[]
+): number[] {
+  return close.map((c, i) => div(c - open[i]!, high[i]! - low[i]!));
+}
+
+/** Elder's Bull Bear Power: (high − EMA) + (low − EMA), with the two halves. */
+export function bullBearPower(
+  high: number[], low: number[], close: number[], len = 13
+): { power: number[]; bull: number[]; bear: number[] } {
+  const e = ema(close, len);
+  const bull = subSeries(high, e);
+  const bear = subSeries(low, e);
+  return { power: addSeries(bull, bear), bull, bear };
+}
+
+/** Relative Vigor Index (Ehlers): Σ SWMA(C−O) / Σ SWMA(H−L); signal = SWMA(RVI). */
+export function relativeVigorIndex(
+  open: number[], high: number[], low: number[], close: number[], len = 10
+): { rvi: number[]; signal: number[] } {
+  const num = rollSum(swma(subSeries(close, open)), len);
+  const den = rollSum(swma(subSeries(high, low)), len);
+  const rvi = divSeries(num, den);
+  return { rvi, signal: swma(rvi) };
+}
+
+/** Ease of Movement: SMA(divisor · Δhl2 · (H−L) / V, len); NaN where volume is 0. */
+export function easeOfMovement(
+  high: number[], low: number[], volume: number[], len = 14, divisor = 10_000
+): number[] {
+  const mid = hl2(high, low);
+  const raw = mid.map((m, i) => {
+    if (i === 0) return NaN;
+    return div(divisor * (m - mid[i - 1]!) * (high[i]! - low[i]!), volume[i]!);
+  });
+  return sma(raw, len);
 }

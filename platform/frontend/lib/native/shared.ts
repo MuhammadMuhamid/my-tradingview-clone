@@ -123,12 +123,13 @@ export const zeroLevel = {
 export const MA_TYPE_OPTIONS = [
   { value: "SMA", label: "SMA" },
   { value: "EMA", label: "EMA" },
-  { value: "RMA", label: "RMA (Wilder)" },
+  { value: "RMA", label: "SMMA / RMA (Wilder)" },
   { value: "WMA", label: "WMA" },
   { value: "HMA", label: "HMA" },
   { value: "VWMA", label: "VWMA" },
   { value: "DEMA", label: "DEMA" },
   { value: "TEMA", label: "TEMA" },
+  { value: "ALMA", label: "ALMA" },
 ] as const;
 
 /**

@@ -73,3 +73,10 @@ test("no NEXT_PUBLIC_ variable is introduced — nothing from the server belongs
   const hits = files.filter((f) => /NEXT_PUBLIC_/.test(readFileSync(f, "utf8")));
   assert.deepEqual(hits.map((f) => f.slice(ROOT.length + 1)), []);
 });
+
+test("only next dev may permit eval(); the production CSP never does", async () => {
+  const { contentSecurityPolicy } = await import("../next.config.mjs") as { contentSecurityPolicy: (dev?: boolean) => string };
+  const scriptSrc = (csp: string) => csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src")) ?? "";
+  assert.equal(scriptSrc(contentSecurityPolicy(false)), "script-src 'self' 'unsafe-inline'");
+  assert.ok(scriptSrc(contentSecurityPolicy(true)).includes("'unsafe-eval'"), "React dev needs eval for call stacks");
+});
