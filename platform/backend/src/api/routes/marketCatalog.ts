@@ -13,6 +13,7 @@ import { assertTraditionalResearchSemantics, TraditionalMarketSemanticError } fr
 import { SCREENER_FIELDS, screenerFieldsFor, workstationCategory, type WorkstationCategory } from "../../market/workstation";
 import { isAdmin } from "../../security/requestUser";
 import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
+import { liveStreamDescriptor } from "./marketLive";
 
 function safeError(error: unknown): string {
   return error instanceof Error && error.message ? error.message.slice(0, 200) : "provider unavailable";
@@ -469,6 +470,9 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     if (query.kind !== "ticker" && query.kind !== "candle") {
       return reply.code(400).send({ error: "kind must be ticker or candle" });
     }
+    // Keyed providers (Alpaca IEX, OANDA practice) stream through this server: see marketLive.ts.
+    const relayed = await liveStreamDescriptor(canonicalId, query.kind, query.interval, registry);
+    if (relayed) return reply.code(relayed.code).send(relayed.body);
     let mapping;
     try { mapping = await resolveCanonical(registry, canonicalId); }
     catch (error) { return reply.code(502).send({ error: safeError(error) }); }
