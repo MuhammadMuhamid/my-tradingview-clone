@@ -478,8 +478,12 @@ export const kstStudy: NativeStudyDef = {
   ],
   levels: [zeroLevel],
   precision: 2,
-  warmup: (p) => (Math.max(num(p, "roc4", 30) + num(p, "sma4", 15), num(p, "roc3", 20) + num(p, "sma3", 10))
-    + num(p, "signal", 9)) * 2,
+  warmup: (p) => (Math.max(
+    num(p, "roc1", 10) + num(p, "sma1", 10),
+    num(p, "roc2", 15) + num(p, "sma2", 10),
+    num(p, "roc3", 20) + num(p, "sma3", 10),
+    num(p, "roc4", 30) + num(p, "sma4", 15),
+  ) + num(p, "signal", 9)) * 2,
   compute: ({ candles, params, sources }) => {
     const k = knowSureThing(
       resolveSource(candles, str(params, "source", "close"), sources),

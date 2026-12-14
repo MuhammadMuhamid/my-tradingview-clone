@@ -3230,9 +3230,10 @@ export function chandeKrollStop(
  * Volatility Stop: an ATR trailing stop on `src` that flips when price closes
  * through it. A ratcheting state machine, so a study must hand it every bar.
  *
- * Before ATR(len) exists the band is the bar's true range (NaN on bar 0, so
- * the first stop is the bar's own price). On a flip the running extreme
- * resets to the flip bar's price. `trend` is +1 long, −1 short.
+ * Before ATR(len) exists the band is the bar's true range. Seed long from
+ * the first usable source, or at that price if no band is available yet.
+ * Missing inputs do not advance established state. On a flip the running
+ * extreme resets to the flip bar's price. `trend` is +1 long, −1 short.
  */
 export function volatilityStop(
   src: number[], high: number[], low: number[], close: number[], len = 20, factor = 2
@@ -3244,26 +3245,29 @@ export function volatilityStop(
   const range = atr(high, low, close, len);
   const tr = trueRange(high, low, close);
   let long = true;
-  let max = src[0]!;
-  let min = src[0]!;
-  let stop = 0;
-  let prevLong: boolean | null = null;
+  let max = NaN;
+  let min = NaN;
+  let stop = NaN;
   for (let i = 0; i < n; i++) {
     const v = src[i]!;
-    if (Number.isNaN(v)) { stopOut[i] = NaN; continue; }
+    if (!Number.isFinite(v)) continue;
     let band = range[i]! * factor;
-    if (Number.isNaN(band)) band = tr[i]!;
-    max = Math.max(max, v);
-    min = Math.min(min, v);
-    const candidate = long ? Math.max(stop, max - band) : Math.min(stop, min + band);
-    stop = Number.isNaN(candidate) ? v : candidate;
-    long = v - stop >= 0;
-    if (long !== (prevLong ?? true)) {
-      max = v;
-      min = v;
-      stop = long ? max - band : min + band;
+    if (!Number.isFinite(band)) band = tr[i]!;
+    if (Number.isNaN(stop)) {
+      max = min = v;
+      stop = Number.isFinite(band) ? v - band : v;
+    } else {
+      if (!Number.isFinite(band)) continue;
+      max = Math.max(max, v);
+      min = Math.min(min, v);
+      stop = long ? Math.max(stop, max - band) : Math.min(stop, min + band);
+      const nextLong = v >= stop;
+      if (nextLong !== long) {
+        max = min = v;
+        stop = nextLong ? v - band : v + band;
+      }
+      long = nextLong;
     }
-    prevLong = long;
     stopOut[i] = finite(stop);
     trendOut[i] = long ? 1 : -1;
   }
@@ -3287,11 +3291,16 @@ export function stochasticMomentumIndex(
 ): { smi: number[]; signal: number[] } {
   const hh = highest(high, kLen);
   const ll = lowest(low, kLen);
-  const range = subSeries(hh, ll);
+  const range = new Array<number>(close.length).fill(NaN);
   const relative = close.map((c, i) => {
     const h = hh[i]!;
     const l = ll[i]!;
-    return Number.isNaN(c) || Number.isNaN(h) || Number.isNaN(l) ? NaN : c - (h + l) / 2;
+    // Both EMAs must see the same usable bars. A finite rolling extreme
+    // alone does not mean this bar has a complete high, low and close.
+    if (!Number.isFinite(c) || !Number.isFinite(high[i]) || !Number.isFinite(low[i])
+      || !Number.isFinite(h) || !Number.isFinite(l)) return NaN;
+    range[i] = h - l;
+    return c - (h + l) / 2;
   });
   const num = ema(ema(relative, dLen), dLen);
   const den = ema(ema(range, dLen), dLen);
@@ -3305,21 +3314,26 @@ export function stochasticMomentumIndex(
  * The streak counts consecutive up (+) or down (−) closes and is 0 on an
  * unchanged close. On the first bar there is no previous close; under Pine's
  * rule that comparisons with na are false the bar is treated as falling, so
- * the streak starts at −1. PercentRank is the share of the PREVIOUS `rankLen`
- * values that are ≤ the current one.
+ * a finite bar 0 starts at −1. After a missing observation the streak
+ * needs a new pair of adjacent observations. PercentRank is the share of
+ * the PREVIOUS `rankLen` values that are ≤ the current one.
  */
 export function connorsRsi(
   src: number[], rsiLen = 3, streakLen = 2, rankLen = 100
 ): { crsi: number[]; streak: number[] } {
   const n = src.length;
-  const streak = new Array<number>(n).fill(0);
+  const streak = new Array<number>(n).fill(NaN);
   let last = 0;
   for (let i = 0; i < n; i++) {
     const v = src[i]!;
     const p = i > 0 ? src[i - 1]! : NaN;
+    if (!Number.isFinite(v) || (i > 0 && !Number.isFinite(p))) {
+      last = 0;
+      continue;
+    }
     let cur: number;
-    if (!Number.isNaN(p) && v === p) cur = 0;
-    else if (!Number.isNaN(p) && v > p) cur = last <= 0 ? 1 : last + 1;
+    if (v === p) cur = 0;
+    else if (v > p) cur = last <= 0 ? 1 : last + 1;
     else cur = last >= 0 ? -1 : last - 1;
     streak[i] = cur;
     last = cur;
@@ -3349,12 +3363,33 @@ export function connorsRsi(
 
 /** Ulcer Index: √(Σ_len DD² / len), DD = 100·(src − HH(src, len)) / HH(src, len). */
 export function ulcerIndex(src: number[], len = 14): number[] {
+  const out = new Array<number>(src.length).fill(NaN);
+  if (!Number.isInteger(len) || len < 1 || len > src.length) return out;
   const hh = highest(src, len);
   const squared = src.map((v, i) => {
     const d = div(100 * (v - hh[i]!), hh[i]!);
-    return Number.isNaN(d) ? NaN : d * d;
+    return finite(d * d);
   });
-  return rollSum(squared, len).map((s) => (Number.isNaN(s) ? NaN : finite(Math.sqrt(s / len))));
+  // An add/remove sum can erase a small drawdown or become negative when
+  // a much larger squared drawdown leaves. Split each window into a suffix
+  // of the previous len-sized block and a prefix of the current block.
+  // Each element is added at most twice; no subtraction or clamp is needed.
+  const suffix = new Array<number>(len + 1).fill(0);
+  let prefix = 0;
+  for (let i = 0; i < squared.length; i++) {
+    const pos = i % len;
+    if (pos === 0) {
+      prefix = 0;
+      if (i > 0) {
+        for (let k = len - 1; k >= 0; k--) {
+          suffix[k] = suffix[k + 1]! + squared[i - len + k]!;
+        }
+      }
+    }
+    prefix += squared[i]!;
+    if (i >= len - 1) out[i] = finite(Math.sqrt((suffix[pos + 1]! + prefix) / len));
+  }
+  return out;
 }
 
 /**
