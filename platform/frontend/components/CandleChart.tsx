@@ -12,7 +12,7 @@ import type { PointFigureColumn } from "@/lib/chartTransforms";
 import {
   createChart, IChartApi, ISeriesApi, Logical, Time, UTCTimestamp,
   SeriesMarker, MouseEventParams, ColorType, LineStyle, LineType, PriceScaleMode,
-  CrosshairMode,
+  CrosshairMode, type IPriceLine,
   type AreaData, type BarData, type CandlestickData, type HistogramData,
   type LineData, type WhitespaceData,
 } from "lightweight-charts";
@@ -809,6 +809,25 @@ function customBarDatum(point: ChartPoint): BarData<Time> | WhitespaceData<Time>
     : { time: point.time as UTCTimestamp };
 }
 
+/** The min/max of `points` inside the chart's visible time range, as auto-fit wants it. */
+function visibleValueRange(
+  chart: IChartApi, points: readonly ChartPoint[],
+): { priceRange: { minValue: number; maxValue: number } } | null {
+  const range = chart.timeScale().getVisibleRange();
+  if (!range) return null;
+  const from = Number(range.from);
+  const to = Number(range.to);
+  let low = Infinity;
+  let high = -Infinity;
+  for (const point of points) {
+    if (point.time < from || point.time > to || !visiblePoint(point)) continue;
+    const value = point.value as number;
+    if (value < low) low = value;
+    if (value > high) high = value;
+  }
+  return low <= high ? { priceRange: { minValue: low, maxValue: high } } : null;
+}
+
 export function replaceOverlayData(entry: OverlaySeriesEntry, points: ChartPoint[]): void {
   if (entry.kind === "Line") entry.api.setData(points.map(lineDatum));
   else if (entry.kind === "Histogram") entry.api.setData(points.map(histogramDatum));
@@ -1323,9 +1342,22 @@ export function CandleChart({
     window.addEventListener("trading-scene-theme", onTheme);
     return () => window.removeEventListener("trading-scene-theme", onTheme);
   }, []);
+  /*
+   * CHART-01 — the dataset gate for script output.
+   *
+   * A pane switching 15m → 1h holds the 15m bars until the 1h ones land, but
+   * starts the Pine run for 1h at once; when the run answered first, its 1h
+   * values were drawn across the held 15m bars. A result tagged with another
+   * dataset keeps its legend row and draws no points until its own bars are
+   * the ones on screen.
+   */
+  const shownDataset = datasetKeyOf({ symbol: heldSymbol, interval: heldInterval });
   const groupedOverlays = useMemo(
-    () => groupChartOverlays(overlays ?? [], decorations ?? []),
-    [overlays, decorations]
+    () => groupChartOverlays(
+      (overlays ?? []).map((overlay) => overlay.dataset === undefined
+        || overlay.dataset === shownDataset ? overlay : { ...overlay, data: [] }),
+      decorations ?? []),
+    [overlays, decorations, shownDataset]
   );
 
   // ── the price scale ──────────────────────────────────────────────────────
@@ -3535,6 +3567,22 @@ export function CandleChart({
     const lastBar = candles[candles.length - 1];
     const lastTime = lastBar ? lastBar.openTime / 1000 : Infinity;
     const want = new Map(groupedOverlays.price.map((overlay) => [overlay.id, overlay]));
+    /*
+     * CHART-01: every overlay lives on the candles' own price scale.
+     *
+     * The scale-side effect rebinds the MAIN series to "left" and nothing else,
+     * so with the axis on the left every study line stayed on the hidden right
+     * scale — fitted on its own, at a y that described no price on the axis.
+     */
+    const side = settings.scalePlacement === "left" ? "left" : "right";
+    /*
+     * The library rebases EACH series on its own first visible value in
+     * Percent and Indexed-to-100, so a constant level is always "0 %": every
+     * fib line collapsed onto the first visible close. A level is therefore
+     * drawn there as a price line of the main series — the candles' own
+     * coordinates in every mode — and its series is hidden.
+     */
+    const relative = scale.mode === "percentage" || scale.mode === "indexedTo100";
     for (const [id, entry] of overlayRefs.current) {
       const overlay = want.get(id);
       if (!overlay || overlaySeriesKind(overlay) !== entry.kind) {
@@ -3572,6 +3620,18 @@ export function CandleChart({
        * them. Every series is still named, with its colour, in the legend.
        */
       const axisTitle = "";
+      /*
+       * CHART-01 / E1: a LEVEL never joins auto-fit.
+       *
+       * Auto Fib draws each level as a series reaching the newest bar, and
+       * every series on the scale is fitted. With the last swing taller than
+       * the bars in view the scale fitted the swing: zoomed onto bars spanning
+       * 174.5–175.5 it spanned 172–204, and on Line / Area / Baseline (closes
+       * only) the price became a flat stroke. `null` from the provider is the
+       * library's "contributes nothing"; the level is still drawn where it is,
+       * and is simply off screen when it is off screen.
+       */
+      const level = overlay.autoscale === "exclude" || overlay.constantValue !== undefined;
       if (!entry) {
         if (kind === "Histogram") {
           entry = { kind, api: chart.addHistogramSeries({
@@ -3608,6 +3668,21 @@ export function CandleChart({
         }
         overlayRefs.current.set(overlay.id, entry);
       }
+      /*
+       * A histogram on the PRICE pane is fitted to its values on screen, not
+       * to its `base: 0` — the library folds the base into auto-fit, and a
+       * Pine `plot(close, style=plot.style_histogram)` overlay ran the axis
+       * from below zero to the price (the Columns chart type's fix, TVP8, for
+       * overlays). The columns still rise from the pane's foot.
+       */
+      const held = entry;
+      const fit = level ? () => null
+        : held.kind === "Histogram" ? () => visibleValueRange(chart, held.data) : null;
+      entry.api.applyOptions({
+        priceScaleId: side,
+        visible: !(level && relative),
+        ...(fit ? { autoscaleInfoProvider: fit } : {}),
+      });
       if (entry.kind === "Line") entry.api.applyOptions({
         color: overlay.color,
         lineWidth: Math.max(1, Math.min(4, overlay.width ?? 2)) as 1 | 2 | 3 | 4,
@@ -3658,6 +3733,45 @@ export function CandleChart({
       else if (plan === "update") updateOverlayData(entry, points);
     }
   }, [groupedOverlays.price, chartReady, candles, compact, timeAnchored,
+    settings.indicatorLastValue, settings.scalePlacement, scale.mode]);
+
+  /*
+   * CHART-01: the levels on a Percent / Indexed scale, as the candles' own
+   * price lines (see `relative` above). Only constant levels are drawn this
+   * way — one price is the whole of a fib level or an hline — so the line is
+   * exactly where the level is; it spans the plot rather than starting at the
+   * swing. Rebuilt with the main series, which a chart-type change replaces.
+   */
+  const levelLinesRef = useRef<Map<string, IPriceLine>>(new Map());
+  useEffect(() => {
+    const series = seriesRef.current;
+    const relative = scale.mode === "percentage" || scale.mode === "indexedTo100";
+    if (!series || !timeAnchored || !relative) return;
+    const lines = levelLinesRef.current;
+    for (const overlay of groupedOverlays.price) {
+      if (overlay.autoscale !== "exclude" && overlay.constantValue === undefined) continue;
+      const values = overlay.data.flatMap((point) =>
+        point.value !== null && Number.isFinite(point.value) ? [point.value] : []);
+      const price = overlay.constantValue ?? values[values.length - 1];
+      if (price === undefined || values.some((v) => v !== price)) continue;
+      lines.set(overlay.id, series.createPriceLine({
+        price,
+        color: overlay.color,
+        lineWidth: Math.max(1, Math.min(4, overlay.width ?? 1)) as 1 | 2 | 3 | 4,
+        lineStyle: overlay.lineStyle === "dotted" ? LineStyle.Dotted
+          : overlay.dashed || overlay.lineStyle === "dashed" ? LineStyle.Dashed : LineStyle.Solid,
+        axisLabelVisible: settings.indicatorLastValue && overlay.priceScaleLabelVisible !== false
+          && !compact,
+        title: "",
+      }));
+    }
+    return () => {
+      for (const line of lines.values()) {
+        try { series.removePriceLine(line); } catch { /* the series went with the chart */ }
+      }
+      lines.clear();
+    };
+  }, [groupedOverlays.price, chartReady, chartType, timeAnchored, scale.mode, compact,
     settings.indicatorLastValue]);
 
   /*

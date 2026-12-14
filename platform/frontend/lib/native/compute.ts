@@ -423,6 +423,7 @@ export function runNativeStudy(
       priceScaleLabelVisible: applied.labelsOnPriceScale !== false,
       statusValueVisible: applied.valuesInStatusLine !== false,
       statusInputVisible: applied.inputsInStatusLine !== false,
+      ...(def.autoscale === "exclude" ? { autoscale: "exclude" as const } : {}),
       data: toPoints(times, series, colors, offsetOf(plot, result), stepSeconds),
     });
   }
