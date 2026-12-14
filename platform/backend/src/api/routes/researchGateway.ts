@@ -162,9 +162,15 @@ function toRun(r: ControllerRun) {
   };
 }
 
-/** The sentence for a strategy with no search recipe. */
+/**
+ * The sentence for a strategy with no search recipe. Recipes are the advanced
+ * path; "Find better settings" (`optimizerRuns.ts`) works for every strategy
+ * the native engine runs, so the sentence points there rather than saying
+ * optimization is impossible.
+ */
 export function noRecipeMessage(name: string): string {
-  return `Optimization is not available for ${name} yet: no recipe exists. You can still backtest it.`;
+  return `Research recipes are not available for ${name} yet: no recipe exists. `
+    + "Find better settings above works for every strategy, and you can still backtest it.";
 }
 
 export async function researchGatewayRoutes(app: FastifyInstance): Promise<void> {

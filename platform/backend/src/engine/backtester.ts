@@ -14,6 +14,7 @@ import { FeedStore, subBarsFor, toBars, type Bars } from "./mtf";
 import type { RejectedEntry } from "./broker";
 import { computeMetrics, computeSegmentMetrics, downsampleEquity, entryFigures, toTradeRecords } from "./metrics";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "./holdout";
+import { datasetFingerprint, feedFingerprint, type FeedFingerprint } from "../optimizer/nativeInputs";
 import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint, describeCorrections } from "./corrections";
 import { maRrV9Module } from "./strategies/ma_rr_v9";
 import { srTrendV10Module } from "./strategies/srtrend_v10";
@@ -49,6 +50,9 @@ export function engineDefaultParams(key: string): StrategyParams | null {
   const module = MODULES[key] as { defaultParams?: StrategyParams } | undefined;
   return module?.defaultParams ?? null;
 }
+
+/** The engine generation every new native result is stamped with. */
+export const NATIVE_ENGINE_VERSION = "v2-corrected";
 
 export interface BacktestOutput {
   metrics: BacktestMetrics;
@@ -228,6 +232,9 @@ export async function executeBacktest(
   // BE-19: `mtf_lean` sizes its warmup per feed like the others now, so this
   // loop is uniform across the registry.
   const feeds = new FeedStore();
+  // RES-01: a fingerprint of exactly the closed candles simulated, per feed,
+  // so a stored result says which data it was computed on.
+  const datasetFeeds: Record<string, FeedFingerprint> = {};
   for (const need of needs) {
     const symbol = need.symbol ?? row.symbol;
     if (need.symbol) {
@@ -246,6 +253,7 @@ export async function executeBacktest(
     // begins inside the requested warmup. A hole between two present candles
     // is never partial coverage: toBars would compress it into one bar step.
     assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
+    datasetFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles);
     feeds.set(toBars(candles));
   }
 
@@ -444,7 +452,7 @@ export async function executeBacktest(
     engine: correctionsFingerprint(ACTIVE_CORRECTIONS),
     provenance: {
       schemaVersion: "backtest-provenance.v1",
-      engineVersion: "v2-corrected",
+      engineVersion: NATIVE_ENGINE_VERSION,
       engineFingerprint: correctionsFingerprint(ACTIVE_CORRECTIONS),
       canonicalInstrument: canonicalInstrumentId({
         venueId: "BINANCE", instrumentType: "spot", baseAsset: resolvedSymbolInfo.baseAsset,
@@ -462,6 +470,7 @@ export async function executeBacktest(
       rollMethodology: "not_applicable",
       margin: { model: "cash", leverage: 1, position: "long_only" },
       dataCompleteness: "internal_gaps_rejected; incomplete_live_bars_not_persisted",
+      dataset: datasetFingerprint(datasetFeeds),
     },
     rejectedLegs,
     rejectedEntries,

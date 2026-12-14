@@ -13,6 +13,7 @@ import { engineDefaultParams } from "../../engine/backtester";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
+import { backtestVisibleTo } from "../optimizationOwnership";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -173,6 +174,8 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/backtests/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    // RES-01: another account's search combination reads as "not found".
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     await sweepStaleRuns();
     const row = await backtests.getBacktest(id);
     if (!row) return reply.code(404).send({ error: "backtest not found" });
@@ -191,6 +194,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/backtests/:id/cancel", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     const result = await requestCancel(id);
     if (result.outcome === "not_found") return reply.code(404).send({ error: "backtest not found" });
     if (result.outcome === "finished") {
@@ -225,6 +229,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/backtests/:id/trades", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     const row = await backtests.getBacktest(id);
     if (!row) return reply.code(404).send({ error: "backtest not found" });
     return backtests.getBacktestTrades(id);

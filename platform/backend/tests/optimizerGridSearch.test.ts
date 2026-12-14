@@ -106,3 +106,96 @@ test("the objective is stated in words", () => {
   assert.equal(objectiveText(DEFAULT_OBJECTIVE),
     "Overall score = in-sample net result % − worst drop %. Settings with fewer than 10 in-sample trades are not scored.");
 });
+
+// ── RES-01 completion ───────────────────────────────────────────────────────
+
+test("form defaults that differ from the engine's Pine-source defaults are exactly the known ones", async () => {
+  // A search sends the form's defaults and records every resolved setting, so
+  // a difference cannot change a stored run silently — but a NEW difference
+  // should be a decision, not drift. Update this list deliberately.
+  const { SCHEMAS } = await import(path.resolve(__dirname, "../../frontend/lib/paramSchema.ts")) as {
+    SCHEMAS: Record<string, { fields: { key: string; default: unknown }[] }[]>;
+  };
+  const diffs: string[] = [];
+  for (const [key, groups] of Object.entries(SCHEMAS)) {
+    const defaults = engineDefaultParams(key)!;
+    for (const f of groups.flatMap((g) => g.fields)) {
+      if (defaults[f.key] !== f.default) diffs.push(`${key}.${f.key}: form ${String(f.default)}, engine ${String(defaults[f.key])}`);
+    }
+  }
+  assert.deepEqual(diffs, [
+    "ma_rr_v9.useMaTrend: form true, engine false",
+    "ma_rr_v9.maPrimary: form true, engine false",
+    "ma_rr_v9.useRR: form true, engine false",
+  ]);
+});
+
+test("objective choices: net result, profit factor, and a worst-drop limit — all in-sample", () => {
+  const varied: VariedParam[] = [{ key: "rrRatio", values: [1, 2, 3] }];
+  const withPf = (c: ChildResult, pf: number | null): ChildResult => {
+    const seg = c.segments as { inSample: BacktestMetrics };
+    return { ...c, segments: { ...(c.segments as object), inSample: { ...seg.inSample, profitFactor: pf } } };
+  };
+  const kids = [
+    withPf(child("a", 1, 10, 2, 40, 0), 1.5),
+    withPf(child("b", 2, 12, 8, 40, 0), 1.2),
+    withPf(child("c", 3, 5, 1, 40, 0), null),
+  ];
+  const byNet = rankResults(kids, varied, { metric: "netPct", minTrades: 10, ddWeight: 1 });
+  assert.deepEqual(byNet.map((r) => r.backtestId), ["b", "a", "c"]);
+  assert.equal(byNet[0]!.score, 12);
+  const byPf = rankResults(kids, varied, { metric: "profitFactor", minTrades: 10, ddWeight: 1 });
+  assert.deepEqual(byPf.map((r) => [r.backtestId, r.rank]), [["a", 1], ["b", 2], ["c", null]]);
+  assert.match(byPf[2]!.unscored!, /No losing in-sample trade/);
+  const limited = rankResults(kids, varied, { metric: "score", minTrades: 10, ddWeight: 1, maxDrawdownPct: 5 });
+  assert.deepEqual(limited.map((r) => [r.backtestId, r.rank]), [["a", 1], ["c", 2], ["b", null]]);
+  assert.match(limited[2]!.unscored!, /worst drop 8\.0 % is above the 5 % limit/);
+  assert.equal(objectiveText({ metric: "profitFactor", minTrades: 10, ddWeight: 1, maxDrawdownPct: 5 }),
+    "Ranked by in-sample profit factor (gross profit ÷ gross loss). Settings with fewer than 10 in-sample trades, "
+    + "or with an in-sample worst drop above 5 %, are not scored.");
+});
+
+test("ties keep plan order, so the same inputs always rank the same way", () => {
+  const varied: VariedParam[] = [{ key: "rrRatio", values: [1, 2, 3] }];
+  const rows = rankResults([child("x", 1, 5, 1, 40, 0), child("y", 2, 5, 1, 40, 0), child("z", 3, 5, 1, 40, 0)],
+    varied, DEFAULT_OBJECTIVE);
+  assert.deepEqual(rows.map((r) => r.backtestId), ["x", "y", "z"]);
+});
+
+test("input fingerprints: candles by value, manifests independent of key order", async () => {
+  const { feedFingerprint, datasetFingerprint, datasetAgreement, digest, buildManifest } =
+    await import("../src/optimizer/nativeInputs");
+  const c = (t: number, close: number) => ({
+    symbol: "BTCUSDT", interval: "1h" as const, openTime: t, closeTime: t + 3_599_999,
+    open: 1, high: 2, low: 0.5, close, volume: 10,
+  });
+  const a = feedFingerprint([c(0, 1.5), c(3_600_000, 1.6)]);
+  assert.equal(a.bars, 2);
+  assert.equal(a.firstOpenMs, 0);
+  assert.equal(a.lastOpenMs, 3_600_000);
+  assert.equal(feedFingerprint([c(0, 1.5), c(3_600_000, 1.6)]).sha256, a.sha256, "same candles, same hash");
+  assert.notEqual(feedFingerprint([c(0, 1.5), c(3_600_000, 1.61)]).sha256, a.sha256, "one changed close changes it");
+  assert.equal(datasetFingerprint({ "BTCUSDT 1h": a }).fingerprint, datasetFingerprint({ "BTCUSDT 1h": { ...a } }).fingerprint);
+  assert.equal(digest({ b: 1, a: [{ y: 2, x: 1 }] }), digest({ a: [{ x: 1, y: 2 }], b: 1 }));
+  assert.deepEqual(datasetAgreement(["f", "f", null]), { fingerprint: "f", consistent: true, recorded: 2 });
+  assert.deepEqual(datasetAgreement(["f", "g"]), { fingerprint: null, consistent: false, recorded: 2 });
+  assert.deepEqual(datasetAgreement([]), { fingerprint: null, consistent: true, recorded: 0 });
+  const base = {
+    engine: { version: "v", fingerprint: "e" },
+    dataset: { provider: "p", symbol: "S", timeframe: "1h", requested: { startMs: 0, endMs: 9 }, startMs: 0, endMs: 9,
+      holdoutFraction: 0.2, inSample: { startMs: 0, endMs: 3 }, outOfSample: { startMs: 3, endMs: 9 } },
+    config: { strategyKey: "k", baseParams: { b: 1, a: 2 }, varied: [], objective: {}, budget: 1, gridSize: 1, total: 1,
+      sampled: false, seed: null, initialCapital: 1, commissionPct: 0, slippageTicks: 0 },
+  };
+  const m1 = buildManifest(base);
+  const m2 = buildManifest({ ...base, config: { ...base.config, baseParams: { a: 2, b: 1 } } });
+  assert.equal(m1.configDigest, m2.configDigest);
+  assert.notEqual(m1.configDigest, buildManifest({ ...base, engine: { version: "v", fingerprint: "other" } }).configDigest,
+    "a different engine is a different input");
+});
+
+test("a native backtest records the fingerprint of the candles it simulated", () => {
+  const src = require("node:fs").readFileSync(path.resolve(__dirname, "../src/engine/backtester.ts"), "utf8") as string;
+  assert.match(src, /datasetFeeds\[`\$\{symbol\} \$\{need\.interval\}`\] = feedFingerprint\(candles\)/);
+  assert.match(src, /dataset: datasetFingerprint\(datasetFeeds\)/);
+});

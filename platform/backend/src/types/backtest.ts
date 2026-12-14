@@ -30,6 +30,8 @@ export interface BacktestRequest {
    * are opposite kinds of evidence and `engine/stress.ts` says so explicitly.
    */
   stressRunId?: string;
+  optimizationRunId?: string;
+  optimizationOrdinal?: number;
 }
 
 export interface TradeRecord {
@@ -143,6 +145,7 @@ export interface BacktestMetrics {
 
 export interface BacktestRow {
   id: string;
+  optimizationRunId?: string | null;
   strategyId: number;
   configId: string | null;
   symbol: string;

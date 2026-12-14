@@ -16,7 +16,7 @@
  * Default-deny for ordinary users. The admin reaches everything; a `user`
  * reaches only the routes listed in `USER_ROUTES` — the chart, its data, their
  * own alerts, watchlists, layouts, scripts and devices, the screener and the
- * Shariah screen (read-only). Trading, the bot's deployments and webhooks,
+ * Shariah screen (read-only), and their own settings searches. Trading, the bot's deployments and webhooks,
  * operations, research and the scanner's configuration act on the platform
  * owner's exchange account and real money, and a route added later is
  * admin-only until someone decides otherwise.
@@ -132,6 +132,11 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/packages$/],
   ["POST", /^\/api\/packages\/cohorts\/[0-9a-f-]{36}\/join$/],
   ["GET", /^\/api\/portfolio$/],
+  // Research → Optimize: their own settings searches (RES-01). Simulation only,
+  // scoped to the account in `api/optimizationOwnership.ts`, one running search
+  // per account and a hard combination cap. The GA trees, recipes, Backtest
+  // and Stress routes stay the administrator's.
+  ["*", /^\/api\/optimizer\/runs(\/|$)/],
 ];
 
 /** Admin-only paths that a broader user pattern above would otherwise match. */

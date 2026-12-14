@@ -59,16 +59,38 @@ class RunCancelled extends Error {
  * so a run left `running` by an older build is recovered too. Returns the ids
  * it changed.
  */
-export async function sweepStaleRuns(staleAfterMs = STALE_AFTER_MS): Promise<string[]> {
+export async function sweepStaleRuns(staleAfterMs = STALE_AFTER_MS, message = INTERRUPTED_MESSAGE): Promise<string[]> {
   const { rows } = await query<{ id: string }>(
     `UPDATE backtests
         SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
       WHERE status = 'running'
         AND COALESCE(heartbeat_at, started_at, created_at) < now() - make_interval(secs => $1)
       RETURNING id`,
-    [staleAfterMs / 1000, INTERRUPTED_MESSAGE],
+    [staleAfterMs / 1000, message],
   );
   return rows.map((r) => r.id);
+}
+
+/** At start-up a run is presumed orphaned once it has missed this many beats. */
+export const STARTUP_STALE_AFTER_MS = 3 * HEARTBEAT_MS;
+export const RESTART_INTERRUPTED_MESSAGE =
+  "Interrupted: the server restarted while this backtest was running. Nothing was saved. "
+  + "Run it again with the same settings.";
+
+/**
+ * RES-01: when this process starts, a run still `running` from before is not
+ * left looking alive for the ten-minute bound. Any run whose heartbeat is
+ * older than a few beats is marked interrupted at once — a restarted server
+ * owns nothing yet, so the only runs with a fresh heartbeat are another live
+ * worker's. If one of those was merely inside a long synchronous simulation,
+ * it is not lost: `beat` keeps writing to it and a run that does finish keeps
+ * its real result (see `processNextBacktest`).
+ *
+ * Queued combinations of a search are untouched and run after the restart;
+ * the search's progress shows the interrupted ones.
+ */
+export async function sweepAtStartup(): Promise<string[]> {
+  return sweepStaleRuns(STARTUP_STALE_AFTER_MS, RESTART_INTERRUPTED_MESSAGE);
 }
 
 export type CancelOutcome =
@@ -234,7 +256,12 @@ export function startBacktestWorker(log: FastifyBaseLogger): { stop: () => void 
   };
 
   const interval = setInterval(() => void tick(), POLL_MS);
-  void tick();
+  void sweepAtStartup()
+    .then((swept) => {
+      if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (server restarted)");
+    })
+    .catch((err) => log.error({ err: (err as Error).message }, "start-up sweep failed"))
+    .finally(() => void tick());
   return {
     stop: () => {
       stopped = true;

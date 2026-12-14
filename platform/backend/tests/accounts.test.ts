@@ -43,6 +43,8 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["PUT", "/api/chart-state/drawings/BTCUSDT"], ["POST", "/api/ma-alerts"], ["POST", "/api/ma-alerts/bulk"],
     ["POST", "/api/push/subscribe"], ["GET", "/api/scanner"], ["POST", "/api/scanner/patterns/analyze"],
     ["GET", "/api/shariah/universe"], ["PATCH", "/api/auth/profile"], ["POST", "/api/auth/logout-all"],
+    ["GET", "/api/optimizer/runs"], ["POST", "/api/optimizer/runs/preview"], ["POST", "/api/optimizer/runs"],
+    ["GET", "/api/optimizer/runs/strategies"], ["POST", "/api/optimizer/runs/0b4c3a8e-1111-4222-8333-444455556666/cancel"],
   ] as const) {
     assert.ok(userMayReach(method, path), `${method} ${path} should be reachable`);
   }
@@ -58,6 +60,8 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["PUT", "/api/shariah/mode"], ["POST", "/api/shariah/universe/sync"],
     ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/symbols/x"], ["PATCH", "/api/symbols/BTCUSDT"],
     ["POST", "/api/data/sync-filters"], ["GET", "/api/some-route-added-later"],
+    ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/best/BTCUSDT"], ["GET", "/api/optimizer/runsx"],
+    ["GET", "/api/research/optimize/recipes"], ["POST", "/api/research/optimize/runs"], ["GET", "/api/backtests/x"],
   ] as const) {
     assert.ok(!userMayReach(method, path), `${method} ${path} must be admin-only`);
   }

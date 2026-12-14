@@ -29,9 +29,11 @@
  * it and are never used to order the rows — so they remain a fair check only
  * as long as nobody picks a row because of them, which the page says.
  *
- * The objective is the one every optimizer tree shares, `scoreMetrics` in
- * `gaDriver.ts`: net result minus the worst drop (× weight), and settings
- * with fewer than the minimum trades are not scored.
+ * The default objective is the one every optimizer tree shares,
+ * `scoreMetrics` in `gaDriver.ts`: net result minus the worst drop
+ * (× weight). The form may rank by net result or profit factor instead, and
+ * may set a worst-drop limit; settings with fewer than the minimum trades,
+ * or over the limit, are not scored.
  */
 import { scoreMetrics } from "./gaDriver";
 import type { BacktestMetrics } from "../types/backtest";
@@ -50,19 +52,36 @@ export const FEW_TRADES = 30;
 export type ParamValue = number | boolean | string;
 export interface VariedParam { key: string; values: ParamValue[] }
 
+/**
+ * What "better" means, chosen on the form. Every choice reads the IN-SAMPLE
+ * window only. Sharpe is not offered: the engine's metrics do not compute it,
+ * and a number this page derived on its own would be a second, unchecked
+ * definition.
+ */
+export const OBJECTIVE_METRICS = ["score", "netPct", "profitFactor"] as const;
+export type ObjectiveMetric = (typeof OBJECTIVE_METRICS)[number];
+
 export interface Objective {
+  /** Absent on runs from before the choice existed: those ranked by `score`. */
+  metric?: ObjectiveMetric;
   /** Settings with fewer in-sample trades than this are not scored. */
   minTrades: number;
-  /** Worst-drop penalty weight. 1 = one point of drop costs one point of return. */
+  /** Worst-drop penalty weight for `score`. 1 = one point of drop costs one point of return. */
   ddWeight: number;
+  /** Settings whose in-sample worst drop exceeds this (%) are not scored. Null/absent = no limit. */
+  maxDrawdownPct?: number | null;
 }
 
-export const DEFAULT_OBJECTIVE: Objective = { minTrades: DEFAULT_MIN_TRADES, ddWeight: 1 };
+export const DEFAULT_OBJECTIVE: Objective = { metric: "score", minTrades: DEFAULT_MIN_TRADES, ddWeight: 1, maxDrawdownPct: null };
 
 /** The plain sentence for the objective, shown on the form and the results. */
 export function objectiveText(o: Objective): string {
-  return `Overall score = in-sample net result % − ${o.ddWeight === 1 ? "" : `${o.ddWeight} × `}worst drop %. `
-    + `Settings with fewer than ${o.minTrades} in-sample trades are not scored.`;
+  const metric = o.metric ?? "score";
+  const what = metric === "netPct" ? "Ranked by in-sample net result %. "
+    : metric === "profitFactor" ? "Ranked by in-sample profit factor (gross profit ÷ gross loss). "
+    : `Overall score = in-sample net result % − ${o.ddWeight === 1 ? "" : `${o.ddWeight} × `}worst drop %. `;
+  const limit = o.maxDrawdownPct != null ? `, or with an in-sample worst drop above ${o.maxDrawdownPct} %,` : "";
+  return `${what}Settings with fewer than ${o.minTrades} in-sample trades${limit} are not scored.`;
 }
 
 /**
@@ -223,21 +242,40 @@ export function rankResults(children: readonly ChildResult[], varied: readonly V
       ? (seg.outOfSample.netProfitPct ?? 0) + (seg.holdout.netProfitPct ?? 0) : null;
     const laterTrades = seg.outOfSample && seg.holdout
       ? (trades(seg.outOfSample) ?? 0) + (trades(seg.holdout) ?? 0) : null;
-    const score = scoreMetrics(
-      { net_pct: is.netPct, dd_pct: is.worstDropPct, trades: is.trades, profit_factor: is.profitFactor },
-      { min_trades: objective.minTrades, dd_weight: objective.ddWeight },
-    );
-    const scored = Number.isFinite(score);
+    const metric = objective.metric ?? "score";
+    let score: number | null;
+    let unscored: string | null = null;
+    if ((is.trades ?? 0) < objective.minTrades || is.netPct === null) {
+      score = null;
+      unscored = `Fewer than ${objective.minTrades} in-sample trades.`;
+    } else if (objective.maxDrawdownPct != null && (is.worstDropPct ?? 0) > objective.maxDrawdownPct) {
+      score = null;
+      unscored = `In-sample worst drop ${(is.worstDropPct ?? 0).toFixed(1)} % is above the ${objective.maxDrawdownPct} % limit.`;
+    } else if (metric === "netPct") {
+      score = is.netPct;
+    } else if (metric === "profitFactor") {
+      score = is.profitFactor;
+      if (score === null) unscored = "No losing in-sample trade, so the profit factor cannot be computed.";
+    } else {
+      const s = scoreMetrics(
+        { net_pct: is.netPct, dd_pct: is.worstDropPct, trades: is.trades, profit_factor: is.profitFactor },
+        { min_trades: objective.minTrades, dd_weight: objective.ddWeight },
+      );
+      score = Number.isFinite(s) ? s : null;
+      if (score === null) unscored = `Fewer than ${objective.minTrades} in-sample trades.`;
+    }
     return {
       ...base,
       inSample: is,
       later: { netPct: laterNet, trades: laterTrades },
-      score: scored ? score : null,
-      unscored: scored ? null : `Fewer than ${objective.minTrades} in-sample trades.`,
+      score,
+      unscored,
       fewTrades: (is.trades ?? 0) < FEW_TRADES,
       heldUp: is.netPct !== null && is.netPct > 0 && laterNet !== null ? (laterNet > 0 ? "yes" : "no") : null,
     };
   });
+  // Array.prototype.sort is stable, and `children` arrive in plan order, so a
+  // tie keeps plan order: the same inputs always rank the same way.
   const scored = rows.filter((r) => r.score !== null).sort((a, b) => b.score! - a.score!);
   scored.forEach((r, i) => { r.rank = i + 1; });
   return [...scored, ...rows.filter((r) => r.score === null)];

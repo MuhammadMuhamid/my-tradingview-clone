@@ -135,12 +135,23 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     for (const [method, url] of [
       ["GET", "/api/research/optimize/recipes"], ["GET", "/api/research/optimize/runs"],
       ["POST", "/api/research/optimize/runs"], ["POST", `/api/research/optimize/runs/${RUN}/stop`],
-      ["GET", "/api/optimizer/runs"], ["POST", "/api/optimizer/runs"], ["POST", "/api/optimizer/runs/preview"],
+      ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/leaderboard"],
       ["POST", "/api/backtests/00000000-0000-4000-8000-000000000001/cancel"],
     ] as const) {
       const res = await as(standard, method, url, method === "POST" ? {} : undefined);
       assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
     }
+  });
+
+  await t.test("RES-01: a standard account reaches its OWN settings searches through the real gate", async () => {
+    const list = await as(standard, "GET", "/api/optimizer/runs");
+    assert.equal(list.statusCode, 200, list.body);
+    assert.deepEqual(list.json().runs, [], "an account with no searches sees none — nobody else's");
+    const strategies = await as(standard, "GET", "/api/optimizer/runs/strategies");
+    assert.equal(strategies.statusCode, 200, strategies.body);
+    assert.ok(strategies.json().strategies.some((s: { key: string }) => s.key === "ma_rr_v9"));
+    const other = await as(standard, "GET", "/api/optimizer/runs/00000000-0000-4000-8000-000000000009");
+    assert.equal(other.statusCode, 404);
   });
 
   await t.test("with the Research service not running, the administrator is told so in words", async () => {
@@ -179,7 +190,7 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.equal(byKey.ma_rr_v9!.recipes.find((r) => r.treeId === "optimizer1y15m")!.dates.end, "now");
     assert.deepEqual(byKey.mtf_lean!.recipes, [], "a replay tree is not an optimization recipe");
     assert.equal(byKey.msb_st!.unavailable, noRecipeMessage(byKey.msb_st!.name));
-    assert.match(byKey.msb_st!.unavailable!, /^Optimization is not available for .+ yet: no recipe exists\. You can still backtest it\.$/);
+    assert.match(byKey.msb_st!.unavailable!, /^Research recipes are not available for .+ yet: no recipe exists\. .*you can still backtest it\.$/);
     assert.ok(fake.calls.every((c) => c.token !== undefined), "the shared token is sent");
   });
 
