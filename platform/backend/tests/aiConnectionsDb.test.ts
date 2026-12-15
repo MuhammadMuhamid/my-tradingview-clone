@@ -274,7 +274,7 @@ test("AI connection tokens", async (t) => {
       "POST /api/pine", "POST /api/pine/compile", "PUT /api/chart-state/panes/:scope",
       // MCP-03, each behind an ability that is never part of a preset.
       "DELETE /api/ma-alerts/:id", "GET /api/optimizer/runs", "GET /api/optimizer/runs/:id",
-      "GET /api/optimizer/runs/data-source", "GET /api/optimizer/runs/strategies",
+      "GET /api/optimizer/runs/data-source", "GET /api/optimizer/runs/markets", "GET /api/optimizer/runs/strategies",
       "PATCH /api/layouts/:id", "PATCH /api/ma-alerts/:id", "PATCH /api/watchlists/:id",
       "POST /api/ma-alerts", "POST /api/optimizer/runs", "POST /api/optimizer/runs/:id/cancel",
       "POST /api/optimizer/runs/preview", "POST /api/pine/run", "POST /api/watchlists",
@@ -297,6 +297,7 @@ test("AI connection tokens", async (t) => {
       ["DELETE", `/api/ma-alerts/${bobLayout.id}`, "alerts:write"],
       ["GET", "/api/optimizer/runs", "research:read"], ["GET", `/api/optimizer/runs/${bobLayout.id}`, "research:read"],
       ["GET", "/api/optimizer/runs/strategies", "research:read"], ["GET", "/api/optimizer/runs/data-source", "research:read"],
+      ["GET", "/api/optimizer/runs/markets", "research:read"],
       ["POST", "/api/optimizer/runs/preview", "research:run"], ["POST", "/api/optimizer/runs", "research:run"],
       ["POST", `/api/optimizer/runs/${bobLayout.id}/cancel`, "research:run"], ["POST", "/api/pine/run", "research:run"],
     ];

@@ -42,7 +42,7 @@ async function prepare(): Promise<string | null> {
 const USER_PASSWORD = "correct horse battery";
 const ALL_EXTRA = ["drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run"];
 const NEW_TOOLS = ["alert_create", "alert_delete", "alert_update", "drawing_create", "drawing_delete", "drawing_update",
-  "layout_update", "research_cancel", "research_get", "research_list", "research_start", "research_strategies",
+  "layout_update", "research_cancel", "research_get", "research_list", "research_markets", "research_start", "research_strategies",
   "script_run", "watchlist_create", "watchlist_update"];
 
 test("script run summaries are bounded", async () => {
@@ -171,12 +171,12 @@ test("Trading Scene MCP tools beyond V0", async (t) => {
       assert.ok((x.description ?? "").length > 40, `${x.name} says what it does`);
     }
     for (const name of ["drawing_delete", "alert_delete"]) assert.equal(all.find((x) => x.name === name)!.annotations?.destructiveHint, true);
-    for (const name of ["research_list", "research_get", "research_strategies"]) {
+    for (const name of ["research_list", "research_get", "research_strategies", "research_markets"]) {
       assert.equal(all.find((x) => x.name === name)!.annotations?.readOnlyHint, true);
     }
     const readOnly = await connect((await createToken(ada, "look", ["research:read"])).token);
     const offered = await names(readOnly);
-    assert.deepEqual(NEW_TOOLS.filter((n) => offered.includes(n)), ["research_get", "research_list", "research_strategies"]);
+    assert.deepEqual(NEW_TOOLS.filter((n) => offered.includes(n)), ["research_get", "research_list", "research_markets", "research_strategies"]);
     const me = sc<{ abilities: string[] }>(await tool(full, "ts_whoami"));
     assert.ok(me.abilities.includes("run scripts on market data and start or cancel backtests and optimizations"), String(me.abilities));
   });
@@ -331,6 +331,80 @@ test("Trading Scene MCP tools beyond V0", async (t) => {
     assert.equal((await call(ada.cookie, "GET", "/api/ma-alerts")).json().length, 0, "nothing created");
   });
 
+  const asAda = (method: string, url: string, payload?: object) =>
+    call(null, method, url, payload, { authorization: `Bearer ${adaFull.token}` });
+
+  await t.test("review F1: a stale browser save cannot undo an AI change (409 with the current copy)", async () => {
+    // Watchlists. The browser tab read revision 1; the AI then adds a symbol.
+    const made = (await call(ada.cookie, "POST", "/api/watchlists", { name: "F1 list", symbols: ["BTCUSDT"] })).json() as { id: string; revision: string };
+    const held = made.revision;
+    const ai = sc<{ revision: string }>(await tool(full, "watchlist_update", { watchlist_id: made.id, base_revision: held, add: ["ETHUSDT"] }));
+    const stale = await call(ada.cookie, "PATCH", `/api/watchlists/${made.id}`, { symbols: ["BTCUSDT", "SOLUSDT"], baseRevision: held });
+    assert.equal(stale.statusCode, 409, stale.body);
+    const refused = stale.json() as { code: string; error: string; current: { revision: string; symbols: string[] } };
+    assert.equal(refused.code, "stale_revision");
+    assert.match(refused.error, /changed elsewhere/);
+    assert.equal(refused.current.revision, ai.revision, "the 409 carries the list as it now is");
+    const listNow = async () => ((await call(ada.cookie, "GET", "/api/watchlists")).json() as { id: string; symbols: string[]; revision: string }[])
+      .find((w) => w.id === made.id)!;
+    let now = await listNow();
+    assert.equal(now.symbols.length, 2);
+    assert.ok(now.symbols.some((x) => /ETH/.test(x)), "the AI's addition survives the stale tab");
+    assert.ok(!now.symbols.some((x) => /SOL/.test(x)));
+    // At the current revision the browser save goes through and moves the revision on.
+    const fresh = await call(ada.cookie, "PATCH", `/api/watchlists/${made.id}`, { symbols: [...now.symbols, "SOLUSDT"], baseRevision: now.revision });
+    assert.equal(fresh.statusCode, 200, fresh.body);
+    assert.equal((fresh.json() as { revision: string }).revision, String(Number(now.revision) + 1));
+    // Backward compatible: a request without a revision behaves as before; a malformed one is refused.
+    assert.equal((await call(ada.cookie, "PATCH", `/api/watchlists/${made.id}`, { name: "F1 renamed" })).statusCode, 200);
+    assert.equal((await call(ada.cookie, "PATCH", `/api/watchlists/${made.id}`, { name: "x", baseRevision: "abc" })).statusCode, 400);
+    now = await listNow();
+    assert.equal(now.symbols.length, 3);
+
+    // Layouts: the same, through layout_update.
+    const lay = (await call(ada.cookie, "POST", "/api/layouts",
+      { name: "F1 layout", symbol: "BTCUSDT", timeframe: "1h", strategyKey: "ma_rr_v9" })).json() as { id: string; revision: string };
+    const aiLayout = sc<{ revision: string }>(await tool(full, "layout_update", { layout_id: lay.id, base_revision: lay.revision, timeframe: "4h" }));
+    const staleLayout = await call(ada.cookie, "PATCH", `/api/layouts/${lay.id}`, { timeframe: "15m", bars: 5000, baseRevision: lay.revision });
+    assert.equal(staleLayout.statusCode, 409, staleLayout.body);
+    const layoutRefused = staleLayout.json() as { code: string; current: { timeframe: string; revision: string } };
+    assert.deepEqual([layoutRefused.code, layoutRefused.current.timeframe, layoutRefused.current.revision], ["stale_revision", "4h", aiLayout.revision]);
+    assert.equal(((await call(ada.cookie, "GET", `/api/layouts/${lay.id}`)).json() as { timeframe: string }).timeframe, "4h", "the AI's change survives");
+    const freshLayout = await call(ada.cookie, "PATCH", `/api/layouts/${lay.id}`, { timeframe: "15m", baseRevision: aiLayout.revision });
+    assert.equal(freshLayout.statusCode, 200, freshLayout.body);
+    assert.equal((await call(ada.cookie, "PATCH", `/api/layouts/${lay.id}`, { bars: 3000 })).statusCode, 200, "no revision: as before");
+    assert.equal((await call(ada.cookie, "PATCH", `/api/layouts/${lay.id}`, { bars: 3000, baseRevision: "0" })).statusCode, 400);
+    // Another account's id stays a 404 with or without a revision.
+    assert.equal((await call(bob.cookie, "PATCH", `/api/layouts/${lay.id}`, { bars: 1, baseRevision: "1" })).statusCode, 404);
+    assert.equal((await call(bob.cookie, "PATCH", `/api/watchlists/${made.id}`, { name: "x", baseRevision: "1" })).statusCode, 404);
+  });
+
+  await t.test("review F3: an AI connection writes only tickers and canonical ids into layouts and watchlists", async () => {
+    const bad: unknown[] = ["../../api/admin", "<img src=x onerror=alert(1)>", "A".repeat(5000), "BTC/USDT", "BTCUSDT?x=1",
+      "instrument:v1:BINANCE:spot:BTC:USDT:USDT:../../x", 42];
+    for (const [i, symbol] of bad.entries()) {
+      const res = await asAda("POST", "/api/watchlists", { name: `F3 bad ${i}`, symbols: [symbol] });
+      assert.equal(res.statusCode, 400, `${String(symbol).slice(0, 40)}: ${res.body}`);
+    }
+    assert.ok(!((await call(ada.cookie, "GET", "/api/watchlists")).json() as { name: string }[]).some((w) => w.name.startsWith("F3 bad")));
+    const ok = await asAda("POST", "/api/watchlists", { name: "F3 ok", symbols: ["btcusdt", "instrument:v1:COINBASE:spot:BTC:USD:USD:spot"] });
+    assert.equal(ok.statusCode, 201, ok.body);
+    const list = ok.json() as { id: string; revision: string; symbols: string[] };
+    assert.equal(list.symbols.length, 2);
+    const lay = (await call(ada.cookie, "POST", "/api/layouts",
+      { name: "F3 layout", symbol: "BTCUSDT", timeframe: "1h", strategyKey: "ma_rr_v9" })).json() as { id: string; revision: string };
+    for (const symbol of bad) {
+      const w = await asAda("PATCH", `/api/watchlists/${list.id}`, { baseRevision: list.revision, symbols: ["BTCUSDT", symbol] });
+      assert.equal(w.statusCode, 400, `${String(symbol).slice(0, 40)}: ${w.body}`);
+      const l = await asAda("PATCH", `/api/layouts/${lay.id}`, { baseRevision: lay.revision, symbol });
+      assert.equal(l.statusCode, 400, `${String(symbol).slice(0, 40)}: ${l.body}`);
+    }
+    const good = await asAda("PATCH", `/api/layouts/${lay.id}`, { baseRevision: lay.revision, symbol: "instrument:v1:KRAKEN:spot:XBT:USD:USD:spot" });
+    assert.equal(good.statusCode, 200, good.body);
+    // The browser's own contract is unchanged.
+    assert.equal((await call(ada.cookie, "POST", "/api/watchlists", { name: "F3 browser", symbols: ["BTC/USDT"] })).statusCode, 201);
+  });
+
   await t.test("research: list, start a tiny backtest, poll, cancel; one at a time; owner only", async () => {
     const end = Date.parse("2025-06-01T00:00:00Z");
     const start = (over: Record<string, unknown> = {}) => ({
@@ -367,6 +441,49 @@ test("Trading Scene MCP tools beyond V0", async (t) => {
     const res = await call(null, "POST", "/api/optimizer/runs", {}, { authorization: `Bearer ${reader.token}` });
     assert.deepEqual([res.statusCode, (res.json() as { scope: string }).scope], [403, "research:run"]);
     assert.equal(sc<{ total: number }>(await tool(bobFull, "research_list")).total, 0);
+  });
+
+  await t.test("review F2: a research queue lock held past the lock timeout is a busy answer, never a 500", async () => {
+    const end = Date.parse("2025-06-01T00:00:00Z");
+    const body = { strategyKey: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "1h",
+      startTime: new Date(end - 30 * 86_400_000).toISOString(), endTime: new Date(end).toISOString(),
+      baseParams: { qty_cash: 500, qty_pct_equity: 0 }, varied: [{ key: "rrRatio", values: [2] }], budget: 1 };
+    const runsBefore = (await query("SELECT 1 FROM optimization_runs WHERE owner_user_id = $1", [ada.id])).rowCount;
+    const holder = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    const held = await holder.connect();
+    try {
+      await held.query("BEGIN");
+      await held.query("SELECT pg_advisory_xact_lock(hashtext('optimizer_runs_queue'))");
+      const res = await asAda("POST", "/api/optimizer/runs", body);
+      assert.equal(res.statusCode, 429, res.body);
+      assert.deepEqual([(res.json() as { code: string }).code, /busy/.test((res.json() as { error: string }).error)], ["busy", true]);
+      const viaMcp = await tool(full, "research_start", { strategy_key: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "1h",
+        start: body.startTime, end: body.endTime, base_params: body.baseParams, varied: body.varied, budget: 1 });
+      assert.equal(errorCode(viaMcp), "QUOTA_EXCEEDED");
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
+      await holder.end();
+    }
+    assert.equal((await query("SELECT 1 FROM optimization_runs WHERE owner_user_id = $1", [ada.id])).rowCount, runsBefore, "nothing queued");
+  });
+
+  await t.test("research markets: discoverable with research:read; research_start takes canonical spot ids", async () => {
+    const markets = (await full.listTools()).tools.find((x) => x.name === "research_markets");
+    assert.ok(markets && /canonical/.test(markets.description ?? ""), "research_markets explains what to pass on");
+    const end = Date.parse("2025-06-01T00:00:00Z");
+    const start = (symbol: string) => ({ strategy_key: "ma_rr_v9", symbol, timeframe: "1h",
+      start: new Date(end - 30 * 86_400_000).toISOString(), end: new Date(end).toISOString(),
+      base_params: { qty_cash: 500, qty_pct_equity: 0 }, varied: [{ key: "rrRatio", values: [2] }], budget: 1 });
+    // A canonical id reaches RESBT-01's own market check, which refuses a perpetual in plain words.
+    const perp = await tool(full, "research_start", start("instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual"));
+    assert.equal(errorCode(perp), "UNSUPPORTED_CAPABILITY", JSON.stringify(perp.structuredContent));
+    assert.match(String((perp.structuredContent?.error as { message?: string }).message), /crypto spot/);
+    const unknown = await tool(full, "research_start", start("instrument:v1:NOSUCHVENUE:spot:BTC:USD:USD:spot"));
+    assert.ok(["NOT_FOUND", "INVALID_INPUT"].includes(String(errorCode(unknown))), JSON.stringify(unknown.structuredContent));
+    // Paths and markup never leave the MCP server.
+    assert.equal((await tool(full, "research_start", start("../../api/admin"))).isError, true);
+    assert.equal((await query("SELECT 1 FROM optimization_runs WHERE owner_user_id = $1 AND status = 'running'", [ada.id])).rowCount, 0);
   });
 
   await t.test("script_run reaches the run route behind research:run; errors are typed", async () => {

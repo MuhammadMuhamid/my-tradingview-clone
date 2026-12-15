@@ -1890,7 +1890,7 @@ export const api = {
     req<CompactCandles>(
       symbol.toLowerCase().startsWith("instrument:v1:")
         ? `/api/market/v1/candles/${encodeURIComponent(symbol)}?interval=${interval}&limit=${limit}&format=compact&session=regular&adjustment=raw${canonicalCandleSemantics(symbol)}`
-        : `/api/symbols/${symbol}/candles?interval=${interval}&limit=${limit}&format=compact`,
+        : `/api/symbols/${encodeURIComponent(symbol)}/candles?interval=${interval}&limit=${limit}&format=compact`,
       signal ? { signal } : undefined
     ).then(expandCompact),
 
@@ -1918,7 +1918,7 @@ export const api = {
   /** The verbose shape, for consumers that need quoteVolume or tradeCount. */
   candlesVerbose: (symbol: string, interval: Resolution, limit = 1000, signal?: AbortSignal) =>
     req<Candle[]>(
-      `/api/symbols/${symbol}/candles?interval=${interval}&limit=${limit}`,
+      `/api/symbols/${encodeURIComponent(symbol)}/candles?interval=${interval}&limit=${limit}`,
       signal ? { signal } : undefined
     ),
   marketTrades: (symbol: string, fromMs: number, toMs: number, limit = 10_000, signal?: AbortSignal) =>
@@ -1934,7 +1934,7 @@ export const api = {
     req<CompactCandles>(
       symbol.toLowerCase().startsWith("instrument:v1:")
         ? `/api/market/v1/candles/${encodeURIComponent(symbol)}?interval=${interval}&from=${fromMs}&to=${toMs}&limit=${limit}&format=compact&session=regular&adjustment=raw${canonicalCandleSemantics(symbol, purpose)}`
-        : `/api/symbols/${symbol}/candles?interval=${interval}&from=${fromMs}&to=${toMs}&limit=${limit}&format=compact`,
+        : `/api/symbols/${encodeURIComponent(symbol)}/candles?interval=${interval}&from=${fromMs}&to=${toMs}&limit=${limit}&format=compact`,
       signal ? { signal } : undefined
     ).then(expandCompact),
   /**
@@ -2515,4 +2515,29 @@ export const aiConnectionAbilitiesApi = {
   create: (name: string, access: "look" | "edit", extra: string[], credential?: BotCredential) =>
     req<AiConnectionCreated>("/api/auth/ai-connections",
       { method: "POST", body: JSON.stringify({ name, access, extra, ...(credential ? { credential } : {}) }) }),
+};
+
+// ── MCP-03 review F1: saves that name the revision they were read at (appended) ──
+
+/**
+ * The server's revision of a saved layout or watchlist, as decimal text. It
+ * moves on every save from any source (this tab, another tab, an AI
+ * connection), so a save naming a stale one is refused with a 409 instead of
+ * silently undoing a change made elsewhere.
+ */
+export interface ServerWatchlist { revision?: string }
+export interface ServerLayout { revision?: string }
+
+/** A 409 from a save made at a revision that is no longer current. */
+export const isStaleRevision = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
+
+export const revisionedApi = {
+  updateWatchlist: (id: string, body: Partial<{ name: string; symbols: string[]; position: number }>,
+    baseRevision: string | undefined) =>
+    req<ServerWatchlist>(`/api/watchlists/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
+  updateLayout: (id: string, body: Parameters<typeof api.updateLayout>[1] & { workspace?: unknown },
+    baseRevision: string | undefined) =>
+    req<ServerLayout>(`/api/layouts/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
 };

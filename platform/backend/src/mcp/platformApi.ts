@@ -55,7 +55,7 @@ export function errorFor(status: number, body: unknown): ToolError {
   if (status === 409) return new ToolError("STALE_REVISION", "It changed since you read it.", "Read it again, then retry.");
   if (status === 422) return new ToolError("UNSUPPORTED_CAPABILITY", said || "Not supported for this market.");
   if (status === 400) return new ToolError("INVALID_INPUT", said || "The request was not valid.");
-  if (status === 429) return new ToolError("SERVICE_UNAVAILABLE", "Trading Scene is busy or rate-limited.", "Wait a little, then retry.");
+  if (status === 429) return new ToolError("QUOTA_EXCEEDED", said || "Trading Scene is busy or rate-limited.", "Wait a little, then retry.");
   return new ToolError("SERVICE_UNAVAILABLE", status >= 500 && said ? `Trading Scene could not do this: ${said}`
     : `Trading Scene answered ${status}.`, "Retry later. Nothing was fabricated.");
 }

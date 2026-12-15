@@ -89,7 +89,7 @@ import {
 } from "@/lib/drawings";
 import { saveDrawingTemplateAs } from "@/components/tv/DrawingTemplateMenu";
 import {
-  api, researchApi, type MaAlert, type ManualTradingState, type OptimizerBest, type PineScript,
+  api, isStaleRevision, researchApi, revisionedApi, type MaAlert, type ManualTradingState, type OptimizerBest, type PineScript,
 } from "@/lib/api";
 import { openingSymbol } from "@/lib/openingSymbol";
 import {
@@ -2317,11 +2317,15 @@ export default function TvWorkspace() {
             setToast(`${displayTicker(paneSymbol)} is already in ${row.name}`);
             return;
           }
-          await api.updateWatchlist(row.id, { symbols: [...row.symbols, paneSymbol] });
+          // Review F1: at the revision just read, so a change made in between is not undone.
+          await revisionedApi.updateWatchlist(row.id, { symbols: [...row.symbols, paneSymbol] }, row.revision);
           setToast(`${displayTicker(paneSymbol)} added to ${row.name}`);
           refreshWatchlists();
         })
-        .catch((e: Error) => setToast(describeAction(e, "add the symbol to that list").headline));
+        .catch((e: Error) => {
+          if (isStaleRevision(e)) { refreshWatchlists(); setToast("This list changed elsewhere; reloaded. Try again."); return; }
+          setToast(describeAction(e, "add the symbol to that list").headline);
+        });
       return;
     }
     switch (id) {

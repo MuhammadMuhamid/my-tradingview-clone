@@ -138,6 +138,12 @@ export function runSummaryOf(r: RunAnswer, last: number) {
   };
 }
 
+/**
+ * What research_start passes on as a market: a plain ticker or a canonical id.
+ * The server (RESBT-01's validate) decides whether it can be simulated.
+ */
+const RESEARCH_SYMBOL_RE = /^(?:[A-Za-z0-9]{2,30}|instrument:v1:[A-Za-z0-9_:.-]{10,180})$/;
+
 export function registerMoreTools(server: McpServer, api: PlatformApi, { has, canWrite, journal }: Ctx): void {
   // ── run a script (research:run) ──────────────────────────────────────────
   if (has("research:run", "scripts:read")) {
@@ -466,15 +472,34 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
       const source = (await api<{ state?: unknown; sentence?: unknown }>("GET", "/api/optimizer/runs/data-source")).body;
       return { strategies: strategies.slice(0, 100), prices: { state: source.state ?? null, message: source.sentence ?? null } };
     }));
+
+    server.registerTool("research_markets", {
+      title: "Markets I can test on",
+      description: "The markets a backtest or search can use: whether Binance prices reach this server, suggested Coinbase and Kraken spot markets (canonical ids to pass to research_start as symbol), the market the website would pick by default, and each venue's default fee. Any other crypto spot market found with market_search also works.",
+      inputSchema: z.object({}),
+      annotations: READ,
+    }, () => run(async () => {
+      const b = (await api<{
+        binance: { state?: unknown; sentence?: unknown }; suggestions: { symbol: string; label: string; venueId: string }[];
+        defaultMarket: { symbol: string; label: string; reason: string } | null; fees: Record<string, unknown>;
+      }>("GET", "/api/optimizer/runs/markets")).body;
+      return {
+        binance: { state: b.binance?.state ?? null, message: b.binance?.sentence ?? null },
+        suggestions: (b.suggestions ?? []).slice(0, 20).map((m) => ({ symbol: m.symbol, label: m.label, venue: m.venueId })),
+        default_market: b.defaultMarket ? { symbol: b.defaultMarket.symbol, label: b.defaultMarket.label, reason: b.defaultMarket.reason } : null,
+        fees: b.fees ?? {},
+      };
+    }));
   }
 
   if (canWrite("research:run", "research:read")) {
     server.registerTool("research_start", {
       title: "Start a backtest or search",
-      description: "Queue a simulation on Binance Spot prices: a backtest (vary one setting with a single value) or a bounded search over settings (at most 50 here). The website's limits apply: one running search per account, and the server's queue cap (QUOTA_EXCEEDED). Poll with research_get; stop with research_cancel. Simulation only: nothing trades.",
+      description: "Queue a simulation on a crypto spot market (a Binance ticker such as BTCUSDT, or a canonical spot id from research_markets / market_search, e.g. on Coinbase or Kraken): a backtest (vary one setting with a single value) or a bounded search over settings (at most 50 here). The website's limits apply: one running search per account, and the server's queue cap (QUOTA_EXCEEDED). Poll with research_get; stop with research_cancel. Simulation only: nothing trades.",
       inputSchema: z.object({
         strategy_key: z.string().min(1).max(60).describe("from research_strategies"),
-        symbol: z.string().regex(/^[A-Z0-9]{2,24}$/).describe("Binance Spot ticker, e.g. BTCUSDT"),
+        symbol: z.string().max(200).regex(RESEARCH_SYMBOL_RE)
+          .describe("a Binance Spot ticker (BTCUSDT) or a canonical spot id (instrument:v1:COINBASE:spot:BTC:USD:USD:spot); research_markets lists some"),
         timeframe: z.enum(INTERVALS),
         start: z.string().min(8).max(40).describe("ISO date"),
         end: z.string().min(8).max(40).describe("ISO date"),
@@ -488,10 +513,13 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
       const res = await api<{ run: RunView; progress: unknown; error?: string }>("POST", "/api/optimizer/runs", {
         strategyKey: strategy_key, symbol, timeframe, startTime: start, endTime: end, varied, budget,
         ...(base_params ? { baseParams: base_params } : {}),
-      }, { allow: [400, 404, 409, 429] });
+      }, { allow: [400, 404, 409, 422, 429] });
       if (res.status === 409 || res.status === 429) {
         throw new ToolError("QUOTA_EXCEEDED", said(res.body) || "Not now.", "Wait for (or cancel) the running search, then retry.");
       }
+      // The server's own market check (RESBT-01) decides; 422 is a market it cannot simulate.
+      if (res.status === 422) throw new ToolError("UNSUPPORTED_CAPABILITY", said(res.body) || "This market cannot be simulated.",
+        "Use a crypto spot market: see research_markets.");
       if (res.status !== 201) throw new ToolError(res.status === 404 ? "NOT_FOUND" : "INVALID_INPUT", said(res.body) || "Refused.");
       return { ...runSummary(res.body.run), progress: res.body.progress,
         next: "Poll with research_get; results appear as settings finish." };

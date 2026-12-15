@@ -33,6 +33,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
 import { pool, query } from "../db/pool";
 import * as aiTokens from "../repositories/aiTokens";
+import { normalizeCanonicalInstrumentId } from "../market/model";
 import { bearerFailureLimiter, clientKey } from "./rateLimit";
 
 export const AI_SCOPES = [
@@ -132,6 +133,8 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/optimizer/runs/:id", "research:read"],
   ["GET /api/optimizer/runs/strategies", "research:read"],
   ["GET /api/optimizer/runs/data-source", "research:read"],
+  // Review: the markets the Backtest/Optimize forms offer (RESBT-01), so an AI can find a valid one.
+  ["GET /api/optimizer/runs/markets", "research:read"],
   ["POST /api/optimizer/runs/preview", "research:run"],
   ["POST /api/optimizer/runs", "research:run"],
   ["POST /api/optimizer/runs/:id/cancel", "research:run"],
@@ -297,6 +300,11 @@ export async function authorizeMutation<T>(
     return { value };
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { discard = true; }
+    // A row or queue lock held past lock_timeout is contention, not a fault:
+    // nothing was written, and the caller should simply retry (review F2).
+    if (isLockTimeout(error)) {
+      return { denied: reply.code(429).send({ code: "busy", error: BUSY_MESSAGE }) };
+    }
     throw error;
   } finally {
     client.release(discard);
@@ -317,3 +325,22 @@ export function baseRevisionOf(value: unknown): string | undefined {
 /** The refusal a bearer write gets when it names no usable base revision. */
 export const NEEDS_BASE_REVISION =
   "An AI connection must send baseRevision: the revision it read. Read the item again, then retry.";
+
+/**
+ * MCP-03 review F3: what an AI connection may put in a layout or watchlist as
+ * a symbol — a canonical instrument id, or a plain ticker (letters and digits,
+ * 2 to 30). Nothing with a path, markup or a stray separator, and nothing long.
+ */
+const AI_TICKER_RE = /^[A-Za-z0-9]{2,30}$/;
+const AI_CANONICAL_MAX = 200;
+export function aiSymbolOk(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const value = raw.trim();
+  if (!value || value.length > AI_CANONICAL_MAX) return false;
+  return AI_TICKER_RE.test(value) || normalizeCanonicalInstrumentId(value) !== null;
+}
+
+/** MCP-03 review F2: Postgres lock_timeout (55P03) means busy, not broken. */
+export const isLockTimeout = (error: unknown): boolean =>
+  (error as { code?: string } | null)?.code === "55P03";
+export const BUSY_MESSAGE = "The server is busy right now. Wait a few seconds and try again.";

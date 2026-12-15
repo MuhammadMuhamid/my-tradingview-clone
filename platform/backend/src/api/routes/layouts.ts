@@ -7,12 +7,10 @@ import type { StrategyParams } from "../../types/strategy";
 import type { LayoutMaLine, LayoutProperties } from "../../repositories/layouts";
 import { canonicalizeLegacySpotSymbol } from "../../market/model";
 import { isAdmin, userIdOf } from "../../security/requestUser";
-import { NEEDS_BASE_REVISION, authorizeMutation, baseRevisionOf } from "../../security/aiTokens";
+import { NEEDS_BASE_REVISION, aiSymbolOk, authorizeMutation, baseRevisionOf } from "../../security/aiTokens";
 
 /** What an AI connection may change on a saved layout (MCP-03): its name, symbol and timeframe. */
 const AI_LAYOUT_FIELDS = new Set(["name", "symbol", "timeframe", "baseRevision"]);
-/** A symbol as the chart stores it: a ticker or a canonical instrument id. */
-const LAYOUT_SYMBOL_RE = /^[A-Za-z0-9:._/-]{1,200}$/;
 
 interface LayoutBody {
   name?: string;
@@ -92,8 +90,9 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100)) {
         return reply.code(400).send({ error: "name must have 1 to 100 characters" });
       }
-      if (body.symbol !== undefined && (typeof body.symbol !== "string" || !LAYOUT_SYMBOL_RE.test(body.symbol))) {
-        return reply.code(400).send({ error: "symbol must be a ticker or an instrument id" });
+      // Review F3: a ticker (letters and digits) or a canonical instrument id only.
+      if (body.symbol !== undefined && !aiSymbolOk(body.symbol)) {
+        return reply.code(400).send({ error: "symbol must be a ticker (letters and digits, 2 to 30) or a canonical instrument id" });
       }
       const userId = userIdOf(req);
       let result;
@@ -114,7 +113,17 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       if (!result.value) return reply.code(404).send(NOT_FOUND);
       return result.value;
     }
-    const updated = await layouts.updateLayout(userIdOf(req), id, {
+    /*
+     * Review F1: our own frontend names the revision it holds, so a stale tab
+     * gets a 409 with the current layout instead of silently undoing a change
+     * made elsewhere (an AI connection, another tab). Without one: as before.
+     */
+    const baseRevision = baseRevisionOf(body.baseRevision);
+    if (body.baseRevision !== undefined && baseRevision === undefined) {
+      return reply.code(400).send({ error: "baseRevision must be the revision the layout was read at." });
+    }
+    const userId = userIdOf(req);
+    const updated = await layouts.updateLayout(userId, id, {
       name: body.name,
       symbol: body.symbol === undefined ? undefined : storedLayoutSymbol(body.symbol),
       timeframe: body.timeframe,
@@ -124,8 +133,12 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       properties: body.properties,
       movingAverages: body.movingAverages,
       workspace: body.workspace,
-    });
-    if (!updated || updated === "stale") return reply.code(404).send({ error: "layout not found" });
+    }, { baseRevision });
+    if (updated === "stale") {
+      return reply.code(409).send({ code: "stale_revision", error: "This layout changed elsewhere since it was read.",
+        current: await layouts.getLayout(userId, id) });
+    }
+    if (!updated) return reply.code(404).send({ error: "layout not found" });
     return updated;
   });
 
