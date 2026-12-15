@@ -1,5 +1,5 @@
 {
- "_source": "Recorded 2026-12-15 ~22:40 UTC from keyless public endpoints (DERIV-01): api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE, .../products/GOL-27JAN27-CDE/candles?granularity=ONE_HOUR, futures.kraken.com/derivatives/api/v3/instruments. Trimmed to the fields the adapters read.",
+ "_source": "Recorded 2026-12-15 ~22:40 UTC from keyless public endpoints (DERIV-01): api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE, .../products/GOL-27JAN27-CDE/candles?granularity=ONE_HOUR, futures.kraken.com/derivatives/api/v3/instruments. Trimmed to the fields the adapters read. Kraken charts: futures.kraken.com/api/charts/v1/trade/PF_XAUUSD/1h (time is epoch milliseconds).",
  "coinbaseProducts": {
   "products": [
    {
@@ -591,5 +591,58 @@
     "isExpired": false
    }
   ]
+ },
+ "krakenXauCandles1h": {
+  "candles": [
+   {
+    "time": 1797357600000,
+    "open": "3718.74",
+    "high": "3727.24",
+    "low": "3714.61",
+    "close": "3717.45",
+    "volume": "21.22700000"
+   },
+   {
+    "time": 1797361200000,
+    "open": "3717.45",
+    "high": "3717.89",
+    "low": "3712.04",
+    "close": "3715.22",
+    "volume": "14.95100000"
+   },
+   {
+    "time": 1797364800000,
+    "open": "3715.22",
+    "high": "3721.86",
+    "low": "3704.45",
+    "close": "3704.45",
+    "volume": "20.16600000"
+   },
+   {
+    "time": 1797368400000,
+    "open": "3704.45",
+    "high": "3710.99",
+    "low": "3702.9",
+    "close": "3702.9",
+    "volume": "18.289"
+   },
+   {
+    "time": 1797372000000,
+    "open": "3702.9",
+    "high": "3704.11",
+    "low": "3702.9",
+    "close": "3704.11",
+    "volume": "0.023"
+   },
+   {
+    "time": 1797375600000,
+    "open": "3704.11",
+    "high": "3704.11",
+    "low": "3703.69",
+    "close": "3703.69",
+    "volume": "1.235"
+   }
+  ],
+  "more_candles": false
  }
 }

@@ -13,7 +13,7 @@ import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
 import type { CanonicalInstrument } from "../src/market/model";
 import {
   COINBASE_DERIVATIVES_PAGE, OFFICIAL_DERIVATIVE_DEFINITIONS, coinbaseDerivativeDependencies,
-  createOfficialDerivativeAdapter, normalizeCoinbaseDerivativeListing, normalizeKrakenDerivativeListing,
+  createOfficialDerivativeAdapter, krakenChartTime, krakenDependencies, normalizeCoinbaseDerivativeListing,
 } from "../src/market/officialDerivativeAdapters";
 import { ProviderRegistry } from "../src/market/registry";
 import { ProviderUnavailableError } from "../src/market/retry";
@@ -22,6 +22,7 @@ const FIXTURE = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "der
   coinbaseProducts: { products: Record<string, unknown>[] };
   coinbaseGolCandles1h: { candles: Array<Record<string, string>> };
   krakenInstruments: { instruments: Record<string, unknown>[] };
+  krakenXauCandles1h: { candles: Array<Record<string, unknown>> };
 };
 const COINBASE = OFFICIAL_DERIVATIVE_DEFINITIONS.find((item) => item.id === "coinbase-derivatives")!;
 const KRAKEN = OFFICIAL_DERIVATIVE_DEFINITIONS.find((item) => item.id === "kraken-derivatives")!;
@@ -43,10 +44,12 @@ function recorded(calls: string[] = []): Fetch {
 }
 const coinbaseAdapter = (fetchJson: Fetch = recorded()) =>
   createOfficialDerivativeAdapter(COINBASE, coinbaseDerivativeDependencies(fetchJson));
-const krakenAdapter = () => createOfficialDerivativeAdapter(KRAKEN, {
-  list: async () => FIXTURE.krakenInstruments.instruments.map(normalizeKrakenDerivativeListing),
-  candles: async () => [], snapshots: async () => [], fundingHistory: async () => [],
-});
+const krakenAdapter = () => createOfficialDerivativeAdapter(KRAKEN, krakenDependencies(async (url) => {
+  if (url.endsWith("/derivatives/api/v3/instruments")) return FIXTURE.krakenInstruments;
+  if (url.includes("/api/charts/v1/trade/PF_XAUUSD/1h")) return FIXTURE.krakenXauCandles1h;
+  if (url.includes("/api/charts/")) return { candles: [] };
+  throw new Error(`unexpected url ${url}`);
+}));
 const bySymbol = (rows: readonly CanonicalInstrument[], symbol: string) =>
   rows.find((row) => row.listing.providerSymbol === symbol)!;
 
@@ -222,5 +225,24 @@ test("search finds both venues under commodities, indices and forex, and the cha
   assert.ok(body.bars.length >= 5);
   assert.ok(body.bars.every((bar: { symbol: string }) => bar.symbol === GOL), "named by the canonical id");
   assert.equal(body.bars.at(-1).close, 3724.6);
+  await app.close();
+});
+
+test("Kraken Futures chart times are milliseconds: PF_XAUUSD bars land in the window (they were all dropped)", async () => {
+  assert.equal(krakenChartTime(1_797_375_600_000), 1_797_375_600_000);
+  assert.equal(krakenChartTime(1_797_375_600), 1_797_375_600_000, "a seconds value is still read as seconds");
+  const recorded = FIXTURE.krakenXauCandles1h.candles;
+  const first = Number(recorded[0]!.time), last = Number(recorded.at(-1)!.time);
+  const bars = await krakenAdapter().candles.fetch("PF_XAUUSD", "1h", first, last);
+  assert.equal(bars.length, recorded.length);
+  assert.deepEqual([bars.at(-1)!.openTime, bars.at(-1)!.close], [last, Number(recorded.at(-1)!.close)]);
+
+  const registry = new ProviderRegistry(); registry.register(krakenAdapter());
+  const app = Fastify(); await app.register(marketCatalogRoutesFor(registry)); await app.ready();
+  const id = "instrument:v1:KRAKEN:perpetual:XAU:USD:USD:perpetual";
+  const response = await app.inject({ method: "GET",
+    url: `/api/market/v1/candles/${encodeURIComponent(id)}?interval=1h&from=${first}&to=${last}` });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().bars.length, recorded.length);
   await app.close();
 });

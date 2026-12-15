@@ -884,12 +884,24 @@ function gateDependencies(): OfficialDerivativeDependencies {
       .filter((x) => x.fundingAt >= startMs && x.fundingAt <= endMs) };
 }
 
-function krakenDependencies(): OfficialDerivativeDependencies {
+/**
+ * Kraken Futures charts `time` is epoch MILLISECONDS (observed 2026-12-15:
+ * `1797372000000`). It was multiplied by 1000 as if seconds, which put every
+ * bar ~57,000 years out of the window: every Kraken Futures chart came back
+ * empty. A seconds value (< 1e12) is still accepted.
+ */
+export function krakenChartTime(value: unknown): number {
+  const n = num(value);
+  return Number.isFinite(n) && n > 0 && n < 1e12 ? n * 1000 : n;
+}
+
+export function krakenDependencies(fetchJson: (url: string, signal?: AbortSignal) => Promise<unknown> =
+  (url, signal) => json(url, {}, signal)): OfficialDerivativeDependencies {
   const instruments = new Map<string, NormalizedDerivativeListing>();
   const liquidation = new Map<string, { maintenanceMarginRate?: number; riskLimit?: { value: number; unit: "contracts" } }>();
   // DERIV-01: `tradfi: true` rows (Kraken's FX perpetuals) are listed and
   // classified like every other traditional-market perpetual.
-  const list = async (signal?: AbortSignal) => { const rows = objects(record(await json("https://futures.kraken.com/derivatives/api/v3/instruments", {}, signal)).instruments);
+  const list = async (signal?: AbortSignal) => { const rows = objects(record(await fetchJson("https://futures.kraken.com/derivatives/api/v3/instruments", signal)).instruments);
     return rows.map((x) => { const row = normalizeKrakenDerivativeListing(x), symbol = row.symbol;
       const firstTier = objects(x.marginLevels)[0]; liquidation.set(symbol, {
         ...(firstTier && Number.isFinite(num(firstTier.maintenanceMargin))
@@ -898,18 +910,17 @@ function krakenDependencies(): OfficialDerivativeDependencies {
           ? { riskLimit: { value: num(x.maxPositionSize), unit: "contracts" as const } } : {}),
       }); instruments.set(symbol, row); return row; }); };
   return { list,
-    candles: async (symbol, interval, startMs, endMs, signal) => normalizeCandles(objects(record(await json(`https://futures.kraken.com/api/charts/v1/trade/${encodeURIComponent(symbol)}/${intervalCode("kraken", interval)}?from=${Math.floor(startMs / 1000)}&to=${Math.floor(endMs / 1000)}`, {}, signal)).candles)
-      .map((x) => candle(symbol, interval, num(x.time) * 1000, x.open, x.high, x.low, x.close, x.volume)), symbol, interval, startMs, endMs),
-    snapshots: async (symbols, signal) => { const rows = objects(record(await json("https://futures.kraken.com/derivatives/api/v3/tickers", {}, signal)).tickers);
+    candles: async (symbol, interval, startMs, endMs, signal) => normalizeCandles(objects(record(await fetchJson(`https://futures.kraken.com/api/charts/v1/trade/${encodeURIComponent(symbol)}/${intervalCode("kraken", interval)}?from=${Math.floor(startMs / 1000)}&to=${Math.floor(endMs / 1000)}`, signal)).candles)
+      .map((x) => candle(symbol, interval, krakenChartTime(x.time), x.open, x.high, x.low, x.close, x.volume)), symbol, interval, startMs, endMs),
+    snapshots: async (symbols, signal) => { const rows = objects(record(await fetchJson("https://futures.kraken.com/derivatives/api/v3/tickers", signal)).tickers);
       const wanted = new Set(symbols); return rows.filter((x) => wanted.has(String(x.symbol))).map((x) => {
         const inverse = instruments.get(String(x.symbol))?.settlementMode === "inverse";
         return ({ symbol: String(x.symbol), observedAt: Date.now(),
         last: num(x.last), mark: num(x.markPrice), index: num(x.indexPrice),
         openInterest: { value: num(x.openInterest), unit: inverse ? "contracts" as const : "base" as const },
         volume24h: { value: num(x.vol24h), unit: inverse ? "contracts" as const : "base" as const }, ...liquidation.get(String(x.symbol)) }); }); },
-    fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(record(await json(
-      `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${encodeURIComponent(symbol)}`,
-      {}, signal)).rates).map((x) => ({ rate: num(x.relativeFundingRate), fundingAt: Date.parse(String(x.timestamp)) }))
+    fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(record(await fetchJson(
+      `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${encodeURIComponent(symbol)}`, signal)).rates).map((x) => ({ rate: num(x.relativeFundingRate), fundingAt: Date.parse(String(x.timestamp)) }))
       .filter((x) => x.fundingAt >= startMs && x.fundingAt <= endMs), 3_600_000) };
 }
 
