@@ -149,6 +149,30 @@ test("execution-bot unavailability is not hidden inside an otherwise healthy mod
   assert.equal(item(result, "trading-mode").status, "Bot unavailable");
 });
 
+test("a Screener that answers but has no market data shows Unavailable with its plain reason (S2)", () => {
+  const reason = "binance spot market is unreachable from this host; 0 of 36 symbols resolved";
+  // What the screener reports when its exchange is unreachable: no refresh error, a refresh time.
+  const unreachable = buildOperationsOverview(status(), { value: {
+    ok: true, data: "unavailable", reason, resolved: 0, unresolved: 36,
+    last_refresh_at: Date.parse(NOW), last_refresh_error: null,
+  } });
+  const scanner = item(unreachable, "scanner");
+  assert.equal(scanner.status, "Unavailable");
+  assert.equal(scanner.tone, "critical");
+  assert.equal(scanner.summary, reason);
+  assert.equal(unreachable.status, "Degraded");
+
+  const partial = item(buildOperationsOverview(status(), { value: {
+    ok: true, data: "partial", reason: "2 of 36 symbols unresolved on binance spot", resolved: 34, unresolved: 2,
+    last_refresh_at: Date.parse(NOW), last_refresh_error: null,
+  } }), "scanner");
+  assert.equal(partial.status, "Attention");
+  assert.equal(partial.summary, "2 of 36 symbols unresolved on binance spot");
+
+  const ready = item(buildOperationsOverview(status(), { value: { ...scannerHealthy.value, data: "ready", reason: null } }), "scanner");
+  assert.equal(ready.status, "Healthy");
+});
+
 test("loading and API error states are explicit and halt/resume confirmations stay exact", () => {
   assert.equal(item(buildOperationsOverview(status(), { loading: true }), "scanner").status, "Loading");
   assert.equal(item(buildOperationsOverview(status(), { error: "Scanner service is unavailable" }), "scanner").status, "Unavailable");
