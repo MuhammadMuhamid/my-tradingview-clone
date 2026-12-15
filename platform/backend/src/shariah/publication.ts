@@ -202,6 +202,14 @@ export async function publishShariahDecisionWithin(
   const categories = [...new Set(input.prohibitedCategories ?? [])] as ProhibitedCategory[];
   const evidenceIds = sortedEvidenceIds(input.evidenceIds);
 
+  // Every publication path serializes per asset on its mapping row — the lock
+  // the sync, batch export, batch approval and review import already take (in
+  // asset-id order; this is one row, so no new ordering). Without it a typed
+  // decision still uncommitted is invisible to an approval that has already
+  // checked the registry, and the approval then overwrites it with older
+  // research. Re-locking a row this transaction already holds is a no-op.
+  await db.query("SELECT 1 FROM shariah_asset_binance_mappings WHERE asset_id = $1 FOR UPDATE", [assetId]);
+
   const identity = await db.query<AssetIdentityRow>(
     `SELECT a.asset_id, m.base_asset, a.project_name
        FROM shariah_assets a
@@ -234,8 +242,8 @@ export async function publishShariahDecisionWithin(
     `INSERT INTO shariah_publications (
        asset_id, policy_version, classification, lifecycle, reason,
        prohibited_categories, base_asset_at_publication, project_name_at_publication,
-       reviewed_at, published_by, source)
-     VALUES ($1, $2, $3, 'SCREENED', $4, $5, $6, $7, $8, $9, $10)
+       reviewed_at, published_by, source, published_at)
+     VALUES ($1, $2, $3, 'SCREENED', $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
      RETURNING publication_id, published_at, reviewed_at`,
     [assetId, input.policyVersion, input.classification, input.reason.trim(),
       categories.length > 0 ? categories : null, asset.base_asset, asset.project_name,

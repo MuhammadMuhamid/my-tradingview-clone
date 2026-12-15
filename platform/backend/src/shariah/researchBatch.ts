@@ -209,12 +209,17 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
   // The split is checked before anything is written or locked.
   const allocation = allocateFiles(bases.length, input.split);
   if (!allocation.ok) throw new ResearchBatchError(allocation.error, 400);
-  const now = input.now ?? new Date();
 
   await db.query("BEGIN");
   try {
     // Same lock order as the sync and the import (mapping identities, by id).
     await db.query("SELECT m.asset_id FROM shariah_asset_binance_mappings m ORDER BY m.asset_id FOR UPDATE");
+    // The export time is read from the database clock AFTER the lock, so every
+    // relisting or publication ordered after this export (reactivated_at and
+    // published_at are clock_timestamp() under the same row locks) is later
+    // than it. Truncated to the millisecond JS compares at; see changedSinceExport.
+    const now = input.now ?? (await db.query<{ at: Date }>(
+      "SELECT date_trunc('milliseconds', clock_timestamp()) AS at")).rows[0]!.at;
     const mapped = await db.query<{ base_asset: string; asset_id: string }>(
       "SELECT base_asset, asset_id FROM shariah_asset_binance_mappings WHERE base_asset = ANY($1::text[])", [bases]);
     const known = new Map(mapped.rows.map((r) => [r.base_asset, String(r.asset_id)]));
@@ -566,7 +571,9 @@ function changedSinceExport(
   exportedAtRaw: unknown,
 ): BatchIssue[] {
   const exportedAt = Date.parse(iso(exportedAtRaw));
-  const after = (at: string | null | undefined): boolean => !!at && Date.parse(at) > exportedAt;
+  // At or after: the export time is truncated to the millisecond, so an event
+  // in that same millisecond is treated as after it (refused, fail closed).
+  const after = (at: string | null | undefined): boolean => !!at && Date.parse(at) >= exportedAt;
   const issues: BatchIssue[] = [];
   for (const r of results) {
     const asset = registry.get(r.assetId);

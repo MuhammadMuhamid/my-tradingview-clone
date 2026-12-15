@@ -21,7 +21,8 @@ import { REVIEW_RESULTS_FORMAT } from "../src/shariah/reviewPack";
 import { sha256 } from "../src/shariah/researchBatch";
 import { evaluateShariahGate } from "../src/shariah/gate";
 import { createShariahUniverseSnapshot } from "../src/shariah/snapshot";
-import type { BinanceSpotSymbolMeta } from "../src/shariah/sync";
+import { upsertMapping, type BinanceSpotSymbolMeta } from "../src/shariah/sync";
+import { publishShariahDecisionWithin } from "../src/shariah/publication";
 import type { RequestUser } from "../src/security/requestUser";
 
 const ADMIN = "00000000-0000-4000-8000-000000000001";
@@ -665,5 +666,72 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.equal(replay.statusCode, 400, replay.body);
     assert.match(replay.json().error, new RegExp(`A decision for ${base} was published after this file was checked`));
     assert.equal(await count(), before + 1);
+  });
+
+  /** Resolves once some other session of this database is waiting on a row lock. */
+  const someoneWaitsOnALock = async () => {
+    for (let i = 0; i < 200; i += 1) {
+      const { rows } = await query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`);
+      if (rows[0]!.n > 0) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error("no session ever waited on a lock");
+  };
+  const assetIdOf = async (base: string) => String((await query<{ asset_id: string }>(
+    "SELECT asset_id FROM shariah_asset_binance_mappings WHERE base_asset = $1", [base])).rows[0]!.asset_id);
+
+  await t.test("a typed decision still uncommitted when an older batch is approved is not overwritten by it", async () => {
+    const base = LISTED[70]!;
+    const file = fileWith(await batchFiles(batchId), base);
+    assert.equal((await upload(answering(file, base, "ELIGIBLE"))).json().status, "ready");
+    const { revision } = await getDraft();
+    const fileNo = Number(file.fileId.split("-F")[1]);
+
+    const typed = await pool.connect();
+    try {
+      await typed.query("BEGIN");
+      await publishShariahDecisionWithin(typed, { assetId: await assetIdOf(base), policyVersion: TS_SHARIAH_V1,
+        classification: "REVIEW", reason: "Typed while the batch was being approved.",
+        reviewedAt: new Date().toISOString(), publishedBy: "owner@example.test" });
+      const approving = approval({ revision, fileNos: [fileNo] });
+      await someoneWaitsOnALock();
+      await typed.query("COMMIT");
+      const approved = await approving;
+      assert.equal(approved.statusCode, 200, approved.body);
+      assert.equal(approved.json().outcomes[0].ok, false, approved.body);
+      assert.match(approved.json().outcomes[0].error, new RegExp(`A newer decision for ${base} was published`));
+    } finally {
+      typed.release();
+    }
+    assert.deepEqual(await classificationOf(base), { classification: "REVIEW", lifecycle: "SCREENED" });
+    assert.equal(await buyAllowed(base), false);
+  });
+
+  await t.test("a relisting whose transaction began before an export but committed after it is still 'after the export'", async () => {
+    const base = LISTED[107]!;
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = false WHERE base_asset = $1", [base]);
+    const sync = await pool.connect();
+    let id = "";
+    try {
+      await sync.query("BEGIN");
+      await sync.query("SELECT 1"); // the transaction's now() is fixed here, before the export
+      await new Promise((r) => setTimeout(r, 20));
+      const created = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as("admin"),
+        payload: { baseAssets: [base], fileCount: 1, includeAlreadyOut: true } });
+      assert.equal(created.statusCode, 201, created.body);
+      id = created.json().batchId;
+      await sync.query("SELECT m.asset_id FROM shariah_asset_binance_mappings m ORDER BY m.asset_id FOR UPDATE");
+      assert.equal((await upsertMapping(sync, base)).reactivated, true);
+      await sync.query("COMMIT");
+    } finally {
+      sync.release();
+    }
+    const [file] = await batchFiles(id);
+    const up = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/results`, headers: as("admin"),
+      payload: { document: answering(file!, base, "ELIGIBLE") } });
+    assert.equal(up.json().status, "needs_attention", up.body);
+    assert.match(messages(up.json()), new RegExp(`${base} was relisted on Binance after this file was exported`));
   });
 });
