@@ -284,7 +284,7 @@ test("JOURNEYS-C: with no feed rows, Market data reads the registry: working ven
   const market = item(buildOperationsOverview(value, scannerHealthy, { providers: { value: REGISTRY } }), "market-data");
   assert.equal(market.status, "Partial");
   assert.doesNotMatch(market.summary, /No feed has been assessed/);
-  assert.match(market.summary, /^Prices are coming from Coinbase Exchange Spot, Kraken Spot\./);
+  assert.match(market.summary, /^2 sources are answering, including Coinbase Exchange Spot, Kraken Spot\./);
   assert.match(market.summary, /Binance Spot: Binance is not available from this location\.$/);
   assert.ok(market.facts.includes("Needs your connection: Alpaca U.S. Equities"), market.facts.join(" | "));
   assert.equal(market.facts.some((f) => /Alpaca/.test(f) && /Answering/.test(f)), false, "a source needing credentials is never 'answering'");

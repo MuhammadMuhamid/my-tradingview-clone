@@ -136,7 +136,9 @@ export function marketDataFromProviders(providers: readonly MarketProviderHealth
       facts, source,
     };
   }
-  const working = `Prices are coming from ${nameList(answering.map((p) => p.label), 3)}.`;
+  // "Answering" is what the registry proves (a catalog or a price request
+  // succeeded), not that every venue is streaming prices right now.
+  const working = `${answering.length} source${answering.length === 1 ? " is" : "s are"} answering, including ${nameList(answering.map((p) => p.label), 2)}.`;
   if (failing.length === 0) {
     return {
       id: "market-data", name: "Market data", status: "Healthy", tone: "positive", impact: "normal",
