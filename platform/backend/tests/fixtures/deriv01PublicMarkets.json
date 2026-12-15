@@ -1,0 +1,595 @@
+{
+ "_source": "Recorded 2026-12-15 ~22:40 UTC from keyless public endpoints (DERIV-01): api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE, .../products/GOL-27JAN27-CDE/candles?granularity=ONE_HOUR, futures.kraken.com/derivatives/api/v3/instruments. Trimmed to the fields the adapters read.",
+ "coinbaseProducts": {
+  "products": [
+   {
+    "product_id": "BIP-20DEC30-CDE",
+    "price": "44975",
+    "volume_24h": "1271651",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "BTC Perp",
+    "price_increment": "5",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "BIP",
+     "contract_expiry": "2089-12-30T16:00:00Z",
+     "contract_size": "0.01",
+     "contract_root_unit": "BTC",
+     "group_description": "nano BTC Perp Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": false,
+     "twenty_four_by_seven": true,
+     "funding_interval": "3600s",
+     "funding_rate": "0.000012",
+     "open_interest": "225048",
+     "display_name": "Bitcoin Perpetual",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_CRYPTO",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_CRYPTO"
+     ],
+     "sector": "FUTURES_SECTOR_CRYPTO",
+     "index_price": "44932.790249",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   },
+   {
+    "product_id": "GOL-27JAN27-CDE",
+    "price": "3724.6",
+    "volume_24h": "17516",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "GLD 27-Jan 27",
+    "price_increment": "0.1",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "GOL",
+     "contract_expiry": "2027-01-27T18:30:00Z",
+     "contract_size": "1",
+     "contract_root_unit": "CDEGLD",
+     "group_description": "Gold Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": true,
+     "funding_interval": null,
+     "funding_rate": "",
+     "open_interest": "8606",
+     "display_name": "Gold Futures (Jan 2027)",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_METALS",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_METALS"
+     ],
+     "sector": "FUTURES_SECTOR_METALS",
+     "index_price": "",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   },
+   {
+    "product_id": "US5-19DEC30-CDE",
+    "price": "2778.5",
+    "volume_24h": "13434",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "US 500 Perp",
+    "price_increment": "0.1",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "US5",
+     "contract_expiry": "2030-12-19T22:00:00Z",
+     "contract_size": "1",
+     "contract_root_unit": "CDEUS5",
+     "group_description": "US500 Index Perp Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": false,
+     "funding_interval": "3600s",
+     "funding_rate": "-0.000004",
+     "open_interest": "1447",
+     "display_name": "US 500 Perpetual",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_STOCKS",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_STOCKS"
+     ],
+     "sector": "FUTURES_SECTOR_EQUITIES",
+     "index_price": "2779.100143",
+     "trading_hours_type": "TRADING_HOURS_TYPE_EQUITY_INDEX"
+    }
+   },
+   {
+    "product_id": "AAPL-31JAN89-CDE",
+    "price": "327.87",
+    "volume_24h": "25511",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "AAPL Perp",
+    "price_increment": "0.01",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "AAPL",
+     "contract_expiry": "2089-01-31T06:00:00Z",
+     "contract_size": "0.01",
+     "contract_root_unit": "CDEAAPL",
+     "group_description": "Apple Inc Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": false,
+     "funding_interval": "3600s",
+     "funding_rate": "-0.000003",
+     "open_interest": "42",
+     "display_name": "AAPL Perpetual",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_STOCKS",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_STOCKS"
+     ],
+     "sector": "FUTURES_SECTOR_CORPORATE",
+     "index_price": "328.007203",
+     "trading_hours_type": "TRADING_HOURS_TYPE_EQUITY_INDEX"
+    }
+   },
+   {
+    "product_id": "SLR-24FEB27-CDE",
+    "price": "43",
+    "volume_24h": "14978",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "SLVR 24-Feb 27",
+    "price_increment": "0.005",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "SLR",
+     "contract_expiry": "2027-02-24T18:25:00Z",
+     "contract_size": "50",
+     "contract_root_unit": "CDESIL",
+     "group_description": "Silver Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": true,
+     "funding_interval": null,
+     "funding_rate": "",
+     "open_interest": "6932",
+     "display_name": "Silver Futures (Feb 2027)",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_METALS",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_METALS"
+     ],
+     "sector": "FUTURES_SECTOR_METALS",
+     "index_price": "",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   },
+   {
+    "product_id": "NOL-18DEC26-CDE",
+    "price": "76.09",
+    "volume_24h": "5133",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "OIL 18-Dec",
+    "price_increment": "0.01",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "NOL",
+     "contract_expiry": "2026-12-18T19:30:00Z",
+     "contract_size": "10",
+     "contract_root_unit": "CDEOIL",
+     "group_description": "nano Crude Oil Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": false,
+     "funding_interval": null,
+     "funding_rate": "",
+     "open_interest": "4462",
+     "display_name": "Oil Futures (Dec 2026)",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_ENERGY",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_ENERGY"
+     ],
+     "sector": "FUTURES_SECTOR_ENERGY",
+     "index_price": "",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   },
+   {
+    "product_id": "NGS-28DEC26-CDE",
+    "price": "3.88",
+    "volume_24h": "446",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "NGS 28-Dec",
+    "price_increment": "0.001",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "NGS",
+     "contract_expiry": "2026-12-28T19:30:00Z",
+     "contract_size": "1000",
+     "contract_root_unit": "CDENGS",
+     "group_description": "Natural Gas Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": false,
+     "funding_interval": null,
+     "funding_rate": "",
+     "open_interest": "173",
+     "display_name": "Natural Gas Futures (Dec 2026)",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_ENERGY",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_ENERGY"
+     ],
+     "sector": "FUTURES_SECTOR_ENERGY",
+     "index_price": "",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   },
+   {
+    "product_id": "CU-24FEB27-CDE",
+    "price": "5.31",
+    "volume_24h": "132",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "COPR 24-Feb 27",
+    "price_increment": "0.0005",
+    "view_only": false,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "CU",
+     "contract_expiry": "2027-02-24T18:00:00Z",
+     "contract_size": "2000",
+     "contract_root_unit": "CDECU",
+     "group_description": "Copper Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": false,
+     "funding_interval": null,
+     "funding_rate": "",
+     "open_interest": "56",
+     "display_name": "Copper Futures (Feb 2027)",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_METALS",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_METALS"
+     ],
+     "sector": "FUTURES_SECTOR_METALS",
+     "index_price": "",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   },
+   {
+    "product_id": "GOL-29MAR27-CDE",
+    "price": "3790.1",
+    "volume_24h": "",
+    "base_increment": "1",
+    "quote_increment": "0.01",
+    "base_min_size": "1",
+    "is_disabled": false,
+    "trading_disabled": false,
+    "product_type": "FUTURE",
+    "display_name": "GLD 29-Mar 27",
+    "price_increment": "0.1",
+    "view_only": true,
+    "future_product_details": {
+     "venue": "cde",
+     "contract_code": "GOL",
+     "contract_expiry": "2027-03-29T17:30:00Z",
+     "contract_size": "1",
+     "contract_root_unit": "CDEGLD",
+     "group_description": "Gold Futures",
+     "contract_expiry_type": "EXPIRING",
+     "non_crypto": true,
+     "twenty_four_by_seven": true,
+     "funding_interval": null,
+     "funding_rate": "",
+     "open_interest": "23",
+     "display_name": "Gold Futures (Mar 2027)",
+     "futures_asset_type": "FUTURES_ASSET_TYPE_METALS",
+     "futures_asset_types": [
+      "FUTURES_ASSET_TYPE_METALS"
+     ],
+     "sector": "FUTURES_SECTOR_METALS",
+     "index_price": "",
+     "trading_hours_type": "TRADING_HOURS_TYPE_UNSPECIFIED"
+    }
+   }
+  ],
+  "num_products": 9
+ },
+ "coinbaseGolCandles1h": {
+  "candles": [
+   {
+    "start": "1797372000",
+    "low": "3723.6",
+    "high": "3725.0",
+    "open": "3724.2",
+    "close": "3724.6",
+    "volume": "31.0"
+   },
+   {
+    "start": "1797368400",
+    "low": "3724.3",
+    "high": "3732.4",
+    "open": "3726.5",
+    "close": "3724.5",
+    "volume": "745.0"
+   },
+   {
+    "start": "1797364800",
+    "low": "3724.2",
+    "high": "3744.0",
+    "open": "3737.3",
+    "close": "3724.3",
+    "volume": "641.0"
+   },
+   {
+    "start": "1797361200",
+    "low": "3733.1",
+    "high": "3739.3",
+    "open": "3735.3",
+    "close": "3734.0",
+    "volume": "782.0"
+   },
+   {
+    "start": "1797357600",
+    "low": "3736.1",
+    "high": "3747.8",
+    "open": "3741.5",
+    "close": "3738.6",
+    "volume": "1376.0"
+   },
+   {
+    "start": "1797354000",
+    "low": "3724.0",
+    "high": "3741.0",
+    "open": "3724.0",
+    "close": "3740.5",
+    "volume": "897.0"
+   }
+  ]
+ },
+ "krakenInstruments": {
+  "result": "success",
+  "instruments": [
+   {
+    "symbol": "PF_XBTUSD",
+    "type": "flexible_futures",
+    "tickSize": 1,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.01,
+      "maintenanceMargin": 0.005
+     }
+    ],
+    "base": "BTC",
+    "quote": "USD",
+    "pair": "BTC:USD",
+    "category": "Layer 1",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_SPXUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.0001,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.05,
+      "maintenanceMargin": 0.025
+     }
+    ],
+    "base": "SPX",
+    "quote": "USD",
+    "pair": "SPX:USD",
+    "category": "Meme",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_EURUSD",
+    "type": "flexible_futures",
+    "tickSize": 1e-05,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.02,
+      "maintenanceMargin": 0.01
+     }
+    ],
+    "base": "EUR",
+    "quote": "USD",
+    "pair": "EUR:USD",
+    "category": "Forex",
+    "tradfi": true,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_SPYXUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.1,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.05,
+      "maintenanceMargin": 0.025
+     }
+    ],
+    "base": "SPYx",
+    "quote": "USD",
+    "pair": "SPYx:USD",
+    "category": "xStocks",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_WTIOILUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.001,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.04,
+      "maintenanceMargin": 0.02
+     }
+    ],
+    "base": "WTIOIL",
+    "quote": "USD",
+    "pair": "WTIOIL:USD",
+    "category": "Commodities",
+    "description": "WTI Crude Oil 24/7 Pyth Index",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_OPENAIXUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.01,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.2,
+      "maintenanceMargin": 0.1
+     }
+    ],
+    "base": "OPENAIx",
+    "quote": "USD",
+    "pair": "OPENAIx:USD",
+    "category": "Pre-IPO",
+    "description": "OpenAI Pre-IPO Perpetual",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_XAGUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.0001,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.02,
+      "maintenanceMargin": 0.01
+     }
+    ],
+    "base": "XAG",
+    "quote": "USD",
+    "pair": "XAG:USD",
+    "category": "Commodities",
+    "description": "Silver 24/7 Pyth Index",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_XAUUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.01,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.02,
+      "maintenanceMargin": 0.01
+     }
+    ],
+    "base": "XAU",
+    "quote": "USD",
+    "pair": "XAU:USD",
+    "category": "Commodities",
+    "description": "Gold 24/7 Pyth Index",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_US100USD",
+    "type": "flexible_futures",
+    "tickSize": 1,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.05,
+      "maintenanceMargin": 0.025
+     }
+    ],
+    "base": "US100",
+    "quote": "USD",
+    "pair": "US100:USD",
+    "category": "Indices",
+    "description": "US Tech 100 24/7 Pyth Index",
+    "tradfi": false,
+    "isExpired": false
+   },
+   {
+    "symbol": "PF_SAMSUNGUSD",
+    "type": "flexible_futures",
+    "tickSize": 0.01,
+    "contractSize": 1,
+    "tradeable": true,
+    "marginLevels": [
+     {
+      "numNonContractUnits": 0.0,
+      "initialMargin": 0.05,
+      "maintenanceMargin": 0.025
+     }
+    ],
+    "base": "SAMSUNG",
+    "quote": "USD",
+    "pair": "SAMSUNG:USD",
+    "category": "Equities",
+    "description": "Samsung 24/7 Pyth Index",
+    "tradfi": false,
+    "isExpired": false
+   }
+  ]
+ }
+}
