@@ -25,8 +25,12 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { pool, query } from "../../db/pool";
 import * as backtests from "../../repositories/backtests";
 import * as strategies from "../../repositories/strategies";
-import * as symbols from "../../repositories/symbols";
-import { NATIVE_ENGINE_VERSION, engineDefaultParams, feedBarCosts, nativeEngineFingerprint, type FeedBarCost } from "../../engine/backtester";
+import { NATIVE_ENGINE_VERSION, engineDefaultParams, feedBarCosts, feedNeeds, nativeEngineFingerprint, type FeedBarCost } from "../../engine/backtester";
+import type { ProviderRegistry } from "../../market/registry";
+import { providerRegistry } from "../../market/providers";
+import { checkBacktestMarket, spotFeedsProblem } from "../backtestMarket";
+import { researchMarkets } from "../researchMarkets";
+import type { ResolvedSpotMarket } from "../../engine/marketSource";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../engine/holdout";
 import { userIdOf } from "../../security/requestUser";
 import { ownedBy } from "../optimizationOwnership";
@@ -60,6 +64,8 @@ interface Body {
 
 interface Validated {
   strategyId: number; strategyKey: string; symbol: string; timeframe: Interval;
+  /** RESBT-01: the provider the search reads, and the non-Binance market when it is one. */
+  providerId: string; spot: ResolvedSpotMarket | null;
   startMs: number; endMs: number; requestedEndMs: number; baseParams: StrategyParams; varied: VariedParam[];
   budget: number; objective: Objective; plan: Plan;
   initialCapital: number; commissionPct: number; slippageTicks: number; holdoutFraction: number;
@@ -74,7 +80,7 @@ const feedList = (feeds: readonly FeedBarCost[]) =>
 
 type Check = { ok: true; value: Validated } | { ok: false; code: number; error: string };
 
-export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
+export async function validate(body: Body, nowMs = Date.now(), registry: ProviderRegistry = providerRegistry): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
   if (typeof body.strategyKey !== "string" || !body.strategyKey) return bad("Choose a strategy.");
   const settings = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
@@ -82,11 +88,20 @@ export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
   const strategy = await strategies.getStrategyByKey(body.strategyKey);
   if (!strategy) return bad("strategy not found", 404);
   if (typeof body.symbol !== "string" || !body.symbol) return bad("Choose a symbol.");
-  const symbol = body.symbol.toUpperCase();
-  if (!(await symbols.getSymbol(symbol))) return bad(`unknown symbol: ${symbol}`, 404);
   if (typeof body.timeframe !== "string" || !isInterval(body.timeframe)) return bad(`invalid timeframe: ${String(body.timeframe)}`);
   const timeframe = body.timeframe;
   const startMs = new Date(body.startTime as string).getTime();
+  /*
+   * RESBT-01: a Binance pair, or any other crypto spot market read through the
+   * canonical candle service. Stocks, FX, futures and perpetuals are refused
+   * here, before any read. The commission defaults to the venue's own taker fee.
+   */
+  const market = await checkBacktestMarket(registry, {
+    symbol: body.symbol, timeframe, startMs, nowMs,
+    commissionPct: body.commissionPct as number | undefined, binanceDefault: DEFAULT_COMMISSION_PCT,
+  });
+  if (!market.ok) return bad(market.error, market.code);
+  const symbol = market.symbol;
   const requestedEndMs = new Date(body.endTime as string).getTime();
   if (!Number.isFinite(startMs) || !Number.isFinite(requestedEndMs) || startMs >= requestedEndMs) {
     return bad("Choose a start date before the end date.");
@@ -164,6 +179,13 @@ export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
     const params = { ...baseParams, ...combination };
     const problem = paramsProblem(params) ?? sizingProblem(params, initialCapital, defaults);
     if (problem) return bad(`One combination would be refused: ${problem}`);
+    if (market.spot) {
+      // Every combination's feeds: a BTC filter or a timeframe the venue cannot build is refused before queueing.
+      let needs: ReturnType<typeof feedNeeds> = null;
+      try { needs = feedNeeds(strategy.key, params, timeframe); } catch { /* answered by the cost check below */ }
+      const feedProblem = needs ? spotFeedsProblem(registry, market.spot, timeframe, needs) : null;
+      if (feedProblem) return bad(feedProblem, 422);
+    }
     // Review F1: what the engine will load for THIS combination, every feed.
     let costs: FeedBarCost[];
     try {
@@ -191,13 +213,23 @@ export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
     ok: true,
     value: {
       strategyId: strategy.id, strategyKey: strategy.key, symbol, timeframe, startMs, endMs, requestedEndMs,
+      providerId: market.spot ? market.spot.providerId : "binance-spot", spot: market.spot,
       baseParams, varied, budget, objective, plan, initialCapital,
-      commissionPct: (body.commissionPct as number | undefined) ?? DEFAULT_COMMISSION_PCT,
+      commissionPct: market.commissionPct,
       slippageTicks: (body.slippageTicks as number | undefined) ?? DEFAULT_SLIPPAGE_TICKS,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
       barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
     },
   };
+}
+
+/** The venue and feed a search reads, for the preview and the form. */
+function dataSourceOf(v: Pick<Validated, "spot" | "symbol">) {
+  return v.spot
+    ? { venueId: v.spot.venueId, venueLabel: v.spot.venueLabel, providerId: v.spot.providerId,
+      providerLabel: v.spot.providerLabel, providerSymbol: v.spot.providerSymbol }
+    : { venueId: "BINANCE", venueLabel: "Binance", providerId: "binance-spot", providerLabel: "Binance Spot",
+      providerSymbol: v.symbol };
 }
 
 interface DbRun {
@@ -312,7 +344,16 @@ async function findOwnedRun(req: FastifyRequest, id: string): Promise<DbRun | nu
 const NOT_FOUND = { error: "optimization run not found" };
 const ALREADY_RUNNING = "You already have a search running. Wait for it to finish or cancel it, then start the next one.";
 
+/** The routes over an injected provider registry (tests read recorded fixtures). */
+export function optimizerRunRoutesFor(registry: ProviderRegistry): (app: FastifyInstance) => Promise<void> {
+  return (app) => registerOptimizerRunRoutes(app, registry);
+}
+
 export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
+  return registerOptimizerRunRoutes(app, providerRegistry);
+}
+
+async function registerOptimizerRunRoutes(app: FastifyInstance, registry: ProviderRegistry): Promise<void> {
   /** The strategies an ordinary account may search: those with an engine on this server. */
   app.get("/api/optimizer/runs/strategies", async () => ({
     strategies: (await strategies.listStrategies())
@@ -327,8 +368,15 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
    */
   app.get("/api/optimizer/runs/data-source", async () => marketDataReach());
 
+  /**
+   * RESBT-01: the markets the Backtest and Optimize forms offer, the default
+   * one for THIS server (a reachable venue when Binance answers 451), and
+   * each venue's default taker fee with its source. See `api/researchMarkets.ts`.
+   */
+  app.get("/api/optimizer/runs/markets", async () => researchMarkets(registry));
+
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
-    const checked = await validate((req.body ?? {}) as Body);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
     return {
@@ -339,12 +387,14 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
       feeds: v.feeds,
       objectiveText: objectiveText(v.objective),
       startTime: new Date(v.startMs).toISOString(), endTime: new Date(v.endMs).toISOString(),
+      // RESBT-01: where the prices come from and the commission every setting is charged.
+      symbol: v.symbol, commissionPct: v.commissionPct, dataSource: dataSourceOf(v),
     };
   });
 
   app.post("/api/optimizer/runs", async (req, reply) => {
     const owner = userIdOf(req);
-    const checked = await validate((req.body ?? {}) as Body);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
 
@@ -358,7 +408,7 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
     const manifest = buildManifest({
       engine: { version: NATIVE_ENGINE_VERSION, fingerprint: nativeEngineFingerprint() },
       dataset: {
-        provider: "binance-spot", symbol: v.symbol, timeframe: v.timeframe,
+        provider: v.providerId, symbol: v.symbol, timeframe: v.timeframe,
         requested: { startMs: v.startMs, endMs: v.requestedEndMs },
         startMs: v.startMs, endMs: v.endMs, holdoutFraction: v.holdoutFraction,
         inSample: split.inSample, outOfSample: { startMs: split.outOfSample.startMs, endMs: split.holdout.endMs },

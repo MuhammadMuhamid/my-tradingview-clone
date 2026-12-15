@@ -28,6 +28,12 @@ import type { TradeRecord, BacktestMetrics, EquityPoint, OpenTrade } from "../ty
 import { resolutionMs } from "../data/resolution";
 import { INTERVAL_MS, type Interval } from "../types/market";
 import { canonicalInstrumentId } from "../market/model";
+import type { ProviderRegistry } from "../market/registry";
+import { providerRegistry } from "../market/providers";
+import {
+  BacktestMarketError, classifyBacktestMarket, feeBasis, readSpotFeed, resolveSpotMarket,
+  type ResolvedSpotMarket, type SpotFeedSource,
+} from "./marketSource";
 
 /*
  * BE-19: `mtf_lean` was absent from this registry, so the strategy actually
@@ -75,6 +81,21 @@ export function feedBarCosts(
     interval: need.interval,
     bars: Math.floor((endMs - startMs + module.warmupMs(need)) / INTERVAL_MS[need.interval]) + 1,
   }));
+}
+
+/**
+ * RESBT-01: the feeds one run of `strategyKey` reads, `symbol` null for the
+ * chart's own market — so a request on a non-Binance market can be refused,
+ * before it is queued, when a setting names a second (Binance) market or a
+ * timeframe the venue cannot build. Null for a key this engine does not run.
+ */
+export function feedNeeds(
+  strategyKey: string, rawParams: StrategyParams, timeframe: Interval,
+): { symbol: string | null; interval: Interval }[] | null {
+  const module = MODULES[strategyKey] as typeof maRrV9Module | undefined;
+  if (!module) return null;
+  return module.requiredFeeds(module.resolveParams(rawParams), timeframe)
+    .map((need) => ({ symbol: need.symbol, interval: need.interval }));
 }
 
 /** The engine generation every new native result is stamped with. */
@@ -240,9 +261,17 @@ function finestLoadedFeedBelow(
   return best;
 }
 
+/**
+ * `signal` (RESBT-01) aborts an in-flight provider download when the run is
+ * cancelled; `registry` is injectable so tests read recorded fixtures through
+ * the real adapter, registry and candle cache.
+ */
+export interface ExecuteOptions { signal?: AbortSignal; registry?: ProviderRegistry; nowMs?: number }
+
 export async function executeBacktest(
   row: BacktestRow,
-  log: (msg: string) => void = () => {}
+  log: (msg: string) => void = () => {},
+  options: ExecuteOptions = {},
 ): Promise<BacktestOutput> {
   // Legacy and partially corrected variants remain reproducible in focused
   // pure tests, but production backtests/optimizers may only create corrected
@@ -259,23 +288,59 @@ export async function executeBacktest(
   const startMs = new Date(row.startTime).getTime();
   const endMs = new Date(row.endTime).getTime();
 
+  /*
+   * RESBT-01: a Binance Spot ticker keeps the store path below, unchanged.
+   * Any other crypto spot market is read through the canonical candle
+   * service (`engine/marketSource.ts`); anything else is refused here too,
+   * before a read, in case a row reached the queue without the route checks.
+   */
+  const classified = classifyBacktestMarket(row.symbol);
+  if (!classified.ok) throw new BacktestMarketError(classified.error);
+  const registry = options.registry ?? providerRegistry;
+  const spot: ResolvedSpotMarket | null = classified.market.kind === "canonical"
+    ? await resolveSpotMarket(registry, row.symbol)
+    : null;
+  const feedSources: SpotFeedSource[] = [];
+
   // Tick size (Pine syminfo.mintick) — required for slippage.
-  let symbolInfo = await symbolRepo.getSymbol(row.symbol);
-  if (!symbolInfo) throw new Error(`unknown symbol ${row.symbol}`);
-  if (!symbolInfo.priceTick) {
-    log(`syncing exchange filters for ${row.symbol}`);
-    await syncExchangeFilters([row.symbol]);
-    symbolInfo = await symbolRepo.getSymbol(row.symbol);
+  let tickSize: number;
+  let qtyStep: number;
+  let minNotional: number;
+  let binanceInfo: { baseAsset: string; quoteAsset: string } | null = null;
+  if (spot) {
+    // The venue's own published tick, lot and minimum — never Binance's.
+    ({ tickSize, qtyStep, minNotional } = spot);
+  } else {
+    let symbolInfo = await symbolRepo.getSymbol(row.symbol);
+    if (!symbolInfo) throw new Error(`unknown symbol ${row.symbol}`);
+    if (!symbolInfo.priceTick) {
+      log(`syncing exchange filters for ${row.symbol}`);
+      await syncExchangeFilters([row.symbol]);
+      symbolInfo = await symbolRepo.getSymbol(row.symbol);
+    }
+    const tick = symbolInfo?.priceTick;
+    if (!tick || tick <= 0) {
+      throw new Error(`no tick size available for ${row.symbol}`);
+    }
+    if (!symbolInfo) throw new Error(`symbol ${row.symbol} disappeared while syncing filters`);
+    tickSize = tick;
+    qtyStep = symbolInfo.qtyStep ?? 0;
+    minNotional = symbolInfo.minNotional ?? 0;
+    binanceInfo = symbolInfo;
   }
-  const tickSize = symbolInfo?.priceTick;
-  if (!tickSize || tickSize <= 0) {
-    throw new Error(`no tick size available for ${row.symbol}`);
-  }
-  if (!symbolInfo) throw new Error(`symbol ${row.symbol} disappeared while syncing filters`);
-  const resolvedSymbolInfo = symbolInfo;
 
   // Data: every required (symbol, interval) feed, warmup included.
   const needs = module.requiredFeeds(params, row.timeframe);
+  if (spot) {
+    const other = needs.find((need) => need.symbol !== null && need.symbol !== row.symbol);
+    if (other) {
+      // Never substituted: the setting names another market (ma_rr_v9's BTC
+      // filter reads Binance BTCUSDT). Reading Coinbase BTC-USD in its place
+      // would be a different strategy; reading Binance is what fails here.
+      throw new BacktestMarketError(`These settings also read ${other.symbol} on Binance (the BTC filter). `
+        + `On ${spot.venueLabel} markets, turn the BTC filter off or run on a Binance pair.`);
+    }
+  }
   // BE-19: `mtf_lean` sizes its warmup per feed like the others now, so this
   // loop is uniform across the registry.
   const feeds = new FeedStore();
@@ -297,9 +362,24 @@ export async function executeBacktest(
       await registerInstrument(need.symbol, log);
     }
     const from = startMs - module.warmupMs(need);
-    await ensureCandles(symbol, need.interval, from, endMs, log);
-    const candles = await candleRepo.getCandles(symbol, need.interval, { from, to: endMs });
-    if (candles.length === 0) throw new Error(`no ${need.interval} data for ${symbol}`);
+    let candles;
+    if (spot) {
+      // Checked before every feed, so a cancel stops between downloads too.
+      log(`reading ${spot.venueLabel} ${spot.providerSymbol} ${need.interval} through the canonical candle service`);
+      const read = await readSpotFeed(registry, spot, {
+        interval: need.interval, fromMs: from, startMs, endMs, signal: options.signal, nowMs: options.nowMs,
+      });
+      candles = read.candles;
+      feedSources.push(read.source);
+      if (read.source.warmupShortened) log(read.source.warmupShortened.reason);
+      if (candles.length === 0) {
+        throw new BacktestMarketError(`${spot.venueLabel} returned no ${need.interval} bars for ${spot.providerSymbol} in this range.`);
+      }
+    } else {
+      await ensureCandles(symbol, need.interval, from, endMs, log);
+      candles = await candleRepo.getCandles(symbol, need.interval, { from, to: endMs });
+      if (candles.length === 0) throw new Error(`no ${need.interval} data for ${symbol}`);
+    }
     // Boundaries may be partial because a pair was newly listed or the cache
     // begins inside the requested warmup. A hole between two present candles
     // is never partial coverage: toBars would compress it into one bar step.
@@ -337,8 +417,8 @@ export async function executeBacktest(
     qtyPctEquity: Number(params.qty_pct_equity ?? 0),
     // BE-07: the exchange filters are already stored on the symbol row and were
     // read by nothing. They apply only when `exchangeFilters` is on.
-    qtyStep: symbolInfo?.qtyStep ?? 0,
-    minNotional: symbolInfo?.minNotional ?? 0,
+    qtyStep,
+    minNotional,
     fillOnBarClose: Boolean(params.fill_bar_close ?? false),
     /*
      * Bar magnifier: when the correction is on AND a finer feed than the chart
@@ -508,22 +588,43 @@ export async function executeBacktest(
       schemaVersion: "backtest-provenance.v1",
       engineVersion: NATIVE_ENGINE_VERSION,
       engineFingerprint: correctionsFingerprint(ACTIVE_CORRECTIONS),
-      canonicalInstrument: canonicalInstrumentId({
-        venueId: "BINANCE", instrumentType: "spot", baseAsset: resolvedSymbolInfo.baseAsset,
-        quoteAsset: resolvedSymbolInfo.quoteAsset, settlementAsset: resolvedSymbolInfo.quoteAsset, series: { kind: "spot" },
+      canonicalInstrument: spot ? spot.canonicalId : canonicalInstrumentId({
+        venueId: "BINANCE", instrumentType: "spot", baseAsset: binanceInfo!.baseAsset,
+        quoteAsset: binanceInfo!.quoteAsset, settlementAsset: binanceInfo!.quoteAsset, series: { kind: "spot" },
       }),
       assetClass: "crypto",
-      providerId: "binance-spot",
-      feedId: "binance-public-klines",
+      providerId: spot ? spot.providerId : "binance-spot",
+      feedId: spot ? `${spot.providerId}:public-candles` : "binance-public-klines",
+      /*
+       * RESBT-01: where the bars came from, per run, in words a result page
+       * can show — the venue, the provider feed and the provider's own symbol,
+       * and per feed the native interval it was built from.
+       */
+      dataSource: spot
+        ? {
+          venueId: spot.venueId, venueLabel: spot.venueLabel, providerId: spot.providerId,
+          providerLabel: spot.providerLabel, providerSymbol: spot.providerSymbol,
+          feed: `${spot.providerLabel} public candles, through the platform candle cache`,
+          feeds: feedSources,
+        }
+        : {
+          venueId: "BINANCE", venueLabel: "Binance", providerId: "binance-spot", providerLabel: "Binance Spot",
+          providerSymbol: row.symbol, feed: "Binance Spot public klines, from the platform candle store",
+        },
       priceBasis: { execution: "last", valuation: "last" },
       sessionMode: "continuous-24x7",
       adjustmentMode: "not_applicable",
-      costs: { commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize },
+      costs: {
+        commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize,
+        fee: feeBasis(spot ? spot.venueId : "BINANCE", row.commissionPct),
+      },
       fundingMethodology: "not_applicable",
       rolloverMethodology: "not_applicable",
       rollMethodology: "not_applicable",
       margin: { model: "cash", leverage: 1, position: "long_only" },
-      dataCompleteness: "internal_gaps_rejected; incomplete_live_bars_not_persisted",
+      dataCompleteness: spot
+        ? "internal_gaps_rejected; short_folded_buckets_rejected; forming_bars_excluded"
+        : "internal_gaps_rejected; incomplete_live_bars_not_persisted",
       ...(row.optimizationRunId ? { nativeEngineFingerprint: nativeEngineFingerprint() } : {}),
       dataset: datasetFingerprint(datasetFeeds, row.optimizationRunId ? windowFeeds : undefined),
     },

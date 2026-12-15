@@ -180,7 +180,9 @@ async function endCancelled(id: string): Promise<void> {
   );
 }
 
-type Execute = (job: BacktestRow, log: (msg: string) => void) => ReturnType<typeof executeBacktest>;
+type Execute = (
+  job: BacktestRow, log: (msg: string) => void, options?: { signal?: AbortSignal },
+) => ReturnType<typeof executeBacktest>;
 
 export const ENGINE_CHANGED_MESSAGE =
   "Not run: this server's engine changed after the search started, so this setting would not be computed "
@@ -224,14 +226,22 @@ export async function processNextBacktest(
   }
   log.info({ backtestId: job.id, symbol: job.symbol }, "backtest started");
   let stop = await beat(job.id);
+  /*
+   * RESBT-01: a cancel seen by the heartbeat also aborts a provider download
+   * in flight (the canonical path passes this signal to every read), so a
+   * run waiting on Coinbase or Kraken stops at once rather than at the next
+   * page or feed boundary.
+   */
+  const downloads = new AbortController();
+  if (stop) downloads.abort();
   const timer = setInterval(() => {
-    beat(job.id).then((s) => { if (s) stop = true; }).catch(() => { /* next beat retries */ });
+    beat(job.id).then((s) => { if (s) { stop = true; downloads.abort(); } }).catch(() => { /* next beat retries */ });
   }, heartbeatMs);
   try {
     const output = await execute(job, (msg) => {
       if (stop) throw new RunCancelled();
       log.info({ backtestId: job.id }, msg);
-    });
+    }, { signal: downloads.signal });
     // The flag may have been set while the synchronous simulation ran.
     if (stop || await beat(job.id)) {
       await endCancelled(job.id);
@@ -249,7 +259,8 @@ export async function processNextBacktest(
       "backtest finished",
     );
   } catch (err) {
-    if (err instanceof RunCancelled) {
+    // An aborted download surfaces as the fetch's own error; it was a cancel.
+    if (err instanceof RunCancelled || stop) {
       await endCancelled(job.id);
       log.info({ backtestId: job.id }, "backtest cancelled");
     } else {
