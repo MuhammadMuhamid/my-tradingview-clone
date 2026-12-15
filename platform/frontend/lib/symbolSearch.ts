@@ -270,9 +270,13 @@ export const ASSET_CLASS_CHIPS: readonly AssetClassChip[] = [
   // Commodities ARE futures — NYMEX and COMEX contracts — so they live under
   // this chip's type menu rather than as a tenth chip of their own.
   { id: "futures", label: "Futures", query: { type: "future" }, providers: [], degraded: "" },
-  { id: "forex", label: "Forex", query: { type: "fx_pair" }, providers: [], degraded: "" },
+  // DERIV-01: Forex and Indices are asset CLASSES, not one product type: an
+  // OANDA pair and a Kraken EUR/USD perpetual are both forex; a cash index,
+  // a Coinbase Derivatives US500 future and a Kraken US Tech 100 perpetual
+  // are all indices. Each row still says which product it is.
+  { id: "forex", label: "Forex", query: { assetClass: "fx" }, providers: [], degraded: "" },
   { id: "crypto", label: "Crypto", query: { assetClass: "crypto" }, providers: [], degraded: "" },
-  { id: "indices", label: "Indices", query: { type: "index" }, providers: [], degraded: "" },
+  { id: "indices", label: "Indices", query: { assetClass: "index" }, providers: [], degraded: "" },
 ];
 
 export function chipById(id: SearchAssetClass): AssetClassChip {
@@ -324,8 +328,8 @@ export function typeOptionsFor(chip: SearchAssetClass): readonly SearchInstrumen
     // No "all" row: the chip IS the restriction, and the route filters by one
     // type at a time, so "all" here would quietly widen back to the catalogue.
     case "futures": return ["future", "continuous_future", "commodity"];
-    case "forex": return ["fx_pair"];
-    case "indices": return ["index"];
+    case "forex": return ["all", "fx_pair", "perpetual"];
+    case "indices": return ["all", "index", "future", "perpetual"];
     case "stocks": return ["stock"];
     case "funds": return ["etf"];
     default: return ["all", "spot", "perpetual", "future", "continuous_future",
@@ -637,8 +641,9 @@ const availabilityRank = (row: SymbolSearchResult): number => rowAvailability(ro
 /** What the instrument is, in quiet lowercase words: `spot crypto`, `futures`. */
 export function rowTypeWords(row: SymbolSearchResult): string {
   const type = row.instrumentType ?? "spot";
-  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks.
-  if (underlyingOf(row)) return "perpetual";
+  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks;
+  // a venue future on one (Coinbase Derivatives gold) is futures.
+  if (underlyingOf(row)) return type === "future" ? "futures" : "perpetual";
   const traditional = Boolean(row.equity ?? row.fx ?? row.futures ?? row.referenceIndex);
   const base = type === "spot" ? "spot" : type === "perpetual" ? "perpetual"
     : type === "future" || type === "commodity" ? "futures"
