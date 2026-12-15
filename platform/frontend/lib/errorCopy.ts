@@ -191,21 +191,41 @@ export function said(headline: string): FailureCopy {
  * operator can retry their way out of — it is a property of where the request
  * came from, and saying "try again shortly" would send them round a loop.
  */
-export function unresolvedSymbolReason(note: string | null | undefined): string {
+export type UnresolvedCause = "location" | "network" | "not_listed" | "refused" | "unknown";
+
+/** Why a symbol is unresolved, classified once so the copy and the actions agree. */
+export function unresolvedCause(note: string | null | undefined): UnresolvedCause {
   const raw = String(note ?? "");
-  if (!raw) return "This symbol could not be resolved against the exchange.";
-  if (/\b451\b|restricted location|eligibility/i.test(raw)) {
-    return "The exchange refuses requests from this location, so its instrument directory "
-      + "could not be read. This is not a fault with the symbol.";
+  if (!raw) return "unknown";
+  if (/\b451\b|restricted location|eligibility/i.test(raw)) return "location";
+  if (/unreachable|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timeout|fetch failed|network/i.test(raw)) return "network";
+  if (/\b(404|not found|unknown symbol|invalid symbol)\b/i.test(raw)) return "not_listed";
+  if (/\b(401|403|unauthor|forbidden)\b/i.test(raw)) return "refused";
+  return "unknown";
+}
+
+/**
+ * Whether the exchange, not the symbol, is why a row is unresolved. Removing
+ * such a symbol from the shared list fixes nothing — it would be gone for
+ * everyone once the exchange answers again — so the row does not offer it.
+ */
+export function unresolvedIsExchangeFault(note: string | null | undefined): boolean {
+  const cause = unresolvedCause(note);
+  return cause === "location" || cause === "network" || cause === "refused";
+}
+
+export function unresolvedSymbolReason(note: string | null | undefined): string {
+  switch (unresolvedCause(note)) {
+    case "location":
+      return "The exchange refuses requests from this location, so its instrument directory "
+        + "could not be read. This is not a fault with the symbol.";
+    case "network":
+      return "The exchange directory could not be reached, so this symbol could not be resolved.";
+    case "not_listed":
+      return "The exchange does not list this symbol.";
+    case "refused":
+      return "The exchange refused the directory request, so this symbol could not be resolved.";
+    default:
+      return "This symbol could not be resolved against the exchange.";
   }
-  if (/unreachable|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timeout|fetch failed|network/i.test(raw)) {
-    return "The exchange directory could not be reached, so this symbol could not be resolved.";
-  }
-  if (/\b(404|not found|unknown symbol|invalid symbol)\b/i.test(raw)) {
-    return "The exchange does not list this symbol.";
-  }
-  if (/\b(401|403|unauthor|forbidden)\b/i.test(raw)) {
-    return "The exchange refused the directory request, so this symbol could not be resolved.";
-  }
-  return "This symbol could not be resolved against the exchange.";
 }
