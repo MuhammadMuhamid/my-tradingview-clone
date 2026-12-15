@@ -119,3 +119,17 @@ test("an expanded row offers Trade only to the account the chart opens a ticket 
     view.unmount();
   }
 });
+
+test("Run calibration is offered only to the administrator; Load stored stays for everyone", async () => {
+  const { CalibrationPanel } = await import("@/components/scanner/CalibrationPanel");
+  for (const role of ["user", "admin"] as const) {
+    resetSessionForTests();
+    as(role, []);
+    await loadSession();
+    const view = render(<CalibrationPanel symbol="BTC/USDT" empirical={null} />);
+    await settle(4);
+    assert.ok(screen.getByRole("button", { name: "Load stored" }));
+    assert.equal(screen.queryAllByRole("button", { name: "Run calibration" }).length, role === "admin" ? 1 : 0, role);
+    view.unmount();
+  }
+});
