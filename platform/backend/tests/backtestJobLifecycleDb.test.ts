@@ -1,0 +1,223 @@
+/**
+ * X-11 / P-10 — a backtest can no longer sit "running" for ever, and can be
+ * cancelled.
+ *
+ * Against a real PostgreSQL (its own database, derived from DATABASE_URL), with
+ * the engine replaced by a stand-in so no market data is read: what is under
+ * test is the job lifecycle the worker and the routes share, not a simulation.
+ */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { Pool } from "pg";
+
+const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
+const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_job_lifecycle`;
+const ownUrl = new URL(base.toString());
+ownUrl.pathname = `/${target}`;
+process.env.DATABASE_URL = ownUrl.toString();
+
+async function prepare(): Promise<string | null> {
+  const maintenance = new URL(base.toString());
+  maintenance.pathname = "/postgres";
+  const admin = new Pool({ connectionString: maintenance.toString(), connectionTimeoutMillis: 2_000, max: 1 });
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS ${JSON.stringify(target)} WITH (FORCE)`);
+    await admin.query(`CREATE DATABASE ${JSON.stringify(target)}`);
+    return null;
+  } catch (error) {
+    return `no local PostgreSQL (${(error as Error).message})`;
+  } finally {
+    await admin.end();
+  }
+}
+
+const QUIET = { info: () => {}, error: () => {} };
+
+test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
+  const skip = await prepare();
+  if (skip && !process.env.CI) { t.skip(skip); return; }
+  assert.equal(skip, null, skip ?? "");
+
+  const { migrate } = await import("../src/db/migrate");
+  const { closePool, query } = await import("../src/db/pool");
+  const Fastify = (await import("fastify")).default;
+  const { backtestRoutes } = await import("../src/api/routes/backtests");
+  const { stressRoutes } = await import("../src/api/routes/stress");
+  const repo = await import("../src/repositories/backtests");
+  const stressRepo = await import("../src/repositories/stress");
+  const worker = await import("../src/engine/worker");
+  after(() => closePool());
+  await migrate();
+
+  const app = Fastify({ logger: false });
+  await app.register(backtestRoutes);
+  await app.register(stressRoutes);
+  t.after(() => app.close());
+
+  const { rows: [strategy] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");
+  const queue = () => repo.createBacktest({
+    strategyId: strategy!.id, symbol: "BTCUSDT", timeframe: "1h",
+    startTime: Date.parse("2025-01-01T00:00:00Z"), endTime: Date.parse("2025-02-01T00:00:00Z"),
+    params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+  });
+  // Only one queued row at a time, so the worker claims the one the step means.
+  const clearQueue = () => query("UPDATE backtests SET status = 'done' WHERE status IN ('queued', 'running')");
+  const output = {
+    metrics: { totalTrades: 0, netProfitPct: 0 }, equityCurve: [], trades: [], openTrade: null,
+    engine: "test-engine",
+  } as unknown as Awaited<ReturnType<typeof import("../src/engine/backtester").executeBacktest>>;
+  const read = async (id: string) => (await app.inject({ method: "GET", url: `/api/backtests/${id}` })).json();
+
+  await t.test("a queued run is cancelled at once, says so, and is never run", async () => {
+    const run = await queue();
+    const res = await app.inject({ method: "POST", url: `/api/backtests/${run.id}/cancel` });
+    assert.equal(res.statusCode, 200, res.body);
+    const body = res.json();
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, "cancelled");
+    assert.equal(body.error, worker.CANCELLED_QUEUED_MESSAGE);
+    assert.equal(await worker.processNextBacktest(QUIET, async () => { throw new Error("must not run"); }), false,
+      "nothing is left in the queue to claim");
+    const again = await app.inject({ method: "POST", url: `/api/backtests/${run.id}/cancel` });
+    assert.equal(again.statusCode, 409, "an ended run has nothing to cancel");
+    assert.match(again.json().error, /already ended/);
+  });
+
+  await t.test("a running run whose worker went quiet becomes Interrupted on the next read", async () => {
+    await clearQueue();
+    const run = await queue();
+    await repo.claimNextQueued();
+    // Fresh heartbeat: still running.
+    await query("UPDATE backtests SET heartbeat_at = now() WHERE id = $1", [run.id]);
+    assert.equal((await read(run.id)).status, "running");
+    // The worker was killed eleven minutes ago.
+    await query("UPDATE backtests SET heartbeat_at = now() - interval '11 minutes' WHERE id = $1", [run.id]);
+    const body = await read(run.id);
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, "interrupted");
+    assert.equal(body.error, worker.INTERRUPTED_MESSAGE);
+    assert.match(body.error, /Nothing was saved/);
+    const list = (await app.inject({ method: "GET", url: "/api/backtests" })).json() as { id: string; endReason: string | null }[];
+    assert.equal(list.find((r) => r.id === run.id)?.endReason, "interrupted", "the list carries the reason too");
+    // Not running any more, so it can be deleted.
+    const del = await app.inject({ method: "DELETE", url: `/api/backtests/${run.id}` });
+    assert.equal(del.statusCode, 204, del.body);
+  });
+
+  await t.test("a run left running by a build without heartbeats is recovered from its start time", async () => {
+    await clearQueue();
+    const run = await queue();
+    await query("UPDATE backtests SET status = 'running', started_at = now() - interval '2 hours' WHERE id = $1", [run.id]);
+    assert.deepEqual(await worker.sweepStaleRuns(), [run.id]);
+    assert.equal((await read(run.id)).endReason, "interrupted");
+  });
+
+  await t.test("the worker writes a heartbeat while it owns a run, and a normal run ends with no reason", async () => {
+    await clearQueue();
+    const run = await queue();
+    let beatSeen = false;
+    assert.equal(await worker.processNextBacktest(QUIET, async () => {
+      const { rows } = await query<{ heartbeat_at: Date | null }>("SELECT heartbeat_at FROM backtests WHERE id = $1", [run.id]);
+      beatSeen = rows[0]!.heartbeat_at !== null;
+      return output;
+    }), true);
+    assert.ok(beatSeen, "the heartbeat is written before the engine starts");
+    const body = await read(run.id);
+    assert.equal(body.status, "done");
+    assert.equal(body.endReason, null);
+    assert.equal(body.error, null);
+  });
+
+  await t.test("cancel while running stops the run at its next progress step and saves nothing", async () => {
+    await clearQueue();
+    const run = await queue();
+    let reachedAfterCancel = false;
+    await worker.processNextBacktest(QUIET, async (_job, log) => {
+      const res = await app.inject({ method: "POST", url: `/api/backtests/${run.id}/cancel` });
+      assert.equal(res.statusCode, 202, res.body);
+      assert.equal(res.json().status, "running");
+      assert.equal(res.json().cancelRequested, true);
+      await new Promise((r) => setTimeout(r, 60)); // a few heartbeats (20 ms below)
+      log("loading candles");
+      reachedAfterCancel = true;
+      return output;
+    }, 20);
+    assert.equal(reachedAfterCancel, false, "the progress callback stops the engine");
+    const body = await read(run.id);
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, "cancelled");
+    assert.equal(body.error, worker.CANCELLED_RUNNING_MESSAGE);
+    assert.equal(body.metrics, null, "no result was written");
+  });
+
+  await t.test("a cancel seen only after the simulation returns still saves nothing", async () => {
+    await clearQueue();
+    const run = await queue();
+    await worker.processNextBacktest(QUIET, async () => {
+      await worker.requestCancel(run.id);
+      return output; // no progress call after the cancel: the synchronous simulation case
+    });
+    const body = await read(run.id);
+    assert.equal(body.endReason, "cancelled");
+    assert.equal(body.metrics, null);
+  });
+
+  await t.test("a run swept as interrupted that does finish keeps its real result", async () => {
+    await clearQueue();
+    const run = await queue();
+    await worker.processNextBacktest(QUIET, async () => {
+      await query("UPDATE backtests SET heartbeat_at = now() - interval '1 hour' WHERE id = $1", [run.id]);
+      assert.deepEqual(await worker.sweepStaleRuns(), [run.id]);
+      return output;
+    });
+    const body = await read(run.id);
+    assert.equal(body.status, "done");
+    assert.equal(body.endReason, null);
+    assert.equal(body.error, null);
+  });
+
+  await t.test("an engine failure stays an ordinary failure with its own words", async () => {
+    await clearQueue();
+    const run = await queue();
+    await worker.processNextBacktest(QUIET, async () => { throw new Error("no 1h data for BTCUSDT"); });
+    const body = await read(run.id);
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, null);
+    assert.equal(body.error, "no 1h data for BTCUSDT");
+  });
+
+  await t.test("cancelling a stress analysis stops its windows and says Cancelled, not 'failed'", async () => {
+    await clearQueue();
+    const coordinator = await stressRepo.createStressRun({
+      strategyId: strategy!.id, configId: null, sourceBacktestId: null, symbol: "BTCUSDT", timeframe: "1h",
+      params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+      benchmarkSymbol: "BTCUSDT", benchmarkInterval: "1h",
+      discovery: { schemaVersion: "stress-discovery.v2" } as never, windows: [],
+    });
+    const windows = [];
+    for (let i = 0; i < 2; i++) {
+      const child = await repo.createBacktest({
+        stressRunId: coordinator.id, strategyId: strategy!.id, symbol: "BTCUSDT", timeframe: "1h",
+        startTime: Date.parse("2025-01-01T00:00:00Z") + i * 86_400_000,
+        endTime: Date.parse("2025-01-02T00:00:00Z") + i * 86_400_000,
+        params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+      });
+      windows.push({
+        rank: i + 1, startMs: Date.parse(child.startTime), endMs: Date.parse(child.endTime), bars: 24,
+        benchmarkReturnPct: -5, benchmarkDrawdownPct: 6, benchmarkVolatilityPct: 1,
+        selectedBy: { metric: "worst_return", value: -5 }, backtestId: child.id,
+      });
+    }
+    await stressRepo.attachStressWindows(coordinator.id, windows as never);
+    const res = await app.inject({ method: "POST", url: `/api/stress/runs/${coordinator.id}/cancel` });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().status, "error");
+    assert.equal(res.json().stopping, 2);
+    assert.match(res.json().error, /^Cancelled\./);
+    const detail = (await app.inject({ method: "GET", url: `/api/stress/runs/${coordinator.id}` })).json();
+    assert.match(detail.error, /^Cancelled\./);
+    assert.equal(detail.results[0].backtest.endReason, "cancelled");
+    const again = await app.inject({ method: "POST", url: `/api/stress/runs/${coordinator.id}/cancel` });
+    assert.equal(again.statusCode, 409);
+  });
+});

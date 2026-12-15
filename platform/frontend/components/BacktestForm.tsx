@@ -11,6 +11,7 @@ import {
 import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type StrategyParams, type SymbolInfo } from "@/lib/types";
 import { displayTicker } from "@/lib/instrument";
 import { researchAssumptions } from "@/lib/workstation";
+import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 
 const INTERVALS = INTERVAL_VALUES;
 
@@ -119,6 +120,8 @@ export function BacktestForm({
     <Card>
       <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"} />
       <div className="space-y-4 p-4">
+        {/* RES-01: Binance answers 451 from some regions; say so before the run, not after. */}
+        <MarketDataNotice />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Field label="Strategy">
             {/*

@@ -8,6 +8,7 @@ import {
   Select, StatusBadge, TextInput,
 } from "@/components/ui";
 import { StressBenchmarkChart } from "@/components/StressBenchmarkChart";
+import { CancelStressButton } from "@/components/research/jobState";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { api } from "@/lib/api";
 import type {
@@ -819,8 +820,18 @@ function StressWorkspace() {
           <CardHeader
             title={`${displayTicker(open.symbol)} · ${open.timeframe} through ${displayTicker(open.benchmarkSymbol)}'s worst ${open.discovery.config.lengthBars} ${open.benchmarkInterval} bars`
               + (open.sourceBacktestId ? ` · settings of run ${shortRunId(open.sourceBacktestId)}` : "")}
-            right={<StatusBadge status={open.status} />}
+            right={<span className="flex items-center gap-2">
+              <StatusBadge status={open.status} />
+              {/* X-11: a running analysis can be stopped; finished windows are kept. */}
+              {open.status === "running" && (
+                <CancelStressButton id={open.id}
+                  onChanged={() => { void api.getStressRun(open.id).then(setOpen).catch(() => {}); refreshRuns(); }} />
+              )}
+            </span>}
           />
+          {open.status === "error" && open.error && (
+            <p className="px-4 pt-3 text-sm text-ink-muted">{open.error}</p>
+          )}
           <IntegrityNotice detail={open} />
           {staleResult && (
             <div className="px-4 pt-3">

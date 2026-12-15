@@ -68,7 +68,8 @@ export async function upsertCandles(candles: Candle[]): Promise<number> {
 export async function getCandles(
   symbol: string,
   interval: Interval,
-  opts: { from?: number; to?: number; limit?: number } = {}
+  opts: { from?: number; to?: number; limit?: number } = {},
+  runQuery: typeof query = query,
 ): Promise<Candle[]> {
   const cond: string[] = ["symbol = $1", "interval = $2"];
   const params: unknown[] = [symbol, interval];
@@ -84,7 +85,7 @@ export async function getCandles(
   // With only a limit (no lower bound), take the newest N then flip ascending.
   if (opts.limit !== undefined && opts.from === undefined) {
     params.push(opts.limit);
-    const { rows } = await query<CandleRow>(
+    const { rows } = await runQuery<CandleRow>(
       `SELECT * FROM (
          SELECT * FROM candles WHERE ${cond.join(" AND ")}
          ORDER BY open_time DESC LIMIT $${params.length}
@@ -99,7 +100,7 @@ export async function getCandles(
     params.push(opts.limit);
     limitSql = ` LIMIT $${params.length}`;
   }
-  const { rows } = await query<CandleRow>(
+  const { rows } = await runQuery<CandleRow>(
     `SELECT * FROM candles WHERE ${cond.join(" AND ")} ORDER BY open_time ASC${limitSql}`,
     params
   );

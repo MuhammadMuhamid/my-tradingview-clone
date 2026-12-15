@@ -782,7 +782,9 @@ async function failureError(res: Response): Promise<ApiError> {
  * account the answer is given here, without a request.
  */
 const ADMIN_ONLY_API = [
-  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|backtests|optimizer|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  // RES-01: `/api/optimizer/runs` (an account's own settings searches) is the
+  // one optimizer path an ordinary account reaches (backend `USER_ROUTES`).
+  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|backtests|optimizer(?!\/runs(\/|\?|$))|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
   /^\/api\/layouts\/sync-deployments/,
 ];
 
@@ -2334,4 +2336,129 @@ export const aiConnectionsApi = {
     req<{ ok: true }>(`/api/auth/ai-connections/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   revoke: (id: string) =>
     req<{ ok: true }>(`/api/auth/ai-connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
+
+// ── RES-01: Research — job lifecycle, "Find better settings", recipe gateway ──
+// Appended (lib/api.ts is append-only for tickets). The backend routes are
+// `backtests.ts` / `stress.ts` (cancel), `optimizerRuns.ts` and `researchGateway.ts`.
+
+/** What the backtest reads add since migration 063. */
+export interface JobFields {
+  endReason?: "cancelled" | "interrupted" | null;
+  cancelRequested?: boolean;
+  heartbeatAt?: string | null;
+}
+
+export type OptimizationValue = number | boolean | string;
+export interface OptimizationVaried { key: string; values: OptimizationValue[] }
+export interface OptimizationRequest {
+  strategyKey: string; symbol: string; timeframe: string; startTime: string; endTime: string;
+  baseParams: StrategyParams; varied: OptimizationVaried[]; budget: number;
+  objective?: OptimizationObjective;
+  initialCapital?: number; commissionPct?: number; slippageTicks?: number; holdoutFraction?: number;
+}
+/** What "better" means; every choice reads the in-sample part only. */
+export type OptimizationMetric = "score" | "netPct" | "profitFactor";
+export interface OptimizationObjective {
+  metric?: OptimizationMetric; minTrades: number; ddWeight: number; maxDrawdownPct?: number | null;
+}
+export interface OptimizationPreview {
+  gridSize: number; total: number; sampled: boolean; seed: number | null; barsPerRun: number;
+  feedBarsPerRun: number; feedBarsTotal: number; feeds: { symbol: string; interval: string; bars: number }[];
+  budget: number; maxBudget: number; objectiveText: string;
+  /** The range every combination will run; the end is fixed at the last closed bar. */
+  startTime?: string; endTime?: string;
+}
+export interface OptimizationProgress {
+  total: number; done: number; failed: number; cancelled: number; interrupted: number;
+  running: number; waiting: number; finished: number;
+}
+export interface OptimizationRun {
+  id: string; strategyId: number; symbol: string; timeframe: string; startTime: string; endTime: string;
+  varied: OptimizationVaried[]; objective?: OptimizationObjective; objectiveText: string; budget: number; gridSize: number; total: number;
+  sampled: boolean; seed: number | null; holdoutFraction: number;
+  initialCapital: number; commissionPct: number; slippageTicks: number;
+  status: "running" | "done" | "cancelled" | "error"; error: string | null; createdAt: string; finishedAt: string | null;
+}
+export interface OptimizationRow {
+  rank: number | null; backtestId: string; settings: Record<string, OptimizationValue>;
+  inSample: { netPct: number | null; worstDropPct: number | null; trades: number | null; profitFactor: number | null };
+  outOfSample: { netPct: number | null; trades: number | null };
+  score: number | null; infinite: boolean; unscored: string | null; fewTrades: boolean;
+}
+/** The immutable inputs a search recorded when it was created (backend `optimizer/nativeInputs.ts`). */
+export interface OptimizationInputs {
+  version: string;
+  engine: { version: string; fingerprint: string };
+  dataset: {
+    provider: string; symbol: string; timeframe: string;
+    requested: { startMs: number; endMs: number }; startMs: number; endMs: number; holdoutFraction: number;
+    inSample: { startMs: number; endMs: number }; outOfSample: { startMs: number; endMs: number };
+  };
+  config: {
+    strategyKey: string; baseParams: StrategyParams; seed: number | null; varied: OptimizationVaried[];
+    budget: number; objective: OptimizationObjective; initialCapital: number; commissionPct: number; slippageTicks: number;
+  };
+  configDigest: string;
+}
+export interface OptimizationDetail {
+  run: OptimizationRun; progress: OptimizationProgress; caution: string; rows: OptimizationRow[];
+  inputs?: OptimizationInputs | null;
+  /** Whether every finished combination simulated the same candles. */
+  dataset?: { fingerprint: string | null; consistent: boolean; recorded: number; warning: string | null };
+  engine?: { recorded: string | null; consistent: boolean; refused: number; warning: string | null };
+  applied?: {
+    covered: { startMs: number; endMs: number } | null;
+    split: Record<"inSample" | "outOfSample" | "holdout", { startMs: number; endMs: number }> | null;
+  } | null;
+  holdout?: { backtestId: string; netPct: number | null; trades: number | null } | null;
+}
+
+export interface ResearchRecipe {
+  treeId: string; strategy: string; timeframe: string; label: string; status: string; note: string | null;
+  symbols: string[]; dates: { start: string | null; split: string | null; end: string | null };
+  costs: { initialCapital: number | null; commissionPct: number | null; slippageTicks: number | null };
+  effort: { quick: number; standard: number; thorough: number }; budgetUnit: string; earlierSettings: number | null;
+}
+export interface ResearchRecipeStrategy { key: string; name: string; recipes: ResearchRecipe[]; unavailable?: string }
+export interface ResearchRecipeRun {
+  id: string; name: string | null; treeId: string | null; createdAt: string; state: string;
+  startedAt: string | null; endedAt: string | null; stopReason: string | null; symbolCount: number | null;
+}
+
+/** Can this server download Binance prices right now (backend `data/marketDataReach.ts`). */
+export interface MarketDataReach {
+  provider: "binance-spot"; label: string; host: string;
+  state: "reachable" | "refused_here" | "unreachable";
+  sentence: string | null; detail: string | null; checkedAt: string;
+}
+
+export const researchApi = {
+  /** Read by the Backtest and Optimize forms; reachable by an ordinary account. */
+  marketDataSource: () => req<MarketDataReach>("/api/optimizer/runs/data-source"),
+  cancelBacktest: (id: string) =>
+    req<Backtest & JobFields>(`/api/backtests/${id}/cancel`, { method: "POST", body: "{}" }),
+  cancelStressRun: (id: string) =>
+    req<StressRun & { stopping: number }>(`/api/stress/runs/${id}/cancel`, { method: "POST", body: "{}" }),
+
+  /** The strategies a search can run; reachable by an ordinary account (unlike `/api/strategies`). */
+  optimizerStrategies: () =>
+    req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies"),
+  previewOptimization: (body: OptimizationRequest) =>
+    req<OptimizationPreview>("/api/optimizer/runs/preview", { method: "POST", body: JSON.stringify(body) }),
+  createOptimization: (body: OptimizationRequest) =>
+    req<{ run: OptimizationRun; progress: OptimizationProgress }>("/api/optimizer/runs", { method: "POST", body: JSON.stringify(body) }),
+  listOptimizations: () =>
+    req<{ runs: (OptimizationRun & { progress: OptimizationProgress })[] }>("/api/optimizer/runs"),
+  getOptimization: (id: string) => req<OptimizationDetail>(`/api/optimizer/runs/${id}`),
+  cancelOptimization: (id: string) =>
+    req<{ run: OptimizationRun; progress: OptimizationProgress; stopping: number }>(`/api/optimizer/runs/${id}/cancel`, { method: "POST", body: "{}" }),
+
+  recipes: () => req<{ controller: string; strategies: ResearchRecipeStrategy[] }>("/api/research/optimize/recipes"),
+  recipeRuns: () => req<{ runs: ResearchRecipeRun[] }>("/api/research/optimize/runs"),
+  startRecipe: (body: { treeId: string; symbols: string[]; effort: "quick" | "standard" | "thorough" }) =>
+    req<{ run: { id: string; state: string; startedAt: string | null }; queued: boolean; evaluationBudget: number }>(
+      "/api/research/optimize/runs", { method: "POST", body: JSON.stringify(body) }),
+  stopRecipe: (id: string) =>
+    req<{ id: string; state: string; stopReason: string | null }>(`/api/research/optimize/runs/${id}/stop`, { method: "POST", body: "{}" }),
 };

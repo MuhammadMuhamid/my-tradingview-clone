@@ -2,6 +2,9 @@
  * Backtest orchestration: resolve params → ensure data (chart + every MTF/BTC
  * feed with warmup) → run the strategy bar loop → persist trades/metrics.
  */
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { extname, join } from "node:path";
 import type { BacktestRow } from "../types/backtest";
 import type { StrategyParams } from "../types/strategy";
 import * as candleRepo from "../repositories/candles";
@@ -10,10 +13,11 @@ import { registerInstrument } from "../data/instrumentRegistration";
 import * as strategyRepo from "../repositories/strategies";
 import { ensureCandles, syncExchangeFilters } from "../data/binanceRest";
 import { assertNoInternalCandleGaps } from "../data/candleSeries";
-import { FeedStore, subBarsFor, toBars, type Bars } from "./mtf";
+import { DEFAULT_MERGE_CONVENTION, FeedStore, subBarsFor, toBars, type Bars } from "./mtf";
 import type { RejectedEntry } from "./broker";
 import { computeMetrics, computeSegmentMetrics, downsampleEquity, entryFigures, toTradeRecords } from "./metrics";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "./holdout";
+import { datasetFingerprint, feedFingerprint, type FeedFingerprint } from "../optimizer/nativeInputs";
 import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint, describeCorrections } from "./corrections";
 import { maRrV9Module } from "./strategies/ma_rr_v9";
 import { srTrendV10Module } from "./strategies/srtrend_v10";
@@ -48,6 +52,53 @@ const MODULES: Record<string, unknown> = {
 export function engineDefaultParams(key: string): StrategyParams | null {
   const module = MODULES[key] as { defaultParams?: StrategyParams } | undefined;
   return module?.defaultParams ?? null;
+}
+
+/** One feed a run loads, and how many candles that is over the range plus its warm-up. */
+export interface FeedBarCost { symbol: string; interval: Interval; bars: number }
+
+/**
+ * RES-01 (review F1): what one run of `strategyKey` with `rawParams` actually
+ * loads — EVERY required feed (the 1m feed of a moving-average filter
+ * included), each over the range plus its own warm-up — exactly as
+ * `executeBacktest` sizes it below. Null for a key this engine does not run.
+ * A cap on chart bars alone let a 1d search walk millions of 1m candles.
+ */
+export function feedBarCosts(
+  strategyKey: string, rawParams: StrategyParams, symbol: string, timeframe: Interval, startMs: number, endMs: number,
+): FeedBarCost[] | null {
+  const module = MODULES[strategyKey] as typeof maRrV9Module | undefined;
+  if (!module) return null;
+  const params = module.resolveParams(rawParams);
+  return module.requiredFeeds(params, timeframe).map((need) => ({
+    symbol: need.symbol ?? symbol,
+    interval: need.interval,
+    bars: Math.floor((endMs - startMs + module.warmupMs(need)) / INTERVAL_MS[need.interval]) + 1,
+  }));
+}
+
+/** The engine generation every new native result is stamped with. */
+export const NATIVE_ENGINE_VERSION = "v2-corrected";
+
+let nativeFingerprint: string | undefined;
+
+/** Identify the shipped engine code and the runtime choices that affect a search. */
+export function nativeEngineFingerprint(): string {
+  if (nativeFingerprint) return nativeFingerprint;
+  const hash = createHash("sha256").update(JSON.stringify([NATIVE_ENGINE_VERSION, correctionsFingerprint(), DEFAULT_MERGE_CONVENTION]));
+  const extension = extname(__filename);
+  function addEngineFiles(dir: string): void {
+    for (const entry of readdirSync(join(__dirname, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+      const relativePath = join(dir, entry.name);
+      if (entry.isDirectory()) addEngineFiles(relativePath);
+      else if (entry.isFile() && extname(entry.name) === extension && !entry.name.endsWith(".d.ts")) {
+        hash.update(relativePath).update("\0").update(readFileSync(join(__dirname, relativePath))).update("\0");
+      }
+    }
+  }
+  addEngineFiles("");
+  nativeFingerprint = `native:${hash.digest("hex")}`;
+  return nativeFingerprint;
 }
 
 export interface BacktestOutput {
@@ -228,6 +279,13 @@ export async function executeBacktest(
   // BE-19: `mtf_lean` sizes its warmup per feed like the others now, so this
   // loop is uniform across the registry.
   const feeds = new FeedStore();
+  // RES-01: a fingerprint of exactly the closed candles simulated, per feed,
+  // so a stored result says which data it was computed on.
+  const datasetFeeds: Record<string, FeedFingerprint> = {};
+  // Review F4: the same per feed, over the simulated range only. Warm-up
+  // depends on the settings (a longer MA loads more history before the
+  // start), so it must not make two combinations look like different data.
+  const windowFeeds: Record<string, FeedFingerprint> = {};
   for (const need of needs) {
     const symbol = need.symbol ?? row.symbol;
     if (need.symbol) {
@@ -246,6 +304,10 @@ export async function executeBacktest(
     // begins inside the requested warmup. A hole between two present candles
     // is never partial coverage: toBars would compress it into one bar step.
     assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
+    datasetFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles);
+    if (row.optimizationRunId) {
+      windowFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles.filter((c) => c.openTime >= startMs));
+    }
     feeds.set(toBars(candles));
   }
 
@@ -444,7 +506,7 @@ export async function executeBacktest(
     engine: correctionsFingerprint(ACTIVE_CORRECTIONS),
     provenance: {
       schemaVersion: "backtest-provenance.v1",
-      engineVersion: "v2-corrected",
+      engineVersion: NATIVE_ENGINE_VERSION,
       engineFingerprint: correctionsFingerprint(ACTIVE_CORRECTIONS),
       canonicalInstrument: canonicalInstrumentId({
         venueId: "BINANCE", instrumentType: "spot", baseAsset: resolvedSymbolInfo.baseAsset,
@@ -462,6 +524,8 @@ export async function executeBacktest(
       rollMethodology: "not_applicable",
       margin: { model: "cash", leverage: 1, position: "long_only" },
       dataCompleteness: "internal_gaps_rejected; incomplete_live_bars_not_persisted",
+      ...(row.optimizationRunId ? { nativeEngineFingerprint: nativeEngineFingerprint() } : {}),
+      dataset: datasetFingerprint(datasetFeeds, row.optimizationRunId ? windowFeeds : undefined),
     },
     rejectedLegs,
     rejectedEntries,

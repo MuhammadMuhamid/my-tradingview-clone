@@ -43,8 +43,8 @@ export async function listSymbols(activeOnly = false): Promise<SymbolInfo[]> {
   return rows.map(toSymbolInfo);
 }
 
-export async function getSymbol(symbol: string): Promise<SymbolInfo | null> {
-  const { rows } = await query<SymbolRow>(
+export async function getSymbol(symbol: string, runQuery: typeof query = query): Promise<SymbolInfo | null> {
+  const { rows } = await runQuery<SymbolRow>(
     "SELECT * FROM symbols WHERE symbol = $1",
     [symbol]
   );

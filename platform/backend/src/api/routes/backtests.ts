@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import * as backtests from "../../repositories/backtests";
+import { query } from "../../db/pool";
 import * as strategies from "../../repositories/strategies";
 import * as symbols from "../../repositories/symbols";
 import { isInterval } from "../../types/market";
@@ -11,6 +12,8 @@ import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem } from "
 import { engineDefaultParams } from "../../engine/backtester";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
+import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
+import { backtestVisibleTo } from "../optimizationOwnership";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -25,6 +28,24 @@ import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 export const DEFAULT_COMMISSION_PCT = 0.1;
 export const DEFAULT_SLIPPAGE_TICKS = 2;
 export const DEFAULT_INITIAL_CAPITAL = 1000;
+
+/**
+ * The Backtest list: every run except the combinations of an optimization.
+ *
+ * RES-01: a search of 200 settings queues 200 ordinary backtest rows, and
+ * listing them here would bury every run the reader started by hand. They are
+ * read through their search (`/api/optimizer/runs/:id`), which ranks them.
+ * Stress windows stay listed, marked, as before.
+ */
+async function listOrdinaryBacktests(symbol?: string, limit = 50) {
+  const params: unknown[] = [];
+  let where = "WHERE optimization_run_id IS NULL";
+  if (symbol) { params.push(symbol); where += ` AND symbol = $${params.length}`; }
+  params.push(limit);
+  const { rows } = await query<backtests.DbBacktest>(
+    `SELECT * FROM backtests ${where} ORDER BY created_at DESC LIMIT $${params.length}`, params);
+  return rows.map(backtests.toBacktestRow);
+}
 
 /** Bar times only; an empty list must not collapse the window to NaN. */
 const earliest = (s: readonly ParitySignal[]): number =>
@@ -136,26 +157,53 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
    */
   app.get("/api/backtests", async (req) => {
     const q = req.query as { symbol?: string; limit?: string };
+    // X-11: a dead worker cannot sweep its own runs, so every read does.
+    await sweepStaleRuns();
     const [rows, registered] = await Promise.all([
-      backtests.listBacktests({
-        symbol: q.symbol?.toUpperCase(),
-        limit: q.limit !== undefined ? Number(q.limit) : undefined,
-      }),
+      listOrdinaryBacktests(q.symbol?.toUpperCase(), q.limit !== undefined ? Number(q.limit) : undefined),
       strategies.listStrategies(),
     ]);
     const keyOf = new Map(registered.map((s) => [s.id, s.key]));
     const nowMs = Date.now();
     const activeFingerprint = correctionsFingerprint();
-    return rows.map((row) => withReadTruth(row, keyOf.get(row.strategyId) ?? null, { nowMs, activeFingerprint }));
+    const states = await jobStates(rows.map((r) => r.id));
+    return rows.map((row) => withJobState(
+      withReadTruth(row, keyOf.get(row.strategyId) ?? null, { nowMs, activeFingerprint }), states));
   });
 
   app.get("/api/backtests/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    // RES-01: another account's search combination reads as "not found".
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
+    await sweepStaleRuns();
     const row = await backtests.getBacktest(id);
     if (!row) return reply.code(404).send({ error: "backtest not found" });
     const strategy = await strategies.getStrategyById(row.strategyId);
-    return withReadTruth(row, strategy?.key ?? null);
+    return withJobState(withReadTruth(row, strategy?.key ?? null), await jobStates([id]));
+  });
+
+  /**
+   * X-11: stop a queued or running backtest.
+   *
+   * A queued run ends at once (200, the ended row). A running run is flagged
+   * and the worker stops it at its next check, saving nothing (202, the row
+   * still running with `cancelRequested: true`). A run that already ended is
+   * a 409 with the sentence; nothing to cancel is not an error to hide.
+   */
+  app.post("/api/backtests/:id/cancel", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
+    const result = await requestCancel(id);
+    if (result.outcome === "not_found") return reply.code(404).send({ error: "backtest not found" });
+    if (result.outcome === "finished") {
+      return reply.code(409).send({ error: "This run has already ended, so there is nothing to cancel." });
+    }
+    const row = (await backtests.getBacktest(id))!;
+    const strategy = await strategies.getStrategyById(row.strategyId);
+    return reply.code(result.outcome === "cancelled" ? 200 : 202)
+      .send(withJobState(withReadTruth(row, strategy?.key ?? null), await jobStates([id])));
   });
 
   /**
@@ -181,6 +229,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/backtests/:id/trades", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     const row = await backtests.getBacktest(id);
     if (!row) return reply.code(404).send({ error: "backtest not found" });
     return backtests.getBacktestTrades(id);
@@ -202,7 +251,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/backtests/:id/parity", async (req, reply) => {
     const { id } = req.params as { id: string };
     const q = req.query as { deploymentId?: string };
-    if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    if (!isBacktestId(id) || !(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     if (!q.deploymentId) {
       return reply.code(400).send({ error: "deploymentId is required" });
     }

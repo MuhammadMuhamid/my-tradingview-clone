@@ -32,6 +32,7 @@ export interface DbBacktest {
   segments: Record<string, unknown> | null;
   execution_truth: Record<string, unknown> | null;
   stress_run_id: string | null;
+  optimization_run_id?: string | null;
   started_at: Date | null;
   finished_at: Date | null;
   created_at: Date;
@@ -60,6 +61,7 @@ export function toBacktestRow(r: DbBacktest): BacktestRow {
     segments: r.segments ?? null,
     executionTruth: r.execution_truth ?? null,
     stressRunId: r.stress_run_id ?? null,
+    ...(r.optimization_run_id ? { optimizationRunId: r.optimization_run_id } : {}),
     semanticsStatus: r.result_provenance ? "reproducible"
       : r.engine_fingerprint ? "engine_only_legacy" : "historical_unversioned",
     startedAt: r.started_at ? r.started_at.toISOString() : null,
@@ -73,8 +75,8 @@ export async function createBacktest(req: BacktestRequest, runQuery: typeof quer
     `INSERT INTO backtests
        (strategy_id, config_id, symbol, timeframe, start_time, end_time,
         params, initial_capital, commission_pct, slippage_ticks, holdout_fraction,
-        stress_run_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        stress_run_id${req.optimizationRunId ? ", optimization_run_id, optimization_ordinal" : ""})
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${req.optimizationRunId ? ",$13,$14" : ""})
      RETURNING *`,
     [
       req.strategyId,
@@ -89,6 +91,7 @@ export async function createBacktest(req: BacktestRequest, runQuery: typeof quer
       req.slippageTicks,
       req.holdoutFraction ?? null,
       req.stressRunId ?? null,
+      ...(req.optimizationRunId ? [req.optimizationRunId, req.optimizationOrdinal] : []),
     ]
   );
   return toBacktestRow(rows[0]!);
@@ -120,14 +123,26 @@ export async function listBacktests(opts: {
   return rows.map(toBacktestRow);
 }
 
-/** Claims the oldest queued backtest for the Stage 2 runner (single-worker safe). */
+/**
+ * Claim the next queued backtest.
+ *
+ * RES-01 review F2: one worker serves everything, and a search queues up to
+ * 200 combinations at once. So a hand-started backtest or a Stress window
+ * (no `optimization_run_id`) is always claimed before any search combination,
+ * then searches take turns based on when their last combination started.
+ * Within a search, use plan order.
+ */
 export async function claimNextQueued(): Promise<BacktestRow | null> {
   const { rows } = await query<DbBacktest>(
     `UPDATE backtests SET status = 'running', started_at = now()
      WHERE id = (
-       SELECT id FROM backtests WHERE status = 'queued'
-       ORDER BY created_at ASC LIMIT 1
-       FOR UPDATE SKIP LOCKED
+       SELECT q.id FROM backtests q WHERE q.status = 'queued'
+       ORDER BY (q.optimization_run_id IS NOT NULL) ASC,
+                (SELECT max(s.started_at) FROM backtests s
+                  WHERE s.optimization_run_id = q.optimization_run_id) ASC NULLS FIRST,
+                q.created_at ASC, q.optimization_ordinal ASC NULLS LAST, q.id ASC
+       LIMIT 1
+       FOR UPDATE OF q SKIP LOCKED
      )
      RETURNING *`
   );
@@ -245,7 +260,7 @@ export async function finishBacktest(
 export async function deleteBacktest(id: string, runQuery: typeof query = query): Promise<string | null> {
   const { rows } = await runQuery<{ id: string }>(
     `DELETE FROM backtests
-     WHERE id = $1 AND status <> 'running' AND stress_run_id IS NULL
+     WHERE id = $1 AND status <> 'running' AND stress_run_id IS NULL AND optimization_run_id IS NULL
      RETURNING id`,
     [id]
   );

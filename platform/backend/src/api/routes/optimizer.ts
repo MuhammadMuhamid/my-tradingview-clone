@@ -27,6 +27,8 @@ import {
   type OptimizerTree,
 } from "../../optimizer/registry";
 import { countsFor, scanRanked, type RankedRecord } from "../../optimizer/resultsIndex";
+import { researchGatewayRoutes } from "./researchGateway";
+import { optimizerRunRoutes } from "./optimizerRuns";
 
 /** A dashboard snapshot older than this is reported as stale (`OPT-29`). */
 const SNAPSHOT_STALE_MS = Number(process.env.OPTIMIZER_SNAPSHOT_STALE_MS ?? 24 * 60 * 60 * 1000);
@@ -148,6 +150,15 @@ function properties(cfg: OptConfig, tree: OptimizerTree, params: Record<string, 
 }
 
 export async function optimizerRoutes(app: FastifyInstance): Promise<void> {
+  /*
+   * RES-01: the run side of the optimizer — Research → Optimize relays to the
+   * Research controller through `researchGateway.ts`. Registered here, beside
+   * the result reader it complements, so `server.ts` needs no edit.
+   */
+  await app.register(researchGatewayRoutes);
+  // RES-01: "Find better settings" on the native engine (optimizerRuns.ts).
+  await app.register(optimizerRunRoutes);
+
   /**
    * Every tree the application can reach, with the cost model and the
    * historical/not-comparable status the UI must show beside its numbers.

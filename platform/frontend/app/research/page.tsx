@@ -18,6 +18,14 @@ import {
   deleteBlocked, olderEngineTitle, profitFactorText, profitFactorTone, refusedSettingsNotice, runFailure,
   runMatches, strategyFor, tradeFigures, winRateText,
 } from "@/lib/backtestFigures";
+import type { JobFields } from "@/lib/api";
+import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
+import { ResearchTabs, TAB_PURPOSE, useResearchTab } from "@/components/research/ResearchTabs";
+import { researchApi } from "@/lib/api";
+import { useSessionRole } from "@/lib/session";
+import { OptimizeTab } from "@/components/research/OptimizeTab";
+import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
+import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
 
 /** At most this many runs are compared at once — a side-by-side, not a table. */
 const COMPARE_MAX = 2;
@@ -28,7 +36,7 @@ function BacktestsView() {
   const router = useRouter();
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
-  const [rows, setRows] = useState<Backtest[]>([]);
+  const [rows, setRows] = useState<(Backtest & JobFields)[]>([]);
   /*
    * Null until the list has been answered once.
    *
@@ -54,6 +62,12 @@ function BacktestsView() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [deleteErr, setDeleteErr] = useState<FailureCopy | null>(null);
   const ask = useAsk();
+  /* RES-01: one Research entry with four task tabs; `?tab=` keeps the open one. */
+  const [tab, chooseTab] = useResearchTab();
+  /** A search to open in Optimize (`?run=` in a link, or a row under Results). */
+  const [openSearch, setOpenSearch] = useState<string | null>(null);
+  /** A recipe leaderboard to preselect (`?tree=` from Optimize's recipe section). */
+  const [leaderTree, setLeaderTree] = useState<string | null>(null);
 
   const remove = async (r: Backtest): Promise<void> => {
     const strategy = strategyFor(r, strategies);
@@ -92,7 +106,10 @@ function BacktestsView() {
     api.listSymbols().then(setSymbols).catch(() => {});
     api.listStrategies().then(setStrategies).catch(() => {});
     refresh();
-    const from = new URLSearchParams(window.location.search).get("from");
+    const query = new URLSearchParams(window.location.search);
+    setOpenSearch(query.get("run"));
+    setLeaderTree(query.get("tree"));
+    const from = query.get("from");
     // An unreadable source run leaves the form on its defaults, which is what
     // the reader would have had without the link.
     if (from) api.getBacktest(from).then(setPreset).catch(() => {});
@@ -108,37 +125,7 @@ function BacktestsView() {
 
   const shown = rows.filter((r) => runMatches(r, strategyFor(r, strategies), filterText, filterStatus));
 
-  return (
-    <PageShell>
-      <PageHeader
-        title="Quick backtest"
-        description={<>
-          Run one of the engine&rsquo;s strategies over a symbol and window and inspect every trade it took.
-          Parameter spaces, optimizers, walk-forward and research trees belong to the Backtester
-          application; this page is the quick historical check.
-        </>}
-      />
-      {/*
-        Keyed on the preset AND, for a preset, on whether the strategy list has
-        arrived: the form reads both into its initial state, and a strategy key
-        resolved against an empty list would fall back to the default strategy.
-        A blank form is never remounted, so nothing a reader has typed is lost.
-
-        A queued run opens its own page, as Re-run on a result page already
-        does. Refreshing the list instead left the reader to find the run they
-        had just started among the others; the result page waits for a queued
-        run itself, and the list is one Back away.
-      */}
-      <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
-            Quick backtest tests one configuration. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Open Research Backtester / Optimizer</a> to search many configurations — it opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
-            <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
-              <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
-            </details>
-          </section>
-          <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
-        symbols={symbols} strategies={strategies} preset={preset}
-        onQueued={(id) => router.push(`/research/${id}`)} />
-
+  const runsCard = (
       <Card>
         <CardHeader title="Recent runs" right={
           <span className="text-xs text-ink-faint">
@@ -211,7 +198,9 @@ function BacktestsView() {
                   const clickable = r.status === "done";
                   const strategy = strategyFor(r, strategies);
                   const isPicked = picked.includes(r.id);
-                  const failure = r.status === "error" ? runFailure(r.error) : null;
+                  // X-11: an interrupted or cancelled run says so, not "the engine stopped".
+                  const ending = r.status === "error" ? jobEnding(r) : null;
+                  const failure = ending ? { ...ending, detail: r.error ?? "" } : r.status === "error" ? runFailure(r.error) : null;
                   const older = r.status === "done" ? olderEngineTitle(r) : null;
                   const blocked = deleteBlocked(r);
                   return (
@@ -277,7 +266,7 @@ function BacktestsView() {
                       <td className="px-4 py-2 text-ink-muted">{r.timeframe}</td>
                       <td className="px-4 py-2 text-ink-muted">{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
                       <td className="px-4 py-2">
-                        <StatusBadge status={r.status} />
+                        <StatusBadge status={jobStatusLabel(r)} />
                         {/*
                           The engine's own words (`invalid SOLUSDT 1h backfill:
                           empty_series`) were this cell's body. They are the
@@ -296,6 +285,8 @@ function BacktestsView() {
                       <td className="px-4 py-2 text-right">{f ? winRateText(f) : "—"}</td>
                       <td className="px-4 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
                       <td className="px-4 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                        <CancelRunButton run={r} label={`Cancel ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                          onChanged={(row) => setRows((all) => all.map((x) => (x.id === row.id ? row : x)))} />
                         <Button variant="ghost" disabled={blocked !== null || deleting === r.id}
                           label={`Delete ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           title={blocked ?? "Delete this run and its trades"}
@@ -316,16 +307,104 @@ function BacktestsView() {
           </div>
         )}
       </Card>
-
-      {(() => {
+  );
+  const compare = (() => {
         const [a, b] = picked.map((id) => rows.find((r) => r.id === id)).filter((r): r is Backtest => r !== undefined);
         return a && b ? <CompareRuns a={a} b={b} strategies={strategies} onClear={() => setPicked([])} /> : null;
-      })()}
+      })();
+
+  return (
+    <PageShell>
+      <PageHeader
+        title="Research"
+        description="Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order."
+      />
+      <ResearchTabs value={tab} onChange={chooseTab} />
+
+      {tab === "backtest" && (<>
+      <p data-backtest-defaults className="text-sm text-ink-muted">
+        Using defaults: last 30 days · 5m · fees 0.1 % per order · slippage 2 ticks · last 20 % shown separately ·
+        1,000 USDT starting balance.{" "}
+        <a href="#new-backtest" className="text-accent underline-offset-2 hover:underline">Change</a>
+      </p>
+      {/*
+        Keyed on the preset AND, for a preset, on whether the strategy list has
+        arrived: the form reads both into its initial state, and a strategy key
+        resolved against an empty list would fall back to the default strategy.
+        A blank form is never remounted, so nothing a reader has typed is lost.
+
+        A queued run opens its own page, as Re-run on a result page already
+        does. Refreshing the list instead left the reader to find the run they
+        had just started among the others; the result page waits for a queued
+        run itself, and the list is one Back away.
+      */}
+      <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+            Backtest tests one set of settings; Optimize tries many. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Advanced research</a> (fixed recipes, walk-forward, Compute Helper) opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
+            <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
+              <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
+            </details>
+          </section>
+      <div id="new-backtest" />
+          <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
+        symbols={symbols} strategies={strategies} preset={preset}
+        onQueued={(id) => router.push(`/research/${id}`)} />
+      {runsCard}
+      {compare}
+      </>)}
+
+      {tab === "optimize" && (
+        <OptimizeTab key={openSearch ?? "new"} strategies={strategies} symbols={symbols} initialRunId={openSearch} />
+      )}
+
+      {tab === "stress" && <StressPanel strategies={strategies} />}
+
+      {tab === "results" && (<>
+        <SearchesList strategies={strategies} onOpen={(id) => { setOpenSearch(id); chooseTab("optimize"); }} />
+        {runsCard}
+        {compare}
+        <RecipeLeaderboards embedded initialTree={leaderTree} />
+      </>)}
     </PageShell>
   );
 }
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
+/**
+ * RES-01: an ordinary account gets Research → Optimize — its own settings
+ * searches, nothing else. Backtest, Stress, the recipes and the per-run
+ * backtest pages act on the administrator's research and stay theirs. The
+ * strategy list comes from the search route itself (`/api/strategies` is
+ * admin-only); markets from the chart's own symbol list.
+ */
+const USER_OPTIMIZE_NOTE =
+  "Your account can search for better settings here. Your searches are private to you. "
+  + "Backtest, Stress and the research recipes are the administrator's.";
+
+function UserOptimizeView() {
+  const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [openSearch, setOpenSearch] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    api.listSymbols().then(setSymbols).catch(() => {});
+    researchApi.optimizerStrategies()
+      .then((r) => setStrategies(r.strategies.map((s) => ({ ...s, description: null, pineSource: null }) as Strategy)))
+      .catch(() => {});
+    setOpenSearch(new URLSearchParams(window.location.search).get("run"));
+    setReady(true);
+  }, []);
+  return (
+    <PageShell>
+      <PageHeader title="Research" description={TAB_PURPOSE.optimize} />
+      <p data-user-optimize-note className="text-sm text-ink-muted">{USER_OPTIMIZE_NOTE}</p>
+      {ready && <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch} />}
+      <SearchesList strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
+    </PageShell>
+  );
+}
+
 export default function BacktestsPage() {
-  return <AdminOnlyPage title="Quick backtest"><BacktestsView /></AdminOnlyPage>;
+  const role = useSessionRole();
+  if (role === "user") return <UserOptimizeView />;
+  // The administrator gets every tab; "checking" and "could not check" are AdminOnlyPage's.
+  return <AdminOnlyPage title="Research"><BacktestsView /></AdminOnlyPage>;
 }
