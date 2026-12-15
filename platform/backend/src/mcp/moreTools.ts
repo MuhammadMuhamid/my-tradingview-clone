@@ -111,7 +111,7 @@ interface RunAnswer {
 const iso = (sec: number | undefined) => (sec === undefined ? null : new Date(sec * 1000).toISOString());
 
 /** A bounded picture of a run: per plot the last values and the range, never the full series. */
-function runSummaryOf(r: RunAnswer, last: number) {
+export function runSummaryOf(r: RunAnswer, last: number) {
   const times = Array.isArray(r.times) ? r.times : [];
   const plots = (r.plots ?? []).slice(0, 20).map((p) => {
     const data = Array.isArray(p.data) ? (p.data as (number | null)[]) : [];

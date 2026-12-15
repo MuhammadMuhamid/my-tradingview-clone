@@ -240,8 +240,12 @@ test("AI connection tokens", async (t) => {
     ["POST", "/api/auth/password"], ["POST", "/api/auth/logout-all"], ["POST", "/api/auth/2fa/setup"],
     ["GET", "/api/auth/me"], ["DELETE", "/api/auth/account"],
     ["PATCH", `/api/pine/${libraryId}`], ["DELETE", `/api/pine/${libraryId}`],
-    ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/pine/run"], ["POST", "/api/symbols"],
-    ["PUT", "/api/chart-state/drawings/BTCUSDT"], ["POST", "/api/watchlists"], ["POST", "/api/ma-alerts"],
+    ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/symbols"],
+    // MCP-03 left these out on purpose: deleting lists or layouts, bulk alert
+    // actions, the admin's Backtest/Stress/recipe routes, other optimizer routes.
+    ["DELETE", `/api/watchlists/${ada.id}`], ["DELETE", `/api/layouts/${ada.id}`], ["POST", "/api/layouts"],
+    ["POST", "/api/ma-alerts/bulk"], ["POST", "/api/ma-alerts/bulk-edit"], ["GET", "/api/ma-alerts/events"],
+    ["POST", "/api/backtests"], ["POST", "/api/stress"], ["GET", "/api/optimizer/recipes"],
     ["GET", "/api/alerts"], ["HEAD", "/api/layouts"],
     ["GET", "/api/no-such-route"],
   ];
@@ -268,7 +272,77 @@ test("AI connection tokens", async (t) => {
       "GET /api/market/v1/candles/:canonicalId", "GET /api/market/v1/instrument/:canonicalId", "GET /api/market/v1/search",
       "GET /api/pine", "GET /api/pine/:id", "GET /api/watchlists", "GET /readyz",
       "POST /api/pine", "POST /api/pine/compile", "PUT /api/chart-state/panes/:scope",
-    ]);
+      // MCP-03, each behind an ability that is never part of a preset.
+      "DELETE /api/ma-alerts/:id", "GET /api/optimizer/runs", "GET /api/optimizer/runs/:id",
+      "GET /api/optimizer/runs/data-source", "GET /api/optimizer/runs/strategies",
+      "PATCH /api/layouts/:id", "PATCH /api/ma-alerts/:id", "PATCH /api/watchlists/:id",
+      "POST /api/ma-alerts", "POST /api/optimizer/runs", "POST /api/optimizer/runs/:id/cancel",
+      "POST /api/optimizer/runs/preview", "POST /api/pine/run", "POST /api/watchlists",
+      "PUT /api/chart-state/drawings/:symbol",
+    ].sort());
+    for (const [key, scope] of AI_ROUTES) {
+      if (!key.startsWith("GET ") && scope !== null) {
+        assert.ok(!["market:read", "workspace:read", "scripts:read"].includes(scope) || key === "POST /api/pine/compile",
+          `${key} is a write or a run, so it needs more than a Look-only scope`);
+      }
+    }
+  });
+
+  await t.test("existing connections gain nothing: the new abilities need a new, explicitly ticked connection (MCP-03)", async () => {
+    // Every route MCP-03 added, as an "edit" connection (made the MCP-01 way) sees it.
+    const NEW_ROUTES: [string, string, string][] = [
+      ["PUT", "/api/chart-state/drawings/BTCUSDT", "drawings:write"], ["PATCH", `/api/layouts/${bobLayout.id}`, "layouts:write"],
+      ["POST", "/api/watchlists", "watchlists:write"], ["PATCH", `/api/watchlists/${bobLayout.id}`, "watchlists:write"],
+      ["POST", "/api/ma-alerts", "alerts:write"], ["PATCH", `/api/ma-alerts/${bobLayout.id}`, "alerts:write"],
+      ["DELETE", `/api/ma-alerts/${bobLayout.id}`, "alerts:write"],
+      ["GET", "/api/optimizer/runs", "research:read"], ["GET", `/api/optimizer/runs/${bobLayout.id}`, "research:read"],
+      ["GET", "/api/optimizer/runs/strategies", "research:read"], ["GET", "/api/optimizer/runs/data-source", "research:read"],
+      ["POST", "/api/optimizer/runs/preview", "research:run"], ["POST", "/api/optimizer/runs", "research:run"],
+      ["POST", `/api/optimizer/runs/${bobLayout.id}/cancel`, "research:run"], ["POST", "/api/pine/run", "research:run"],
+    ];
+    for (const made of [adaLook, adaEdit]) {
+      assert.ok(made.scopes.every((s) => ["market:read", "workspace:read", "scripts:read", "workspace:write", "scripts:write"].includes(s)));
+      for (const [method, url, scope] of NEW_ROUTES) {
+        const res = await bearer(made.token, method, url, method === "GET" || method === "DELETE" ? undefined : {});
+        assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
+        assert.deepEqual([(res.json() as { code: string }).code, (res.json() as { scope: string }).scope],
+          ["scope_missing", scope], `${method} ${url}`);
+      }
+    }
+    // The abilities are listed in plain words for the Profile page.
+    const abilities = (await call(ada.cookie, "GET", "/api/auth/ai-connections/abilities")).json() as
+      { extra: { scope: string; label: string; help: string; needs: string[] }[] };
+    assert.deepEqual(abilities.extra.map((a) => a.scope),
+      ["drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run"]);
+    assert.ok(abilities.extra.every((a) => a.label.length > 0 && a.help.length > 20));
+    assert.deepEqual(abilities.extra.find((a) => a.scope === "research:run")!.needs, ["research:read"]);
+    // A token cannot list, widen or mint anything.
+    assert.equal((await bearer(adaEdit.token, "GET", "/api/auth/ai-connections/abilities")).statusCode, 403);
+
+    // Ticking an ability needs the same fresh confirmation as any connection.
+    stepUpLimiter.reset(ada.id);
+    const noPassword = await call(ada.cookie, "POST", "/api/auth/ai-connections",
+      { name: "x", access: "look", extra: ["alerts:write"] });
+    assert.equal((noPassword.json() as { code: string }).code, "step_up_required", noPassword.body);
+    for (const extra of [["orders:write"], "alerts:write", ["workspace:write"], ["admin"]]) {
+      stepUpLimiter.reset(ada.id);
+      const bad = await call(ada.cookie, "POST", "/api/auth/ai-connections",
+        { name: "x", access: "look", extra, credential: { password: USER_PASSWORD } });
+      assert.equal(bad.statusCode, 400, `${JSON.stringify(extra)}: ${bad.body}`);
+    }
+    stepUpLimiter.reset(ada.id);
+    const made = await call(ada.cookie, "POST", "/api/auth/ai-connections",
+      { name: "Research", access: "look", extra: ["research:run"], credential: { password: USER_PASSWORD } });
+    assert.equal(made.statusCode, 201, made.body);
+    const { token, connection } = made.json() as { token: string; connection: { id: string; scopes: string[] } };
+    assert.deepEqual(connection.scopes, ["market:read", "workspace:read", "scripts:read", "research:read", "research:run"],
+      "running research brings reading its results, and nothing else");
+    assert.equal((await bearer(token, "GET", "/api/optimizer/runs")).statusCode, 200);
+    assert.equal((await bearer(token, "POST", "/api/watchlists", { name: "no" })).statusCode, 403);
+    assert.equal((await bearer(token, "PUT", "/api/chart-state/panes/p1", { pine: [], baseVersion: 0 })).statusCode, 403);
+    assert.equal((await call(ada.cookie, "DELETE", `/api/auth/ai-connections/${connection.id}`)).statusCode, 200);
+    // The table itself refuses a scope outside the list (migration 067's CHECK).
+    await assert.rejects(query("UPDATE ai_tokens SET scopes = array_append(scopes, 'orders:write') WHERE id = $1", [adaEdit.id]));
   });
 
   await t.test("promotion and demotion end the account's tokens; a promoted admin's new token is still deny-by-default", async () => {
