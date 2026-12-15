@@ -17,7 +17,7 @@ import {
 } from "@/lib/chartSeries";
 import type { Trade } from "@/lib/types";
 import { resolutionMs, type Resolution } from "@/lib/resolution";
-import { legacyBinanceSpotTicker } from "@/lib/instrument";
+import { isCanonicalInstrumentId, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { isAbortError } from "@/lib/requestGuard";
 import { datasetKey } from "@/lib/liveDataset";
 
@@ -110,8 +110,45 @@ export function pineRunStatus(error: string | null | undefined): string | null {
   if (!error) return null;
   const line = /^line (\d+):/.exec(error);
   if (line) return `Script error on line ${line[1]} — open it in the Pine editor`;
-  if (/Binance Spot candle store/.test(error)) return "Not available for this instrument";
+  // PINE-MKT: the server's own plain sentence (`STRATEGY_BINANCE_SPOT_ONLY`).
+  if (/^Strategy tests run on Binance Spot pairs/.test(error)) return "Strategy tests run on Binance Spot pairs";
+  // The market registry's reasons (X-08), said as what they mean for the study.
+  if (/^Needs your connection/.test(error)) return "Needs your connection to this market";
+  if (/not available from this location|\b451\b/i.test(error)) return "Market data is not available from this location";
+  if (error === PINE_NOT_ADDRESSABLE) return "Not available for this instrument";
   return "Could not run on this chart";
+}
+
+/**
+ * What the Pine editor's console says when a run failed: the legend's words as
+ * a sentence, with what happened to the user's action. The raw cause never.
+ */
+export function pineRunFault(error: string): string {
+  const status = pineRunStatus(error);
+  if (/^Strategy tests run on Binance Spot pairs/.test(error)) {
+    return "Strategy tests run on Binance Spot pairs; indicators work on this chart. Nothing was added to the chart.";
+  }
+  if (status && status !== "Could not run on this chart" && !status.startsWith("Script error")) {
+    return `${status}. Nothing was added to the chart.`;
+  }
+  return "The script could not be run against this symbol and interval. Nothing was added to the chart.";
+}
+
+/** Why a run was not even attempted: the chart's id is neither a ticker nor a canonical instrument. */
+export const PINE_NOT_ADDRESSABLE = "The Pine engine cannot address this instrument.";
+
+/**
+ * What `/api/pine/run` is sent for the chart's instrument (PINE-MKT).
+ *
+ * A Binance Spot pair goes as its ticker — the Binance candle-store path,
+ * unchanged. Any other canonical id goes as itself: the server reads the bars
+ * the chart draws for it (`readCanonicalBars`). Null only for an id that is
+ * neither, which is refused with `PINE_NOT_ADDRESSABLE` instead of sent.
+ */
+export function pineRunSymbol(raw: string): string | null {
+  const ticker = legacyBinanceSpotTicker(raw);
+  if (ticker !== null) return ticker;
+  return isCanonicalInstrumentId(raw) ? String(raw).trim() : null;
 }
 
 /** What survives a reload — run output is always recomputed. */
@@ -497,22 +534,18 @@ export async function runIndicator(
   signal?: AbortSignal,
 ): Promise<AppliedIndicator> {
   /*
-   * `/api/pine/run` is a TICKER contract; `ctx.symbol` is the pane's CANONICAL
-   * id. The editor's own run path was reduced at this boundary and this one —
-   * the path that keeps an APPLIED study live on every chart context change —
-   * was not, so a Pine indicator added to the chart 400'd on every re-run and
-   * rendered nothing. Live acceptance caught it: `Add to chart` succeeded and a
-   * second request went out carrying `instrument:v1:…`.
-   *
-   * Refused with a reason rather than sent to fail when the instrument is not
-   * in the engine's store, which is the same answer the editor gives.
+   * `ctx.symbol` is the pane's CANONICAL id. A Binance Spot pair is reduced to
+   * the ticker the Binance store path takes (an unreduced id once 400'd every
+   * re-run of an applied study); any other market is sent as its canonical id
+   * and runs on the chart's own bars (PINE-MKT). The editor reduces the same
+   * way (`pineRunSymbol`).
    */
-  const runSymbol = legacyBinanceSpotTicker(ctx.symbol);
+  const runSymbol = pineRunSymbol(ctx.symbol);
   if (runSymbol === null) {
     return {
       ...ind,
       loading: false,
-      error: "The Pine engine reads the Binance Spot candle store; this instrument is not in it.",
+      error: PINE_NOT_ADDRESSABLE,
       overlays: [], decorations: [], barColors: [], markers: [], drawings: NO_DRAWINGS, trades: [],
     };
   }
