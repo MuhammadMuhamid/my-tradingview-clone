@@ -1266,6 +1266,22 @@ export class PineInterpreter {
         return this.broker ? this.broker.equityAt(this.bars.close[this.i] ?? NaN) : NaN;
       case "strategy.netprofit":
         return this.broker ? this.broker.realizedNet : 0;
+      // Pine's default initial_capital is 1,000,000; a run's broker carries the real one.
+      case "strategy.initial_capital":
+        return this.broker ? this.broker.opts.initialCapital : 1_000_000;
+      case "strategy.wintrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) > 0).length;
+      case "strategy.losstrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) < 0).length;
+      case "strategy.eventrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) === 0).length;
+      case "strategy.grossprofit":
+        return this.closedLegs().reduce((sum, t) => sum + Math.max(0, t.pnl ?? 0), 0);
+      case "strategy.grossloss":
+        return this.closedLegs().reduce((sum, t) => sum + Math.max(0, -(t.pnl ?? 0)), 0);
+      case "strategy.openprofit":
+        return this.broker && this.broker.positionQty > 0
+          ? (this.bars.close[this.i]! - this.broker.avgPrice) * this.broker.positionQty : 0;
+      // Sizing / commission / OCA enums are read as plain names, like other enums.
+      case "strategy.cash": case "strategy.fixed": case "strategy.percent_of_equity":
+        return path.slice(9);
       // `ta.tr` is a series, not a call. Pine reference: "Same as
       // ta.tr(false)" — na on a bar with no previous close (only `ta.atr`
       // uses the high−low fallback, via tr(true)).
@@ -1302,7 +1318,7 @@ export class PineInterpreter {
       case "barstate.ishistory": return true;
       // Style/position enums are accepted and passed through as plain strings.
       default:
-        if (/^(plot|hline|shape|location|size|display|scale|format|extend|line|label|text|position|alert|order|xloc|yloc|barmerge|currency|session|adjustment|math)\./.test(path)) {
+        if (/^(plot|hline|shape|location|size|display|scale|format|extend|line|label|text|position|alert|order|xloc|yloc|barmerge|currency|session|adjustment|math|strategy\.commission|strategy\.oca)\./.test(path)) {
           return path.split(".").slice(1).join(".");
         }
         void line;
@@ -1621,7 +1637,7 @@ export class PineInterpreter {
       // ── inputs ──
       case "input": case "input.int": case "input.float": case "input.bool":
       case "input.string": case "input.source": case "input.color": case "input.timeframe":
-      case "input.price": case "input.session": case "input.symbol":
+      case "input.price": case "input.session": case "input.symbol": case "input.time":
         return this.declareInput(path, e);
 
       case "time": {
@@ -2149,6 +2165,27 @@ export class PineInterpreter {
 
       // ── strategy ──
       case "strategy.entry": return this.strategyEntry(e);
+      case "strategy.closedtrades.entry_price": case "strategy.closedtrades.exit_price":
+      case "strategy.closedtrades.profit": case "strategy.closedtrades.size":
+      case "strategy.closedtrades.entry_bar_index": case "strategy.closedtrades.exit_bar_index":
+      case "strategy.closedtrades.entry_time": case "strategy.closedtrades.exit_time":
+      case "strategy.closedtrades.commission": {
+        // Index 0 is the first closed trade (Pine); out of range is na.
+        const n = Math.trunc(L(e.args[0]?.value));
+        const t = this.closedLegs()[n];
+        if (!t) return NaN;
+        switch (path.slice(22)) {
+          case "entry_price": return t.entryPrice;
+          case "exit_price": return t.exitPrice ?? NaN;
+          case "profit": return t.pnl ?? NaN;
+          case "size": return t.direction === "short" ? -t.qty : t.qty;
+          case "entry_bar_index": return t.entryBar;
+          case "exit_bar_index": return t.exitBar;
+          case "entry_time": return t.entryTime;
+          case "exit_time": return t.exitTime ?? NaN;
+          default: return t.commission;
+        }
+      }
       case "strategy.risk.allow_entry_in": {
         // Pine: entries in the disallowed direction only close the opposite
         // position. The broker here is long-only (short entries already only
@@ -2309,9 +2346,19 @@ export class PineInterpreter {
           }
           const series = this.htfValues.get(this.securityKey(e, want));
           if (!series) {
+            const fn = `request.${path.slice(8)}`;
+            let lower = false;
+            try { lower = wantItv !== null && resolutionMs(wantItv as Resolution) < resolutionMs(own); } catch { lower = false; }
+            if (lower || path === "request.security_lower_tf") {
+              throw new PineRuntimeError(
+                `${fn} asks for '${want}', a lower timeframe than the chart's '${own}'. This engine reads only the ` +
+                "chart's timeframe or higher — put the chart on that timeframe (or lower) to run this script",
+                line
+              );
+            }
             throw new PineRuntimeError(
-              `request.${path.slice(8)} for a different timeframe ('${want}' vs the chart's ` +
-              `'${own}') has no feed loaded — the caller must supply it in RunOptions.htf`,
+              `${fn} for timeframe '${want}' (the chart is '${own}'): no feed loaded — ` +
+              "the bars for that timeframe could not be read for this symbol",
               line
             );
           }
@@ -2519,6 +2566,11 @@ export class PineInterpreter {
       if (err instanceof FormatError) throw new PineRuntimeError(err.message, line);
       throw err;
     }
+  }
+
+  /** The broker's closed trade legs (none in an indicator or the declaration pass). */
+  private closedLegs(): Broker["closed"] {
+    return this.broker ? this.broker.closed : [];
   }
 
   /** One calendar field of UNIX ms `t` in timezone `tz` (Pine numbering for dayofweek). */
@@ -2783,7 +2835,9 @@ export class PineInterpreter {
     const kind: PineInputDef["type"] =
       suffix === "price" || suffix === "symbol" || suffix === "session"
         ? "string"
-        : (suffix as PineInputDef["type"]);
+        // input.time's value is a UNIX-ms timestamp; the editor edits it as a number.
+        : suffix === "time" ? "int"
+          : (suffix as PineInputDef["type"]);
     const title = toStr(this.argVal(titleE ?? named.get("title"), ""));
     const key = this.declName ?? (title || `input_${e.id}`);
 
