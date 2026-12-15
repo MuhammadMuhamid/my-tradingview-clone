@@ -2361,7 +2361,16 @@ export interface ResearchRecipeRun {
   startedAt: string | null; endedAt: string | null; stopReason: string | null; symbolCount: number | null;
 }
 
+/** Can this server download Binance prices right now (backend `data/marketDataReach.ts`). */
+export interface MarketDataReach {
+  provider: "binance-spot"; label: string; host: string;
+  state: "reachable" | "refused_here" | "unreachable";
+  sentence: string | null; detail: string | null; checkedAt: string;
+}
+
 export const researchApi = {
+  /** Read by the Backtest and Optimize forms; reachable by an ordinary account. */
+  marketDataSource: () => req<MarketDataReach>("/api/optimizer/runs/data-source"),
   cancelBacktest: (id: string) =>
     req<Backtest & JobFields>(`/api/backtests/${id}/cancel`, { method: "POST", body: "{}" }),
   cancelStressRun: (id: string) =>

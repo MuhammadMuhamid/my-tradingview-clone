@@ -353,4 +353,26 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     assert.match(detail.dataset.warning, /not all tested on the same candles/);
     fingerprintOf = () => "same-candles";
   });
+
+  await t.test("a search whose only combination was interrupted by a restart says Interrupted, not 'failed'", async () => {
+    const { rows: [carol] } = await pool.query<{ id: string }>(
+      "INSERT INTO users (display_name, role) VALUES ('Carol', 'user') RETURNING id");
+    const C = carol!.id;
+    const created = await post("/api/optimizer/runs", request({ varied: [{ key: "rrRatio", values: [2] }] }), C);
+    assert.equal(created.statusCode, 201, created.body);
+    const id = created.json().run.id;
+    const claimed = await (await import("../src/repositories/backtests")).claimNextQueued();
+    assert.ok(claimed);
+    await pool.query("UPDATE backtests SET heartbeat_at = now() - interval '1 minute' WHERE id = $1", [claimed!.id]);
+    assert.deepEqual(await worker.sweepAtStartup(), [claimed!.id]);
+    const detail = await get(`/api/optimizer/runs/${id}`, C);
+    assert.equal(detail.run.status, "error");
+    assert.match(detail.run.error, /^Interrupted: the server or its worker stopped before any setting finished/);
+    assert.equal(detail.progress.interrupted, 1);
+    assert.equal(detail.progress.failed, 0, "an interruption is not counted as a failure");
+    // The account can start again: the interrupted search no longer holds its one running slot.
+    const again = await post("/api/optimizer/runs", request({ varied: [{ key: "rrRatio", values: [2] }] }), C);
+    assert.equal(again.statusCode, 201, again.body);
+    await drain();
+  });
 });

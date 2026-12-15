@@ -270,3 +270,222 @@ test("an ordinary account gets Optimize only: its own searches, no admin tabs, l
   assert.equal(screen.queryByRole("link", { name: /^Backtest settings/ }), null);
   assertPresent(screen.queryByText("Searches (Find better settings)"), "the account's own searches are listed");
 });
+
+// ── RES-01 review: isolation, cancel, interruption, cap, determinism, separation, presets, data source ──
+
+function asOrdinaryUser(): void {
+  server.routes.set("GET /api/auth/me", () => ({
+    authenticated: true, authEnabled: true,
+    user: { id: "44444444-4444-4444-8444-444444444444", email: "v@example.test", displayName: "V", avatarUrl: null,
+      role: "user", onboarded: true, hasPassword: true, passwordManagedByServer: false, googleLinked: false,
+      createdAt: "2026-10-16T00:00:00.000Z" },
+    providers: { google: false, signups: true },
+  }));
+  server.routes.set("GET /api/optimizer/runs/strategies", () => ({ strategies: [{ id: 1, key: "ma_rr_v9", name: "MA + R:R v9" }] }));
+}
+
+const notFound = () => new Response(JSON.stringify({ error: "optimization run not found" }), {
+  status: 404, headers: { "content-type": "application/json" } });
+
+function runningRun(over: Record<string, unknown> = {}) {
+  const base = finishedRun("score");
+  return {
+    ...base,
+    run: { ...base.run, status: "running", finishedAt: null, ...over },
+    progress: { total: 2, done: 1, failed: 0, cancelled: 0, interrupted: 0, running: 1, waiting: 0, finished: 1 },
+  };
+}
+
+test("isolation: another account's search opens as not found, with none of its contents", async () => {
+  serve();
+  asOrdinaryUser();
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, notFound);
+  window.history.replaceState(null, "", `/research?run=${RUN_ID}`);
+  await mount();
+  await settle(6);
+  assert.equal(screen.queryByRole("table", { name: "Tested settings, ranked" }), null, "no results table");
+  assert.match(text(), /Could not read the search\./);
+  assert.doesNotMatch(text(), /rrRatio 2|abcdef012345|c0ffee/, "nothing of the other account's run is shown");
+  assertPresent(screen.queryByRole("button", { name: /^Test \d+ settings?$|^Test settings$/ }), "the account can still start its own");
+});
+
+test("cancel: Cancel asks the server, and the search then reads Cancelled with finished settings kept", async () => {
+  serve();
+  let cancelled = false;
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => (cancelled
+    ? { ...finishedRun("score"), run: { ...finishedRun("score").run, status: "cancelled" },
+      progress: { total: 2, done: 1, failed: 0, cancelled: 1, interrupted: 0, running: 0, waiting: 0, finished: 2 } }
+    : runningRun()));
+  server.routes.set(`POST /api/optimizer/runs/${RUN_ID}/cancel`, () => {
+    cancelled = true;
+    const c = finishedRun("score");
+    return { run: { ...c.run, status: "cancelled" }, progress: c.progress, stopping: 1 };
+  });
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  await settle(4);
+  assert.match(document.querySelector("[data-optimize-progress]")?.textContent ?? "", /Tested 1 of 2 settings/);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel this search" }));
+  await settle(6);
+  assert.ok(cancelled, "the cancel reached the server");
+  assert.equal(server.callsTo(`/api/optimizer/runs/${RUN_ID}/cancel`).length, 1);
+  assert.match(text(), /Cancelled\. The settings that finished are kept and ranked below; the rest were not tested\./);
+  assert.match(document.querySelector("[data-optimize-progress]")?.textContent ?? "", /1 cancelled/);
+  assert.equal(screen.queryByRole("button", { name: "Cancel this search" }), null, "nothing left to cancel");
+});
+
+test("interruption: a search stopped by a restart says Interrupted in words and is not counted as failed", async () => {
+  serve();
+  const base = finishedRun("score");
+  const INTERRUPTED = "Interrupted: the server or its worker stopped before any setting finished, so there is nothing to rank. "
+    + "Nothing was saved. Start the search again with the same inputs.";
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => ({
+    ...base,
+    run: { ...base.run, status: "error", error: INTERRUPTED },
+    progress: { total: 2, done: 0, failed: 0, cancelled: 0, interrupted: 2, running: 0, waiting: 0, finished: 2 },
+    rows: base.rows.map((r) => ({ ...r, rank: null, score: null, unscored: "Interrupted before it finished.",
+      inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, later: { netPct: null, trades: null } })),
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  await settle(4);
+  const progress = document.querySelector("[data-optimize-progress]")?.textContent ?? "";
+  assert.match(progress, /Tested 2 of 2 settings · 2 interrupted/);
+  assert.doesNotMatch(progress, /failed/);
+  assert.match(text(), /Interrupted: the server or its worker stopped before any setting finished/);
+  assert.equal(screen.queryByRole("button", { name: "Cancel this search" }), null);
+});
+
+test("cap: a grid over the budget is sampled with its seed named, and a budget over 200 is refused before running", async () => {
+  serve();
+  server.routes.set("POST /api/optimizer/runs/preview", (body) => {
+    const b = body as { budget: number };
+    if (b.budget > 200) {
+      return new Response(JSON.stringify({ error: "The budget must be a whole number of settings from 1 to 200." }), {
+        status: 400, headers: { "content-type": "application/json" } });
+    }
+    return { gridSize: 400, total: b.budget, sampled: true, seed: 1, barsPerRun: 2160, budget: b.budget, maxBudget: 200,
+      objectiveText: "Overall score = in-sample net result % − worst drop %." };
+  });
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(4);
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Most settings to test" }), { target: { value: "200" } });
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  const review = () => document.querySelector("[data-optimize-review]")?.textContent ?? "";
+  assert.match(review(), /400 combinations are possible; 200 of them, chosen at random \(seed 1\), will be tested/);
+  assertPresent(screen.queryByRole("button", { name: "Test 200 settings" }), "the button names the capped count");
+
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Most settings to test" }), { target: { value: "500" } });
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  assert.match(review(), /The budget must be a whole number of settings from 1 to 200\./);
+  const start = screen.getByRole("button", { name: /^Test/ });
+  assert.equal((start as HTMLButtonElement).disabled, true, "nothing can start over the cap");
+  assert.equal(server.callsTo("/api/optimizer/runs").filter((c) => c.method === "POST" && c.path === "/api/optimizer/runs").length, 0);
+});
+
+test("determinism: a sampled search shows its seed and the digests that identify its inputs", async () => {
+  serve();
+  const base = finishedRun("score");
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => ({
+    ...base, run: { ...base.run, sampled: true, seed: 1, gridSize: 400 },
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  await settle(4);
+  const inputs = document.querySelector("[data-optimize-inputs]")?.textContent ?? "";
+  assert.match(inputs, /settings abcdef012345 · candles c0ffee012345 \(same for all 1 tested\) · sample seed 1\./);
+  assert.match(text(), /a random sample of 400 possible/);
+});
+
+test("separation: rows keep the in-sample order; a better later part does not move a row up", async () => {
+  serve();
+  const base = finishedRun("netPct");
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => ({
+    ...base,
+    rows: [
+      { ...base.rows[0]!, rank: 1, settings: { rrRatio: 2 }, inSample: { netPct: 4, worstDropPct: 1, trades: 40, profitFactor: 1.3 },
+        later: { netPct: -1, trades: 18 }, score: 4, heldUp: "no" },
+      { ...base.rows[0]!, backtestId: "b1b1b1b1-0000-4000-8000-000000000003", rank: 2, settings: { rrRatio: 1 },
+        inSample: { netPct: 2, worstDropPct: 1, trades: 40, profitFactor: 1.1 }, later: { netPct: 9, trades: 20 }, score: 2, heldUp: "yes" },
+    ],
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  await settle(4);
+  const table = screen.getByRole("table", { name: "Tested settings, ranked" });
+  const body = [...table.querySelectorAll("tbody tr")].map((r) => (r.textContent ?? "").replace(/\s+/g, " "));
+  assert.match(body[0]!, /^1rrRatio 2\+4\.0 %/, "rank 1 is the better in-sample row");
+  assert.match(body[0]!, /-1\.0 %/);
+  assert.match(body[1]!, /^2rrRatio 1\+2\.0 %.*\+9\.0 %/, "its better later part leaves it second");
+  assert.match(table.textContent ?? "", /Out-of-sample \(not used to rank\)/);
+});
+
+test("recipes are presets: Use in the form fills market, timeframe, dates and costs; nothing starts", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => ({ controller: "http://127.0.0.1:8765", strategies: [
+    { key: "ma_rr_v9", name: "MA + R:R v9", recipes: [{
+      treeId: "ma_rr_v9_1h", strategy: "ma_rr_v9", timeframe: "1h", label: "MA 1h lean", status: "current", note: null,
+      symbols: ["BTCUSDT", "SOLUSDT"], dates: { start: "2024-01-01", split: "2024-07-01", end: "now" },
+      costs: { initialCapital: 5000, commissionPct: 0.075, slippageTicks: 1 },
+      effort: { quick: 50, standard: 200, thorough: 1000 }, budgetUnit: "settings tested per symbol", earlierSettings: null,
+    }] },
+  ] }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(4);
+  const details = screen.getByText("Advanced research recipes").closest("details")!;
+  details.open = true;
+  fireEvent(details, new window.Event("toggle"));
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Use the recipe MA 1h lean in the form above" }));
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  assert.equal((screen.getByRole("combobox", { name: "Market to optimize on" }) as HTMLSelectElement).value, "BTCUSDT",
+    "the recipe's first symbol, not the form's SOLUSDT default");
+  assert.equal((screen.getByRole("combobox", { name: "Timeframe to optimize on" }) as HTMLSelectElement).value, "1h");
+  assert.equal((screen.getByLabelText("Search from") as HTMLInputElement).value, "2024-01-01");
+  assert.match(document.querySelector("[data-recipe-filled]")?.textContent ?? "", /^Filled from the recipe "MA 1h lean": BTC/);
+  const sent = server.callsTo("/api/optimizer/runs/preview").at(-1)!.body as Record<string, unknown>;
+  assert.equal(sent.symbol, "BTCUSDT");
+  assert.equal(sent.initialCapital, 5000);
+  assert.equal(sent.commissionPct, 0.075);
+  assert.equal(sent.slippageTicks, 1);
+  assert.match(String(sent.startTime), /^2024-01-01/);
+  assert.equal(server.callsTo("/api/optimizer/runs").filter((c) => c.method === "POST" && c.path === "/api/optimizer/runs").length, 0, "a preset does not start a search");
+  assert.equal(server.callsTo("/api/research/optimize/runs").filter((c) => c.method === "POST" && c.path === "/api/research/optimize/runs").length, 0);
+});
+
+test("market data: a server Binance refuses (HTTP 451) says so on Backtest and Optimize before anything runs", async () => {
+  serve();
+  const SENTENCE = "Binance refuses market-data requests from this server's location, so Binance prices cannot be downloaded here. "
+    + "A backtest or search over dates this server has not already stored will fail.";
+  server.routes.set("GET /api/optimizer/runs/data-source", () => ({
+    provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here", sentence: SENTENCE,
+    detail: "api.binance.com answered HTTP 451 (restricted location).", checkedAt: "2026-12-14T10:00:00Z",
+  }));
+  await mount();
+  const notice = assertPresent(document.querySelector("[data-market-data-notice]"), "the Backtest form says it up front");
+  assert.equal(notice.textContent, SENTENCE);
+  assert.doesNotMatch(notice.textContent ?? "", /451/, "the provider's status stays in the tooltip");
+  assert.match(notice.getAttribute("title") ?? "", /HTTP 451/);
+  const symbol = screen.getAllByRole("combobox").find((c) => [...(c as HTMLSelectElement).options].some((o) => o.value === "SOLUSDT"));
+  assert.ok(symbol, "Binance markets stay selectable");
+
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(4);
+  assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
+});
+
+test("market data: a server that reaches Binance shows no notice", async () => {
+  serve();
+  server.routes.set("GET /api/optimizer/runs/data-source", () => ({
+    provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "reachable", sentence: null, detail: null,
+    checkedAt: "2026-12-14T10:00:00Z",
+  }));
+  await mount();
+  assert.equal(document.querySelector("[data-market-data-notice]"), null);
+});

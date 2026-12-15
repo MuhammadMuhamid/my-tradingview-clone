@@ -27,6 +27,7 @@ import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaFie
 import { displayTicker } from "@/lib/instrument";
 import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
+import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -145,6 +146,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const [detail, setDetail] = useState<OptimizationDetail | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** The sentence after a recipe filled the form: what it set, and what it did not. */
+  const [filledFrom, setFilledFrom] = useState<string | null>(null);
 
   const fields = useMemo(() => fieldsOf(strategyKey), [strategyKey]);
   const strategyName = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
@@ -223,6 +226,29 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     } finally { setBusy(false); }
   };
 
+  /**
+   * A recipe as a preset: its market, timeframe, dates and costs fill this
+   * form; the settings to try stay the reader's. Nothing starts until they
+   * press Test, after the count is shown like any other search.
+   */
+  const applyRecipe = (r: ResearchRecipe, picked: readonly string[]) => {
+    const listed = (s: string) => symbols.length === 0 || symbols.some((x) => x.symbol === s);
+    const sym = [...picked, ...r.symbols].find(listed) ?? null;
+    if (sym) setSymbol(sym);
+    const tf = (INTERVAL_VALUES as readonly string[]).includes(r.timeframe) ? (r.timeframe as Interval) : null;
+    if (tf) setTimeframe(tf);
+    const day = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+    const from = day(r.dates.start);
+    if (from) setStart(from);
+    setEnd(day(r.dates.end) ?? isoDaysAgo(0));
+    if (r.costs.initialCapital != null) setCapital(r.costs.initialCapital);
+    if (r.costs.commissionPct != null) setCommissionPct(r.costs.commissionPct);
+    if (r.costs.slippageTicks != null) setSlippageTicks(r.costs.slippageTicks);
+    setFilledFrom(`Filled from the recipe "${r.label}": ${sym ? displayTicker(sym) : "market unchanged"}`
+      + `${tf ? ` ${tf}` : ""}, its dates and its costs. The settings to try are still yours, and the `
+      + "in-sample / later split is this form's own, shown below.");
+  };
+
   const cancel = async () => {
     if (!runId) return;
     try {
@@ -267,6 +293,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <TextInput type="date" aria-label="Search to" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
           </div>
+          <MarketDataNotice />
+          {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
           <div>
             <p className="mb-2 text-sm font-medium text-ink">Settings to try</p>
@@ -384,7 +412,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       {detail && <SearchResult detail={detail} admin={admin}
         strategyName={strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
-      {admin && <RecipeSection strategyKey={strategyKey} />}
+      {admin && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe} />}
     </div>
   );
 }
@@ -512,7 +540,11 @@ function minutesSince(iso: string | null): number | null {
   return iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : null;
 }
 
-export function RecipeSection({ strategyKey }: { strategyKey: string }) {
+export function RecipeSection({ strategyKey, onUse }: {
+  strategyKey: string;
+  /** Fill the "Find better settings" form from this recipe (a preset; nothing runs). */
+  onUse?: (recipe: ResearchRecipe, picked: readonly string[]) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<{ strategies: ResearchRecipeStrategy[] } | { unavailable: string } | null>(null);
   const [treeId, setTreeId] = useState("");
@@ -626,6 +658,10 @@ export function RecipeSection({ strategyKey }: { strategyKey: string }) {
                 {err && <Notice tone="error" role="alert">{err}</Notice>}
                 <div className="flex flex-wrap items-center gap-3">
                   <Button onClick={() => void start()} disabled={picked.length === 0 || live}>Run recipe</Button>
+                  {onUse && (
+                    <Button variant="ghost" label={`Use the recipe ${recipe.label} in the form above`}
+                      onClick={() => onUse(recipe, picked)}>Use in the form above</Button>
+                  )}
                   <Link className="text-accent underline-offset-2 hover:underline" href={`/research?tab=results&tree=${encodeURIComponent(recipe.treeId)}`}>
                     This recipe&rsquo;s leaderboard →
                   </Link>

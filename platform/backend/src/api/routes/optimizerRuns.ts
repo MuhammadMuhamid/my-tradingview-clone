@@ -2,6 +2,7 @@
  * Research → Optimize: "Find better settings" on the native engine.
  *
  *   GET  /api/optimizer/runs/strategies  the strategies a search can run (id, key, name)
+ *   GET  /api/optimizer/runs/data-source can this server download the prices (Binance) right now
  *   POST /api/optimizer/runs/preview   exact count of what a request would test
  *   POST /api/optimizer/runs           queue it (parent + one backtest per combination)
  *   GET  /api/optimizer/runs           this account's recent runs with progress
@@ -32,6 +33,7 @@ import { userIdOf } from "../../security/requestUser";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
 import { requestCancel, sweepStaleRuns } from "../../engine/worker";
+import { marketDataReach } from "../../data/marketDataReach";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
 import type { BacktestMetrics } from "../../types/backtest";
@@ -227,9 +229,23 @@ async function settle(run: DbRun, kids: readonly DbChild[]): Promise<DbRun> {
   const { rows } = await query<DbRun>(
     `UPDATE optimization_runs SET status = $2, error = $3, finished_at = now()
       WHERE id = $1 AND status = 'running' RETURNING *`,
-    [run.id, anyDone ? "done" : "error", anyDone ? null : "No combination finished, so there is nothing to rank."],
+    [run.id, anyDone ? "done" : "error", anyDone ? null : noResultReason(kids)],
   );
   return rows[0] ?? run;
+}
+
+/**
+ * Why a search that ranked nothing ended, in words. Combinations that were
+ * interrupted (the server or its worker stopped) are not "failed": saying the
+ * engine could not run them would send the reader to the wrong cause.
+ */
+export function noResultReason(kids: readonly { status: string; end_reason: string | null }[]): string {
+  const interrupted = kids.filter((c) => c.end_reason === "interrupted").length;
+  if (interrupted > 0 && kids.every((c) => c.end_reason === "interrupted" || c.end_reason === "cancelled")) {
+    return "Interrupted: the server or its worker stopped before any setting finished, so there is nothing to rank. "
+      + "Nothing was saved. Start the search again with the same inputs.";
+  }
+  return "No combination finished, so there is nothing to rank.";
 }
 
 // ── ownership ───────────────────────────────────────────────────────────────
@@ -250,6 +266,13 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
       .filter((s) => engineDefaultParams(s.key) !== null)
       .map((s) => ({ id: s.id, key: s.key, name: s.name })),
   }));
+
+  /**
+   * Whether the native engine's price source answers this server. Here, not
+   * under `/api/backtests`, because an ordinary account reaches this prefix;
+   * the Backtest form (administrator) reads it too. Nothing in it is private.
+   */
+  app.get("/api/optimizer/runs/data-source", async () => marketDataReach());
 
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
     const checked = await validate((req.body ?? {}) as Body);
