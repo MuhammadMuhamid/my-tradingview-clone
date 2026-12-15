@@ -12,7 +12,7 @@
 
 export type ToolErrorCode =
   | "INVALID_INPUT" | "NOT_FOUND" | "PERMISSION_DENIED" | "UNSUPPORTED_CAPABILITY"
-  | "STALE_REVISION" | "SERVICE_UNAVAILABLE";
+  | "STALE_REVISION" | "SERVICE_UNAVAILABLE" | "CONFLICT" | "QUOTA_EXCEEDED";
 
 /** A failure the model can act on: a code, a plain message, what to do next. */
 export class ToolError extends Error {
@@ -27,7 +27,8 @@ export class ToolError extends Error {
 
 export interface ApiResponse<T> { status: number; body: T; headers: Headers }
 
-export type PlatformApi = <T = unknown>(method: "GET" | "POST" | "PUT", path: string,
+export type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type PlatformApi = <T = unknown>(method: ApiMethod, path: string,
   body?: unknown, options?: { allow?: number[] }) => Promise<ApiResponse<T>>;
 
 /** The Platform's own refusal text, short and from this codebase (never a stack). */
@@ -69,7 +70,7 @@ const TIMEOUT_MS = 20_000;
 export function platformApi(baseUrl: string, token: string,
   fetchImpl: typeof fetch = fetch): PlatformApi {
   const base = baseUrl.replace(/\/+$/, "");
-  return async <T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, options: { allow?: number[] } = {}) => {
+  return async <T>(method: ApiMethod, path: string, body?: unknown, options: { allow?: number[] } = {}) => {
     let res: Response;
     try {
       res = await fetchImpl(`${base}${path}`, {
