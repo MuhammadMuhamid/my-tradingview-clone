@@ -30,7 +30,7 @@ import type { ProviderRegistry } from "../../market/registry";
 import { providerRegistry } from "../../market/providers";
 import { checkBacktestMarket, spotFeedsProblem } from "../backtestMarket";
 import { researchMarkets } from "../researchMarkets";
-import type { ResolvedSpotMarket } from "../../engine/marketSource";
+import { SEARCH_WARMUP_MARGIN_FRACTION, searchWarmupFloors, type ResolvedSpotMarket } from "../../engine/marketSource";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../engine/holdout";
 import { userIdOf } from "../../security/requestUser";
 import { ownedBy } from "../optimizationOwnership";
@@ -66,6 +66,11 @@ interface Validated {
   strategyId: number; strategyKey: string; symbol: string; timeframe: Interval;
   /** RESBT-01: the provider the search reads, and the non-Binance market when it is one. */
   providerId: string; spot: ResolvedSpotMarket | null;
+  /**
+   * Review F1: on a venue that keeps only recent history, the warm-up start
+   * per interval that every combination loads, fixed now. Empty otherwise.
+   */
+  warmupFloorMs: Record<string, number>;
   startMs: number; endMs: number; requestedEndMs: number; baseParams: StrategyParams; varied: VariedParam[];
   budget: number; objective: Objective; plan: Plan;
   initialCapital: number; commissionPct: number; slippageTicks: number; holdoutFraction: number;
@@ -99,6 +104,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   const market = await checkBacktestMarket(registry, {
     symbol: body.symbol, timeframe, startMs, nowMs,
     commissionPct: body.commissionPct as number | undefined, binanceDefault: DEFAULT_COMMISSION_PCT,
+    marginFraction: SEARCH_WARMUP_MARGIN_FRACTION,
   });
   if (!market.ok) return bad(market.error, market.code);
   const symbol = market.symbol;
@@ -175,6 +181,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   let feedBarsPerRun = 0;
   let feedBarsTotal = 0;
   let feeds: FeedBarCost[] = [];
+  const spotIntervals = new Set<Interval>([timeframe]);
   for (const combination of plan.combinations) {
     const params = { ...baseParams, ...combination };
     const problem = paramsProblem(params) ?? sizingProblem(params, initialCapital, defaults);
@@ -183,8 +190,11 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
       // Every combination's feeds: a BTC filter or a timeframe the venue cannot build is refused before queueing.
       let needs: ReturnType<typeof feedNeeds> = null;
       try { needs = feedNeeds(strategy.key, params, timeframe); } catch { /* answered by the cost check below */ }
-      const feedProblem = needs ? spotFeedsProblem(registry, market.spot, timeframe, needs) : null;
+      // Review F2: every feed's history too, inside the search's warm-up margin.
+      const feedProblem = needs ? spotFeedsProblem(registry, market.spot, timeframe, needs,
+        { startMs, nowMs, marginFraction: SEARCH_WARMUP_MARGIN_FRACTION }) : null;
       if (feedProblem) return bad(feedProblem, 422);
+      for (const need of needs ?? []) spotIntervals.add(need.interval);
     }
     // Review F1: what the engine will load for THIS combination, every feed.
     let costs: FeedBarCost[];
@@ -214,6 +224,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
     value: {
       strategyId: strategy.id, strategyKey: strategy.key, symbol, timeframe, startMs, endMs, requestedEndMs,
       providerId: market.spot ? market.spot.providerId : "binance-spot", spot: market.spot,
+      warmupFloorMs: market.spot ? searchWarmupFloors(registry, market.spot, [...spotIntervals], nowMs) : {},
       baseParams, varied, budget, objective, plan, initialCapital,
       commissionPct: market.commissionPct,
       slippageTicks: (body.slippageTicks as number | undefined) ?? DEFAULT_SLIPPAGE_TICKS,
@@ -412,6 +423,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         requested: { startMs: v.startMs, endMs: v.requestedEndMs },
         startMs: v.startMs, endMs: v.endMs, holdoutFraction: v.holdoutFraction,
         inSample: split.inSample, outOfSample: { startMs: split.outOfSample.startMs, endMs: split.holdout.endMs },
+        ...(Object.keys(v.warmupFloorMs).length > 0 ? { warmupFloorMs: v.warmupFloorMs } : {}),
       },
       config: {
         strategyKey: v.strategyKey, baseParams: v.baseParams, varied: v.varied, objective: v.objective,

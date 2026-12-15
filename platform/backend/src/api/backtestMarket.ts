@@ -15,26 +15,34 @@
  */
 import * as symbols from "../repositories/symbols";
 import type { ProviderRegistry } from "../market/registry";
-import { INTERVAL_MS, type Interval } from "../types/market";
+import type { Interval } from "../types/market";
 import {
-  BacktestMarketError, classifyBacktestMarket, oldestReachableMs, resolveSpotMarket, spotFeedPlan, venueDefaultFee,
+  BacktestMarketError, classifyBacktestMarket, historyProblem, resolveSpotMarket, spotFeedPlan, venueDefaultFee,
   type ResolvedSpotMarket,
 } from "../engine/marketSource";
 
 /**
  * Why a canonical run's feeds cannot be read as asked, or null: a setting
  * names a second market (never substituted with the same venue's pair, never
- * read from Binance), or a timeframe the venue cannot build exactly.
+ * read from Binance), a timeframe the venue cannot build exactly, or (review
+ * F2) a feed — the chart's or any other a setting reads — whose history on a
+ * recent-window venue does not reach back to the run's start. `marginFraction`
+ * is the search's warm-up margin (`SEARCH_WARMUP_MARGIN_FRACTION`).
  */
 export function spotFeedsProblem(registry: ProviderRegistry, spot: ResolvedSpotMarket, timeframe: Interval,
-  feeds: readonly { symbol: string | null; interval: Interval }[]): string | null {
+  feeds: readonly { symbol: string | null; interval: Interval }[],
+  history?: { startMs: number; nowMs: number; marginFraction?: number }): string | null {
   const other = feeds.find((feed) => feed.symbol !== null);
   if (other) {
     return `These settings also read ${other.symbol} on Binance (the BTC filter). `
       + `On ${spot.venueLabel} markets, turn the BTC filter off or run on a Binance pair.`;
   }
   try {
-    for (const interval of new Set([timeframe, ...feeds.map((feed) => feed.interval)])) spotFeedPlan(registry, spot, interval);
+    const intervals = [...new Set([timeframe, ...feeds.map((feed) => feed.interval)])];
+    for (const interval of intervals) spotFeedPlan(registry, spot, interval);
+    if (history) {
+      return historyProblem(registry, spot, timeframe, intervals, history.startMs, history.nowMs, history.marginFraction ?? 0);
+    }
   } catch (error) {
     if (error instanceof BacktestMarketError) return error.message;
     throw error;
@@ -57,6 +65,8 @@ export async function checkBacktestMarket(registry: ProviderRegistry, input: {
    * own market, a ticker for a second market a setting names (the BTC filter).
    */
   feeds?: readonly { symbol: string | null; interval: Interval }[]; nowMs?: number;
+  /** A search's warm-up margin inside a recent-history window; 0 for a single run. */
+  marginFraction?: number;
 }): Promise<MarketCheck> {
   if (typeof input.symbol !== "string" || !input.symbol.trim()) return { ok: false, code: 400, error: "Choose a market." };
   const classified = classifyBacktestMarket(input.symbol);
@@ -70,17 +80,10 @@ export async function checkBacktestMarket(registry: ProviderRegistry, input: {
   let spot: ResolvedSpotMarket;
   try {
     spot = await resolveSpotMarket(registry, market.canonicalId);
-    const problem = spotFeedsProblem(registry, spot, input.timeframe, input.feeds ?? []);
+    // Every feed's history, the chart's included: a recent-window venue cannot simulate dates before it.
+    const problem = spotFeedsProblem(registry, spot, input.timeframe, input.feeds ?? [], Number.isFinite(input.startMs)
+      ? { startMs: input.startMs, nowMs: input.nowMs ?? Date.now(), marginFraction: input.marginFraction } : undefined);
     if (problem) return { ok: false, code: 422, error: problem };
-    // A provider with a recent-history window cannot simulate dates before it.
-    const { provider, plan } = spotFeedPlan(registry, spot, input.timeframe);
-    const oldest = oldestReachableMs(provider.candles.pagination.maximumBars, INTERVAL_MS[plan.source], input.nowMs ?? Date.now());
-    if (oldest !== null && Math.ceil(oldest / plan.ms) * plan.ms > input.startMs) {
-      return { ok: false, code: 422, error: `${spot.providerLabel} serves only its most recent `
-        + `${provider.candles.pagination.maximumBars!.toLocaleString("en-US")} ${plan.source} bars `
-        + `(from ${new Date(Math.ceil(oldest / plan.ms) * plan.ms).toISOString().slice(0, 10)}). `
-        + "Choose a later start date or a longer timeframe." };
-    }
   } catch (error) {
     if (error instanceof BacktestMarketError) return { ok: false, code: error.statusCode, error: error.message };
     throw error;

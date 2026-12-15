@@ -35,6 +35,7 @@ async function prepare(): Promise<string | null> {
 const QUIET = { info: () => {}, error: () => {} };
 const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
 const OKX = "instrument:v1:OKX:spot:BTC:USDT:USDT:spot";
+const KRAKEN = "instrument:v1:KRAKEN:spot:XBT:USD:USD:spot";
 
 test("backtests and searches on Coinbase: queue, run, read back, refuse, cancel", async (t) => {
   const skip = await prepare();
@@ -67,13 +68,14 @@ test("backtests and searches on Coinbase: queue, run, read back, refuse, cancel"
   let hang: { started: () => void } | null = null;
   const makeRegistry = () => {
     const registry = new ProviderRegistry();
-    for (const id of ["coinbase-spot", "okx-spot"]) {
+    for (const id of ["coinbase-spot", "okx-spot", "kraken-spot"]) {
       const definition = OFFICIAL_SPOT_DEFINITIONS.find((d) => d.id === id)!;
-      const symbol = id === "coinbase-spot" ? "BTC-USD" : "BTC-USDT";
+      const symbol = id === "coinbase-spot" ? "BTC-USD" : id === "kraken-spot" ? "XBT/USD" : "BTC-USDT";
       registry.register(createOfficialSpotAdapter(definition, {
         list: async () => {
           lists.push(id);
-          return [{ symbol, base: "BTC", quote: symbol.split("-")[1]!, active: true, priceTick: 0.01, quantityLot: 0.00000001 }];
+          const [b, q] = symbol.split(/[-/]/);
+          return [{ symbol, base: b!, quote: q!, active: true, priceTick: 0.01, quantityLot: 0.00000001 }];
         },
         candles: async (providerSymbol, interval, startMs, endMs, signal) => {
           fetches.push({ providerId: id, interval, startMs });
@@ -222,9 +224,60 @@ test("backtests and searches on Coinbase: queue, run, read back, refuse, cancel"
     const refused = await researchMarkets(registry, reach("refused_here"));
     assert.equal(refused.defaultMarket?.symbol, COINBASE);
     assert.match(refused.defaultMarket!.reason, /Binance refuses .* Coinbase BTC\/USD is chosen instead/);
-    assert.deepEqual(refused.suggestions.map((s) => s.symbol), [COINBASE]);
+    assert.deepEqual(refused.suggestions.map((s) => s.symbol), [COINBASE, KRAKEN]);
     assert.equal(refused.fees.COINBASE!.takerPct, 0.6);
     const reachable = await researchMarkets(registry, reach("reachable"));
     assert.equal(reachable.defaultMarket, null);
+  });
+
+  /*
+   * Review F2: a strategy that reads bars finer than the chart (ma_rr_v9 at 1h
+   * reads 1m, 5m and 15m) was accepted on Kraken, whose 1m history is twelve
+   * hours, and then failed every run. Every feed's history is checked first.
+   */
+  await t.test("every feed the strategy reads is checked against the venue's history before queueing", async () => {
+    const hour = Math.floor(Date.now() / H) * H;
+    const recent = { timeframe: "1h", startTime: new Date(hour - 5 * 24 * H).toISOString(), endTime: new Date(hour - 24 * H).toISOString() };
+    const single = await post("/api/backtests", { strategyKey: "ma_rr_v9", symbol: KRAKEN, ...recent, params: { qty_cash: 100 } });
+    assert.equal(single.statusCode, 422, single.body);
+    assert.match(single.json().error, /reads 1m bars.*Kraken Spot keeps only its most recent 720 1m bars \(about 12 hours, from /);
+    const search = await post("/api/optimizer/runs/preview", { strategyKey: "ma_rr_v9", symbol: KRAKEN, ...recent,
+      baseParams: { qty_cash: 100, qty_pct_equity: 0 }, varied: [{ key: "rrRatio", values: [1, 2] }] }, USER);
+    assert.equal(search.statusCode, 422, search.body);
+    assert.match(search.json().error, /reads 1m bars/);
+    // A strategy whose feeds fit (msb_st: 1h and 4h) is still accepted.
+    const fits = await post("/api/optimizer/runs/preview", { strategyKey: "msb_st", symbol: KRAKEN, ...recent,
+      baseParams: { qty_cash: 100, qty_pct_equity: 0 }, varied: [{ key: "st_period", values: [10, 12] }] }, USER);
+    assert.equal(fits.statusCode, 200, fits.body);
+    const { rows } = await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests WHERE status = 'queued'");
+    assert.equal(rows[0]!.n, 0, "nothing was queued");
+  });
+
+  /*
+   * Review F1: on a venue that keeps only recent history, a combination run
+   * an hour later used to load a shorter warm-up than the first one while the
+   * search still called its dataset consistent. The warm-up start is fixed
+   * when the search is created, so every combination loads the same bars.
+   */
+  await t.test("a Kraken search loads the same warm-up in every combination, however late each runs", async () => {
+    const hour = Math.floor(Date.now() / H) * H;
+    const request = { strategyKey: "msb_st", symbol: KRAKEN, timeframe: "1h",
+      startTime: new Date(hour - 10 * 24 * H).toISOString(), endTime: new Date(hour - 24 * H).toISOString(),
+      baseParams: { qty_cash: 100, qty_pct_equity: 0 },
+      varied: [{ key: "st_period", values: [10, 12] }, { key: "st_mult", values: [3, 4] }], budget: 4, objective: { minTrades: 0 } };
+    const created = await post("/api/optimizer/runs", request, USER);
+    assert.equal(created.statusCode, 201, created.body);
+    const runId = created.json().run.id as string;
+    // Each combination runs one hour later than the one before.
+    let offset = 0;
+    let n = 0;
+    while (n < 10 && await worker.processNextBacktest(QUIET, (job, log, options) =>
+      executeBacktest(job, log, { ...options, registry, nowMs: Date.now() + (offset++) * H }), 25)) n += 1;
+    assert.equal(n, 4);
+    const { rows } = await query<{ status: string; error: string | null; feeds: unknown }>(
+      `SELECT status, error, result_provenance->'dataset'->'feeds' AS feeds FROM backtests
+        WHERE optimization_run_id = $1 ORDER BY optimization_ordinal`, [runId]);
+    assert.ok(rows.every((r) => r.status === "done"), JSON.stringify(rows.map((r) => r.error)));
+    for (const r of rows.slice(1)) assert.deepEqual(r.feeds, rows[0]!.feeds, "every combination loaded the same candles, warm-up included");
   });
 });

@@ -221,6 +221,8 @@ export interface SpotFeedSource {
   folded: boolean;
   /** Set when the provider's history limit shortened the warm-up before the start. */
   warmupShortened?: { requestedFromMs: number; loadedFromMs: number; reason: string };
+  /** Set when the venue's history begins inside the first bucket, which is then left out (review F3). */
+  droppedLeadingBucket?: { openTime: number; reason: string };
 }
 
 /**
@@ -249,6 +251,73 @@ export function oldestReachableMs(maximumBars: number | undefined, sourceMs: num
   return Math.floor(nowMs / sourceMs) * sourceMs - (maximumBars - 1) * sourceMs;
 }
 
+/** "about 12 hours" / "about 30 days": how far back a recent-history window reaches. */
+function spanWords(ms: number): string {
+  const hours = Math.round(ms / 3_600_000);
+  return hours < 48 ? `about ${hours} hours` : `about ${Math.round(hours / 24)} days`;
+}
+
+/**
+ * Searches on a venue with a recent-history window fix their warm-up start
+ * this many source bars inside the window (a tenth of it), so combinations
+ * that run later in the search can still load exactly the same bars.
+ */
+export const SEARCH_WARMUP_MARGIN_FRACTION = 0.1;
+
+/**
+ * The earliest bar a run of `interval` may load at `nowMs`: the provider's
+ * recent-history window aligned to whole `interval` buckets, plus `margin`
+ * of the window for a search. Null when the provider pages back freely.
+ */
+export function historyFloorMs(registry: ProviderRegistry, market: Pick<ResolvedSpotMarket, "providerId" | "providerLabel">,
+  interval: Interval, nowMs: number, marginFraction = 0): number | null {
+  const { provider, plan } = spotFeedPlan(registry, market, interval);
+  const maximumBars = provider.candles.pagination.maximumBars;
+  const sourceMs = INTERVAL_MS[plan.source];
+  const oldest = oldestReachableMs(maximumBars, sourceMs, nowMs);
+  if (oldest === null) return null;
+  const margin = Math.ceil(maximumBars! * marginFraction) * sourceMs;
+  return Math.ceil((oldest + margin) / plan.ms) * plan.ms;
+}
+
+/**
+ * Review F2: why a run cannot read the history every one of its feeds needs,
+ * or null. Each feed (the chart's and every finer or coarser one a setting
+ * reads) is checked against its own provider window; the run's start must lie
+ * inside each of them.
+ */
+export function historyProblem(registry: ProviderRegistry, market: Pick<ResolvedSpotMarket, "providerId" | "providerLabel">,
+  timeframe: Interval, intervals: readonly Interval[], startMs: number, nowMs: number, marginFraction = 0): string | null {
+  for (const interval of [timeframe, ...intervals.filter((i) => i !== timeframe)]) {
+    const floor = historyFloorMs(registry, market, interval, nowMs, marginFraction);
+    if (floor === null || floor <= startMs) continue;
+    const { provider, plan } = spotFeedPlan(registry, market, interval);
+    const limit = provider.candles.pagination.maximumBars!;
+    const kept = `${market.providerLabel} keeps only its most recent ${limit.toLocaleString("en-US")} ${plan.source} bars `
+      + `(${spanWords(limit * INTERVAL_MS[plan.source])}, from ${new Date(floor).toISOString().slice(0, 16)} UTC)`;
+    return interval === timeframe
+      ? `${kept}, and this run starts ${new Date(startMs).toISOString().slice(0, 16)} UTC. Choose a later start date or a longer timeframe.`
+      : `This strategy reads ${interval} bars with these settings, and ${kept}. `
+        + `Choose a later start date, or settings that do not read ${interval} bars.`;
+  }
+  return null;
+}
+
+/**
+ * Review F1: the warm-up start every combination of a search loads, per
+ * interval, fixed when the search is created. Empty for a provider that pages
+ * back freely (its warm-up never moves).
+ */
+export function searchWarmupFloors(registry: ProviderRegistry, market: Pick<ResolvedSpotMarket, "providerId" | "providerLabel">,
+  intervals: readonly Interval[], nowMs: number): Record<string, number> {
+  const floors: Record<string, number> = {};
+  for (const interval of new Set(intervals)) {
+    const floor = historyFloorMs(registry, market, interval, nowMs, SEARCH_WARMUP_MARGIN_FRACTION);
+    if (floor !== null) floors[interval] = floor;
+  }
+  return floors;
+}
+
 /**
  * One feed of a canonical run: closed bars of `interval` over
  * [fromMs, endMs], read through `readCanonicalBars`.
@@ -268,6 +337,12 @@ export function oldestReachableMs(maximumBars: number | undefined, sourceMs: num
  */
 export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedSpotMarket, input: {
   interval: Interval; fromMs: number; startMs: number; endMs: number; nowMs?: number; signal?: AbortSignal;
+  /**
+   * A search combination's warm-up start, fixed when the search was created
+   * (`searchWarmupFloors`): loaded from no earlier than this, and refused if
+   * the venue no longer serves it, so every combination reads the same bars.
+   */
+  warmupFloorMs?: number;
 }): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
   const { interval, startMs, endMs, signal } = input;
   const nowMs = input.nowMs ?? Date.now();
@@ -279,7 +354,23 @@ export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedS
   let fromMs = Math.floor(input.fromMs / plan.ms) * plan.ms;
   let warmupShortened: SpotFeedSource["warmupShortened"];
   const oldest = oldestReachableMs(provider.candles.pagination.maximumBars, sourceMs, nowMs);
-  if (oldest !== null && fromMs < oldest) {
+  if (input.warmupFloorMs !== undefined) {
+    if (oldest !== null && input.warmupFloorMs < oldest) {
+      throw new BacktestMarketError(`This search fixed its warm-up to start at ${new Date(input.warmupFloorMs).toISOString().slice(0, 16)} UTC `
+        + `when it was created, and ${market.providerLabel} no longer serves ${native} bars that old, so this setting cannot `
+        + "run on the same history as the others. Start the search again.");
+    }
+    if (input.warmupFloorMs > startMs) {
+      throw new BacktestMarketError(`${market.providerLabel} cannot serve ${interval} bars from this run's start. Choose a later start date.`);
+    }
+    if (fromMs < input.warmupFloorMs) {
+      warmupShortened = { requestedFromMs: fromMs, loadedFromMs: input.warmupFloorMs,
+        reason: `${market.providerLabel} keeps only its most recent ${provider.candles.pagination.maximumBars} ${native} bars, `
+          + "so indicator warm-up before the start is shorter than the strategy asks for. Every setting of this search "
+          + "loads the same warm-up, fixed when the search was created." };
+      fromMs = input.warmupFloorMs;
+    }
+  } else if (oldest !== null && fromMs < oldest) {
     const reachable = Math.ceil(oldest / plan.ms) * plan.ms;
     const limit = provider.candles.pagination.maximumBars!;
     if (reachable > startMs) {
@@ -288,7 +379,8 @@ export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedS
         + `${new Date(startMs).toISOString().slice(0, 16)} UTC. Choose a later start date or a longer timeframe.`);
     }
     warmupShortened = { requestedFromMs: fromMs, loadedFromMs: reachable,
-      reason: `${market.providerLabel} serves only its most recent ${limit} ${native} bars, so indicator warm-up before the start is shorter than the strategy asks for.` };
+      reason: `${market.providerLabel} serves only its most recent ${limit} ${native} bars, so indicator warm-up before the start `
+        + "is shorter than the strategy asks for. A re-run later loads a different warm-up and may not reproduce this result." };
     fromMs = reachable;
   }
 
@@ -299,8 +391,34 @@ export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedS
     plan, sessionFold, source: native, startMs: fromMs, requestedStartMs: fromMs, endMs: horizon, signal,
   });
   const closed = completedAtOrBefore(rows, horizon) as (Candle & { complete?: boolean })[];
+  /*
+   * Review F3: at most ONE short bucket is left out — the first, and only when
+   * the venue's history for this market begins inside it: its source bars
+   * start after the bucket opens and run unbroken to the bucket's end, and
+   * nothing earlier was published in the window asked for. Any other short
+   * bucket is a gap and refused below. A drop is recorded on the result.
+   */
   let first = 0;
-  while (first < closed.length && closed[first]!.complete === false) first++;
+  let droppedLeadingBucket: SpotFeedSource["droppedLeadingBucket"];
+  const lead = closed[0];
+  if (lead && lead.complete === false && !plan.native) {
+    const nativePlan = providerResolutionPlan(native, provider.candles.resolutions)!;
+    const { rows: inside } = await readCanonicalBars(registry, {
+      canonicalId: market.canonicalId,
+      mapping: { providerId: market.providerId, providerSymbol: market.providerSymbol, instrument: market.instrument },
+      plan: nativePlan, sessionFold: false, source: native, startMs: lead.openTime, requestedStartMs: lead.openTime,
+      endMs: lead.openTime + plan.ms - 1, signal,
+    });
+    const lastOpen = lead.openTime + plan.ms - sourceMs;
+    const begins = inside.length > 0 && inside[0]!.openTime > lead.openTime && inside.at(-1)!.openTime === lastOpen
+      && inside.length === (lastOpen - inside[0]!.openTime) / sourceMs + 1;
+    if (begins) {
+      first = 1;
+      droppedLeadingBucket = { openTime: lead.openTime,
+        reason: `${market.venueLabel}'s history for ${market.providerSymbol} begins inside this ${interval} bar, `
+          + `at ${new Date(inside[0]!.openTime).toISOString().slice(0, 16)} UTC, so the bar is left out rather than built from part of its ${native} bars.` };
+    }
+  }
   const short = closed.slice(first).find((row) => row.complete === false);
   if (short) {
     throw new BacktestMarketError(`${label}: the bar at ${new Date(short.openTime).toISOString().slice(0, 16)} UTC `
@@ -313,6 +431,7 @@ export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedS
   }));
   return {
     candles,
-    source: { interval, native, folded: !plan.native, ...(warmupShortened ? { warmupShortened } : {}) },
+    source: { interval, native, folded: !plan.native, ...(warmupShortened ? { warmupShortened } : {}),
+      ...(droppedLeadingBucket ? { droppedLeadingBucket } : {}) },
   };
 }

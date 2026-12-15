@@ -266,7 +266,11 @@ function finestLoadedFeedBelow(
  * cancelled; `registry` is injectable so tests read recorded fixtures through
  * the real adapter, registry and candle cache.
  */
-export interface ExecuteOptions { signal?: AbortSignal; registry?: ProviderRegistry; nowMs?: number }
+export interface ExecuteOptions {
+  signal?: AbortSignal; registry?: ProviderRegistry; nowMs?: number;
+  /** A search combination's warm-up start per interval, fixed at search creation (review F1). */
+  warmupFloorMs?: Record<string, number>;
+}
 
 export async function executeBacktest(
   row: BacktestRow,
@@ -368,10 +372,12 @@ export async function executeBacktest(
       log(`reading ${spot.venueLabel} ${spot.providerSymbol} ${need.interval} through the canonical candle service`);
       const read = await readSpotFeed(registry, spot, {
         interval: need.interval, fromMs: from, startMs, endMs, signal: options.signal, nowMs: options.nowMs,
+        warmupFloorMs: options.warmupFloorMs?.[need.interval],
       });
       candles = read.candles;
       feedSources.push(read.source);
       if (read.source.warmupShortened) log(read.source.warmupShortened.reason);
+      if (read.source.droppedLeadingBucket) log(read.source.droppedLeadingBucket.reason);
       if (candles.length === 0) {
         throw new BacktestMarketError(`${spot.venueLabel} returned no ${need.interval} bars for ${spot.providerSymbol} in this range.`);
       }

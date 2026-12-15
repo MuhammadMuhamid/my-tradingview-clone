@@ -47,6 +47,8 @@ function recorded(symbol: string, interval: Interval, openTime: number): Candle 
 
 function fixtureDeps(fetches: Fetch[], options: {
   symbol?: string; missing?: readonly number[]; hangUntilAbort?: () => void; unavailable?: ProviderUnavailableError;
+  /** The venue's first published bar for this market (nothing before it). */
+  historyStart?: number;
 } = {}): OfficialSpotDependencies {
   const symbol = options.symbol ?? "BTC-USD";
   const [base, quote] = symbol.split(/[-/]/);
@@ -64,7 +66,7 @@ function fixtureDeps(fetches: Fetch[], options: {
       const step = INTERVAL_MS[interval];
       const rows: Candle[] = [];
       // Every bar that OPENS in the window, the forming one at endMs included, as a live venue answers.
-      for (let t = Math.max(BASE, Math.ceil(startMs / step) * step); t <= endMs; t += step) {
+      for (let t = Math.max(options.historyStart ?? BASE, Math.ceil(startMs / step) * step); t <= endMs; t += step) {
         if (!options.missing?.includes(t)) rows.push(recorded(providerSymbol, interval, t));
       }
       return rows;
@@ -187,7 +189,7 @@ test("Kraken: a start older than its 720-bar window is refused; a short warm-up 
   assert.equal(p.costs.fee.venueDefault.takerPct, 0.8);
   const chart = p.dataSource.feeds.find((f: { interval: string }) => f.interval === "1h");
   assert.ok(chart.warmupShortened, "the shortened warm-up is on the result");
-  assert.ok(fetches.every((f) => f.startMs >= nowMs - 720 * INTERVAL_MS[f.interval]),
+  assert.ok((fetches as Fetch[]).every((f) => f.startMs >= nowMs - 720 * INTERVAL_MS[f.interval]),
     `nothing older than Kraken serves was asked for: ${JSON.stringify(fetches)}`);
   // Kraken publishes 4h bars itself, so nothing is folded there.
   assert.deepEqual(p.dataSource.feeds.map((f: { interval: string; native: string }) => [f.interval, f.native]),
@@ -250,4 +252,64 @@ test("an aborted run stops its provider download", async (t) => {
   const registry = registryWith(fixtureDeps(fetches, { hangUntilAbort: () => setImmediate(() => controller.abort()) }));
   await assert.rejects(executeBacktest(row(), () => {}, { registry, signal: controller.signal }));
   assert.equal(fetches.length, 1, "one read started and was abandoned");
+});
+
+/*
+ * Review F3: every short 4h bucket at the front of the loaded window was
+ * dropped, silently — including one the venue left short by publishing no bar
+ * mid-bucket, which is a gap, not the start of its history.
+ */
+test("a short first bucket is a gap unless the venue's history begins inside it, and a drop is recorded", async (t) => {
+  strategyOnlyDatabase(t);
+  // The 4h feed's warm-up begins at BASE+1000h (500 4h bars before BASE+3000h); the 1h chart feed starts later.
+  const firstBucket = BASE + 1000 * H;
+  await assert.rejects(
+    executeBacktest(row(), () => {}, { registry: registryWith(fixtureDeps([], { missing: [firstBucket + H] })) }),
+    (error: Error) => error instanceof BacktestMarketError && /fewer 1h bars than it spans/.test(error.message),
+    "an hour missing inside the first bucket is a gap");
+
+  // History that begins two hours into the first bucket: that one bucket is dropped, and the result says so.
+  const out = await executeBacktest(row(), () => {},
+    { registry: registryWith(fixtureDeps([], { historyStart: firstBucket + 2 * H })) });
+  const feeds = (out.provenance as Record<string, any>).dataSource.feeds as Record<string, any>[];
+  const fourHour = feeds.find((f) => f.interval === "4h")!;
+  assert.equal(fourHour.droppedLeadingBucket?.openTime, firstBucket, JSON.stringify(fourHour));
+  assert.match(fourHour.droppedLeadingBucket.reason, /history .* begins inside/);
+  assert.equal((out.provenance as Record<string, any>).dataset.feeds[`${COINBASE} 4h`].firstOpenMs, firstBucket + 4 * H);
+
+  // Two short buckets at the front: only the first can be the start of history.
+  await assert.rejects(
+    executeBacktest(row(), () => {}, { registry: registryWith(fixtureDeps([],
+      { historyStart: firstBucket + 2 * H, missing: [firstBucket + 5 * H] })) }),
+    /fewer 1h bars than it spans/);
+});
+
+/*
+ * Review F1: a single run on a venue that keeps only recent history says
+ * that a later re-run will load a different warm-up.
+ */
+test("a shortened warm-up says a later re-run may not reproduce the result", async (t) => {
+  strategyOnlyDatabase(t);
+  const registry = registryWith(fixtureDeps([], { symbol: "BTC/USD" }), [kraken]);
+  const out = await executeBacktest(row({ symbol: KRAKEN, commissionPct: 0.8 }), () => {}, { registry, nowMs: BASE + 3300 * H });
+  const chart = (out.provenance as Record<string, any>).dataSource.feeds.find((f: { interval: string }) => f.interval === "1h");
+  assert.match(chart.warmupShortened.reason, /re-run later .* may not reproduce/);
+});
+
+test("a search combination whose fixed warm-up the venue no longer serves is refused, not run shorter", async (t) => {
+  strategyOnlyDatabase(t);
+  const registry = registryWith(fixtureDeps([], { symbol: "BTC/USD" }), [kraken]);
+  const created = BASE + 3300 * H;
+  const { searchWarmupFloors } = await import("../src/engine/marketSource");
+  const market = { providerId: "kraken-spot", providerLabel: "Kraken Spot" };
+  const floors = searchWarmupFloors(registry, market, ["1h", "4h"], created);
+  // Inside the window by a tenth of it: 72 1h bars after the oldest Kraken serves.
+  assert.equal(floors["1h"], created - 719 * H + 72 * H);
+  const ok = await executeBacktest(row({ symbol: KRAKEN, optimizationRunId: "r" }), () => {},
+    { registry, nowMs: created + 50 * H, warmupFloorMs: floors });
+  const feeds = (ok.provenance as Record<string, any>).dataset.feeds;
+  assert.equal(feeds[`${KRAKEN} 1h`].firstOpenMs, floors["1h"]);
+  await assert.rejects(
+    executeBacktest(row({ symbol: KRAKEN, optimizationRunId: "r" }), () => {}, { registry, nowMs: created + 100 * H, warmupFloorMs: floors }),
+    /fixed its warm-up .* no longer serves 1h bars that old/);
 });

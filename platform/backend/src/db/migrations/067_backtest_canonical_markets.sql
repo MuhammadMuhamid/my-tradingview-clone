@@ -1,4 +1,4 @@
--- RESBT-01: native backtests and settings searches on crypto spot markets
+-- RESBT-01 (067, renumbered from 068 at integration): native backtests and settings searches on crypto spot markets
 -- other than Binance (Coinbase, Kraken, ...), read through the canonical
 -- candle service.
 --

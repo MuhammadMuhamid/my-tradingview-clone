@@ -181,7 +181,8 @@ async function endCancelled(id: string): Promise<void> {
 }
 
 type Execute = (
-  job: BacktestRow, log: (msg: string) => void, options?: { signal?: AbortSignal },
+  job: BacktestRow, log: (msg: string) => void,
+  options?: { signal?: AbortSignal; warmupFloorMs?: Record<string, number> },
 ) => ReturnType<typeof executeBacktest>;
 
 export const ENGINE_CHANGED_MESSAGE =
@@ -193,20 +194,23 @@ export const ENGINE_CHANGED_MESSAGE =
  * search recorded at creation. A server updated mid-search would otherwise
  * rank rows from two engines together. True when the job was ended here.
  */
-async function refuseIfEngineChanged(job: BacktestRow): Promise<boolean> {
-  if (!job.optimizationRunId) return false;
-  const { rows } = await query<{ fingerprint: string | null }>(
-    "SELECT input_manifest->'engine'->>'fingerprint' AS fingerprint FROM optimization_runs WHERE id = $1",
+async function refuseIfEngineChanged(job: BacktestRow): Promise<{ refused: boolean; warmupFloorMs?: Record<string, number> }> {
+  if (!job.optimizationRunId) return { refused: false };
+  const { rows } = await query<{ fingerprint: string | null; floors: Record<string, number> | null }>(
+    `SELECT input_manifest->'engine'->>'fingerprint' AS fingerprint,
+            input_manifest->'dataset'->'warmupFloorMs' AS floors
+       FROM optimization_runs WHERE id = $1`,
     [job.optimizationRunId],
   );
   const recorded = rows[0]?.fingerprint ?? null;
-  if (recorded === nativeEngineFingerprint()) return false;
+  // RESBT-01 review F1: the search's fixed warm-up start, when its venue keeps only recent history.
+  if (recorded === nativeEngineFingerprint()) return { refused: false, ...(rows[0]?.floors ? { warmupFloorMs: rows[0].floors } : {}) };
   await query(
     `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
       WHERE id = $1 AND status = 'running'`,
     [job.id, ENGINE_CHANGED_MESSAGE],
   );
-  return true;
+  return { refused: true };
 }
 
 /**
@@ -220,7 +224,8 @@ export async function processNextBacktest(
 ): Promise<boolean> {
   const job = await backtestRepo.claimNextQueued();
   if (!job) return false;
-  if (await refuseIfEngineChanged(job)) {
+  const search = await refuseIfEngineChanged(job);
+  if (search.refused) {
     log.info({ backtestId: job.id }, "search combination not run: engine changed since the search started");
     return true;
   }
@@ -241,7 +246,7 @@ export async function processNextBacktest(
     const output = await execute(job, (msg) => {
       if (stop) throw new RunCancelled();
       log.info({ backtestId: job.id }, msg);
-    }, { signal: downloads.signal });
+    }, { signal: downloads.signal, ...(search.warmupFloorMs ? { warmupFloorMs: search.warmupFloorMs } : {}) });
     // The flag may have been set while the synchronous simulation ran.
     if (stop || await beat(job.id)) {
       await endCancelled(job.id);
