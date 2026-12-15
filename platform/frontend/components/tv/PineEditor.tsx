@@ -6,8 +6,8 @@ import { ApiError, api, type PineInputDef, type PineRunResult, type PineScript }
 import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
 import { fmtNum, fmtPct, signClass } from "@/lib/format";
 import { Separator } from "@/components/ui";
-import { displayTicker, legacyBinanceSpotTicker } from "@/lib/instrument";
-import { pineRunRange } from "@/lib/indicators";
+import { displayTicker } from "@/lib/instrument";
+import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 
 /** What the editor hands the chart when you press "Add to chart". */
 export interface PineChartPayload {
@@ -103,19 +103,13 @@ export function PineEditor({
   const lines = useMemo(() => source.split("\n"), [source]);
 
   /*
-   * `/api/pine/run` is a TICKER contract; the pane holds a CANONICAL id.
-   *
-   * The editor used to hand the canonical id straight through, and the
-   * backend answered 400 `invalid symbol` for every ordinary run — the same
-   * seam already closed for pattern overlays and Positions & Orders. The
-   * reduction belongs here, at the boundary, so internal identity stays
-   * canonical; it answers null for an instrument this engine cannot address,
-   * and then the run is refused with a reason instead of a 400.
+   * The pane holds a CANONICAL id. A Binance Spot pair is reduced to the
+   * ticker the Binance store path takes (sending the id once 400'd every run);
+   * any other market goes as its canonical id and runs on the chart's own bars
+   * (PINE-MKT). Null only for an id that is neither, refused with a reason.
    */
-  const runSymbol = useMemo(() => legacyBinanceSpotTicker(symbol), [symbol]);
-  const runNotice = runSymbol === null
-    ? "The Pine engine reads the Binance Spot candle store; this instrument is not in it."
-    : null;
+  const runSymbol = useMemo(() => pineRunSymbol(symbol), [symbol]);
+  const runNotice = runSymbol === null ? PINE_NOT_ADDRESSABLE : null;
   // Resolved here rather than inline: a `??` beside a class list is what the
   // contract on accent as a selection state scans for, and it is right to.
   const applyTitle = runNotice ?? "⌘↵";
@@ -184,14 +178,15 @@ export function PineEditor({
       } else {
         setStatus(`Compiled OK — ${r.times?.length ?? 0} bars`);
       }
-    } catch {
+    } catch (e) {
       /*
        * Whatever the transport said, the user is told what happened to THEIR
        * action in product words. A provider or fixture string is never the
        * page copy, and a run that produced nothing is never reported as a
-       * clean compile.
+       * clean compile. A refusal the product can name (a strategy off Binance
+       * Spot, a market unavailable here) is named (`pineRunFault`).
        */
-      setRunFault("The script could not be run against this symbol and interval. Nothing was added to the chart.");
+      setRunFault(pineRunFault(e instanceof Error ? e.message : String(e)));
       setShowConsole(true);
     } finally {
       setBusy(false);

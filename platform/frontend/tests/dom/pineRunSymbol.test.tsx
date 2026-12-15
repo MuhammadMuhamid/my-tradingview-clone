@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import { fireEvent, screen } from "@testing-library/react";
 import { assertAbsent, closeBrowser, compactSeries, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
-import { CANONICAL } from "./harness/market";
+import { CANONICAL, idFor } from "./harness/market";
 import { createWorkspace, WORKSPACE_STORAGE_KEY } from "@/lib/workspace";
 
 /** The run route's own gate, copied from the backend it has to satisfy. */
@@ -141,12 +141,67 @@ test("EVERY run path reduces, not just the editor's button", async () => {
     const source = readFileSync(file, "utf8");
     if (!/api\.runPine\(/.test(source)) continue;
     if (file.endsWith("lib/api.ts")) continue; // the definition
-    // A caller must reduce at the boundary before it can send.
-    if (!/legacyBinanceSpotTicker/.test(source)) offenders.push(file.slice(root.length + 1));
+    // A caller must reduce at the boundary before it can send (PINE-MKT:
+    // `pineRunSymbol` — a Binance Spot pair as its ticker, any other market as its id).
+    if (!/pineRunSymbol/.test(source)) offenders.push(file.slice(root.length + 1));
   }
   assert.deepEqual(offenders, [],
-    "these call `/api/pine/run` without reducing the canonical id to the ticker "
-    + "the route's contract requires, so every run answers 400 invalid symbol");
+    "these call `/api/pine/run` without `pineRunSymbol`, so a Binance Spot pair "
+    + "goes as an id the store path refuses or another market never reaches its bars");
+});
+
+/** A returning user whose pane is on Coinbase — a market the Binance store has never held. */
+function paneOnCoinbase(): string {
+  const id = idFor("COINBASE", "BTC", "USD");
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(createWorkspace({ symbol: id, interval: "1h" })));
+  return id;
+}
+
+test("PINE-MKT: on a non-Binance chart the editor runs the study with the chart's canonical id", async () => {
+  const id = paneOnCoinbase();
+  await mountChart();
+  await openPineEditor();
+  const add = screen.getByRole("button", { name: /^Add to chart$/ });
+  assert.equal((add as HTMLButtonElement).disabled, false, "Add to chart is offered on a Coinbase chart");
+  fireEvent.click(add);
+  await settle();
+  const runs = server.callsTo("/api/pine/run").filter((call) => call.method === "POST");
+  assert.ok(runs.length > 0, "pressing Add to chart asked the engine nothing");
+  for (const call of runs) assert.equal((call.body as { symbol?: string }).symbol, id);
+  const console_ = screen.getByRole("button", { name: /Console/ }).parentElement!;
+  assertAbsent(/Binance Spot candle store/.test(console_.textContent ?? "") ? console_ : null,
+    "the old refusal is still printed on a chart the engine can now read");
+});
+
+test("PINE-MKT: a strategy on a non-Binance chart is refused in the product's sentence", async () => {
+  server.routes.set("POST /api/pine/run", async () => new Response(JSON.stringify({
+    code: "pine_strategy_binance_spot_only",
+    error: "Strategy tests run on Binance Spot pairs; indicators work on this chart.",
+  }), { status: 422, headers: { "content-type": "application/json" } }));
+  paneOnCoinbase();
+  await mountChart();
+  await openPineEditor();
+  fireEvent.click(screen.getByRole("button", { name: /^Add to chart$/ }));
+  await settle();
+  const panel = screen.getByRole("button", { name: /Console/ }).parentElement!;
+  assert.match(panel.textContent ?? "",
+    /Strategy tests run on Binance Spot pairs; indicators work on this chart\. Nothing was added to the chart\./);
+  assertAbsent(/422|pine_strategy/.test(panel.textContent ?? "") ? panel : null, "a status code or code name is page copy");
+});
+
+test("PINE-MKT: a market unavailable here says so, never the generic sentence or the raw cause", async () => {
+  server.routes.set("POST /api/pine/run", async () => new Response(JSON.stringify({
+    code: "market_unavailable", error: "Needs your connection — add your free Alpaca account",
+    unavailable: { kind: "not_connected", reason: "Needs your connection — add your free Alpaca account" },
+  }), { status: 422, headers: { "content-type": "application/json" } }));
+  paneOnCoinbase();
+  await mountChart();
+  await openPineEditor();
+  fireEvent.click(screen.getByRole("button", { name: /^Add to chart$/ }));
+  await settle();
+  const panel = screen.getByRole("button", { name: /Console/ }).parentElement!;
+  assert.match(panel.textContent ?? "", /Needs your connection to this market\. Nothing was added to the chart\./);
+  assertAbsent(/Alpaca|422/.test(panel.textContent ?? "") ? panel : null, "the provider's string is page copy");
 });
 
 /** A compile answer whose one input names which request it belongs to. */
