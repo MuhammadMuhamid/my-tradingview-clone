@@ -240,7 +240,7 @@ function JournalView() {
       <header>
         <PageHeader
           title="Journal"
-          description="What happened, newest first — manual orders, automated signals and paper fills, with the fill, the position and the result where the record proves them. The sums beneath are known realized performance from persisted evidence; Timeline explains what happened to one order. Unknown economics stay unknown."
+          description="Every manual order, automation signal and paper fill, newest first, with its result where the record proves it. Real money, paper, testnet and dry runs are totalled separately, and a result the record cannot prove is shown as Unknown, never estimated."
         />
         {/*
           The one zone statement this page needs.
@@ -262,7 +262,7 @@ function JournalView() {
           <Field label="From"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
           <Field label="Through"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
           <Field label="Source"><Select className="min-h-11 min-w-0 w-full" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>
-            <option value="">All · separated</option><option value="MANUAL">Manual</option>
+            <option value="">All sources</option><option value="MANUAL">Manual</option>
             <option value="AUTOMATED">Automated</option><option value="PAPER">Paper</option>
           </Select></Field>
           <Field label="Symbol"><TextInput className="min-h-11 min-w-0 w-full" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="All symbols" maxLength={20} /></Field>
@@ -289,10 +289,9 @@ function JournalView() {
             {data.summary.truncated && <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">Summary bound reached</span>}
           </div>
           {data.rows.length === 0 ? <Empty>
-              Nothing recorded between these dates. The Journal fills from manual orders placed through the
-              Trading Scene order ticket, realization events the execution Bot reports for automated deployments,
-              and paper deployment fills. Widen the dates, or open a deployment&apos;s Timeline under Trading for
-              one order&apos;s exact history.
+              Nothing recorded between these dates. Entries appear here when you place an order from the
+              chart&apos;s Trade panel, or when a Paper or Live automation acts. Widen the dates to look further
+              back; for one automation&apos;s exact order history, open its Timeline under Automations.
             </Empty>
             : <div>{data.rows.map((row) => <JournalItem key={row.id} row={row} />)}</div>}
           <div className="flex items-center justify-between border-t border-border px-3 py-2 sm:px-4">
@@ -313,6 +312,19 @@ function JournalView() {
           </div>
           {/* D3: testnet, dry-run and unproven rows used to be counted in the
               real card. Each now has its own, and none is ever added to it. */}
+          {/*
+            Three more large cards of dashes on a first visit made an empty
+            Journal look like a dashboard to decode. When none of the three
+            has a row in range the fact is one line; any row brings all three
+            cards back, so a non-real result is never hidden.
+          */}
+          {[data.summary.testnet, data.summary.dryRun, data.summary.unknownEnvironment]
+            .every((scope) => rowsIn(scope) === 0 && scope.realizationRows === 0 && scope.incompleteRows === 0) ? (
+            <p className="text-xs text-ink-faint" data-journal-other-environments="empty">
+              No testnet, dry-run or unknown-environment rows in this range. When there are, they get their own
+              totals here and are never counted as real money.
+            </p>
+          ) : <>
           <p className="text-xs text-ink-faint">
             Testnet, dry-run and unknown-environment rows are kept apart here and never counted as real money.
           </p>
@@ -321,6 +333,7 @@ function JournalView() {
             <SummaryCard title="Dry-run evidence" scope={data.summary.dryRun} environment="DRY_RUN" />
             <SummaryCard title="Unknown environment" scope={data.summary.unknownEnvironment} environment="UNKNOWN" />
           </div>
+          </>}
         </section>
 
         {(data.summary.byPeriod.length > 0 || data.summary.bySymbol.length > 0) && <div className="grid gap-3 lg:grid-cols-2">
