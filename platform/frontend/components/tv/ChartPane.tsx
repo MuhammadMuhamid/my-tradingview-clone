@@ -1209,12 +1209,22 @@ function ChartPaneImpl(props: ChartPaneProps) {
         is where TradingView puts a transient chart notice.
       */}
       {history.error && history.errorLevel !== "notice" && (
-        <div
-          title={history.errorDetail ?? undefined}
-          className="flex items-center gap-1.5 border-b border-down/30 bg-down/10 px-2 py-1 text-[11px] text-down"
-        >
-          <span>{history.error}</span>
-          {history.errorDetail && <span aria-hidden="true" className="opacity-60">&#9432;</span>}
+        <div className="flex items-center gap-1.5 border-b border-down/30 bg-down/10 px-2 py-1 text-[11px] text-down">
+          <div title={history.errorDetail ?? undefined} className="flex min-w-0 items-center gap-1.5">
+            <span>{history.error}</span>
+            {history.errorDetail && <span aria-hidden="true" className="opacity-60">&#9432;</span>}
+          </div>
+          {/*
+            JOURNEYS-A: a chart with no data says what to do next. A new
+            account opens on a Binance pair; where Binance refuses this
+            location the band was the whole page, and the way out (the symbol
+            button, top left) was not connected to it.
+          */}
+          <button type="button" data-chart-failure-action="change-symbol"
+            onClick={() => props.onOpenSymbolSearch(pane.id)}
+            className="shrink-0 rounded px-1 font-medium text-ink underline underline-offset-2 hover:bg-state-hover">
+            Choose another symbol
+          </button>
         </div>
       )}
 
