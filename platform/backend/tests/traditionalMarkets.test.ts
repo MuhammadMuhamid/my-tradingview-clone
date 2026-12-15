@@ -127,6 +127,23 @@ test("unified search exposes clear feed/type metadata and isolates one provider 
   } finally { await app.close(); }
 });
 
+test("search finds a pair typed as its ticker (EURUSD) or with any separator, ranked first", async () => {
+  const registry = new ProviderRegistry(); registry.register(oandaFxPracticeAdapter);
+  const app = Fastify(); await app.register(marketCatalogRoutesFor(registry)); await app.ready();
+  try {
+    for (const q of ["EURUSD", "eurusd", "EUR/USD", "EUR-USD", "EUR_USD"]) {
+      const res = await app.inject({ url: `/api/market/v1/search?q=${encodeURIComponent(q)}` });
+      assert.equal(res.statusCode, 200);
+      const first = res.json().results[0];
+      assert.equal(first?.canonicalId, EURUSD, `query ${q}`);
+      assert.equal(first.fx.feed.status, "needs_connection");
+    }
+    // The compact form does not loosen unrelated matches.
+    const none = await app.inject({ url: "/api/market/v1/search?q=EURJPY" });
+    assert.equal(none.json().total, 0);
+  } finally { await app.close(); }
+});
+
 const pending = { id: 95, deploymentId: "00000000-0000-4000-8000-000000000050", alertId: null,
   dedupeKey: "traditional:fixture:CLX26:1788966000000", action: "buy" as const, barTime: 1_788_966_000_000,
   exitLeg: null, state: "pending" as const, resolvedAt: null, detail: null, emitterId: null,
