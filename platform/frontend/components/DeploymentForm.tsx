@@ -21,7 +21,13 @@ export function DeploymentForm({
 }) {
   const [symbol, setSymbol] = useState(symbols[0]?.symbol ?? "SOLUSDT");
   const [timeframe, setTimeframe] = useState<Interval>("5m");
-  const [delivery, setDelivery] = useState<DeliveryMode>("custom");
+  /*
+   * Paper first. The page's own empty state says "Start with Paper", and the
+   * form used to open on "Custom bot (FastAPI)" with a webhook URL and secret
+   * to fill in — a first automation was a bot integration task. Live delivery
+   * is one choice away and still needs its own acknowledged activation.
+   */
+  const [delivery, setDelivery] = useState<DeliveryMode>("paper");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [botUuid, setBotUuid] = useState("");
@@ -58,7 +64,7 @@ export function DeploymentForm({
 
   return (
     <Card>
-      <CardHeader title="New live deployment" />
+      <CardHeader title="New automation" />
       <div className="space-y-4 p-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <Field label="Symbol">
@@ -71,11 +77,11 @@ export function DeploymentForm({
               {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
             </Select>
           </Field>
-          <Field label="Delivery" help="How signals reach your bot">
+          <Field label="Delivery" help="What happens when the strategy signals">
             <Select value={delivery} onChange={(e) => setDelivery(e.target.value as DeliveryMode)}>
-              <option value="custom">Custom bot (FastAPI)</option>
-              <option value="3commas">3Commas Signal bot</option>
               <option value="paper">Paper (simulate fills — no orders)</option>
+              <option value="custom">Live — custom bot webhook (real orders)</option>
+              <option value="3commas">Live — 3Commas signal bot (real orders)</option>
               <option value="off">Off (log only — no orders, no simulation)</option>
             </Select>
           </Field>
@@ -110,12 +116,15 @@ export function DeploymentForm({
 
         {/* REV-UX-01: the cause is the tooltip; the sentence is the reader's. */}
         {err && <div title={err} className="rounded-md border border-down/30 bg-down/10 px-3 py-2 text-sm text-down">
-          The deployment could not be created. {shortReason(err)}
+          The automation could not be created. {shortReason(err)}
         </div>}
 
         <div className="flex items-center gap-3">
-          <Button variant="primary" onClick={submit} disabled={busy}>{busy ? "Creating…" : "Create deployment"}</Button>
-          <span className="text-xs text-ink-faint">Created paused. Activate it to start streaming and firing alerts.</span>
+          <Button variant="primary" onClick={submit} disabled={busy}>{busy ? "Creating…" : "Create automation"}</Button>
+          <span className="text-xs text-ink-faint">
+            Created paused. Activate it to start acting on each closed bar
+            {delivery === "paper" ? " with simulated fills." : "."}
+          </span>
         </div>
       </div>
     </Card>
