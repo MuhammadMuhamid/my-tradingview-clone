@@ -293,7 +293,7 @@ test("a Standard account's rail offers only what it can open", async () => {
   viewport(true);
   account("user");
   const rail = await mountFrame();
-  assert.deepEqual(railLinks(rail).map((a) => a.getAttribute("href")), ["/chart", "/screener", "/alerts", "/shariah"]);
+  assert.deepEqual(railLinks(rail).map((a) => a.getAttribute("href")), ["/chart", "/screener", "/alerts", "/research", "/shariah"]);
 });
 
 // ── When the account cannot be read ─────────────────────────────────────────
