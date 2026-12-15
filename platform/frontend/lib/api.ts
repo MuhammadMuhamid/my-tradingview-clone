@@ -2462,3 +2462,17 @@ export const researchApi = {
   stopRecipe: (id: string) =>
     req<{ id: string; state: string; stopReason: string | null }>(`/api/research/optimize/runs/${id}/stop`, { method: "POST", body: "{}" }),
 };
+
+// ── MCP-03: Connected applications — extra abilities (appended) ─────────────
+
+/** One ability a person may tick for a new AI connection, in the server's own words. */
+export interface AiConnectionAbility { scope: string; label: string; help: string; needs: string[] }
+
+export const aiConnectionAbilitiesApi = {
+  /** The abilities offered beyond Look only / Look and edit my charts. */
+  list: () => req<{ extra: AiConnectionAbility[] }>("/api/auth/ai-connections/abilities"),
+  /** Create a connection with a preset plus the ticked abilities. Shown once, like `aiConnectionsApi.create`. */
+  create: (name: string, access: "look" | "edit", extra: string[], credential?: BotCredential) =>
+    req<AiConnectionCreated>("/api/auth/ai-connections",
+      { method: "POST", body: JSON.stringify({ name, access, extra, ...(credential ? { credential } : {}) }) }),
+};
