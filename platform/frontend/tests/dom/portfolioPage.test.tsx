@@ -154,3 +154,14 @@ test("every signed-in account reaches it from the account menu", async () => {
   const link = within(screen.getByRole("menu")).getByRole("menuitem", { name: "My packages" });
   assert.equal(link.getAttribute("href"), "/portfolio");
 });
+
+test("UXFIX-01 the header names the page, and an empty page says what happens next", async () => {
+  member(true);
+  fixtures({ holdings: [], packages: [] });
+  render(<AppRoute path="/portfolio"><Nav /><PortfolioPage /></AppRoute>);
+  await settle(8);
+  const header = screen.getByRole("navigation", { name: "This page" });
+  assert.match(header.textContent ?? "", /My packages/, "the header above /portfolio is blank");
+  assert.ok(body().includes("When the administrator opens one, it is listed below"));
+  assert.ok(body().includes("A package is a fixed-term pool"));
+});

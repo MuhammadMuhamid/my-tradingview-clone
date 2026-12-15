@@ -187,7 +187,7 @@ export default function PortfolioPage() {
   return (
     <PageShell width="narrow">
       <PageHeader title="My packages"
-        description="The packages you belong to, and the amounts the administrator has recorded for you. Dates are in Pakistan time." />
+        description="A package is a fixed-term pool the administrator runs for members. This page lists the packages you belong to and the amounts the administrator has recorded for you. Dates are in Pakistan time." />
       <Notice>{BOOKKEEPING_NOTICE}</Notice>
       {!session && <Loading>Checking your account…</Loading>}
       {session && !user && <Notice>Sign in to see your packages. <Link href="/login?next=/portfolio" className="underline">Sign in</Link></Notice>}
@@ -204,7 +204,12 @@ export default function PortfolioPage() {
         <section aria-label="Your holdings" className="space-y-3">
           <h2 className="text-sm font-semibold text-ink">Your holdings</h2>
           {mine.holdings.length === 0
-            ? <Empty>You haven&apos;t joined a package yet.</Empty>
+            ? <Empty>
+                You haven&apos;t joined a package yet.{" "}
+                {offered && offered.length > 0
+                  ? "Choose one under Packages you can join, below."
+                  : "When the administrator opens one, it is listed below and you can ask to join."}
+              </Empty>
             : mine.holdings.map((h) => <HoldingCard key={h.cohortId} h={h} />)}
           {mine.pending.length > 0 && (
             <ul className="space-y-1 text-[13px]">
@@ -221,7 +226,7 @@ export default function PortfolioPage() {
       {offered && (
         <section aria-label="Packages you can join" className="space-y-3">
           <h2 className="text-sm font-semibold text-ink">Packages you can join</h2>
-          {offered.length === 0 ? <Empty>No packages are open right now.</Empty> : offered.map((p) => (
+          {offered.length === 0 ? <Empty>No packages are open right now. There is nothing to do until the administrator opens one.</Empty> : offered.map((p) => (
             <PackageOffer key={p.id} pkg={p} unlocked={unlocked}
               requested={!!p.nextCohort && (requestedCohorts.has(p.nextCohort.id) || heldCohorts.has(p.nextCohort.id))}
               onJoined={() => void load()} />

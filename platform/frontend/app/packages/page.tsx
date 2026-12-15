@@ -412,7 +412,7 @@ function PackagesView() {
       {creating && <NewPackageForm onCreated={() => { setCreating(false); void load(); }} />}
       {!!error && <ErrorNotice error={String((error as Error).message ?? error)} what="the packages" />}
       {!packages && !error && <Loading>Reading the packages…</Loading>}
-      {packages?.length === 0 && <Empty>No packages yet. Create one to start.</Empty>}
+      {packages?.length === 0 && <Empty>No packages yet. Use New package to create one; members then see it under My packages and can ask to join its next term.</Empty>}
       {packages?.map((p) => (
         <PackageCard key={p.id} pkg={p} deployments={deployments} attachedIds={attached}
           selectedCohort={cohortId} onSelectCohort={setCohortId} onChanged={() => void load()} />

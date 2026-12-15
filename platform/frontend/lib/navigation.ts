@@ -75,6 +75,15 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
   ],
 };
 
+/**
+ * Pages reached from the account menu rather than the rail or a tab strip.
+ * They still need the header's page title: /portfolio drew an empty header
+ * above "My packages", the only framed page with no name in the chrome.
+ */
+export const MENU_PAGE_TITLES: Readonly<Record<string, string>> = {
+  "/portfolio": "My packages",
+};
+
 /** Every route the navigation offers, primary and secondary and system. */
 export function allNavLinks(): NavLink[] {
   const seen = new Set<string>();

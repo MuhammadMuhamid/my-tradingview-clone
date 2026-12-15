@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useStreamSummary } from "@/lib/navStatus";
-import { allNavLinks, linksFor, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
+import { allNavLinks, linksFor, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { useIsAdmin } from "@/lib/session";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
@@ -60,6 +60,7 @@ export function Nav() {
   const showTabs = !!tabs && tabs.length > 1;
   const title = primary?.label
     ?? allNavLinks().find((l) => path === l.href || path.startsWith(`${l.href}/`))?.label
+    ?? MENU_PAGE_TITLES[path]
     ?? "";
 
   return (
