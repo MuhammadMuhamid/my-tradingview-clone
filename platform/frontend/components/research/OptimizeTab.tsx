@@ -29,6 +29,9 @@ import { displayTicker } from "@/lib/instrument";
 import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
+import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { feeNote, marketLabel, marketRefusal, venueFee } from "@/lib/researchMarkets";
+import { canonicalDisplayParts } from "@/lib/instrument";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -151,6 +154,29 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const [err, setErr] = useState<string | null>(null);
   /** The sentence after a recipe filled the form: what it set, and what it did not. */
   const [filledFrom, setFilledFrom] = useState<string | null>(null);
+  /*
+   * RESBT-01: markets this server can read, and its default — a reachable
+   * venue when Binance refuses this server (HTTP 451). A market change sets
+   * the fee to that venue's published taker rate, and the form says whose.
+   */
+  const markets = useResearchMarkets();
+  const [marketChosen, setMarketChosen] = useState(false);
+  const chooseMarket = (next: string) => {
+    setMarketChosen(true);
+    setSymbol(next);
+    const fee = venueFee(next, markets);
+    if (fee) setCommissionPct(fee.takerPct);
+  };
+  useEffect(() => {
+    if (marketChosen || !markets?.defaultMarket) return;
+    setSymbol(markets.defaultMarket.symbol);
+    const fee = venueFee(markets.defaultMarket.symbol, markets);
+    if (fee) setCommissionPct(fee.takerPct);
+    setMarketChosen(true);
+  }, [markets, marketChosen]);
+  const refusal = marketRefusal(symbol);
+  const quote = canonicalDisplayParts(symbol)?.quote ?? "USDT";
+  const fees = feeNote(symbol, commissionPct, markets);
 
   const fields = useMemo(() => fieldsOf(strategyKey), [strategyKey]);
   const strategyName = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
@@ -256,7 +282,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const applyRecipe = (r: ResearchRecipe, picked: readonly string[]) => {
     const listed = (s: string) => symbols.length === 0 || symbols.some((x) => x.symbol === s);
     const sym = [...picked, ...r.symbols].find(listed) ?? null;
-    if (sym) setSymbol(sym);
+    if (sym) { setSymbol(sym); setMarketChosen(true); }
     const tf = (INTERVAL_VALUES as readonly string[]).includes(r.timeframe) ? (r.timeframe as Interval) : null;
     if (tf) setTimeframe(tf);
     const day = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
@@ -296,12 +322,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
             </Field>
-            <Field label="Market">
-              <Select aria-label="Market to optimize on" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-                {(symbols.length > 0 ? symbols : [{ symbol } as SymbolInfo]).map((s) => (
-                  <option key={s.symbol} value={s.symbol}>{displayTicker(s.symbol)}</option>
-                ))}
-              </Select>
+            <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+              <MarketPicker ariaLabel="Market to optimize on" value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
             </Field>
             <Field label="Timeframe">
               <Select aria-label="Timeframe to optimize on" value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
@@ -372,9 +394,9 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           </div>
 
           <p data-optimize-defaults className="text-sm text-ink-muted">
-            Using defaults: {capital.toLocaleString("en-US")} USDT starting balance · fixed{" "}
-            {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} USDT per trade ·
-            fees {commissionPct} % per order · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
+            Using defaults: {capital.toLocaleString("en-US")} {quote} starting balance · fixed{" "}
+            {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} {quote} per trade ·
+            fees {commissionPct} % per order{fees ? ` (${fees.replace(/\.$/, "")})` : ""} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
             trades are not scored{ddLimit.trim() !== "" ? `, nor any with an in-sample worst drop above ${ddLimit} %` : ""}.{" "}
             {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
             <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
@@ -382,10 +404,10 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           </p>
           {changing && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Field label="Starting balance (USDT)">
+              <Field label={`Starting balance (${quote})`}>
                 <TextInput type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
               </Field>
-              <Field label="Fees, % per order">
+              <Field label="Fees, % per order" help={fees || undefined}>
                 <TextInput type="number" step={0.01} value={commissionPct} onChange={(e) => setCommissionPct(Number(e.target.value))} />
               </Field>
               <Field label="Slippage, ticks">
@@ -410,8 +432,14 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                   {preview.sampled
                     ? `${preview.gridSize.toLocaleString("en-US")} combinations are possible; ${preview.total} of them, chosen at random (seed ${preview.seed}), will be tested`
                     : `${preview.total} setting${preview.total === 1 ? "" : "s"} will be tested`}{" "}
-                  on {strategyName}, {displayTicker(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.
+                  on {strategyName}, {marketLabel(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.
                 </p>
+                {preview.dataSource && (
+                  <p data-optimize-data-source className="mt-1 text-ink-muted">
+                    Prices from {preview.dataSource.providerLabel} ({preview.dataSource.providerSymbol}) · fees{" "}
+                    {preview.commissionPct ?? commissionPct} % per order.
+                  </p>
+                )}
                 <p className="mt-1 text-ink-muted">
                   Estimated price history including warm-up across all feeds: {preview.feedBarsTotal.toLocaleString("en-US")} candles in total,
                   up to {preview.feedBarsPerRun.toLocaleString("en-US")} per setting.
@@ -452,7 +480,7 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
   return (
     <Card>
       <CardHeader
-        title={`${strategyName} · ${displayTicker(run.symbol)} ${run.timeframe} — ${run.total} settings`}
+        title={`${strategyName} · ${marketLabel(run.symbol)} ${run.timeframe} — ${run.total} settings`}
         right={<StatusBadge status={run.status} />}
       />
       <div className="space-y-3 p-4">
@@ -551,7 +579,7 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
         </p>}
         {inputs && (
           <p data-optimize-inputs className="text-xs text-ink-faint">
-            Recorded inputs · {displayTicker(inputs.dataset.symbol)} {inputs.dataset.timeframe},{" "}
+            Recorded inputs · {marketLabel(inputs.dataset.symbol)} ({inputs.dataset.provider}) {inputs.dataset.timeframe},{" "}
             {fmtDate(inputs.dataset.startMs)} → {fmtDate(inputs.dataset.endMs)}
             {" "}· engine {inputs.engine.version} ({inputs.engine.fingerprint.replace(/^native:/, "").slice(0, 12)})
             {" "}· settings {inputs.configDigest.slice(0, 12)}

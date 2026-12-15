@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, Button, Field, TextInput, Select, Notice } from "@/components/ui";
 import { ParamForm } from "@/components/ParamForm";
 import { ApiError, api } from "@/lib/api";
@@ -9,9 +9,10 @@ import {
   DEFAULT_VALIDATION_FRACTION, RUN_LIMITS, VALIDATION_FRACTIONS, orderSizeHint, runFormProblem, strategyFor,
 } from "@/lib/backtestFigures";
 import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type StrategyParams, type SymbolInfo } from "@/lib/types";
-import { displayTicker } from "@/lib/instrument";
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
+import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { feeNote, marketRefusal, venueFee } from "@/lib/researchMarkets";
 
 const INTERVALS = INTERVAL_VALUES;
 
@@ -69,6 +70,30 @@ export function BacktestForm({
     Number((preset?.params ?? defaultParamsFor("ma_rr_v9")).qty_pct_equity ?? 0) > 0 ? "equity" : "cash");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<FailureCopy | null>(null);
+  /*
+   * RESBT-01: the markets this server can read, and its default. On a server
+   * Binance refuses (HTTP 451) the form starts on a reachable venue instead,
+   * unless a preset or the reader has already chosen. Changing the market
+   * sets the commission to that venue's published taker fee, and the field
+   * says whose fee it is.
+   */
+  const markets = useResearchMarkets();
+  const [marketChosen, setMarketChosen] = useState(Boolean(preset));
+  const chooseMarket = (next: string) => {
+    setMarketChosen(true);
+    setSymbol(next);
+    const fee = venueFee(next, markets);
+    if (fee) setCommissionPct(fee.takerPct);
+  };
+  useEffect(() => {
+    if (marketChosen || !markets?.defaultMarket) return;
+    setSymbol(markets.defaultMarket.symbol);
+    const fee = venueFee(markets.defaultMarket.symbol, markets);
+    if (fee) setCommissionPct(fee.takerPct);
+    // Once: a later answer must not move a market the reader is looking at.
+    setMarketChosen(true);
+  }, [markets, marketChosen]);
+  const refusal = marketRefusal(symbol);
 
   const submit = async () => {
     /*
@@ -79,6 +104,7 @@ export function BacktestForm({
     if (sizingMode === "equity" && !(Number(params.qty_pct_equity) > 0)) {
       setErr(said("Enter an equity percentage greater than 0 and at most 100.")); return;
     }
+    if (refusal) { setErr(said(refusal)); return; }
     const problem = runFormProblem({ capital, commissionPct, slippageTicks, start, end, params, strategyKey }, Date.now());
     if (problem) { setErr(said(problem)); return; }
     setBusy(true);
@@ -145,16 +171,9 @@ export function BacktestForm({
                 : strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Symbol">
-            <Select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-              {/* A preset's symbol stays choosable even if the list has not arrived. */}
-              {!symbols.some((s) => s.symbol === symbol) && <option value={symbol}>{displayTicker(symbol)}</option>}
-              {/* The ticker, as the chart's symbol pill and Stress name it —
-                  not the qualified `BINANCE:SOL/USDT · SPOT` identity, which
-                  truncated in this field and named the market differently
-                  from every other place the reader had just seen it. */}
-              {symbols.map((s) => <option key={s.symbol} value={s.symbol}>{displayTicker(s.canonicalId ?? s.symbol)}</option>)}
-            </Select>
+          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+            {/* Ticker and venue, as the chart's symbol pill names it — never the canonical id. */}
+            <MarketPicker value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
           </Field>
           <Field label="Timeframe">
             <Select value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
@@ -171,7 +190,7 @@ export function BacktestForm({
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
               onChange={(e) => setCapital(num(e.target.value))} />
           </Field>
-          <Field label="Commission % per fill">
+          <Field label="Commission % per fill" help={feeNote(symbol, commissionPct, markets) || undefined}>
             <TextInput type="number" min={0} max={RUN_LIMITS.maxCommissionPct} step={0.01}
               value={Number.isFinite(commissionPct) ? commissionPct : ""}
               onChange={(e) => setCommissionPct(num(e.target.value))} />

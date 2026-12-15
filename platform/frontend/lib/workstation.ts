@@ -40,7 +40,12 @@ export function alertCapability(instrument: string): { supported: boolean; reaso
 export function researchAssumptions(instrument: string): string[] {
   const parts = canonicalDisplayParts(instrument);
   if (!parts) return ["Engine v2-corrected", "Binance public klines", "24×7", "last-price execution and valuation"];
-  if (parts.type === "spot") return ["canonical-multiasset.v1", `${parts.venue} provider feed`, "24×7", "last-price basis", "cash/long-only"];
+  // RESBT-01: a crypto spot market on any venue runs on the native engine,
+  // from that venue's public candles (Binance spot keeps its candle store).
+  if (parts.type === "spot") {
+    return ["Engine v2-corrected", parts.venue === "BINANCE" ? "Binance public klines" : `${parts.venue} public candles`,
+      "24×7", "last-price execution and valuation", "cash/long-only"];
+  }
   if (parts.type === "perpetual") return ["canonical-multiasset.v1", `${parts.venue} provider feed`, "24×7",
     "last execution / mark valuation", "historical funding required", `settlement ${parts.settlement}`];
   if (parts.type === "stock" || parts.type === "etf") return ["canonical-multiasset.v1", "regular session",
