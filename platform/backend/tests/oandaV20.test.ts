@@ -241,3 +241,13 @@ test("read URLs are built only for candles, pricing and the pricing stream", () 
   assert.equal(oandaReadUrl({ kind: "pricing_stream", accountId: ACCOUNT, instruments: ["EUR_USD"] }).host,
     "stream-fxpractice.oanda.com");
 });
+
+test("F5: the FX day bucket in the first hour of the Monday after spring-forward is Sunday 17:00 New York", () => {
+  // Mon 2026-03-09 00:30 EDT (04:30Z): the 23-hour Sunday 8 March made `now - 24 h` land on Saturday.
+  assert.equal(fxDayBucketOpen(Date.UTC(2026, 2, 9, 4, 30)), Date.UTC(2026, 2, 8, 21));
+  assert.equal(fxDayBucketOpen(Date.UTC(2026, 2, 9, 5, 30)), Date.UTC(2026, 2, 8, 21));
+  // Fall back: Mon 2026-11-02 00:30 EST (05:30Z) → Sun 1 Nov 17:00 EST (22:00Z).
+  assert.equal(fxDayBucketOpen(Date.UTC(2026, 10, 2, 5, 30)), Date.UTC(2026, 10, 1, 22));
+  // Month boundary: Wed 2026-04-01 03:00 EDT → Tue 31 March 17:00 EDT.
+  assert.equal(fxDayBucketOpen(Date.UTC(2026, 3, 1, 7)), Date.UTC(2026, 2, 31, 21));
+});

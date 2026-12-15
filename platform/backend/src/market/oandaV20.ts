@@ -279,9 +279,13 @@ export function createOandaPricingUpstream(input: OandaCredentials & {
 
 /** The most recent 17:00 New York at or before `epochMs`: OANDA's default daily alignment. */
 export function fxDayBucketOpen(epochMs: number): number {
-  const today = newYorkInstant(newYorkDate(epochMs), 17);
+  const date = newYorkDate(epochMs);
+  const today = newYorkInstant(date, 17);
   if (today <= epochMs) return today;
-  return newYorkInstant(newYorkDate(epochMs - 86_400_000), 17);
+  // The previous New York DATE by calendar arithmetic: `epochMs - 24 h` lands
+  // two dates back in the first hour after a 23-hour spring-forward day (F5).
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return newYorkInstant(new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10), 17);
 }
 
 /** Closed when OANDA says the price is not tradeable, or outside OANDA's published FX week. */
