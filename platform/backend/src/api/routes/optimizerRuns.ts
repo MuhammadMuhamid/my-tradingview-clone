@@ -287,8 +287,19 @@ export function noResultReason(kids: readonly { status: string; end_reason: stri
     return "Interrupted: the server or its worker stopped before any setting finished, so there is nothing to rank. "
       + "Nothing was saved. Start the search again with the same inputs.";
   }
+  // JOURNEYS-A: every failed setting failed for the same reason — Binance
+  // refusing this server's location — and the reader was told only that
+  // nothing finished. Say why, in the words the form's notice already uses.
+  const failed = kids.filter((c) => c.status === "error" && c.end_reason !== "cancelled" && c.end_reason !== "interrupted");
+  if (failed.length > 0 && failed.every((c) => RESTRICTED_LOCATION.test(c.error ?? ""))) {
+    return "Nothing could be tested: Binance refuses market-data requests from this server's location, "
+      + "so the prices for these dates could not be downloaded.";
+  }
   return "No combination finished, so there is nothing to rank.";
 }
+
+/** A child backtest that failed because Binance answered 451 (restricted location). */
+const RESTRICTED_LOCATION = /\b451\b|restricted location|not available from this location/i;
 
 // ── ownership ───────────────────────────────────────────────────────────────
 
