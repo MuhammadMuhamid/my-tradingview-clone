@@ -60,6 +60,7 @@ export const hashAiToken = (token: string): string => createHash("sha256").updat
  */
 export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, AiScope | null>([
   ["GET /api/auth/ai-connections/current", null],
+  ["GET /readyz", null],
   ["GET /api/market/v1/search", "market:read"],
   ["GET /api/market/v1/instrument/:canonicalId", "market:read"],
   ["GET /api/market/v1/candles/:canonicalId", "market:read"],
@@ -67,6 +68,9 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/layouts/:id", "workspace:read"],
   ["GET /api/chart-state/panes", "workspace:read"],
   ["GET /api/chart-state/panes/:scope", "workspace:read"],
+  ["GET /api/chart-state/drawings/:symbol", "workspace:read"],
+  ["GET /api/watchlists", "workspace:read"],
+  ["GET /api/ma-alerts", "workspace:read"],
   ["PUT /api/chart-state/panes/:scope", "workspace:write"],
   ["GET /api/pine", "scripts:read"],
   ["GET /api/pine/:id", "scripts:read"],

@@ -23,6 +23,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import mcpNativeCatalog from "../../backend/src/mcp/nativeCatalog.json";
 import {
   CATEGORY_LABELS, NATIVE_STUDIES, populatedCategories, searchStudies, studyById,
   withRecent,
@@ -125,6 +126,12 @@ test("every study has a unique, stable id and a resolvable definition", () => {
     assert.ok(CATEGORY_LABELS[def.category], `${def.id} is in an unlabelled category`);
   }
   assert.equal(studyById("no-such-study"), null, "an unknown id degrades rather than throws");
+});
+
+test("MCP discovers the built-in studies in the chart catalog", () => {
+  assert.deepEqual(mcpNativeCatalog, NATIVE_STUDIES.map(({ id, name, aliases, category, overlay, description }) =>
+    ({ id, name, aliases: aliases ?? [], category, overlay, description })),
+  "Run node --import tsx scripts/generate-mcp-catalog.ts after changing the chart catalog");
 });
 
 test("plot ids are unique within a study, because style overrides are keyed by them", () => {

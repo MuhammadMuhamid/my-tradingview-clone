@@ -1,0 +1,890 @@
+[
+  {
+    "id": "ma",
+    "name": "Moving Average",
+    "aliases": [
+      "SMA",
+      "EMA",
+      "WMA",
+      "HMA",
+      "VWMA",
+      "DEMA",
+      "TEMA",
+      "RMA",
+      "average"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Simple, exponential, weighted, Hull, volume-weighted, double or triple."
+  },
+  {
+    "id": "rsi",
+    "name": "Relative Strength Index",
+    "aliases": [
+      "RSI"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Average gain against average loss, on a 0–100 scale."
+  },
+  {
+    "id": "macd",
+    "name": "MACD",
+    "aliases": [
+      "moving average convergence divergence"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Fast MA minus slow MA, with its own signal line and histogram."
+  },
+  {
+    "id": "bb",
+    "name": "Bollinger Bands",
+    "aliases": [
+      "BB",
+      "bands"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "A moving average with symmetric standard-deviation envelopes."
+  },
+  {
+    "id": "atr",
+    "name": "Average True Range",
+    "aliases": [
+      "ATR",
+      "volatility"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Wilder's average of true range — volatility in price units."
+  },
+  {
+    "id": "vwap",
+    "name": "VWAP",
+    "aliases": [
+      "volume weighted average price",
+      "session vwap"
+    ],
+    "category": "volume",
+    "overlay": true,
+    "description": "Volume-weighted average price, reset each UTC day."
+  },
+  {
+    "id": "supertrend",
+    "name": "Supertrend",
+    "aliases": [
+      "ST"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "An ATR band that ratchets one way until price closes through it."
+  },
+  {
+    "id": "stoch",
+    "name": "Stochastic",
+    "aliases": [
+      "stoch",
+      "%K",
+      "%D"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Where the close sits in its recent range, smoothed."
+  },
+  {
+    "id": "stochrsi",
+    "name": "Stochastic RSI",
+    "aliases": [
+      "stoch rsi",
+      "srsi"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The stochastic formula applied to RSI rather than to price."
+  },
+  {
+    "id": "volume",
+    "name": "Volume",
+    "aliases": [
+      "vol"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Base-asset volume per bar, with an optional moving average."
+  },
+  {
+    "id": "obv",
+    "name": "On-Balance Volume",
+    "aliases": [
+      "OBV"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Volume signed by the direction of the close, accumulated."
+  },
+  {
+    "id": "adx",
+    "name": "ADX / DMI",
+    "aliases": [
+      "ADX",
+      "DMI",
+      "directional movement",
+      "+DI",
+      "-DI"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Wilder's directional movement: trend strength and its direction."
+  },
+  {
+    "id": "kama",
+    "name": "Kaufman's Adaptive Moving Average",
+    "aliases": [
+      "KAMA",
+      "adaptive"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Tracks a trend closely and flattens in chop, by efficiency ratio."
+  },
+  {
+    "id": "mcginley",
+    "name": "McGinley Dynamic",
+    "aliases": [
+      "mcginley"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "An average whose speed adapts to how far price has run from it."
+  },
+  {
+    "id": "ichimoku",
+    "name": "Ichimoku Cloud",
+    "aliases": [
+      "ichimoku",
+      "kumo",
+      "tenkan",
+      "kijun"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "Conversion, base, the cloud between two leading spans, and a lagging close."
+  },
+  {
+    "id": "aroon",
+    "name": "Aroon",
+    "aliases": [
+      "aroon oscillator"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "How recently the window's high and low occurred, as a percentage."
+  },
+  {
+    "id": "psar",
+    "name": "Parabolic SAR",
+    "aliases": [
+      "PSAR",
+      "SAR",
+      "parabolic"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "A stop that accelerates toward price and flips when price crosses it."
+  },
+  {
+    "id": "vortex",
+    "name": "Vortex Indicator",
+    "aliases": [
+      "VI",
+      "vortex"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Opposing trend movements measured against true range."
+  },
+  {
+    "id": "linregcurve",
+    "name": "Linear Regression Curve",
+    "aliases": [
+      "linreg",
+      "regression",
+      "LSMA",
+      "least squares moving average",
+      "least squares"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "The end point of a rolling least-squares fit, plotted per bar."
+  },
+  {
+    "id": "linregchannel",
+    "name": "Linear Regression Channel",
+    "aliases": [
+      "regression channel",
+      "linreg channel"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "A rolling least-squares fit with standard-deviation bands around it."
+  },
+  {
+    "id": "envelopes",
+    "name": "Envelopes",
+    "aliases": [
+      "envelope",
+      "moving average envelope"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "A moving average displaced by a fixed percentage either side."
+  },
+  {
+    "id": "alma",
+    "name": "Arnaud Legoux Moving Average",
+    "aliases": [
+      "ALMA",
+      "arnaud legoux",
+      "legoux"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "A Gaussian-weighted moving average that leans towards recent bars."
+  },
+  {
+    "id": "alligator",
+    "name": "Williams Alligator",
+    "aliases": [
+      "alligator",
+      "jaw teeth lips",
+      "bill williams"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "Three smoothed averages of the median price, each shifted forward."
+  },
+  {
+    "id": "chandelier",
+    "name": "Chandelier Exit",
+    "aliases": [
+      "chandelier",
+      "ATR trailing stop",
+      "lebeau"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "Exit levels a multiple of ATR below the highest high and above the lowest low."
+  },
+  {
+    "id": "chande_kroll",
+    "name": "Chande Kroll Stop",
+    "aliases": [
+      "chande kroll",
+      "kroll stop",
+      "CKS"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "ATR stops off the recent extremes, then the extreme of those stops."
+  },
+  {
+    "id": "volatility_stop",
+    "name": "Volatility Stop",
+    "aliases": [
+      "vstop",
+      "volatility stop",
+      "ATR stop"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "An ATR trailing stop that flips side when price closes through it."
+  },
+  {
+    "id": "cci",
+    "name": "Commodity Channel Index",
+    "aliases": [
+      "CCI"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "How far the typical price is from its mean, in mean deviations."
+  },
+  {
+    "id": "willr",
+    "name": "Williams %R",
+    "aliases": [
+      "%R",
+      "williams"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The stochastic, read from the top of the range down."
+  },
+  {
+    "id": "roc",
+    "name": "Rate of Change",
+    "aliases": [
+      "ROC"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Percentage change over the chosen number of bars."
+  },
+  {
+    "id": "momentum",
+    "name": "Momentum",
+    "aliases": [
+      "MOM"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The plain difference over the chosen number of bars, in price units."
+  },
+  {
+    "id": "trix",
+    "name": "TRIX",
+    "aliases": [
+      "triple exponential"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The rate of change of a triple-smoothed EMA."
+  },
+  {
+    "id": "ppo",
+    "name": "Percentage Price Oscillator",
+    "aliases": [
+      "PPO"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "MACD expressed as a percentage of the slow average."
+  },
+  {
+    "id": "tsi",
+    "name": "True Strength Index",
+    "aliases": [
+      "TSI",
+      "SMI ergodic",
+      "SMI ergodic indicator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Double-smoothed momentum over double-smoothed absolute momentum."
+  },
+  {
+    "id": "uo",
+    "name": "Ultimate Oscillator",
+    "aliases": [
+      "UO",
+      "ultimate"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Buying pressure over true range, weighted 4:2:1 across three windows."
+  },
+  {
+    "id": "ao",
+    "name": "Awesome Oscillator",
+    "aliases": [
+      "AO",
+      "awesome"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The difference between two averages of the median price."
+  },
+  {
+    "id": "fisher",
+    "name": "Fisher Transform",
+    "aliases": [
+      "fisher"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Price position in its range, mapped so extremes become sharp peaks."
+  },
+  {
+    "id": "cmo",
+    "name": "Chande Momentum Oscillator",
+    "aliases": [
+      "CMO",
+      "chande"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Net momentum over total momentum, on a -100..100 scale."
+  },
+  {
+    "id": "dpo",
+    "name": "Detrended Price Oscillator",
+    "aliases": [
+      "DPO"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Price minus a displaced average — a cycle tool, not a signal."
+  },
+  {
+    "id": "coppock",
+    "name": "Coppock Curve",
+    "aliases": [
+      "coppock"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A weighted average of two rates of change; long-horizon by design."
+  },
+  {
+    "id": "efi",
+    "name": "Elder Force Index",
+    "aliases": [
+      "force index",
+      "EFI"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Signed price change scaled by the volume behind it."
+  },
+  {
+    "id": "smi",
+    "name": "Stochastic Momentum Index",
+    "aliases": [
+      "SMI",
+      "stochastic momentum",
+      "blau"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Where the close sits relative to the middle of the recent range, double-smoothed."
+  },
+  {
+    "id": "connors_rsi",
+    "name": "Connors RSI",
+    "aliases": [
+      "CRSI",
+      "connors"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The average of a short RSI, an RSI of the up/down streak and a rank of the last change."
+  },
+  {
+    "id": "kst",
+    "name": "Know Sure Thing",
+    "aliases": [
+      "KST",
+      "pring"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A weighted sum of four smoothed rates of change, with a signal line."
+  },
+  {
+    "id": "rvgi",
+    "name": "Relative Vigor Index",
+    "aliases": [
+      "RVGI",
+      "RVI",
+      "relative vigor",
+      "vigor"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "How far closes finish from opens, relative to the bar's range, smoothed."
+  },
+  {
+    "id": "bop",
+    "name": "Balance of Power",
+    "aliases": [
+      "BOP",
+      "balance of market power"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Close minus open as a share of the bar's range: who won the bar."
+  },
+  {
+    "id": "bull_bear_power",
+    "name": "Bull Bear Power",
+    "aliases": [
+      "BBP",
+      "elder ray",
+      "bull power",
+      "bear power"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "How far the high and the low reach beyond an EMA, added together."
+  },
+  {
+    "id": "bbpercent",
+    "name": "Bollinger %B",
+    "aliases": [
+      "%B",
+      "percent b"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Where price sits across the Bollinger band: 0 at the lower, 1 at the upper."
+  },
+  {
+    "id": "bbwidth",
+    "name": "Bollinger Band Width",
+    "aliases": [
+      "BBW",
+      "band width",
+      "squeeze"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Band width as a fraction of the basis — a squeeze reads as a trough."
+  },
+  {
+    "id": "keltner",
+    "name": "Keltner Channels",
+    "aliases": [
+      "keltner",
+      "KC"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "An EMA with ATR envelopes — volatility bands that do not breathe with outliers."
+  },
+  {
+    "id": "donchian",
+    "name": "Donchian Channels",
+    "aliases": [
+      "donchian",
+      "price channel"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "The highest high and lowest low of the window, with their midpoint."
+  },
+  {
+    "id": "chop",
+    "name": "Choppiness Index",
+    "aliases": [
+      "CHOP",
+      "choppiness"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Ground covered against distance travelled — high is chop, low is trend."
+  },
+  {
+    "id": "ulcer",
+    "name": "Ulcer Index",
+    "aliases": [
+      "UI",
+      "ulcer",
+      "drawdown"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "The depth and duration of drawdowns from the recent high, in percent."
+  },
+  {
+    "id": "mass_index",
+    "name": "Mass Index",
+    "aliases": [
+      "mass",
+      "dorsey",
+      "range expansion"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "A sum of the ratio of two smoothings of the bar range; bulges flag reversals."
+  },
+  {
+    "id": "mfi",
+    "name": "Money Flow Index",
+    "aliases": [
+      "MFI",
+      "money flow"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "RSI weighted by volume — a 0–100 read on money moving in or out."
+  },
+  {
+    "id": "cmf",
+    "name": "Chaikin Money Flow",
+    "aliases": [
+      "CMF"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Where each bar closed within its range, weighted by volume and averaged."
+  },
+  {
+    "id": "ad",
+    "name": "Accumulation / Distribution",
+    "aliases": [
+      "A/D",
+      "accumulation",
+      "distribution"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "The money-flow multiplier, accumulated bar by bar."
+  },
+  {
+    "id": "volosc",
+    "name": "Volume Oscillator",
+    "aliases": [
+      "volume oscillator",
+      "PVO",
+      "percentage volume oscillator"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "The spread between a fast and a slow volume average, in percent."
+  },
+  {
+    "id": "pvt",
+    "name": "Price Volume Trend",
+    "aliases": [
+      "PVT"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "OBV weighted by the SIZE of each move rather than only its sign."
+  },
+  {
+    "id": "vfi",
+    "name": "Volume Flow Indicator",
+    "aliases": [
+      "VFI"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Cutoff-filtered, volume-capped money flow: noise and spikes both bounded."
+  },
+  {
+    "id": "chaikin_osc",
+    "name": "Chaikin Oscillator",
+    "aliases": [
+      "chaikin osc",
+      "chaikin oscillator",
+      "ADL oscillator"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "The momentum of accumulation/distribution: a fast EMA of it minus a slow one."
+  },
+  {
+    "id": "eom",
+    "name": "Ease of Movement",
+    "aliases": [
+      "EOM",
+      "EMV",
+      "ease of movement",
+      "arms"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "How far the midpoint moved per unit of volume, averaged."
+  },
+  {
+    "id": "stdev",
+    "name": "Standard Deviation",
+    "aliases": [
+      "stdev",
+      "variance",
+      "sigma"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Rolling dispersion of the source, or its square as variance."
+  },
+  {
+    "id": "zscore",
+    "name": "Z-Score",
+    "aliases": [
+      "z-score",
+      "zscore",
+      "standard score"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "How many standard deviations the source is from its own rolling mean."
+  },
+  {
+    "id": "percentile",
+    "name": "Percentile Rank",
+    "aliases": [
+      "percentile",
+      "rank"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Where the current value sits within its own window, as a percentage."
+  },
+  {
+    "id": "linregslope",
+    "name": "Linear Regression Slope",
+    "aliases": [
+      "slope",
+      "regression slope"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "The gradient of the rolling least-squares fit, in source units per bar."
+  },
+  {
+    "id": "rsquared",
+    "name": "R-Squared",
+    "aliases": [
+      "r2",
+      "r-squared",
+      "fit quality"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "How well the rolling straight-line fit explains the window, 0 to 1."
+  },
+  {
+    "id": "hv",
+    "name": "Historical Volatility",
+    "aliases": [
+      "HV",
+      "volatility",
+      "realised volatility"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Annualised close-to-close volatility, in percent."
+  },
+  {
+    "id": "pivots",
+    "name": "Pivot Points Standard",
+    "aliases": [
+      "pivot",
+      "pivots",
+      "pivot points",
+      "S1",
+      "R1",
+      "camarilla",
+      "woodie",
+      "fibonacci pivots"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Traditional, Fibonacci, Woodie, Classic or Camarilla levels for each period."
+  },
+  {
+    "id": "swings",
+    "name": "Swing Highs / Lows",
+    "aliases": [
+      "swing",
+      "pivots high low",
+      "fractals"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Confirmed swing extremes, each shown from the bar it became knowable."
+  },
+  {
+    "id": "srzones",
+    "name": "Support / Resistance Zones",
+    "aliases": [
+      "S/R",
+      "support",
+      "resistance",
+      "zones"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Swing-based zones that die when price closes through them — the alert engine's own."
+  },
+  {
+    "id": "prevperiod",
+    "name": "Previous Period High / Low / Close",
+    "aliases": [
+      "PDH",
+      "PDL",
+      "previous day",
+      "previous week",
+      "PWH",
+      "PWL"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "The last completed day's or week's high, low and close, held as levels."
+  },
+  {
+    "id": "auto_fib",
+    "name": "Auto fib retracement",
+    "aliases": [
+      "fib",
+      "fibonacci",
+      "auto fib",
+      "retracement",
+      "zigzag"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Fibonacci levels across the latest zig-zag swing, redrawn as new swings confirm."
+  },
+  {
+    "id": "flux_sr_mtf",
+    "name": "Support & Resistance (MTF) | Flux Charts",
+    "aliases": [
+      "support resistance mtf",
+      "flux",
+      "flux charts",
+      "s&r",
+      "sr mtf",
+      "support and resistance"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Pivot support and resistance zones from up to three timeframes, with breaks and retests."
+  },
+  {
+    "id": "msb_ob",
+    "name": "Market Structure Break & Order Block",
+    "aliases": [
+      "msb",
+      "msb-ob",
+      "order block",
+      "market structure",
+      "emrekb",
+      "breaker block"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Zig-zag market structure breaks, with the order block and breaker block each break leaves."
+  },
+  {
+    "id": "liquidity_swings",
+    "name": "Liquidity Swings [LuxAlgo]",
+    "aliases": [
+      "liquidity",
+      "liquidity swings",
+      "luxalgo",
+      "swing high",
+      "swing low"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Swing highs and lows as liquidity levels, with the area each swing left and the volume traded through it."
+  },
+  {
+    "id": "vrvp",
+    "name": "Visible Range Volume Profile",
+    "aliases": [
+      "vrvp",
+      "vpvr",
+      "volume profile",
+      "visible range",
+      "market profile"
+    ],
+    "category": "volume",
+    "overlay": true,
+    "description": "Volume traded at each price across the bars currently on screen, with its point of control and value area. Recomputed as you pan and zoom."
+  }
+]

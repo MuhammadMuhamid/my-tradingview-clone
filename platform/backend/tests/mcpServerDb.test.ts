@@ -160,8 +160,8 @@ test("Trading Scene MCP server", async (t) => {
 
   await t.test("tools/list shows only what the connection may do, with truthful annotations", async () => {
     const lookNames = (await look.listTools()).tools.map((x) => x.name).sort();
-    assert.deepEqual(lookNames, ["chart_get", "chart_list_layouts", "market_candles", "market_search", "script_compile",
-      "script_get", "script_list", "study_search", "ts_whoami"]);
+    assert.deepEqual(lookNames, ["alert_list", "chart_get", "chart_list_layouts", "drawings_list", "market_candles",
+      "market_search", "script_compile", "script_get", "script_list", "study_search", "ts_health", "ts_whoami", "watchlist_list"]);
     const tools = (await edit.listTools()).tools;
     assert.deepEqual(tools.map((x) => x.name).sort(), [...lookNames, "change_undo", "script_save", "study_apply"].sort());
     for (const x of tools) {
@@ -178,6 +178,35 @@ test("Trading Scene MCP server", async (t) => {
     assert.ok(!r.isError);
     const me = r.structuredContent as { contract: string; account: { id: string }; can_change_charts_and_scripts: boolean };
     assert.deepEqual([me.contract, me.account.id, me.can_change_charts_and_scripts], ["ts-mcp/0", ada.id, false]);
+  });
+
+  await t.test("discovery and health describe available capabilities", async () => {
+    const health = await tool(look, "ts_health");
+    assert.equal(health.isError, undefined);
+    assert.equal(health.structuredContent?.ready, true);
+    const found = await tool(look, "study_search", { query: "Bollinger Bands" });
+    assert.equal(found.isError, undefined);
+    const native = found.structuredContent?.built_in_indicators as { studies: { name: string }[] };
+    assert.ok(native.studies.some((study) => /Bollinger Bands/.test(study.name)));
+  });
+
+  await t.test("read-only workspace tools return only the account's own saved objects", async () => {
+    for (const [who, name] of [[ada, "Ada"], [bob, "Bob"]] as const) {
+      assert.ok((await call(who.cookie, "POST", "/api/watchlists", { name, symbols: ["BTCUSDT"] })).statusCode < 300);
+      assert.equal((await call(who.cookie, "PUT", "/api/chart-state/drawings/BTCUSDT", {
+        drawings: [{ id: name, kind: "hline" }], baseVersion: 0,
+      })).statusCode, 200);
+      assert.equal((await call(who.cookie, "POST", "/api/ma-alerts", {
+        symbol: "BTCUSDT", timeframe: "1h", conditionKind: "price", priceDirection: "cross_up",
+        targetPrice: 70000, note: name, enabled: false,
+      })).statusCode, 201);
+    }
+    const own = await tool(look, "watchlist_list");
+    assert.deepEqual((own.structuredContent?.watchlists as { name: string }[]).map((row) => row.name), ["Ada"]);
+    const drawings = await tool(look, "drawings_list", { instrument_id: "BTCUSDT" });
+    assert.deepEqual(drawings.structuredContent?.drawings, [{ id: "Ada", kind: "hline" }]);
+    const alerts = await tool(look, "alert_list");
+    assert.deepEqual((alerts.structuredContent?.alerts as { note: string }[]).map((row) => row.note), ["Ada"]);
   });
 
   await t.test("a Platform without the checked-write capability offers only reads", async () => {

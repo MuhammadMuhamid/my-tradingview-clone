@@ -241,7 +241,8 @@ test("AI connection tokens", async (t) => {
     ["GET", "/api/auth/me"], ["DELETE", "/api/auth/account"],
     ["PATCH", `/api/pine/${libraryId}`], ["DELETE", `/api/pine/${libraryId}`],
     ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/pine/run"], ["POST", "/api/symbols"],
-    ["PUT", "/api/chart-state/drawings/BTCUSDT"], ["GET", "/api/watchlists"], ["HEAD", "/api/layouts"],
+    ["PUT", "/api/chart-state/drawings/BTCUSDT"], ["POST", "/api/watchlists"], ["POST", "/api/ma-alerts"],
+    ["GET", "/api/alerts"], ["HEAD", "/api/layouts"],
     ["GET", "/api/no-such-route"],
   ];
 
@@ -262,9 +263,10 @@ test("AI connection tokens", async (t) => {
 
   await t.test("every allowlisted route is a read or a write of the account's own chart or scripts", async () => {
     assert.deepEqual([...AI_ROUTES.keys()].sort(), [
-      "GET /api/auth/ai-connections/current", "GET /api/chart-state/panes", "GET /api/chart-state/panes/:scope",
-      "GET /api/layouts", "GET /api/layouts/:id", "GET /api/market/v1/candles/:canonicalId",
-      "GET /api/market/v1/instrument/:canonicalId", "GET /api/market/v1/search", "GET /api/pine", "GET /api/pine/:id",
+      "GET /api/auth/ai-connections/current", "GET /api/chart-state/drawings/:symbol", "GET /api/chart-state/panes",
+      "GET /api/chart-state/panes/:scope", "GET /api/layouts", "GET /api/layouts/:id", "GET /api/ma-alerts",
+      "GET /api/market/v1/candles/:canonicalId", "GET /api/market/v1/instrument/:canonicalId", "GET /api/market/v1/search",
+      "GET /api/pine", "GET /api/pine/:id", "GET /api/watchlists", "GET /readyz",
       "POST /api/pine", "POST /api/pine/compile", "PUT /api/chart-state/panes/:scope",
     ]);
   });
