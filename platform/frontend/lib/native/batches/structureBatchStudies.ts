@@ -1,7 +1,7 @@
 "use client";
 /**
  * TA-05 structure batch: Zig Zag, Williams Fractals, Auto Fib Extension, Auto
- * Trendlines, Auto Pitchfork, RSI Divergence and Pivot Points DM.
+ * Trendlines, Auto Pitchfork and RSI Divergence.
  *
  * The maths is in `lib/ta/batches/structure`, which reads only `lib/ta/core`.
  * The three zig-zag studies use the same `zigZagLegs` as `auto_fib`. With the
@@ -19,29 +19,25 @@
  *    pivot appears before its confirmation bar. A zig-zag's newest point can
  *    still move to a more extreme bar until price reverses by the deviation.
  *
- * Level-type studies spread `LEVELS`, which declares `autoscale: "exclude"`
- * (CHART-01). With that flag a level far from the bars on screen cannot squash
- * the candles. Until CHART-01's registry field lands, the extra key does
- * nothing.
+ * Level-type studies declare `autoscale: "exclude"` (CHART-01), so a level far
+ * from the bars on screen cannot squash the candles.
+ *
+ * Nothing here is read by an alert or a strategy, and every plot is
+ * `notASource` except RSI Divergence's RSI line, so a repainting drawing can
+ * never feed another study. The event plots (fractals, divergences) are the
+ * only values that could be consumed, and they never hold an unconfirmed pivot.
  */
 import type { PineDrawings } from "@/lib/api";
 import type { NativeStudyDef, PlotDef } from "@/lib/native/registry";
-import { fibPlotId, periodBounds, pivotPeriodFor } from "@/lib/native/levels";
+import { fibPlotId } from "@/lib/native/levels";
 import {
   DOWN, MUTED, UP, VIOLET, bool, num, ohlcv, quotedDecimals, resolveSource, sourceInput, str,
 } from "@/lib/native/shared";
 import { resolutionMs, type Resolution } from "@/lib/resolution";
-import { INTERVAL_MS, type Candle } from "@/lib/types";
+import type { Candle } from "@/lib/types";
 import {
-  FIB_EXTENSION_LEVELS, autoFibExtension, autoPitchfork, autoTrendlines, demarkPivotLevels,
-  fibExtensionPrice, pitchforkAt, rsiDivergence, trendLineAt, williamsFractals, zigZagPivots,
+  FIB_EXTENSION_LEVELS, autoFibExtension, autoPitchfork, autoTrendlines, fibExtensionPrice, pitchforkAt, rsiDivergence, trendLineAt, williamsFractals, zigZagPivots,
 } from "@/lib/ta/batches/structure";
-
-/**
- * CHART-01's level flag. It is a spread rather than a literal key so that it
- * type-checks both before and after that field exists on NativeStudyDef.
- */
-const LEVELS = { autoscale: "exclude" } as const;
 
 /** The published defaults of TradingView's zig-zag scripts: Deviation 3 (× ATR %), Depth 10. */
 const ZZ_DEVIATION = 3;
@@ -61,7 +57,8 @@ const zigZagInputs = [
 
 /** Bar index → chart time in seconds, extrapolated past either end. */
 function timeOf(candles: readonly Candle[], interval: Resolution) {
-  const step = resolutionMs(interval);
+  let step = 60_000;
+  try { step = resolutionMs(interval); } catch { /* the bars' own times are used inside the series */ }
   const last = candles.length - 1;
   return (i: number): number => {
     const k = Math.round(i);
@@ -160,7 +157,6 @@ export const williamsFractalsStudy: NativeStudyDef = {
 // ── Auto Fib Extension ──────────────────────────────────────────────────────
 
 export const autoFibExtensionStudy: NativeStudyDef = {
-  ...LEVELS,
   id: "auto_fib_ext",
   name: "Auto fib extension",
   aliases: ["auto fib extension", "fib extension", "fibonacci extension", "trend-based fib extension", "fib targets"],
@@ -185,6 +181,8 @@ export const autoFibExtensionStudy: NativeStudyDef = {
     })),
   ],
   precision: null,
+  // Levels and targets: a projection far from the bars must not refit the scale.
+  autoscale: "exclude",
   warmup: () => 0,
   unbounded: true,
   compute: ({ candles, params, interval }) => {
@@ -221,7 +219,6 @@ const slotIds = (kind: "up" | "down") =>
   Array.from({ length: TRENDLINE_SLOTS }, (_, k) => `${kind}${k + 1}`);
 
 export const autoTrendlinesStudy: NativeStudyDef = {
-  ...LEVELS,
   id: "auto_trendlines",
   name: "Auto Trendlines",
   aliases: ["auto trendlines", "auto trend lines", "trendline", "trendlines", "trend lines"],
@@ -243,6 +240,8 @@ export const autoTrendlinesStudy: NativeStudyDef = {
     })),
   ],
   precision: null,
+  // Levels and targets: a projection far from the bars must not refit the scale.
+  autoscale: "exclude",
   warmup: () => 0,
   // A line's pivots may be any distance back; a window that misses them
   // cannot know the line exists.
@@ -271,7 +270,6 @@ export const autoTrendlinesStudy: NativeStudyDef = {
 // ── Auto Pitchfork ──────────────────────────────────────────────────────────
 
 export const autoPitchforkStudy: NativeStudyDef = {
-  ...LEVELS,
   id: "auto_pitchfork",
   name: "Auto Pitchfork",
   aliases: ["auto pitchfork", "pitchfork", "andrews pitchfork", "median line"],
@@ -286,6 +284,8 @@ export const autoPitchforkStudy: NativeStudyDef = {
     { id: "lower", title: "Lower tine", style: "line", color: UP, width: 1, notASource: true },
   ],
   precision: null,
+  // Levels and targets: a projection far from the bars must not refit the scale.
+  autoscale: "exclude",
   warmup: () => 0,
   unbounded: true,
   compute: ({ candles, params }) => {
@@ -315,11 +315,11 @@ export const autoPitchforkStudy: NativeStudyDef = {
 export const rsiDivergenceStudy: NativeStudyDef = {
   id: "rsi_divergence",
   name: "RSI Divergence",
-  aliases: ["rsi divergence", "divergence", "hidden divergence", "bullish divergence", "bearish divergence"],
+  aliases: ["rsi divergence", "divergence", "divergence indicator", "hidden divergence", "bullish divergence", "bearish divergence"],
   category: "momentum",
   overlay: false,
   description:
-    "Regular and hidden divergence between price and RSI pivots. Marks appear after 5 bars of confirmation (Pivot Lookback Right), at the confirming bar.",
+    "Regular and hidden divergence between price and RSI pivots. A mark appears Pivot Lookback Right bars (5) after its pivot, drawn back on the pivot bar.",
   inputs: [
     { kind: "number", key: "length", title: "RSI Length", defval: 14, min: 1, max: 2000, integer: true },
     sourceInput,
@@ -344,100 +344,26 @@ export const rsiDivergenceStudy: NativeStudyDef = {
   // RSI convergence, plus the two pivots' windows and the lookback range.
   warmup: (p) =>
     num(p, "length", 14) * 20 + num(p, "left", 5) + 2 * num(p, "right", 5) + num(p, "rangeUpper", 60) + 2,
-  compute: ({ candles, params }) => {
+  compute: ({ candles, params, sources }) => {
     const { high, low } = ohlcv(candles);
-    const src = resolveSource(candles, str(params, "source", "close"));
+    const src = resolveSource(candles, str(params, "source", "close"), sources);
+    const right = Math.round(num(params, "right", 5));
     const d = rsiDivergence(src, high, low,
       Math.round(num(params, "length", 14)),
-      Math.round(num(params, "left", 5)), Math.round(num(params, "right", 5)),
+      Math.round(num(params, "left", 5)), right,
       Math.round(num(params, "rangeLower", 5)), Math.round(num(params, "rangeUpper", 60)));
+    // Each mark is STORED at its confirming bar (so the value a bar carries is
+    // never revised) and DRAWN on the pivot bar, on the RSI line, as
+    // TradingView draws it.
     return {
       plots: { rsi: d.rsi, bull: d.bull, hiddenBull: d.hiddenBull, bear: d.bear, hiddenBear: d.hiddenBear },
+      plotOffsets: { bull: -right, hiddenBull: -right, bear: -right, hiddenBear: -right },
     };
-  },
-};
-
-// ── Pivot Points DM ─────────────────────────────────────────────────────────
-
-const DM_LEVELS = ["P", "R1", "S1"] as const;
-const PIVOT_ORANGE = "#fb8c00";
-
-/**
- * Pivot Points Standard's DM type, as its own entry. `pivots` keeps its type
- * list in levels.ts, so DM could not be added there from this batch. The
- * periods, the Auto timeframe and the drawing are the same as for `pivots`:
- * one segment per level, over the period it governs, computed from the
- * previous COMPLETED period.
- */
-export const pivotPointsDmStudy: NativeStudyDef = {
-  id: "pivots_dm",
-  name: "Pivot Points DM",
-  aliases: ["dm pivots", "demark pivots", "pivot points dm", "tom demark"],
-  category: "levels",
-  overlay: true,
-  description: "DeMark's pivot, R1 and S1, from each completed period's open, high, low and close.",
-  inputs: [
-    {
-      kind: "select", key: "anchor", title: "Pivots Timeframe", defval: "auto",
-      options: [
-        { value: "auto", label: "Auto" }, { value: "1d", label: "Daily" }, { value: "1w", label: "Weekly" },
-        { value: "1M", label: "Monthly" }, { value: "3M", label: "Quarterly" }, { value: "12M", label: "Yearly" },
-      ],
-    },
-    { kind: "number", key: "lookBack", title: "Number of Pivots Back", defval: 15, min: 1, max: 5000, integer: true },
-    { kind: "boolean", key: "showLabels", title: "Show Labels", defval: true },
-    { kind: "boolean", key: "showPrices", title: "Show Prices", defval: true },
-  ],
-  plots: DM_LEVELS.map((name): PlotDef => ({
-    id: name, title: name, style: "line", color: PIVOT_ORANGE, width: 1, drawingOnly: true,
-  })),
-  precision: null,
-  warmup: () => 0,
-  unbounded: true,
-  compute: ({ candles, params, interval, styles }) => {
-    const intervalMs = (INTERVAL_MS as Record<string, number>)[interval] ?? 60_000;
-    const period = pivotPeriodFor(str(params, "anchor", "auto"), intervalMs);
-    const lookBack = Math.max(1, Math.round(num(params, "lookBack", 15)));
-    const showLabels = bool(params, "showLabels", true);
-    const showPrices = bool(params, "showPrices", true);
-    const decimals = quotedDecimals(candles);
-    const periods: { start: number; end: number; open: number; high: number; low: number; close: number }[] = [];
-    for (const c of candles) {
-      const last = periods[periods.length - 1];
-      if (last && c.openTime < last.end) {
-        last.high = Math.max(last.high, c.high);
-        last.low = Math.min(last.low, c.low);
-        last.close = c.close;
-        continue;
-      }
-      periods.push({ ...periodBounds(c.openTime, period), open: c.open, high: c.high, low: c.low, close: c.close });
-    }
-    const drawings = emptyDrawings();
-    for (let k = Math.max(1, periods.length - lookBack); k < periods.length; k++) {
-      const x1 = Math.floor(periods[k]!.start / 1000);
-      const x2 = Math.floor(periods[k]!.end / 1000);
-      for (const level of demarkPivotLevels(periods[k - 1]!)) {
-        const look = styles?.[level.name] ?? { color: PIVOT_ORANGE, width: 1, visible: true };
-        if (!look.visible || !Number.isFinite(level.price)) continue;
-        drawings.lines.push({
-          x1, y1: level.price, x2, y2: level.price,
-          color: look.color, width: look.width, style: "solid", extend: "none",
-        });
-        if (!showLabels && !showPrices) continue;
-        const price = `(${level.price.toFixed(decimals)})`;
-        const text = showLabels && showPrices ? `${level.name} ${price}` : showLabels ? level.name : price;
-        drawings.labels.push({
-          x: x1, y: level.price, text, color: "", textColor: look.color,
-          style: "style_label_right", size: "normal",
-        });
-      }
-    }
-    return { plots: {}, drawings };
   },
 };
 
 export const STRUCTURE_BATCH_STUDIES: readonly NativeStudyDef[] = [
   zigZagStudy, williamsFractalsStudy, autoFibExtensionStudy, autoTrendlinesStudy,
-  autoPitchforkStudy, rsiDivergenceStudy, pivotPointsDmStudy,
+  autoPitchforkStudy, rsiDivergenceStudy,
 ];
 

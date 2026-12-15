@@ -2,7 +2,7 @@
  * TA-05 STRUCTURE BATCH: pure calculations.
  *
  * Zig Zag, Williams Fractals, Auto Fib Extension, Auto Trendlines, Auto
- * Pitchfork, RSI Divergence and DM pivot levels. Arrays in, arrays or points
+ * Pitchfork and RSI Divergence. Arrays in, arrays or points
  * out, NaN for na. The only import is `../core`, so this file can be mirrored
  * byte for byte into `backend/src/ta/batches/`.
  *
@@ -22,7 +22,7 @@
  * ──────────────────────────────────────────────────────────────────────────── */
 import {
   barssince, pivothigh, pivotlow, rsi, shift, swingPoints, valuewhen, zigZagLegs,
-  type Period, type PivotLevel, type ZigZagLeg, type ZigZagPoint,
+  type ZigZagLeg, type ZigZagPoint,
 } from "../core";
 
 // ── Zig Zag ─────────────────────────────────────────────────────────────────
@@ -310,23 +310,4 @@ export function rsiDivergence(
     }
   }
   return out;
-}
-
-// ── DM pivot levels ─────────────────────────────────────────────────────────
-
-/**
- * Tom DeMark's pivot levels for one completed period. X = H + 2L + C when the
- * close is below the open, 2H + L + C when it is above, and H + L + 2C when
- * they are equal. Then P = X/4, R1 = X/2 − L and S1 = X/2 − H. DM defines no
- * second or third level.
- */
-export function demarkPivotLevels(period: Period): PivotLevel[] {
-  const { open: o, high: h, low: l, close: c } = period;
-  if (![o, h, l, c].every((v) => Number.isFinite(v))) return [];
-  const x = c < o ? h + 2 * l + c : c > o ? 2 * h + l + c : h + l + 2 * c;
-  return [
-    { name: "P", price: x / 4 },
-    { name: "R1", price: x / 2 - l },
-    { name: "S1", price: x / 2 - h },
-  ];
 }

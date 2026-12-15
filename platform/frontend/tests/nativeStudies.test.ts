@@ -97,7 +97,7 @@ const run = (def: NativeStudyDef, candles: Candle[], params?: NativeParams) =>
  * `drawingOnly` plots are Style-tab rows, never series, and what they produce
  * is `drawings`.
  */
-const DRAWING_STUDIES = new Set(["pivots", "flux_sr_mtf", "msb_ob", "liquidity_swings"]);
+const DRAWING_STUDIES = new Set(["pivots", "flux_sr_mtf", "msb_ob", "liquidity_swings", "zigzag"]);
 const producesSomething = (out: ReturnType<NativeStudyDef["compute"]>): boolean =>
   Object.keys(out.plots).length > 0 || (out.drawings !== undefined);
 
@@ -617,6 +617,9 @@ test("a path-dependent study is computed over the whole series, not a window", (
     "pivots", "prevperiod", "srzones", "swings",
     // A zig-zag: each leg starts where the last one ended, back to the first.
     "auto_fib",
+    // TA-05: the same zig-zag (Zig Zag, Fib Extension, Pitchfork), and
+    // trendlines whose pivots may be any distance back.
+    "zigzag", "auto_fib_ext", "auto_pitchfork", "auto_trendlines",
     // Zones from pivots, reconciled bar by bar against their breaks.
     "flux_sr_mtf",
     // Market structure and swing liquidity: state machines over every bar.

@@ -32,6 +32,7 @@ import { MOMENTUM_STUDIES } from "./momentum";
 import { VOLATILITY_STUDIES, VOLUME_STUDIES, STATISTICS_STUDIES } from "./volatility";
 import { LEVEL_STUDIES } from "./levels";
 import { PROFILE_STUDIES } from "./profile";
+import { STRUCTURE_BATCH_STUDIES } from "./batches/structureBatchStudies";
 
 /** Every native study this build ships. */
 /**
@@ -51,6 +52,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...STATISTICS_STUDIES,
   ...LEVEL_STUDIES,
   ...PROFILE_STUDIES,
+  // TA-05: zig-zag, fractal, trendline, pitchfork and divergence structure.
+  ...STRUCTURE_BATCH_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));

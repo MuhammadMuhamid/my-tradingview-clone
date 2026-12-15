@@ -248,7 +248,8 @@ export const pivotPointsStudy: NativeStudyDef = {
 export const swingPointsStudy: NativeStudyDef = {
   id: "swings",
   name: "Swing Highs / Lows",
-  aliases: ["swing", "pivots high low", "fractals"],
+  // "fractals" is Williams Fractals (TA-05), TradingView's own fractal rule.
+  aliases: ["swing", "pivots high low", "pivot points high low"],
   category: "levels",
   overlay: true,
   description: "Confirmed swing extremes, each shown from the bar it became knowable.",
@@ -432,7 +433,7 @@ export const fibPlotId = (value: number): string =>
 export const autoFibStudy: NativeStudyDef = {
   id: "auto_fib",
   name: "Auto fib retracement",
-  aliases: ["fib", "fibonacci", "auto fib", "retracement", "zigzag"],
+  aliases: ["fib", "fibonacci", "auto fib", "auto fib retracement", "retracement"],
   category: "levels",
   overlay: true,
   description: "Fibonacci levels across the latest zig-zag swing, redrawn as new swings confirm.",
