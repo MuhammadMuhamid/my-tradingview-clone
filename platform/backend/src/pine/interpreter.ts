@@ -1652,18 +1652,37 @@ export class PineInterpreter {
           );
         }
         const rawTimeframe = S(timeframeE, this.bars.interval).trim();
-        let interval: Resolution;
+        let interval: Resolution | null;
+        // Weekly / monthly ("W", "1W", "3M") have no platform interval, but
+        // their calendar boundaries are known (timeframeStart).
+        // Case-sensitive: Pine's "M" is a month; a platform "5m" is minutes.
+        const calendarTf = /^(\d+)?[WM]$/.test(rawTimeframe);
         try {
           interval = rawTimeframe === "" || rawTimeframe === this.bars.interval ||
             rawTimeframe.toLowerCase() === "chart"
             ? this.bars.interval
-            : pineTfToInterval(rawTimeframe, this.bars.interval);
+            : calendarTf ? null : pineTfToInterval(rawTimeframe, this.bars.interval);
         } catch {
           throw new PineRuntimeError(`unsupported time() timeframe '${rawTimeframe}'`, line);
         }
         if (interval !== this.bars.interval) {
+          /*
+           * time("1D") on a 1h chart: the open time of the higher-timeframe bar
+           * that contains this bar, so `ta.change(time("1D"))` marks a new day.
+           * Supported where the HTF boundaries are plain UTC calendar ones — a
+           * 24x7 UTC exchange (every crypto venue here). A session filter, a
+           * lower timeframe, or an exchange with its own trading day stays refused.
+           */
+          const utc = /^(Etc\/)?(UTC|GMT)$/i.test(this.exchangeTz);
+          const higher = interval === null || resolutionMs(interval) > resolutionMs(this.bars.interval);
+          if (sessionE === undefined && barsBackE === undefined && utc && higher) {
+            const t = this.bars.time[this.i] ?? NaN;
+            return Number.isFinite(t) ? timeframeStart(rawTimeframe, this.bars.interval, t) : NaN;
+          }
           throw new PineRuntimeError(
-            `time() session filtering supports only the chart timeframe ('${this.bars.interval}')`,
+            higher
+              ? `time('${rawTimeframe}', …) with a session, or on an exchange that is not on UTC, supports only the chart timeframe ('${this.bars.interval}')`
+              : `time('${rawTimeframe}') asks for a lower timeframe than the chart's ('${this.bars.interval}'), which this engine cannot read`,
             line
           );
         }
@@ -3280,6 +3299,23 @@ function timeframeBucket(raw: string, chart: Resolution, time: number): number {
   }
   const interval = raw === chart ? chart : pineTfToInterval(raw, chart);
   return Math.floor(time / resolutionMs(interval));
+}
+
+/** Open time (UTC ms) of the `raw` timeframe bucket containing `time` (see timeframeBucket). */
+function timeframeStart(raw: string, chart: Resolution, time: number): number {
+  // Pine spells days/weeks/months "D"/"W"/"M" (case-sensitive: "5m" is minutes).
+  const calendar = /^(\d+)?([DWM])$/.exec(raw);
+  if (calendar) {
+    const bucket = timeframeBucket(raw, chart, time);
+    const n = Math.max(1, Number(calendar[1] ?? 1));
+    if (calendar[2] === "D") return bucket * n * 86_400_000;
+    if (calendar[2] === "W") return (bucket * n * 7 - 3) * 86_400_000;
+    const months = bucket * n;
+    return Date.UTC(Math.floor(months / 12), months % 12, 1);
+  }
+  const interval = raw === chart ? chart : pineTfToInterval(raw, chart);
+  const ms = resolutionMs(interval);
+  return Math.floor(time / ms) * ms;
 }
 
 const SESSION_FORMATTERS = new Map<string, Intl.DateTimeFormat>();

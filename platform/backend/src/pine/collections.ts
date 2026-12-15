@@ -47,6 +47,21 @@ function idx(v: PineValue, len: number, fn: string): number {
   return i;
 }
 
+/**
+ * Array index for get/set/remove. Pine v6 accepts negative indices counting
+ * from the end (-1 is the last element), bounded by the size like positive
+ * ones (release notes, Nov 2024). Accepted for v5 scripts too, where
+ * TradingView would raise an out-of-bounds error instead.
+ */
+function arrIdx(v: PineValue, len: number, fn: string): number {
+  const i = Math.trunc(num(v, fn));
+  if (!Number.isFinite(i)) bad(`${fn}: index is na`);
+  if (i < -len || i >= len) {
+    bad(`${fn}: index ${i} is out of bounds for an array of size ${len}`);
+  }
+  return i < 0 ? len + i : i;
+}
+
 /** Numeric view of an array, skipping na like Pine's own aggregates do. */
 function finite(a: PineArray, fn: string): number[] {
   const out: number[] = [];
@@ -126,10 +141,10 @@ export function callArray(
     case "copy": return new PineArray(a0().type, a0().items.slice());
 
     case "size": return a0().size;
-    case "get": { const a = a0(); return a.items[idx(args[1]!, a.size, name)]!; }
+    case "get": { const a = a0(); return a.items[arrIdx(args[1]!, a.size, name)]!; }
     case "set": {
       const a = a0();
-      a.items[idx(args[1]!, a.size, name)] = args[2] ?? null;
+      a.items[arrIdx(args[1]!, a.size, name)] = args[2] ?? null;
       return NaN;
     }
     case "push": {
@@ -156,15 +171,17 @@ export function callArray(
     }
     case "insert": {
       const a = a0();
-      const at = Math.trunc(num(args[1]!, name));
-      if (at < 0 || at > a.size) bad(`${name}: index ${at} is out of bounds`);
+      const raw = Math.trunc(num(args[1]!, name));
+      // Negative counts from the end, as for get/set/remove (Pine v6).
+      const at = raw < 0 ? a.size + raw : raw;
+      if (!(at >= 0 && at <= a.size)) bad(`${name}: index ${raw} is out of bounds`);
       checkGrowth(a.size, 1, name);
       a.items.splice(at, 0, args[2] ?? null);
       return NaN;
     }
     case "remove": {
       const a = a0();
-      return a.items.splice(idx(args[1]!, a.size, name), 1)[0]!;
+      return a.items.splice(arrIdx(args[1]!, a.size, name), 1)[0]!;
     }
     case "clear": { a0().items.length = 0; return NaN; }
     case "first": {
