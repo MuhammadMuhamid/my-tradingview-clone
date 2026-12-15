@@ -287,8 +287,9 @@ export function TradingStateStrip({ state, readAt = null, symbol, onOpenTicket, 
           </span>
         )}
         <span className="ml-auto flex items-center gap-3 text-[11px]">
-          <Link href="/journal" className="text-ink-muted underline-offset-2 hover:text-ink hover:underline">History</Link>
-          <button onClick={onOpenTicket} className="text-ink-muted hover:text-ink">Open ticket</button>
+          {/* WS-01 (Flow 6): the destinations' own names — "History" and "ticket" were synonyms. */}
+          <Link href="/journal" className="text-ink-muted underline-offset-2 hover:text-ink hover:underline">Journal</Link>
+          <button onClick={onOpenTicket} className="text-ink-muted hover:text-ink">Manual order</button>
         </span>
       </div>
       {stale && (

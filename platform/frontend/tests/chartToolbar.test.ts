@@ -254,8 +254,9 @@ test("the secondary strip is opened deliberately, by name, not by the viewport o
   const toggle = source.slice(source.indexOf('id="chart-toolbar-overflow"'), stripStart);
   assert.match(toggle, /aria-controls="chart-toolbar-more"/, "the strip's toggle is a row of the dropdown");
   assert.match(toggle, /aria-expanded=\{moreOpen\}/, "and announces its state");
-  assert.match(toggle, /"History, overlays & automation"/, "and names what it opens");
-  assert.match(toggle, /"History depth"/,
+  // WS-01 (§12.1 plain names): History depth → Price history, overlays → my trades.
+  assert.match(toggle, /"Price history, my trades & automation"/, "and names what it opens");
+  assert.match(toggle, /: "Price history"\)/,
     "and, for an ordinary account (no overlays or automation in the strip), names only what is left");
 });
 

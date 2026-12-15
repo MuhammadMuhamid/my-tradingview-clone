@@ -47,7 +47,7 @@ function openPanel(container: HTMLElement): string | null {
 /** The rail's own controls, by the names it gives them. */
 const RAIL = new Set([
   "Watchlist", "Automations", "Indicators", "Moving averages", "Correlation",
-  "Paper / demo / testnet order ticket",
+  "Manual order", // WS-01: was "Paper / demo / testnet order ticket"
 ]);
 
 function rail(container: HTMLElement, label: string): HTMLButtonElement {

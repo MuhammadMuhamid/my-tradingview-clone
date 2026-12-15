@@ -30,6 +30,15 @@ function AutomationsView() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Deployment | null>(null);
   const [timelineDeploymentId, setTimelineDeploymentId] = useState<string | null>(null);
+  /*
+   * WS-01 (U-03): the chart's trade details link "Open automation" lands here
+   * as `?timeline=<deployment id>`, so that automation's Timeline opens rather
+   * than the plain list. Read after mount: the server render has no URL.
+   */
+  useEffect(() => {
+    const linked = new URLSearchParams(window.location.search).get("timeline");
+    if (linked) setTimelineDeploymentId(linked);
+  }, []);
   const [paper, setPaper] = useState<PaperResult | null>(null);
   const [activationTarget, setActivationTarget] = useState<Deployment | null>(null);
   const [activationAcknowledged, setActivationAcknowledged] = useState(false);

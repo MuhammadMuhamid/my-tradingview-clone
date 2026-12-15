@@ -113,7 +113,7 @@ test("⋯ opens a dropdown of the overflowable controls — not the secondary ro
     assert.ok(rows.some((r) => r.endsWith(word)), `no "${word}" row in ${JSON.stringify(rows)}`);
   }
   // And the strip is reachable from it, by name.
-  assert.ok([...dropdown.querySelectorAll("button")].some((b) => b.textContent === "History, overlays & automation"));
+  assert.ok([...dropdown.querySelectorAll("button")].some((b) => b.textContent === "Price history, my trades & automation"));
 });
 
 test("a dropdown row works from its label, and an action closes the dropdown", async () => {
@@ -155,16 +155,16 @@ test("the secondary row is opened by name, and closes from itself", async () => 
   fireEvent.click(more(container));
   await settle();
   const toggle = [...panel(container)!.querySelectorAll("button")]
-    .find((b) => b.textContent === "History, overlays & automation")!;
+    .find((b) => b.textContent === "Price history, my trades & automation")!;
   assert.equal(toggle.getAttribute("aria-controls"), "chart-toolbar-more");
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   fireEvent.click(toggle);
   await settle();
   assert.ok(strip(container), "the named row opens the strip");
   assert.equal(panel(container), null, "and, being an action, closes the dropdown");
-  assert.match(strip(container)!.textContent ?? "", /History.*2K.*Automate.*Strategy.*Best config/s);
+  assert.match(strip(container)!.textContent ?? "", /Price history.*2K.*Automate.*Strategy.*Apply best saved settings/s);
 
-  fireEvent.click(container.querySelector('button[aria-label="Hide history, overlays and automation"]')!);
+  fireEvent.click(container.querySelector('button[aria-label="Hide price history, my trades and automation"]')!);
   await settle();
   assert.equal(strip(container), null, "the strip closes from its own row");
 });
@@ -174,22 +174,22 @@ test("an ordinary account's ⋯ row names the history depth alone — its strip 
   fireEvent.click(more(container));
   await settle();
   const toggle = panel(container)!.querySelector<HTMLButtonElement>('button[aria-controls="chart-toolbar-more"]')!;
-  assert.equal(toggle.textContent, "History depth", "the row promises overlays and automation the strip does not hold");
+  assert.equal(toggle.textContent, "Price history", "the row promises overlays and automation the strip does not hold");
   fireEvent.click(toggle);
   await settle();
   const row = strip(container)!;
-  assert.equal(row.getAttribute("aria-label"), "History depth");
-  assert.match(row.textContent ?? "", /History.*2K/s);
-  assert.doesNotMatch(row.textContent ?? "", /Automate|Strategy|Best config/, "an admin-only control is in a user's strip");
+  assert.equal(row.getAttribute("aria-label"), "Price history");
+  assert.match(row.textContent ?? "", /Price history.*2K/s);
+  assert.doesNotMatch(row.textContent ?? "", /Automate|Strategy|Apply best saved settings/, "an admin-only control is in a user's strip");
   assert.equal(row.querySelector('[data-toolbar-control="overlays"]'), null, "overlays are the administrator's");
 
   fireEvent.click(more(container));
   await settle();
   assert.equal(panel(container)!.querySelector('button[aria-controls="chart-toolbar-more"]')!.textContent,
-    "Hide history depth");
+    "Hide price history");
   fireEvent.click(more(container));
   await settle();
-  fireEvent.click(container.querySelector('button[aria-label="Hide history depth"]')!);
+  fireEvent.click(container.querySelector('button[aria-label="Hide price history"]')!);
   await settle();
   assert.equal(strip(container), null, "the strip closes from its own row");
 });

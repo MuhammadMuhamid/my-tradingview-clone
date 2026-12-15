@@ -47,11 +47,11 @@ function openSecondaryStrip(container: HTMLElement): () => void {
   assert.ok(more, "the ⋯ cell is missing");
   fireEvent.click(more);
   const toggle = [...container.querySelectorAll<HTMLButtonElement>("#chart-toolbar-overflow button")]
-    .find((b) => /History, overlays & automation/.test(b.textContent ?? ""));
+    .find((b) => /Price history, my trades & automation/.test(b.textContent ?? ""));
   assert.ok(toggle, "the ⋯ dropdown has no row that opens the history / overlays / automation strip");
   fireEvent.click(toggle);
   return () => {
-    const hide = container.querySelector<HTMLElement>('button[aria-label="Hide history, overlays and automation"]');
+    const hide = container.querySelector<HTMLElement>('button[aria-label="Hide price history, my trades and automation"]');
     if (hide) fireEvent.click(hide);
   };
 }
@@ -59,7 +59,7 @@ function openSecondaryStrip(container: HTMLElement): () => void {
 /** The bar count the focused chart reports — the History-depth group's tooltip, in the secondary strip. */
 function loadedBarsNote(chart: { container: HTMLElement }): string {
   const close = openSecondaryStrip(chart.container);
-  const group = chart.container.querySelector<HTMLElement>('[role="group"][aria-label="History depth"]');
+  const group = chart.container.querySelector<HTMLElement>('[role="group"][aria-label="Price history"]');
   const note = group?.getAttribute("data-tooltip") ?? "";
   close();
   return note;

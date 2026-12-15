@@ -219,6 +219,7 @@ export function IndicatorTemplatesMenu({ studies, onApply }: IndicatorTemplatesM
         aria-expanded={open}
         aria-haspopup="menu"
         data-tooltip="Indicator templates"
+        data-help="Save the focused chart's indicators as a named set, or apply a saved set to it."
         aria-label={templates.length > 0
           ? `Indicator templates — ${templates.length} saved`
           : "Indicator templates"}

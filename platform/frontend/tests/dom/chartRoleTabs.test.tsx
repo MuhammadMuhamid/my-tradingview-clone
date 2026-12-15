@@ -79,7 +79,7 @@ const tradePill = (container: HTMLElement): Element | null =>
 const automationsCell = (container: HTMLElement): Element | null =>
   container.querySelector('button[aria-label="Automations"]');
 const ticketCell = (container: HTMLElement): Element | null =>
-  container.querySelector('button[aria-label="Paper / demo / testnet order ticket"]');
+  container.querySelector('button[aria-label="Manual order"][aria-pressed]');
 
 test("an ordinary account sees the Pine Editor alone, and nothing it would be refused", async () => {
   await signIn("user");
@@ -146,7 +146,7 @@ test("an unknown session offers nothing admin-only, then the administrator gets 
   assert.equal(tradePill(chart.container), null, "the Trade ticket flashed before the role was known");
   assert.equal(automationsCell(chart.container), null, "the rail's Automations flashed before the role was known");
   assert.equal(ticketCell(chart.container), null, "the rail's order ticket flashed before the role was known");
-  assert.equal(await stripToggleLabel(chart.container), "History depth");
+  assert.equal(await stripToggleLabel(chart.container), "Price history");
   assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/,
     "a refusal was shown for a question still being answered");
   // A copy: `deepEqual` narrows its argument, and `reads` is read again below.
@@ -159,7 +159,7 @@ test("an unknown session offers nothing admin-only, then the administrator gets 
   assert.ok(tradePill(chart.container), "the Trade ticket did not appear once the role was known");
   assert.ok(automationsCell(chart.container), "the rail's Automations did not appear once the role was known");
   assert.ok(ticketCell(chart.container), "the rail's order ticket did not appear once the role was known");
-  assert.equal(await stripToggleLabel(chart.container), "History, overlays & automation");
+  assert.equal(await stripToggleLabel(chart.container), "Price history, my trades & automation");
   assert.ok(reads.includes("manualState") && reads.includes("listStrategies"),
     "the administrator's reads did not start once the role was known");
 });
@@ -189,7 +189,7 @@ test("the ⋯ row names what an ordinary account's strip holds: the history dept
   await signIn("user");
   const chart = await mountChart();
   await settle();
-  assert.equal(await stripToggleLabel(chart.container), "History depth");
+  assert.equal(await stripToggleLabel(chart.container), "Price history");
 });
 
 /*
@@ -205,7 +205,7 @@ async function assertNothingAdminOnly(container: HTMLElement, why: string): Prom
   assert.equal(tradePill(container), null, `the Trade ticket was offered ${why}`);
   assert.equal(automationsCell(container), null, `the rail's Automations was offered ${why}`);
   assert.equal(ticketCell(container), null, `the rail's order ticket was offered ${why}`);
-  assert.equal(await stripToggleLabel(container), "History depth");
+  assert.equal(await stripToggleLabel(container), "Price history");
   assert.deepEqual([...reads], [], `admin-only reads started ${why}`);
 }
 

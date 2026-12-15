@@ -104,9 +104,8 @@ export function SyncMenu({
         aria-label={disabled
           ? "Sync across charts — unavailable with one chart"
           : `Sync across charts — ${activeCount} of ${SYNC_LABELS.length} on`}
-        title={disabled
-          ? "Add a second chart to synchronise it"
-          : "What every chart in this layout follows"}
+        data-tooltip={disabled ? "Sync — add a second chart to synchronise it" : "Sync across charts"}
+        data-help="Choose what every chart in this layout follows together: symbol, timeframe, crosshair, time and visible date range."
         className={`${TOOL_BUTTON} disabled:opacity-40 ${
           open ? "text-ink" : "text-ink-muted hover:text-ink"
         }`}

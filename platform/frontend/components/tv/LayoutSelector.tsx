@@ -125,6 +125,7 @@ export function LayoutSelector({
         ref={buttonRef}
         onClick={() => setOpen(!open)}
         data-tooltip="Chart layout"
+        data-help="Show one chart or several side by side. Each chart keeps its own symbol and timeframe unless Sync links them."
         aria-label={`Chart layout — ${current.label}`}
         aria-expanded={open}
         aria-haspopup="menu"

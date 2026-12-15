@@ -254,6 +254,7 @@ export function LayoutMenu({
         */
         className={`${TOOL_BUTTON} min-w-0 !shrink`}
         data-tooltip={`${current?.name ?? "Unnamed layout"} — ${status.label}. ${status.help}`}
+        data-help="The saved layout you are working in: charts, drawings and indicators. Click to save it when it has unsaved changes."
         aria-label={`Saved layout — ${current?.name ?? "Unnamed"}, ${status.label}`}
       >
         {/* R1c-19: the 18.9px line box the interval chips use. `text-sm`'s own
@@ -312,6 +313,7 @@ export function LayoutMenu({
           aria-haspopup="menu"
           aria-label="Manage layouts"
           data-tooltip="Manage layouts"
+          data-help="Open, create, copy, rename, download or delete saved layouts, and turn autosave on or off."
           className={TOOL_CARET_BUTTON}
         >
           {/* the shared 8×4 ink caret — the interval and style controls' own */}

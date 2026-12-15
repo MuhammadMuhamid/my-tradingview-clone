@@ -88,14 +88,16 @@ export const TOOLBAR_CONTROLS: readonly ToolbarControl[] = [
   { id: "fullscreen", label: "Fullscreen", group: "workspace" },
   { id: "snapshot", label: "Chart image", group: "workspace" },
   { id: "more", label: "More controls", group: "workspace" },
-  { id: "trade", label: "Trade", group: "workspace" },
+  /* WS-01 (§12.1): "Trade" collided with Trading and the Bot's trades. */
+  { id: "trade", label: "Manual order", group: "workspace" },
 
   // ── secondary, behind More ──
-  { id: "history", label: "History depth", group: "secondary" },
-  { id: "overlays", label: "Trading overlays", group: "secondary" },
+  // WS-01 (§12.1): the plain names. The ids stay — they are test and DOM keys.
+  { id: "history", label: "Price history", group: "secondary" },
+  { id: "overlays", label: "Show my trades on chart", group: "secondary" },
   { id: "automate", label: "Automate", group: "secondary" },
   { id: "strategy", label: "Strategy", group: "secondary" },
-  { id: "best", label: "Best config", group: "secondary" },
+  { id: "best", label: "Apply best saved settings", group: "secondary" },
 ] as const;
 
 const BY_ID = new Map(TOOLBAR_CONTROLS.map((c) => [c.id, c]));
@@ -178,21 +180,23 @@ export type OverflowControlId =
  * against these numbers and the class literals in `toolbarDensity.ts`.
  */
 export const TOOLBAR_OVERFLOW_FROM: Readonly<Record<OverflowControlId, number>> = {
+  // WS-01: everything from `trade` up is 50px later than before — the
+  // `Manual order` pill is 50px wider than `Trade` was (see TOOLBAR_WIDTHS).
   compare: 640,
   indicators: 680,
-  trade: 760,
-  chartSettings: 800,
-  snapshot: 840,
-  layout: 880,
-  savedLayouts: 1000,
-  sync: 1000,
-  alert: 1060,
-  replay: 1060,
-  templates: 1120,
-  undo: 1200,
-  redo: 1200,
-  fullscreen: 1240,
-  commandPalette: 1280,
+  trade: 810,
+  chartSettings: 850,
+  snapshot: 890,
+  layout: 930,
+  savedLayouts: 1050,
+  sync: 1050,
+  alert: 1110,
+  replay: 1110,
+  templates: 1170,
+  undo: 1250,
+  redo: 1250,
+  fullscreen: 1290,
+  commandPalette: 1330,
 };
 
 /**
@@ -230,8 +234,13 @@ export const TOOLBAR_WIDTHS = {
   fullscreen: 38,
   snapshot: 38,
   more: 38,
-  /** The pill and its `ml-1.5`. */
-  trade: 67,
+  /**
+   * The pill and its `ml-1.5`: `Manual order` is 85px of 14px text (measured in
+   * Chrome, system UI font; 82 in Arial) + 22 padding + 2 border + 6 margin,
+   * rounded up. WS-01 renamed it from `Trade` (61px pill), which is why every
+   * threshold from `trade` up moved 50px later.
+   */
+  trade: 117,
 } as const;
 
 /** Which controls the row draws at a viewport width, and which are in ⋯. */
