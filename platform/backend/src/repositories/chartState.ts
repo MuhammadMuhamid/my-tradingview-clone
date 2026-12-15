@@ -268,6 +268,14 @@ export async function putPaneStudies(
     return { conflict: true, current: await getPaneStudies(userId, id, sql) };
   }
 
+  // A write that changes nothing keeps the version. Every chart load writes
+  // its studies back unchanged; bumping the version for that made a change
+  // the person had just reloaded to see (an MCP study_apply) impossible to
+  // undo, and any base_version read before the reload stale (JOURNEYS-B).
+  // jsonb equality ignores key order, so the same studies compare equal.
+  const UNCHANGED = `(COALESCE($2::jsonb, pine) = pine AND COALESCE($3::jsonb, native) = native
+                      AND (pine_written OR $2::jsonb IS NOT NULL) = pine_written
+                      AND (native_written OR $3::jsonb IS NOT NULL) = native_written)`;
   const { rows } = await sql<StudyRow>(
     `UPDATE chart_pane_studies
         SET pine = COALESCE($2::jsonb, pine),
@@ -277,7 +285,9 @@ export async function putPaneStudies(
             -- next client must not read that as "never uploaded".
             pine_written = pine_written OR $2::jsonb IS NOT NULL,
             native_written = native_written OR $3::jsonb IS NOT NULL,
-            version = version + 1, updated_at = now()
+            -- (right-hand sides read the row as it was before this UPDATE)
+            version = CASE WHEN ${UNCHANGED} THEN version ELSE version + 1 END,
+            updated_at = CASE WHEN ${UNCHANGED} THEN updated_at ELSE now() END
       WHERE user_id = $5 AND scope = $1 AND version = $4
       RETURNING *`,
     [id, pinePayload, nativePayload, baseVersion, userId]

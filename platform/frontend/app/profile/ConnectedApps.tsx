@@ -20,7 +20,7 @@ type Access = "look" | "edit";
 
 const ACCESS: { id: Access; label: string; help: string }[] = [
   { id: "look", label: "Look only",
-    help: "It can see market data, your charts, the studies on them and your scripts, and check scripts. It cannot change anything." },
+    help: "It can see market data, your charts and the studies on them, your drawings, watchlists and alert settings, and your scripts, and check scripts. It cannot change anything." },
   { id: "edit", label: "Look and edit my charts",
     help: "Also add or remove studies on your chart panes and save your own scripts. Each change can be undone from the app." },
 ];
@@ -76,6 +76,11 @@ function Created({ created, onDone }: { created: AiConnectionCreated; onDone: ()
       <p className="text-[12px] text-ink-faint">Not on a Mac? Paste the key into that file with an editor, then run chmod 600 on it.</p>
 
       <p className="mt-4 text-[13px] font-medium">2. Connect Claude Code</p>
+      {!created.connect.backendDir && (
+        <p className="text-[12px] text-ink-faint" data-testid="ai-backend-folder-hint">
+          In each command below, replace {dir} with your Trading Scene backend folder (the one with package.json).
+        </p>
+      )}
       <Code label="Claude Code command">{`claude mcp add trading-scene -e ${env} -e ${url} -- ${launch}`}</Code>
 
       <p className="mt-4 text-[13px] font-medium">2. Or connect Codex</p>
@@ -85,9 +90,6 @@ function Created({ created, onDone }: { created: AiConnectionCreated; onDone: ()
 command = "npm"
 args = ["--silent", "--prefix", "${dir}", "run", "mcp"]
 env = { TRADING_SCENE_TOKEN_FILE = "/Users/YOU/.trading-scene/mcp-token", TRADING_SCENE_URL = "${created.connect.url}" }`}</Code>
-      {!created.connect.backendDir && (
-        <p className="text-[12px] text-ink-faint">Replace the folder with your Trading Scene backend folder (the one with package.json).</p>
-      )}
 
       <p className="mt-4 text-[13px] text-ink-muted">
         3. Trading Scene must be running on this computer. Then ask the app: <em>what is on my chart?</em> Changes it makes

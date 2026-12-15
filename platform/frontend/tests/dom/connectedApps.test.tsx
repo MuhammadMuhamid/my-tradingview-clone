@@ -53,6 +53,10 @@ test("create a Look-only connection with the password; the key and commands are 
   assert.match(document.body.textContent ?? "", /It can never place orders, see exchange keys, or touch another person's account\./);
   assert.match(document.body.textContent ?? "", /No apps are connected\./);
   assert.equal((screen.getByLabelText(/Look only/) as HTMLInputElement).checked, true, "Look only is the default");
+  // A look-only key reads drawings, watchlists and alert settings too
+  // (MCP-02 drawings_list, watchlist_list, alert_list); the person is told so.
+  assert.match(screen.getByLabelText(/Look only/).closest("label")?.textContent ?? "",
+    /your drawings, watchlists and alert settings/);
   const create = () => screen.getByRole("button", { name: /Create connection|Creating/ }) as HTMLButtonElement;
   assert.equal(create().disabled, true, "the password is required");
   fireEvent.change(screen.getByLabelText("Your password, to confirm"), { target: { value: "correct horse battery" } });
@@ -101,4 +105,22 @@ test("an account with no password or two-factor is told to turn on two-factor fi
   fireEvent.click(create);
   await settle(3);
   assert.equal(posted, false);
+});
+
+test("without the server's folder, the placeholder is explained before the first command that uses it", async () => {
+  me();
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: [] }));
+  server.routes.set("POST /api/auth/ai-connections", () =>
+    ({ connection: CONNECTION, token: TOKEN, connect: { url: "http://127.0.0.1:4000", backendDir: null } }));
+  await open();
+  fireEvent.change(screen.getByLabelText("Your password, to confirm"), { target: { value: "pw" } });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Create connection/ }));
+  await settle(6);
+  const hint = screen.getByTestId("ai-backend-folder-hint");
+  assert.match(hint.textContent ?? "", /replace \/path\/to\/Trading-Scene\/platform\/platform\/backend with your Trading Scene backend folder/);
+  const claude = screen.getByLabelText("Claude Code command");
+  // The hint comes before the Claude Code command (a Claude Code user never scrolls to Codex).
+  assert.ok(hint.compareDocumentPosition(claude) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.match(claude.textContent ?? "", /--prefix "\/path\/to\/Trading-Scene\/platform\/platform\/backend"/);
 });

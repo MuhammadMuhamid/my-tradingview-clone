@@ -29,6 +29,10 @@ interface LayoutBody {
   workspace?: unknown;
 }
 
+/** A malformed id is a missing layout (404), not an error inside Postgres (500). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NOT_FOUND = { error: "layout not found" };
+
 export const storedLayoutSymbol = (value: string): string =>
   canonicalizeLegacySpotSymbol(value) ?? value.toUpperCase();
 
@@ -37,6 +41,7 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/layouts/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
     const layout = await layouts.getLayout(userIdOf(req), id);
     if (!layout) return reply.code(404).send({ error: "layout not found" });
     return layout;
@@ -66,6 +71,7 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch("/api/layouts/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
     const body = req.body as LayoutBody;
     if (body.timeframe !== undefined && !isInterval(body.timeframe)) {
       return reply.code(400).send({ error: `invalid timeframe: ${body.timeframe}` });
@@ -87,6 +93,7 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete("/api/layouts/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
     const deleted = await layouts.deleteLayout(userIdOf(req), id);
     if (!deleted) return reply.code(404).send({ error: "layout not found" });
     return reply.code(204).send();
