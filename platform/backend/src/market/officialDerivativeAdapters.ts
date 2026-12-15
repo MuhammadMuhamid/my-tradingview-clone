@@ -940,6 +940,8 @@ const COINBASE_GRANULARITY: Partial<Record<Interval, string>> = {
  */
 const CDE_UNDERLYING: Readonly<Record<string, string>> = {
   GOL: "XAU", SLR: "XAG", PT: "XPT", CU: "XCU", NOL: "OIL", NGS: "NATGAS",
+  // Coinbase names it "US500 Index"; its price scale is not that index's level (the row says so).
+  US5: "US500",
 };
 /**
  * Coinbase Derivatives non-24×7 contracts follow CDE's provider hours, which

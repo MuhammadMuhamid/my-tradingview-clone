@@ -246,3 +246,42 @@ test("Kraken Futures chart times are milliseconds: PF_XAUUSD bars land in the wi
   assert.equal(response.json().bars.length, recorded.length);
   await app.close();
 });
+
+test("names reach venue contracts through underlyingSymbol: gold, silver, S&P 500 — never a crypto spot token or SPX6900", async () => {
+  const registry = new ProviderRegistry();
+  registry.register(coinbaseAdapter()); registry.register(krakenAdapter());
+  // Two crypto spot tokens that share a code: a spot "XAU" token and Kraken's SPX (SPX6900).
+  const [template] = await coinbaseAdapter().catalog.list();
+  const spot = (base: string, symbol: string) => ({ ...template!, underlyingReference: undefined,
+    identity: { ...template!.identity, venueId: "KRAKEN", assetClass: "crypto" as const, instrumentType: "spot" as const,
+      baseAsset: base, canonicalId: `instrument:v1:KRAKEN:spot:${base}:USD:USD:spot`, series: { kind: "spot" as const } },
+    listing: { ...template!.listing, providerId: "spot-fixture", providerSymbol: symbol } });
+  const krakenSpot = krakenAdapter();
+  registry.register({ ...krakenSpot, id: "spot-fixture", catalog: { ...krakenSpot.catalog,
+    list: async () => [spot("XAU", "XAU/USD"), spot("SPX", "SPX/USD")] } });
+  const app = Fastify(); await app.register(marketCatalogRoutesFor(registry, { now: () => NOW })); await app.ready();
+  const search = async (q: string) => (await app.inject({ method: "GET",
+    url: `/api/market/v1/search?q=${encodeURIComponent(q)}&limit=200` })).json().results as Array<{
+      providerSymbol: string; instrumentType: string; underlyingReference?: { label: string } }>;
+  const labelOf = (rows: Awaited<ReturnType<typeof search>>, symbol: string) =>
+    rows.find((row) => row.providerSymbol === symbol)?.underlyingReference?.label;
+  try {
+    const gold = await search("gold");
+    assert.equal(labelOf(gold, "GOL-27JAN27-CDE"), "Gold Futures (GOL) · Coinbase Derivatives · expires 2027-01-27");
+    assert.match(labelOf(gold, "PF_XAUUSD") ?? "", /^Gold perpetual \(PF_XAUUSD\) · Kraken Futures/);
+    assert.equal(gold.some((row) => row.instrumentType === "spot"), false, "a crypto spot token was offered as gold");
+
+    const silver = await search("silver");
+    assert.equal(labelOf(silver, "SLR-24FEB27-CDE"), "Silver Futures (SLR) · Coinbase Derivatives · expires 2027-02-24");
+    assert.ok(silver.some((row) => row.providerSymbol === "PF_XAGUSD"));
+
+    for (const q of ["S&P 500", "sp500"]) {
+      const rows = await search(q);
+      assert.match(labelOf(rows, "US5-19DEC30-CDE") ?? "", /not the index level/, q);
+      assert.equal(rows.some((row) => row.providerSymbol === "PF_SPXUSD" || row.providerSymbol === "SPX/USD"), false,
+        `${q} offered SPX6900`);
+    }
+    const oil = (await search("oil")).map((row) => row.providerSymbol);
+    for (const symbol of ["NOL-18DEC26-CDE", "PF_WTIOILUSD"]) assert.ok(oil.includes(symbol), oil.join(", "));
+  } finally { await app.close(); }
+});

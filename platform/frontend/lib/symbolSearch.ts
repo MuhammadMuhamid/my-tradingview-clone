@@ -284,6 +284,20 @@ export function chipById(id: SearchAssetClass): AssetClassChip {
 }
 
 /**
+ * DERIV-01: Kraken Futures perpetuals whose class is not crypto (the backend
+ * classifies them from Kraken's own Commodities/Indices/Forex categories).
+ * The canonical id carries no class, so these open on the chip that lists
+ * them: Forex and Indices ask by class; commodity perpetuals are listed
+ * under All (the Futures chip opens on dated futures).
+ */
+const KRAKEN_TRADFI_PERP_CHIP: Readonly<Record<string, SearchAssetClass>> = Object.freeze({
+  "KRAKEN:EUR": "forex", "KRAKEN:GBP": "forex", "KRAKEN:CHF": "forex",
+  "KRAKEN:US100": "indices",
+  "KRAKEN:XAU": "all", "KRAKEN:XAG": "all", "KRAKEN:XCU": "all",
+  "KRAKEN:WTIOIL": "all", "KRAKEN:BRENTOIL": "all", "KRAKEN:NATGAS": "all",
+});
+
+/**
  * The chip the dialog opens on: the class of the instrument on the chart.
  *
  * A legacy bare ticker is Binance spot and therefore crypto — the one venue
@@ -292,6 +306,8 @@ export function chipById(id: SearchAssetClass): AssetClassChip {
 export function chipForInstrument(current: string): SearchAssetClass {
   const parts = canonicalDisplayParts(current);
   if (!parts) return "crypto";
+  const tradfi = parts.type === "perpetual" ? KRAKEN_TRADFI_PERP_CHIP[`${parts.venue}:${parts.base}`] : undefined;
+  if (tradfi) return tradfi;
   switch (parts.type) {
     case "fx_pair": return "forex";
     case "index": return "indices";

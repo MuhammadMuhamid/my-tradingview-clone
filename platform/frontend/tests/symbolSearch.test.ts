@@ -141,6 +141,13 @@ test("the dialog opens on the class of the instrument the chart is showing", () 
   assert.equal(chipForInstrument("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), "stocks");
   assert.equal(chipForInstrument("instrument:v1:NASDAQ:etf:SPY:USD:USD:cash"), "funds");
   assert.equal(chipForInstrument("instrument:v1:SP:index:SPX:USD:USD:cash"), "indices");
+  // DERIV-01: Kraken's non-crypto perpetuals open where they are listed, not on Crypto.
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:EUR:USD:USD:perpetual"), "forex");
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:US100:USD:USD:perpetual"), "indices");
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:XAU:USD:USD:perpetual"), "all");
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:SPX:USD:USD:perpetual"), "crypto", "SPX6900 is crypto");
+  assert.equal(chipForInstrument("instrument:v1:OKX:perpetual:XAU:USDT:USDT:perpetual"), "crypto", "OKX's is a crypto-class row");
+  assert.equal(chipForInstrument("instrument:v1:COINBASE:future:GOL:USD:USD:dated-20270127"), "futures");
 });
 
 /**
