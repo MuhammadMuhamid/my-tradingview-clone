@@ -102,8 +102,12 @@ test("each chip asks for exactly the market it names", () => {
   assert.deepEqual(byId.crypto!.query, { assetClass: "crypto" },
     "Crypto spans spot, perpetual and dated crypto futures — no single type names that set");
   assert.deepEqual(byId.futures!.query, { type: "future" });
-  assert.deepEqual(byId.forex!.query, { type: "fx_pair" });
-  assert.deepEqual(byId.indices!.query, { type: "index" });
+  // DERIV-01: classes, so a Kraken EUR/USD perpetual is under Forex and a
+  // Coinbase Derivatives US500 future under Indices, each still named as one.
+  assert.deepEqual(byId.forex!.query, { assetClass: "fx" });
+  assert.deepEqual(byId.indices!.query, { assetClass: "index" });
+  assert.deepEqual(typeOptionsFor("forex"), ["all", "fx_pair", "perpetual"]);
+  assert.deepEqual(typeOptionsFor("indices"), ["all", "index", "future", "perpetual"]);
   assert.deepEqual(byId.stocks!.query, { type: "stock" });
   assert.deepEqual(byId.funds!.query, { type: "etf" });
 
@@ -137,6 +141,13 @@ test("the dialog opens on the class of the instrument the chart is showing", () 
   assert.equal(chipForInstrument("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), "stocks");
   assert.equal(chipForInstrument("instrument:v1:NASDAQ:etf:SPY:USD:USD:cash"), "funds");
   assert.equal(chipForInstrument("instrument:v1:SP:index:SPX:USD:USD:cash"), "indices");
+  // DERIV-01: Kraken's non-crypto perpetuals open where they are listed, not on Crypto.
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:EUR:USD:USD:perpetual"), "forex");
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:US100:USD:USD:perpetual"), "indices");
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:XAU:USD:USD:perpetual"), "all");
+  assert.equal(chipForInstrument("instrument:v1:KRAKEN:perpetual:SPX:USD:USD:perpetual"), "crypto", "SPX6900 is crypto");
+  assert.equal(chipForInstrument("instrument:v1:OKX:perpetual:XAU:USDT:USDT:perpetual"), "crypto", "OKX's is a crypto-class row");
+  assert.equal(chipForInstrument("instrument:v1:COINBASE:future:GOL:USD:USD:dated-20270127"), "futures");
 });
 
 /**
@@ -226,6 +237,14 @@ test("a row says what it is in the reference's words, and keeps every fact one h
   assert.match(title, /ESZ26 · front · Needs your connection — an IBKR session/,
     "the strings that used to shout on the row are the row's title now");
 
+  const tracked = { kind: "tracks_underlying", underlyingSymbol: "XAU", underlyingClass: "commodity", directlyOwned: false,
+    label: "Gold Futures (GOL) · Coinbase Derivatives · expires 2027-01-27" } as const;
+  const cdeGold = row({ instrumentType: "future", baseAsset: "GOL", quoteAsset: "USD",
+    series: { kind: "dated", expiry: "2027-01-27", delivery: "provider_defined" }, underlyingReference: tracked });
+  assert.equal(rowTypeWords(cdeGold), "futures", "a venue gold future is futures, not a perpetual");
+  assert.equal(rowDescription(cdeGold), "Gold Futures (GOL) · Coinbase Derivatives · expires 2027-01-27");
+  assert.equal(rowTypeWords(row({ instrumentType: "perpetual", underlyingReference: { ...tracked,
+    label: "Gold perpetual (PF_XAUUSD) · Kraken Futures" } })), "perpetual");
   assert.equal(rowTypeWords(row({ instrumentType: "continuous_future" })), "continuous futures");
   assert.equal(rowTypeWords(row({ instrumentType: "fx_pair" })), "forex");
   assert.equal(rowTypeWords(row({ instrumentType: "index" })), "index");

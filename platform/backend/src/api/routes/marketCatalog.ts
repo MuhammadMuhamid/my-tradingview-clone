@@ -207,9 +207,13 @@ const NAME_ALIASES: Readonly<Record<string, NameAlias>> = Object.freeze({
   PLATINUM: COMMODITY("XPT"),
   PALLADIUM: COMMODITY("XPD"),
   COPPER: COMMODITY("XCU", "HG"),
-  OIL: COMMODITY("CL"), CRUDE: COMMODITY("CL"), CRUDEOIL: COMMODITY("CL"), WTI: COMMODITY("CL"),
-  NATURALGAS: COMMODITY("NG"), NATGAS: COMMODITY("NG"),
-  SP500: INDEX("SPX", "ES"), SANDP500: INDEX("SPX", "ES"), SNP500: INDEX("SPX", "ES"),
+  // DERIV-01: the codes also match a venue contract's `underlyingReference
+  // .underlyingSymbol` (Coinbase Derivatives GOL → XAU, NOL → OIL, US5 →
+  // US500; Kraken PF_WTIOILUSD → WTI).
+  OIL: COMMODITY("CL", "OIL", "WTI", "BRENT"), CRUDE: COMMODITY("CL", "OIL", "WTI", "BRENT"),
+  CRUDEOIL: COMMODITY("CL", "OIL", "WTI", "BRENT"), WTI: COMMODITY("CL", "WTI"), BRENT: COMMODITY("BRENT"),
+  NATURALGAS: COMMODITY("NG", "NATGAS"), NATGAS: COMMODITY("NG", "NATGAS"),
+  SP500: INDEX("SPX", "ES", "US500"), SANDP500: INDEX("SPX", "ES", "US500"), SNP500: INDEX("SPX", "ES", "US500"),
   NASDAQ: INDEX("NDX", "NQ"), NASDAQ100: INDEX("NDX", "NQ"),
   DOW: INDEX("DJI", "YM"), DOWJONES: INDEX("DJI", "YM"), DJIA: INDEX("DJI", "YM"),
 });
@@ -221,8 +225,10 @@ export function nameAliasFor(term: string): NameAlias | null {
 }
 
 /** Whether a row is one the alias may reach (see `NAME_ALIASES`). */
-export function aliasReaches(alias: NameAlias, item: { identity: { baseAsset: string; assetClass: string; instrumentType: string } }): boolean {
-  if (!alias.bases.includes(item.identity.baseAsset.toUpperCase())) return false;
+export function aliasReaches(alias: NameAlias, item: { identity: { baseAsset: string; assetClass: string; instrumentType: string };
+  underlyingReference?: { underlyingSymbol: string } }): boolean {
+  const codes = [item.identity.baseAsset, item.underlyingReference?.underlyingSymbol ?? ""].map((code) => code.toUpperCase());
+  if (!codes.some((code) => alias.bases.includes(code))) return false;
   if (alias.reach === "index_class") return item.identity.assetClass === "index";
   return !(item.identity.assetClass === "crypto" && item.identity.instrumentType === "spot");
 }

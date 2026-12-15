@@ -270,14 +270,32 @@ export const ASSET_CLASS_CHIPS: readonly AssetClassChip[] = [
   // Commodities ARE futures — NYMEX and COMEX contracts — so they live under
   // this chip's type menu rather than as a tenth chip of their own.
   { id: "futures", label: "Futures", query: { type: "future" }, providers: [], degraded: "" },
-  { id: "forex", label: "Forex", query: { type: "fx_pair" }, providers: [], degraded: "" },
+  // DERIV-01: Forex and Indices are asset CLASSES, not one product type: an
+  // OANDA pair and a Kraken EUR/USD perpetual are both forex; a cash index,
+  // a Coinbase Derivatives US500 future and a Kraken US Tech 100 perpetual
+  // are all indices. Each row still says which product it is.
+  { id: "forex", label: "Forex", query: { assetClass: "fx" }, providers: [], degraded: "" },
   { id: "crypto", label: "Crypto", query: { assetClass: "crypto" }, providers: [], degraded: "" },
-  { id: "indices", label: "Indices", query: { type: "index" }, providers: [], degraded: "" },
+  { id: "indices", label: "Indices", query: { assetClass: "index" }, providers: [], degraded: "" },
 ];
 
 export function chipById(id: SearchAssetClass): AssetClassChip {
   return ASSET_CLASS_CHIPS.find((chip) => chip.id === id) ?? ASSET_CLASS_CHIPS[0]!;
 }
+
+/**
+ * DERIV-01: Kraken Futures perpetuals whose class is not crypto (the backend
+ * classifies them from Kraken's own Commodities/Indices/Forex categories).
+ * The canonical id carries no class, so these open on the chip that lists
+ * them: Forex and Indices ask by class; commodity perpetuals are listed
+ * under All (the Futures chip opens on dated futures).
+ */
+const KRAKEN_TRADFI_PERP_CHIP: Readonly<Record<string, SearchAssetClass>> = Object.freeze({
+  "KRAKEN:EUR": "forex", "KRAKEN:GBP": "forex", "KRAKEN:CHF": "forex",
+  "KRAKEN:US100": "indices",
+  "KRAKEN:XAU": "all", "KRAKEN:XAG": "all", "KRAKEN:XCU": "all",
+  "KRAKEN:WTIOIL": "all", "KRAKEN:BRENTOIL": "all", "KRAKEN:NATGAS": "all",
+});
 
 /**
  * The chip the dialog opens on: the class of the instrument on the chart.
@@ -288,6 +306,8 @@ export function chipById(id: SearchAssetClass): AssetClassChip {
 export function chipForInstrument(current: string): SearchAssetClass {
   const parts = canonicalDisplayParts(current);
   if (!parts) return "crypto";
+  const tradfi = parts.type === "perpetual" ? KRAKEN_TRADFI_PERP_CHIP[`${parts.venue}:${parts.base}`] : undefined;
+  if (tradfi) return tradfi;
   switch (parts.type) {
     case "fx_pair": return "forex";
     case "index": return "indices";
@@ -324,8 +344,8 @@ export function typeOptionsFor(chip: SearchAssetClass): readonly SearchInstrumen
     // No "all" row: the chip IS the restriction, and the route filters by one
     // type at a time, so "all" here would quietly widen back to the catalogue.
     case "futures": return ["future", "continuous_future", "commodity"];
-    case "forex": return ["fx_pair"];
-    case "indices": return ["index"];
+    case "forex": return ["all", "fx_pair", "perpetual"];
+    case "indices": return ["all", "index", "future", "perpetual"];
     case "stocks": return ["stock"];
     case "funds": return ["etf"];
     default: return ["all", "spot", "perpetual", "future", "continuous_future",
@@ -692,8 +712,9 @@ const availabilityRank = (row: SymbolSearchResult): number => rowAvailability(ro
 /** What the instrument is, in quiet lowercase words: `spot crypto`, `futures`. */
 export function rowTypeWords(row: SymbolSearchResult): string {
   const type = row.instrumentType ?? "spot";
-  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks.
-  if (underlyingOf(row)) return "perpetual";
+  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks;
+  // a venue future on one (Coinbase Derivatives gold) is futures.
+  if (underlyingOf(row)) return type === "future" ? "futures" : "perpetual";
   const traditional = Boolean(row.equity ?? row.fx ?? row.futures ?? row.referenceIndex);
   const base = type === "spot" ? "spot" : type === "perpetual" ? "perpetual"
     : type === "future" || type === "commodity" ? "futures"

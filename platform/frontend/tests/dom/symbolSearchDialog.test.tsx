@@ -213,19 +213,30 @@ test("a chip asks the search for the market it names, and the route answers it",
   assert.equal(crypto.searchParams.get("type"), "all");
   assert.equal(crypto.searchParams.get("q"), "SOLUSDT", "the box opens on the chart's ticker");
 
+  /*
+   * DERIV-01: Forex is a class too — an OANDA pair and a Kraken EUR/USD
+   * perpetual are both forex — so it asks by class, opens on every type in
+   * it, and offers the type menu to narrow to one.
+   */
   fireEvent.click(chip(dialog, "Forex"));
   await advance(220);
   const forex = asked.at(-1)!;
-  assert.equal(forex.searchParams.get("type"), "fx_pair");
-  assert.equal(forex.searchParams.get("assetClass"), null,
-    "a chip that IS one product type does not also need the class parameter");
-
-  // Forex has exactly one product type, so its slot says so as text rather
-  // than opening a menu with one row in it.
-  const triggers = [...dialog.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"]')]
+  assert.equal(forex.searchParams.get("assetClass"), "fx");
+  assert.equal(forex.searchParams.get("type"), "all");
+  const typeMenu = () => [...dialog.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"]')]
     .map((el) => el.getAttribute("aria-label"));
-  assert.ok(!triggers.includes("Filter by instrument type"));
-  assert.match(dialog.textContent ?? "", /Forex/);
+  assert.ok(typeMenu().includes("Filter by instrument type"));
+
+  // Stocks has exactly one product type, so its slot says so as text rather
+  // than opening a menu with one row in it, and it needs no class parameter.
+  fireEvent.click(chip(dialog, "Stocks"));
+  await advance(220);
+  const stocks = asked.at(-1)!;
+  assert.equal(stocks.searchParams.get("type"), "stock");
+  assert.equal(stocks.searchParams.get("assetClass"), null,
+    "a chip that IS one product type does not also need the class parameter");
+  assert.ok(!typeMenu().includes("Filter by instrument type"));
+  assert.match(dialog.textContent ?? "", /Stock/);
 });
 
 /**
