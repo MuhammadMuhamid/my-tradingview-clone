@@ -191,7 +191,14 @@ test("data whose owner cannot be known is quarantined for nobody, the original a
 test("deleting an account forgets its live data and its namespace — and nobody else's", () => {
   seed({ ...A_STATE, ...DEVICE, [OWNER_KEY]: A, [vaultKey(B, "tv.workspace.v2")]: "{}", [vaultKey(A, "tv.old")]: "1" });
   forgetAccountData(A);
-  assert.deepEqual(ls.dump(), { ...DEVICE, [vaultKey(B, "tv.workspace.v2")]: "{}" });
+  assert.deepEqual(ls.dump(), { ...DEVICE, [vaultKey(B, "tv.workspace.v2")]: "{}", [OWNER_KEY]: `signed-out:${UNKNOWN_BUCKET}` });
+  // F4: a save still leaving the deleted account's page is nobody's, not the original administrator's.
+  ls.setItem("tv.workspace.v2", "{\"late\":1}");
+  bootAccountStorage();
+  assert.equal(ls.getItem("tv.workspace.v2"), null);
+  assert.equal(ls.getItem(vaultKey(LEGACY_BUCKET, "tv.workspace.v2")), null);
+  assert.deepEqual(settleAccountStorage(ORIGINAL_ADMIN_ID, false), { outcome: "ready", id: ORIGINAL_ADMIN_ID });
+  assert.equal(ls.getItem("tv.workspace.v2"), null, "the original administrator does not get it");
 });
 
 /*

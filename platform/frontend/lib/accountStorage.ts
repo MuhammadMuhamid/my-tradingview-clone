@@ -338,5 +338,8 @@ export function forgetAccountData(id: string | null): void {
   if (!s) return;
   for (const key of liveAccountKeys(s)) { try { s.removeItem(key); } catch { /* refused */ } }
   if (id) for (const key of bucketKeys(s, id)) { try { s.removeItem(vaultKey(id, key)); } catch { /* refused */ } }
-  try { s.removeItem(OWNER_KEY); } catch { /* refused */ }
+  // Not removed: a write still on its way out of this page (a `pagehide`
+  // save) would then look like pre-accounts data and go to the original
+  // administrator. Under this marker it is put away for nobody (F4).
+  setMarker(s, `signed-out:${UNKNOWN_BUCKET}`);
 }
