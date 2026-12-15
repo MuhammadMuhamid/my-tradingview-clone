@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { screen } from "@testing-library/react";
 import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import ScannerPage from "@/app/screener/page";
-import { resetSessionForTests } from "@/lib/session";
+import { loadSession, resetSessionForTests } from "@/lib/session";
 import type { ScreenerRow, Snapshot } from "@/lib/scanner/types";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
@@ -101,4 +101,21 @@ test("a Standard account sees the shared list as view-only instead of controls t
   // Their own view controls stay.
   assert.ok(screen.getByRole("button", { name: "More columns" }));
   assert.ok(screen.getByRole("button", { name: /^Filters/ }));
+});
+
+test("an expanded row offers Trade only to the account the chart opens a ticket for", async () => {
+  const { RowDetail } = await import("@/components/scanner/RowDetail");
+  const resolved = { ...unresolved("BTC/USDT", ""), state: "ok", price: 100,
+    market: { exchange: "binance", market_type: "spot", contract_type: null, linear: false, spot: true,
+      config_symbol: "BTC/USDT", native_symbol: "BTC/USDT" }, note: null } as unknown as ScreenerRow;
+  for (const role of ["user", "admin"] as const) {
+    resetSessionForTests();
+    as(role, []);
+    await loadSession();
+    const view = render(<table><tbody><RowDetail row={resolved} span={3} /></tbody></table>);
+    await settle(8);
+    assert.ok(screen.getByRole("link", { name: "Create Alert" }));
+    assert.equal(screen.queryAllByRole("link", { name: "Trade" }).length, role === "admin" ? 1 : 0, role);
+    view.unmount();
+  }
 });

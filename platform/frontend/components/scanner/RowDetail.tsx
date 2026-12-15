@@ -5,6 +5,7 @@ import { CalibrationPanel } from "./CalibrationPanel";
 import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/scanner/format";
 import { scannerActionHrefs } from "@/lib/spotScene";
+import { useIsAdmin } from "@/lib/session";
 import { patternChartQuery } from "@/lib/patternLibrary";
 import type { CandlePattern, RowScore, ScreenerRow, SrLevel } from "@/lib/scanner/types";
 import type { ClassicalOccurrence } from "@/lib/classicalPatterns";
@@ -132,6 +133,11 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
   const levels = (row.indicators.sr?.levels ?? []) as SrLevel[];
   const actions = scannerActionHrefs(row);
   /*
+   * The chart opens the manual ticket for the administrator only, so for any
+   * other account "Trade" landed on a plain chart with nothing to say why.
+   */
+  const canTrade = useIsAdmin();
+  /*
    * PATTERNS-01 / I-07: "Open Chart" used to carry the symbol only, so the
    * chart opened on whatever timeframe it had last and with the patterns off —
    * the very thing the user expanded this row to look at was gone. It now
@@ -168,7 +174,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
               <span className="mr-1 text-xs font-semibold">{row.symbol} · {marketLabel}</span>
               {chartHref && <Link href={chartHref} className={linkClass}>Open Chart</Link>}
               {actions.alert && <Link href={actions.alert} className={linkClass}>Create Alert</Link>}
-              {actions.trade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
+              {actions.trade && canTrade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
               {!actions.chart && (
                 <button disabled title="Exact Binance Spot identity is unresolved"
                   className={`${linkClass} cursor-not-allowed text-ink-muted opacity-60`}>
@@ -187,8 +193,8 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
               )}
             </div>
             <p className="mt-1 text-[10px] text-ink-muted">
-              Chart opens this exact Spot pair. Alert and Trade only prefill their existing review flows;
-              neither action saves, arms, sizes, or submits anything.
+              Chart opens this exact Spot pair. {canTrade ? "Alert and Trade only prefill their existing review flows; neither action saves, arms, sizes, or submits anything."
+                : "Alert only prefills the alert dialog; it saves and arms nothing until you confirm."}
             </p>
           </section>
           <section className="min-w-0 md:col-span-2">
