@@ -384,6 +384,8 @@ function UserOptimizeView() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [openSearch, setOpenSearch] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  /** Bumped when a search starts, so the list below re-reads and shows it (JOURNEYS-A). */
+  const [listVersion, setListVersion] = useState(0);
   useEffect(() => {
     api.listSymbols().then(setSymbols).catch(() => {});
     researchApi.optimizerStrategies()
@@ -396,8 +398,9 @@ function UserOptimizeView() {
     <PageShell>
       <PageHeader title="Research" description={TAB_PURPOSE.optimize} />
       <p data-user-optimize-note className="text-sm text-ink-muted">{USER_OPTIMIZE_NOTE}</p>
-      {ready && <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch} />}
-      <SearchesList strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
+      {ready && <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch}
+        onStarted={() => setListVersion((v) => v + 1)} />}
+      <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
     </PageShell>
   );
 }

@@ -163,3 +163,25 @@ test("REV-UX-01 — a price in the message is not mistaken for a status code", a
   assert.match(said, /does not serve it/i,
     `a 404 is "not here", which is a different thing for the reader to do; got: ${said}`);
 });
+
+/**
+ * JOURNEYS-A: the band is not a dead end. A new account opens on a pair
+ * this server may not be able to load (Binance refuses some locations); the
+ * band offers the one thing the reader can do about it, in the band itself.
+ */
+test("JOURNEYS-A — a chart that could not load offers another symbol from the band", async () => {
+  const { fireEvent } = await import("@testing-library/react");
+  const chart = await mountChart();
+  await settle();
+  assertRefused();
+
+  const action = chart.container.querySelector<HTMLButtonElement>('[data-chart-failure-action="change-symbol"]');
+  assert.ok(action, "the failure band offers no way to another symbol");
+  assert.equal(action.textContent?.trim(), "Choose another symbol");
+  assert.equal(document.querySelector('[role="dialog"][data-symbol-search]'), null);
+  fireEvent.click(action);
+  await settle();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-symbol-search]');
+  assert.ok(dialog, "the action did not open symbol search");
+  assert.equal(dialog.getAttribute("data-symbol-search"), "symbol");
+});

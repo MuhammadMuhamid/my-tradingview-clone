@@ -478,7 +478,18 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
   const pending = ctx.pending === true && ctx.candles.length === 0;
   const overlays = useMemo<ChartOverlay[]>(
     () => list.filter(drawn).flatMap((s) => {
-      if (!pending) return outputs.get(s.key)?.overlays ?? [];
+      if (!pending) {
+        const output = outputs.get(s.key);
+        const drawnOverlays = output?.overlays ?? [];
+        /*
+         * JOURNEYS-A: a study that cannot draw here (Trading Sessions on a
+         * daily chart) said why only in the Objects panel; its legend row
+         * read "∅ ∅ ∅" with no reason. The reason rides on the instance's
+         * overlays as the legend's info note.
+         */
+        const why = output?.unavailable;
+        return why ? drawnOverlays.map((o) => (o.instanceNote ? o : { ...o, instanceNote: why })) : drawnOverlays;
+      }
       const def = studyById(s.defId);
       if (!def) return [];
       // No data, so nothing is drawn and no value is read — but the row, and

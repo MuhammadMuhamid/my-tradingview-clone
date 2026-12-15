@@ -68,7 +68,9 @@
       "vwap bands",
       "weekly vwap",
       "monthly vwap",
-      "vwap anchor period"
+      "vwap anchor period",
+      "anchored vwap",
+      "avwap"
     ],
     "category": "volume",
     "overlay": true,

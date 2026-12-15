@@ -57,6 +57,19 @@ test("a Standard account on /research sees no section tabs either", async () => 
   assert.deepEqual(tabHrefs(), []);
 });
 
+test("JOURNEYS-A: a Standard account is offered Research (its own Optimize), not its administrator tabs", async () => {
+  account("user");
+  render(<AppRoute path="/alerts"><Nav /></AppRoute>);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
+  await settle();
+  const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
+  assert.ok(row("/research"), "Research is missing from a Standard account's menu");
+  assert.equal(row("/stress"), null);
+  assert.equal(row("/optimizers"), null);
+  assert.equal(ADMIN_ONLY_HREFS.has("/research"), false);
+});
+
 test("a session that could not be read draws no admin-only tabs", async () => {
   server.routes.set("GET /api/auth/me", () => new Response("down", { status: 500 }));
   render(<AppRoute path="/journal"><Nav /></AppRoute>);

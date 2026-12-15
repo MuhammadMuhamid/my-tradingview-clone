@@ -272,6 +272,19 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         errors: [{ providerId: "query", error: "type/expiry/assetClass filter is invalid" }] };
     }
     const limit = Math.min(Math.max(Number(query.limit ?? 60) || 60, 1), 200);
+    /*
+     * JOURNEYS-A: the dialog shows every pair as a ticker with no separator
+     * (BTCUSD, EURUSD), but providers spell them BTC-USD, EUR_USD or EUR/USD,
+     * so typing the ticker the dialog itself prints missed Coinbase and OANDA
+     * entirely. Compare a separator-free form of the term with base+quote too.
+     * Kraken lists spot bitcoin under its legacy code XBT, so "BTC" never
+     * reached Kraken's BTC/USD; for matching only (never identity) XBT is BTC.
+     */
+    const compactTerm = term.replace(/[^A-Z0-9]/g, "");
+    const searchBase = (item: { identity: { baseAsset: string } }) =>
+      (item.identity.baseAsset.toUpperCase() === "XBT" ? "BTC" : item.identity.baseAsset.toUpperCase());
+    const compactPair = (item: { identity: { baseAsset: string; quoteAsset: string } }) =>
+      `${searchBase(item)}${item.identity.quoteAsset}`.toUpperCase();
     const candidates = venue ? registry.forVenue(venue) : registry.all();
     const settled = await Promise.all(candidates.map(async (provider) => {
       if (provider.catalog.availability.support !== "supported") {
@@ -300,10 +313,13 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (quote && item.identity.quoteAsset !== quote) return false;
       if (!term) return true;
       return item.listing.providerSymbol.toUpperCase().includes(term) ||
-        item.identity.baseAsset.includes(term) || item.identity.quoteAsset.includes(term);
+        item.identity.baseAsset.includes(term) || item.identity.quoteAsset.includes(term) ||
+        (compactTerm.length >= 2 && (compactPair(item).includes(compactTerm)
+          || item.listing.providerSymbol.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(compactTerm)));
     }).sort((a, b) => {
       const score = (item: typeof a) => item.listing.providerSymbol.toUpperCase() === term ? 0
-        : item.identity.baseAsset === term ? 1 : item.listing.providerSymbol.toUpperCase().startsWith(term) ? 2 : 3;
+        : item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm ? 1
+          : item.listing.providerSymbol.toUpperCase().startsWith(term) ? 2 : 3;
       return score(a) - score(b) || a.identity.baseAsset.localeCompare(b.identity.baseAsset) ||
         a.identity.venueId.localeCompare(b.identity.venueId);
     });

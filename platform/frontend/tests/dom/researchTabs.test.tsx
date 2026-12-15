@@ -277,6 +277,30 @@ test("an ordinary account gets Optimize only: its own searches, no admin tabs, l
 
 // ── RES-01 review: isolation, cancel, interruption, cap, determinism, separation, presets, data source ──
 
+test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon as it starts", async () => {
+  serve();
+  asOrdinaryUser();
+  let listed: unknown[] = [];
+  server.routes.set("GET /api/optimizer/runs", () => ({ runs: listed }));
+  server.routes.set("POST /api/optimizer/runs", () => {
+    const run = runningRun();
+    listed = [{ ...run.run, progress: run.progress }];
+    return { run: run.run, progress: run.progress };
+  });
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => runningRun());
+  window.history.replaceState(null, "", "/research");
+  await mount();
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  assert.match(text(), /No search yet\. Start one with Find better settings\./);
+  fireEvent.click(screen.getByRole("button", { name: /^Test \d+ settings?$/ }));
+  await settle(6);
+  assert.doesNotMatch(text(), /No search yet/, "the list still says there is no search while one runs above it");
+  assert.match(text(), /tested 1 of 2/);
+});
+
+
+
 function asOrdinaryUser(): void {
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: true, authEnabled: true,
@@ -354,10 +378,32 @@ test("interruption: a search stopped by a restart says Interrupted in words and 
   await mount();
   await settle(4);
   const progress = document.querySelector("[data-optimize-progress]")?.textContent ?? "";
-  assert.match(progress, /Tested 2 of 2 settings · 2 interrupted/);
+  assert.match(progress, /Tested 0 of 2 settings · 2 interrupted/);
   assert.doesNotMatch(progress, /failed/);
   assert.match(text(), /Interrupted: the server or its worker stopped before any setting finished/);
   assert.equal(screen.queryByRole("button", { name: "Cancel this search" }), null);
+});
+
+test("JOURNEYS-A: a search where every setting failed counts none as tested, and says why", async () => {
+  serve();
+  const base = finishedRun("score");
+  const WHY = "Nothing could be tested: Binance refuses market-data requests from this server's location, "
+    + "so the prices for these dates could not be downloaded.";
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => ({
+    ...base,
+    run: { ...base.run, status: "error", error: WHY },
+    progress: { total: 2, done: 0, failed: 2, cancelled: 0, interrupted: 0, running: 0, waiting: 0, finished: 2 },
+    rows: base.rows.map((r) => ({ ...r, rank: null, score: null, unscored: "This combination failed to run.",
+      inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, outOfSample: { netPct: null, trades: null } })),
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  await settle(4);
+  const progress = document.querySelector("[data-optimize-progress]");
+  assert.match(progress?.textContent ?? "", /Tested 0 of 2 settings · 2 failed/);
+  const bar = progress?.querySelector<HTMLElement>("[aria-hidden] > span");
+  assert.equal(bar?.style.width, "0%", "the bar is full for a search that tested nothing");
+  assert.match(text(), /Nothing could be tested: Binance refuses/);
 });
 
 test("cap: a grid over the budget is sampled with its seed named, and a budget over 200 is refused before running", async () => {

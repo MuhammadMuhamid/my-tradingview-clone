@@ -160,6 +160,8 @@ test("a Screener that answers but has no market data shows Unavailable with its 
   assert.equal(scanner.status, "Unavailable");
   assert.equal(scanner.tone, "critical");
   assert.equal(scanner.summary, reason);
+  // JOURNEYS-A: the page calls it the Screener everywhere; "Scanner is not operational" named nothing on screen.
+  assert.equal(scanner.name, "Screener");
   assert.equal(unreachable.status, "Degraded");
 
   const partial = item(buildOperationsOverview(status(), { value: {
@@ -167,6 +169,7 @@ test("a Screener that answers but has no market data shows Unavailable with its 
     last_refresh_at: Date.parse(NOW), last_refresh_error: null,
   } }), "scanner");
   assert.equal(partial.status, "Attention");
+  assert.equal(partial.name, "Screener");
   assert.equal(partial.summary, "2 of 36 symbols unresolved on binance spot");
 
   const ready = item(buildOperationsOverview(status(), { value: { ...scannerHealthy.value, data: "ready", reason: null } }), "scanner");

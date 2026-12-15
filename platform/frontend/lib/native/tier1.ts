@@ -225,6 +225,9 @@ export const vwapStudy: NativeStudyDef = {
   aliases: [
     "volume weighted average price", "session vwap", "vwap bands", "weekly vwap",
     "monthly vwap", "vwap anchor period",
+    // JOURNEYS-A: what a reader types for an anchored VWAP with bands. The
+    // anchor-to-one-bar variant is the Anchored VWAP drawing tool.
+    "anchored vwap", "avwap",
   ],
   category: "volume",
   overlay: true,

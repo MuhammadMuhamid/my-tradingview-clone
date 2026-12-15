@@ -195,17 +195,17 @@ function scanner(evidence: ScannerEvidence): HealthItem {
     // Up and answering, but with no market data to serve (e.g. its exchange
     // is unreachable from that host): not "N symbols unresolved".
     return {
-      id: "scanner", name: "Scanner", status: "Unavailable", tone: "critical", impact: "degraded",
-      summary: value.reason || "Scanner is running but has no market data.",
-      facts: [counts], source: "Scanner service /api/health via /api/scanner/health",
+      id: "scanner", name: "Screener", status: "Unavailable", tone: "critical", impact: "degraded",
+      summary: value.reason || "The Screener is running but has no market data.",
+      facts: [counts], source: "Screener service /api/health via /api/scanner/health",
     };
   }
   if (value.data === "partial" && value.reason) {
     return {
-      id: "scanner", name: "Scanner", status: "Attention", tone: "warning", impact: "attention",
+      id: "scanner", name: "Screener", status: "Attention", tone: "warning", impact: "attention",
       summary: value.reason,
       facts: [counts, `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`],
-      source: "Scanner service /api/health via /api/scanner/health",
+      source: "Screener service /api/health via /api/scanner/health",
     };
   }
   if (value.last_refresh_error) {

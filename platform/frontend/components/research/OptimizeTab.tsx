@@ -115,10 +115,12 @@ function initialVaried(strategyKey: string): Record<string, string> {
   }));
 }
 
-export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = true }: {
+export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = true, onStarted }: {
   strategies: Strategy[];
   symbols: SymbolInfo[];
   initialRunId?: string | null;
+  /** A search was created: the page's list of searches is now out of date. */
+  onStarted?: (runId: string) => void;
   /**
    * False for an ordinary account: its searches are its own, but the
    * per-combination backtest pages, Stress and the Research recipes are the
@@ -229,6 +231,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       const created = await researchApi.createOptimization(request);
       setDetail(null);
       setRunId(created.run.id);
+      onStarted?.(created.run.id);
     } catch (e) {
       setErr(e instanceof ApiError && [400, 409, 429].includes(e.status) ? e.detail : describeAction(e, "start the search").headline);
     } finally { setBusy(false); }
@@ -454,14 +457,20 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
       />
       <div className="space-y-3 p-4">
         <div role="status" data-optimize-progress className="flex flex-wrap items-center gap-3 text-sm">
+          {/*
+            JOURNEYS-A: `finished` counts every ended setting, failed and
+            cancelled included, so a search where nothing could be tested read
+            "Tested 2 of 2 settings · 2 failed" under a full bar. The count and
+            the bar are the settings that actually produced a result.
+          */}
           <span>
-            Tested {progress.finished} of {progress.total} settings
+            Tested {progress.done} of {progress.total} settings
             {progress.failed > 0 ? ` · ${progress.failed} failed` : ""}
             {progress.cancelled > 0 ? ` · ${progress.cancelled} cancelled` : ""}
             {progress.interrupted > 0 ? ` · ${progress.interrupted} interrupted` : ""}
           </span>
           <span aria-hidden="true" className="h-1.5 w-40 overflow-hidden rounded bg-border">
-            <span className="block h-full bg-accent" style={{ width: `${(100 * progress.finished) / Math.max(1, progress.total)}%` }} />
+            <span className="block h-full bg-accent" style={{ width: `${(100 * progress.done) / Math.max(1, progress.total)}%` }} />
           </span>
           {active && run.status === "running" && (
             <Button variant="ghost" label="Cancel this search" onClick={onCancel}>Cancel</Button>
