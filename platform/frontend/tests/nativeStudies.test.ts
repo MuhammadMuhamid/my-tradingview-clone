@@ -614,6 +614,11 @@ test("a path-dependent study is computed over the whole series, not a window", (
     "ad", "obv", "pvt",
     // Session accumulations: the anchor is a calendar boundary, not a window.
     "vwap",
+    // TA-04: session and calendar periods. A period's start is a wall-clock
+    // fact; a window that begins mid-period restarts it, and the summary
+    // studies (ADR, previous session, RVOL at time) need whole past periods.
+    "twap", "trading_sessions", "opening_range", "rvol_at_time", "adr", "mtp_ohl",
+    "prev_session_hlc",
     // Ratcheting state machines: the current state was decided by a flip that
     // may be thousands of bars back, and re-seeding invents a different one.
     "psar", "supertrend", "volatility_stop",

@@ -308,6 +308,13 @@ export interface NativeComputeOutput {
    * they are painted by the same layer. Times in epoch SECONDS.
    */
   drawings?: PineDrawings;
+  /**
+   * Why this study draws nothing HERE — "Needs intraday bars" on a daily
+   * chart, a session anchor on weekly bars. Shown in place of "not enough
+   * history", which would send the reader to load more bars that will never
+   * help. Absent when the study applies.
+   */
+  unavailable?: string;
 }
 
 export interface NativeStudyDef {

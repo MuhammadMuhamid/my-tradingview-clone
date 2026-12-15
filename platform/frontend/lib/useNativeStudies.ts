@@ -87,6 +87,8 @@ export interface NativeStudyRow {
   values: Record<string, number | null>;
   /** The window holds fewer bars than the study needs to say anything. */
   insufficient: boolean;
+  /** The study does not apply to this chart, and why ("Needs intraday bars"). */
+  unavailable: string | null;
   /** Set when this study reads another and that reading cannot be honoured. */
   sourceIssue: SourceIssue | null;
 }
@@ -457,6 +459,7 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
        * sends the reader to load more history, which will never help.
        */
       insufficient: issue === null && (output?.insufficient ?? false),
+      unavailable: issue === null ? (output?.unavailable ?? null) : null,
       sourceIssue: issue,
     }];
   }), [list, outputs, graph]);
