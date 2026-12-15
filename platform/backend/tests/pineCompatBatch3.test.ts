@@ -88,11 +88,15 @@ test("input.source with an expression default evaluates that expression (atan2.p
 indicator("src")
 y = input.source(high - low, "Y")
 c = input.source(close, "C")
+rng = high - low
+u = input.source(rng, "U")
 plot(y, "y")
 plot(c, "c")
+plot(u, "u")
 `);
   const p = Object.fromEntries(out.plots.map((x) => [x.title, x.data]));
   assert.ok(p.y!.every((v) => v === 2), "high - low is 2 on every fixture bar");
+  assert.ok(p.u!.every((v) => v === 2), "a user series default is that series");
   assert.deepEqual(p.c, B.close);
 });
 

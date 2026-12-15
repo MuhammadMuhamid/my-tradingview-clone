@@ -2913,11 +2913,14 @@ export class PineInterpreter {
       // A default that is an expression (`input.source(high - low, "Y")`)
       // rather than a named series is that expression's value, unless the
       // user picked a named source instead.
-      if (override === undefined && defvalE && defvalE.k !== "ident" && defvalE.k !== "member") {
+      // So is a user variable (`input.source(mySeries)`): only built-in
+      // series names resolve through builtinSeries.
+      const named = this.builtinSeries(toStr(value) || "close", this.i, line);
+      if (override === undefined && defvalE && defvalE.k !== "member" &&
+        (defvalE.k !== "ident" || named === undefined)) {
         return this.num(this.evalExpr(defvalE), line);
       }
-      const name = toStr(value) || "close";
-      const v = this.builtinSeries(name, this.i, line);
+      const v = named;
       return v === undefined ? NaN : v;
     }
     if (kind === "int") return Math.trunc(this.num(value, line));
