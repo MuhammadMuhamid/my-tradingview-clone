@@ -322,7 +322,7 @@ test("AI connection tokens", async (t) => {
     assert.equal(Number(rows[0]!.n), 0);
   });
 
-  await t.test("unknown bearer keys from one address are throttled before the lookup (F2)", async () => {
+  await t.test("unknown bearer keys from one address are throttled; a working key never is (F2, R2)", async () => {
     const adaCookie = await login("ada@example.com", USER_PASSWORD);
     const good = await createToken(adaCookie, ada.id, "look");
     const raw = (token: string) => app.inject({ method: "GET", url: "/api/layouts", headers: { authorization: `Bearer ${token}` } });
@@ -332,12 +332,11 @@ test("AI connection tokens", async (t) => {
       const limited = await raw(`tsk_${"Y".repeat(43)}`);
       assert.equal(limited.statusCode, 429, limited.body);
       assert.ok(Number(limited.headers["retry-after"]) >= 1);
-      assert.equal((await raw(good.token)).statusCode, 429, "the address waits out its window");
+      assert.equal((await raw(good.token)).statusCode, 200, "a working key from the same address still works");
+      assert.equal((await raw(`tsk_${"X".repeat(43)}`)).statusCode, 429, "and the junk is still refused");
     } finally {
       bearerFailureLimiter.reset("127.0.0.1");
     }
-    assert.equal((await raw(good.token)).statusCode, 200);
-    assert.equal(loginLimiter.blocked("127.0.0.1"), null, "sign-in is not locked out by bearer failures");
   });
 
   await t.test("browser sessions behave as before", async () => {

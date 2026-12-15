@@ -140,18 +140,18 @@ export function hasBearer(req: FastifyRequest): boolean {
 export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
   const raw = String(req.headers.authorization).replace(/^bearer\s+/i, "").trim();
   if (!TOKEN_SHAPE.test(raw)) return deny(reply, "connection_invalid");
-  // An address that keeps presenting unknown tokens is refused before the
-  // lookup, so guesses stop costing a database round trip (MCP review F2).
-  const ip = clientKey(req.ip, req.headers["x-forwarded-for"], config.trustProxy);
-  const throttled = bearerFailureLimiter.blocked(ip);
-  if (throttled) {
-    reply.header("retry-after", String(throttled.retryAfterSec));
-    return reply.code(429).send({ code: "too_many_failures",
-      error: "Too many requests with a connection key that does not work. Try again shortly." });
-  }
   const token = await aiTokens.findActiveToken(hashAiToken(raw));
   if (!token) {
-    bearerFailureLimiter.hit(ip);
+    // An address that keeps presenting unknown keys is told to slow down
+    // (MCP review F2). Only FAILED lookups are counted or refused, so a flood
+    // of junk keys behind a shared address never locks out a working key (R2).
+    const ip = clientKey(req.ip, req.headers["x-forwarded-for"], config.trustProxy);
+    const decision = bearerFailureLimiter.hit(ip);
+    if (!decision.allowed) {
+      reply.header("retry-after", String(decision.retryAfterSec));
+      return reply.code(429).send({ code: "too_many_failures",
+        error: "Too many requests with a connection key that does not work. Try again shortly." });
+    }
     return deny(reply, "connection_invalid");
   }
   req.user = { id: token.userId, role: "user", sessionVersion: token.sessionVersion };
