@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { feeNote, marketLabel, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
+import { chargedFee, marketLabel, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
 import { runFailure, runSettings } from "../lib/backtestFigures";
 import { researchAssumptions } from "../lib/workstation";
 import type { Backtest } from "../lib/types";
@@ -24,14 +24,18 @@ test("only crypto spot markets may be backtested, said before a run", () => {
   assert.match(marketRefusal("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash")!, /is an FX pair\.$/);
 });
 
-test("the fee note says whose fee it is", () => {
+test("the fee note says what will be charged and whose figure it is", () => {
   assert.equal(marketVenue(COINBASE), "COINBASE");
   assert.equal(marketVenue("SOLUSDT"), "BINANCE");
   assert.equal(venueFee(COINBASE, fees)?.takerPct, 0.6);
-  assert.equal(feeNote(COINBASE, 0.6, fees), "Coinbase default: Coinbase Exchange $0–10K tier taker.");
-  assert.equal(feeNote(COINBASE, 0.1, fees), "Your figure. Coinbase's default is 0.6% (Coinbase Exchange $0–10K tier taker).");
-  assert.match(feeNote("instrument:v1:OKX:spot:BTC:USDT:USDT:spot", 0.1, fees), /No default fee is on file for OKX/);
-  assert.equal(feeNote(COINBASE, 0.6, null), "");
+  assert.deepEqual(chargedFee(COINBASE, false, Number.NaN, fees),
+    { pct: 0.6, note: "Charged: 0.6% per fill, Coinbase's default (Coinbase Exchange $0–10K tier taker)." });
+  assert.deepEqual(chargedFee(COINBASE, true, 0.1, fees),
+    { pct: 0.1, note: "Charged: 0.1% per fill, your figure. Coinbase's default is 0.6% (Coinbase Exchange $0–10K tier taker)." });
+  assert.match(chargedFee("instrument:v1:OKX:spot:BTC:USDT:USDT:spot", false, Number.NaN, fees).note, /No default fee is on file for OKX/);
+  // Review F4: before the market list answers (or if it never does), no fee is assumed — the server charges the venue's.
+  assert.deepEqual(chargedFee(COINBASE, false, Number.NaN, null),
+    { pct: null, note: "Charged: Coinbase's default fee, set by the server when the run is queued." });
   assert.equal(marketLabel(COINBASE), "BTCUSD · Coinbase");
 });
 

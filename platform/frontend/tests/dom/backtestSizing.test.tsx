@@ -86,11 +86,12 @@ test("on a 451 host the form starts on Coinbase at Coinbase's fee and sends its 
   assert.equal((field.selectedOptions[0]!.parentElement as HTMLOptGroupElement).label, "Coinbase · readable from this server");
   assert.ok(screen.getByText(/so Coinbase BTC\/USD is chosen instead/));
   assert.equal((screen.getByLabelText(/^Commission % per fill/) as HTMLInputElement).value, "0.6");
-  assert.ok(screen.getByText(/Coinbase default: Coinbase Exchange \$0–10K tier taker/));
+  assert.ok(screen.getByText(/Charged: 0\.6% per fill, Coinbase's default \(Coinbase Exchange \$0–10K tier taker\)/));
   fireEvent.click(screen.getByRole("button", {name: /Run backtest/}));
   await settle();
   assert.equal((payload as Record<string, unknown> | null)?.symbol, COINBASE);
-  assert.equal((payload as Record<string, unknown> | null)?.commissionPct, 0.6);
+  // Not sent: the server charges the venue's own default (review F4).
+  assert.equal("commissionPct" in (payload as unknown as Record<string, unknown>), false);
 });
 
 test("changing the market sets that venue's fee, and a typed fee is said to be the reader's", async () => {
@@ -100,9 +101,9 @@ test("changing the market sets that venue's fee, and a typed fee is said to be t
   fireEvent.change(screen.getByLabelText(/^Symbol/), {target: {value: KRAKEN}});
   const fee = screen.getByLabelText(/^Commission % per fill/) as HTMLInputElement;
   assert.equal(fee.value, "0.8");
-  assert.ok(screen.getByText(/Kraken default: Kraken Pro Tier 1/));
+  assert.ok(screen.getByText(/Charged: 0\.8% per fill, Kraken's default \(Kraken Pro Tier 1/));
   fireEvent.change(fee, {target: {value: "0.25"}});
-  assert.ok(screen.getByText(/Your figure\. Kraken's default is 0\.8%/));
+  assert.ok(screen.getByText(/Charged: 0\.25% per fill, your figure\. Kraken's default is 0\.8%/));
   fireEvent.change(screen.getByLabelText(/^Symbol/), {target: {value: "BTCUSDT"}});
   assert.equal((screen.getByLabelText(/^Commission % per fill/) as HTMLInputElement).value, "0.1");
 });
@@ -127,4 +128,29 @@ test("a market the engine cannot run is refused before anything is sent", async 
   fireEvent.click(screen.getByRole("button", {name: /Run backtest/}));
   await settle();
   assert.equal(posted, false);
+});
+
+/*
+ * Review F4: the form used to send Binance's 0.1 % for any market until the
+ * market list answered — or always, when it failed. A commission is now sent
+ * only when the reader typed one; otherwise the server applies the venue's.
+ */
+test("with no market list, the form sends no commission and says the server applies the venue's default", async () => {
+  let payload: Record<string, unknown> | null = null;
+  server.routes.set("GET /api/optimizer/runs/markets", () => new Response(JSON.stringify({error: "market list unavailable"}), {status: 503, headers: {"content-type": "application/json"}}));
+  server.routes.set("POST /api/backtests", (body) => { payload = body as Record<string, unknown>; return {id: "run-3"}; });
+  render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} />);
+  await settle();
+  assert.equal((screen.getByLabelText(/^Commission % per fill/) as HTMLInputElement).value, "");
+  assert.ok(screen.getByText(/Charged: Binance's default fee, set by the server when the run is queued\./));
+  fireEvent.click(screen.getByRole("button", {name: /Run backtest/}));
+  await settle();
+  assert.ok(payload, "the run was queued");
+  assert.equal("commissionPct" in (payload as unknown as Record<string, unknown>), false, "no fee was assumed");
+
+  // A typed figure is the reader's, and is sent as typed.
+  fireEvent.change(screen.getByLabelText(/^Commission % per fill/), {target: {value: "0.3"}});
+  fireEvent.click(screen.getByRole("button", {name: /Run backtest/}));
+  await settle();
+  assert.equal((payload as Record<string, unknown> | null)?.commissionPct, 0.3);
 });

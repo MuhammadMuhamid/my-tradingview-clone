@@ -44,15 +44,23 @@ export function venueFee(symbol: string, markets: Pick<ResearchMarkets, "fees"> 
 }
 
 /**
- * The sentence under the commission field. Says which venue's fee the figure
- * is, so a Coinbase run is never charged Binance's fee without saying so.
+ * The commission a run will be charged, and whose figure it is — the sentence
+ * under the commission field (review F4).
+ *
+ * The forms send a commission only when the reader typed one. Otherwise the
+ * server applies the venue's default when the run is queued, so a Coinbase
+ * run is never charged Binance's fee because the market list had not
+ * answered yet (or never did).
  */
-export function feeNote(symbol: string, commissionPct: number, markets: Pick<ResearchMarkets, "fees"> | null): string {
+export function chargedFee(symbol: string, edited: boolean, commissionPct: number,
+  markets: Pick<ResearchMarkets, "fees"> | null): { pct: number | null; note: string } {
   const venue = canonicalDisplayParts(symbol) ? displayVenue(symbol) ?? marketVenue(symbol) : "Binance";
   const fee = venueFee(symbol, markets);
-  if (!fee) {
-    return markets ? `No default fee is on file for ${venue}. Enter the commission ${venue} charges you.` : "";
+  if (edited) {
+    return { pct: commissionPct, note: `Charged: ${commissionPct}% per fill, your figure.`
+      + (fee ? ` ${venue}'s default is ${fee.takerPct}% (${fee.basis}).` : "") };
   }
-  if (commissionPct === fee.takerPct) return `${venue} default: ${fee.basis}.`;
-  return `Your figure. ${venue}'s default is ${fee.takerPct}% (${fee.basis}).`;
+  if (fee) return { pct: fee.takerPct, note: `Charged: ${fee.takerPct}% per fill, ${venue}'s default (${fee.basis}).` };
+  if (markets) return { pct: null, note: `No default fee is on file for ${venue}. Enter the commission ${venue} charges you.` };
+  return { pct: null, note: `Charged: ${venue}'s default fee, set by the server when the run is queued.` };
 }

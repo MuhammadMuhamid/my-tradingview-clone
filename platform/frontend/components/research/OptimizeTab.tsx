@@ -14,7 +14,7 @@
  * for whoever needs them — reached through the Platform's server, not a
  * loopback link.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Card, CardHeader, Field, Notice, Select, StatusBadge, TextInput } from "@/components/ui";
 import {
@@ -30,7 +30,7 @@ import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
-import { feeNote, marketLabel, marketRefusal, venueFee } from "@/lib/researchMarkets";
+import { chargedFee, marketLabel, marketRefusal } from "@/lib/researchMarkets";
 import { canonicalDisplayParts } from "@/lib/instrument";
 
 export const MAX_SETTINGS = 200;
@@ -143,7 +143,13 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   /** Text, so empty can mean "no limit". */
   const [ddLimit, setDdLimit] = useState("");
   const [capital, setCapital] = useState(1000);
-  const [commissionPct, setCommissionPct] = useState(0.1);
+  const [commissionPct, setCommissionPct] = useState(Number.NaN);
+  /**
+   * Review F4: a commission is sent only when the reader typed one (or a
+   * recipe set it for its own market). Otherwise the server charges the
+   * venue's default, which the preview then states.
+   */
+  const [feeEdited, setFeeEdited] = useState(false);
   const [slippageTicks, setSlippageTicks] = useState(2);
   const [changing, setChanging] = useState(false);
   const [previewResult, setPreviewResult] = useState<{ request: OptimizationRequest; result: OptimizationPreview } | null>(null);
@@ -164,19 +170,17 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const chooseMarket = (next: string) => {
     setMarketChosen(true);
     setSymbol(next);
-    const fee = venueFee(next, markets);
-    if (fee) setCommissionPct(fee.takerPct);
+    setFeeEdited(false);
   };
   useEffect(() => {
     if (marketChosen || !markets?.defaultMarket) return;
     setSymbol(markets.defaultMarket.symbol);
-    const fee = venueFee(markets.defaultMarket.symbol, markets);
-    if (fee) setCommissionPct(fee.takerPct);
     setMarketChosen(true);
   }, [markets, marketChosen]);
   const refusal = marketRefusal(symbol);
   const quote = canonicalDisplayParts(symbol)?.quote ?? "USDT";
-  const fees = feeNote(symbol, commissionPct, markets);
+  const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
+  const feeNoteId = useId();
 
   const fields = useMemo(() => fieldsOf(strategyKey), [strategyKey]);
   const strategyName = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
@@ -196,6 +200,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
   const body = useMemo<OptimizationRequest | null>(() => {
     if ("error" in parsed) return null;
+    if (feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0)) return null;
     const from = Date.parse(start);
     const to = Date.parse(`${end}T23:59:59Z`);
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
@@ -206,16 +211,22 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       baseParams: { ...defaultParamsFor(strategyKey), qty_cash: sizing.qty_cash, qty_pct_equity: 0 },
       varied: parsed.varied!, budget,
       objective: { metric, minTrades, ddWeight: 1, maxDrawdownPct: ddLimit.trim() === "" ? null : Number(ddLimit) },
-      initialCapital: capital, commissionPct, slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
+      initialCapital: capital, ...(feeEdited ? { commissionPct } : {}), slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
     };
-  }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, commissionPct, slippageTicks]);
+  }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, feeEdited, commissionPct, slippageTicks]);
   const preview = previewResult?.request === body ? previewResult.result : null;
+  // The preview's figure is the server's — the fee the search will charge.
+  const feeUsed = preview?.commissionPct ?? charged.pct;
+  const feeWords = feeUsed !== null && feeUsed !== undefined && Number.isFinite(feeUsed)
+    ? `${feeUsed} % per order` : "at the venue's default rate, set by the server";
 
   // The exact count, from the server, before anything runs.
   useEffect(() => {
     setPreviewError(null);
     if (!body) {
-      setPreviewError("error" in parsed ? parsed.error! : "Choose a start date before the end date.");
+      setPreviewError("error" in parsed ? parsed.error!
+        : feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0) ? "Enter a fee of 0 or more, or clear the field for the venue's default."
+          : "Choose a start date before the end date.");
       return;
     }
     let live = true;
@@ -290,7 +301,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     if (from) setStart(from);
     setEnd(day(r.dates.end) ?? isoDaysAgo(0));
     if (r.costs.initialCapital != null) setCapital(r.costs.initialCapital);
-    if (r.costs.commissionPct != null) setCommissionPct(r.costs.commissionPct);
+    // A recipe's fee is for its own (Binance) market: applied only with that market (review F4).
+    if (sym && r.costs.commissionPct != null) { setCommissionPct(r.costs.commissionPct); setFeeEdited(true); }
     if (r.costs.slippageTicks != null) setSlippageTicks(r.costs.slippageTicks);
     setFilledFrom(`Filled from the recipe "${r.label}": ${sym ? displayTicker(sym) : "market unchanged"}`
       + `${tf ? ` ${tf}` : ""}, its dates and its costs. The settings to try are still yours, and the `
@@ -396,7 +408,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           <p data-optimize-defaults className="text-sm text-ink-muted">
             Using defaults: {capital.toLocaleString("en-US")} {quote} starting balance · fixed{" "}
             {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} {quote} per trade ·
-            fees {commissionPct} % per order{fees ? ` (${fees.replace(/\.$/, "")})` : ""} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
+            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
             trades are not scored{ddLimit.trim() !== "" ? `, nor any with an in-sample worst drop above ${ddLimit} %` : ""}.{" "}
             {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
             <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
@@ -407,9 +419,18 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <Field label={`Starting balance (${quote})`}>
                 <TextInput type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
               </Field>
-              <Field label="Fees, % per order" help={fees || undefined}>
-                <TextInput type="number" step={0.01} value={commissionPct} onChange={(e) => setCommissionPct(Number(e.target.value))} />
+              <div className="flex flex-col gap-1">
+              <Field label="Fees, % per order">
+                <TextInput type="number" step={0.01} placeholder="venue default" aria-describedby={feeNoteId}
+                  value={charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
+                  onChange={(e) => {
+                    // Cleared: back to the venue's default.
+                    const empty = e.target.value.trim() === "";
+                    setFeeEdited(!empty); setCommissionPct(empty ? Number.NaN : Number(e.target.value));
+                  }} />
               </Field>
+              <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
+              </div>
               <Field label="Slippage, ticks">
                 <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))} />
               </Field>
@@ -437,7 +458,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 {preview.dataSource && (
                   <p data-optimize-data-source className="mt-1 text-ink-muted">
                     Prices from {preview.dataSource.providerLabel} ({preview.dataSource.providerSymbol}) · fees{" "}
-                    {preview.commissionPct ?? commissionPct} % per order.
+                    {feeWords}.
                   </p>
                 )}
                 <p className="mt-1 text-ink-muted">
