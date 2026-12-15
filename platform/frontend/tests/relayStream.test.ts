@@ -184,6 +184,8 @@ test("badge words: Live, Reconnecting…, Market closed, Delayed N min, Unavaila
   assert.equal(describeRelayStatus(gap).tone, "warn");
   assert.equal(relayBadgeShown(status("market_closed", "session_closed", "Market closed")), true);
   assert.equal(describeRelayStatus(status("reconnecting", "stale", "No data for 40 s")).label, "Reconnecting…");
+  assert.equal(describeRelayStatus(status("reconnecting", "subscription_refresh", "The live symbol list changed.")).label,
+    "Updating live feed…");
   assert.equal(describeRelayStatus(status("reconnecting", "connecting", "Connecting")).label, "Connecting…");
   const closed = describeRelayStatus(status("market_closed", "session_closed", "Market closed (after hours) — last price at 15:59 ET", at));
   assert.equal(closed.label, "Market closed");
@@ -262,6 +264,13 @@ test("a snapshot older than the held tail cannot truncate the window", () => {
   const T = Date.UTC(2026, 11, 14, 15, 0);
   const held = heldWindow([bar(T, 1), bar(T + 5 * MIN, 2)], { symbol: AAPL, interval: "5m", bars: 300 }, T + 6 * MIN);
   assert.equal(spliceRelayBarsInto(held, [bar(T, 9)]), held);
+});
+
+test("a sparse relay snapshot preserves the held history inside its missing slots", () => {
+  const t = Date.UTC(2026, 11, 14, 15, 0);
+  const held = heldWindow([bar(t, 1), bar(t + 5 * MIN, 2)], { symbol: AAPL, interval: "5m", bars: 300 }, t + 6 * MIN);
+  const joined = spliceRelayBarsInto(held, [bar(t, 10), bar(t + 10 * MIN, 30)]);
+  assert.deepEqual(joined.candles.map((c) => c.close), [10, 2, 30]);
 });
 
 test("F3: the REST tail poll keeps running while the relay says recent bars are missing", () => {

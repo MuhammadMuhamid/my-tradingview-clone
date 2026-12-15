@@ -23,8 +23,8 @@
  * Bars are kept as provider 1-minute bars (authoritative REST minutes, stream
  * minute bars, or a forming minute built from trades/prices) and folded into
  * the chart's interval on the same grid the history route uses: the UTC epoch
- * grid for intraday intervals, and a provider-defined trading-day boundary for
- * `1d` (00:00 ET for US equities, 17:00 New York for FX).
+ * grid or regular-session open for intraday intervals, and a provider-defined
+ * trading-day boundary for `1d` (00:00 ET for US equities, 17:00 New York for FX).
  *
  * Market data is the same for every signed-in user of this install, so nothing
  * here is keyed by user; the route still requires a session to subscribe.
@@ -43,6 +43,7 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const GAP_RETRY_BASE_MS = 5_000;
 const GAP_RETRY_MAX_MS = 5 * MINUTE;
+const STABLE_CONNECTION_MS = MINUTE;
 
 function gapRetryDelay(attempts: number): number {
   return Math.min(GAP_RETRY_MAX_MS, GAP_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1));
@@ -113,7 +114,7 @@ export interface UpstreamFailure {
 
 export interface UpstreamHandlers {
   /** Authenticated and subscribed: data may now flow. */
-  onReady(): void;
+  onReady(reason?: "subscription_change"): void;
   onTick(tick: UpstreamTick): void;
   /** Any proof of life: a heartbeat, a pong, any frame. */
   onAlive(): void;
@@ -215,6 +216,15 @@ interface Listener {
   lastStatusKey: string;
 }
 
+interface RelayGap {
+  from: number;
+  until: number | null;
+  subscriptionChange?: boolean;
+  failed: boolean;
+  attempts: number;
+  retryAt: number;
+}
+
 interface SymbolState {
   symbol: string;
   listeners: Set<Listener>;
@@ -233,7 +243,8 @@ interface SymbolState {
    * use `streamFrom` (a failed join). A bucket overlapping [from, until) is
    * never sent until the refill succeeds (review F3).
    */
-  gap: { from: number; until: number | null; failed: boolean; attempts: number; retryAt: number } | null;
+  gap: RelayGap | null;
+  refilling: boolean;
   prepared: Promise<void> | null;
   dirty: Set<number>;
   quote: LiveQuote | null;
@@ -300,6 +311,7 @@ export class LiveRelay {
   private retryAt: number | null = null;
   private lastAliveAt = 0;
   private connectStartedAt = 0;
+  private readySince: number | null = null;
   private reconnectTimer: unknown = null;
   private watchdog: unknown = null;
   private opened = 0;
@@ -337,7 +349,7 @@ export class LiveRelay {
       }
       state = { symbol, listeners: new Set(), minutes: new Map(), coveredFrom: null,
         streamFrom: this.phase === "ready" ? this.nextMinute() : null, lastUpdateAt: null,
-        tradeable: null, gap: null, prepared: null, dirty: new Set(), quote: null, flushTimer: null };
+        tradeable: null, gap: null, refilling: false, prepared: null, dirty: new Set(), quote: null, flushTimer: null };
       this.symbols.set(symbol, state);
       this.syncUpstream();
     }
@@ -397,21 +409,26 @@ export class LiveRelay {
     this.publishStatus(state);
   }
 
-  private async backfill(state: SymbolState, fromMs: number): Promise<boolean> {
+  private async backfill(state: SymbolState, fromMs: number, gap?: RelayGap): Promise<boolean> {
     const now = this.clock.now();
     const start = Math.floor(Math.max(fromMs, now - this.opts.retentionMs) / MINUTE) * MINUTE;
-    if (start >= now) { state.coveredFrom = Math.min(state.coveredFrom ?? start, start); return true; }
+    const end = gap ? (gap.until ?? state.streamFrom ?? now) : now;
+    if (start >= end) { state.coveredFrom = Math.min(state.coveredFrom ?? start, start); return true; }
     let rows: Candle[];
-    try { rows = await this.opts.fetchMinutes(state.symbol, start, now); }
+    try { rows = await this.opts.fetchMinutes(state.symbol, start, gap ? end - 1 : end); }
     catch { return false; }
-    if (!this.symbols.has(state.symbol)) return false;
+    if (this.symbols.get(state.symbol) !== state || (gap && state.gap !== gap)) return false;
     for (const row of rows) {
       const time = Math.floor(row.openTime / MINUTE) * MINUTE;
       if (time !== row.openTime || ![row.open, row.high, row.low, row.close, row.volume].every(Number.isFinite)) continue;
+      if (gap && (time < start || time >= end)) continue;
       const complete = time + MINUTE <= now && (row as Candle & { complete?: boolean }).complete !== false;
+      // A provider may still mark a just-ended candle incomplete. A refill must
+      // wait for its final value before claiming the missing minutes are repaired.
+      if (gap && !complete) return false;
       const existing = state.minutes.get(time);
-      // A forming minute already built from the stream is fresher than REST's view of it.
-      if (existing && !complete && !existing.final) continue;
+      // REST's forming view must not replace a streamed minute or downgrade a final one.
+      if (existing && !complete) continue;
       state.minutes.set(time, { time, open: row.open, high: row.high, low: row.low, close: row.close,
         volume: row.volume, providerTime: Math.max(time, existing?.providerTime ?? 0), final: complete });
       state.lastUpdateAt = Math.max(state.lastUpdateAt ?? 0, existing?.providerTime ?? time);
@@ -431,6 +448,7 @@ export class LiveRelay {
       if (this.watchdog !== null) { this.clock.clearInterval(this.watchdog); this.watchdog = null; }
       this.phase = "idle";
       this.attempt = 0;
+      this.readySince = null;
       return;
     }
     if (this.watchdog === null) this.watchdog = this.clock.setInterval(() => this.tick(), this.opts.watchdogMs);
@@ -457,7 +475,7 @@ export class LiveRelay {
     const mine = () => generation === this.generation;
     let failure: UpstreamFailure | null = null;
     this.conn = this.opts.upstream.open(symbols, {
-      onReady: () => { if (mine()) this.handleReady(); },
+      onReady: (reason) => { if (mine()) this.handleReady(reason); },
       onTick: (tick) => { if (mine()) { this.lastAliveAt = this.clock.now(); this.handleTick(tick); } },
       onAlive: () => { if (mine()) this.lastAliveAt = this.clock.now(); },
       onFailure: (reported) => { if (mine()) failure = reported; },
@@ -470,36 +488,50 @@ export class LiveRelay {
     });
   }
 
-  private handleReady(): void {
+  private handleReady(reason?: "subscription_change"): void {
     const recovered = this.everReady;
+    const firstWholeMinute = this.nextMinute();
     this.phase = "ready";
     this.everReady = true;
     this.staleFlag = false;
-    this.attempt = 0;
+    this.readySince ??= this.clock.now();
     this.failure = null;
     this.retryAt = null;
     this.lastAliveAt = this.clock.now();
+    for (const state of this.symbols.values()) state.streamFrom ??= firstWholeMinute;
     if (recovered) {
       for (const state of this.symbols.values()) {
         const last = this.lastMinute(state);
+        // A new subscription still waiting on its initial REST join has no
+        // earlier stream minutes to repair after the set changes.
+        if (reason === "subscription_change" && last === null && state.coveredFrom === null && !state.gap) {
+          state.streamFrom = firstWholeMinute;
+          continue;
+        }
         // From the newest minute held, or from an older hole that is still open.
         const from = Math.min(last ?? Infinity, state.gap?.from ?? Infinity);
         state.gap = { from: Number.isFinite(from) ? from : state.coveredFrom ?? this.clock.now(),
-          until: this.nextMinute(), failed: false, attempts: 0, retryAt: 0 };
-        void this.refillGap(state);
+          until: firstWholeMinute, subscriptionChange: reason === "subscription_change",
+          failed: false, attempts: 0, retryAt: firstWholeMinute };
       }
     }
-    for (const state of this.symbols.values()) state.streamFrom ??= this.nextMinute();
     this.publishAll();
+    for (const state of this.symbols.values()) this.maybeRefillGap(state, this.clock.now());
   }
 
   /** Refill the minutes a disconnect missed, then send every viewer the repaired bars. */
-  private async refillGap(state: SymbolState): Promise<void> {
+  private maybeRefillGap(state: SymbolState, now: number): void {
     const gap = state.gap;
-    if (!gap) return;
+    if (state.refilling || !gap || now < Math.max(gap.retryAt, gap.until ?? state.streamFrom ?? now)) return;
+    gap.failed = false;
+    state.refilling = true;
+    void this.refillGap(state, gap).finally(() => { state.refilling = false; });
+  }
+
+  private async refillGap(state: SymbolState, gap: RelayGap): Promise<void> {
     this.publishStatus(state);
-    const ok = await this.backfill(state, gap.from);
-    if (state.gap !== gap || !this.symbols.has(state.symbol)) return;
+    const ok = await this.backfill(state, gap.from, gap);
+    if (state.gap !== gap || this.symbols.get(state.symbol) !== state) return;
     if (!ok) {
       gap.failed = true;
       gap.attempts += 1;
@@ -520,9 +552,12 @@ export class LiveRelay {
   private handleDrop(failure: UpstreamFailure): void {
     this.failure = failure;
     if (this.symbols.size === 0) { this.phase = "idle"; return; }
+    const now = this.clock.now();
+    if (this.readySince !== null && now - this.readySince >= STABLE_CONNECTION_MS) this.attempt = 0;
+    this.readySince = null;
     this.attempt += 1;
     const delay = failure.fatal ? this.opts.fatalRetryMs : backoffDelayMs(this.attempt, this.opts.backoff, this.random);
-    this.retryAt = this.clock.now() + delay;
+    this.retryAt = now + delay;
     this.phase = "waiting";
     this.scheduleReconnect(delay);
     this.publishAll();
@@ -565,10 +600,7 @@ export class LiveRelay {
       return;
     }
     for (const state of this.symbols.values()) {
-      if (this.phase === "ready" && state.gap?.failed && now >= state.gap.retryAt) {
-        state.gap.failed = false;
-        void this.refillGap(state);
-      }
+      if (this.phase === "ready") this.maybeRefillGap(state, now);
       this.prune(state, now);
     }
     this.publishAll(); // session boundaries (open/close) change the status with no frame at all
@@ -769,6 +801,10 @@ export class LiveRelay {
         reason: failure?.message ?? `Reconnecting to ${this.opts.feed}…` };
     }
     if (state?.gap && !state.gap.failed) {
+      if (state.gap.subscriptionChange) {
+        return { ...base, state: "reconnecting", reasonCode: "subscription_refresh",
+          reason: "The live symbol list changed. Refilling recent bars…" };
+      }
       return { ...base, state: "reconnecting", reasonCode: "backfilling", reason: "Reconnected; refilling the bars missed while disconnected…" };
     }
     const session = this.opts.session(symbol, this.clock.now(), { tradeable: state?.tradeable ?? null });

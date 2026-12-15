@@ -34,13 +34,14 @@ function minute(time: number, close: number): Candle {
 }
 
 async function serve(bindings: LiveProviderBinding[], registry: ProviderRegistry,
-  options: { maxStreamsPerUser?: number; maxStreamsTotal?: number } = {}) {
+  options: { maxStreamsPerUser?: number; maxStreamsTotal?: number; maxStreamOpensPerUser?: number } = {}) {
   const app = Fastify();
   app.decorateRequest("user", null);
   // Stand-in for the session gate: a request is signed in only with this header.
   app.addHook("onRequest", async (req) => {
-    if (req.headers["x-test-session"] === "member") {
-      (req as unknown as { user: unknown }).user = { id: "member-1", role: "user", sessionVersion: 1 };
+    const member = req.headers["x-test-session"];
+    if (member === "member" || member === "other-member") {
+      (req as unknown as { user: unknown }).user = { id: member, role: "user", sessionVersion: 1 };
     }
   });
   await app.register(marketLiveRoutesFor({ registry, bindings: () => bindings, authEnabled: true, heartbeatMs: 50, ...options }));
@@ -243,6 +244,29 @@ test("SSE: the process-wide stream bound refuses with 503, not a silent hang", a
     held.close();
     await wait(50);
     assert.equal(relay.stats().listeners, 0);
+  } finally { relay.close(); await app.close(); }
+});
+
+test("F10: sequential stream opens use an account budget even after their slots are released", async () => {
+  const relay = quietRelay();
+  const { app, port } = await serve([bindingOf(relay)], registryWithAapl(), { maxStreamOpensPerUser: 2 });
+  const path = `/api/market/v1/live/${encodeURIComponent(AAPL)}?interval=1m`;
+  const member = { "x-test-session": "member" };
+  try {
+    for (let i = 0; i < 2; i++) {
+      const opened = holdSse(port, path, member);
+      assert.equal(await opened.status, 200);
+      opened.close();
+      await wait(50);
+      assert.equal(relay.stats().listeners, 0);
+    }
+    const refused = await readSse(port, path, member, () => false);
+    assert.equal(refused.status, 429);
+    assert.ok(Number(refused.headers["retry-after"]) > 0);
+    assert.equal(relay.stats().listeners, 0, "the gated request never reaches the relay");
+    const other = holdSse(port, path, { "x-test-session": "other-member" });
+    assert.equal(await other.status, 200);
+    other.close();
   } finally { relay.close(); await app.close(); }
 });
 

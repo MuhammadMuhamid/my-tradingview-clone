@@ -41,6 +41,7 @@ import {
   isLiveRelayInterval, LiveRelay, type LiveEvent, type LiveStatus, type LiveRelayInterval,
 } from "../../market/liveRelay";
 import { DEV_ADMIN, type RequestUser } from "../../security/requestUser";
+import { FixedWindowLimiter } from "../../security/rateLimit";
 
 export const ALPACA_PROVIDER_ID = "alpaca-us-equities";
 export const ALPACA_NEEDS_CONNECTION = "Needs your connection — add your free Alpaca account";
@@ -129,6 +130,8 @@ export interface MarketLiveRouteOptions {
   maxStreamsPerUser?: number;
   /** Open live streams this process holds at once, all accounts together. */
   maxStreamsTotal?: number;
+  /** Stream openings one account may attempt per minute. */
+  maxStreamOpensPerUser?: number;
   /** A viewer this far behind (bytes buffered, unsent) is cut off; its browser resumes with Last-Event-ID. */
   maxBufferedBytes?: number;
 }
@@ -136,6 +139,7 @@ export interface MarketLiveRouteOptions {
 /** A browser tab opens at most 4 (lib/marketStream MAX_RELAY_STREAMS); this allows a few tabs. */
 export const LIVE_STREAMS_PER_USER = 12;
 export const LIVE_STREAMS_TOTAL = 200;
+const LIVE_STREAM_OPENS_PER_MINUTE = 24;
 
 export function marketLiveRoutesFor(options: MarketLiveRouteOptions = {}): (app: FastifyInstance) => Promise<void> {
   return async (app) => registerMarketLiveRoutes(app, options);
@@ -159,6 +163,7 @@ async function registerMarketLiveRoutes(app: FastifyInstance, options: MarketLiv
   const maxPerUser = options.maxStreamsPerUser ?? LIVE_STREAMS_PER_USER;
   const maxTotal = options.maxStreamsTotal ?? LIVE_STREAMS_TOTAL;
   const maxBuffered = options.maxBufferedBytes ?? 1_000_000;
+  const openLimiter = new FixedWindowLimiter(options.maxStreamOpensPerUser ?? LIVE_STREAM_OPENS_PER_MINUTE, 60_000);
   /** Open streams per account id. Bounded by the session gate: only signed-in accounts get here. */
   const open = new Map<string, number>();
   let openTotal = 0;
@@ -174,6 +179,15 @@ async function registerMarketLiveRoutes(app: FastifyInstance, options: MarketLiv
     if (!binding) return reply.code(404).send({ error: "this instrument has no server-relayed live stream" });
     // Not an SSE stream: a non-200 makes the browser's EventSource stop instead of retrying.
     if (!binding.relay) return reply.code(409).send({ error: binding.missingReason, status: needsConnection(binding) });
+
+    // Bound sequential opens as well: a fresh subscription can fetch provider history even
+    // if the viewer immediately closes the socket and frees its concurrent stream slot.
+    const userId = user.id;
+    const budget = openLimiter.hit(userId);
+    if (!budget.allowed) {
+      return reply.header("retry-after", String(budget.retryAfterSec)).code(429)
+        .send({ error: "Too many live chart connections were opened recently. Try again shortly." });
+    }
     let providerSymbol: string | null;
     try { providerSymbol = await providerSymbolFor(registry, binding.providerId, canonicalId); }
     catch (error) { return reply.code(502).send({ error: safeError(error) }); }
@@ -182,7 +196,6 @@ async function registerMarketLiveRoutes(app: FastifyInstance, options: MarketLiv
     if (req.raw.destroyed || reply.raw.destroyed) return reply;
 
     // Bounded per account and per process. Not SSE: a non-200 stops the browser's retries.
-    const userId = user.id;
     if ((open.get(userId) ?? 0) >= maxPerUser) {
       return reply.code(429).send({ error: `At most ${maxPerUser} live charts can stream at once for one account; close one to stream this.` });
     }

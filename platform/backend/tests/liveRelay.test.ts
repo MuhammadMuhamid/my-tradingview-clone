@@ -121,9 +121,34 @@ test("a silent upstream is declared stale, viewers see reconnecting, and it reop
   await clock.advance(1);
   assert.equal(upstream.connections.length, 3);
   upstream.last.ready();
+  await clock.advance(15_000);
+  upstream.last.alive();
+  await clock.advance(T0 + MIN - clock.now());
   await settle();
   assert.equal(chart.lastStatus, "live:streaming");
-  assert.equal(r.stats().attempt, 0, "a ready connection resets the ladder");
+  assert.equal(r.stats().attempt, 2, "a handshake alone does not reset the ladder");
+  r.close();
+});
+
+test("F7: authenticated connections that keep dropping back off until a connection stays up", async () => {
+  const clock = new FakeClock(T0);
+  const upstream = new FakeUpstream();
+  const { relay: r } = relay({ clock, upstream, staleAfterMs: 120_000 });
+  assert.ok(r.subscribe("SPY", "1m", () => {}).ok);
+  upstream.last.ready();
+  upstream.last.drop();
+  await clock.advance(500);
+  upstream.last.ready();
+  upstream.last.drop();
+  await clock.advance(999);
+  assert.equal(upstream.connections.length, 2);
+  await clock.advance(1);
+  assert.equal(upstream.connections.length, 3);
+  upstream.last.ready();
+  await clock.advance(60_000);
+  upstream.last.drop();
+  await clock.advance(500);
+  assert.equal(upstream.connections.length, 4, "a stable connection resets the delay to its initial value");
   r.close();
 });
 
@@ -192,8 +217,12 @@ test("history → live → disconnect → REST gap backfill → live joins with 
   upstream.last.ready();
   assert.ok(chart.statuses.includes("reconnecting:backfilling"), "not live until the gap is refilled");
   await settle();
+  assert.equal(fetches.length, before, "the reconnect minute is still forming");
+  const firstWholeMinute = Math.ceil(clock.now() / MIN) * MIN;
+  await clock.advance(firstWholeMinute - clock.now());
   assert.equal(fetches.length, before + 1, "one REST gap fill");
   assert.equal(fetches.at(-1)![1], T0 + 12 * MIN, "from the newest minute held, not from scratch");
+  assert.equal(fetches.at(-1)![2], firstWholeMinute - 1, "the closed outage range excludes the first whole live minute");
   assert.equal(chart.lastStatus, "live:streaming");
 
   // The chart now equals the provider's truth, bucket by bucket, with nothing missing.
@@ -208,7 +237,7 @@ test("history → live → disconnect → REST gap backfill → live joins with 
     assert.deepEqual({ open: bar.open, close: bar.close, volume: bar.volume }, expect(bucket), `bucket ${bucket}`);
   }
   // Live resumes on the repaired series.
-  upstream.last.tick({ kind: "trade", symbol: "SPY", price: 300, size: 2, time: T0 + 16 * MIN + 10_000 });
+  upstream.last.tick({ kind: "trade", symbol: "SPY", price: 300, size: 2, time: firstWholeMinute + 10_000 });
   assert.equal(chart.bars.get(T0 + 15 * MIN)!.close, 300);
   r.close();
 });
@@ -280,7 +309,7 @@ test("a failed join read sends no partial bar, says so, and is retried with back
   upstream.last.tick({ kind: "trade", symbol: "SPY", price: 777, size: 1, time: T0 + 12 * MIN + 40_000 });
   assert.ok(!chart.events.some((event) => event.type === "bar" || event.type === "bars"),
     "no 10:10 bar built from one print");
-  await clock.advance(5_000);  // retry 1 (fails) → next in 10 s
+  await clock.advance(30_000); // first whole minute; retry 1 (fails) → next in 10 s
   await clock.advance(5_000);  // a watchdog tick: no read
   assert.equal(reads.length, 2, "one join read and one retry, not one per tick");
   await clock.advance(5_000);  // retry 2 succeeds
@@ -316,9 +345,9 @@ test("F3: after a reconnect whose REST refill fails, no bar spanning the outage 
   while (upstream.last.closed) await clock.advance(1_000);
   const offset = clock.now() % MIN; // the handshake completes mid-minute (~10:20:30)
   await clock.advance(offset < 30_000 ? 30_000 - offset : 90_000 - offset);
-  upstream.last.ready();         // reconnect; the refill fails
+  upstream.last.ready();         // reconnect; the interrupted minute is still forming
   await settle();
-  assert.equal(hourly.lastStatus, "live:gap_unfilled");
+  assert.equal(hourly.lastStatus, "reconnecting:backfilling");
   const reconnectedAt = clock.now();
   const sentAfter = (chart: ChartModel, from: number) => chart.events.slice(from)
     .flatMap((event) => event.type === "bar" ? [event.bar] : event.type === "bars" ? event.bars : []);
@@ -328,6 +357,8 @@ test("F3: after a reconnect whose REST refill fails, no bar spanning the outage 
   assert.deepEqual(sentAfter(five, marks[1]!), [], "the 5m bucket holding the reconnect would open at a wrong price");
   // A bucket that starts after the reconnect's first whole minute is fully observed and streams.
   const nextMinute = Math.ceil(reconnectedAt / MIN) * MIN;
+  await clock.advance(nextMinute - clock.now());
+  assert.equal(hourly.lastStatus, "live:gap_unfilled", "the closed-minute refill failed");
   upstream.last.tick({ kind: "trade", symbol: "SPY", price: 501, size: 1, time: nextMinute + 1_000 });
   assert.equal(sentAfter(one, marks[2]!).at(-1)?.time, nextMinute, "the 1m chart streams from the first whole minute");
   assert.deepEqual(sentAfter(hourly, marks[0]!), [], "still nothing for the hour that spans the hole");
@@ -338,5 +369,33 @@ test("F3: after a reconnect whose REST refill fails, no bar spanning the outage 
   const repaired = hourly.bars.get(T0)!;
   assert.equal(repaired.open, truth(T0).open);
   assert.ok(repaired.volume >= 20 * 10, `the 10:00 bar holds the outage minutes (volume ${repaired.volume})`);
+  r.close();
+});
+
+test("F3: a provider's incomplete outage minute stays withheld until a final candle is available", async () => {
+  const clock = new FakeClock(T0 + 10_000);
+  const upstream = new FakeUpstream();
+  const outageMinute = T0 + MIN;
+  let complete = false;
+  const { relay: r } = relay({ clock, upstream, staleAfterMs: 120_000,
+    fetchMinutes: async (_symbol, _start, end) => end < outageMinute ? [] : [
+      { ...truth(outageMinute), complete },
+    ],
+  });
+  const chart = new ChartModel();
+  assert.ok(r.subscribe("SPY", "1m", chart.apply).ok);
+  await settle();
+  upstream.last.ready();
+  await clock.advance(65_000);
+  upstream.last.drop();
+  await clock.advance(500);
+  upstream.last.ready();
+  await clock.advance(44_500);
+  assert.equal(chart.lastStatus, "live:gap_unfilled");
+  assert.equal(chart.bars.has(outageMinute), false);
+  complete = true;
+  await clock.advance(5_000);
+  assert.equal(chart.lastStatus, "live:streaming");
+  assert.equal(chart.bars.get(outageMinute)?.volume, 10);
   r.close();
 });

@@ -232,6 +232,27 @@ test("mock server: a rejected token is 'unavailable' with the reason", async () 
   } finally { relay.close(); await server.close(); }
 });
 
+test("F6: changing several FX symbols opens one replacement and identifies the planned change", async () => {
+  const server = await mockOanda();
+  const ready: Array<string | undefined> = [];
+  const upstream = createOandaPricingUpstream({ token: TOKEN, accountId: ACCOUNT, streamOrigin: server.origin });
+  const connection = upstream.open(["EUR_USD"], {
+    onReady: (reason) => ready.push(reason),
+    onTick() {}, onAlive() {}, onFailure() {}, onClose() {},
+  });
+  try {
+    await waitFor(() => ready.length === 1, "initial stream ready");
+    connection.setSymbols(["EUR_USD", "GBP_USD"]);
+    connection.setSymbols(["EUR_USD", "GBP_USD", "USD_JPY"]);
+    connection.setSymbols(["GBP_USD", "USD_JPY"]);
+    await waitFor(() => ready.length === 2, "replacement stream ready");
+    assert.deepEqual(ready, [undefined, "subscription_change"]);
+    assert.equal(server.streams.length, 2);
+    const url = new URL(server.requests[1]!.url, "http://mock");
+    assert.equal(url.searchParams.get("instruments"), "GBP_USD,USD_JPY");
+  } finally { connection.close(); await server.close(); }
+});
+
 test("read URLs are built only for candles, pricing and the pricing stream", () => {
   assert.equal(oandaReadUrl({ kind: "candles", instrument: "EUR_USD", granularity: "M1", price: "M", from: 0, count: 5000 }).pathname,
     "/v3/instruments/EUR_USD/candles");

@@ -154,12 +154,13 @@ async function waitFor(predicate: () => boolean, label: string, timeoutMs = 3_00
 
 test("mock server: auth, subscribe, trades flow; a dropped socket reconnects with backoff and refills", async () => {
   const server = await mockAlpaca();
+  const clock = new FakeClock(Date.UTC(2026, 11, 14, 15, 0, 30));
   const fetches: number[] = [];
   const relay = new LiveRelay({ providerId: "alpaca-us-equities", feed: "IEX", maxSymbols: 30,
     upstream: createAlpacaIexUpstream({ key: KEY, secret: SECRET, url: server.url, pingIntervalMs: 50 }),
     fetchMinutes: async (_s, start) => { fetches.push(start); return []; },
     session: () => ({ open: true }), flushDelayMs: 0, backoff: { baseMs: 40, maxMs: 200 }, watchdogMs: 20,
-    staleAfterMs: 2_000 });
+    staleAfterMs: 60_000, clock });
   const chart = new ChartModel();
   try {
     assert.ok(relay.subscribe("AAPL", "1m", chart.apply).ok);
@@ -167,16 +168,19 @@ test("mock server: auth, subscribe, trades flow; a dropped socket reconnects wit
     await waitFor(() => server.frames.some((f) => f.includes("\"subscribe\"")), "subscribe frame");
     const subscribe = JSON.parse(server.frames.find((f) => f.includes("\"subscribe\""))!);
     assert.deepEqual(subscribe, { action: "subscribe", trades: ["AAPL"], bars: ["AAPL"], updatedBars: ["AAPL"] });
-    const now = new Date().toISOString();
+    const now = new Date(clock.now()).toISOString();
     server.sockets[0]!.send(JSON.stringify([{ T: "t", S: "AAPL", i: 1, x: "V", p: 190.5, s: 7, t: now, c: ["@"], z: "C" }]));
     await waitFor(() => chart.events.some((e) => e.type === "bar" && e.bar.close === 190.5), "trade bar");
 
     // The provider drops the connection.
-    const droppedAt = Date.now();
     server.sockets[0]!.terminate();
     await waitFor(() => chart.lastStatus.startsWith("reconnecting"), "reconnecting");
+    await clock.advance(19);
+    assert.equal(server.connections, 1, "the reconnect waited for its backoff");
+    await clock.advance(21);
     await waitFor(() => server.connections === 2, "second connection");
-    assert.ok(Date.now() - droppedAt >= 15, "the reconnect waited for its backoff");
+    await waitFor(() => chart.lastStatus === "reconnecting:backfilling", "refilling");
+    await clock.advance(30_000 - 40);
     await waitFor(() => chart.lastStatus === "live:streaming", "live again");
     // The symbol set is re-subscribed on the new connection.
     await waitFor(() => server.frames.filter((f) => f.includes("\"subscribe\"")).length === 2, "re-subscribe");

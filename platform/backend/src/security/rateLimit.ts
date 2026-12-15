@@ -1,14 +1,8 @@
 /**
  * Fixed-window rate limiter, in process.
  *
- * Deliberately dependency-free and deliberately narrow: it exists to stop
- * password guessing against `/api/auth/login`, where each attempt costs ~100 ms
- * of scrypt on the same event loop that evaluates live bar closes. It is not a
- * general traffic shaper.
- *
- * It must not interfere with the sliding-session behaviour that keeps a browser
- * signed in, so nothing but the sign-in attempt is counted. An actively used
- * app never touches this path.
+ * Each caller creates a limiter for a specific operation. Ordinary requests
+ * and the sliding-session behavior that keeps a browser signed in are unaffected.
  *
  * Single-process only. A multi-instance deployment needs a shared store; that
  * is recorded rather than pretended away.

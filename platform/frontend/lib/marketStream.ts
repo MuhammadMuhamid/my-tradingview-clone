@@ -998,6 +998,9 @@ export function describeRelayStatus(status: RelayStatus): {
       return { label: "● Live", tone: "live", lastUpdate,
         detail: status.reasonCode === "session_unknown" ? `${status.reason}. ${tail}` : tail };
     case "reconnecting":
+      if (status.reasonCode === "subscription_refresh") {
+        return { label: "Updating live feed…", detail: `${status.reason} ${tail}`, tone: "warn", lastUpdate };
+      }
       return { label: status.reasonCode === "connecting" ? "Connecting…" : "Reconnecting…", tone: "warn", lastUpdate,
         detail: `${status.reason} ${tail}` };
     case "market_closed":

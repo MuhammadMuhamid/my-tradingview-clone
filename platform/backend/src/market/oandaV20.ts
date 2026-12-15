@@ -204,7 +204,10 @@ export function createOandaPricingUpstream(input: OandaCredentials & {
       let controller: AbortController | null = null;
       let closed = false;
       let symbols = [...new Set(initialSymbols)];
+      let wanted = symbols;
+      let changeTimer: ReturnType<typeof setTimeout> | null = null;
       let generation = 0;
+      let ready = false;
 
       const run = async (mine: number) => {
         controller = new AbortController();
@@ -214,11 +217,16 @@ export function createOandaPricingUpstream(input: OandaCredentials & {
           const response = await fetchImpl(oandaReadUrl({ kind: "pricing_stream", accountId: input.accountId,
             instruments: symbols }, { stream: input.streamOrigin }),
           { headers: { authorization: `Bearer ${input.token}`, "accept-datetime-format": "RFC3339" }, signal });
+          if (closed || mine !== generation) {
+            await response.body?.cancel().catch(() => undefined);
+            return;
+          }
           if (!response.ok || !response.body) {
             failure = httpFailure(response.status);
             await response.body?.cancel().catch(() => undefined);
           } else {
-            handlers.onReady();
+            handlers.onReady(ready ? "subscription_change" : undefined);
+            ready = true;
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
@@ -254,22 +262,32 @@ export function createOandaPricingUpstream(input: OandaCredentials & {
         if (closed || mine !== generation) return; // a close or a re-subscribe we asked for
         if (failure) handlers.onFailure(failure);
         closed = true;
+        if (changeTimer !== null) clearTimeout(changeTimer);
         handlers.onClose();
       };
 
       void run(generation);
       return {
         setSymbols(next) {
-          const unique = [...new Set(next)];
-          if (closed || unique.join(",") === symbols.join(",")) return;
-          symbols = unique;
-          generation += 1;
-          controller?.abort();
-          void run(generation);
+          if (closed) return;
+          wanted = [...new Set(next)];
+          if (changeTimer !== null) return;
+          // Opening a workspace or switching its layout can change several
+          // subscriptions together. Replace the upstream once for that set.
+          changeTimer = setTimeout(() => {
+            changeTimer = null;
+            if (wanted.length === symbols.length && wanted.every((symbol) => symbols.includes(symbol))) return;
+            symbols = wanted;
+            generation += 1;
+            controller?.abort();
+            void run(generation);
+          }, 250);
+          changeTimer.unref?.();
         },
         close() {
           closed = true;
           generation += 1;
+          if (changeTimer !== null) clearTimeout(changeTimer);
           controller?.abort();
         },
       };

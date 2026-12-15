@@ -293,13 +293,6 @@ export function mergeLiveBarsInto(
 }
 
 /**
- * Splice a relay snapshot into a held window: every slot from the snapshot's
- * first bar on is the snapshot's (so the join with history replaces the
- * forming bar rather than duplicating it, and a refilled gap closes), with no
- * tail-tolerance refusal — the server built the snapshot from REST minutes.
- * Same identity rules as `mergeLiveBarsInto`. Exported for the tests.
- */
-/**
  * Whether the slow REST tail poll may rest because the relay is current.
  *
  * A relay that is live but says recent bars are missing (`gap_unfilled`: its
@@ -313,12 +306,15 @@ export function relayPollSuppressed(status: Pick<RelayStatus, "state" | "reasonC
   return status.state === "market_closed" || status.state === "needs_connection";
 }
 
+/** Merge the relay's covered slots. The snapshot may omit a gap while REST repairs it. */
 export function spliceRelayBarsInto(held: HeldWindow, bars: readonly Candle[]): HeldWindow {
   if (held.candles.length === 0) return held;
   const own = bars.filter((bar) => datasetKey(bar) === datasetKey(held.dataset));
-  if (own.length === 0) return held;
-  const next = spliceTail(held.candles, own, held.dataset.bars);
-  return next === held.candles ? held : heldWindow(next, held.dataset);
+  if (own.length === 0 || own[own.length - 1]!.openTime < held.candles[held.candles.length - 1]!.openTime) return held;
+  const byOpen = new Map(held.candles.map((bar) => [bar.openTime, bar]));
+  for (const bar of own) byOpen.set(bar.openTime, bar);
+  const next = [...byOpen.values()].sort((a, b) => a.openTime - b.openTime).slice(-held.dataset.bars);
+  return heldWindow(next, held.dataset);
 }
 
 export function useCandleHistory(
