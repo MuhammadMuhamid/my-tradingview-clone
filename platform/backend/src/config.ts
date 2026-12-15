@@ -377,6 +377,15 @@ if (config.scannerServiceUrl) {
     );
   }
 }
+// X-13: in production a configured Screener must be reached with the shared
+// token. Unset, the Screener API (config, refresh, symbol writes) would be
+// open to anything on its network, and nothing would say so.
+if (config.isProduction && config.scannerServiceUrl && !(process.env.SCANNER_SERVICE_TOKEN ?? "").trim()) {
+  throw new Error(
+    "SCANNER_SERVICE_TOKEN is required in production when SCANNER_SERVICE_URL is set. " +
+    "Generate one (openssl rand -hex 32) and give the Screener the same value."
+  );
+}
 
 // An empty allowlist would make `validateWebhookUrl` reject everything, which
 // is safe but silently breaks delivery. Say so at boot instead.

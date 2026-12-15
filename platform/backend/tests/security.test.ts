@@ -95,6 +95,20 @@ test("an empty webhook host allowlist refuses to start rather than silently reje
   assert.match(r.message, /ALLOWED_WEBHOOK_HOSTS must list at least one host/);
 });
 
+test("production with a Screener URL but no Screener token refuses to start (X-13)", () => {
+  const scanner = { ...baseEnv, NODE_ENV: "production", SCANNER_SERVICE_URL: "http://screener:8000" };
+  const r = bootConfig(scanner);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /SCANNER_SERVICE_TOKEN is required in production when SCANNER_SERVICE_URL is set/);
+  assert.equal(bootConfig({ ...scanner, SCANNER_SERVICE_TOKEN: "   " }).ok, false, "blank is unset");
+  const withToken = bootConfig({ ...scanner, SCANNER_SERVICE_TOKEN: "t".repeat(64) });
+  assert.equal(withToken.ok, true, withToken.message);
+  const noScanner = bootConfig({ ...baseEnv, NODE_ENV: "production" });
+  assert.equal(noScanner.ok, true, `production without a Screener is unchanged: ${noScanner.message}`);
+  const dev = bootConfig({ ...baseEnv, SCANNER_SERVICE_URL: "http://127.0.0.1:8000" });
+  assert.equal(dev.ok, true, `outside production a token stays optional: ${dev.message}`);
+});
+
 test("the fully-configured environment starts", () => {
   const r = bootConfig(baseEnv);
   assert.equal(r.ok, true, r.message);

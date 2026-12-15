@@ -195,6 +195,12 @@ docker compose --env-file .env -f compose.app.yml up -d --no-deps backend
 
 `$` inside a value must be written `$$` (compose reads `$` as a variable).
 
+**Screener.** These compose files do not run the screener, and `.env` leaves
+`SCANNER_SERVICE_URL` unset, so the screener pages answer "not configured".
+If you add it, set `SCANNER_SERVICE_URL` and `SCANNER_SERVICE_TOKEN`
+(`openssl rand -hex 32`) for the backend, and the same token for the screener.
+The backend refuses to start in production with the URL but no token.
+
 ### Administrators
 
 - From the website: the main administrator's **Members** page.
