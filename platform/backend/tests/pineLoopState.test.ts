@@ -44,7 +44,7 @@ function assertSame(got: (number | null)[], ref: (number | null)[], label: strin
   assert.equal(got.length, ref.length);
   let defined = 0;
   for (let i = 0; i < ref.length; i++) {
-    const r = ref[i], g = got[i];
+    const r = ref[i] ?? null, g = got[i] ?? null;
     if (r === null) { assert.equal(g, null, `${label} bar ${i}: expected na, got ${g}`); continue; }
     defined++;
     assert.ok(g !== null && Math.abs(g - r) <= 1e-9 * Math.max(1, Math.abs(r)), `${label} bar ${i}: ${g} vs ${r}`);

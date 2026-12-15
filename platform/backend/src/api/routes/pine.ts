@@ -412,6 +412,17 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
 
       const isStrategy = compiled.meta.kind === "strategy";
       let brokerOptions: BrokerOptions | null = null;
+      // PINE-03: the symbol's tick for format.mintick / syminfo.mintick in an
+      // indicator too (a strategy's broker carries its own). Read from the
+      // stored exchange filters only — an indicator run never triggers a
+      // filter sync; unknown stays unknown and the documented fallback applies.
+      let tickSize: number | undefined;
+      if (!isStrategy) {
+        try {
+          const tick = (await symbolRepo.getSymbol(symbol))?.priceTick;
+          if (tick !== undefined && tick !== null && tick > 0) tickSize = tick;
+        } catch { /* no stored filters: format.mintick uses its documented fallback */ }
+      }
       if (isStrategy) {
         let info = await symbolRepo.getSymbol(symbol);
         if (!info?.priceTick) {
@@ -433,7 +444,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       }
 
       return await executeRun(reply, compiled.meta, {
-        source, bars, startIdx, params: body.params, broker: brokerOptions, htf,
+        source, bars, startIdx, params: body.params, broker: brokerOptions, htf, tickSize, timezone: "Etc/UTC",
       });
     } finally {
       admitted.release();
@@ -449,6 +460,8 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
 async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
   source: string; bars: Bars; startIdx: number; params?: Record<string, number | string | boolean>;
   broker: BrokerOptions | null; htf: Record<string, Bars>;
+  /** The symbol's price tick and exchange timezone (PINE-03: format.mintick, timestamp, …). */
+  tickSize?: number; timezone?: string;
 }): Promise<unknown> {
   const { source, bars, startIdx, htf } = run;
   /*
@@ -475,6 +488,8 @@ async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
       params: run.params,
       broker: run.broker,
       htf,
+      tickSize: run.tickSize,
+      timezone: run.timezone,
       // A chart request has a user waiting on it. It no longer blocks
       // anything else either, because it runs off this thread — but it is
       // still bounded, and the thread is terminated if it overruns.
@@ -626,8 +641,11 @@ async function runOnCanonical(
       if (rows.length > 0) htf[raw] = { ...toBars(rows), symbol };
     }
 
+    const tick = found.instrument.precision.priceTick;
     return await executeRun(reply, compiled.meta, {
       source, bars, startIdx, params: run.params, broker: null, htf,
+      tickSize: tick.state === "known" && tick.value > 0 ? tick.value : undefined,
+      timezone: found.instrument.sessions.kind === "calendar" ? found.instrument.sessions.timezone : "Etc/UTC",
     });
   } finally {
     admitted.release();

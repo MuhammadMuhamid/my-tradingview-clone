@@ -33,7 +33,7 @@ import {
 } from "./streamTa";
 import { callArray, callMatrix } from "./collections";
 import { isTaVariable, taVariableSeries, type TaVariable } from "./taVariables";
-import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, type FormatArg } from "./format";
+import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, tickDecimals, type FormatArg } from "./format";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
 import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
 
@@ -332,6 +332,21 @@ export interface RunOptions {
    * request for a timeframe that is absent still errors, by name.
    */
   htf?: Record<string, Bars>;
+  /**
+   * The chart symbol's minimum price increment (exchange PRICE_FILTER tick or
+   * the canonical instrument's `precision.priceTick`). `syminfo.mintick` and
+   * `str.tostring(x, format.mintick)` use it. A strategy's broker tick, from
+   * the same filters, wins when both are given. When neither is known,
+   * `syminfo.mintick` is na and `format.mintick` falls back to Pine's default
+   * number format (`#.##########`) rather than inventing a precision.
+   */
+  tickSize?: number;
+  /**
+   * IANA timezone of the symbol's exchange (`syminfo.timezone`, and the
+   * default timezone of `timestamp`, `str.format_time`, `hour`, `dayofweek`…).
+   * Crypto venues trade 24x7 on UTC, which is the default.
+   */
+  timezone?: string;
 }
 
 export interface RunOutput {
@@ -408,6 +423,10 @@ export class PineInterpreter {
   /** Timeframes seen during declaration. */
   private needTf = new Set<string>();
   private broker: Broker | undefined;
+  /** RunOptions.tickSize (NaN when unknown); see `mintick()`. */
+  private tickSize = NaN;
+  /** RunOptions.timezone: the exchange timezone. */
+  private exchangeTz = "Etc/UTC";
   private inRange = false;
 
   private meta: PineMeta = {
@@ -552,6 +571,9 @@ export class PineInterpreter {
   run(opts: RunOptions): RunOutput {
     this.bars = opts.bars;
     this.broker = opts.broker;
+    this.tickSize = opts.tickSize !== undefined && opts.tickSize > 0 && Number.isFinite(opts.tickSize)
+      ? opts.tickSize : NaN;
+    if (opts.timezone) this.exchangeTz = opts.timezone;
     this.params = opts.params ?? {};
     this.htf = opts.htf ?? {};
     const { startIdx, endIdx } = opts;
@@ -943,6 +965,8 @@ export class PineInterpreter {
       const sub = new PineInterpreter(this.source);
       sub.bars = bars;
       sub.params = this.params;
+      sub.tickSize = this.tickSize;
+      sub.exchangeTz = this.exchangeTz;
       sub.captureTf = tf;
       sub.captureInto = new Map();
       // The capture pass shares this run's budget: it is part of the same
@@ -1206,7 +1230,8 @@ export class PineInterpreter {
         return Math.max(hl, Math.abs(b.high[i]! - prev), Math.abs(b.low[i]! - prev));
       }
       case "syminfo.tickerid": case "syminfo.ticker": return this.bars.symbol;
-      case "syminfo.mintick": return this.broker?.opts.tickSize ?? NaN;
+      case "syminfo.mintick": return this.mintick();
+      case "syminfo.timezone": return this.exchangeTz;
       case "timeframe.period": return this.bars.interval;
       case "timeframe.isintraday": return resolutionMs(this.bars.interval) < 86_400_000;
       case "timeframe.isdaily": return this.bars.interval === "1d";
@@ -1709,6 +1734,15 @@ export class PineInterpreter {
       case "math.avg": {
         const vals = e.args.map((a) => this.num(this.evalExpr(a.value), line));
         return vals.reduce((s, v) => s + v, 0) / vals.length;
+      }
+      case "math.round_to_mintick": {
+        // Nearest multiple of the symbol's tick, ties up (Pine reference).
+        // With no known tick the value passes through unchanged.
+        const v = L(e.args[0]?.value);
+        const tick = this.mintick();
+        if (!(tick > 0)) return v;
+        const d = tickDecimals(tick);
+        return Number((Math.floor(v / tick + 0.5) * tick).toFixed(d));
       }
       case "math.todegrees": return (L(e.args[0]?.value) * 180) / Math.PI;
       case "math.toradians": return (L(e.args[0]?.value) * Math.PI) / 180;
@@ -2371,9 +2405,9 @@ export class PineInterpreter {
     try {
       switch (format) {
         case "mintick": {
-          // Without a strategy broker the tick size is unknown; fall back to
-          // Pine's default format rather than inventing a precision.
-          const tick = this.broker?.opts.tickSize ?? NaN;
+          // With no known tick size, fall back to Pine's default format
+          // rather than inventing a precision (RunOptions.tickSize).
+          const tick = this.mintick();
           return tick > 0 ? formatMintick(v, tick) : formatDecimal(v, PINE_DEFAULT_NUMBER_FORMAT);
         }
         case "volume": return formatVolume(v);
@@ -2385,6 +2419,11 @@ export class PineInterpreter {
       if (err instanceof FormatError) throw new PineRuntimeError(err.message, line);
       throw err;
     }
+  }
+
+  /** The symbol's tick: the strategy broker's, else RunOptions.tickSize, else na. */
+  private mintick(): number {
+    return this.broker?.opts.tickSize ?? this.tickSize;
   }
 
   /** Value of a `ta.*` built-in variable on the current bar (see ./taVariables.ts). */
