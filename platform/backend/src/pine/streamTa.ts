@@ -167,3 +167,233 @@ export class ValueWhen {
     return v === undefined ? NaN : v;
   }
 }
+
+/*
+ * ── Pine reference ports ────────────────────────────────────────────────────
+ *
+ * The classes below follow the "the same on pine" code in TradingView's Pine
+ * v5/v6 reference entry for each function, line for line, rather than the
+ * native studies in ../ta/core.ts. Where both exist they differ on purpose:
+ * the native studies are tuned for chart display (warm-up, gap handling, v4
+ * study conventions); a Pine script must get Pine's numbers. Each class notes
+ * where it departs from its native counterpart.
+ */
+
+/** Math.max/min with Pine's na propagation (JS already propagates NaN). */
+const naMax = (a: number, b: number): number => Math.max(a, b);
+const naMin = (a: number, b: number): number => Math.min(a, b);
+const nz0 = (v: number): number => (Number.isNaN(v) ? 0 : v);
+
+/**
+ * ta.supertrend(factor, atrPeriod) → [supertrend, direction].
+ *
+ * Pine reference port. direction is −1 in an UPtrend (line = lower band) and
+ * +1 in a downtrend — the opposite sign convention of core.ts `supertrend`,
+ * which ports the older v4 community study and uses +1 for up. While the ATR
+ * is warming up the line is na and direction is 1, as in the reference.
+ */
+export class Supertrend {
+  private atr: Atr;
+  private prevLower = NaN;
+  private prevUpper = NaN;
+  private prevClose = NaN;
+  private prevAtr = NaN;
+  private prevSt = NaN;
+  constructor(private factor: number, atrPeriod: number) {
+    this.atr = new Atr(atrPeriod);
+  }
+  next(high: number, low: number, close: number): [number, number] {
+    const atr = this.atr.next(high, low, close);
+    const src = (high + low) / 2;
+    let upper = src + this.factor * atr;
+    let lower = src - this.factor * atr;
+    const prevLower = nz0(this.prevLower);
+    const prevUpper = nz0(this.prevUpper);
+    lower = lower > prevLower || this.prevClose < prevLower ? lower : prevLower;
+    upper = upper < prevUpper || this.prevClose > prevUpper ? upper : prevUpper;
+    let dir: number;
+    if (Number.isNaN(this.prevAtr)) dir = 1;
+    else if (this.prevSt === prevUpper) dir = close > upper ? -1 : 1;
+    else dir = close < lower ? 1 : -1;
+    const st = dir === -1 ? lower : upper;
+    this.prevLower = lower;
+    this.prevUpper = upper;
+    this.prevClose = close;
+    this.prevAtr = atr;
+    this.prevSt = st;
+    // The reference's nz() makes the band read 0 on bar 0, before any ATR
+    // exists. That 0 only feeds the state above; the line itself is na until
+    // the ATR is defined, rather than plotting a spike to zero.
+    return [Number.isNaN(atr) ? NaN : st, dir];
+  }
+}
+
+/**
+ * ta.dmi(diLength, adxSmoothing) → [+DI, −DI, ADX].
+ *
+ * Pine reference port. Departs from core.ts `adx` in three ways that move
+ * numbers: Pine smooths `ta.tr` (na on the first bar, so every RMA seeds one
+ * bar later), holds the last DI through an undefined bar (`fixnan`), and
+ * divides by 1 instead of 0 when +DI + −DI is 0.
+ */
+export class Dmi {
+  private tr = new TrueRange(false);
+  private trur: RecursiveMa;
+  private plusRma: RecursiveMa;
+  private minusRma: RecursiveMa;
+  private adxRma: RecursiveMa;
+  private prevHigh = NaN;
+  private prevLow = NaN;
+  private lastPlus = NaN;
+  private lastMinus = NaN;
+  constructor(diLength: number, adxSmoothing: number) {
+    this.trur = rmaState(diLength);
+    this.plusRma = rmaState(diLength);
+    this.minusRma = rmaState(diLength);
+    this.adxRma = rmaState(adxSmoothing);
+  }
+  next(high: number, low: number, close: number): [number, number, number] {
+    const up = high - this.prevHigh;
+    const down = -(low - this.prevLow);
+    this.prevHigh = high;
+    this.prevLow = low;
+    const plusDM = Number.isNaN(up) ? NaN : up > down && up > 0 ? up : 0;
+    const minusDM = Number.isNaN(down) ? NaN : down > up && down > 0 ? down : 0;
+    const trur = this.trur.next(this.tr.next(high, low, close));
+    const p = (100 * this.plusRma.next(plusDM)) / trur;
+    const m = (100 * this.minusRma.next(minusDM)) / trur;
+    // fixnan(): carry the last defined value.
+    if (Number.isFinite(p)) this.lastPlus = p;
+    if (Number.isFinite(m)) this.lastMinus = m;
+    const plus = this.lastPlus;
+    const minus = this.lastMinus;
+    const sum = plus + minus;
+    const adx = 100 * this.adxRma.next(Math.abs(plus - minus) / (sum === 0 ? 1 : sum));
+    return [plus, minus, adx];
+  }
+}
+
+/**
+ * ta.sar(start, inc, max) — Pine reference port.
+ *
+ * Seeds on bar_index 1 from the close-to-close direction (core.ts
+ * `parabolicSar` seeds from the high-to-high direction and orders its
+ * reversal/clamp steps differently, so the two disagree on early bars and on
+ * every bar after a reversal). Reads the chart's own bar arrays by index,
+ * exactly as the reference reads `high[1]`, `low[2]`, `bar_index`.
+ */
+export class Sar {
+  private result = NaN;
+  private maxMin = NaN;
+  private acceleration = NaN;
+  private isBelow = false;
+  constructor(private start: number, private inc: number, private max: number) {}
+  next(b: { high: number[]; low: number[]; close: number[] }, i: number): number {
+    const high = b.high[i]!, low = b.low[i]!;
+    const at = (arr: number[], k: number): number => (i - k >= 0 ? arr[i - k]! : NaN);
+    let isFirstTrendBar = false;
+    if (i === 1) {
+      if (b.close[1]! > b.close[0]!) {
+        this.isBelow = true;
+        this.maxMin = high;
+        this.result = b.low[0]!;
+      } else {
+        this.isBelow = false;
+        this.maxMin = low;
+        this.result = b.high[0]!;
+      }
+      isFirstTrendBar = true;
+      this.acceleration = this.start;
+    }
+    this.result = this.result + this.acceleration * (this.maxMin - this.result);
+    if (this.isBelow) {
+      if (this.result > low) {
+        isFirstTrendBar = true;
+        this.isBelow = false;
+        this.result = naMax(high, this.maxMin);
+        this.maxMin = low;
+        this.acceleration = this.start;
+      }
+    } else if (this.result < high) {
+      isFirstTrendBar = true;
+      this.isBelow = true;
+      this.result = naMin(low, this.maxMin);
+      this.maxMin = high;
+      this.acceleration = this.start;
+    }
+    if (!isFirstTrendBar) {
+      if (this.isBelow) {
+        if (high > this.maxMin) {
+          this.maxMin = high;
+          this.acceleration = Math.min(this.acceleration + this.inc, this.max);
+        }
+      } else if (low < this.maxMin) {
+        this.maxMin = low;
+        this.acceleration = Math.min(this.acceleration + this.inc, this.max);
+      }
+    }
+    if (this.isBelow) {
+      this.result = naMin(this.result, at(b.low, 1));
+      if (i > 1) this.result = naMin(this.result, at(b.low, 2));
+    } else {
+      this.result = naMax(this.result, at(b.high, 1));
+      if (i > 1) this.result = naMax(this.result, at(b.high, 2));
+    }
+    return this.result;
+  }
+}
+
+/**
+ * ta.tsi(source, short_length, long_length) — Pine reference:
+ * ema(ema(change, long), short) / ema(ema(|change|, long), short).
+ * A ratio in [−1, 1]; core.ts `tsi` returns the same line × 100.
+ */
+export class Tsi {
+  private n1: Ema; private n2: Ema; private d1: Ema; private d2: Ema;
+  private prev = NaN;
+  constructor(shortLength: number, longLength: number) {
+    this.n1 = new Ema(longLength); this.n2 = new Ema(shortLength);
+    this.d1 = new Ema(longLength); this.d2 = new Ema(shortLength);
+  }
+  next(v: number): number {
+    const pc = v - this.prev;
+    this.prev = v;
+    const num = this.n2.next(this.n1.next(pc));
+    const den = this.d2.next(this.d1.next(Math.abs(pc)));
+    const r = num / den;
+    return Number.isFinite(r) ? r : NaN;
+  }
+}
+
+/**
+ * ta.kc(series, length, mult, useTrueRange = true) → [basis, upper, lower].
+ * Pine reference: basis = ema(src); span = useTrueRange ? ta.tr : high − low;
+ * band = ema(span) × mult. `ta.tr` is na on bar 0, so with true range the band
+ * EMA seeds one bar later than the basis — as in Pine.
+ */
+export class Keltner {
+  private basis: Ema; private range: Ema;
+  private tr = new TrueRange(false);
+  constructor(length: number, private mult: number, private useTrueRange: boolean) {
+    this.basis = new Ema(length); this.range = new Ema(length);
+  }
+  next(src: number, high: number, low: number, close: number): [number, number, number] {
+    const basis = this.basis.next(src);
+    const tr = this.tr.next(high, low, close);
+    const span = this.useTrueRange ? tr : high - low;
+    const band = this.range.next(span) * this.mult;
+    return [basis, basis + band, basis - band];
+  }
+}
+
+/** ta.max / ta.min — all-time extreme of the source since the first bar; na is skipped. */
+export class AllTimeExtreme {
+  private best = NaN;
+  constructor(private wantMax: boolean) {}
+  next(v: number): number {
+    if (!Number.isNaN(v) && (Number.isNaN(this.best) || (this.wantMax ? v > this.best : v < this.best))) {
+      this.best = v;
+    }
+    return this.best;
+  }
+}

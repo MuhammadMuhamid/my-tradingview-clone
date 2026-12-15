@@ -27,8 +27,12 @@ import { resolutionMs, type Resolution } from "../data/resolution";
 import type { EquityPoint } from "../types/backtest";
 import { parse, type Expr, type Stmt, type TypeField } from "./parser";
 import { PineSyntaxError } from "./lexer";
-import { Atr, BarsSince, Cum, Ema, RecursiveMa, Rsi, TrueRange, ValueWhen, rmaState } from "./streamTa";
+import {
+  AllTimeExtreme, Atr, BarsSince, Cum, Dmi, Ema, Keltner, RecursiveMa, Rsi, Sar, Supertrend,
+  TrueRange, Tsi, ValueWhen, rmaState,
+} from "./streamTa";
 import { callArray, callMatrix } from "./collections";
+import { isTaVariable, taVariableSeries, type TaVariable } from "./taVariables";
 import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, type FormatArg } from "./format";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
 import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
@@ -343,6 +347,9 @@ export class PineInterpreter {
   /** `method` declarations, by method name */
   private methods = new Map<string, Extract<Stmt, { k: "func" }>>();
   private callState = new Map<string, unknown>();
+  /** Whole-feed `ta.*` variable series, valid for `taVarBars` only. */
+  private taVarCache = new Map<string, number[]>();
+  private taVarBars: Bars | null = null;
   private nextNodeId = 0;
   private nodeIds = new WeakMap<object, number>();
 
@@ -1018,6 +1025,11 @@ export class PineInterpreter {
       // built-in series: read the bar directly
       return this.builtinSeries(base.name, this.i - offset, line);
     }
+    if (base.k === "member") {
+      // ta.* variables are whole-feed series: `ta.obv[3]` is a plain lookup.
+      const path = memberPath(base);
+      if (path && isTaVariable(path)) return this.taVariable(path, this.i - offset);
+    }
     const s = this.seriesOf(base);
     s.ensure(offset + 1);
     return s.get(offset);
@@ -1127,6 +1139,7 @@ export class PineInterpreter {
   }
 
   private namespaceConstant(path: string, line: number): PineValue | undefined {
+    if (isTaVariable(path)) return this.taVariable(path);
     if (path.startsWith("color.")) {
       const name = path.slice(6);
       if (NAMED_COLORS[name]) return NAMED_COLORS[name];
@@ -1149,14 +1162,14 @@ export class PineInterpreter {
         return this.broker ? this.broker.equityAt(this.bars.close[this.i] ?? NaN) : NaN;
       case "strategy.netprofit":
         return this.broker ? this.broker.realizedNet : 0;
-      // `ta.tr` is a series, not a call — true range of the current bar, which
-      // falls back to high−low on the first bar (Pine's handle_na default).
+      // `ta.tr` is a series, not a call. Pine reference: "Same as
+      // ta.tr(false)" — na on a bar with no previous close (only `ta.atr`
+      // uses the high−low fallback, via tr(true)).
       case "ta.tr": {
         const b = this.bars;
         const i = this.i;
         const prev = i > 0 ? b.close[i - 1]! : NaN;
         const hl = b.high[i]! - b.low[i]!;
-        if (!Number.isFinite(prev)) return hl;
         return Math.max(hl, Math.abs(b.high[i]! - prev), Math.abs(b.low[i]! - prev));
       }
       case "syminfo.tickerid": case "syminfo.ticker": return this.bars.symbol;
@@ -1699,6 +1712,7 @@ export class PineInterpreter {
       case "ta.stdev": case "ta.variance": case "ta.median": case "ta.sum":
       case "ta.highestbars": case "ta.lowestbars": case "ta.percentrank":
       case "ta.cci": case "ta.dev": case "math.sum":
+      case "ta.range": case "ta.cog": case "ta.mode":
         return this.taWindow(path, e);
 
       case "ta.linreg": {
@@ -1872,6 +1886,90 @@ export class PineInterpreter {
         const hh = Math.max(...this.windowOf(hi, n, line).filter((x) => !Number.isNaN(x)));
         const ll = Math.min(...this.windowOf(lo, n, line).filter((x) => !Number.isNaN(x)));
         return hh === ll ? NaN : (100 * (c - ll)) / (hh - ll);
+      }
+
+      // ── ta: Pine-reference ports (see streamTa.ts for each definition) ──
+      case "ta.supertrend": {
+        const [factor, period] = this.args(e, ["factor", "atrPeriod"]);
+        const st = this.stateFor(e, () => new Supertrend(L(factor), this.taLength(this.argVal(period), line)));
+        return st.next(this.bars.high[this.i]!, this.bars.low[this.i]!, this.bars.close[this.i]!);
+      }
+      case "ta.dmi": {
+        const [diLen, adxLen] = this.args(e, ["diLength", "adxSmoothing"]);
+        const st = this.stateFor(e, () => new Dmi(
+          this.taLength(this.argVal(diLen), line), this.taLength(this.argVal(adxLen), line)));
+        return st.next(this.bars.high[this.i]!, this.bars.low[this.i]!, this.bars.close[this.i]!);
+      }
+      case "ta.sar": {
+        const [start, inc, max] = this.args(e, ["start", "inc", "max"]);
+        const st = this.stateFor(e, () => new Sar(L(start), L(inc), L(max)));
+        return st.next(this.bars, this.i);
+      }
+      case "ta.tsi": {
+        const [src, shortLen, longLen] = this.args(e, ["source", "short_length", "long_length"]);
+        const st = this.stateFor(e, () => new Tsi(
+          this.taLength(this.argVal(shortLen), line), this.taLength(this.argVal(longLen), line)));
+        return st.next(this.evalSeriesArg(src, line));
+      }
+      case "ta.kc": {
+        const [src, len, mult, useTr] = this.args(e, ["series", "length", "mult", "useTrueRange"]);
+        const st = this.stateFor(e, () => new Keltner(
+          this.taLength(this.argVal(len), line), L(mult), B(useTr, true)));
+        const v = this.evalSeriesArg(src, line);
+        return st.next(v, this.bars.high[this.i]!, this.bars.low[this.i]!, this.bars.close[this.i]!);
+      }
+      case "ta.max": case "ta.min": {
+        // All-time extreme since the first bar (Pine reference), not a window.
+        const [src] = this.args(e, ["source"]);
+        const st = this.stateFor(e, () => new AllTimeExtreme(path === "ta.max"));
+        return st.next(this.evalSeriesArg(src, line));
+      }
+      case "ta.alma": {
+        const [src, len, offset, sigma, floor] = this.args(e, ["series", "length", "offset", "sigma", "floor"]);
+        const n = this.taLength(this.argVal(len), line);
+        const w = this.fullWindow(src, n, line);
+        return w ? last(ta.alma(w, n, L(offset), L(sigma), B(floor, false))) : NaN;
+      }
+      case "ta.swma": {
+        // Fixed length 4, weights 1/6, 2/6, 2/6, 1/6 (Pine reference).
+        const [src] = this.args(e, ["source"]);
+        const w = this.fullWindow(src, 4, line);
+        return w ? last(ta.swma(w)) : NaN;
+      }
+      case "ta.cmo": {
+        // 100 × (Σup − Σdown) / (Σup + Σdown) over `length` changes → needs length+1 values.
+        const [src, len] = this.args(e, ["series", "length"]);
+        const n = this.taLength(this.argVal(len), line);
+        const w = this.fullWindow(src, n + 1, line);
+        return w ? last(ta.chandeMomentum(w, n)) : NaN;
+      }
+      case "ta.correlation": {
+        const [a, b, len] = this.args(e, ["source1", "source2", "length"]);
+        const n = this.taLength(this.argVal(len), line);
+        const wa = this.fullWindow(a, n, line);
+        const wb = this.fullWindow(b, n, line);
+        return wa && wb ? last(ta.correlation(wa, wb, n)) : NaN;
+      }
+      case "ta.rising": case "ta.falling": {
+        // true when the current value is above (below) every one of the
+        // previous `length` values; false while any of them is na.
+        const [src, len] = this.args(e, ["source", "length"]);
+        const n = this.taLength(this.argVal(len), line);
+        const w = this.fullWindow(src, n + 1, line);
+        if (!w) return false;
+        const cur = w[n]!;
+        for (let k = 0; k < n; k++) {
+          if (!(path === "ta.rising" ? cur > w[k]! : cur < w[k]!)) return false;
+        }
+        return true;
+      }
+      case "ta.wpr": {
+        // 100 × (close − highest(high)) / (highest(high) − lowest(low)).
+        const [len] = this.args(e, ["length"]);
+        const n = this.taLength(this.argVal(len), line);
+        if (this.i < n - 1) return NaN;
+        const close = this.barWindow(this.bars.close, n);
+        return last(ta.williamsR(this.barWindow(this.bars.high, n), this.barWindow(this.bars.low, n), close, n));
       }
 
       // ── strategy ──
@@ -2235,6 +2333,19 @@ export class PineInterpreter {
     }
   }
 
+  /** Value of a `ta.*` built-in variable on the current bar (see ./taVariables.ts). */
+  private taVariable(name: TaVariable, at = this.i): number {
+    if (this.taVarBars !== this.bars) { this.taVarCache.clear(); this.taVarBars = this.bars; }
+    let series = this.taVarCache.get(name);
+    if (!series) {
+      const b = this.bars;
+      series = taVariableSeries(name, b, () => b.time.map((t, i) =>
+        i === 0 || timeframeBucket("D", b.interval, t) !== timeframeBucket("D", b.interval, b.time[i - 1]!)));
+      this.taVarCache.set(name, series);
+    }
+    return at >= 0 ? series[at] ?? NaN : NaN;
+  }
+
   /** Rolling window straight off a bar array (high/low/volume). */
   private barWindow(arr: number[], len: number): number[] {
     const out = new Array<number>(len);
@@ -2243,6 +2354,18 @@ export class PineInterpreter {
       out[k] = idx >= 0 && idx < arr.length ? arr[idx]! : NaN;
     }
     return out;
+  }
+
+  /**
+   * Evaluate a series argument for this bar and return its last `n` values,
+   * or null while fewer than `n` bars of it exist (the warm-up convention
+   * every window function here shares).
+   */
+  private fullWindow(src: Expr | undefined, n: number, line: number): number[] | null {
+    this.evalSeriesArg(src, line);
+    this.ensureHistory(src!, n);
+    if (this.historyDepth(src!) < n) return null;
+    return this.windowOf(src, n, line);
   }
 
   private taWindow(path: string, e: Extract<Expr, { k: "call" }>): PineValue {
@@ -2268,6 +2391,24 @@ export class PineInterpreter {
         return w.reduce((s, v) => s + Math.abs(v - mean), 0) / n;
       }
       case "math.sum": return w.reduce((s, v) => s + v, 0);
+      case "ta.range": return last(ta.highest(w, n)) - last(ta.lowest(w, n));
+      case "ta.cog": {
+        // Pine reference: −Σ source[i]·(i+1) / Σ source, i = 0 is the newest bar.
+        let num = 0, sum = 0;
+        for (let k = 0; k < n; k++) { const v = w[n - 1 - k]!; num += v * (k + 1); sum += v; }
+        const r = -num / sum;
+        return Number.isFinite(r) ? r : NaN;
+      }
+      case "ta.mode": {
+        // Most frequent value; ties (including "all distinct") → the smallest.
+        const counts = new Map<number, number>();
+        for (const v of w) if (!Number.isNaN(v)) counts.set(v, (counts.get(v) ?? 0) + 1);
+        let best = NaN, bestCount = 0;
+        for (const [v, c] of counts) {
+          if (c > bestCount || (c === bestCount && v < best)) { best = v; bestCount = c; }
+        }
+        return best;
+      }
       case "ta.sma": return last(ta.sma(w, n));
       case "ta.wma": return last(ta.wma(w, n));
       case "ta.hma": return last(ta.hma(w, n));
