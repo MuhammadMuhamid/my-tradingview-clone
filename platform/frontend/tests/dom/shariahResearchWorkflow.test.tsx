@@ -435,10 +435,18 @@ test("an older rejection of the same asset in another batch is shown to the appr
     files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z", results: [{
       assetId: "11", baseAsset: "T000", classification: "REVIEW", reason: "Grounds.", answers: {}, prohibitedCategories: [],
       evidenceCount: 0, evidence: [], unresolvedUncertainties: [], requiresAcknowledgement: false,
-      rejectedElsewhere: [{ batchId: "SB-2026-12-10-01", decidedAt: "2026-12-10T09:30:00.000Z", decidedBy: "owner@preview.test", note: "Cited a different token." }],
+      rejectedElsewhere: [
+        { batchId: "SB-2026-12-16-01", decidedAt: "2026-12-16T08:00:00.000Z", decidedBy: "second@preview.test", note: "Wrong issuer.", blocks: true },
+        { batchId: "SB-2026-12-10-01", decidedAt: "2026-12-10T09:30:00.000Z", decidedBy: "owner@preview.test", note: "Cited a different token.", blocks: false },
+      ],
     }] }],
   }));
   await mount();
-  assert.ok(screen.getByText(/Earlier research for T000 was rejected on 2026-12-10 09:30 UTC by owner@preview\.test in SB-2026-12-10-01: "Cited a different token\."/));
+  const older = screen.getByText(/Earlier research for T000 was rejected on 2026-12-10 09:30 UTC by owner@preview\.test in SB-2026-12-10-01: "Cited a different token\."/);
+  assert.match(older.textContent ?? "", /older than this batch, so it does not block this result/);
+  // R1: a rejection the server treats as blocking is not labelled "older… does not block".
+  const newer = screen.getByText(/A newer review of T000 was rejected on 2026-12-16 08:00 UTC by second@preview\.test in SB-2026-12-16-01: "Wrong issuer\."/);
+  assert.match(newer.textContent ?? "", /approving this result will be refused/);
+  assert.doesNotMatch(newer.textContent ?? "", /does not block/);
   assert.ok(screen.getByText(/does not include decisions published another way \(the single-file import or a decision typed by an\s+administrator\)/));
 });

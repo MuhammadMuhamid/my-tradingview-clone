@@ -801,12 +801,18 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                         disabled={approving || rejecting} /></ul>
                       {r.rejectedElsewhere && r.rejectedElsewhere.length > 0 && (
                         <div className="mb-1 ml-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1 text-[11px] text-ink" role="note">
-                          {r.rejectedElsewhere.map((x, i) => (
+                          {/* `blocks` is the server's own rule: a rejection at or after this batch's export refuses approval. */}
+                          {r.rejectedElsewhere.map((x, i) => x.blocks ? (
+                            <span key={i} className="block text-warn">
+                              A newer review of {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                              {" "}It was recorded after this batch was exported, so approving this result will be refused. Export the asset again in a new batch if it needs another review.
+                            </span>
+                          ) : (
                             <span key={i} className="block">
                               Earlier research for {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                              <span className="text-ink-muted"> That rejection is older than this batch, so it does not block this result. Check this research addresses it.</span>
                             </span>
                           ))}
-                          <span className="block text-ink-muted">That rejection is older than this batch, so it does not block this result. Check this research addresses it.</span>
                         </div>
                       )}
                       {r.additionalFields && Object.keys(r.additionalFields).length > 0 && (
