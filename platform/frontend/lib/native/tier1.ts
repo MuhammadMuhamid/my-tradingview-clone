@@ -53,7 +53,7 @@ export const movingAverageStudy: NativeStudyDef = {
   id: "ma",
   name: "Moving Average",
   aliases: [
-    "SMA", "EMA", "WMA", "HMA", "VWMA", "DEMA", "TEMA", "RMA", "SMMA", "average",
+    "SMA", "EMA", "WMA", "HMA", "VWMA", "DEMA", "TEMA", "RMA", "SMMA", "average", "moving averages",
     // TradingView lists each average as its own built-in; these are its titles.
     "simple moving average", "exponential moving average", "weighted moving average",
     "smoothed moving average", "hull moving average", "hull MA", "volume-weighted moving average",
@@ -454,7 +454,7 @@ export const volumeStudy: NativeStudyDef = {
 export const obvStudy: NativeStudyDef = {
   id: "obv",
   name: "On-Balance Volume",
-  aliases: ["OBV"],
+  aliases: ["OBV", "on balance volume"],
   category: "volume",
   overlay: false,
   description: "Volume signed by the direction of the close, accumulated.",
