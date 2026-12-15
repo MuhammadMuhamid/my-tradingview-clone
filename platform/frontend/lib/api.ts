@@ -2295,6 +2295,8 @@ export const automationApi = {
   activate: (id: string, acknowledgedRevision: string, credential?: BotCredential) =>
     req<Deployment>(`/api/deployments/${id}/activate`,
       { method: "POST", body: JSON.stringify({ acknowledgedRevision, ...(credential ? { credential } : {}) }) }),
+};
+
 // ── AI connections (MCP-01): Profile → Connected applications ─────────────
 
 /** One AI connection. The token itself is never listed; it is shown once, at creation. */
