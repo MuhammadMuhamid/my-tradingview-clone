@@ -875,13 +875,21 @@ export function binanceScreenerPair(symbol: string, market: { exchange: string; 
 
 // ── Research workflow (SHARIAH-01): ① choose ② export ③ import ④ approve ──────
 
-/** The one supported venue, and the others shown disabled with their reason. */
+export type ShariahInstrumentClass = "crypto_spot" | "crypto_derivative" | "security" | "other";
+
+/** The one supported market, and every other market with the plain reason it cannot be researched yet. */
 export interface ShariahResearchVenue {
   id: string;
   label: string;
   supported: boolean;
   reason: string | null;
+  /** Crypto spot, crypto derivatives, securities or other instruments. Optional for older servers. */
+  instrumentClass?: ShariahInstrumentClass;
+  classLabel?: string;
 }
+
+/** An optional research field the operator may ask for (the policy's required answers are always asked). */
+export interface ShariahResearchFieldOption { key: string; label: string }
 
 /** One row of the selection list: a listed Binance Spot USDT asset, or a registry asset. */
 export interface ShariahCatalogAsset {
@@ -907,6 +915,7 @@ export interface ShariahCatalog {
   policyVersion: string;
   venue: { id: string; label: string };
   venues: ShariahResearchVenue[];
+  researchFields?: { required: string[]; optional: ShariahResearchFieldOption[] };
   lastRefreshedAt: string | null;
   assets: ShariahCatalogAsset[];
 }
@@ -991,10 +1000,11 @@ export interface ShariahBatchSummary {
   status: "open" | "closed";
   assetCount: number;
   fileCount: number;
-  counts: { outstanding: number; returned: number; approved: number };
+  counts: { outstanding: number; returned: number; approved: number; rejected?: number };
+  researchFields?: ShariahResearchFieldOption[];
 }
 
-export type ShariahBatchFileState = "not_returned" | "ready" | "needs_attention" | "approved";
+export type ShariahBatchFileState = "not_returned" | "ready" | "needs_attention" | "approved" | "rejected";
 
 export interface ShariahBatchIssue { assetId: string | null; baseAsset: string | null; message: string }
 
@@ -1006,6 +1016,7 @@ export interface ShariahBatchDetail {
   policyVersion: string;
   assetCount: number;
   fileCount: number;
+  researchFields?: ShariahResearchFieldOption[];
   files: Array<{
     fileNo: number; fileId: string; fileName: string; assetCount: number; sha256: string;
     state: ShariahBatchFileState; returnedAt: string | null; approvedAt: string | null;
@@ -1037,7 +1048,37 @@ export interface ShariahBatchDraft {
   revision: string;
   batchId: string;
   policyVersion: string;
-  files: Array<{ fileNo: number; fileId: string; researchCompletedAt: string; results: ShariahImportPreviewResult[] }>;
+  researchFields?: ShariahResearchFieldOption[];
+  files: Array<{ fileNo: number; fileId: string; researchCompletedAt: string;
+    results: Array<ShariahImportPreviewResult & {
+      additionalFields?: Record<string, string | null> | null;
+      /** Rejections of this asset in OTHER batches, newest first (an older one does not block; a newer one already refused the file). */
+      /** `blocks`: recorded at or after this batch's export, so the server refuses approving this result. */
+      rejectedElsewhere?: Array<{ batchId: string; decidedAt: string; decidedBy: string; note: string; blocks?: boolean }>;
+    }> }>;
+}
+
+/** One approval or rejection, from the append-only decision history. */
+export interface ShariahResearchDecision {
+  decisionId: string;
+  batchId: string;
+  fileId: string;
+  assetId: string;
+  baseAsset: string;
+  decision: "approved" | "rejected";
+  classification: ShariahClassification;
+  decidedBy: string;
+  decidedAt: string;
+  revision: string;
+  resultSha256: string;
+  publicationId: string | null;
+  note: string | null;
+}
+
+export interface ShariahRejectResult {
+  batchId: string;
+  status: "open" | "closed";
+  rejected: Array<{ assetId: string; baseAsset: string; fileId: string }>;
 }
 
 export interface ShariahApproveResult {
@@ -1097,7 +1138,7 @@ export const shariahResearchApi = {
   catalog: () => batchReq<ShariahCatalog>("/api/shariah/catalog"),
   refreshCatalog: () => batchReq<ShariahCatalogRefresh>("/api/shariah/catalog/refresh", { method: "POST" }),
   batches: () => batchReq<{ batches: ShariahBatchSummary[] }>("/api/shariah/research-batches"),
-  createBatch: (body: { baseAssets: string[]; includeAlreadyOut: boolean } & ShariahSplitRequest) =>
+  createBatch: (body: { baseAssets: string[]; includeAlreadyOut: boolean; researchFields?: string[] } & ShariahSplitRequest) =>
     batchReq<ShariahCreatedBatch>("/api/shariah/research-batches", { method: "POST", body: JSON.stringify(body) }),
   batch: (batchId: string) => batchReq<ShariahBatchDetail>(batchPath(batchId)),
   draft: (batchId: string) => batchReq<ShariahBatchDraft>(`${batchPath(batchId)}/draft`),
@@ -1109,6 +1150,12 @@ export const shariahResearchApi = {
     batchReq<ShariahApproveResult>(`${batchPath(batchId)}/approve`, {
       method: "POST", body: JSON.stringify({ revision, acknowledgedAssetIds }),
     }),
+  reject: (batchId: string, revision: string, assetIds: readonly string[], note: string) =>
+    batchReq<ShariahRejectResult>(`${batchPath(batchId)}/reject`, {
+      method: "POST", body: JSON.stringify({ revision, assetIds, note }),
+    }),
+  decisions: (batchId?: string | null) => batchReq<{ decisions: ShariahResearchDecision[] }>(
+    `/api/shariah/research-decisions${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ""}`),
   close: (batchId: string) => batchReq<{ batchId: string; status: string }>(`${batchPath(batchId)}/close`, { method: "POST" }),
   downloadZip: (batchId: string) => downloadFrom(`${batchPath(batchId)}/download`, `${batchId}.zip`),
   downloadFile: (batchId: string, fileNo: number) =>

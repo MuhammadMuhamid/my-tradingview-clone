@@ -1,6 +1,7 @@
 /*
- * SHARIAH-01: the research journey on /shariah, as the owner meets it —
- * ① choose assets ② export research files ③ import results ④ approve.
+ * SHARIAH-01/02: the research journey on /shariah, as the owner meets it —
+ * ① choose market and assets ② set up and export research files
+ * ③ import and check results ④ review: approve or reject ⑤ decision history.
  *
  * The backend is the fixture server; what is pinned here is what the page
  * shows and what it sends, never a classification it makes itself.
@@ -37,11 +38,20 @@ function catalogAssets(): ShariahCatalogAsset[] {
 
 let assets: ShariahCatalogAsset[] = [];
 
+const SPOT = "Crypto assets (spot)";
 const VENUES = [
-  { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null },
-  { id: "kraken", label: "Kraken", supported: false, reason: "Not supported yet — classifications are researched per Binance listing" },
-  { id: "coinbase", label: "Coinbase", supported: false, reason: "Not supported yet — classifications are researched per Binance listing" },
+  { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT },
+  { id: "kraken", label: "Kraken — Spot", supported: false, instrumentClass: "crypto_spot", classLabel: SPOT,
+    reason: "Not supported yet. A decision is recorded against one exact Binance Spot listing; never a matching ticker." },
+  { id: "binance-futures", label: "Binance — USDⓈ-M futures", supported: false, instrumentClass: "crypto_derivative",
+    classLabel: "Crypto derivatives (futures, perpetuals)", reason: "Not available. Futures and perpetual contracts need their own screening methodology." },
+  { id: "nasdaq", label: "Nasdaq", supported: false, instrumentClass: "security", classLabel: "Securities (stocks, ETFs)",
+    reason: "Not available. Stocks and ETFs need a separate equity screening methodology." },
 ];
+const RESEARCH_FIELDS = {
+  required: ["What the token does", "Sources: link, title, publisher and date read"],
+  optional: [{ key: "instrumentType", label: "What kind of instrument it is" }, { key: "officialWebsite", label: "Official website" }],
+};
 
 function batchDetail(states: string[] = ["not_returned", "not_returned", "not_returned", "not_returned"]) {
   return {
@@ -65,7 +75,7 @@ function seed(withBatch = false): void {
   server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1" }));
   server.routes.set("GET /api/shariah/mode/history", () => ({ changes: [] }));
   server.routes.set("GET /api/shariah/catalog", () => ({
-    policyVersion: "TS_SHARIAH_V1", venue: VENUES[0], venues: VENUES,
+    policyVersion: "TS_SHARIAH_V1", venue: VENUES[0], venues: VENUES, researchFields: RESEARCH_FIELDS,
     lastRefreshedAt: assets.length ? "2026-12-14T08:00:00.000Z" : null, assets,
   }));
   server.routes.set("GET /api/shariah/research-batches", () => ({ batches: withBatch ? [{
@@ -73,6 +83,7 @@ function seed(withBatch = false): void {
     assetCount: 100, fileCount: 4, counts: { outstanding: 100, returned: 0, approved: 0 },
   }] : [] }));
   server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => batchDetail());
+  server.routes.set("GET /api/shariah/research-decisions", () => ({ decisions: [] }));
 }
 
 function me(role: "admin" | "user"): void {
@@ -100,21 +111,35 @@ test("the page opens on Research with the numbered steps; Approve is offered to 
   assert.equal(screen.getByRole("tab", { name: "Research" }).getAttribute("aria-selected"), "true");
   const steps = within(screen.getByRole("list", { name: "Research steps" })).getAllByRole("listitem")
     .map((li) => li.textContent?.replace(/^\d/, "").trim());
-  assert.deepEqual(steps, ["Choose assets", "Export research files", "Import results", "Approve"]);
+  assert.deepEqual(steps, ["Choose market and assets", "Set up and export research files", "Import and check results",
+    "Review: approve or reject", "Decision history"]);
   // Status and screened assets stay one tab away.
   assert.ok(screen.getByRole("tab", { name: "Status" }));
   assert.ok(screen.getByRole("tab", { name: "Screened assets" }));
 });
 
-test("the exchange is Binance Spot USDT; other venues are visible, disabled, and say why", async () => {
+test("markets are grouped by kind of instrument; choosing one that is not available says why and offers nothing to export", async () => {
   await mount();
-  const select = screen.getByRole("combobox", { name: "Exchange" }) as HTMLSelectElement;
+  const select = screen.getByRole("combobox", { name: "Exchange or market" }) as HTMLSelectElement;
   const options = [...select.options];
   assert.equal(options[0]!.textContent, "Binance — Spot, USDT pairs");
-  assert.equal(options[0]!.disabled, false);
-  assert.ok(options.slice(1).every((o) => o.disabled));
-  assert.ok(screen.getByText(/Not supported yet — classifications are researched per Binance listing/));
-  assert.ok(screen.getByText(/not a methodology choice/));
+  assert.equal(select.value, "binance-spot-usdt");
+  assert.deepEqual([...select.querySelectorAll("optgroup")].map((g) => g.label),
+    [SPOT, "Crypto derivatives (futures, perpetuals)", "Securities (stocks, ETFs)"]);
+  assert.ok(options.slice(1).every((o) => / — not available$/.test(o.textContent ?? "")));
+  assert.ok(screen.getByText(/identified by its asset number, never by its ticker alone/));
+  assert.ok(screen.getByRole("region", { name: "Available assets" }));
+
+  fireEvent.change(select, { target: { value: "nasdaq" } });
+  await settle();
+  assert.ok(screen.getByText(/Stocks and ETFs need a separate equity screening methodology/));
+  assertAbsent(screen.queryByRole("region", { name: "Available assets" }), "an asset list for an unavailable market");
+  fireEvent.change(select, { target: { value: "binance-futures" } });
+  await settle();
+  assert.ok(screen.getByText(/Futures and perpetual contracts need their own screening methodology/));
+  fireEvent.change(select, { target: { value: "binance-spot-usdt" } });
+  await settle();
+  assert.ok(screen.getByRole("region", { name: "Available assets" }));
 });
 
 test("an empty list says what to do, and a failed refresh says why where the button is", async () => {
@@ -157,6 +182,11 @@ test("choose 103 assets, see the exact split, and create one batch", async () =>
   assert.ok(screen.getByText(/One file can hold at most 100 assets/));
   fireEvent.change(screen.getByRole("textbox", { name: "Maximum assets per file" }), { target: { value: "25" } });
   await settle();
+  // Research fields: the policy's own are always included; one optional field is chosen.
+  assert.ok(screen.getByText(/Always included \(the screening policy needs every one of these/));
+  assert.ok(screen.getByText("Official website"), "each optional field is named beside its box");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Official website" }));
+  await settle();
 
   server.routes.set("GET /api/shariah/research-batches", () => ({ batches: [{
     batchId: BATCH, createdAt: "2026-12-14T09:00:00.000Z", createdBy: "owner", status: "open",
@@ -169,6 +199,7 @@ test("choose 103 assets, see the exact split, and create one batch", async () =>
   assert.equal((posted.baseAssets as string[]).length, 103);
   assert.equal(posted.maxPerFile, 25);
   assert.equal(posted.includeAlreadyOut, false);
+  assert.deepEqual(posted.researchFields, ["officialWebsite"]);
   assert.ok(button("Download all (ZIP)"), "the new batch is ready to download");
   assert.ok(screen.getByText(/AI_RESEARCH_INSTRUCTIONS\.md/));
   // The selection was cleared once the files existed.
@@ -222,7 +253,7 @@ test("several returned files import at once, each with its own result", async ()
   assert.match(list.textContent ?? "", /notes\.txt.*This file is not JSON/);
 });
 
-test("Approve states the impact, needs each acknowledgement, and sends exactly those", async () => {
+test("Review states the impact, needs each acknowledgement, and approval sends exactly those", async () => {
   seed(true);
   server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => batchDetail(["ready", "not_returned", "not_returned", "not_returned"]));
   const result = (assetId: string, baseAsset: string, classification: string, uncertain: boolean) => ({
@@ -242,8 +273,8 @@ test("Approve states the impact, needs each acknowledgement, and sends exactly t
       summary: { importedCount: 2, counts: { ELIGIBLE: 1, EXCLUDED: 0, REVIEW: 1 } } }] };
   });
   await mount();
-  assert.ok(screen.getByText(/You are about to approve 2 classifications under\s+screening policy TS_SHARIAH_V1/));
-  assert.ok(screen.getByText(/This changes what everyone on this installation may BUY when Shariah Mode is on\./));
+  assert.ok(screen.getByText(/2 classifications are waiting for your decision under\s+screening policy TS_SHARIAH_V1/));
+  assert.ok(screen.getByText(/Approving changes what everyone on this installation may BUY when Shariah Mode is on\./));
   const review = button("Review and approve…") as HTMLButtonElement;
   assert.equal(review.disabled, true, "an unacknowledged ELIGIBLE blocks approval");
   fireEvent.click(screen.getByRole("checkbox", { name: /Acknowledge T000's unresolved uncertainties/ }));
@@ -262,12 +293,13 @@ test("a standard account reads the list and is offered no export, import or appr
   seed(true);
   await mount();
   const steps = within(screen.getByRole("list", { name: "Research steps" })).getAllByRole("listitem");
-  assert.equal(steps.length, 3);
+  assert.equal(steps.length, 4, "no review step for a user; the history stays readable");
   assertAbsent(screen.queryByRole("columnheader", { name: "Select" }), "Select column for a user");
   assertAbsent(button("Refresh available assets"), "Refresh for a user");
   assertAbsent(button("Create research files"), "export for a user");
   assertAbsent(screen.queryByLabelText("Choose returned results files"), "import for a user");
-  assertAbsent(screen.queryByText(/You are about to approve/), "approval for a user");
+  assertAbsent(screen.queryByText(/waiting for your decision/), "approval for a user");
+  assertAbsent(button(/^Reject/), "rejection for a user");
   assert.ok(screen.getByText("Only an administrator can export research files on this installation."));
   // The list itself is readable, with plain status words and the code beside them.
   assert.ok(screen.getByText("Needs fresh research (relisted)"));
@@ -319,4 +351,102 @@ test("each wide table scrolls inside its own labelled, keyboard-focusable region
     assert.match(region.className, /overflow-x-auto/);
     assert.ok(region.querySelector("table"), `${name} does not contain its table`);
   }
+});
+
+test("reject one classification with a note, then approve the rest; the history shows who, when and which version", async () => {
+  seed(true);
+  const path = `/api/shariah/research-batches/${BATCH}`;
+  server.routes.set(`GET ${path}`, () => batchDetail(["ready"]));
+  const result = (assetId: string, baseAsset: string) => ({
+    assetId, baseAsset, classification: "REVIEW", reason: "Grounds.", answers: {}, prohibitedCategories: [], evidenceCount: 0,
+    evidence: [], unresolvedUncertainties: [], requiresAcknowledgement: false,
+    additionalFields: { officialWebsite: baseAsset === "T000" ? "https://t000.example" : null },
+  });
+  let pending = [result("11", "T000"), result("12", "T001")];
+  let revision = "c".repeat(64);
+  server.routes.set(`GET ${path}/draft`, () => ({
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision, researchFields: [{ key: "officialWebsite", label: "Official website" }],
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z", results: pending }],
+  }));
+  const history: unknown[] = [];
+  server.routes.set("GET /api/shariah/research-decisions", () => ({ decisions: history }));
+  let rejected: unknown = null;
+  server.routes.set(`POST ${path}/reject`, (body) => {
+    rejected = body;
+    pending = pending.filter((r) => r.assetId !== "12");
+    revision = "d".repeat(64);
+    history.push({ decisionId: "1", batchId: BATCH, fileId: `${BATCH}-F1`, assetId: "12", baseAsset: "T001", decision: "rejected",
+      classification: "REVIEW", decidedBy: "owner@preview.test", decidedAt: "2026-12-15T10:00:00.000Z", revision: "c".repeat(64),
+      resultSha256: "e".repeat(64), publicationId: null, note: "Sources are about another token." });
+    return { batchId: BATCH, status: "open", rejected: [{ assetId: "12", baseAsset: "T001", fileId: `${BATCH}-F1` }] };
+  });
+  let approved: unknown = null;
+  server.routes.set(`POST ${path}/approve`, (body) => {
+    approved = body;
+    return { batchId: BATCH, status: "closed", outcomes: [{ fileNo: 1, fileId: `${BATCH}-F1`, ok: true,
+      summary: { importedCount: 1, counts: { ELIGIBLE: 0, EXCLUDED: 0, REVIEW: 1 } } }] };
+  });
+  await mount();
+  // The extra research field is shown beside the decision, and "unknown" says so.
+  assert.ok(screen.getByText("https://t000.example"));
+  assert.ok(screen.getByText("Unknown (not established from a source)"));
+
+  assert.equal(screen.getAllByText("Reject this classification").length, 2, "the reject box says what it does");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Reject T001" }));
+  await settle();
+  assert.equal((button("Review and approve…") as HTMLButtonElement).disabled, true, "approval waits until the marked one is rejected");
+  const rejectButton = button("Reject 1 classification") as HTMLButtonElement;
+  assert.equal(rejectButton.disabled, true, "a note is required");
+  fireEvent.change(screen.getByRole("textbox", { name: "Why these are rejected" }), { target: { value: "Sources are about another token." } });
+  await settle();
+  fireEvent.click(button("Reject 1 classification")!);
+  await settle(8);
+  assert.deepEqual(rejected, { revision: "c".repeat(64), assetIds: ["12"], note: "Sources are about another token." });
+  assert.ok(screen.getByText(/Rejected T001\. Nothing was published and no status\s+changed/));
+  assertAbsent(screen.queryByRole("checkbox", { name: "Reject T001" }), "the rejected one is no longer waiting");
+
+  const historyTable = screen.getByRole("region", { name: "Recorded decisions" });
+  assert.match(historyTable.textContent ?? "", /owner@preview\.test.*Rejected.*T001.*REVIEW.*F1.*cccccccccccc.*Sources are about another token\./);
+
+  fireEvent.click(button("Review and approve…")!);
+  await settle();
+  fireEvent.click(button("Approve 1 classification")!);
+  await settle(6);
+  assert.deepEqual(approved, { revision: "d".repeat(64), acknowledgedAssetIds: [] });
+});
+
+test("a file refused because newer decisions exist says it cannot be fixed by editing", async () => {
+  seed(true);
+  const detail = batchDetail(["needs_attention"]);
+  detail.files[0]!.lastIssues = [{ assetId: "7", baseAsset: "T007",
+    message: "A newer decision for T007 was published on 2026-12-15 10:00:00 UTC, after this file was exported. This file's research is older and cannot replace it." }] as never;
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => detail);
+  await mount();
+  assert.ok(screen.getByText(/cannot be fixed by editing it\. Export the assets again in a new batch/));
+  assertAbsent(screen.queryByText("Fix the file and upload it again."), "fix-and-retry advice for out-of-date research");
+});
+
+test("an older rejection of the same asset in another batch is shown to the approver; the history says what it covers", async () => {
+  seed(true);
+  const path = `/api/shariah/research-batches/${BATCH}`;
+  server.routes.set(`GET ${path}`, () => batchDetail(["ready"]));
+  server.routes.set(`GET ${path}/draft`, () => ({
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision: "f".repeat(64),
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z", results: [{
+      assetId: "11", baseAsset: "T000", classification: "REVIEW", reason: "Grounds.", answers: {}, prohibitedCategories: [],
+      evidenceCount: 0, evidence: [], unresolvedUncertainties: [], requiresAcknowledgement: false,
+      rejectedElsewhere: [
+        { batchId: "SB-2026-12-16-01", decidedAt: "2026-12-16T08:00:00.000Z", decidedBy: "second@preview.test", note: "Wrong issuer.", blocks: true },
+        { batchId: "SB-2026-12-10-01", decidedAt: "2026-12-10T09:30:00.000Z", decidedBy: "owner@preview.test", note: "Cited a different token.", blocks: false },
+      ],
+    }] }],
+  }));
+  await mount();
+  const older = screen.getByText(/Earlier research for T000 was rejected on 2026-12-10 09:30 UTC by owner@preview\.test in SB-2026-12-10-01: "Cited a different token\."/);
+  assert.match(older.textContent ?? "", /older than this batch, so it does not block this result/);
+  // R1: a rejection the server treats as blocking is not labelled "older… does not block".
+  const newer = screen.getByText(/A newer review of T000 was rejected on 2026-12-16 08:00 UTC by second@preview\.test in SB-2026-12-16-01: "Wrong issuer\."/);
+  assert.match(newer.textContent ?? "", /approving this result will be refused/);
+  assert.doesNotMatch(newer.textContent ?? "", /does not block/);
+  assert.ok(screen.getByText(/does not include decisions published another way \(the single-file import or a decision typed by an\s+administrator\)/));
 });
