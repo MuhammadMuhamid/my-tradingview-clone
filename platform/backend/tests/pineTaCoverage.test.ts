@@ -498,3 +498,18 @@ plot(math.asin(2), "asin2")
   assert.ok(Math.abs((p.acos![0] as number) - Math.PI / 2) < 1e-15);
   assert.equal(p.asin2![0], null);
 });
+
+test("ta.highest/lowest/highestbars/lowestbars(length) read high/low", () => {
+  // Pine reference: the one-argument overloads use `high` and `low`.
+  assertPairs(`//@version=5
+indicator("one-arg")
+plot(ta.highest(10), "got_hi")
+plot(ta.highest(high, 10), "ref_hi")
+plot(ta.lowest(10), "got_lo")
+plot(ta.lowest(low, 10), "ref_lo")
+plot(ta.highestbars(7), "got_hib")
+plot(ta.highestbars(high, 7), "ref_hib")
+plot(ta.lowestbars(length = 7), "got_lob")
+plot(ta.lowestbars(low, 7), "ref_lob")
+`);
+});

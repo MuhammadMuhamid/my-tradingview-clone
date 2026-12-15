@@ -2370,15 +2370,27 @@ export class PineInterpreter {
 
   private taWindow(path: string, e: Extract<Expr, { k: "call" }>): PineValue {
     const line = e.line;
-    const [src, len] = this.args(e, ["source", "length"]);
-    const n = this.taLength(this.argVal(len), line);
-    this.evalSeriesArg(src, line);
-    this.ensureHistory(src!, n);
-    // Not enough bars yet: na, matching engine/ta.ts's warmup convention.
-    // (The array helpers that skip NaN would otherwise answer from a partial
-    // window — `ta.highest` being the obvious one.)
-    if (this.historyDepth(src!) < n) return NaN;
-    const w = this.windowOf(src, n, line);
+    let n: number;
+    let w: number[];
+    // `ta.highest(length)` and friends: the one-argument overload reads
+    // `high` (highest/highestbars) or `low` (lowest/lowestbars) — Pine reference.
+    const barSource = /^ta\.(highest|lowest)(bars)?$/.test(path) && e.args.length === 1 &&
+      e.args[0]!.name !== "source";
+    if (barSource) {
+      n = this.taLength(this.argVal(e.args[0]!.value), line);
+      if (this.i < n - 1) return NaN;
+      w = this.barWindow(path.startsWith("ta.highest") ? this.bars.high : this.bars.low, n);
+    } else {
+      const [src, len] = this.args(e, ["source", "length"]);
+      n = this.taLength(this.argVal(len), line);
+      this.evalSeriesArg(src, line);
+      this.ensureHistory(src!, n);
+      // Not enough bars yet: na, matching engine/ta.ts's warmup convention.
+      // (The array helpers that skip NaN would otherwise answer from a partial
+      // window — `ta.highest` being the obvious one.)
+      if (this.historyDepth(src!) < n) return NaN;
+      w = this.windowOf(src, n, line);
+    }
     switch (path) {
       case "ta.cci": {
         // (src − SMA) / (0.015 × mean absolute deviation) over the window.
