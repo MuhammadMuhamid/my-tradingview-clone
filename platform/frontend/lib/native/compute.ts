@@ -87,6 +87,8 @@ export interface NativeStudyOutput {
   values: Record<string, number | null>;
   /** Set when the window holds fewer bars than the study's warmup needs. */
   insufficient: boolean;
+  /** The study's own reason it does not apply to this chart (see `NativeComputeOutput`). */
+  unavailable?: string;
   /**
    * The raw plot arrays, kept only for a study something else reads.
    *
@@ -318,6 +320,7 @@ export function mergeTailSegment(
     decorations,
     values: tail.values,
     insufficient: tail.insufficient,
+    ...(tail.unavailable ? { unavailable: tail.unavailable } : {}),
     ...(view.series ? { series: view.series } : {}),
     ...(tail.series ? { tailSeries: tail.series } : {}),
   };
@@ -521,8 +524,10 @@ export function runNativeStudy(
     });
   }
   for (const fill of def.fills ?? []) {
-    const firstShown = (applied.styles[fill.firstPlotId]?.visible ?? true);
-    const secondShown = (applied.styles[fill.secondPlotId]?.visible ?? true);
+    // The merged styles, so a band hidden BY DEFAULT is as hidden as one the
+    // user switched off.
+    const firstShown = styles[fill.firstPlotId]?.visible ?? true;
+    const secondShown = styles[fill.secondPlotId]?.visible ?? true;
     // A fill between a band edge the user has hidden would shade to nothing.
     if (!firstShown || !secondShown) continue;
     decorations.push({
@@ -552,6 +557,8 @@ export function runNativeStudy(
       : Object.values(values).every((v) => v === null),
     ...(extra.captureSeries ? { series: result.plots } : {}),
     ...(result.drawings ? { drawings: result.drawings } : {}),
+    ...(typeof result.unavailable === "string" && result.unavailable
+      ? { unavailable: result.unavailable } : {}),
   };
 }
 

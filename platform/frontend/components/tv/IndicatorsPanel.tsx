@@ -465,18 +465,20 @@ function NativeRow({ row, first, last, studies, onEdit, onContextMenu }: {
            * three cases — more bars will never fix a deleted source, a cycle
            * or a chain past its depth limit.
            */
-          title={row.sourceIssue ? sourceIssueMessage(row.sourceIssue) : row.name}
+          title={row.sourceIssue ? sourceIssueMessage(row.sourceIssue) : row.unavailable ?? row.name}
         >
           <span className={CARD_NAME} data-study-card-name="">{row.name}</span>
           <span className={`${CARD_COUNT} ${
-            row.sourceIssue ? "text-warn" : "text-ink-faint"
+            row.sourceIssue || row.unavailable ? "text-warn" : "text-ink-faint"
           }`}>
             {row.sourceIssue === "missing" ? "source removed"
               : row.sourceIssue === "cycle" ? "circular source"
                 : row.sourceIssue === "depth" ? "chained too deep"
-                  : row.insufficient
-                    ? "not enough history"
-                    : `${plotCount} plot${plotCount === 1 ? "" : "s"}`}
+                  : row.unavailable
+                    ? "not on this timeframe"
+                    : row.insufficient
+                      ? "not enough history"
+                      : `${plotCount} plot${plotCount === 1 ? "" : "s"}`}
           </span>
         </button>
         <span className={`shrink-0 rounded bg-up/15 px-1 text-[9px] font-semibold uppercase text-up ${CARD_BADGE_YIELD}`}>

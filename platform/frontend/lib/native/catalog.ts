@@ -32,6 +32,7 @@ import { MOMENTUM_STUDIES } from "./momentum";
 import { VOLATILITY_STUDIES, VOLUME_STUDIES, STATISTICS_STUDIES } from "./volatility";
 import { LEVEL_STUDIES } from "./levels";
 import { PROFILE_STUDIES } from "./profile";
+import { SESSIONS_STUDIES } from "./batches/sessionsStudies";
 
 /** Every native study this build ships. */
 /**
@@ -51,6 +52,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...STATISTICS_STUDIES,
   ...LEVEL_STUDIES,
   ...PROFILE_STUDIES,
+  // TA-04: session- and calendar-aware studies (VWAP's anchor lives on `vwap`).
+  ...SESSIONS_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));

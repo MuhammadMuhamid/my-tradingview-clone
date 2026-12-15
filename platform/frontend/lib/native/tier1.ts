@@ -19,7 +19,7 @@
  */
 import {
   adx, atr, bollinger, genericMa, macd as macdOf, obv,
-  rsi, stochastic, stochasticRsi, supertrend, vwap,
+  rsi, stochastic, stochasticRsi, supertrend,
   type GenericMaType,
 } from "@/lib/ta/core";
 import type {
@@ -29,6 +29,15 @@ import {
   ACCENT, AMBER, DOWN, MA_TYPE_OPTIONS, MUTED, UP, VIOLET,
   bool, lengthInput, num, ohlcv, resolveSource, sourceInput, str,
 } from "@/lib/native/shared";
+import { periodVwap } from "@/lib/ta/batches/sessions";
+import { anchorInputs, anchorKeys } from "@/lib/native/batches/sessionsStudies";
+
+/** TradingView's VWAP band colours. */
+const VWAP_BANDS = [
+  { k: 1, color: "#4caf50", fill: "rgba(76,175,80,0.05)" },
+  { k: 2, color: "#808000", fill: "rgba(128,128,0,0.05)" },
+  { k: 3, color: "#00897b", fill: "rgba(0,137,123,0.05)" },
+] as const;
 
 // ── 1. Moving Average ───────────────────────────────────────────────────────
 
@@ -193,36 +202,79 @@ export const atrStudy: NativeStudyDef = {
 // ── 6. VWAP ─────────────────────────────────────────────────────────────────
 
 /**
- * Session VWAP, on the UTC day boundary.
+ * VWAP with TradingView's Anchor Period and standard-deviation bands.
  *
- * Crypto spot trades continuously, so there is no exchange session to anchor
- * to; the UTC day is the boundary the chart's own clock already uses
- * (`lib/chartClock`), which makes the reset visible at a place the reader can
- * see on the time axis rather than at an invented one.
+ * The default — Session, 00:00 UTC — is the UTC day: crypto spot trades
+ * continuously, so there is no exchange session to anchor to, and the UTC day
+ * is the boundary the chart's own clock already uses (`lib/chartClock`) and
+ * the one the msb_sr strategy computes its VWAP on. A chart saved before the
+ * anchor existed therefore draws exactly the line it drew.
+ *
+ * Week, Month, Quarter and Year anchors, a session start and a zone (17:00
+ * New York for FX-style days) come from `lib/ta/batches/sessions`. Bands are
+ * `ta.vwap`'s: vwap ± k·σ with σ the volume-weighted deviation of the source,
+ * or ± k% of VWAP in Percentage mode. Band #1 shows by default, #2 and #3 are
+ * in Style, as on TradingView.
+ *
+ * A bar longer than the anchor (Session on a weekly chart) has no period, so
+ * nothing is drawn and the study says why.
  */
 export const vwapStudy: NativeStudyDef = {
   id: "vwap",
   name: "VWAP",
-  aliases: ["volume weighted average price", "session vwap"],
+  aliases: [
+    "volume weighted average price", "session vwap", "vwap bands", "weekly vwap",
+    "monthly vwap", "vwap anchor period",
+  ],
   category: "volume",
   overlay: true,
-  description: "Volume-weighted average price, reset each UTC day.",
-  inputs: [{ kind: "source", key: "source", title: "Source", defval: "hlc3" }],
-  plots: [{ id: "vwap", title: "VWAP", style: "line", color: AMBER, width: 2 }],
+  description: "Volume-weighted average price reset each session (UTC day by default), week, month, quarter or year, with ±σ bands.",
+  inputs: [
+    { kind: "source", key: "source", title: "Source", defval: "hlc3" },
+    ...anchorInputs(),
+    {
+      kind: "select", key: "bandMode", title: "Bands calculation mode", defval: "stdev", group: "Bands",
+      options: [{ value: "stdev", label: "Standard Deviation" }, { value: "percent", label: "Percentage" }],
+      tooltip: "Percentage: a multiplier of 1 puts the band 1% from VWAP.",
+    },
+    { kind: "number", key: "mult1", title: "Bands multiplier #1", defval: 1, min: 0, max: 50, step: 0.5, integer: false, group: "Bands" },
+    { kind: "number", key: "mult2", title: "Bands multiplier #2", defval: 2, min: 0, max: 50, step: 0.5, integer: false, group: "Bands" },
+    { kind: "number", key: "mult3", title: "Bands multiplier #3", defval: 3, min: 0, max: 50, step: 0.5, integer: false, group: "Bands" },
+  ],
+  plots: [
+    { id: "vwap", title: "VWAP", style: "line", color: AMBER, width: 2 },
+    ...VWAP_BANDS.flatMap((b) => [
+      { id: `upper${b.k}`, title: `Upper band #${b.k}`, style: "line" as const, color: b.color, hiddenByDefault: b.k > 1 },
+      { id: `lower${b.k}`, title: `Lower band #${b.k}`, style: "line" as const, color: b.color, hiddenByDefault: b.k > 1 },
+    ]),
+  ],
+  fills: VWAP_BANDS.map((b) => ({
+    id: `band${b.k}`, firstPlotId: `upper${b.k}`, secondPlotId: `lower${b.k}`, color: b.fill,
+  })),
   precision: null,
   // A session accumulation: its value at a bar depends on every bar since the
   // last reset, so a window would silently restart the session.
   unbounded: true,
   warmup: () => 0,
-  compute: ({ candles, params, sources }) => {
+  compute: ({ candles, params, interval, sources }) => {
+    const ids = ["vwap", ...VWAP_BANDS.flatMap((b) => [`upper${b.k}`, `lower${b.k}`])];
+    const { keys, reason } = anchorKeys(candles, params, interval);
+    const n = candles.length;
+    if (reason) {
+      return { plots: Object.fromEntries(ids.map((id) => [id, new Array<number>(n).fill(NaN)])), unavailable: reason };
+    }
     const src = resolveSource(candles, str(params, "source", "hlc3"), sources);
     const { volume } = ohlcv(candles);
-    const DAY = 86_400_000;
-    const starts = candles.map((c, i) => {
-      if (i === 0) return true;
-      return Math.floor(c.openTime / DAY) !== Math.floor(candles[i - 1]!.openTime / DAY);
-    });
-    return { plots: { vwap: vwap(src, volume, starts) } };
+    const r = periodVwap(src, volume, keys);
+    const percent = str(params, "bandMode", "stdev") === "percent";
+    const plots: Record<string, number[]> = { vwap: r.vwap };
+    for (const b of VWAP_BANDS) {
+      const k = num(params, `mult${b.k}`, b.k);
+      const dist = r.vwap.map((w, i) => k * (percent ? w * 0.01 : r.sigma[i]!));
+      plots[`upper${b.k}`] = r.vwap.map((w, i) => w + dist[i]!);
+      plots[`lower${b.k}`] = r.vwap.map((w, i) => w - dist[i]!);
+    }
+    return { plots };
   },
 };
 

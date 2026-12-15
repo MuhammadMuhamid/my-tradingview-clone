@@ -147,48 +147,56 @@ export function periodKeys(
   const start = anchor === "session" && !daily ? sessionStartMin * MINUTE_MS : 0;
   if (!Number.isFinite(start)) return out;
   const local = localTimes(openTimes, tz, intervalMs);
+  let last = -Infinity;
   for (let i = 0; i < n; i++) {
     const l = local[i]!;
     if (!Number.isFinite(l)) continue;
-    if (anchor === "session" || anchor === "day") {
-      out[i] = Math.floor((l - start) / DAY_MS);
-      continue;
-    }
-    if (anchor === "week") {
-      const d = Math.floor(l / DAY_MS);
-      // 1970-01-01 was a Thursday: (d + 3) mod 7 is 0 on a Monday.
-      out[i] = d - (((d + 3) % 7) + 7) % 7;
-      continue;
-    }
-    const date = new Date(l);
-    const y = date.getUTCFullYear();
-    const m = date.getUTCMonth();
-    out[i] = anchor === "month" ? y * 12 + m : anchor === "quarter" ? y * 4 + Math.floor(m / 3) : y;
+    out[i] = Math.max(last, periodKey(l, anchor, start));
+    last = out[i]!;
   }
   return out;
+}
+
+/**
+ * The period one local wall-clock time is in.
+ *
+ * `periodKeys` never lets a key go BACKWARDS: when daylight saving ends the
+ * local clock repeats an hour, and a session that starts inside that hour
+ * would otherwise reset, step back into yesterday, and reset again.
+ */
+function periodKey(l: number, anchor: PeriodAnchor, start: number): number {
+  if (anchor === "session" || anchor === "day") return Math.floor((l - start) / DAY_MS);
+  if (anchor === "week") {
+    const d = Math.floor(l / DAY_MS);
+    // 1970-01-01 was a Thursday: (d + 3) mod 7 is 0 on a Monday.
+    return d - (((d + 3) % 7) + 7) % 7;
+  }
+  const date = new Date(l);
+  const y = date.getUTCFullYear();
+  const m = date.getUTCMonth();
+  return anchor === "month" ? y * 12 + m : anchor === "quarter" ? y * 4 + Math.floor(m / 3) : y;
 }
 
 // ── anchored VWAP and TWAP ──────────────────────────────────────────────────
 
 /**
- * VWAP that resets whenever the period key changes, with volume-weighted
- * standard-deviation bands at each multiplier.
+ * VWAP that resets whenever the period key changes, and the volume-weighted
+ * standard deviation of the source about it (TradingView's `ta.vwap` with a
+ * stdev multiplier: bands are vwap ± k·σ).
  *
- *   vwap = Σ(v·p) / Σv,   σ = √(Σ(v·p²)/Σv − vwap²),   band = vwap ± k·σ
+ *   vwap = Σ(v·p) / Σv,   σ = √max(0, Σ(v·p²)/Σv − vwap²)
  *
  * The sums are taken about the period's first price, which is the same
  * quantity in exact arithmetic and keeps σ from cancelling to noise at prices
- * near 10⁵. A bar with a NaN price or volume adds nothing. NaN until the
- * period has volume.
+ * near 10⁵. A bar with a NaN price or volume adds nothing and carries the
+ * running value. NaN until the period has volume, and wherever the key is NaN.
  */
 export function periodVwap(
   src: readonly number[], volume: readonly number[], keys: readonly number[],
-  multipliers: readonly number[],
-): { vwap: number[]; upper: number[][]; lower: number[][] } {
+): { vwap: number[]; sigma: number[] } {
   const n = src.length;
   const vwap = new Array<number>(n).fill(NaN);
-  const upper = multipliers.map(() => new Array<number>(n).fill(NaN));
-  const lower = multipliers.map(() => new Array<number>(n).fill(NaN));
+  const sigma = new Array<number>(n).fill(NaN);
   let key = NaN;
   let shift = NaN;
   let sv = 0;
@@ -209,15 +217,10 @@ export function periodVwap(
     }
     if (!(sv > 0)) continue;
     const mean = sdv / sv;
-    const sigma = Math.sqrt(Math.max(0, sd2v / sv - mean * mean));
-    const w = shift + mean;
-    vwap[i] = w;
-    for (let b = 0; b < multipliers.length; b++) {
-      upper[b]![i] = w + multipliers[b]! * sigma;
-      lower[b]![i] = w - multipliers[b]! * sigma;
-    }
+    vwap[i] = shift + mean;
+    sigma[i] = Math.sqrt(Math.max(0, sd2v / sv - mean * mean));
   }
-  return { vwap, upper, lower };
+  return { vwap, sigma };
 }
 
 /** Time-weighted average price: the plain mean of `src` since the period began. */
@@ -284,18 +287,27 @@ export function sessionIds(
   if (!Number.isFinite(startMin) || !Number.isFinite(endMin)) return out;
   const local = localTimes(openTimes, tz, intervalMs);
   const wraps = endMin <= startMin;
+  let last = -Infinity;
+  let open = false;
   for (let i = 0; i < n; i++) {
     const l = local[i]!;
     if (!Number.isFinite(l)) continue;
     const day = Math.floor(l / DAY_MS);
     const minute = (l - day * DAY_MS) / MINUTE_MS;
+    let id = NaN;
     if (!wraps) {
-      if (minute >= startMin && minute < endMin) out[i] = day;
+      if (minute >= startMin && minute < endMin) id = day;
     } else if (minute >= startMin) {
-      out[i] = day;
+      id = day;
     } else if (minute < endMin) {
-      out[i] = day - 1;
+      id = day - 1;
     }
+    // When daylight saving ends the local clock repeats an hour. A bar in the
+    // repeat must not reopen a session that has already closed.
+    if (id < last || (id === last && !open)) id = NaN;
+    if (!Number.isNaN(id)) last = id;
+    open = !Number.isNaN(id);
+    out[i] = id;
   }
   return out;
 }
@@ -408,9 +420,12 @@ export function openingRange(
     const l = local[i]!;
     if (!Number.isFinite(l)) continue;
     const d = Math.floor((l - startMs) / DAY_MS);
+    // The repeated hour when daylight saving ends belongs to the day it
+    // follows: it is past the window, so the range is held.
+    const back = d < day;
     const elapsed = l - startMs - d * DAY_MS;
-    if (d !== day) { day = d; started = false; rh = NaN; rl = NaN; }
-    const inWindow = elapsed + intervalMs <= windowMs;
+    if (!back && d !== day) { day = d; started = false; rh = NaN; rl = NaN; }
+    const inWindow = !back && elapsed + intervalMs <= windowMs;
     if (inWindow) {
       if (elapsed === 0) started = true;
       if (started) {
@@ -470,6 +485,12 @@ export function relativeVolumeAtTime(
     const l = local[i]!;
     if (!Number.isFinite(l)) continue;
     const d = Math.floor((l - startMs) / DAY_MS);
+    if (d < day) {
+      // The repeated hour when daylight saving ends: its volume is today's,
+      // but it has no "same time" in other sessions to compare with.
+      if (Number.isFinite(volume[i]!)) running += volume[i]!;
+      continue;
+    }
     const key = l - startMs - d * DAY_MS;
     if (d !== day) {
       if (!Number.isNaN(day)) commit();
