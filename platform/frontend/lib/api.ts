@@ -1815,7 +1815,27 @@ export interface JournalResponse {
   limitations: string[];
 }
 
+/**
+ * One market-data provider as the Platform's registry reports it
+ * (`GET /api/market/v1/providers`), narrowed to what Operations reads.
+ */
+export interface MarketProviderHealth {
+  id: string;
+  label: string;
+  health: {
+    state: "healthy" | "degraded" | "unavailable" | "rate_limited" | "unknown";
+    consecutiveFailures: number;
+    lastSuccessAt: number | null;
+    lastFailureAt: number | null;
+    stale: boolean;
+    unavailable?: { kind: string; reason: string };
+  };
+  access?: { mode?: string; reason?: string };
+}
+
 export const api = {
+  /** The provider registry's live health, one row per market-data provider. */
+  marketProviders: () => req<{ providers: MarketProviderHealth[] }>("/api/market/v1/providers"),
   // symbols + market data
   listSymbols: (activeOnly = false) =>
     req<SymbolInfo[]>(`/api/symbols${activeOnly ? "?active=true" : ""}`),

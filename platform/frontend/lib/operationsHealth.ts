@@ -1,10 +1,10 @@
-import type { OpsStatus } from "./api";
+import type { MarketDataReach, MarketProviderHealth, OpsStatus } from "./api";
 
 export type HealthTone = "positive" | "neutral" | "warning" | "critical" | "halted";
 export type HealthImpact = "normal" | "attention" | "degraded" | "neutral";
 
 export interface HealthItem {
-  id: "market-data" | "live-runner" | "alerts" | "scanner" | "database" | "delivery" | "trading-mode";
+  id: "market-data" | "live-runner" | "alerts" | "scanner" | "database" | "delivery" | "trading-mode" | "research";
   name: string;
   status: string;
   tone: HealthTone;
@@ -38,6 +38,27 @@ export interface ScannerEvidence {
   error?: string;
 }
 
+/** The provider registry, as `GET /api/market/v1/providers` answered (JOURNEYS-C). */
+export interface ProviderEvidence {
+  loading?: boolean;
+  value?: readonly MarketProviderHealth[];
+  error?: string;
+}
+
+/**
+ * Research's two dependencies (JOURNEYS-C): the Research service the
+ * Platform relays search recipes to, and the price source the backtest
+ * engine downloads from. Each is read from the route the Research page
+ * itself uses, so this item and that page cannot disagree.
+ */
+export interface ResearchEvidence {
+  loading?: boolean;
+  /** `/api/research/optimize/runs`: a list when the service answers, its sentence when not. */
+  service?: { runs: number } | { error: string };
+  /** `/api/optimizer/runs/data-source`. */
+  prices?: MarketDataReach | { error: string };
+}
+
 export interface OperationsOverview {
   status: "Healthy" | "Attention" | "Degraded" | "Halted";
   tone: HealthTone;
@@ -58,8 +79,83 @@ function issueText(code: string): string {
   return ISSUE_LABELS[code] ?? code.replaceAll("_", " ");
 }
 
-function marketData(status: OpsStatus): HealthItem {
+/** "Coinbase Exchange Spot, Kraken Spot and 4 more": a list that stays one line. */
+function nameList(names: readonly string[], max = 4): string {
+  if (names.length <= max) return names.join(", ");
+  return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+}
+
+/**
+ * JOURNEYS-C: market data from the provider registry.
+ *
+ * The feed rows above exist only for markets a live deployment watches; with
+ * the live runner off there are none, and this item said "No feed has been
+ * assessed yet" while Coinbase and Kraken charts were live and Binance was
+ * refused. The registry the charts read through already knows each source's
+ * state, so with no feed rows the item reads it.
+ *
+ * A source whose last answer is older than its freshness window is "stale" to
+ * the registry. That is idleness (nobody asked), not a fault, so it counts as
+ * answering here; only failures and refusals are problems. A source that needs
+ * credentials is listed as such, never as working or failing.
+ */
+export function marketDataFromProviders(providers: readonly MarketProviderHealth[]): HealthItem {
+  const source = "Market-data provider registry from /api/market/v1/providers";
+  const needsConnection = providers.filter((p) => p.access?.mode === "authentication_required");
+  const open = providers.filter((p) => p.access?.mode !== "authentication_required");
+  const problem = (p: MarketProviderHealth): string | null => {
+    const h = p.health;
+    if (h.state === "unavailable") {
+      return h.unavailable?.reason
+        ?? `no answer after ${h.consecutiveFailures} attempt${h.consecutiveFailures === 1 ? "" : "s"}`;
+    }
+    if (h.state === "rate_limited") return "rate limited for now";
+    if (h.consecutiveFailures > 0) return `${h.consecutiveFailures} failed request${h.consecutiveFailures === 1 ? "" : "s"} in a row`;
+    return null;
+  };
+  const failing = open.filter((p) => problem(p) !== null);
+  const answering = open.filter((p) => problem(p) === null && p.health.lastSuccessAt !== null);
+  const facts: string[] = [];
+  if (answering.length > 0) facts.push(`Answering: ${nameList(answering.map((p) => p.label))}`);
+  // One fact per failing source, so the reason stays beside its venue.
+  for (const p of failing) facts.push(`${p.label}: ${problem(p)!.replace(/\.$/, "")}`);
+  if (needsConnection.length > 0) facts.push(`Needs your connection: ${nameList(needsConnection.map((p) => p.label))}`);
+  const lastAnswer = Math.max(0, ...answering.map((p) => p.health.lastSuccessAt ?? 0));
+  if (lastAnswer > 0) facts.push(`Last answer: ${formatTimestamp(lastAnswer)}`);
+
+  if (answering.length === 0 && failing.length === 0) {
+    return {
+      id: "market-data", name: "Market data", status: "No recent evidence", tone: "neutral", impact: "attention",
+      summary: "No market-data source has been asked for prices since the server started.", facts, source,
+    };
+  }
+  if (answering.length === 0) {
+    return {
+      id: "market-data", name: "Market data", status: "Unavailable", tone: "critical", impact: "degraded",
+      summary: `No market-data source is answering. ${failing[0]!.label}: ${problem(failing[0]!)!.replace(/\.$/, "")}.`,
+      facts, source,
+    };
+  }
+  const working = `Prices are coming from ${nameList(answering.map((p) => p.label), 3)}.`;
+  if (failing.length === 0) {
+    return {
+      id: "market-data", name: "Market data", status: "Healthy", tone: "positive", impact: "normal",
+      summary: working, facts, source,
+    };
+  }
+  return {
+    id: "market-data", name: "Market data", status: "Partial", tone: "warning", impact: "attention",
+    summary: `${working} ${failing.length} source${failing.length === 1 ? " is" : "s are"} not answering here, `
+      + `including ${failing[0]!.label}: ${problem(failing[0]!)!.replace(/\.$/, "")}.`,
+    facts, source,
+  };
+}
+
+function marketData(status: OpsStatus, providers?: ProviderEvidence): HealthItem {
   const rows = status.feeds.rows;
+  if (rows.length === 0 && providers?.value && providers.value.length > 0) {
+    return marketDataFromProviders(providers.value);
+  }
   if (rows.length === 0) {
     return {
       id: "market-data", name: "Market data", status: "Unknown", tone: "neutral",
@@ -239,6 +335,52 @@ function scanner(evidence: ScannerEvidence): HealthItem {
   };
 }
 
+/**
+ * JOURNEYS-C: Research (Backtest, Optimize, recipes) had no health item, so an
+ * operator learned that it could not work here only by running something.
+ */
+export function research(evidence: ResearchEvidence): HealthItem {
+  const source = "Research service via /api/research/optimize/runs; backtest prices via /api/optimizer/runs/data-source";
+  if (evidence.loading) {
+    return { id: "research", name: "Research", status: "Loading", tone: "neutral", impact: "neutral",
+      summary: "Reading Research health evidence…", facts: [], source };
+  }
+  const facts: string[] = [];
+  const service = evidence.service;
+  const serviceDown = !service || "error" in service;
+  facts.push(!service ? "Research service: no answer"
+    : "error" in service ? `Research service: ${service.error.replace(/\.$/, "")}`
+      : `Research service: answering (${service.runs} recent search recipe run${service.runs === 1 ? "" : "s"})`);
+  const prices = evidence.prices;
+  const pricesRefused = !!prices && !("error" in prices) && prices.state !== "reachable";
+  const pricesUnknown = !prices || "error" in prices;
+  if (prices && !("error" in prices)) {
+    facts.push(`Backtest prices: ${prices.label} (${prices.host}) ${prices.state === "reachable" ? "reachable"
+      : prices.state === "refused_here" ? "refuses this location" : "not answering"}`);
+  } else {
+    facts.push(`Backtest prices: ${prices && "error" in prices ? prices.error : "not checked"}`);
+  }
+  if (pricesRefused) {
+    return { id: "research", name: "Research", status: "Limited", tone: "warning", impact: "attention",
+      summary: (prices as MarketDataReach).sentence
+        ?? `${(prices as MarketDataReach).label} cannot be downloaded here, so backtests over new dates fail.`,
+      facts, source };
+  }
+  if (serviceDown) {
+    return { id: "research", name: "Research", status: "Attention", tone: "warning", impact: "attention",
+      summary: service && "error" in service ? service.error
+        : "The Research service did not answer. Backtest and Stress work without it.",
+      facts, source };
+  }
+  if (pricesUnknown) {
+    return { id: "research", name: "Research", status: "Unknown", tone: "neutral", impact: "attention",
+      summary: "The Research service answers, but whether backtest prices can be downloaded was not checked.",
+      facts, source };
+  }
+  return { id: "research", name: "Research", status: "Healthy", tone: "positive", impact: "normal",
+    summary: "The Research service answers and backtest prices can be downloaded.", facts, source };
+}
+
 function database(status: OpsStatus): HealthItem {
   const db = status.database;
   if (db.ready) {
@@ -358,9 +500,11 @@ const PLATFORM_MODE_WORDS: Readonly<Record<string, string>> = {
   HALTED: "Halted",
 };
 
-export function buildOperationsOverview(status: OpsStatus, scannerEvidence: ScannerEvidence): OperationsOverview {
+export function buildOperationsOverview(status: OpsStatus, scannerEvidence: ScannerEvidence,
+  more: { providers?: ProviderEvidence; research?: ResearchEvidence } = {}): OperationsOverview {
   const items = [
-    marketData(status), liveRunner(status), alertRunner(status), scanner(scannerEvidence),
+    marketData(status, more.providers), liveRunner(status), alertRunner(status), scanner(scannerEvidence),
+    ...(more.research ? [research(more.research)] : []),
     database(status), delivery(status), tradingMode(status),
   ];
   return overviewFromItems(status, items);
