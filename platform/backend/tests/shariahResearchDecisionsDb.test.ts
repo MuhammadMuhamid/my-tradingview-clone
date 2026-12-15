@@ -20,6 +20,7 @@ import { pool, closePool, query } from "../src/db/pool";
 import { TS_SHARIAH_V1 } from "../src/shariah/policy";
 import { REVIEW_RESULTS_FORMAT } from "../src/shariah/reviewPack";
 import { evaluateShariahGate } from "../src/shariah/gate";
+import { refuseOlderThanRejections } from "../src/shariah/researchBatch";
 import type { BinanceSpotSymbolMeta } from "../src/shariah/sync";
 import type { RequestUser } from "../src/security/requestUser";
 
@@ -389,5 +390,78 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
     assert.equal(row.rows[0]!.decided_by, row.rows[0]!.published_by);
     assert.equal(row.rows[0]!.decided_by, "second@example.test");
     assert.equal(row.rows[0]!.decided_by_user, ADMIN2);
+  });
+
+  // ── review R2: the legacy single-file import obeys the same rule ──
+  const legacy = (pack: PackFile, dates: Record<string, string>) => {
+    const { batchId: _b, fileId: _f, ...doc } = { ...eligible(pack), ...dates };
+    return doc;
+  };
+  const legacyPreview = (doc: object) =>
+    app.inject({ method: "POST", url: "/api/shariah/review-results/preview", headers: as("admin"), payload: doc });
+  const legacyImport = (doc: object, receipt: string) => app.inject({ method: "POST", url: "/api/shariah/review-results/import",
+    headers: { ...as("admin"), "x-shariah-review-receipt": receipt }, payload: doc });
+  const publications = async (base: string) => (await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM shariah_publications WHERE base_asset_at_publication = $1", [base])).rows[0]!.n;
+
+  await t.test("R2: the legacy preview refuses older research over a batch rejection, dated by packGeneratedAt ?? researchCompletedAt", async () => {
+    const synx = LISTED[9]!;                             // rejected in F1 above
+    const pack = (await exportBatch([synx], true)).pack;
+    const older = await legacyPreview(legacy(pack, { researchCompletedAt: "2026-12-01T12:00:00.000Z" }));
+    assert.equal(older.statusCode, 400, older.body);
+    assert.match(older.json().issues[0].message,
+      new RegExp(`A review of ${synx} was rejected on .* by owner@example\\.test \\("Evidence does not support ELIGIBLE; lending protocol\\."\\)\\. This file's research is dated 2026-12-01 12:00:00 UTC, which is not newer`));
+    // A pack generated before the rejection stays older even if the research finished later.
+    const now = new Date().toISOString();
+    const oldPack = await legacyPreview(legacy(pack, { packGeneratedAt: "2026-12-01T00:00:00.000Z", researchCompletedAt: now }));
+    assert.equal(oldPack.statusCode, 400, oldPack.body);
+    // Research genuinely newer than the rejection is not blocked.
+    const newer = await legacyPreview(legacy(pack, { packGeneratedAt: now, researchCompletedAt: now }));
+    assert.equal(newer.statusCode, 200, newer.body);
+    assert.equal(await publications(synx), 0);
+  });
+
+  await t.test("R2: a rejection recorded after the legacy preview refuses the import, under the locks, publishing nothing", async () => {
+    const synz = LISTED[11]!;                            // approved in d above, not out any more
+    const e = await exportBatch([synz]);
+    assert.equal((await uploadTo(e.id, eligible(e.pack))).json().status, "ready");
+    const doc = legacy(e.pack, { researchCompletedAt: new Date().toISOString() });
+    const preview = await legacyPreview(doc);
+    assert.equal(preview.statusCode, 200, preview.body);
+    await rejectIn(e.id, e.pack.assets[0]!.assetId, "Sources are about a different issuer.");
+    const before = await publications(synz);
+    const imported = await legacyImport(doc, preview.json().reviewReceipt as string);
+    assert.equal(imported.statusCode, 400, imported.body);
+    assert.match(imported.json().issues[0].message, new RegExp(`A review of ${synz} was rejected on .* in ${e.id} .*Nothing was published`));
+    assert.equal(await publications(synz), before);
+  });
+
+  await t.test("R2: a file with no usable date counts as older than any rejection", async () => {
+    const synx = LISTED[9]!;
+    const assetId = String((await query<{ asset_id: string }>(
+      "SELECT asset_id FROM shariah_asset_binance_mappings WHERE base_asset = $1", [synx])).rows[0]!.asset_id);
+    await assert.rejects(
+      refuseOlderThanRejections(pool, { packGeneratedAt: null, researchCompletedAt: "",
+        results: [{ assetId, baseAsset: synx }] as never }),
+      /This file's research is undated, so it counts as older/);
+  });
+
+  await t.test("R1: the draft marks which rejections in other batches block approval, matching the server", async () => {
+    const syny = LISTED[10]!;
+    const h = await exportBatch([syny], true);
+    const k = await exportBatch([syny], true);
+    assert.equal((await uploadTo(h.id, eligible(h.pack))).json().status, "ready");
+    assert.equal((await uploadTo(k.id, eligible(k.pack))).json().status, "ready");
+    await rejectIn(k.id, k.pack.assets[0]!.assetId, "Still no primary source.");
+    type Shown = Array<{ batchId: string; blocks: boolean }>;
+    const inH = (await draftOf(h.id)).files[0].results[0].rejectedElsewhere as Shown;
+    assert.equal(inH.find((x) => x.batchId === k.id)?.blocks, true, JSON.stringify(inH));
+    const approved = (await approveAll(h.id)).json();
+    assert.equal(approved.outcomes[0].ok, false, "and the server does refuse it");
+
+    const later = await exportBatch([syny], true);       // exported after every rejection
+    assert.equal((await uploadTo(later.id, eligible(later.pack))).json().status, "ready");
+    const inLater = (await draftOf(later.id)).files[0].results[0].rejectedElsewhere as Shown;
+    assert.ok(inLater.length >= 2 && inLater.every((x) => x.blocks === false), JSON.stringify(inLater));
   });
 });

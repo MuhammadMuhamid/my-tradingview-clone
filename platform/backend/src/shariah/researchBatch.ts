@@ -735,20 +735,49 @@ export interface OtherRejection { batchId: string; decidedAt: string; decidedBy:
  * mapping locks are held (a rejection takes the same locks), so a rejection
  * committed before this point is always seen.
  */
-async function rejectionsElsewhere(db: ShariahDbClient, assetIds: readonly string[], batchId: string):
+async function rejectionsElsewhere(db: ShariahDbClient, assetIds: readonly string[], batchId: string | null):
   Promise<Map<string, OtherRejection[]>> {
   const out = new Map<string, OtherRejection[]>();
   const ids = [...new Set(assetIds.filter((id) => /^[0-9]+$/.test(id)))];
   if (ids.length === 0) return out;
   const { rows } = await db.query<{ asset_id: string; batch_id: string; decided_at: unknown; decided_by: string; note: string | null }>(
     `SELECT asset_id, batch_id, decided_at, decided_by, note FROM shariah_research_decisions
-      WHERE decision = 'rejected' AND batch_id <> $2 AND asset_id = ANY($1::bigint[])
+      WHERE decision = 'rejected' AND batch_id IS DISTINCT FROM $2::text AND asset_id = ANY($1::bigint[])
       ORDER BY decided_at DESC, decision_id DESC`, [ids, batchId]);
   for (const r of rows) {
     const key = String(r.asset_id);
     out.set(key, [...(out.get(key) ?? []), { batchId: r.batch_id, decidedAt: iso(r.decided_at), decidedBy: r.decided_by, note: r.note ?? "" }]);
   }
   return out;
+}
+
+/**
+ * The legacy single-file import (review-results/preview and /import) has no
+ * batch export time, so the file is dated by its own `packGeneratedAt ??
+ * researchCompletedAt`. A batch rejection of an asset at or after that date
+ * refuses the file: older research cannot replace a newer rejection on this
+ * path either (SHARIAH-02 review R2). A file with no usable date is treated as
+ * older than every rejection. The import calls this after the mapping locks
+ * (a rejection takes the same locks), inside the publishing transaction.
+ */
+export async function refuseOlderThanRejections(
+  db: ShariahDbClient,
+  parsed: Pick<ParsedReviewResults, "results" | "researchCompletedAt" | "packGeneratedAt">,
+): Promise<void> {
+  const fileDateRaw = parsed.packGeneratedAt ?? parsed.researchCompletedAt ?? null;
+  const fileDate = fileDateRaw ? Date.parse(fileDateRaw) : Number.NaN;
+  const rejections = await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), null);
+  const issues: ReviewImportIssue[] = [];
+  parsed.results.forEach((r, index) => {
+    const newer = (rejections.get(r.assetId) ?? [])
+      .find((x) => Number.isNaN(fileDate) || Date.parse(x.decidedAt) >= fileDate);
+    if (!newer) return;
+    issues.push({ index, assetId: r.assetId, baseAsset: r.baseAsset,
+      message: `A review of ${r.baseAsset} was rejected on ${plainTime(newer.decidedAt)} in ${newer.batchId} by ${newer.decidedBy} ` +
+        `("${newer.note}"). This file's research is ${fileDateRaw ? `dated ${plainTime(fileDateRaw)}, which is not newer` : "undated, so it counts as older"}, ` +
+        "so it cannot replace that decision. Nothing was published. Research the asset again in a new batch." });
+  });
+  if (issues.length > 0) throw new ShariahReviewImportError(issues);
 }
 
 async function inBatchTransaction<T>(db: ShariahDbClient, fn: () => Promise<T>): Promise<T> {
@@ -1006,6 +1035,8 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
             // batches (a NEWER one already refuses the file; see changedSinceExport).
             rejectedElsewhere: (elsewhere.get(r.assetId) ?? []).map((x) => ({
               ...x, decidedBy: viewer.isAdmin ? x.decidedBy : "Administrator",
+              // The server's own rule (changedSinceExport): at or after the export blocks approval.
+              blocks: Date.parse(x.decidedAt) >= Date.parse(iso(batch.created_at)),
             })),
           })),
       };

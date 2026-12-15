@@ -57,7 +57,7 @@ import {
   type BotEnforcementDeps,
 } from "../../shariah/botEnforcement";
 import { isManualControlChannelConfigured } from "../../manualTrading/client";
-import { researchSelectedSymbols } from "../../shariah/researchBatch";
+import { refuseOlderThanRejections, researchSelectedSymbols } from "../../shariah/researchBatch";
 import { isAdmin } from "../../security/requestUser";
 import { pool, query } from "../../db/pool";
 import { shariahResearchRoutes } from "./shariahResearch";
@@ -541,6 +541,8 @@ export async function shariahRoutes(
     const client = await connect();
     try {
       const { parsed, counts } = await previewShariahReviewResults(client, req.body);
+      // Older research cannot replace a newer batch rejection (checked again, under lock, on import).
+      await refuseOlderThanRejections(client, parsed);
       return {
         reviewReceipt: issueReviewReceipt(req.user?.id ?? operator.identity, req.body),
         policyVersion: parsed.policyVersion,
@@ -609,13 +611,15 @@ export async function shariahRoutes(
         document: req.body, publishedBy, acknowledgedAssetIds,
         // A receipt publishes once: anything published for these assets after
         // the check (this same import replayed, or a newer decision) refuses it.
-        checkReviewedRegistry: (registry) => {
+        checkReviewedRegistry: async (registry, parsed) => {
           const newer = [...registry.values()].filter((a) => a.lastPublishedAt && Date.parse(a.lastPublishedAt) > checkedAt);
           if (newer.length > 0) {
             throw new ShariahPublicationError(
               `A decision for ${newer.map((a) => a.baseAsset).join(", ")} was published after this file was checked. ` +
               "Nothing was published. Check the file again to see the current decisions before publishing.");
           }
+          // Under the mapping locks a batch rejection also takes, in the publishing transaction.
+          await refuseOlderThanRejections(client, parsed);
         },
       });
       return reply.code(201).send(summary);
