@@ -10,7 +10,7 @@
  * installation, but `Notification.requestPermission()` will refuse — hence
  * `iosNeedsInstall()`.
  */
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 export type PushState = "unsupported" | "needs-install" | "denied" | "default" | "granted";
 
@@ -127,7 +127,16 @@ export async function refreshSubscription(): Promise<void> {
     const registration = await navigator.serviceWorker.getRegistration("/");
     const subscription = await registration?.pushManager.getSubscription();
     if (!subscription) return;
-    await api.subscribePush(subscription.toJSON() as PushSubscriptionJSON);
+    try {
+      await api.subscribePush(subscription.toJSON() as PushSubscriptionJSON, true);
+    } catch (err) {
+      // The subscription is another account's: one whose session here ended
+      // without a sign-out (expired). It is cancelled, so that account's
+      // alerts stop arriving on a browser someone else now uses, and this
+      // account is not enrolled without asking (F2).
+      if (err instanceof ApiError && err.status === 409) await subscription.unsubscribe().catch(() => false);
+      else throw err;
+    }
   } catch {
     // Offline, or the server is down. The next load tries again; a missed
     // heartbeat must never surface as an error in the UI.

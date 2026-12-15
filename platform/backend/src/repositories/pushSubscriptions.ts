@@ -61,6 +61,28 @@ export async function saveSubscription(userId: string, input: {
   return toRow(rows[0]!);
 }
 
+/**
+ * Whether another account holds this endpoint. A quiet re-registration (the
+ * heartbeat a page sends on its own) must not take a device over: on a shared
+ * browser whose previous session merely expired, the next account would
+ * otherwise start receiving alerts it never asked for.
+ */
+export async function ownedByAnother(userId: string, endpoint: string): Promise<boolean> {
+  const { rows } = await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM push_subscriptions WHERE endpoint = $1 AND user_id <> $2", [endpoint, userId]
+  );
+  return (rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * Every device of one account: "sign out everywhere" stops its alerts
+ * arriving on browsers whose sessions it has just ended.
+ */
+export async function deleteAllForUser(userId: string): Promise<number> {
+  const { rowCount } = await query("DELETE FROM push_subscriptions WHERE user_id = $1", [userId]);
+  return rowCount ?? 0;
+}
+
 /** One user's devices: an alert notifies its owner and nobody else. */
 export async function listSubscriptions(userId: string): Promise<PushSubscriptionRow[]> {
   const { rows } = await query<DbRow>(

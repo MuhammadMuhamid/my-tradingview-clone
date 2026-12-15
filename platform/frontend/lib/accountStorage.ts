@@ -224,10 +224,12 @@ export type Settlement =
  *
  * `id` is the signed-in account, or `null` when the server answered that
  * nobody is. Not called for a read that failed — that answers nothing.
- * `signInPage`: the sign-in and sign-up pages hold no chart, so the account's
- * data is put away there BEFORE anyone signs in over it. Otherwise the next
- * page would open with the previous account's chart on screen until its own
- * session answer arrived.
+ * `signInPage`: the sign-in and sign-up pages hold no chart. There, data
+ * whose account is no longer signed in is put away; the signed-in account's
+ * own data is left live, and is put away only when someone actually signs in
+ * (`stashBeforeSignIn`, from the form). Putting it away on every load of the
+ * sign-in page made a second tab sitting on it fight the tab that had just
+ * signed in: each reload of one undid the other's (F1).
  */
 export function settleAccountStorage(id: string | null, signInPage: boolean): Settlement {
   const s = local();
@@ -239,6 +241,7 @@ export function settleAccountStorage(id: string | null, signInPage: boolean): Se
   const m = parseMarker(raw ?? PENDING);
   if (m.kind === "restore" || m.kind === "switch") return { outcome: "reload" };
 
+  if (signInPage && id !== null && m.kind === "user" && m.id === id) return { outcome: "none" };
   if (id === null || signInPage) {
     const owner = m.kind === "user" ? m.id
       : m.kind === "signed-out" ? m.bucket
@@ -259,6 +262,44 @@ export function settleAccountStorage(id: string | null, signInPage: boolean): Se
     return setMarker(s, `restore:${id}`) ? { outcome: "reload" } : { outcome: "none" };
   }
   return setMarker(s, id) ? { outcome: "ready", id } : { outcome: "none" };
+}
+
+/**
+ * Someone is about to sign in from this page (the form is submitted, or a
+ * provider button followed): whatever is live is put away under the account
+ * it belongs to BEFORE the new session cookie exists, so the next page can
+ * never open, read or upload it as the new account's — whoever signs in, and
+ * even if this page's own session read failed. The owner gets it back on its
+ * next sign-in here, exactly as after a sign-out. Repeating it is harmless.
+ *
+ * A reload another tab has already recorded (`restore`, `switch`) is left for
+ * that reload to carry out.
+ */
+export function stashBeforeSignIn(): void {
+  clearTabStorage();
+  const s = local();
+  if (!s) return;
+  let raw: string | null;
+  try { raw = s.getItem(OWNER_KEY); } catch { return; }
+  const m = parseMarker(raw ?? PENDING);
+  if (m.kind === "restore" || m.kind === "switch") return;
+  if (m.kind === "pending" && liveAccountKeys(s).length === 0) return;
+  const owner = m.kind === "user" ? m.id : m.kind === "signed-out" ? m.bucket : UNKNOWN_BUCKET;
+  stash(s, owner);
+  setMarker(s, `signed-out:${owner}`);
+}
+
+/**
+ * Another tab changed the owner marker: must this tab reload?
+ *
+ * A tab whose live keys are still its account's has nothing to do. Every
+ * other app page may hold another account's state in memory and reloads
+ * rather than write it back. The sign-in pages hold none, and never reload
+ * for it: their reload is what fed the two-tab loop (F1).
+ */
+export function ownerChangeNeedsReload(tab: { signInPage: boolean; readyFor: string | null }): boolean {
+  if (tab.signInPage) return false;
+  return !(tab.readyFor !== null && readOwnerMarker() === tab.readyFor);
 }
 
 /** sessionStorage is per tab, and survives the redirect to sign-in. */

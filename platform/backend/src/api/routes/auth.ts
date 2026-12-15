@@ -68,6 +68,7 @@ import {
   forgetUser, loadRequestUser, userIdOf, type RequestUser,
 } from "../../security/requestUser";
 import * as users from "../../repositories/users";
+import * as pushRepo from "../../repositories/pushSubscriptions";
 import * as watchlists from "../../repositories/watchlists";
 import { cleanSymbols } from "./watchlists";
 import {
@@ -327,11 +328,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  /** End every session of this account, this one included, and every step-up grant. */
+  /**
+   * End every session of this account, this one included, and every step-up
+   * grant — and every device's alert subscription, so a browser whose session
+   * this ends stops receiving the account's alerts too.
+   */
   app.post("/api/auth/logout-all", async (req, reply) => {
     const id = userIdOf(req);
     await users.bumpSessionVersion(id);
     await revokeAllGrants(id);
+    await pushRepo.deleteAllForUser(id);
     forgetUser(id);
     setSessionCookies(reply, [clearCookie(config.cookieSecure), clearStepUpCookie()]);
     return { ok: true };

@@ -9,8 +9,8 @@
  */
 import { useEffect, useState } from "react";
 import {
-  ORIGINAL_ADMIN_ID, OWNER_KEY, bootAccountStorage, claimOwnerMarker, forgetAccountData, readOwnerMarker,
-  settleAccountStorage, stashOnSignOut, storageAvailable,
+  ORIGINAL_ADMIN_ID, OWNER_KEY, bootAccountStorage, claimOwnerMarker, forgetAccountData, ownerChangeNeedsReload,
+  readOwnerMarker, settleAccountStorage, stashOnSignOut, storageAvailable,
 } from "@/lib/accountStorage";
 
 export interface SessionUser {
@@ -315,7 +315,8 @@ if (typeof window !== "undefined") {
     if (e.key !== OWNER_KEY && e.key !== null) return;
     // Not answered yet: that answer compares the marker itself.
     if (current === null) return;
-    if (settled?.ready && readOwnerMarker() === settled.id) return;
+    const readyFor = settled?.ready ? settled.id : null;
+    if (!ownerChangeNeedsReload({ signInPage: SIGN_IN_PAGES.has(window.location.pathname), readyFor })) return;
     reloadForAccount();
   });
 }

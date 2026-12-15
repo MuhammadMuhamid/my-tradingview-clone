@@ -2251,8 +2251,11 @@ export const api = {
 
   // Web Push registration
   vapidKey: () => req<{ publicKey: string; devices: number }>("/api/push/vapid"),
-  subscribePush: (sub: PushSubscriptionJSON) =>
-    req<{ id: string; devices: number }>("/api/push/subscribe", { method: "POST", body: JSON.stringify(sub) }),
+  /** `refresh`: the page's own heartbeat, which never takes another account's device. */
+  subscribePush: (sub: PushSubscriptionJSON, refresh = false) =>
+    req<{ id: string; devices: number }>("/api/push/subscribe", {
+      method: "POST", body: JSON.stringify(refresh ? { ...sub, refresh: true } : sub),
+    }),
   unsubscribePush: (endpoint: string) =>
     req<{ ok: boolean; devices: number }>("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
   testPush: () =>

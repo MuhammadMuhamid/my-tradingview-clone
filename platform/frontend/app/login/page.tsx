@@ -11,6 +11,7 @@ import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { useSearchParams } from "next/navigation";
 import { safeNextPath } from "@/lib/safeRedirect";
 import { useSession } from "@/lib/session";
+import { stashBeforeSignIn } from "@/lib/accountStorage";
 import {
   AUTH_FIELD, AuthShell, GithubMark, GoogleMark, PRIMARY_BUTTON, SECONDARY_BUTTON,
 } from "@/components/AuthShell";
@@ -53,6 +54,7 @@ function TwoFactorStep({ next }: { next: string }) {
     sending.current = true;
     setBusy(true);
     setErr(null);
+    stashBeforeSignIn();
     try {
       const res = await fetch("/api/auth/2fa/login", {
         method: "POST",
@@ -128,6 +130,9 @@ function LoginForm() {
     e.preventDefault();
     setBusy(true);
     setErr(null);
+    // Before the new session cookie exists: the previous account's data in
+    // this browser is put away under its own name (lib/accountStorage).
+    stashBeforeSignIn();
     try {
       const res = await fetch(signup ? "/api/auth/signup" : "/api/auth/login", {
         method: "POST",
@@ -178,14 +183,14 @@ function LoginForm() {
       {(google || github) && (
         <>
           {google && (
-            <a href={`/api/auth/google/start?next=${encodeURIComponent(next)}`}
+            <a href={`/api/auth/google/start?next=${encodeURIComponent(next)}`} onClick={stashBeforeSignIn}
               className={`mt-6 ${SECONDARY_BUTTON}`}>
               <GoogleMark />
               <span>{signup ? "Sign up with Google" : "Continue with Google"}</span>
             </a>
           )}
           {github && (
-            <a href={`/api/auth/github/start?next=${encodeURIComponent(next)}`}
+            <a href={`/api/auth/github/start?next=${encodeURIComponent(next)}`} onClick={stashBeforeSignIn}
               className={`${google ? "mt-2.5" : "mt-6"} ${SECONDARY_BUTTON}`}>
               <GithubMark />
               <span>{signup ? "Sign up with GitHub" : "Continue with GitHub"}</span>

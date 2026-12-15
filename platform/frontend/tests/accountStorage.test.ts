@@ -11,7 +11,7 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LEGACY_BUCKET, ORIGINAL_ADMIN_ID, OWNER_KEY, UNKNOWN_BUCKET, bootAccountStorage, forgetAccountData,
-  isAccountScopedKey, settleAccountStorage, stashOnSignOut, vaultKey,
+  isAccountScopedKey, ownerChangeNeedsReload, settleAccountStorage, stashBeforeSignIn, stashOnSignOut, vaultKey,
 } from "../lib/accountStorage";
 
 class MemoryStorage implements Storage {
@@ -120,9 +120,25 @@ test("switching account without signing out: the page reloads, A is put away, B 
   assert.equal(ls.getItem(vaultKey(A, "srtrend.drawings.v2")), "{\"A\":\"on pagehide\"}");
 });
 
-test("the sign-in page puts the signed-in account's data away before anyone signs in over it", () => {
+test("the sign-in page puts the signed-in account's data away when someone signs in, not on every load", () => {
   seed({ ...A_STATE, [OWNER_KEY]: A });
+  // Loading it while A is signed in changes nothing: another tab of A's keeps working.
   assert.deepEqual(settleAccountStorage(A, true), { outcome: "none" });
+  assert.deepEqual(live(), A_STATE);
+  assert.equal(ls.getItem(OWNER_KEY), A);
+  // The form is submitted (whoever is signing in): A's data goes away before the new cookie exists.
+  ss.setItem("tv.drawingToolbarPosition.v1", "{}");
+  stashBeforeSignIn();
+  assert.deepEqual(live(), {});
+  assert.equal(ls.getItem(OWNER_KEY), `signed-out:${A}`);
+  assert.equal(ls.getItem(vaultKey(A, "tv.indicators.v1")), A_STATE["tv.indicators.v1"]);
+  assert.equal(ss.getItem("tv.drawingToolbarPosition.v1"), null, "this tab's per-tab state goes too");
+  stashBeforeSignIn();
+  assert.equal(ls.getItem(OWNER_KEY), `signed-out:${A}`, "repeating it changes nothing");
+  // Another account's data on the sign-in page is still put away at once.
+  ls.clear();
+  seed({ ...A_STATE, [OWNER_KEY]: A });
+  assert.deepEqual(settleAccountStorage(B, true), { outcome: "none" });
   assert.deepEqual(live(), {});
   assert.equal(ls.getItem(OWNER_KEY), `signed-out:${A}`);
   // A expires elsewhere: the server answers "nobody" — the same.
@@ -176,4 +192,123 @@ test("deleting an account forgets its live data and its namespace — and nobody
   seed({ ...A_STATE, ...DEVICE, [OWNER_KEY]: A, [vaultKey(B, "tv.workspace.v2")]: "{}", [vaultKey(A, "tv.old")]: "1" });
   forgetAccountData(A);
   assert.deepEqual(ls.dump(), { ...DEVICE, [vaultKey(B, "tv.workspace.v2")]: "{}" });
+});
+
+/*
+ * F1 (review 2026-12-14): two tabs on one storage, following the rules the
+ * page follows — `bootAccountStorage` when its code loads,
+ * `settleAccountStorage` when its session answers, a reload when that says so,
+ * and `ownerChangeNeedsReload` on every storage event for the owner marker
+ * (which a browser fires in the OTHER tabs, and only when the value changed).
+ */
+function twoTabs(cookieAtStart: string | null) {
+  let cookie = cookieAtStart;
+  interface Tab { path: string; readyFor: string | null; reloads: number }
+  const tabs: Tab[] = [
+    { path: "/chart", readyFor: null, reloads: 0 },
+    { path: "/chart", readyFor: null, reloads: 0 },
+  ];
+  const queue: (() => void)[] = [];
+  let lastMarker = ls.getItem(OWNER_KEY);
+  const signInPage = (t: Tab) => t.path === "/login" || t.path === "/signup";
+  const notify = (from: Tab) => {
+    const m = ls.getItem(OWNER_KEY);
+    if (m === lastMarker) return;
+    lastMarker = m;
+    for (const t of tabs) if (t !== from) queue.push(() => onStorage(t));
+  };
+  const reload = (t: Tab) => { t.reloads += 1; queue.push(() => load(t)); };
+  function load(t: Tab) {
+    t.readyFor = null;
+    bootAccountStorage(); notify(t);
+    const r = settleAccountStorage(cookie, signInPage(t)); notify(t);
+    if (r.outcome === "reload") return reload(t);
+    t.readyFor = r.outcome === "ready" ? r.id : null;
+    if (cookie === null && !signInPage(t)) { t.path = "/login"; queue.push(() => load(t)); }
+  }
+  function onStorage(t: Tab) {
+    if (ownerChangeNeedsReload({ signInPage: signInPage(t), readyFor: t.readyFor })) reload(t);
+  }
+  const run = () => {
+    let steps = 0;
+    while (queue.length && steps < 100) { queue.shift()!(); steps += 1; }
+    return { settled: queue.length === 0, steps };
+  };
+  return {
+    tabs, run,
+    open: (t: Tab) => queue.push(() => load(t)),
+    signOut: (t: Tab, id: string) => { stashOnSignOut(id); cookie = null; t.path = "/login"; notify(t); queue.push(() => load(t)); },
+    signIn: (t: Tab, id: string) => { stashBeforeSignIn(); notify(t); cookie = id; t.path = "/chart"; queue.push(() => load(t)); },
+  };
+}
+
+test("F1: signing out and back in with two tabs open settles — no reload loop, and the chart tab still owns its storage", () => {
+  seed({ ...A_STATE, [OWNER_KEY]: A });
+  const sim = twoTabs(A);
+  const [tab1, tab2] = sim.tabs;
+  sim.open(tab1!); sim.open(tab2!);
+  assert.equal(sim.run().settled, true);
+  sim.signOut(tab1!, A);
+  assert.equal(sim.run().settled, true);
+  assert.deepEqual([tab1!.path, tab2!.path], ["/login", "/login"], "both tabs end on the sign-in page");
+  assert.deepEqual(live(), {});
+
+  tab1!.reloads = 0; tab2!.reloads = 0;
+  sim.signIn(tab1!, A);
+  const { settled } = sim.run();
+  assert.equal(settled, true, "the tabs stop reloading on their own");
+  assert.ok(tab1!.reloads <= 1, `the signed-in tab reloads once to get A's data back (${tab1!.reloads})`);
+  assert.equal(tab2!.reloads, 0, "the tab left on the sign-in page does not reload at all");
+  assert.equal(ls.getItem(OWNER_KEY), A);
+  assert.equal(tab1!.readyFor, A, "sync in the chart tab is not left silently offline");
+  assert.deepEqual(live(), A_STATE, "A's data is back, live, for A");
+
+  // The idle sign-in tab is reloaded by hand later: still nothing moves.
+  sim.open(tab2!);
+  assert.equal(sim.run().settled, true);
+  assert.equal(ls.getItem(OWNER_KEY), A);
+  assert.equal(tab1!.reloads, 1);
+});
+
+test("F1: B signs in from the second tab — A's chart tab hands over, and nothing of A's is live for B", () => {
+  seed({ ...A_STATE, [OWNER_KEY]: A });
+  const sim = twoTabs(A);
+  const [tab1, tab2] = sim.tabs;
+  sim.open(tab1!);
+  sim.run();
+  tab2!.path = "/login";
+  sim.open(tab2!);
+  sim.run();
+  assert.equal(ls.getItem(OWNER_KEY), A, "an A tab merely visiting the sign-in page changes nothing");
+  sim.signIn(tab2!, B);
+  assert.equal(sim.run().settled, true);
+  assert.equal(ls.getItem(OWNER_KEY), B);
+  assert.equal(tab1!.readyFor, B);
+  assert.equal(tab2!.readyFor, B);
+  assert.deepEqual(live(), {}, "B starts clean");
+  assert.equal(ls.getItem(vaultKey(A, "tv.indicators.v1")), A_STATE["tv.indicators.v1"], "A's is kept for A");
+});
+
+test("F3: a sign-in page whose session read failed still puts A's data away before B signs in — the legacy imports find nothing", () => {
+  const LEGACY_LISTS = "{\"lists\":[{\"name\":\"A private list\",\"symbols\":[\"BTCUSDT\"]}]}";
+  seed({ ...A_STATE, "tv-clone-watchlists-v1": LEGACY_LISTS, "srtrend.layouts.v1": "[{\"name\":\"A layout\"}]", [OWNER_KEY]: A });
+  bootAccountStorage(); // /login loads; /api/auth/me fails, so settleAccountStorage is never called
+  assert.equal(ls.getItem("tv-clone-watchlists-v1"), LEGACY_LISTS, "nothing is known yet, so nothing moved");
+  stashBeforeSignIn(); // B submits the form
+  bootAccountStorage(); // B's first app page, before its session answers
+  assert.equal(ls.getItem("tv-clone-watchlists-v1"), null, "the legacy watchlist import has nothing of A's to upload");
+  assert.equal(ls.getItem("srtrend.layouts.v1"), null, "nor the legacy layout import");
+  assert.deepEqual(settleAccountStorage(B, false), { outcome: "ready", id: B });
+  assert.deepEqual(live(), {});
+  assert.equal(ls.getItem(vaultKey(A, "tv-clone-watchlists-v1")), LEGACY_LISTS);
+});
+
+test("a tab reloads for another tab's change only when it holds an account's state", () => {
+  ls.setItem(OWNER_KEY, A);
+  assert.equal(ownerChangeNeedsReload({ signInPage: false, readyFor: A }), false);
+  assert.equal(ownerChangeNeedsReload({ signInPage: false, readyFor: B }), true);
+  assert.equal(ownerChangeNeedsReload({ signInPage: false, readyFor: null }), true);
+  assert.equal(ownerChangeNeedsReload({ signInPage: true, readyFor: null }), false);
+  ls.setItem(OWNER_KEY, `signed-out:${A}`);
+  assert.equal(ownerChangeNeedsReload({ signInPage: false, readyFor: A }), true);
 });

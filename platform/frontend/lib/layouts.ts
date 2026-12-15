@@ -28,6 +28,7 @@
  */
 import { api, type ServerLayout } from "./api";
 import { forget, recall, remember } from "./browserStorage";
+import { accountStorageOwner, ownsAccountStorage } from "./session";
 import type { StrategyParams } from "./types";
 import type { Resolution } from "./resolution";
 import type { StrategyProperties } from "@/components/tv/StrategySettingsModal";
@@ -121,11 +122,16 @@ function toServerBody(name: string, s: WorkspaceState) {
 export async function migrateLegacyLayouts(): Promise<void> {
   const raw = recall(LEGACY_KEY);
   if (!raw) return;
+  // Only into the account this browser's storage belongs to (X-04); otherwise
+  // kept, and tried again on a later load.
+  const owner = await accountStorageOwner();
+  if (!ownsAccountStorage(owner)) return;
   try {
     const legacy = JSON.parse(raw) as Layout[];
     const existing = await api.listLayouts();
     const taken = new Set(existing.map((l) => l.name.trim().toUpperCase()));
     for (const l of legacy) {
+      if (!ownsAccountStorage(owner)) return;
       if (!l?.name || taken.has(l.name.trim().toUpperCase())) continue;
       await api.upsertLayout(toServerBody(l.name, l));
     }

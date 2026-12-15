@@ -14,9 +14,14 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { closeBrowser, resetBrowser, server, settle } from "./harness/env";
+import { fireEvent, screen } from "@testing-library/react";
+import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
+import { AppRoute } from "./harness/routing";
+import LoginPage from "@/app/login/page";
 import { resetSessionForTests, signOut, loadSession } from "@/lib/session";
 import { syncDrawings } from "@/lib/chartStateSync";
+import { migrateLegacyLayouts } from "@/lib/layouts";
+import { refreshSubscription } from "@/lib/push";
 import { OWNER_KEY, vaultKey } from "@/lib/accountStorage";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
@@ -129,5 +134,76 @@ for (const who of [A, PROMOTED]) {
     assert.equal(window.localStorage.getItem(vaultKey(who.id, "tv.indicators.v1")), "[{\"source\":\"private\"}]");
     assert.equal(window.localStorage.getItem(OWNER_KEY), `signed-out:${who.id}`);
     assert.equal(window.localStorage.getItem("trading-scene-theme"), "dark");
+  });
+}
+
+test("F3: signing in from a page whose session read failed puts the previous account's data away before the request", async () => {
+  server.routes.set("GET /api/auth/me", () => new Response("{}", { status: 503 }));
+  window.localStorage.setItem(OWNER_KEY, A.id);
+  window.localStorage.setItem("tv-clone-watchlists-v1", "{\"lists\":[{\"name\":\"A private\",\"symbols\":[\"BTCUSDT\"]}]}");
+  window.localStorage.setItem("srtrend.drawings.v2", A_DRAWINGS);
+  let liveAtRequest: (string | null)[] | null = null;
+  server.routes.set("POST /api/auth/login", () => {
+    liveAtRequest = [window.localStorage.getItem("tv-clone-watchlists-v1"), window.localStorage.getItem("srtrend.drawings.v2")];
+    return { ok: true, user: { onboarded: true } };
+  });
+  render(<AppRoute path="/login"><LoginPage /></AppRoute>);
+  await settle();
+  assert.equal(window.localStorage.getItem(OWNER_KEY), A.id, "an unread session moves nothing on load");
+  fireEvent.change(screen.getByLabelText("Email or username"), { target: { value: "b@example.test" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "hunter22" } });
+  fireEvent.click(screen.getByRole("button", { name: /Sign in/ }));
+  await settle();
+  assert.deepEqual(liveAtRequest, [null, null], "nothing of A's is live by the time B's cookie can exist");
+  assert.equal(window.localStorage.getItem(OWNER_KEY), `signed-out:${A.id}`);
+  assert.equal(window.localStorage.getItem(vaultKey(A.id, "srtrend.drawings.v2")), A_DRAWINGS, "kept for A");
+});
+
+test("F3: the legacy layout import uploads nothing from a page holding another account's storage", async () => {
+  window.localStorage.setItem(OWNER_KEY, A.id);
+  window.localStorage.setItem("srtrend.layouts.v1", "[{\"name\":\"A layout\",\"symbol\":\"BTCUSDT\",\"interval\":\"1h\"}]");
+  signedIn(B);
+  let done = false;
+  void migrateLegacyLayouts().then(() => { done = true; });
+  await settle(6);
+  assert.equal(window.localStorage.getItem(OWNER_KEY), `switch:${A.id}:${B.id}`);
+  assert.equal(done, false, "waits for the reloaded page");
+  assert.equal(server.calls.filter((c) => c.path.startsWith("/api/layouts")).length, 0, "nothing of A's reaches B's account");
+});
+
+for (const [status, cancels] of [[409, true], [201, false]] as const) {
+  test(`F2: the quiet push heartbeat ${cancels ? "cancels a subscription another account holds" : "keeps this account's own"}`, async () => {
+    signedIn(B);
+    let sent: unknown = null;
+    server.routes.set("POST /api/push/subscribe", (body) => {
+      sent = body;
+      return status === 409
+        ? new Response(JSON.stringify({ error: "owned elsewhere", ownedElsewhere: true }), { status: 409, headers: { "content-type": "application/json" } })
+        : { id: "row", devices: 1 };
+    });
+    let cancelled = 0;
+    const endpoint = "https://fcm.googleapis.com/fcm/send/shared";
+    const subscription = {
+      endpoint, toJSON: () => ({ endpoint, keys: { p256dh: "p", auth: "a" } }),
+      unsubscribe: async () => { cancelled += 1; return true; },
+    };
+    const serviceWorker = { getRegistration: async () => ({ pushManager: { getSubscription: async () => subscription } }) };
+    const restore: (() => void)[] = [];
+    for (const [target, name, value] of [
+      [navigator, "serviceWorker", serviceWorker], [window.navigator, "serviceWorker", serviceWorker],
+      [window, "PushManager", function PushManager() {}], [window, "Notification", { permission: "granted" }],
+      [globalThis, "Notification", { permission: "granted" }],
+    ] as [object, string, unknown][]) {
+      const had = Object.getOwnPropertyDescriptor(target, name);
+      Object.defineProperty(target, name, { value, configurable: true, writable: true });
+      restore.push(() => { if (had) Object.defineProperty(target, name, had); else delete (target as Record<string, unknown>)[name]; });
+    }
+    try {
+      await refreshSubscription();
+    } finally {
+      restore.reverse().forEach((fn) => fn());
+    }
+    assert.deepEqual(sent, { endpoint, keys: { p256dh: "p", auth: "a" }, refresh: true }, "sent as a heartbeat");
+    assert.equal(cancelled, cancels ? 1 : 0);
   });
 }
