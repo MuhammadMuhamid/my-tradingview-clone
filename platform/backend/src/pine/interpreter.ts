@@ -213,6 +213,20 @@ class Series {
   private cap = 2;
   private head = 0;     // next write slot
   private count = 0;
+  /** Bar index of the last committed value; -1 before the first. */
+  private lastBar = -1;
+
+  /**
+   * Record this bar's value. Pine commits one value per bar to an expression's
+   * time series: an expression evaluated several times on one bar (a loop
+   * body, a re-evaluated call) overwrites that bar's slot rather than adding
+   * a bar of history. The last evaluation on the bar is the committed one.
+   */
+  commit(v: PineValue, bar: number): void {
+    if (this.lastBar === bar && this.count > 0) this.set(v);
+    else this.push(v);
+    this.lastBar = bar;
+  }
 
   ensure(cap: number): void {
     if (cap <= this.cap) return;
@@ -347,6 +361,10 @@ export class PineInterpreter {
   /** `method` declarations, by method name */
   private methods = new Map<string, Extract<Stmt, { k: "func" }>>();
   private callState = new Map<string, unknown>();
+  /** Per-bar committed state of call sites evaluated inside loops (see stateFor). */
+  private stateSnaps = new Map<string, { bar: number; state: unknown }>();
+  /** >0 while a for / for…in / while body (or header condition) is executing. */
+  private loopDepth = 0;
   /** Whole-feed `ta.*` variable series, valid for `taVarBars` only. */
   private taVarCache = new Map<string, number[]>();
   private taVarBars: Bars | null = null;
@@ -723,17 +741,22 @@ export class PineInterpreter {
         const step = st.step ? this.num(this.evalExpr(st.step), st.line) : (from <= to ? 1 : -1);
         if (step === 0) throw new PineRuntimeError("for-loop step cannot be 0", st.line);
         let guard = 0;
-        for (let v = from; step > 0 ? v <= to : v >= to; v += step) {
-          if (++guard > 100_000) throw new PineRuntimeError("for-loop exceeded 100000 iterations", st.line);
-          this.spendLoop(1, st.line);
-          if ((guard & 1023) === 0) this.checkDeadline(st.line);
-          this.declare(st.name, v, "none", st.line);
-          try {
-            this.execBlock(st.body);
-          } catch (e) {
-            if (e instanceof BreakSignal) break;
-            if (!(e instanceof ContinueSignal)) throw e;
+        this.loopDepth++;
+        try {
+          for (let v = from; step > 0 ? v <= to : v >= to; v += step) {
+            if (++guard > 100_000) throw new PineRuntimeError("for-loop exceeded 100000 iterations", st.line);
+            this.spendLoop(1, st.line);
+            if ((guard & 1023) === 0) this.checkDeadline(st.line);
+            this.declare(st.name, v, "none", st.line);
+            try {
+              this.execBlock(st.body);
+            } catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
           }
+        } finally {
+          this.loopDepth--;
         }
         return NaN;
       }
@@ -751,35 +774,45 @@ export class PineInterpreter {
         // cannot make the loop run forever.
         const snapshot = items.slice();
         this.spendLoop(snapshot.length, st.line);
-        for (let k = 0; k < snapshot.length; k++) {
-          if ((k & 1023) === 0) this.checkDeadline(st.line);
-          if (st.names.length > 1) {
-            this.declare(st.names[0]!, k, "none", st.line);
-            this.declare(st.names[1]!, snapshot[k]!, "none", st.line);
-          } else {
-            this.declare(st.names[0]!, snapshot[k]!, "none", st.line);
+        this.loopDepth++;
+        try {
+          for (let k = 0; k < snapshot.length; k++) {
+            if ((k & 1023) === 0) this.checkDeadline(st.line);
+            if (st.names.length > 1) {
+              this.declare(st.names[0]!, k, "none", st.line);
+              this.declare(st.names[1]!, snapshot[k]!, "none", st.line);
+            } else {
+              this.declare(st.names[0]!, snapshot[k]!, "none", st.line);
+            }
+            try {
+              this.execBlock(st.body);
+            } catch (err) {
+              if (err instanceof BreakSignal) break;
+              if (!(err instanceof ContinueSignal)) throw err;
+            }
           }
-          try {
-            this.execBlock(st.body);
-          } catch (err) {
-            if (err instanceof BreakSignal) break;
-            if (!(err instanceof ContinueSignal)) throw err;
-          }
+        } finally {
+          this.loopDepth--;
         }
         return NaN;
       }
       case "while": {
         let guard = 0;
-        while (this.truthy(this.evalExpr(st.cond))) {
-          if (++guard > 100_000) throw new PineRuntimeError("while-loop exceeded 100000 iterations", st.line);
-          this.spendLoop(1, st.line);
-          if ((guard & 1023) === 0) this.checkDeadline(st.line);
-          try {
-            this.execBlock(st.body);
-          } catch (e) {
-            if (e instanceof BreakSignal) break;
-            if (!(e instanceof ContinueSignal)) throw e;
+        this.loopDepth++;
+        try {
+          while (this.truthy(this.evalExpr(st.cond))) {
+            if (++guard > 100_000) throw new PineRuntimeError("while-loop exceeded 100000 iterations", st.line);
+            this.spendLoop(1, st.line);
+            if ((guard & 1023) === 0) this.checkDeadline(st.line);
+            try {
+              this.execBlock(st.body);
+            } catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
           }
+        } finally {
+          this.loopDepth--;
         }
         return NaN;
       }
@@ -1037,7 +1070,7 @@ export class PineInterpreter {
 
   /** Record a node's value for later `[n]` access, and return it. */
   private record(node: object, v: PineValue): PineValue {
-    this.seriesOf(node).push(v);
+    this.seriesOf(node).commit(v, this.i);
     return v;
   }
 
@@ -1390,12 +1423,33 @@ export class PineInterpreter {
     return x === undefined ? fallback : this.evalExpr(x);
   }
 
+  /**
+   * Internal state of a stateful builtin call site (ta.ema, ta.crossover, …).
+   *
+   * Pine commits a call's internal state once per bar (Execution model, "Time
+   * series in scopes"; CW10003): every evaluation on a bar starts from the
+   * state committed at the end of the previous bar, and the last evaluation's
+   * state is the one carried forward. Outside loops a call site runs at most
+   * once per bar, so nothing is needed. Inside a `for`/`while` body it runs
+   * once per iteration; without this, `ta.ema` advanced one step per
+   * iteration. The committed state is snapshotted on the first evaluation of
+   * the bar and restored before each later one.
+   */
   private stateFor<T>(e: Extract<Expr, { k: "call" }>, make: () => T): T {
     const key = `${this.frameKey()}${e.id}`;
     let s = this.callState.get(key) as T | undefined;
     if (s === undefined) {
       s = make();
       this.callState.set(key, s);
+    }
+    if (this.loopDepth > 0) {
+      const snap = this.stateSnaps.get(key);
+      if (!snap || snap.bar !== this.i) {
+        this.stateSnaps.set(key, { bar: this.i, state: cloneState(s) });
+      } else {
+        s = cloneState(snap.state) as T;
+        this.callState.set(key, s);
+      }
     }
     return s;
   }
@@ -1448,12 +1502,11 @@ export class PineInterpreter {
   private evalSeriesArg(arg: Expr | undefined, line: number): number {
     if (arg === undefined) throw new PineRuntimeError("missing series argument", line);
     const s = this.ownsHistory(arg) ? null : this.seriesOf(arg);
-    const before = s?.length;
     const v = this.evalExpr(arg);
-    // A builtin call records its own value (evalCall → record). Pushing it a
-    // second time put every bar into the window twice, so `ta.sma(math.abs(x), 3)`
-    // averaged ~1.5 bars and warmed up early. Push only what was not recorded.
-    if (s && s.length === before) s.push(v);
+    // A builtin call records its own value (evalCall → record), and a call
+    // inside a loop is evaluated once per iteration. `commit` keeps exactly one
+    // value per bar either way, so a window never sees a bar twice.
+    if (s) s.commit(v, this.i);
     return this.num(v, line);
   }
 
@@ -3106,6 +3159,19 @@ function mixColors(a: string | null, b: string | null, t: number): string | null
 
 /** Pine's documented default for `str.tostring(value)` without a format. */
 const PINE_DEFAULT_NUMBER_FORMAT = "#.##########";
+
+/**
+ * Deep copy of a call site's internal state (small objects and class
+ * instances from ./streamTa.ts, plain records, number arrays), keeping each
+ * object's prototype so its methods still work.
+ */
+function cloneState(v: unknown): unknown {
+  if (v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map(cloneState);
+  const out = Object.create(Object.getPrototypeOf(v)) as Record<string, unknown>;
+  for (const k of Object.keys(v)) out[k] = cloneState((v as Record<string, unknown>)[k]);
+  return out;
+}
 
 function last(arr: number[]): number {
   const v = arr[arr.length - 1];
