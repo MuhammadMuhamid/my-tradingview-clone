@@ -1,0 +1,80 @@
+{
+ "_note": "TEST FIXTURE ONLY: contract specs a futures-contract provider would supply. Production ships no contract list (X-08).",
+ "contracts": [
+  {
+   "venue": "NYMEX",
+   "root": "CL",
+   "code": "CLV26",
+   "month": "2026-10",
+   "expiry": "2026-09-22",
+   "firstTrade": null,
+   "firstNotice": "2026-09-24",
+   "lastDelivery": "2026-10-31",
+   "multiplier": 1000,
+   "tick": 0.01,
+   "assetClass": "commodity",
+   "chain": "front",
+   "delivery": "physical"
+  },
+  {
+   "venue": "NYMEX",
+   "root": "CL",
+   "code": "CLX26",
+   "month": "2026-11",
+   "expiry": "2026-10-20",
+   "firstTrade": null,
+   "firstNotice": "2026-10-22",
+   "lastDelivery": "2026-11-30",
+   "multiplier": 1000,
+   "tick": 0.01,
+   "assetClass": "commodity",
+   "chain": "next",
+   "delivery": "physical"
+  },
+  {
+   "venue": "COMEX",
+   "root": "GC",
+   "code": "GCZ26",
+   "month": "2026-12",
+   "expiry": "2026-12-29",
+   "firstTrade": null,
+   "firstNotice": "2026-11-30",
+   "lastDelivery": "2026-12-31",
+   "multiplier": 100,
+   "tick": 0.1,
+   "assetClass": "commodity",
+   "chain": "front",
+   "delivery": "physical"
+  },
+  {
+   "venue": "NYMEX",
+   "root": "NG",
+   "code": "NGV26",
+   "month": "2026-10",
+   "expiry": "2026-09-28",
+   "firstTrade": null,
+   "firstNotice": null,
+   "lastDelivery": "2026-10-31",
+   "multiplier": 10000,
+   "tick": 0.001,
+   "assetClass": "commodity",
+   "chain": "front",
+   "delivery": "physical"
+  },
+  {
+   "venue": "CME",
+   "root": "ES",
+   "code": "ESZ26",
+   "month": "2026-12",
+   "expiry": "2026-12-18",
+   "firstTrade": null,
+   "firstNotice": null,
+   "lastDelivery": null,
+   "multiplier": 50,
+   "tick": 0.25,
+   "assetClass": "index",
+   "chain": "front",
+   "delivery": "cash"
+  }
+ ]
+}

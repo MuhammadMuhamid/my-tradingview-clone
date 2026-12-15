@@ -29,11 +29,12 @@ function fixtureDeps(symbol: string): OfficialSpotDependencies {
 
 test("all target venues declare dated official sources and truthful access", () => {
   assert.deepEqual(OFFICIAL_SPOT_DEFINITIONS.map((item) => item.venueId), [
-    "COINBASE", "BYBIT", "OKX", "KRAKEN", "KUCOIN", "GATEIO", "ROBINHOOD", "HYPERLIQUID",
+    "COINBASE", "BYBIT", "OKX", "KRAKEN", "KUCOIN", "GATEIO", "BINANCE_US", "ROBINHOOD", "HYPERLIQUID",
   ]);
   for (const definition of OFFICIAL_SPOT_DEFINITIONS) {
     assert.ok(definition.documentation.length > 0, definition.id);
-    assert.ok(definition.documentation.every((item) => item.accessedOn === "2026-09-09"));
+    assert.ok(definition.documentation.every((item) => item.accessedOn ===
+      (definition.id === "binanceus-spot" ? "2026-12-14" : "2026-09-09")));
     assert.ok(definition.documentation.every((item) => item.url.startsWith("https://")));
   }
   const robinhood = OFFICIAL_SPOT_DEFINITIONS.find((item) => item.id === "robinhood-crypto")!;

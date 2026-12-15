@@ -7,7 +7,7 @@ import type {
   MarketDataProviderAdapter, ProviderAccess, ProviderDocumentationSource, StreamContract,
   TickerObservation,
 } from "./provider";
-import { ProviderHttpError, withProviderRetry } from "./retry";
+import { ProviderHttpError, locationRefusal, withProviderRetry } from "./retry";
 
 export interface NormalizedSpotListing {
   symbol: string;
@@ -226,6 +226,9 @@ const definition = (value: Omit<OfficialSpotDefinition, "rateLimit"> & {
   },
 });
 
+/** Shown wherever the venue is named: its terms exclude some US states. */
+export const BINANCE_US_LABEL = "Binance.US (not available in all US states)";
+
 export const OFFICIAL_SPOT_DEFINITIONS: readonly OfficialSpotDefinition[] = Object.freeze([
   definition({
     id: "coinbase-spot", label: "Coinbase Exchange Spot", venueId: "COINBASE",
@@ -320,6 +323,30 @@ export const OFFICIAL_SPOT_DEFINITIONS: readonly OfficialSpotDefinition[] = Obje
     candleStream: { ...stream("wss://api.gateio.ws/ws/v4/", "json_subscription", "spot.candlesticks:{interval}:{symbol}"), resolutions: ["1m", "5m", "15m", "30m", "1h", "4h", "8h", "1d"] },
     requestLimit: "Gate API v4 response headers",
   }),
+  /*
+   * Binance.US: its own venue, never a host variant of or fallback for
+   * Binance. The Binance-compatible REST surface is read through the same
+   * official spot pattern as every venue here, so BTCUSDT on BINANCE_US and on
+   * BINANCE are different canonical ids. Its terms exclude some US states
+   * (New York among them), which the label says; a refusal is reported as
+   * "Binance.US is not available from this location".
+   */
+  definition({
+    id: "binanceus-spot", label: BINANCE_US_LABEL, venueId: "BINANCE_US",
+    access: { mode: "public", proof: "official_contract" },
+    documentation: [
+      // Dated to the DATA-01/DATA-03 probe and terms read (2026-12-14).
+      { ...source("Binance.US REST API", "https://docs.binance.us/",
+        ["catalog", "metadata", "ticker", "candles"], ["Klines return at most 1000 bars per request",
+          "Service is not available in every US state (New York among them); see the Binance.US supported-states list"]),
+        accessedOn: "2026-12-14" },
+    ],
+    resolutions: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"],
+    pagination: { maxPageSize: 1000, direction: "forward" },
+    tickerStream: { support: "unsupported", reason: "Binance.US live stream is not connected in this build; quotes refresh by REST" },
+    candleStream: { support: "unsupported", reason: "Binance.US live stream is not connected in this build; the chart refreshes by REST" },
+    requestLimit: "Binance.US exchangeInfo rateLimits",
+  }),
   definition({
     id: "robinhood-crypto", label: "Robinhood Crypto", venueId: "ROBINHOOD",
     access: { mode: "authentication_required", proof: "official_contract_only",
@@ -360,6 +387,8 @@ async function json(url: string, init: RequestInit = {}, signal?: AbortSignal): 
     const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const response = await fetch(url, { ...init, signal: requestSignal,
       headers: { "content-type": "application/json", ...init.headers } });
+    const refusal = locationRefusal(url, response.status);
+    if (refusal) throw refusal;
     if (!response.ok) {
       const retryAfter = Number(response.headers.get("retry-after"));
       throw new ProviderHttpError(`official provider returned HTTP ${response.status}`, response.status,
@@ -441,7 +470,35 @@ function unavailableDeps(reason: string): OfficialSpotDependencies {
   return { list: fail, candles: fail, tickers: fail };
 }
 
+/**
+ * Dependencies for a venue that speaks the Binance Spot REST surface at one
+ * fixed origin. Only that origin is ever contacted.
+ */
+export function binanceCompatibleSpotDependencies(origin: string): OfficialSpotDependencies {
+  const q = encodeURIComponent;
+  const list = async (signal?: AbortSignal): Promise<NormalizedSpotListing[]> =>
+    objectRows(record(await json(`${origin}/api/v3/exchangeInfo`, {}, signal)).symbols).map((x) => {
+      const filters = objectRows(x.filters);
+      const filter = (type: string) => filters.find((f) => f.filterType === type) ?? {};
+      return { symbol: String(x.symbol), base: String(x.baseAsset), quote: String(x.quoteAsset),
+        active: x.status === "TRADING", priceTick: number(filter("PRICE_FILTER").tickSize),
+        quantityLot: number(filter("LOT_SIZE").stepSize), minimumQuantity: number(filter("LOT_SIZE").minQty),
+        minimumNotional: number(filter("NOTIONAL").minNotional ?? filter("MIN_NOTIONAL").minNotional) };
+    });
+  return { list,
+    candles: (symbol, interval, startMs, endMs, signal) => pageByTime({ symbol, interval, startMs, endMs, pageSize: 1000, signal,
+      fetchPage: async (from, to) => rows(await json(`${origin}/api/v3/klines?symbol=${q(symbol)}&interval=${interval}&startTime=${from}&endTime=${to}&limit=1000`, {}, signal))
+        .map((x) => candle(symbol, interval, x[0], x[1], x[2], x[3], x[4], x[5])) }),
+    tickers: async (symbols, signal) => mapBounded(symbols, async (symbol) => {
+      const x = record(await json(`${origin}/api/v3/ticker/24hr?symbol=${q(symbol)}`, {}, signal));
+      return { symbol, observedAt: number(x.closeTime) || Date.now(), last: number(x.lastPrice),
+        bid: number(x.bidPrice), ask: number(x.askPrice) };
+    }),
+  };
+}
+
 export function officialSpotProductionDependencies(id: string): OfficialSpotDependencies {
+  if (id === "binanceus-spot") return binanceCompatibleSpotDependencies("https://api.binance.us");
   if (id === "robinhood-crypto") return unavailableDeps("Robinhood Crypto market data requires unavailable authentication");
   if (id === "coinbase-spot") {
     const list = async (signal?: AbortSignal): Promise<NormalizedSpotListing[]> => objectRows(await json("https://api.exchange.coinbase.com/products", {}, signal))

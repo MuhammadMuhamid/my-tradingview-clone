@@ -1,0 +1,92 @@
+/**
+ * MARKET-01 / X-08: the search dialog and identity badges say what is true.
+ *
+ * Rows whose provider is not connected say so in text and sort after rows
+ * that can chart; a venue refusing this location is named with its plain
+ * reason; TradFi perpetuals read as perpetuals; no fixed freshness strings.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import type { SymbolSearchResult } from "../lib/api";
+import {
+  degradedFooter, degradedSources, rankSearchResults, reasonForSource, rowAvailability, rowDescription,
+  feedText, rowTitle, rowTypeWords,
+} from "../lib/symbolSearch";
+
+const read = (file: string) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+const row = (over: Partial<SymbolSearchResult> & Record<string, unknown>): SymbolSearchResult => ({
+  symbol: "X", baseAsset: "BTC", quoteAsset: "USDT", tracked: true, instrumentType: "spot", venueId: "COINBASE", ...over,
+}) as SymbolSearchResult;
+const connectionFeed = { status: "needs_connection", label: "an OANDA practice account is not connected", delaySeconds: null };
+
+test("a row whose provider is not connected says so in text, and sorts after rows that can chart", () => {
+  const eur = row({ canonicalId: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", symbol: "EUR_USD", baseAsset: "EUR",
+    quoteAsset: "USD", instrumentType: "fx_pair", venueId: "OANDA",
+    fx: { feed: connectionFeed } as unknown as SymbolSearchResult["fx"] });
+  const spot = row({ canonicalId: "instrument:v1:COINBASE:spot:EUR:USD:USD:spot", symbol: "EUR-USD", baseAsset: "EUR", quoteAsset: "USD" });
+  assert.deepEqual(rowAvailability(spot), { state: "available" });
+  assert.deepEqual(rowAvailability(eur), { state: "needs_connection", reason: connectionFeed.label,
+    text: "Needs your connection — an OANDA practice account is not connected" });
+  assert.deepEqual(rankSearchResults([eur, spot], "EUR").map((item) => item.symbol), ["EUR-USD", "EUR_USD"],
+    "an exact-ticker match that cannot chart still follows one that can");
+  assert.deepEqual(rankSearchResults([eur, spot], "").map((item) => item.symbol), ["EUR-USD", "EUR_USD"]);
+  assert.match(rowTitle(eur, "other"), /Needs your connection — an OANDA practice account is not connected/);
+  const dead = row({ referenceIndex: { methodologyOwner: "x", directlyTradable: false,
+    feed: { status: "not_available", label: "no source", delaySeconds: null } } });
+  assert.equal(rowAvailability(dead).state, "not_available");
+  const deadAvailability = rowAvailability(dead);
+  assert.equal(deadAvailability.state !== "available" ? deadAvailability.text : null, "Not available — no source");
+});
+
+test("F1: a configured OANDA pair (provider_indicative) is chartable, sorts with available rows, and says what the prices are", () => {
+  const label = "Indicative mid prices from an OANDA practice account — FX, not exchange-traded";
+  const eur = row({ canonicalId: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", symbol: "EUR_USD", baseAsset: "EUR",
+    quoteAsset: "USD", instrumentType: "fx_pair", venueId: "OANDA",
+    fx: { feed: { status: "provider_indicative", label, delaySeconds: 0 } } as unknown as SymbolSearchResult["fx"] });
+  assert.deepEqual(rowAvailability(eur), { state: "available" });
+  assert.equal(feedText({ status: "provider_indicative", label, delaySeconds: 0 }), label);
+  assert.doesNotMatch(rowTitle(eur, "other"), /Needs your connection/);
+});
+
+test("a venue refusing this location is named in the footer with its own plain reason", () => {
+  const venues = [{ id: "BINANCE", label: "Binance" }, { id: "BINANCE_US", label: "Binance.US (not available in all US states)" }];
+  assert.equal(reasonForSource("Binance is not available from this location"), "Binance is not available from this location.");
+  assert.equal(reasonForSource("Binance.US is not available from this location"), "Binance.US is not available from this location.");
+  assert.equal(reasonForSource("Needs your connection — an Alpaca paper account is not set up"),
+    "Needs your connection — an Alpaca paper account is not set up.");
+  const sources = degradedSources([{ providerId: "binance-derivatives", error: "Binance is not available from this location" },
+    { providerId: "binanceus-spot", error: "Binance.US is not available from this location" }], venues, reasonForSource);
+  assert.deepEqual(degradedFooter(sources), {
+    text: "Binance derivatives: Binance is not available from this location · 1 more unavailable",
+    title: "Binance derivatives: Binance is not available from this location.\nBinance.US (not available in all US states): Binance.US is not available from this location.",
+  });
+  assert.equal(degradedFooter([]), null);
+  const dialog = read("components/tv/SymbolSearch.tsx");
+  assert.match(dialog, /data-search-limitation/, "the footer renders the limitation as text");
+  assert.match(dialog, /data-row-availability/, "rows render their availability as text");
+  assert.match(dialog, /data-search-class-limitation/, "an empty class says why it is empty");
+});
+
+test("a TradFi perpetual reads as a perpetual that tracks the stock, never as the stock", () => {
+  const tsla = row({ symbol: "TSLAUSDT", baseAsset: "TSLA", instrumentType: "perpetual", venueId: "BINANCE",
+    underlyingReference: { kind: "tracks_underlying", underlyingSymbol: "TSLA", underlyingClass: "equity", directlyOwned: false,
+      label: "Perpetual contract tracking TSLA — not the stock itself" } });
+  assert.equal(rowTypeWords(tsla), "perpetual");
+  assert.equal(rowDescription(tsla), "Perpetual contract tracking TSLA — not the stock itself");
+  assert.equal(rowTypeWords(row({ instrumentType: "stock" })), "stock");
+});
+
+test("no fixed freshness strings remain on the watchlist or the equity badge", () => {
+  const watchlist = read("components/tv/Watchlist.tsx");
+  assert.doesNotMatch(watchlist, /"Quotes 15 s old"/);
+  assert.doesNotMatch(watchlist, /crypto \? "Market open" : "Streaming"/);
+  assert.doesNotMatch(watchlist, /stream\.status === "live" \? "Real-time" : "Delayed"/);
+  assert.match(watchlist, /quote\?\.source === "stream"/, "live is claimed per row, from a frame for that row");
+  const equity = read("components/tv/EquityIdentity.tsx");
+  assert.doesNotMatch(equity, /s delay`/);
+  assert.equal(feedText({ status: "needs_connection", label: "an IBKR session with exchange data is not connected", delaySeconds: null }),
+    "Needs your connection — an IBKR session with exchange data is not connected");
+  assert.equal(feedText({ status: "delayed", label: "provider", delaySeconds: 900 }), "Delayed 15 min · provider");
+});

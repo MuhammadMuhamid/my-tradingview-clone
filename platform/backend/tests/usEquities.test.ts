@@ -71,7 +71,7 @@ test("official Alpaca HTTP transport is fixed-host, authenticated and classifica
     else if (url.pathname.endsWith("/bars")) body = { bars: [{ t: "2026-03-09T13:30:00Z", o: 100, h: 101, l: 99, c: 100.5, v: 20 }], next_page_token: null };
     else if (url.pathname === "/v2/stocks/trades/latest") body = { trades: { AAPL: { t: "2026-03-09T13:30:10Z", p: 100.5 } } };
     else if (url.pathname === "/v2/calendar") body = [{ date: "2026-03-09", open: "09:30", close: "16:00" }];
-    else body = { corporate_actions: { stock_splits: [{ id: "split-1", ex_date: "2026-03-09",
+    else body = { corporate_actions: { forward_splits: [{ id: "split-1", ex_date: "2026-03-09",
       process_date: "2026-03-08", old_rate: "1", new_rate: "2" }], cash_dividends: [] }, next_page_token: null };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };

@@ -993,27 +993,49 @@ export function Watchlist({
     });
   };
 
+  /*
+   * X-08: a row's status is what was MEASURED for that row.
+   *
+   * One shared stream used to decide every row's words: an FX pair or a stock
+   * read "Streaming" whenever any crypto row in the list was live, and any row
+   * with a REST quote claimed a fixed fifteen-second age nothing had timed.
+   * Now "live" needs a stream frame for THIS row on the current socket
+   * (`quote.source === "stream"`); otherwise the row says it is not streaming.
+   *
+   * Hook for the live relay (LIVE-01): when the stream layer reports a
+   * per-row state (market closed / delayed N min / needs your connection),
+   * map it here; this component does not invent one.
+   */
+  const rowStreamed = (quote: WatchlistTicker | null): boolean =>
+    stream.status === "live" && quote?.source === "stream";
   const marketLine = (info: SymbolInfo, quote: WatchlistTicker | null): MarketLine => {
     const crypto = (info.assetClass ?? "crypto_spot").startsWith("crypto");
-    if (stream.status === "stale") {
+    if (stream.status === "stale" && quote?.source === "stream") {
       return { label: "Stalled", tone: "negative", detail: priceState?.detail ?? streamWords.detail };
     }
-    if (stream.status === "live") {
+    if (rowStreamed(quote)) {
       return {
         // Truthful for a 24/7 venue and only claimed for one; an equity's
         // session calendar is not something this panel knows.
-        label: crypto ? "Market open" : "Streaming",
+        label: crypto ? "Market open" : "Live",
         tone: "open", detail: priceState?.detail ?? streamWords.detail,
       };
     }
+    if (quote?.source === "stream" && (stream.status === "reconnecting" || stream.status === "connecting")) {
+      return { label: "Reconnecting", tone: "caution", detail: priceState?.detail ?? streamWords.detail };
+    }
     return {
-      label: quote ? "Quotes 15 s old" : "Not streaming",
-      tone: "caution", detail: priceState?.detail ?? streamWords.detail,
+      label: quote ? "Not streaming" : "No quote",
+      tone: "caution",
+      detail: quote
+        ? "This price is the last quote read over REST; it is not streaming."
+        : priceState?.detail ?? streamWords.detail,
     };
   };
 
-  /** The reference's own freshness word for a row's tooltip. */
-  const feedWord = stream.status === "live" ? "Real-time" : "Delayed";
+  /** The row's own freshness word for its tooltip, from what was measured for it. */
+  const feedWord = (quote: WatchlistTicker | null): string =>
+    rowStreamed(quote) ? "Live" : quote ? "REST quote" : "No quote";
 
   /*
    * ── R7b-21: the gutter is a drag handle ───────────────────────────────────
@@ -1564,7 +1586,7 @@ export function Watchlist({
                      * whether the number is live, and whether the market is
                      * open.
                      */
-                    title={`${name}${s.venue ? ` · ${s.venue}` : ""} · ${feedWord} · ${marketLine(s, tickers[s.symbol] ?? null).label}`
+                    title={`${name}${s.venue ? ` · ${s.venue}` : ""} · ${feedWord(tickers[s.symbol] ?? null)} · ${marketLine(s, tickers[s.symbol] ?? null).label}`
                       + (notes[s.symbol] ? `\n${notes[s.symbol]}` : "")}>
                     {/*
                       The ticker comes FIRST in the DOM and second on screen.

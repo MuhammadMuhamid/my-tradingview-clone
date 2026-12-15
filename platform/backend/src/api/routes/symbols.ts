@@ -10,6 +10,8 @@ import {
 import { InstrumentIdError, storedSymbol } from "../../types/instrument";
 import { InstrumentDirectoryUnavailableError } from "../../data/instrumentRegistration";
 import type { SymbolInfo } from "../../types/market";
+import { binanceSpotRefusal, typedBinanceRefusal } from "../../market/binanceSpotAdapter";
+import { ProviderUnavailableError } from "../../market/retry";
 import {
   ensureInstrumentMetadata, syncMissingActiveInstrumentMetadata,
 } from "../../data/instrumentMetadata";
@@ -26,19 +28,24 @@ const TICKER_CACHE_TTL_MS = 3_000;
 
 export interface SymbolRouteDeps {
   tickers?: (symbols: readonly string[]) => Promise<Ticker24h[]>;
+  /** A recent Binance location refusal, as its plain reason; null when none is known. */
+  binanceRefusal?: () => string | null;
   now?: () => number;
   ensureMetadata?: (symbols: readonly string[]) => Promise<(SymbolInfo | null)[]>;
   getSymbol?: (symbol: string) => Promise<SymbolInfo | null>;
 }
 
 export function symbolRoutes(deps: SymbolRouteDeps = {}): (app: FastifyInstance) => Promise<void> {
-  const loadTickers = deps.tickers ?? ((s) => fetch24hTickers(s));
+  // Typed so a 451 is said as "Binance is not available from this location"
+  // and remembered for the candle read below; the request itself is unchanged.
+  const loadTickers = deps.tickers ?? ((s) => typedBinanceRefusal(fetch24hTickers(s)));
+  const binanceRefusal = deps.binanceRefusal ?? (() => binanceSpotRefusal());
   const now = deps.now ?? (() => Date.now());
   const tickerCache = new Map<string, { at: number; rows: Ticker24h[] }>();
   const ensureMetadata = deps.ensureMetadata ?? ((s) => ensureInstrumentMetadata(s));
   const getSymbol = deps.getSymbol ?? symbols.getSymbol;
   return async (app) => registerSymbolRoutes(app, {
-    loadTickers, now, tickerCache, ensureMetadata, getSymbol,
+    loadTickers, now, tickerCache, ensureMetadata, getSymbol, binanceRefusal,
   });
 }
 
@@ -48,6 +55,7 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
   tickerCache: Map<string, { at: number; rows: Ticker24h[] }>;
   ensureMetadata: (symbols: readonly string[]) => Promise<(SymbolInfo | null)[]>;
   getSymbol: (symbol: string) => Promise<SymbolInfo | null>;
+  binanceRefusal: () => string | null;
 }): Promise<void> {
   app.get("/api/symbols", async (req) => {
     const { active } = req.query as { active?: string };
@@ -188,6 +196,9 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
       rows = await ctx.loadTickers(wanted);
     } catch (err) {
       req.log.warn({ err }, "ticker seed unavailable");
+      if (err instanceof ProviderUnavailableError) {
+        return reply.code(422).send({ error: err.reason, unavailable: { kind: err.kind, reason: err.reason } });
+      }
       return reply.code(502).send({ error: "market-data host did not answer the ticker request" });
     }
     ctx.tickerCache.set(key, { at: ctx.now(), rows });
@@ -275,6 +286,17 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
       throw error;
     } finally {
       admitted.release();
+    }
+    /*
+     * MARKET-01 F2: this route reads only the local store, so an empty answer
+     * on a machine Binance refuses used to be HTTP 200 `[]` — a chart with no
+     * bars and no reason. When the store holds nothing AND Binance's last
+     * answer was a location refusal, say so, typed. Any stored bars are
+     * served exactly as before.
+     */
+    const refusal = rows.length === 0 ? ctx.binanceRefusal() : null;
+    if (refusal) {
+      return reply.code(422).send({ error: refusal, unavailable: { kind: "restricted_location", reason: refusal } });
     }
     return q.format === "compact" ? toCompact(rows, ticker, plan.id) : rows;
   });

@@ -8,6 +8,9 @@ import type {
   ProviderDocumentationSource, QuantityUnit, StreamContract, TickerObservation,
 } from "./provider";
 import { normalizeCandles, pageByTime } from "./officialSpotAdapters";
+import {
+  ProviderHttpError, ProviderUnavailableError, locationRefusal, withProviderRetry,
+} from "./retry";
 
 export interface NormalizedDerivativeListing {
   symbol: string;
@@ -32,6 +35,12 @@ export interface NormalizedDerivativeListing {
   positionModes?: readonly ("one_way" | "hedge")[];
   reduceOnly?: boolean;
   fundingIntervalMs?: number;
+  /**
+   * Present when the contract tracks a traditional underlying (a Binance
+   * TradFi perpetual). The contract stays a venue derivative; this only
+   * names what it tracks and how the venue classified it.
+   */
+  tradfi?: { underlyingClass: "equity" | "commodity" | "fx" | "index" | "unknown" };
 }
 
 export interface NormalizedDerivativeSnapshot {
@@ -80,10 +89,18 @@ export interface OfficialDerivativeDefinition {
 }
 
 const D = "2026-09-10";
+/**
+ * The retry every derivative REST call runs under (B-07), and the policy the
+ * adapters declare — one object, so the declaration cannot drift from what
+ * happens. 418 (an IP ban) and 451 (a location refusal) are not retried.
+ */
+export const DERIVATIVE_HTTP_RETRY = Object.freeze({ maxAttempts: 3, baseDelayMs: 300, maximumDelayMs: 3_000,
+  retryableStatuses: Object.freeze([429, 500, 502, 503, 504]) });
+/** Per-request budget; a hung venue must not stall a multi-venue search. */
+export const DERIVATIVE_HTTP_TIMEOUT_MS = 10_000;
 const retry = (source: string): MarketDataProviderAdapter["rateLimits"] => ({
   buckets: [{ id: "public-market-data", limit: { kind: "provider_reported", source }, windowMs: 60_000 }],
-  retry: { maxAttempts: 4, baseDelayMs: 350, maximumDelayMs: 5_000,
-    retryableStatuses: [418, 429, 500, 502, 503, 504] },
+  retry: DERIVATIVE_HTTP_RETRY,
 });
 const doc = (title: string, url: string, limits: readonly string[] = []): ProviderDocumentationSource => ({
   title, url, accessedOn: D,
@@ -206,6 +223,10 @@ const precision = (row: NormalizedDerivativeListing): PrecisionRules => {
     quantityDecimals: lot.state === "known" ? { state: "known", value: decimals(lot.value) } : unknownNumber("contract lot unknown") };
 };
 
+const UNDERLYING_NOUN: Readonly<Record<NonNullable<NormalizedDerivativeListing["tradfi"]>["underlyingClass"], string>> = {
+  equity: "stock", commodity: "commodity", fx: "currency pair", index: "index", unknown: "underlying asset",
+};
+
 function canonical(definition: OfficialDerivativeDefinition, row: NormalizedDerivativeListing): CanonicalInstrument {
   if (row.kind === "future" && !row.expiry) throw new Error(`${row.symbol}: dated future has no expiry`);
   if (row.kind === "future" && (!row.expiryAt || !Number.isFinite(Date.parse(row.expiryAt)))) {
@@ -216,12 +237,24 @@ function canonical(definition: OfficialDerivativeDefinition, row: NormalizedDeri
   const maturity = row.kind === "perpetual" ? { kind: "perpetual" as const }
     : { kind: "dated" as const, expiry: row.expiry!, expiresAt: row.expiryAt!,
         delivery: row.delivery ?? "provider_defined" as const };
+  /*
+   * A TradFi perpetual stays `crypto`: the asset class is the INSTRUMENT's —
+   * a USDT-margined contract on a crypto venue, trading 24/7 with funding.
+   * Elsewhere `equity` means a cash stock (session windows, borrow, split
+   * replay), `fx` the OANDA calendar and bid/ask fills, `commodity` the
+   * exchange futures filter; none of that is true of this contract. What it
+   * tracks is said by `underlyingReference`, never by its identity.
+   */
   const identity = { canonicalId: "", venueId: definition.venueId, assetClass: "crypto" as const,
     instrumentType: row.kind, baseAsset: row.base.toUpperCase(), quoteAsset: row.quote.toUpperCase(),
     settlementAsset: row.settlement.toUpperCase(), series };
   identity.canonicalId = canonicalInstrumentId(identity);
   const maxLeverage = row.maxLeverage;
-  return { contractVersion: MARKET_CONTRACT_VERSION, identity,
+  const underlyingReference = row.tradfi ? { kind: "tracks_underlying" as const,
+    underlyingSymbol: identity.baseAsset, underlyingClass: row.tradfi.underlyingClass, directlyOwned: false as const,
+    label: `Perpetual contract tracking ${identity.baseAsset} — not the ${UNDERLYING_NOUN[row.tradfi.underlyingClass]} itself` }
+    : undefined;
+  return { contractVersion: MARKET_CONTRACT_VERSION, identity, ...(underlyingReference ? { underlyingReference } : {}),
     listing: { providerId: definition.id, providerSymbol: row.symbol, status: row.status },
     currency: identity.quoteAsset, precision: precision(row),
     derivative: { kind: "contract", contractSize: { value: row.contractSize, unit: row.contractSizeUnit }, multiplier: row.multiplier,
@@ -231,7 +264,9 @@ function canonical(definition: OfficialDerivativeDefinition, row: NormalizedDeri
       ask: unsupported("derivative snapshot does not normalize book quotes"),
       mid: unsupported("bid/ask midpoint is not a mark price"), mark: definition.priceRoles?.mark ?? supported(),
       index: definition.priceRoles?.index ?? supported() },
-    events: { corporateActions: { support: "unsupported", reason: "crypto contracts have no corporate actions" },
+    events: { corporateActions: { support: "unsupported", reason: row.tradfi
+      ? "a perpetual contract has no corporate actions; the venue settles underlying events through funding"
+      : "crypto contracts have no corporate actions" },
       funding: row.kind === "perpetual" ? { support: "supported",
         historical: definition.fundingHistory.support === "supported", stream: definition.derivativeStream.support === "supported" }
         : { support: "unsupported", reason: "dated futures do not exchange periodic perpetual funding" },
@@ -364,10 +399,42 @@ const instant = (value: unknown): string | undefined => {
   return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined;
 };
 const date = (value: unknown): string | undefined => instant(value)?.slice(0, 10);
+/**
+ * Every derivative REST call: a per-attempt timeout, bounded retries for
+ * transient statuses, and HTTP 451 as a typed, unretried "not available from
+ * this location". Only the URL asked for is contacted — no host fallback.
+ */
 async function json(url: string, init: RequestInit = {}, signal?: AbortSignal): Promise<unknown> {
-  const response = await fetch(url, { ...init, signal, headers: { accept: "application/json", ...init.headers } });
-  if (!response.ok) throw new Error(`official derivative API returned HTTP ${response.status}`);
-  return response.json();
+  return withProviderRetry(async () => {
+    if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
+    const timeout = AbortSignal.timeout(DERIVATIVE_HTTP_TIMEOUT_MS);
+    const response = await fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers: { accept: "application/json", ...init.headers } });
+    const refusal = locationRefusal(url, response.status);
+    if (refusal) throw refusal;
+    if (!response.ok) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      throw new ProviderHttpError(`official derivative API returned HTTP ${response.status}`, response.status,
+        Number.isFinite(retryAfter) && response.headers.get("retry-after") !== null ? retryAfter * 1000 : null);
+    }
+    return response.json();
+  }, DERIVATIVE_HTTP_RETRY);
+}
+
+/**
+ * The rows of every product family that answered (USD-M and COIN-M, linear
+ * and inverse, swaps and dated futures). One family failing does not hide the
+ * others; only when every family fails does the catalog fail, with a typed
+ * unavailable reason when that is what every family said.
+ */
+export async function settledFamilies<T>(families: readonly Promise<readonly T[]>[]): Promise<T[]> {
+  const settled = await Promise.allSettled(families);
+  const failures = settled.flatMap((item) => item.status === "rejected" ? [item.reason as unknown] : []);
+  if (failures.length === settled.length && failures.length > 0) {
+    const restricted = failures.find((item): item is ProviderUnavailableError => item instanceof ProviderUnavailableError);
+    throw restricted ?? failures[0];
+  }
+  return settled.flatMap((item) => item.status === "fulfilled" ? [...item.value] : []);
 }
 const candle = (symbol: string, interval: Interval, t: unknown, o: unknown, h: unknown, l: unknown, c: unknown, v: unknown): Candle => ({
   symbol, interval, openTime: num(t), open: num(o), high: num(h), low: num(l), close: num(c), volume: num(v),
@@ -466,51 +533,112 @@ function genericProductionDependencies(definition: OfficialDerivativeDefinition)
   if (id === "gateio-derivatives") return gateDependencies();
   if (id === "kraken-derivatives") return krakenDependencies();
   if (id === "kucoin-derivatives") return kucoinDependencies();
-  if (id === "binance-derivatives") return binanceDependencies();
+  if (id === "binance-derivatives") return binanceDerivativeDependencies();
   throw new Error(`no public production derivative client for ${id}`);
 }
 
-function binanceDependencies(): OfficialDerivativeDependencies {
+type UnderlyingClass = NonNullable<NormalizedDerivativeListing["tradfi"]>["underlyingClass"];
+/** Binance dated contract types. Anything perpetual-typed is a perpetual; anything else is quarantined. */
+const BINANCE_DATED_CONTRACTS = new Set(["CURRENT_MONTH", "NEXT_MONTH", "CURRENT_QUARTER", "NEXT_QUARTER",
+  "CURRENT_QUARTER_DELIVERING", "NEXT_QUARTER_DELIVERING"]);
+/**
+ * Binance `underlyingType`/`underlyingSubType` words that name a traditional
+ * underlying. Binance does not document the values for TradFi rows (DATA-01),
+ * so an unrecognised word leaves the class `unknown` rather than guessed.
+ * `INDEX` alone is a crypto composite (BTCDOM, DEFI) unless the contract is
+ * itself a TradFi perpetual.
+ */
+const TRADFI_UNDERLYING: Readonly<Record<string, UnderlyingClass>> = {
+  EQUITY: "equity", STOCK: "equity", STOCKS: "equity", ETF: "equity",
+  COMMODITY: "commodity", METAL: "commodity", METALS: "commodity", ENERGY: "commodity",
+  FX: "fx", FOREX: "fx", CURRENCY: "fx",
+};
+
+/**
+ * One Binance USD-M/COIN-M `exchangeInfo` row, or null when its contract type
+ * is not one this adapter understands (quarantined, never guessed into a
+ * dated future). `TRADIFI_PERPETUAL` and every other perpetual-typed contract
+ * are perpetuals; a TradFi row names what it tracks.
+ */
+export function normalizeBinanceDerivativeListing(x: Record<string, unknown>, host: "fapi" | "dapi",
+  fundingIntervalMs?: number): NormalizedDerivativeListing | null {
+  const contractType = String(x.contractType ?? "").toUpperCase();
+  const perpetual = contractType.includes("PERPETUAL");
+  if (!perpetual && !BINANCE_DATED_CONTRACTS.has(contractType)) return null;
+  const underlyingType = String(x.underlyingType ?? "").toUpperCase();
+  const subTypes = Array.isArray(x.underlyingSubType) ? x.underlyingSubType.map((v) => String(v).toUpperCase()) : [];
+  const tradfi = contractType === "TRADIFI_PERPETUAL" || TRADFI_UNDERLYING[underlyingType] !== undefined;
+  const underlyingClass: UnderlyingClass = TRADFI_UNDERLYING[underlyingType]
+    ?? subTypes.map((word) => TRADFI_UNDERLYING[word]).find((value) => value !== undefined)
+    ?? (tradfi && (underlyingType === "INDEX" || subTypes.includes("INDEX")) ? "index" : "unknown");
+  const inverse = host === "dapi";
+  const filters = objects(x.filters), price = filters.find((f) => f.filterType === "PRICE_FILTER") ?? {},
+    lot = filters.find((f) => f.filterType === "LOT_SIZE") ?? {};
+  return { symbol: String(x.symbol), base: String(x.baseAsset), quote: String(x.quoteAsset), settlement: String(x.marginAsset),
+    kind: perpetual ? "perpetual" : "future",
+    settlementMode: inverse ? "inverse" : "linear",
+    contractSize: inverse ? num(x.contractSize) : 1, contractSizeUnit: inverse ? "quote" : "base",
+    multiplier: inverse ? num(x.contractSize) : 1, quantityUnit: inverse ? "contracts" : "base",
+    ...(perpetual ? {} : { expiry: date(x.deliveryDate), expiryAt: instant(x.deliveryDate) }), delivery: "cash",
+    status: x.status === "TRADING" ? "active" : x.status === "PENDING_TRADING" ? "halted" : "delisted",
+    priceTick: num(price.tickSize), quantityLot: num(lot.stepSize), minimumQuantity: num(lot.minQty),
+    fundingIntervalMs: fundingIntervalMs ?? 28_800_000,
+    marginModes: ["cross", "isolated"], positionModes: ["one_way", "hedge"], reduceOnly: true,
+    ...(tradfi ? { tradfi: { underlyingClass } } : {}) };
+}
+
+/** How long a 451 from one Binance host is remembered before that host is asked again. */
+export const BINANCE_RESTRICTION_MEMORY_MS = 10 * 60_000;
+
+export function binanceDerivativeDependencies(now: () => number = Date.now): OfficialDerivativeDependencies {
   const family = new Map<string, "fapi" | "dapi">();
   const fundingIntervals = new Map<string, number>();
+  /*
+   * A host that answered 451 is not asked again for a while: the answer is
+   * about this machine's location, not a transient fault, and asking on every
+   * search would be repeating a refused request. No other host is tried.
+   */
+  const restricted = new Map<"fapi" | "dapi", { reason: string; until: number }>();
+  const get = async (host: "fapi" | "dapi", path: string, signal?: AbortSignal): Promise<unknown> => {
+    const known = restricted.get(host);
+    if (known && known.until > now()) throw new ProviderUnavailableError(known.reason, "restricted_location");
+    try { return await json(`https://${host}.binance.com/${host}/v1/${path}`, {}, signal); }
+    catch (error) {
+      if (error instanceof ProviderUnavailableError && error.kind === "restricted_location") {
+        restricted.set(host, { reason: error.reason, until: now() + BINANCE_RESTRICTION_MEMORY_MS });
+      }
+      throw error;
+    }
+  };
   const listFamily = async (host: "fapi" | "dapi", signal?: AbortSignal) => {
     const [exchangeInfo, fundingInfo] = await Promise.all([
-      json(`https://${host}.binance.com/${host}/v1/exchangeInfo`, {}, signal),
-      json(`https://${host}.binance.com/${host}/v1/fundingInfo`, {}, signal).catch(() => []),
+      get(host, "exchangeInfo", signal),
+      get(host, "fundingInfo", signal).catch(() => []),
     ]);
     for (const row of objects(fundingInfo)) fundingIntervals.set(String(row.symbol), num(row.fundingIntervalHours) * 3_600_000);
-    const root = record(exchangeInfo);
-    return objects(root.symbols).map((x) => { family.set(String(x.symbol), host); const inverse = host === "dapi";
-      const filters = objects(x.filters), price = filters.find((f) => f.filterType === "PRICE_FILTER") ?? {},
-        lot = filters.find((f) => f.filterType === "LOT_SIZE") ?? {};
-      return { symbol: String(x.symbol), base: String(x.baseAsset), quote: String(x.quoteAsset), settlement: String(x.marginAsset),
-        kind: x.contractType === "PERPETUAL" ? "perpetual" as const : "future" as const,
-        settlementMode: inverse ? "inverse" as const : "linear" as const,
-        contractSize: inverse ? num(x.contractSize) : 1, contractSizeUnit: inverse ? "quote" as const : "base" as const,
-        multiplier: inverse ? num(x.contractSize) : 1, quantityUnit: inverse ? "contracts" as const : "base" as const,
-        expiry: date(x.deliveryDate), expiryAt: instant(x.deliveryDate), delivery: "cash" as const,
-        status: x.status === "TRADING" ? "active" as const : x.status === "PENDING_TRADING" ? "halted" as const : "delisted" as const,
-        priceTick: num(price.tickSize), quantityLot: num(lot.stepSize), minimumQuantity: num(lot.minQty),
-        fundingIntervalMs: fundingIntervals.get(String(x.symbol)) ?? 28_800_000,
-        marginModes: ["cross", "isolated"] as const, positionModes: ["one_way", "hedge"] as const, reduceOnly: true };
+    return objects(record(exchangeInfo).symbols).flatMap((x) => {
+      const row = normalizeBinanceDerivativeListing(x, host, fundingIntervals.get(String(x.symbol)));
+      if (!row) return [];
+      family.set(row.symbol, host); return [row];
     });
   };
   const hostFor = (symbol: string) => family.get(symbol) ?? (symbol.includes("_") ? "dapi" : "fapi");
-  return { list: async (signal) => (await Promise.all([listFamily("fapi", signal), listFamily("dapi", signal)])).flat(),
+  const q = encodeURIComponent;
+  return { list: async (signal) => settledFamilies([listFamily("fapi", signal), listFamily("dapi", signal)]),
     candles: (symbol, interval, startMs, endMs, signal) => pageByTime({ symbol, interval, startMs, endMs, pageSize: 1000, signal,
-      fetchPage: async (from, to) => arrays(await json(`https://${hostFor(symbol)}.binance.com/${hostFor(symbol)}/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&startTime=${from}&endTime=${to}&limit=1000`, {}, signal))
+      fetchPage: async (from, to) => arrays(await get(hostFor(symbol), `klines?symbol=${q(symbol)}&interval=${interval}&startTime=${from}&endTime=${to}&limit=1000`, signal))
         .map((x) => candle(symbol, interval, x[0], x[1], x[2], x[3], x[4], x[5])) }),
     snapshots: async (symbols, signal) => Promise.all(symbols.map(async (symbol) => { const host = hostFor(symbol);
       const [premium, ticker, oi] = await Promise.all([
-        json(`https://${host}.binance.com/${host}/v1/premiumIndex?symbol=${encodeURIComponent(symbol)}`, {}, signal),
-        json(`https://${host}.binance.com/${host}/v1/ticker/24hr?symbol=${encodeURIComponent(symbol)}`, {}, signal),
-        json(`https://${host}.binance.com/${host}/v1/openInterest?symbol=${encodeURIComponent(symbol)}`, {}, signal)]);
+        get(host, `premiumIndex?symbol=${q(symbol)}`, signal),
+        get(host, `ticker/24hr?symbol=${q(symbol)}`, signal),
+        get(host, `openInterest?symbol=${q(symbol)}`, signal)]);
       const p = record(premium), t = record(ticker), o = record(oi); return { symbol, observedAt: num(p.time) || Date.now(),
         last: num(t.lastPrice), mark: num(p.markPrice), index: num(p.indexPrice), fundingRate: num(p.lastFundingRate),
         fundingIntervalMs: fundingIntervals.get(symbol) ?? 28_800_000, nextFundingAt: num(p.nextFundingTime),
         openInterest: { value: num(o.openInterest), unit: "contracts" as const },
         volume24h: { value: num(t.volume), unit: host === "dapi" ? "contracts" as const : "base" as const } }; })),
-    fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(await json(`https://${hostFor(symbol)}.binance.com/${hostFor(symbol)}/v1/fundingRate?symbol=${encodeURIComponent(symbol)}&startTime=${startMs}&endTime=${endMs}&limit=1000`, {}, signal))
+    fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(await get(hostFor(symbol), `fundingRate?symbol=${q(symbol)}&startTime=${startMs}&endTime=${endMs}&limit=1000`, signal))
       .map((x) => ({ rate: num(x.fundingRate), fundingAt: num(x.fundingTime) })), fundingIntervals.get(symbol) ?? 28_800_000) };
 }
 
@@ -535,7 +663,7 @@ function bybitDependencies(): OfficialDerivativeDependencies {
     } while (cursor); return out;
   };
   const cat = (symbol: string) => category.get(symbol) ?? "linear";
-  return { list: async (signal) => (await Promise.all([listCategory("linear", signal), listCategory("inverse", signal)])).flat(),
+  return { list: async (signal) => settledFamilies([listCategory("linear", signal), listCategory("inverse", signal)]),
     candles: (symbol, interval, startMs, endMs, signal) => pageByTime({ symbol, interval, startMs, endMs, pageSize: 1000, signal,
       fetchPage: async (from, to) => arrays(record(record(await json(`https://api.bybit.com/v5/market/kline?category=${cat(symbol)}&symbol=${encodeURIComponent(symbol)}&interval=${intervalCode("bybit", interval)}&start=${from}&end=${to}&limit=1000`, {}, signal)).result).list)
         .map((x) => candle(symbol, interval, x[0], x[1], x[2], x[3], x[4], x[5])) }),
@@ -553,10 +681,10 @@ function bybitDependencies(): OfficialDerivativeDependencies {
 function okxDependencies(): OfficialDerivativeDependencies {
   const details = new Map<string, NormalizedDerivativeListing>();
   const underlyings = new Map<string, string>();
-  const list = async (signal?: AbortSignal) => (await Promise.all(["SWAP", "FUTURES"].map(async (type) => {
+  const list = async (signal?: AbortSignal) => settledFamilies(["SWAP", "FUTURES"].map(async (type) => {
     const root = record(await json(`https://www.okx.com/api/v5/public/instruments?instType=${type}`, {}, signal));
     return objects(root.data).map((x) => { const row = normalizeOkxDerivativeListing(x, type as "SWAP" | "FUTURES");
-      details.set(row.symbol, row); underlyings.set(row.symbol, String(x.uly)); return row; }); }))).flat();
+      details.set(row.symbol, row); underlyings.set(row.symbol, String(x.uly)); return row; }); }));
   return { list,
     candles: (symbol, interval, startMs, endMs, signal) => pageByTime({ symbol, interval, startMs, endMs, pageSize: 300, signal,
       fetchPage: async (from, to) => arrays(record(await json(`https://www.okx.com/api/v5/market/history-candles?instId=${encodeURIComponent(symbol)}&bar=${intervalCode("okx", interval)}&after=${to + 1}&before=${Math.max(0, from - 1)}&limit=300`, {}, signal)).data)
@@ -616,8 +744,8 @@ function gateDependencies(): OfficialDerivativeDependencies {
   const settle = new Map<string, "usdt" | "btc">();
   const market = new Map<string, "futures" | "delivery">();
   const fundingIntervals = new Map<string, number>();
-  const list = async (signal?: AbortSignal): Promise<NormalizedDerivativeListing[]> => {
-    const groups = await Promise.all((["usdt", "btc"] as const).map(async (currency) => {
+  const list = async (signal?: AbortSignal): Promise<NormalizedDerivativeListing[]> => settledFamilies([
+    ...(["usdt", "btc"] as const).map(async (currency) => {
       const payload = await json(`https://api.gateio.ws/api/v4/futures/${currency}/contracts`, {}, signal);
       return objects(payload).map((x): NormalizedDerivativeListing => {
         settle.set(String(x.name), currency); market.set(String(x.name), "futures");
@@ -634,8 +762,8 @@ function gateDependencies(): OfficialDerivativeDependencies {
           minimumQuantity: num(x.order_size_min), maxLeverage: num(x.leverage_max),
           marginModes: ["cross", "isolated"], positionModes: ["one_way", "hedge"], reduceOnly: true };
       });
-    }));
-    const delivery = objects(await json("https://api.gateio.ws/api/v4/delivery/usdt/contracts", {}, signal))
+    }),
+    json("https://api.gateio.ws/api/v4/delivery/usdt/contracts", {}, signal).then((payload) => objects(payload)
       .map((x): NormalizedDerivativeListing => {
         const symbol = String(x.name), underlying = String(x.underlying || symbol).split("_");
         settle.set(symbol, "usdt"); market.set(symbol, "delivery");
@@ -647,9 +775,8 @@ function gateDependencies(): OfficialDerivativeDependencies {
           status: x.in_delisting ? "delisted" : "active", priceTick: num(x.order_price_round), quantityLot: 1,
           minimumQuantity: num(x.order_size_min), maxLeverage: num(x.leverage_max),
           marginModes: ["cross", "isolated"], positionModes: ["one_way"], reduceOnly: true };
-      });
-    return [...groups.flat(), ...delivery];
-  };
+      })),
+  ]);
   const currency = (symbol: string) => settle.get(symbol) ?? "usdt";
   const product = (symbol: string) => market.get(symbol) ?? "futures";
   return { list,

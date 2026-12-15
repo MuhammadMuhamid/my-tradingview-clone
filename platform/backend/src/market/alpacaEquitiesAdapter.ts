@@ -8,7 +8,8 @@ import type {
   MarketDataProviderAdapter, ProviderDocumentationSource, TickerObservation,
 } from "./provider";
 import {
-  expectedEquityBars, filterEquitySessionBars, replayCorporateActions, validateMarketCalendar,
+  equityCalendarDate, expectedEquityBars, filterEquitySessionBars, isDailyOrAbove, replayCorporateActions,
+  validateMarketCalendar,
 } from "./usEquities";
 import { config } from "../config";
 import { createAlpacaHttpDependencies, loadAlpacaEquityClassifications } from "./alpacaEquitiesHttp";
@@ -132,8 +133,11 @@ function instrument(providerId: string, row: NormalizedAlpacaAsset): CanonicalIn
 }
 
 export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
-  options: { id?: string; access?: MarketDataProviderAdapter["access"] } = {}): MarketDataProviderAdapter {
+  options: { id?: string; access?: MarketDataProviderAdapter["access"];
+    /** Set when no connection is configured: declared, so nothing is called. */
+    notConnectedReason?: string } = {}): MarketDataProviderAdapter {
   const id = options.id ?? "alpaca-us-equities";
+  const availability = options.notConnectedReason ? unsupported(options.notConnectedReason) : supported();
   let cached: NormalizedAlpacaAsset[] | null = null;
   const list = async () => cached ??= (await deps.list()).filter((row) =>
     ALPACA_EQUITY_VENUES.includes(row.exchange) && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(row.symbol));
@@ -151,11 +155,16 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
       if (!(ALPACA_EQUITY_RESOLUTIONS as readonly Interval[]).includes(interval)) {
         throw new Error(`Alpaca equities do not support ${interval}`);
       }
-      const startDate = new Date(startMs).toISOString().slice(0, 10);
+      // The New York date of the start: an evening after-hours bar at 01:00Z
+      // belongs to the previous New York trading day, which a UTC date would
+      // leave out of the calendar (and so drop the bar). The UTC end date is
+      // never earlier than New York's, so the window is a superset either way.
+      const startDate = equityCalendarDate(startMs);
       const endDate = new Date(endMs).toISOString().slice(0, 10);
       const days = validateMarketCalendar(await deps.calendar(startDate, endDate, signal));
       const raw = await deps.bars(item.listing.providerSymbol, interval, startMs, endMs, feed, signal);
-      const selected = filterEquitySessionBars(raw, session, days);
+      const selected = filterEquitySessionBars(raw, session, days, interval);
+      const daily = isDailyOrAbove(interval);
       const corporateActions = adjustment === "raw" ? [] : await actions(item, startDate, endDate, signal);
       const replay = replayCorporateActions(selected, corporateActions, adjustment);
       const expectedBars = expectedEquityBars(days, interval, startMs, endMs, session);
@@ -168,7 +177,8 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
         studies: { regularSessionOnly: session === "regular", extendedHoursIncluded: session !== "regular" },
         completeness: { complete: presentBars >= expectedBars, expectedBars, presentBars,
           missingBars: Math.max(0, expectedBars - presentBars), closedSessionGapsIgnored: true },
-        corporateActionIds: replay.actionIds };
+        corporateActionIds: replay.actionIds, sessionDays: days,
+        ...(daily ? { sessionFilter: "not_applied_to_daily_bars" as const } : {}) };
     },
   };
   const adapter: MarketDataProviderAdapter = {
@@ -178,7 +188,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
     documentation: DOCUMENTATION, healthPolicy: { staleAfterMs: 60_000, unavailableAfterFailures: 3 },
     rateLimits: { buckets: [{ id: "alpaca-basic", limit: { kind: "fixed", requests: 200 }, windowMs: 60_000 }],
       retry: { maxAttempts: 3, baseDelayMs: 250, maximumDelayMs: 2_000, retryableStatuses: [429, 500, 502, 503, 504] } },
-    catalog: { availability: supported(), list: instruments, metadata: async (symbols) => {
+    catalog: { availability, list: instruments, metadata: async (symbols) => {
       const wanted = new Set(symbols.map((symbol) => symbol.toUpperCase()));
       // Execution callers use metadata for a per-order Assets refresh. Keep the
       // broad catalog cached for search, but never reuse that cache as current
@@ -187,7 +197,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
         && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(row.symbol) && wanted.has(row.symbol.toUpperCase()))
         .map((row) => instrument(id, row));
     } },
-    candles: { availability: supported(), resolutions: ALPACA_EQUITY_RESOLUTIONS,
+    candles: { availability, resolutions: ALPACA_EQUITY_RESOLUTIONS,
       pagination: { maxPageSize: 10_000, direction: "forward" },
       stream: { support: "unsupported", reason: "authenticated IEX stream handshake is UNVERIFIED and disabled" },
       fetch: async (symbol, interval, startMs, endMs, signal) => {
@@ -196,7 +206,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
         return (await equities.fetchCandles({ instrument: item, interval, startMs, endMs,
           adjustment: "raw", session: "regular", feed: "iex", signal })).bars;
       } },
-    ticker: { availability: supported(), prices: { last: supported(), bid: unsupported("latest-trade seam"),
+    ticker: { availability, prices: { last: supported(), bid: unsupported("latest-trade seam"),
       ask: unsupported("latest-trade seam"), mid: unsupported("latest-trade seam"),
       mark: unsupported("cash equity"), index: unsupported("cash equity") },
       stream: { support: "unsupported", reason: "authenticated IEX stream handshake is UNVERIFIED and disabled" },
@@ -221,6 +231,9 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
   return Object.freeze(adapter);
 }
 
+/** Shown as the reason U.S. stocks and ETFs are not listed on an installation without Alpaca. */
+export const ALPACA_NOT_CONNECTED = "Needs your connection — an Alpaca paper account (key, secret and stock/ETF classification file) is not set up";
+
 const unavailable = async (): Promise<never> => {
   throw new Error("Alpaca stock/ETF adapter is configured against official contracts but credentials/classification are unavailable (UNVERIFIED)");
 };
@@ -229,7 +242,7 @@ function configuredAlpacaAdapter(): MarketDataProviderAdapter {
   const ready = Boolean(config.alpacaPaperApiKey && config.alpacaPaperApiSecret && config.alpacaEquityClassificationFile);
   if (!ready) return createAlpacaUsEquityAdapter({
     list: unavailable, bars: unavailable, tickers: unavailable, calendar: unavailable, corporateActions: unavailable,
-  });
+  }, { notConnectedReason: ALPACA_NOT_CONNECTED });
   const classifications = loadAlpacaEquityClassifications(config.alpacaEquityClassificationFile);
   return createAlpacaUsEquityAdapter(createAlpacaHttpDependencies({
     apiKey: config.alpacaPaperApiKey, apiSecret: config.alpacaPaperApiSecret, classifications,

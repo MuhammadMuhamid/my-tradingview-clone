@@ -5,14 +5,18 @@ import { venueRegistry } from "../../market/venues";
 import { INTERVAL_MS, type Candle, type Interval } from "../../types/market";
 import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
+import { ProviderUnavailableError } from "../../market/retry";
 import { foldBars, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
-import { assertEquityPricePurpose, EquitySemanticError } from "../../market/usEquities";
+import {
+  assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, needsSessionAnchoredBuckets,
+} from "../../market/usEquities";
 import type { EquityAdjustmentMode, EquitySessionMode } from "../../market/provider";
 import { assertTraditionalResearchSemantics, TraditionalMarketSemanticError } from "../../market/traditionalMarkets";
 import { SCREENER_FIELDS, screenerFieldsFor, workstationCategory, type WorkstationCategory } from "../../market/workstation";
 import { isAdmin } from "../../security/requestUser";
 import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
+import { liveStreamDescriptor } from "./marketLive";
 
 function safeError(error: unknown): string {
   return error instanceof Error && error.message ? error.message.slice(0, 200) : "provider unavailable";
@@ -29,14 +33,21 @@ async function resolveCanonical(registry: ProviderRegistry, canonicalId: string)
   const venue = canonicalVenue(canonicalId);
   if (!venue) return null;
   const failures: string[] = [];
+  const unavailable: ProviderUnavailableError[] = [];
   for (const provider of registry.forVenue(venue)) {
     if (provider.catalog.availability.support !== "supported") continue;
     try {
       const instruments = await registry.catalog(provider.id);
       const found = instruments.find((item) => item.identity.canonicalId.toLowerCase() === canonicalId.toLowerCase());
       if (found) return { providerId: provider.id, providerSymbol: found.listing.providerSymbol, instrument: found };
-    } catch (error) { failures.push(`${provider.id}: ${safeError(error)}`); }
+    } catch (error) {
+      if (error instanceof ProviderUnavailableError) unavailable.push(error);
+      failures.push(`${provider.id}: ${safeError(error)}`);
+    }
   }
+  // Every source for the venue said it is unavailable here (Binance's 451):
+  // that typed reason is the answer, not an anonymous resolution failure.
+  if (failures.length > 0 && unavailable.length === failures.length) throw unavailable[0]!;
   if (failures.length > 0) throw new Error(`canonical resolution provider failures: ${failures.join("; ")}`);
   return null;
 }
@@ -52,6 +63,8 @@ function compact(rows: readonly Candle[], symbol: string, interval: string, comp
 const MAX_EPOCH_MS = 8.64e15;
 
 interface ProviderResolutionPlan extends ResolutionPlan { source: Interval }
+/** Source bars for open-anchored regular-session stock buckets: 15 minutes tile 09:30 exactly. */
+const SESSION_FOLD_SOURCE: Interval = "15m";
 interface CandleCompleteness {
   complete: boolean; missingBars: number; truncated: boolean; limitation?: string;
   /** Set when the account history bound (not the provider) truncated the window. */
@@ -240,6 +253,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         series: item.identity.series, status: effectiveListingStatus(item, now), tracked: true,
         currency: item.currency, sessions: item.sessions, equity: item.equity, fx: item.fx,
         futures: item.futures, referenceIndex: item.referenceIndex,
+        ...(item.underlyingReference ? { underlyingReference: item.underlyingReference } : {}),
         derivative: item.derivative, prices: item.prices, events: item.events, execution: item.execution,
         screener: { category: workstationCategory(item.identity.instrumentType, item.identity.assetClass),
           fields: screenerFieldsFor(item) },
@@ -259,7 +273,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     const limit = Math.min(Math.max(Number(query.limit ?? 1000) || 1000, 1), 200_000);
     let mapping;
     try { mapping = await resolveCanonical(registry, canonicalId); }
-    catch (error) { return reply.code(502).send({ error: safeError(error) }); }
+    catch (error) {
+      if (error instanceof ProviderUnavailableError) {
+        return reply.code(422).send({ error: error.reason, unavailable: { kind: error.kind, reason: error.reason } });
+      }
+      return reply.code(502).send({ error: safeError(error) });
+    }
     if (!mapping) return reply.code(404).send({ error: "canonical instrument is not available" });
     const provider = registry.get(mapping.providerId)!;
     const purpose = query.purpose ?? "chart";
@@ -291,7 +310,18 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       Math.abs(startMs) > MAX_EPOCH_MS || Math.abs(endMs) > MAX_EPOCH_MS) {
       return reply.code(400).send({ error: "from/to must be a valid ascending epoch-millisecond range" });
     }
-    const sourceMs = INTERVAL_MS[plan.source];
+    /*
+     * F2: a regular-session stock chart at 1h and above uses buckets anchored
+     * to the 09:30 open (TradingView's RTH convention), built from 15m bars
+     * that tile the session exactly. Alpaca's clock-hour 09:00 bar holds
+     * pre-market prints and is never used for it. The live relay builds the
+     * same buckets (`regularSessionBucket`), so history, live and a reload agree.
+     */
+    const sessionFold = Boolean(mapping.instrument.equity) &&
+      (query.session ?? provider.equities?.defaultSession) === "regular" && needsSessionAnchoredBuckets(plan.ms) &&
+      provider.candles.resolutions.includes(SESSION_FOLD_SOURCE) && plan.ms % INTERVAL_MS[SESSION_FOLD_SOURCE] === 0;
+    const source: Interval = sessionFold ? SESSION_FOLD_SOURCE : plan.source;
+    const sourceMs = INTERVAL_MS[source];
     const maximumBars = provider.candles.pagination.maximumBars;
     let truncated = false;
     if (maximumBars !== undefined) {
@@ -314,9 +344,10 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       const asked = Math.floor((endMs - requestedStartMs) / sourceMs) + 1;
       startMs = endMs - (USER_MAX_HISTORY_BARS - 1) * sourceMs;
       truncated = true;
-      historyLimit = `${requestedInterval}${plan.native ? "" : ` is built from ${plan.source} bars and this`} request ` +
-        `covered about ${n(asked)} ${plan.source} bars; an account may load at most ${n(USER_MAX_HISTORY_BARS)} ` +
-        `${plan.source} bars at a time, so only the most recent were returned.`;
+      const native = !sessionFold && plan.native;
+      historyLimit = `${requestedInterval}${native ? "" : ` is built from ${source} bars and this`} request ` +
+        `covered about ${n(asked)} ${source} bars; an account may load at most ${n(USER_MAX_HISTORY_BARS)} ` +
+        `${source} bars at a time, so only the most recent were returned.`;
     }
     // A read that still bypasses the cache holds one of the shared history slots;
     // ordinary chart windows (cache-sized) are never gated.
@@ -341,10 +372,13 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
           throw error;
         }
         const dataset = await registry.call(provider.id, (registered) => registered.equities!.fetchCandles({
-          instrument: mapping.instrument, interval: plan.source, startMs, endMs, adjustment, session,
+          instrument: mapping.instrument, interval: source, startMs, endMs, adjustment, session,
           feed: query.feed ?? "iex", signal: controller.signal,
         }));
-        const folded = foldBars(dataset.bars, plan).filter((row) => row.openTime >= requestedStartMs && row.openTime <= endMs);
+        const days = sessionFold ? dataset.sessionDays ?? await registry.call(provider.id, (registered) =>
+          registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
+        const folded = (sessionFold ? foldRegularSessionBars(dataset.bars, plan.id as Interval, plan.ms, sourceMs, days)
+          : foldBars(dataset.bars, plan)).filter((row) => row.openTime >= requestedStartMs && row.openTime <= endMs);
         const named = folded.slice(-limit).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
         const semantics = { adjustmentMode: dataset.adjustmentMode, sessionMode: dataset.sessionMode,
           phasesIncluded: dataset.phasesIncluded, feed: dataset.feed,
@@ -381,6 +415,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         : { symbol: canonicalId, interval: requestedInterval, bars: named, completeness, marketData: traditional };
     } catch (error) {
       req.log.warn({ providerId: provider.id, err: error }, "provider candles unavailable");
+      // X-08: "not available from this location" / "needs your connection" is
+      // a fact about this installation, said typed, not a 502 fault.
+      if (error instanceof ProviderUnavailableError) {
+        return reply.code(422).send({ error: error.reason, providerId: provider.id,
+          unavailable: { kind: error.kind, reason: error.reason } });
+      }
       return reply.code(502).send({ error: safeError(error), providerId: provider.id,
         health: registry.health(provider.id) });
     } finally { req.raw.off("aborted", abort); admitted.release(); }
@@ -469,6 +509,9 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     if (query.kind !== "ticker" && query.kind !== "candle") {
       return reply.code(400).send({ error: "kind must be ticker or candle" });
     }
+    // Keyed providers (Alpaca IEX, OANDA practice) stream through this server: see marketLive.ts.
+    const relayed = await liveStreamDescriptor(canonicalId, query.kind, query.interval, registry);
+    if (relayed) return reply.code(relayed.code).send(relayed.body);
     let mapping;
     try { mapping = await resolveCanonical(registry, canonicalId); }
     catch (error) { return reply.code(502).send({ error: safeError(error) }); }

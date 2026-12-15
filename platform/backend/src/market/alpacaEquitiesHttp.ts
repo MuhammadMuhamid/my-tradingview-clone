@@ -7,6 +7,8 @@ import type {
 
 export const ALPACA_DATA_ORIGIN = "https://data.alpaca.markets";
 export const ALPACA_PAPER_ORIGIN = "https://paper-api.alpaca.markets";
+/** Per-request budget, so one slow Alpaca call cannot hold a chart or search open. */
+export const ALPACA_HTTP_TIMEOUT_MS = 15_000;
 
 export interface AlpacaEquityClassification {
   symbol: string;
@@ -76,7 +78,8 @@ export function createAlpacaHttpDependencies(input: {
   const request = async (origin: string, pathname: string, query: Record<string, string>, signal?: AbortSignal) => {
     const url = new URL(pathname, origin);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
-    const response = await fetchImpl(url, { headers, signal });
+    const timeout = AbortSignal.timeout(ALPACA_HTTP_TIMEOUT_MS);
+    const response = await fetchImpl(url, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (!response.ok) throw new Error(`Alpaca ${pathname} failed with HTTP ${response.status}`);
     return response.json() as Promise<unknown>;
   };
@@ -168,8 +171,13 @@ export function createAlpacaHttpDependencies(input: {
             output.push(action);
           }
         };
-        append("cash_dividends", "dividend"); append("stock_splits", "split");
-        append("mergers", "merger"); append("name_changes", "symbol_change");
+        // The official /v1/corporate-actions response groups (Alpaca OpenAPI,
+        // DATA-02 G-3). `stock_splits`/`mergers` are not keys it returns, so
+        // reading them silently served raw prices labelled as adjusted.
+        append("cash_dividends", "dividend");
+        for (const key of ["forward_splits", "reverse_splits", "unit_splits"]) append(key, "split");
+        for (const key of ["cash_mergers", "stock_mergers", "stock_and_cash_mergers"]) append(key, "merger");
+        append("name_changes", "symbol_change");
         pageToken = typeof payload.next_page_token === "string" ? payload.next_page_token : "";
       } while (pageToken);
       return output;

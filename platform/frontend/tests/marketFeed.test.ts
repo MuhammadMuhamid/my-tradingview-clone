@@ -103,12 +103,12 @@ test("the feed key is the whole of a subscription's identity", () => {
   assert.equal(feedKey("SOLUSDT", "15m"), "SOLUSDT|15m");
   assert.notEqual(feedKey("SOLUSDT", "15m"), feedKey("SOLUSDT", "1h"));
   assert.notEqual(feedKey("SOLUSDT", "15m"), feedKey("BTCUSDT", "15m"));
-  // The first supported origin is the market-data-only endpoint; the normal
-  // host is the fallback. Both are asserted against the CSP elsewhere.
+  // F1: the default is the official stream host; the market-data mirror is
+  // used only when the server's descriptor names it.
   assert.equal(klineStreamUrl("SOLUSDT", "15m"),
-    "wss://data-stream.binance.vision/ws/solusdt@kline_15m");
-  assert.equal(klineStreamUrl("SOLUSDT", "15m", "wss://stream.binance.com:9443"),
     "wss://stream.binance.com:9443/ws/solusdt@kline_15m");
+  assert.equal(klineStreamUrl("SOLUSDT", "15m", "wss://data-stream.binance.vision"),
+    "wss://data-stream.binance.vision/ws/solusdt@kline_15m");
 });
 
 test("SIXTEEN IDENTICAL PANES OPEN ONE UPSTREAM SUBSCRIPTION", () => {

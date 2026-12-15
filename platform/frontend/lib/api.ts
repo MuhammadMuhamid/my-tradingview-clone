@@ -82,6 +82,12 @@ export interface SymbolSearchResult {
     feed: { status: string; label: string; delaySeconds: number | null } };
   referenceIndex?: { methodologyOwner: string; directlyTradable: false;
     feed: { status: string; label: string; delaySeconds: number | null } };
+  /**
+   * A crypto-venue contract that tracks a traditional underlying (a Binance
+   * TradFi perpetual): what it tracks, and `label` saying it is not that asset.
+   */
+  underlyingReference?: { kind: "tracks_underlying"; underlyingSymbol: string;
+    underlyingClass: "equity" | "commodity" | "fx" | "index" | "unknown"; directlyOwned: false; label: string };
   /** already in the local symbols table (has candles / can be charted at once) */
   tracked: boolean;
 }

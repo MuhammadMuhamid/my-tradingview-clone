@@ -218,12 +218,12 @@ test("a row says what it is in the reference's words, and keeps every fact one h
     // Only the three fields the row speaks about; the contract's other
     // fifteen are the identity panel's business, not this list's.
     futures: { contractCode: "ESZ26", chainPosition: "front",
-      feed: { status: "auth_subscription_gated", label: "gated", delaySeconds: null },
+      feed: { status: "needs_connection", label: "an IBKR session with exchange data is not connected", delaySeconds: null },
     } as unknown as SymbolSearchResult["futures"] });
   assert.equal(rowDescription(dated), "E-Mini S&P 500 / U.S. dollar Dec 2026");
   assert.equal(rowTypeWords(dated), "futures", "a traditional contract is not crypto futures");
   const title = rowTitle(dated, "other");
-  assert.match(title, /ESZ26 · front · auth subscription gated/,
+  assert.match(title, /ESZ26 · front · Needs your connection — an IBKR session/,
     "the strings that used to shout on the row are the row's title now");
 
   assert.equal(rowTypeWords(row({ instrumentType: "continuous_future" })), "continuous futures");

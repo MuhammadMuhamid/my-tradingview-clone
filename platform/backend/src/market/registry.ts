@@ -5,12 +5,15 @@ import type { CanonicalInstrument } from "./model";
 import type { Candle, Interval } from "../types/market";
 import { INTERVAL_MS } from "../types/market";
 import { ProviderCandleCache, type CandleCacheOptions, type CandleCacheResult } from "./candleCache";
+import { ProviderUnavailableError } from "./retry";
 
 interface MutableHealth {
   consecutiveFailures: number;
   lastSuccessAt: number | null;
   lastFailureAt: number | null;
   rateLimitedUntil: number | null;
+  /** The typed reason of the latest failure when it was a declared unavailability; cleared by a success. */
+  unavailable: { kind: ProviderUnavailableError["kind"]; reason: string } | null;
 }
 
 export class ProviderRegistry {
@@ -30,7 +33,7 @@ export class ProviderRegistry {
     if (this.providers.has(id)) throw new Error(`provider already registered: ${provider.id}`);
     this.providers.set(id, provider);
     this.healthByProvider.set(id, {
-      consecutiveFailures: 0, lastSuccessAt: null, lastFailureAt: null, rateLimitedUntil: null,
+      consecutiveFailures: 0, lastSuccessAt: null, lastFailureAt: null, rateLimitedUntil: null, unavailable: null,
     });
   }
 
@@ -57,6 +60,7 @@ export class ProviderRegistry {
       health.consecutiveFailures = 0;
       health.lastSuccessAt = now;
       health.rateLimitedUntil = null;
+      health.unavailable = null;
       return value;
     } catch (error) {
       // A caller that went away (a chart switching symbol) says nothing about
@@ -65,6 +69,7 @@ export class ProviderRegistry {
       if (error instanceof Error && error.name === "AbortError") throw error;
       health.consecutiveFailures += 1;
       health.lastFailureAt = now;
+      health.unavailable = error instanceof ProviderUnavailableError ? { kind: error.kind, reason: error.reason } : null;
       const retryAfterMs = typeof error === "object" && error !== null &&
         "retryAfterMs" in error && typeof error.retryAfterMs === "number"
         ? Math.max(0, error.retryAfterMs) : null;
@@ -85,7 +90,9 @@ export class ProviderRegistry {
     const active = this.catalogInflight.get(id);
     if (active) return active;
     const request = this.call(providerId, async (provider) => {
-      if (provider.catalog.availability.support !== "supported") throw new Error(provider.catalog.availability.reason);
+      if (provider.catalog.availability.support !== "supported") {
+        throw new ProviderUnavailableError(provider.catalog.availability.reason, "not_supported");
+      }
       return provider.catalog.list();
     }, now).then((value) => {
       this.catalogCache.set(id, { expiresAt: now + Math.max(0, ttlMs), value });
@@ -106,6 +113,12 @@ export class ProviderRegistry {
     startMs: number, endMs: number, signal?: AbortSignal): Promise<CandleCacheResult> {
     const provider = this.get(providerId);
     if (!provider) throw new Error(`provider is not registered: ${providerId}`);
+    // B-07: a provider that declares it cannot serve candles is never called.
+    // The declaration's reason is the answer, typed, rather than a 502 from
+    // whatever its unimplemented fetch happens to throw.
+    if (provider.candles.availability.support !== "supported") {
+      throw new ProviderUnavailableError(provider.candles.availability.reason, "not_supported");
+    }
     return this.candleCache.read({
       venueId, providerId: provider.id, providerSymbol, interval, stepMs: INTERVAL_MS[interval],
       startMs, endMs, closedBarsOnly: provider.candles.closedBarsOnly === true,
@@ -129,6 +142,9 @@ export class ProviderRegistry {
     const stale = current.lastSuccessAt !== null && now - current.lastSuccessAt > provider.healthPolicy.staleAfterMs;
     let state: ProviderHealthState = "unknown";
     if (current.rateLimitedUntil !== null && current.rateLimitedUntil > now) state = "rate_limited";
+    // X-08: a declared unavailability (HTTP 451, no connection) is not a
+    // transient fault to count up to a threshold; it is the state, now.
+    else if (current.unavailable !== null) state = "unavailable";
     else if (current.consecutiveFailures >= provider.healthPolicy.unavailableAfterFailures) state = "unavailable";
     else if (current.consecutiveFailures > 0 || stale) state = "degraded";
     else if (current.lastSuccessAt !== null) state = "healthy";
@@ -140,6 +156,7 @@ export class ProviderRegistry {
       lastFailureAt: current.lastFailureAt,
       stale,
       retryAfterMs: current.rateLimitedUntil === null ? null : Math.max(0, current.rateLimitedUntil - now),
+      ...(current.unavailable ? { unavailable: { ...current.unavailable } } : {}),
     };
   }
 }

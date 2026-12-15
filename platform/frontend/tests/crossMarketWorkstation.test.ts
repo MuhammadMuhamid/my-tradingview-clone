@@ -44,7 +44,9 @@ test("large mixed watchlists cap live canonical subscriptions and retain shared 
   assert.equal(directWatchlistStreamSupported(PERP), true);
   assert.equal(directWatchlistStreamSupported(FX), false);
   assert.equal(directWatchlistStreamSupported(CONTINUOUS), false);
-  assert.equal(canonicalCandleStreamSupported(FX, "15m"), false);
+  // LIVE-01: FX (OANDA practice) candles stream through this app's server relay, on its whole-minute intervals only.
+  assert.equal(canonicalCandleStreamSupported(FX, "15m"), true);
+  assert.equal(canonicalCandleStreamSupported(FX, "8h"), false);
   assert.equal(canonicalCandleStreamSupported(CONTINUOUS, "15m"), false);
   assert.equal(canonicalCandleStreamSupported("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "15m"), false);
   assert.equal(canonicalCandleStreamSupported("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "5m"), true);

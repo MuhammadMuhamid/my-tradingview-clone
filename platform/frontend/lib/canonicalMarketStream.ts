@@ -1,13 +1,18 @@
 "use client";
 
 import type { MarketStreamConfig } from "./api";
-import { marketStreams, type StreamState } from "./marketStream";
+import {
+  isRelayDescriptor, marketStreams, relayStreams, type RelayBar, type RelayDescriptor, type RelayStatus,
+  type RelayStreamRegistry, type StreamState,
+} from "./marketStream";
 import type { Candle } from "./types";
 import { resolutionMs, type Resolution } from "./resolution";
 
 export type CanonicalMarketEvent =
   | { kind: "ticker"; observedAt: number; last: number; bid?: number; ask?: number }
-  | { kind: "candle"; candle: Candle; closed: boolean };
+  | { kind: "candle"; candle: Candle; closed: boolean }
+  /** A server-relay snapshot (history join, or bars refilled after a reconnect): splice, never append. */
+  | { kind: "candles"; candles: Candle[] };
 
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -103,9 +108,49 @@ export function parseCanonicalMarketFrame(config: MarketStreamConfig, kind: "tic
   return null;
 }
 
-export function subscribeCanonicalMarket(config: MarketStreamConfig, kind: "ticker" | "candle",
+function relayCandle(config: RelayDescriptor, interval: Resolution, bar: RelayBar): Candle | null {
+  if (![bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite)) return null;
+  return { symbol: config.canonicalId, interval, openTime: bar.time, open: bar.open, high: bar.high, low: bar.low,
+    close: bar.close, volume: bar.volume, closeTime: bar.time + resolutionMs(interval) - 1 };
+}
+
+/** A keyed provider's live data, relayed by this app's server (see lib/marketStream relay section). */
+function subscribeRelay(config: RelayDescriptor, kind: "ticker" | "candle", interval: Resolution,
+  listener: { onEvent: (event: CanonicalMarketEvent) => void; onRelayStatus?: (status: RelayStatus) => void;
+    since?: number }, registry: RelayStreamRegistry): () => void {
+  if (!config.relay.available || !config.relay.path) {
+    // "Needs your connection": said once, and no request is made.
+    listener.onRelayStatus?.(config.relay.status);
+    return () => {};
+  }
+  return registry.subscribe(config.relay.path, {
+    onStatus: (status) => listener.onRelayStatus?.(status),
+    onBars: (barInterval, bars) => {
+      if (kind !== "candle" || barInterval !== interval) return;
+      const candles = bars.map((bar) => relayCandle(config, interval, bar)).filter((bar): bar is Candle => bar !== null);
+      if (candles.length > 0) listener.onEvent({ kind: "candles", candles });
+    },
+    onBar: (barInterval, bar) => {
+      if (kind !== "candle" || barInterval !== interval) return;
+      const candle = relayCandle(config, interval, bar);
+      if (candle) listener.onEvent({ kind: "candle", candle, closed: bar.final });
+    },
+    onQuote: (quote) => {
+      const event = ticker(quote.observedAt, quote.last ?? quote.mid, quote.bid, quote.ask);
+      if (event) listener.onEvent(event);
+    },
+  }, { since: listener.since });
+}
+
+export function subscribeCanonicalMarket(config: MarketStreamConfig | RelayDescriptor, kind: "ticker" | "candle",
   interval: Resolution, listener: { onEvent: (event: CanonicalMarketEvent) => void;
-    onState?: (state: StreamState) => void }): () => void {
+    onState?: (state: StreamState) => void;
+    /** Relayed (keyed-provider) streams report their truthful market/connection state here. */
+    onRelayStatus?: (status: RelayStatus) => void;
+    /** Newest bar already held, so a relay's first snapshot joins history exactly. */
+    since?: number },
+  relay: RelayStreamRegistry = relayStreams): () => void {
+  if (isRelayDescriptor(config)) return subscribeRelay(config, kind, interval, listener, relay);
   const key = `canonical|${kind}|${config.providerId}|${config.providerSymbol}|${interval}`;
   return marketStreams.subscribe(key, config.request.path, {
     onState: listener.onState,
