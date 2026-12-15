@@ -53,6 +53,12 @@ test("a result names its venue, feed and fee basis", () => {
   assert.match(rows.get("Data source")?.title ?? "", /public candles/);
   assert.equal(rows.get("Commission")?.value, "0.6% per fill (Coinbase default taker)");
   assert.match(rows.get("Commission")?.title ?? "", /help\.coinbase\.com/);
+  const kraken = { ...bt, resultProvenance: { ...(bt.resultProvenance as object), dataSource: {
+    providerLabel: "Kraken Spot", providerSymbol: "XBT/USD", feed: "Kraken Spot public candles",
+    feeds: [{ warmupShortened: { reason: "Kraken Spot serves only its most recent 720 1h bars, so indicator warm-up is shorter." } }] } } } as Backtest;
+  const k = new Map(runSettings(kraken, []).map((r) => [r.label, r]));
+  assert.equal(k.get("Data source")?.value, "Kraken Spot · XBT/USD · warm-up shortened");
+  assert.match(k.get("Data source")?.title ?? "", /720 1h bars/);
 });
 
 test("a canonical market's refusal is said in its own words, not as a Binance failure", () => {

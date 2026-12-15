@@ -448,11 +448,15 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   const prov = (bt.resultProvenance ?? {}) as {
     engineVersion?: unknown; providerId?: unknown; feedId?: unknown;
     costs?: { tickSize?: unknown; fee?: { basis?: unknown; venueId?: unknown; venueDefault?: { takerPct?: unknown; basis?: unknown; source?: unknown } } };
-    dataSource?: { venueLabel?: unknown; providerLabel?: unknown; providerSymbol?: unknown; feed?: unknown };
+    dataSource?: { venueLabel?: unknown; providerLabel?: unknown; providerSymbol?: unknown; feed?: unknown;
+      feeds?: { warmupShortened?: { reason?: unknown } }[] };
   };
   // RESBT-01: where the bars came from and whose fee was charged, when the run recorded it.
   const source = prov.dataSource && typeof prov.dataSource.providerLabel === "string" ? prov.dataSource : null;
   const fee = prov.costs?.fee ?? null;
+  // A provider with a recent-history window (Kraken: 720 bars) may have shortened the warm-up.
+  const shortened = Array.isArray(source?.feeds)
+    ? source.feeds.map((f) => f?.warmupShortened?.reason).find((r): r is string => typeof r === "string") ?? null : null;
   const feeDefault = fee?.venueDefault && typeof fee.venueDefault.takerPct === "number" ? fee.venueDefault : null;
   const feeVenue = String(source?.venueLabel ?? fee?.venueId ?? "venue");
   const feeWords = !fee ? "" : fee.basis === "venue_default_taker" && feeDefault
@@ -522,9 +526,9 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
      */
     {
       label: "Data source",
-      value: noResult ?? (source ? `${String(source.providerLabel)} · ${String(source.providerSymbol)}`
+      value: noResult ?? (source ? `${String(source.providerLabel)} · ${String(source.providerSymbol)}${shortened ? " · warm-up shortened" : ""}`
         : provider ? (PROVIDERS[provider] ?? provider) : "Not recorded on this run"),
-      ...(source ? { title: String(source.feed ?? provider ?? "") }
+      ...(source ? { title: [String(source.feed ?? provider ?? ""), shortened].filter(Boolean).join(" · ") }
         : provider || feed ? { title: [provider, feed].filter(Boolean).join(" · ") } : {}),
     },
     {
