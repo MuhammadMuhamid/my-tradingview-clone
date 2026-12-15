@@ -1433,8 +1433,13 @@ export class PineInterpreter {
   /** Evaluate an argument AND record it into its node series (so windows work). */
   private evalSeriesArg(arg: Expr | undefined, line: number): number {
     if (arg === undefined) throw new PineRuntimeError("missing series argument", line);
+    const s = this.ownsHistory(arg) ? null : this.seriesOf(arg);
+    const before = s?.length;
     const v = this.evalExpr(arg);
-    if (!this.ownsHistory(arg)) this.seriesOf(arg).push(v);
+    // A builtin call records its own value (evalCall → record). Pushing it a
+    // second time put every bar into the window twice, so `ta.sma(math.abs(x), 3)`
+    // averaged ~1.5 bars and warmed up early. Push only what was not recorded.
+    if (s && s.length === before) s.push(v);
     return this.num(v, line);
   }
 
@@ -1643,6 +1648,11 @@ export class PineInterpreter {
       case "math.sin": return Math.sin(L(e.args[0]?.value));
       case "math.cos": return Math.cos(L(e.args[0]?.value));
       case "math.tan": return Math.tan(L(e.args[0]?.value));
+      // Inverse trig (Pine reference: result in radians; asin/acos return na
+      // outside [-1, 1], which is what Math.asin/acos's NaN already is).
+      case "math.asin": return Math.asin(L(e.args[0]?.value));
+      case "math.acos": return Math.acos(L(e.args[0]?.value));
+      case "math.atan": return Math.atan(L(e.args[0]?.value));
 
       // ── strings ──
       case "str.tostring": {
