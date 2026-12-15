@@ -34,6 +34,7 @@ import {
 import { callArray, callMatrix } from "./collections";
 import { isTaVariable, taVariableSeries, type TaVariable } from "./taVariables";
 import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, tickDecimals, type FormatArg } from "./format";
+import { formatTime, localTime, parseDateString, resolveZone, zonedToUtc } from "./timeFns";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
 import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
 
@@ -423,6 +424,10 @@ export class PineInterpreter {
   /** Timeframes seen during declaration. */
   private needTf = new Set<string>();
   private broker: Broker | undefined;
+  /** Line of the statement being executed, for internal-error diagnostics. */
+  private curLine = 1;
+  /** strategy.risk.allow_entry_in */
+  private allowEntry: "long" | "short" | "all" = "all";
   /** RunOptions.tickSize (NaN when unknown); see `mintick()`. */
   private tickSize = NaN;
   /** RunOptions.timezone: the exchange timezone. */
@@ -676,10 +681,33 @@ export class PineInterpreter {
     this.scopes = [this.scopes[0] ?? new Map()];
     this.frameStack = [];
     this.frameFloor = 0;
-    for (const st of this.program) this.execStmt(st);
+    try {
+      for (const st of this.program) this.execStmt(st);
+    } catch (err) {
+      throw this.asScriptError(err);
+    }
+  }
+
+  /**
+   * Every failure leaves the interpreter as a line-numbered PineRuntimeError
+   * in plain English. A JavaScript fault inside the engine (a TypeError from a
+   * construct nobody anticipated) must never reach the editor as
+   * "undefined is not a function" or a stack trace.
+   */
+  private asScriptError(err: unknown): unknown {
+    if (err instanceof PineRuntimeError || err instanceof PineSyntaxError) return err;
+    if (err instanceof RangeError && /call stack/i.test(err.message)) return err;
+    const line = this.curLine;
+    if (err instanceof BreakSignal || err instanceof ContinueSignal) {
+      return new PineRuntimeError(
+        `'${err instanceof BreakSignal ? "break" : "continue"}' can only be used inside a for or while loop`, line);
+    }
+    return new PineRuntimeError(
+      "this engine could not evaluate this line — something on it is not supported yet", line);
   }
 
   private execStmt(st: Stmt): PineValue {
+    this.curLine = st.line;
     switch (st.k) {
       case "func": case "typedef":
         return NaN; // hoisted in the constructor
@@ -1067,6 +1095,9 @@ export class PineInterpreter {
    * expression reads from the per-node ring buffer recorded on past bars.
    */
   private historyOf(base: Expr, offset: number, line: number): PineValue {
+    if (Number.isNaN(offset)) {
+      throw new PineRuntimeError("history offset is na — the number of bars back must be a number", line);
+    }
     if (offset < 0) throw new PineRuntimeError("history offset cannot be negative", line);
     if (!(offset <= LIMITS.historyOffset)) {
       throw new PineRuntimeError(
@@ -1123,6 +1154,12 @@ export class PineInterpreter {
       case "time": return idx >= 0 && idx < b.length ? b.time[idx]! : NaN;
       case "time_close": return idx >= 0 && idx < b.length ? b.closeTime[idx]! : NaN;
       case "bar_index": return idx;
+      // Bar-time components in the exchange timezone (Pine: "in exchange timezone").
+      case "year": case "month": case "dayofmonth": case "dayofweek":
+      case "hour": case "minute": case "second": {
+        const t = idx >= 0 && idx < b.length ? b.time[idx]! : NaN;
+        return Number.isFinite(t) ? this.timePart(name, t, this.exchangeTz) : NaN;
+      }
       case "last_bar_index": return b.length - 1;
       case "barstate": return NaN;
       default: return undefined as unknown as PineValue;
@@ -1207,6 +1244,16 @@ export class PineInterpreter {
       case "math.e": return Math.E;
       case "strategy.long": return "long";
       case "strategy.short": return "short";
+      case "strategy.direction.long": return "long";
+      case "strategy.direction.short": return "short";
+      case "strategy.direction.all": return "all";
+      case "dayofweek.sunday": return 1;
+      case "dayofweek.monday": return 2;
+      case "dayofweek.tuesday": return 3;
+      case "dayofweek.wednesday": return 4;
+      case "dayofweek.thursday": return 5;
+      case "dayofweek.friday": return 6;
+      case "dayofweek.saturday": return 7;
       case "strategy.position_size":
         return this.broker ? this.broker.positionQty : 0;
       case "strategy.position_avg_price":
@@ -1246,6 +1293,10 @@ export class PineInterpreter {
       case "chart.bg_color": return "#121722";
       case "barstate.islast": return this.i === this.bars.length - 1;
       case "barstate.isfirst": return this.i === 0;
+      // Runs read completed bars only, so the last bar is the one before the
+      // realtime bar (or the dataset's last bar): Pine's definition.
+      case "barstate.islastconfirmedhistory": return this.i === this.bars.length - 1;
+      case "barstate.isnew": return true;
       case "barstate.isconfirmed": return true;
       case "barstate.isrealtime": return false;
       case "barstate.ishistory": return true;
@@ -1604,7 +1655,8 @@ export class PineInterpreter {
         if (sessionE === undefined) return barTime;
         const session = S(sessionE).trim();
         if (session === "") return barTime;
-        const timezone = timezoneE === undefined ? "UTC" : S(timezoneE, "UTC").trim();
+        // Pine: the session's default timezone is the exchange's (syminfo.timezone).
+        const timezone = timezoneE === undefined ? this.exchangeTz : S(timezoneE, this.exchangeTz).trim();
         try {
           return sessionContains(barTime, session, timezone) ? barTime : NaN;
         } catch (err) {
@@ -1794,6 +1846,41 @@ export class PineInterpreter {
         }
       }
       case "str.length": return S(e.args[0]?.value).length;
+
+      // ── time ──
+      case "timestamp": return this.timestampCall(e);
+      case "str.format_time": {
+        const [timeE, formatE, tzE] = this.args(e, ["time", "format", "timezone"]);
+        const t = L(timeE);
+        const fmt = S(formatE, "yyyy-MM-dd'T'HH:mm:ssZ");
+        const tz = tzE === undefined ? this.exchangeTz : S(tzE, this.exchangeTz);
+        if (!Number.isFinite(t)) return "NaN";
+        try {
+          return formatTime(t, fmt, resolveZone(tz));
+        } catch (err) {
+          throw new PineRuntimeError((err as Error).message, line);
+        }
+      }
+      case "year": case "month": case "dayofmonth": case "dayofweek":
+      case "hour": case "minute": case "second": {
+        // year(time, timezone) …: a component of any timestamp (default: exchange timezone).
+        const [timeE, tzE] = this.args(e, ["time", "timezone"]);
+        const t = L(timeE);
+        const tz = tzE === undefined ? this.exchangeTz : S(tzE, this.exchangeTz);
+        if (!Number.isFinite(t)) return NaN;
+        try {
+          return this.timePart(path, t, tz);
+        } catch (err) {
+          throw new PineRuntimeError((err as Error).message, line);
+        }
+      }
+      case "runtime.error": {
+        // The declaration pass runs on a synthetic all-na bar, so a guard such
+        // as `if na(src) runtime.error(…)` would fire on data that is not real.
+        const msg = S(e.args[0]?.value, "");
+        if (this.declaring) return NaN;
+        throw new PineRuntimeError(`the script stopped with its own error: ${msg}`, line);
+      }
 
       // ── ta: window functions (slice history → engine/ta.ts) ──
       case "ta.sma": case "ta.wma": case "ta.hma": case "ta.highest": case "ta.lowest":
@@ -2062,6 +2149,19 @@ export class PineInterpreter {
 
       // ── strategy ──
       case "strategy.entry": return this.strategyEntry(e);
+      case "strategy.risk.allow_entry_in": {
+        // Pine: entries in the disallowed direction only close the opposite
+        // position. The broker here is long-only (short entries already only
+        // close longs), so allow_entry_in(long) changes nothing and
+        // allow_entry_in(short) means no long position is ever opened.
+        const v = S(e.args[0]?.value, "all");
+        this.allowEntry = v === "long" || v === "short" ? v : "all";
+        if (this.allowEntry === "short") {
+          this.compatibilityWarning(line,
+            "strategy.risk.allow_entry_in(strategy.direction.short): strategies here are long-only, so no position will open");
+        }
+        return NaN;
+      }
       case "strategy.close": case "strategy.close_all": {
         const [id] = this.args(e, ["id"]);
         this.requireBroker(line).queueClose(S(id, "close") || "close");
@@ -2252,7 +2352,7 @@ export class PineInterpreter {
           );
           return NaN;
         }
-        throw new PineRuntimeError(`unknown function '${path}'`, line);
+        throw new PineRuntimeError(unknownFunction(path), line);
     }
   }
 
@@ -2421,6 +2521,51 @@ export class PineInterpreter {
     }
   }
 
+  /** One calendar field of UNIX ms `t` in timezone `tz` (Pine numbering for dayofweek). */
+  private timePart(name: string, t: number, tz: string): number {
+    const lt = localTime(t, resolveZone(tz));
+    switch (name) {
+      case "year": return lt.year;
+      case "month": return lt.month;
+      case "dayofmonth": return lt.day;
+      case "dayofweek": return lt.dayOfWeek;
+      case "hour": return lt.hour;
+      case "minute": return lt.minute;
+      default: return lt.second;
+    }
+  }
+
+  /**
+   * timestamp(dateString) | timestamp(year, month, day, hour?, minute?, second?)
+   * | timestamp(timezone, year, month, day, hour?, minute?, second?).
+   * The numeric forms read the wall clock in the exchange timezone unless a
+   * timezone is given; the date-string form defaults to GMT+0 (Pine reference).
+   */
+  private timestampCall(e: Extract<Expr, { k: "call" }>): PineValue {
+    const line = e.line;
+    const named = new Map(e.args.filter((a) => a.name).map((a) => [a.name!, a.value] as const));
+    const positional = e.args.filter((a) => !a.name).map((a) => this.evalExpr(a.value));
+    try {
+      if (named.has("dateString") || (positional.length === 1 && typeof positional[0] === "string")) {
+        const raw = named.has("dateString") ? toStr(this.evalExpr(named.get("dateString")!)) : (positional[0] as string);
+        return parseDateString(raw);
+      }
+      let tz = this.exchangeTz;
+      if (named.has("timezone")) tz = toStr(this.evalExpr(named.get("timezone")!));
+      else if (typeof positional[0] === "string") tz = positional.shift() as string;
+      const fields = ["year", "month", "day", "hour", "minute", "second"].map((n, k) => {
+        const v = named.has(n) ? this.evalExpr(named.get(n)!) : positional[k];
+        return v === undefined ? (k < 3 ? NaN : 0) : this.num(v, line);
+      });
+      if (fields.some((v) => !Number.isFinite(v))) return NaN;
+      const [y, mo, d, h, mi, sec] = fields.map(Math.trunc) as [number, number, number, number, number, number];
+      return zonedToUtc(resolveZone(tz), y, mo, d, h, mi, sec);
+    } catch (err) {
+      if (err instanceof PineRuntimeError) throw err;
+      throw new PineRuntimeError((err as Error).message, line);
+    }
+  }
+
   /** The symbol's tick: the strategy broker's, else RunOptions.tickSize, else na. */
   private mintick(): number {
     return this.broker?.opts.tickSize ?? this.tickSize;
@@ -2551,7 +2696,7 @@ export class PineInterpreter {
         if (prior.length === 0) return NaN;
         return (prior.filter((v) => v <= cur).length / prior.length) * 100;
       }
-      default: throw new PineRuntimeError(`unknown function '${path}'`, line);
+      default: throw new PineRuntimeError(unknownFunction(path), line);
     }
   }
 
@@ -2592,6 +2737,8 @@ export class PineInterpreter {
       if (broker.positionQty > 0) broker.queueClose("short signal");
       return NaN;
     }
+    // allow_entry_in(short): a long entry may only close a short, and there are none.
+    if (this.allowEntry === "short") return NaN;
     if (this.inRange) broker.queueEntry(toStr(this.argVal(id, "Long")) || "Long");
     return NaN;
   }
@@ -3198,6 +3345,14 @@ function mixColors(a: string | null, b: string | null, t: number): string | null
 
 /** Pine's documented default for `str.tostring(value)` without a format. */
 const PINE_DEFAULT_NUMBER_FORMAT = "#.##########";
+
+/**
+ * Plain-English error for a call this engine does not implement. Names the
+ * function; the line is attached by PineRuntimeError.
+ */
+function unknownFunction(path: string): string {
+  return `unknown function '${path}': it is not a built-in this engine supports, and the script does not declare it`;
+}
 
 /**
  * Deep copy of a call site's internal state (small objects and class
