@@ -275,6 +275,29 @@ test("Trading Scene MCP server", async (t) => {
     assert.deepEqual([now.pine.length, now.native.length], [1, 1], "both the AI's study and the human's edit remain");
   });
 
+  await t.test("reloading the chart to see a change keeps it undoable (an unchanged write-back keeps the version)", async () => {
+    // A pane the chart has already used: both halves have been written once.
+    assert.equal((await call(ada.cookie, "PUT", "/api/chart-state/panes/p6", { pine: [], native: [], baseVersion: 0 })).statusCode, 200);
+    const applied = (await tool(edit, "study_apply", { pane: "p6", base_version: 1,
+      operations: [{ op: "add", script_id: scriptId }] })).structuredContent as { version: number; change_set_id: string };
+    assert.equal(applied.version, 2);
+    // What the browser does on every load: write back both halves exactly as read.
+    const stored = (await call(ada.cookie, "GET", "/api/chart-state/panes/p6")).json() as
+      { version: number; pine: unknown[]; native: unknown[] };
+    for (const half of [{ native: stored.native }, { pine: stored.pine }, { pine: stored.pine, native: stored.native }]) {
+      const echo = await call(ada.cookie, "PUT", "/api/chart-state/panes/p6", { ...half, baseVersion: 2 });
+      assert.equal(echo.statusCode, 200, echo.body);
+      assert.equal(echo.json().version, 2, "nothing changed, so the version stays");
+    }
+    // A real change still moves it, and a stale base is still refused.
+    assert.equal((await call(ada.cookie, "PUT", "/api/chart-state/panes/p6", { native: [{ key: "nat_x", defId: "rsi", params: {}, visible: true, styles: {} }],
+      baseVersion: 1 })).statusCode, 409);
+    const undone = await tool(edit, "change_undo", { change_set_id: applied.change_set_id });
+    assert.equal(undone.structuredContent?.restored, true, JSON.stringify(undone));
+    const after = (await call(ada.cookie, "GET", "/api/chart-state/panes/p6")).json() as { version: number; pine: unknown[] };
+    assert.deepEqual([after.version, after.pine.length], [3, 0]);
+  });
+
   await t.test("script_save undo restores the previous source only if unchanged since", async () => {
     const second = "//@version=5\nindicator(\"EMA 50\", overlay=true)\nplot(ta.ema(close, 50))";
     const r = (await tool(edit, "script_save", { name: "my ema 34", source: second })).structuredContent as
