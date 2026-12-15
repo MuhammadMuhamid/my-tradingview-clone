@@ -10,7 +10,7 @@
  * worker thread (`../../pine/runInWorker`): its own heap, a hard wall clock
  * enforced by terminating the thread, and a fixed number of concurrent runs.
  */
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as scripts from "../../repositories/pineScripts";
 import * as candleRepo from "../../repositories/candles";
 import * as symbolRepo from "../../repositories/symbols";
@@ -23,14 +23,23 @@ import type { BrokerOptions } from "../../engine/broker";
 import {
   DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
 } from "./backtests";
-import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
-import { parseResolution } from "../../data/resolution";
+import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
+import { parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { ensureResolvedCoverage, readResolvedCandles, sourceInterval } from "../../data/resolvedCandles";
 import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
 import { completedAtOrBefore } from "../../pine/horizon";
 import { paramsProblem, runSettingsProblem } from "../backtestRequest";
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import { authorizeMutation } from "../../security/aiTokens";
+import type { CanonicalInstrument } from "../../market/model";
+import { providerRegistry } from "../../market/providers";
+import type { ProviderRegistry } from "../../market/registry";
+import { ProviderUnavailableError } from "../../market/retry";
+import type { PineMeta } from "../../pine/interpreter";
+import {
+  canonicalCandleSource, providerResolutionPlan, readCanonicalBars, resolveCanonical,
+  type ProviderResolutionPlan, type ResolvedCanonical,
+} from "./marketCatalog";
 
 /** Bars of history loaded before the requested start so indicators settle. */
 const WARMUP_BARS = 1500;
@@ -101,7 +110,44 @@ async function compileOffThread(
 const MAX_COMPILES_PER_ACCOUNT = 2;
 const compilesInFlight = new Map<string, number>();
 
+/**
+ * PINE-MKT: what a `strategy()` script on a non-Binance chart is told.
+ *
+ * Strategy tests fill against Binance Spot's tick size and fee model (the
+ * broker reads `symbolRepo` filters), and no other market has those here, so
+ * the run is refused in plain words rather than given invented semantics.
+ * Indicators need no broker and run on every chart.
+ */
+export const STRATEGY_BINANCE_SPOT_ONLY = "Strategy tests run on Binance Spot pairs; indicators work on this chart.";
+
+/** `instrument:v1:BINANCE:spot:BTC:USDT:…` → `BTCUSDT`, the Binance Spot store's own ticker. */
+export function binanceSpotTicker(canonicalId: string): string | null {
+  const match = /^instrument:v1:BINANCE:spot:([A-Z0-9]+):([A-Z0-9]+):/i.exec(canonicalId);
+  return match ? `${match[1]}${match[2]}`.toUpperCase() : null;
+}
+
+/**
+ * What `syminfo.ticker` / `syminfo.tickerid` read on a canonical chart, and
+ * what `request.security` compares a symbol against (`sameSymbol`): the
+ * venue-qualified ticker, so `COINBASE:BTCUSD` and a bare `BTCUSD` are the
+ * chart's own while `BINANCE:BTCUSD` is another market and stays refused.
+ */
+export function pineChartSymbol(instrument: CanonicalInstrument): string {
+  const { venueId, instrumentType, baseAsset, quoteAsset } = instrument.identity;
+  const single = instrumentType === "stock" || instrumentType === "etf" || instrumentType === "index";
+  return `${venueId}:${single ? baseAsset : `${baseAsset}${quoteAsset}`}`.toUpperCase();
+}
+
 export async function pineRoutes(app: FastifyInstance): Promise<void> {
+  return registerPineRoutes(app, providerRegistry);
+}
+
+/** The routes over a given market registry: tests hand it fixture providers. */
+export function pineRoutesFor(registry: ProviderRegistry): (app: FastifyInstance) => Promise<void> {
+  return (app) => registerPineRoutes(app, registry);
+}
+
+async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegistry): Promise<void> {
   app.get("/api/pine", async (req) => scripts.listScripts(userIdOf(req)));
 
   app.get("/api/pine/:id", async (req, reply) => {
@@ -234,11 +280,22 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     }
     if (source.length > MAX_SOURCE_BYTES) return reply.code(400).send({ error: TOO_LARGE });
     const timeframe = body.timeframe ?? "";
-    let symbol: string;
-    try {
-      symbol = assertSymbol(body.symbol ?? "");
-    } catch {
-      return reply.code(400).send({ error: "invalid symbol" });
+    /*
+     * PINE-MKT: the chart sends the instrument it shows. A Binance Spot pair
+     * (its ticker, or its canonical id reduced to that ticker) runs on the
+     * Binance Spot candle store exactly as before; any other canonical id runs
+     * on the bars the chart itself draws (`runOnCanonical`).
+     */
+    const requested = typeof body.symbol === "string" ? body.symbol.trim() : "";
+    const canonicalId = /^instrument:v1:/i.test(requested) && binanceSpotTicker(requested) === null
+      ? requested : null;
+    let symbol = "";
+    if (canonicalId === null) {
+      try {
+        symbol = assertSymbol(binanceSpotTicker(requested) ?? body.symbol ?? "");
+      } catch {
+        return reply.code(400).send({ error: "invalid symbol" });
+      }
     }
     /*
      * A script runs on the resolution the CHART is on, derived or not.
@@ -265,6 +322,9 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
         error: `range is too large: ${Math.round(requestedBars).toLocaleString()} bars ` +
           `exceeds the ${MAX_RUN_BARS.toLocaleString()} limit for one run`,
       });
+    }
+    if (canonicalId !== null) {
+      return runOnCanonical(req, reply, registry, { source, canonicalId, plan, startMs, endMs, params: body.params });
     }
 
     /*
@@ -372,72 +432,206 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
         };
       }
 
-      /*
-       * W2D-01: a caller that has gone does not keep its place in the pool.
-       *
-       * The chart cancels the run it superseded whenever it switches symbol or
-       * interval. The response's `close` before it has finished writing is the
-       * connection going away — the browser's abort, carried through the Next
-       * proxy — and the worker pool then drops the run (queued) or terminates
-       * its thread (running), so the run the chart is waiting for is not queued
-       * behind work nobody will read.
-       */
-      const gone = new AbortController();
-      const onClose = (): void => { if (!reply.raw.writableFinished) gone.abort(); };
-      reply.raw.once("close", onClose);
-
-      let outcome;
-      try {
-        outcome = await runPineInWorker({
-          source,
-          bars,
-          startIdx,
-          endIdx: bars.length - 1,
-          params: body.params,
-          broker: brokerOptions,
-          htf,
-          // A chart request has a user waiting on it. It no longer blocks
-          // anything else either, because it runs off this thread — but it is
-          // still bounded, and the thread is terminated if it overruns.
-          timeBudgetMs: EDITOR_TIME_BUDGET_MS,
-        }, gone.signal);
-      } catch (err) {
-        if (err instanceof PineBusyError) {
-          return reply.code(503).send({ error: err.message });
-        }
-        throw err;
-      } finally {
-        reply.raw.off("close", onClose);
-      }
-
-      if (outcome.kind === "aborted") {
-        // Nobody is reading this. 499 is the conventional "client closed" code
-        // for the access log; the socket is already gone.
-        return reply.code(499).send({ error: "the run was cancelled by the client" });
-      }
-      if (outcome.kind === "ok") return { ok: true, errors: [], ...outcome.run };
-      if (outcome.kind === "script-error") {
-        return { ok: false, errors: outcome.errors, meta: compiled.meta };
-      }
-      if (outcome.kind === "timeout") {
-        return {
-          ok: false,
-          meta: compiled.meta,
-          errors: [{
-            line: 1, col: 1,
-            message: `the script did not finish within ${Math.round(outcome.budgetMs / 1000)}s and was stopped`,
-          }],
-        };
-      }
-      return {
-        ok: false,
-        meta: compiled.meta,
-        errors: [{ line: 1, col: 1, message: outcome.message }],
-      };
+      return await executeRun(reply, compiled.meta, {
+        source, bars, startIdx, params: body.params, broker: brokerOptions, htf,
+      });
     } finally {
       admitted.release();
     }
   });
+}
+
+/**
+ * Run a compiled script on loaded bars in the worker pool and answer the chart.
+ * Shared by the Binance Spot path and the canonical path, so a run reads the
+ * same whichever store its bars came from.
+ */
+async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
+  source: string; bars: Bars; startIdx: number; params?: Record<string, number | string | boolean>;
+  broker: BrokerOptions | null; htf: Record<string, Bars>;
+}): Promise<unknown> {
+  const { source, bars, startIdx, htf } = run;
+  /*
+   * W2D-01: a caller that has gone does not keep its place in the pool.
+   *
+   * The chart cancels the run it superseded whenever it switches symbol or
+   * interval. The response's `close` before it has finished writing is the
+   * connection going away — the browser's abort, carried through the Next
+   * proxy — and the worker pool then drops the run (queued) or terminates
+   * its thread (running), so the run the chart is waiting for is not queued
+   * behind work nobody will read.
+   */
+  const gone = new AbortController();
+  const onClose = (): void => { if (!reply.raw.writableFinished) gone.abort(); };
+  reply.raw.once("close", onClose);
+
+  let outcome;
+  try {
+    outcome = await runPineInWorker({
+      source,
+      bars,
+      startIdx,
+      endIdx: bars.length - 1,
+      params: run.params,
+      broker: run.broker,
+      htf,
+      // A chart request has a user waiting on it. It no longer blocks
+      // anything else either, because it runs off this thread — but it is
+      // still bounded, and the thread is terminated if it overruns.
+      timeBudgetMs: EDITOR_TIME_BUDGET_MS,
+    }, gone.signal);
+  } catch (err) {
+    if (err instanceof PineBusyError) {
+      return reply.code(503).send({ error: err.message });
+    }
+    throw err;
+  } finally {
+    reply.raw.off("close", onClose);
+  }
+
+  if (outcome.kind === "aborted") {
+    // Nobody is reading this. 499 is the conventional "client closed" code
+    // for the access log; the socket is already gone.
+    return reply.code(499).send({ error: "the run was cancelled by the client" });
+  }
+  if (outcome.kind === "ok") return { ok: true, errors: [], ...outcome.run };
+  if (outcome.kind === "script-error") {
+    return { ok: false, errors: outcome.errors, meta };
+  }
+  if (outcome.kind === "timeout") {
+    return {
+      ok: false,
+      meta,
+      errors: [{
+        line: 1, col: 1,
+        message: `the script did not finish within ${Math.round(outcome.budgetMs / 1000)}s and was stopped`,
+      }],
+    };
+  }
+  return {
+    ok: false,
+    meta,
+    errors: [{ line: 1, col: 1, message: outcome.message }],
+  };
+}
+
+/** A market that cannot be read here, said as the registry says it (X-08), never as a 5xx fault. */
+function marketDataFailure(reply: FastifyReply, err: unknown): FastifyReply {
+  if (err instanceof ProviderUnavailableError) {
+    return reply.code(422).send({ code: "market_unavailable", error: err.reason,
+      unavailable: { kind: err.kind, reason: err.reason } });
+  }
+  const message = err instanceof Error && err.message ? err.message.slice(0, 200) : "provider unavailable";
+  return reply.code(502).send({ error: `market data unavailable: ${message}` });
+}
+
+/**
+ * PINE-MKT: an INDICATOR on any chart the platform can draw.
+ *
+ * Bars come from `readCanonicalBars` — the function behind
+ * `GET /api/market/v1/candles/:canonicalId` — at the chart's resolution, with
+ * the chart's semantics (regular session, raw prices for stocks), so the study
+ * is computed from the bars under it. The Binance path's rules hold here too:
+ * warm-up before the start, completed bars only up to the end (no lookahead),
+ * the account's source-bar ceiling and the shared history admission.
+ * `request.security` reads the same instrument at a higher timeframe through
+ * the same function; another symbol is refused by the interpreter as before.
+ */
+async function runOnCanonical(
+  req: FastifyRequest, reply: FastifyReply, registry: ProviderRegistry,
+  run: { source: string; canonicalId: string; plan: ResolutionPlan; startMs: number; endMs: number;
+    params?: Record<string, number | string | boolean> },
+): Promise<unknown> {
+  const { source, canonicalId, plan, startMs, endMs } = run;
+  const stepMs = plan.ms;
+  // Compile first so syntax errors never trigger a data fetch.
+  const compiled = await compileOffThread(reply, source, run.params);
+  if (!compiled) return reply;
+  if (compiled.errors.length > 0) {
+    return { ok: false, errors: compiled.errors, meta: compiled.meta };
+  }
+  if (compiled.meta.kind === "strategy") {
+    return reply.code(422).send({ code: "pine_strategy_binance_spot_only", error: STRATEGY_BINANCE_SPOT_ONLY });
+  }
+
+  let mapping: ResolvedCanonical | null;
+  try {
+    mapping = await resolveCanonical(registry, canonicalId);
+  } catch (err) {
+    return marketDataFailure(reply, err);
+  }
+  if (!mapping) return reply.code(404).send({ error: "this instrument is not available" });
+  const found = mapping;
+  const provider = registry.get(found.providerId)!;
+  const chartPlan = providerResolutionPlan(plan.id, provider.candles.resolutions);
+  if (!chartPlan) {
+    return reply.code(422).send({ error: `${provider.label} cannot serve ${plan.id} bars exactly` });
+  }
+  // The chart's own equity semantics (`lib/api.ts` asks for session=regular&adjustment=raw).
+  const equity = found.instrument.equity
+    ? { adjustment: "raw" as const, session: "regular" as const, feed: "iex" } : undefined;
+  const warmupFrom = startMs - WARMUP_BARS * stepMs;
+  const maximumBars = provider.candles.pagination.maximumBars;
+  /** One feed's read: its source bars, from the warm-up or the provider's own oldest bar. */
+  const feedOf = (feedPlan: ProviderResolutionPlan) => {
+    const { sessionFold, source: native } = canonicalCandleSource(provider, found.instrument, feedPlan, equity?.session);
+    const sourceMs = INTERVAL_MS[native];
+    const from = maximumBars === undefined ? warmupFrom : Math.max(warmupFrom, endMs - (maximumBars - 1) * sourceMs);
+    return { plan: feedPlan, sessionFold, native, from, sourceBars: Math.floor((endMs - from) / sourceMs) + 1 };
+  };
+  const read = async (feed: ReturnType<typeof feedOf>) => completedAtOrBefore((await readCanonicalBars(registry, {
+    canonicalId, mapping: found, plan: feed.plan, sessionFold: feed.sessionFold, source: feed.native,
+    startMs: feed.from, requestedStartMs: warmupFrom, endMs, equity,
+  })).rows, endMs);
+
+  const chart = feedOf(chartPlan);
+  if (!isAdmin(req) && chart.sourceBars > USER_MAX_HISTORY_BARS) {
+    return reply.code(400).send({
+      error: `this run would read about ${chart.sourceBars.toLocaleString("en-US")} ${chart.native} bars ` +
+        `(warm-up included); an account may run a script over at most ` +
+        `${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} ${chart.native} bars at a time. ` +
+        "Shorten the range or choose a coarser resolution.",
+    });
+  }
+  const admitted = admitHistoryRequest(req, reply, chart.sourceBars);
+  if (!admitted.ok) return reply;
+  try {
+    let candles: Candle[];
+    try {
+      candles = await read(chart);
+    } catch (err) {
+      return marketDataFailure(reply, err);
+    }
+    if (candles.length === 0) {
+      return reply.code(404).send({ error: `no ${plan.id} data for this instrument` });
+    }
+    const symbol = pineChartSymbol(found.instrument);
+    const bars: Bars = { ...toBars(candles), symbol };
+    const startIdx = Math.max(0, bars.time.findIndex((t) => t >= startMs));
+
+    const htf: Record<string, Bars> = {};
+    for (const raw of compiled.meta.securityTimeframes) {
+      const tf = normaliseTimeframe(raw);
+      if (!tf || tf === plan.id || INTERVAL_MS[tf] <= stepMs) continue;
+      const htfPlan = providerResolutionPlan(tf, provider.candles.resolutions);
+      if (!htfPlan) continue;
+      const feed = feedOf(htfPlan);
+      if (!isAdmin(req) && feed.sourceBars > USER_MAX_HISTORY_BARS) continue;
+      let rows: Candle[];
+      try {
+        rows = await read(feed);
+      } catch {
+        continue;
+      }
+      if (rows.length > 0) htf[raw] = { ...toBars(rows), symbol };
+    }
+
+    return await executeRun(reply, compiled.meta, {
+      source, bars, startIdx, params: run.params, broker: null, htf,
+    });
+  } finally {
+    admitted.release();
+  }
 }
 
 /**

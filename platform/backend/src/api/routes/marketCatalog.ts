@@ -11,7 +11,7 @@ import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spot
 import {
   assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, needsSessionAnchoredBuckets,
 } from "../../market/usEquities";
-import type { EquityAdjustmentMode, EquitySessionMode } from "../../market/provider";
+import type { EquityAdjustmentMode, EquityBarSet, EquitySessionMode, MarketDataProviderAdapter } from "../../market/provider";
 import { assertTraditionalResearchSemantics, TraditionalMarketSemanticError } from "../../market/traditionalMarkets";
 import { SCREENER_FIELDS, screenerFieldsFor, workstationCategory, type WorkstationCategory } from "../../market/workstation";
 import { isAdmin } from "../../security/requestUser";
@@ -27,9 +27,15 @@ function canonicalVenue(canonicalId: string): string | null {
   return match?.[1] ?? null;
 }
 
-async function resolveCanonical(registry: ProviderRegistry, canonicalId: string): Promise<{
-  providerId: string; providerSymbol: string; instrument: CanonicalInstrument;
-} | null> {
+/** The provider listing a canonical id resolves to. */
+export interface ResolvedCanonical { providerId: string; providerSymbol: string; instrument: CanonicalInstrument }
+
+/**
+ * The supported provider that lists `canonicalId`, or null when none does.
+ * Throws the typed `ProviderUnavailableError` when every source for the venue
+ * is unavailable here, and a plain error for any other provider failure.
+ */
+export async function resolveCanonical(registry: ProviderRegistry, canonicalId: string): Promise<ResolvedCanonical | null> {
   const venue = canonicalVenue(canonicalId);
   if (!venue) return null;
   const failures: string[] = [];
@@ -62,7 +68,7 @@ function compact(rows: readonly Candle[], symbol: string, interval: string, comp
 /** The ECMAScript Date range, in epoch milliseconds either side of 1970. */
 const MAX_EPOCH_MS = 8.64e15;
 
-interface ProviderResolutionPlan extends ResolutionPlan { source: Interval }
+export interface ProviderResolutionPlan extends ResolutionPlan { source: Interval }
 /** Source bars for open-anchored regular-session stock buckets: 15 minutes tile 09:30 exactly. */
 const SESSION_FOLD_SOURCE: Interval = "15m";
 interface CandleCompleteness {
@@ -90,6 +96,68 @@ export function providerResolutionPlan(raw: string, resolutions: readonly Interv
   if (!source) return null;
   return { ...requested, source, factor: requested.ms / INTERVAL_MS[source],
     native: requested.ms === INTERVAL_MS[source] };
+}
+
+/**
+ * Which native bars a canonical read is built from.
+ *
+ * F2: a regular-session stock chart at 1h and above uses buckets anchored to
+ * the 09:30 open (TradingView's RTH convention), built from 15m bars that tile
+ * the session exactly. Alpaca's clock-hour 09:00 bar holds pre-market prints
+ * and is never used for it. The live relay builds the same buckets
+ * (`regularSessionBucket`), so history, live and a reload agree.
+ */
+export function canonicalCandleSource(provider: MarketDataProviderAdapter, instrument: CanonicalInstrument,
+  plan: ProviderResolutionPlan, session: string | undefined): { sessionFold: boolean; source: Interval } {
+  const sessionFold = Boolean(instrument.equity) &&
+    (session ?? provider.equities?.defaultSession) === "regular" && needsSessionAnchoredBuckets(plan.ms) &&
+    provider.candles.resolutions.includes(SESSION_FOLD_SOURCE) && plan.ms % INTERVAL_MS[SESSION_FOLD_SOURCE] === 0;
+  return { sessionFold, source: sessionFold ? SESSION_FOLD_SOURCE : plan.source };
+}
+
+/**
+ * One canonical instrument's bars at `plan`: fetched from `startMs` (equities
+ * through the provider, everything else through the candle cache), folded to
+ * the requested resolution, cut to [requestedStartMs, endMs] and named by
+ * `canonicalId` — exactly what `GET /api/market/v1/candles/:canonicalId`
+ * serves before `limit` slices it.
+ *
+ * PINE-MKT: a Pine study on a non-Binance chart reads its bars through this
+ * same function (`routes/pine.ts`), so it is computed from the bars the chart
+ * draws, not from a second copy that could disagree.
+ */
+export async function readCanonicalBars(registry: ProviderRegistry, input: {
+  canonicalId: string; mapping: ResolvedCanonical; plan: ProviderResolutionPlan;
+  sessionFold: boolean; source: Interval; startMs: number; requestedStartMs: number; endMs: number;
+  /** Required for an equity instrument: the chart's adjustment, session and feed. */
+  equity?: { adjustment: EquityAdjustmentMode; session: EquitySessionMode; feed: string };
+  signal?: AbortSignal;
+}): Promise<{ rows: Candle[]; dataset?: EquityBarSet; cacheOutcome?: string }> {
+  const { canonicalId, mapping, plan, sessionFold, source, startMs, requestedStartMs, endMs, signal } = input;
+  const provider = registry.get(mapping.providerId);
+  if (!provider) throw new Error(`provider is not registered: ${mapping.providerId}`);
+  const inWindow = (row: { openTime: number }) => row.openTime >= requestedStartMs && row.openTime <= endMs;
+  const named = (rows: readonly Candle[]) => rows.filter(inWindow).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
+  if (mapping.instrument.equity) {
+    const equity = input.equity;
+    if (!provider.equities || !equity) throw new Error("equity semantics are unavailable");
+    const dataset = await registry.call(provider.id, (registered) => registered.equities!.fetchCandles({
+      instrument: mapping.instrument, interval: source, startMs, endMs, adjustment: equity.adjustment,
+      session: equity.session, feed: equity.feed, signal,
+    }));
+    const days = sessionFold ? dataset.sessionDays ?? await registry.call(provider.id, (registered) =>
+      registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
+    const folded = sessionFold
+      ? foldRegularSessionBars(dataset.bars, plan.id as Interval, plan.ms, INTERVAL_MS[source], days)
+      : foldBars(dataset.bars, plan);
+    return { rows: named(folded as Candle[]), dataset };
+  }
+  // Through the candle cache (B-08): a warm switch is served from held
+  // closed bars and re-reads only what may have closed since; a cold one
+  // fetches the window's pages together. See `market/candleCache.ts`.
+  const cached = await registry.candles(provider.id, canonicalVenue(canonicalId) ?? provider.id,
+    mapping.providerSymbol, plan.source, startMs, endMs, signal);
+  return { rows: named(foldBars(cached.rows, plan) as Candle[]), cacheOutcome: cached.outcome };
 }
 
 function candleCompleteness(rows: readonly Candle[], startMs: number, endMs: number,
@@ -310,17 +378,8 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       Math.abs(startMs) > MAX_EPOCH_MS || Math.abs(endMs) > MAX_EPOCH_MS) {
       return reply.code(400).send({ error: "from/to must be a valid ascending epoch-millisecond range" });
     }
-    /*
-     * F2: a regular-session stock chart at 1h and above uses buckets anchored
-     * to the 09:30 open (TradingView's RTH convention), built from 15m bars
-     * that tile the session exactly. Alpaca's clock-hour 09:00 bar holds
-     * pre-market prints and is never used for it. The live relay builds the
-     * same buckets (`regularSessionBucket`), so history, live and a reload agree.
-     */
-    const sessionFold = Boolean(mapping.instrument.equity) &&
-      (query.session ?? provider.equities?.defaultSession) === "regular" && needsSessionAnchoredBuckets(plan.ms) &&
-      provider.candles.resolutions.includes(SESSION_FOLD_SOURCE) && plan.ms % INTERVAL_MS[SESSION_FOLD_SOURCE] === 0;
-    const source: Interval = sessionFold ? SESSION_FOLD_SOURCE : plan.source;
+    // F2 (`canonicalCandleSource`): regular-session stock buckets anchored to the 09:30 open.
+    const { sessionFold, source } = canonicalCandleSource(provider, mapping.instrument, plan, query.session);
     const sourceMs = INTERVAL_MS[source];
     const maximumBars = provider.candles.pagination.maximumBars;
     let truncated = false;
@@ -371,15 +430,11 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
           if (error instanceof EquitySemanticError) return reply.code(error.status).send({ error: error.message });
           throw error;
         }
-        const dataset = await registry.call(provider.id, (registered) => registered.equities!.fetchCandles({
-          instrument: mapping.instrument, interval: source, startMs, endMs, adjustment, session,
-          feed: query.feed ?? "iex", signal: controller.signal,
-        }));
-        const days = sessionFold ? dataset.sessionDays ?? await registry.call(provider.id, (registered) =>
-          registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
-        const folded = (sessionFold ? foldRegularSessionBars(dataset.bars, plan.id as Interval, plan.ms, sourceMs, days)
-          : foldBars(dataset.bars, plan)).filter((row) => row.openTime >= requestedStartMs && row.openTime <= endMs);
-        const named = folded.slice(-limit).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
+        const read = await readCanonicalBars(registry, { canonicalId, mapping, plan, sessionFold, source,
+          startMs, requestedStartMs, endMs, equity: { adjustment, session, feed: query.feed ?? "iex" },
+          signal: controller.signal });
+        const dataset = read.dataset!;
+        const named = read.rows.slice(-limit);
         const semantics = { adjustmentMode: dataset.adjustmentMode, sessionMode: dataset.sessionMode,
           phasesIncluded: dataset.phasesIncluded, feed: dataset.feed,
           executionCompatible: dataset.executionCompatible, studies: dataset.studies,
@@ -390,15 +445,11 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
           ? { ...compact(named, canonicalId, requestedInterval), marketData: semantics }
           : { symbol: canonicalId, interval: requestedInterval, bars: named, marketData: semantics };
       }
-      // Through the candle cache (B-08): a warm switch is served from held
-      // closed bars and re-reads only what may have closed since; a cold one
-      // fetches the window's pages together. See `market/candleCache.ts`.
-      const cached = await registry.candles(provider.id, canonicalVenue(canonicalId) ?? provider.id,
-        mapping.providerSymbol, plan.source, startMs, endMs, controller.signal);
-      reply.header("x-candle-cache", cached.outcome);
-      const rows = cached.rows;
-      const folded = foldBars(rows, plan).filter((row) => row.openTime >= requestedStartMs && row.openTime <= endMs);
-      const named = folded.slice(-limit).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
+      // Through the candle cache (B-08), in `readCanonicalBars`.
+      const read = await readCanonicalBars(registry, { canonicalId, mapping, plan, sessionFold, source,
+        startMs, requestedStartMs, endMs, signal: controller.signal });
+      reply.header("x-candle-cache", read.cacheOutcome);
+      const named = read.rows.slice(-limit);
       // Completeness is judged over the window the response can hold: `limit`
       // bars of the requested resolution ending at `to`. A from=0&limit=5
       // request is not "199,995 bars missing" — those bars were never asked for.
