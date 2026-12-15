@@ -720,7 +720,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                           )}
                           {f.state === "needs_attention" && (
                             <span className="block text-ink-muted">
-                              {f.lastIssues.length > 0 && f.lastIssues.every((i) => /newer decision|relisted on Binance/.test(i.message))
+                              {f.lastIssues.length > 0 && f.lastIssues.every((i) => /newer decision|newer review|relisted on Binance/.test(i.message))
                                 ? "This file's research is out of date and cannot be fixed by editing it. Export the assets again in a new batch if they need another review."
                                 : "Fix the file and upload it again."}
                             </span>
@@ -799,6 +799,16 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                           });
                         }}
                         disabled={approving || rejecting} /></ul>
+                      {r.rejectedElsewhere && r.rejectedElsewhere.length > 0 && (
+                        <div className="mb-1 ml-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1 text-[11px] text-ink" role="note">
+                          {r.rejectedElsewhere.map((x, i) => (
+                            <span key={i} className="block">
+                              Earlier research for {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                            </span>
+                          ))}
+                          <span className="block text-ink-muted">That rejection is older than this batch, so it does not block this result. Check this research addresses it.</span>
+                        </div>
+                      )}
                       {r.additionalFields && Object.keys(r.additionalFields).length > 0 && (
                         <dl className="mb-1 ml-2 grid grid-cols-[auto_1fr] gap-x-2 text-[11px]">
                           {(currentDraft.researchFields ?? []).filter((f) => f.key in r.additionalFields!).map((f) => (
@@ -881,11 +891,14 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       {/* ── ⑤ Decision history ──────────────────────────────────────────── */}
       <section id="shariah-step-5" aria-labelledby="shariah-step-5-title">
         <Card>
-          <CardHeader title={<span id="shariah-step-5-title">⑤ Decision history</span>} />
+          <CardHeader title={<span id="shariah-step-5-title">⑤ Decision history (research batches)</span>} />
           <div className="flex flex-col gap-2 px-3 py-3 text-sm">
             <p className="text-xs text-ink-muted">
-              Every approval and rejection, newest first: who decided, when (UTC), which file and which reviewed version of
-              the results. This list cannot be edited or deleted. A published decision also appears under Screened assets.
+              Every approval and rejection made on this page through a research batch, newest first: who decided, when
+              (UTC), which file and which reviewed version of the results. This list cannot be edited or deleted. It does
+              not include decisions published another way (the single-file import or a decision typed by an
+              administrator); every published decision, however it was made, is in that asset&apos;s Published decision
+              history under Screened assets.
             </p>
             <div className="flex flex-wrap gap-1" role="group" aria-label="History scope">
               <Button pressed={!historyAll} className="h-7 px-2 text-xs" onClick={() => setHistoryAll(false)}>

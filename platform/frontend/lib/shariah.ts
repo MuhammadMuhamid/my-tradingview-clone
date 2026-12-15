@@ -1050,7 +1050,11 @@ export interface ShariahBatchDraft {
   policyVersion: string;
   researchFields?: ShariahResearchFieldOption[];
   files: Array<{ fileNo: number; fileId: string; researchCompletedAt: string;
-    results: Array<ShariahImportPreviewResult & { additionalFields?: Record<string, string | null> | null }> }>;
+    results: Array<ShariahImportPreviewResult & {
+      additionalFields?: Record<string, string | null> | null;
+      /** Rejections of this asset in OTHER batches, newest first (an older one does not block; a newer one already refused the file). */
+      rejectedElsewhere?: Array<{ batchId: string; decidedAt: string; decidedBy: string; note: string }>;
+    }> }>;
 }
 
 /** One approval or rejection, from the append-only decision history. */

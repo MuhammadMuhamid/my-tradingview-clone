@@ -425,3 +425,20 @@ test("a file refused because newer decisions exist says it cannot be fixed by ed
   assert.ok(screen.getByText(/cannot be fixed by editing it\. Export the assets again in a new batch/));
   assertAbsent(screen.queryByText("Fix the file and upload it again."), "fix-and-retry advice for out-of-date research");
 });
+
+test("an older rejection of the same asset in another batch is shown to the approver; the history says what it covers", async () => {
+  seed(true);
+  const path = `/api/shariah/research-batches/${BATCH}`;
+  server.routes.set(`GET ${path}`, () => batchDetail(["ready"]));
+  server.routes.set(`GET ${path}/draft`, () => ({
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision: "f".repeat(64),
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z", results: [{
+      assetId: "11", baseAsset: "T000", classification: "REVIEW", reason: "Grounds.", answers: {}, prohibitedCategories: [],
+      evidenceCount: 0, evidence: [], unresolvedUncertainties: [], requiresAcknowledgement: false,
+      rejectedElsewhere: [{ batchId: "SB-2026-12-10-01", decidedAt: "2026-12-10T09:30:00.000Z", decidedBy: "owner@preview.test", note: "Cited a different token." }],
+    }] }],
+  }));
+  await mount();
+  assert.ok(screen.getByText(/Earlier research for T000 was rejected on 2026-12-10 09:30 UTC by owner@preview\.test in SB-2026-12-10-01: "Cited a different token\."/));
+  assert.ok(screen.getByText(/does not include decisions published another way \(the single-file import or a decision typed by an\s+administrator\)/));
+});
