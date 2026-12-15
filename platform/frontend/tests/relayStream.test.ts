@@ -10,7 +10,7 @@ import {
 } from "../lib/marketStream";
 import { subscribeCanonicalMarket, type CanonicalMarketEvent } from "../lib/canonicalMarketStream";
 import {
-  canonicalCandleStreamSupported, heldWindow, mergeLiveBarsInto, spliceRelayBarsInto, type HeldWindow,
+  canonicalCandleStreamSupported, heldWindow, mergeLiveBarsInto, relayPollSuppressed, spliceRelayBarsInto, type HeldWindow,
 } from "../lib/useCandleHistory";
 import type { Candle } from "../lib/types";
 
@@ -209,4 +209,14 @@ test("a snapshot older than the held tail cannot truncate the window", () => {
   const T = Date.UTC(2026, 11, 14, 15, 0);
   const held = heldWindow([bar(T, 1), bar(T + 5 * MIN, 2)], { symbol: AAPL, interval: "5m", bars: 300 }, T + 6 * MIN);
   assert.equal(spliceRelayBarsInto(held, [bar(T, 9)]), held);
+});
+
+test("F3: the REST tail poll keeps running while the relay says recent bars are missing", () => {
+  assert.equal(relayPollSuppressed(status("live", "streaming", "Streaming")), true, "a current relay needs no poll");
+  assert.equal(relayPollSuppressed(status("live", "gap_unfilled", "Streaming, but some recent bars could not be loaded")), false,
+    "live with a hole is not current: poll until the repaired snapshot arrives");
+  assert.equal(relayPollSuppressed(status("market_closed", "session_closed", "Market closed")), true);
+  assert.equal(relayPollSuppressed(status("reconnecting", "backfilling", "Refilling")), false);
+  assert.equal(relayPollSuppressed(null), false);
+  assert.equal(relayBadgeShown(status("live", "gap_unfilled", "x")), true, "the chip says recent bars are missing");
 });

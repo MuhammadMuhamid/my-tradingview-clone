@@ -299,6 +299,20 @@ export function mergeLiveBarsInto(
  * tail-tolerance refusal — the server built the snapshot from REST minutes.
  * Same identity rules as `mergeLiveBarsInto`. Exported for the tests.
  */
+/**
+ * Whether the slow REST tail poll may rest because the relay is current.
+ *
+ * A relay that is live but says recent bars are missing (`gap_unfilled`: its
+ * REST refill after a reconnect failed) is NOT current — it holds back every
+ * bar that spans the hole — so the poll keeps the chart moving until the
+ * relay's repaired snapshot arrives (review F3). Exported for the tests.
+ */
+export function relayPollSuppressed(status: Pick<RelayStatus, "state" | "reasonCode"> | null): boolean {
+  if (!status) return false;
+  if (status.state === "live") return status.reasonCode !== "gap_unfilled";
+  return status.state === "market_closed" || status.state === "needs_connection";
+}
+
 export function spliceRelayBarsInto(held: HeldWindow, bars: readonly Candle[]): HeldWindow {
   if (held.candles.length === 0) return held;
   const own = bars.filter((bar) => datasetKey(bar) === datasetKey(held.dataset));
@@ -356,6 +370,7 @@ export function useCandleHistory(
   /** A relayed (keyed-provider) stream's truthful state, for the chart badge. Keyed by dataset. */
   const [relay, setRelay] = useState<{ key: string; status: RelayStatus } | null>(null);
   const relayStateRef = useRef<RelayStatus["state"] | null>(null);
+  const relayStatusRef = useRef<RelayStatus | null>(null);
   const heldRef = useRef(held);
   heldRef.current = held;
   /*
@@ -481,10 +496,11 @@ export function useCandleHistory(
     const controller = new AbortController();
     const key = datasetKey({ symbol, interval });
     relayStateRef.current = null;
+    relayStatusRef.current = null;
     const refresh = async () => {
       // A live (or closed) relay is already current; polling would only race it.
-      if (relayStateRef.current === "live" || relayStateRef.current === "market_closed" ||
-        relayStateRef.current === "needs_connection") return;
+      // A live relay with recent bars missing is not: the poll fills in (F3).
+      if (relayPollSuppressed(relayStatusRef.current)) return;
       const now = Date.now();
       try {
         const tail = await api.candlesRange(symbol, interval,
@@ -508,6 +524,7 @@ export function useCandleHistory(
         since: datasetKey(heldRef.current.dataset) === key ? tail[tail.length - 1]?.openTime : undefined,
         onRelayStatus: (status) => {
           relayStateRef.current = status.state;
+          relayStatusRef.current = status;
           setRelay({ key, status });
           if (status.state !== "live") setLiveStreamKey(null);
           setStreamWarning(null);

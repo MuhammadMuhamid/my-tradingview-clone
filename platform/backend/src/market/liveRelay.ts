@@ -223,9 +223,12 @@ interface SymbolState {
   /**
    * Minutes from `from` on are not known to be complete (a reconnect's hole, or
    * a join whose REST read failed). `failed`: the last refill failed and is
-   * retried at `retryAt`, with backoff, never in a loop.
+   * retried at `retryAt`, with backoff, never in a loop. `until`: the first
+   * whole minute the stream observed after the hole (a reconnect), or null to
+   * use `streamFrom` (a failed join). A bucket overlapping [from, until) is
+   * never sent until the refill succeeds (review F3).
    */
-  gap: { from: number; failed: boolean; attempts: number; retryAt: number } | null;
+  gap: { from: number; until: number | null; failed: boolean; attempts: number; retryAt: number } | null;
   prepared: Promise<void> | null;
   dirty: Set<number>;
   quote: LiveQuote | null;
@@ -377,7 +380,7 @@ export class LiveRelay {
       if (!ok && this.symbols.get(state.symbol) === state && !state.gap) {
         // No REST minutes: nothing before the stream's first whole minute is sent (it would be a
         // partial bar standing in for history), and the read is retried with backoff.
-        state.gap = { from, failed: true, attempts: 1, retryAt: this.clock.now() + gapRetryDelay(1) };
+        state.gap = { from, until: null, failed: true, attempts: 1, retryAt: this.clock.now() + gapRetryDelay(1) };
       }
     }
     if (!state.listeners.has(listener)) return;
@@ -477,7 +480,7 @@ export class LiveRelay {
         // From the newest minute held, or from an older hole that is still open.
         const from = Math.min(last ?? Infinity, state.gap?.from ?? Infinity);
         state.gap = { from: Number.isFinite(from) ? from : state.coveredFrom ?? this.clock.now(),
-          failed: false, attempts: 0, retryAt: 0 };
+          until: this.nextMinute(), failed: false, attempts: 0, retryAt: 0 };
         void this.refillGap(state);
       }
     }
@@ -635,7 +638,7 @@ export class LiveRelay {
     for (const listener of state.listeners) {
       const buckets = [...new Set(dirty.map((minute) => this.bucketOpen(listener.interval, minute)))];
       for (const bucket of buckets) {
-        const bar = this.covered(state, bucket) ? this.aggregate(state, listener.interval, bucket) : null;
+        const bar = this.covered(state, listener.interval, bucket) ? this.aggregate(state, listener.interval, bucket) : null;
         if (!bar) continue;
         const contiguous = listener.lastBucket === null || bucket <= listener.lastBucket ||
           bucket === listener.lastBucket + INTERVAL_MS[listener.interval];
@@ -695,7 +698,7 @@ export class LiveRelay {
     for (const time of state.minutes.keys()) {
       if (time < first) continue;
       const bucket = this.bucketOpen(interval, time);
-      if (this.covered(state, bucket)) buckets.add(bucket);
+      if (this.covered(state, interval, bucket)) buckets.add(bucket);
     }
     return [...buckets].sort((a, b) => a - b).flatMap((bucket) => {
       const bar = this.aggregate(state, interval, bucket);
@@ -708,10 +711,18 @@ export class LiveRelay {
    * after the REST coverage or the stream's first whole minute. A bucket that starts
    * before both would be a partial bar (a wrong open, a short volume) that a chart
    * would splice over its correct history bar, so it is never sent.
+   *
+   * While a hole is open (a reconnect whose REST refill has not landed, or a
+   * failed join read), a bucket that overlaps it is not known either: it would
+   * be a bar with the outage's trades missing, labelled live. It is held back
+   * until the refill succeeds and the repaired snapshot is sent (review F3).
    */
-  private covered(state: SymbolState, bucket: number): boolean {
-    return (state.coveredFrom !== null && bucket >= state.coveredFrom) ||
+  private covered(state: SymbolState, interval: LiveRelayInterval, bucket: number): boolean {
+    const held = (state.coveredFrom !== null && bucket >= state.coveredFrom) ||
       (state.streamFrom !== null && bucket >= state.streamFrom);
+    if (!held || !state.gap) return held;
+    const holeEnd = state.gap.until ?? state.streamFrom ?? Infinity;
+    return !(bucket < holeEnd && this.bucketEnd(interval, bucket) > state.gap.from);
   }
 
   /** The next whole minute: the first one the stream observes from its start. */
