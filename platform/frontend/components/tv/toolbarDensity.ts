@@ -37,19 +37,19 @@ export interface ToolbarTier {
 export const TOOLBAR_TIERS: Readonly<Record<OverflowControlId, ToolbarTier>> = {
   compare: { row: "hidden sm:flex", menu: "flex sm:hidden" },
   indicators: { row: "hidden min-[680px]:flex", menu: "flex min-[680px]:hidden" },
-  trade: { row: "hidden min-[760px]:flex", menu: "flex min-[760px]:hidden" },
-  chartSettings: { row: "hidden min-[800px]:flex", menu: "flex min-[800px]:hidden" },
-  snapshot: { row: "hidden min-[840px]:flex", menu: "flex min-[840px]:hidden" },
-  layout: { row: "hidden min-[880px]:flex", menu: "flex min-[880px]:hidden" },
-  savedLayouts: { row: "hidden min-[1000px]:flex", menu: "flex min-[1000px]:hidden" },
-  sync: { row: "hidden min-[1000px]:flex", menu: "flex min-[1000px]:hidden" },
-  alert: { row: "hidden min-[1060px]:flex", menu: "flex min-[1060px]:hidden" },
-  replay: { row: "hidden min-[1060px]:flex", menu: "flex min-[1060px]:hidden" },
-  templates: { row: "hidden min-[1120px]:flex", menu: "flex min-[1120px]:hidden" },
-  undo: { row: "hidden min-[1200px]:flex", menu: "flex min-[1200px]:hidden" },
-  redo: { row: "hidden min-[1200px]:flex", menu: "flex min-[1200px]:hidden" },
-  fullscreen: { row: "hidden min-[1240px]:flex", menu: "flex min-[1240px]:hidden" },
-  commandPalette: { row: "hidden min-[1280px]:flex", menu: "flex min-[1280px]:hidden" },
+  trade: { row: "hidden min-[810px]:flex", menu: "flex min-[810px]:hidden" },
+  chartSettings: { row: "hidden min-[850px]:flex", menu: "flex min-[850px]:hidden" },
+  snapshot: { row: "hidden min-[890px]:flex", menu: "flex min-[890px]:hidden" },
+  layout: { row: "hidden min-[930px]:flex", menu: "flex min-[930px]:hidden" },
+  savedLayouts: { row: "hidden min-[1050px]:flex", menu: "flex min-[1050px]:hidden" },
+  sync: { row: "hidden min-[1050px]:flex", menu: "flex min-[1050px]:hidden" },
+  alert: { row: "hidden min-[1110px]:flex", menu: "flex min-[1110px]:hidden" },
+  replay: { row: "hidden min-[1110px]:flex", menu: "flex min-[1110px]:hidden" },
+  templates: { row: "hidden min-[1170px]:flex", menu: "flex min-[1170px]:hidden" },
+  undo: { row: "hidden min-[1250px]:flex", menu: "flex min-[1250px]:hidden" },
+  redo: { row: "hidden min-[1250px]:flex", menu: "flex min-[1250px]:hidden" },
+  fullscreen: { row: "hidden min-[1290px]:flex", menu: "flex min-[1290px]:hidden" },
+  commandPalette: { row: "hidden min-[1330px]:flex", menu: "flex min-[1330px]:hidden" },
 };
 
 /**
@@ -62,9 +62,9 @@ export const TOOLBAR_SEPARATOR_TIERS = {
   /** compare │ interval │ style │ indicators — all on the row from `sm`. */
   context: "hidden sm:inline-block",
   /** indicators │ alert · replay. */
-  beforeAlert: "hidden min-[1060px]:inline-block",
+  beforeAlert: "hidden min-[1110px]:inline-block",
   /** … replay │ undo · redo. */
-  beforeUndo: "hidden min-[1200px]:inline-block",
+  beforeUndo: "hidden min-[1250px]:inline-block",
   /** layout · saved layout · sync │ quick search · settings · fullscreen · snapshot. */
-  beforeUtilities: "hidden min-[880px]:inline-block",
+  beforeUtilities: "hidden min-[930px]:inline-block",
 } as const;

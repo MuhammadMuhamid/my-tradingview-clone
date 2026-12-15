@@ -532,6 +532,7 @@ export function ChartTypeMenu({
               role="radio"
               aria-checked={selected}
               data-tooltip={describe(t)}
+              data-help="Draw the focused chart in this style. The arrow beside these lists every style."
               aria-label={t.group === "transform"
                 ? `${t.label} — a synthetic display transform`
                 : t.label}
@@ -562,6 +563,7 @@ export function ChartTypeMenu({
           data-tooltip={synthetic
             ? `Chart style — ${active.label}. ${SYNTHETIC_DISCLOSURE_HINT}`
             : `Chart style — ${active.label}`}
+          data-help="Every way to draw the price: candles, bars, lines, Heikin Ashi and more. Star a style to keep it on this row."
           aria-label="Chart style"
           aria-haspopup="menu"
           aria-expanded={open}

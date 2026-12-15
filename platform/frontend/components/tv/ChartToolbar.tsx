@@ -29,13 +29,13 @@
  *   [BTCUSDT] [⊕] │ 1m 5m 15m 1h 4h 1D [⌄] │ [style][style][style] [⌄] │
  *   [indicators] │ [alert] [replay] │ [undo] [redo]   … ml-auto …
  *   [layout] [Unnamed ☁] [⌄] [sync*] │ [search] [settings] [fullscreen]
- *   [camera] [⋯] [ Trade ]
+ *   [camera] [⋯] [ Manual order ]
  *
  *   * only with two or more panes — a disabled Sync on a one-pane chart is a
  *     control that teaches "this is broken".
  *
  * Every control is icon-only at every width. The only words on the row are
- * the ticker, the interval chips, the saved layout's name and `Trade`. The
+ * the ticker, the interval chips, the saved layout's name and `Manual order`. The
  * price readout and the bar count are gone from the bar: the price is in the
  * legend already, and the bar count is the History-depth group's tooltip in
  * the secondary strip. The account entry is the 52×38 cell at the top of the
@@ -245,9 +245,9 @@ export interface ChartToolbarProps {
   loadingBest: boolean;
   /**
    * False for a KNOWN ordinary account, which the server refuses the ticket,
-   * automation, the tester's strategy and the optimizer: Trade, Automate,
-   * Strategy and Best config are then not drawn, and the ⋯ row that opens the
-   * secondary strip names only what is left in it ("History depth"). The page
+   * automation, the tester's strategy and the optimizer: Manual order, Automate,
+   * Strategy and Apply best saved settings are then not drawn, and the ⋯ row that
+   * opens the secondary strip names only what is left in it ("Price history"). The page
    * also passes false while the session is still being read. Omitted means
    * shown.
    */
@@ -405,6 +405,7 @@ function WorkspaceActions(props: ClusterProps) {
       {place("commandPalette", "Search tool or function",
         <button {...ctl("commandPalette")} onClick={props.onOpenCommandPalette}
           data-tooltip="Search tool or function"
+          data-help="Type the name of any drawing tool, indicator, chart style or command and run it from the list."
           aria-label="Search tool or function" className={TOOL_ICON_BUTTON}>
           {/*
             R1b-03: a plain magnifier was the blind reviewer's first clue. The
@@ -427,7 +428,8 @@ function WorkspaceActions(props: ClusterProps) {
 
       {place("chartSettings", "Chart settings",
         <button {...ctl("chartSettings")} onClick={props.onOpenChartSettings}
-          data-tooltip="Chart settings — symbol, status, scales, canvas, trading and events"
+          data-tooltip="Chart settings"
+          data-help="Colours, scales, the status line, trading marks and events for the focused chart."
           aria-label="Chart settings" className={TOOL_ICON_BUTTON}>
           {/*
             R1b-03: ours was a narrow POINTY-TOP hexagon at 16×18; the
@@ -450,7 +452,10 @@ function WorkspaceActions(props: ClusterProps) {
           {...ctl("fullscreen")}
           onClick={props.onToggleFullscreen}
           aria-pressed={props.fullscreen}
-          data-tooltip={props.fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen the chart workspace"}
+          data-tooltip={props.fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"}
+          data-help={props.fullscreen
+            ? "Returns the chart workspace to the browser window. Esc does the same."
+            : "Fills the screen with the chart workspace. Press Esc to come back."}
           aria-label={props.fullscreen ? "Exit fullscreen" : "Fullscreen"}
           className={TOOL_ICON_BUTTON}
         >
@@ -554,6 +559,7 @@ function SnapshotMenu({ onSnapshot }: { onSnapshot: (mode: "save" | "copy") => v
         aria-haspopup="menu"
         aria-expanded={open}
         data-tooltip="Chart image"
+        data-help="Download a picture of the focused chart, or copy it to the clipboard."
         aria-label="Chart image" className={TOOL_ICON_BUTTON}>
         {/*
           R1b-03: 21×17, not 18×14 — the reference's camera nearly fills its
@@ -625,7 +631,8 @@ function CompareButton(props: ChartToolbarProps & { className: string }) {
     <button
       {...ctl("compare")}
       onClick={props.onOpenCompare}
-      data-tooltip="Compare this chart with another instrument"
+      data-tooltip="Compare symbol"
+      data-help="Draw another instrument on this chart, so the two can be compared over the same time."
       aria-label="Compare with another instrument"
       className={`${TOOL_ICON_BUTTON} ${props.className}`}
     >
@@ -705,6 +712,7 @@ function FavoriteIndicatorsMenu({ onAdd }: { onAdd: (id: string) => void }) {
     <div ref={boxRef} className="relative flex h-[38px] w-6 shrink-0 items-center">
       <button type="button" aria-label="Favorite indicators" aria-haspopup="menu"
         aria-expanded={open} data-tooltip="Favorite indicators"
+        data-help="Add one of the indicators you starred in the Indicators browser to the focused chart."
         onClick={() => setOpen(!open)}
         className="tvc-control flex h-[38px] w-6 items-center justify-center text-ink">
         <svg width="8" height="6" viewBox="0 0 8 6" fill="none" stroke="currentColor"
@@ -749,6 +757,7 @@ function ContextActions(props: ClusterProps) {
           {...ctl("indicators")}
           onClick={props.onOpenIndicators}
           data-tooltip="Indicators, metrics, and strategies"
+          data-help="Browse and add indicators, metrics and strategies to the focused chart."
           aria-label={props.indicatorCount > 0
             ? `Indicators — ${props.indicatorCount} on the focused chart`
             : "Indicators"}
@@ -797,6 +806,7 @@ function ContextActions(props: ClusterProps) {
           {...ctl("alert")}
           onClick={props.onOpenPriceAlert} disabled={replayBlocksLiveActions}
           data-tooltip={replayActive ? "Exit Replay to create live alerts" : "Create alert"}
+          data-help="Be told when the price, an indicator or a drawing reaches a condition you choose. An alert places no order."
           aria-label="Create alert"
           className={TOOL_LABELLED_BUTTON}
         >
@@ -827,7 +837,8 @@ function ContextActions(props: ClusterProps) {
           onClick={props.onToggleReplayPicker}
           aria-pressed={replayActive || props.replayPickerOpen}
           aria-label="Bar replay"
-          data-tooltip={replayActive ? "Replay is active" : "Bar replay — start from a historical point"}
+          data-tooltip={replayActive ? "Replay is active" : "Bar replay"}
+          data-help="Go back to a point in the past and play the bars forward one at a time. Live actions are paused while it runs."
           className={TOOL_LABELLED_BUTTON}
         >
           {/*
@@ -859,7 +870,8 @@ function EditHistory(props: ClusterProps) {
           onClick={props.onUndo}
           disabled={!props.canUndo}
           aria-label="Undo"
-          data-tooltip="Undo last drawing change"
+          data-tooltip="Undo"
+          data-help="Undo the last change to a drawing on this chart."
           className={TOOL_ICON_BUTTON}
         >
           {/*
@@ -876,7 +888,8 @@ function EditHistory(props: ClusterProps) {
           onClick={props.onRedo}
           disabled={!props.canRedo}
           aria-label="Redo"
-          data-tooltip="Redo last drawing change"
+          data-tooltip="Redo"
+          data-help="Redo the drawing change you just undid."
           className={TOOL_ICON_BUTTON}
         >
           {/* The same box, mirrored about the cell's centre. */}
@@ -904,9 +917,12 @@ function SavedLayoutIdentity(props: ChartToolbarProps & { className: string }) {
 }
 
 /**
- * The Trade pill — the row's last control, as the reference's bar ends in
- * one. The paper / demo / testnet order ticket; nothing here can reach a
+ * The Manual order pill — the row's last control, as the reference's bar ends
+ * in one. The paper / demo / testnet order ticket; nothing here can reach a
  * live exchange.
+ *
+ * WS-01 (§12.1): it said `Trade`, which collided with Trading (the
+ * automations page) and the Bot's trades. The id stays `trade`.
  */
 function TradeButton(props: ChartToolbarProps & { className: string }) {
   if (props.admin === false) return null;
@@ -914,11 +930,12 @@ function TradeButton(props: ChartToolbarProps & { className: string }) {
     <button
       {...ctl("trade")}
       onClick={props.onOpenManual} disabled={props.replayBlocksLiveActions}
-      data-tooltip={props.replayActive ? "Exit Replay to trade" : "Paper / demo / testnet order ticket"}
-      aria-label="Trade"
+      data-tooltip={props.replayActive ? "Exit Replay to place a manual order" : "Manual order"}
+      data-help="Place one order yourself through the Execution Bot, on a test-network or dry-run account. Real-money accounts are not offered here."
+      aria-label="Manual order"
       className={`${TOOL_PILL_OUTLINE} ${props.className}`}
     >
-      Trade
+      Manual order
     </button>
   );
 }
@@ -1023,7 +1040,9 @@ export function ChartToolbar(props: ChartToolbarProps) {
         <button
           {...ctl("symbol")}
           onClick={props.onOpenSearch}
-          data-tooltip={`${symbolLabel} — change symbol (/)`}
+          data-tooltip={`${symbolLabel} — change symbol`}
+          /* WS-01: the tooltip said "(/)", but / opens Indicators (lib/shortcuts.ts); typing letters opens this search. */
+          data-help="Search for another coin or instrument to show on the focused chart. You can also just start typing its name on the chart."
           aria-label={`Change symbol — currently ${symbolLabel}`}
           /*
             ── R1c-04: the ticker is SEMIBOLD, and the pixels say so ─────────
@@ -1118,6 +1137,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
               aria-controls="chart-toolbar-overflow"
               aria-label="More controls"
               data-tooltip="More controls"
+              data-help="Every control that has no room on this row, then price history, your trades on the chart and automation."
               className={TOOL_ICON_BUTTON}
             >
               <Glyph stroke={2.6}><path d="M6.5 14h.01M14 14h.01M21.5 14h.01" /></Glyph>
@@ -1176,8 +1196,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
                     {/* An ordinary account's strip holds the history depth alone:
                         overlays and automation are the administrator's (below). */}
                     {props.admin !== false
-                      ? (moreOpen ? "Hide history, overlays & automation" : "History, overlays & automation")
-                      : (moreOpen ? "Hide history depth" : "History depth")}
+                      ? (moreOpen ? "Hide price history, my trades & automation" : "Price history, my trades & automation")
+                      : (moreOpen ? "Hide price history" : "Price history")}
                   </span>
                 </button>
               </div>
@@ -1190,7 +1210,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
 
       {/*
         ── The secondary tier: history, overlays, automation, strategy, best ──
-        Opened by name from the ⋯ menu — "History, overlays & automation" —
+        Opened by name from the ⋯ menu — "Price history, my trades & automation" —
         never by a breakpoint and never as a side effect of looking for
         something that did not fit. A full-width strip rather than a popover
         because the overlay control inside it opens its own menu downward,
@@ -1215,20 +1235,21 @@ export function ChartToolbar(props: ChartToolbarProps) {
           id="chart-toolbar-more"
           data-toolbar-row="secondary"
           role="group"
-          aria-label={props.admin !== false ? "History, overlays and automation" : "History depth"}
+          aria-label={props.admin !== false ? "Price history, my trades and automation" : "Price history"}
           className="flex min-h-[38px] flex-wrap items-center gap-1 border-t border-border px-1"
         >
-          <div {...ctl("history")} role="group" aria-label="History depth"
+          <div {...ctl("history")} role="group" aria-label="Price history"
             data-tooltip={loaded !== undefined
-              ? `${loaded.toLocaleString()} bars loaded on the focused chart`
-              : undefined}
+              ? `Price history — ${loaded.toLocaleString()} bars loaded on the focused chart`
+              : "Price history"}
+            data-help="How many past bars the chart loads. More bars reach further back and take longer to load."
             className="flex items-center gap-0.5">
             <span className="mr-1 hidden text-[10px] uppercase tracking-wide text-ink-faint sm:inline">
-              History
+              Price history
             </span>
             {HISTORY_OPTIONS.map((h) => (
               <button key={h.label} onClick={() => props.onBars(h.bars)}
-                data-tooltip={`Show up to ${h.bars.toLocaleString()} bars`}
+                data-tooltip={`Load up to ${h.bars.toLocaleString()} bars`}
                 aria-pressed={props.bars === h.bars}
                 className={`tvc-control flex h-[38px] items-center px-2 text-[13px] ${
                   props.bars === h.bars ? "font-semibold text-ink" : "text-ink-muted hover:text-ink"
@@ -1252,7 +1273,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
             <button
               {...ctl("automate")}
               onClick={props.onOpenAutomation} disabled={props.replayBlocksLiveActions}
-              data-tooltip={replayActive ? "Exit Replay to invoke Bot automation" : "Run this strategy server-side and send live orders to your bot"}
+              data-tooltip={replayActive ? "Exit Replay to start an automation" : "Start an automation"}
+              data-help="Opens the automation form for this symbol: a strategy runs on the server and acts on its signals. You review where its signals go before anything is created."
               className={TOOL_BUTTON}>
               <Glyph size={18}><path d="M15.2 2.3L4.7 16.3h8.2l-1.2 9.3 10.5-14h-8.2z" /></Glyph>
               Automate
@@ -1261,7 +1283,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
             <button
               {...ctl("strategy")}
               onClick={props.onOpenStrategy}
-              data-tooltip="Strategy properties for the tester"
+              data-tooltip="Strategy properties"
+              data-help="The strategy's inputs, and the starting capital, order size, commission and slippage the Strategy Tester backtests with."
               className={TOOL_BUTTON}>
               <Glyph size={18}><path d="M3.5 14h4.7l2.3-8.2 4.7 16.3 2.3-8.2h7" /></Glyph>
               Strategy
@@ -1270,7 +1293,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
             <button
               {...ctl("best")}
               onClick={props.onApplyBest} disabled={props.loadingBest || replayActive}
-              data-tooltip={replayActive ? "Exit Replay to apply a full-range optimizer result" : `Apply the local optimizer's best saved config for ${displayTicker(symbol)}`}
+              data-tooltip={replayActive ? "Exit Replay to apply a full-range optimizer result" : "Apply best saved settings"}
+              data-help={`Loads the top-ranked settings the optimizer saved for ${displayTicker(symbol)} into the Strategy Tester, and moves the chart to that result's timeframe. Nothing is traded.`}
               /*
                 A toolbar control, not a call to action: 38px, transparent, the
                 inset chip — `warn` is reserved for a state whose outcome is not
@@ -1280,15 +1304,16 @@ export function ChartToolbar(props: ChartToolbarProps) {
               <svg width="12" height="12" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
                 <path d="M7 1l1.8 3.9 4.2.5-3.1 2.9.8 4.2L7 10.5 3.3 12.5l.8-4.2L1 5.4l4.2-.5L7 1Z" />
               </svg>
-              {props.loadingBest ? "Loading…" : "Best config"}
+              {props.loadingBest ? "Loading…" : "Apply best saved settings"}
             </button>
           </>)}
 
           <button
             type="button"
             onClick={() => onMoreOpen(false)}
-            aria-label={props.admin !== false ? "Hide history, overlays and automation" : "Hide history depth"}
+            aria-label={props.admin !== false ? "Hide price history, my trades and automation" : "Hide price history"}
             data-tooltip="Hide this row"
+            data-help="Closes this row. It opens again from the last row of More controls."
             className={`${TOOL_ICON_BUTTON} ml-auto`}
           >
             <Glyph><path d="M9 9l10 10M19 9L9 19" /></Glyph>

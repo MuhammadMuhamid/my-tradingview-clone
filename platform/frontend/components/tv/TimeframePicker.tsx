@@ -646,6 +646,7 @@ function StripChip(props: {
       onClick={() => props.onPick(props.resolution)}
       aria-pressed={props.armed}
       data-tooltip={describeResolution(props.resolution)}
+      data-help="Show the focused chart in this timeframe: each bar covers this much time."
       aria-label={describeResolution(props.resolution)}
       /*
         R1b-01 / BLIND clue 10: full ink at REST and REGULAR weight at 13px.
@@ -780,6 +781,7 @@ export function TimeframePicker(props: TimeframePickerProps) {
           aria-expanded={open}
           aria-haspopup="menu"
           data-tooltip="All timeframes"
+          data-help="Every timeframe the chart can show. Star one there to keep it on this row, or type your own."
           /*
            * No `aria-pressed`. It used to be set when this button was standing
            * in for the armed chip, so the control announced itself as a toggle

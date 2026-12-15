@@ -56,11 +56,13 @@ export function TradingOverlayMenu({ open, onOpen, value, onChange, data, loadin
     <button ref={buttonRef} onClick={() => onOpen(!open)} aria-expanded={open} aria-haspopup="dialog"
       className={`flex h-11 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors md:h-7 ${
         open ? "text-ink" : "text-ink-muted hover:text-ink"
-      }`} title="Show or hide read-only trading evidence">
+      }`} data-tooltip="Show my trades on chart"
+      data-help="Choose which of your orders, positions and fills are marked on the chart. Display only: nothing here places or changes an order.">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M4 7h10M4 17h16M14 4v6M10 14v6" />
       </svg>
-      Overlays
+      {/* WS-01 (§12.1): it said "Overlays" / "Trading overlays". */}
+      Show my trades on chart
       {/* accent-is-meaning: a count badge. */}
       {data && data.items.length > 0 && <span className="rounded-full bg-accent/15 px-1.5 text-[10px] font-semibold text-accent">{data.items.length}</span>}
     </button>
@@ -89,7 +91,7 @@ export function TradingOverlayMenu({ open, onOpen, value, onChange, data, loadin
       className="tvc-menu absolute right-0 top-full z-50 mt-1 w-[min(19rem,calc(100vw-1rem))]">
       <div className="p-3">
       <div className="flex items-start justify-between gap-3">
-        <div><p className="text-xs font-semibold text-ink">Read-only trading overlays</p>
+        <div><p className="text-xs font-semibold text-ink">Show my trades on chart</p>
           <p className="mt-0.5 text-[11px] leading-4 text-ink-faint">Display preferences only. No chart execution.</p></div>
         {loading && <span role="status" className="text-[11px] text-ink-faint">Loading…</span>}
       </div>
@@ -166,8 +168,10 @@ export function TradingOverlayDetails({ item, onClose }: {
       </dl>
     </details>}
     <div className="mt-2 flex flex-wrap gap-3 border-t border-border pt-2 text-xs">
-      <Link href="/journal" className="inline-flex min-h-11 items-center underline text-ink-muted hover:text-ink">Open Trade Journal</Link>
-      {item.provenance.deploymentId && <Link href="/trading" className="inline-flex min-h-11 items-center underline text-ink-muted hover:text-ink">Open deployment Timeline</Link>}
+      {/* WS-01 (U-03, Flow 6): each link opens the thing it names. */}
+      <Link href="/journal" className="inline-flex min-h-11 items-center underline text-ink-muted hover:text-ink">Open Journal</Link>
+      {item.provenance.deploymentId && <Link href={`/trading?timeline=${encodeURIComponent(item.provenance.deploymentId)}`}
+        className="inline-flex min-h-11 items-center underline text-ink-muted hover:text-ink">Open automation</Link>}
     </div>
   </aside>;
 }

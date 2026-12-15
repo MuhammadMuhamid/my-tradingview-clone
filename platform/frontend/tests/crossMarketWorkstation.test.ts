@@ -66,7 +66,8 @@ test("all alert entry points and order-ticket chrome use cross-market boundaries
   assert.ok((page.match(/alertCapability\(/g) ?? []).length >= 6);
   assert.doesNotMatch(page, /setPriceAlertOpen\(true\)[\s\S]{0,80}isEquityInstrumentId/);
   const side = fs.readFileSync(path.join(ROOT, "components", "tv", "ChartSidePanel.tsx"), "utf8");
-  assert.match(side, /Paper \/ demo \/ testnet order ticket/);
+  // WS-01: the rail button is "Manual order"; its help still says it is sandbox-only.
+  assert.match(side, /test-network or dry-run account\. Real-money accounts are not offered here\./);
 });
 
 // ── IO-A7: an abort is this effect superseding itself ──────────────────────

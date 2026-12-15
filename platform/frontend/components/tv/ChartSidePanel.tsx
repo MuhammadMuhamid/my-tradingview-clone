@@ -14,7 +14,9 @@ import type { MaLine } from "@/lib/movingAverages";
  * a column of panels beside a chart is not a phone layout — it is a desktop
  * layout with the chart squeezed out of it.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { type Resolution } from "@/lib/resolution";
 import { AlertsPanel } from "@/components/tv/AlertsPanel";
@@ -115,6 +117,15 @@ export interface ChartSidePanelProps {
 export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
   /** The rail's Help cell owns its own sheet; nothing above it has to. */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  /*
+   * WS-01 (U-03): "?" means Help everywhere. On every other page it opens the
+   * Manual; here it opened Keyboard shortcuts straight away, so the same glyph
+   * meant two things. It is now a small Help menu whose items are both.
+   */
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpRef = useRef<HTMLDivElement>(null);
+  const helpButtonRef = useRef<HTMLButtonElement>(null);
+  const helpMenuRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const isMobile = useIsMobile();
   const admin = useIsAdmin();
@@ -138,6 +149,27 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
     window.addEventListener("keydown", onEsc, true);
     return () => window.removeEventListener("keydown", onEsc, true);
   }, [moreOpen, isMobile]);
+  /* The Help menu is the top layer while open: outside click and Escape close it. */
+  useEffect(() => {
+    if (!helpOpen) return;
+    menuItems(helpMenuRef.current)[0]?.focus();
+    const onDown = (e: MouseEvent): void => {
+      if (!helpRef.current?.contains(e.target as Node)) setHelpOpen(false);
+    };
+    const onEsc = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setHelpOpen(false);
+      helpButtonRef.current?.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onEsc, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onEsc, true);
+    };
+  }, [helpOpen]);
   const tradingIdentity = canonicalDisplayParts(props.tradingSymbol);
   const canonicalBinanceSpot = tradingIdentity?.venue === "BINANCE" && tradingIdentity.type === "spot";
   /*
@@ -431,8 +463,9 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         onClick={() => props.onPanel((p) => (p === "manual" ? null : "manual"))}
         disabled={props.replayBlocksLiveActions}
         className={railBtn(props.panel === "manual")}
-        data-tooltip={props.replayBlocksLiveActions ? "Exit Replay to trade" : "Paper / demo / testnet order ticket"}
-        aria-label={props.replayBlocksLiveActions ? "Exit Replay to trade" : "Paper / demo / testnet order ticket"}
+        data-tooltip={props.replayBlocksLiveActions ? "Exit Replay to place a manual order" : "Manual order"}
+        data-help="Place one order yourself through the Execution Bot, on a test-network or dry-run account. Real-money accounts are not offered here."
+        aria-label={props.replayBlocksLiveActions ? "Exit Replay to place a manual order" : "Manual order"}
         aria-pressed={props.panel === "manual"}
       >
         <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
@@ -452,17 +485,42 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
       */}
       <div className="mt-auto flex w-full flex-col items-center">
         <div aria-hidden="true" className="mb-1 h-px w-[30px] bg-border-strong" />
-        <button
-          onClick={() => setShortcutsOpen(true)}
-          className={railBtn(false)}
-          data-tooltip="Keyboard shortcuts"
-          aria-label="Keyboard shortcuts"
-        >
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
-            <circle cx="14" cy="14" r="10" />
-            <path d="M11.2 11a3 3 0 1 1 4 2.9v1.7M15 20h.01" />
-          </svg>
-        </button>
+        <div ref={helpRef} className="relative">
+          <button
+            ref={helpButtonRef}
+            onClick={() => setHelpOpen((open) => !open)}
+            className={railBtn(false)}
+            data-tooltip="Help"
+            data-help="Keyboard shortcuts for the chart, and the Trading Scene manual."
+            aria-label="Help"
+            aria-haspopup="menu"
+            aria-expanded={helpOpen}
+          >
+            <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
+              <circle cx="14" cy="14" r="10" />
+              <path d="M11.2 11a3 3 0 1 1 4 2.9v1.7M15 20h.01" />
+            </svg>
+          </button>
+          {helpOpen && (
+            <div ref={helpMenuRef} role="menu" aria-label="Help"
+              onKeyDown={(e) => {
+                if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+                e.preventDefault();
+                moveMenuFocus(menuItems(helpMenuRef.current), document.activeElement, e.key);
+              }}
+              className="tvc-menu absolute bottom-0 right-full z-50 mr-1 w-[220px]">
+              <button role="menuitem" type="button"
+                onClick={() => { setHelpOpen(false); setShortcutsOpen(true); }}
+                className="tvc-menu-row w-full px-3 text-left text-sm text-ink">
+                Keyboard shortcuts
+              </button>
+              <Link role="menuitem" href="/getting-started" onClick={() => setHelpOpen(false)}
+                className="tvc-menu-row w-full px-3 text-left text-sm text-ink">
+                Manual
+              </Link>
+            </div>
+          )}
+        </div>
       </div>
     </div>}
     <ShortcutsSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

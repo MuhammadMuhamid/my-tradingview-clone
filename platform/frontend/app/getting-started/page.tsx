@@ -423,7 +423,7 @@ export default function GettingStarted() {
                 ["Find something", <>The <A href="/screener">Scanner</A> ranks Spot symbols against a fixed multi-timeframe checklist. Symbol search — <C>/</C> on the chart — goes straight to one you already have in mind.</>],
                 ["Look at it", <>The <A href="/chart">Chart</A> workspace: up to sixteen panes, indicators, drawings, Bar Replay.</>],
                 ["Decide what to watch for", <>An <A href="/alerts">alert</A> notifies you. It cannot trade.</>],
-                ["Decide to trade", <>Either by hand, in the chart&rsquo;s <C>Trade</C> ticket, or by deploying a strategy on <A href="/trading">Live trading</A>.</>],
+                ["Decide to trade", <>Either by hand, in the chart&rsquo;s <C>Manual order</C> ticket, or by deploying a strategy on <A href="/trading">Live trading</A>.</>],
                 ["Prove it first", <>A deployment can run in Paper, which simulates the fill instead of sending it.</>],
                 ["Watch it", <>Orders and positions appear in the ticket and as chart overlays. Any order row opens a <C>Timeline</C> of the evidence behind it.</>],
                 ["Account for it", <>The <A href="/journal">Journal</A> accumulates what happened; <A href="/operations">Operations</A> says whether the machinery is healthy.</>],
@@ -465,7 +465,7 @@ export default function GettingStarted() {
                 ["Timeframes", <>Eleven: 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 12h and 1d. Six sit in the strip; the rest are under <C>More timeframes</C>.</>],
                 ["Indicators", <><C>Indicators</C> browses the library and applies a study to the focused chart. Studies are per pane, and an oscillator gets its own sub-pane beneath the price.</>],
                 ["Drawings", <>25 tools — trend lines, rays, horizontals, channels, pitchfork, Fibonacci retracement and extension, shapes, brush, text and callouts, and the measuring tools. Drawings are stored <strong className="text-ink">per symbol</strong>, so every pane showing that instrument shows the same drawings.</>],
-                ["Ranges", <>Shortcuts <C>1D</C>, <C>5D</C>, <C>1M</C>, <C>3M</C>, <C>6M</C>, <C>YTD</C>, <C>1Y</C> and <C>All</C> set the visible span. <C>History depth</C>, under <C>More chart controls</C>, decides how many bars are loaded at all: <C>2K</C>, <C>10K</C>, <C>50K</C> or <C>All</C>.</>],
+                ["Ranges", <>Shortcuts <C>1D</C>, <C>5D</C>, <C>1M</C>, <C>3M</C>, <C>6M</C>, <C>YTD</C>, <C>1Y</C> and <C>All</C> set the visible span. <C>Price history</C>, opened from the last row of <C>More controls</C>, decides how many bars are loaded at all: <C>2K</C>, <C>10K</C>, <C>50K</C> or <C>All</C>.</>],
                 ["Price scale", <>Linear or logarithmic, auto-scale on or off, and a reset. Dragging the scale by hand turns auto-scale off, which is what stops the chart snapping back under you.</>],
                 ["Saved layouts", <>The whole workspace — panes, symbols, timeframes, chart types — saves as a named layout, with <C>Save layout</C> or <C>⌘S</C> / <C>Ctrl+S</C>. Autosave keeps a named layout current, and a failed save is reported rather than swallowed.</>],
                 ["Feed badge", <>Each pane states its own live connection and, when it is not live, why. <C>connecting…</C>, then <C>connected — waiting for data</C> until the first update arrives — only then <C>live</C>, and that word is hidden because it is the normal state. Otherwise <C>not live</C> (replay), <C>reconnecting…</C>, <C>stream refused — trying another host…</C>, <C>live stream unavailable — history still updates</C>, or <C>feed stalled — price is not current</C>. Hover the badge for the full sentence, including which host answered what.</>],
@@ -669,7 +669,7 @@ export default function GettingStarted() {
           {/* ── 9 ── */}
           <Section id="live" title={SECTIONS[8]!.title}>
             <p>
-              Sandbox Spot trading happens in the chart&rsquo;s <C>Trade</C> ticket, headed{" "}
+              Sandbox Spot trading happens in the chart&rsquo;s <C>Manual order</C> ticket, headed{" "}
               <C>Paper / testnet Crypto Spot trading</C>. X3A exposes no production
               activation control; the execution path is:
             </p>
@@ -963,7 +963,7 @@ export default function GettingStarted() {
                   <li>Open <A href="/chart">Chart</A> and press <C>/</C>, or open <A href="/screener">Scanner</A>, expand a row and choose <C>Open Chart</C>.</li>
                   <li>Pick a timeframe, and a layout if you want several timeframes side by side. Leave <C>Symbol</C> sync on so the panes follow one instrument.</li>
                   <li>Add studies from <C>Indicators</C>, and drawings from the tool rail. Drawings are per symbol, so every pane on that coin shows them.</li>
-                  <li>Frame the span with the range shortcuts, and raise <C>History depth</C> if you need more bars than are loaded.</li>
+                  <li>Frame the span with the range shortcuts, and raise <C>Price history</C> if you need more bars than are loaded.</li>
                 </Ol>
               </Panel>
 
@@ -979,7 +979,7 @@ export default function GettingStarted() {
 
               <Panel title="Place a manual Spot trade">
                 <Ol>
-                  <li>On the chart, focus the pane holding the instrument and open <C>Trade</C>.</li>
+                  <li>On the chart, focus the pane holding the instrument and open <C>Manual order</C>.</li>
                   <li>Check the symbol in the ticket&rsquo;s <C>Trading</C> strip and the account in <C>Connected account</C>. That pair is what will be traded.</li>
                   <li>Choose the side, then <C>Market</C> or <C>Limit</C>. A BUY is sized in USDT; a SELL is sized in the coin.</li>
                   <li>Enter the amount, or use a percent button. Read the balances card and any sizing message beneath it.</li>
