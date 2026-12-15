@@ -106,3 +106,21 @@ test("an account with no password or two-factor is told to turn on two-factor fi
   await settle(3);
   assert.equal(posted, false);
 });
+
+test("without the server's folder, the placeholder is explained before the first command that uses it", async () => {
+  me();
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: [] }));
+  server.routes.set("POST /api/auth/ai-connections", () =>
+    ({ connection: CONNECTION, token: TOKEN, connect: { url: "http://127.0.0.1:4000", backendDir: null } }));
+  await open();
+  fireEvent.change(screen.getByLabelText("Your password, to confirm"), { target: { value: "pw" } });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Create connection/ }));
+  await settle(6);
+  const hint = screen.getByTestId("ai-backend-folder-hint");
+  assert.match(hint.textContent ?? "", /replace \/path\/to\/Trading-Scene\/platform\/platform\/backend with your Trading Scene backend folder/);
+  const claude = screen.getByLabelText("Claude Code command");
+  // The hint comes before the Claude Code command (a Claude Code user never scrolls to Codex).
+  assert.ok(hint.compareDocumentPosition(claude) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.match(claude.textContent ?? "", /--prefix "\/path\/to\/Trading-Scene\/platform\/platform\/backend"/);
+});
