@@ -47,7 +47,7 @@ test("AI connection tokens", async (t) => {
   const { config } = await import("../src/config");
   const { buildServer } = await import("../src/api/server");
   const { useEmailTransportForTests } = await import("../src/email/mailer");
-  const { loginLimiter, stepUpLimiter } = await import("../src/security/rateLimit");
+  const { bearerFailureLimiter, loginLimiter, stepUpLimiter } = await import("../src/security/rateLimit");
   const { hashPassword } = await import("../src/security/session");
   const { forgetUser } = await import("../src/security/requestUser");
   const { setRole } = await import("../src/scripts/setRole");
@@ -80,6 +80,7 @@ test("AI connection tokens", async (t) => {
   };
   const call = (cookie: string | null, method: string, url: string, payload?: object, headers: Record<string, string> = {}) => {
     loginLimiter.reset("127.0.0.1");
+    bearerFailureLimiter.reset("127.0.0.1");
     return app.inject({ method: method as "POST", url, headers: { ...(cookie ? { cookie } : {}), ...headers },
       ...(payload ? { payload } : {}) });
   };
@@ -100,8 +101,8 @@ test("AI connection tokens", async (t) => {
     const res = await call(cookie, "POST", "/api/auth/ai-connections",
       { name: `Claude Code ${access}`, access, credential: { password } });
     assert.equal(res.statusCode, 201, res.body);
-    const body = res.json() as { token: string; connection: { id: string; scopes: string[] } };
-    return { token: body.token, id: body.connection.id, scopes: body.connection.scopes };
+    const body = res.json() as { token: string; connection: { id: string; scopes: string[] }; connect: { backendDir: string | null } };
+    return { token: body.token, id: body.connection.id, scopes: body.connection.scopes, backendDir: body.connect.backendDir };
   };
 
   const boss = await signupAs("boss@example.com");
@@ -117,8 +118,9 @@ test("AI connection tokens", async (t) => {
     { pine: [{ key: "ind_bob", scriptId: bobScript.id, name: "Bob secret", source: "x", params: {}, visible: true }], baseVersion: 0 });
   assert.equal(bobPane.statusCode, 200, bobPane.body);
 
-  let adaLook!: { token: string; id: string; scopes: string[] };
-  let adaEdit!: { token: string; id: string; scopes: string[] };
+  type Made = Awaited<ReturnType<typeof createToken>>;
+  let adaLook!: Made;
+  let adaEdit!: Made;
 
   await t.test("creating a token asks for the password, returns it once, stores only its hash", async () => {
     stepUpLimiter.reset(ada.id);
@@ -135,6 +137,7 @@ test("AI connection tokens", async (t) => {
 
     adaLook = await createToken(ada.cookie, ada.id, "look");
     assert.match(adaLook.token, TOKEN);
+    assert.equal(adaLook.backendDir, null, "an ordinary account is never shown the server's folder (F5)");
     assert.deepEqual(adaLook.scopes, ["market:read", "workspace:read", "scripts:read"]);
 
     const { rows } = await query<Record<string, unknown>>("SELECT * FROM ai_tokens WHERE id = $1", [adaLook.id]);
@@ -244,6 +247,7 @@ test("AI connection tokens", async (t) => {
 
   await t.test("the owner administrator's token reaches no admin, money, Shariah, member or security route", async () => {
     const owner = await createToken(bossCookie, boss.id, "edit");
+    assert.equal(owner.backendDir, process.cwd(), "the administrator gets the exact command folder");
     const me = (await bearer(owner.token, "GET", "/api/auth/ai-connections/current")).json() as { account: { role: string } };
     assert.equal(me.account.role, "admin", "whoami tells the truth about the account");
     for (const [method, url] of ADMIN_ROUTES) {
@@ -304,6 +308,38 @@ test("AI connection tokens", async (t) => {
     assert.equal((await bearer(ended.token, "GET", "/api/layouts")).statusCode, 401, "sign out everywhere ends it");
   });
 
+  await t.test("an account with no password or two-factor must turn on two-factor before making a token (F4)", async () => {
+    const carol = await signupAs("carol@example.com");
+    await query("UPDATE users SET password_hash = NULL WHERE id = $1", [carol.id]);
+    forgetUser(carol.id);
+    stepUpLimiter.reset(carol.id);
+    const res = await call(carol.cookie, "POST", "/api/auth/ai-connections", { name: "Claude Code" });
+    assert.equal(res.statusCode, 403, res.body);
+    const body = res.json() as { code: string; error: string };
+    assert.equal(body.code, "step_up_unavailable");
+    assert.match(body.error, /Turn on two-factor sign-in/);
+    const { rows } = await query<{ n: string }>("SELECT count(*) AS n FROM ai_tokens WHERE user_id = $1", [carol.id]);
+    assert.equal(Number(rows[0]!.n), 0);
+  });
+
+  await t.test("unknown bearer keys from one address are throttled before the lookup (F2)", async () => {
+    const adaCookie = await login("ada@example.com", USER_PASSWORD);
+    const good = await createToken(adaCookie, ada.id, "look");
+    const raw = (token: string) => app.inject({ method: "GET", url: "/api/layouts", headers: { authorization: `Bearer ${token}` } });
+    bearerFailureLimiter.reset("127.0.0.1");
+    try {
+      for (let i = 0; i < 20; i++) assert.equal((await raw(`tsk_${String(i).padStart(43, "Z")}`)).statusCode, 401);
+      const limited = await raw(`tsk_${"Y".repeat(43)}`);
+      assert.equal(limited.statusCode, 429, limited.body);
+      assert.ok(Number(limited.headers["retry-after"]) >= 1);
+      assert.equal((await raw(good.token)).statusCode, 429, "the address waits out its window");
+    } finally {
+      bearerFailureLimiter.reset("127.0.0.1");
+    }
+    assert.equal((await raw(good.token)).statusCode, 200);
+    assert.equal(loginLimiter.blocked("127.0.0.1"), null, "sign-in is not locked out by bearer failures");
+  });
+
   await t.test("browser sessions behave as before", async () => {
     const bobAgain = await login("bob@example.com", USER_PASSWORD);
     assert.equal((await call(bobAgain, "GET", "/api/layouts")).statusCode, 200);
@@ -319,7 +355,16 @@ test("AI connection tokens", async (t) => {
     const { rows } = await query<{ n: string }>(
       `SELECT count(*) AS n FROM ai_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.user_id = $1 AND t.revoked_at IS NULL AND t.expires_at > now() AND t.session_version = u.session_version`, [ada.id]);
-    for (let i = Number(rows[0]!.n); i < 10; i++) await createToken(adaCookie, ada.id, "look");
+    for (let i = Number(rows[0]!.n); i < 8; i++) await createToken(adaCookie, ada.id, "look");
+    // F3: parallel creates queue on the account row; exactly two of four fit.
+    stepUpLimiter.reset(ada.id);
+    const racing = await Promise.all([0, 1, 2, 3].map((i) => app.inject({ method: "POST", url: "/api/auth/ai-connections",
+      headers: { cookie: adaCookie }, payload: { name: `race ${i}`, credential: { password: USER_PASSWORD } } })));
+    assert.deepEqual(racing.map((r) => r.statusCode).sort(), [201, 201, 409, 409], racing.map((r) => r.body).join("\n"));
+    const after = await query<{ n: string }>(
+      `SELECT count(*) AS n FROM ai_tokens t JOIN users u ON u.id = t.user_id
+        WHERE t.user_id = $1 AND t.revoked_at IS NULL AND t.expires_at > now() AND t.session_version = u.session_version`, [ada.id]);
+    assert.equal(Number(after.rows[0]!.n), 10);
     stepUpLimiter.reset(ada.id);
     const res = await call(adaCookie, "POST", "/api/auth/ai-connections", { name: "eleventh", credential: { password: USER_PASSWORD } });
     assert.equal(res.statusCode, 409);

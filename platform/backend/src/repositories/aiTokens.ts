@@ -7,7 +7,7 @@
  * scoped by the owner's id, so one account can never list, rename or revoke
  * another account's connection, even knowing its id.
  */
-import { query } from "../db/pool";
+import { pool, query } from "../db/pool";
 
 export interface AiTokenRow {
   id: string;
@@ -53,21 +53,51 @@ export async function countActiveTokens(userId: string): Promise<number> {
 
 /**
  * A new connection bound to the account's CURRENT session version (read in
- * the same statement). Null when the account does not exist.
+ * the same statement). Null when the account does not exist; `"full"` when it
+ * already has `maxActive` working connections.
+ *
+ * The count and the insert are one transaction behind a lock on the account
+ * row, so parallel creates queue and each sees the ones before it: the cap
+ * cannot be overshot by racing requests (MCP review F3). NO KEY UPDATE does
+ * not block foreign-key checks from other tables' inserts for this account.
  */
 export async function createToken(userId: string, input: {
-  name: string; tokenHash: string; scopes: readonly string[]; ttlMs: number;
-}): Promise<AiTokenRow | null> {
-  const { rows } = await query<DbRow>(
-    `WITH t AS (
-       INSERT INTO ai_tokens (user_id, name, token_hash, scopes, session_version, expires_at)
-       SELECT id, $2, $3, $4::text[], session_version, now() + make_interval(secs => $5::double precision / 1000)
-         FROM users WHERE id = $1
-       RETURNING *)
-     SELECT t.id, t.name, t.scopes, t.created_at, t.last_used_at, t.expires_at,
-            false AS expired, false AS ended FROM t`,
-    [userId, input.name, input.tokenHash, [...input.scopes], input.ttlMs]);
-  return rows[0] ? toRow(rows[0]) : null;
+  name: string; tokenHash: string; scopes: readonly string[]; ttlMs: number; maxActive: number;
+}): Promise<AiTokenRow | null | "full"> {
+  const client = await pool.connect();
+  let discard = false;
+  try {
+    await client.query("BEGIN");
+    const account = await client.query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE", [userId]);
+    if (!account.rows[0]) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const active = await client.query<{ n: string }>(
+      `SELECT count(*) AS n FROM ai_tokens t JOIN users u ON u.id = t.user_id
+        WHERE t.user_id = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
+          AND t.session_version = u.session_version`, [userId]);
+    if (Number(active.rows[0]?.n ?? 0) >= input.maxActive) {
+      await client.query("ROLLBACK");
+      return "full";
+    }
+    const { rows } = await client.query<DbRow>(
+      `WITH t AS (
+         INSERT INTO ai_tokens (user_id, name, token_hash, scopes, session_version, expires_at)
+         SELECT id, $2, $3, $4::text[], session_version, now() + make_interval(secs => $5::double precision / 1000)
+           FROM users WHERE id = $1
+         RETURNING *)
+       SELECT t.id, t.name, t.scopes, t.created_at, t.last_used_at, t.expires_at,
+              false AS expired, false AS ended FROM t`,
+      [userId, input.name, input.tokenHash, [...input.scopes], input.ttlMs]);
+    await client.query("COMMIT");
+    return rows[0] ? toRow(rows[0]) : null;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch { discard = true; }
+    throw error;
+  } finally {
+    client.release(discard);
+  }
 }
 
 export async function renameToken(userId: string, id: string, name: string): Promise<boolean> {

@@ -24,9 +24,9 @@ const TOKEN = `tsk_${"k".repeat(43)}`;
 const CONNECTION = { id: "44444444-4444-4444-8444-444444444444", name: "Claude Code", scopes: ["market:read", "workspace:read", "scripts:read"],
   createdAt: "2026-12-14T00:00:00.000Z", lastUsedAt: null, expiresAt: "2027-03-14T00:00:00.000Z", status: "active" };
 
-function me() {
+function me(user: Record<string, unknown> = USER) {
   server.routes.set("GET /api/auth/me", () => ({
-    authenticated: true, authEnabled: true, user: USER,
+    authenticated: true, authEnabled: true, user,
     providers: { google: false, github: false, signups: true, email: true },
   }));
   server.routes.set("GET /api/auth/login-history", () => ({ logins: [] }));
@@ -87,4 +87,18 @@ test("revoke asks once more, then removes the connection", async () => {
   await settle(5);
   assert.equal(revoked, CONNECTION.id);
   assert.match(document.body.textContent ?? "", /No apps are connected\./);
+});
+
+test("an account with no password or two-factor is told to turn on two-factor first, and cannot create", async () => {
+  me({ ...USER, hasPassword: false, googleLinked: true });
+  let posted = false;
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: [] }));
+  server.routes.set("POST /api/auth/ai-connections", () => { posted = true; return {}; });
+  await open();
+  assert.match(document.body.textContent ?? "", /Turn on two-factor sign-in above first\./);
+  const create = screen.getByRole("button", { name: "Create connection" }) as HTMLButtonElement;
+  assert.equal(create.disabled, true);
+  fireEvent.click(create);
+  await settle(3);
+  assert.equal(posted, false);
 });

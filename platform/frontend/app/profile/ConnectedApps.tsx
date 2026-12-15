@@ -4,8 +4,9 @@
  *
  * Lets the signed-in person connect an AI app on their own computer (Claude
  * Code, Codex) to THEIR account through the local Trading Scene MCP server:
- * create a connection (confirmed with the code or password, as deleting the
- * account is), copy its token once, see the exact commands, and revoke it.
+ * create a connection (confirmed with the authenticator code, or the password
+ * when two-factor is off; an account with neither turns on two-factor first),
+ * copy its token once, see the exact commands, and revoke it.
  *
  * The token lives only in this component's state until "Done" and is never
  * written to storage. The server keeps only its hash.
@@ -104,6 +105,8 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [askWith, setAskWith] = useState<"code" | "password" | "none">(twoFactorEnabled ? "code" : hasPassword ? "password" : "none");
+  // Turning on two-factor in the card above makes this usable without a reload.
+  useEffect(() => { setAskWith(twoFactorEnabled ? "code" : hasPassword ? "password" : "none"); }, [twoFactorEnabled, hasPassword]);
   const [created, setCreated] = useState<AiConnectionCreated | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,7 +120,7 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
   useEffect(() => { void load(); }, [load]);
 
   const ready = name.trim().length > 0 && name.trim().length <= 60
-    && (askWith === "none" || (askWith === "code" ? code.length === 6 : password.length > 0));
+    && (askWith === "code" ? code.length === 6 : askWith === "password" && password.length > 0);
 
   const create = async (withCode = code): Promise<void> => {
     if (busy) return;
@@ -181,6 +184,13 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
               {askWith === "code" && (
                 <OneTimeCodeInput id="ai-code" label="6-digit code from your authenticator app" value={code}
                   onChange={setCode} disabled={busy} onComplete={(c) => { if (name.trim()) void create(c); }} />
+              )}
+              {askWith === "none" && (
+                <p className="text-[13px] text-ink-muted" data-testid="ai-needs-2fa">
+                  This account signs in only through Google or GitHub, so it has no password or code to confirm a new
+                  connection with. Turn on two-factor sign-in above first. A connection key works for 90 days, so it
+                  is only made after a fresh confirmation.
+                </p>
               )}
               {askWith === "password" && (
                 <>

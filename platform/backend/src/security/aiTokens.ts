@@ -30,8 +30,10 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { config } from "../config";
 import { pool, query } from "../db/pool";
 import * as aiTokens from "../repositories/aiTokens";
+import { bearerFailureLimiter, clientKey } from "./rateLimit";
 
 export const AI_SCOPES = ["market:read", "workspace:read", "workspace:write", "scripts:read", "scripts:write"] as const;
 export type AiScope = typeof AI_SCOPES[number];
@@ -137,8 +139,21 @@ export function hasBearer(req: FastifyRequest): boolean {
  */
 export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
   const raw = String(req.headers.authorization).replace(/^bearer\s+/i, "").trim();
-  const token = TOKEN_SHAPE.test(raw) ? await aiTokens.findActiveToken(hashAiToken(raw)) : null;
-  if (!token) return deny(reply, "connection_invalid");
+  if (!TOKEN_SHAPE.test(raw)) return deny(reply, "connection_invalid");
+  // An address that keeps presenting unknown tokens is refused before the
+  // lookup, so guesses stop costing a database round trip (MCP review F2).
+  const ip = clientKey(req.ip, req.headers["x-forwarded-for"], config.trustProxy);
+  const throttled = bearerFailureLimiter.blocked(ip);
+  if (throttled) {
+    reply.header("retry-after", String(throttled.retryAfterSec));
+    return reply.code(429).send({ code: "too_many_failures",
+      error: "Too many requests with a connection key that does not work. Try again shortly." });
+  }
+  const token = await aiTokens.findActiveToken(hashAiToken(raw));
+  if (!token) {
+    bearerFailureLimiter.hit(ip);
+    return deny(reply, "connection_invalid");
+  }
   req.user = { id: token.userId, role: "user", sessionVersion: token.sessionVersion };
   req.aiToken = { tokenId: token.id, name: token.name, scopes: token.scopes, expiresAt: token.expiresAt,
     accountRole: token.role };

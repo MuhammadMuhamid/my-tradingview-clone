@@ -6,46 +6,57 @@
  * token request reaches none of it, because none of it is in `AI_ROUTES`. So a
  * connection can never mint, widen or keep alive another connection.
  *
- * Creating one asks for a fresh credential first, as deleting the account does
- * (OD-6): the authenticator code when two-factor is on, else the password when
- * the account has one. An account that signs in only through Google or GitHub
- * and has neither is confirmed by its session alone, as for deletion. With
- * AUTH_ENABLED=false (local development) every request is already the
- * administrator with no credential at all, so there is nothing to ask for.
+ * Creating one asks for a fresh credential first (the app's step-up, tier
+ * `fresh`): the authenticator code when two-factor is on, else the password.
+ * An account that signs in only through Google or GitHub and has neither must
+ * turn on two-factor first (`step_up_unavailable`): a session alone would let
+ * a stolen cookie mint a 90-day key that outlives that session (MCP review
+ * F4). With AUTH_ENABLED=false (local development) every request is already
+ * the administrator with no credential at all, so there is nothing to ask for.
  *
  * The token is returned once, in the creation response, and never again.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import * as aiTokens from "../../repositories/aiTokens";
 import * as users from "../../repositories/users";
 import { userIdOf } from "../../security/requestUser";
-import { Refusal, hasPassword, resolveStepUp } from "../../security/stepUp";
+import { Refusal, resolveStepUp } from "../../security/stepUp";
 import {
   AI_ACCESS_PRESETS, AI_TOKEN_TTL_MS, MAX_ACTIVE_AI_TOKENS, hashAiToken, newAiToken,
 } from "../../security/aiTokens";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A name the person typed: trimmed, one line, 1–60 characters; null if unusable. */
 /**
  * What the Profile page needs to print exact connection commands: the local
  * API address and, when this backend runs from a source checkout (where
- * `npm run mcp` exists), its folder. Null in a built image.
+ * `npm run mcp` exists), its folder. The folder is a server filesystem path,
+ * so only local development (no sign-in) or the administrator sees it (MCP
+ * review F5); everyone else gets null and the page says which folder to use.
  */
-function connectHints(): { url: string; backendDir: string | null } {
+function connectHints(isAdmin: boolean): { url: string; backendDir: string | null } {
   const dir = process.cwd();
-  return { url: `http://127.0.0.1:${config.port}`, backendDir: existsSync(join(dir, "src", "mcp", "main.ts")) ? dir : null };
+  const mayShow = !config.authEnabled || isAdmin;
+  return { url: `http://127.0.0.1:${config.port}`,
+    backendDir: mayShow && existsSync(join(dir, "src", "mcp", "main.ts")) ? dir : null };
 }
 
+/** A name the person typed: trimmed, one line, 1–60 characters; null if unusable. */
 function cleanName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   // eslint-disable-next-line no-control-regex -- control characters are exactly what is removed
   const name = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   return name.length >= 1 && name.length <= 60 ? name : null;
 }
+
+const NEEDS_TWO_FACTOR = "Connecting an app needs a fresh confirmation, and this account has no password or two-factor "
+  + "to confirm with. Turn on two-factor sign-in above, then create the connection with your authenticator code.";
+
+const tooMany = (reply: FastifyReply): FastifyReply => reply.code(409).send({ code: "too_many_connections",
+  error: `You already have ${MAX_ACTIVE_AI_TOKENS} working connections. Revoke one first.` });
 
 export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
   /** Who this connection acts as and what it may do. Reachable by any valid token, and by a session. */
@@ -78,16 +89,16 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     }
     const account = await users.getUser(id);
     if (!account) return reply.code(401).send({ error: "not authenticated" });
-    if (await aiTokens.countActiveTokens(id) >= MAX_ACTIVE_AI_TOKENS) {
-      return reply.code(409).send({ code: "too_many_connections",
-        error: `You already have ${MAX_ACTIVE_AI_TOKENS} working connections. Revoke one first.` });
-    }
-    if (config.authEnabled && (account.twoFactorEnabled || await hasPassword(account))) {
+    // Checked here too so nobody types a code for a request that cannot
+    // succeed; `createToken` enforces it atomically.
+    if (await aiTokens.countActiveTokens(id) >= MAX_ACTIVE_AI_TOKENS) return tooMany(reply);
+    if (config.authEnabled) {
       try {
         await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
       } catch (error) {
         if (error instanceof Refusal) {
-          return reply.code(error.status).send({ code: error.code, error: error.message, ...error.extra });
+          const message = error.code === "step_up_unavailable" ? NEEDS_TWO_FACTOR : error.message;
+          return reply.code(error.status).send({ code: error.code, error: message, ...error.extra });
         }
         throw error;
       }
@@ -95,10 +106,12 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     const token = newAiToken();
     const created = await aiTokens.createToken(id, {
       name, tokenHash: hashAiToken(token), scopes: AI_ACCESS_PRESETS[access], ttlMs: AI_TOKEN_TTL_MS,
+      maxActive: MAX_ACTIVE_AI_TOKENS,
     });
+    if (created === "full") return tooMany(reply);
     if (!created) return reply.code(401).send({ error: "not authenticated" });
     req.log.info({ userId: id, connectionId: created.id, scopes: created.scopes }, "AI connection created");
-    return reply.code(201).send({ connection: created, token, connect: connectHints() });
+    return reply.code(201).send({ connection: created, token, connect: connectHints(account.role === "admin") });
   });
 
   app.patch("/api/auth/ai-connections/:id", async (req, reply) => {
