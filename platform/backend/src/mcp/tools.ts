@@ -185,7 +185,9 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
           instrument_id: r.canonicalId, symbol: r.symbol, venue: r.venueId, type: r.instrumentType,
           base: r.baseAsset, quote: r.quoteAsset, status: r.status, provider: r.providerId,
         })),
-        unavailable_providers: body.errors,
+        // Provider and id only: a provider's raw error text is not passed to the model (MCP review F6).
+        unavailable_providers: body.errors.map((e) => ({
+          provider: String((e as { providerId?: unknown }).providerId ?? "unknown"), status: "unavailable" })),
       };
     }));
 
@@ -227,6 +229,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
         total: rows.length,
         layouts: rows.slice(0, limit ?? 50).map((l) => ({ layout_id: l.id, name: l.name, symbol: l.symbol,
           timeframe: l.timeframe, updated_at: l.updatedAt, panes: layoutPanes(l.workspace).length || 1 })),
+        untrusted: ["layouts[].name"],
       };
     }));
 
@@ -248,6 +251,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
           updated_at: layout.updatedAt, panes: layoutPanes(layout.workspace) } } : {}),
         pane_studies: panes.slice(0, 16).map(studyView),
         note: "A pane with nothing stored has version 0. Pass a pane's version as base_version to study_apply.",
+        untrusted: ["layout.name", "pane_studies[].studies[].name"],
       };
     }));
   }
