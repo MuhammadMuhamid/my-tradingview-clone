@@ -454,14 +454,20 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
       />
       <div className="space-y-3 p-4">
         <div role="status" data-optimize-progress className="flex flex-wrap items-center gap-3 text-sm">
+          {/*
+            JOURNEYS-A: `finished` counts every ended setting, failed and
+            cancelled included, so a search where nothing could be tested read
+            "Tested 2 of 2 settings · 2 failed" under a full bar. The count and
+            the bar are the settings that actually produced a result.
+          */}
           <span>
-            Tested {progress.finished} of {progress.total} settings
+            Tested {progress.done} of {progress.total} settings
             {progress.failed > 0 ? ` · ${progress.failed} failed` : ""}
             {progress.cancelled > 0 ? ` · ${progress.cancelled} cancelled` : ""}
             {progress.interrupted > 0 ? ` · ${progress.interrupted} interrupted` : ""}
           </span>
           <span aria-hidden="true" className="h-1.5 w-40 overflow-hidden rounded bg-border">
-            <span className="block h-full bg-accent" style={{ width: `${(100 * progress.finished) / Math.max(1, progress.total)}%` }} />
+            <span className="block h-full bg-accent" style={{ width: `${(100 * progress.done) / Math.max(1, progress.total)}%` }} />
           </span>
           {active && run.status === "running" && (
             <Button variant="ghost" label="Cancel this search" onClick={onCancel}>Cancel</Button>

@@ -354,10 +354,32 @@ test("interruption: a search stopped by a restart says Interrupted in words and 
   await mount();
   await settle(4);
   const progress = document.querySelector("[data-optimize-progress]")?.textContent ?? "";
-  assert.match(progress, /Tested 2 of 2 settings · 2 interrupted/);
+  assert.match(progress, /Tested 0 of 2 settings · 2 interrupted/);
   assert.doesNotMatch(progress, /failed/);
   assert.match(text(), /Interrupted: the server or its worker stopped before any setting finished/);
   assert.equal(screen.queryByRole("button", { name: "Cancel this search" }), null);
+});
+
+test("JOURNEYS-A: a search where every setting failed counts none as tested, and says why", async () => {
+  serve();
+  const base = finishedRun("score");
+  const WHY = "Nothing could be tested: Binance refuses market-data requests from this server's location, "
+    + "so the prices for these dates could not be downloaded.";
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => ({
+    ...base,
+    run: { ...base.run, status: "error", error: WHY },
+    progress: { total: 2, done: 0, failed: 2, cancelled: 0, interrupted: 0, running: 0, waiting: 0, finished: 2 },
+    rows: base.rows.map((r) => ({ ...r, rank: null, score: null, unscored: "This combination failed to run.",
+      inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, outOfSample: { netPct: null, trades: null } })),
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  await settle(4);
+  const progress = document.querySelector("[data-optimize-progress]");
+  assert.match(progress?.textContent ?? "", /Tested 0 of 2 settings · 2 failed/);
+  const bar = progress?.querySelector<HTMLElement>("[aria-hidden] > span");
+  assert.equal(bar?.style.width, "0%", "the bar is full for a search that tested nothing");
+  assert.match(text(), /Nothing could be tested: Binance refuses/);
 });
 
 test("cap: a grid over the budget is sampled with its seed named, and a budget over 200 is refused before running", async () => {

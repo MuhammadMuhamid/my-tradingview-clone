@@ -68,7 +68,7 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
       <CardHeader title="Searches (Find better settings)" />
       {failed ? <Empty>The searches could not be loaded, so this is not a statement that you have none.</Empty>
         : !runs ? <div role="status" className="px-4 py-6 text-sm text-ink-faint">Loading…</div>
-        : runs.length === 0 ? <Empty>No search yet. Optimize → Find better settings starts one.</Empty> : (
+        : runs.length === 0 ? <Empty>No search yet. Start one with Find better settings.</Empty> : (
           <ul className="divide-y divide-border/50 text-sm">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2">
@@ -77,7 +77,7 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
                   {name(r.strategyId)} · {displayTicker(r.symbol)} {r.timeframe}
                 </button>
                 <span className="text-xs text-ink-faint">
-                  {fmtDate(r.startTime)} → {fmtDate(r.endTime)} · tested {r.progress.finished} of {r.progress.total} · {fmtAgo(r.createdAt)}
+                  {fmtDate(r.startTime)} → {fmtDate(r.endTime)} · tested {r.progress.done} of {r.progress.total} · {fmtAgo(r.createdAt)}
                 </span>
               </li>
             ))}
