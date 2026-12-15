@@ -29,6 +29,7 @@ import { parse, type Expr, type Stmt, type TypeField } from "./parser";
 import { PineSyntaxError } from "./lexer";
 import { Atr, BarsSince, Cum, Ema, RecursiveMa, Rsi, TrueRange, ValueWhen, rmaState } from "./streamTa";
 import { callArray, callMatrix } from "./collections";
+import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, type FormatArg } from "./format";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
 import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
 
@@ -1645,10 +1646,10 @@ export class PineInterpreter {
 
       // ── strings ──
       case "str.tostring": {
-        const v = this.argVal(e.args[0]?.value);
-        return typeof v === "number" && e.args[1]
-          ? v.toFixed(Math.max(0, (S(e.args[1].value, "#.##").split(".")[1] ?? "").length))
-          : toStr(v);
+        const [value, format] = this.args(e, ["value", "format"]);
+        const v = this.argVal(value);
+        if (typeof v !== "number") return toStr(v);
+        return this.formatNumber(v, format === undefined ? PINE_DEFAULT_NUMBER_FORMAT : S(format), line);
       }
       case "str.tonumber": return Number(S(e.args[0]?.value)) || NaN;
       case "str.lower": return S(e.args[0]?.value).toLowerCase();
@@ -1668,7 +1669,19 @@ export class PineInterpreter {
         const at = S(e.args[0]?.value).indexOf(S(e.args[1]?.value));
         return at < 0 ? NaN : at;
       }
-      case "str.format": return S(e.args[0]?.value);
+      case "str.format": {
+        // str.format(formatString, arg0, arg1, …) — Java MessageFormat; see ./format.ts.
+        const [fmt, ...rest] = e.args.map((a) => this.evalExpr(a.value));
+        const args: FormatArg[] = rest.map((v) =>
+          typeof v === "number" || typeof v === "string" || typeof v === "boolean" || v === null
+            ? v : toStr(v));
+        try {
+          return messageFormat(toStr(fmt ?? ""), args);
+        } catch (err) {
+          if (err instanceof FormatError) throw new PineRuntimeError(err.message, line);
+          throw err;
+        }
+      }
       case "str.length": return S(e.args[0]?.value).length;
 
       // ── ta: window functions (slice history → engine/ta.ts) ──
@@ -2185,6 +2198,30 @@ export class PineInterpreter {
     } catch (err) {
       if (err instanceof PineRuntimeError) throw err;
       throw new PineRuntimeError((err as Error).message, line);
+    }
+  }
+
+  /**
+   * `str.tostring(number, format)`. `format` is a `format.*` constant (which
+   * this engine spells as its bare name) or a DecimalFormat pattern.
+   */
+  private formatNumber(v: number, format: string, line: number): string {
+    try {
+      switch (format) {
+        case "mintick": {
+          // Without a strategy broker the tick size is unknown; fall back to
+          // Pine's default format rather than inventing a precision.
+          const tick = this.broker?.opts.tickSize ?? NaN;
+          return tick > 0 ? formatMintick(v, tick) : formatDecimal(v, PINE_DEFAULT_NUMBER_FORMAT);
+        }
+        case "volume": return formatVolume(v);
+        case "percent": return `${formatDecimal(v, "0.00")}%`;
+        case "price": case "inherit": return formatDecimal(v, PINE_DEFAULT_NUMBER_FORMAT);
+        default: return formatDecimal(v, format);
+      }
+    } catch (err) {
+      if (err instanceof FormatError) throw new PineRuntimeError(err.message, line);
+      throw err;
     }
   }
 
@@ -2898,6 +2935,9 @@ function mixColors(a: string | null, b: string | null, t: number): string | null
   const hex = (x: number): string => Math.max(0, Math.min(255, x)).toString(16).padStart(2, "0");
   return `#${hex(mix[0]!)}${hex(mix[1]!)}${hex(mix[2]!)}${mix[3] === 255 ? "" : hex(mix[3]!)}`;
 }
+
+/** Pine's documented default for `str.tostring(value)` without a format. */
+const PINE_DEFAULT_NUMBER_FORMAT = "#.##########";
 
 function last(arr: number[]): number {
   const v = arr[arr.length - 1];
