@@ -55,6 +55,8 @@ export function alertStateLabel(a: MaAlert, evaluatorOff: boolean): string {
 
 /** The inventory's card title. */
 export function alertInventoryTitle(active: number, total: number, evaluatorOff: boolean): string {
+  // "0 of 0 armed" on a first visit is a count of nothing, in jargon.
+  if (total === 0) return "Notification alerts";
   return `Notification alerts · ${active} of ${total} armed${evaluatorOff && active > 0 ? " · not evaluated here" : ""}`;
 }
 

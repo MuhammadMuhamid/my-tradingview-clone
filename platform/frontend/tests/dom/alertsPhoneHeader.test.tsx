@@ -70,7 +70,7 @@ test("the symbol field keeps its full width at every size, so the default ticker
   render(<AlertsPage />);
   await settle(6);
 
-  const field = screen.getByRole("textbox", { name: "Symbol for a new level alert" }) as HTMLInputElement;
+  const field = screen.getByRole("textbox", { name: "Symbol for a new alert" }) as HTMLInputElement;
   const cls = classes(field);
   assert.equal(cls.includes("w-[110px]"), true, `field classes: ${cls.join(" ")}`);
   assert.equal(cls.includes("w-[84px]"), false, "the phone width that clipped SOLUSDT is back");
@@ -83,7 +83,7 @@ test("the card header wraps, so the add block drops under the title instead of s
   render(<AlertsPage />);
   await settle(6);
 
-  const add = screen.getByRole("button", { name: "Add level alert" });
+  const add = screen.getByRole("button", { name: "Price alert" });
   assert.equal(classes(add).includes("whitespace-nowrap"), true, "the button may break into two lines");
 
   const header = headerOf(add);

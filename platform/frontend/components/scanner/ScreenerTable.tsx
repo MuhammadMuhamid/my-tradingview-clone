@@ -1,6 +1,6 @@
 "use client";
 
-import { unresolvedSymbolReason } from "@/lib/errorCopy";
+import { unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import {
   flexRender,
   getCoreRowModel,
@@ -28,6 +28,12 @@ interface Props {
   onTimeframeChange: (indicator: IndicatorKey, timeframe: string) => void;
   busy: boolean;
   onRemoveSymbol?: (symbol: string) => void;
+  /**
+   * The page has already said, once and above the table, that the exchange
+   * could not be read for every row. Each row then says so in a few words
+   * instead of repeating the full sentence 36 times.
+   */
+  causeShownAbove?: boolean;
 }
 
 /** Group open/closed state, so the header carries a name rather than a verb. */
@@ -49,6 +55,7 @@ export function ScreenerTable({
   onTimeframeChange,
   busy,
   onRemoveSymbol,
+  causeShownAbove = false,
 }: Props) {
   // The MTF checklist is why this screen exists now, so it leads the sort.
   // Confluence Score remains one click away in its own group header.
@@ -247,8 +254,12 @@ export function ScreenerTable({
                     first; this cell was the provider's own words, 36 rows over.
                   */}
                   <td colSpan={colCount - 1} className="italic" title={data.note ?? ""}>
-                    unresolved — {unresolvedSymbolReason(data.note)}
-                    {onRemoveSymbol && (
+                    {causeShownAbove
+                      ? "not scored yet — the exchange could not be read (see the note above)"
+                      : `unresolved — ${unresolvedSymbolReason(data.note)}`}
+                    {/* Removing a symbol the exchange simply could not be asked
+                        about fixes nothing, and the list is shared. */}
+                    {onRemoveSymbol && !unresolvedIsExchangeFault(data.note) && (
                       <button disabled={busy} onClick={() => onRemoveSymbol(data.symbol)}
                         className="ml-3 rounded border border-border px-2 text-down disabled:opacity-50">
                         Remove symbol

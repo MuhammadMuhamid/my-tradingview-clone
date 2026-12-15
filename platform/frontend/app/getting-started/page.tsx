@@ -71,7 +71,7 @@ const SECTIONS: readonly SectionSpec[] = [
   { id: "flow", title: "The normal flow", layer: "orientation" },
   { id: "chart", title: "The Chart workspace", layer: "reference" },
   { id: "types", title: "Chart types, and which ones invent prices", layer: "reference" },
-  { id: "scanner", title: "Scanner and symbol search", layer: "reference" },
+  { id: "scanner", title: "Screener and symbol search", layer: "reference" },
   { id: "alerts", title: "Alerts", layer: "reference" },
   { id: "paper", title: "Paper, and what it does not prove", layer: "reference" },
   { id: "live", title: "Live and manual trading", layer: "reference" },
@@ -314,7 +314,7 @@ export default function GettingStarted() {
                 ["Credentials", <>None. No Binance API key exists anywhere in this application.</>],
                 ["Data", <>Public Binance Spot endpoints for history, plus a live websocket for the forming candle.</>],
                 ["Sign-in", <>On by default. The login screen says <C>You stay signed in on this device for 90 days</C>. An installation configured without authentication shows no <C>Sign out</C> control at all, rather than a button that does nothing.</>],
-                ["Navigation", <><C>Chart</C>, <C>Scanner</C>, <C>Alerts</C>, <C>Optimizers</C>, <C>Backtests</C>, <C>Live trading</C>, <C>Journal</C>, <C>Operations</C>, <C>Shariah</C> — and this page, from the header.</>],
+                ["Navigation", <>The left rail: <C>Chart</C>, <C>Screener</C>, <C>Trading</C> (with <C>Automations</C>, <C>Journal</C>, <C>Bot</C> and <C>Packages</C> as tabs), <C>Alerts</C>, <C>Research</C>, <C>Operations</C> and <C>Shariah screening</C>. A Standard account sees Chart, Screener, Alerts and Shariah screening. This page is the <C>?</C> at the top right; <C>My packages</C> is in the account menu.</>],
               ]}
             />
           </Section>
@@ -338,7 +338,7 @@ export default function GettingStarted() {
                 <tbody className="divide-y divide-border align-top">
                   <tr>
                     <th scope="row" className="py-2 pr-3 font-medium text-ink">Trading Scene</th>
-                    <td className="py-2 pr-3">This application. Charts, Scanner, alerts, manual trading, deployments, Journal, Operations.</td>
+                    <td className="py-2 pr-3">This application. Charts, Screener, alerts, manual trading, deployments, Journal, Operations.</td>
                     <td className="py-2 pr-3">A browser, against the Platform server.</td>
                     <td className="py-2">No — it decides.</td>
                   </tr>
@@ -409,7 +409,7 @@ export default function GettingStarted() {
             <Flow
               label="The normal Trading Scene flow"
               steps={[
-                "Scanner or symbol search",
+                "Screener or symbol search",
                 "Chart",
                 "Analysis",
                 "Alert, or a trade decision",
@@ -420,7 +420,7 @@ export default function GettingStarted() {
             />
             <Terms
               rows={[
-                ["Find something", <>The <A href="/screener">Scanner</A> ranks Spot symbols against a fixed multi-timeframe checklist. Symbol search — <C>/</C> on the chart — goes straight to one you already have in mind.</>],
+                ["Find something", <>The <A href="/screener">Screener</A> ranks Spot symbols against a fixed multi-timeframe checklist. Symbol search — <C>/</C> on the chart — goes straight to one you already have in mind.</>],
                 ["Look at it", <>The <A href="/chart">Chart</A> workspace: up to sixteen panes, indicators, drawings, Bar Replay.</>],
                 ["Decide what to watch for", <>An <A href="/alerts">alert</A> notifies you. It cannot trade.</>],
                 ["Decide to trade", <>Either by hand, in the chart&rsquo;s <C>Manual order</C> ticket, or by deploying a strategy on <A href="/trading">Live trading</A>.</>],
@@ -551,14 +551,22 @@ export default function GettingStarted() {
           {/* ── 6 ── */}
           <Section id="scanner" title={SECTIONS[5]!.title}>
             <p>
-              <A href="/screener">Scanner</A> — headed <C>Spot Scanner</C> — ranks Binance
-              Spot symbols against a fixed 1h / 15m / 5m checklist and shows the result
+              <A href="/screener">Screener</A> — headed <C>Market Screener</C> — ranks Binance
+              Spot symbols against a 1h / 15m / 5m checklist and shows the result
               as one dense table. The calculation belongs to a separate service; this
               page is the authenticated window onto its cached snapshot, refreshed on
               screen every fifteen seconds while the tab is visible.
             </p>
             <p>
-              Reading the Scanner never fetches new market data. <C>Refresh</C>, adding a
+              The symbol list, the checklist timeframes and the presets are shared:
+              the administrator changes them, and a Standard account sees them as{" "}
+              <C>Shared list · view only</C>. Filters and <C>More columns</C> change only
+              your own view. When the exchange cannot be read from where the service
+              runs, the page says so once above the table and the rows read{" "}
+              <C>not scored yet</C>; the Chart does not depend on the Screener.
+            </p>
+            <p>
+              Reading the Screener never fetches new market data. <C>Refresh</C>, adding a
               symbol and running a calibration are explicit operations you ask for.
             </p>
             <Terms
@@ -577,12 +585,12 @@ export default function GettingStarted() {
             <Ul>
               <li><C>Open Chart</C> — opens that exact Spot pair on the chart.</li>
               <li><C>Create Alert</C> — opens the level-alert review form with the symbol filled in. It saves and arms nothing.</li>
-              <li><C>Trade</C> — opens the manual ticket with the symbol filled in and nothing else. Side, size, review and confirmation are unchanged, and the Scanner cannot submit an order.</li>
-              <li><C>Backtest · unavailable</C> — deliberately disabled: no strategy here is an exact representation of the Scanner checklist, and a calibration is not a backtest.</li>
+              <li><C>Trade</C> — opens the manual ticket with the symbol filled in and nothing else. Side, size, review and confirmation are unchanged, and the Screener cannot submit an order.</li>
+              <li><C>Backtest · unavailable</C> — deliberately disabled: no strategy here is an exact representation of the Screener checklist, and a calibration is not a backtest.</li>
             </Ul>
             <p>
-              When the Scanner service cannot be reached the page says{" "}
-              <C>Scanner service unavailable.</C> and offers <C>Retry</C>. It does not
+              When the Screener service cannot be reached the page says{" "}
+              <C>Screener service unavailable.</C> and offers <C>Retry</C>. It does not
               present an empty table as &ldquo;nothing found&rdquo;. If the Shariah
               registry cannot be read it removes the status column and says so, adding
               that buying is gated by the server either way.
@@ -877,7 +885,7 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["Health rows", <>Seven, each with its own evidence disclosure: <C>Market data</C>, <C>Live runner</C>, <C>Alerts</C>, <C>Scanner</C>, <C>Database</C>, <C>Webhook delivery</C> and <C>Trading Mode</C>.</>],
+                ["Health rows", <>Seven, each with its own evidence disclosure: <C>Market data</C>, <C>Live runner</C>, <C>Alerts</C>, <C>Screener</C>, <C>Database</C>, <C>Webhook delivery</C> and <C>Trading Mode</C>.</>],
                 ["Trading mode", <><C>LIVE</C> — this process holds the emitter lease and will send real buy and sell signals. <C>STANDBY</C> — enabled, but another process holds the lease, so this one will not emit. <C>HALTED</C> — every emission is refused until it is resumed. <C>DISABLED</C> — the live runner is switched off in this environment, which is the default.</>],
                 ["Halting", <><C>Halt all trading</C> requires a written reason, because whoever finds the system halted needs to know why. Resuming is deliberately harder: <C>Resume trading…</C> asks whether the reason is gone, and only then offers <C>Yes, resume trading</C>.</>],
                 ["Risk limits", <>Configured exposure and concurrent positions, each off until a number is set. Note that this platform has no daily-loss limit of its own and says so — only the execution Bot&rsquo;s own daily-loss protection can cap losses. Exposure here is what the deployments are configured to spend, not a balance read from the exchange.</>],
@@ -960,7 +968,7 @@ export default function GettingStarted() {
             <div className="space-y-3">
               <Panel title="Inspect a coin">
                 <Ol>
-                  <li>Open <A href="/chart">Chart</A> and press <C>/</C>, or open <A href="/screener">Scanner</A>, expand a row and choose <C>Open Chart</C>.</li>
+                  <li>Open <A href="/chart">Chart</A> and press <C>/</C>, or open <A href="/screener">Screener</A>, expand a row and choose <C>Open Chart</C>.</li>
                   <li>Pick a timeframe, and a layout if you want several timeframes side by side. Leave <C>Symbol</C> sync on so the panes follow one instrument.</li>
                   <li>Add studies from <C>Indicators</C>, and drawings from the tool rail. Drawings are per symbol, so every pane on that coin shows them.</li>
                   <li>Frame the span with the range shortcuts, and raise <C>Price history</C> if you need more bars than are loaded.</li>
@@ -1023,7 +1031,7 @@ export default function GettingStarted() {
                 ["The trading panel is unavailable", <>Three different situations, and the panel names which. <C>Manual trading is not enabled on this install</C> — this Platform will not send orders, and the chart, alerts and Journal are unaffected. <C>The execution bot could not be reached</C> — nothing was sent and no order was placed. <C>Manual trading is switched off</C> — the Bot itself reports order entry as disabled.</>],
                 ["The Shariah console cannot read the Bot floor", <>It reports the floor as unknown, or says the enforcement state could not be read. Treat unknown as unknown, not as off.</>],
                 ["A control did not take effect", <>On Operations, a failed halt or resume is reported as <C>That control did not take effect: …</C>, separately from a failed read, and stays until you dismiss it — so a status refresh cannot erase it.</>],
-                ["The Scanner is unavailable", <>Its service is separate. The page says <C>Scanner service unavailable.</C> and offers <C>Retry</C>, rather than showing an empty table.</>],
+                ["The Screener is unavailable", <>Its service is separate. The page says <C>Screener service unavailable.</C> and offers <C>Retry</C>, rather than showing an empty table.</>],
                 ["An order's state is unclear", <>Open its <C>Timeline</C>. Then check the <A href="/journal">Journal</A>, and Operations&rsquo; signal-delivery state — <C>stalled</C> specifically means an order may or may not have been placed, and the unresolved intents beneath it are where to look. Resubmitting is the one thing not to do first.</>],
               ]}
             />

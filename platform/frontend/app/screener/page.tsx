@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { shortReason } from "@/lib/errorCopy";
+import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, Notice } from "@/components/ui";
 import { useIsAdmin } from "@/lib/session";
@@ -125,8 +125,8 @@ export default function ScannerPage() {
   });
   const removeSymbol = (symbol: string) => {
     void ask.confirm({
-      title: `Remove ${symbol} from the Scanner watchlist?`,
-      body: "The list is shared, so it is removed for everyone using this Scanner.",
+      title: `Remove ${symbol} from the Screener list?`,
+      body: "The list is shared, so it is removed for everyone using this Screener.",
       confirmLabel: "Remove", tone: "danger",
     }).then((ok) => {
       if (ok) void run(`Removing ${symbol}`, () => api.removeSymbol(symbol));
@@ -149,6 +149,16 @@ export default function ScannerPage() {
        * is not a provenance claim.
        */
       resolvedAny: rows.some((row) => row.state !== "unresolved"),
+      /*
+       * Every row unresolved for the SAME exchange-side reason (a location
+       * refusal, an unreachable directory). That is one fact about the
+       * exchange, not 36 facts about symbols, so it is said once above the
+       * table and the rows stop offering "Remove symbol" for it.
+       */
+      exchangeWide: rows.length > 0
+        && rows.every((row) => row.state === "unresolved" && unresolvedIsExchangeFault(row.note)
+          && unresolvedCause(row.note) === unresolvedCause(rows[0]?.note)),
+      firstNote: rows[0]?.note ?? null,
       total: rows.length,
     };
   }, [snapshot]);
@@ -214,7 +224,7 @@ export default function ScannerPage() {
             <div className="space-y-3 p-4">
               <Notice tone="error" role="alert">
                 <span className="font-medium">
-                  {unconfigured ? "The Screener is not set up on this install." : "Scanner service unavailable."}
+                  {unconfigured ? "The Screener is not set up on this install." : "Screener service unavailable."}
                 </span>{" "}
                 {/* REV-UX-01: this line was the raw thrown message. */}
                 <span title={error}>{shortReason(error)}</span>
@@ -290,14 +300,25 @@ export default function ScannerPage() {
           {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
           {state.stale > 0 && <span className="text-warn">Stale rows {state.stale}</span>}
 
-          <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}
-            className="scanner-control" title="Fetch series with newly confirmed bars">
-            {busy === "Refreshing" ? "Refreshing…" : "Refresh"}
-          </button>
+          {admin && (
+            <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}
+              className="scanner-control" data-tooltip="Refresh"
+              data-help="Ask the screening service for bars that closed since the last refresh. The table also reloads by itself every 15 seconds.">
+              {busy === "Refreshing" ? "Refreshing…" : "Refresh"}
+            </button>
+          )}
 
-          {snapshot?.strategy.enabled && (
-            <span className="flex items-center gap-1" title="Canonical MTF checklist slots">
-              <span className="text-ink-muted">Checklist TFs</span>
+          {snapshot?.strategy.enabled && !admin && (
+            <span className="text-ink-muted"
+              data-help="The checklist scores each symbol on these three timeframes. They are shared settings that the administrator chooses.">
+              Checklist timeframes {(["1h", "15m", "5m"] as const)
+                .map((slot) => snapshot.strategy.timeframes[slot] ?? slot).join(" · ")}
+            </span>
+          )}
+          {snapshot?.strategy.enabled && admin && (
+            <span className="flex items-center gap-1"
+              data-help="The checklist scores each symbol on three timeframes: a higher one for trend, a middle one and a lower one for timing. Changing one rescores every row for everyone using the Screener.">
+              <span className="text-ink-muted">Checklist timeframes</span>
               {(["1h", "15m", "5m"] as const).map((slot) => (
                 <label key={slot} className="flex items-center gap-1">
                   <span className="sr-only">{slot} checklist slot</span>
@@ -311,8 +332,11 @@ export default function ScannerPage() {
             </span>
           )}
 
-          <details className="relative">
-            <summary className="scanner-control cursor-pointer list-none">Indicator TFs</summary>
+          {admin && <details className="relative">
+            <summary className="scanner-control cursor-pointer list-none" data-tooltip="Indicator timeframes"
+              data-help="The timeframe each single-timeframe column (EMA, RSI, MACD and the rest) is calculated on. Shared: a change applies for everyone.">
+              Indicator timeframes
+            </summary>
             <div className="absolute right-0 z-20 mt-1 grid w-56 gap-1 rounded border border-border bg-surface p-2 shadow-lg">
               {snapshot && INDICATOR_KEYS.map((indicator) => (
                 <label key={indicator} className="flex items-center justify-between gap-2 text-ink-muted">
@@ -325,19 +349,23 @@ export default function ScannerPage() {
                 </label>
               ))}
             </div>
-          </details>
+          </details>}
 
-          <button onClick={() => setShowExtras((value) => !value)} className="scanner-control">
+          <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
+            data-help="Show or hide the secondary columns each group keeps folded. Only your view changes.">
             {showExtras ? "Fewer columns" : "More columns"}
           </button>
-          <button onClick={() => setShowFilters((value) => !value)} className="scanner-control">
+          <button onClick={() => setShowFilters((value) => !value)} className="scanner-control"
+            data-help="Hide rows that do not meet conditions you set, for example RSI below 30. Only your view changes.">
             Filters{countActive(filters) ? ` (${countActive(filters)})` : ""}
           </button>
 
+          {admin && <>
           <span className="flex items-center gap-1">
             <label className="sr-only" htmlFor="scanner-symbol">Add Spot symbol</label>
             <input id="scanner-symbol" value={newSymbol} onChange={(event) => setNewSymbol(event.target.value)}
-              placeholder="ADD/USDT" className="scanner-input w-28" />
+              placeholder="ADD/USDT" className="scanner-input w-28"
+              data-help="Add a Spot pair to the Screener, written BASE/QUOTE, for example DOGE/USDT. The list is shared by everyone." />
             <button disabled={busy !== null || !newSymbol.trim()} className="scanner-control"
               onClick={() => void run("Adding symbol", () => api.addSymbol(newSymbol.trim()), () => setNewSymbol(""))}>
               Add
@@ -345,8 +373,9 @@ export default function ScannerPage() {
           </span>
 
           <span className="flex items-center gap-1">
-            <select aria-label="Scanner preset" className="scanner-select" value={selectedPreset}
-              onChange={(event) => setSelectedPreset(event.target.value)}>
+            <select aria-label="Screener preset" className="scanner-select" value={selectedPreset}
+              onChange={(event) => setSelectedPreset(event.target.value)}
+              data-help="A preset is a saved set of timeframes and indicator settings. Load applies one for everyone; Save stores the current settings under a name.">
               <option value="">Preset…</option>
               {presets.map((preset) => <option key={preset}>{preset}</option>)}
             </select>
@@ -354,7 +383,7 @@ export default function ScannerPage() {
               onClick={() => void run("Loading preset", () => api.loadPreset(selectedPreset))}>Load</button>
             <button className="scanner-control" disabled={busy !== null} onClick={() => {
               void ask.promptFor({
-                title: "Save Scanner preset",
+                title: "Save Screener preset",
                 label: "Save the current indicator configuration as",
                 placeholder: "Preset name", confirmLabel: "Save",
               }).then((name) => {
@@ -364,7 +393,7 @@ export default function ScannerPage() {
             }}>Save</button>
             <button className="scanner-control" disabled={!selectedPreset || busy !== null} onClick={() => {
               void ask.confirm({
-                title: `Delete Scanner preset “${selectedPreset}”?`,
+                title: `Delete Screener preset “${selectedPreset}”?`,
                 body: "The preset is shared, so it is deleted for everyone.",
                 confirmLabel: "Delete", tone: "danger",
               }).then((ok) => {
@@ -372,6 +401,13 @@ export default function ScannerPage() {
               });
             }}>Delete</button>
           </span>
+          </>}
+          {!admin && (
+            <span className="text-ink-faint"
+              data-help="The symbol list, timeframes and presets are shared and managed by the administrator. Filters and columns are yours to change.">
+              Shared list · view only
+            </span>
+          )}
           </>}
         </div>
 
@@ -411,10 +447,21 @@ export default function ScannerPage() {
         */}
         {spotCategory && error && (
           <p role="alert" title={error} className="mt-1 text-xs text-down">
-            The Scanner did not answer. {shortReason(error)}
+            The Screener did not answer. {shortReason(error)}
           </p>
         )}
-        {spotCategory && snapshot?.last_refresh_error && <p role="alert" className="mt-1 text-xs text-down">Last refresh: {snapshot.last_refresh_error}</p>}
+        {spotCategory && snapshot?.last_refresh_error && !state.exchangeWide && <p role="alert" className="mt-1 text-xs text-down">Last refresh: {snapshot.last_refresh_error}</p>}
+        {spotCategory && state.exchangeWide && (
+          <div className="mt-2" data-screener-exchange-wide>
+            <Notice tone="warn" role="status">
+              <span className="font-medium">No row can be scored right now.</span>{" "}
+              <span title={state.firstNote ?? snapshot?.last_refresh_error ?? ""}>{unresolvedSymbolReason(state.firstNote)}</span>{" "}
+              The {state.total} symbols stay on the list. They can be scored when the exchange is reachable again.
+              The Chart does not depend on this: <a href="/chart" className="underline">open the Chart</a> and
+              search for a symbol to see which sources can show it from here.
+            </Notice>
+          </div>
+        )}
         {spotCategory && (snapshot?.unverified_symbols.length ?? 0) > 0 && (
           <div role="status" aria-live="polite">
             {snapshot?.unverified_symbols.map((item) => (
@@ -438,11 +485,11 @@ export default function ScannerPage() {
           <ScreenerTable snapshot={shariahSnapshot} filters={filters} hiddenGroups={hiddenGroups}
             showExtras={showExtras} onToggleGroup={toggleGroup}
             onTimeframeChange={changeIndicatorTimeframe} busy={busy !== null}
-            onRemoveSymbol={removeSymbol} />
+            onRemoveSymbol={admin ? removeSymbol : undefined} causeShownAbove={state.exchangeWide} />
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-sm text-ink-muted">
             <div className="text-center">
-              <p>{error ? "Scanner service unavailable." : "Loading cached Spot Scanner snapshot…"}</p>
+              <p>{error ? "Screener service unavailable." : "Loading the Screener…"}</p>
               {error && <button className="scanner-control mt-3" onClick={() => void load()}>Retry</button>}
             </div>
           </div>

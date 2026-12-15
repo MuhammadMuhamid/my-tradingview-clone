@@ -46,6 +46,13 @@ export default function AlertsPage() {
   const [toast, setToast] = useState<string | null>(null);
   /** Support/resistance and pivot alerts are armed from here, not the chart. */
   const [levelOpen, setLevelOpen] = useState(false);
+  /**
+   * "Tell me when SOL reaches 150" is the alert a first-time user comes here
+   * for. It used to be reachable only from a chart's price scale: this page
+   * offered support/resistance, pivot and Fibonacci level alerts, and its
+   * empty state sent people away to the chart for the plain one.
+   */
+  const [priceOpen, setPriceOpen] = useState(false);
   const [newSymbol, setNewSymbol] = useState("SOLUSDT");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>("all");
@@ -280,12 +287,18 @@ export default function AlertsPage() {
                 value={newSymbol}
                 onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
                 placeholder="SYMBOL"
-                aria-label="Symbol for a new level alert"
+                aria-label="Symbol for a new alert"
                 className="w-[110px] rounded-md border border-border bg-surface-2 px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
               />
-              <Button variant="primary" onClick={() => setLevelOpen(true)} disabled={!newSymbol.trim()}
-                className="shrink-0 whitespace-nowrap">
-                Add level alert
+              <Button variant="primary" onClick={() => setPriceOpen(true)} disabled={!newSymbol.trim()}
+                className="shrink-0 whitespace-nowrap"
+                help="Notify me when this symbol's price crosses a level you type.">
+                Price alert
+              </Button>
+              <Button onClick={() => setLevelOpen(true)} disabled={!newSymbol.trim()}
+                className="shrink-0 whitespace-nowrap"
+                help="Notify me when price nears a level an indicator finds: support and resistance, pivot points, Fibonacci retracements or market structure.">
+                Level alert
               </Button>
             </div>
           }
@@ -421,8 +434,8 @@ export default function AlertsPage() {
           <Loading>Loading alerts…</Loading>
         ) : alerts.length === 0 ? (
           <Empty>
-            No alerts yet. Open a chart, click a price on the scale or the bell next to any SMA or
-            EMA, and it will appear here.
+            No alerts yet. Type a symbol above and choose Price alert to be notified at a price. On a
+            chart you can also click a price on the scale, or the bell beside any SMA or EMA.
           </Empty>
         ) : filteredAlerts.length === 0 ? (
           <Empty>No alerts match the current search and filters.</Empty>
@@ -608,6 +621,19 @@ export default function AlertsPage() {
           </div>
         )}
       </Card>
+
+      <PriceAlertModal
+        open={priceOpen}
+        onClose={() => setPriceOpen(false)}
+        editing={null}
+        symbol={newSymbol.trim().toUpperCase()}
+        chartTimeframe="1h"
+        initialPrice={null}
+        lastPrice={null}
+        onChart={false}
+        existing={(alerts ?? []).filter((a) => a.symbol === newSymbol.trim().toUpperCase())}
+        onSaved={(message) => { setToast(message); void refresh(); }}
+      />
 
       <LevelAlertModal
         open={levelOpen}

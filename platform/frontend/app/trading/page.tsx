@@ -286,7 +286,7 @@ function AutomationsView() {
             Automations could not be read, so this is not a statement that you have none.
           </div>
         ) : deps.length === 0 && freshness.lastOkAt === null ? (
-          <div role="status" className="px-4 py-8 text-center text-sm text-ink-faint">Loading deployments…</div>
+          <div role="status" className="px-4 py-8 text-center text-sm text-ink-faint">Loading automations…</div>
         ) : deps.length === 0 ? (
           <Empty>Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.</Empty>
         ) : (
@@ -376,7 +376,11 @@ function AutomationsView() {
         onClose={closeActivation} onSettled={onActivationSettled} />
 
       <Card>
-        <CardHeader title="Alert telemetry" right={<span className="text-xs text-ink-faint">last {alerts.length} · auto-refresh 5s</span>} />
+        {/* "Alert telemetry" beside a separate Alerts page read as the
+            notification alerts. These are the automations' own signals. */}
+        <CardHeader title="Strategy signals" right={<span className="text-xs text-ink-faint"
+          data-help="Buy and sell signals your automations produced, newest first. Price and indicator notifications are on the Alerts page.">
+          last {alerts.length} · updates every 5 s</span>} />
         <AlertFeed alerts={alerts} />
       </Card>
 

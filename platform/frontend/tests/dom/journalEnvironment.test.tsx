@@ -192,6 +192,32 @@ test("a truly empty range still reads as nothing in range", async () => {
   assert.equal(real.includes("Not counted here"), false);
 });
 
+test("UXFIX-01 an empty range shows one line for the other environments, not three cards of dashes", async () => {
+  admin();
+  const none = slice(0, 0, 0);
+  server.routes.set("GET /api/journal", () => ({
+    ...RESPONSE, rows: [],
+    summary: { ...RESPONSE.summary, ...none, real: none, paper: none, testnet: none, dryRun: none,
+      unknownEnvironment: none, byPeriod: [], bySymbol: [], evidenceRowsScanned: 0 },
+  }));
+  render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
+  await settle(6);
+  assertPresent(document.querySelector('[data-journal-other-environments="empty"]'), "the one-line summary");
+  assert.equal(screen.queryByRole("heading", { level: 2, name: "Testnet evidence" }), null);
+  // The two cards a reader starts from stay.
+  assert.ok(screen.getByRole("heading", { level: 2, name: "Real money evidence" }));
+  assert.ok(screen.getByRole("heading", { level: 2, name: "Paper evidence" }));
+  assert.match(document.body.textContent ?? "", /place an order from the\s+chart's Trade panel/);
+});
+
+test("UXFIX-01 any testnet, dry-run or unknown row brings all three cards back", async () => {
+  await openJournal();
+  assert.equal(document.querySelector('[data-journal-other-environments="empty"]'), null);
+  for (const title of ["Testnet evidence", "Dry-run evidence", "Unknown environment"]) {
+    assert.ok(screen.getByRole("heading", { level: 2, name: title }), title);
+  }
+});
+
 test("a non-empty real card still names the unproven rows it does not count", async () => {
   await openJournal();
   assert.match(cardText("Real money evidence"),

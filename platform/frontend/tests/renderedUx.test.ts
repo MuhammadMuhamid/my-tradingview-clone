@@ -277,9 +277,12 @@ test("the product has one word for paper trading, and one name per subsystem", (
   // Comments stripped: prose ABOUT a retired string is not a use of it.
   const health = read("lib/operationsHealth.ts")
     .replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-  assert.doesNotMatch(health, /"Dry run"/, "paper is called paper everywhere else");
+  assert.doesNotMatch(health, /"Dry run"/, "one spelling: \"Dry run (simulated)\", as on the Bot page");
   assert.doesNotMatch(health, /LiveRunner/, "one name for the live runner, in copy and in evidence");
-  assert.match(health, /\? "Paper"/);
+  // UXFIX-01: a dry-run Bot is "Dry run (simulated)" here, as on the Bot page
+  // and in the Journal's DRY RUN card; Paper is the Platform's own simulation.
+  assert.match(health, /\? "Dry run \(simulated\)"/);
+  assert.doesNotMatch(health, /\? "Paper"/);
   assert.doesNotMatch(health, /name: "LiveRunner"/);
   assert.match(health, /name: "Live runner"/);
   assert.doesNotMatch(health, /name: "Market Data"/);

@@ -171,14 +171,14 @@ function alertRunner(status: OpsStatus): HealthItem {
 function scanner(evidence: ScannerEvidence): HealthItem {
   if (evidence.loading) {
     return {
-      id: "scanner", name: "Scanner", status: "Loading", tone: "neutral", impact: "neutral",
-      summary: "Reading Scanner health evidence…", facts: [], source: "/api/scanner/health",
+      id: "scanner", name: "Screener", status: "Loading", tone: "neutral", impact: "neutral",
+      summary: "Reading Screener health evidence…", facts: [], source: "/api/scanner/health",
     };
   }
   if (evidence.error) {
     const unconfigured = evidence.error.toLowerCase().includes("not configured");
     return {
-      id: "scanner", name: "Scanner", status: unconfigured ? "Not configured" : "Unavailable",
+      id: "scanner", name: "Screener", status: unconfigured ? "Not configured" : "Unavailable",
       tone: unconfigured ? "neutral" : "critical", impact: unconfigured ? "attention" : "degraded",
       summary: evidence.error, facts: [], source: "/api/scanner/health",
     };
@@ -186,8 +186,8 @@ function scanner(evidence: ScannerEvidence): HealthItem {
   const value = evidence.value as Partial<ScannerHealthContract> | undefined;
   if (!value || value.ok !== true) {
     return {
-      id: "scanner", name: "Scanner", status: "Unknown", tone: "neutral", impact: "attention",
-      summary: "Scanner health returned no recognized evidence.", facts: [], source: "/api/scanner/health",
+      id: "scanner", name: "Screener", status: "Unknown", tone: "neutral", impact: "attention",
+      summary: "Screener health returned no recognized evidence.", facts: [], source: "/api/scanner/health",
     };
   }
   const counts = `${value.resolved ?? 0} resolved · ${value.unresolved ?? 0} unresolved symbols`;
@@ -210,24 +210,24 @@ function scanner(evidence: ScannerEvidence): HealthItem {
   }
   if (value.last_refresh_error) {
     return {
-      id: "scanner", name: "Scanner", status: "Degraded", tone: "warning", impact: "attention",
+      id: "scanner", name: "Screener", status: "Degraded", tone: "warning", impact: "attention",
       summary: value.last_refresh_error,
       facts: [
         `${value.resolved ?? 0} resolved · ${value.unresolved ?? 0} unresolved symbols`,
         `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`,
-      ], source: "Scanner service /api/health via /api/scanner/health",
+      ], source: "Screener service /api/health via /api/scanner/health",
     };
   }
   if (value.last_refresh_at === null || value.last_refresh_at === undefined) {
     return {
-      id: "scanner", name: "Scanner", status: "No recent evidence", tone: "neutral", impact: "attention",
-      summary: "Scanner is reachable but has not recorded a refresh.", facts: [],
-      source: "Scanner service /api/health via /api/scanner/health",
+      id: "scanner", name: "Screener", status: "No recent evidence", tone: "neutral", impact: "attention",
+      summary: "The Screener service is reachable but has not recorded a refresh.", facts: [],
+      source: "Screener service /api/health via /api/scanner/health",
     };
   }
   const unresolved = value.unresolved ?? 0;
   return {
-    id: "scanner", name: "Scanner", status: unresolved > 0 ? "Attention" : "Healthy",
+    id: "scanner", name: "Screener", status: unresolved > 0 ? "Attention" : "Healthy",
     tone: unresolved > 0 ? "warning" : "positive", impact: unresolved > 0 ? "attention" : "normal",
     summary: unresolved > 0
       ? `${unresolved} configured symbol${unresolved === 1 ? " is" : "s are"} unresolved.`
@@ -235,7 +235,7 @@ function scanner(evidence: ScannerEvidence): HealthItem {
     facts: [
       `${value.resolved ?? 0} resolved · ${unresolved} unresolved symbols`,
       `Last refresh: ${formatTimestamp(value.last_refresh_at)}`,
-    ], source: "Scanner service /api/health via /api/scanner/health",
+    ], source: "Screener service /api/health via /api/scanner/health",
   };
 }
 
@@ -315,28 +315,48 @@ function tradingMode(status: OpsStatus): HealthItem {
       ], source: "Credentialed execution-bot operations contract via /api/ops/status",
     };
   }
-  const botMode = status.bot.state === "CONNECTED" ? status.bot.status.execution.mode : "Unknown bot mode";
+  const botMode = status.bot.state === "CONNECTED"
+    ? BOT_MODE_WORDS[status.bot.status.execution.mode] ?? status.bot.status.execution.mode
+    : "unknown";
   /*
-   * "Dry run" was this product's fourth name for one idea. Deployments say
-   * "paper (simulated)", the Journal badges "PAPER", the delivery mode in
-   * `lib/types` is `paper`, and only this line said "Dry run" — as the visible
-   * Trading Mode, directly above facts that count "… paper" in the same card.
+   * The Bot's dry run is not the Platform's Paper. This row used to show
+   * "Paper" for a dry-run Bot, while the Bot page, the Journal (its own
+   * DRY RUN card) and the Bot's guide all keep the two apart: Paper is the
+   * Platform simulating an automation's fills; dry run is the Bot simulating
+   * every order it receives. One name each, and this row now uses the Bot's.
    */
-  const visibleMode = status.bot.state === "CONNECTED" && status.bot.status.execution.dryRun
-    ? "Paper"
-    : status.mode === "LIVE" ? "Live" : status.mode;
+  const dryRun = status.bot.state === "CONNECTED" && status.bot.status.execution.dryRun;
+  const visibleMode = dryRun
+    ? "Dry run (simulated)"
+    : status.mode === "LIVE" ? "Live" : PLATFORM_MODE_WORDS[status.mode] ?? status.mode;
   return {
     id: "trading-mode", name: "Trading Mode", status: visibleMode,
     tone: status.mode === "LIVE" ? "positive" : "neutral", impact: "neutral",
-    summary: status.mode === "LIVE"
-      ? "Platform emission is armed; execution remains subject to bot and risk controls."
-      : "The current mode is intentional platform operating state, not a health verdict.",
+    summary: dryRun
+      ? "The Bot simulates every order it receives, so nothing reaches an exchange. This is a setting, not a fault."
+      : status.mode === "LIVE"
+        ? "Platform emission is armed; execution remains subject to bot and risk controls."
+        : "This is how the install is set to operate, not a fault.",
     facts: [
       `Bot execution: ${botMode}`,
       `${status.deployments.automated} automated · ${status.deployments.paper} paper · ${status.deployments.signalOnly} signal-only`,
     ], source: "Risk latch, emitter mode, deployment delivery modes and bot status",
   };
 }
+
+/** The Bot's execution modes in words; the enum is never page copy. */
+const BOT_MODE_WORDS: Readonly<Record<string, string>> = {
+  DRY_RUN: "dry run (simulated)",
+  LIVE: "live orders",
+  HALTED: "halted",
+};
+
+/** The Platform's emitter modes in words. */
+const PLATFORM_MODE_WORDS: Readonly<Record<string, string>> = {
+  STANDBY: "Standby",
+  DISABLED: "Signals off",
+  HALTED: "Halted",
+};
 
 export function buildOperationsOverview(status: OpsStatus, scannerEvidence: ScannerEvidence): OperationsOverview {
   const items = [

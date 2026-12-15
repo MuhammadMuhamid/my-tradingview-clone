@@ -57,7 +57,7 @@ async function show(status: OpsStatus) {
 test("each Bot fact has its own line, there is no single state word, and the card links to /bot", async () => {
   const card = await show(ops(panel({}, { halted: false, dryRun: true })));
   assert.ok(card.querySelector('dl[aria-label="Bot status"]'), "the separate statuses are one labelled description list");
-  for (const label of ["Control channel (this Platform)", "Signed connection", "Webhook-credential path", "Execution",
+  for (const label of ["Link to the Bot", "Signed connection", "Webhook signals", "Execution",
     "Bot halt", "Exchange routing", "Risk limits", "Shariah floor", "TP/SL protection", "Manual trading"]) {
     assert.ok(within(card).getByText(label), label);
   }
@@ -97,4 +97,15 @@ test("SAFE-01 X-12 each halt states its own scope beside it, and the two pages l
   assert.equal(platform.parentElement, halt.parentElement, "the scope sentence must sit beside the button");
   assert.ok((platform.textContent ?? "").includes(PLATFORM_HALT_BLOCKS));
   assert.equal(within(platform).getByRole("link", { name: "Bot page" }).getAttribute("href"), "/bot");
+});
+
+test("UXFIX-01 the Bot facts a newcomer cannot decode carry a plain explanation", async () => {
+  const card = await show(ops(panel({}, { halted: false, dryRun: true })));
+  for (const label of ["Link to the Bot", "Signed connection", "Webhook signals", "Execution", "Manual trading"]) {
+    const term = within(card).getByText(label);
+    assert.ok((term.getAttribute("data-help") ?? "").length > 20, `${label} has no data-help`);
+  }
+  const text = card.textContent ?? "";
+  assert.ok(text.includes("nothing reaches an exchange"), "dry run does not say what it means");
+  assert.ok(!text.includes("PAPER mode"), "the Platform's internal mode name is still page copy");
 });

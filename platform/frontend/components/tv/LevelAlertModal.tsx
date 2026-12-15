@@ -57,6 +57,11 @@ const MODES: { id: MaAlertMode; label: string }[] = [
   { id: "cross_down", label: "Crosses below" },
 ];
 
+/** "Create 1" read as a version number; the count is of alerts, so say so. */
+export function createLabel(count: number): string {
+  return count > 0 ? `Create ${count} alert${count === 1 ? "" : "s"}` : "Create";
+}
+
 export function LevelAlertModal({
   open, onClose, symbol, defaultTimeframe, resolutionNotice = null,
   initialKind = "sr_zone", existing = [], onSaved,
@@ -303,7 +308,7 @@ export function LevelAlertModal({
           <Button variant="contrast" onClick={() => void save()}
             disabled={busy || !scope.ready || timeframes.length === 0}>
             {busy ? (progress ?? "Saving…")
-              : `Create ${timeframes.length * scope.symbols.length || ""}`}
+              : createLabel(timeframes.length * scope.symbols.length)}
           </Button>
         </>
       }

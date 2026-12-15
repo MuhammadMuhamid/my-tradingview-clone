@@ -250,7 +250,7 @@ export function ErrorNotice({ error, what }: {
 
 export function Button({
   children, onClick, variant = "default", disabled, type = "button", className = "",
-  label, title, pressed,
+  label, title, pressed, help,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -284,6 +284,11 @@ export function Button({
   title?: string;
   /** Two-state toggle, so the state is announced and not only tinted. */
   pressed?: boolean;
+  /**
+   * One or two plain sentences on what the button does, shown by
+   * `ChromeTooltip` after a pointer dwell or at once on keyboard focus.
+   */
+  help?: string;
 }) {
   /*
    * One button shape, at the control height the contract measured.
@@ -316,6 +321,7 @@ export function Button({
       {...(label === undefined ? {} : { "aria-label": label })}
       {...(title === undefined ? {} : { title })}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
+      {...(help === undefined ? {} : { "data-help": help })}
       className={`inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed ${styles} ${className}`}
     >
       {children}

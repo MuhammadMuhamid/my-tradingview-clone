@@ -235,3 +235,21 @@ test("a Bot-only halt names the Bot, not the Platform, in the overall summary", 
   assert.match(result.summary, /^The Bot is halted \(the Platform is not\)/);
 });
 
+
+test("UXFIX-01 a dry-run Bot reads as dry run, not Paper, and no enum reaches the page", () => {
+  const value = status();
+  value.bot = { state: "CONNECTED", configuredEndpoints: 1, status: {
+    service: { reachable: true, name: "bot", version: null },
+    execution: { mode: "DRY_RUN", dryRun: true, halted: false, haltedBy: null, haltedReason: null },
+    exchange: { mode: "TESTNET", processDefault: "TESTNET", configuredAccounts: { total: 0, testnet: 0, mainnet: 0 } },
+    realisedPnl: { currency: "USDT", today: 0, dayStart: NOW, timezone: "UTC", rollingWindowHours: 24, rolling: 0 },
+    openTrades: { count: 0, exposureQuote: 0, currency: "USDT" },
+    dailyLossProtection: { authority: "BOT", limitQuote: null, windowHours: 24, realisedPnlInWindow: 0, enabled: false },
+    time: NOW,
+  } };
+  const row = item(buildOperationsOverview(value, scannerHealthy), "trading-mode");
+  assert.equal(row.status, "Dry run (simulated)");
+  assert.match(row.summary, /nothing reaches an exchange/);
+  assert.equal(row.facts.some((f) => f.includes("DRY_RUN")), false, row.facts.join(" | "));
+  assert.ok(row.facts.includes("Bot execution: dry run (simulated)"));
+});

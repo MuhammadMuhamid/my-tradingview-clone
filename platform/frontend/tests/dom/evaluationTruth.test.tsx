@@ -85,7 +85,7 @@ test("C-03 — /alerts says the evaluator is off, and marks armed alerts as not 
   // The operator's wording is never page copy.
   assert.equal(body().includes("MA_ALERTS_ENABLED"), false);
   // Creating stays allowed.
-  const add = screen.getByRole("button", { name: "Add level alert" }) as HTMLButtonElement;
+  const add = screen.getByRole("button", { name: "Price alert" }) as HTMLButtonElement;
   assert.equal(add.disabled, false);
 });
 
