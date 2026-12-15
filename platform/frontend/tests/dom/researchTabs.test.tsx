@@ -54,7 +54,14 @@ function serve(rows: Backtest[] = []): void {
   server.routes.set("GET /api/stress/runs", () => []);
   server.routes.set("GET /api/optimizer/runs", () => ({ runs: [] }));
   server.routes.set("GET /api/optimizer/trees", () => ({ trees: [] }));
+  // RESBT-01: the server lists the markets it can read and each venue's fee; the forms charge from it.
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "reachable", sentence: null, detail: null, checkedAt: "" },
+    suggestions: [], defaultMarket: null,
+    fees: { BINANCE: { venueId: "BINANCE", takerPct: 0.1, basis: "Binance Spot regular-user taker", source: "https://www.binance.com/en/fee/schedule", checked: "2026-12-15" } },
+  }));
   server.routes.set("POST /api/optimizer/runs/preview", () => ({
+    commissionPct: 0.1,
     gridSize: 6, total: 6, sampled: false, seed: null, barsPerRun: 2160, budget: 50, maxBudget: 200,
     feedBarsPerRun: 18_000, feedBarsTotal: 108_000, feeds: [{ symbol: "SOLUSDT", interval: "1m", bars: 18_000 }],
     objectiveText: "Overall score = in-sample net result % − worst drop %. Settings with fewer than 10 in-sample trades are not scored.",
@@ -72,7 +79,7 @@ test("Research has four task tabs, each with its purpose, and Backtest shows its
   assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
-  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · fees 0\.1 % per order · slippage 2 ticks · last 20 % shown separately · 1,000 USDT starting balance\. Change$/);
+  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % shown separately · 1,000 USDT starting balance\. Change$/);
   assertPresent(screen.queryByRole("link", { name: "Advanced research" }), "the Research app stays linked as Advanced research");
 
   fireEvent.click(screen.getByRole("tab", { name: "Stress" }));
