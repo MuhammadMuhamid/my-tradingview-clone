@@ -255,5 +255,10 @@ test("the backtester and a deployment refuse a derived resolution rather than ru
 
   const deploy = read("components/tv/AlertModal.tsx");
   assert.match(deploy, /storedIntervalFor\(timeframe\)/);
-  assert.match(deploy, /deploymentTimeframe === null/);
+  // SAFE-01 binds activation to an exact draft: no draft exists for a derived
+  // resolution, and submit refuses without one — still blocked, not redirected.
+  assert.match(deploy, /const draft = selected && deploymentTimeframe !== null \? \{/);
+  assert.match(deploy, /timeframe: deploymentTimeframe,/);
+  assert.match(deploy, /if \(!selected \|\| !draft \|\|/);
+  assert.match(deploy, /nativeOnlyNotice\(timeframe, "a deployment"\)/);
 });
