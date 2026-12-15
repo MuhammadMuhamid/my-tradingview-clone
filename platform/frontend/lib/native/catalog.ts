@@ -34,6 +34,7 @@ import { LEVEL_STUDIES } from "./levels";
 import { PROFILE_STUDIES } from "./profile";
 import { SESSIONS_STUDIES } from "./batches/sessionsStudies";
 import { STRUCTURE_BATCH_STUDIES } from "./batches/structureBatchStudies";
+import { TA06_STUDIES } from "./batches/ta06Studies";
 
 /** Every native study this build ships. */
 /**
@@ -57,6 +58,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...SESSIONS_STUDIES,
   // TA-05: zig-zag, fractal, trendline, pitchfork and divergence structure.
   ...STRUCTURE_BATCH_STUDIES,
+  // TA-06: the remaining OHLCV-computable TradingView built-ins.
+  ...TA06_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));

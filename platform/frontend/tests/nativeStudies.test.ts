@@ -612,6 +612,8 @@ test("a path-dependent study is computed over the whole series, not a window", (
   assert.deepEqual(unbounded.map((d) => d.id).sort(), [
     // Accumulations from the first bar: every prior bar is in the value.
     "ad", "obv", "pvt",
+    // TA-06: Negative and Positive Volume Index are running sums from bar 0.
+    "nvi", "pvi",
     // Session accumulations: the anchor is a calendar boundary, not a window.
     "vwap",
     // TA-04: session and calendar periods. A period's start is a wall-clock
