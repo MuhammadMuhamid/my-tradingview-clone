@@ -247,8 +247,9 @@ test("TA-01 — the hidden TradingView names now find the study that computes th
   const expect: [string, string][] = [
     ["LSMA", "linregcurve"],
     ["Least Squares Moving Average", "linregcurve"],
-    ["Percentage Volume Oscillator", "volosc"],
-    ["SMI Ergodic", "tsi"],
+    // TA-06: these two now have dedicated studies with TradingView's defaults and scale.
+    ["Percentage Volume Oscillator", "pvo"],
+    ["SMI Ergodic", "smi_ergodic"],
     ["Aroon Oscillator", "aroon"],
     ["Arnaud Legoux", "alma"],
     ["Williams Alligator", "alligator"],

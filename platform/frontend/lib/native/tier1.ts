@@ -52,7 +52,14 @@ const VWAP_BANDS = [
 export const movingAverageStudy: NativeStudyDef = {
   id: "ma",
   name: "Moving Average",
-  aliases: ["SMA", "EMA", "WMA", "HMA", "VWMA", "DEMA", "TEMA", "RMA", "average"],
+  aliases: [
+    "SMA", "EMA", "WMA", "HMA", "VWMA", "DEMA", "TEMA", "RMA", "SMMA", "average",
+    // TradingView lists each average as its own built-in; these are its titles.
+    "simple moving average", "exponential moving average", "weighted moving average",
+    "smoothed moving average", "hull moving average", "hull MA", "volume-weighted moving average",
+    "volume weighted moving average", "double exponential moving average", "triple EMA",
+    "triple exponential moving average",
+  ],
   category: "moving-average",
   overlay: true,
   description: "Simple, exponential, weighted, Hull, volume-weighted, double or triple.",
@@ -479,7 +486,7 @@ export const obvStudy: NativeStudyDef = {
 export const adxStudy: NativeStudyDef = {
   id: "adx",
   name: "ADX / DMI",
-  aliases: ["ADX", "DMI", "directional movement", "+DI", "-DI"],
+  aliases: ["ADX", "DMI", "directional movement", "+DI", "-DI", "average directional index"],
   category: "trend",
   overlay: false,
   description: "Wilder's directional movement: trend strength and its direction.",
