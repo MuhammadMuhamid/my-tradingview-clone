@@ -8,7 +8,7 @@
  */
 import { useState } from "react";
 import { Button } from "@/components/ui";
-import { researchApi, type JobFields } from "@/lib/api";
+import { ApiError, api, researchApi, type JobFields } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
 import type { Backtest } from "@/lib/types";
 
@@ -71,7 +71,18 @@ export function CancelRunButton({ run, label, onChanged }: {
         onClick={async () => {
           setBusy(true); setErr(null);
           try { onChanged(await researchApi.cancelBacktest(run.id)); }
-          catch (e) { setErr(describeAction(e, "cancel the run").headline); }
+          catch (e) {
+            setErr(describeAction(e, "cancel the run").headline);
+            /*
+             * JOURNEYS-C: a 409 means the run ended before the cancel landed.
+             * The row on screen still said "Queued" beside "already ended"
+             * until the next poll; read the row now so the badge says how it
+             * really ended.
+             */
+            if (e instanceof ApiError && e.status === 409) {
+              try { onChanged(await api.getBacktest(run.id) as Backtest & JobFields); } catch { /* the next poll will */ }
+            }
+          }
           finally { setBusy(false); }
         }}>
         {busy ? "Cancelling…" : "Cancel"}
