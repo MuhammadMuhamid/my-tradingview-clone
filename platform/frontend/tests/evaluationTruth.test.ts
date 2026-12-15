@@ -42,6 +42,7 @@ test("the inventory and page copy stop promising evaluation when the evaluator i
   assert.equal(alertInventoryTitle(1, 1, false), "Notification alerts · 1 of 1 armed");
   assert.equal(alertInventoryTitle(1, 1, true), "Notification alerts · 1 of 1 armed · not evaluated here");
   assert.equal(alertInventoryTitle(0, 2, true), "Notification alerts · 0 of 2 armed");
+  assert.equal(alertInventoryTitle(0, 0, false), "Notification alerts", "UXFIX-01: no count of nothing");
   assert.match(alertsPageDescription(false), /evaluated server-side/);
   assert.doesNotMatch(alertsPageDescription(true), /evaluated server-side and pushed/);
   // The product's sentence, never the server's operator wording.
