@@ -164,14 +164,14 @@ function alertRunner(status: OpsStatus): HealthItem {
 function scanner(evidence: ScannerEvidence): HealthItem {
   if (evidence.loading) {
     return {
-      id: "scanner", name: "Scanner", status: "Loading", tone: "neutral", impact: "neutral",
-      summary: "Reading Scanner health evidence…", facts: [], source: "/api/scanner/health",
+      id: "scanner", name: "Screener", status: "Loading", tone: "neutral", impact: "neutral",
+      summary: "Reading Screener health evidence…", facts: [], source: "/api/scanner/health",
     };
   }
   if (evidence.error) {
     const unconfigured = evidence.error.toLowerCase().includes("not configured");
     return {
-      id: "scanner", name: "Scanner", status: unconfigured ? "Not configured" : "Unavailable",
+      id: "scanner", name: "Screener", status: unconfigured ? "Not configured" : "Unavailable",
       tone: unconfigured ? "neutral" : "critical", impact: unconfigured ? "attention" : "degraded",
       summary: evidence.error, facts: [], source: "/api/scanner/health",
     };
@@ -179,30 +179,30 @@ function scanner(evidence: ScannerEvidence): HealthItem {
   const value = evidence.value as Partial<ScannerHealthContract> | undefined;
   if (!value || value.ok !== true) {
     return {
-      id: "scanner", name: "Scanner", status: "Unknown", tone: "neutral", impact: "attention",
-      summary: "Scanner health returned no recognized evidence.", facts: [], source: "/api/scanner/health",
+      id: "scanner", name: "Screener", status: "Unknown", tone: "neutral", impact: "attention",
+      summary: "Screener health returned no recognized evidence.", facts: [], source: "/api/scanner/health",
     };
   }
   if (value.last_refresh_error) {
     return {
-      id: "scanner", name: "Scanner", status: "Degraded", tone: "warning", impact: "attention",
+      id: "scanner", name: "Screener", status: "Degraded", tone: "warning", impact: "attention",
       summary: value.last_refresh_error,
       facts: [
         `${value.resolved ?? 0} resolved · ${value.unresolved ?? 0} unresolved symbols`,
         `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`,
-      ], source: "Scanner service /api/health via /api/scanner/health",
+      ], source: "Screener service /api/health via /api/scanner/health",
     };
   }
   if (value.last_refresh_at === null || value.last_refresh_at === undefined) {
     return {
-      id: "scanner", name: "Scanner", status: "No recent evidence", tone: "neutral", impact: "attention",
-      summary: "Scanner is reachable but has not recorded a refresh.", facts: [],
-      source: "Scanner service /api/health via /api/scanner/health",
+      id: "scanner", name: "Screener", status: "No recent evidence", tone: "neutral", impact: "attention",
+      summary: "The Screener service is reachable but has not recorded a refresh.", facts: [],
+      source: "Screener service /api/health via /api/scanner/health",
     };
   }
   const unresolved = value.unresolved ?? 0;
   return {
-    id: "scanner", name: "Scanner", status: unresolved > 0 ? "Attention" : "Healthy",
+    id: "scanner", name: "Screener", status: unresolved > 0 ? "Attention" : "Healthy",
     tone: unresolved > 0 ? "warning" : "positive", impact: unresolved > 0 ? "attention" : "normal",
     summary: unresolved > 0
       ? `${unresolved} configured symbol${unresolved === 1 ? " is" : "s are"} unresolved.`
@@ -210,7 +210,7 @@ function scanner(evidence: ScannerEvidence): HealthItem {
     facts: [
       `${value.resolved ?? 0} resolved · ${unresolved} unresolved symbols`,
       `Last refresh: ${formatTimestamp(value.last_refresh_at)}`,
-    ], source: "Scanner service /api/health via /api/scanner/health",
+    ], source: "Screener service /api/health via /api/scanner/health",
   };
 }
 

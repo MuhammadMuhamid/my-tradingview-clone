@@ -125,8 +125,8 @@ export default function ScannerPage() {
   });
   const removeSymbol = (symbol: string) => {
     void ask.confirm({
-      title: `Remove ${symbol} from the Scanner watchlist?`,
-      body: "The list is shared, so it is removed for everyone using this Scanner.",
+      title: `Remove ${symbol} from the Screener list?`,
+      body: "The list is shared, so it is removed for everyone using this Screener.",
       confirmLabel: "Remove", tone: "danger",
     }).then((ok) => {
       if (ok) void run(`Removing ${symbol}`, () => api.removeSymbol(symbol));
@@ -222,7 +222,7 @@ export default function ScannerPage() {
             <div className="space-y-3 p-4">
               <Notice tone="error" role="alert">
                 <span className="font-medium">
-                  {unconfigured ? "The Screener is not set up on this install." : "Scanner service unavailable."}
+                  {unconfigured ? "The Screener is not set up on this install." : "Screener service unavailable."}
                 </span>{" "}
                 {/* REV-UX-01: this line was the raw thrown message. */}
                 <span title={error}>{shortReason(error)}</span>
@@ -371,7 +371,7 @@ export default function ScannerPage() {
           </span>
 
           <span className="flex items-center gap-1">
-            <select aria-label="Scanner preset" className="scanner-select" value={selectedPreset}
+            <select aria-label="Screener preset" className="scanner-select" value={selectedPreset}
               onChange={(event) => setSelectedPreset(event.target.value)}
               data-help="A preset is a saved set of timeframes and indicator settings. Load applies one for everyone; Save stores the current settings under a name.">
               <option value="">Preset…</option>
@@ -381,7 +381,7 @@ export default function ScannerPage() {
               onClick={() => void run("Loading preset", () => api.loadPreset(selectedPreset))}>Load</button>
             <button className="scanner-control" disabled={busy !== null} onClick={() => {
               void ask.promptFor({
-                title: "Save Scanner preset",
+                title: "Save Screener preset",
                 label: "Save the current indicator configuration as",
                 placeholder: "Preset name", confirmLabel: "Save",
               }).then((name) => {
@@ -391,7 +391,7 @@ export default function ScannerPage() {
             }}>Save</button>
             <button className="scanner-control" disabled={!selectedPreset || busy !== null} onClick={() => {
               void ask.confirm({
-                title: `Delete Scanner preset “${selectedPreset}”?`,
+                title: `Delete Screener preset “${selectedPreset}”?`,
                 body: "The preset is shared, so it is deleted for everyone.",
                 confirmLabel: "Delete", tone: "danger",
               }).then((ok) => {
@@ -445,7 +445,7 @@ export default function ScannerPage() {
         */}
         {spotCategory && error && (
           <p role="alert" title={error} className="mt-1 text-xs text-down">
-            The Scanner did not answer. {shortReason(error)}
+            The Screener did not answer. {shortReason(error)}
           </p>
         )}
         {spotCategory && snapshot?.last_refresh_error && !state.exchangeWide && <p role="alert" className="mt-1 text-xs text-down">Last refresh: {snapshot.last_refresh_error}</p>}
@@ -487,7 +487,7 @@ export default function ScannerPage() {
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-sm text-ink-muted">
             <div className="text-center">
-              <p>{error ? "Scanner service unavailable." : "Loading cached Spot Scanner snapshot…"}</p>
+              <p>{error ? "Screener service unavailable." : "Loading the Screener…"}</p>
               {error && <button className="scanner-control mt-3" onClick={() => void load()}>Retry</button>}
             </div>
           </div>

@@ -114,7 +114,7 @@ function ScoreBreakdown({ score }: { score: RowScore | null }) {
   );
 }
 
-const BACKTEST_REASON = "No exact compatible Spot backtest represents the Scanner checklist; calibration is not a backtest.";
+const BACKTEST_REASON = "No exact compatible Spot backtest represents the Screener checklist; calibration is not a backtest.";
 
 /** A Screener candle hit carries the detector's id and exact bar, too. */
 type CandleHit = CandlePattern & { id?: string; open_time?: number };

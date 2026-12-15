@@ -95,7 +95,7 @@ test("a Standard account sees the shared list as view-only instead of controls t
     assert.equal(screen.queryAllByRole("button", { name }).length, 0, `${name} is offered to a Standard account`);
   }
   assert.equal(screen.queryByRole("textbox", { name: "Add Spot symbol" }), null);
-  assert.equal(screen.queryByRole("combobox", { name: "Scanner preset" }), null);
+  assert.equal(screen.queryByRole("combobox", { name: "Screener preset" }), null);
   assert.match(document.body.textContent ?? "", /Shared list · view only/);
   assert.match(document.body.textContent ?? "", /Checklist timeframes 1h · 15m · 5m/);
   // Their own view controls stay.
