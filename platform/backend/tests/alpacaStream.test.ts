@@ -220,3 +220,33 @@ test("mock server: Alpaca's one-connection limit (406) is said plainly", async (
     assert.match(status.status.reason, /one live data connection per account/);
   } finally { relay.close(); await server.close(); }
 });
+
+test("F8: while the calendar cannot load, the relay says so (not live) and the load is retried with backoff", async () => {
+  const clock = new FakeClock(Date.UTC(2026, 10, 2, 15, 0)); // Mon 10:00 EST
+  let loads = 0;
+  let failing = true;
+  const session = createEquitySessionClock(async () => {
+    loads += 1;
+    if (failing) throw new Error("calendar down");
+    return DAYS;
+  }, { now: () => clock.now() });
+  const upstream = new FakeUpstream();
+  const relay = new LiveRelay({ providerId: "alpaca-us-equities", feed: "IEX", maxSymbols: 30, upstream, clock,
+    flushDelayMs: 0, fetchMinutes: async () => [], prepare: () => session.prepare(),
+    session: (_s, now) => session.session(now), acceptMinute: (_s, t) => session.isRegular(t),
+    dayBucketOpen: equityDayBucketOpen, staleAfterMs: 1e9, watchdogMs: 1_000 });
+  const chart = new ChartModel();
+  assert.ok(relay.subscribe("SPY", "1m", chart.apply).ok);
+  await settle();
+  upstream.last.ready();
+  upstream.last.tick({ kind: "trade", symbol: "SPY", price: 500, size: 1, time: clock.now() + 1_000 });
+  assert.equal(chart.lastStatus, "reconnecting:session_unknown", "ticks are being dropped, so the chip must not say live");
+  const status = chart.events.filter((event): event is Extract<LiveEvent, { type: "status" }> => event.type === "status").at(-1)!;
+  assert.match(status.status.reason, /calendar could not be loaded/);
+  await clock.advance(60_000); // 60 watchdog ticks, each computing a status
+  assert.ok(loads <= 6, `the calendar is not re-read on every status computation (loads=${loads})`);
+  failing = false;
+  await clock.advance(5 * 60_000);
+  assert.equal(chart.lastStatus, "live:streaming", "once the calendar loads the stream is live again");
+  relay.close();
+});

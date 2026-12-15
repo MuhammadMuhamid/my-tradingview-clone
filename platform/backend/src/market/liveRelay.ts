@@ -136,6 +136,11 @@ export interface MarketSessionState {
   /** true open, false closed, null unknown (e.g. calendar not loaded). */
   open: boolean | null;
   reason?: string;
+  /**
+   * With `open: null`: minutes are not accepted until the session is known
+   * (e.g. equity ticks are gated on the calendar), so nothing is streaming.
+   */
+  blocking?: boolean;
 }
 
 export interface RelayClock {
@@ -767,6 +772,11 @@ export class LiveRelay {
       return { ...base, state: "reconnecting", reasonCode: "backfilling", reason: "Reconnected; refilling the bars missed while disconnected…" };
     }
     const session = this.opts.session(symbol, this.clock.now(), { tradeable: state?.tradeable ?? null });
+    if (session.open === null && session.blocking) {
+      // F8: every tick is being dropped, so this is not "live".
+      return { ...base, state: "reconnecting", reasonCode: "session_unknown",
+        reason: `${session.reason ?? "Market hours are unknown"}; live bars resume when it loads.` };
+    }
     if (session.open === false) {
       const at = base.lastUpdateAt;
       return { ...base, state: "market_closed", reasonCode: "session_closed",

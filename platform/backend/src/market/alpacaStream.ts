@@ -212,7 +212,7 @@ export function createEquitySessionClock(
   isRegular(epochMs: number): boolean;
   /** The 09:30-anchored regular-session bucket holding `epochMs` (as the history route builds it). */
   bucket(epochMs: number, stepMs: number): { open: number; end: number } | null;
-  session(now: number): { open: boolean | null; reason?: string };
+  session(now: number): { open: boolean | null; reason?: string; blocking?: boolean };
   setDays(days: MarketCalendarDay[]): void;
 } {
   const now = options.now ?? Date.now;
@@ -220,15 +220,26 @@ export function createEquitySessionClock(
   let days: MarketCalendarDay[] = [];
   let loadedAt = -Infinity;
   let inflight: Promise<void> | null = null;
+  // F8: a failed load is retried with backoff (5 s doubling to 5 min), not on every status computation.
+  let failures = 0;
+  let retryAt = -Infinity;
   const covers = (epochMs: number) => days.length > 0 && days[0]!.date <= equityCalendarDate(epochMs) &&
     days[days.length - 1]!.date >= equityCalendarDate(epochMs);
-  const refresh = () => {
+  const refresh = (): Promise<void> => {
+    if (inflight) return inflight;
     const at = now();
+    if (at < retryAt) return Promise.reject(new Error("the US market calendar could not be loaded; retrying later"));
     const start = new Date(at - 7 * 86_400_000).toISOString().slice(0, 10);
     const end = new Date(at + 7 * 86_400_000).toISOString().slice(0, 10);
-    inflight ??= loadDays(start, end).then((loaded) => { days = loaded; loadedAt = now(); })
-      .finally(() => { inflight = null; });
-    return inflight;
+    const pending: Promise<void> = loadDays(start, end).then((loaded) => {
+      days = loaded; loadedAt = now(); failures = 0; retryAt = -Infinity;
+    }, (error: unknown) => {
+      failures += 1;
+      retryAt = now() + Math.min(300_000, 5_000 * 2 ** (failures - 1));
+      throw error;
+    }).finally(() => { if (inflight === pending) inflight = null; });
+    inflight = pending;
+    return pending;
   };
   return {
     prepare: async () => { if (now() - loadedAt > refreshMs || !covers(now())) await refresh(); },
@@ -237,7 +248,11 @@ export function createEquitySessionClock(
     bucket: (epochMs, stepMs) => needsSessionAnchoredBuckets(stepMs) ? regularSessionBucket(epochMs, stepMs, days) : null,
     session: (at) => {
       if (now() - loadedAt > refreshMs) void refresh().catch(() => { /* reported as unknown below */ });
-      if (!covers(at)) return { open: null, reason: "the US market calendar is not loaded yet" };
+      if (!covers(at)) {
+        return { open: null, blocking: true, reason: failures > 0
+          ? "The US market calendar could not be loaded from the provider; retrying"
+          : "Loading the US market calendar" };
+      }
       const phase = equitySessionPhase(at, days);
       if (phase === "regular") return { open: true };
       return { open: false, reason: phase === "pre" ? "Market closed (pre-market)"
