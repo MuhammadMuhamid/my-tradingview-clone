@@ -704,6 +704,9 @@ test("search finds a study by the abbreviations a trader actually types", () => 
   assert.equal(first("dmi"), "adx");
   assert.equal(first("stoch rsi"), "stochrsi");
   assert.equal(first("volume weighted average price"), "vwap");
+  // JOURNEYS-A: "Anchored VWAP" found nothing; the anchored VWAP with bands is VWAP's anchor setting.
+  assert.equal(first("anchored vwap"), "vwap");
+  assert.equal(first("avwap"), "vwap");
   assert.equal(first("ema"), "ma", "the generic moving average answers for every type");
   assert.deepEqual(searchStudies("zzzzz"), []);
   assert.equal(searchStudies("").length, NATIVE_STUDIES.length, "an empty query hides nothing");
