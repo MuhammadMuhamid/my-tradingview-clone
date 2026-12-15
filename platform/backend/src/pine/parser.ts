@@ -202,7 +202,9 @@ class Parser {
     if (this.at("kw", "break")) { this.p++; return { k: "break", line }; }
     if (this.at("kw", "continue")) { this.p++; return { k: "continue", line }; }
     if (this.at("kw", "type")) return this.parseTypeDef();
-    if (this.at("kw", "method")) return this.parseMethod();
+    if (this.at("ident", "method") && this.peek(1).type === "ident" && this.peek(2).value === "(") {
+      return this.parseMethod();
+    }
     if (this.at("kw", "import") || this.at("kw", "export") || this.at("kw", "enum")) {
       throw new PineSyntaxError(`'${this.cur.value}' is not supported by this engine`, line, this.cur.col);
     }
@@ -333,7 +335,7 @@ class Parser {
   /** `method f(T self, …) => …` — a function dispatched on its first argument. */
   private parseMethod(): Stmt {
     const line = this.cur.line;
-    this.expect("kw", "method");
+    this.expect("ident", "method");
     const name = this.expect("ident").value;
     this.expect("op", "(");
     const params = this.parseParamList();

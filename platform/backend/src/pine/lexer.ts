@@ -35,7 +35,10 @@ export class PineSyntaxError extends Error {
 const KEYWORDS = new Set([
   "if", "else", "for", "to", "by", "while", "switch", "var", "varip",
   "and", "or", "not", "true", "false", "na", "break", "continue", "return",
-  "import", "export", "type", "method", "enum",
+  // `method` is contextual: it opens a declaration only as `method name(`
+  // (the parser checks), and is otherwise an ordinary name — real scripts use
+  // it as a parameter, e.g. `adr(simple int length, simple int method = 1)`.
+  "import", "export", "type", "enum",
   // type keywords used in declarations: `float x = 1`
   "int", "float", "bool", "string", "color", "line", "label", "box", "table",
   "array", "matrix", "map", "series", "simple", "const", "input",
