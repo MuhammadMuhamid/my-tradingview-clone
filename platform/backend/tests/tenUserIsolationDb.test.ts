@@ -466,6 +466,17 @@ test("ten Standard users each see and control only their own data", async (t) =>
     }
   });
 
+  await t.test("a malformed layout id answers 404 like a missing one, never a server error", async () => {
+    // JOURNEYS-B J-ISOLATION: PATCH/DELETE /api/layouts/undefined answered 500.
+    const caller = users[4]!;
+    for (const m of ["GET", "PATCH", "DELETE"]) {
+      for (const id of ["undefined", "not-a-uuid", "1"]) {
+        const r = await call(caller.cookie, m, `/api/layouts/${id}`, m === "PATCH" ? { name: "x" } : undefined);
+        assert.equal(r.statusCode, 404, `${m} /api/layouts/${id} → ${r.statusCode}`);
+      }
+    }
+  });
+
   // ── (g) admin scope: record what the admin actually sees ───────────────────
   await t.test("(g) the admin reaches admin areas and its OWN owned data, not a user's", async () => {
     // Admin passes the gate on an admin-only area (whatever the handler then says, not 403/401).
