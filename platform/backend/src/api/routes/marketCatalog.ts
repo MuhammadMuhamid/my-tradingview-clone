@@ -187,6 +187,46 @@ export async function marketCatalogRoutes(app: FastifyInstance): Promise<void> {
   return registerMarketCatalogRoutes(app, providerRegistry);
 }
 
+/**
+ * JOURNEYS-C: a market's NAME reaches its codes. "gold" found nothing while
+ * "XAU" found 22 rows, because search compared only symbols and asset codes.
+ *
+ * Matching only, never identity: a row found through "gold" keeps its own
+ * code and type, so an OKX perpetual on gold still reads "perpetual crypto".
+ * Each alias says which rows it may reach. Commodity codes never match a
+ * crypto SPOT row (Gate.io's `SI` token is not silver; a spot token named
+ * XAU would not be gold). Index names reach only index-class rows (Kraken's
+ * and Coinbase's `SPX` is a meme token, not the S&P 500).
+ */
+interface NameAlias { bases: readonly string[]; reach: "not_crypto_spot" | "index_class" }
+const COMMODITY = (...bases: string[]): NameAlias => ({ bases, reach: "not_crypto_spot" });
+const INDEX = (...bases: string[]): NameAlias => ({ bases, reach: "index_class" });
+const NAME_ALIASES: Readonly<Record<string, NameAlias>> = Object.freeze({
+  GOLD: COMMODITY("XAU", "GC"),
+  SILVER: COMMODITY("XAG", "SI"),
+  PLATINUM: COMMODITY("XPT"),
+  PALLADIUM: COMMODITY("XPD"),
+  COPPER: COMMODITY("XCU", "HG"),
+  OIL: COMMODITY("CL"), CRUDE: COMMODITY("CL"), CRUDEOIL: COMMODITY("CL"), WTI: COMMODITY("CL"),
+  NATURALGAS: COMMODITY("NG"), NATGAS: COMMODITY("NG"),
+  SP500: INDEX("SPX", "ES"), SANDP500: INDEX("SPX", "ES"), SNP500: INDEX("SPX", "ES"),
+  NASDAQ: INDEX("NDX", "NQ"), NASDAQ100: INDEX("NDX", "NQ"),
+  DOW: INDEX("DJI", "YM"), DOWJONES: INDEX("DJI", "YM"), DJIA: INDEX("DJI", "YM"),
+});
+
+/** The codes a typed market name stands for, and which rows it may reach; null for no name. */
+export function nameAliasFor(term: string): NameAlias | null {
+  const key = term.toUpperCase().replace(/&/g, "AND").replace(/[^A-Z0-9]/g, "");
+  return NAME_ALIASES[key] ?? null;
+}
+
+/** Whether a row is one the alias may reach (see `NAME_ALIASES`). */
+export function aliasReaches(alias: NameAlias, item: { identity: { baseAsset: string; assetClass: string; instrumentType: string } }): boolean {
+  if (!alias.bases.includes(item.identity.baseAsset.toUpperCase())) return false;
+  if (alias.reach === "index_class") return item.identity.assetClass === "index";
+  return !(item.identity.assetClass === "crypto" && item.identity.instrumentType === "spot");
+}
+
 async function registerMarketCatalogRoutes(app: FastifyInstance, registry: ProviderRegistry, clock: () => number = Date.now): Promise<void> {
   app.get("/api/market/v1/providers", async () => ({
     contractVersion: MARKET_CONTRACT_VERSION,
@@ -281,6 +321,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
      * reached Kraken's BTC/USD; for matching only (never identity) XBT is BTC.
      */
     const compactTerm = term.replace(/[^A-Z0-9]/g, "");
+    const alias = nameAliasFor(term);
     const searchBase = (item: { identity: { baseAsset: string } }) =>
       (item.identity.baseAsset.toUpperCase() === "XBT" ? "BTC" : item.identity.baseAsset.toUpperCase());
     const compactPair = (item: { identity: { baseAsset: string; quoteAsset: string } }) =>
@@ -312,13 +353,15 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (expiry === "90d" && (expiryAt === null || expiryAt < now || expiryAt > now + 90 * 86_400_000)) return false;
       if (quote && item.identity.quoteAsset !== quote) return false;
       if (!term) return true;
+      if (alias && aliasReaches(alias, item)) return true;
       return item.listing.providerSymbol.toUpperCase().includes(term) ||
         item.identity.baseAsset.includes(term) || item.identity.quoteAsset.includes(term) ||
         (compactTerm.length >= 2 && (compactPair(item).includes(compactTerm)
           || item.listing.providerSymbol.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(compactTerm)));
     }).sort((a, b) => {
       const score = (item: typeof a) => item.listing.providerSymbol.toUpperCase() === term ? 0
-        : item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm ? 1
+        : item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm
+          || (alias !== null && aliasReaches(alias, item)) ? 1
           : item.listing.providerSymbol.toUpperCase().startsWith(term) ? 2 : 3;
       return score(a) - score(b) || a.identity.baseAsset.localeCompare(b.identity.baseAsset) ||
         a.identity.venueId.localeCompare(b.identity.venueId);

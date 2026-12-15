@@ -89,8 +89,9 @@ import {
 } from "@/lib/drawings";
 import { saveDrawingTemplateAs } from "@/components/tv/DrawingTemplateMenu";
 import {
-  api, type MaAlert, type ManualTradingState, type OptimizerBest, type PineScript,
+  api, researchApi, type MaAlert, type ManualTradingState, type OptimizerBest, type PineScript,
 } from "@/lib/api";
+import { openingSymbol } from "@/lib/openingSymbol";
 import {
   currentMaValues, defaultMaLines, MA_INSTANCE_ID, MA_INSTANCE_TITLE, type MaType,
 } from "@/lib/movingAverages";
@@ -133,7 +134,7 @@ import { alertCapability } from "@/lib/workstation";
 import type { ChartSettings } from "@/lib/chartSettings";
 import {
   DEFAULT_COMPARE_LENGTH,
-  activePane as focusedPane, applyPaneInterval, applyPaneSymbol, createWorkspace, loadWorkspace,
+  activePane as focusedPane, applyPaneInterval, applyPaneSymbol, createWorkspace, hasStoredWorkspace, loadWorkspace,
   paneById, removePane, saveWorkspace, setActivePane, setPaneCompare, setPaneCount, setPaneMaVisibility,
   setPanePriceScale, paneChartSettings, setPaneChartSettings, setPaneStudyLayout, setPaneViewport,
   setPreset, setWorkspaceBars, togglePaneMa, setMaLineStyle, togglePaneMaSet, removePaneMaSet, toggleMaximize, updatePane,
@@ -271,7 +272,15 @@ export default function TvWorkspace() {
     saveWorkspace(Object.entries(paneViewports.current).reduce(
       (next, [paneId, viewport]) => setPaneViewport(next, paneId, viewport), ws));
   }, []);
+  /**
+   * JOURNEYS-C: the account's chart symbol, kept on the server so a new
+   * browser opens where the reader left off. `null` until the opening symbol
+   * is settled, so the default is never written over the saved choice.
+   */
+  const savedSymbol = useRef<string | null>(null);
+  const [symbolSettled, setSymbolSettled] = useState(false);
   useEffect(() => {
+    const firstRunHere = !hasStoredWorkspace();
     const loaded = loadWorkspace({
       symbol: DEFAULT_SYMBOL, interval: DEFAULT_INTERVAL, chartType: loadChartType(),
     });
@@ -280,12 +289,41 @@ export default function TvWorkspace() {
     setWorkspace(loaded);
     setWorkspaceReady(true);
     workspaceReadyRef.current = true;
+    if (!firstRunHere) {
+      savedSymbol.current = focusedPane(loaded).symbol;
+      setSymbolSettled(true);
+      return;
+    }
+    let live = true;
+    void openingSymbol({ saved: api.getChartSymbol, binanceReach: researchApi.marketDataSource }).then((next) => {
+      if (!live) return;
+      // The opening symbol is not a choice the reader made, so it is not saved.
+      savedSymbol.current = next ?? focusedPane(loaded).symbol;
+      // Only while the reader has not already picked something else.
+      if (next) {
+        setWorkspace((ws) => (focusedPane(ws).symbol === DEFAULT_SYMBOL
+          ? applyPaneSymbol(ws, ws.activePaneId, next, { ...DEFAULT_SYNC, symbol: false }) : ws));
+      }
+      setSymbolSettled(true);
+    });
+    return () => { live = false; };
   }, []);
   useEffect(() => {
     // Persisted only after the restore has landed, or the initial default
     // would be written straight over the stored workspace.
     if (workspaceReady) persistWorkspace(workspace);
   }, [workspace, workspaceReady, persistWorkspace]);
+
+  // JOURNEYS-C: a symbol the reader opens is saved for their account (a
+  // preference: a failed save is retried by the next change, never shown).
+  useEffect(() => {
+    if (!symbolSettled || symbol === savedSymbol.current) return;
+    const timer = setTimeout(() => {
+      savedSymbol.current = symbol;
+      api.putChartSymbol(symbol).catch(() => { savedSymbol.current = null; });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [symbol, symbolSettled]);
 
   // ── replay: one clock for the whole workspace ──
   const [replay, setReplay] = useState<ReplaySession | null>(null);

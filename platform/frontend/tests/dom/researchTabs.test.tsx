@@ -187,6 +187,26 @@ test("X-11 an interrupted run says Interrupted in words; a queued run can be can
   assertPresent(within(table).queryByText("cancelled"), "the row now reads cancelled");
 });
 
+test("JOURNEYS-C: a refused Cancel (the run already ended) shows how it ended at once, not Queued", async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  serve([row({ id, status: "queued", endReason: null })]);
+  const ended = row({ id, status: "error", endReason: null, error: "Binance is not available from this location" });
+  let reads = 0;
+  server.routes.set(`POST /api/backtests/${id}/cancel`, () => new Response(
+    JSON.stringify({ error: "This run has already ended, so there is nothing to cancel." }),
+    { status: 409, headers: { "content-type": "application/json" } }));
+  server.routes.set(`GET /api/backtests/${id}`, () => { reads += 1; return ended; });
+  await mount();
+  const table = screen.getAllByRole("table")[0]!;
+  assertPresent(within(table).queryByText("queued"), "the fixture row starts queued");
+  fireEvent.click(within(table).getByRole("button", { name: /^Cancel SOLUSDT 1h run/ }));
+  await settle(4);
+  assert.ok(reads >= 1, "the refused cancel did not re-read the run");
+  assert.equal(within(table).queryByText("queued"), null, "the badge still says Queued after the run ended");
+  assertPresent(within(table).queryByText("error"), "the badge says how the run really ended");
+  assert.equal(within(table).queryByRole("button", { name: /^Cancel SOLUSDT 1h run/ }), null, "Cancel is still offered on an ended run");
+});
+
 // ── RES-01 completion: objective, recorded inputs, apply, and the ordinary account ──
 
 const RUN_ID = "5b1c2d3e-0000-4000-8000-00000000beef";

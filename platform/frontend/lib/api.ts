@@ -1815,7 +1815,27 @@ export interface JournalResponse {
   limitations: string[];
 }
 
+/**
+ * One market-data provider as the Platform's registry reports it
+ * (`GET /api/market/v1/providers`), narrowed to what Operations reads.
+ */
+export interface MarketProviderHealth {
+  id: string;
+  label: string;
+  health: {
+    state: "healthy" | "degraded" | "unavailable" | "rate_limited" | "unknown";
+    consecutiveFailures: number;
+    lastSuccessAt: number | null;
+    lastFailureAt: number | null;
+    stale: boolean;
+    unavailable?: { kind: string; reason: string };
+  };
+  access?: { mode?: string; reason?: string };
+}
+
 export const api = {
+  /** The provider registry's live health, one row per market-data provider. */
+  marketProviders: () => req<{ providers: MarketProviderHealth[] }>("/api/market/v1/providers"),
   // symbols + market data
   listSymbols: (activeOnly = false) =>
     req<SymbolInfo[]>(`/api/symbols${activeOnly ? "?active=true" : ""}`),
@@ -2248,6 +2268,10 @@ export const api = {
     reqAcceptingConflict<StoredPaneState>(
       `/api/chart-state/panes/${encodeURIComponent(scope)}`, body),
   listChartPanes: () => req<StoredPaneState[]>("/api/chart-state/panes"),
+  /** JOURNEYS-C: the chart symbol this account last opened (null: never chose one). */
+  getChartSymbol: () => req<{ symbol: string | null }>("/api/chart-state/symbol"),
+  putChartSymbol: (symbol: string) =>
+    req<{ symbol: string }>("/api/chart-state/symbol", { method: "PUT", body: JSON.stringify({ symbol }) }),
 
   listWatchlists: () => req<ServerWatchlist[]>("/api/watchlists"),
   upsertWatchlist: (body: { name: string; symbols: string[]; position?: number }) =>

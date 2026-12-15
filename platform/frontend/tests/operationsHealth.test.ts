@@ -256,3 +256,79 @@ test("UXFIX-01 a dry-run Bot reads as dry run, not Paper, and no enum reaches th
   assert.equal(row.facts.some((f) => f.includes("DRY_RUN")), false, row.facts.join(" | "));
   assert.ok(row.facts.includes("Bot execution: dry run (simulated)"));
 });
+
+// ── JOURNEYS-C: market data from the provider registry; a Research item ─────
+
+const T = Date.parse(NOW);
+function provider(id: string, label: string, state: string, over: Record<string, unknown> = {}) {
+  return {
+    id, label, access: { mode: "public" },
+    health: { state, consecutiveFailures: 0, lastSuccessAt: T - 120_000, lastFailureAt: null, stale: true },
+    ...over,
+  } as never;
+}
+const REGISTRY = [
+  provider("binance-spot", "Binance Spot", "unavailable", { health: { state: "unavailable", consecutiveFailures: 70,
+    lastSuccessAt: null, lastFailureAt: T, stale: false,
+    unavailable: { kind: "location", reason: "Binance is not available from this location" } } }),
+  // Stale = nobody asked for a minute: idle, not failing.
+  provider("coinbase-spot", "Coinbase Exchange Spot", "degraded"),
+  provider("kraken-spot", "Kraken Spot", "healthy"),
+  provider("alpaca-us-equities", "Alpaca U.S. Equities", "unknown", { access: { mode: "authentication_required" },
+    health: { state: "unknown", consecutiveFailures: 0, lastSuccessAt: null, lastFailureAt: null, stale: false } }),
+];
+
+test("JOURNEYS-C: with no feed rows, Market data reads the registry: working venues named, Binance's refusal said", () => {
+  const value = status();
+  value.feeds.rows = [];
+  const market = item(buildOperationsOverview(value, scannerHealthy, { providers: { value: REGISTRY } }), "market-data");
+  assert.equal(market.status, "Partial");
+  assert.doesNotMatch(market.summary, /No feed has been assessed/);
+  assert.match(market.summary, /^2 sources are answering, including Coinbase Exchange Spot, Kraken Spot\./);
+  assert.match(market.summary, /Binance Spot: Binance is not available from this location\.$/);
+  assert.ok(market.facts.includes("Needs your connection: Alpaca U.S. Equities"), market.facts.join(" | "));
+  assert.equal(market.facts.some((f) => /Alpaca/.test(f) && /Answering/.test(f)), false, "a source needing credentials is never 'answering'");
+});
+
+test("JOURNEYS-C: registry evidence never invents health", () => {
+  const value = status();
+  value.feeds.rows = [];
+  const idle = REGISTRY.map((p) => ({ ...(p as object), health: { state: "unknown", consecutiveFailures: 0,
+    lastSuccessAt: null, lastFailureAt: null, stale: false } })) as never[];
+  assert.equal(item(buildOperationsOverview(value, scannerHealthy, { providers: { value: idle } }), "market-data").status,
+    "No recent evidence");
+  const down = [REGISTRY[0]!] as never[];
+  const failed = item(buildOperationsOverview(value, scannerHealthy, { providers: { value: down } }), "market-data");
+  assert.equal(failed.status, "Unavailable");
+  assert.equal(failed.impact, "degraded");
+  // Feed rows, when a deployment has them, stay the authority.
+  assert.equal(item(buildOperationsOverview(status(), scannerHealthy, { providers: { value: down } }), "market-data").status,
+    "Healthy");
+});
+
+const REACHABLE = { provider: "binance-spot" as const, label: "Binance Spot", host: "api.binance.com",
+  state: "reachable" as const, sentence: null, detail: null, checkedAt: NOW };
+
+test("JOURNEYS-C: Operations has a Research item that says what stops Research here", () => {
+  const refused = { ...REACHABLE, state: "refused_here" as const,
+    sentence: "Binance refuses market-data requests from this server's location, so Binance prices cannot be downloaded here." };
+  const limited = item(buildOperationsOverview(status(), scannerHealthy,
+    { research: { service: { runs: 2 }, prices: refused } }), "research");
+  assert.equal(limited.name, "Research");
+  assert.equal(limited.status, "Limited");
+  assert.match(limited.summary, /^Binance refuses market-data requests/);
+  assert.ok(limited.facts.includes("Research service: answering (2 recent search recipe runs)"), limited.facts.join(" | "));
+
+  const down = item(buildOperationsOverview(status(), scannerHealthy, { research: {
+    service: { error: "Optimization needs the Research service, which is not running. Backtest and Stress work without it." },
+    prices: REACHABLE } }), "research");
+  assert.equal(down.status, "Attention");
+  assert.match(down.facts[0]!, /^Research service: Optimization needs the Research service, which is not running/);
+
+  const ok = item(buildOperationsOverview(status(), scannerHealthy, { research: { service: { runs: 0 }, prices: REACHABLE } }), "research");
+  assert.equal(ok.status, "Healthy");
+  assert.equal(item(buildOperationsOverview(status(), scannerHealthy, { research: { service: { runs: 0 } } }), "research").status,
+    "Unknown");
+  // Without Research evidence (the header's compact health) there is no item.
+  assert.equal(buildOperationsOverview(status(), scannerHealthy).items.some((i) => i.id === "research"), false);
+});

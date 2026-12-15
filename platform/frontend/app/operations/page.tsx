@@ -3,7 +3,7 @@ import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ApiError, api, type BotCredential, type OpsStatus, type OpsStatusBotControl, type UnresolvedIntents } from "@/lib/api";
+import { ApiError, api, researchApi, type BotCredential, type OpsStatus, type OpsStatusBotControl, type UnresolvedIntents } from "@/lib/api";
 import { BotStatusStrip } from "@/components/bot/BotStatusStrip";
 import { StepUpDialog } from "@/components/bot/StepUpDialog";
 import type { DialogResult } from "@/components/bot/commandRunner";
@@ -11,7 +11,8 @@ import { BOT_HALT_BLOCKS, HALT_SCOPE_TEXT, PLATFORM_HALT_BLOCKS } from "@/compon
 import { api as scannerApi } from "@/lib/scanner/api";
 import { describeAction, said, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import {
-  buildOperationsOverview, formatDuration, type HealthTone, type ScannerEvidence,
+  buildOperationsOverview, formatDuration, type HealthTone, type ProviderEvidence, type ResearchEvidence,
+  type ScannerEvidence,
 } from "@/lib/operationsHealth";
 import { Button, Card, CardHeader, Empty, ErrorNotice, Field, Loading, TextInput, PageShell, PageHeader, Notice } from "@/components/ui";
 
@@ -387,6 +388,8 @@ function OperationsView() {
   /** OD-2: the Platform halt waiting for its step-up (grant tier; the password works while two-factor is off). */
   const [confirmHalt, setConfirmHalt] = useState(false);
   const [scanner, setScanner] = useState<ScannerEvidence>({ loading: true });
+  const [providers, setProviders] = useState<ProviderEvidence>({ loading: true });
+  const [researchHealth, setResearchHealth] = useState<ResearchEvidence>({ loading: true });
 
   const refresh = useCallback(() => {
     api.opsStatus()
@@ -405,6 +408,14 @@ function OperationsView() {
     scannerApi.health()
       .then((value) => setScanner({ value }))
       .catch((e: Error) => setScanner({ error: e.message }));
+    // JOURNEYS-C: the registry the charts read through, and Research's two dependencies.
+    api.marketProviders()
+      .then((value) => setProviders({ value: value.providers }))
+      .catch((e: Error) => setProviders({ error: e.message }));
+    void Promise.all([
+      researchApi.recipeRuns().then((r) => ({ runs: r.runs.length }), (e: Error) => ({ error: e.message })),
+      researchApi.marketDataSource().catch((e: Error) => ({ error: e.message })),
+    ]).then(([service, prices]) => setResearchHealth({ service, prices }));
   }, []);
 
   useEffect(() => {
@@ -473,7 +484,7 @@ function OperationsView() {
       + "It is shown as reported.",
   };
   const risk = status.risk;
-  const overview = buildOperationsOverview(status, scanner);
+  const overview = buildOperationsOverview(status, scanner, { providers, research: researchHealth });
 
   return (
     <PageShell>
@@ -683,7 +694,7 @@ function OperationsView() {
           }
         />
         {status.feeds.rows.length === 0 ? (
-          <Empty>No feed has been assessed yet. An unassessed feed is never reported as live.</Empty>
+          <Empty>No live deployment watches a market, so no candle feed is checked for gaps here. An unassessed feed is never reported as live; each price source&apos;s state is under Operational health → Market data.</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm tabular">
