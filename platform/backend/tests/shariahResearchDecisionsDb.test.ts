@@ -312,4 +312,82 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
     const list = (await app.inject({ url: "/api/shariah/research-batches", headers: as("admin") })).json().batches;
     assert.equal(list.find((b: { batchId: string }) => b.batchId === batchId).counts.rejected, 1);
   });
+
+  // ── review F1: a newer REJECTION in another batch must stop older research ──
+  const exportBatch = async (bases: string[], includeAlreadyOut = false) => {
+    const created = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as("admin"),
+      payload: { baseAssets: bases, fileCount: 1, includeAlreadyOut } });
+    assert.equal(created.statusCode, 201, created.body);
+    const id = created.json().batchId as string;
+    const pack = JSON.parse((await app.inject({ url: `/api/shariah/research-batches/${id}/files/1`, headers: as("admin") })).body) as PackFile;
+    return { id, pack };
+  };
+  const eligible = (pack: PackFile) => resultsFor(pack, {}, resultsFor(pack).results.map((r) => ({
+    ...(r as Record<string, unknown>), classification: "ELIGIBLE", unresolvedUncertainties: [],
+    evidence: [{ url: "https://example.invalid/fixture", title: "Fixture", publisher: "Test", retrievedAt: "2026-12-01T11:00:00.000Z", note: "Synthetic." }],
+  })));
+  const uploadTo = (id: string, doc: unknown, who = "admin") => app.inject({
+    method: "POST", url: `/api/shariah/research-batches/${id}/results`, headers: as(who), payload: { fileName: "r.json", document: doc } });
+  const draftOf = async (id: string) => (await app.inject({ url: `/api/shariah/research-batches/${id}/draft`, headers: as("admin") })).json();
+  const rejectIn = async (id: string, assetId: string, note: string, who = "admin") => {
+    const res = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/reject`, headers: as(who),
+      payload: { revision: (await draftOf(id)).revision, assetIds: [assetId], note } });
+    assert.equal(res.statusCode, 200, res.body);
+  };
+  const approveAll = async (id: string, who = "admin2") => app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/approve`,
+    headers: as(who), payload: { revision: (await draftOf(id)).revision, acknowledgedAssetIds: [] } });
+
+  await t.test("F1: an older batch's result cannot be uploaded or approved over a newer rejection in another batch", async () => {
+    const synx = LISTED[9]!;
+    const a = await exportBatch([synx]);                 // older research
+    const b = await exportBatch([synx], true);           // newer, "include anyway"
+    assert.equal((await uploadTo(b.id, eligible(b.pack))).json().status, "ready");
+    await rejectIn(b.id, b.pack.assets[0]!.assetId, "Evidence does not support ELIGIBLE; lending protocol.");
+
+    const late = (await uploadTo(a.id, eligible(a.pack))).json();
+    assert.equal(late.status, "needs_attention", JSON.stringify(late));
+    assert.match(late.issues[0].message, new RegExp(`A newer review of ${synx} was rejected on .* in ${b.id} by owner@example\\.test \\("Evidence does not support ELIGIBLE; lending protocol\\."\\), after this file was exported`));
+    assert.equal(await buyAllowed(synx), false);
+    assert.equal((await query("SELECT count(*)::int AS n FROM shariah_publications p JOIN shariah_assets s USING (asset_id) WHERE p.base_asset_at_publication = $1", [synx])).rows[0]!.n, 0);
+  });
+
+  await t.test("F1: a draft uploaded before the other batch's rejection is refused at approval, under the locks", async () => {
+    const syny = LISTED[10]!;
+    const a = await exportBatch([syny]);
+    const b = await exportBatch([syny], true);
+    assert.equal((await uploadTo(a.id, eligible(a.pack))).json().status, "ready", "uploaded while nothing newer existed");
+    assert.equal((await uploadTo(b.id, eligible(b.pack))).json().status, "ready");
+    await rejectIn(b.id, b.pack.assets[0]!.assetId, "Sources describe a different token.");
+    const approved = await approveAll(a.id);
+    assert.equal(approved.statusCode, 200, approved.body);
+    const outcome = approved.json().outcomes[0];
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.error, /A newer review of .* was rejected on .*cannot replace that decision/);
+    assert.equal(await buyAllowed(syny), false);
+  });
+
+  await t.test("F1 reverse order: a rejection OLDER than this export does not block, and the approver is shown it", async () => {
+    const synz = LISTED[11]!;
+    const c = await exportBatch([synz]);
+    assert.equal((await uploadTo(c.id, eligible(c.pack))).json().status, "ready");
+    await rejectIn(c.id, c.pack.assets[0]!.assetId, "First research cited no primary source.");
+    const d = await exportBatch([synz]);                 // fresh research, exported after the rejection
+    assert.equal((await uploadTo(d.id, eligible(d.pack))).json().status, "ready");
+    const shown = (await draftOf(d.id)).files[0].results[0].rejectedElsewhere;
+    assert.equal(shown.length, 1);
+    assert.deepEqual({ batchId: shown[0].batchId, by: shown[0].decidedBy, note: shown[0].note },
+      { batchId: c.id, by: "owner@example.test", note: "First research cited no primary source." });
+    const approved = await approveAll(d.id);
+    assert.equal(approved.statusCode, 200, approved.body);
+    assert.equal(approved.json().outcomes[0].ok, true, approved.body);
+    assert.equal(await buyAllowed(synz), true);
+
+    // F3: the actor is recorded exactly as on the publication, plus the account id.
+    const row = await query<{ decided_by: string; decided_by_user: string; published_by: string }>(
+      `SELECT d.decided_by, d.decided_by_user, p.published_by FROM shariah_research_decisions d
+         JOIN shariah_publications p ON p.publication_id = d.publication_id WHERE d.batch_id = $1`, [d.id]);
+    assert.equal(row.rows[0]!.decided_by, row.rows[0]!.published_by);
+    assert.equal(row.rows[0]!.decided_by, "second@example.test");
+    assert.equal(row.rows[0]!.decided_by_user, ADMIN2);
+  });
 });

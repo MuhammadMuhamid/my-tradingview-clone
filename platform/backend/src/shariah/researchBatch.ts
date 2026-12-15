@@ -685,7 +685,11 @@ const plainTime = (at: string): string => at.replace("T", " ").replace(/\.\d+Z$|
  *    an UNSCREENED asset has no STALE record to show it), so it may be a
  *    different project;
  *  - a decision for the asset was published after the export, so approving
- *    this file would silently replace newer research with older research.
+ *    this file would silently replace newer research with older research;
+ *  - another batch's result for the asset was REJECTED after the export. A
+ *    rejection publishes nothing, so it never moves `lastPublishedAt`; without
+ *    this check an older parallel batch could publish over a newer review
+ *    that an administrator had just turned down (SHARIAH-02 review F1).
  * `staleSince` is kept as a fallback for reactivations recorded before
  * `reactivated_at` existed.
  */
@@ -693,6 +697,7 @@ function changedSinceExport(
   results: ReadonlyArray<{ assetId: string; baseAsset: string }>,
   registry: ReadonlyMap<string, ImportRegistryAsset>,
   exportedAtRaw: unknown,
+  rejections: ReadonlyMap<string, readonly OtherRejection[]> = new Map(),
 ): BatchIssue[] {
   const exportedAt = Date.parse(iso(exportedAtRaw));
   // At or after: the export time is truncated to the millisecond, so an event
@@ -709,9 +714,41 @@ function changedSinceExport(
       issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
         message: `A newer decision for ${r.baseAsset} was published on ${plainTime(asset.lastPublishedAt!)}, after this file was exported. ` +
           "This file's research is older and cannot replace it. Export the asset again in a new batch if it needs another review." });
+    } else {
+      const newer = (rejections.get(r.assetId) ?? []).find((x) => after(x.decidedAt));
+      if (newer) {
+        issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
+          message: `A newer review of ${r.baseAsset} was rejected on ${plainTime(newer.decidedAt)} in ${newer.batchId} by ${newer.decidedBy} ` +
+            `("${newer.note}"), after this file was exported. This file's research is older and cannot replace that decision. ` +
+            "Export the asset again in a new batch if it needs another review." });
+      }
     }
   }
   return issues;
+}
+
+/** A rejection of this asset recorded in ANOTHER batch (newest first). */
+export interface OtherRejection { batchId: string; decidedAt: string; decidedBy: string; note: string }
+
+/**
+ * Rejections of these assets recorded in other batches. Read after the
+ * mapping locks are held (a rejection takes the same locks), so a rejection
+ * committed before this point is always seen.
+ */
+async function rejectionsElsewhere(db: ShariahDbClient, assetIds: readonly string[], batchId: string):
+  Promise<Map<string, OtherRejection[]>> {
+  const out = new Map<string, OtherRejection[]>();
+  const ids = [...new Set(assetIds.filter((id) => /^[0-9]+$/.test(id)))];
+  if (ids.length === 0) return out;
+  const { rows } = await db.query<{ asset_id: string; batch_id: string; decided_at: unknown; decided_by: string; note: string | null }>(
+    `SELECT asset_id, batch_id, decided_at, decided_by, note FROM shariah_research_decisions
+      WHERE decision = 'rejected' AND batch_id <> $2 AND asset_id = ANY($1::bigint[])
+      ORDER BY decided_at DESC, decision_id DESC`, [ids, batchId]);
+  for (const r of rows) {
+    const key = String(r.asset_id);
+    out.set(key, [...(out.get(key) ?? []), { batchId: r.batch_id, decidedAt: iso(r.decided_at), decidedBy: r.decided_by, note: r.note ?? "" }]);
+  }
+  return out;
 }
 
 async function inBatchTransaction<T>(db: ShariahDbClient, fn: () => Promise<T>): Promise<T> {
@@ -852,7 +889,10 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
   // … plus what changed since this export: relisted, or a newer decision
   // published. An approved file's own publications are newer than the export
   // by definition; it is answered below ("Already approved").
-  if (!file.approved_at) issues.push(...changedSinceExport(parsed.results, registry, batch.created_at));
+  if (!file.approved_at) {
+    issues.push(...changedSinceExport(parsed.results, registry, batch.created_at,
+      await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), batch.batch_id)));
+  }
 
   if (issues.length > 0) {
     return report({ fileNo, fileId, legacy: notice !== null, notice,
@@ -940,13 +980,14 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
   const batch = await loadVisibleBatch(db, batchId, viewer);
   const rows = batch.status === "open" ? await readyDrafts(db, batch.batch_id) : [];
   const rejected = await rejectedAssetIds(db, batch.batch_id);
+  const docs = rows.map((f) => ({ f, d: draftDocument(f.result_text!, fieldsOf(batch)) }));
+  const elsewhere = await rejectionsElsewhere(db, docs.flatMap(({ d }) => d.parsed.results.map((r) => r.assetId)), batch.batch_id);
   return {
     batchId: batch.batch_id,
     policyVersion: batch.policy_version,
     revision: draftRevision(batch.batch_id, rows, rejected),
     researchFields: fieldOptionsOf(batch),
-    files: rows.map((f) => {
-      const { parsed, extras } = draftDocument(f.result_text!, fieldsOf(batch));
+    files: docs.map(({ f, d: { parsed, extras } }) => {
       return {
         fileNo: Number(f.file_no),
         fileId: f.file_id,
@@ -961,6 +1002,11 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
             unresolvedUncertainties: r.unresolvedUncertainties,
             requiresAcknowledgement: requiresUncertaintyAcknowledgement(r),
             additionalFields: fields,
+            // Shown to the approver: earlier rejections of this asset in other
+            // batches (a NEWER one already refuses the file; see changedSinceExport).
+            rejectedElsewhere: (elsewhere.get(r.assetId) ?? []).map((x) => ({
+              ...x, decidedBy: viewer.isAdmin ? x.decidedBy : "Administrator",
+            })),
           })),
       };
     }),
@@ -1048,6 +1094,8 @@ export async function approveBatch(db: ShariahDbClient, input: {
     const acknowledged = new Set(input.acknowledgedAssetIds);
 
     await lockImportMappings(db, docs.flatMap((d) => d.results.map((r) => r.assetId)));
+    // Under the mapping locks a rejection also takes, so none can slip in between.
+    const rejections = await rejectionsElsewhere(db, docs.flatMap((d) => d.results.map((r) => r.assetId)), batch.batch_id);
     const outcomes: ApprovedFileOutcome[] = [];
     for (const { file, results, document } of docs) {
       const fileNo = Number(file.file_no);
@@ -1062,9 +1110,10 @@ export async function approveBatch(db: ShariahDbClient, input: {
           publishedBy: input.publishedBy,
           acknowledgedAssetIds: acks,
           checkReviewedRegistry: (registry) => {
-            // Re-checked under the mapping locks: a relisting or another
-            // publication may have happened after the draft was uploaded.
-            const changed = changedSinceExport(results, registry, batch.created_at);
+            // Re-checked under the mapping locks: a relisting, another
+            // publication or another batch's rejection may have happened
+            // after the draft was uploaded.
+            const changed = changedSinceExport(results, registry, batch.created_at, rejections);
             if (changed.length > 0) throw new ShariahPublicationError(changed.map((i) => i.message).join(" "));
           },
         });
@@ -1144,6 +1193,9 @@ export async function rejectBatchResults(db: ShariahDbClient, input: {
       throw new ResearchBatchError(
         `Asset(s) ${unknown.join(", ")} are not waiting for approval in the reviewed results, so nothing was rejected.`, 409);
     }
+    // The same per-asset locks as approval and publication, so a rejection and
+    // another batch's approval of the same asset are ordered, never interleaved.
+    await lockImportMappings(db, ids);
     const out: Array<{ assetId: string; baseAsset: string; fileId: string }> = [];
     for (const id of ids) {
       const { file, result } = waiting.get(id)!;
@@ -1181,7 +1233,10 @@ export interface ResearchDecision {
 }
 
 /**
- * Every approval and rejection, newest first (append-only table). Visible to
+ * Every approval and rejection made through research batches, newest first
+ * (append-only table). Publications made another way (the legacy single-file
+ * import, a typed decision) are in `shariah_publications` only, and the page
+ * says so. Visible to
  * administrators, and to a batch's creator for their own batches; the actor's
  * identity is shown to administrators only (X-14), "Administrator" otherwise.
  */
