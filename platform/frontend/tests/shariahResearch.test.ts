@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  matchesQuickFilter, previewSplit, readChosenResultFiles, researchStatusLabel, splitLabel,
+  MAX_RESULT_FILE_BYTES, matchesQuickFilter, previewSplit, readChosenResultFiles, researchStatusLabel, splitLabel,
   type ShariahCatalogAsset,
 } from "@/lib/shariah";
 
@@ -73,4 +73,11 @@ test("chosen files: non-JSON and two copies of one file are caught before upload
   assert.deepEqual(read.map((r) => r.problem === null), [false, false, true, false, true]);
   assert.match(read[0]!.problem!, /More than one of the chosen files says it is SB-2026-12-14-01-F1/);
   assert.match(read[3]!.problem!, /not JSON/);
+});
+
+test("chosen files: one too large to read is reported, not parsed", () => {
+  const [big] = readChosenResultFiles([{ name: "huge.json", text: null }]);
+  assert.equal(big!.document, null);
+  assert.match(big!.problem!, /larger than 4 MB/);
+  assert.equal(MAX_RESULT_FILE_BYTES, 4 * 1024 * 1024);
 });

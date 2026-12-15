@@ -33,7 +33,7 @@ import {
   type PublishShariahDecisionInput,
 } from "../../shariah/publication";
 import { createShariahUniverseSnapshot } from "../../shariah/snapshot";
-import { issueReviewReceipt, matchesReviewReceipt } from "../../shariah/reviewReceipt";
+import { issueReviewReceipt, matchesReviewReceipt, reviewReceiptIssuedAt } from "../../shariah/reviewReceipt";
 import {
   DEFAULT_REVIEW_BATCH_SIZE, buildReviewPack, normalizeBatchSize, parseAssetIdSelection,
   selectReviewBatch, unknownAssetIds, type ReviewPackSource,
@@ -598,13 +598,25 @@ export async function shariahRoutes(
       }
       throw error;
     }
-    if (!matchesReviewReceipt(req.headers["x-shariah-review-receipt"], req.user?.id ?? publishedBy, req.body)) {
+    const receipt = req.headers["x-shariah-review-receipt"];
+    if (!matchesReviewReceipt(receipt, req.user?.id ?? publishedBy, req.body)) {
       return reply.code(409).send({ error: "The checked results changed or the review expired. Check the file again before publishing." });
     }
+    const checkedAt = reviewReceiptIssuedAt(receipt as string);
     const client = await connect();
     try {
       const summary = await importShariahReviewResults(client, {
         document: req.body, publishedBy, acknowledgedAssetIds,
+        // A receipt publishes once: anything published for these assets after
+        // the check (this same import replayed, or a newer decision) refuses it.
+        checkReviewedRegistry: (registry) => {
+          const newer = [...registry.values()].filter((a) => a.lastPublishedAt && Date.parse(a.lastPublishedAt) > checkedAt);
+          if (newer.length > 0) {
+            throw new ShariahPublicationError(
+              `A decision for ${newer.map((a) => a.baseAsset).join(", ")} was published after this file was checked. ` +
+              "Nothing was published. Check the file again to see the current decisions before publishing.");
+          }
+        },
       });
       return reply.code(201).send(summary);
     } catch (error) {

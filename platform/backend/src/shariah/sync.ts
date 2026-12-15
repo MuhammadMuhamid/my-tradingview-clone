@@ -68,8 +68,12 @@ export async function upsertMapping(
 
   if (row) {
     const wasInactive = row.binance_available === false;
+    // reactivated_at is recorded for every lifecycle: an UNSCREENED asset has
+    // no record to mark STALE, but research exported before the reappearance
+    // may still describe a different project (researchBatch.ts refuses it).
     await db.query(
-      "UPDATE shariah_asset_binance_mappings SET binance_available = true, last_seen_at = now() WHERE base_asset = $1",
+      "UPDATE shariah_asset_binance_mappings SET binance_available = true, last_seen_at = now(), " +
+        "reactivated_at = CASE WHEN binance_available THEN reactivated_at ELSE now() END WHERE base_asset = $1",
       [baseAsset]
     );
     if (wasInactive) {
@@ -94,7 +98,9 @@ export async function upsertMapping(
   await db.query(
     `INSERT INTO shariah_asset_binance_mappings (asset_id, base_asset, binance_available, last_seen_at)
      VALUES ($1, $2, true, now())
-     ON CONFLICT (base_asset) DO UPDATE SET binance_available = true, last_seen_at = now()`,
+     ON CONFLICT (base_asset) DO UPDATE SET binance_available = true, last_seen_at = now(),
+       reactivated_at = CASE WHEN shariah_asset_binance_mappings.binance_available
+                             THEN shariah_asset_binance_mappings.reactivated_at ELSE now() END`,
     [assetId, baseAsset]
   );
   await db.query(

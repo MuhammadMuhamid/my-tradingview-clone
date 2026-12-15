@@ -1120,9 +1120,16 @@ export const shariahResearchApi = {
  * the backend does — it only catches what a browser can see for itself: a
  * file that is not JSON, and two chosen files that claim to be the same one.
  */
-export function readChosenResultFiles(files: ReadonlyArray<{ name: string; text: string }>):
+/** The server accepts one results file up to 4 MB; larger ones are not read at all. */
+export const MAX_RESULT_FILE_BYTES = 4 * 1024 * 1024;
+
+/** `text: null` means the file was too large to read (see MAX_RESULT_FILE_BYTES). */
+export function readChosenResultFiles(files: ReadonlyArray<{ name: string; text: string | null }>):
   Array<{ name: string; document: unknown; problem: string | null }> {
   const parsed = files.map((f) => {
+    if (f.text === null) {
+      return { name: f.name, document: null, problem: "This file is larger than 4 MB, which is more than one results file can be. Check that you chose the right file." };
+    }
     try {
       return { name: f.name, document: JSON.parse(f.text.trim()) as unknown, problem: null as string | null };
     } catch {

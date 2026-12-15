@@ -134,6 +134,10 @@ export interface ImportRegistryAsset {
   binanceAvailable: boolean;
   /** For a STALE asset, when the prior decision was withdrawn. Evidence must be at/after it. */
   staleSince: string | null;
+  /** When the Binance listing last reappeared after being unavailable (any lifecycle). */
+  reactivatedAt: string | null;
+  /** The newest publication for the asset, from the immutable history. */
+  lastPublishedAt: string | null;
 }
 
 // ── primitive readers ───────────────────────────────────────────────────────
@@ -554,8 +558,9 @@ export interface ReviewImportSummary {
 }
 
 const REGISTRY_SQL = `
-  SELECT m.asset_id, m.base_asset, m.binance_available,
-         COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle, r.updated_at
+  SELECT m.asset_id, m.base_asset, m.binance_available, m.reactivated_at,
+         COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle, r.updated_at,
+         (SELECT max(p.published_at) FROM shariah_publications p WHERE p.asset_id = m.asset_id) AS last_published_at
     FROM shariah_asset_binance_mappings m
     LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
    WHERE m.asset_id = ANY($1::bigint[])
@@ -567,7 +572,12 @@ interface RegistryRow {
   binance_available: boolean;
   lifecycle: "SCREENED" | "UNSCREENED" | "STALE";
   updated_at: string | Date | null;
+  reactivated_at: string | Date | null;
+  last_published_at: string | Date | null;
 }
+
+const isoOrNull = (v: string | Date | null | undefined): string | null =>
+  v instanceof Date ? v.toISOString() : v === null || v === undefined ? null : String(v);
 
 export async function loadImportRegistry(
   db: ShariahDbClient,
@@ -578,15 +588,15 @@ export async function loadImportRegistry(
   if (ids.length === 0) return registry;
   const { rows } = await db.query<RegistryRow>(REGISTRY_SQL, [ids]);
   for (const row of rows) {
-    const updatedAt = row.updated_at instanceof Date
-      ? row.updated_at.toISOString()
-      : row.updated_at === null ? null : String(row.updated_at);
+    const updatedAt = isoOrNull(row.updated_at);
     registry.set(String(row.asset_id), {
       assetId: String(row.asset_id),
       baseAsset: row.base_asset,
       lifecycle: row.lifecycle,
       binanceAvailable: row.binance_available,
       staleSince: row.lifecycle === "STALE" ? updatedAt : null,
+      reactivatedAt: isoOrNull(row.reactivated_at),
+      lastPublishedAt: isoOrNull(row.last_published_at),
     });
   }
   return registry;

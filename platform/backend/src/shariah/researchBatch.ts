@@ -35,7 +35,7 @@ import {
 import {
   ShariahReviewImportError, importShariahReviewResultsWithin, loadImportRegistry, lockImportMappings, parseReviewResults,
   requiresUncertaintyAcknowledgement, validateAgainstRegistry,
-  type ParsedReviewResults, type ReviewImportIssue, type ReviewImportSummary,
+  type ImportRegistryAsset, type ParsedReviewResults, type ReviewImportIssue, type ReviewImportSummary,
 } from "./reviewImport";
 import { ShariahPublicationError } from "./publication";
 import { allocateFiles, splitBySizes, type AllocationRequest } from "./allocation";
@@ -546,6 +546,43 @@ function plainIssue(issue: ReviewImportIssue): BatchIssue {
   return { assetId: issue.assetId, baseAsset: issue.baseAsset, message };
 }
 
+const plainTime = (at: string): string => at.replace("T", " ").replace(/\.\d+Z$|Z$/, " UTC");
+
+/**
+ * What changed for an asset after this batch was exported, read from the
+ * registry (never the file). Either one makes the file's research older than
+ * what the registry now knows, so it may not be published:
+ *  - the ticker reappeared on Binance after being unavailable (any lifecycle —
+ *    an UNSCREENED asset has no STALE record to show it), so it may be a
+ *    different project;
+ *  - a decision for the asset was published after the export, so approving
+ *    this file would silently replace newer research with older research.
+ * `staleSince` is kept as a fallback for reactivations recorded before
+ * `reactivated_at` existed.
+ */
+function changedSinceExport(
+  results: ReadonlyArray<{ assetId: string; baseAsset: string }>,
+  registry: ReadonlyMap<string, ImportRegistryAsset>,
+  exportedAtRaw: unknown,
+): BatchIssue[] {
+  const exportedAt = Date.parse(iso(exportedAtRaw));
+  const after = (at: string | null | undefined): boolean => !!at && Date.parse(at) > exportedAt;
+  const issues: BatchIssue[] = [];
+  for (const r of results) {
+    const asset = registry.get(r.assetId);
+    if (!asset) continue; // reported by validateAgainstRegistry
+    if (after(asset.reactivatedAt) || (asset.lifecycle === "STALE" && after(asset.staleSince))) {
+      issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
+        message: `${r.baseAsset} was relisted on Binance after this file was exported, so it may now be a different project. Export it again in a new batch.` });
+    } else if (after(asset.lastPublishedAt)) {
+      issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
+        message: `A newer decision for ${r.baseAsset} was published on ${plainTime(asset.lastPublishedAt!)}, after this file was exported. ` +
+          "This file's research is older and cannot replace it. Export the asset again in a new batch if it needs another review." });
+    }
+  }
+  return issues;
+}
+
 async function inBatchTransaction<T>(db: ShariahDbClient, fn: () => Promise<T>): Promise<T> {
   await db.query("BEGIN");
   try {
@@ -596,7 +633,7 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
         : `This file has no valid batchId; expected "${batch.batch_id}".`) });
     }
     const match = typeof envelope.fileId === "string"
-      ? new RegExp(`^${batch.batch_id}-F(\\d+)$`).exec(envelope.fileId) : null;
+      ? new RegExp(`^${batch.batch_id}-F([1-9]\\d*)$`).exec(envelope.fileId) : null;
     const no = match ? Number(match[1]) : NaN;
     if (!files.some((f) => Number(f.file_no) === no)) {
       return report({ issues: docIssue(`fileId ${JSON.stringify(envelope.fileId ?? null)} is not one of the ${files.length} files of batch ${batch.batch_id}.`) });
@@ -625,6 +662,16 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
       return report({ legacy: true, issues: docIssue(
         `This older-format file has no batch id, and its assets do not match exactly one file of batch ${batch.batch_id}. ` +
         "Use the file's own batch, or re-export the assets.") });
+    }
+    // Without an envelope nothing binds the file to this export, so a results
+    // file from an earlier pack with the same assets would match. Refuse one
+    // whose pack (or, if it names none, whose research) predates the export.
+    const startedAt = parsed.packGeneratedAt ?? parsed.researchCompletedAt;
+    if (!(Date.parse(startedAt) >= Date.parse(iso(batch.created_at)))) {
+      return report({ legacy: true, issues: docIssue(
+        `This older-format file has no batch id, and its ${parsed.packGeneratedAt ? "pack was generated" : "research was completed"} ` +
+        `on ${plainTime(new Date(Date.parse(startedAt)).toISOString())}, before batch ${batch.batch_id} was exported. ` +
+        "It may be earlier research for the same assets. Use the batch's own files (they carry the batch id).") });
     }
     fileNo = Number(candidate.file_no);
     notice = `This file has no batch id; it was matched by its assets to ${fileIdOf(batch.batch_id, fileNo)}.`;
@@ -662,15 +709,10 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
     if (!(error instanceof ShariahReviewImportError)) throw error;
     issues.push(...error.issues.map(plainIssue));
   }
-  // … plus one about this export: relisted after the file was handed out.
-  const exportedAt = Date.parse(iso(batch.created_at));
-  for (const r of parsed.results) {
-    const asset = registry.get(r.assetId);
-    if (asset?.lifecycle === "STALE" && asset.staleSince && Date.parse(asset.staleSince) > exportedAt) {
-      issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
-        message: `${r.baseAsset} was relisted on Binance after this file was exported, so it may now be a different project. Export it again in a new batch.` });
-    }
-  }
+  // … plus what changed since this export: relisted, or a newer decision
+  // published. An approved file's own publications are newer than the export
+  // by definition; it is answered below ("Already approved").
+  if (!file.approved_at) issues.push(...changedSinceExport(parsed.results, registry, batch.created_at));
 
   if (issues.length > 0) {
     return report({ fileNo, fileId, legacy: notice !== null, notice,
@@ -812,11 +854,10 @@ export async function approveBatch(db: ShariahDbClient, input: {
           publishedBy: input.publishedBy,
           acknowledgedAssetIds: acks,
           checkReviewedRegistry: (registry) => {
-            const relisted = parsed.results.find((r) => {
-              const since = registry.get(r.assetId)?.staleSince;
-              return since && Date.parse(since) > Date.parse(iso(batch.created_at));
-            });
-            if (relisted) throw new ShariahPublicationError(`${relisted.baseAsset} was relisted after export. Export it again.`);
+            // Re-checked under the mapping locks: a relisting or another
+            // publication may have happened after the draft was uploaded.
+            const changed = changedSinceExport(parsed.results, registry, batch.created_at);
+            if (changed.length > 0) throw new ShariahPublicationError(changed.map((i) => i.message).join(" "));
           },
         });
         await db.query(
@@ -875,14 +916,20 @@ export async function openAssignments(db: ShariahDbClient, viewer: BatchViewer):
 
 /**
  * Pairs that must stay "supported" for the registry sync because they were
- * selected for research. Without this, the next sync would mark a researched
- * but untracked asset unavailable, and a later re-appearance would force its
- * published decision to STALE — undoing approved work.
+ * selected for research or have a published decision (by any path: batch,
+ * legacy import or typed). Without this, the next sync would mark such an
+ * asset unavailable merely because it is not on a chart — the gate would then
+ * refuse its BUY as if it were delisted — and a later re-appearance would
+ * force its published decision to STALE, undoing approved work.
+ *
+ * This never keeps a delisted pair available: the sync still admits only
+ * pairs Binance currently lists as TRADING (`qualifyingBaseAssets`).
  */
 export async function researchSelectedSymbols(db: ShariahDbClient): Promise<string[]> {
   const { rows } = await db.query<{ symbol: string }>(
-    `SELECT DISTINCT m.base_asset || '${CATALOG_QUOTE}' AS symbol
-       FROM shariah_research_batch_assets ba
-       JOIN shariah_asset_binance_mappings m ON m.asset_id = ba.asset_id`);
+    `SELECT m.base_asset || '${CATALOG_QUOTE}' AS symbol
+       FROM shariah_asset_binance_mappings m
+      WHERE EXISTS (SELECT 1 FROM shariah_research_batch_assets ba WHERE ba.asset_id = m.asset_id)
+         OR EXISTS (SELECT 1 FROM shariah_publications p WHERE p.asset_id = m.asset_id)`);
   return rows.map((r) => r.symbol);
 }

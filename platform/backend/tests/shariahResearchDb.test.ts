@@ -331,7 +331,13 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
   });
 
   await t.test("a legacy V1 file with no batch id is matched to its file by asset, with a notice", async () => {
-    const { batchId: _b, fileId: _f, ...legacy } = resultsFor(files[1]!);
+    // Research completed before this batch was exported cannot be matched to it.
+    const { batchId: _ob, fileId: _of, ...older } = resultsFor(files[1]!);
+    const refused = (await upload(older, "older.json")).json();
+    assert.equal(refused.status, "needs_attention");
+    assert.match(refused.issues[0].message, /research was completed on .* before batch SB-.* was exported/);
+
+    const { batchId: _b, fileId: _f, ...legacy } = resultsFor(files[1]!, { researchCompletedAt: new Date().toISOString() });
     const res = (await upload(legacy, "old.json")).json();
     assert.equal(res.status, "ready", JSON.stringify(res));
     assert.equal(res.legacy, true);
@@ -491,5 +497,173 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.equal(created.statusCode, 201, created.body);
     assert.match(created.json().batchId, /-02$/);
     assert.deepEqual(created.json().files.map((f: { assetCount: number }) => f.assetCount), [21, 21, 21, 20, 20]);
+    batchId = created.json().batchId;
+  });
+
+  // ── F1: research older than what the registry now knows is never published ──
+  const enforcing = { readMode: async () => "enforce" as const };
+  const buyAllowed = async (base: string) =>
+    (await evaluateShariahGate({ symbol: `${base}USDT`, side: "BUY" }, enforcing)).allowed;
+  const evidence = (retrievedAt: string) => [{ url: "https://example.invalid/synthetic", title: "Synthetic fixture",
+    publisher: "Test fixture", retrievedAt, note: "Fixture only." }];
+  /** `file` returned with every asset REVIEW except `base`, answered as `classification`. */
+  const answering = (file: PackFile, base: string, classification: "ELIGIBLE" | "EXCLUDED", at = "2026-12-01T10:00:00.000Z") =>
+    resultsFor(file, { researchCompletedAt: at }, resultsFor(file).results.map((r) => {
+      const row = r as Record<string, unknown>;
+      return row.baseAsset !== base ? row : { ...row, classification, evidence: evidence(at), unresolvedUncertainties: [],
+        prohibitedCategories: classification === "EXCLUDED" ? ["GAMBLING_BETTING_CASINO"] : [] };
+    }));
+  const batchFiles = async (id: string): Promise<PackFile[]> => {
+    const detail = (await app.inject({ url: `/api/shariah/research-batches/${id}`, headers: as("admin") })).json();
+    const out: PackFile[] = [];
+    for (const f of detail.files as Array<{ fileNo: number }>) {
+      out.push(JSON.parse((await app.inject({ url: `/api/shariah/research-batches/${id}/files/${f.fileNo}`, headers: as("admin") })).body));
+    }
+    return out;
+  };
+  const fileWith = (all: PackFile[], base: string) => all.find((f) => f.assets.some((a) => a.baseAsset === base))!;
+  /** Delisted, then seen again by the next registry sync. */
+  const relist = async (base: string) => {
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = false WHERE base_asset = $1", [base]);
+    const synced = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: as("admin") });
+    assert.equal(synced.statusCode, 200, synced.body);
+    assert.ok(synced.json().reactivated.includes(base), synced.body);
+  };
+  /** A fresh one-asset batch (the asset is already out in batch 2), approved as EXCLUDED now. */
+  const freshExcluded = async (base: string) => {
+    const created = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as("admin"),
+      payload: { baseAssets: [base], fileCount: 1, includeAlreadyOut: true } });
+    assert.equal(created.statusCode, 201, created.body);
+    const id = created.json().batchId as string;
+    const [file] = await batchFiles(id);
+    const at = new Date().toISOString();
+    const up = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/results`, headers: as("admin"),
+      payload: { document: answering(file!, base, "EXCLUDED", at) } });
+    assert.equal(up.json().status, "ready", up.body);
+    const { revision } = (await app.inject({ url: `/api/shariah/research-batches/${id}/draft`, headers: as("admin") })).json();
+    const approved = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/approve`, headers: as("admin"),
+      payload: { revision } });
+    assert.deepEqual(approved.json().outcomes.map((o: { ok: boolean }) => o.ok), [true], approved.body);
+  };
+  const classificationOf = async (base: string) => (await query<{ classification: string; lifecycle: string }>(
+    `SELECT r.classification, r.lifecycle FROM shariah_records r
+       JOIN shariah_asset_binance_mappings m ON m.asset_id = r.asset_id WHERE m.base_asset = $1`, [base])).rows[0];
+  const messages = (body: { issues?: Array<{ message: string }> }) => (body.issues ?? []).map((i) => i.message).join("|");
+
+  await t.test("F1-A: an asset exported while UNSCREENED and relisted afterwards cannot be approved with that research", async () => {
+    const base = LISTED[100]!; // added by batch 2, never screened
+    const file = fileWith(await batchFiles(batchId), base);
+    // Returned before the relisting: a valid draft.
+    assert.equal((await upload(answering(file, base, "ELIGIBLE"))).json().status, "ready");
+    await relist(base);
+    assert.deepEqual(await classificationOf(base), { classification: "REVIEW", lifecycle: "UNSCREENED" },
+      "an UNSCREENED record has nothing to mark STALE, which is why the relisting must be recorded on the mapping");
+
+    const { revision } = await getDraft();
+    const fileNo = Number(file.fileId.split("-F")[1]);
+    const approved = await approval({ revision, fileNos: [fileNo] });
+    assert.equal(approved.statusCode, 200, approved.body);
+    assert.equal(approved.json().outcomes[0].ok, false);
+    assert.match(approved.json().outcomes[0].error, new RegExp(`${base} was relisted on Binance after this file was exported`));
+    assert.equal(await buyAllowed(base), false, "BUY stays refused under enforce");
+
+    const again = (await upload(answering(file, base, "ELIGIBLE"))).json();
+    assert.equal(again.status, "needs_attention");
+    assert.match(messages(again), new RegExp(`${base} was relisted on Binance after this file was exported`));
+  });
+
+  await t.test("F1-B: an older batch's file cannot replace a decision published after it was exported", async () => {
+    // Two open batches hold the same asset; the newer one is approved first.
+    const base = LISTED[5]!;
+    const file = fileWith(await batchFiles(batchId), base);
+    assert.equal((await upload(answering(file, base, "ELIGIBLE"))).json().status, "ready", "a valid draft before the newer decision");
+    const batch2 = batchId;
+    await freshExcluded(base);
+    batchId = batch2;
+    assert.deepEqual(await classificationOf(base), { classification: "EXCLUDED", lifecycle: "SCREENED" });
+
+    const { revision } = await getDraft();
+    const fileNo = Number(file.fileId.split("-F")[1]);
+    const approved = await approval({ revision, fileNos: [fileNo] });
+    assert.equal(approved.statusCode, 200, approved.body);
+    assert.equal(approved.json().outcomes[0].ok, false);
+    assert.match(approved.json().outcomes[0].error, new RegExp(`A newer decision for ${base} was published on .* after this file was exported`));
+    assert.deepEqual(await classificationOf(base), { classification: "EXCLUDED", lifecycle: "SCREENED" });
+    assert.equal(await buyAllowed(base), false);
+
+    const again = (await upload(answering(file, base, "ELIGIBLE"))).json();
+    assert.equal(again.status, "needs_attention");
+    assert.match(messages(again), /cannot replace it/);
+  });
+
+  await t.test("F1-B (relisted): pre-relisting research cannot overwrite a fresh post-relisting EXCLUDED", async () => {
+    const base = LISTED[25]!;
+    const file = fileWith(await batchFiles(batchId), base);
+    await relist(base);
+    assert.equal((await classificationOf(base))!.lifecycle, "STALE");
+    const batch2 = batchId;
+    await freshExcluded(base);
+    batchId = batch2;
+    assert.deepEqual(await classificationOf(base), { classification: "EXCLUDED", lifecycle: "SCREENED" });
+
+    const stale = (await upload(answering(file, base, "ELIGIBLE"))).json();
+    assert.equal(stale.status, "needs_attention", JSON.stringify(stale));
+    assert.match(messages(stale), new RegExp(`${base} was relisted on Binance after this file was exported`));
+    assert.deepEqual(await classificationOf(base), { classification: "EXCLUDED", lifecycle: "SCREENED" });
+    assert.equal(await buyAllowed(base), false);
+    // A SELL (exit) is never blocked.
+    assert.equal((await evaluateShariahGate({ symbol: `${base}USDT`, side: "SELL" }, enforcing)).allowed, true);
+  });
+
+  await t.test("F2: removing a published asset from the chart does not mark it delisted; a real delisting still does", async () => {
+    const base = "SYNTYPED"; // listed by Binance, never selected for research
+    directory = [...directory, meta(base)];
+    await query("INSERT INTO symbols (symbol, base_asset, quote_asset) VALUES ($1, $2, 'USDT')", [`${base}USDT`, base]);
+    const synced = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: as("admin") });
+    assert.ok(synced.json().created.includes(base), synced.body);
+    const assetId = String((await query<{ asset_id: string }>(
+      "SELECT asset_id FROM shariah_asset_binance_mappings WHERE base_asset = $1", [base])).rows[0]!.asset_id);
+    const ev = await app.inject({ method: "POST", url: `/api/shariah/assets/${assetId}/evidence`, headers: as("admin"),
+      payload: { url: "https://example.invalid/typed", title: "Synthetic", publisher: "Fixture", retrievedAt: "2026-12-01T10:00:00.000Z" } });
+    assert.equal(ev.statusCode, 201, ev.body);
+    const published = await app.inject({ method: "POST", url: `/api/shariah/assets/${assetId}/publications`, headers: as("admin"),
+      payload: { classification: "ELIGIBLE", reason: "Typed fixture decision.", evidenceIds: [ev.json().id], reviewedAt: "2026-12-01T12:00:00.000Z" } });
+    assert.equal(published.statusCode, 201, published.body);
+    assert.equal(await buyAllowed(base), true);
+
+    // Off the chart, still listed by Binance: stays available, decision intact.
+    await query("DELETE FROM symbols WHERE symbol = $1", [`${base}USDT`]);
+    const untracked = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: as("admin") });
+    assert.equal(untracked.json().deactivated.includes(base), false, untracked.body);
+    assert.deepEqual(await classificationOf(base), { classification: "ELIGIBLE", lifecycle: "SCREENED" });
+    assert.equal(await buyAllowed(base), true);
+
+    // Binance no longer lists it: deactivated, BUY refused, SELL still passes.
+    const saved = directory;
+    directory = directory.filter((m) => m.baseAsset !== base);
+    const delisted = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: as("admin") });
+    directory = saved;
+    assert.ok(delisted.json().deactivated.includes(base), delisted.body);
+    assert.equal(await buyAllowed(base), false);
+    assert.equal((await evaluateShariahGate({ symbol: `${base}USDT`, side: "SELL" }, enforcing)).allowed, true);
+  });
+
+  await t.test("F4: a legacy preview receipt publishes once; replaying it is refused", async () => {
+    const base = LISTED[50]!;
+    const assetId = String((await query<{ asset_id: string }>(
+      "SELECT asset_id FROM shariah_asset_binance_mappings WHERE base_asset = $1", [base])).rows[0]!.asset_id);
+    const { batchId: _b, fileId: _f, ...doc } = resultsFor({ batchId, fileId: "", assets: [{ assetId, baseAsset: base }] });
+    const preview = await app.inject({ method: "POST", url: "/api/shariah/review-results/preview", headers: as("admin"), payload: doc });
+    assert.equal(preview.statusCode, 200, preview.body);
+    const headers = { ...as("admin"), "x-shariah-review-receipt": preview.json().reviewReceipt as string };
+    const count = async () => (await query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_publications WHERE asset_id = $1", [assetId])).rows[0]!.n;
+    const before = await count();
+    const first = await app.inject({ method: "POST", url: "/api/shariah/review-results/import", headers, payload: doc });
+    assert.equal(first.statusCode, 201, first.body);
+    const replay = await app.inject({ method: "POST", url: "/api/shariah/review-results/import", headers, payload: doc });
+    assert.equal(replay.statusCode, 400, replay.body);
+    assert.match(replay.json().error, new RegExp(`A decision for ${base} was published after this file was checked`));
+    assert.equal(await count(), before + 1);
   });
 });

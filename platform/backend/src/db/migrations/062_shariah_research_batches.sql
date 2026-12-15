@@ -14,6 +14,13 @@
 --    returned result per file, kept as a server-side DRAFT. A draft is never
 --    enforced: publication still happens only through the existing
 --    publication path, on an administrator's explicit approval.
+--
+-- 3. shariah_asset_binance_mappings.reactivated_at — when the base asset last
+--    reappeared on Binance after being unavailable, for EVERY lifecycle (not
+--    only SCREENED -> STALE). A research file exported before that moment may
+--    describe a different project reusing the ticker, so its results are
+--    refused on upload and on approval. One nullable column; nothing else on
+--    the registry changes.
 
 CREATE TABLE IF NOT EXISTS shariah_venue_listings (
   venue          text        NOT NULL,
@@ -77,3 +84,6 @@ CREATE TABLE IF NOT EXISTS shariah_research_batch_assets (
 );
 CREATE INDEX IF NOT EXISTS shariah_research_batch_assets_asset_idx
   ON shariah_research_batch_assets (asset_id);
+
+ALTER TABLE shariah_asset_binance_mappings
+  ADD COLUMN IF NOT EXISTS reactivated_at timestamptz;

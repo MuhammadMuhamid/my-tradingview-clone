@@ -23,3 +23,8 @@ export function matchesReviewReceipt(receipt: unknown, operator: string, documen
   const expires = Number(match[1]);
   return expires >= Date.now() && timingSafeEqual(Buffer.from(match[2]!, "hex"), mac(operator, document, expires));
 }
+
+/** When the preview behind a (matching) receipt was issued, in epoch ms. */
+export function reviewReceiptIssuedAt(receipt: string): number {
+  return Number(receipt.slice(0, 13)) - TTL_MS;
+}

@@ -17,7 +17,7 @@ import { PreviewRow } from "@/components/shariah/PreviewRow";
 import { fmtUtcStamp } from "@/lib/format";
 import {
   MAX_ASSETS_PER_FILE, SHARIAH_QUICK_FILTERS, ShariahBatchError, countLabel, matchesQuickFilter,
-  previewSplit, readChosenResultFiles, researchStatusLabel, shariahResearchApi, splitLabel,
+  MAX_RESULT_FILE_BYTES, previewSplit, readChosenResultFiles, researchStatusLabel, shariahResearchApi, splitLabel,
   type ShariahApproveResult, type ShariahBatchDetail, type ShariahBatchDraft, type ShariahBatchFileState,
   type ShariahBatchSummary, type ShariahCatalog, type ShariahCatalogRefresh, type ShariahImportedFile,
   type ShariahMode, type ShariahQuickFilter,
@@ -194,7 +194,8 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const importFiles = async (list: FileList | File[] | null) => {
     if (!list || !activeBatchId || list.length === 0) return;
     setUploading(true); setApproveResult(null);
-    const chosen = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
+    const chosen = await Promise.all([...list].map(async (f) =>
+      ({ name: f.name, text: f.size > MAX_RESULT_FILE_BYTES ? null : await f.text() })));
     const read = readChosenResultFiles(chosen);
     const reports: Array<ShariahImportedFile & { problem?: string | null }> = [];
     for (const file of read) {
