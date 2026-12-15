@@ -424,7 +424,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-56">
-                  <TextInput aria-label="Search ticker" placeholder="Search ticker" value={search}
+                  <TextInput className="w-full" aria-label="Search ticker" placeholder="Search ticker" value={search}
                     onChange={(e) => setSearch(e.target.value)} />
                 </span>
                 <span className="text-xs text-ink-faint">{countLabel(shown.length, "asset shown", "assets shown")}</span>
@@ -511,7 +511,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   Number of files
                 </label>
                 <span className="w-20" data-help="The selection is split into this many files of near-equal size.">
-                  <TextInput aria-label="Number of files" inputMode="numeric" value={fileCount}
+                  <TextInput className="w-full" aria-label="Number of files" inputMode="numeric" value={fileCount}
                     disabled={splitBy !== "files"} onChange={(e) => setFileCount(e.target.value)} />
                 </span>
                 <label className="flex items-center gap-1.5">
@@ -519,7 +519,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   Maximum assets per file
                 </label>
                 <span className="w-20" data-help="Uses as few files as this maximum allows, then balances them.">
-                  <TextInput aria-label="Maximum assets per file" inputMode="numeric" value={maxPerFile}
+                  <TextInput className="w-full" aria-label="Maximum assets per file" inputMode="numeric" value={maxPerFile}
                     disabled={splitBy !== "max"} onChange={(e) => setMaxPerFile(e.target.value)} />
                 </span>
               </div>
