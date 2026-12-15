@@ -86,6 +86,21 @@ test("the administrator keeps the tabs, with the page's own tab current", async 
   assert.equal(journal?.getAttribute("aria-current"), "page");
 });
 
+test("JOURNEYS-C: the administrator's /research draws one tab strip, the page's own", async () => {
+  account("admin");
+  render(<AppRoute path="/research"><Nav /></AppRoute>);
+  await settle(6);
+  assert.deepEqual(tabHrefs(), [], "the header repeats the page's Backtest/Optimize/Stress/Results tabs");
+  assert.ok(strip().textContent?.includes("Research"), "the page lost its title");
+});
+
+test("JOURNEYS-C: /stress, which has no tabs of its own, keeps the Research strip", async () => {
+  account("admin");
+  render(<AppRoute path="/stress"><Nav /></AppRoute>);
+  await settle(6);
+  assert.deepEqual(tabHrefs(), ["/research", "/stress", "/optimizers"]);
+});
+
 // ── The product menu's nested rows (B11) ────────────────────────────────────
 
 test("the menu indents a section tab under its destination", async () => {
