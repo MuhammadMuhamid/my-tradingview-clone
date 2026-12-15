@@ -40,6 +40,16 @@ test("a row whose provider is not connected says so in text, and sorts after row
   assert.equal(deadAvailability.state !== "available" ? deadAvailability.text : null, "Not available — no source");
 });
 
+test("F1: a configured OANDA pair (provider_indicative) is chartable, sorts with available rows, and says what the prices are", () => {
+  const label = "Indicative mid prices from an OANDA practice account — FX, not exchange-traded";
+  const eur = row({ canonicalId: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", symbol: "EUR_USD", baseAsset: "EUR",
+    quoteAsset: "USD", instrumentType: "fx_pair", venueId: "OANDA",
+    fx: { feed: { status: "provider_indicative", label, delaySeconds: 0 } } as unknown as SymbolSearchResult["fx"] });
+  assert.deepEqual(rowAvailability(eur), { state: "available" });
+  assert.equal(feedText({ status: "provider_indicative", label, delaySeconds: 0 }), label);
+  assert.doesNotMatch(rowTitle(eur, "other"), /Needs your connection/);
+});
+
 test("a venue refusing this location is named in the footer with its own plain reason", () => {
   const venues = [{ id: "BINANCE", label: "Binance" }, { id: "BINANCE_US", label: "Binance.US (not available in all US states)" }];
   assert.equal(reasonForSource("Binance is not available from this location"), "Binance is not available from this location.");

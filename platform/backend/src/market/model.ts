@@ -224,9 +224,13 @@ export interface CanonicalInstrument {
  * connected the account it needs. `not_available`: no source this server can
  * show. Both rows stay searchable, sorted after available rows, with `label`
  * as the one-line reason. `delayed` carries a provider-declared delay.
+ * `provider_indicative`: the provider is configured on this installation and
+ * serves indicative (OTC dealer) quotes, not an exchange tape; the row is
+ * chartable and `label` says what the prices are. Whether the stream is up
+ * right now is the live relay's status, not the catalog's.
  */
 export interface FeedStatus {
-  status: "delayed" | "needs_connection" | "not_available";
+  status: "delayed" | "needs_connection" | "not_available" | "provider_indicative";
   label: string;
   delaySeconds: number | null;
 }

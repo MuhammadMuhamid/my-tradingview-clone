@@ -90,6 +90,22 @@ test("without credentials the catalog stub stays as it is (unsupported, no reque
     "every other adapter passes through untouched");
 });
 
+test("F1: with credentials configured the catalog no longer says \"needs your connection\"", async () => {
+  const fake: OandaHttp = { candles: async () => [], pricing: async () => [] };
+  const stubRows = await oandaFxPracticeAdapter.catalog.list();
+  assert.ok(stubRows.every((row) => row.fx?.feed.status === "needs_connection"), "the unconfigured stub still asks for a connection");
+  const configured = configuredOandaPracticeAdapter(oandaFxPracticeAdapter, fake);
+  const rows = [...await configured.catalog.list(), ...await configured.catalog.metadata(["EUR_USD"])];
+  assert.ok(rows.length > 1);
+  for (const row of rows) {
+    assert.equal(row.fx?.feed.status, "provider_indicative", row.listing.providerSymbol);
+    assert.doesNotMatch(row.fx!.feed.label, /not connected/i);
+    assert.match(row.fx!.feed.label, /indicative/i);
+  }
+  assert.ok((await oandaFxPracticeAdapter.catalog.list()).every((row) => row.fx?.feed.status === "needs_connection"),
+    "wrapping does not mutate the shared stub rows");
+});
+
 // ── mock OANDA practice server ────────────────────────────────────────────────
 
 interface MockOanda {

@@ -24,7 +24,7 @@
  * there is no exchange tape and no consolidated last trade.
  */
 import type { Candle, Interval } from "../types/market";
-import { supported, type CanonicalInstrument } from "./model";
+import { supported, type CanonicalInstrument, type FeedStatus } from "./model";
 import type { MarketDataProviderAdapter, TickerObservation } from "./provider";
 import { oandaFxSessionOpen } from "./traditionalMarkets";
 import { newYorkDate, newYorkInstant, type LiveUpstream, type UpstreamFailure } from "./liveRelay";
@@ -306,7 +306,16 @@ export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapte
   if (adapter.id !== OANDA_PROVIDER_ID || !http) return adapter;
   const bySymbol = async () => new Map((await adapter.catalog.list()).map((item: CanonicalInstrument) =>
     [item.listing.providerSymbol, item.identity.canonicalId]));
+  // The stub's rows say "needs your connection"; with credentials configured
+  // that is false. The rows say what the prices are instead; live/reconnecting
+  // is the relay's status on the chart, never a catalog claim.
+  const feed: FeedStatus = { status: "provider_indicative", label: OANDA_FEED_LABEL, delaySeconds: 0 };
+  const connected = (rows: readonly CanonicalInstrument[]): CanonicalInstrument[] =>
+    rows.map((row) => row.fx ? { ...row, fx: { ...row.fx, feed } } : row);
   return { ...adapter,
+    catalog: { ...adapter.catalog,
+      list: async () => connected(await adapter.catalog.list()),
+      metadata: async (symbols) => connected(await adapter.catalog.metadata(symbols)) },
     access: { mode: "authentication_required", proof: "official_contract_only",
       reason: "OANDA practice token/account configured; read-only candles and pricing; trading paths are never built" },
     candles: { availability: supported(), resolutions: OANDA_RESOLUTIONS,
