@@ -888,7 +888,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               <p className="text-xs text-ink-muted">No decision recorded yet{historyAll ? "" : " for this batch"}.</p>
             )}
             {decisions && decisions.length > 0 && (
-              <div role="region" aria-label="Decision history" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
+              <div role="region" aria-label="Recorded decisions" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full min-w-[46rem] text-left text-xs">
                   <thead className="text-ink-faint">
                     <tr>

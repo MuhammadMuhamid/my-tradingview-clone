@@ -62,6 +62,21 @@ function parseSplit(body: Record<string, unknown>): AllocationRequest | string {
   return "Choose a number of files or a maximum number of assets per file.";
 }
 
+/**
+ * A refresh failure in plain words. Binance's own refusal body (JSON, a legal
+ * link) is never primary copy; a location refusal gets its own sentence,
+ * because retrying cannot fix it.
+ */
+export function refreshFailure(cause: string): string {
+  if (/\b451\b|restricted location/i.test(cause)) {
+    return "Binance refuses requests from this server's location (it answers \"restricted location\"), so the list was "
+      + "not changed. Trying again from this server will not help. The assets already listed can still be researched.";
+  }
+  const short = cause.replace(/\s+/g, " ").slice(0, 120);
+  return `Binance could not be reached, so the list was not changed (${short}). `
+    + "Check the server's internet connection, then select Refresh available assets again.";
+}
+
 export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahResearchDeps): Promise<void> {
   const withClient = async <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> => {
     const client = await deps.connect();
@@ -130,10 +145,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     try {
       exchangeSymbols = await deps.readExchangeSymbols();
     } catch (error) {
-      return reply.code(502).send({
-        error: `Binance could not be reached, so the list was not changed (${(error as Error).message}). `
-          + "Check the server's internet connection, then select Refresh available assets again.",
-      });
+      return reply.code(502).send({ error: refreshFailure((error as Error).message) });
     }
     const listings = tradingUsdtListings(exchangeSymbols);
     if (listings.length === 0) {

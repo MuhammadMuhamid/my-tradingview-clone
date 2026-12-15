@@ -403,7 +403,7 @@ test("reject one classification with a note, then approve the rest; the history 
   assert.ok(screen.getByText(/Rejected T001\. Nothing was published and no status\s+changed/));
   assertAbsent(screen.queryByRole("checkbox", { name: "Reject T001" }), "the rejected one is no longer waiting");
 
-  const historyTable = screen.getByRole("region", { name: "Decision history" });
+  const historyTable = screen.getByRole("region", { name: "Recorded decisions" });
   assert.match(historyTable.textContent ?? "", /owner@preview\.test.*Rejected.*T001.*REVIEW.*F1.*cccccccccccc.*Sources are about another token\./);
 
   fireEvent.click(button("Review and approve…")!);

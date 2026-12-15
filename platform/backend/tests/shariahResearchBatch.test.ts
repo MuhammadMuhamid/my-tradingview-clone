@@ -20,6 +20,7 @@ import {
   aiResearchInstructions, buildBatchFile, orderForBatch, readMeFirst, returnTemplate, splitEnvelope,
   type BatchFileAsset,
 } from "../src/shariah/researchBatch";
+import { refreshFailure } from "../src/api/routes/shariahResearch";
 import {
   INSTRUMENT_CLASS_LABEL, INSTRUMENT_CLASS_REASON, RESEARCH_VENUE, researchVenueOptions, tradingUsdtListings,
 } from "../src/shariah/catalog";
@@ -281,4 +282,14 @@ test("an ordinary account is refused by the gate on every research write, includ
     const denied = await app.inject({ method: "GET", url });
     assert.equal(denied.statusCode, 401, url);
   }
+});
+
+test("a refresh Binance refuses by location is explained plainly, without Binance's raw refusal body", () => {
+  const raw = 'Binance 451: { "code": 0, "msg": "Service unavailable from a restricted location according to \'b. Eligibility\' in https://www.binance.com/en/terms." }';
+  const text = refreshFailure(raw);
+  assert.match(text, /Binance refuses requests from this server's location/);
+  assert.match(text, /Trying again from this server will not help/);
+  assert.doesNotMatch(text, /\{|"code"|https:\/\/|451/);
+  // Any other failure keeps the short cause and the retry advice.
+  assert.match(refreshFailure("getaddrinfo ENOTFOUND api.binance.com"), /Binance could not be reached, so the list was not changed \(getaddrinfo ENOTFOUND api\.binance\.com\)\. Check the server's internet connection/);
 });
