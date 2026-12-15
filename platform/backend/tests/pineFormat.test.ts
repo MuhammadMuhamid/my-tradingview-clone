@@ -144,3 +144,15 @@ label.new(bar_index, close, str.format("{0,date,short}", time))
     (err: Error & { line?: number }) => /not supported/.test(err.message) && err.line === 3,
   );
 });
+
+test("str.tostring: large values print their shortest digits, not the binary expansion (review P1)", () => {
+  // Java DigitList starts from Double.toString; the exact value only breaks ties.
+  assert.equal(formatDecimal(12345678.9, "#.##########"), "12345678.9");
+  assert.equal(formatDecimal(98765432.1, "#.##########"), "98765432.1");
+  assert.equal(messageFormat("{0,number,#.##########}", [1234567.89]), "1234567.89");
+  // minFrac still pads when the shortest form is shorter.
+  assert.equal(formatDecimal(12345678.9, "0.000"), "12345678.900");
+  // A real HALF_EVEN tie is still decided on the exact value.
+  assert.equal(formatDecimal(0.125, "0.00"), "0.12");
+  assert.equal(formatDecimal(0.375, "0.00"), "0.38");
+});

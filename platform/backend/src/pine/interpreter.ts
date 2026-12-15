@@ -1244,7 +1244,8 @@ export class PineInterpreter {
     if (!path) throw new PineRuntimeError("unsupported call target", e.line);
 
     const user = this.funcs.get(path);
-    if (user) return this.callUser(user, e);
+    // Recorded like a builtin, so `f(x)[n]` reads this call's own history.
+    if (user) return this.record(e, this.callUser(user, e));
 
     const value = this.callBuiltin(path, e);
     return this.record(e, value);

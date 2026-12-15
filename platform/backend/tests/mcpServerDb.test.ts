@@ -207,6 +207,10 @@ test("Trading Scene MCP server", async (t) => {
     assert.deepEqual(drawings.structuredContent?.drawings, [{ id: "Ada", kind: "hline" }]);
     const alerts = await tool(look, "alert_list");
     assert.deepEqual((alerts.structuredContent?.alerts as { note: string }[]).map((row) => row.note), ["Ada"]);
+    const enabledOnly = await tool(look, "alert_list", { enabled_only: true });
+    assert.equal(enabledOnly.structuredContent?.total, 0, "Ada's only alert is saved disabled");
+    const pastEnd = await tool(look, "watchlist_list", { offset: 1 });
+    assert.deepEqual([pastEnd.structuredContent?.total, (pastEnd.structuredContent?.watchlists as unknown[]).length], [1, 0]);
   });
 
   await t.test("a Platform without the checked-write capability offers only reads", async () => {

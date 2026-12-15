@@ -531,3 +531,19 @@ plot(ta.stdev(close, 3), "sb")
   assert.ok(Math.abs((p.ss![2] as number) - Math.sqrt(7 / 3)) < 1e-12);
   assert.ok(Math.abs((p.sb![2] as number) - Math.sqrt(14 / 9)) < 1e-12);
 });
+
+test("a user-defined function call keeps its own history: f(x)[1] (review P2-4)", () => {
+  const p = plots(`//@version=5
+indicator("hist")
+f(x) => math.abs(x) * 2
+plot(f(close)[1], "prev")
+plot(ta.sma(f(close), 2), "sma")`);
+  const close = BARS.close;
+  assert.equal(p.prev![0], null);
+  for (let i = 1; i < 6; i++) assert.ok(Math.abs(p.prev![i]! - Math.abs(close[i - 1]!) * 2) < 1e-9, `bar ${i}`);
+  assert.equal(p.sma![0], null);
+  for (let i = 1; i < 6; i++) {
+    const want = (Math.abs(close[i]!) * 2 + Math.abs(close[i - 1]!) * 2) / 2;
+    assert.ok(Math.abs(p.sma![i]! - want) < 1e-9, `sma bar ${i}: no double push`);
+  }
+});

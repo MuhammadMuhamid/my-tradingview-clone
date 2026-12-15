@@ -111,6 +111,13 @@ function roundHalfEven(x: number, digits: number): string {
   // toFixed switches to exponent notation at 1e21; every double that large
   // is an integer, which BigInt prints exactly.
   if (ax >= 1e21) return digits > 0 ? `${BigInt(ax)}.${"0".repeat(digits)}` : `${BigInt(ax)}`;
+  // Java's DigitList starts from the shortest round-trip digits (Double.toString)
+  // and uses the exact binary value only to break ties. When the shortest form
+  // already fits, it IS the answer: 12345678.9 prints as "12345678.9", never as
+  // its binary expansion "12345678.9000000004".
+  const shortest = String(ax);
+  const dot = shortest.indexOf(".");
+  if (!/e/i.test(shortest) && (dot < 0 ? 0 : shortest.length - dot - 1) <= digits) return shortest;
   // toFixed(d) rounds half-up on the exact value; only an EXACT tie differs.
   const probe = ax.toFixed(Math.min(100, digits + 30));
   const cut = probe.indexOf(".") + 1 + digits - (digits === 0 ? 1 : 0);
@@ -135,6 +142,8 @@ export function formatDecimal(value: number, pattern: string): string {
   const scaled = value * p.multiplier;
   let digits = roundHalfEven(scaled, p.maxFrac);
   let [ip = "0", fp = ""] = digits.split(".");
+  // The shortest-digits path can return fewer than minFrac digits.
+  fp = fp.padEnd(p.minFrac, "0");
   // Trim optional fraction digits.
   while (fp.length > p.minFrac && fp.endsWith("0")) fp = fp.slice(0, -1);
   ip = ip.replace(/^0+/, "");

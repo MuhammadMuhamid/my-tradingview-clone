@@ -273,11 +273,14 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
     server.registerTool("watchlist_list", {
       title: "List my watchlists",
       description: "List saved watchlists and their instruments for this account.",
-      inputSchema: z.object({ limit: z.number().int().min(1).max(50).default(20) }),
+      inputSchema: z.object({
+        offset: z.number().int().min(0).max(1000).default(0),
+        limit: z.number().int().min(1).max(50).default(20),
+      }),
       annotations: READ,
-    }, ({ limit }) => run(async () => {
+    }, ({ offset, limit }) => run(async () => {
       const { body } = await api<WatchlistRow[]>("GET", "/api/watchlists");
-      return { total: body.length, watchlists: body.slice(0, limit).map((row) => ({
+      return { total: body.length, watchlists: body.slice(offset, offset + limit).map((row) => ({
         watchlist_id: row.id, name: row.name, instruments: row.symbols, updated_at: row.updatedAt,
       })), untrusted: ["watchlists[].name", "watchlists[].instruments"] };
     }));
@@ -287,7 +290,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
       description: "Read saved drawings for one instrument. Use its canonical id to distinguish markets with the same ticker.",
       inputSchema: z.object({
         instrument_id: z.string().min(1).max(200),
-        offset: z.number().int().min(0).max(1000).default(0),
+        offset: z.number().int().min(0).max(1999).default(0),
         limit: z.number().int().min(1).max(100).default(20),
       }),
       annotations: READ,
@@ -306,13 +309,16 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
       inputSchema: z.object({
         symbol: z.string().min(1).max(200).optional(),
         enabled_only: z.boolean().default(false),
+        offset: z.number().int().min(0).max(1000).default(0),
         limit: z.number().int().min(1).max(100).default(30),
       }),
       annotations: READ,
-    }, ({ symbol, enabled_only, limit }) => run(async () => {
-      const qs = new URLSearchParams({ ...(symbol ? { symbol } : {}), enabled: String(enabled_only) });
-      const { body } = await api<MaAlertRow[]>("GET", `/api/ma-alerts?${qs}`);
-      return { total: body.length, alerts: body.slice(0, limit).map((row) => ({
+    }, ({ symbol, enabled_only, offset, limit }) => run(async () => {
+      // The route's enabled=true also drops completed alerts; filter on the saved setting instead.
+      const qs = new URLSearchParams({ ...(symbol ? { symbol } : {}), enabled: "false" });
+      const rows = (await api<MaAlertRow[]>("GET", `/api/ma-alerts?${qs}`)).body
+        .filter((row) => !enabled_only || row.enabled);
+      return { total: rows.length, alerts: rows.slice(offset, offset + limit).map((row) => ({
         alert_id: row.id, symbol: row.symbol, timeframe: row.timeframe, condition: row.conditionKind,
         enabled: row.enabled, completed_at: row.completedAt, note: row.note,
       })), untrusted: ["alerts[].note"] };
