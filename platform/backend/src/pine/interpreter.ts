@@ -514,7 +514,28 @@ export class PineInterpreter {
       // different feed once that input is changed, and the caller loads feeds
       // from this result.
       interp.params = params ?? {};
-      const meta = interp.collectMeta();
+      let meta: PineMeta;
+      try {
+        meta = interp.collectMeta();
+      } catch (first) {
+        /*
+         * The declaration pass runs on a bar whose prices are all na. A script
+         * whose arithmetic is only invalid on na data (an empty array indexed
+         * because every value was skipped as na, a history offset computed
+         * from na) would be refused before it ever saw a real bar, although
+         * it runs on real ones. Retry once on a bar of plain finite prices:
+         * if that passes, the failure was an artifact of the synthetic bar
+         * and any genuine error will be reported by the run, at its line.
+         */
+        if (!(first instanceof PineRuntimeError)) throw first;
+        const retry = new PineInterpreter(source);
+        retry.params = params ?? {};
+        try {
+          meta = retry.collectMeta(1);
+        } catch {
+          throw first;
+        }
+      }
       return { meta, errors: [] };
     } catch (err) {
       if (err instanceof PineSyntaxError) {
@@ -555,10 +576,10 @@ export class PineInterpreter {
    * `indicator()`/`strategy()` and every `input.*` call is observed. Data
    * builtins read as na, which never affects a declaration.
    */
-  private collectMeta(): PineMeta {
+  private collectMeta(price = NaN): PineMeta {
     this.bars = {
-      symbol: "", interval: "1m", time: [0], open: [NaN], high: [NaN],
-      low: [NaN], close: [NaN], volume: [NaN], closeTime: [0], length: 1,
+      symbol: "", interval: "1m", time: [0], open: [price], high: [price],
+      low: [price], close: [price], volume: [price], closeTime: [0], length: 1,
     };
     this.i = 0;
     this.inRange = false;
@@ -2889,6 +2910,12 @@ export class PineInterpreter {
     const value = override !== undefined ? override : raw;
     // input.source names a built-in series; resolve it to that series' value.
     if (kind === "source") {
+      // A default that is an expression (`input.source(high - low, "Y")`)
+      // rather than a named series is that expression's value, unless the
+      // user picked a named source instead.
+      if (override === undefined && defvalE && defvalE.k !== "ident" && defvalE.k !== "member") {
+        return this.num(this.evalExpr(defvalE), line);
+      }
       const name = toStr(value) || "close";
       const v = this.builtinSeries(name, this.i, line);
       return v === undefined ? NaN : v;

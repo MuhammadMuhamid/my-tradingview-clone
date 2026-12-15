@@ -82,3 +82,37 @@ test("time() still refuses what it cannot answer honestly", () => {
   // An exchange with its own trading day (not UTC): daily boundaries are not UTC midnights.
   assert.throws(() => run(`indicator("x")\nplot(time("1D"))`, { timezone: "America/New_York" }), /supports only the chart timeframe/);
 });
+
+test("input.source with an expression default evaluates that expression (atan2.pine)", () => {
+  const out = run(`//@version=6
+indicator("src")
+y = input.source(high - low, "Y")
+c = input.source(close, "C")
+plot(y, "y")
+plot(c, "c")
+`);
+  const p = Object.fromEntries(out.plots.map((x) => [x.title, x.data]));
+  assert.ok(p.y!.every((v) => v === 2), "high - low is 2 on every fixture bar");
+  assert.deepEqual(p.c, B.close);
+});
+
+test("a script that only fails on the all-na declaration bar compiles; a real error still does not", () => {
+  // theil.pine's shape: every na value is skipped, then the empty array is indexed.
+  const ok = PineInterpreter.compile(`//@version=6
+indicator("t")
+f(src) =>
+    float[] vals = array.new_float()
+    if not na(src)
+        array.push(vals, src)
+    n = array.size(vals)
+    float s = 0.0
+    for i = 0 to n - 1
+        s += array.get(vals, i)
+    s
+plot(f(close))
+`);
+  assert.deepEqual(ok.errors, []);
+  const bad = PineInterpreter.compile(`indicator("x")\na = array.new_float(2)\nv = array.get(a, 5)`);
+  assert.match(bad.errors[0]!.message, /out of bounds/);
+  assert.equal(bad.errors[0]!.line, 3);
+});
