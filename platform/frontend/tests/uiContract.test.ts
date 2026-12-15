@@ -734,10 +734,16 @@ test("CONTRACT — a transient notice never covers the permanent legend", () => 
    * feed hiding the number the user came for.
    */
   const pane = read("components/tv/ChartPane.tsx");
-  const notice = /role="status"[\s\S]{0,1600}?className="([^"]+)"/.exec(pane)?.[1] ?? "";
-  assert.ok(notice.includes("bottom-2"), "on a phone it sits at the foot of the pane");
-  assert.ok(notice.includes("sm:top-2") && notice.includes("sm:bottom-auto"),
-    "and returns to the top only where there is room for it");
+  // Every positioned status chip on the plot (the relay chip writes its class as a template literal).
+  const chips = [...pane.matchAll(/role="status"[\s\S]{0,1600}?className=(?:"([^"]+)"|\{`([^`]+)`)/g)]
+    .map((m) => m[1] ?? m[2]).filter((cls) => /\babsolute\b/.test(cls) && /\bz-20\b/.test(cls));
+  assert.ok(chips.length >= 2, "the degraded-feed notice and the relay chip are both found");
+  const notice = chips[0];
+  for (const chip of chips) {
+    assert.ok(chip.includes("bottom-2"), "on a phone it sits at the foot of the pane");
+    assert.ok(chip.includes("sm:top-2") && chip.includes("sm:bottom-auto"),
+      "and returns to the top only where there is room for it");
+  }
 
   /*
    * TVP8 round two: and it is not centred over the price action.

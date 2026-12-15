@@ -27,7 +27,9 @@ test("each environment's known results are visually and numerically separate", (
   // The card badge is chosen by the card's environment, not by a boolean.
   assert.match(page, /<EnvironmentBadge environment=\{environment\} \/>/);
   assert.doesNotMatch(page, /paper \? "PAPER" : "REAL"/);
-  assert.match(page, /All · separated/);
+  // The source filter's "all" choice; totals stay separated per environment (UXFIX-01 copy).
+  assert.match(page, /<option value="">All sources<\/option>/);
+  assert.match(page, /totalled separately/);
 });
 
 test("every row and every grouped line names its environment", () => {
@@ -45,7 +47,7 @@ test("unknown economics are explicit and never styled as profit or loss", () => 
   assert.match(page, /if \(value === null\) return "Unknown"/);
   assert.match(page, /pnlKnown \? signClass\(row\.realizedPnl\) : "text-ink-muted"/);
   assert.match(page, /INCOMPLETE/);
-  assert.match(page, /Unknown economics stay unknown/);
+  assert.match(page, /a result the record cannot prove is shown as Unknown, never estimated/);
 });
 
 test("Journal provides bounded filters, period summaries, provenance, and Timeline access", () => {
