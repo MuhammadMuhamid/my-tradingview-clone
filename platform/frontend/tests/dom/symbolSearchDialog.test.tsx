@@ -32,7 +32,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fireEvent, within } from "@testing-library/react";
 import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
-import { CANONICAL, searchResponse } from "./harness/market";
+import { CANONICAL, CATALOGUE, searchResponse, searchResult } from "./harness/market";
+import { rememberRecentSymbol } from "@/lib/symbolSearch";
 import { SymbolSearch } from "@/components/tv/SymbolSearch";
 
 /** The chart's instrument, and the one the box must open on. */
@@ -533,4 +534,71 @@ test("R4b-05 a seeded box continues what the user typed, rather than selecting o
   assert.equal(box.selectionEnd, 1);
   assert.equal(asked.at(-1)?.searchParams.get("q"), "e",
     "the seeded term is what the dialog searched for");
+});
+
+/* ── UX-02: a typed query is answered, or says it is searching ───────────
+ *
+ * On a cold catalogue (preview, J-MARKETS/01-btc.png) "BTC" sat over the
+ * unfiltered "Your symbols" starting list — ETH and SOL under BTC — with no
+ * sign that anything was happening, for as long as the catalogue took.
+ * ──────────────────────────────────────────────────────────────────────── */
+
+test("UX-02 a typed query never shows the starting list while it is being answered", async () => {
+  rememberRecentSymbol(searchResult(CATALOGUE.find((i) => i.base === "SOL")!));
+  rememberRecentSymbol(searchResult(CATALOGUE.find((i) => i.base === "ETH")!));
+  const view = render(<SymbolSearch open current={CURRENT} onClose={() => {}} onSelect={() => {}} />);
+  await settle();
+  await advance(220);
+  const dialog = view.baseElement.querySelector<HTMLElement>('[role="dialog"][aria-label="Symbol search"]')!;
+  const box = dialog.querySelector<HTMLInputElement>("input")!;
+
+  fireEvent.change(box, { target: { value: "" } });
+  await advance(220);
+  assert.match(dialog.textContent ?? "", /Recent symbols/, "the empty box lists the recent symbols");
+  assert.ok(rowsOf(dialog).some((row) => /ETH/.test(row.textContent ?? "")));
+
+  // The catalogue is cold: the answer to "BTC" has not landed yet.
+  const release = server.hold("/api/market/v1/search");
+  fireEvent.change(box, { target: { value: "BTC" } });
+  await advance(220);
+  assert.doesNotMatch(dialog.textContent ?? "", /Recent symbols|Your symbols/,
+    "a starting-list heading sat over a typed query");
+  for (const row of rowsOf(dialog)) {
+    assert.doesNotMatch(row.textContent ?? "", /ETHUSDT|SOLUSDT/, `an unfiltered row under "BTC": ${row.textContent}`);
+  }
+  const progress = dialog.querySelector("[data-search-progress]");
+  assert.ok(progress, "nothing says the search is still running");
+  assert.equal(progress.textContent, "Searching…");
+  assert.equal(progress.getAttribute("role"), "status");
+
+  release();
+  await advance(50);
+  assert.equal(dialog.querySelector("[data-search-progress]"), null, "Searching… outlived the answer");
+  const rows = rowsOf(dialog);
+  assert.ok(rows.length > 0 && rows.every((row) => /BTC|Bitcoin/i.test(row.textContent ?? "")),
+    "the answer is the BTC rows");
+});
+
+test("UX-02 an earlier query's rows are narrowed to the new query while it is answered", async () => {
+  const view = render(<SymbolSearch open current={CURRENT} onClose={() => {}} onSelect={() => {}} />);
+  await settle();
+  await advance(220);
+  const dialog = view.baseElement.querySelector<HTMLElement>('[role="dialog"][aria-label="Symbol search"]')!;
+  const box = dialog.querySelector<HTMLInputElement>("input")!;
+  fireEvent.change(box, { target: { value: "USDT" } });
+  await advance(220);
+  assert.ok(rowsOf(dialog).some((row) => /SOL/.test(row.textContent ?? "")), "the first answer lists SOL");
+
+  const release = server.hold("/api/market/v1/search");
+  fireEvent.change(box, { target: { value: "ETH" } });
+  await advance(220);
+  for (const row of rowsOf(dialog)) {
+    assert.doesNotMatch(row.textContent ?? "", /SOLUSDT|BTCUSDT|BNBUSDT|XRPUSDT|ADAUSDT|DOGEUSDT|LINKUSDT/,
+      `a row that does not match "ETH": ${row.textContent}`);
+  }
+  assert.equal(rowsOf(dialog).length, 1, "the ETH row stays while the answer is on its way");
+  assert.ok(dialog.querySelector("[data-search-progress]"), "the pending answer is announced");
+  release();
+  await advance(50);
+  assert.equal(dialog.querySelector("[data-search-progress]"), null);
 });

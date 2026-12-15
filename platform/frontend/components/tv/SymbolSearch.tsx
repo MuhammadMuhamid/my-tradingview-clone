@@ -9,7 +9,7 @@ import {
   chipTypeDefault, currentFirst, degradedFooter, queryLead, degradedSources, dialogClosed, matchParts, moveCursor, rowAvailability,
   isInstrument, readRecentSymbols, recentRowsFor, rememberRecentSymbol, trackedRows,
   pressEnter, queryChanged, quoteFilters, rankSearchResults, reasonForSource, responseArrived, rowAtCursor, rowDescription,
-  rowTicker, rowTitle, rowTypeWords, searchKey, showsExpiry, typeOptionsFor, venueOptions,
+  rowTicker, rowTitle, rowTypeWords, rowsWhileSearching, searchKey, showsExpiry, typeOptionsFor, venueOptions,
   type SearchAssetClass, type SearchExpiry, type SearchInstrumentType, type SearchIntent,
 } from "@/lib/symbolSearch";
 import { displayTicker, storedSymbol } from "@/lib/instrument";
@@ -216,6 +216,11 @@ export function SymbolSearch({
   modeRef.current = mode;
   /** What the rows on screen are when they answer no query (E7). */
   const [startList, setStartList] = useState<null | "recent" | "tracked">(null);
+  /** The rows and their kind as of the last render, for the search effect (UX-02). */
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const startListRef = useRef(startList);
+  startListRef.current = startList;
   /** Runs the debounced search immediately, cancelling the timer. */
   const flushSearch = useRef<(() => void) | null>(null);
   /** The open menu and its cursor, for the window key handler. */
@@ -309,6 +314,21 @@ export function SymbolSearch({
     // instruments — never the whole catalogue in alphabetical order. The
     // search still runs: it is what fills the venue and quote filters.
     const starting = term.trim().length === 0 && quote === ALL_QUOTES && venue === ALL_VENUES;
+    /*
+     * UX-02: a typed query never shows rows that do not answer it. Until the
+     * answer lands, a starting list is taken off the screen and an earlier
+     * query's rows are narrowed to the ones that match what is typed; the
+     * list and the footer say "Searching…" meanwhile.
+     */
+    if (term.trim().length > 0) {
+      const before = rowsRef.current;
+      const kept = rowsWhileSearching(before, term, startListRef.current !== null);
+      if (kept.length !== before.length) {
+        setRows(kept);
+        setCursor(kept.length > 0 ? 0 : -1);
+      }
+      if (startListRef.current !== null) setStartList(null);
+    }
     const run = () => {
       timer = null;
       /** Put `answered` on screen, and settle an Enter that was waiting for it. */
@@ -567,6 +587,8 @@ export function SymbolSearch({
   const typeChoices = typeOptionsFor(chip);
   // MARKET-01: a venue that cannot answer here (Binance's 451) is said in
   // words in the footer; the chip's own reason fills an empty class.
+  /** A typed query is being answered (UX-02). */
+  const searching = term.trim().length > 0;
   const limitation = degradedFooter(degradedSources(errors, venues, reasonForSource), queryLead(term, rows));
   const chipLimitation = chipDegradedTitle(chipById(chip), errors, reasonForSource);
   const sources = venueOptions({ venues, rows, chip, selected: venue, errors, reason: reasonForSource });
@@ -807,7 +829,7 @@ export function SymbolSearch({
         </div>
 
         {/* results */}
-        <div ref={listRef} className="mt-[10px] min-h-0 flex-1 overflow-y-auto">
+        <div ref={listRef} aria-busy={busy && searching ? "true" : undefined} className="mt-[10px] min-h-0 flex-1 overflow-y-auto">
           {err && (
             <div role="alert" className="px-5 py-6 text-center">
               <p className="text-sm text-ink">Symbol search is unavailable.</p>
@@ -816,6 +838,11 @@ export function SymbolSearch({
               <p className="mt-1 text-[13px] text-ink-muted">
                 The chart keeps its current symbol. Nothing was changed.
               </p>
+            </div>
+          )}
+          {!err && rows.length === 0 && busy && searching && (
+            <div role="status" data-search-progress className="px-5 pt-12 text-center text-sm text-ink-muted">
+              Searching…
             </div>
           )}
           {!err && rows.length === 0 && !busy && (
@@ -916,7 +943,9 @@ export function SymbolSearch({
           counts are diagnostic facts, not primary symbol-search copy.
         */}
         <div className="flex h-10 shrink-0 items-center justify-center bg-state-hover px-5 text-[13px] text-ink-faint">
-          {limitation
+          {busy && searching && !err && rows.length > 0
+            ? <span role="status" data-search-progress>Searching…</span>
+            : limitation
             ? <span data-search-limitation className="truncate" title={limitation.title}>{limitation.text}</span>
             : <span>Type a ticker or name</span>}
         </div>
