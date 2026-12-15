@@ -438,6 +438,11 @@ export interface MaAlertRow {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Counts every edit by a person or an AI connection (migration 067), not the
+   * runner's bookkeeping. An AI connection names it to change or delete one.
+   */
+  revision?: string;
 }
 
 export interface MaAlertEventRow {

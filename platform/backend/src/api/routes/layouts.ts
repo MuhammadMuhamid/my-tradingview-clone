@@ -2,11 +2,17 @@ import type { FastifyInstance } from "fastify";
 import * as layouts from "../../repositories/layouts";
 import * as deployments from "../../repositories/deployments";
 import * as strategies from "../../repositories/strategies";
-import { isInterval } from "../../types/market";
+import { isInterval, type Interval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
 import type { LayoutMaLine, LayoutProperties } from "../../repositories/layouts";
 import { canonicalizeLegacySpotSymbol } from "../../market/model";
 import { isAdmin, userIdOf } from "../../security/requestUser";
+import { NEEDS_BASE_REVISION, authorizeMutation, baseRevisionOf } from "../../security/aiTokens";
+
+/** What an AI connection may change on a saved layout (MCP-03): its name, symbol and timeframe. */
+const AI_LAYOUT_FIELDS = new Set(["name", "symbol", "timeframe", "baseRevision"]);
+/** A symbol as the chart stores it: a ticker or a canonical instrument id. */
+const LAYOUT_SYMBOL_RE = /^[A-Za-z0-9:._/-]{1,200}$/;
 
 interface LayoutBody {
   name?: string;
@@ -72,9 +78,41 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
   app.patch("/api/layouts/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
-    const body = req.body as LayoutBody;
+    const body = (req.body ?? {}) as LayoutBody & { baseRevision?: unknown };
     if (body.timeframe !== undefined && !isInterval(body.timeframe)) {
       return reply.code(400).send({ error: `invalid timeframe: ${body.timeframe}` });
+    }
+    if (req.aiToken) {
+      // An AI connection changes only the name, symbol and timeframe, and only
+      // at the revision it read; the write is re-authorised at commit.
+      const baseRevision = baseRevisionOf(body.baseRevision);
+      if (baseRevision === undefined) return reply.code(400).send({ error: NEEDS_BASE_REVISION });
+      const other = Object.keys(body).find((k) => !AI_LAYOUT_FIELDS.has(k));
+      if (other) return reply.code(400).send({ error: `An AI connection can change a layout's name, symbol and timeframe only (not ${other}).` });
+      if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100)) {
+        return reply.code(400).send({ error: "name must have 1 to 100 characters" });
+      }
+      if (body.symbol !== undefined && (typeof body.symbol !== "string" || !LAYOUT_SYMBOL_RE.test(body.symbol))) {
+        return reply.code(400).send({ error: "symbol must be a ticker or an instrument id" });
+      }
+      const userId = userIdOf(req);
+      let result;
+      try {
+        result = await authorizeMutation(req, reply, (sql) => layouts.updateLayout(userId, id, {
+          name: body.name,
+          symbol: body.symbol === undefined ? undefined : storedLayoutSymbol(body.symbol),
+          timeframe: body.timeframe as Interval | undefined,
+        }, { baseRevision, sql }));
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505") {
+          return reply.code(409).send({ error: "You already have a layout with this name." });
+        }
+        throw error;
+      }
+      if ("denied" in result) return result.denied;
+      if (result.value === "stale") return reply.code(409).send({ error: "The layout changed since it was read." });
+      if (!result.value) return reply.code(404).send(NOT_FOUND);
+      return result.value;
     }
     const updated = await layouts.updateLayout(userIdOf(req), id, {
       name: body.name,
@@ -87,7 +125,7 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       movingAverages: body.movingAverages,
       workspace: body.workspace,
     });
-    if (!updated) return reply.code(404).send({ error: "layout not found" });
+    if (!updated || updated === "stale") return reply.code(404).send({ error: "layout not found" });
     return updated;
   });
 
