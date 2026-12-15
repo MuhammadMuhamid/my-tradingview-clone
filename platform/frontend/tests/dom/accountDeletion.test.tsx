@@ -10,6 +10,7 @@ import { closeBrowser, render, resetBrowser, server, settle } from "./harness/en
 import { AppRoute } from "./harness/routing";
 import ProfilePage from "@/app/profile/page";
 import { resetSessionForTests } from "@/lib/session";
+import { OWNER_KEY, UNKNOWN_BUCKET } from "@/lib/accountStorage";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
@@ -59,7 +60,13 @@ test("a password account confirms with its password; the browser forgets the acc
   fireEvent.click(deleteButton());
   await settle(4);
   assert.deepEqual(sent, { confirm: "DELETE", credential: { password: "correct horse battery" } });
-  assert.deepEqual(Object.keys(window.localStorage).sort(), ["trading-scene-theme"]);
+  // PRIV-01 F4: the owner marker stays, naming nobody, so a late save from
+  // this page cannot be handed to the original administrator.
+  assert.deepEqual(Object.keys(window.localStorage).sort(), ["trading-scene-theme", OWNER_KEY].sort());
+  assert.equal(window.localStorage.getItem(OWNER_KEY), `signed-out:${UNKNOWN_BUCKET}`);
+  for (const key of Object.keys(window.localStorage)) {
+    assert.ok(!key.includes(USER.id) && !String(window.localStorage.getItem(key)).includes(USER.id), `${key} still names the deleted account`);
+  }
 });
 
 test("with two-factor on it asks for the code: numeric, one-time-code, six digits, pasted spaces removed, sixth digit submits", async () => {
