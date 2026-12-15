@@ -209,11 +209,10 @@ test("exactly the documented routes resolve a venue-qualified symbol", () => {
     "the header says five surfaces resolve; that must be five resolving sites");
 });
 
-test("the three legacy suffix-parsing sites each carry the call-out the header promises", () => {
+test("the two legacy suffix-parsing sites each carry the call-out the header promises", () => {
   const root = path.join(__dirname, "..", "..");
   const sites = [
     "backend/src/scripts/seedMaWatchlist.ts",
-    "backend/src/shariah/gate.ts",
     "frontend/lib/manualTicket.ts",
   ];
   for (const site of sites) {
@@ -225,4 +224,6 @@ test("the three legacy suffix-parsing sites each carry the call-out the header p
   const header = fs.readFileSync(
     path.join(__dirname, "..", "src", "types", "instrument.ts"), "utf8");
   for (const site of sites) assert.ok(header.includes(site), `${site} must be listed`);
+  // The Shariah gate resolves exact canonical ids now (SHARIAH-01) and must not regain a suffix split.
+  assert.doesNotMatch(fs.readFileSync(path.join(root, "backend/src/shariah/gate.ts"), "utf8"), /endsWith\("USDT"\)/);
 });

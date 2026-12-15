@@ -181,16 +181,17 @@ export function sameInstrument(a: string, b: string): boolean {
  * The venue publishes both assets in its instrument metadata and the `symbols`
  * table already stores them. NEW code reads them from here.
  *
- * Three suffix-parsing sites are deliberately left as they were, because
+ * Two suffix-parsing sites are deliberately left as they were, because
  * changing them now would be risk without a defect. Each carries a pointer
  * back to this module:
  *
  *   backend/src/scripts/seedMaWatchlist.ts   a seed list of USDT pairs
- *   backend/src/shariah/gate.ts              a USDT-only screening gate
  *   frontend/lib/manualTicket.ts             a display label
  *
  * (The watchlist's USDT-only `+` form was the fourth; C-06 replaced it with a
- * search that adds a resolved instrument, so it parses no suffix at all.)
+ * search that adds a resolved instrument, so it parses no suffix at all.
+ * The Shariah gate was the third; SHARIAH-01 made it resolve only the exact
+ * Binance Spot USDT canonical id, so it parses no suffix either.)
  */
 export interface InstrumentAssets {
   baseAsset: string;

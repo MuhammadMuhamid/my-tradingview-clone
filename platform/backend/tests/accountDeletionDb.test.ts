@@ -53,6 +53,9 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "ledger_entries.recorded_by": "n",
   "login_events.user_id": "c",
   "ma_alerts.user_id": "c",
+  // RES-01: an account's settings searches (and, through optimization_run_id,
+  // their combination backtests) are private research and go with it.
+  "optimization_runs.owner_user_id": "c",
   "memberships.decided_by": "n",
   "memberships.user_id": "n",
   "packages.created_by": "n",
@@ -193,6 +196,13 @@ test("account deletion", async (t) => {
     await query(`INSERT INTO ai_tokens (user_id, name, token_hash, scopes, session_version, expires_at)
                  SELECT id, 'Claude Code', 'del-ai-hash', ARRAY['market:read'], session_version, now() + interval '1 day'
                    FROM users WHERE id = $1`, [full.id]);
+    // RES-01: a finished settings search this account started.
+    await query(`INSERT INTO optimization_runs (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied,
+                   objective, budget, grid_size, total, sampled, initial_capital, commission_pct, slippage_ticks,
+                   holdout_fraction, status, owner_user_id)
+                 SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), (SELECT symbol FROM symbols ORDER BY symbol LIMIT 1),
+                   '1h', now() - interval '30 days', now(), '{}', '[]', '{}', 1, 1, 1, false, 1000, 0.1, 0, 0.2, 'done', $1`,
+                 [full.id]);
     // An audit row and a ledger row naming this account as actor/recorder (as if it had acted).
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.

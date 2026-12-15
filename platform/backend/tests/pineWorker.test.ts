@@ -362,11 +362,15 @@ test("MCP F1: a compile that exhausts its worker's heap costs only that thread",
 
 // ── MCP review R1: checks have their own lane ────────────────────────────────
 
+// Busy for seconds within the interpreter's limits: each loop stays under the
+// 100,000-iteration guard, and the run ends at the 20M total-iteration cap
+// (a single 0..100,000,000 loop tripped the per-loop guard on bar 0 in ~0.2s,
+// so the pool emptied before the compile finished and the test raced).
 const SPIN = `//@version=5
 indicator("spin")
 x = 0.0
-for i = 0 to 100000000
-    x := x + 1
+for i = 0 to 99999
+    x := x + math.sqrt(i) * math.log(i + 1)
 plot(x)`;
 
 test("MCP R1: a compile is not queued behind long runs that fill the run pool", async () => {
