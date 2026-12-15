@@ -87,6 +87,15 @@ test("a symbol the exchange does not list still offers Remove symbol to the admi
   assert.equal(screen.getAllByRole("button", { name: "Remove symbol" }).length, 1);
 });
 
+test("different exchange failures keep their individual reasons", async () => {
+  as("admin", [unresolved("BTC/USDT", GEO), unresolved("ETH/USDT", "network timeout")]);
+  render(<ScannerPage />);
+  await settle(8);
+  assert.equal(document.querySelector("[data-screener-exchange-wide]"), null);
+  assert.match(document.body.textContent ?? "", /refuses requests from this location/);
+  assert.match(document.body.textContent ?? "", /could not be reached/);
+});
+
 test("a Standard account sees the shared list as view-only instead of controls the server refuses", async () => {
   as("user", [unresolved("NOPE/USDT", "404 unknown symbol")]);
   render(<ScannerPage />);

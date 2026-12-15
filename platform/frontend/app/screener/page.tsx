@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { shortReason, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
+import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, Notice } from "@/components/ui";
 import { useIsAdmin } from "@/lib/session";
@@ -156,7 +156,8 @@ export default function ScannerPage() {
        * table and the rows stop offering "Remove symbol" for it.
        */
       exchangeWide: rows.length > 0
-        && rows.every((row) => row.state === "unresolved" && unresolvedIsExchangeFault(row.note)),
+        && rows.every((row) => row.state === "unresolved" && unresolvedIsExchangeFault(row.note)
+          && unresolvedCause(row.note) === unresolvedCause(rows[0]?.note)),
       firstNote: rows[0]?.note ?? null,
       total: rows.length,
     };
@@ -454,7 +455,7 @@ export default function ScannerPage() {
             <Notice tone="warn" role="status">
               <span className="font-medium">No row can be scored right now.</span>{" "}
               <span title={state.firstNote ?? snapshot?.last_refresh_error ?? ""}>{unresolvedSymbolReason(state.firstNote)}</span>{" "}
-              The {state.total} symbols stay on the list and fill in by themselves once the exchange answers.
+              The {state.total} symbols stay on the list. They can be scored when the exchange is reachable again.
               The Chart does not depend on this: <a href="/chart" className="underline">open the Chart</a> and
               search for a symbol to see which sources can show it from here.
             </Notice>
