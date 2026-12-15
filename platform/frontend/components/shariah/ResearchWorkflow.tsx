@@ -535,12 +535,15 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   </p>
                   <div role="group" aria-label="Optional research fields" className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
                     {optionalFields.map((f) => (
-                      <Checkbox key={f.key} checked={fields.has(f.key)} label={f.label}
-                        onChange={(on) => setFields((prev) => {
-                          const next = new Set(prev);
-                          if (on) next.add(f.key); else next.delete(f.key);
-                          return next;
-                        })} />
+                      <label key={f.key} className="flex cursor-pointer items-center gap-1.5 text-xs text-ink">
+                        <Checkbox checked={fields.has(f.key)} label={f.label}
+                          onChange={(on) => setFields((prev) => {
+                            const next = new Set(prev);
+                            if (on) next.add(f.key); else next.delete(f.key);
+                            return next;
+                          })} />
+                        <span>{f.label}</span>
+                      </label>
                     ))}
                   </div>
                 </>)}
@@ -715,7 +718,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                               {f.lastIssues.length > 10 && <li>… and {f.lastIssues.length - 10} more</li>}
                             </ul>
                           )}
-                          {f.state === "needs_attention" && <span className="block text-ink-muted">Fix the file and upload it again.</span>}
+                          {f.state === "needs_attention" && (
+                            <span className="block text-ink-muted">
+                              {f.lastIssues.length > 0 && f.lastIssues.every((i) => /newer decision|relisted on Binance/.test(i.message))
+                                ? "This file's research is out of date and cannot be fixed by editing it. Export the assets again in a new batch if they need another review."
+                                : "Fix the file and upload it again."}
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -800,7 +809,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                           ))}
                         </dl>
                       )}
-                      <div className="mb-2 ml-2">
+                      <label className="mb-2 ml-2 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-ink">
                         <Checkbox checked={markedIds.has(r.assetId)} label={`Reject ${r.baseAsset}`}
                           disabled={approving || rejecting}
                           onChange={(on) => {
@@ -812,7 +821,8 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                               return { revision, ids };
                             });
                           }} />
-                      </div>
+                        <span>Reject this classification</span>
+                      </label>
                     </div>
                   ))}
                 </div>

@@ -184,6 +184,7 @@ test("choose 103 assets, see the exact split, and create one batch", async () =>
   await settle();
   // Research fields: the policy's own are always included; one optional field is chosen.
   assert.ok(screen.getByText(/Always included \(the screening policy needs every one of these/));
+  assert.ok(screen.getByText("Official website"), "each optional field is named beside its box");
   fireEvent.click(screen.getByRole("checkbox", { name: "Official website" }));
   await settle();
 
@@ -390,6 +391,7 @@ test("reject one classification with a note, then approve the rest; the history 
   assert.ok(screen.getByText("https://t000.example"));
   assert.ok(screen.getByText("Unknown (not established from a source)"));
 
+  assert.equal(screen.getAllByText("Reject this classification").length, 2, "the reject box says what it does");
   fireEvent.click(screen.getByRole("checkbox", { name: "Reject T001" }));
   await settle();
   assert.equal((button("Review and approve…") as HTMLButtonElement).disabled, true, "approval waits until the marked one is rejected");
@@ -411,4 +413,15 @@ test("reject one classification with a note, then approve the rest; the history 
   fireEvent.click(button("Approve 1 classification")!);
   await settle(6);
   assert.deepEqual(approved, { revision: "d".repeat(64), acknowledgedAssetIds: [] });
+});
+
+test("a file refused because newer decisions exist says it cannot be fixed by editing", async () => {
+  seed(true);
+  const detail = batchDetail(["needs_attention"]);
+  detail.files[0]!.lastIssues = [{ assetId: "7", baseAsset: "T007",
+    message: "A newer decision for T007 was published on 2026-12-15 10:00:00 UTC, after this file was exported. This file's research is older and cannot replace it." }] as never;
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => detail);
+  await mount();
+  assert.ok(screen.getByText(/cannot be fixed by editing it\. Export the assets again in a new batch/));
+  assertAbsent(screen.queryByText("Fix the file and upload it again."), "fix-and-retry advice for out-of-date research");
 });
