@@ -2427,10 +2427,14 @@ export class PineInterpreter {
       case "ta.highest": return last(ta.highest(w, n));
       case "ta.lowest": return last(ta.lowest(w, n));
       case "ta.sum": return last(ta.rollSum(w, n));
-      case "ta.stdev": return last(ta.stdev(w, n));
-      case "ta.variance": {
-        const s = last(ta.stdev(w, n));
-        return s * s;
+      case "ta.stdev": case "ta.variance": {
+        // `biased` (default true) divides by n; false is the sample
+        // estimate, dividing by n − 1 (Pine reference, ta.stdev/ta.variance).
+        const [, , biasedArg] = this.args(e, ["source", "length", "biased"]);
+        const biased = biasedArg === undefined ? true : this.truthy(this.evalExpr(biasedArg));
+        const sd = last(ta.stdev(w, n));
+        const v = biased ? sd * sd : n > 1 ? (sd * sd * n) / (n - 1) : NaN;
+        return path === "ta.variance" ? v : biased ? sd : Math.sqrt(v);
       }
       case "ta.median": {
         const vals = w.filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);

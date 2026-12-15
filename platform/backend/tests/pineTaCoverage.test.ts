@@ -513,3 +513,21 @@ plot(ta.lowestbars(length = 7), "got_lob")
 plot(ta.lowestbars(low, 7), "ref_lob")
 `);
 });
+
+test("ta.stdev / ta.variance honour biased=false (sample estimate)", () => {
+  // Pine reference: biased=true (default) divides by n, false by n − 1.
+  // Window [10, 12, 9]: mean 31/3; Σ(x−mean)² = 14/3 → population var 14/9,
+  // sample var 7/3.
+  const bars = barsFrom([{ h: 11, l: 9, c: 10 }, { h: 13, l: 10, c: 12 }, { h: 12, l: 8, c: 9 }]);
+  const p = plots(`//@version=5
+indicator("sd")
+plot(ta.variance(close, 3), "vb")
+plot(ta.variance(close, 3, false), "vs")
+plot(ta.stdev(close, 3, biased = false), "ss")
+plot(ta.stdev(close, 3), "sb")
+`, bars);
+  assert.ok(Math.abs((p.vb![2] as number) - 14 / 9) < 1e-12);
+  assert.ok(Math.abs((p.vs![2] as number) - 7 / 3) < 1e-12);
+  assert.ok(Math.abs((p.ss![2] as number) - Math.sqrt(7 / 3)) < 1e-12);
+  assert.ok(Math.abs((p.sb![2] as number) - Math.sqrt(14 / 9)) < 1e-12);
+});
