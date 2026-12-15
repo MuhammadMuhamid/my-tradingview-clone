@@ -33,6 +33,7 @@ import { VOLATILITY_STUDIES, VOLUME_STUDIES, STATISTICS_STUDIES } from "./volati
 import { LEVEL_STUDIES } from "./levels";
 import { PROFILE_STUDIES } from "./profile";
 import { SESSIONS_STUDIES } from "./batches/sessionsStudies";
+import { STRUCTURE_BATCH_STUDIES } from "./batches/structureBatchStudies";
 
 /** Every native study this build ships. */
 /**
@@ -54,6 +55,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...PROFILE_STUDIES,
   // TA-04: session- and calendar-aware studies (VWAP's anchor lives on `vwap`).
   ...SESSIONS_STUDIES,
+  // TA-05: zig-zag, fractal, trendline, pitchfork and divergence structure.
+  ...STRUCTURE_BATCH_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));

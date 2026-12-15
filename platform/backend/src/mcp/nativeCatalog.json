@@ -64,11 +64,15 @@
     "name": "VWAP",
     "aliases": [
       "volume weighted average price",
-      "session vwap"
+      "session vwap",
+      "vwap bands",
+      "weekly vwap",
+      "monthly vwap",
+      "vwap anchor period"
     ],
     "category": "volume",
     "overlay": true,
-    "description": "Volume-weighted average price, reset each UTC day."
+    "description": "Volume-weighted average price reset each session (UTC day by default), week, month, quarter or year, with ±σ bands."
   },
   {
     "id": "supertrend",
@@ -781,7 +785,7 @@
     "aliases": [
       "swing",
       "pivots high low",
-      "fractals"
+      "pivot points high low"
     ],
     "category": "levels",
     "overlay": true,
@@ -822,8 +826,8 @@
       "fib",
       "fibonacci",
       "auto fib",
-      "retracement",
-      "zigzag"
+      "auto fib retracement",
+      "retracement"
     ],
     "category": "levels",
     "overlay": true,
@@ -886,5 +890,184 @@
     "category": "volume",
     "overlay": true,
     "description": "Volume traded at each price across the bars currently on screen, with its point of control and value area. Recomputed as you pan and zoom."
+  },
+  {
+    "id": "twap",
+    "name": "TWAP",
+    "aliases": [
+      "time weighted average price",
+      "time-weighted average price"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Time-weighted average price: the plain average of each bar's price since the session, week or month began."
+  },
+  {
+    "id": "trading_sessions",
+    "name": "Trading Sessions",
+    "aliases": [
+      "sessions",
+      "forex sessions",
+      "asia london new york",
+      "tokyo session",
+      "session boxes",
+      "killzones"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Shades the Tokyo, London and New York sessions between each session's high and low so far. Needs intraday bars."
+  },
+  {
+    "id": "opening_range",
+    "name": "Opening Range",
+    "aliases": [
+      "ORB",
+      "opening range breakout",
+      "initial balance",
+      "OR high",
+      "OR low"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "High, low and midpoint of the first minutes after the session opens, built up as the range forms and then held for the day."
+  },
+  {
+    "id": "rvol_at_time",
+    "name": "Relative Volume at Time",
+    "aliases": [
+      "RVOL",
+      "relative volume",
+      "rvol at time",
+      "volume at time"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Volume so far today against the average at the same time of day over past sessions; 1 = normal. Needs intraday bars."
+  },
+  {
+    "id": "adr",
+    "name": "Average Daily Range",
+    "aliases": [
+      "ADR",
+      "ADR%",
+      "average day range",
+      "daily range"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Average high-to-low range of the last completed days (today is never included), in price or as a percent of the low."
+  },
+  {
+    "id": "mtp_ohl",
+    "name": "Current Period Open / High / Low",
+    "aliases": [
+      "daily open",
+      "weekly open",
+      "monthly open",
+      "day high low",
+      "current day high",
+      "multi time period"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "This day's, week's or month's open, and its high and low so far. For the last completed period use Previous Period High / Low / Close."
+  },
+  {
+    "id": "prev_session_hlc",
+    "name": "Previous Session High / Low / Close",
+    "aliases": [
+      "previous session",
+      "prior session",
+      "PSH",
+      "PSL",
+      "RTH high low",
+      "session high low"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "The last completed session's high, low and close (for example New York 09:30–16:00), shown from the bar after it closed. Needs intraday bars."
+  },
+  {
+    "id": "zigzag",
+    "name": "Zig Zag",
+    "aliases": [
+      "zig zag",
+      "zigzag",
+      "zz",
+      "swing legs"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Lines between alternating swing highs and lows. Marks appear after Depth/2 bars of confirmation, and the newest point can still move."
+  },
+  {
+    "id": "williams_fractals",
+    "name": "Williams Fractals",
+    "aliases": [
+      "williams fractal",
+      "williams fractals",
+      "fractal",
+      "fractals",
+      "bill williams"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "A high with lower highs on both sides, or the mirror-image low. Marks appear after 2 bars of confirmation (Periods), on the fractal bar."
+  },
+  {
+    "id": "auto_fib_ext",
+    "name": "Auto fib extension",
+    "aliases": [
+      "auto fib extension",
+      "fib extension",
+      "fibonacci extension",
+      "trend-based fib extension",
+      "fib targets"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Trend-based Fibonacci targets from the last three zig-zag points. Marks appear after Depth/2 bars of confirmation and are redrawn as swings confirm."
+  },
+  {
+    "id": "auto_trendlines",
+    "name": "Auto Trendlines",
+    "aliases": [
+      "auto trendlines",
+      "auto trend lines",
+      "trendline",
+      "trendlines",
+      "trend lines"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Rising support through consecutive higher swing lows and falling resistance through lower swing highs. Marks appear after Right bars of confirmation."
+  },
+  {
+    "id": "auto_pitchfork",
+    "name": "Auto Pitchfork",
+    "aliases": [
+      "auto pitchfork",
+      "pitchfork",
+      "andrews pitchfork",
+      "median line"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Andrews pitchfork on the last three zig-zag points. Marks appear after Depth/2 bars of confirmation and are redrawn as swings confirm."
+  },
+  {
+    "id": "rsi_divergence",
+    "name": "RSI Divergence",
+    "aliases": [
+      "rsi divergence",
+      "divergence",
+      "divergence indicator",
+      "hidden divergence",
+      "bullish divergence",
+      "bearish divergence"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Regular and hidden divergence between price and RSI pivots. A mark appears Pivot Lookback Right bars (5) after its pivot, drawn back on the pivot bar."
   }
 ]
