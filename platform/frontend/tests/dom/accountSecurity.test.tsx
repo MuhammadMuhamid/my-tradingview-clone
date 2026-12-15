@@ -58,7 +58,7 @@ test("a correct password with 2FA on asks for the code, and a wrong code says so
   type("Code", "123456");
   await settle(4);
   assert.deepEqual(attempt, { code: "123456" });
-  assert.match(screen.getByRole("alert").textContent ?? "", /isn't correct/);
+  assert.match(screen.getByRole("alert").textContent ?? "", /That code didn't work\. Enter the code your app shows now/);
   assert.equal((screen.getByLabelText("Code") as HTMLInputElement).value, "");
 });
 

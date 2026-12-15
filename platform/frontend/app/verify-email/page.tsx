@@ -13,6 +13,9 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthShell, PRIMARY_BUTTON } from "@/components/AuthShell";
 import { refreshSession, useSession } from "@/lib/session";
+import { accountFailure, failedResponse } from "@/lib/accountCopy";
+import { said, type FailureCopy } from "@/lib/errorCopy";
+import { ErrorDetails } from "@/components/ErrorDetails";
 
 function VerifyEmail() {
   const params = useSearchParams();
@@ -20,7 +23,8 @@ function VerifyEmail() {
   const [token] = useState(() => params.get("token"));
   const session = useSession();
   const [state, setState] = useState<"confirm" | "working" | "done" | "failed">(token ? "confirm" : "failed");
-  const [message, setMessage] = useState(token ? "" : "This link isn't valid. Ask for a new one from your profile.");
+  const [message, setMessage] = useState<FailureCopy>(
+    said(token ? "" : "This link isn't valid. Ask for a new one from your profile."));
   // The token works once.
   const sent = useRef(false);
 
@@ -39,13 +43,12 @@ function VerifyEmail() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token }),
       });
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(body.error ?? "This link couldn't be used.");
+      if (!res.ok) throw await failedResponse(res);
       setState("done");
       await refreshSession();
     } catch (error) {
       setState("failed");
-      setMessage((error as Error).message);
+      setMessage(accountFailure(error, "verify"));
     }
   };
 
@@ -69,7 +72,12 @@ function VerifyEmail() {
         </>
       )}
       {state === "done" && <p role="status" className="mt-1.5 text-center text-[13px] text-ink-muted">Thanks. Your email address is confirmed.</p>}
-      {state === "failed" && <p role="alert" className="mt-3 rounded-md bg-down/10 px-3 py-2 text-[13px] text-down">{message}</p>}
+      {state === "failed" && (
+        <div role="alert" className="mt-3 rounded-md bg-down/10 px-3 py-2 text-[13px] text-down">
+          <p>{message.headline}</p>
+          <ErrorDetails detail={message.detail} shown={message.headline} />
+        </div>
+      )}
       {(state === "done" || state === "failed") && (
         <Link href={signedIn ? "/profile" : "/login"} className={`mt-6 ${PRIMARY_BUTTON}`}>
           {signedIn ? "Go to your profile" : "Sign in"}

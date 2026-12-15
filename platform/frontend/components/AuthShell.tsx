@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { PRODUCT_NAME } from "@/lib/navigation";
+import { ChromeTooltip } from "@/components/ui";
 
 export function ProductMark({ size = 28 }: { size?: number }) {
   return (
@@ -30,6 +31,8 @@ export function AuthShell({ children, width = 400 }: { children: ReactNode; widt
         className="w-full rounded-md border border-border-strong bg-surface px-6 py-7 sm:px-8">
         {children}
       </div>
+      {/* The shared contextual help, so `data-help` on these fields works here as on framed pages. */}
+      <ChromeTooltip />
     </div>
   );
 }

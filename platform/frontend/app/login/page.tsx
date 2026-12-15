@@ -11,6 +11,9 @@ import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { useSearchParams } from "next/navigation";
 import { safeNextPath } from "@/lib/safeRedirect";
 import { useSession } from "@/lib/session";
+import { accountFailure, failedResponse } from "@/lib/accountCopy";
+import { said, type FailureCopy } from "@/lib/errorCopy";
+import { ErrorDetails } from "@/components/ErrorDetails";
 import {
   AUTH_FIELD, AuthShell, GithubMark, GoogleMark, PRIMARY_BUTTON, SECONDARY_BUTTON,
 } from "@/components/AuthShell";
@@ -34,15 +37,31 @@ const ERRORS: Record<string, string> = {
   github_link_admin: "Sign in with the administrator's username and password, then link GitHub from your profile.",
   github_link_unverified: "Your email isn't verified, and that GitHub account uses a different address. Verify your email first, or link a GitHub account that uses the same address as your account.",
   signups_closed: "New accounts are not being accepted right now.",
-  signin_required: "Sign in first.",
+  signin_required: "Sign in to continue.",
 };
+
+/** A failed request on this screen: the plain sentence, and the cause behind Details when there is one. */
+function FormError({ error }: { error: FailureCopy }) {
+  return (
+    <div role="alert" className="mt-4 rounded-md bg-down/10 px-3 py-2 text-[13px] text-down">
+      <p>{error.headline}</p>
+      <ErrorDetails detail={error.detail} shown={error.headline} />
+    </div>
+  );
+}
+
+/** What the two-factor fields are, for the help that appears on hover or focus. */
+const CODE_HELP = "The 6-digit number your authenticator app (or Apple Passwords) shows for Trading Scene. "
+  + "It changes every 30 seconds, so enter the one shown now.";
+const RECOVERY_HELP = "One of the codes you saved when you turned on two-factor sign-in. "
+  + "Use one if you can't open your app. Each code works once.";
 
 /** The second step of a sign-in, after the password or a provider has passed. */
 function TwoFactorStep({ next }: { next: string }) {
   const [useRecovery, setUseRecovery] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<FailureCopy | null>(null);
   // One attempt at a time: the sixth digit and a click on Continue can arrive together.
   const sending = useRef(false);
 
@@ -60,11 +79,11 @@ function TwoFactorStep({ next }: { next: string }) {
         credentials: "same-origin",
         body: JSON.stringify(useRecovery ? { recoveryCode: entered } : { code: entered }),
       });
-      const body = (await res.json().catch(() => ({}))) as { error?: string; user?: { onboarded?: boolean } };
-      if (!res.ok) throw new Error(body.error ?? "Sign-in failed");
+      if (!res.ok) throw await failedResponse(res);
+      const body = (await res.json().catch(() => ({}))) as { user?: { onboarded?: boolean } };
       window.location.href = body.user?.onboarded === false ? `/onboarding?next=${encodeURIComponent(next)}` : next;
     } catch (error) {
-      setErr((error as Error).message);
+      setErr(accountFailure(error, useRecovery ? "recovery" : "code"));
       setValue("");
       setBusy(false);
     } finally {
@@ -76,22 +95,24 @@ function TwoFactorStep({ next }: { next: string }) {
     <AuthShell>
       <h1 className="text-center text-[22px] font-semibold text-ink">Two-factor sign-in</h1>
       <p className="mt-1.5 text-center text-[13px] text-ink-muted">
-        {useRecovery ? "Enter one of your recovery codes. Each works once." : "Enter the 6-digit code from your authenticator app."}
+        {useRecovery
+          ? "Enter one of the recovery codes you saved when you turned on two-factor sign-in. Each works once."
+          : "Your password was right. Now enter the 6-digit code your authenticator app shows for Trading Scene."}
       </p>
       <form onSubmit={submit} className="mt-6" noValidate>
         {useRecovery ? (
           <>
             <label className="block text-[13px] text-ink-muted" htmlFor="second-factor">Recovery code</label>
             <input id="second-factor" autoFocus autoComplete="off" value={value} spellCheck={false}
-              inputMode="text" onChange={(e) => setValue(e.target.value)}
+              inputMode="text" onChange={(e) => setValue(e.target.value)} data-help={RECOVERY_HELP}
               className={`mt-1.5 ${AUTH_FIELD}`} />
           </>
         ) : (
           // The shared six-digit field (OD-2): Apple Passwords and other autofill can offer the code here.
-          <OneTimeCodeInput id="second-factor" label="Code" value={value} onChange={setValue} autoFocus
+          <OneTimeCodeInput id="second-factor" label="Code" value={value} onChange={setValue} autoFocus help={CODE_HELP}
             disabled={busy} plainClassName={`mt-1.5 ${AUTH_FIELD}`} onComplete={(code) => void submit(undefined, code)} />
         )}
-        {err && <p role="alert" className="mt-4 rounded-md bg-down/10 px-3 py-2 text-[13px] text-down">{err}</p>}
+        {err && <FormError error={err} />}
         <button type="submit" disabled={busy || !value.trim()} className={`mt-5 ${PRIMARY_BUTTON}`}>
           {busy ? "Checking…" : "Continue"}
         </button>
@@ -101,6 +122,9 @@ function TwoFactorStep({ next }: { next: string }) {
           className="font-medium text-accent hover:underline">
           {useRecovery ? "Use a code from my app" : "Use a recovery code"}
         </button>
+        <span aria-hidden="true" className="mx-2 text-ink-faint">·</span>
+        {/* A fresh sign-in replaces the waiting second step; nothing else changes. */}
+        <a href={`/login?next=${encodeURIComponent(next)}`} className="font-medium text-accent hover:underline">Start over</a>
       </p>
     </AuthShell>
   );
@@ -117,7 +141,10 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(ERRORS[params.get("error") ?? ""] ?? null);
+  const [err, setErr] = useState<FailureCopy | null>(() => {
+    const known = ERRORS[params.get("error") ?? ""];
+    return known ? said(known) : null;
+  });
 
   const google = session?.providers.google ?? false;
   const github = session?.providers.github ?? false;
@@ -138,10 +165,10 @@ function LoginForm() {
           ? { email, password, displayName: name }
           : { email, password }),
       });
+      if (!res.ok) throw await failedResponse(res);
       const body = (await res.json().catch(() => ({}))) as {
-        error?: string; user?: { onboarded?: boolean }; twoFactorRequired?: boolean;
+        user?: { onboarded?: boolean }; twoFactorRequired?: boolean;
       };
-      if (!res.ok) throw new Error(body.error ?? (signup ? "Could not create the account" : "Sign-in failed"));
       if (body.twoFactorRequired) {
         setPassword("");
         setBusy(false);
@@ -152,7 +179,7 @@ function LoginForm() {
       window.location.href = body.user && body.user.onboarded === false
         ? `/onboarding?next=${encodeURIComponent(next)}` : next;
     } catch (error) {
-      setErr((error as Error).message);
+      setErr(accountFailure(error, signup ? "signup" : "signin"));
       setBusy(false);
     }
   };
@@ -211,6 +238,8 @@ function LoginForm() {
         </label>
         <input id="email" name="email" type={signup ? "email" : "text"} autoComplete={signup ? "email" : "username"}
           autoFocus={!google && !github} value={email} onChange={(e) => setEmail(e.target.value)}
+          data-help={signup ? undefined
+            : "The email you signed up with. The original administrator can type the administrator username instead."}
           className={`mt-1.5 ${AUTH_FIELD}`} />
 
         <label className="mt-4 block text-[13px] text-ink-muted" htmlFor="password">Password</label>
@@ -220,7 +249,7 @@ function LoginForm() {
           className={`mt-1.5 ${AUTH_FIELD}`} />
         {signup && <p className="mt-1.5 text-[12px] text-ink-faint">At least 8 characters.</p>}
 
-        {err && <p role="alert" className="mt-4 rounded-md bg-down/10 px-3 py-2 text-[13px] text-down">{err}</p>}
+        {err && <FormError error={err} />}
 
         <button type="submit"
           disabled={busy || !email || !password || (signup && password.length < 8)}

@@ -7,7 +7,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, CardHeader, Empty, Loading, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { ApiError } from "@/lib/api";
-import { failureReason } from "@/lib/errorCopy";
+import { accountFailure } from "@/lib/accountCopy";
+import type { FailureCopy } from "@/lib/errorCopy";
+import { ErrorDetails } from "@/components/ErrorDetails";
 import { fmtDateTime } from "@/lib/format";
 import { refreshSession, type SessionUser } from "@/lib/session";
 
@@ -31,15 +33,34 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Message({ ok, children }: { ok: boolean; children: ReactNode }) {
-  return <p role={ok ? "status" : "alert"} className={`mt-3 text-[13px] ${ok ? "text-up" : "text-down"}`}>{children}</p>;
+function Message({ ok, children, detail }: { ok: boolean; children: ReactNode; detail?: string }) {
+  return (
+    <div role={ok ? "status" : "alert"} className={`mt-3 text-[13px] ${ok ? "text-up" : "text-down"}`}>
+      <p>{children}</p>
+      {detail && <ErrorDetails detail={detail} />}
+    </div>
+  );
 }
 
-const errorText = (e: unknown) => failureReason(e);
+/** A failed account request, said plainly (`lib/accountCopy`), with the cause for Details. */
+const errorText = (e: unknown): FailureCopy => accountFailure(e, "account");
+
+/**
+ * Why a button is greyed out, as visible text beside it (Fable §12.4: never
+ * hover-only). Nothing is drawn while the button can be pressed.
+ */
+function WhyDisabled({ reason }: { reason: string | null }) {
+  return reason ? <p className="mt-2 text-[12px] text-ink-faint">{reason}</p> : null;
+}
+
+/** "Confirm it's you" (Fable §12.1): what two-factor sign-in does for important actions. */
+const CONFIRM_ITS_YOU = "Important actions, such as deleting your account or (for administrators) Bot and "
+  + "Operations commands, ask you to Confirm it's you with a code from your app. Some then keep you confirmed "
+  + "in this browser for 5 minutes; the most sensitive ask every time.";
 
 export function EmailVerificationCard({ user, emailConfigured }: { user: SessionUser; emailConfigured: boolean }) {
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; detail?: string } | null>(null);
 
   if (user.emailVerified) {
     return <Section title="Email"><p className="text-[13px] text-ink-muted">{user.email} is verified.</p></Section>;
@@ -49,7 +70,7 @@ export function EmailVerificationCard({ user, emailConfigured }: { user: Session
     try {
       await sendAccountRequest("/api/auth/email/resend", "POST");
       setMsg({ ok: true, text: `We sent a link to ${user.email}. It expires in 24 hours.` });
-    } catch (e) { setMsg({ ok: false, text: errorText(e) }); }
+    } catch (e) { const copy = errorText(e); setMsg({ ok: false, text: copy.headline, detail: copy.detail }); }
     setBusy(false);
   };
   return (
@@ -59,8 +80,10 @@ export function EmailVerificationCard({ user, emailConfigured }: { user: Session
       </p>
       {emailConfigured
         ? <div className="mt-4"><Button disabled={busy} onClick={() => void resend()}>{busy ? "Sending…" : "Send verification email"}</Button></div>
-        : <p className="mt-2 text-[12px] text-ink-faint">Email isn&apos;t set up on this server yet.</p>}
-      {msg && <Message ok={msg.ok}>{msg.text}</Message>}
+        : <p className="mt-2 text-[12px] text-ink-faint">
+          Email isn&apos;t set up on this server yet. No verification email can be sent until the administrator sets it up.
+        </p>}
+      {msg && <Message ok={msg.ok} detail={msg.detail}>{msg.text}</Message>}
     </Section>
   );
 }
@@ -113,7 +136,9 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   return (
     <>
       <p className="text-[13px] text-ink">
-        Save these recovery codes somewhere safe. Each one works once if you lose your phone, and they won&apos;t be shown again.
+        Save these recovery codes somewhere safe, such as your password manager. If you lose your phone or can&apos;t
+        open your app, type one instead of a code to sign in. Each one works once, any older codes no longer work, and
+        these won&apos;t be shown again.
       </p>
       <ul aria-label="Recovery codes" className="mt-3 grid max-w-sm grid-cols-2 gap-x-6 gap-y-1 font-mono text-[13px] text-ink">
         {codes.map((code) => <li key={code}>{code}</li>)}
@@ -136,7 +161,7 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
   const [code, setCode] = useState("");
   const [mode, setMode] = useState<"idle" | "disable" | "regenerate">("idle");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<FailureCopy | null>(null);
 
   const readStatus = async (): Promise<void> => {
     const status = await sendAccountRequest<{ recoveryCodesLeft: number }>("/api/auth/2fa/status", "GET");
@@ -190,7 +215,8 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
   /** The shared six-digit field; the sixth digit does what the button beside it would. */
   const codeField = (onComplete: (typed: string) => void) => (
     <OneTimeCodeInput id="tf-code" label="6-digit code from your app" value={code} onChange={setCode}
-      disabled={busy} onComplete={(typed) => { if (!busy) onComplete(typed); }} />
+      disabled={busy} onComplete={(typed) => { if (!busy) onComplete(typed); }}
+      help="The 6-digit number your authenticator app shows for Trading Scene. It changes every 30 seconds." />
   );
 
   let body: ReactNode;
@@ -225,15 +251,18 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
           <Button variant="primary" disabled={busy || code.length !== 6} onClick={() => void enable()}>Turn on</Button>
           <Button variant="ghost" onClick={() => { setSetup(null); setCode(""); setErr(null); }}>Cancel</Button>
         </div>
+        <WhyDisabled reason={!busy && code.length !== 6 ? "Enter the 6-digit code your app now shows to turn it on." : null} />
       </>
     );
   } else if (user.twoFactorEnabled) {
     body = (
       <>
         <p className="text-[13px] text-ink-muted">
-          On. You&apos;ll enter a code from your app each time you sign in.
-          {left !== null && ` ${left} recovery code${left === 1 ? "" : "s"} left.`}
+          On. Each time you sign in, you&apos;ll enter the 6-digit code from your app after your password, so someone
+          who learns your password still can&apos;t get in.
+          {left !== null && ` ${left} recovery code${left === 1 ? "" : "s"} left: each lets you sign in once without your app.`}
         </p>
+        <p className="mt-2 text-[12px] text-ink-faint">{CONFIRM_ITS_YOU}</p>
         {mode === "idle" && (
           <div className="mt-4 flex flex-wrap gap-2">
             <Button onClick={() => { setMode("regenerate"); setErr(null); }}>New recovery codes</Button>
@@ -242,6 +271,11 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
         )}
         {mode !== "idle" && (
           <div className="mt-4">
+            <p className="mb-3 text-[13px] text-ink-muted">
+              {mode === "disable"
+                ? "Turning it off means signing in with your password alone. Some actions that ask you to Confirm it's you need a code, and can't be done until you turn it back on."
+                : "This makes a new set of recovery codes. Your old ones stop working, and you'll be asked for a code again on your next confirmed action."}
+            </p>
             {mode === "disable" && passwordField}
             {codeField((typed) => {
               if (mode === "regenerate") void regenerate(typed);
@@ -253,26 +287,39 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
                 : <Button variant="primary" disabled={busy || code.length !== 6} onClick={() => void regenerate()}>Replace my recovery codes</Button>}
               <Button variant="ghost" onClick={() => { setMode("idle"); setCode(""); setPassword(""); setErr(null); }}>Cancel</Button>
             </div>
+            <WhyDisabled reason={busy ? null
+              : mode === "disable" && needsPassword && !password && code.length !== 6 ? "Enter your password and the 6-digit code from your app to turn it off."
+                : mode === "disable" && needsPassword && !password ? "Enter your password to turn it off."
+                  : code.length !== 6 ? `Enter the 6-digit code from your app to ${mode === "disable" ? "turn it off" : "replace your codes"}.`
+                    : null} />
           </div>
         )}
       </>
     );
   } else if (!user.emailVerified) {
-    body = <p className="text-[13px] text-ink-muted">Verify your email address first, then you can turn this on.</p>;
+    body = (
+      <p className="text-[13px] text-ink-muted">
+        Two-factor sign-in adds a 6-digit code from an app on your phone to every sign-in. Verify your email address
+        first (above), then you can turn it on.
+      </p>
+    );
   } else {
     body = (
       <>
         <p className="mb-3 text-[13px] text-ink-muted">
-          Adds a code from an authenticator app to every sign-in. You&apos;ll need this to join a package.
+          Adds a second step to every sign-in: after your password, you type the 6-digit code an authenticator app on
+          your phone shows. Someone who learns your password still can&apos;t get in. You&apos;ll need it to join a
+          package, and to Confirm it&apos;s you before important actions.
         </p>
         {passwordField}
         <Button variant="primary" disabled={busy || (needsPassword && !password)} onClick={() => void start()}>
           {busy ? "Starting…" : "Set up two-factor sign-in"}
         </Button>
+        <WhyDisabled reason={!busy && needsPassword && !password ? "Enter your password to start setting it up." : null} />
       </>
     );
   }
-  return <Section title="Two-factor sign-in">{body}{err && <Message ok={false}>{err}</Message>}</Section>;
+  return <Section title="Two-factor sign-in">{body}{err && <Message ok={false} detail={err.detail}>{err.headline}</Message>}</Section>;
 }
 
 interface LoginEvent { method: string; twoFactor: boolean; ip: string | null; userAgent: string | null; at: string }
@@ -281,7 +328,7 @@ const METHOD_LABEL: Record<string, string> = { password: "Password", google: "Go
 
 export function LoginHistoryCard() {
   const [logins, setLogins] = useState<LoginEvent[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<FailureCopy | null>(null);
   useEffect(() => {
     sendAccountRequest<{ logins: LoginEvent[] }>("/api/auth/login-history", "GET")
       .then((result) => setLogins(result.logins))
@@ -289,12 +336,15 @@ export function LoginHistoryCard() {
   }, []);
   return (
     <Section title="Recent sign-ins">
-      {err && <Message ok={false}>The sign-in history couldn&apos;t be read. {err}</Message>}
+      {err && <Message ok={false} detail={err.detail}>The sign-in history couldn&apos;t be read. {err.headline}</Message>}
       {!err && !logins && <Loading>Reading sign-ins…</Loading>}
       {logins?.length === 0 && <Empty>No sign-ins recorded yet.</Empty>}
       {logins && logins.length > 0 && (
         <>
-          <p className="mb-2 text-[12px] text-ink-faint">Don&apos;t recognise one? Change your password and sign out everywhere.</p>
+          <p className="mb-2 text-[12px] text-ink-faint">
+            Don&apos;t recognise one? Change your password, then use Sign out everywhere on this page: it ends every
+            session on every device, this one included, and anyone using your account has to sign in again.
+          </p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] text-[13px] tabular">
               <thead>
