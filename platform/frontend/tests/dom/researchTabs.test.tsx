@@ -277,6 +277,30 @@ test("an ordinary account gets Optimize only: its own searches, no admin tabs, l
 
 // ── RES-01 review: isolation, cancel, interruption, cap, determinism, separation, presets, data source ──
 
+test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon as it starts", async () => {
+  serve();
+  asOrdinaryUser();
+  let listed: unknown[] = [];
+  server.routes.set("GET /api/optimizer/runs", () => ({ runs: listed }));
+  server.routes.set("POST /api/optimizer/runs", () => {
+    const run = runningRun();
+    listed = [{ ...run.run, progress: run.progress }];
+    return { run: run.run, progress: run.progress };
+  });
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => runningRun());
+  window.history.replaceState(null, "", "/research");
+  await mount();
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  assert.match(text(), /No search yet\. Start one with Find better settings\./);
+  fireEvent.click(screen.getByRole("button", { name: /^Test \d+ settings?$/ }));
+  await settle(6);
+  assert.doesNotMatch(text(), /No search yet/, "the list still says there is no search while one runs above it");
+  assert.match(text(), /tested 1 of 2/);
+});
+
+
+
 function asOrdinaryUser(): void {
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: true, authEnabled: true,

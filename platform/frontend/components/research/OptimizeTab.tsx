@@ -115,10 +115,12 @@ function initialVaried(strategyKey: string): Record<string, string> {
   }));
 }
 
-export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = true }: {
+export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = true, onStarted }: {
   strategies: Strategy[];
   symbols: SymbolInfo[];
   initialRunId?: string | null;
+  /** A search was created: the page's list of searches is now out of date. */
+  onStarted?: (runId: string) => void;
   /**
    * False for an ordinary account: its searches are its own, but the
    * per-combination backtest pages, Stress and the Research recipes are the
@@ -229,6 +231,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       const created = await researchApi.createOptimization(request);
       setDetail(null);
       setRunId(created.run.id);
+      onStarted?.(created.run.id);
     } catch (e) {
       setErr(e instanceof ApiError && [400, 409, 429].includes(e.status) ? e.detail : describeAction(e, "start the search").headline);
     } finally { setBusy(false); }
