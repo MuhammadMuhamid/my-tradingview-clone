@@ -14,10 +14,14 @@ import { countedLoss, haltLabel, routingLabel, signedLabel, signedUsdt, webhookL
 type Tone = "ink" | "warn" | "down";
 const TONE: Record<Tone, string> = { ink: "text-ink", warn: "text-warn", down: "text-down" };
 
-function Item({ label, value, tone = "ink", detail }: { label: string; value: string; tone?: Tone; detail?: string }) {
+function Item({ label, value, tone = "ink", detail, help }: {
+  label: string; value: string; tone?: Tone; detail?: string;
+  /** What this fact means, for a reader who has never seen the Bot (data-help). */
+  help?: string;
+}) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dt className="text-xs text-ink-muted" data-help={help}>{label}</dt>
       <dd className={`text-sm font-medium ${TONE[tone]}`}>{value}</dd>
       {detail && <dd className="text-xs text-ink-faint">{detail}</dd>}
     </div>
@@ -35,16 +39,22 @@ export function BotStatusStrip({ panel }: { panel: BotControlPanel }) {
   const risk = facts?.risk;
   return (
     <dl aria-label="Bot status" className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-      <Item label="Control channel (this Platform)" value={panel.channel.configured ? "Set up" : "Not set up"}
+      <Item label="Link to the Bot" value={panel.channel.configured ? "Set up" : "Not set up"}
         tone={panel.channel.configured ? "ink" : "warn"}
+        help="Whether this Platform has been given the Bot's address and control key, so it can read the Bot's state and send it commands."
         detail={panel.channel.configured ? undefined : "The Bot URL and control key are not configured on this Platform."} />
-      <Item label="Signed connection" value={signedLabel(panel.signed.state, panel.signed.cause)} tone={signedTone} />
-      <Item label="Webhook-credential path" value={webhookLabel(panel.webhook)}
+      <Item label="Signed connection" value={signedLabel(panel.signed.state, panel.signed.cause)} tone={signedTone}
+        help="Whether the Bot answered this Platform's last signed request. Every command to the Bot travels this way." />
+      <Item label="Webhook signals" value={webhookLabel(panel.webhook)}
         tone={panel.webhook.state === "UNAVAILABLE" ? "down" : "ink"}
-        detail="A separate path: a deployment's webhook secret." />
+        detail="Used only by automations that deliver to a custom bot webhook, with their own secret."
+        help="A second, separate route into the Bot: an automation set to a custom bot webhook signs its buy and sell signals with that automation's secret." />
       <Item label="Execution" value={facts ? (facts.dryRun ? "Dry run (simulated)" : "Live orders") : UNKNOWN}
         tone={facts ? "ink" : "warn"}
-        detail={facts?.dryRun ? "Orders are simulated by the Bot; not the Platform's PAPER mode." : undefined} />
+        detail={facts?.dryRun
+          ? "The Bot simulates every order; nothing reaches an exchange. This is the Bot's own switch, separate from Paper automations, which the Platform simulates."
+          : undefined}
+        help="Dry run: the Bot accepts orders and simulates them. Live orders: the Bot sends them to the accounts under Exchange routing." />
       <Item label="Bot halt" value={halt ?? UNKNOWN} tone={!facts ? "warn" : facts.halt.halted ? "down" : "ink"}
         detail={facts?.halt.halted && facts.halt.haltedReason ? `Reason: ${facts.halt.haltedReason}` : undefined} />
       <Item label="Exchange routing" value={facts ? routingLabel(facts.exchange.routing) : UNKNOWN}
@@ -75,7 +85,8 @@ export function BotStatusStrip({ panel }: { panel: BotControlPanel }) {
           : undefined} />
       <Item label="Manual trading"
         value={!facts ? UNKNOWN : facts.manual.enabled ? "On" : "Off"} tone={facts ? "ink" : "warn"}
-        detail={facts ? `Mainnet manual trading ${facts.manual.mainnetEnabled ? "on" : "off"}` : undefined} />
+        detail={facts ? `Real-money (mainnet) manual orders ${facts.manual.mainnetEnabled ? "on" : "off"}` : undefined}
+        help="Whether orders you place yourself from the chart's Trade panel are accepted by the Bot." />
     </dl>
   );
 }
