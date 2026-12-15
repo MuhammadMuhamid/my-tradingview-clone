@@ -65,25 +65,41 @@ function scriptBase(value: unknown): scripts.ScriptBase | undefined {
 const TOO_LARGE = `script is too large (at most ${MAX_SOURCE_BYTES.toLocaleString("en-US")} characters)`;
 
 /**
- * The declaration pass, on the bounded worker pool rather than this thread.
+ * The declaration pass, on the compile worker pool rather than this thread.
  * It executes the script's first bar, so it is untrusted work like a run: a
  * script that allocated hard here used to hold the API thread for seconds and
- * could take the whole process down with it (MCP review F1). Null when the
- * pool is full; the 503 has then been sent.
+ * could take the whole process down with it (MCP review F1). The pool is its
+ * own, never the run pool (R1). A caller that disconnects frees its place.
+ * Null when the reply has already been sent: 503 (queue full) or 499 (gone).
  */
 async function compileOffThread(
   reply: FastifyReply, source: string, params?: Record<string, number | string | boolean>,
 ): Promise<PineCompileResult | null> {
+  const gone = new AbortController();
+  const onClose = (): void => { if (!reply.raw.writableFinished) gone.abort(); };
+  reply.raw.once("close", onClose);
   try {
-    return await compilePineInWorker(source, params);
+    const compiled = await compilePineInWorker(source, params, gone.signal);
+    if (!compiled) reply.code(499).send({ error: "the check was cancelled by the client" });
+    return compiled;
   } catch (err) {
     if (err instanceof PineBusyError) {
-      reply.code(503).send({ error: err.message });
+      reply.header("retry-after", "1").code(503).send({ code: "pine_busy", error: err.message });
       return null;
     }
     throw err;
+  } finally {
+    reply.raw.off("close", onClose);
   }
 }
+
+/**
+ * Editor checks in flight per account (R1). The editor cancels the check it
+ * superseded, so it holds one, rarely two; a caller that does not (a token
+ * spamming `/compile`) cannot take more than this share of the compile lane.
+ */
+const MAX_COMPILES_PER_ACCOUNT = 2;
+const compilesInFlight = new Map<string, number>();
 
 export async function pineRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/pine", async (req) => scripts.listScripts(userIdOf(req)));
@@ -166,7 +182,20 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     // Params matter to the declaration pass: `meta.securityTimeframes` can
     // depend on an input, so the editor should report the feeds for the
     // settings actually in force.
-    const compiled = await compileOffThread(reply, source, params);
+    const account = userIdOf(req);
+    const held = compilesInFlight.get(account) ?? 0;
+    if (held >= MAX_COMPILES_PER_ACCOUNT) {
+      return reply.header("retry-after", "1").code(429).send({ code: "pine_busy",
+        error: "This account is already checking scripts; try again in a moment." });
+    }
+    compilesInFlight.set(account, held + 1);
+    let compiled: PineCompileResult | null;
+    try {
+      compiled = await compileOffThread(reply, source, params);
+    } finally {
+      const left = (compilesInFlight.get(account) ?? 1) - 1;
+      if (left > 0) compilesInFlight.set(account, left); else compilesInFlight.delete(account);
+    }
     if (!compiled) return reply;
     const { meta, errors } = compiled;
     return { ok: errors.length === 0, meta, errors };

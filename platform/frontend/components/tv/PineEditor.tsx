@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { type Resolution } from "@/lib/resolution";
-import { api, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
+import { ApiError, api, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
 import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
 import { fmtNum, fmtPct, signClass } from "@/lib/format";
 import { Separator } from "@/components/ui";
@@ -65,6 +65,14 @@ export function PineEditor({
    */
   const [runFault, setRunFault] = useState<string | null>(null);
   const [showConsole, setShowConsole] = useState(true);
+  /*
+   * Why the console may not match the source: the check is busy (retrying) or
+   * failed. Without it a refused check left the last diagnostics in place
+   * under "no errors", for a source that had since changed.
+   */
+  const [checkNote, setCheckNote] = useState<string | null>(null);
+  /** Only the newest check may update the console; an older reply is dropped. */
+  const checkSeq = useRef(0);
 
   const taRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
@@ -118,9 +126,14 @@ export function PineEditor({
 
   // Compile (no data fetch) as you type, so the console tracks the source.
   useEffect(() => {
-    const t = setTimeout(() => {
-      api.compilePine(source)
+    const seq = ++checkSeq.current;
+    const cancel = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const check = (attempt: number): void => {
+      api.compilePine(source, cancel.signal)
         .then((r) => {
+          if (seq !== checkSeq.current) return;
+          setCheckNote(null);
           setInputs(r.meta.inputs);
           setResult((prev) => prev
             ? { ...prev, ok: r.errors.length === 0, errors: r.errors, meta: r.meta }
@@ -131,9 +144,19 @@ export function PineEditor({
             return Object.fromEntries(Object.entries(p).filter(([k]) => keys.has(k)));
           });
         })
-        .catch(() => {});
-    }, 400);
-    return () => clearTimeout(t);
+        .catch((e: unknown) => {
+          if (cancel.signal.aborted || seq !== checkSeq.current) return;
+          const busy = e instanceof ApiError && (e.status === 503 || e.status === 429);
+          if (busy && attempt < 5) {
+            setCheckNote("Checking is busy — retrying…");
+            retry = setTimeout(() => check(attempt + 1), 1_000 * (attempt + 1));
+          } else {
+            setCheckNote("The script could not be checked right now. The errors below may be out of date.");
+          }
+        });
+    };
+    const t = setTimeout(() => check(0), 400);
+    return () => { clearTimeout(t); clearTimeout(retry); cancel.abort(); };
   }, [source]);
 
   const run = useCallback(async (apply: boolean) => {
@@ -379,18 +402,20 @@ export function PineEditor({
             <span>Console</span>
             {runFault
               ? <span className="rounded bg-down/20 px-1.5 text-down">run failed</span>
-              : errors.length > 0
-                ? <span className="rounded bg-down/20 px-1.5 text-down">{errors.length}</span>
-                : result?.meta.warnings?.length
-                  ? <span className="rounded bg-warn/20 px-1.5 text-warn">{result.meta.warnings.length} warning(s)</span>
-                  : <span className="text-up">no errors</span>}
+              : checkNote
+                ? <span className="text-warn" role="status">{checkNote}</span>
+                : errors.length > 0
+                  ? <span className="rounded bg-down/20 px-1.5 text-down">{errors.length}</span>
+                  : result?.meta.warnings?.length
+                    ? <span className="rounded bg-warn/20 px-1.5 text-warn">{result.meta.warnings.length} warning(s)</span>
+                    : <span className="text-up">no errors</span>}
             {status && <span className="ml-auto text-ink-faint">{status}</span>}
           </button>
           {showConsole && (
             <div className="max-h-[110px] overflow-y-auto px-3 pb-2 font-mono text-[11px]">
               {runFault && <div className="text-down">{runFault}</div>}
               {runNotice && <div className="text-warn">{runNotice}</div>}
-              {!runFault && errors.length === 0 && (
+              {!runFault && !checkNote && errors.length === 0 && (
                 <div className="text-ink-faint">
                   Script compiled. Unsupported visual constructs are listed
                   explicitly below and are never replaced with a fake series.

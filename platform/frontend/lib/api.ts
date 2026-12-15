@@ -2095,9 +2095,9 @@ export const api = {
   updatePineScript: (id: string, body: { name?: string; source?: string }) =>
     req<PineScript>(`/api/pine/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deletePineScript: (id: string) => req<void>(`/api/pine/${id}`, { method: "DELETE" }),
-  compilePine: (source: string) =>
+  compilePine: (source: string, signal?: AbortSignal) =>
     req<{ ok: boolean; meta: PineMeta; errors: PineCompileError[] }>(
-      "/api/pine/compile", { method: "POST", body: JSON.stringify({ source }) }
+      "/api/pine/compile", { method: "POST", body: JSON.stringify({ source }), signal }
     ),
   runPine: (body: {
     source: string; symbol: string; timeframe: Resolution;
