@@ -55,6 +55,17 @@ services:
       AWS_SECRET_ACCESS_KEY: ${SES_SECRET_ACCESS_KEY:-}
       ALLOW_SIGNUPS: ${ALLOW_SIGNUPS:-true}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:alerts@example.com}
+      # Screener channel. Unset = the Screener pages say "not configured".
+      # With a URL the backend refuses to start in production without the token.
+      SCANNER_SERVICE_URL: ${SCANNER_SERVICE_URL:-}
+      SCANNER_SERVICE_TOKEN: ${SCANNER_SERVICE_TOKEN:-}
+      # Read-only market data (charts only; never orders). Unset = those markets
+      # show "Needs your connection". Alpaca: paper-account data key (IEX feed).
+      # OANDA: practice-account token (indicative FX prices).
+      ALPACA_PAPER_API_KEY: ${ALPACA_PAPER_API_KEY:-}
+      ALPACA_PAPER_API_SECRET: ${ALPACA_PAPER_API_SECRET:-}
+      OANDA_PRACTICE_TOKEN: ${OANDA_PRACTICE_TOKEN:-}
+      OANDA_PRACTICE_ACCOUNT_ID: ${OANDA_PRACTICE_ACCOUNT_ID:-}
     expose:
       - "4000"
     volumes:

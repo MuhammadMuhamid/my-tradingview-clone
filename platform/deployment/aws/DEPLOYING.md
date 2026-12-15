@@ -201,6 +201,27 @@ If you add it, set `SCANNER_SERVICE_URL` and `SCANNER_SERVICE_TOKEN`
 (`openssl rand -hex 32`) for the backend, and the same token for the screener.
 The backend refuses to start in production with the URL but no token.
 
+**Stock and FX charts (optional).** `ALPACA_PAPER_API_KEY` /
+`ALPACA_PAPER_API_SECRET` (an Alpaca paper account's data key) and
+`OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT_ID` (an OANDA practice
+account) turn on read-only stock/ETF and FX charts with live updates. Unset,
+those markets show "Needs your connection". They never enable orders. Do not use
+keys from a funded or trading-enabled account.
+
+**Things that stay local.** The MCP connection for AI clients (Profile →
+Connected applications) runs on the user's own computer over stdio against the
+API; nothing extra is deployed. The Research "Find better settings" recipes
+call the local Research controller (`RESEARCH_CONTROLLER_URL`, default
+`http://127.0.0.1:8765`, with optional `RESEARCH_CONTROLLER_TOKEN` matching the
+controller's `BACKTESTER_SERVICE_TOKEN`); it is not deployed by these compose
+files, so that tab reports the controller as unavailable in production. The
+built-in settings search runs inside the backend and needs nothing extra.
+
+**Migrations in this release** (062 Shariah research batches, 063 research
+jobs, 064 AI connection tokens, 066 Pine script revision) only add tables,
+columns and indexes. The deploy script's `pre-deploy-<tag>` snapshot still
+applies.
+
 ### Administrators
 
 - From the website: the main administrator's **Members** page.
