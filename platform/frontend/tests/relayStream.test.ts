@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  describeRelayStatus, isRelayDescriptor, relayBadgeShown, RelayStreamRegistry, type EventSourceLike, type RelayDescriptor,
+  describeRelayStatus, isRelayDescriptor, relayBadgeShown, relayRetryDelayMs, RelayStreamRegistry, type EventSourceLike, type RelayDescriptor,
   type RelayStatus, type StreamScheduler,
 } from "../lib/marketStream";
 import { subscribeCanonicalMarket, type CanonicalMarketEvent } from "../lib/canonicalMarketStream";
@@ -88,7 +88,7 @@ test("one EventSource per instrument/interval is shared by every pane, and close
   assert.equal(registry.activeStreams, 0);
 });
 
-test("a dropped connection to this app reads 'Reconnecting…'; a refused one reads unavailable", () => {
+test("a dropped connection to this app reads 'Reconnecting…'; one the browser gave up on is recreated, blaming nobody", () => {
   const { sources, registry } = setup();
   const seen: RelayStatus[] = [];
   registry.subscribe("/p?interval=1m", { onStatus: (s) => seen.push(s) });
@@ -97,7 +97,60 @@ test("a dropped connection to this app reads 'Reconnecting…'; a refused one re
   assert.equal(seen.at(-1)!.state, "reconnecting");
   assert.equal(seen.at(-1)!.lastUpdateAt, 123, "the last update time survives a reconnect");
   sources[0]!.fail(2);
-  assert.equal(seen.at(-1)!.state, "unavailable");
+  assert.equal(seen.at(-1)!.state, "reconnecting");
+  assert.equal(seen.at(-1)!.reasonCode, "relay_retrying");
+});
+
+test("F4: an HTTP error (backend restart) closes the EventSource; it is recreated with backoff from the newest bar", () => {
+  const { sources, registry, scheduler } = setup();
+  const seen: RelayStatus[] = [];
+  const bars: number[] = [];
+  registry.subscribe("/p?interval=1m", { onStatus: (s) => seen.push(s), onBar: (_i, bar) => bars.push(bar.time) }, { since: 1_000 });
+  sources[0]!.emit("status", status("live", "streaming", "Streaming", 123));
+  sources[0]!.emit("bar", { interval: "1m", bar: { time: 120_000, open: 1, high: 1, low: 1, close: 1, volume: 1, providerTime: 0, final: false } });
+  sources[0]!.fail(2); // the proxy answered 502 while the backend restarted
+  const said = seen.at(-1)!;
+  assert.equal(said.state, "reconnecting");
+  assert.doesNotMatch(said.reason, /signed out|too many|reload the page/i, "an EventSource cannot tell why; nothing is blamed");
+  assert.match(said.reason, /retrying in \d+ s/);
+  assert.equal(sources[0]!.closed, true);
+  assert.equal(sources.length, 1, "not recreated in a tight loop");
+  scheduler.flush();
+  assert.equal(sources.length, 2, "recreated after the backoff");
+  assert.equal(sources[1]!.url, "/p?interval=1m&since=120000", "resumes from the newest bar received");
+  sources[1]!.emit("status", status("live", "streaming", "Streaming", 456));
+  sources[1]!.emit("bar", { interval: "1m", bar: { time: 180_000, open: 1, high: 1, low: 1, close: 1, volume: 1, providerTime: 0, final: false } });
+  assert.equal(seen.at(-1)!.state, "live");
+  assert.deepEqual(bars, [120_000, 180_000]);
+  // A stale callback from the old source is ignored.
+  sources[0]!.emit("bar", { interval: "1m", bar: { time: 999, open: 1, high: 1, low: 1, close: 1, volume: 1, providerTime: 0, final: false } });
+  assert.deepEqual(bars, [120_000, 180_000]);
+});
+
+test("F4: retry delay doubles from 5 s to a 60 s cap with jitter; a market with no keys is not retried", () => {
+  assert.equal(relayRetryDelayMs(1, () => 1), 5_000);
+  assert.equal(relayRetryDelayMs(2, () => 1), 10_000);
+  assert.equal(relayRetryDelayMs(10, () => 1), 60_000);
+  assert.equal(relayRetryDelayMs(10, () => 0), 30_000);
+  const { sources, registry, scheduler } = setup();
+  const seen: RelayStatus[] = [];
+  registry.subscribe("/p?interval=1m", { onStatus: (s) => seen.push(s) });
+  sources[0]!.emit("status", status("needs_connection", "credentials_missing", "Needs your connection — add your free Alpaca account"));
+  sources[0]!.fail(2);
+  scheduler.flush();
+  assert.equal(sources.length, 1);
+  assert.equal(seen.at(-1)!.state, "needs_connection");
+});
+
+test("F9: a stream in its release grace period does not count against the tab budget", () => {
+  const { sources, registry } = setup(1);
+  const release = registry.subscribe("/a?interval=1m", {});
+  release(); // lingering for its 2 s grace
+  const seen: RelayStatus[] = [];
+  registry.subscribe("/b?interval=1m", { onStatus: (s) => seen.push(s) });
+  assert.equal(seen.find((s) => s.reasonCode === "tab_limit"), undefined);
+  assert.equal(sources[0]!.closed, true, "the lingering stream was closed to make room");
+  assert.equal(registry.activeStreams, 1);
 });
 
 test("a refusal the server explained stays on screen while the browser waits to retry", () => {

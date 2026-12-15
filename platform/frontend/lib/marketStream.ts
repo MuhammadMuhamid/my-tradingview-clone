@@ -798,6 +798,20 @@ interface RelayEntry {
   listeners: Set<RelayListener>;
   status: RelayStatus | null;
   releaseTimer: unknown;
+  /** Open time of the newest bar received: the `since` of a recreated stream. */
+  lastBarTime: number | null;
+  /** Consecutive recreations without a frame from the server. */
+  attempt: number;
+  retryTimer: unknown;
+}
+
+/** Recreating a stream the browser gave up on: 5 s doubling to 60 s, jittered into [d/2, d]. */
+export const RELAY_RETRY_BASE_MS = 5_000;
+export const RELAY_RETRY_MAX_MS = 60_000;
+
+export function relayRetryDelayMs(attempt: number, random: () => number = Math.random): number {
+  const capped = Math.min(RELAY_RETRY_MAX_MS, RELAY_RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1));
+  return Math.round(capped * (0.5 + random() * 0.5));
 }
 
 function relayStatus(state: RelayLiveState, reasonCode: string, reason: string, previous: RelayStatus | null): RelayStatus {
@@ -805,16 +819,22 @@ function relayStatus(state: RelayLiveState, reasonCode: string, reason: string, 
     feed: previous?.feed ?? "", delaySeconds: previous?.delaySeconds ?? 0 };
 }
 
+const withSince = (path: string, since: number | null | undefined) =>
+  Number.isFinite(since) ? `${path}${path.includes("?") ? "&" : "?"}since=${since}` : path;
+
 export class RelayStreamRegistry {
   private readonly entries = new Map<string, RelayEntry>();
   private readonly create: EventSourceFactory;
   private readonly schedule: StreamScheduler;
   private readonly maxStreams: number;
+  private readonly random: () => number;
 
-  constructor(options: { create?: EventSourceFactory; scheduler?: StreamScheduler; maxStreams?: number } = {}) {
+  constructor(options: { create?: EventSourceFactory; scheduler?: StreamScheduler; maxStreams?: number;
+    random?: () => number } = {}) {
     this.create = options.create ?? ((url) => new EventSource(url) as unknown as EventSourceLike);
     this.schedule = options.scheduler ?? realScheduler;
     this.maxStreams = options.maxStreams ?? MAX_RELAY_STREAMS;
+    this.random = options.random ?? Math.random;
   }
 
   get activeStreams(): number { return this.entries.size; }
@@ -826,57 +846,23 @@ export class RelayStreamRegistry {
    */
   subscribe(path: string, listener: RelayListener, options: { since?: number } = {}): () => void {
     let entry = this.entries.get(path);
+    if (!entry && this.entries.size >= this.maxStreams) {
+      // F9: a stream in its release grace period has no viewer; it never holds a slot a new chart needs.
+      for (const lingering of [...this.entries.values()]) {
+        if (lingering.listeners.size === 0) this.dispose(lingering);
+      }
+    }
     if (!entry) {
       if (this.entries.size >= this.maxStreams) {
         listener.onStatus?.(relayStatus("unavailable", "tab_limit",
           `Too many live charts in this tab (at most ${this.maxStreams} stocks/FX at once); close one to stream this.`, null));
         return () => {};
       }
-      const url = Number.isFinite(options.since) ? `${path}${path.includes("?") ? "&" : "?"}since=${options.since}` : path;
-      const source = this.create(url);
-      const created: RelayEntry = { path, source, listeners: new Set(), status: null, releaseTimer: null };
+      const created: RelayEntry = { path, source: null as unknown as EventSourceLike, listeners: new Set(), status: null,
+        releaseTimer: null, lastBarTime: null, attempt: 0, retryTimer: null };
       entry = created;
       this.entries.set(path, created);
-      const each = (fn: (item: RelayListener) => void) => {
-        for (const item of created.listeners) {
-          try { fn(item); } catch (error) { reportListenerError(error); }
-        }
-      };
-      const json = (raw: string): unknown => { try { return JSON.parse(raw); } catch { return null; } };
-      source.addEventListener("status", (event) => {
-        const status = json(event.data) as RelayStatus | null;
-        if (!status || typeof status.state !== "string") return;
-        created.status = status;
-        each((item) => item.onStatus?.(status));
-      });
-      source.addEventListener("bars", (event) => {
-        const body = json(event.data) as { interval?: string; bars?: RelayBar[] } | null;
-        if (body?.interval && Array.isArray(body.bars)) each((item) => item.onBars?.(body.interval!, body.bars!));
-      });
-      source.addEventListener("bar", (event) => {
-        const body = json(event.data) as { interval?: string; bar?: RelayBar } | null;
-        if (body?.interval && body.bar) each((item) => item.onBar?.(body.interval!, body.bar!));
-      });
-      source.addEventListener("quote", (event) => {
-        const quote = json(event.data) as RelayQuote | null;
-        if (quote && Number.isFinite(quote.observedAt)) each((item) => item.onQuote?.(quote));
-      });
-      source.onerror = () => {
-        // CLOSED: the server refused the stream (signed out, no keys, unknown
-        // instrument); the browser will not retry. Otherwise the browser is
-        // already reconnecting to this app's server on its own.
-        // The server's own last word wins while the browser waits: a refusal it
-        // explained (symbol limit, rejected key) stays on screen until a new status
-        // arrives, rather than turning into a generic "reconnecting".
-        const said = created.status?.state === "needs_connection" || created.status?.state === "unavailable"
-          ? created.status : null;
-        const status = source.readyState === EVENT_SOURCE_CLOSED
-          ? said ?? relayStatus("unavailable", "relay_refused", "This app's server refused the live stream " +
-            "(signed out, too many live charts open, or no live feed for this market); reload the page to retry.", created.status)
-          : said ?? relayStatus("reconnecting", "relay_reconnecting", "The connection to this app's server dropped; reconnecting…", created.status);
-        created.status = status;
-        each((item) => item.onStatus?.(status));
-      };
+      this.open(created, options.since);
     }
     if (entry.releaseTimer !== null) {
       this.schedule.clearTimeout(entry.releaseTimer);
@@ -895,18 +881,99 @@ export class RelayStreamRegistry {
       held.releaseTimer = this.schedule.setTimeout(() => {
         held.releaseTimer = null;
         if (held.listeners.size > 0) return;
-        held.source.close();
-        this.entries.delete(held.path);
+        this.dispose(held);
       }, RELEASE_GRACE_MS);
     };
   }
 
   closeAll(): void {
-    for (const entry of this.entries.values()) {
-      if (entry.releaseTimer !== null) this.schedule.clearTimeout(entry.releaseTimer);
-      entry.source.close();
-    }
-    this.entries.clear();
+    for (const entry of [...this.entries.values()]) this.dispose(entry);
+  }
+
+  private dispose(entry: RelayEntry): void {
+    if (entry.releaseTimer !== null) this.schedule.clearTimeout(entry.releaseTimer);
+    if (entry.retryTimer !== null) this.schedule.clearTimeout(entry.retryTimer);
+    entry.releaseTimer = null;
+    entry.retryTimer = null;
+    entry.source.close();
+    if (this.entries.get(entry.path) === entry) this.entries.delete(entry.path);
+  }
+
+  private open(entry: RelayEntry, since: number | null | undefined): void {
+    const source = this.create(withSince(entry.path, since));
+    entry.source = source;
+    const mine = () => entry.source === source && this.entries.get(entry.path) === entry;
+    const each = (fn: (item: RelayListener) => void) => {
+      if (!mine()) return;
+      for (const item of entry.listeners) {
+        try { fn(item); } catch (error) { reportListenerError(error); }
+      }
+    };
+    const json = (raw: string): unknown => { try { return JSON.parse(raw); } catch { return null; } };
+    const heard = () => { if (mine()) entry.attempt = 0; };
+    source.addEventListener("status", (event) => {
+      const status = json(event.data) as RelayStatus | null;
+      if (!status || typeof status.state !== "string" || !mine()) return;
+      heard();
+      entry.status = status;
+      each((item) => item.onStatus?.(status));
+    });
+    source.addEventListener("bars", (event) => {
+      const body = json(event.data) as { interval?: string; bars?: RelayBar[] } | null;
+      if (!body?.interval || !Array.isArray(body.bars)) return;
+      heard();
+      const last = body.bars[body.bars.length - 1];
+      if (last && mine()) entry.lastBarTime = Math.max(entry.lastBarTime ?? -Infinity, last.time);
+      each((item) => item.onBars?.(body.interval!, body.bars!));
+    });
+    source.addEventListener("bar", (event) => {
+      const body = json(event.data) as { interval?: string; bar?: RelayBar } | null;
+      if (!body?.interval || !body.bar) return;
+      heard();
+      if (mine()) entry.lastBarTime = Math.max(entry.lastBarTime ?? -Infinity, body.bar.time);
+      each((item) => item.onBar?.(body.interval!, body.bar!));
+    });
+    source.addEventListener("quote", (event) => {
+      const quote = json(event.data) as RelayQuote | null;
+      if (quote && Number.isFinite(quote.observedAt)) { heard(); each((item) => item.onQuote?.(quote)); }
+    });
+    source.onerror = () => {
+      if (!mine()) return;
+      // The server's own last word wins while the browser waits: a refusal it
+      // explained (symbol limit, rejected key, no keys) stays on screen until a
+      // new status arrives, rather than turning into a generic "reconnecting".
+      const said = entry.status?.state === "needs_connection" || entry.status?.state === "unavailable"
+        ? entry.status : null;
+      if (source.readyState !== EVENT_SOURCE_CLOSED) {
+        // The browser is already reconnecting to this app's server on its own.
+        const status = said ?? relayStatus("reconnecting", "relay_reconnecting",
+          "The connection to this app's server dropped; reconnecting…", entry.status);
+        entry.status = status;
+        each((item) => item.onStatus?.(status));
+        return;
+      }
+      /*
+       * F4: CLOSED means the browser gave up after a non-200 answer. That is
+       * as often a backend restart (the proxy answers 502) as a refusal, and an
+       * EventSource never says which, so nothing is blamed. A market with no
+       * keys configured will not gain them by retrying; anything else is
+       * recreated with backoff from the newest bar held.
+       */
+      source.close();
+      if (said?.state === "needs_connection") { entry.status = said; each((item) => item.onStatus?.(said)); return; }
+      entry.attempt += 1;
+      const delay = relayRetryDelayMs(entry.attempt, this.random);
+      const status = said ?? relayStatus("reconnecting", "relay_retrying",
+        `Lost the live connection to this app's server; retrying in ${Math.max(1, Math.round(delay / 1000))} s.`, entry.status);
+      entry.status = status;
+      each((item) => item.onStatus?.(status));
+      if (entry.retryTimer !== null) this.schedule.clearTimeout(entry.retryTimer);
+      entry.retryTimer = this.schedule.setTimeout(() => {
+        entry.retryTimer = null;
+        if (this.entries.get(entry.path) !== entry) return;
+        this.open(entry, entry.lastBarTime ?? since);
+      }, delay);
+    };
   }
 }
 
