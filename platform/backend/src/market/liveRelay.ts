@@ -173,6 +173,12 @@ export interface LiveRelayOptions {
   acceptMinute?(symbol: string, minuteOpen: number): boolean;
   /** Trading-day boundary for `1d` buckets; UTC midnight when absent. */
   dayBucketOpen?(epochMs: number): number;
+  /**
+   * Session-anchored intraday bucket [open, end) holding `epochMs` (US equity
+   * regular session: 09:30-anchored hours, ending at the close), or null for
+   * the UTC epoch grid. Must match the history route's buckets.
+   */
+  intradayBucket?(epochMs: number, stepMs: number): { open: number; end: number } | null;
   /** How long the upstream may be silent (no heartbeat/pong/frame) before it is reopened. */
   staleAfterMs?: number;
   connectTimeoutMs?: number;
@@ -648,12 +654,16 @@ export class LiveRelay {
     if (interval === "1d") {
       return this.opts.dayBucketOpen ? this.opts.dayBucketOpen(epochMs) : Math.floor(epochMs / INTERVAL_MS["1d"]) * INTERVAL_MS["1d"];
     }
+    const session = this.opts.intradayBucket?.(epochMs, INTERVAL_MS[interval]);
+    if (session) return session.open;
     return Math.floor(epochMs / INTERVAL_MS[interval]) * INTERVAL_MS[interval];
   }
 
   private bucketEnd(interval: LiveRelayInterval, bucket: number): number {
     // +25 h always lands inside the next trading day, including 23 h and 25 h DST days.
-    return interval === "1d" ? this.bucketOpen("1d", bucket + 25 * HOUR) : bucket + INTERVAL_MS[interval];
+    if (interval === "1d") return this.bucketOpen("1d", bucket + 25 * HOUR);
+    const session = this.opts.intradayBucket?.(bucket, INTERVAL_MS[interval]);
+    return session ? session.end : bucket + INTERVAL_MS[interval];
   }
 
   private aggregate(state: SymbolState, interval: LiveRelayInterval, bucket: number): LiveBar | null {

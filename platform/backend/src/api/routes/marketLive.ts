@@ -275,6 +275,7 @@ function alpacaBinding(registry: ProviderRegistry): LiveProviderBinding {
     session: (_symbol, now) => calendar.session(now),
     acceptMinute: (_symbol, minuteOpen) => calendar.isRegular(minuteOpen),
     dayBucketOpen: equityDayBucketOpen,
+    intradayBucket: (epochMs, stepMs) => calendar.bucket(epochMs, stepMs),
     // ws ping every 15 s; a missing pong for 35 s is a dead connection, not a quiet stock.
     staleAfterMs: 35_000,
     // Alpaca allows one connection per account: never hammer it after 406/402.

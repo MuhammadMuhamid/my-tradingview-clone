@@ -10,8 +10,14 @@ import test from "node:test";
 import { createAlpacaUsEquityAdapter, type NormalizedAlpacaAsset } from "../src/market/alpacaEquitiesAdapter";
 import { createAlpacaHttpDependencies } from "../src/market/alpacaEquitiesHttp";
 import type { MarketCalendarDay } from "../src/market/provider";
-import { expectedEquityBars, filterEquitySessionBars } from "../src/market/usEquities";
-import type { Candle, Interval } from "../src/types/market";
+import { expectedEquityBars, filterEquitySessionBars, regularSessionBucket } from "../src/market/usEquities";
+import { INTERVAL_MS, type Candle, type Interval } from "../src/types/market";
+import Fastify from "fastify";
+import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
+import { ProviderRegistry } from "../src/market/registry";
+import { createEquitySessionClock, equityDayBucketOpen } from "../src/market/alpacaStream";
+import { LiveRelay } from "../src/market/liveRelay";
+import { ChartModel, FakeClock, FakeUpstream, settle } from "./support/liveRelayFakes";
 
 const CALENDAR: MarketCalendarDay[] = [
   { date: "2026-03-06", open: "2026-03-06T14:30:00.000Z", close: "2026-03-06T21:00:00.000Z" }, // EST, Friday
@@ -145,4 +151,91 @@ test("an after-hours bar past midnight UTC is read against its own New York trad
     feed: "iex", startMs: Date.parse("2026-03-07T00:00:00Z"), endMs: Date.parse("2026-03-07T00:59:59Z") });
   assert.deepEqual(set.bars.map((row) => row.close), [99]);
   assert.deepEqual(set.completeness, { complete: true, expectedBars: 1, presentBars: 1, missingBars: 0, closedSessionGapsIgnored: true });
+});
+
+// ── F2: regular-session 1h+ buckets are anchored to the 09:30 open, on every path ──
+
+/** One print per minute from 04:00 to 20:00 ET on Monday 2026-03-09 (EDT): pre-market prints are priced 1000+. */
+const MON = "2026-03-09";
+const OPEN = Date.parse("2026-03-09T13:30:00Z");
+const CLOSE = Date.parse("2026-03-09T20:00:00Z");
+function minuteTruth(): Candle[] {
+  const out: Candle[] = [];
+  for (let t = OPEN - 5.5 * 3_600_000; t < OPEN + 10.5 * 3_600_000; t += 60_000) {
+    const pre = t < OPEN || t >= CLOSE;
+    const px = pre ? 1000 + (t - OPEN) / 60_000 : 100 + (t - OPEN) / 60_000;
+    out.push({ symbol: "AAPL", interval: "1m", openTime: t, closeTime: t + 59_999, open: px, high: px + 0.5,
+      low: px - 0.5, close: px + 0.25, volume: pre ? 1000 : 10 });
+  }
+  return out;
+}
+/** Alpaca-style aggregation on the UTC clock grid, every session included (the provider's own bars). */
+function providerBars(minutes: Candle[], interval: Interval, startMs: number, endMs: number): Candle[] {
+  const step = INTERVAL_MS[interval];
+  const byBucket = new Map<number, Candle>();
+  for (const m of minutes) {
+    const open = Math.floor(m.openTime / step) * step;
+    if (open < startMs || open > endMs) continue;
+    const b = byBucket.get(open);
+    if (!b) byBucket.set(open, { ...m, interval, openTime: open, closeTime: open + step - 1 });
+    else { b.high = Math.max(b.high, m.high); b.low = Math.min(b.low, m.low); b.close = m.close; b.volume += m.volume; }
+  }
+  return [...byBucket.values()].sort((a, b) => a.openTime - b.openTime);
+}
+
+test("F2: regularSessionBucket anchors hours to 09:30 and ends the last bucket at the close", () => {
+  const h = 3_600_000;
+  assert.deepEqual(regularSessionBucket(OPEN, h, CALENDAR), { open: OPEN, end: OPEN + h });
+  assert.deepEqual(regularSessionBucket(CLOSE - 1, h, CALENDAR), { open: OPEN + 6 * h, end: CLOSE }, "15:30–16:00");
+  assert.deepEqual(regularSessionBucket(CLOSE - 1, 4 * h, CALENDAR), { open: OPEN + 4 * h, end: CLOSE }, "13:30–16:00");
+  assert.equal(regularSessionBucket(OPEN - 1, h, CALENDAR), null, "09:29:59 is pre-market");
+  const early = Date.parse("2026-11-27T14:30:00Z");
+  assert.deepEqual(regularSessionBucket(Date.parse("2026-11-27T17:59:00Z"), h, CALENDAR),
+    { open: early + 3 * h, end: Date.parse("2026-11-27T18:00:00Z") }, "early close: 12:30–13:00 ET");
+});
+
+test("F2: history and the live relay build the same regular-session 1h/2h/4h bars, with no pre-market prints", async () => {
+  const minutes = minuteTruth();
+  const asked: Interval[] = [];
+  const source = createAlpacaUsEquityAdapter({
+    list: async () => [ASSET],
+    bars: async (_symbol, interval, startMs, endMs) => { asked.push(interval); return providerBars(minutes, interval, startMs, endMs); },
+    tickers: async () => [], corporateActions: async () => [],
+    calendar: async (startDate, endDate) => CALENDAR.filter((day) => day.date >= startDate && day.date <= endDate),
+  }, { id: "alpaca-fixture", access: { mode: "public", proof: "official_contract" } });
+  const registry = new ProviderRegistry();
+  registry.register(source);
+  const app = Fastify(); await app.register(marketCatalogRoutesFor(registry)); await app.ready();
+  const AAPL = (await source.catalog.list())[0]!.identity.canonicalId;
+  const sessionClock = createEquitySessionClock(async () => CALENDAR);
+  sessionClock.setDays(CALENDAR);
+  try {
+    for (const interval of ["1h", "2h", "4h"] as const) {
+      const res = await app.inject({ method: "GET", url: `/api/market/v1/candles/${encodeURIComponent(AAPL)}` +
+        `?interval=${interval}&from=${Date.parse(`${MON}T00:00:00Z`)}&to=${Date.parse(`${MON}T23:59:00Z`)}&session=regular&adjustment=raw` });
+      assert.equal(res.statusCode, 200, res.body);
+      const history = (res.json().bars as Candle[]).map((b) => [b.openTime, b.open, b.high, b.low, b.close, b.volume]);
+      assert.equal(asked.at(-1), "15m", `${interval} is folded from 15m bars, never Alpaca's clock-hour bars`);
+      const step = INTERVAL_MS[interval];
+      assert.equal(history[0]![0], OPEN, `${interval}: the first bar opens at 09:30 ET`);
+      assert.ok(history.every((b) => (b[0]! - OPEN) % step === 0), `${interval}: every bar is anchored to the open`);
+      assert.ok(history.every((b) => (b[2] as number) < 1000), `${interval}: no pre/after-hours print is in any bar`);
+      assert.equal(history.reduce((sum, b) => sum + (b[5] as number), 0), 390 * 10, `${interval}: exactly the 390 regular minutes`);
+
+      // The relay, fed the same minutes over REST (regular only, as fetchMinutes is), at 16:30 ET.
+      const clock = new FakeClock(CLOSE + 30 * 60_000);
+      const upstream = new FakeUpstream();
+      const relay = new LiveRelay({ providerId: "alpaca-us-equities", feed: "IEX", maxSymbols: 30, upstream, clock, flushDelayMs: 0,
+        fetchMinutes: async (_s, startMs, endMs) => minutes.filter((m) => m.openTime >= startMs && m.openTime <= endMs &&
+          sessionClock.isRegular(m.openTime)),
+        session: (_s, now) => sessionClock.session(now), acceptMinute: (_s, t) => sessionClock.isRegular(t),
+        dayBucketOpen: equityDayBucketOpen, intradayBucket: (t, stepMs) => sessionClock.bucket(t, stepMs), staleAfterMs: 1e9 });
+      const chart = new ChartModel();
+      relay.subscribe("AAPL", interval, chart.apply, { since: OPEN });
+      await settle();
+      const live = chart.sorted().map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]);
+      assert.deepEqual(live, history, `${interval}: relay bars equal history bars`);
+      relay.close();
+    }
+  } finally { await app.close(); }
 });

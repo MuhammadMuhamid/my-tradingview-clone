@@ -8,7 +8,9 @@ import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
 import { foldBars, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
-import { assertEquityPricePurpose, EquitySemanticError } from "../../market/usEquities";
+import {
+  assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, needsSessionAnchoredBuckets,
+} from "../../market/usEquities";
 import type { EquityAdjustmentMode, EquitySessionMode } from "../../market/provider";
 import { assertTraditionalResearchSemantics, TraditionalMarketSemanticError } from "../../market/traditionalMarkets";
 import { SCREENER_FIELDS, screenerFieldsFor, workstationCategory, type WorkstationCategory } from "../../market/workstation";
@@ -61,6 +63,8 @@ function compact(rows: readonly Candle[], symbol: string, interval: string, comp
 const MAX_EPOCH_MS = 8.64e15;
 
 interface ProviderResolutionPlan extends ResolutionPlan { source: Interval }
+/** Source bars for open-anchored regular-session stock buckets: 15 minutes tile 09:30 exactly. */
+const SESSION_FOLD_SOURCE: Interval = "15m";
 interface CandleCompleteness {
   complete: boolean; missingBars: number; truncated: boolean; limitation?: string;
   /** Set when the account history bound (not the provider) truncated the window. */
@@ -306,7 +310,18 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       Math.abs(startMs) > MAX_EPOCH_MS || Math.abs(endMs) > MAX_EPOCH_MS) {
       return reply.code(400).send({ error: "from/to must be a valid ascending epoch-millisecond range" });
     }
-    const sourceMs = INTERVAL_MS[plan.source];
+    /*
+     * F2: a regular-session stock chart at 1h and above uses buckets anchored
+     * to the 09:30 open (TradingView's RTH convention), built from 15m bars
+     * that tile the session exactly. Alpaca's clock-hour 09:00 bar holds
+     * pre-market prints and is never used for it. The live relay builds the
+     * same buckets (`regularSessionBucket`), so history, live and a reload agree.
+     */
+    const sessionFold = Boolean(mapping.instrument.equity) &&
+      (query.session ?? provider.equities?.defaultSession) === "regular" && needsSessionAnchoredBuckets(plan.ms) &&
+      provider.candles.resolutions.includes(SESSION_FOLD_SOURCE) && plan.ms % INTERVAL_MS[SESSION_FOLD_SOURCE] === 0;
+    const source: Interval = sessionFold ? SESSION_FOLD_SOURCE : plan.source;
+    const sourceMs = INTERVAL_MS[source];
     const maximumBars = provider.candles.pagination.maximumBars;
     let truncated = false;
     if (maximumBars !== undefined) {
@@ -329,9 +344,10 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       const asked = Math.floor((endMs - requestedStartMs) / sourceMs) + 1;
       startMs = endMs - (USER_MAX_HISTORY_BARS - 1) * sourceMs;
       truncated = true;
-      historyLimit = `${requestedInterval}${plan.native ? "" : ` is built from ${plan.source} bars and this`} request ` +
-        `covered about ${n(asked)} ${plan.source} bars; an account may load at most ${n(USER_MAX_HISTORY_BARS)} ` +
-        `${plan.source} bars at a time, so only the most recent were returned.`;
+      const native = !sessionFold && plan.native;
+      historyLimit = `${requestedInterval}${native ? "" : ` is built from ${source} bars and this`} request ` +
+        `covered about ${n(asked)} ${source} bars; an account may load at most ${n(USER_MAX_HISTORY_BARS)} ` +
+        `${source} bars at a time, so only the most recent were returned.`;
     }
     // A read that still bypasses the cache holds one of the shared history slots;
     // ordinary chart windows (cache-sized) are never gated.
@@ -356,10 +372,13 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
           throw error;
         }
         const dataset = await registry.call(provider.id, (registered) => registered.equities!.fetchCandles({
-          instrument: mapping.instrument, interval: plan.source, startMs, endMs, adjustment, session,
+          instrument: mapping.instrument, interval: source, startMs, endMs, adjustment, session,
           feed: query.feed ?? "iex", signal: controller.signal,
         }));
-        const folded = foldBars(dataset.bars, plan).filter((row) => row.openTime >= requestedStartMs && row.openTime <= endMs);
+        const days = sessionFold ? dataset.sessionDays ?? await registry.call(provider.id, (registered) =>
+          registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
+        const folded = (sessionFold ? foldRegularSessionBars(dataset.bars, plan.id as Interval, plan.ms, sourceMs, days)
+          : foldBars(dataset.bars, plan)).filter((row) => row.openTime >= requestedStartMs && row.openTime <= endMs);
         const named = folded.slice(-limit).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
         const semantics = { adjustmentMode: dataset.adjustmentMode, sessionMode: dataset.sessionMode,
           phasesIncluded: dataset.phasesIncluded, feed: dataset.feed,

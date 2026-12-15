@@ -177,7 +177,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
         studies: { regularSessionOnly: session === "regular", extendedHoursIncluded: session !== "regular" },
         completeness: { complete: presentBars >= expectedBars, expectedBars, presentBars,
           missingBars: Math.max(0, expectedBars - presentBars), closedSessionGapsIgnored: true },
-        corporateActionIds: replay.actionIds,
+        corporateActionIds: replay.actionIds, sessionDays: days,
         ...(daily ? { sessionFilter: "not_applied_to_daily_bars" as const } : {}) };
     },
   };

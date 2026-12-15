@@ -231,6 +231,8 @@ export interface EquityBarSet {
    * `phasesIncluded` describes the request, not the bar's composition.
    */
   sessionFilter?: "not_applied_to_daily_bars";
+  /** The provider calendar days the bars were filtered against (regular-session bucket anchors). */
+  sessionDays?: readonly MarketCalendarDay[];
 }
 
 export interface EquityMarketData {

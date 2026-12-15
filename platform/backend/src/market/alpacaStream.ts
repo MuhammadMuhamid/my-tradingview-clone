@@ -24,7 +24,7 @@
  */
 import WebSocket from "ws";
 import type { MarketCalendarDay } from "./provider";
-import { equityCalendarDate, equitySessionPhase } from "./usEquities";
+import { equityCalendarDate, equitySessionPhase, needsSessionAnchoredBuckets, regularSessionBucket } from "./usEquities";
 import { newYorkInstant, type LiveUpstream, type UpstreamFailure, type UpstreamTick } from "./liveRelay";
 
 export const ALPACA_IEX_STREAM_URL = "wss://stream.data.alpaca.markets/v2/iex";
@@ -210,6 +210,8 @@ export function createEquitySessionClock(
 ): {
   prepare(): Promise<void>;
   isRegular(epochMs: number): boolean;
+  /** The 09:30-anchored regular-session bucket holding `epochMs` (as the history route builds it). */
+  bucket(epochMs: number, stepMs: number): { open: number; end: number } | null;
   session(now: number): { open: boolean | null; reason?: string };
   setDays(days: MarketCalendarDay[]): void;
 } {
@@ -232,6 +234,7 @@ export function createEquitySessionClock(
     prepare: async () => { if (now() - loadedAt > refreshMs || !covers(now())) await refresh(); },
     setDays: (next) => { days = next; loadedAt = now(); },
     isRegular: (epochMs) => covers(epochMs) && equitySessionPhase(epochMs, days) === "regular",
+    bucket: (epochMs, stepMs) => needsSessionAnchoredBuckets(stepMs) ? regularSessionBucket(epochMs, stepMs, days) : null,
     session: (at) => {
       if (now() - loadedAt > refreshMs) void refresh().catch(() => { /* reported as unknown below */ });
       if (!covers(at)) return { open: null, reason: "the US market calendar is not loaded yet" };
