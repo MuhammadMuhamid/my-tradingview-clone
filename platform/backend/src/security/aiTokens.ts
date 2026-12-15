@@ -37,7 +37,7 @@ import { bearerFailureLimiter, clientKey } from "./rateLimit";
 
 export const AI_SCOPES = [
   "market:read", "workspace:read", "workspace:write", "scripts:read", "scripts:write",
-  // MCP-03 (migration 067). Never part of a preset: each is ticked by the
+  // MCP-03 (migration 069). Never part of a preset: each is ticked by the
   // person when the connection is created, so no existing connection gains it.
   "drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run",
 ] as const;

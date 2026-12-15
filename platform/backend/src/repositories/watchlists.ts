@@ -6,7 +6,7 @@ export interface WatchlistRow {
   symbols: string[];
   position: number;
   updatedAt: string;
-  /** Counts every edit (migration 067). An AI connection names it to change the list. */
+  /** Counts every edit (migration 069). An AI connection names it to change the list. */
   revision: string;
 }
 

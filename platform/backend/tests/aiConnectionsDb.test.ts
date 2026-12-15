@@ -341,7 +341,7 @@ test("AI connection tokens", async (t) => {
     assert.equal((await bearer(token, "POST", "/api/watchlists", { name: "no" })).statusCode, 403);
     assert.equal((await bearer(token, "PUT", "/api/chart-state/panes/p1", { pine: [], baseVersion: 0 })).statusCode, 403);
     assert.equal((await call(ada.cookie, "DELETE", `/api/auth/ai-connections/${connection.id}`)).statusCode, 200);
-    // The table itself refuses a scope outside the list (migration 067's CHECK).
+    // The table itself refuses a scope outside the list (migration 069's CHECK).
     await assert.rejects(query("UPDATE ai_tokens SET scopes = array_append(scopes, 'orders:write') WHERE id = $1", [adaEdit.id]));
   });
 

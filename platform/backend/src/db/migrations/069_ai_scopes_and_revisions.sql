@@ -1,4 +1,4 @@
--- 067: AI connections can be given more abilities, and the objects those
+-- 069: AI connections can be given more abilities, and the objects those
 -- abilities change carry a revision (ticket MCP-03).
 --
 -- 1. New connection scopes. A connection only ever holds the scopes the person

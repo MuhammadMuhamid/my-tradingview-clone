@@ -38,7 +38,7 @@ export interface LayoutRow {
   workspace: unknown;
   createdAt: string;
   updatedAt: string;
-  /** Counts every edit (migration 067). An AI connection names it to change the layout. */
+  /** Counts every edit (migration 069). An AI connection names it to change the layout. */
   revision: string;
 }
 
