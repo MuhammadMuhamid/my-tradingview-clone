@@ -42,6 +42,10 @@ import { allocateFiles, splitBySizes, type AllocationRequest } from "./allocatio
 import { CATALOG_QUOTE, CATALOG_VENUE, RESEARCH_VENUE } from "./catalog";
 import { upsertMapping, type ShariahDbClient } from "./sync";
 import { buildZip } from "./zip";
+import {
+  REQUIRED_RESEARCH_FIELDS, parseResearchFieldSelection, researchFieldOf, stripAdditionalFields,
+  type AdditionalFields, type ResearchFieldOption,
+} from "./researchFields";
 import type { Classification, Lifecycle, PolicyVersion } from "./policy";
 
 export class ResearchBatchError extends Error {
@@ -90,6 +94,7 @@ const batchInstructions = (batchId: string, fileId: string, fileNo: number, file
   `This is file ${fileNo} of ${fileCount} in research batch ${batchId}. Return exactly ONE results document for THIS file only.`,
   `Copy "batchId": "${batchId}" and "fileId": "${fileId}" verbatim to the top level of your results document.`,
   "Answer every asset in `assets` and no other asset. Do not add, drop, merge or rename assets.",
+  "Each asset is one exact listing (`listing`: venue, market, pair and instrumentId). Research the project behind THAT listing — not another token that happens to use the same ticker elsewhere.",
   "Answer only from sources you cite. When something cannot be established from a source, say it is unknown and use REVIEW — do not guess.",
 ];
 
@@ -102,11 +107,32 @@ export interface BatchFileAsset extends ReviewPackSource {
 export function buildBatchFile(input: {
   batchId: string; fileNo: number; fileCount: number; generatedAt: string;
   needsReviewTotal: number; assets: readonly BatchFileAsset[];
+  /** Optional research fields chosen at export (researchFields.ts). Empty: none. */
+  researchFields?: readonly string[];
 }) {
   const fileId = fileIdOf(input.batchId, input.fileNo);
   const base = buildReviewPack(input.assets, {
     generatedAt: input.generatedAt, batchSize: input.assets.length, needsReviewTotal: input.needsReviewTotal,
   });
+  const optional = (input.researchFields ?? []).map((k) => researchFieldOf(k)).filter((f): f is ResearchFieldOption => f !== null);
+  // Only a batch that asked for extra fields carries the extra keys, so a
+  // batch without them is byte-identical to what SHARIAH-01 exported.
+  const fieldsPart = optional.length === 0 ? {} : {
+    researchFields: {
+      required: REQUIRED_RESEARCH_FIELDS,
+      optional: optional.map((f) => ({ key: f.key, label: f.label, question: f.question })),
+    },
+  };
+  const fieldInstructions = optional.length === 0 ? [] : [
+    `This batch also asks for ${optional.length} extra research field(s), listed in \`researchFields.optional\`. ` +
+      "Put them in each result under `additionalFields`, one key per field (text, or null when it cannot be established from a source). " +
+      "They are context for the reviewer only; they never replace the required answers, the classification or the evidence.",
+  ];
+  const example = base.resultContract.example as { results: Array<Record<string, unknown>> } & Record<string, unknown>;
+  const exampleWithFields = optional.length === 0 ? example : {
+    ...example,
+    results: example.results.map((r) => ({ ...r, additionalFields: Object.fromEntries(optional.map((f) => [f.key, `Answer to: ${f.label}`])) })),
+  };
   return {
     format: REVIEW_PACK_FORMAT,
     policyVersion: base.policyVersion,
@@ -115,22 +141,38 @@ export function buildBatchFile(input: {
     fileNo: input.fileNo,
     fileCount: input.fileCount,
     venue: { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label },
+    ...fieldsPart,
     generatedAt: base.generatedAt,
     batchSize: base.batchSize,
     assetCount: base.assetCount,
     needsReviewTotal: base.needsReviewTotal,
     policy: base.policy,
-    instructions: [...base.instructions, ...batchInstructions(input.batchId, fileId, input.fileNo, input.fileCount)],
+    instructions: [...base.instructions, ...batchInstructions(input.batchId, fileId, input.fileNo, input.fileCount), ...fieldInstructions],
     resultContract: {
       ...base.resultContract,
       required: [
         `batchId (top level) — copy "${input.batchId}" verbatim`,
         `fileId (top level) — copy "${fileId}" verbatim`,
         ...base.resultContract.required,
+        ...(optional.length === 0 ? [] : [
+          `additionalFields (per result) — an object with exactly these keys: ${optional.map((f) => f.key).join(", ")}; each value is text or null`,
+        ]),
       ],
-      example: { batchId: input.batchId, fileId, ...(base.resultContract.example as Record<string, unknown>) },
+      example: { batchId: input.batchId, fileId, ...exampleWithFields },
     },
-    assets: base.assets,
+    // The exact listing researched, so a ticker reused elsewhere cannot be confused with it.
+    assets: base.assets.map((a) => ({ ...a, listing: listingIdentity(a.baseAsset) })),
+  };
+}
+
+/** The exact Binance Spot USDT listing an asset was exported as (the gate's own identity form). */
+export function listingIdentity(baseAsset: string) {
+  return {
+    venue: "Binance",
+    market: "Spot",
+    instrumentClass: "crypto asset (spot)",
+    pair: `${baseAsset}/${CATALOG_QUOTE}`,
+    instrumentId: `instrument:v1:BINANCE:spot:${baseAsset}:${CATALOG_QUOTE}:${CATALOG_QUOTE}:spot`,
   };
 }
 
@@ -174,6 +216,8 @@ export interface CreateBatchInput {
   split: AllocationRequest;
   /** Include assets already out in another open batch. Off unless the operator says so. */
   includeAlreadyOut: boolean;
+  /** Optional research fields (researchFields.ts keys). The policy's required answers are always asked. */
+  researchFields?: readonly string[];
   now?: Date;
   loadContext: ReviewPackContextLoader;
 }
@@ -184,6 +228,7 @@ export interface CreatedBatch {
   fileCount: number;
   files: Array<{ fileNo: number; fileId: string; assetCount: number; sha256: string }>;
   addedToRegistry: string[];
+  researchFields: string[];
 }
 
 const BASE_ASSET = /^[A-Z0-9]{1,20}$/;
@@ -206,6 +251,12 @@ export function parseBaseAssetSelection(raw: unknown): string[] {
 /** `db` must be a dedicated connection: this runs one transaction. */
 export async function createResearchBatch(db: ShariahDbClient, input: CreateBatchInput): Promise<CreatedBatch> {
   const bases = [...input.baseAssets];
+  let researchFields: string[];
+  try {
+    researchFields = parseResearchFieldSelection(input.researchFields ?? []);
+  } catch (error) {
+    throw new ResearchBatchError((error as Error).message, 400);
+  }
   // The split is checked before anything is written or locked.
   const allocation = allocateFiles(bases.length, input.split);
   if (!allocation.ok) throw new ResearchBatchError(allocation.error, 400);
@@ -239,7 +290,7 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
     const out = await db.query<{ base_asset: string; batch_id: string }>(
       `SELECT ba.base_asset, ba.batch_id FROM shariah_research_batch_assets ba
          JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
-        WHERE b.status = 'open' AND ba.state <> 'approved' AND ba.base_asset = ANY($1::text[])
+        WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND ba.base_asset = ANY($1::text[])
         ORDER BY ba.base_asset, ba.batch_id`, [bases]);
     if (out.rows.length > 0 && !input.includeAlreadyOut) {
       const batches = [...new Set(out.rows.map((r) => r.batch_id))];
@@ -279,10 +330,10 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
 
     await db.query(
       `INSERT INTO shariah_research_batches
-         (batch_id, created_by_user, created_by, created_at, venue, policy_version, asset_count, file_count)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         (batch_id, created_by_user, created_by, created_at, venue, policy_version, asset_count, file_count, research_fields)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [batchId, input.viewer.userId, input.createdBy, generatedAt, RESEARCH_VENUE.id, TS_SHARIAH_V1,
-        sources.length, chunks.length]);
+        sources.length, chunks.length, researchFields]);
     const files: CreatedBatch["files"] = [];
     for (let i = 0; i < chunks.length; i += 1) {
       const fileNo = i + 1;
@@ -292,7 +343,7 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
         priorEvidence: context.evidence.get(s.assetId) ?? [],
       }));
       const text = serializeFile(buildBatchFile({
-        batchId, fileNo, fileCount: chunks.length, generatedAt, needsReviewTotal, assets,
+        batchId, fileNo, fileCount: chunks.length, generatedAt, needsReviewTotal, assets, researchFields,
       }));
       const hash = sha256(text);
       await db.query(
@@ -306,7 +357,7 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
       files.push({ fileNo, fileId: fileIdOf(batchId, fileNo), assetCount: assets.length, sha256: hash });
     }
     await db.query("COMMIT");
-    return { batchId, assetCount: sources.length, fileCount: chunks.length, files, addedToRegistry };
+    return { batchId, assetCount: sources.length, fileCount: chunks.length, files, addedToRegistry, researchFields };
   } catch (error) {
     await db.query("ROLLBACK");
     throw error;
@@ -318,7 +369,12 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
 interface BatchRow {
   batch_id: string; created_by_user: string; created_by: string; created_at: unknown;
   venue: string; policy_version: string; asset_count: number; file_count: number; status: "open" | "closed";
+  research_fields: string[] | null;
 }
+
+const fieldsOf = (batch: BatchRow): string[] => batch.research_fields ?? [];
+const fieldOptionsOf = (batch: BatchRow) => fieldsOf(batch).map((k) => researchFieldOf(k))
+  .filter((f): f is ResearchFieldOption => f !== null).map((f) => ({ key: f.key, label: f.label }));
 
 interface FileRow {
   batch_id: string; file_no: number; file_id: string; asset_count: number; pack_text?: string; pack_sha256: string;
@@ -330,7 +386,7 @@ interface AssetRow { batch_id: string; file_no: number; asset_id: string; base_a
 
 export interface BatchIssue { assetId: string | null; baseAsset: string | null; message: string }
 
-export type FileState = "not_returned" | "ready" | "needs_attention" | "approved";
+export type FileState = "not_returned" | "ready" | "needs_attention" | "approved" | "rejected";
 
 async function loadVisibleBatch(db: ShariahDbClient, batchId: string, viewer: BatchViewer, lock = false): Promise<BatchRow> {
   if (!BATCH_ID_PATTERN.test(batchId)) throw new ResearchBatchError("Batch not found.", 404);
@@ -347,8 +403,10 @@ async function loadVisibleBatch(db: ShariahDbClient, batchId: string, viewer: Ba
 const FILE_COLUMNS = `batch_id, file_no, file_id, asset_count, pack_sha256, result_text, result_sha256, returned_at,
   returned_by, last_issues, last_attempt_at, approved_at, approved_by`;
 
-function fileState(f: FileRow): FileState {
+/** `allRejected`: every asset of the file was rejected, so nothing in it waits for approval. */
+function fileState(f: FileRow, allRejected = false): FileState {
   if (f.approved_at) return "approved";
+  if (allRejected) return "rejected";
   if (f.result_text) return "ready";
   if (f.last_issues && f.last_issues.length > 0) return "needs_attention";
   return "not_returned";
@@ -359,11 +417,12 @@ const visibleWhere = (viewer: BatchViewer): { sql: string; params: unknown[] } =
 
 export async function listBatches(db: ShariahDbClient, viewer: BatchViewer) {
   const where = visibleWhere(viewer);
-  const { rows } = await db.query<BatchRow & { outstanding: string; returned: string; approved: string }>(
+  const { rows } = await db.query<BatchRow & { outstanding: string; returned: string; approved: string; rejected: string }>(
     `SELECT b.*,
             count(*) FILTER (WHERE ba.state = 'outstanding') AS outstanding,
             count(*) FILTER (WHERE ba.state = 'returned') AS returned,
-            count(*) FILTER (WHERE ba.state = 'approved') AS approved
+            count(*) FILTER (WHERE ba.state = 'approved') AS approved,
+            count(*) FILTER (WHERE ba.state = 'rejected') AS rejected
        FROM shariah_research_batches b
        JOIN shariah_research_batch_assets ba ON ba.batch_id = b.batch_id
        ${where.sql}
@@ -375,7 +434,8 @@ export async function listBatches(db: ShariahDbClient, viewer: BatchViewer) {
     status: b.status,
     assetCount: Number(b.asset_count),
     fileCount: Number(b.file_count),
-    counts: { outstanding: Number(b.outstanding), returned: Number(b.returned), approved: Number(b.approved) },
+    researchFields: fieldOptionsOf(b),
+    counts: { outstanding: Number(b.outstanding), returned: Number(b.returned), approved: Number(b.approved), rejected: Number(b.rejected) },
   }));
 }
 
@@ -394,13 +454,14 @@ export async function getBatchDetail(db: ShariahDbClient, batchId: string, viewe
     policyVersion: batch.policy_version,
     assetCount: Number(batch.asset_count),
     fileCount: Number(batch.file_count),
+    researchFields: fieldOptionsOf(batch),
     files: files.map((f) => ({
       fileNo: Number(f.file_no),
       fileId: f.file_id,
       fileName: fileNameOf(batch.batch_id, Number(f.file_no)),
       assetCount: Number(f.asset_count),
       sha256: f.pack_sha256,
-      state: fileState(f),
+      state: fileState(f, assets.filter((a) => Number(a.file_no) === Number(f.file_no)).every((a) => a.state === "rejected")),
       returnedAt: f.returned_at ? iso(f.returned_at) : null,
       approvedAt: f.approved_at ? iso(f.approved_at) : null,
       lastAttemptAt: f.last_attempt_at ? iso(f.last_attempt_at) : null,
@@ -474,7 +535,9 @@ export function aiResearchInstructions(batchId: string): string {
   ].join("\n");
 }
 
-export function returnTemplate(batchId: string): string {
+export function returnTemplate(batchId: string, researchFields: readonly string[] = []): string {
+  const extra = researchFields.length === 0 ? {}
+    : { additionalFields: Object.fromEntries(researchFields.map((k) => [k, "text, or null when unknown"])) };
   return serializeFile({
     format: REVIEW_RESULTS_FORMAT,
     policyVersion: TS_SHARIAH_V1,
@@ -494,6 +557,7 @@ export function returnTemplate(batchId: string): string {
       prohibitedCategories: [],
       evidence: [{ url: "https://…", title: "", publisher: "", retrievedAt: "ISO-8601", note: "" }],
       unresolvedUncertainties: [],
+      ...extra,
     }],
   });
 }
@@ -509,7 +573,7 @@ export async function buildBatchZip(db: ShariahDbClient, batchId: string, viewer
   const zip = buildZip([
     { name: "READ_ME_FIRST.txt", data: readMeFirst(batchId, files) },
     { name: "AI_RESEARCH_INSTRUCTIONS.md", data: aiResearchInstructions(batchId) },
-    { name: "RETURN_TEMPLATE.json", data: returnTemplate(batchId) },
+    { name: "RETURN_TEMPLATE.json", data: returnTemplate(batchId, fieldsOf(batch)) },
     ...files.map((f) => ({ name: f.name, data: f.text })),
   ], new Date(iso(batch.created_at)));
   return { name: `${batchId}.zip`, zip };
@@ -540,13 +604,73 @@ export function splitEnvelope(raw: Record<string, unknown>): {
   return { batchId, fileId, hasEnvelope: batchId !== undefined || fileId !== undefined, v1 };
 }
 
+const ANSWER_QUESTION: Record<string, string> = {
+  project: "What is this project or asset?",
+  tokenFunction: "What does the token do?",
+  rightsExposure: "What rights or economic exposure does it give?",
+  coreActivities: "What are the project's core activities?",
+  prohibitedEvidence: "Is there evidence of a prohibited category?",
+  evidenceSufficiency: "Is the evidence sufficient?",
+};
+const DATE_EXAMPLE = "Use a date and time such as 2026-12-14T16:20:00Z.";
+
+/**
+ * The validator's technical sentence, rewritten for the person fixing the file
+ * (or for the assistant they hand it back to). The field is kept in brackets
+ * so the fix can be made exactly. Unknown messages pass through unchanged.
+ */
+export function plainValidationMessage(raw: string): string {
+  const m = (re: RegExp) => re.exec(raw);
+  let x: RegExpExecArray | null;
+  if ((x = m(/^answers\.(\w+) (must be a string|must not be empty)$/))) {
+    return `The answer to "${ANSWER_QUESTION[x[1]!] ?? x[1]}" is missing. Every one of the six policy questions needs an answer (field answers.${x[1]}).`;
+  }
+  if ((x = m(/^answers\.(\w+) exceeds (\d+) characters$/))) {
+    return `The answer to "${ANSWER_QUESTION[x[1]!] ?? x[1]}" is longer than ${x[2]} characters (field answers.${x[1]}).`;
+  }
+  if (/^answers must be an object/.test(raw)) return "The six policy answers are missing (field answers).";
+  if ((x = m(/^answers has an unrecognised field (".*")$/))) return `The answers include ${x[1]}, which the policy does not ask. Remove it.`;
+  if ((x = m(/^evidence\[(\d+)\]\.url /))) return `Source ${Number(x[1]) + 1}: the link is not a valid web address; it must start with http:// or https:// (field evidence[${x[1]}].url).`;
+  if ((x = m(/^evidence\[(\d+)\]\.retrievedAt cannot be in the future$/))) return `Source ${Number(x[1]) + 1}: the date it was read is in the future (field evidence[${x[1]}].retrievedAt).`;
+  if ((x = m(/^evidence\[(\d+)\]\.retrievedAt /))) return `Source ${Number(x[1]) + 1}: the date it was read is missing or not a date. ${DATE_EXAMPLE} (field evidence[${x[1]}].retrievedAt)`;
+  if ((x = m(/^evidence\[(\d+)\]\.(title|publisher|note) (must be a string|must not be empty)$/))) return `Source ${Number(x[1]) + 1}: the ${x[2]} is missing (field evidence[${x[1]}].${x[2]}).`;
+  if ((x = m(/^evidence\[(\d+)\] must be an object$/))) return `Source ${Number(x[1]) + 1} is not in the expected form { url, title, publisher, retrievedAt, note }.`;
+  if ((x = m(/^evidence\[(\d+)\] has an unrecognised field (".*")$/))) return `Source ${Number(x[1]) + 1} has an extra field ${x[2]}. Remove it.`;
+  if ((x = m(/^unrecognised field (".*?") — /))) return `The result has a field the results format does not allow: ${x[1]}. Remove it.`;
+  if ((x = m(/^unrecognised top-level field (".*")$/))) return `The file has a top-level field the results format does not allow: ${x[1]}. Remove it.`;
+  if (/^assetId must be the numeric id/.test(raw)) return "The asset id is missing or is not the number given in the research file. Copy assetId exactly.";
+  if (/^baseAsset must be the base symbol/.test(raw)) return "The ticker (baseAsset) is missing. Copy it exactly from the research file.";
+  if ((x = m(/^classification must be ELIGIBLE, EXCLUDED or REVIEW, got (.*)$/))) return `The classification must be ELIGIBLE, EXCLUDED or REVIEW; the file says ${x[1]}.`;
+  if ((x = m(/^prohibitedCategories contains (".*?"), which is not a/))) return `${x[1]} is not one of the policy's prohibited categories. Use only the categories listed in the research file.`;
+  if (raw === "EXCLUDED requires at least one prohibited category") return "An Excluded result must name at least one prohibited category.";
+  if (raw === "EXCLUDED requires at least one evidence entry") return "An Excluded result must cite at least one source.";
+  if (/^ELIGIBLE requires at least one evidence entry/.test(raw)) return "An Eligible result must cite at least one source. Finding nothing wrong is not proof of eligibility.";
+  if (raw === "ELIGIBLE cannot carry prohibited categories") return "An Eligible result cannot list prohibited categories. Choose Excluded or Needs review (REVIEW) instead.";
+  if (/^reason (must be a string|must not be empty)$/.test(raw)) return "The reason for the classification is missing (field reason).";
+  if (/^researchCompletedAt cannot be in the future$/.test(raw)) return "The time the research finished is in the future (field researchCompletedAt).";
+  if (/^researchCompletedAt /.test(raw)) return `The time the research finished is missing or not a date. ${DATE_EXAMPLE} (field researchCompletedAt)`;
+  if (raw === "results must be an array") return "The file has no list of results (field results).";
+  if (/^results is empty/.test(raw)) return "The file's list of results is empty.";
+  if ((x = m(/^results has (\d+) entries, more than the (\d+) allowed/))) return `The file has ${x[1]} results; one file holds at most ${x[2]}.`;
+  if (/^duplicate result for assetId/.test(raw)) return "This asset is answered twice in the file. Answer each asset once.";
+  if (raw === "the imported file must be a single JSON object") return "This file is not a single JSON object.";
+  if ((x = m(/^unknown assetId (\d+)/))) return `Asset ${x[1]} is not known to Trading Scene. Copy assetId exactly from the research file.`;
+  if ((x = m(/^baseAsset mismatch: assetId (\d+) is (\S+) in the registry, the file says (\S+)$/))) return `Ticker mismatch: asset ${x[1]} is ${x[2]}, but the file says ${x[3]}.`;
+  if ((x = m(/^(\S+) is STALE and requires a FULL fresh screening: at least one evidence entry must have been retrieved at or after (\S+)\./))) {
+    return `${x[1]} was relisted, so it needs completely fresh research: at least one source must have been read on or after ${plainTime(x[2]!)}. The earlier decision cannot simply be repeated.`;
+  }
+  return raw;
+}
+
 /** The validator's words, in a reader's terms where we know a clearer sentence. */
 function plainIssue(issue: ReviewImportIssue): BatchIssue {
   let message = issue.message;
   if (/^policyVersion must be TS_SHARIAH_V1/.test(message)) {
     message = `This file was answered under a different policy (${message.replace(/^.*got /, "")}). This batch uses ${TS_SHARIAH_V1}.`;
   } else if (/^format must be/.test(message)) {
-    message = `This is not a results file (${message}).`;
+    message = `This is not a results file: its format is ${message.replace(/^.*got /, "")}, but a results file says "${REVIEW_RESULTS_FORMAT}".`;
+  } else {
+    message = plainValidationMessage(message);
   }
   return { assetId: issue.assetId, baseAsset: issue.baseAsset, message };
 }
@@ -648,14 +772,17 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
     fileNo = no;
   }
 
-  // The existing closed-schema validator, unchanged.
+  // The optional research fields come off first (they are not part of the
+  // V1 contract); then the existing closed-schema validator, unchanged.
+  const extra = stripAdditionalFields(envelope.v1, fieldsOf(batch));
   let parsed: ParsedReviewResults;
   try {
-    parsed = parseReviewResults(envelope.v1);
+    parsed = parseReviewResults(extra.v1);
   } catch (error) {
     if (!(error instanceof ShariahReviewImportError)) throw error;
     return report({ fileNo, fileId: fileNo ? fileIdOf(batch.batch_id, fileNo) : null,
-      legacy: !envelope.hasEnvelope, issues: await recordAttempt(db, batch.batch_id, fileNo, error.issues.map(plainIssue), input.now) });
+      legacy: !envelope.hasEnvelope, issues: await recordAttempt(db, batch.batch_id, fileNo,
+        [...extra.issues.map(plainIssue), ...error.issues.map(plainIssue)], input.now) });
   }
 
   if (fileNo === null) {
@@ -686,9 +813,15 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
 
   const file = files.find((f) => Number(f.file_no) === fileNo)!;
   const fileId = fileIdOf(batch.batch_id, fileNo);
-  const expected = new Map(assets.filter((a) => Number(a.file_no) === fileNo)
-    .map((a) => [String(a.asset_id), a.base_asset]));
-  const issues: BatchIssue[] = [];
+  const own = assets.filter((a) => Number(a.file_no) === fileNo);
+  if (!file.approved_at && own.every((a) => a.state === "rejected")) {
+    return report({ fileNo, fileId, legacy: notice !== null, issues: docIssue(
+      `Every asset in ${fileId} was already rejected, so nothing in it can be approved. ` +
+      "To research these assets again, select them and export a new batch.") });
+  }
+  const rejectedHere = own.filter((a) => a.state === "rejected").map((a) => a.base_asset);
+  const expected = new Map(own.map((a) => [String(a.asset_id), a.base_asset]));
+  const issues: BatchIssue[] = [...extra.issues.map(plainIssue)];
   for (const r of parsed.results) {
     const exportedAs = expected.get(r.assetId);
     if (exportedAs === undefined) {
@@ -748,7 +881,9 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
     "UPDATE shariah_research_batch_assets SET state = 'returned' WHERE batch_id = $1 AND file_no = $2 AND state = 'outstanding'",
     [batch.batch_id, fileNo]);
   return report({ fileNo, fileId, status: "ready", legacy: notice !== null,
-    notice: [notice, replaced ? "This replaced the earlier upload of this file." : null].filter(Boolean).join(" ") || null });
+    notice: [notice, replaced ? "This replaced the earlier upload of this file." : null,
+      rejectedHere.length > 0 ? `${rejectedHere.join(", ")} ${rejectedHere.length === 1 ? "was" : "were"} rejected earlier and stay rejected; this upload does not reopen ${rejectedHere.length === 1 ? "it" : "them"}.` : null,
+    ].filter(Boolean).join(" ") || null });
 }
 
 async function recordAttempt(
@@ -765,45 +900,99 @@ async function recordAttempt(
 
 // ── the draft, for the approval screen ─────────────────────────────────────
 
-function draftDocument(resultText: string): ParsedReviewResults {
-  return parseReviewResults(splitEnvelope(JSON.parse(resultText) as Record<string, unknown>).v1);
+/** A stored (already validated) returned file: the V1 document, its parse, and the extra fields by result. */
+function draftDocument(resultText: string, researchFields: readonly string[]): {
+  v1: Record<string, unknown>; parsed: ParsedReviewResults; extras: Array<AdditionalFields | null>;
+} {
+  const extra = stripAdditionalFields(splitEnvelope(JSON.parse(resultText) as Record<string, unknown>).v1, researchFields);
+  return { v1: extra.v1, parsed: parseReviewResults(extra.v1), extras: extra.extras };
 }
 
-/** A content revision, not a credential. Include files in this exact order. */
-function draftRevision(batchId: string, files: readonly FileRow[]): string {
+async function rejectedAssetIds(db: ShariahDbClient, batchId: string): Promise<Set<string>> {
+  const { rows } = await db.query<{ asset_id: string }>(
+    "SELECT asset_id FROM shariah_research_batch_assets WHERE batch_id = $1 AND state = 'rejected'", [batchId]);
+  return new Set(rows.map((r) => String(r.asset_id)));
+}
+
+/**
+ * A content revision, not a credential: the ready files (in this exact order)
+ * with the hash of each returned document, and which assets were rejected. A
+ * reviewer's approval or rejection is accepted only against the revision they
+ * were shown.
+ */
+function draftRevision(batchId: string, files: readonly FileRow[], rejected: ReadonlySet<string>): string {
   return sha256(JSON.stringify([batchId, TS_SHARIAH_V1,
-    files.map((f) => [f.file_id, sha256(f.result_text!)])]));
+    files.map((f) => [f.file_id, sha256(f.result_text!)]),
+    [...rejected].sort((a, b) => Number(a) - Number(b))]));
 }
 
+/** Returned, not yet approved, and with at least one asset not rejected. */
 async function readyDrafts(db: ShariahDbClient, batchId: string): Promise<FileRow[]> {
   return (await db.query<FileRow>(
-    `SELECT ${FILE_COLUMNS} FROM shariah_research_batch_files
-      WHERE batch_id = $1 AND result_text IS NOT NULL AND approved_at IS NULL ORDER BY file_no`, [batchId])).rows;
+    `SELECT ${FILE_COLUMNS} FROM shariah_research_batch_files f
+      WHERE f.batch_id = $1 AND f.result_text IS NOT NULL AND f.approved_at IS NULL
+        AND EXISTS (SELECT 1 FROM shariah_research_batch_assets a
+                     WHERE a.batch_id = f.batch_id AND a.file_no = f.file_no AND a.state <> 'rejected')
+      ORDER BY f.file_no`, [batchId])).rows;
 }
 
 export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer: BatchViewer) {
   const batch = await loadVisibleBatch(db, batchId, viewer);
   const rows = batch.status === "open" ? await readyDrafts(db, batch.batch_id) : [];
+  const rejected = await rejectedAssetIds(db, batch.batch_id);
   return {
     batchId: batch.batch_id,
     policyVersion: batch.policy_version,
-    revision: draftRevision(batch.batch_id, rows),
+    revision: draftRevision(batch.batch_id, rows, rejected),
+    researchFields: fieldOptionsOf(batch),
     files: rows.map((f) => {
-      const parsed = draftDocument(f.result_text!);
+      const { parsed, extras } = draftDocument(f.result_text!, fieldsOf(batch));
       return {
         fileNo: Number(f.file_no),
         fileId: f.file_id,
         researchCompletedAt: parsed.researchCompletedAt,
-        results: parsed.results.map((r) => ({
-          assetId: r.assetId, baseAsset: r.baseAsset, classification: r.classification,
-          reason: r.reason, answers: r.answers, prohibitedCategories: r.prohibitedCategories,
-          evidenceCount: r.evidence.length, evidence: r.evidence,
-          unresolvedUncertainties: r.unresolvedUncertainties,
-          requiresAcknowledgement: requiresUncertaintyAcknowledgement(r),
-        })),
+        // Rejected classifications are decided; only the ones still waiting are shown for approval.
+        results: parsed.results.map((r, i) => ({ r, fields: extras[i] ?? null }))
+          .filter(({ r }) => !rejected.has(r.assetId))
+          .map(({ r, fields }) => ({
+            assetId: r.assetId, baseAsset: r.baseAsset, classification: r.classification,
+            reason: r.reason, answers: r.answers, prohibitedCategories: r.prohibitedCategories,
+            evidenceCount: r.evidence.length, evidence: r.evidence,
+            unresolvedUncertainties: r.unresolvedUncertainties,
+            requiresAcknowledgement: requiresUncertaintyAcknowledgement(r),
+            additionalFields: fields,
+          })),
       };
     }),
   };
+}
+
+/** Closes the batch once no file is still waiting (every file approved or wholly rejected). */
+async function closeIfDecided(db: ShariahDbClient, batchId: string): Promise<"open" | "closed"> {
+  const remaining = await db.query<{ n: string }>(
+    `SELECT count(*) AS n FROM shariah_research_batch_files f
+      WHERE f.batch_id = $1 AND f.approved_at IS NULL
+        AND EXISTS (SELECT 1 FROM shariah_research_batch_assets a
+                     WHERE a.batch_id = f.batch_id AND a.file_no = f.file_no AND a.state <> 'rejected')`, [batchId]);
+  if (Number(remaining.rows[0]?.n ?? 1) === 0) {
+    await db.query("UPDATE shariah_research_batches SET status = 'closed' WHERE batch_id = $1", [batchId]);
+    return "closed";
+  }
+  return "open";
+}
+
+async function recordDecision(db: ShariahDbClient, d: {
+  batchId: string; fileNo: number; assetId: string; baseAsset: string; decision: "approved" | "rejected";
+  classification: Classification; decidedBy: string; decidedByUser: string; revision: string;
+  resultSha256: string; publicationId: string | null; note: string | null;
+}): Promise<void> {
+  await db.query(
+    `INSERT INTO shariah_research_decisions
+       (batch_id, file_no, asset_id, base_asset, decision, classification, decided_by, decided_by_user,
+        draft_revision, result_sha256, publication_id, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [d.batchId, d.fileNo, d.assetId, d.baseAsset, d.decision, d.classification, d.decidedBy, d.decidedByUser,
+      d.revision, d.resultSha256, d.publicationId, d.note]);
 }
 
 // ── approval: the existing publication path, file by file ──────────────────
@@ -819,6 +1008,8 @@ export interface ApprovedFileOutcome {
 
 /** Approval serializes against uploads, other approvals and batch closure.
  * Savepoints retain per-file outcomes while the batch lock stays held through commit.
+ * Rejected assets are left out of the published document; everything else in
+ * an approved file is published exactly as reviewed.
  */
 export async function approveBatch(db: ShariahDbClient, input: {
   batchId: string; viewer: BatchViewer; publishedBy: string; revision: string;
@@ -828,7 +1019,8 @@ export async function approveBatch(db: ShariahDbClient, input: {
     const batch = await loadVisibleBatch(db, input.batchId, input.viewer, true);
     if (batch.status !== "open") throw new ResearchBatchError(`Batch ${batch.batch_id} is closed.`, 409);
     const rows = await readyDrafts(db, batch.batch_id);
-    if (draftRevision(batch.batch_id, rows) !== input.revision) {
+    const rejected = await rejectedAssetIds(db, batch.batch_id);
+    if (draftRevision(batch.batch_id, rows, rejected) !== input.revision) {
       throw new ResearchBatchError("The results changed after review. Review the current drafts before approving.", 409);
     }
     const chosen = input.fileNos ? rows.filter((f) => input.fileNos!.includes(Number(f.file_no))) : rows;
@@ -837,8 +1029,17 @@ export async function approveBatch(db: ShariahDbClient, input: {
     }
     if (chosen.length === 0) throw new ResearchBatchError("There is no returned file ready to approve.", 400);
 
-    const docs = chosen.map((f) => ({ file: f, parsed: draftDocument(f.result_text!) }));
-    const needing = new Set(docs.flatMap((d) => d.parsed.results.filter(requiresUncertaintyAcknowledgement).map((r) => r.assetId)));
+    const docs = chosen.map((f) => {
+      const d = draftDocument(f.result_text!, fieldsOf(batch));
+      const keep = d.parsed.results.map((r) => !rejected.has(r.assetId));
+      const rawResults = d.v1.results as unknown[];
+      return {
+        file: f,
+        results: d.parsed.results.filter((_, i) => keep[i]),
+        document: { ...d.v1, results: rawResults.filter((_, i) => keep[i]) },
+      };
+    });
+    const needing = new Set(docs.flatMap((d) => d.results.filter(requiresUncertaintyAcknowledgement).map((r) => r.assetId)));
     const surplus = input.acknowledgedAssetIds.filter((id) => !needing.has(id));
     if (surplus.length > 0) {
       throw new ResearchBatchError(
@@ -846,24 +1047,24 @@ export async function approveBatch(db: ShariahDbClient, input: {
     }
     const acknowledged = new Set(input.acknowledgedAssetIds);
 
-    await lockImportMappings(db, docs.flatMap((d) => d.parsed.results.map((r) => r.assetId)));
+    await lockImportMappings(db, docs.flatMap((d) => d.results.map((r) => r.assetId)));
     const outcomes: ApprovedFileOutcome[] = [];
-    for (const { file, parsed } of docs) {
+    for (const { file, results, document } of docs) {
       const fileNo = Number(file.file_no);
       const fileId = fileIdOf(batch.batch_id, fileNo);
-      const acks = parsed.results.filter(requiresUncertaintyAcknowledgement).map((r) => r.assetId)
+      const acks = results.filter(requiresUncertaintyAcknowledgement).map((r) => r.assetId)
         .filter((id) => acknowledged.has(id));
       const at = (input.now ?? new Date()).toISOString();
       await db.query("SAVEPOINT approve_file");
       try {
         const summary = await importShariahReviewResultsWithin(db, {
-          document: splitEnvelope(JSON.parse(file.result_text!) as Record<string, unknown>).v1,
+          document,
           publishedBy: input.publishedBy,
           acknowledgedAssetIds: acks,
           checkReviewedRegistry: (registry) => {
             // Re-checked under the mapping locks: a relisting or another
             // publication may have happened after the draft was uploaded.
-            const changed = changedSinceExport(parsed.results, registry, batch.created_at);
+            const changed = changedSinceExport(results, registry, batch.created_at);
             if (changed.length > 0) throw new ShariahPublicationError(changed.map((i) => i.message).join(" "));
           },
         });
@@ -872,8 +1073,15 @@ export async function approveBatch(db: ShariahDbClient, input: {
             WHERE batch_id = $1 AND file_no = $2`,
           [batch.batch_id, fileNo, at, input.publishedBy]);
         await db.query(
-          "UPDATE shariah_research_batch_assets SET state = 'approved' WHERE batch_id = $1 AND file_no = $2",
+          "UPDATE shariah_research_batch_assets SET state = 'approved' WHERE batch_id = $1 AND file_no = $2 AND state <> 'rejected'",
           [batch.batch_id, fileNo]);
+        for (const o of summary.outcomes) {
+          await recordDecision(db, {
+            batchId: batch.batch_id, fileNo, assetId: o.assetId, baseAsset: o.baseAsset, decision: "approved",
+            classification: o.classification, decidedBy: input.publishedBy, decidedByUser: input.viewer.userId,
+            revision: input.revision, resultSha256: file.result_sha256!, publicationId: o.publicationId, note: null,
+          });
+        }
         await db.query("RELEASE SAVEPOINT approve_file");
         outcomes.push({ fileNo, fileId, ok: true, summary });
       } catch (error) {
@@ -888,15 +1096,127 @@ export async function approveBatch(db: ShariahDbClient, input: {
         }
       }
     }
-    const remaining = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM shariah_research_batch_files WHERE batch_id = $1 AND approved_at IS NULL", [batch.batch_id]);
-    let status: "open" | "closed" = "open";
-    if (Number(remaining.rows[0]?.n ?? 1) === 0) {
-      await db.query("UPDATE shariah_research_batches SET status = 'closed' WHERE batch_id = $1", [batch.batch_id]);
-      status = "closed";
-    }
-    return { batchId: batch.batch_id, outcomes, status };
+    return { batchId: batch.batch_id, outcomes, status: await closeIfDecided(db, batch.batch_id) };
   });
+}
+
+// ── rejection: decline to publish a returned classification ────────────────
+
+export const MAX_REJECTION_NOTE = 1000;
+
+/**
+ * Records that an administrator declined to publish the returned
+ * classification for these assets. Nothing is published and no status
+ * changes: the asset keeps whatever decision it had (or stays not researched,
+ * which is REVIEW — BUY refused while Shariah Mode is on). The asset is no
+ * longer "out" for research, so it can be exported again in a new batch.
+ * Bound to the reviewed draft revision exactly like approval.
+ */
+export async function rejectBatchResults(db: ShariahDbClient, input: {
+  batchId: string; viewer: BatchViewer; decidedBy: string; revision: string;
+  assetIds: readonly string[]; note: string;
+}): Promise<{ batchId: string; rejected: Array<{ assetId: string; baseAsset: string; fileId: string }>; status: "open" | "closed" }> {
+  const note = input.note.trim();
+  if (note.length === 0) {
+    throw new ResearchBatchError("Say why you are rejecting these classifications. The note is kept in the decision history.", 400);
+  }
+  if (note.length > MAX_REJECTION_NOTE) {
+    throw new ResearchBatchError(`Keep the note to ${MAX_REJECTION_NOTE} characters or fewer.`, 400);
+  }
+  const ids = [...new Set(input.assetIds)];
+  if (ids.length === 0) throw new ResearchBatchError("Choose at least one classification to reject.", 400);
+  return inBatchTransaction(db, async () => {
+    const batch = await loadVisibleBatch(db, input.batchId, input.viewer, true);
+    if (batch.status !== "open") throw new ResearchBatchError(`Batch ${batch.batch_id} is closed.`, 409);
+    const rows = await readyDrafts(db, batch.batch_id);
+    const rejected = await rejectedAssetIds(db, batch.batch_id);
+    if (draftRevision(batch.batch_id, rows, rejected) !== input.revision) {
+      throw new ResearchBatchError("The results changed after review. Review the current drafts before rejecting.", 409);
+    }
+    const waiting = new Map<string, { file: FileRow; result: ParsedReviewResults["results"][number] }>();
+    for (const f of rows) {
+      for (const r of draftDocument(f.result_text!, fieldsOf(batch)).parsed.results) {
+        if (!rejected.has(r.assetId)) waiting.set(r.assetId, { file: f, result: r });
+      }
+    }
+    const unknown = ids.filter((id) => !waiting.has(id));
+    if (unknown.length > 0) {
+      throw new ResearchBatchError(
+        `Asset(s) ${unknown.join(", ")} are not waiting for approval in the reviewed results, so nothing was rejected.`, 409);
+    }
+    const out: Array<{ assetId: string; baseAsset: string; fileId: string }> = [];
+    for (const id of ids) {
+      const { file, result } = waiting.get(id)!;
+      await db.query(
+        "UPDATE shariah_research_batch_assets SET state = 'rejected' WHERE batch_id = $1 AND asset_id = $2",
+        [batch.batch_id, id]);
+      await recordDecision(db, {
+        batchId: batch.batch_id, fileNo: Number(file.file_no), assetId: id, baseAsset: result.baseAsset,
+        decision: "rejected", classification: result.classification, decidedBy: input.decidedBy,
+        decidedByUser: input.viewer.userId, revision: input.revision, resultSha256: file.result_sha256!,
+        publicationId: null, note,
+      });
+      out.push({ assetId: id, baseAsset: result.baseAsset, fileId: file.file_id });
+    }
+    return { batchId: batch.batch_id, rejected: out, status: await closeIfDecided(db, batch.batch_id) };
+  });
+}
+
+// ── the decision history ───────────────────────────────────────────────────
+
+export interface ResearchDecision {
+  decisionId: string;
+  batchId: string;
+  fileId: string;
+  assetId: string;
+  baseAsset: string;
+  decision: "approved" | "rejected";
+  classification: Classification;
+  decidedBy: string;
+  decidedAt: string;
+  revision: string;
+  resultSha256: string;
+  publicationId: string | null;
+  note: string | null;
+}
+
+/**
+ * Every approval and rejection, newest first (append-only table). Visible to
+ * administrators, and to a batch's creator for their own batches; the actor's
+ * identity is shown to administrators only (X-14), "Administrator" otherwise.
+ */
+export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, options: { batchId?: string | null } = {}):
+  Promise<ResearchDecision[]> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (!viewer.isAdmin) { params.push(viewer.userId); where.push(`b.created_by_user = $${params.length}`); }
+  if (options.batchId) {
+    if (!BATCH_ID_PATTERN.test(options.batchId)) return [];
+    params.push(options.batchId); where.push(`d.batch_id = $${params.length}`);
+  }
+  const { rows } = await db.query<{
+    decision_id: string; batch_id: string; file_no: number; asset_id: string; base_asset: string;
+    decision: "approved" | "rejected"; classification: Classification; decided_by: string; decided_at: unknown;
+    draft_revision: string; result_sha256: string; publication_id: string | null; note: string | null;
+  }>(
+    `SELECT d.* FROM shariah_research_decisions d JOIN shariah_research_batches b ON b.batch_id = d.batch_id
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY d.decided_at DESC, d.decision_id DESC LIMIT 500`, params);
+  return rows.map((r) => ({
+    decisionId: String(r.decision_id),
+    batchId: r.batch_id,
+    fileId: fileIdOf(r.batch_id, Number(r.file_no)),
+    assetId: String(r.asset_id),
+    baseAsset: r.base_asset,
+    decision: r.decision,
+    classification: r.classification,
+    decidedBy: viewer.isAdmin ? r.decided_by : "Administrator",
+    decidedAt: iso(r.decided_at),
+    revision: r.draft_revision,
+    resultSha256: r.result_sha256,
+    publicationId: r.publication_id === null ? null : String(r.publication_id),
+    note: r.note,
+  }));
 }
 
 /** Stop waiting for a batch: its unreturned assets become selectable as "Not yet exported" again. */
@@ -914,7 +1234,7 @@ export async function openAssignments(db: ShariahDbClient, viewer: BatchViewer):
   const { rows } = await db.query<{ base_asset: string; batch_id: string; file_no: number; state: string }>(
     `SELECT ba.base_asset, ba.batch_id, ba.file_no, ba.state
        FROM shariah_research_batch_assets ba JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
-      WHERE b.status = 'open' AND ba.state <> 'approved' ${where}
+      WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') ${where}
       ORDER BY b.created_at DESC`, viewer.isAdmin ? [] : [viewer.userId]);
   const out = new Map<string, { batchId: string; fileNo: number; state: string }>();
   for (const r of rows) if (!out.has(r.base_asset)) out.set(r.base_asset, { batchId: r.batch_id, fileNo: Number(r.file_no), state: r.state });

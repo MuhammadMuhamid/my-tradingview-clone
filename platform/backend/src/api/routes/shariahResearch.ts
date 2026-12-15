@@ -19,9 +19,10 @@ import {
 } from "../../shariah/catalog";
 import {
   ResearchBatchError, approveBatch, buildBatchZip, closeBatch, createResearchBatch, getBatchDetail,
-  getBatchDraft, getBatchFileText, importBatchResultFile, listBatches, openAssignments,
-  parseBaseAssetSelection, type BatchViewer, type ReviewPackContextLoader,
+  getBatchDraft, getBatchFileText, importBatchResultFile, listBatches, listDecisions, openAssignments,
+  parseBaseAssetSelection, rejectBatchResults, type BatchViewer, type ReviewPackContextLoader,
 } from "../../shariah/researchBatch";
+import { OPTIONAL_RESEARCH_FIELDS, REQUIRED_RESEARCH_FIELDS } from "../../shariah/researchFields";
 import { decisionAgeDays, isDueForReReview, type ShariahReviewPolicy } from "../../shariah/freshness";
 import type { BinanceSpotSymbolMeta } from "../../shariah/sync";
 import type { AllocationRequest } from "../../shariah/allocation";
@@ -109,6 +110,10 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       policyVersion: TS_SHARIAH_V1,
       venue: RESEARCH_VENUE,
       venues: researchVenueOptions(),
+      researchFields: {
+        required: REQUIRED_RESEARCH_FIELDS,
+        optional: OPTIONAL_RESEARCH_FIELDS.map((f) => ({ key: f.key, label: f.label })),
+      },
       lastRefreshedAt,
       assets,
     };
@@ -163,6 +168,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       const created = await withClient((client) => createResearchBatch(client, {
         viewer: viewerOf(req), createdBy: operator.identity, baseAssets, split,
         includeAlreadyOut: body.includeAlreadyOut === true, loadContext: deps.loadContext,
+        researchFields: Array.isArray(body.researchFields) ? body.researchFields as string[] : undefined,
       }));
       return reply.code(201).send(created);
     } catch (error) {
@@ -250,6 +256,37 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
         batchId, viewer: viewerOf(req), publishedBy: operator.identity, revision, fileNos, acknowledgedAssetIds: [...new Set(acks)],
       }));
     } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  /**
+   * Reject: decline to publish the returned classification for these assets.
+   * Administrator only, bound to the reviewed draft revision, a note is
+   * required; nothing is published and no status changes.
+   */
+  app.post("/api/shariah/research-batches/:batchId/reject", async (req, reply) => {
+    const operator = await deps.operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const { batchId } = req.params as { batchId: string };
+    const body = (req.body ?? {}) as { revision?: unknown; assetIds?: unknown; note?: unknown };
+    if (typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)) {
+      return reply.code(409).send({ error: "Review the current drafts before rejecting." });
+    }
+    if (!Array.isArray(body.assetIds) || !body.assetIds.every((v) => /^[0-9]+$/.test(String(v)))) {
+      return reply.code(400).send({ error: "assetIds must list the assets whose classification you reject." });
+    }
+    try {
+      return await withClient((client) => rejectBatchResults(client, {
+        batchId, viewer: viewerOf(req), decidedBy: operator.identity, revision: body.revision as string,
+        assetIds: (body.assetIds as unknown[]).map((v) => String(v)),
+        note: typeof body.note === "string" ? body.note : "",
+      }));
+    } catch (error) { return sendBatchError(reply, error); }
+  });
+
+  /** ⑤ The decision history: every approval and rejection, who and when. */
+  app.get("/api/shariah/research-decisions", async (req) => {
+    const { batchId } = (req.query ?? {}) as { batchId?: string };
+    return { decisions: await withClient((client) => listDecisions(client, viewerOf(req), { batchId: batchId ?? null })) };
   });
 
   app.post("/api/shariah/research-batches/:batchId/close", async (req, reply) => {

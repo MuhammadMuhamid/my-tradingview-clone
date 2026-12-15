@@ -20,7 +20,9 @@ import {
   aiResearchInstructions, buildBatchFile, orderForBatch, readMeFirst, returnTemplate, splitEnvelope,
   type BatchFileAsset,
 } from "../src/shariah/researchBatch";
-import { RESEARCH_VENUE, UNSUPPORTED_VENUE_REASON, researchVenueOptions, tradingUsdtListings } from "../src/shariah/catalog";
+import {
+  INSTRUMENT_CLASS_LABEL, INSTRUMENT_CLASS_REASON, RESEARCH_VENUE, researchVenueOptions, tradingUsdtListings,
+} from "../src/shariah/catalog";
 import { REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT } from "../src/shariah/reviewPack";
 import { parseReviewResults } from "../src/shariah/reviewImport";
 import { TS_SHARIAH_V1 } from "../src/shariah/policy";
@@ -222,17 +224,32 @@ test("the catalog keeps every trading USDT base asset, once, whatever is tracked
   assert.deepEqual(listings.map((l) => l.baseAsset), ["AAA", "BBB"]);
 });
 
-test("only Binance Spot USDT is selectable; other real venues are listed disabled with the reason", () => {
+test("only Binance Spot USDT is selectable; every other market is listed by kind of instrument with its own plain reason", () => {
   const venues = researchVenueOptions();
-  assert.deepEqual(venues[0], { id: RESEARCH_VENUE.id, label: "Binance — Spot, USDT pairs", supported: true, reason: null });
+  assert.deepEqual(venues[0], {
+    id: RESEARCH_VENUE.id, label: "Binance — Spot, USDT pairs", supported: true, reason: null,
+    instrumentClass: "crypto_spot", classLabel: INSTRUMENT_CLASS_LABEL.crypto_spot,
+  });
   const others = venues.slice(1);
   assert.ok(others.length > 0);
   for (const v of others) {
     assert.equal(v.supported, false);
-    assert.equal(v.reason, UNSUPPORTED_VENUE_REASON);
+    assert.equal(v.reason, INSTRUMENT_CLASS_REASON[v.instrumentClass]);
+    assert.equal(v.classLabel, INSTRUMENT_CLASS_LABEL[v.instrumentClass]);
   }
-  assert.ok(others.some((v) => v.label === "Kraken"));
   assert.equal(venues.filter((v) => v.supported).length, 1);
+  // Securities, crypto spot, derivatives and other instruments are told apart.
+  assert.equal(others.find((v) => v.label === "Kraken — Spot")?.instrumentClass, "crypto_spot");
+  assert.equal(others.find((v) => v.label === "Nasdaq")?.instrumentClass, "security");
+  assert.equal(others.find((v) => v.id === "binance-futures")?.instrumentClass, "crypto_derivative");
+  assert.equal(others.find((v) => v.label === "OANDA OTC FX")?.instrumentClass, "other");
+  // The crypto-spot reason says why a matching ticker is not enough.
+  assert.match(INSTRUMENT_CLASS_REASON.crypto_spot, /never a matching ticker/);
+  assert.match(INSTRUMENT_CLASS_REASON.crypto_spot, /selling is never blocked/);
+  // Grouped: spot first, then derivatives, securities, other.
+  const order = others.map((v) => v.instrumentClass);
+  assert.deepEqual(order, [...order].sort((a, b) =>
+    ["crypto_spot", "crypto_derivative", "security", "other"].indexOf(a) - ["crypto_spot", "crypto_derivative", "security", "other"].indexOf(b)));
 });
 
 // ── the gate in front of every new write ────────────────────────────────────
