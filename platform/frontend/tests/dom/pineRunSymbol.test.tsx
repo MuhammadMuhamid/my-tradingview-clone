@@ -148,3 +148,54 @@ test("EVERY run path reduces, not just the editor's button", async () => {
     "these call `/api/pine/run` without reducing the canonical id to the ticker "
     + "the route's contract requires, so every run answers 400 invalid symbol");
 });
+
+/** A compile answer whose one input names which request it belongs to. */
+const compiled = (label: string) => ({
+  ok: true, errors: [],
+  meta: { kind: "indicator", title: label, shortTitle: label, overlay: true, format: "inherit", precision: null,
+    warnings: [], inputs: [{ key: `len_${label}`, title: `${label} length`, type: "int", defval: 14 }] },
+});
+
+test("MCP R1: a busy check says so and retries; an older reply never overwrites a newer one", async () => {
+  let calls = 0;
+  let releaseOld: (() => void) | null = null;
+  server.routes.set("POST /api/pine/compile", async (body) => {
+    calls += 1;
+    const source = String((body as { source?: string }).source ?? "");
+    if (calls === 1) {
+      return new Response(JSON.stringify({ code: "pine_busy", error: "busy" }), { status: 503, headers: { "content-type": "application/json" } });
+    }
+    if (source.includes("// new")) return compiled("New");
+    if (source.includes("// old")) {
+      await new Promise<void>((resolve) => { releaseOld = resolve; });
+      return compiled("Old");
+    }
+    return compiled("First");
+  });
+  paneOnCanonicalId();
+  await mountChart();
+  await openPineEditor();
+
+  await new Promise((r) => setTimeout(r, 450));
+  await settle();
+  const console_ = () => screen.getByRole("button", { name: /Console/ }).textContent ?? "";
+  assert.match(console_(), /Checking is busy — retrying…/, "a refused check is named, not hidden under stale diagnostics");
+  assert.doesNotMatch(console_(), /no errors/);
+  await new Promise((r) => setTimeout(r, 1_100));
+  await settle(4);
+  assert.doesNotMatch(console_(), /retrying/);
+  assert.ok(screen.getByText("First length"), "the retry filled the console");
+
+  const editor = document.querySelector("textarea[data-owns-keys]") as HTMLTextAreaElement;
+  fireEvent.change(editor, { target: { value: `${editor.value}\n// old` } });
+  await new Promise((r) => setTimeout(r, 450));
+  await settle();
+  assert.ok(releaseOld, "the older check is in flight");
+  fireEvent.change(editor, { target: { value: `${editor.value}\n// new` } });
+  await new Promise((r) => setTimeout(r, 450));
+  await settle(4);
+  (releaseOld as unknown as () => void)();
+  await settle(4);
+  assert.ok(screen.getByText("New length"));
+  assert.equal(screen.queryByText("Old length"), null, "the superseded reply was dropped");
+});

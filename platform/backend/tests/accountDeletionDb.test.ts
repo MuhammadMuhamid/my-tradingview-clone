@@ -40,6 +40,8 @@ const ADMIN_PASSWORD = "owner password";
  */
 const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "admin_audit.actor": "n",
+  // MCP-01: an account's AI connections go with it.
+  "ai_tokens.user_id": "c",
   // P-81: the opt-in and per-recipient delivery marks are personal data; the
   // Bot events themselves carry no user and stay.
   "bot_execution_deliveries.user_id": "c",
@@ -187,6 +189,10 @@ test("account deletion", async (t) => {
     assert.equal(on.statusCode, 200, on.body);
     cookie = session(on)!;
     assert.ok(await grantsRepo.mintGrant(full.id, createHash("sha256").update("x".repeat(43)).digest("hex"), 300_000));
+    // MCP-01: an AI connection (the row only; only its hash is ever stored).
+    await query(`INSERT INTO ai_tokens (user_id, name, token_hash, scopes, session_version, expires_at)
+                 SELECT id, 'Claude Code', 'del-ai-hash', ARRAY['market:read'], session_version, now() + interval '1 day'
+                   FROM users WHERE id = $1`, [full.id]);
     // An audit row and a ledger row naming this account as actor/recorder (as if it had acted).
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.

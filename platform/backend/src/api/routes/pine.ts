@@ -10,14 +10,15 @@
  * worker thread (`../../pine/runInWorker`): its own heap, a hard wall clock
  * enforced by terminating the thread, and a fixed number of concurrent runs.
  */
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import * as scripts from "../../repositories/pineScripts";
 import * as candleRepo from "../../repositories/candles";
 import * as symbolRepo from "../../repositories/symbols";
 import { assertSymbol, ensureCandles, syncExchangeFilters } from "../../data/binanceRest";
 import { toBars, type Bars } from "../../engine/mtf";
-import { PineInterpreter } from "../../pine/interpreter";
-import { PineBusyError, runPineInWorker } from "../../pine/runInWorker";
+import {
+  PineBusyError, compilePineInWorker, runPineInWorker, type PineCompileResult,
+} from "../../pine/runInWorker";
 import type { BrokerOptions } from "../../engine/broker";
 import {
   DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
@@ -29,6 +30,7 @@ import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission"
 import { completedAtOrBefore } from "../../pine/horizon";
 import { paramsProblem, runSettingsProblem } from "../backtestRequest";
 import { isAdmin, userIdOf } from "../../security/requestUser";
+import { authorizeMutation } from "../../security/aiTokens";
 
 /** Bars of history loaded before the requested start so indicators settle. */
 const WARMUP_BARS = 1500;
@@ -50,6 +52,55 @@ const EDITOR_TIME_BUDGET_MS = Number(process.env.PINE_EDITOR_TIME_BUDGET_MS ?? 4
 /** UUID check so a malformed id 404s instead of erroring inside Postgres. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function scriptBase(value: unknown): scripts.ScriptBase | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object") return undefined;
+  const { scriptId, revision } = value as Record<string, unknown>;
+  if (typeof scriptId !== "string" || !UUID_RE.test(scriptId)
+      || typeof revision !== "string" || !/^[1-9][0-9]{0,18}$/.test(revision)
+      || (revision.length === 19 && revision > "9223372036854775807")) return undefined;
+  return { scriptId, revision };
+}
+
+const TOO_LARGE = `script is too large (at most ${MAX_SOURCE_BYTES.toLocaleString("en-US")} characters)`;
+
+/**
+ * The declaration pass, on the compile worker pool rather than this thread.
+ * It executes the script's first bar, so it is untrusted work like a run: a
+ * script that allocated hard here used to hold the API thread for seconds and
+ * could take the whole process down with it (MCP review F1). The pool is its
+ * own, never the run pool (R1). A caller that disconnects frees its place.
+ * Null when the reply has already been sent: 503 (queue full) or 499 (gone).
+ */
+async function compileOffThread(
+  reply: FastifyReply, source: string, params?: Record<string, number | string | boolean>,
+): Promise<PineCompileResult | null> {
+  const gone = new AbortController();
+  const onClose = (): void => { if (!reply.raw.writableFinished) gone.abort(); };
+  reply.raw.once("close", onClose);
+  try {
+    const compiled = await compilePineInWorker(source, params, gone.signal);
+    if (!compiled) reply.code(499).send({ error: "the check was cancelled by the client" });
+    return compiled;
+  } catch (err) {
+    if (err instanceof PineBusyError) {
+      reply.header("retry-after", "1").code(503).send({ code: "pine_busy", error: err.message });
+      return null;
+    }
+    throw err;
+  } finally {
+    reply.raw.off("close", onClose);
+  }
+}
+
+/**
+ * Editor checks in flight per account (R1). The editor cancels the check it
+ * superseded, so it holds one, rarely two; a caller that does not (a token
+ * spamming `/compile`) cannot take more than this share of the compile lane.
+ */
+const MAX_COMPILES_PER_ACCOUNT = 2;
+const compilesInFlight = new Map<string, number>();
+
 export async function pineRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/pine", async (req) => scripts.listScripts(userIdOf(req)));
 
@@ -62,33 +113,45 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/api/pine", async (req, reply) => {
-    const body = req.body as { name?: string; source?: string };
-    if (!body?.name?.trim() || typeof body.source !== "string") {
+    const body = req.body as { name?: string; source?: string; base?: unknown };
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    if (!name || typeof body.source !== "string") {
       return reply.code(400).send({ error: "name and source are required" });
     }
     if (body.source.length > MAX_SOURCE_BYTES) {
-      return reply.code(400).send({ error: "script is too large" });
+      return reply.code(400).send({ error: TOO_LARGE });
     }
-    const { meta } = PineInterpreter.compile(body.source);
-    return reply.code(201).send(
-      await scripts.upsertScript(userIdOf(req), {
-        name: body.name.trim(),
-        source: body.source,
-        kind: meta.kind,
-      })
-    );
+    // Browser saves retain their upsert contract. Bearer saves must opt into
+    // an explicit precondition before compilation or entering a transaction.
+    const base = req.aiToken ? scriptBase(body.base) : null;
+    if (base === undefined) {
+      return reply.code(400).send({ error: "A script save needs base: null for a new script, or its script ID and revision." });
+    }
+    const compiled = await compileOffThread(reply, body.source);
+    if (!compiled) return reply;
+    const { meta } = compiled;
+    const input = { name, source: body.source, kind: meta.kind };
+    const userId = userIdOf(req);
+    if (!req.aiToken) return reply.code(201).send(await scripts.upsertScript(userId, input));
+    const result = await authorizeMutation(req, reply, (sql) => scripts.saveScriptAtRevision(sql, userId, input, base));
+    if ("denied" in result) return result.denied;
+    if (!result.value) return reply.code(409).send({ error: "The script changed or the private name is no longer available." });
+    return reply.code(201).send(result.value);
   });
 
   app.patch("/api/pine/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!UUID_RE.test(id)) return reply.code(404).send({ error: "script not found" });
     const body = req.body as { name?: string; source?: string };
-    if (body.source !== undefined && body.source.length > MAX_SOURCE_BYTES) {
-      return reply.code(400).send({ error: "script is too large" });
+    if (body.source !== undefined && (typeof body.source !== "string" || body.source.length > MAX_SOURCE_BYTES)) {
+      return reply.code(400).send({ error: TOO_LARGE });
     }
-    const kind = body.source !== undefined
-      ? PineInterpreter.compile(body.source).meta.kind
-      : undefined;
+    let kind: "indicator" | "strategy" | undefined;
+    if (body.source !== undefined) {
+      const compiled = await compileOffThread(reply, body.source);
+      if (!compiled) return reply;
+      kind = compiled.meta.kind;
+    }
     const row = await scripts.updateScript(userIdOf(req), id, {
       name: body.name?.trim(),
       source: body.source,
@@ -115,10 +178,26 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     if (typeof source !== "string") {
       return reply.code(400).send({ error: "source is required" });
     }
+    if (source.length > MAX_SOURCE_BYTES) return reply.code(400).send({ error: TOO_LARGE });
     // Params matter to the declaration pass: `meta.securityTimeframes` can
     // depend on an input, so the editor should report the feeds for the
     // settings actually in force.
-    const { meta, errors } = PineInterpreter.compile(source, params);
+    const account = userIdOf(req);
+    const held = compilesInFlight.get(account) ?? 0;
+    if (held >= MAX_COMPILES_PER_ACCOUNT) {
+      return reply.header("retry-after", "1").code(429).send({ code: "pine_busy",
+        error: "This account is already checking scripts; try again in a moment." });
+    }
+    compilesInFlight.set(account, held + 1);
+    let compiled: PineCompileResult | null;
+    try {
+      compiled = await compileOffThread(reply, source, params);
+    } finally {
+      const left = (compilesInFlight.get(account) ?? 1) - 1;
+      if (left > 0) compilesInFlight.set(account, left); else compilesInFlight.delete(account);
+    }
+    if (!compiled) return reply;
+    const { meta, errors } = compiled;
     return { ok: errors.length === 0, meta, errors };
   });
 
@@ -153,6 +232,7 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     if (typeof source !== "string") {
       return reply.code(400).send({ error: "source or scriptId is required" });
     }
+    if (source.length > MAX_SOURCE_BYTES) return reply.code(400).send({ error: TOO_LARGE });
     const timeframe = body.timeframe ?? "";
     let symbol: string;
     try {
@@ -205,7 +285,8 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Compile first so syntax errors never trigger a data fetch.
-    const compiled = PineInterpreter.compile(source, body.params);
+    const compiled = await compileOffThread(reply, source, body.params);
+    if (!compiled) return reply;
     if (compiled.errors.length > 0) {
       return { ok: false, errors: compiled.errors, meta: compiled.meta };
     }

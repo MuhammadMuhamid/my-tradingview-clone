@@ -122,3 +122,14 @@ export const stepUpLimiter = new FixedWindowLimiter(5, 5 * 60_000);
 
 /** Verification emails per account: each one costs money and lands in someone's inbox. */
 export const verificationEmailLimiter = new FixedWindowLimiter(3, 10 * 60_000);
+
+/**
+ * Unrecognised AI connection tokens per client address (MCP review F2). Each
+ * well-formed guess costs a database round trip, unlike a forged session
+ * cookie, which fails its HMAC first. Guessing a 256-bit token is hopeless;
+ * past the limit a failed lookup answers 429 so a guesser backs off. A
+ * working key is never refused by it (R2). Its own bucket, so a forgotten
+ * revoked token retrying from a laptop never locks that address out of
+ * signing in.
+ */
+export const bearerFailureLimiter = new FixedWindowLimiter(20, 60_000);

@@ -12,6 +12,9 @@ export interface PineScriptRow {
   kind: "indicator" | "strategy";
   createdAt: string;
   updatedAt: string;
+  /** Opaque decimal string: never round a PostgreSQL bigint through JS. */
+  revision: string;
+  owned: boolean;
   /**
    * Who put this script here.
    *
@@ -39,6 +42,8 @@ interface DbPineScript {
   kind: "indicator" | "strategy";
   created_at: Date;
   updated_at: Date;
+  user_id: string | null;
+  revision_text: string;
   origin?: "user" | "builtin";
   builtin_version?: string | null;
   builtin_hash?: string | null;
@@ -52,6 +57,8 @@ function toRow(r: DbPineScript): PineScriptRow {
     kind: r.kind,
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
+    revision: r.revision_text,
+    owned: r.user_id !== null,
     // A row read before migration 030 has no ownership columns at all. `user`
     // is the safe default: it means the seed will not touch the script.
     origin: r.origin ?? "user",
@@ -59,6 +66,8 @@ function toRow(r: DbPineScript): PineScriptRow {
     builtinHash: r.builtin_hash ?? null,
   };
 }
+
+const SCRIPT_COLUMNS = "*, revision::text AS revision_text";
 
 /**
  * A user's scripts, and the shared library.
@@ -69,7 +78,7 @@ function toRow(r: DbPineScript): PineScriptRow {
  */
 export async function listScripts(userId: string): Promise<PineScriptRow[]> {
   const { rows } = await query<DbPineScript>(
-    "SELECT * FROM pine_scripts WHERE user_id = $1 OR user_id IS NULL ORDER BY updated_at DESC",
+    `SELECT ${SCRIPT_COLUMNS} FROM pine_scripts WHERE user_id = $1 OR user_id IS NULL ORDER BY updated_at DESC`,
     [userId]
   );
   return rows.map(toRow);
@@ -78,14 +87,14 @@ export async function listScripts(userId: string): Promise<PineScriptRow[]> {
 /** The shared library only, for the seed. */
 export async function listBuiltinScripts(): Promise<PineScriptRow[]> {
   const { rows } = await query<DbPineScript>(
-    "SELECT * FROM pine_scripts WHERE user_id IS NULL ORDER BY updated_at DESC"
+    `SELECT ${SCRIPT_COLUMNS} FROM pine_scripts WHERE user_id IS NULL ORDER BY updated_at DESC`
   );
   return rows.map(toRow);
 }
 
 export async function getScript(userId: string, id: string): Promise<PineScriptRow | null> {
   const { rows } = await query<DbPineScript>(
-    "SELECT * FROM pine_scripts WHERE id = $1 AND (user_id = $2 OR user_id IS NULL)",
+    `SELECT ${SCRIPT_COLUMNS} FROM pine_scripts WHERE id = $1 AND (user_id = $2 OR user_id IS NULL)`,
     [id, userId]
   );
   return rows[0] ? toRow(rows[0]) : null;
@@ -101,11 +110,32 @@ export async function upsertScript(userId: string, input: {
     `INSERT INTO pine_scripts (user_id, name, source, kind)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (user_id, lower(name)) WHERE user_id IS NOT NULL DO UPDATE
-       SET source = EXCLUDED.source, kind = EXCLUDED.kind, updated_at = now()
-     RETURNING *`,
+       SET source = EXCLUDED.source, kind = EXCLUDED.kind, updated_at = now(),
+           revision = pine_scripts.revision + 1
+     RETURNING ${SCRIPT_COLUMNS}`,
     [userId, input.name, input.source, input.kind]
   );
   return toRow(rows[0]!);
+}
+
+export type ScriptBase = { scriptId: string; revision: string } | null;
+
+/** null expects an unused private name; an edit expects the same owned row and revision. */
+export async function saveScriptAtRevision(
+  sql: typeof query, userId: string,
+  input: { name: string; source: string; kind: PineScriptRow["kind"] }, base: ScriptBase,
+): Promise<PineScriptRow | null> {
+  const { name, source, kind } = input;
+  const { rows } = base === null
+    ? await sql<DbPineScript>(
+      `INSERT INTO pine_scripts (user_id, name, source, kind) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (user_id, lower(name)) WHERE user_id IS NOT NULL DO NOTHING
+       RETURNING ${SCRIPT_COLUMNS}`, [userId, name, source, kind])
+    : await sql<DbPineScript>(
+      `UPDATE pine_scripts SET source = $4, kind = $5, updated_at = now(), revision = revision + 1
+       WHERE user_id = $1 AND id = $2 AND revision = $3 AND lower(name) = lower($6)
+       RETURNING ${SCRIPT_COLUMNS}`, [userId, base.scriptId, base.revision, source, kind, name]);
+  return rows[0] ? toRow(rows[0]) : null;
 }
 
 /**
@@ -135,8 +165,9 @@ export async function upsertBuiltinScript(input: {
            origin = 'builtin',
            builtin_version = EXCLUDED.builtin_version,
            builtin_hash = EXCLUDED.builtin_hash,
-           updated_at = now()
-     RETURNING *`,
+           updated_at = now(),
+           revision = pine_scripts.revision + 1
+     RETURNING ${SCRIPT_COLUMNS}`,
     [input.name, input.source, input.kind, input.builtinVersion, input.builtinHash]
   );
   return toRow(rows[0]!);
@@ -161,8 +192,8 @@ export async function updateScript(
   if (sets.length === 0) return getScript(userId, id);
 
   const { rows } = await query<DbPineScript>(
-    `UPDATE pine_scripts SET ${sets.join(", ")}, updated_at = now()
-     WHERE id = $1 AND (user_id = $2 OR ($3::boolean AND user_id IS NULL)) RETURNING *`,
+    `UPDATE pine_scripts SET ${sets.join(", ")}, updated_at = now(), revision = revision + 1
+     WHERE id = $1 AND (user_id = $2 OR ($3::boolean AND user_id IS NULL)) RETURNING ${SCRIPT_COLUMNS}`,
     params
   );
   return rows[0] ? toRow(rows[0]) : null;

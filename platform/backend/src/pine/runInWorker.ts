@@ -16,20 +16,31 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { BrokerOptions } from "../engine/broker";
 import type { Bars } from "../engine/mtf";
-import type { PineWorkerRequest, PineWorkerResponse } from "./runner.worker";
+import type { PineError, PineMeta } from "./interpreter";
+import type { PineCompileWorkerRequest, PineWorkerRequest, PineWorkerResponse } from "./runner.worker";
 
 /** Simultaneous Pine runs. Two keeps a spare core for the API itself. */
 const MAX_CONCURRENT = Math.max(1, Number(process.env.PINE_MAX_CONCURRENT_RUNS ?? 2));
 /** Runs allowed to wait. Beyond this the caller is told to try again. */
 const MAX_QUEUED = Math.max(0, Number(process.env.PINE_MAX_QUEUED_RUNS ?? 8));
+/**
+ * Script checks (the declaration pass) have their OWN workers and queue, so an
+ * editor's diagnostics and a Save never wait behind another user's 45-second
+ * chart run or backtest (MCP review R1). A check is bounded at about two
+ * seconds, so a small lane drains fast.
+ */
+const MAX_CONCURRENT_COMPILES = Math.max(1, Number(process.env.PINE_MAX_CONCURRENT_COMPILES ?? 2));
+const MAX_QUEUED_COMPILES = Math.max(0, Number(process.env.PINE_MAX_QUEUED_COMPILES ?? 8));
 /** Heap ceiling for one run. A script that exceeds it kills only its thread. */
 const MAX_HEAP_MB = Math.max(64, Number(process.env.PINE_WORKER_HEAP_MB ?? 512));
 /** Grace after the interpreter's own deadline before the thread is terminated. */
 const TERMINATE_GRACE_MS = 2_000;
+/** The declaration pass's own cooperative deadline (`PineInterpreter.collectMeta`). */
+const COMPILE_BUDGET_MS = 2_000;
 
 export class PineBusyError extends Error {
-  constructor() {
-    super("too many Pine runs are already queued; try again in a moment");
+  constructor(message = "too many Pine runs are already queued; try again in a moment") {
+    super(message);
   }
 }
 
@@ -53,48 +64,62 @@ export type PineRunOutcome =
   /** The caller went away first; nobody is waiting for an answer (W2D-01). */
   | { kind: "aborted" };
 
-let running = 0;
-const waiting: (() => void)[] = [];
+/** A fixed number of worker slots and a bounded queue of callers waiting for one. */
+class WorkerPool {
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
 
-/**
- * A slot in the pool, or `false` if `signal` fired while waiting for one.
- *
- * W2D-01: a chart switches interval or symbol and starts a fresh run of every
- * applied study, and the browser now cancels the run it superseded. Before
- * this, a cancelled request still held its place in the queue and then a
- * worker: five quick switches put five full runs ahead of the one the chart
- * was waiting for, which then outlived the Next proxy's 30-second ceiling and
- * came back as a 500. A waiter whose caller has gone leaves the queue without
- * ever taking a slot.
- */
-async function acquire(signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return false;
-  if (running < MAX_CONCURRENT) {
-    running += 1;
-    return true;
+  constructor(readonly max: number, private readonly maxQueued: number, private readonly busyMessage: string) {}
+
+  /**
+   * A slot in the pool, or `false` if `signal` fired while waiting for one.
+   *
+   * W2D-01: a chart switches interval or symbol and starts a fresh run of every
+   * applied study, and the browser now cancels the run it superseded. Before
+   * this, a cancelled request still held its place in the queue and then a
+   * worker: five quick switches put five full runs ahead of the one the chart
+   * was waiting for, which then outlived the Next proxy's 30-second ceiling and
+   * came back as a 500. A waiter whose caller has gone leaves the queue without
+   * ever taking a slot.
+   */
+  async acquire(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
+    if (this.running < this.max) {
+      this.running += 1;
+      return true;
+    }
+    if (this.waiting.length >= this.maxQueued) throw new PineBusyError(this.busyMessage);
+    const admitted = await new Promise<boolean>((resolve) => {
+      const admit = (): void => {
+        signal?.removeEventListener("abort", leave);
+        resolve(true);
+      };
+      const leave = (): void => {
+        const at = this.waiting.indexOf(admit);
+        if (at >= 0) this.waiting.splice(at, 1);
+        resolve(false);
+      };
+      this.waiting.push(admit);
+      signal?.addEventListener("abort", leave, { once: true });
+    });
+    if (admitted) this.running += 1;
+    return admitted;
   }
-  if (waiting.length >= MAX_QUEUED) throw new PineBusyError();
-  const admitted = await new Promise<boolean>((resolve) => {
-    const admit = (): void => {
-      signal?.removeEventListener("abort", leave);
-      resolve(true);
-    };
-    const leave = (): void => {
-      const at = waiting.indexOf(admit);
-      if (at >= 0) waiting.splice(at, 1);
-      resolve(false);
-    };
-    waiting.push(admit);
-    signal?.addEventListener("abort", leave, { once: true });
-  });
-  if (admitted) running += 1;
-  return admitted;
+
+  release(): void {
+    this.running -= 1;
+    this.waiting.shift()?.();
+  }
+
+  state(): { running: number; queued: number; max: number } {
+    return { running: this.running, queued: this.waiting.length, max: this.max };
+  }
 }
 
-function release(): void {
-  running -= 1;
-  waiting.shift()?.();
-}
+const runPool = new WorkerPool(MAX_CONCURRENT, MAX_QUEUED,
+  "too many Pine runs are already queued; try again in a moment");
+const compilePool = new WorkerPool(MAX_CONCURRENT_COMPILES, MAX_QUEUED_COMPILES,
+  "too many script checks are waiting; try again in a moment");
 
 /** Extensions that mean this module is running from TypeScript source. */
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
@@ -150,6 +175,10 @@ function crashOutcome(err: Error, entry: string): PineRunOutcome {
       `entry=${entry} code=${label} message=${err.message}`,
     err.stack
   );
+  // The thread's own heap ceiling: the script's fault, and only its thread died.
+  if (code === "ERR_WORKER_OUT_OF_MEMORY") {
+    return { kind: "crash", message: "the script exhausted its memory limit" };
+  }
   if (code !== undefined && STARTUP_ERROR_CODES.has(code)) {
     return {
       kind: "crash",
@@ -174,10 +203,54 @@ export async function runPineInWorker(
    */
   signal?: AbortSignal,
 ): Promise<PineRunOutcome> {
-  if (!(await acquire(signal))) return { kind: "aborted" };
+  const outcome = await inWorker(req, req.timeBudgetMs, signal, runPool);
+  // A run request is never answered with a compile result.
+  return outcome.kind === "compiled" ? { kind: "crash", message: "the Pine execution worker failed" } : outcome;
+}
+
+export interface PineCompileResult { meta: PineMeta; errors: PineError[] }
+
+const EMPTY_META: PineMeta = {
+  kind: "indicator", title: "", shortTitle: "", overlay: false,
+  format: "inherit", precision: null, inputs: [], warnings: [], securityTimeframes: [],
+};
+
+/**
+ * `PineInterpreter.compile` on a worker of its own pool: the same heap ceiling
+ * and wall clock as a run, so a script whose declaration pass allocates or
+ * loops hard costs only its own thread (MCP review F1), and a separate queue,
+ * so it never waits behind runs (R1). A failure of the thread is reported as a
+ * script error the editor can show. Null when `signal` fired first (nobody is
+ * waiting). Throws `PineBusyError` when the compile queue is full.
+ */
+export async function compilePineInWorker(
+  source: string,
+  params?: Record<string, number | string | boolean>,
+  signal?: AbortSignal,
+): Promise<PineCompileResult | null> {
+  const payload: PineCompileWorkerRequest = { mode: "compile", source, ...(params ? { params } : {}) };
+  const outcome = await inWorker(payload, COMPILE_BUDGET_MS, signal, compilePool);
+  if (outcome.kind === "compiled") return { meta: outcome.meta, errors: outcome.errors };
+  if (outcome.kind === "aborted") return null;
+  const message = outcome.kind === "timeout"
+    ? `checking the script took longer than ${Math.round(outcome.budgetMs / 1000)}s and was stopped`
+    : outcome.kind === "crash" ? outcome.message
+      : outcome.kind === "script-error" ? outcome.errors[0]?.message ?? "the script could not be checked"
+        : "the script could not be checked";
+  return { meta: { ...EMPTY_META, inputs: [], warnings: [], securityTimeframes: [] }, errors: [{ line: 1, col: 1, message }] };
+}
+
+type WorkerOutcome = PineRunOutcome | Extract<PineWorkerResponse, { kind: "compiled" }>;
+
+async function inWorker(
+  payload: PineWorkerRequest | PineCompileWorkerRequest,
+  budgetMs: number,
+  signal: AbortSignal | undefined,
+  pool: WorkerPool,
+): Promise<WorkerOutcome> {
+  if (!(await pool.acquire(signal))) return { kind: "aborted" };
   try {
-    return await new Promise<PineRunOutcome>((resolve) => {
-      const payload: PineWorkerRequest = req;
+    return await new Promise<WorkerOutcome>((resolve) => {
       const entry = pineWorkerEntry();
       const worker = new Worker(entry, {
         workerData: payload,
@@ -186,7 +259,7 @@ export async function runPineInWorker(
       let settled = false;
       let failed = false;
       const onAbort = (): void => finish({ kind: "aborted" });
-      const finish = (outcome: PineRunOutcome): void => {
+      const finish = (outcome: WorkerOutcome): void => {
         if (settled) return;
         settled = true;
         clearTimeout(killer);
@@ -195,8 +268,8 @@ export async function runPineInWorker(
         resolve(outcome);
       };
       const killer = setTimeout(
-        () => finish({ kind: "timeout", budgetMs: req.timeBudgetMs }),
-        req.timeBudgetMs + TERMINATE_GRACE_MS
+        () => finish({ kind: "timeout", budgetMs }),
+        budgetMs + TERMINATE_GRACE_MS
       );
       // Do not hold the process open for a run nobody is waiting on.
       killer.unref?.();
@@ -213,15 +286,20 @@ export async function runPineInWorker(
         // reported an error exits here too, and has been answered already.
         if (failed) finish({ kind: "crash", message: "the Pine execution worker failed" });
         else if (code === 1) finish({ kind: "crash", message: "the script exhausted its memory limit" });
-        else finish({ kind: "timeout", budgetMs: req.timeBudgetMs });
+        else finish({ kind: "timeout", budgetMs });
       });
     });
   } finally {
-    release();
+    pool.release();
   }
 }
 
-/** Test seam: current pool occupancy. */
+/** Test seam: current run-pool occupancy. */
 export function poolState(): { running: number; queued: number; max: number } {
-  return { running, queued: waiting.length, max: MAX_CONCURRENT };
+  return runPool.state();
+}
+
+/** Test seam: current compile-pool occupancy. */
+export function compilePoolState(): { running: number; queued: number; max: number } {
+  return compilePool.state();
 }

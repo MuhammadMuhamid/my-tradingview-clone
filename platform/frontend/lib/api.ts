@@ -2095,9 +2095,9 @@ export const api = {
   updatePineScript: (id: string, body: { name?: string; source?: string }) =>
     req<PineScript>(`/api/pine/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deletePineScript: (id: string) => req<void>(`/api/pine/${id}`, { method: "DELETE" }),
-  compilePine: (source: string) =>
+  compilePine: (source: string, signal?: AbortSignal) =>
     req<{ ok: boolean; meta: PineMeta; errors: PineCompileError[] }>(
-      "/api/pine/compile", { method: "POST", body: JSON.stringify({ source }) }
+      "/api/pine/compile", { method: "POST", body: JSON.stringify({ source }), signal }
     ),
   runPine: (body: {
     source: string; symbol: string; timeframe: Resolution;
@@ -2295,4 +2295,35 @@ export const automationApi = {
   activate: (id: string, acknowledgedRevision: string, credential?: BotCredential) =>
     req<Deployment>(`/api/deployments/${id}/activate`,
       { method: "POST", body: JSON.stringify({ acknowledgedRevision, ...(credential ? { credential } : {}) }) }),
+// ── AI connections (MCP-01): Profile → Connected applications ─────────────
+
+/** One AI connection. The token itself is never listed; it is shown once, at creation. */
+export interface AiConnection {
+  id: string;
+  name: string;
+  scopes: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string;
+  /** `ended`: signed out everywhere, password or role changed since it was made. */
+  status: "active" | "expired" | "ended";
+}
+
+export interface AiConnectionCreated {
+  connection: AiConnection;
+  /** Shown once. Never stored by the browser. */
+  token: string;
+  /** For the connection commands: the local API, and the backend folder when it runs from a checkout. */
+  connect: { url: string; backendDir: string | null };
+}
+
+export const aiConnectionsApi = {
+  list: () => req<{ connections: AiConnection[] }>("/api/auth/ai-connections"),
+  create: (name: string, access: "look" | "edit", credential?: BotCredential) =>
+    req<AiConnectionCreated>("/api/auth/ai-connections",
+      { method: "POST", body: JSON.stringify({ name, access, ...(credential ? { credential } : {}) }) }),
+  rename: (id: string, name: string) =>
+    req<{ ok: true }>(`/api/auth/ai-connections/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  revoke: (id: string) =>
+    req<{ ok: true }>(`/api/auth/ai-connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

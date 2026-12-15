@@ -10,8 +10,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Worker } from "node:worker_threads";
+import Fastify from "fastify";
+import { pineRoutes } from "../src/api/routes/pine";
 import type { Bars } from "../src/engine/mtf";
-import { PineBusyError, pineWorkerEntry, poolState, runPineInWorker } from "../src/pine/runInWorker";
+import { PineInterpreter } from "../src/pine/interpreter";
+import {
+  PineBusyError, compilePineInWorker, compilePoolState, pineWorkerEntry, poolState, runPineInWorker,
+} from "../src/pine/runInWorker";
 
 function makeBars(n: number): Bars {
   const time: number[] = [], open: number[] = [], high: number[] = [],
@@ -277,4 +282,128 @@ test("the worker entry starts without inheriting this thread's TypeScript loader
     worker.on("exit", () => resolve({ kind: "crash", message: "exited without answering" }));
   });
   assert.equal(outcome.kind, "ok", outcome.message ?? "");
+});
+
+// ── MCP review F1: compile is untrusted work too ─────────────────────────────
+
+/** The reviewer's shape: a loop of concats that used to skip the element cap. */
+const CONCAT_ATTACK = `//@version=5
+indicator("x")
+big = array.new_float(0)
+for i = 0 to 100000
+    array.concat(big, array.new_float(100000, 1.0))
+plot(close)`;
+
+test("MCP F1: every array/matrix growth path is capped, so the concat loop ends with a clear error", () => {
+  const started = Date.now();
+  const attack = PineInterpreter.compile(CONCAT_ATTACK);
+  assert.ok(Date.now() - started < 1_500, `took ${Date.now() - started}ms`);
+  assert.match(attack.errors[0]?.message ?? "", /array\.concat: .*1,000,000 element limit/);
+  for (const [grow, fn] of [
+    ["array.unshift(a, 1.0)", "array.unshift"],
+    ["array.insert(a, 0, 1.0)", "array.insert"],
+    ["array.push(a, 1.0)", "array.push"],
+    ["array.concat(a, array.new_float(1))", "array.concat"],
+  ] as const) {
+    const { errors } = PineInterpreter.compile(`//@version=5\nindicator("x")\na = array.new_float(1000000)\n${grow}\nplot(close)`);
+    assert.match(errors[0]?.message ?? "", new RegExp(`${fn.replace(".", "\\.")}: .*element limit`), grow);
+  }
+  for (const grow of ["matrix.add_row(m)", "matrix.add_col(m)"]) {
+    const { errors } = PineInterpreter.compile(`//@version=5\nindicator("x")\nm = matrix.new<float>(1000, 1000)\n${grow}\nplot(close)`);
+    assert.match(errors[0]?.message ?? "", /element limit/, grow);
+  }
+});
+
+test("MCP F1: POST /api/pine/compile runs off this thread, bounded, and refuses oversized source", async () => {
+  const app = Fastify({ logger: false });
+  await pineRoutes(app);
+  try {
+    const heapBefore = process.memoryUsage().heapUsed;
+    const gaps: number[] = [];
+    let last = Date.now();
+    const ticker = setInterval(() => { const now = Date.now(); gaps.push(now - last); last = now; }, 20);
+    const started = Date.now();
+    const res = await app.inject({ method: "POST", url: "/api/pine/compile", payload: { source: CONCAT_ATTACK } });
+    clearInterval(ticker);
+    assert.equal(res.statusCode, 200, res.body);
+    const body = res.json() as { ok: boolean; errors: { message: string }[] };
+    assert.equal(body.ok, false);
+    assert.match(body.errors[0]!.message, /element limit/);
+    assert.ok(Date.now() - started < 10_000, `compile took ${Date.now() - started}ms`);
+    assert.ok(Math.max(0, ...gaps) < 1_000, `event loop stalled for ${Math.max(...gaps)}ms`);
+    assert.ok(process.memoryUsage().heapUsed - heapBefore < 100 * 1024 * 1024, "the API heap did not take the allocation");
+
+    const huge = await app.inject({ method: "POST", url: "/api/pine/compile",
+      payload: { source: `//@version=5\nindicator("x")\n${"//".padEnd(200_001, "x")}` } });
+    assert.equal(huge.statusCode, 400);
+    assert.match((huge.json() as { error: string }).error, /too large/);
+
+    const fine = await app.inject({ method: "POST", url: "/api/pine/compile",
+      payload: { source: `//@version=5\nindicator("Fine", overlay=true)\nlen = input.int(14, "Length")\nplot(ta.sma(close, len))` } });
+    const ok = fine.json() as { ok: boolean; meta: { title: string; overlay: boolean; inputs: unknown[] } };
+    assert.deepEqual([ok.ok, ok.meta.title, ok.meta.overlay, ok.meta.inputs.length], [true, "Fine", true, 1]);
+  } finally {
+    await app.close();
+  }
+  assert.equal(poolState().running, 0);
+});
+
+test("MCP F1: a compile that exhausts its worker's heap costs only that thread", async () => {
+  // Each line is under the per-array cap; together they outgrow the worker's
+  // heap ceiling. Before, this ran on the API thread and took the process down.
+  const lines = Array.from({ length: 160 }, (_, i) => `a${i} = array.new_float(1000000, ${i}.5)`).join("\n");
+  const started = Date.now();
+  const out = (await compilePineInWorker(`//@version=5\nindicator("x")\n${lines}\nplot(close)`))!;
+  assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started}ms`);
+  assert.equal(out.errors.length, 1);
+  assert.match(out.errors[0]!.message, /the script exhausted its memory limit/);
+  assert.equal(poolState().running, 0);
+});
+
+// ── MCP review R1: checks have their own lane ────────────────────────────────
+
+const SPIN = `//@version=5
+indicator("spin")
+x = 0.0
+for i = 0 to 100000000
+    x := x + 1
+plot(x)`;
+
+test("MCP R1: a compile is not queued behind long runs that fill the run pool", async () => {
+  const caller = new AbortController();
+  const max = poolState().max;
+  const runs = Array.from({ length: max + 1 }, () => runPineInWorker(request(SPIN, 20_000), caller.signal));
+  try {
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(poolState().running, max, "every run worker is busy");
+    assert.equal(poolState().queued, 1);
+    const started = Date.now();
+    const out = await compilePineInWorker(`//@version=5\nindicator("quick")\nplot(close)`);
+    assert.ok(Date.now() - started < 3_000, `compile waited ${Date.now() - started}ms behind runs`);
+    assert.deepEqual([out?.errors.length, out?.meta.title], [0, "quick"]);
+    assert.equal(poolState().running, max, "the runs were still holding every run worker throughout");
+  } finally {
+    caller.abort();
+    await Promise.all(runs);
+  }
+  assert.deepEqual([poolState().running, compilePoolState().running], [0, 0]);
+});
+
+test("MCP R1: one account holds at most two checks; a cancelled check leaves the lane", async () => {
+  const app = Fastify({ logger: false });
+  await pineRoutes(app);
+  try {
+    const payload = { source: `//@version=5\nindicator("x")\nplot(close)` };
+    const three = await Promise.all([0, 1, 2].map(() => app.inject({ method: "POST", url: "/api/pine/compile", payload })));
+    assert.deepEqual(three.map((r) => r.statusCode).sort(), [200, 200, 429]);
+    const refused = three.find((r) => r.statusCode === 429)!;
+    assert.equal((refused.json() as { code: string }).code, "pine_busy");
+    assert.equal((await app.inject({ method: "POST", url: "/api/pine/compile", payload })).statusCode, 200, "free again");
+  } finally {
+    await app.close();
+  }
+  const gone = new AbortController();
+  gone.abort();
+  assert.equal(await compilePineInWorker("//@version=5\nindicator(\"x\")\nplot(close)", undefined, gone.signal), null);
+  assert.equal(compilePoolState().running, 0);
 });

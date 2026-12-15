@@ -120,7 +120,9 @@ test("migration filenames stay ordered and unique — they are applied by sort o
   // 018 belongs to a concurrent mission while alert delivery observability was
   // explicitly assigned 019. Permit only that reserved integration gap on an
   // isolated mission branch; once 018 is present, this is contiguous again.
-  const reservedConcurrent = new Set(["018"]);
+  // Sprint 2 reserves 062 and 063 for shariah01 and res01 and leaves 065
+  // unused unless SAFE-01 needs it. MCP's revision migration follows at 066.
+  const reservedConcurrent = new Set(["018", "062", "063", "065"]);
   const lastNumber = Number(numbers[numbers.length - 1]);
   const throughLast = Array.from(
     { length: lastNumber }, (_, i) => String(i + 1).padStart(3, "0")
