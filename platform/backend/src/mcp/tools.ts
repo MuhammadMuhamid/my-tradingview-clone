@@ -27,7 +27,10 @@ import type { WatchlistRow } from "../repositories/watchlists";
 import type { MaAlertRow } from "../types/maAlerts";
 
 export const MCP_CONTRACT_VERSION = "ts-mcp/0";
-export const RELOAD_NOTE = "Saved now. A chart that is already open shows it after the page is reloaded.";
+export /** PINE-MKT: where a Pine study actually computes, so an agent does not promise more. */
+const PINE_MARKETS_NOTE = "Pine indicators run on any instrument the chart can show; strategy() scripts run only on Binance Spot pairs.";
+
+const RELOAD_NOTE = "Saved now. A chart that is already open shows it after the page is reloaded.";
 
 export interface Identity {
   account: { id: string; displayName: string; role: string };
@@ -165,7 +168,8 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
       never: ["place or cancel orders", "see exchange keys", "control the Bot or automations",
         "approve or publish Shariah results", "manage members, packages or money", "touch another account"],
       limitations: [RELOAD_NOTE, "Undo covers changes made in this MCP session (last 50).",
-        "Built-in indicators can be found with study_search and removed from panes. Adding them still uses the chart."],
+        "Built-in indicators can be found with study_search and removed from panes. Adding them still uses the chart.",
+        PINE_MARKETS_NOTE],
     };
   }));
 
@@ -330,7 +334,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
 
     server.registerTool("study_search", {
       title: "Find studies",
-      description: "Find built-in chart indicators and Pine scripts. Use study_apply for Pine scripts and Indicators in the chart for built-in indicators.",
+      description: "Find built-in chart indicators and Pine scripts. Use study_apply for Pine scripts and Indicators in the chart for built-in indicators. " + PINE_MARKETS_NOTE,
       inputSchema: z.object({ query: z.string().max(60).optional(), limit: z.number().int().min(1).max(200).optional() }),
       annotations: READ,
     }, ({ query, limit }) => run(async () => {
@@ -401,7 +405,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
   if (canWrite(...paneWrite)) {
     server.registerTool("study_apply", {
       title: "Add or remove studies on a pane",
-      description: "Add a Pine script (mine or library) to one of my chart's pane slots, or remove a study by instance_id. Needs the pane's current version from chart_get as base_version; returns STALE_REVISION if it changed. Undo with change_undo. " + RELOAD_NOTE,
+      description: "Add a Pine script (mine or library) to one of my chart's pane slots, or remove a study by instance_id. Needs the pane's current version from chart_get as base_version; returns STALE_REVISION if it changed. Undo with change_undo. " + PINE_MARKETS_NOTE + " " + RELOAD_NOTE,
       inputSchema: z.object({
         pane: PANE,
         base_version: z.number().int().min(0),

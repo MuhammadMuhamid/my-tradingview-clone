@@ -171,6 +171,11 @@ test("Trading Scene MCP server", async (t) => {
       assert.ok(JSON.stringify(x.inputSchema).length < 5000, `${x.name} input schema under Codex's 5 kB cap`);
     }
     assert.match(tools.find((x) => x.name === "study_apply")!.description!, /reloaded/);
+    // PINE-MKT: an agent is told where Pine studies compute before it applies one.
+    for (const name of ["study_apply", "study_search"]) {
+      assert.match(tools.find((x) => x.name === name)!.description!,
+        /Pine indicators run on any instrument the chart can show; strategy\(\) scripts run only on Binance Spot pairs/, name);
+    }
   });
 
   await t.test("ts_whoami names the account and the connection", async () => {
