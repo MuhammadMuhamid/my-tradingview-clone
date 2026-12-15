@@ -162,6 +162,52 @@ test("search reaches a pair listed under Kraken's legacy XBT code when the reade
   } finally { await app.close(); }
 });
 
+test("JOURNEYS-C: a market's name finds its codes (gold → XAU/GC), never a crypto token that shares a code", async () => {
+  const [row] = await oandaFxPracticeAdapter.catalog.list();
+  const crypto = (venue: string, base: string, type: "spot" | "perpetual", symbol: string) => ({ ...row!,
+    identity: { ...row!.identity, venueId: venue, assetClass: "crypto" as const, instrumentType: type, baseAsset: base,
+      quoteAsset: "USDT", canonicalId: `instrument:v1:${venue}:${type}:${base}:USDT:USDT:${type}` },
+    listing: { ...row!.listing, providerId: "crypto-fixture", providerSymbol: symbol } });
+  const rows = [
+    crypto("OKX", "XAU", "perpetual", "XAU-USDT-SWAP"),
+    crypto("OKX", "XAG", "perpetual", "XAG-USDT-SWAP"),
+    crypto("GATEIO", "SI", "spot", "SI_USDT"),        // a token, not silver
+    crypto("KRAKEN", "SPX", "spot", "SPX/USD"),       // a meme token, not the S&P 500
+    crypto("GATEIO", "XAU", "spot", "XAU_USDT"),      // a spot token named XAU is not gold
+  ];
+  const registry = new ProviderRegistry();
+  registry.register({ ...oandaFxPracticeAdapter, id: "crypto-fixture", venueIds: ["OKX", "GATEIO", "KRAKEN"],
+    catalog: { ...oandaFxPracticeAdapter.catalog, list: async () => rows } });
+  registry.register(IBKR_FIXTURE);
+  const app = Fastify(); await app.register(marketCatalogRoutesFor(registry)); await app.ready();
+  const found = async (q: string) => (await app.inject({ url: `/api/market/v1/search?q=${encodeURIComponent(q)}&expiry=all` }))
+    .json().results.map((r: { providerSymbol: string; instrumentType: string; baseAsset: string }) =>
+      `${r.providerSymbol}|${r.instrumentType}`);
+  try {
+    const gold = await found("gold");
+    assert.ok(gold.includes("XAU-USDT-SWAP|perpetual"), gold.join(", "));
+    assert.ok(gold.some((r: string) => /^GC\|FUT/.test(r)), `COMEX gold futures missing: ${gold.join(", ")}`);
+    assert.equal(gold.includes("XAU_USDT|spot"), false, "a crypto spot token was offered as gold");
+    // The row keeps its own code and type: a perpetual on gold is a perpetual.
+    const xau = (await app.inject({ url: "/api/market/v1/search?q=Gold" })).json().results
+      .find((r: { providerSymbol: string }) => r.providerSymbol === "XAU-USDT-SWAP");
+    assert.deepEqual([xau.baseAsset, xau.instrumentType], ["XAU", "perpetual"]);
+
+    const silver = await found("silver");
+    assert.ok(silver.includes("XAG-USDT-SWAP|perpetual"), silver.join(", "));
+    assert.equal(silver.includes("SI_USDT|spot"), false, "Gate.io's SI token was offered as silver");
+
+    for (const q of ["S&P 500", "sp500"]) {
+      const spx = await found(q);
+      assert.ok(spx.includes("SPX|IND|CBOE_INDEX|USD|index"), `${q}: ${spx.join(", ")}`);
+      assert.equal(spx.includes("SPX/USD|spot"), false, `${q} offered the SPX meme token`);
+    }
+    assert.ok((await found("nasdaq")).includes("NDX|IND|NASDAQ_INDEX|USD|index"));
+    // A word that is not a market name still matches only as text.
+    assert.deepEqual(await found("golden"), []);
+  } finally { await app.close(); }
+});
+
 const pending = { id: 95, deploymentId: "00000000-0000-4000-8000-000000000050", alertId: null,
   dedupeKey: "traditional:fixture:CLX26:1788966000000", action: "buy" as const, barTime: 1_788_966_000_000,
   exitLeg: null, state: "pending" as const, resolvedAt: null, detail: null, emitterId: null,

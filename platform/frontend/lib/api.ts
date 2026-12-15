@@ -1815,7 +1815,27 @@ export interface JournalResponse {
   limitations: string[];
 }
 
+/**
+ * One market-data provider as the Platform's registry reports it
+ * (`GET /api/market/v1/providers`), narrowed to what Operations reads.
+ */
+export interface MarketProviderHealth {
+  id: string;
+  label: string;
+  health: {
+    state: "healthy" | "degraded" | "unavailable" | "rate_limited" | "unknown";
+    consecutiveFailures: number;
+    lastSuccessAt: number | null;
+    lastFailureAt: number | null;
+    stale: boolean;
+    unavailable?: { kind: string; reason: string };
+  };
+  access?: { mode?: string; reason?: string };
+}
+
 export const api = {
+  /** The provider registry's live health, one row per market-data provider. */
+  marketProviders: () => req<{ providers: MarketProviderHealth[] }>("/api/market/v1/providers"),
   // symbols + market data
   listSymbols: (activeOnly = false) =>
     req<SymbolInfo[]>(`/api/symbols${activeOnly ? "?active=true" : ""}`),
@@ -2248,6 +2268,10 @@ export const api = {
     reqAcceptingConflict<StoredPaneState>(
       `/api/chart-state/panes/${encodeURIComponent(scope)}`, body),
   listChartPanes: () => req<StoredPaneState[]>("/api/chart-state/panes"),
+  /** JOURNEYS-C: the chart symbol this account last opened (null: never chose one). */
+  getChartSymbol: () => req<{ symbol: string | null }>("/api/chart-state/symbol"),
+  putChartSymbol: (symbol: string) =>
+    req<{ symbol: string }>("/api/chart-state/symbol", { method: "PUT", body: JSON.stringify({ symbol }) }),
 
   listWatchlists: () => req<ServerWatchlist[]>("/api/watchlists"),
   upsertWatchlist: (body: { name: string; symbols: string[]; position?: number }) =>
@@ -2368,6 +2392,9 @@ export interface OptimizationPreview {
   budget: number; maxBudget: number; objectiveText: string;
   /** The range every combination will run; the end is fixed at the last closed bar. */
   startTime?: string; endTime?: string;
+  /** RESBT-01: the commission every setting is charged, and where the prices come from. */
+  commissionPct?: number;
+  dataSource?: { venueId: string; venueLabel: string; providerId: string; providerLabel: string; providerSymbol: string };
 }
 export interface OptimizationProgress {
   total: number; done: number; failed: number; cancelled: number; interrupted: number;
@@ -2433,9 +2460,22 @@ export interface MarketDataReach {
   sentence: string | null; detail: string | null; checkedAt: string;
 }
 
+/** A venue's default taker fee, as the backend states it (`engine/marketSource.ts`). */
+export interface VenueFeeDefault { venueId: string; takerPct: number; basis: string; source: string; checked: string }
+export interface ResearchMarket { symbol: string; label: string; venueId: string; venueLabel: string; providerId: string }
+/** RESBT-01: the markets the Backtest and Optimize forms offer, and the default for this server. */
+export interface ResearchMarkets {
+  binance: MarketDataReach;
+  suggestions: ResearchMarket[];
+  defaultMarket: (ResearchMarket & { reason: string }) | null;
+  fees: Record<string, VenueFeeDefault>;
+}
+
 export const researchApi = {
   /** Read by the Backtest and Optimize forms; reachable by an ordinary account. */
   marketDataSource: () => req<MarketDataReach>("/api/optimizer/runs/data-source"),
+  /** RESBT-01: reachable markets, the default one on this server, and venue fees. */
+  researchMarkets: () => req<ResearchMarkets>("/api/optimizer/runs/markets"),
   cancelBacktest: (id: string) =>
     req<Backtest & JobFields>(`/api/backtests/${id}/cancel`, { method: "POST", body: "{}" }),
   cancelStressRun: (id: string) =>

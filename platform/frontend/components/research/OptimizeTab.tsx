@@ -14,7 +14,7 @@
  * for whoever needs them — reached through the Platform's server, not a
  * loopback link.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Card, CardHeader, Field, Notice, Select, StatusBadge, TextInput } from "@/components/ui";
 import {
@@ -29,6 +29,9 @@ import { displayTicker } from "@/lib/instrument";
 import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
+import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { chargedFee, marketLabel, marketRefusal } from "@/lib/researchMarkets";
+import { canonicalDisplayParts } from "@/lib/instrument";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -140,7 +143,13 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   /** Text, so empty can mean "no limit". */
   const [ddLimit, setDdLimit] = useState("");
   const [capital, setCapital] = useState(1000);
-  const [commissionPct, setCommissionPct] = useState(0.1);
+  const [commissionPct, setCommissionPct] = useState(Number.NaN);
+  /**
+   * Review F4: a commission is sent only when the reader typed one (or a
+   * recipe set it for its own market). Otherwise the server charges the
+   * venue's default, which the preview then states.
+   */
+  const [feeEdited, setFeeEdited] = useState(false);
   const [slippageTicks, setSlippageTicks] = useState(2);
   const [changing, setChanging] = useState(false);
   const [previewResult, setPreviewResult] = useState<{ request: OptimizationRequest; result: OptimizationPreview } | null>(null);
@@ -151,6 +160,27 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const [err, setErr] = useState<string | null>(null);
   /** The sentence after a recipe filled the form: what it set, and what it did not. */
   const [filledFrom, setFilledFrom] = useState<string | null>(null);
+  /*
+   * RESBT-01: markets this server can read, and its default — a reachable
+   * venue when Binance refuses this server (HTTP 451). A market change sets
+   * the fee to that venue's published taker rate, and the form says whose.
+   */
+  const markets = useResearchMarkets();
+  const [marketChosen, setMarketChosen] = useState(false);
+  const chooseMarket = (next: string) => {
+    setMarketChosen(true);
+    setSymbol(next);
+    setFeeEdited(false);
+  };
+  useEffect(() => {
+    if (marketChosen || !markets?.defaultMarket) return;
+    setSymbol(markets.defaultMarket.symbol);
+    setMarketChosen(true);
+  }, [markets, marketChosen]);
+  const refusal = marketRefusal(symbol);
+  const quote = canonicalDisplayParts(symbol)?.quote ?? "USDT";
+  const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
+  const feeNoteId = useId();
 
   const fields = useMemo(() => fieldsOf(strategyKey), [strategyKey]);
   const strategyName = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
@@ -170,6 +200,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
   const body = useMemo<OptimizationRequest | null>(() => {
     if ("error" in parsed) return null;
+    if (feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0)) return null;
     const from = Date.parse(start);
     const to = Date.parse(`${end}T23:59:59Z`);
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
@@ -180,16 +211,22 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       baseParams: { ...defaultParamsFor(strategyKey), qty_cash: sizing.qty_cash, qty_pct_equity: 0 },
       varied: parsed.varied!, budget,
       objective: { metric, minTrades, ddWeight: 1, maxDrawdownPct: ddLimit.trim() === "" ? null : Number(ddLimit) },
-      initialCapital: capital, commissionPct, slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
+      initialCapital: capital, ...(feeEdited ? { commissionPct } : {}), slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
     };
-  }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, commissionPct, slippageTicks]);
+  }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, feeEdited, commissionPct, slippageTicks]);
   const preview = previewResult?.request === body ? previewResult.result : null;
+  // The preview's figure is the server's — the fee the search will charge.
+  const feeUsed = preview?.commissionPct ?? charged.pct;
+  const feeWords = feeUsed !== null && feeUsed !== undefined && Number.isFinite(feeUsed)
+    ? `${feeUsed} % per order` : "at the venue's default rate, set by the server";
 
   // The exact count, from the server, before anything runs.
   useEffect(() => {
     setPreviewError(null);
     if (!body) {
-      setPreviewError("error" in parsed ? parsed.error! : "Choose a start date before the end date.");
+      setPreviewError("error" in parsed ? parsed.error!
+        : feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0) ? "Enter a fee of 0 or more, or clear the field for the venue's default."
+          : "Choose a start date before the end date.");
       return;
     }
     let live = true;
@@ -256,7 +293,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const applyRecipe = (r: ResearchRecipe, picked: readonly string[]) => {
     const listed = (s: string) => symbols.length === 0 || symbols.some((x) => x.symbol === s);
     const sym = [...picked, ...r.symbols].find(listed) ?? null;
-    if (sym) setSymbol(sym);
+    if (sym) { setSymbol(sym); setMarketChosen(true); }
     const tf = (INTERVAL_VALUES as readonly string[]).includes(r.timeframe) ? (r.timeframe as Interval) : null;
     if (tf) setTimeframe(tf);
     const day = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
@@ -264,7 +301,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     if (from) setStart(from);
     setEnd(day(r.dates.end) ?? isoDaysAgo(0));
     if (r.costs.initialCapital != null) setCapital(r.costs.initialCapital);
-    if (r.costs.commissionPct != null) setCommissionPct(r.costs.commissionPct);
+    // A recipe's fee is for its own (Binance) market: applied only with that market (review F4).
+    if (sym && r.costs.commissionPct != null) { setCommissionPct(r.costs.commissionPct); setFeeEdited(true); }
     if (r.costs.slippageTicks != null) setSlippageTicks(r.costs.slippageTicks);
     setFilledFrom(`Filled from the recipe "${r.label}": ${sym ? displayTicker(sym) : "market unchanged"}`
       + `${tf ? ` ${tf}` : ""}, its dates and its costs. The settings to try are still yours, and the `
@@ -296,12 +334,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
             </Field>
-            <Field label="Market">
-              <Select aria-label="Market to optimize on" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-                {(symbols.length > 0 ? symbols : [{ symbol } as SymbolInfo]).map((s) => (
-                  <option key={s.symbol} value={s.symbol}>{displayTicker(s.symbol)}</option>
-                ))}
-              </Select>
+            <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+              <MarketPicker ariaLabel="Market to optimize on" value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
             </Field>
             <Field label="Timeframe">
               <Select aria-label="Timeframe to optimize on" value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
@@ -372,9 +406,9 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           </div>
 
           <p data-optimize-defaults className="text-sm text-ink-muted">
-            Using defaults: {capital.toLocaleString("en-US")} USDT starting balance · fixed{" "}
-            {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} USDT per trade ·
-            fees {commissionPct} % per order · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
+            Using defaults: {capital.toLocaleString("en-US")} {quote} starting balance · fixed{" "}
+            {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} {quote} per trade ·
+            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
             trades are not scored{ddLimit.trim() !== "" ? `, nor any with an in-sample worst drop above ${ddLimit} %` : ""}.{" "}
             {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
             <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
@@ -382,12 +416,21 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           </p>
           {changing && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Field label="Starting balance (USDT)">
+              <Field label={`Starting balance (${quote})`}>
                 <TextInput type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
               </Field>
+              <div className="flex flex-col gap-1">
               <Field label="Fees, % per order">
-                <TextInput type="number" step={0.01} value={commissionPct} onChange={(e) => setCommissionPct(Number(e.target.value))} />
+                <TextInput type="number" step={0.01} placeholder="venue default" aria-describedby={feeNoteId}
+                  value={charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
+                  onChange={(e) => {
+                    // Cleared: back to the venue's default.
+                    const empty = e.target.value.trim() === "";
+                    setFeeEdited(!empty); setCommissionPct(empty ? Number.NaN : Number(e.target.value));
+                  }} />
               </Field>
+              <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
+              </div>
               <Field label="Slippage, ticks">
                 <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))} />
               </Field>
@@ -410,8 +453,14 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                   {preview.sampled
                     ? `${preview.gridSize.toLocaleString("en-US")} combinations are possible; ${preview.total} of them, chosen at random (seed ${preview.seed}), will be tested`
                     : `${preview.total} setting${preview.total === 1 ? "" : "s"} will be tested`}{" "}
-                  on {strategyName}, {displayTicker(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.
+                  on {strategyName}, {marketLabel(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.
                 </p>
+                {preview.dataSource && (
+                  <p data-optimize-data-source className="mt-1 text-ink-muted">
+                    Prices from {preview.dataSource.providerLabel} ({preview.dataSource.providerSymbol}) · fees{" "}
+                    {feeWords}.
+                  </p>
+                )}
                 <p className="mt-1 text-ink-muted">
                   Estimated price history including warm-up across all feeds: {preview.feedBarsTotal.toLocaleString("en-US")} candles in total,
                   up to {preview.feedBarsPerRun.toLocaleString("en-US")} per setting.
@@ -452,7 +501,7 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
   return (
     <Card>
       <CardHeader
-        title={`${strategyName} · ${displayTicker(run.symbol)} ${run.timeframe} — ${run.total} settings`}
+        title={`${strategyName} · ${marketLabel(run.symbol)} ${run.timeframe} — ${run.total} settings`}
         right={<StatusBadge status={run.status} />}
       />
       <div className="space-y-3 p-4">
@@ -551,7 +600,7 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
         </p>}
         {inputs && (
           <p data-optimize-inputs className="text-xs text-ink-faint">
-            Recorded inputs · {displayTicker(inputs.dataset.symbol)} {inputs.dataset.timeframe},{" "}
+            Recorded inputs · {marketLabel(inputs.dataset.symbol)} ({inputs.dataset.provider}) {inputs.dataset.timeframe},{" "}
             {fmtDate(inputs.dataset.startMs)} → {fmtDate(inputs.dataset.endMs)}
             {" "}· engine {inputs.engine.version} ({inputs.engine.fingerprint.replace(/^native:/, "").slice(0, 12)})
             {" "}· settings {inputs.configDigest.slice(0, 12)}

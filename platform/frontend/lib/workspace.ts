@@ -875,6 +875,12 @@ export function loadWorkspace(seed: PaneSeed): ChartWorkspace {
   return workspace;
 }
 
+/** Whether this browser already holds a workspace for the signed-in account (JOURNEYS-C). */
+export function hasStoredWorkspace(): boolean {
+  if (typeof window === "undefined") return false;
+  try { return window.localStorage.getItem(WORKSPACE_STORAGE_KEY) !== null; } catch { return false; }
+}
+
 export function saveWorkspace(ws: ChartWorkspace): void {
   if (typeof window === "undefined") return;
   try {

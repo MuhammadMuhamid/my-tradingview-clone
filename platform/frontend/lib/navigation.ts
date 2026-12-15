@@ -106,8 +106,20 @@ export function primaryFor(path: string): NavLink | null {
   return null;
 }
 
+/**
+ * Pages that draw their own task tabs, so the header strip would repeat them.
+ *
+ * JOURNEYS-C: the administrator's /research showed "Quick backtest · Stress
+ * analysis · Optimizer results" in the header above the page's own "Backtest ·
+ * Optimize · Stress · Results": two strips naming the same places. The page's
+ * tabs are the complete set, so on that page they are the only strip. /stress
+ * and /optimizers have no tabs of their own and keep the header strip.
+ */
+const PAGES_WITH_OWN_TABS: ReadonlySet<string> = new Set(["/research"]);
+
 /** The tab strip a path should show, or null when its destination has none. */
 export function sectionTabsFor(path: string): readonly NavLink[] | null {
+  if (PAGES_WITH_OWN_TABS.has(path)) return null;
   const primary = primaryFor(path);
   if (!primary) return null;
   return SECTION_TABS[primary.href] ?? null;

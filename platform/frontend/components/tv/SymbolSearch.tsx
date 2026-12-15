@@ -6,7 +6,7 @@ import { CaretGlyph } from "@/components/ui";
 import {
   ALL_QUOTES, ALL_TYPES, ALL_VENUES, ASSET_CLASS_CHIPS, EXPIRY_LABELS, EXPIRY_OPTIONS, LIVE_EXPIRIES,
   NO_INTENT, SEARCH_MARKET, SEARCH_VENUE, TYPE_LABELS, chipById, chipDegradedTitle, chipForInstrument,
-  chipTypeDefault, currentFirst, degradedFooter, degradedSources, dialogClosed, matchParts, moveCursor, rowAvailability,
+  chipTypeDefault, currentFirst, degradedFooter, queryLead, degradedSources, dialogClosed, matchParts, moveCursor, rowAvailability,
   isInstrument, readRecentSymbols, recentRowsFor, rememberRecentSymbol, trackedRows,
   pressEnter, queryChanged, quoteFilters, rankSearchResults, reasonForSource, responseArrived, rowAtCursor, rowDescription,
   rowTicker, rowTitle, rowTypeWords, searchKey, showsExpiry, typeOptionsFor, venueOptions,
@@ -567,7 +567,7 @@ export function SymbolSearch({
   const typeChoices = typeOptionsFor(chip);
   // MARKET-01: a venue that cannot answer here (Binance's 451) is said in
   // words in the footer; the chip's own reason fills an empty class.
-  const limitation = degradedFooter(degradedSources(errors, venues, reasonForSource));
+  const limitation = degradedFooter(degradedSources(errors, venues, reasonForSource), queryLead(term, rows));
   const chipLimitation = chipDegradedTitle(chipById(chip), errors, reasonForSource);
   const sources = venueOptions({ venues, rows, chip, selected: venue, errors, reason: reasonForSource });
   const menus: FilterMenu[] = [
