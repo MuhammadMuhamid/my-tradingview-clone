@@ -82,7 +82,7 @@ for (const { name, arrange } of failures) {
     render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
     await settle(6);
 
-    for (const control of [/^Turn on$/, /^Turn off$/, /Sync universe/, /Create universe snapshot/,
+    for (const control of [/^Turn on$/, /^Turn off$/, /Sync universe/, /Refresh available assets/, /Create research files/, /Create universe snapshot/,
       /needing review/]) {
       assertAbsent(screen.queryByRole("button", { name: control }), `the write control ${control}`);
     }

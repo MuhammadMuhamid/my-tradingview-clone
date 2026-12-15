@@ -11,7 +11,7 @@ import { COLUMNS } from "@/lib/scanner/columns";
 import { api } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
 import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type Snapshot } from "@/lib/scanner/types";
-import { shariahApi, type ShariahClassification, type ShariahMode } from "@/lib/shariah";
+import { binanceScreenerPair, shariahApi, type ShariahClassification, type ShariahMode } from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
 
 function message(error: unknown): string {
@@ -32,7 +32,7 @@ export default function ScannerPage() {
   const [presets, setPresets] = useState<string[]>([]);
   const [selectedPreset, setSelectedPreset] = useState("");
   const [newSymbol, setNewSymbol] = useState("");
-  /** baseAsset -> effective status, joined onto rows below. */
+  /** Active Binance Spot USDT pair -> effective status. */
   const [shariahStatuses, setShariahStatuses] = useState<Map<string, ShariahClassification> | null>(null);
   const [shariahError, setShariahError] = useState<string | null>(null);
   const [shariahMode, setShariahMode] = useState<ShariahMode | null>(null);
@@ -58,7 +58,7 @@ export default function ScannerPage() {
   const loadShariah = useCallback(async () => {
     try {
       const [universe, mode] = await Promise.all([shariahApi.universe(), shariahApi.mode()]);
-      setShariahStatuses(new Map(universe.assets.map((a) => [a.baseAsset, a.effectiveStatus])));
+      setShariahStatuses(new Map(universe.assets.filter((a) => a.binanceAvailable).map((a) => [`${a.baseAsset}USDT`, a.effectiveStatus])));
       setShariahMode(mode.mode);
       setShariahError(null);
     } catch (e) {
@@ -154,17 +154,18 @@ export default function ScannerPage() {
   }, [snapshot]);
   /**
    * The snapshot the table renders, with the Shariah status joined onto each
-   * row. The base asset is the symbol minus its USDT quote — the same identity
-   * the registry screens. A base asset absent from the registry reads UNKNOWN,
-   * never a permitted status.
+   * row. Both the snapshot and the row must describe Binance Spot. An
+   * unmapped listing reads UNKNOWN, never another venue's classification.
    */
   const shariahSnapshot = useMemo(() => {
     if (!snapshot || !shariahStatuses) return snapshot;
     return {
       ...snapshot,
       rows: snapshot.rows.map((row) => {
-        const base = row.symbol.replace(/[/-]?USDT$/i, "").toUpperCase();
-        return { ...row, shariah: shariahStatuses.get(base) ?? ("UNKNOWN" as const) };
+        const pair = snapshot.exchange.toLowerCase() === "binance"
+          && binanceScreenerPair(row.symbol, snapshot.market)
+          ? binanceScreenerPair(row.symbol, row.market ?? snapshot.market) : null;
+        return { ...row, shariah: (pair && shariahStatuses.get(pair)) || ("UNKNOWN" as const) };
       }),
     };
   }, [snapshot, shariahStatuses]);

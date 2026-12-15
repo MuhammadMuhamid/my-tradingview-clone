@@ -105,10 +105,10 @@ function registry(...assets: ImportRegistryAsset[]): Map<string, ImportRegistryA
 }
 
 const AAA: ImportRegistryAsset = {
-  assetId: "1", baseAsset: "AAA", lifecycle: "UNSCREENED", binanceAvailable: true, staleSince: null,
+  assetId: "1", baseAsset: "AAA", lifecycle: "UNSCREENED", binanceAvailable: true, staleSince: null, reactivatedAt: null, lastPublishedAt: null,
 };
 const STALE_DDD: ImportRegistryAsset = {
-  assetId: "4", baseAsset: "DDD", lifecycle: "STALE", binanceAvailable: true, staleSince: STALE_SINCE,
+  assetId: "4", baseAsset: "DDD", lifecycle: "STALE", binanceAvailable: true, staleSince: STALE_SINCE, reactivatedAt: null, lastPublishedAt: null,
 };
 
 const rejects = (run: () => unknown, match: RegExp): ShariahReviewImportError => {

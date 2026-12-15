@@ -2,21 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  MAX_REVIEW_PACK_ASSETS, ResultsFileError, SHARIAH_ANSWER_LABELS, ShariahImportError, UNIVERSE_FILTERS,
-  UNIVERSE_FILTER_EMPTY, comparePreviewToPack, describeShariahSync, downloadReviewPack,
-  downloadSnapshot, filterUniverse, normalizeShariahMode, parseResultsFile,
-  countLabel, evidenceCitedLabel, formatUniverseSync, publicationSourceLabel, shariahApi,
-  SHARIAH_SIGN_IN_HREF, assetsNeedingAttention, identityRefusal, namedAssetList, sessionEnded,
+  ResultsFileError, ShariahImportError, UNIVERSE_FILTERS,
+  UNIVERSE_FILTER_EMPTY, describeShariahSync, downloadSnapshot, filterUniverse, normalizeShariahMode, parseResultsFile,
+  countLabel, evidenceCitedLabel, publicationSourceLabel, shariahApi,
+  SHARIAH_SIGN_IN_HREF, assetsNeedingAttention, identityRefusal, sessionEnded,
   type ShariahAssetDetail, type ShariahAssetState, type ShariahClassification, type ShariahImportIssue,
-  type ShariahImportPreview, type ShariahImportPreviewResult, type ShariahLastPack,
-  type ShariahMode, type ShariahModeChange, type ShariahModeState, type ShariahReviewPackRequest,
-  type ShariahSnapshotMeta, type ShariahSyncLevel, type ShariahUniverse, type ShariahUniverseFilter,
+  type ShariahImportPreview, type ShariahImportPreviewResult, type ShariahMode, type ShariahModeChange, type ShariahModeState, type ShariahSnapshotMeta, type ShariahSyncLevel, type ShariahUniverse, type ShariahUniverseFilter,
 } from "@/lib/shariah";
 import {
-  Button, Card, CardHeader, Checkbox, Dropdown, Empty, Field, Notice, PageShell, Select,
+  Button, Card, CardHeader, Dropdown, Empty, Field, Notice, PageShell, Select,
   TextInput, Textarea, PageHeader,
 } from "@/components/ui";
 import { fmtUtcStamp } from "@/lib/format";
+import { PreviewRow, StatusPill } from "@/components/shariah/PreviewRow";
+import { ResearchWorkflow } from "@/components/shariah/ResearchWorkflow";
 import { failureReason, ownRefusal } from "@/lib/errorCopy";
 import { refreshSession, useSessionRole } from "@/lib/session";
 
@@ -37,12 +36,6 @@ import { refreshSession, useSessionRole } from "@/lib/session";
  *   review and this page shows that refusal verbatim, so the rule has exactly
  *   one home.
  */
-
-const STATUS_STYLE: Record<ShariahClassification, string> = {
-  ELIGIBLE: "bg-up/15 text-up border-up/30",
-  EXCLUDED: "bg-down/15 text-down border-down/30",
-  REVIEW: "bg-warn/15 text-warn border-warn/30",
-};
 
 const LIFECYCLE_NOTE: Record<string, string> = {
   UNSCREENED: "Never screened. Effective status is REVIEW.",
@@ -91,14 +84,6 @@ function buyPermissionLine(mode: ShariahMode | null, baseAsset: string,
       // Unread is unknown, never off — the same rule the Bot floor panel keeps.
       : `Mode unknown: whether a new BUY of ${symbol} is allowed cannot be stated.`;
   return `${head} Selling or reducing a position is never blocked.`;
-}
-
-function StatusPill({ status }: { status: ShariahClassification }) {
-  return (
-    <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${STATUS_STYLE[status]}`}>
-      {status}
-    </span>
-  );
 }
 
 /**
@@ -237,23 +222,18 @@ function SignInAgainLink() {
 }
 
 export default function ShariahPage() {
-  const [view, setView] = useState<"status" | "screening">("status");
+  /*
+   * The page opens on the research workflow (SHARIAH-01): the owner's job here
+   * is choosing assets and getting decisions researched; status and
+   * restrictions stay one tab away.
+   */
+  const [view, setView] = useState<"research" | "status" | "screening">("research");
   const [universe, setUniverse] = useState<ShariahUniverse | null>(null);
   const [snapshots, setSnapshots] = useState<ShariahSnapshotMeta[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<ShariahAssetDetail | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ShariahUniverseFilter>("needs-review");
-  /*
-   * The assets the operator has chosen to research, by id.
-   *
-   * The only way to get a pack used to be "the next 20", in queue order. An
-   * operator who wanted to re-research one project they had read news about,
-   * or finish a particular sector, could not say so. Kept apart from
-   * `selected` (the asset open in the review panel): choosing an asset for a
-   * pack and opening it to read are different acts.
-   */
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<PageFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -370,6 +350,7 @@ export default function ShariahPage() {
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.get("view") === "screening" || query.has("asset") || query.has("symbol")) setView("screening");
+    else if (query.get("view") === "status") setView("status");
     if (query.has("asset")) { setSelected(query.get("asset")); setFilter("all"); }
     else if (query.has("symbol") && universe) {
       const ticker = query.get("symbol")!.toUpperCase().replace(/USDT$/, "");
@@ -377,18 +358,6 @@ export default function ShariahPage() {
       if (found) { setSelected(found.assetId); setFilter("all"); }
     }
   }, [universe]);
-
-  const toggleChosen = (assetId: string, on: boolean) => {
-    setChosen((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(assetId); else next.delete(assetId);
-      return next;
-    });
-  };
-  /** Adds what the current filter shows; it never silently drops an earlier choice. */
-  const chooseAllVisible = () => {
-    setChosen((prev) => new Set([...prev, ...assets.map((a) => a.assetId)]));
-  };
 
   /**
    * A snapshot, as the file Research cites.
@@ -454,39 +423,12 @@ export default function ShariahPage() {
     }
   };
 
-  /**
-   * Discover which assets this install actually tracks.
-   *
-   * `POST /api/shariah/universe/sync` called itself the registry's only
-   * production entry point and had no caller anywhere — no button, no client
-   * method, no script. A fresh install therefore had an EMPTY registry, every
-   * symbol resolved to REVIEW, and turning Shariah Mode on was a total BUY stop
-   * with nothing inside the product able to lift it.
-   *
-   * Discovery is not classification, which is what makes this safe to put
-   * behind a button: the route creates newly seen assets UNSCREENED (it reads
-   * as REVIEW) and has no path that writes ELIGIBLE or EXCLUDED. Running it can
-   * only ever widen what needs reviewing, never what may be bought.
-   */
-  const syncUniverse = async () => {
-    setBusy(true); setError(null); setNotice(null);
-    try {
-      const r = await shariahApi.syncUniverse();
-      setNotice(formatUniverseSync(r));
-      await loadUniverse();
-    } catch (e) {
-      setError(failed("The universe could not be synced.", e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   /*
-   * Two altitudes on one route. STATUS is the everyday question — is
-   * enforcement on, what does the Bot floor say, how many assets are in each
-   * state — and it is the default. SCREENING is the rare operator workflow:
-   * the batch review pack, the universe list, evidence, publication and
-   * history. The methodology and the fail-closed behaviour are untouched;
+   * Three tabs on one route. RESEARCH (the default) is the workflow: choose
+   * assets, export research files, import results, approve. SCREENED ASSETS
+   * is the universe list with evidence, publication and history per asset.
+   * STATUS is the everyday question — is enforcement on, what does the Bot
+   * floor say, how many assets are in each state. The methodology and the fail-closed behaviour are untouched;
    * only what a visitor sees first has changed.
    */
   const screeningView = view === "screening";
@@ -513,7 +455,7 @@ export default function ShariahPage() {
           </details>
           <div role="tablist" aria-label="Shariah views" className="mt-2 flex gap-1">
             {/* A reader who cannot publish is shown what is there, not offered a workflow. */}
-            {([["status", "Status"], ["screening", canManage ? "Screening & publication" : "Universe & decisions"]] as const).map(([id, label]) => (
+            {([["research", "Research"], ["screening", "Screened assets"], ["status", "Status"]] as const).map(([id, label]) => (
               <button
                 key={id}
                 role="tab"
@@ -558,10 +500,6 @@ export default function ShariahPage() {
             <Button onClick={() => (mode === "enforce" ? void toggleMode() : setConfirmingOn(true))}
               disabled={busy || mode === null}>
               {mode === "enforce" ? "Turn off" : "Turn on"}
-            </Button>
-            <Button onClick={syncUniverse} disabled={busy}
-              title="Ask Binance which USDT spot base assets this install tracks, and add any it has not seen. Discovery only — nothing is classified and nothing becomes buyable.">
-              Sync universe
             </Button>
           </>)}
         </div>
@@ -653,10 +591,14 @@ export default function ShariahPage() {
       )}
       {notice && <Notice tone="success" role="status">{notice}</Notice>}
 
-      {!screeningView && (
+      {view === "research" && (
+        <ResearchWorkflow canManage={canManage} mode={mode} onRegistryChanged={loadUniverse} />
+      )}
+
+      {view === "status" && (
         <Card>
           <CardHeader title="Universe at a glance" right={
-            <Button onClick={() => setView("screening")}>{canManage ? "Open screening & publication" : "Open universe & decisions"}</Button>
+            <Button onClick={() => setView("screening")}>Open screened assets</Button>
           } />
           {universe ? (
             <div className="grid grid-cols-5 gap-px border-b border-border bg-border text-center">
@@ -688,8 +630,9 @@ export default function ShariahPage() {
               {canManage ? (<>
                 This registry is empty, so every asset counts as REVIEW (UNSCREENED) until a decision
                 is published, and turning enforcement on would refuse every BUY.{" "}
-                <span className="font-medium">Sync universe</span> discovers the assets this install
-                tracks; it classifies nothing.
+                Open <span className="font-medium">Research</span> and select{" "}
+                <span className="font-medium">Refresh available assets</span> to load the Binance list; it
+                classifies nothing.
               </>) : (
                 // A user has no Sync control, so the warning must not name one.
                 "This registry is empty, so every asset counts as REVIEW (UNSCREENED) until a decision "
@@ -749,26 +692,21 @@ export default function ShariahPage() {
         </Card>
       )}
 
-      {universe && (() => {
+      {view === "status" && universe && (() => {
         /*
          * "Needs attention" and the control that acts on it count the same
          * assets. The button used to select re-review-DUE decisions only, so on
          * a freshly synced install it sat disabled beside "4 unscreened".
          */
         const attention = assetsNeedingAttention(universe.assets);
-        const forPack = attention.slice(0, MAX_REVIEW_PACK_ASSETS);
         const unscreened = universe.assets.filter((a) => a.lifecycle === "UNSCREENED").length;
         const stale = universe.assets.filter((a) => a.lifecycle === "STALE").length;
         return (
           <Card className="mb-3"><div className="flex flex-wrap items-center gap-3 px-4 py-2 text-xs text-ink-muted">
             <span>Needs attention: {unscreened} unscreened · {stale} stale · {universe.counts.dueForReReview} due for re-review</span>
             {canManage && (
-              <Button disabled={forPack.length === 0}
-                title={`Ticks them in the universe list for "Download pack for selected". STALE first, then UNSCREENED, then settled decisions due for re-review; at most ${MAX_REVIEW_PACK_ASSETS} per pack.`}
-                onClick={() => { setView("screening"); setFilter("all"); setChosen(new Set(forPack.map((a) => a.assetId))); }}>
-                {attention.length > forPack.length
-                  ? `Select the first ${forPack.length} of ${attention.length} assets needing review`
-                  : `Select the ${countLabel(forPack.length, "asset", "assets")} needing review`}
+              <Button disabled={attention.length === 0} onClick={() => setView("research")}>
+                {`Research the ${countLabel(attention.length, "asset", "assets")} needing review`}
               </Button>
             )}
             <Button onClick={() => { setView("screening"); setFilter("needs-review"); }}>{canManage ? "Review unresolved assets" : "Show unresolved"}</Button>
@@ -783,7 +721,6 @@ export default function ShariahPage() {
         categoryOptions={universe?.prohibitedCategories ?? []}
         needsReview={universe ? universe.counts.review : null}
         universeLoaded={loaded}
-        chosenIds={[...chosen]}
         onError={setError}
         onNotice={setNotice}
         onImported={loadUniverse}
@@ -814,27 +751,6 @@ export default function ShariahPage() {
                   ))}
               </div>
             )}
-            {universe && canManage && (
-              /*
-               * Choosing what to research. "Select all" adds what this filter
-               * shows — so "Stale" then "Select all" is one way to ask for
-               * every STALE asset — and never clears an earlier choice behind
-               * the operator's back.
-               */
-              <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-[11px] text-ink-muted">
-                <span aria-live="polite">
-                  <span className="font-semibold text-ink">{chosen.size}</span> chosen for a pack
-                </span>
-                <Button variant="ghost" className="h-7 px-2 text-xs" onClick={chooseAllVisible}
-                  disabled={assets.length === 0}>
-                  Select all shown
-                </Button>
-                <Button variant="ghost" className="h-7 px-2 text-xs" onClick={() => setChosen(new Set())}
-                  disabled={chosen.size === 0}>
-                  Clear selection
-                </Button>
-              </div>
-            )}
             <div className="px-3 py-2"><Field label="Find an asset"><TextInput value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Ticker or project name" /></Field></div>
             <div className="max-h-[520px] overflow-y-auto">
               {assets.length === 0 && (universe
@@ -843,21 +759,11 @@ export default function ShariahPage() {
                     ? "The screening universe could not be read, so this is not a statement that it is empty."
                     : "Loading the screening universe…"}</Empty>)}
               {assets.map((asset) => (
-                /*
-                 * A checkbox beside the row's button, not inside it: an input
-                 * nested in a button is invalid markup and is announced as
-                 * neither. Opening an asset and choosing it for a pack stay two
-                 * separate controls with two separate names.
-                 */
-                <div key={asset.assetId}
+                /* Choosing assets to research lives in Research › ① Choose assets. */
+                <div key={asset.assetId} data-universe-asset={asset.baseAsset}
                   className={`flex items-center gap-2 border-b border-border pl-3 ${
                     selected === asset.assetId ? "bg-state-active" : "hover:bg-state-hover"
                   }`}>
-                  {canManage && <Checkbox
-                    checked={chosen.has(asset.assetId)}
-                    onChange={(on) => toggleChosen(asset.assetId, on)}
-                    label={`Choose ${asset.baseAsset} for the next review pack`}
-                  />}
                   <button
                     onClick={() => setSelected(asset.assetId)}
                     aria-current={selected === asset.assetId ? "true" : undefined}
@@ -947,8 +853,10 @@ export default function ShariahPage() {
 }
 
 /**
- * The batch review workflow: export a pack, research it elsewhere, import the
- * results.
+ * The single-file results import: paste or load ONE results file, check it,
+ * and publish it. Exporting moved to Research › ② Export research files
+ * (stable batches, any split); this card remains for a results file that came
+ * from an older pack, or one an administrator assembled by hand.
  *
  * The whole point of this card is that the research step costs nothing. Trading
  * Scene calls no model API, no paid search API and no crawler; the operator
@@ -965,30 +873,23 @@ export default function ShariahPage() {
  * acknowledged row by row before the button will publish — a rule the backend
  * enforces too, so this card collects the acknowledgement and decides nothing.
  */
-/* Labels short enough for the 100px dropdown would be bare numbers; the menu is widened instead. */
-const PACK_SIZES = [
-  { value: "10", label: "10 assets" },
-  { value: "20", label: "20 assets" },
-  { value: "50", label: "50 assets" },
-] as const;
-
 function BatchReviewCard({
-  currentAssets, categoryOptions, needsReview, universeLoaded, chosenIds, onError, onNotice, onImported,
+  currentAssets, categoryOptions, needsReview, universeLoaded, onError, onNotice, onImported,
 }: {
   currentAssets: ShariahUniverse["assets"];
   categoryOptions: string[];
   needsReview: number | null;
   /** The universe read has come back — so a null count is unknown, not pending. */
   universeLoaded: boolean;
-  /** Assets the operator ticked in the universe list, for "Download pack for selected". */
-  chosenIds: readonly string[];
   onError: (failure: PageFailure | null) => void;
   onNotice: (message: string | null) => void;
   onImported: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [resultsText, setResultsText] = useState("");
-  const [preview, setPreview] = useState<ShariahImportPreview | null>(null);
+  const [checked, setChecked] = useState<{ preview: ShariahImportPreview; document: unknown } | null>(null);
+  const preview = checked?.preview ?? null;
+  const checkGeneration = useRef(0);
   const [issues, setIssues] = useState<ShariahImportIssue[]>([]);
   /** A check/import failure that is not a per-row issue; said under the paste box. */
   const [fileProblem, setFileProblem] = useState<
@@ -1000,55 +901,19 @@ function BatchReviewCard({
   const [correctionReason, setCorrectionReason] = useState("");
   const [correctionStatus, setCorrectionStatus] = useState<ShariahClassification>("REVIEW");
   const [correctionCategories, setCorrectionCategories] = useState("");
-  const [size, setSize] = useState("20");
-  const [includeSettled, setIncludeSettled] = useState(false);
-  /*
-   * The last pack downloaded on this page, so a pasted file can be checked
-   * against it. Memory only: the Shariah surface keeps no browser storage, so
-   * after a reload this is null and the preview says it cannot compare.
-   */
-  const [lastPack, setLastPack] = useState<ShariahLastPack | null>(null);
   /** Per-asset acknowledgements of ELIGIBLE-with-uncertainties rows. Never bulk-set. */
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set());
 
   /** Any edit invalidates a checked preview: you cannot approve text you did not check. */
   const editResults = (text: string) => {
+    checkGeneration.current++;
     setResultsText(text);
     setConfirming(false);
     setCorrection(null);
-    setPreview(null);
+    setChecked(null);
     setIssues([]);
     setFileProblem(null);
     setAcknowledged(new Set());
-  };
-
-  const download = async (request: ShariahReviewPackRequest) => {
-    setBusy(true); onError(null); onNotice(null);
-    try {
-      const pack = await shariahApi.reviewPack(request);
-      if (pack.assetCount === 0) {
-        onNotice(includeSettled
-          ? "The registry has no active asset to put in a pack."
-          : "Nothing needs review — every active asset carries a settled classification. "
-            + "Tick “Include settled decisions” to re-research one anyway.");
-        return;
-      }
-      downloadReviewPack(pack);
-      setLastPack({ generatedAt: pack.generatedAt, assetIds: pack.assets.map((a) => a.assetId) });
-      /*
-       * The ticks stay: clearing them was the only visible change, so the
-       * download read as a no-op. The notice names what went into the file and
-       * says plainly that nothing about those assets has changed yet.
-       */
-      onNotice(`Downloaded ${namedAssetList(pack.assets.map((a) => a.baseAsset))}. `
-        + "Their status does not change until you publish results — "
-        + `${pack.needsReviewTotal} still need review. Give the file to your reviewer, `
-        + "then paste or load the results JSON below.");
-    } catch (e) {
-      onError(failed("The review pack could not be downloaded.", e));
-    } finally {
-      setBusy(false);
-    }
   };
 
   const chooseFile = async (file: File | undefined) => {
@@ -1099,12 +964,15 @@ function BatchReviewCard({
   };
 
   const check = async () => {
-    setConfirming(false); setBusy(true); onError(null); onNotice(null); setPreview(null); setIssues([]); setFileProblem(null);
+    const generation = ++checkGeneration.current;
+    setConfirming(false); setBusy(true); onError(null); onNotice(null); setChecked(null); setIssues([]); setFileProblem(null);
     setAcknowledged(new Set());
     try {
-      setPreview(await shariahApi.previewResults(parseResultsFile(resultsText)));
+      const document = parseResultsFile(resultsText);
+      const preview = await shariahApi.previewResults(document);
+      if (generation === checkGeneration.current) setChecked({ preview, document });
     } catch (e) {
-      reportFileFailure(e, "checked");
+      if (generation === checkGeneration.current) reportFileFailure(e, "checked");
     } finally {
       setBusy(false);
     }
@@ -1114,13 +982,13 @@ function BatchReviewCard({
   const unacknowledged = needingAck.filter((r) => !acknowledged.has(r.assetId));
 
   const publish = async () => {
-    if (!preview || !confirming) return;
+    if (!checked || !confirming) return;
     setBusy(true); onError(null); onNotice(null); setIssues([]); setFileProblem(null);
     try {
       // Only the rows that need one, so a stale tick from an earlier preview
       // can never ride along — the backend refuses a surplus acknowledgement.
       const acks = needingAck.map((r) => r.assetId).filter((id) => acknowledged.has(id));
-      const summary = await shariahApi.importResults(parseResultsFile(resultsText), acks);
+      const summary = await shariahApi.importResults(checked.document, checked.preview.reviewReceipt, acks);
       onNotice(`Published ${summary.importedCount} decision${summary.importedCount === 1 ? "" : "s"} `
         + `— ${summary.counts.ELIGIBLE} ELIGIBLE, ${summary.counts.EXCLUDED} EXCLUDED, `
         + `${summary.counts.REVIEW} REVIEW. Each one is an immutable publication with its own evidence. `
@@ -1134,14 +1002,11 @@ function BatchReviewCard({
     }
   };
 
-  const packCheck = preview ? comparePreviewToPack(preview, lastPack) : null;
-  const notInPack = new Set(packCheck?.notInPack ?? []);
-  const tooManyChosen = chosenIds.length > MAX_REVIEW_PACK_ASSETS;
 
   return (
     <Card className="mb-3">
       <CardHeader
-        title="Batch review by an external reviewer (ChatGPT or a person)"
+        title="Import one results file directly"
         right={
           <span className="text-xs text-ink-muted">
             Needs review: <span className="font-semibold text-ink">{needsReview ?? (universeLoaded ? "unknown" : "…")}</span>
@@ -1149,40 +1014,10 @@ function BatchReviewCard({
         }
       />
       <div className="px-3 py-3">
-        <ol className="mb-3 grid gap-1 text-xs text-ink-muted sm:grid-cols-3">
-          <li><span className="font-semibold text-ink">1.</span> Download a pack — the next assets in the queue, or the ones you ticked below.</li>
-          <li><span className="font-semibold text-ink">2.</span> Give that file to your reviewer — upload it to ChatGPT, or hand it to a person.</li>
-          <li><span className="font-semibold text-ink">3.</span> Paste or load the results JSON here, read each decision, and publish.</li>
-        </ol>
-        <p className="mb-2 text-xs text-ink-muted">Research happens outside Trading Scene; any reviewer may fill the results file — this app only validates its shape and never issues a ruling.</p>
-
-        <p className="mb-2 text-xs text-ink-muted">Queue order: STALE, UNSCREENED, published REVIEW, then due settled decisions. Downloading does not advance or reserve the queue; unchanged decisions produce the same next pack. Verify external sources: an AI assertion alone is not evidence.</p>
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Dropdown label="Assets per pack" width={150} value={size} options={PACK_SIZES}
-            onChange={setSize} disabled={busy} />
-          <label className="flex items-center gap-2 text-xs text-ink-muted"
-            title="Settled ELIGIBLE/EXCLUDED decisions join the queue after everything unsettled. Nothing is demoted by being researched again.">
-            <Checkbox checked={includeSettled} onChange={setIncludeSettled} disabled={busy}
-              label="Include settled decisions" />
-            Include settled decisions
-          </label>
-          <Button variant="primary" disabled={busy}
-            onClick={() => void download({ size: Number(size), includeSettled })}>
-            Download next {size}
-          </Button>
-          <Button disabled={busy || chosenIds.length === 0 || tooManyChosen}
-            onClick={() => void download({ assetIds: chosenIds })}
-            title={tooManyChosen
-              ? `One pack carries at most ${MAX_REVIEW_PACK_ASSETS} assets.`
-              : "Exactly the assets ticked in the universe list, whatever their state."}>
-            Download pack for selected ({chosenIds.length})
-          </Button>
-          {tooManyChosen && (
-            <span className="text-[11px] text-warn">
-              {chosenIds.length} ticked — one pack carries at most {MAX_REVIEW_PACK_ASSETS}.
-            </span>
-          )}
-        </div>
+        <p className="mb-2 text-xs text-ink-muted">To research assets, use the Research tab: choose assets, export research
+          files, import the returned files and approve them there. Use this box only for a single results file
+          from an older review pack. Research happens outside Trading Scene; this app only validates the file and
+          never issues a ruling. Verify external sources: an AI assertion alone is not evidence.</p>
 
         <div className="mb-3">
           {/*
@@ -1228,31 +1063,6 @@ function BatchReviewCard({
               <span className="text-warn">{preview.counts.REVIEW} REVIEW</span>
             </div>
 
-            {/*
-              Which pack this answers. Advisory: the backend checks every
-              result against the live registry whatever pack it came from. What
-              this catches is the human slip — last week's file, a colleague's
-              pack — that a registry check cannot, because the assets are real.
-            */}
-            {packCheck && !packCheck.known && (
-              <p className="mt-1 text-[11px] text-ink-faint">
-                No pack was downloaded on this page since it loaded, so these results cannot be
-                matched to one.
-              </p>
-            )}
-            {packCheck?.differentPack && (
-              <p role="status" className="mt-1 text-[11px] text-warn">
-                This file says it answers the pack generated{" "}
-                {fmtUtcStamp(preview.packGeneratedAt)}, not the one you last
-                downloaded ({fmtUtcStamp(lastPack?.generatedAt)}).
-              </p>
-            )}
-            {packCheck && packCheck.notInPack.length > 0 && (
-              <p role="status" className="mt-1 text-[11px] text-warn">
-                {packCheck.notInPack.length} result{packCheck.notInPack.length === 1 ? " is" : "s are"} for
-                an asset that was not in the pack you last downloaded. Check the file is the one you meant.
-              </p>
-            )}
             {needingAck.length > 0 && (
               <p role="status" className="mt-1 text-[11px] text-warn">
                 {needingAck.length} ELIGIBLE result{needingAck.length === 1 ? " lists" : "s list"} unresolved
@@ -1264,7 +1074,7 @@ function BatchReviewCard({
             <ul aria-label="Researched decisions" className="mt-2 max-h-[420px] overflow-y-auto text-[11px] text-ink-muted">
               {preview.results.map((r) => (
                 <PreviewRow key={r.assetId} result={r}
-                  notInLastPack={notInPack.has(r.assetId)}
+                  notInLastPack={false}
                   acknowledged={acknowledged.has(r.assetId)}
                   onCorrect={() => { setCorrection(r); setCorrectionStatus(r.classification); setCorrectionReason(""); setCorrectionCategories(r.prohibitedCategories.join(", ")); setConfirming(false); }}
                   onAcknowledge={(on) => setAcknowledged((prev) => {
@@ -1347,102 +1157,6 @@ function BatchReviewCard({
         </div>
       </div>
     </Card>
-  );
-}
-
-/**
- * One researched decision, expandable to its full grounds.
- *
- * Collapsed it is the line the preview always had — symbol, evidence count,
- * verdict — plus any warning that needs the operator's eye. Expanded it is
- * everything the researcher said: reason, the six answers, each citation and
- * the open questions. Text only; nothing in it is interpreted, and an evidence
- * link is rendered only for an http(s) URL (the backend refuses anything else,
- * this is the belt to that brace).
- */
-function PreviewRow({ result: r, notInLastPack, acknowledged, onAcknowledge, onCorrect, disabled }: {
-  result: ShariahImportPreviewResult;
-  notInLastPack: boolean;
-  acknowledged: boolean;
-  onAcknowledge: (on: boolean) => void;
-  onCorrect: () => void;
-  disabled: boolean;
-}) {
-  const needsAck = r.requiresAcknowledgement;
-  return (
-    <li className="border-t border-border py-1">
-      {/* A row that needs acknowledging starts open: its open questions are the point. */}
-      <details open={needsAck}>
-        <summary className="flex cursor-pointer select-none items-center justify-between gap-2">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-            <span className="font-medium text-ink">{r.baseAsset}</span>
-            {needsAck && (
-              <span className={acknowledged ? "text-ink-faint" : "text-warn"}>
-                {acknowledged ? "uncertainties acknowledged" : `ELIGIBLE with ${r.unresolvedUncertainties.length} open question${r.unresolvedUncertainties.length === 1 ? "" : "s"}`}
-              </span>
-            )}
-            {notInLastPack && <span className="text-warn">not in the last pack</span>}
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            <span>{r.evidenceCount} evidence</span>
-            <StatusPill status={r.classification} />
-          </span>
-        </summary>
-        <div className="mt-1 grid gap-2 pb-1 pl-2">
-          <p className="whitespace-pre-wrap text-ink">{r.reason}</p>
-          <Button disabled={disabled} onClick={onCorrect}>Correct draft decision</Button>
-          <dl className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[max-content_minmax(0,1fr)]">
-            {SHARIAH_ANSWER_LABELS.map(([key, label]) => (
-              <div key={key} className="contents">
-                <dt className="text-ink-faint">{label}</dt>
-                <dd className="whitespace-pre-wrap">{r.answers[key] ?? "—"}</dd>
-              </div>
-            ))}
-          </dl>
-          {r.prohibitedCategories.length > 0 && (
-            <p>Categories: {r.prohibitedCategories.join(", ")}</p>
-          )}
-          <div>
-            <div className="text-ink-faint">Evidence</div>
-            {r.evidence.length === 0 && <p>None cited.</p>}
-            <ul className="grid gap-1">
-              {r.evidence.map((e, i) => (
-                <li key={i}>
-                  {/^https?:\/\//i.test(e.url)
-                    ? <a href={e.url} target="_blank" rel="noopener noreferrer nofollow"
-                        className="font-medium text-ink underline decoration-border underline-offset-2 hover:decoration-ink">
-                        {e.title}
-                      </a>
-                    : <span className="font-medium text-ink">{e.title}</span>}
-                  <span className="text-ink-faint"> · {e.publisher} · retrieved {fmtUtcStamp(e.retrievedAt)}</span>
-                  <span className="block break-all text-ink-faint">{e.url}</span>
-                  {e.note && <span className="block">{e.note}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-          {r.unresolvedUncertainties.length > 0 && (
-            <div>
-              <div className={needsAck ? "text-warn" : "text-ink-faint"}>Unresolved uncertainties</div>
-              <ul className="list-disc pl-4">
-                {r.unresolvedUncertainties.map((u, i) => <li key={i}>{u}</li>)}
-              </ul>
-            </div>
-          )}
-          {needsAck && (
-            <label className="flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1.5 text-warn">
-              <Checkbox checked={acknowledged} onChange={onAcknowledge} disabled={disabled}
-                label={`Acknowledge ${r.baseAsset}'s unresolved uncertainties and publish it as ELIGIBLE`} />
-              <span>
-                I have read {r.baseAsset}&apos;s unresolved uncertainties and judge that none of them is
-                unclear materiality under TS_SHARIAH_V1. Publish it as ELIGIBLE. This acknowledgement is
-                recorded with the decision.
-              </span>
-            </label>
-          )}
-        </div>
-      </details>
-    </li>
   );
 }
 

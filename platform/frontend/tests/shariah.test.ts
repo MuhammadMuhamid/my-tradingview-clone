@@ -1,3 +1,4 @@
+import { binanceScreenerPair } from "../lib/shariah";
 /**
  * The browser side of the Shariah workflow.
  *
@@ -133,15 +134,17 @@ test("the browser never re-derives the exposure rule", () => {
 
 test("the review console separates checking, summary review, and batch approval", () => {
   const page = read("app/shariah/page.tsx");
-  // The queue download is sized by a picker now (10/20/50, 20 by default).
-  assert.match(page, /Download next \{size\}/);
-  assert.match(page, /useState\("20"\)/);
+  // SHARIAH-01: the two competing pack downloads ("Download next N" /
+  // "Download pack for selected") are gone; exporting is Research › ②.
+  assert.doesNotMatch(page, /Download next/);
+  assert.doesNotMatch(page, /Download pack for selected/);
+  assert.match(page, /<ResearchWorkflow /);
   assert.match(page, /Review publication summary/);
   assert.match(page, /Confirm publication of/);
   assert.match(page, /Review the summary, then confirm publication for the whole batch/);
   assert.match(page, /STALE asset always needs a full\s*\n?\s*fresh screening/);
   // Editing the pasted text invalidates a checked preview.
-  assert.match(page, /setPreview\(null\);/);
+  assert.match(page, /setChecked\(null\);/);
 });
 
 test("the Shariah Mode toggle renders the server's value, never a local one", () => {
@@ -232,4 +235,16 @@ test("an ended session is told apart from every other refusal, and the way back 
   assert.equal(failureReason(refused), "ELIGIBLE requires at least one evidence item.");
   // The login page accepts the target as-is: it is a same-origin path.
   assert.equal(safeNextPath(new URL(SHARIAH_SIGN_IN_HREF, "http://x").searchParams.get("next")), "/shariah?view=screening");
+});
+
+
+test("Screener status only joins a verified Binance Spot USDT pair", () => {
+  const spot = { exchange: "binance", spot: true, market_type: "spot" };
+  assert.equal(binanceScreenerPair("BTC/USDT", spot), "BTCUSDT");
+  assert.equal(binanceScreenerPair("BINANCE:BTCUSDT", spot), "BTCUSDT");
+  assert.equal(binanceScreenerPair("BTCUSDT", { ...spot, exchange: "kraken" }), null);
+  assert.equal(binanceScreenerPair("BTCUSDT", { ...spot, market_type: "perpetual" }), null);
+  assert.equal(binanceScreenerPair("COINBASE:BTCUSDT", spot), null);
+  assert.equal(binanceScreenerPair("BTC/USDC", spot), null);
+  assert.equal(binanceScreenerPair("BTCUSDT", undefined), null);
 });

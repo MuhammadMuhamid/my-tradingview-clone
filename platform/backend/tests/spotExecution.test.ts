@@ -138,8 +138,7 @@ test("X3A asks the Shariah gate before it claims an intent, and refuses when tol
     assert.match(body.error, /Shariah/);
     assert.equal(body.shariah.mode, "enforce");
     assert.equal(body.shariah.effectiveStatus, "EXCLUDED");
-    // The asset, not the venue: a classification is about BTC whether the order
-    // goes to Binance or to Kraken.
+    // Only the recognized Binance Spot USDT listing gets its registry verdict.
     assert.deepEqual(asked, { symbol: "BTC", side: "BUY" });
     // And the refusal must not burn the caller's dedupe identity.
     assert.equal(claimed, false, "a refused order claimed a durable intent it never used");
@@ -171,4 +170,42 @@ test("X3A never blocks a SELL, whatever the classification", async () => {
     assert.equal(response.statusCode, 200, response.body);
     assert.ok(reached, "a SELL was blocked; an operator must always be able to exit");
   } finally { config.spotExecutionEnabled = old; await app.close(); }
+});
+
+
+test("an eligible Binance ticker cannot clear another venue, quote, or mismatched execution identity", async (t) => {
+  const old = config.spotExecutionEnabled;
+  config.spotExecutionEnabled = true;
+  t.after(() => { config.spotExecutionEnabled = old; });
+  const calls: string[] = [];
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(async (child) => spotExecutionRoutes(child, {
+    shariah: { readMode: async () => "enforce", lookupBaseAsset: async (baseAsset) => {
+      calls.push(baseAsset);
+      return { assetId: "7", baseAsset, effectiveStatus: "ELIGIBLE", currentPublicationId: "42" };
+    } },
+    claimIntent: async () => { calls.push("claim"); return { claimed: true, intent: pendingIntent }; },
+    botRequest: async () => { calls.push("fixture bot"); return { status: "filled" }; },
+    resolveIntent: async () => {},
+  }));
+  const binance = "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot";
+  for (const over of [
+    { venue: "kraken", canonicalInstrumentId: binance.replace("BINANCE", "KRAKEN"), venueSymbol: "BTC/USDT" },
+    { venue: "kraken", canonicalInstrumentId: binance },
+    { canonicalInstrumentId: binance.replaceAll("USDT", "USDC"), venueSymbol: "BTCUSDC" },
+    { canonicalInstrumentId: binance.replace(":USDT:spot", ":USDC:spot") },
+    { canonicalInstrumentId: binance, venueSymbol: "ETHUSDT" },
+    { canonicalInstrumentId: "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual" },
+    { canonicalInstrumentId: "not-a-canonical-id" },
+  ]) {
+    const response = await app.inject({ method: "POST", url: "/api/spot-execution/v1/orders", payload: { ...command, ...over } });
+    assert.equal(response.statusCode, 403, response.body);
+    assert.equal(response.json().shariah.assetId, null);
+    assert.equal(response.json().shariah.effectiveStatus, "REVIEW");
+  }
+  assert.deepEqual(calls, []);
+  const supported = await app.inject({ method: "POST", url: "/api/spot-execution/v1/orders", payload: { ...command, canonicalInstrumentId: binance } });
+  assert.equal(supported.statusCode, 200, supported.body);
+  assert.deepEqual(calls, ["BTC", "claim", "fixture bot"]);
 });

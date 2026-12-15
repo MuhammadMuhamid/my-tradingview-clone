@@ -1,0 +1,701 @@
+"use client";
+
+/*
+ * The Shariah research workflow, as one journey on /shariah:
+ *
+ *   ① Choose assets   ② Export research files   ③ Import results   ④ Approve
+ *
+ * It decides nothing. The list is the backend's catalog; the split preview uses
+ * the backend's rule and the backend applies it again; every returned file is
+ * validated server-side and kept as a draft; approval (administrators only)
+ * hands each draft to the existing publication path. Nothing is published
+ * until an administrator approves it here.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Button, Card, CardHeader, Checkbox, Empty, Notice, Select, TextInput } from "@/components/ui";
+import { PreviewRow } from "@/components/shariah/PreviewRow";
+import { fmtUtcStamp } from "@/lib/format";
+import {
+  MAX_ASSETS_PER_FILE, SHARIAH_QUICK_FILTERS, ShariahBatchError, countLabel, matchesQuickFilter,
+  MAX_RESULT_FILE_BYTES, previewSplit, readChosenResultFiles, researchStatusLabel, shariahResearchApi, splitLabel,
+  type ShariahApproveResult, type ShariahBatchDetail, type ShariahBatchDraft, type ShariahBatchFileState,
+  type ShariahBatchSummary, type ShariahCatalog, type ShariahCatalogRefresh, type ShariahImportedFile,
+  type ShariahMode, type ShariahQuickFilter,
+} from "@/lib/shariah";
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** What a failed request means to the reader; the server's own sentence is kept. */
+function readable(e: unknown): string {
+  if (e instanceof ShariahBatchError) {
+    if (e.status === 401) return "Your session has ended — sign in again.";
+    if (e.status === 403) return "Only an administrator can do this.";
+    if (e.status >= 500 && !/Binance/.test(e.message)) return `The service did not answer. Try again shortly. (${e.message})`;
+    return e.message;
+  }
+  return `The service did not answer. Try again shortly. (${message(e)})`;
+}
+
+const FILE_STATE: Record<ShariahBatchFileState, { label: string; tone: string }> = {
+  ready: { label: "Ready", tone: "text-up" },
+  needs_attention: { label: "Needs attention", tone: "text-warn" },
+  not_returned: { label: "Not returned yet", tone: "text-ink-faint" },
+  approved: { label: "Approved", tone: "text-ink-muted" },
+};
+
+function refreshSummary(r: ShariahCatalogRefresh): string {
+  const parts = [`Loaded ${countLabel(r.catalog.listed, "listed asset", "listed assets")} from Binance`];
+  if (r.catalog.added.length > 0) parts.push(`${r.catalog.added.length} new`);
+  if (r.catalog.noLongerListed.length > 0) parts.push(`${r.catalog.noLongerListed.length} no longer listed`);
+  return `${parts.join(", ")}. Nothing was classified; statuses are unchanged.`;
+}
+
+export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
+  /** A known administrator. Anyone else gets a read-only list and no write controls. */
+  canManage: boolean;
+  mode: ShariahMode | null;
+  onRegistryChanged: () => Promise<void>;
+}) {
+  const [catalog, setCatalog] = useState<ShariahCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshResult, setRefreshResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [filter, setFilter] = useState<ShariahQuickFilter>("all");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+
+  const [splitBy, setSplitBy] = useState<"files" | "max">("files");
+  const [fileCount, setFileCount] = useState("4");
+  const [maxPerFile, setMaxPerFile] = useState("25");
+  const [includeAlreadyOut, setIncludeAlreadyOut] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const [batches, setBatches] = useState<ShariahBatchSummary[]>([]);
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
+  const [batch, setBatch] = useState<ShariahBatchDetail | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  const [uploading, setUploading] = useState(false);
+  const [uploadReports, setUploadReports] = useState<Array<ShariahImportedFile & { problem?: string | null }>>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const [draft, setDraft] = useState<ShariahBatchDraft | null>(null);
+  const [acknowledgements, setAcknowledgements] = useState<{ revision: string; ids: ReadonlySet<string> } | null>(null);
+  const [confirmedRevision, setConfirmedRevision] = useState<string | null>(null);
+  const confirming = !!draft && draft.batchId === activeBatchId && confirmedRevision === draft.revision;
+  const [approving, setApproving] = useState(false);
+  const [approveResult, setApproveResult] = useState<ShariahApproveResult | null>(null);
+  const [approveError, setApproveError] = useState<string | null>(null);
+
+  const loadCatalog = useCallback(async () => {
+    try {
+      setCatalog(await shariahResearchApi.catalog());
+      setCatalogError(null);
+    } catch (e) {
+      setCatalogError(readable(e));
+    }
+  }, []);
+
+  const loadBatches = useCallback(async (prefer?: string) => {
+    try {
+      const { batches: list } = await shariahResearchApi.batches();
+      setBatches(list);
+      setActiveBatchId((current) => prefer ?? current ?? list.find((b) => b.status === "open")?.batchId ?? null);
+    } catch (e) {
+      setBatchError(readable(e));
+    }
+  }, []);
+
+  const loadBatch = useCallback(async (batchId: string) => {
+    try {
+      const detail = await shariahResearchApi.batch(batchId);
+      setBatch(detail);
+      setBatchError(null);
+      const hasReady = detail.files.some((f) => f.state === "ready");
+      setDraft(canManage && hasReady ? await shariahResearchApi.draft(batchId) : null);
+    } catch (e) {
+      setBatchError(readable(e));
+    }
+  }, [canManage]);
+
+  useEffect(() => { void loadCatalog(); void loadBatches(); }, [loadCatalog, loadBatches]);
+  useEffect(() => {
+    setUploadReports([]); setAcknowledgements(null); setConfirmedRevision(null); setApproveResult(null); setApproveError(null);
+    if (activeBatchId) void loadBatch(activeBatchId); else { setBatch(null); setDraft(null); }
+  }, [activeBatchId, loadBatch]);
+
+  // ── ① choose ────────────────────────────────────────────────────────────
+
+  const assets = useMemo(() => catalog?.assets ?? [], [catalog]);
+  const counts = useMemo(() => Object.fromEntries(SHARIAH_QUICK_FILTERS.map((f) =>
+    [f.value, assets.filter((a) => matchesQuickFilter(a, f.value)).length])) as Record<ShariahQuickFilter, number>, [assets]);
+  const shown = useMemo(() => {
+    const q = search.trim().toUpperCase();
+    return assets.filter((a) => matchesQuickFilter(a, filter) && (q === "" || a.baseAsset.includes(q)));
+  }, [assets, filter, search]);
+  const toggle = (base: string, on: boolean) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(base); else next.delete(base);
+    return next;
+  });
+  const allShownSelected = shown.length > 0 && shown.every((a) => selected.has(a.baseAsset));
+
+  const refresh = async () => {
+    setRefreshing(true); setRefreshResult(null);
+    try {
+      const r = await shariahResearchApi.refreshCatalog();
+      setRefreshResult({ ok: true, text: refreshSummary(r) });
+      await loadCatalog();
+      await onRegistryChanged();
+    } catch (e) {
+      setRefreshResult({ ok: false, text: `The list was not refreshed. ${readable(e)}` });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  // ── ② export ────────────────────────────────────────────────────────────
+
+  const selectedAssets = assets.filter((a) => selected.has(a.baseAsset));
+  const split = previewSplit(selected.size, splitBy === "files"
+    ? { fileCount: Number(fileCount) } : { maxPerFile: Number(maxPerFile) });
+  const alreadyOut = selectedAssets.filter((a) => a.openBatch !== null);
+  const alreadyOutBatches = [...new Set(alreadyOut.map((a) => a.openBatch!.batchId))];
+
+  const createBatch = async () => {
+    if (!split.ok) return;
+    setExporting(true); setExportError(null);
+    try {
+      const created = await shariahResearchApi.createBatch({
+        baseAssets: [...selected], includeAlreadyOut,
+        ...(splitBy === "files" ? { fileCount: Number(fileCount) } : { maxPerFile: Number(maxPerFile) }),
+      });
+      setSelected(new Set());
+      setIncludeAlreadyOut(false);
+      await Promise.all([loadCatalog(), loadBatches(created.batchId), onRegistryChanged()]);
+      setActiveBatchId(created.batchId);
+    } catch (e) {
+      setExportError(readable(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const download = async (run: () => Promise<boolean>) => {
+    setDownloading(true); setBatchError(null);
+    try { await run(); } catch (e) { setBatchError(`The download did not start. ${readable(e)}`); } finally { setDownloading(false); }
+  };
+
+  // ── ③ import ────────────────────────────────────────────────────────────
+
+  const importFiles = async (list: FileList | File[] | null) => {
+    if (!list || !activeBatchId || list.length === 0) return;
+    setUploading(true); setApproveResult(null);
+    const chosen = await Promise.all([...list].map(async (f) =>
+      ({ name: f.name, text: f.size > MAX_RESULT_FILE_BYTES ? null : await f.text() })));
+    const read = readChosenResultFiles(chosen);
+    const reports: Array<ShariahImportedFile & { problem?: string | null }> = [];
+    for (const file of read) {
+      if (file.problem) {
+        reports.push({ fileName: file.name, fileNo: null, fileId: null, status: "needs_attention", unchanged: false,
+          legacy: false, notice: null, issues: [{ assetId: null, baseAsset: null, message: file.problem }] });
+        continue;
+      }
+      try {
+        reports.push(await shariahResearchApi.importFile(activeBatchId, file.name, file.document));
+      } catch (e) {
+        reports.push({ fileName: file.name, fileNo: null, fileId: null, status: "needs_attention", unchanged: false,
+          legacy: false, notice: null, issues: [{ assetId: null, baseAsset: null, message: readable(e) }] });
+      }
+    }
+    setUploadReports(reports);
+    await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog()]);
+    setUploading(false);
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault(); setDragging(false);
+    void importFiles(e.dataTransfer?.files ?? null);
+  };
+
+  // ── ④ approve ───────────────────────────────────────────────────────────
+
+  const currentDraft = draft?.batchId === activeBatchId ? draft : null;
+  const draftResults = currentDraft?.files.flatMap((f) => f.results) ?? [];
+  const checkedIds = currentDraft && acknowledgements?.revision === currentDraft.revision ? acknowledgements.ids : new Set<string>();
+  const needingAck = draftResults.filter((r) => r.requiresAcknowledgement);
+  const unacknowledged = needingAck.filter((r) => !checkedIds.has(r.assetId));
+  const tally = { ELIGIBLE: 0, EXCLUDED: 0, REVIEW: 0 };
+  for (const r of draftResults) tally[r.classification] += 1;
+
+  const approve = async () => {
+    if (!currentDraft || !activeBatchId || !confirming || uploading || approving || unacknowledged.length > 0) return;
+    setApproving(true); setApproveError(null);
+    try {
+      const result = await shariahResearchApi.approve(activeBatchId, currentDraft.revision, needingAck.map((r) => r.assetId).filter((id) => checkedIds.has(id)));
+      setApproveResult(result);
+      setConfirmedRevision(null);
+      setAcknowledgements(null);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), onRegistryChanged()]);
+    } catch (e) {
+      setApproveError(readable(e));
+      if (e instanceof ShariahBatchError && e.status === 409) {
+        setConfirmedRevision(null); setAcknowledgements(null); setDraft(null);
+        await loadBatch(activeBatchId);
+      }
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const closeBatch = async () => {
+    if (!activeBatchId) return;
+    try {
+      await shariahResearchApi.close(activeBatchId);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog()]);
+    } catch (e) { setBatchError(readable(e)); }
+  };
+
+  const steps = [
+    ["1", "Choose assets"], ["2", "Export research files"], ["3", "Import results"],
+    ...(canManage ? [["4", "Approve"]] : []),
+  ] as const;
+  const venues = catalog?.venues ?? [{ id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null }];
+  const unsupported = venues.filter((v) => !v.supported);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <ol aria-label="Research steps" className="flex flex-wrap gap-x-5 gap-y-1 rounded-md border border-border bg-surface-2/40 px-3 py-2 text-sm">
+        {steps.map(([n, label]) => (
+          <li key={n}><a href={`#shariah-step-${n}`} className="text-ink hover:underline">
+            <span className="mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-border text-xs font-semibold">{n}</span>
+            {label}
+          </a></li>
+        ))}
+      </ol>
+      <p className="text-xs leading-5 text-ink-muted">
+        Research happens outside Trading Scene (an AI assistant or a person). This page prepares the files, checks
+        what comes back, and — only when an administrator approves — records the decisions. Shariah Mode is{" "}
+        <span className="font-medium text-ink">{mode === "enforce" ? "ON" : mode === "off" ? "OFF" : "unknown"}</span>.
+      </p>
+
+      {/* ── ① Choose assets ─────────────────────────────────────────────── */}
+      <section id="shariah-step-1" aria-labelledby="shariah-step-1-title">
+        <Card>
+          <CardHeader title={<span id="shariah-step-1-title">① Choose assets</span>} />
+          <div className="flex flex-col gap-2 px-3 py-3">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <label htmlFor="shariah-exchange" className="text-ink-muted">Exchange</label>
+              <span data-help="The exchange whose listings are researched. Only Binance Spot USDT pairs are supported; the screening policy is the same whatever the exchange.">
+                <Select id="shariah-exchange" aria-label="Exchange" value="binance-spot-usdt" onChange={() => { /* one supported venue */ }}>
+                  {venues.map((v) => (
+                    <option key={v.id} value={v.id} disabled={!v.supported}>
+                      {v.supported ? v.label : `${v.label} — not supported yet`}
+                    </option>
+                  ))}
+                </Select>
+              </span>
+              <span className="text-xs text-ink-faint">
+                Last refreshed: {catalog?.lastRefreshedAt ? fmtUtcStamp(catalog.lastRefreshedAt) : catalog ? "never" : "…"}
+              </span>
+              {canManage && (
+                <span data-help="Reads every trading Binance Spot USDT pair from Binance and stores the list. Nothing is classified and no status changes.">
+                  <Button onClick={() => void refresh()} disabled={refreshing}>
+                    {refreshing ? "Refreshing…" : "Refresh available assets"}
+                  </Button>
+                </span>
+              )}
+            </div>
+            {unsupported.length > 0 && (
+              <p className="text-xs text-ink-muted">
+                Other exchanges ({unsupported.map((v) => v.label).join(", ")}): {unsupported[0]!.reason}.
+                Choosing an exchange is not a methodology choice; the policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"} either way.
+              </p>
+            )}
+            {refreshResult && (
+              <Notice tone={refreshResult.ok ? "success" : "error"} role={refreshResult.ok ? "status" : "alert"}>
+                {refreshResult.text}
+              </Notice>
+            )}
+            {catalogError && <Notice tone="error" role="alert">The asset list could not be read. {catalogError}</Notice>}
+
+            {catalog && assets.length === 0 && (
+              <Empty>{canManage
+                ? "No assets yet. Select Refresh available assets to load the list from Binance."
+                : "No assets yet. An administrator loads the list from Binance with Refresh available assets."}</Empty>
+            )}
+
+            {assets.length > 0 && (<>
+              <div role="group" aria-label="Quick selectors" className="flex flex-wrap gap-1">
+                {SHARIAH_QUICK_FILTERS.map((f) => (
+                  <span key={f.value} data-help={f.help}>
+                    <Button pressed={filter === f.value} onClick={() => setFilter(f.value)}
+                      className="h-7 px-2 text-xs">
+                      {f.label} {counts[f.value]}
+                    </Button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-56">
+                  <TextInput aria-label="Search ticker" placeholder="Search ticker" value={search}
+                    onChange={(e) => setSearch(e.target.value)} />
+                </span>
+                <span className="text-xs text-ink-faint">{countLabel(shown.length, "asset shown", "assets shown")}</span>
+                {canManage && (
+                  <Button className="h-7 px-2 text-xs" disabled={shown.length === 0 || allShownSelected}
+                    onClick={() => setSelected((prev) => new Set([...prev, ...shown.map((a) => a.baseAsset)]))}>
+                    Select all shown ({shown.length})
+                  </Button>
+                )}
+              </div>
+              <div role="region" aria-label="Available assets" tabIndex={0}
+                className="max-h-[480px] w-full min-w-0 overflow-x-auto overflow-y-auto rounded-md border border-border">
+                <table className="w-full min-w-[34rem] text-left text-sm">
+                  <thead className="sticky top-0 bg-surface text-xs text-ink-faint">
+                    <tr>
+                      {canManage && <th scope="col" className="w-16 px-2 py-1.5 font-medium">Select</th>}
+                      <th scope="col" className="px-2 py-1.5 font-medium">Ticker</th>
+                      <th scope="col" className="px-2 py-1.5 font-medium">Status</th>
+                      <th scope="col" className="px-2 py-1.5 font-medium">Last researched</th>
+                      <th scope="col" className="px-2 py-1.5 font-medium">Research files</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((a) => {
+                      const status = researchStatusLabel(a);
+                      return (
+                        <tr key={a.baseAsset} className="border-t border-border">
+                          {canManage && (
+                            <td className="px-2 py-1">
+                              <Checkbox checked={selected.has(a.baseAsset)} onChange={(on) => toggle(a.baseAsset, on)}
+                                label={`Select ${a.baseAsset}`} />
+                            </td>
+                          )}
+                          <td className="px-2 py-1 font-medium text-ink">
+                            {a.baseAsset}
+                            {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
+                            {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
+                          </td>
+                          <td className="px-2 py-1">
+                            <span className="text-ink">{status.label}</span>
+                            <span className="ml-1 text-[11px] text-ink-faint">{status.code}</span>
+                            {a.dueForReReview && <span className="ml-1 text-[11px] text-warn">due for re-review</span>}
+                          </td>
+                          <td className="px-2 py-1 text-xs text-ink-muted">{a.lastResearchedAt ? fmtUtcStamp(a.lastResearchedAt) : "—"}</td>
+                          <td className="px-2 py-1 text-xs text-ink-muted">
+                            {a.openBatch ? `Out in ${a.openBatch.batchId}-F${a.openBatch.fileNo}` : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {shown.length === 0 && <Empty>No asset matches this selector and search.</Empty>}
+              </div>
+            </>)}
+          </div>
+          {canManage && selected.size > 0 && (
+            <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-2 text-sm"
+              role="status" aria-live="polite">
+              <span><span className="font-semibold text-ink">{countLabel(selected.size, "asset", "assets")}</span> selected</span>
+              <Button className="h-7 px-2 text-xs" onClick={() => setSelected(new Set())}>Clear</Button>
+              <a href="#shariah-step-2" className="ml-auto text-xs text-ink underline">Export research files…</a>
+            </div>
+          )}
+        </Card>
+      </section>
+
+      {/* ── ② Export research files ─────────────────────────────────────── */}
+      <section id="shariah-step-2" aria-labelledby="shariah-step-2-title">
+        <Card>
+          <CardHeader title={<span id="shariah-step-2-title">② Export research files</span>} />
+          <div className="flex flex-col gap-2 px-3 py-3 text-sm">
+            {!canManage && (
+              <p className="text-xs text-ink-muted">Only an administrator can export research files on this installation.</p>
+            )}
+            {canManage && (<>
+              <p className="text-xs text-ink-muted">
+                {countLabel(selected.size, "asset", "assets")} selected. One file holds at most {MAX_ASSETS_PER_FILE} assets.
+                Exporting changes no status; it records which assets went out, so they are not handed out twice by accident.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5">
+                  <input type="radio" name="shariah-split" checked={splitBy === "files"} onChange={() => setSplitBy("files")} />
+                  Number of files
+                </label>
+                <span className="w-20" data-help="The selection is split into this many files of near-equal size.">
+                  <TextInput aria-label="Number of files" inputMode="numeric" value={fileCount}
+                    disabled={splitBy !== "files"} onChange={(e) => setFileCount(e.target.value)} />
+                </span>
+                <label className="flex items-center gap-1.5">
+                  <input type="radio" name="shariah-split" checked={splitBy === "max"} onChange={() => setSplitBy("max")} />
+                  Maximum assets per file
+                </label>
+                <span className="w-20" data-help="Uses as few files as this maximum allows, then balances them.">
+                  <TextInput aria-label="Maximum assets per file" inputMode="numeric" value={maxPerFile}
+                    disabled={splitBy !== "max"} onChange={(e) => setMaxPerFile(e.target.value)} />
+                </span>
+              </div>
+              {selected.size > 0 && (
+                <p role="status" className={split.ok ? "text-ink" : "text-warn"}>
+                  {split.ok
+                    ? `Split: ${countLabel(split.sizes.length, "file", "files")} — ${splitLabel(split.sizes)}`
+                    : split.error}
+                </p>
+              )}
+              {alreadyOut.length > 0 && (
+                <Notice tone="warn" role="status">
+                  <span className="block">
+                    {alreadyOut.length} of these {alreadyOut.length === 1 ? "is" : "are"} already out for research in{" "}
+                    {alreadyOutBatches.join(", ")} (not returned yet).
+                  </span>
+                  <span className="mt-1 flex flex-wrap gap-2">
+                    <Button onClick={() => { setSelected((prev) => new Set([...prev].filter((b) => !alreadyOut.some((a) => a.baseAsset === b)))); setIncludeAlreadyOut(false); }}>
+                      Leave them out
+                    </Button>
+                    <Button pressed={includeAlreadyOut} onClick={() => setIncludeAlreadyOut(true)}>Include anyway</Button>
+                  </span>
+                </Notice>
+              )}
+              <span className="self-start" data-help="Creates a numbered batch (SB-date-number) with one file per part of the split. Re-downloading it later gives the same files.">
+                <Button variant="primary" onClick={() => void createBatch()}
+                  disabled={exporting || !split.ok || selected.size === 0 || (alreadyOut.length > 0 && !includeAlreadyOut)}>
+                  {exporting ? "Creating…" : "Create research files"}
+                </Button>
+              </span>
+              {exportError && <Notice tone="error" role="alert">No files were created. {exportError}</Notice>}
+            </>)}
+
+            <div className="mt-2 border-t border-border pt-2">
+              <div className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">Research batches</div>
+              {batches.length === 0 && <p className="text-xs text-ink-muted">{canManage ? "No batch yet." : "No research batch is shared with you."}</p>}
+              {batches.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="shariah-batch" className="text-xs text-ink-muted">Working on</label>
+                  <Select id="shariah-batch" aria-label="Research batch" value={activeBatchId ?? ""}
+                    onChange={(e) => setActiveBatchId(e.target.value || null)}>
+                    {batches.map((b) => (
+                      <option key={b.batchId} value={b.batchId}>
+                        {b.batchId} — {b.assetCount} assets, {b.counts.outstanding} not returned, {b.counts.returned} returned, {b.counts.approved} approved{b.status === "closed" ? " (closed)" : ""}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+              {batch && (
+                <div className="mt-2 flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink">{batch.batchId}</span>
+                    <span className="text-xs text-ink-faint">{countLabel(batch.fileCount, "file", "files")} · {batch.assetCount} assets · created {fmtUtcStamp(batch.createdAt)}</span>
+                    <span data-help="One ZIP with every file, READ_ME_FIRST.txt, AI_RESEARCH_INSTRUCTIONS.md (a ready-to-paste prompt) and RETURN_TEMPLATE.json.">
+                      <Button variant="primary" disabled={downloading} onClick={() => void download(() => shariahResearchApi.downloadZip(batch.batchId))}>
+                        Download all (ZIP)
+                      </Button>
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-muted">
+                    The ZIP holds every research file plus READ_ME_FIRST.txt, AI_RESEARCH_INSTRUCTIONS.md (paste it into your
+                    AI assistant) and RETURN_TEMPLATE.json. Give the assistant one file at a time; it returns one JSON file per file.
+                  </p>
+                  <ul className="flex flex-wrap gap-1">
+                    {batch.files.map((f) => (
+                      <li key={f.fileNo}>
+                        <Button className="h-7 px-2 text-xs" disabled={downloading}
+                          label={`Download ${f.fileName}`}
+                          onClick={() => void download(() => shariahResearchApi.downloadFile(batch.batchId, f.fileNo))}>
+                          F{f.fileNo} · {f.assetCount}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {batchError && <Notice tone="error" role="alert">{batchError}</Notice>}
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {/* ── ③ Import results ────────────────────────────────────────────── */}
+      <section id="shariah-step-3" aria-labelledby="shariah-step-3-title">
+        <Card>
+          <CardHeader title={<span id="shariah-step-3-title">③ Import results</span>} />
+          <div className="flex flex-col gap-2 px-3 py-3 text-sm">
+            {!batch && <p className="text-xs text-ink-muted">Create or choose a research batch first.</p>}
+            {batch && canManage && batch.status === "open" && (
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={onDrop}
+                className={`rounded-md border border-dashed px-3 py-3 text-xs ${dragging ? "border-ink bg-state-hover" : "border-border"}`}
+              >
+                <input ref={fileInput} type="file" multiple accept="application/json,.json"
+                  aria-label="Choose returned results files" tabIndex={-1} className="sr-only"
+                  onChange={(e) => { void importFiles(e.target.files); e.target.value = ""; }} />
+                <span className="mr-2" data-help="Checks each file against the batch and the existing results rules, then keeps the good ones as a draft. Nothing is published here.">
+                  <Button disabled={uploading} onClick={() => fileInput.current?.click()}>
+                    {uploading ? "Checking files…" : "Choose returned files"}
+                  </Button>
+                </span>
+                or drop them here. Choose every returned .json file at once, in any order; a file that needs attention can
+                be uploaded again on its own. Each file holds at most {MAX_ASSETS_PER_FILE} results.
+              </div>
+            )}
+            {batch && !canManage && (
+              <p className="text-xs text-ink-muted">Only an administrator can import results on this installation.</p>
+            )}
+            {batch && batch.status === "closed" && (
+              <p className="text-xs text-ink-muted">This batch is closed. Its approved decisions are under Screened assets.</p>
+            )}
+
+            {uploadReports.length > 0 && (
+              <ul aria-label="Files just checked" className="flex flex-col gap-1 text-xs">
+                {uploadReports.map((r, i) => (
+                  <li key={`${r.fileName}-${i}`} className="rounded-md border border-border px-2 py-1">
+                    <span className="font-medium text-ink">{r.fileName}</span>
+                    {r.fileId && <span className="ml-1 text-ink-faint">→ {r.fileId}</span>}
+                    <span className={`ml-2 ${r.status === "ready" ? "text-up" : "text-warn"}`}>
+                      {r.status === "ready" ? (r.unchanged ? "Ready (already saved)" : "Ready") : "Needs attention"}
+                    </span>
+                    {r.notice && <span className="block text-ink-muted">{r.notice}</span>}
+                    {r.issues.length > 0 && (
+                      <ul className="mt-0.5 list-disc pl-4 text-warn">
+                        {r.issues.slice(0, 50).map((issue, j) => (
+                          <li key={j}>{issue.baseAsset ? `${issue.baseAsset}: ` : ""}{issue.message}</li>
+                        ))}
+                        {r.issues.length > 50 && <li>… and {r.issues.length - 50} more</li>}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {batch && (
+              <div role="region" aria-label="Returned research files" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
+                <table className="w-full min-w-[25rem] text-left text-xs">
+                  <thead className="text-ink-faint">
+                    <tr><th scope="col" className="py-1 font-medium">File</th><th scope="col" className="py-1 font-medium">Assets</th>
+                      <th scope="col" className="py-1 font-medium">Result</th></tr>
+                  </thead>
+                  <tbody>
+                    {batch.files.map((f) => (
+                      <tr key={f.fileNo} className="border-t border-border align-top">
+                        <td className="py-1 font-medium text-ink">{f.fileId}</td>
+                        <td className="py-1 text-ink-muted">{f.assetCount}</td>
+                        <td className="py-1">
+                          <span className={FILE_STATE[f.state].tone}>{FILE_STATE[f.state].label}</span>
+                          {f.returnedAt && f.state !== "not_returned" && <span className="ml-1 text-ink-faint">returned {fmtUtcStamp(f.returnedAt)}</span>}
+                          {f.state === "needs_attention" && f.lastIssues.length > 0 && (
+                            <ul className="mt-0.5 list-disc pl-4 text-warn">
+                              {f.lastIssues.slice(0, 10).map((issue, j) => (
+                                <li key={j}>{issue.baseAsset ? `${issue.baseAsset}: ` : ""}{issue.message}</li>
+                              ))}
+                              {f.lastIssues.length > 10 && <li>… and {f.lastIssues.length - 10} more</li>}
+                            </ul>
+                          )}
+                          {f.state === "needs_attention" && <span className="block text-ink-muted">Fix the file and upload it again.</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {batch && canManage && batch.status === "open" && (
+              <span className="self-start" data-help="Stop waiting for the files not returned yet. Their assets become selectable as 'Not yet exported' again. Approved decisions are kept.">
+                <Button className="h-7 px-2 text-xs" onClick={() => void closeBatch()}>Close this batch</Button>
+              </span>
+            )}
+          </div>
+        </Card>
+      </section>
+
+      {/* ── ④ Approve (administrators only) ─────────────────────────────── */}
+      {canManage && (
+        <section id="shariah-step-4" aria-labelledby="shariah-step-4-title">
+          <Card>
+            <CardHeader title={<span id="shariah-step-4-title">④ Approve</span>} />
+            <div className="flex flex-col gap-2 px-3 py-3 text-sm">
+              {(!draft || draftResults.length === 0) && !approveResult && (
+                <p className="text-xs text-ink-muted">Nothing is waiting for approval. Ready files from step ③ appear here.</p>
+              )}
+              {approveResult && (
+                <Notice tone={approveResult.outcomes.every((o) => o.ok) ? "success" : "warn"} role="status">
+                  {approveResult.outcomes.map((o) => (
+                    <span key={o.fileNo} className="block">
+                      {o.fileId}: {o.ok
+                        ? `approved ${o.summary?.importedCount ?? 0} classifications (${o.summary?.counts.ELIGIBLE ?? 0} Eligible, ${o.summary?.counts.EXCLUDED ?? 0} Excluded, ${o.summary?.counts.REVIEW ?? 0} Needs review).`
+                        : `not approved — ${o.error ?? "refused"}`}
+                    </span>
+                  ))}
+                </Notice>
+              )}
+              {currentDraft && draftResults.length > 0 && (<>
+                <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs">
+                  <p className="font-semibold text-ink">
+                    You are about to approve {countLabel(draftResults.length, "classification", "classifications")} under
+                    screening policy {currentDraft.policyVersion}.
+                  </p>
+                  <p className="mt-0.5">
+                    This changes what everyone on this installation may BUY when Shariah Mode is on.
+                    {" "}{tally.ELIGIBLE} Eligible · {tally.EXCLUDED} Excluded · {tally.REVIEW} Needs review.
+                    {" "}{countLabel(needingAck.length, "decision needs", "decisions need")} your acknowledgement. Selling or reducing a position is never blocked.
+                  </p>
+                  <p className="mt-0.5 text-ink-muted">
+                    Each file is approved through the same checks as before and becomes an immutable publication with its evidence.
+                    Read the sources; an AI statement alone is not evidence.
+                  </p>
+                </div>
+                <ul aria-label="Decisions to approve" className="max-h-[420px] overflow-y-auto text-[11px] text-ink-muted">
+                  {draftResults.map((r) => (
+                    <PreviewRow key={r.assetId} result={r} notInLastPack={false}
+                      acknowledged={checkedIds.has(r.assetId)}
+                      onAcknowledge={(on) => {
+                        const revision = currentDraft.revision;
+                        setAcknowledgements((prev) => {
+                          const ids = new Set(prev?.revision === revision ? prev.ids : []);
+                          if (on) ids.add(r.assetId); else ids.delete(r.assetId);
+                          return { revision, ids };
+                        });
+                      }}
+                      disabled={approving} />
+                  ))}
+                </ul>
+                {!confirming && (
+                  <span className="self-start">
+                    <Button variant="primary" disabled={approving || uploading || unacknowledged.length > 0} onClick={() => setConfirmedRevision(currentDraft.revision)}>
+                      Review and approve…
+                    </Button>
+                    {unacknowledged.length > 0 && (
+                      <span className="ml-2 text-xs text-warn">
+                        Acknowledge {unacknowledged.map((r) => r.baseAsset).join(", ")} first.
+                      </span>
+                    )}
+                  </span>
+                )}
+                {confirming && (
+                  <div role="alertdialog" aria-label="Confirm approval" className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs">
+                    <p className="font-semibold text-ink">Approve {countLabel(draftResults.length, "classification", "classifications")} now?</p>
+                    <p>They take effect for BUY decisions immediately when Shariah Mode is on, and cannot be edited afterwards — only superseded by a later decision.</p>
+                    <span className="mt-2 flex gap-2">
+                      <Button variant="primary" disabled={approving || uploading || unacknowledged.length > 0} onClick={() => void approve()}>
+                        {approving ? "Approving…" : `Approve ${countLabel(draftResults.length, "classification", "classifications")}`}
+                      </Button>
+                      <Button onClick={() => setConfirmedRevision(null)} disabled={approving}>Back</Button>
+                    </span>
+                  </div>
+                )}
+                {approveError && <Notice tone="error" role="alert">Nothing was approved. {approveError}</Notice>}
+              </>)}
+            </div>
+          </Card>
+        </section>
+      )}
+    </div>
+  );
+}

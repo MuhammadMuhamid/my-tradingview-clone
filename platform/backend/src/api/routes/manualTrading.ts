@@ -251,7 +251,8 @@ export async function manualTradingRoutes(
     let context: ShariahRequestContext | undefined;
     try {
       context = await assertShariahExposureAllowed(
-        { symbol: String(command.symbol ?? ""), side: gatedSide(command) },
+        { symbol: target.venueId === "BINANCE" && target.instrumentType === "spot" ? String(command.symbol ?? "") : "",
+          side: gatedSide(command) },
         shariahDeps
       );
     } catch (error) {
