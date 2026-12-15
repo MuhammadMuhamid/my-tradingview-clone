@@ -23,6 +23,13 @@ export interface ScannerHealthContract {
   timeframes?: string[];
   last_refresh_at?: number | null;
   last_refresh_error?: string | null;
+  /**
+   * Whether the service has market data to serve (`ok` means only that it
+   * answers): `ready`, `partial` or `unavailable`, with a plain `reason` when
+   * not ready. Absent from older Screener builds.
+   */
+  data?: "ready" | "partial" | "unavailable";
+  reason?: string | null;
 }
 
 export interface ScannerEvidence {
@@ -181,6 +188,24 @@ function scanner(evidence: ScannerEvidence): HealthItem {
     return {
       id: "scanner", name: "Scanner", status: "Unknown", tone: "neutral", impact: "attention",
       summary: "Scanner health returned no recognized evidence.", facts: [], source: "/api/scanner/health",
+    };
+  }
+  const counts = `${value.resolved ?? 0} resolved · ${value.unresolved ?? 0} unresolved symbols`;
+  if (value.data === "unavailable") {
+    // Up and answering, but with no market data to serve (e.g. its exchange
+    // is unreachable from that host): not "N symbols unresolved".
+    return {
+      id: "scanner", name: "Scanner", status: "Unavailable", tone: "critical", impact: "degraded",
+      summary: value.reason || "Scanner is running but has no market data.",
+      facts: [counts], source: "Scanner service /api/health via /api/scanner/health",
+    };
+  }
+  if (value.data === "partial" && value.reason) {
+    return {
+      id: "scanner", name: "Scanner", status: "Attention", tone: "warning", impact: "attention",
+      summary: value.reason,
+      facts: [counts, `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`],
+      source: "Scanner service /api/health via /api/scanner/health",
     };
   }
   if (value.last_refresh_error) {
