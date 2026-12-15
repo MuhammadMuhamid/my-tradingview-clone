@@ -15,7 +15,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { Broker, type BrokerOptions } from "../engine/broker";
 import { assertCorrectedEngine } from "../engine/corrections";
 import { computeMetrics, downsampleEquity, toTradeRecords } from "../engine/metrics";
-import { PineInterpreter, PineRuntimeError } from "./interpreter";
+import { PineInterpreter, PineRuntimeError, type PineError, type PineMeta } from "./interpreter";
 import { PineSyntaxError } from "./lexer";
 import type { Bars } from "../engine/mtf";
 
@@ -31,8 +31,20 @@ export interface PineWorkerRequest {
   htf?: Record<string, Bars>;
 }
 
+/**
+ * The declaration pass alone (`PineInterpreter.compile`). It executes the
+ * script's first bar, so it is untrusted work too and runs here, under the same
+ * heap and wall-clock bounds as a run, never on the API thread (MCP review F1).
+ */
+export interface PineCompileWorkerRequest {
+  mode: "compile";
+  source: string;
+  params?: Record<string, number | string | boolean>;
+}
+
 export type PineWorkerResponse =
   | { kind: "ok"; run: Record<string, unknown> }
+  | { kind: "compiled"; meta: PineMeta; errors: PineError[] }
   | { kind: "script-error"; errors: { line: number; col: number; message: string }[] }
   | { kind: "crash"; message: string };
 
@@ -96,6 +108,15 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
   }
 }
 
+export function compilePine(req: PineCompileWorkerRequest): PineWorkerResponse {
+  try {
+    return { kind: "compiled", ...PineInterpreter.compile(req.source, req.params) };
+  } catch (err) {
+    return { kind: "crash", message: (err as Error).message };
+  }
+}
+
 if (parentPort) {
-  parentPort.postMessage(executePine(workerData as PineWorkerRequest));
+  const data = workerData as PineWorkerRequest | PineCompileWorkerRequest;
+  parentPort.postMessage("mode" in data && data.mode === "compile" ? compilePine(data) : executePine(data as PineWorkerRequest));
 }

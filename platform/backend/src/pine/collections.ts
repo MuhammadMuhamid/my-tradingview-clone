@@ -57,7 +57,11 @@ function finite(a: PineArray, fn: string): number[] {
   return out;
 }
 
-/** Total elements one script may hold, to bound memory for a runaway loop. */
+/**
+ * Elements one array or matrix may hold, so a runaway loop fails with a script
+ * error. The total across many collections is bounded by the worker's own heap
+ * ceiling (`runInWorker.ts`): compile and run both execute there.
+ */
 const MAX_ELEMENTS = 1_000_000;
 
 function checkSize(n: number, fn: string): number {
@@ -67,6 +71,18 @@ function checkSize(n: number, fn: string): number {
     bad(`${fn}: size ${size.toLocaleString()} exceeds the ${MAX_ELEMENTS.toLocaleString()} element limit`);
   }
   return size;
+}
+
+/**
+ * Every path that GROWS an existing array or matrix goes through here, not
+ * just `new` and `push`: `concat`, `unshift`, `insert` and `matrix.add_row`/
+ * `add_col` used to skip the cap, so a loop of concats could allocate without
+ * bound (MCP review F1).
+ */
+function checkGrowth(current: number, added: number, fn: string): void {
+  if (current + added > MAX_ELEMENTS) {
+    bad(`${fn}: the result would exceed the ${MAX_ELEMENTS.toLocaleString()} element limit`);
+  }
 }
 
 function compare(a: PineValue, b: PineValue): number {
@@ -118,11 +134,16 @@ export function callArray(
     }
     case "push": {
       const a = a0();
-      if (a.size + 1 > MAX_ELEMENTS) bad(`${name}: array exceeds the element limit`);
+      checkGrowth(a.size, 1, name);
       a.items.push(args[1] ?? null);
       return NaN;
     }
-    case "unshift": { a0().items.unshift(args[1] ?? null); return NaN; }
+    case "unshift": {
+      const a = a0();
+      checkGrowth(a.size, 1, name);
+      a.items.unshift(args[1] ?? null);
+      return NaN;
+    }
     case "pop": {
       const a = a0();
       if (a.size === 0) bad(`${name}: array is empty`);
@@ -137,6 +158,7 @@ export function callArray(
       const a = a0();
       const at = Math.trunc(num(args[1]!, name));
       if (at < 0 || at > a.size) bad(`${name}: index ${at} is out of bounds`);
+      checkGrowth(a.size, 1, name);
       a.items.splice(at, 0, args[2] ?? null);
       return NaN;
     }
@@ -170,7 +192,10 @@ export function callArray(
     }
     case "concat": {
       const a = a0();
-      a.items.push(...asArray(args[1] ?? null, name).items);
+      const more = asArray(args[1] ?? null, name).items;
+      checkGrowth(a.size, more.length, name);
+      // A loop, not push(...more): spreading a large array overflows the call stack.
+      for (let i = 0, n = more.length; i < n; i++) a.items.push(more[i]!);
       return a;
     }
     case "reverse": { a0().items.reverse(); return NaN; }
@@ -332,8 +357,9 @@ export function callMatrix(
     case "add_row": {
       const m = m0();
       const at = args.length > 1 ? Math.trunc(num(args[1]!, name)) : m.numRows;
-      const src = args[2] !== undefined ? asArray(args[2]!, name).items.slice()
-        : new Array<PineValue>(m.numCols).fill(defaultFor(m.type));
+      const given = args[2] !== undefined ? asArray(args[2]!, name).items : null;
+      checkGrowth(m.numRows * m.numCols, given ? given.length : m.numCols, name);
+      const src = given ? given.slice() : new Array<PineValue>(m.numCols).fill(defaultFor(m.type));
       m.rows.splice(at, 0, src);
       return NaN;
     }
@@ -341,6 +367,7 @@ export function callMatrix(
       const m = m0();
       const at = args.length > 1 ? Math.trunc(num(args[1]!, name)) : m.numCols;
       const src = args[2] !== undefined ? asArray(args[2]!, name).items : null;
+      checkGrowth(m.numRows * m.numCols, m.numRows, name);
       m.rows.forEach((r, i) => r.splice(at, 0, src ? src[i]! : defaultFor(m.type)));
       return NaN;
     }

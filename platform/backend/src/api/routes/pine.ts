@@ -10,14 +10,15 @@
  * worker thread (`../../pine/runInWorker`): its own heap, a hard wall clock
  * enforced by terminating the thread, and a fixed number of concurrent runs.
  */
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import * as scripts from "../../repositories/pineScripts";
 import * as candleRepo from "../../repositories/candles";
 import * as symbolRepo from "../../repositories/symbols";
 import { assertSymbol, ensureCandles, syncExchangeFilters } from "../../data/binanceRest";
 import { toBars, type Bars } from "../../engine/mtf";
-import { PineInterpreter } from "../../pine/interpreter";
-import { PineBusyError, runPineInWorker } from "../../pine/runInWorker";
+import {
+  PineBusyError, compilePineInWorker, runPineInWorker, type PineCompileResult,
+} from "../../pine/runInWorker";
 import type { BrokerOptions } from "../../engine/broker";
 import {
   DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
@@ -61,6 +62,29 @@ function scriptBase(value: unknown): scripts.ScriptBase | undefined {
   return { scriptId, revision };
 }
 
+const TOO_LARGE = `script is too large (at most ${MAX_SOURCE_BYTES.toLocaleString("en-US")} characters)`;
+
+/**
+ * The declaration pass, on the bounded worker pool rather than this thread.
+ * It executes the script's first bar, so it is untrusted work like a run: a
+ * script that allocated hard here used to hold the API thread for seconds and
+ * could take the whole process down with it (MCP review F1). Null when the
+ * pool is full; the 503 has then been sent.
+ */
+async function compileOffThread(
+  reply: FastifyReply, source: string, params?: Record<string, number | string | boolean>,
+): Promise<PineCompileResult | null> {
+  try {
+    return await compilePineInWorker(source, params);
+  } catch (err) {
+    if (err instanceof PineBusyError) {
+      reply.code(503).send({ error: err.message });
+      return null;
+    }
+    throw err;
+  }
+}
+
 export async function pineRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/pine", async (req) => scripts.listScripts(userIdOf(req)));
 
@@ -79,7 +103,7 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "name and source are required" });
     }
     if (body.source.length > MAX_SOURCE_BYTES) {
-      return reply.code(400).send({ error: "script is too large" });
+      return reply.code(400).send({ error: TOO_LARGE });
     }
     // Browser saves retain their upsert contract. Bearer saves must opt into
     // an explicit precondition before compilation or entering a transaction.
@@ -87,7 +111,9 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     if (base === undefined) {
       return reply.code(400).send({ error: "A script save needs base: null for a new script, or its script ID and revision." });
     }
-    const { meta } = PineInterpreter.compile(body.source);
+    const compiled = await compileOffThread(reply, body.source);
+    if (!compiled) return reply;
+    const { meta } = compiled;
     const input = { name, source: body.source, kind: meta.kind };
     const userId = userIdOf(req);
     if (!req.aiToken) return reply.code(201).send(await scripts.upsertScript(userId, input));
@@ -101,12 +127,15 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     if (!UUID_RE.test(id)) return reply.code(404).send({ error: "script not found" });
     const body = req.body as { name?: string; source?: string };
-    if (body.source !== undefined && body.source.length > MAX_SOURCE_BYTES) {
-      return reply.code(400).send({ error: "script is too large" });
+    if (body.source !== undefined && (typeof body.source !== "string" || body.source.length > MAX_SOURCE_BYTES)) {
+      return reply.code(400).send({ error: TOO_LARGE });
     }
-    const kind = body.source !== undefined
-      ? PineInterpreter.compile(body.source).meta.kind
-      : undefined;
+    let kind: "indicator" | "strategy" | undefined;
+    if (body.source !== undefined) {
+      const compiled = await compileOffThread(reply, body.source);
+      if (!compiled) return reply;
+      kind = compiled.meta.kind;
+    }
     const row = await scripts.updateScript(userIdOf(req), id, {
       name: body.name?.trim(),
       source: body.source,
@@ -133,10 +162,13 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     if (typeof source !== "string") {
       return reply.code(400).send({ error: "source is required" });
     }
+    if (source.length > MAX_SOURCE_BYTES) return reply.code(400).send({ error: TOO_LARGE });
     // Params matter to the declaration pass: `meta.securityTimeframes` can
     // depend on an input, so the editor should report the feeds for the
     // settings actually in force.
-    const { meta, errors } = PineInterpreter.compile(source, params);
+    const compiled = await compileOffThread(reply, source, params);
+    if (!compiled) return reply;
+    const { meta, errors } = compiled;
     return { ok: errors.length === 0, meta, errors };
   });
 
@@ -171,6 +203,7 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     if (typeof source !== "string") {
       return reply.code(400).send({ error: "source or scriptId is required" });
     }
+    if (source.length > MAX_SOURCE_BYTES) return reply.code(400).send({ error: TOO_LARGE });
     const timeframe = body.timeframe ?? "";
     let symbol: string;
     try {
@@ -223,7 +256,8 @@ export async function pineRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Compile first so syntax errors never trigger a data fetch.
-    const compiled = PineInterpreter.compile(source, body.params);
+    const compiled = await compileOffThread(reply, source, body.params);
+    if (!compiled) return reply;
     if (compiled.errors.length > 0) {
       return { ok: false, errors: compiled.errors, meta: compiled.meta };
     }
