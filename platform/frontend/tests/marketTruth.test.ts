@@ -12,7 +12,7 @@ import test from "node:test";
 import type { SymbolSearchResult } from "../lib/api";
 import {
   degradedFooter, degradedSources, rankSearchResults, reasonForSource, rowAvailability, rowDescription,
-  feedText, rowTitle, rowTypeWords,
+  feedText, queryLead, rowTitle, rowTypeWords,
 } from "../lib/symbolSearch";
 
 const read = (file: string) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -89,4 +89,48 @@ test("no fixed freshness strings remain on the watchlist or the equity badge", (
   assert.equal(feedText({ status: "needs_connection", label: "an IBKR session with exchange data is not connected", delaySeconds: null }),
     "Needs your connection — an IBKR session with exchange data is not connected");
   assert.equal(feedText({ status: "delayed", label: "provider", delaySeconds: 900 }), "Delayed 15 min · provider");
+});
+
+// ── JOURNEYS-C ────────────────────────────────────────────────────────────
+
+const LIVE_SOURCES = degradedSources([
+  { providerId: "binance-spot", error: "Binance is not available from this location" },
+  { providerId: "alpaca-us-equities", error: "Needs your connection — an Alpaca paper account (key, secret and stock/ETF classification file) is not set up." },
+  { providerId: "bybit-spot", error: "fetch failed" },
+], [{ id: "BINANCE", label: "Binance" }], reasonForSource);
+
+test("JOURNEYS-C: AAPL under All says U.S. stocks need a connection first, not behind 'N more unavailable'", () => {
+  const tokens = [
+    row({ symbol: "AAPLUSDC", baseAsset: "AAPL", quoteAsset: "USDC", venueId: "HYPERLIQUID" }),
+    row({ symbol: "AAPLUSDT.P", baseAsset: "AAPL", instrumentType: "perpetual", venueId: "OKX" }),
+  ];
+  const footer = degradedFooter(LIVE_SOURCES, queryLead("AAPL", tokens))!;
+  assert.match(footer.text, /^U\.S\. stocks: Needs your connection — an Alpaca paper account/);
+  assert.match(footer.text, / · 2 more unavailable$/);
+  assert.match(footer.title, /^Alpaca[^\n]*Needs your connection/, "the title still names every source, led by the same one");
+  // EURUSD leads with Forex only when OANDA is the source not answering.
+  const fx = degradedSources([{ providerId: "oanda-v20-fx-practice", error: "Needs your connection — an OANDA practice account is not connected" },
+    { providerId: "binance-spot", error: "Binance is not available from this location" }], [], reasonForSource);
+  assert.match(degradedFooter(fx, queryLead("EUR/USD", []))!.text, /^Forex: Needs your connection/);
+  assert.deepEqual(queryLead("eurusd", []), { providers: ["oanda-v20-fx-practice"], label: "Forex" });
+});
+
+test("JOURNEYS-C: a coin is not a stock ticker; the Binance refusal still leads for BTC", () => {
+  const btc = [row({ baseAsset: "BTC", venueId: "COINBASE" })];
+  assert.equal(queryLead("BTC", btc), null);
+  assert.equal(queryLead("SPX", [row({ baseAsset: "SPX", venueId: "KRAKEN" })]), null, "SPX is a coin on Kraken");
+  assert.equal(queryLead("bitcoin", []), null, "a name is not a ticker");
+  assert.match(degradedFooter(LIVE_SOURCES, queryLead("BTC", btc))!.text, /^Binance: Binance is not available from this location/);
+  assert.equal(queryLead("BRK.B", [])?.label, "U.S. stocks");
+});
+
+test("JOURNEYS-C: a commodity name is said only where the code means that commodity", () => {
+  // OKX's gold perpetual is a perpetual on gold, and says so.
+  const xauPerp = row({ baseAsset: "XAU", instrumentType: "perpetual", venueId: "OKX" });
+  assert.equal(rowDescription(xauPerp), "Gold / Tether perpetual");
+  assert.equal(rowTypeWords(xauPerp), "perpetual crypto");
+  // A crypto spot token that shares a code is never named as the commodity.
+  assert.equal(rowDescription(row({ baseAsset: "XAU", venueId: "GATEIO" })), "XAU / Tether");
+  assert.equal(rowDescription(row({ baseAsset: "SI", venueId: "GATEIO" })), "SI / Tether");
+  assert.equal(rowDescription(row({ baseAsset: "ES", quoteAsset: "USD", venueId: "KRAKEN" })), "ES / U.S. dollar");
 });
