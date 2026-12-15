@@ -25,9 +25,8 @@
  *
  * Each child runs with the engine's in-run date split (`engine/holdout.ts`):
  * in-sample, then out-of-sample, then the last part of the period. Ranking
- * reads the IN-SAMPLE window only. The two later windows are reported beside
- * it and are never used to order the rows — so they remain a fair check only
- * as long as nobody picks a row because of them, which the page says.
+ * reads the IN-SAMPLE window only. The route reports the final window for
+ * the first-ranked combination once the search has ended.
  *
  * The default objective is the one every optimizer tree shares,
  * `scoreMetrics` in `gaDriver.ts`: net result minus the worst drop
@@ -43,9 +42,22 @@ export const MAX_BUDGET = 200;
 export const DEFAULT_BUDGET = 50;
 export const MAX_VARIED = 4;
 export const MAX_VALUES_PER_PARAM = 20;
-/** Bars one combination may simulate, and bars the whole run may simulate. */
+/** Chart bars one combination may simulate, and chart bars the whole run may simulate. */
 export const MAX_BARS_PER_RUN = 100_000;
 export const MAX_TOTAL_BARS = 4_000_000;
+/**
+ * Review F1: candles one combination may LOAD across every feed it needs
+ * (a 1m moving-average feed under a 1d chart included, warm-up included), and
+ * across the whole search. These, not chart bars, are the real cost.
+ */
+export const MAX_FEED_BARS_PER_RUN = 300_000;
+export const MAX_TOTAL_FEED_BARS = 12_000_000;
+/**
+ * Review F2: combinations of searches (every account) that may be waiting or
+ * running at once. Ordinary backtests and Stress windows are claimed first
+ * regardless; this bounds how much search work can pile up behind them.
+ */
+export const MAX_QUEUED_SEARCH_COMBINATIONS = 400;
 export const DEFAULT_MIN_TRADES = 10;
 export const FEW_TRADES = 30;
 
@@ -81,7 +93,8 @@ export function objectiveText(o: Objective): string {
     : metric === "profitFactor" ? "Ranked by in-sample profit factor (gross profit ÷ gross loss). "
     : `Overall score = in-sample net result % − ${o.ddWeight === 1 ? "" : `${o.ddWeight} × `}worst drop %. `;
   const limit = o.maxDrawdownPct != null ? `, or with an in-sample worst drop above ${o.maxDrawdownPct} %,` : "";
-  return `${what}Settings with fewer than ${o.minTrades} in-sample trades${limit} are not scored.`;
+  const infinite = metric === "profitFactor" ? " A setting with wins and no losses ranks first, shown as ∞." : "";
+  return `${what}Settings with fewer than ${o.minTrades} in-sample trades${limit} are not scored.${infinite}`;
 }
 
 /**
@@ -181,6 +194,8 @@ export interface ChildResult {
   endReason: string | null;
   metrics: BacktestMetrics | null;
   segments: unknown;
+  /** The stored ending sentence, read only to name an engine-change refusal (review F3). */
+  error?: string | null;
 }
 
 interface Part { netPct: number | null; worstDropPct: number | null; trades: number | null; profitFactor: number | null }
@@ -191,14 +206,17 @@ export interface RankedRow {
   /** Only the varied settings: the rest are the same on every row. */
   settings: Record<string, ParamValue>;
   inSample: Part;
-  /** Out-of-sample plus the last part of the period, added (fixed cash sizing). */
-  later: { netPct: number | null; trades: number | null };
+  /** The out-of-sample part only: shown beside every row, never used to rank. */
+  outOfSample: { netPct: number | null; trades: number | null };
+  /** The final window, used by the route only for its final report. */
+  holdout: { netPct: number | null; trades: number | null };
+  /** Null for an unscored row, and for a profit factor with no losing trade (`infinite`). */
   score: number | null;
+  /** Profit factor with no losing in-sample trade: ranked first, shown as ∞ (review F6). */
+  infinite: boolean;
   /** Why the row has no score, in words. */
   unscored: string | null;
   fewTrades: boolean;
-  /** In-sample net > 0: did the later part stay above 0 too? */
-  heldUp: "yes" | "no" | null;
 }
 
 const trades = (m: BacktestMetrics | undefined): number | null =>
@@ -209,7 +227,7 @@ function part(m: BacktestMetrics | undefined): Part {
     netPct: m?.netProfitPct ?? null,
     worstDropPct: m?.maxDrawdownPct ?? null,
     trades: trades(m),
-    profitFactor: m ? (m.entryProfitFactor ?? m.profitFactor ?? null) : null,
+    profitFactor: m ? (m.entryProfitFactor === undefined ? m.profitFactor ?? null : m.entryProfitFactor) : null,
   };
 }
 
@@ -223,13 +241,16 @@ export function rankResults(children: readonly ChildResult[], varied: readonly V
     const seg = c.segments as { available?: boolean; inSample?: BacktestMetrics; outOfSample?: BacktestMetrics; holdout?: BacktestMetrics } | null;
     const base = {
       rank: null, backtestId: c.backtestId, settings,
-      inSample: part(undefined), later: { netPct: null, trades: null },
-      score: null, fewTrades: false, heldUp: null,
+      inSample: part(undefined), outOfSample: { netPct: null, trades: null }, holdout: { netPct: null, trades: null },
+      score: null, infinite: false, fewTrades: false,
     } as const;
     if (c.status !== "done") {
       const why = c.status === "error"
         ? c.endReason === "cancelled" ? "Cancelled before it finished."
-          : c.endReason === "interrupted" ? "Interrupted before it finished."
+          : c.endReason === "interrupted"
+            ? (c.error?.startsWith("Not run: this server's engine changed")
+              ? "Not run: the engine changed after the search started."
+              : "Interrupted before it finished.")
           : "This combination failed to run."
         : "Not tested yet.";
       return { ...base, unscored: why };
@@ -238,14 +259,15 @@ export function rankResults(children: readonly ChildResult[], varied: readonly V
       return { ...base, unscored: "No in-sample part could be measured for this run." };
     }
     const is = part(seg.inSample);
-    const laterNet = seg.outOfSample && seg.holdout
-      ? (seg.outOfSample.netProfitPct ?? 0) + (seg.holdout.netProfitPct ?? 0) : null;
-    const laterTrades = seg.outOfSample && seg.holdout
-      ? (trades(seg.outOfSample) ?? 0) + (trades(seg.holdout) ?? 0) : null;
+    const window = (m: BacktestMetrics | undefined) => ({ netPct: m?.netProfitPct ?? null, trades: trades(m) });
     const metric = objective.metric ?? "score";
     let score: number | null;
+    let infinite = false;
     let unscored: string | null = null;
-    if ((is.trades ?? 0) < objective.minTrades || is.netPct === null) {
+    if (is.netPct === null) {
+      score = null;
+      unscored = "No in-sample net result was measured.";
+    } else if ((is.trades ?? 0) < objective.minTrades) {
       score = null;
       unscored = `Fewer than ${objective.minTrades} in-sample trades.`;
     } else if (objective.maxDrawdownPct != null && (is.worstDropPct ?? 0) > objective.maxDrawdownPct) {
@@ -255,7 +277,13 @@ export function rankResults(children: readonly ChildResult[], varied: readonly V
       score = is.netPct;
     } else if (metric === "profitFactor") {
       score = is.profitFactor;
-      if (score === null) unscored = "No losing in-sample trade, so the profit factor cannot be computed.";
+      if (score === null || score === Infinity) {
+        // No losing trade: gross profit ÷ 0. With a positive net that is the
+        // best possible profit factor, not a missing one.
+        score = null;
+        if (is.netPct > 0) infinite = true;
+        else unscored = "No losing and no winning in-sample trade, so there is no profit factor.";
+      }
     } else {
       const s = scoreMetrics(
         { net_pct: is.netPct, dd_pct: is.worstDropPct, trades: is.trades, profit_factor: is.profitFactor },
@@ -267,16 +295,22 @@ export function rankResults(children: readonly ChildResult[], varied: readonly V
     return {
       ...base,
       inSample: is,
-      later: { netPct: laterNet, trades: laterTrades },
+      outOfSample: window(seg.outOfSample),
+      holdout: window(seg.holdout),
       score,
+      infinite,
       unscored,
       fewTrades: (is.trades ?? 0) < FEW_TRADES,
-      heldUp: is.netPct !== null && is.netPct > 0 && laterNet !== null ? (laterNet > 0 ? "yes" : "no") : null,
     };
   });
   // Array.prototype.sort is stable, and `children` arrive in plan order, so a
   // tie keeps plan order: the same inputs always rank the same way.
-  const scored = rows.filter((r) => r.score !== null).sort((a, b) => b.score! - a.score!);
+  const key = (r: RankedRow) => (r.infinite ? Infinity : r.score!);
+  const isRanked = (r: RankedRow) => r.score !== null || r.infinite;
+  const scored = rows.filter(isRanked).sort((a, b) => {
+    const d = key(b) - key(a);
+    return Number.isNaN(d) ? 0 : d;
+  });
   scored.forEach((r, i) => { r.rank = i + 1; });
-  return [...scored, ...rows.filter((r) => r.score === null)];
+  return [...scored, ...rows.filter((r) => !isRanked(r))];
 }

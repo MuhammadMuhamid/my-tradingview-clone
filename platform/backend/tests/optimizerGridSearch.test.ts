@@ -90,10 +90,8 @@ test("ranking reads the in-sample part only: net minus worst drop, too-few-trade
   assert.deepEqual(rows.map((r) => r.backtestId), ["a", "b", "c", "d", "e"]);
   assert.deepEqual(rows.map((r) => r.rank), [1, 2, null, null, null]);
   assert.equal(rows[0]!.score, 8);
-  assert.equal(rows[0]!.later.netPct, -50, "the later part is reported");
-  assert.equal(rows[0]!.later.trades, 15);
-  assert.equal(rows[0]!.heldUp, "no");
-  assert.equal(rows[1]!.heldUp, "yes");
+  assert.deepEqual(rows[0]!.outOfSample, { netPct: -25, trades: 10 });
+  assert.deepEqual(rows[0]!.holdout, { netPct: -25, trades: 5 });
   assert.deepEqual(rows[0]!.settings, { rrRatio: 1 }, "only the varied settings are listed");
   assert.match(rows[2]!.unscored!, /Fewer than 10 in-sample trades/);
   assert.equal(rows[0]!.fewTrades, false);
@@ -145,14 +143,15 @@ test("objective choices: net result, profit factor, and a worst-drop limit — a
   assert.deepEqual(byNet.map((r) => r.backtestId), ["b", "a", "c"]);
   assert.equal(byNet[0]!.score, 12);
   const byPf = rankResults(kids, varied, { metric: "profitFactor", minTrades: 10, ddWeight: 1 });
-  assert.deepEqual(byPf.map((r) => [r.backtestId, r.rank]), [["a", 1], ["b", 2], ["c", null]]);
-  assert.match(byPf[2]!.unscored!, /No losing in-sample trade/);
+  assert.deepEqual(byPf.map((r) => [r.backtestId, r.rank]), [["c", 1], ["a", 2], ["b", 3]]);
+  assert.equal(byPf[0]!.infinite, true);
+  assert.equal(byPf[0]!.score, null, "infinity is explicit and JSON-safe");
   const limited = rankResults(kids, varied, { metric: "score", minTrades: 10, ddWeight: 1, maxDrawdownPct: 5 });
   assert.deepEqual(limited.map((r) => [r.backtestId, r.rank]), [["a", 1], ["c", 2], ["b", null]]);
   assert.match(limited[2]!.unscored!, /worst drop 8\.0 % is above the 5 % limit/);
   assert.equal(objectiveText({ metric: "profitFactor", minTrades: 10, ddWeight: 1, maxDrawdownPct: 5 }),
     "Ranked by in-sample profit factor (gross profit ÷ gross loss). Settings with fewer than 10 in-sample trades, "
-    + "or with an in-sample worst drop above 5 %, are not scored.");
+    + "or with an in-sample worst drop above 5 %, are not scored. A setting with wins and no losses ranks first, shown as ∞.");
 });
 
 test("ties keep plan order, so the same inputs always rank the same way", () => {
@@ -177,9 +176,14 @@ test("input fingerprints: candles by value, manifests independent of key order",
   assert.notEqual(feedFingerprint([c(0, 1.5), c(3_600_000, 1.61)]).sha256, a.sha256, "one changed close changes it");
   assert.equal(datasetFingerprint({ "BTCUSDT 1h": a }).fingerprint, datasetFingerprint({ "BTCUSDT 1h": { ...a } }).fingerprint);
   assert.equal(digest({ b: 1, a: [{ y: 2, x: 1 }] }), digest({ a: [{ x: 1, y: 2 }], b: 1 }));
-  assert.deepEqual(datasetAgreement(["f", "f", null]), { fingerprint: "f", consistent: true, recorded: 2 });
-  assert.deepEqual(datasetAgreement(["f", "g"]), { fingerprint: null, consistent: false, recorded: 2 });
-  assert.deepEqual(datasetAgreement([]), { fingerprint: null, consistent: true, recorded: 0 });
+  const chart = "BTCUSDT 1h";
+  assert.deepEqual(datasetAgreement([{ [chart]: "f", "BTCUSDT 1m": "x" }, { [chart]: "f" }, null], chart),
+    { fingerprint: "f", consistent: true, recorded: 2 });
+  assert.deepEqual(datasetAgreement([{ [chart]: "f" }, { [chart]: "g" }], chart),
+    { fingerprint: null, consistent: false, recorded: 2 });
+  assert.deepEqual(datasetAgreement([{ [chart]: "f", "BTCUSDT 1m": "x" }, { [chart]: "f", "BTCUSDT 1m": "y" }], chart),
+    { fingerprint: null, consistent: false, recorded: 2 });
+  assert.deepEqual(datasetAgreement([], chart), { fingerprint: null, consistent: true, recorded: 0 });
   const base = {
     engine: { version: "v", fingerprint: "e" },
     dataset: { provider: "p", symbol: "S", timeframe: "1h", requested: { startMs: 0, endMs: 9 }, startMs: 0, endMs: 9,
@@ -197,5 +201,5 @@ test("input fingerprints: candles by value, manifests independent of key order",
 test("a native backtest records the fingerprint of the candles it simulated", () => {
   const src = require("node:fs").readFileSync(path.resolve(__dirname, "../src/engine/backtester.ts"), "utf8") as string;
   assert.match(src, /datasetFeeds\[`\$\{symbol\} \$\{need\.interval\}`\] = feedFingerprint\(candles\)/);
-  assert.match(src, /dataset: datasetFingerprint\(datasetFeeds\)/);
+  assert.match(src, /dataset: datasetFingerprint\(datasetFeeds, row\.optimizationRunId \? windowFeeds : undefined\)/);
 });

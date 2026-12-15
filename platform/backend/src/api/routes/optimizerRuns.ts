@@ -26,13 +26,12 @@ import { pool, query } from "../../db/pool";
 import * as backtests from "../../repositories/backtests";
 import * as strategies from "../../repositories/strategies";
 import * as symbols from "../../repositories/symbols";
-import { NATIVE_ENGINE_VERSION, engineDefaultParams } from "../../engine/backtester";
-import { correctionsFingerprint } from "../../engine/corrections";
-import { DEFAULT_HOLDOUT_FRACTION, splitWindows } from "../../engine/holdout";
+import { NATIVE_ENGINE_VERSION, engineDefaultParams, feedBarCosts, nativeEngineFingerprint, type FeedBarCost } from "../../engine/backtester";
+import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../engine/holdout";
 import { userIdOf } from "../../security/requestUser";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
-import { requestCancel, sweepStaleRuns } from "../../engine/worker";
+import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
 import { marketDataReach } from "../../data/marketDataReach";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
@@ -40,7 +39,8 @@ import type { BacktestMetrics } from "../../types/backtest";
 import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId } from "../backtestRequest";
 import { DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS } from "./backtests";
 import {
-  DEFAULT_BUDGET, DEFAULT_OBJECTIVE, MAX_BARS_PER_RUN, MAX_BUDGET, MAX_TOTAL_BARS, OBJECTIVE_METRICS,
+  DEFAULT_BUDGET, DEFAULT_OBJECTIVE, MAX_BARS_PER_RUN, MAX_BUDGET, MAX_QUEUED_SEARCH_COMBINATIONS,
+  MAX_FEED_BARS_PER_RUN, MAX_TOTAL_BARS, MAX_TOTAL_FEED_BARS, OBJECTIVE_METRICS,
   objectiveText, planCombinations, rankResults, variedProblem,
   type Objective, type Plan, type VariedParam,
 } from "../../optimizer/gridSearch";
@@ -49,7 +49,7 @@ import {
 /** Above the results, always. Fable §7.6: say what was measured, never "profitable". */
 export const OPTIMIZATION_CAUTION =
   "Many settings were compared, so the top one is partly luck. Ranking uses the in-sample part only. "
-  + "The later part was not used to rank; it is a fair check only if you do not choose a row because of it.";
+  + "The out-of-sample results are shown beside each row. A complete search reports the final holdout for its highest-ranked setting.";
 
 interface Body {
   strategyKey?: unknown; symbol?: unknown; timeframe?: unknown;
@@ -64,7 +64,13 @@ interface Validated {
   budget: number; objective: Objective; plan: Plan;
   initialCapital: number; commissionPct: number; slippageTicks: number; holdoutFraction: number;
   barsPerRun: number;
+  /** Review F1: candles loaded across every feed — the most any one combination loads, and the whole search. */
+  feedBarsPerRun: number; feedBarsTotal: number; feeds: FeedBarCost[];
 }
+
+const n = (x: number) => x.toLocaleString("en-US");
+const feedList = (feeds: readonly FeedBarCost[]) =>
+  feeds.map((f) => `${f.symbol} ${f.interval} ${n(f.bars)}`).join(", ");
 
 type Check = { ok: true; value: Validated } | { ok: false; code: number; error: string };
 
@@ -93,7 +99,7 @@ export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
    */
   const step = INTERVAL_MS[timeframe];
   const endMs = Math.min(requestedEndMs, Math.floor(nowMs / step) * step - 1);
-  if (endMs <= startMs) return bad("The period has no closed bar yet. Choose an earlier start date.");
+  if (endMs - startMs < 3) return bad("The period has no time to split across closed bars. Choose an earlier start date.");
 
   const defaults = engineDefaultParams(strategy.key);
   const variedRefusal = variedProblem(body.varied, defaults, strategy.name);
@@ -151,10 +157,35 @@ export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
     return bad(`${plan.total} settings × ${barsPerRun.toLocaleString("en-US")} bars is more than this server allows `
       + `in one search (${MAX_TOTAL_BARS.toLocaleString("en-US")} bars). Test at most ${most} settings, or shorten the period.`);
   }
+  let feedBarsPerRun = 0;
+  let feedBarsTotal = 0;
+  let feeds: FeedBarCost[] = [];
   for (const combination of plan.combinations) {
     const params = { ...baseParams, ...combination };
     const problem = paramsProblem(params) ?? sizingProblem(params, initialCapital, defaults);
     if (problem) return bad(`One combination would be refused: ${problem}`);
+    // Review F1: what the engine will load for THIS combination, every feed.
+    let costs: FeedBarCost[];
+    try {
+      costs = feedBarCosts(strategy.key, params, symbol, timeframe, startMs, endMs) ?? [];
+    } catch {
+      return bad("One combination has settings this strategy cannot use. Check the values in the search.");
+    }
+    const bars = costs.reduce((sum, f) => sum + f.bars, 0);
+    if (!Number.isFinite(bars) || bars <= 0) return bad("One combination requires an invalid amount of price history.");
+    feedBarsTotal += bars;
+    if (bars > feedBarsPerRun) { feedBarsPerRun = bars; feeds = costs; }
+  }
+  if (feedBarsPerRun > MAX_FEED_BARS_PER_RUN) {
+    return bad(`The largest setting would load ${n(feedBarsPerRun)} candles across the timeframes this strategy reads `
+      + `(${feedList(feeds)}), warm-up included. A search allows at most ${n(MAX_FEED_BARS_PER_RUN)} per setting. `
+      + "Choose a shorter period or settings that use coarser timeframes.");
+  }
+  if (feedBarsTotal > MAX_TOTAL_FEED_BARS) {
+    const fits = Math.max(1, Math.floor(MAX_TOTAL_FEED_BARS / feedBarsPerRun));
+    return bad(`${plan.total} settings would load ${n(feedBarsTotal)} candles in all (up to ${n(feedBarsPerRun)} each: `
+      + `${feedList(feeds)}), more than this server allows in one search (${n(MAX_TOTAL_FEED_BARS)}). `
+      + `Try ${fits} settings or shorten the period.`);
   }
   return {
     ok: true,
@@ -164,7 +195,7 @@ export async function validate(body: Body, nowMs = Date.now()): Promise<Check> {
       commissionPct: (body.commissionPct as number | undefined) ?? DEFAULT_COMMISSION_PCT,
       slippageTicks: (body.slippageTicks as number | undefined) ?? DEFAULT_SLIPPAGE_TICKS,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
-      barsPerRun,
+      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
     },
   };
 }
@@ -180,7 +211,11 @@ interface DbRun {
 interface DbChild {
   id: string; params: StrategyParams; status: "queued" | "running" | "done" | "error";
   end_reason: string | null; metrics: BacktestMetrics | null; segments: unknown;
-  dataset_fingerprint: string | null;
+  /** Per feed, the candles inside the range only (review F4). */
+  window_feeds: Record<string, string> | null;
+  engine_fingerprint: string | null;
+  covered: { startMs: number; endMs: number } | null;
+  error: string | null;
 }
 
 function runView(r: DbRun) {
@@ -215,7 +250,9 @@ function progressOf(children: readonly DbChild[], total: number) {
 async function children(id: string): Promise<DbChild[]> {
   const { rows } = await query<DbChild>(
     `SELECT id, params, status, end_reason, metrics, segments,
-            result_provenance->'dataset'->>'fingerprint' AS dataset_fingerprint
+            result_provenance->'dataset'->'windowFeeds' AS window_feeds,
+            COALESCE(result_provenance->>'nativeEngineFingerprint', engine_fingerprint) AS engine_fingerprint,
+            execution_truth->'covered' AS covered, error
        FROM backtests
       WHERE optimization_run_id = $1 ORDER BY optimization_ordinal ASC NULLS LAST, created_at, id`, [id]);
   return rows;
@@ -239,7 +276,12 @@ async function settle(run: DbRun, kids: readonly DbChild[]): Promise<DbRun> {
  * interrupted (the server or its worker stopped) are not "failed": saying the
  * engine could not run them would send the reader to the wrong cause.
  */
-export function noResultReason(kids: readonly { status: string; end_reason: string | null }[]): string {
+export function noResultReason(kids: readonly { status: string; end_reason: string | null; error?: string | null }[]): string {
+  if (kids.some((c) => c.error === ENGINE_CHANGED_MESSAGE)
+    && kids.every((c) => c.error === ENGINE_CHANGED_MESSAGE || c.end_reason === "cancelled" || c.end_reason === "interrupted")) {
+    return "Not run: this server's engine changed after the search started, so nothing was ranked on mixed engines. "
+      + "Start the search again.";
+  }
   const interrupted = kids.filter((c) => c.end_reason === "interrupted").length;
   if (interrupted > 0 && kids.every((c) => c.end_reason === "interrupted" || c.end_reason === "cancelled")) {
     return "Interrupted: the server or its worker stopped before any setting finished, so there is nothing to rank. "
@@ -281,6 +323,9 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
     return {
       gridSize: v.plan.gridSize, total: v.plan.total, sampled: v.plan.sampled, seed: v.plan.seed,
       barsPerRun: v.barsPerRun, budget: v.budget, maxBudget: MAX_BUDGET,
+      // Review F1: what the search really loads, every feed included.
+      feedBarsPerRun: v.feedBarsPerRun, feedBarsTotal: v.feedBarsTotal,
+      feeds: v.feeds,
       objectiveText: objectiveText(v.objective),
       startTime: new Date(v.startMs).toISOString(), endTime: new Date(v.endMs).toISOString(),
     };
@@ -300,7 +345,7 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
 
     const split = splitWindows({ startMs: v.startMs, endMs: v.endMs }, { holdoutFraction: v.holdoutFraction });
     const manifest = buildManifest({
-      engine: { version: NATIVE_ENGINE_VERSION, fingerprint: correctionsFingerprint() },
+      engine: { version: NATIVE_ENGINE_VERSION, fingerprint: nativeEngineFingerprint() },
       dataset: {
         provider: "binance-spot", symbol: v.symbol, timeframe: v.timeframe,
         requested: { startMs: v.startMs, endMs: v.requestedEndMs },
@@ -320,6 +365,21 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
     const runQuery: typeof query = (text, values) => client.query(text, values);
     try {
       await client.query("BEGIN");
+      // Review F2: a server-wide bound on queued search work. Serialised, so two
+      // searches created at once cannot both slip under it.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('optimizer_runs_queue'))");
+      const { rows: queue } = await client.query<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM backtests
+          WHERE optimization_run_id IS NOT NULL AND status IN ('queued', 'running')`);
+      const waiting = queue[0]?.waiting ?? 0;
+      const room = MAX_QUEUED_SEARCH_COMBINATIONS - waiting;
+      if (v.plan.total > room) {
+        await client.query("ROLLBACK");
+        return reply.code(429).send({ error: room <= 0
+          ? `The server is busy with other searches (${n(waiting)} settings waiting). Try again later.`
+          : `The server is busy with other searches (${n(waiting)} settings waiting). `
+            + `Test at most ${room} settings now, or try again later.` });
+      }
       const { rows: [parent] } = await runQuery<DbRun>(
         `INSERT INTO optimization_runs
            (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied, objective,
@@ -373,10 +433,30 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
     if (!found) return reply.code(404).send(NOT_FOUND);
     const kids = await children(id);
     const run = await settle(found, kids);
-    const dataset = datasetAgreement(kids.filter((c) => c.status === "done").map((c) => c.dataset_fingerprint));
+    const progress = progressOf(kids, run.total);
+    const finished = kids.filter((c) => c.status === "done");
+    const dataset = datasetAgreement(finished.map((c) => c.window_feeds), `${run.symbol} ${run.timeframe}`);
+    // Review F3: every finished combination against the engine recorded at creation.
+    const recordedEngine = run.input_manifest?.engine.fingerprint ?? null;
+    const engines = new Set(finished.map((c) => c.engine_fingerprint));
+    const refusedForEngine = kids.filter((c) => c.error === ENGINE_CHANGED_MESSAGE).length;
+    const engineConsistent = (recordedEngine === null || [...engines].every((f) => f === recordedEngine))
+      && refusedForEngine === 0;
+    // Review F6: the range the engine actually covered and the split it applied,
+    // from the first finished combination (all simulate the same chart feed).
+    const first = finished[0];
+    const seg = first?.segments as { available?: boolean; split?: WindowSplit } | null | undefined;
+    const ranked = rankResults(kids.map((c) => ({
+      backtestId: c.id, params: c.params, status: c.status, endReason: c.end_reason,
+      metrics: c.metrics, segments: c.segments, error: c.error,
+    })), run.varied, run.objective);
+    const best = ranked[0];
+    const holdout = run.status === "done" && progress.done === run.total
+      && engineConsistent && dataset.consistent && best?.rank === 1 && best.holdout.netPct !== null
+      ? { backtestId: best.backtestId, ...best.holdout } : null;
     return {
       run: runView(run),
-      progress: progressOf(kids, run.total),
+      progress,
       caution: OPTIMIZATION_CAUTION,
       /** What it ran on: recorded at creation, plus the candles each combination actually simulated. */
       inputs: run.input_manifest,
@@ -386,10 +466,21 @@ export async function optimizerRunRoutes(app: FastifyInstance): Promise<void> {
           : "The stored prices changed while this search ran, so its combinations were not all tested on the same candles. "
             + "Compare rows with care, or run the search again.",
       },
-      rows: rankResults(kids.map((c) => ({
-        backtestId: c.id, params: c.params, status: c.status, endReason: c.end_reason,
-        metrics: c.metrics, segments: c.segments,
-      })), run.varied, run.objective),
+      engine: {
+        recorded: recordedEngine,
+        consistent: engineConsistent,
+        refused: refusedForEngine,
+        warning: engineConsistent ? null
+          : refusedForEngine > 0
+            ? `The engine changed while this search ran (the server was updated), so ${refusedForEngine} setting`
+              + `${refusedForEngine === 1 ? " was" : "s were"} not run rather than ranked against a different engine. `
+              + "Run the search again to test them all on one engine."
+            : "The engine changed while this search ran (the server was updated), so its rows were not all computed the same way. "
+              + "Compare rows with care, or run the search again.",
+      },
+      applied: first && dataset.consistent ? { covered: first.covered ?? null, split: seg?.available ? seg.split ?? null : null } : null,
+      holdout,
+      rows: ranked.map(({ holdout: _holdout, ...row }) => row),
     };
   });
 

@@ -32,7 +32,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { query } from "../db/pool";
 import * as backtestRepo from "../repositories/backtests";
 import type { BacktestRow } from "../types/backtest";
-import { executeBacktest } from "./backtester";
+import { executeBacktest, nativeEngineFingerprint } from "./backtester";
 
 const POLL_MS = 3000;
 export const HEARTBEAT_MS = 5_000;
@@ -182,6 +182,31 @@ async function endCancelled(id: string): Promise<void> {
 
 type Execute = (job: BacktestRow, log: (msg: string) => void) => ReturnType<typeof executeBacktest>;
 
+export const ENGINE_CHANGED_MESSAGE =
+  "Not run: this server's engine changed after the search started, so this setting would not be computed "
+  + "the same way as the ones already tested. Start the search again to compare on one engine.";
+
+/**
+ * RES-01 review F3: a combination of a search runs only on the engine the
+ * search recorded at creation. A server updated mid-search would otherwise
+ * rank rows from two engines together. True when the job was ended here.
+ */
+async function refuseIfEngineChanged(job: BacktestRow): Promise<boolean> {
+  if (!job.optimizationRunId) return false;
+  const { rows } = await query<{ fingerprint: string | null }>(
+    "SELECT input_manifest->'engine'->>'fingerprint' AS fingerprint FROM optimization_runs WHERE id = $1",
+    [job.optimizationRunId],
+  );
+  const recorded = rows[0]?.fingerprint ?? null;
+  if (recorded === nativeEngineFingerprint()) return false;
+  await query(
+    `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
+      WHERE id = $1 AND status = 'running'`,
+    [job.id, ENGINE_CHANGED_MESSAGE],
+  );
+  return true;
+}
+
 /**
  * Claim and run one queued backtest. Returns false when the queue was empty.
  * `execute` is injectable so the lifecycle can be tested without market data.
@@ -193,6 +218,10 @@ export async function processNextBacktest(
 ): Promise<boolean> {
   const job = await backtestRepo.claimNextQueued();
   if (!job) return false;
+  if (await refuseIfEngineChanged(job)) {
+    log.info({ backtestId: job.id }, "search combination not run: engine changed since the search started");
+    return true;
+  }
   log.info({ backtestId: job.id, symbol: job.symbol }, "backtest started");
   let stop = await beat(job.id);
   const timer = setInterval(() => {

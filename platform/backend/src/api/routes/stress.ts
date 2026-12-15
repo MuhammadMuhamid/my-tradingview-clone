@@ -33,6 +33,7 @@ import {
 import { targetReturn, type TargetReturn } from "../../engine/stressTarget";
 import { isUuid, parseStressRunSettings } from "./stressRequest";
 import { paramsProblem, sizingProblem } from "../backtestRequest";
+import { backtestVisibleTo } from "../optimizationOwnership";
 import { engineDefaultParams } from "../../engine/backtester";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
 import {
@@ -235,7 +236,8 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
      * 500 at the insert — and it is provenance only: `prepared` already holds
      * everything discovery will see.
      */
-    if (settings.sourceBacktestId && !(await backtests.getBacktest(settings.sourceBacktestId))) {
+    if (settings.sourceBacktestId && (!(await backtestVisibleTo(req, settings.sourceBacktestId))
+      || !(await backtests.getBacktest(settings.sourceBacktestId)))) {
       return reply.code(404).send({ error: "source backtest not found" });
     }
 

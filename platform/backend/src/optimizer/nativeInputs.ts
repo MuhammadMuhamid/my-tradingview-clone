@@ -12,10 +12,8 @@
  *     fingerprint of the exact closed candles the engine simulated, per feed.
  *     The run reports whether every combination saw the same candles.
  *
- * Why not freeze the candles themselves into the database: a run is at most
- * 200 × 100,000 bars, the candle cache keeps closed bars only, and the
- * fingerprint is enough to prove two runs (or two combinations) used the
- * same data — without copying megabytes of JSON per search.
+ * The candle cache holds closed bars. Fingerprints let runs verify the
+ * price history they used without copying it into every result.
  */
 import { createHash } from "node:crypto";
 import type { Candle } from "../types/market";
@@ -59,10 +57,21 @@ export interface DatasetFingerprint {
   feeds: Record<string, FeedFingerprint>;
   /** One hash over every feed. */
   fingerprint: string;
+  /**
+   * `SYMBOL interval` → the sha256 of that feed's candles inside the simulated
+   * range only (warm-up excluded). What combinations of one search are
+   * compared on: warm-up differs with the settings, the range does not.
+   */
+  windowFeeds?: Record<string, string>;
 }
 
-export function datasetFingerprint(feeds: Record<string, FeedFingerprint>): DatasetFingerprint {
-  return { feeds, fingerprint: digest(feeds) };
+export function datasetFingerprint(
+  feeds: Record<string, FeedFingerprint>, windowFeeds?: Record<string, FeedFingerprint>,
+): DatasetFingerprint {
+  return {
+    feeds, fingerprint: digest(feeds),
+    ...(windowFeeds ? { windowFeeds: Object.fromEntries(Object.entries(windowFeeds).map(([k, f]) => [k, f.sha256])) } : {}),
+  };
 }
 
 export interface InputManifest {
@@ -97,26 +106,41 @@ export interface InputManifest {
     commissionPct: number;
     slippageTicks: number;
   };
-  /** sha256 over `dataset` + `config` + `engine`: equal digests, equal requests. */
+  /** sha256 over the effective dataset range, config and engine. */
   configDigest: string;
 }
 
 export function buildManifest(m: Omit<InputManifest, "version" | "configDigest">): InputManifest {
   const body = { version: "optimization-inputs.v1" as const, ...m };
-  return { ...body, configDigest: digest(body) };
+  // What was typed (`requested`) is recorded but not part of the identity: the
+  // effective range is. So "Use these inputs again" — which sends the
+  // effective range — reproduces the same digest.
+  const { requested: _requested, ...effective } = body.dataset;
+  return { ...body, configDigest: digest({ ...body, dataset: effective }) };
 }
 
 /**
- * Whether every finished combination simulated the same candles. `null` when
- * none has finished (or none recorded a fingerprint, e.g. a row from before).
+ * Whether every finished combination simulated the same candles over the
+ * search's range. Compared per feed, over the range only (warm-up excluded,
+ * review F4): a feed only some combinations load is compared among those.
+ * `fingerprint` is the chart feed's (`chartKey`) when all agree on it.
+ * Rows without window fingerprints (from before them) are not counted.
  */
-export function datasetAgreement(fingerprints: readonly (string | null)[]):
+export function datasetAgreement(windows: readonly (Record<string, string> | null)[], chartKey: string):
   { fingerprint: string | null; consistent: boolean; recorded: number } {
-  const seen = fingerprints.filter((f): f is string => typeof f === "string");
-  const distinct = new Set(seen);
+  const seen = windows.filter((w): w is Record<string, string> => !!w && typeof w === "object");
+  const byFeed = new Map<string, Set<string>>();
+  for (const w of seen) {
+    for (const [feed, sha] of Object.entries(w)) {
+      if (!byFeed.has(feed)) byFeed.set(feed, new Set());
+      byFeed.get(feed)!.add(sha);
+    }
+  }
+  const consistent = [...byFeed.values()].every((s) => s.size <= 1);
+  const chart = byFeed.get(chartKey);
   return {
-    fingerprint: distinct.size === 1 ? seen[0]! : null,
-    consistent: distinct.size <= 1,
+    fingerprint: consistent && chart && chart.size === 1 ? [...chart][0]! : null,
+    consistent,
     recorded: seen.length,
   };
 }

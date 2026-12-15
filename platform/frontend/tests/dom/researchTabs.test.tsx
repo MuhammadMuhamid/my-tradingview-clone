@@ -56,6 +56,7 @@ function serve(rows: Backtest[] = []): void {
   server.routes.set("GET /api/optimizer/trees", () => ({ trees: [] }));
   server.routes.set("POST /api/optimizer/runs/preview", () => ({
     gridSize: 6, total: 6, sampled: false, seed: null, barsPerRun: 2160, budget: 50, maxBudget: 200,
+    feedBarsPerRun: 18_000, feedBarsTotal: 108_000, feeds: [{ symbol: "SOLUSDT", interval: "1m", bars: 18_000 }],
     objectiveText: "Overall score = in-sample net result % − worst drop %. Settings with fewer than 10 in-sample trades are not scored.",
   }));
 }
@@ -94,7 +95,7 @@ test("Optimize states the exact count and the plan before running, with the caut
   await settle(4);
   const review = assertPresent(document.querySelector("[data-optimize-review]"), "the review");
   assert.match(review.textContent ?? "", /6 settings will be tested on MA \+ R:R v9/);
-  assert.match(review.textContent ?? "", /the rest of the period is reported beside each row and is not used to rank/);
+  assert.match(review.textContent ?? "", /108,000 candles in total,\s+up to 18,000 per setting/);
   assertPresent(screen.queryByRole("button", { name: "Test 6 settings" }), "the button names the count");
   const sent = server.callsTo("/api/optimizer/runs/preview").at(-1)!.body as { varied: { key: string; values: unknown[] }[]; budget: number };
   assert.equal(sent.budget, 50);
@@ -113,7 +114,7 @@ test("a running search shows real progress, Cancel, and the in-sample / later sp
     progress: { total: 3, done: 2, failed: 0, cancelled: 0, interrupted: 0, running: 1, waiting: 0, finished: 2 },
     caution: "Many settings were compared, so the top one is partly luck. Ranking uses the in-sample part only.",
     rows: [{ rank: 1, backtestId: "b1", settings: { rrRatio: 2 }, inSample: { netPct: 4, worstDropPct: 1, trades: 12, profitFactor: 1.3 },
-      later: { netPct: -1, trades: 8 }, score: 3, unscored: null, fewTrades: true, heldUp: "no" }],
+      outOfSample: { netPct: -1, trades: 8 }, score: 3, unscored: null, fewTrades: true }],
   }));
   window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN}`);
   await mount();
@@ -123,7 +124,8 @@ test("a running search shows real progress, Cancel, and the in-sample / later sp
   assertPresent(screen.queryByRole("button", { name: "Cancel this search" }), "a running search can be cancelled");
   const table = screen.getByRole("table", { name: "Tested settings, ranked" });
   assert.match(table.textContent ?? "", /In-sample \(used to rank\)/);
-  assert.match(table.textContent ?? "", /Out-of-sample \(not used to rank\)/);
+  assert.match(table.textContent ?? "", /Out-of-sample \(validation\)/);
+  assert.equal(document.querySelector("[data-optimize-holdout]"), null);
   assert.match(table.textContent ?? "", /few trades/);
   assert.match(text(), /partly luck/);
 });
@@ -203,17 +205,19 @@ function finishedRun(metric: "score" | "netPct" | "profitFactor" = "netPct") {
         startMs: Date.parse("2026-01-01T00:00:00Z"), endMs: Date.parse("2026-04-01T00:00:00Z"), holdoutFraction: 0.2,
         inSample: { startMs: Date.parse("2026-01-01T00:00:00Z"), endMs: Date.parse("2026-02-06T00:00:00Z") },
         outOfSample: { startMs: Date.parse("2026-02-06T00:00:00Z"), endMs: Date.parse("2026-04-01T00:00:00Z") } },
-      config: { strategyKey: "ma_rr_v9", baseParams: {}, seed: null },
+      config: { strategyKey: "ma_rr_v9", baseParams: { qty_cash: 500 }, seed: null, budget: 31,
+        varied: [{ key: "rrRatio", values: [1, 2] }], objective: { metric, minTrades: 10, ddWeight: 1 },
+        initialCapital: 800, commissionPct: 0.15, slippageTicks: 3 },
       configDigest: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
     },
     dataset: { fingerprint: "c0ffee0123456789", consistent: true, recorded: 1, warning: null },
     rows: [
       { rank: 1, backtestId: "b1b1b1b1-0000-4000-8000-000000000001", settings: { rrRatio: 2 },
-        inSample: { netPct: 4, worstDropPct: 1, trades: 40, profitFactor: 1.3 }, later: { netPct: -1, trades: 18 },
-        score: 4, unscored: null, fewTrades: false, heldUp: "no" },
+        inSample: { netPct: 4, worstDropPct: 1, trades: 40, profitFactor: 1.3 }, outOfSample: { netPct: -1, trades: 18 },
+        score: 4, unscored: null, fewTrades: false },
       { rank: null, backtestId: "b1b1b1b1-0000-4000-8000-000000000002", settings: { rrRatio: 1 },
-        inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, later: { netPct: null, trades: null },
-        score: null, unscored: "Interrupted before it finished.", fewTrades: false, heldUp: null },
+        inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, outOfSample: { netPct: null, trades: null },
+        score: null, unscored: "Interrupted before it finished.", fewTrades: false },
     ],
   };
 }
@@ -233,11 +237,11 @@ test("Rank by and a worst-drop limit reach the server; results name the objectiv
   assert.deepEqual(sent.objective, { metric: "profitFactor", minTrades: 10, ddWeight: 1, maxDrawdownPct: 8 });
 
   const table = screen.getByRole("table", { name: "Tested settings, ranked" });
-  assert.match(table.textContent ?? "", /Worst dropTradesNet resultNet resultTradesHeld up\?/,
+  assert.match(table.textContent ?? "", /Worst dropTradesNet resultNet resultTrades/,
     "the ranking column is named after the objective (Net result), not a fixed 'Overall score'");
   assert.match(table.textContent ?? "", /Interrupted before it finished\./);
   const inputs = assertPresent(document.querySelector("[data-optimize-inputs]"), "recorded inputs");
-  assert.match(inputs.textContent ?? "", /engine v2-corrected · settings abcdef012345 · candles c0ffee012345 \(same for all 1 tested\)/);
+  assert.match(inputs.textContent ?? "", /engine v2-corrected \(f\) · settings abcdef012345 · chart candles c0ffee012345 \(1 recorded\)/);
   const apply = screen.getByRole("link", { name: "Backtest settings rrRatio 2" });
   assert.equal(apply.getAttribute("href"), "/research?from=b1b1b1b1-0000-4000-8000-000000000001",
     "apply: the Backtest form prefilled with this row's settings");
@@ -344,7 +348,7 @@ test("interruption: a search stopped by a restart says Interrupted in words and 
     run: { ...base.run, status: "error", error: INTERRUPTED },
     progress: { total: 2, done: 0, failed: 0, cancelled: 0, interrupted: 2, running: 0, waiting: 0, finished: 2 },
     rows: base.rows.map((r) => ({ ...r, rank: null, score: null, unscored: "Interrupted before it finished.",
-      inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, later: { netPct: null, trades: null } })),
+      inSample: { netPct: null, worstDropPct: null, trades: null, profitFactor: null }, outOfSample: { netPct: null, trades: null } })),
   }));
   window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
   await mount();
@@ -365,6 +369,7 @@ test("cap: a grid over the budget is sampled with its seed named, and a budget o
         status: 400, headers: { "content-type": "application/json" } });
     }
     return { gridSize: 400, total: b.budget, sampled: true, seed: 1, barsPerRun: 2160, budget: b.budget, maxBudget: 200,
+      feedBarsPerRun: 3000, feedBarsTotal: 3000 * b.budget, feeds: [],
       objectiveText: "Overall score = in-sample net result % − worst drop %." };
   });
   await mount();
@@ -396,8 +401,7 @@ test("determinism: a sampled search shows its seed and the digests that identify
   await mount();
   await settle(4);
   const inputs = document.querySelector("[data-optimize-inputs]")?.textContent ?? "";
-  assert.match(inputs, /settings abcdef012345 · candles c0ffee012345 \(same for all 1 tested\) · sample seed 1\./);
-  assert.match(text(), /a random sample of 400 possible/);
+  assert.match(inputs, /settings abcdef012345 · chart candles c0ffee012345 \(1 recorded\) · sample seed 1\./);
 });
 
 test("separation: rows keep the in-sample order; a better later part does not move a row up", async () => {
@@ -405,11 +409,12 @@ test("separation: rows keep the in-sample order; a better later part does not mo
   const base = finishedRun("netPct");
   server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => ({
     ...base,
+    holdout: { backtestId: base.rows[0]!.backtestId, netPct: 7, trades: 11 },
     rows: [
       { ...base.rows[0]!, rank: 1, settings: { rrRatio: 2 }, inSample: { netPct: 4, worstDropPct: 1, trades: 40, profitFactor: 1.3 },
-        later: { netPct: -1, trades: 18 }, score: 4, heldUp: "no" },
+        outOfSample: { netPct: -1, trades: 18 }, score: 4 },
       { ...base.rows[0]!, backtestId: "b1b1b1b1-0000-4000-8000-000000000003", rank: 2, settings: { rrRatio: 1 },
-        inSample: { netPct: 2, worstDropPct: 1, trades: 40, profitFactor: 1.1 }, later: { netPct: 9, trades: 20 }, score: 2, heldUp: "yes" },
+        inSample: { netPct: 2, worstDropPct: 1, trades: 40, profitFactor: 1.1 }, outOfSample: { netPct: 9, trades: 20 }, score: 2 },
     ],
   }));
   window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
@@ -420,7 +425,24 @@ test("separation: rows keep the in-sample order; a better later part does not mo
   assert.match(body[0]!, /^1rrRatio 2\+4\.0 %/, "rank 1 is the better in-sample row");
   assert.match(body[0]!, /-1\.0 %/);
   assert.match(body[1]!, /^2rrRatio 1\+2\.0 %.*\+9\.0 %/, "its better later part leaves it second");
-  assert.match(table.textContent ?? "", /Out-of-sample \(not used to rank\)/);
+  assert.match(table.textContent ?? "", /Out-of-sample \(validation\)/);
+  assert.doesNotMatch(table.textContent ?? "", /\+7\.0 %|Held up/);
+  assert.match(document.querySelector("[data-optimize-holdout]")?.textContent ?? "", /rank 1 · \+7\.0 % · 11 trades/);
+});
+
+test("replay submits recorded settings, costs and exact dates", async () => {
+  serve();
+  const base = finishedRun();
+  server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => base);
+  server.routes.set("POST /api/optimizer/runs", () => ({ run: base.run, progress: base.progress }));
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Run again with recorded inputs" }));
+  await settle(4);
+  const sent = server.callsTo("/api/optimizer/runs").find((call) => call.method === "POST")?.body;
+  const { seed: _seed, ...config } = base.inputs.config;
+  assert.deepEqual(sent, { ...config, symbol: "SOLUSDT", timeframe: "1h", holdoutFraction: 0.2,
+    startTime: "2026-01-01T00:00:00.000Z", endTime: "2026-04-01T00:00:00.000Z" });
 });
 
 test("recipes are presets: Use in the form fills market, timeframe, dates and costs; nothing starts", async () => {

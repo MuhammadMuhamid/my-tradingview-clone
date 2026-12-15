@@ -19,7 +19,8 @@ import Link from "next/link";
 import { Button, Card, CardHeader, Field, Notice, Select, StatusBadge, TextInput } from "@/components/ui";
 import {
   ApiError, researchApi,
-  type OptimizationDetail, type OptimizationMetric, type OptimizationPreview, type OptimizationValue, type OptimizationVaried,
+  type OptimizationDetail, type OptimizationInputs, type OptimizationMetric, type OptimizationPreview,
+  type OptimizationRequest, type OptimizationValue, type OptimizationVaried,
   type ResearchRecipe, type ResearchRecipeRun, type ResearchRecipeStrategy,
 } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
@@ -140,7 +141,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const [commissionPct, setCommissionPct] = useState(0.1);
   const [slippageTicks, setSlippageTicks] = useState(2);
   const [changing, setChanging] = useState(false);
-  const [preview, setPreview] = useState<OptimizationPreview | null>(null);
+  const [previewResult, setPreviewResult] = useState<{ request: OptimizationRequest; result: OptimizationPreview } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(initialRunId);
   const [detail, setDetail] = useState<OptimizationDetail | null>(null);
@@ -165,27 +166,35 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     return { varied: out };
   }, [varied, fields]);
 
-  const body = useMemo(() => {
+  const body = useMemo<OptimizationRequest | null>(() => {
     if ("error" in parsed) return null;
+    const from = Date.parse(start);
+    const to = Date.parse(`${end}T23:59:59Z`);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
     const sizing = ENGINE_ORDER_SIZE[strategyKey] ?? { qty_cash: 1000, qty_pct_equity: 0 };
     return {
       strategyKey, symbol, timeframe,
-      startTime: new Date(start).toISOString(), endTime: new Date(`${end}T23:59:59Z`).toISOString(),
+      startTime: new Date(from).toISOString(), endTime: new Date(to).toISOString(),
       baseParams: { ...defaultParamsFor(strategyKey), qty_cash: sizing.qty_cash, qty_pct_equity: 0 },
       varied: parsed.varied!, budget,
       objective: { metric, minTrades, ddWeight: 1, maxDrawdownPct: ddLimit.trim() === "" ? null : Number(ddLimit) },
       initialCapital: capital, commissionPct, slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
     };
   }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, commissionPct, slippageTicks]);
+  const preview = previewResult?.request === body ? previewResult.result : null;
 
   // The exact count, from the server, before anything runs.
   useEffect(() => {
-    if (!body) { setPreview(null); setPreviewError("error" in parsed ? parsed.error! : null); return; }
+    setPreviewError(null);
+    if (!body) {
+      setPreviewError("error" in parsed ? parsed.error! : "Choose a start date before the end date.");
+      return;
+    }
     let live = true;
     const t = setTimeout(() => {
       researchApi.previewOptimization(body)
-        .then((p) => { if (live) { setPreview(p); setPreviewError(null); } })
-        .catch((e) => { if (live) { setPreview(null); setPreviewError(e instanceof ApiError ? e.detail : describeAction(e, "count the settings").headline); } });
+        .then((result) => { if (live) setPreviewResult({ request: body, result }); })
+        .catch((e) => { if (live) setPreviewError(e instanceof ApiError ? e.detail : describeAction(e, "count the settings").headline); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
   }, [body, parsed]);
@@ -214,16 +223,26 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     setVaried(initialVaried(key));
   };
 
-  const run = async () => {
-    if (!body) return;
+  const run = async (request: OptimizationRequest) => {
     setBusy(true); setErr(null);
     try {
-      const created = await researchApi.createOptimization(body);
+      const created = await researchApi.createOptimization(request);
       setDetail(null);
       setRunId(created.run.id);
     } catch (e) {
-      setErr(e instanceof ApiError && e.status === 400 ? e.detail : describeAction(e, "start the search").headline);
+      setErr(e instanceof ApiError && [400, 409, 429].includes(e.status) ? e.detail : describeAction(e, "start the search").headline);
     } finally { setBusy(false); }
+  };
+
+  const replay = (inputs: OptimizationInputs) => {
+    const { config, dataset } = inputs;
+    void run({
+      strategyKey: config.strategyKey, symbol: dataset.symbol, timeframe: dataset.timeframe,
+      startTime: new Date(dataset.startMs).toISOString(), endTime: new Date(dataset.endMs).toISOString(),
+      baseParams: config.baseParams, varied: config.varied, budget: config.budget, objective: config.objective,
+      initialCapital: config.initialCapital, commissionPct: config.commissionPct, slippageTicks: config.slippageTicks,
+      holdoutFraction: dataset.holdoutFraction,
+    });
   };
 
   /**
@@ -388,12 +407,14 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                   {preview.sampled
                     ? `${preview.gridSize.toLocaleString("en-US")} combinations are possible; ${preview.total} of them, chosen at random (seed ${preview.seed}), will be tested`
                     : `${preview.total} setting${preview.total === 1 ? "" : "s"} will be tested`}{" "}
-                  on {strategyName}, {displayTicker(symbol)} {timeframe}, {fmtDate(new Date(startMs).toISOString())} → {fmtDate(new Date(endMs).toISOString())}.
-                  Each is an ordinary backtest of {preview.barsPerRun.toLocaleString("en-US")} bars.
+                  on {strategyName}, {displayTicker(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.
                 </p>
                 <p className="mt-1 text-ink-muted">
-                  {preview.objectiveText} The in-sample part is {fmtDate(new Date(startMs).toISOString())} → {fmtDate(new Date(splitMs).toISOString())};
-                  the rest of the period is reported beside each row and is not used to rank.
+                  Estimated price history including warm-up across all feeds: {preview.feedBarsTotal.toLocaleString("en-US")} candles in total,
+                  up to {preview.feedBarsPerRun.toLocaleString("en-US")} per setting.
+                </p>
+                <p className="mt-1 text-ink-muted">
+                  {preview.objectiveText} Planned in-sample dates are {fmtDate(startMs)} → {fmtDate(splitMs)}.
                 </p>
               </>
             )}
@@ -401,7 +422,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
           {err && <Notice tone="error" role="alert">{err}</Notice>}
           <div>
-            <Button variant="primary" onClick={() => void run()}
+            <Button variant="primary" onClick={() => { if (body) void run(body); }}
               disabled={busy || !preview || previewError !== null || detail?.run.status === "running"}>
               {busy ? "Starting…" : preview ? `Test ${preview.total} setting${preview.total === 1 ? "" : "s"}` : "Test settings"}
             </Button>
@@ -409,7 +430,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         </div>
       </Card>
 
-      {detail && <SearchResult detail={detail} admin={admin}
+      {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
         strategyName={strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
       {admin && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe} />}
@@ -417,10 +438,11 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   );
 }
 
-function SearchResult({ detail, strategyName, onCancel, admin }: {
-  detail: OptimizationDetail; strategyName: string; onCancel: () => void; admin: boolean;
+function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }: {
+  detail: OptimizationDetail; strategyName: string; onCancel: () => void; onReplay: (inputs: OptimizationInputs) => void;
+  admin: boolean; busy: boolean;
 }) {
-  const { run, progress, rows, caution, inputs, dataset } = detail;
+  const { run, progress, rows, caution, inputs, dataset, engine, applied, holdout } = detail;
   const metric = run.objective?.metric ?? "score";
   const active = progress.running + progress.waiting > 0;
   const keys = run.varied.map((v) => v.key);
@@ -445,7 +467,7 @@ function SearchResult({ detail, strategyName, onCancel, admin }: {
             <Button variant="ghost" label="Cancel this search" onClick={onCancel}>Cancel</Button>
           )}
           {active && progress.finished === 0 && progress.running === 0 && (
-            <span className="text-xs text-ink-faint">Waiting for the backtest worker; runs queued earlier go first.</span>
+            <span className="text-xs text-ink-faint">Waiting for the backtest worker.</span>
           )}
         </div>
         {run.status === "cancelled" && <p className="text-sm text-ink-muted">Cancelled. The settings that finished are kept and ranked below; the rest were not tested.</p>}
@@ -461,7 +483,7 @@ function SearchResult({ detail, strategyName, onCancel, admin }: {
                 <th className="px-2 py-1" />
                 <th className="px-2 py-1" />
                 <th colSpan={4} className="border-b border-border px-2 py-1 text-left font-medium">In-sample (used to rank)</th>
-                <th colSpan={3} className="border-b border-l border-border px-2 py-1 text-left font-medium">Out-of-sample (not used to rank)</th>
+                <th colSpan={2} className="border-b border-l border-border px-2 py-1 text-left font-medium">Out-of-sample (validation)</th>
                 <th className="px-2 py-1" />
               </tr>
               <tr className="border-b border-border text-left text-xs text-ink-muted">
@@ -473,7 +495,6 @@ function SearchResult({ detail, strategyName, onCancel, admin }: {
                 <th className="px-2 py-1 text-right font-medium">{METRIC_COLUMN[metric]}</th>
                 <th className="border-l border-border px-2 py-1 text-right font-medium">Net result</th>
                 <th className="px-2 py-1 text-right font-medium">Trades</th>
-                <th className="px-2 py-1 font-medium">Held up?</th>
                 <th className="px-2 py-1"><span className="sr-only">Open</span></th>
               </tr>
             </thead>
@@ -491,10 +512,9 @@ function SearchResult({ detail, strategyName, onCancel, admin }: {
                         title="Fewer than 30 trades: much of this result can be luck.">few trades</span>
                     )}
                   </td>
-                  <td className="px-2 py-1 text-right">{r.score === null ? <span className="text-xs text-ink-faint">{r.unscored}</span> : r.score.toFixed(metric === "profitFactor" ? 2 : 1)}</td>
-                  <td className="border-l border-border px-2 py-1 text-right">{pct(r.later.netPct)}</td>
-                  <td className="px-2 py-1 text-right">{r.later.trades ?? "—"}</td>
-                  <td className="px-2 py-1">{r.heldUp === "yes" ? "Yes" : r.heldUp === "no" ? "No" : "—"}</td>
+                  <td className="px-2 py-1 text-right">{r.infinite ? "∞" : r.score === null ? <span className="text-xs text-ink-faint">{r.unscored}</span> : r.score.toFixed(metric === "profitFactor" ? 2 : 1)}</td>
+                  <td className="border-l border-border px-2 py-1 text-right">{pct(r.outOfSample.netPct)}</td>
+                  <td className="px-2 py-1 text-right">{r.outOfSample.trades ?? "—"}</td>
                   <td className="whitespace-nowrap px-2 py-1 text-right">
                     {admin && r.inSample.netPct !== null && (<>
                       {/* accent-is-meaning: links to this row's run and to the prefilled Backtest form */}
@@ -510,22 +530,28 @@ function SearchResult({ detail, strategyName, onCancel, admin }: {
             </tbody>
           </table>
         </div>
-        <p className="text-xs text-ink-faint">
-          {run.total} settings were compared{run.sampled ? ` (a random sample of ${run.gridSize.toLocaleString("en-US")} possible)` : ""}.
-          {admin
-            ? " Before using a row, check it on dates it was not chosen on: Stress, or Backtest these on later dates."
-            : " Before using a row, check it on dates it was not chosen on: run a new search over later dates."}
-        </p>
+        {holdout && <p data-optimize-holdout className="text-sm text-ink">
+          Final holdout for rank 1 · {pct(holdout.netPct)} · {holdout.trades ?? "—"} trades
+        </p>}
         {dataset?.warning && <Notice tone="warn"><span data-optimize-dataset-warning>{dataset.warning}</span></Notice>}
+        {engine?.warning && <Notice tone="warn">{engine.warning}</Notice>}
+        {applied?.covered && <p className="text-xs text-ink-faint">
+          Covered {fmtDate(applied.covered.startMs)} → {fmtDate(applied.covered.endMs)}
+          {applied.split && ` · in-sample to ${fmtDate(applied.split.inSample.endMs)}`
+            + ` · final holdout from ${fmtDate(applied.split.holdout.startMs)}`}.
+        </p>}
         {inputs && (
           <p data-optimize-inputs className="text-xs text-ink-faint">
-            Recorded inputs: {displayTicker(inputs.dataset.symbol)} {inputs.dataset.timeframe},{" "}
-            {fmtDate(new Date(inputs.dataset.startMs).toISOString())} → {fmtDate(new Date(inputs.dataset.endMs).toISOString())}
-            {" "}(in-sample to {fmtDate(new Date(inputs.dataset.inSample.endMs).toISOString())}) · engine {inputs.engine.version}
+            Recorded inputs · {displayTicker(inputs.dataset.symbol)} {inputs.dataset.timeframe},{" "}
+            {fmtDate(inputs.dataset.startMs)} → {fmtDate(inputs.dataset.endMs)}
+            {" "}· engine {inputs.engine.version} ({inputs.engine.fingerprint.replace(/^native:/, "").slice(0, 12)})
             {" "}· settings {inputs.configDigest.slice(0, 12)}
-            {dataset?.fingerprint ? ` · candles ${dataset.fingerprint.slice(0, 12)} (same for all ${dataset.recorded} tested)` : ""}
+            {dataset?.fingerprint ? ` · chart candles ${dataset.fingerprint.slice(0, 12)} (${dataset.recorded} recorded)` : ""}
             {run.seed !== null ? ` · sample seed ${run.seed}` : ""}.
           </p>
+        )}
+        {inputs && !active && run.status !== "running" && (
+          <Button disabled={busy} onClick={() => onReplay(inputs)}>Run again with recorded inputs</Button>
         )}
       </div>
     </Card>

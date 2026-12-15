@@ -6,6 +6,8 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Pool } from "pg";
 
 const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
@@ -41,6 +43,9 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
   const Fastify = (await import("fastify")).default;
   const { optimizerRunRoutes } = await import("../src/api/routes/optimizerRuns");
   const { backtestRoutes } = await import("../src/api/routes/backtests");
+  const { nativeEngineFingerprint } = await import("../src/engine/backtester");
+  const { splitWindows } = await import("../src/engine/holdout");
+  const { createBacktest } = await import("../src/repositories/backtests");
   const worker = await import("../src/engine/worker");
   after(() => closePool());
   await migrate();
@@ -73,6 +78,8 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
 
   /** Deterministic stand-in: in-sample net = rrRatio × 2 when useRR, else 0; 40 trades. */
   let fingerprintOf = (_params: Record<string, unknown>) => "same-candles";
+  const covered = { startMs: end - 80 * DAY, endMs: end };
+  const split = splitWindows(covered);
   const fake = async (job: { params: Record<string, unknown> }) => {
     const rr = Number(job.params.rrRatio);
     const isNet = job.params.useRR ? rr * 2 : 0;
@@ -81,8 +88,11 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     });
     return {
       metrics: metric(isNet, 80), equityCurve: [], trades: [], openTrade: null, engine: "stand-in",
-      provenance: { dataset: { feeds: {}, fingerprint: fingerprintOf(job.params) } },
-      segments: { available: true, holdoutFraction: 0.2, split: {}, inSample: metric(isNet, 40), outOfSample: metric(1, 20), holdout: metric(-3, 10) },
+      provenance: { nativeEngineFingerprint: nativeEngineFingerprint(), dataset: { windowFeeds: {
+        "BTCUSDT 1h": fingerprintOf(job.params),
+      } } },
+      segments: { available: true, holdoutFraction: 0.2, split, inSample: metric(isNet, 40), outOfSample: metric(1, 20), holdout: metric(-3, 10) },
+      executionTruth: { covered },
     } as never;
   };
   const drain = async (limit = 100) => {
@@ -97,6 +107,8 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     assert.equal(preview.json().gridSize, 6);
     assert.equal(preview.json().total, 6);
     assert.equal(preview.json().sampled, false);
+    assert.ok(preview.json().feedBarsPerRun > preview.json().barsPerRun);
+    assert.equal(preview.json().feedBarsTotal, preview.json().feedBarsPerRun * 6);
     assert.match(preview.json().objectiveText, /^Overall score = in-sample net result %/);
 
     const big = await post("/api/optimizer/runs/preview", request({
@@ -119,6 +131,23 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     assert.match(long.json().error, /at most 100,000 per setting/);
   });
 
+  await t.test("a daily chart respects the fine-feed and full-search candle limits", async () => {
+    const baseParams = { qty_cash: 500, qty_pct_equity: 0, useMaTrend: true, ma1_tf: "1" };
+    const long = request({ timeframe: "1d", startTime: "2018-01-01T00:00:00Z", baseParams });
+    for (const path of ["/api/optimizer/runs/preview", "/api/optimizer/runs"]) {
+      const checked = await post(path, long);
+      assert.equal(checked.statusCode, 400, checked.body);
+      assert.match(checked.json().error, /BTCUSDT 1m .*warm-up included/);
+    }
+    const full = await post("/api/optimizer/runs/preview", request({
+      timeframe: "1d", baseParams, budget: 200,
+      varied: [{ key: "rrRatio", values: Array.from({ length: 20 }, (_, i) => 1 + i / 4) },
+        { key: "rrSwingLb", values: Array.from({ length: 10 }, (_, i) => 5 + i) }],
+    }));
+    assert.equal(full.statusCode, 400, full.body);
+    assert.match(full.json().error, /200 settings would load .*12,000,000/);
+  });
+
   await t.test("an unsupported setting, or percent-of-equity sizing, is refused before anything is queued", async () => {
     const bad = await post("/api/optimizer/runs", request({ varied: [{ key: "madeUp", values: [1, 2] }] }));
     assert.equal(bad.statusCode, 400);
@@ -138,6 +167,7 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     assert.equal(detail.progress.total, 6);
     assert.equal(detail.progress.waiting, 6);
     assert.equal(detail.progress.finished, 0);
+    assert.equal(detail.holdout, null);
 
     assert.equal(await drain(2), 2);
     detail = await get(`/api/optimizer/runs/${firstId}`);
@@ -153,7 +183,11 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
       [{ rrRatio: 3, useRR: true }, { rrRatio: 2, useRR: true }, { rrRatio: 1, useRR: true },
         ...ranked.slice(3).map((r: { settings: Record<string, unknown> }) => r.settings)]);
     assert.equal(ranked[0].score, 5, "6 % in-sample − 1 % worst drop");
-    assert.equal(ranked[0].later.netPct, -2, "the later part (1 + −3) is reported beside it");
+    assert.equal(ranked[0].outOfSample.netPct, 1);
+    assert.ok(ranked.every((row: object) => !("holdout" in row)));
+    assert.deepEqual(detail.holdout, { backtestId: ranked[0].backtestId, netPct: -3, trades: 10 });
+    assert.deepEqual(detail.applied, { covered, split });
+    assert.notEqual(detail.applied.split.inSample.endMs, detail.inputs.dataset.inSample.endMs);
     assert.match(detail.caution, /partly luck/);
     assert.match(detail.caution, /in-sample part only/);
   });
@@ -193,6 +227,47 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
   const A = alice!.id;
   const B = bob!.id;
 
+  await t.test("manual backtests take priority and search owners get turns", async () => {
+    const alice = await post("/api/optimizer/runs", request(), A);
+    const bob = await post("/api/optimizer/runs", request(), B);
+    assert.equal(alice.statusCode, 201, alice.body);
+    assert.equal(bob.statusCode, 201, bob.body);
+    const aId = alice.json().run.id;
+    const bId = bob.json().run.id;
+    const manual = await createBacktest({
+      strategyId: alice.json().run.strategyId, symbol: "BTCUSDT", timeframe: "1h", params: {},
+      startTime: end - 90 * DAY, endTime: end,
+      initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+    });
+    const order: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      assert.equal(await worker.processNextBacktest(QUIET, async (job) => {
+        order.push(job.optimizationRunId ?? job.id);
+        return fake(job);
+      }), true);
+    }
+    assert.deepEqual(order, [manual.id, aId, bId, aId, bId]);
+    await drain();
+    await pool.query("DELETE FROM backtests WHERE id = $1", [manual.id]);
+    await pool.query("DELETE FROM optimization_runs WHERE id IN ($1, $2)", [aId, bId]);
+  });
+
+  await t.test("concurrent accounts share one cap on queued combinations", async () => {
+    const { rows: [third] } = await pool.query<{ id: string }>(
+      "INSERT INTO users (display_name, role) VALUES ('Fixture third account', 'user') RETURNING id");
+    const startTime = new Date(end - 20 * DAY).toISOString();
+    const payload = request({ startTime, budget: 200, varied: [
+      { key: "rrRatio", values: Array.from({ length: 20 }, (_, i) => 1 + i / 4) },
+      { key: "rrSwingLb", values: Array.from({ length: 10 }, (_, i) => 5 + i) },
+    ] });
+    const owners = [A, B, third!.id];
+    const responses = await Promise.all(owners.map((owner) => post("/api/optimizer/runs", payload, owner)));
+    assert.deepEqual(responses.map((res) => res.statusCode).sort(), [201, 201, 429]);
+    for (const response of responses.filter((res) => res.statusCode === 201)) {
+      await pool.query("DELETE FROM optimization_runs WHERE id = $1", [response.json().run.id]);
+    }
+  });
+
   let aliceRun = "";
   await t.test("a run belongs to its account: another account cannot list, read or cancel it", async () => {
     const created = await post("/api/optimizer/runs", request(), A);
@@ -218,6 +293,7 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     const child = (await get(`/api/optimizer/runs/${aliceRun}`, A)).rows[0].backtestId;
     assert.equal((await app.inject({ method: "GET", url: `/api/backtests/${child}` })).statusCode, 404);
     assert.equal((await app.inject({ method: "GET", url: `/api/backtests/${child}/trades` })).statusCode, 404);
+    assert.equal((await app.inject({ method: "GET", url: `/api/backtests/${child}/parity` })).statusCode, 404);
     assert.equal((await post(`/api/backtests/${child}/cancel`, {})).statusCode, 404);
 
     // Bob may run his own at the same time; Alice may not start a second one.
@@ -302,8 +378,11 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
       varied: [{ key: "rrRatio", values: [1, 1.5, 2, 2.5, 3, 3.5] }, { key: "useRR", values: [true, false] }] }), A);
     assert.equal(one.statusCode, 201, one.body);
     await drain();
-    const two = await post("/api/optimizer/runs", request({ budget: 4,
-      varied: [{ key: "rrRatio", values: [1, 1.5, 2, 2.5, 3, 3.5] }, { key: "useRR", values: [true, false] }] }), A);
+    const { config, dataset } = one.json().inputs;
+    const two = await post("/api/optimizer/runs", {
+      ...config, symbol: dataset.symbol, timeframe: dataset.timeframe, holdoutFraction: dataset.holdoutFraction,
+      startTime: new Date(dataset.startMs).toISOString(), endTime: new Date(dataset.endMs).toISOString(),
+    }, A);
     assert.equal(two.statusCode, 201, two.body);
     await drain();
     const a = await get(`/api/optimizer/runs/${one.json().run.id}`, A);
@@ -330,9 +409,25 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     while (await worker.processNextBacktest(QUIET, mirrored)) { /* drain */ }
     const detail = await get(`/api/optimizer/runs/${created.json().run.id}`, A);
     assert.deepEqual(detail.rows.map((r: { settings: { rrRatio: number } }) => r.settings.rrRatio), [3, 2, 1]);
-    assert.deepEqual(detail.rows.map((r: { later: { netPct: number } }) => r.later.netPct), [-15, -10, -5],
+    assert.deepEqual(detail.rows.map((r: { outOfSample: { netPct: number } }) => r.outOfSample.netPct), [-15, -10, -5],
       "the out-of-sample result is reported beside each row");
-    assert.deepEqual(detail.rows.map((r: { heldUp: string }) => r.heldUp), ["no", "no", "no"]);
+    assert.equal(detail.holdout.backtestId, detail.rows[0].backtestId);
+  });
+
+  await t.test("a search queued under a different engine ends without executing its combinations", async () => {
+    const created = await post("/api/optimizer/runs", request({ varied: [{ key: "rrRatio", values: [1, 2] }] }), A);
+    assert.equal(created.statusCode, 201, created.body);
+    const id = created.json().run.id;
+    await pool.query("UPDATE optimization_runs SET input_manifest = jsonb_set(input_manifest, '{engine,fingerprint}', to_jsonb('previous-engine'::text)) WHERE id = $1", [id]);
+    let executed = 0;
+    while (await worker.processNextBacktest(QUIET, async (job) => { executed++; return fake(job); })) { /* drain */ }
+    assert.equal(executed, 0);
+    const detail = await get(`/api/optimizer/runs/${id}`, A);
+    assert.equal(detail.progress.interrupted, 2);
+    assert.equal(detail.engine.refused, 2);
+    assert.equal(detail.engine.consistent, false);
+    assert.match(detail.run.error, /engine changed/);
+    assert.equal(detail.holdout, null);
   });
 
   await t.test("objective: rank by net result with a worst-drop limit; mixed candles are flagged", async () => {
@@ -374,5 +469,43 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     const again = await post("/api/optimizer/runs", request({ varied: [{ key: "rrRatio", values: [2] }] }), C);
     assert.equal(again.statusCode, 201, again.body);
     await drain();
+  });
+
+  await t.test("the native worker searches stored BTCUSDT candles and agrees across different warm-ups", async () => {
+    const { upsertCandles } = await import("../src/repositories/candles");
+    const fixture = JSON.parse(readFileSync(resolve(__dirname, "../../frontend/tests/fixtures/binance-btcusdt-4h.json"), "utf8")) as {
+      rows: [number, number, number, number, number, number][];
+    };
+    const step = 4 * 60 * 60 * 1000;
+    const candles = fixture.rows.map(([openTime, open, high, low, close, volume]) => ({
+      symbol: "BTCUSDT", interval: "4h" as const, openTime, closeTime: openTime + step - 1, open, high, low, close, volume,
+    }));
+    await pool.query("UPDATE symbols SET price_tick = 0.01, qty_step = 0.00001 WHERE symbol = 'BTCUSDT'");
+    await upsertCandles(candles);
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = async () => { throw new Error("This test uses stored BTCUSDT candles only"); };
+    try {
+      const created = await post("/api/optimizer/runs", request({
+        strategyKey: "msb_st", timeframe: "4h", startTime: new Date(candles[950]!.openTime).toISOString(),
+        endTime: new Date(candles[1500]!.closeTime).toISOString(),
+        varied: [{ key: "zigzag_len", values: [15, 20] }], objective: { metric: "netPct", minTrades: 0, ddWeight: 1 },
+      }), B);
+      assert.equal(created.statusCode, 201, created.body);
+      const id = created.json().run.id;
+      while (await worker.processNextBacktest(QUIET)) { /* drain */ }
+      const detail = await get(`/api/optimizer/runs/${id}`, B);
+      assert.equal(detail.progress.done, 2);
+      assert.equal(detail.engine.consistent, true);
+      assert.equal(detail.dataset.recorded, 2);
+      assert.equal(detail.dataset.consistent, true);
+      assert.match(detail.dataset.fingerprint, /^[0-9a-f]{64}$/);
+      assert.equal(detail.rows[0].rank, 1);
+      assert.equal(detail.holdout.backtestId, detail.rows[0].backtestId);
+      const { rows } = await pool.query<{ fingerprint: string }>(
+        "SELECT result_provenance->'dataset'->>'fingerprint' AS fingerprint FROM backtests WHERE optimization_run_id = $1", [id]);
+      assert.notEqual(rows[0]!.fingerprint, rows[1]!.fingerprint, "the full provenance includes the different warm-ups");
+    } finally {
+      globalThis.fetch = fetchBefore;
+    }
   });
 });

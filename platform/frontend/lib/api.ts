@@ -2309,6 +2309,7 @@ export interface OptimizationObjective {
 }
 export interface OptimizationPreview {
   gridSize: number; total: number; sampled: boolean; seed: number | null; barsPerRun: number;
+  feedBarsPerRun: number; feedBarsTotal: number; feeds: { symbol: string; interval: string; bars: number }[];
   budget: number; maxBudget: number; objectiveText: string;
   /** The range every combination will run; the end is fixed at the last closed bar. */
   startTime?: string; endTime?: string;
@@ -2327,8 +2328,8 @@ export interface OptimizationRun {
 export interface OptimizationRow {
   rank: number | null; backtestId: string; settings: Record<string, OptimizationValue>;
   inSample: { netPct: number | null; worstDropPct: number | null; trades: number | null; profitFactor: number | null };
-  later: { netPct: number | null; trades: number | null };
-  score: number | null; unscored: string | null; fewTrades: boolean; heldUp: "yes" | "no" | null;
+  outOfSample: { netPct: number | null; trades: number | null };
+  score: number | null; infinite: boolean; unscored: string | null; fewTrades: boolean;
 }
 /** The immutable inputs a search recorded when it was created (backend `optimizer/nativeInputs.ts`). */
 export interface OptimizationInputs {
@@ -2339,7 +2340,10 @@ export interface OptimizationInputs {
     requested: { startMs: number; endMs: number }; startMs: number; endMs: number; holdoutFraction: number;
     inSample: { startMs: number; endMs: number }; outOfSample: { startMs: number; endMs: number };
   };
-  config: { strategyKey: string; baseParams: StrategyParams; seed: number | null; [k: string]: unknown };
+  config: {
+    strategyKey: string; baseParams: StrategyParams; seed: number | null; varied: OptimizationVaried[];
+    budget: number; objective: OptimizationObjective; initialCapital: number; commissionPct: number; slippageTicks: number;
+  };
   configDigest: string;
 }
 export interface OptimizationDetail {
@@ -2347,6 +2351,12 @@ export interface OptimizationDetail {
   inputs?: OptimizationInputs | null;
   /** Whether every finished combination simulated the same candles. */
   dataset?: { fingerprint: string | null; consistent: boolean; recorded: number; warning: string | null };
+  engine?: { recorded: string | null; consistent: boolean; refused: number; warning: string | null };
+  applied?: {
+    covered: { startMs: number; endMs: number } | null;
+    split: Record<"inSample" | "outOfSample" | "holdout", { startMs: number; endMs: number }> | null;
+  } | null;
+  holdout?: { backtestId: string; netPct: number | null; trades: number | null } | null;
 }
 
 export interface ResearchRecipe {

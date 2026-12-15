@@ -123,14 +123,26 @@ export async function listBacktests(opts: {
   return rows.map(toBacktestRow);
 }
 
-/** Claims the oldest queued backtest for the Stage 2 runner (single-worker safe). */
+/**
+ * Claim the next queued backtest.
+ *
+ * RES-01 review F2: one worker serves everything, and a search queues up to
+ * 200 combinations at once. So a hand-started backtest or a Stress window
+ * (no `optimization_run_id`) is always claimed before any search combination,
+ * then searches take turns based on when their last combination started.
+ * Within a search, use plan order.
+ */
 export async function claimNextQueued(): Promise<BacktestRow | null> {
   const { rows } = await query<DbBacktest>(
     `UPDATE backtests SET status = 'running', started_at = now()
      WHERE id = (
-       SELECT id FROM backtests WHERE status = 'queued'
-       ORDER BY created_at ASC, optimization_ordinal ASC NULLS LAST, id ASC LIMIT 1
-       FOR UPDATE SKIP LOCKED
+       SELECT q.id FROM backtests q WHERE q.status = 'queued'
+       ORDER BY (q.optimization_run_id IS NOT NULL) ASC,
+                (SELECT max(s.started_at) FROM backtests s
+                  WHERE s.optimization_run_id = q.optimization_run_id) ASC NULLS FIRST,
+                q.created_at ASC, q.optimization_ordinal ASC NULLS LAST, q.id ASC
+       LIMIT 1
+       FOR UPDATE OF q SKIP LOCKED
      )
      RETURNING *`
   );

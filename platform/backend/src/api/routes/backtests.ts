@@ -251,7 +251,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/backtests/:id/parity", async (req, reply) => {
     const { id } = req.params as { id: string };
     const q = req.query as { deploymentId?: string };
-    if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    if (!isBacktestId(id) || !(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     if (!q.deploymentId) {
       return reply.code(400).send({ error: "deploymentId is required" });
     }
