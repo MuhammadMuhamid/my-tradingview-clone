@@ -145,8 +145,17 @@ export function tokenize(source: string): Token[] {
       i++;
       const prev = tokens[tokens.length - 1];
       let next = i;
-      while (text[next] === " " || text[next] === "\t") next++;
-      const nextLineContinues = text[next] === "?";
+      let nextWidth = 0;
+      while (text[next] === " " || text[next] === "\t") { nextWidth += text[next] === "\t" ? 4 : 1; next++; }
+      // A wrapped line may also START with the operator that joins it:
+      //     float q = 0.0962 * a + 0.5769 * b
+      //              - 0.5769 * c - 0.0962 * d
+      // Pine's rule is that a continuation is indented by a width that is
+      // not a multiple of 4 (multiples of 4 open blocks); require that and a
+      // binary-operator start, so a genuine block is never swallowed.
+      const opStart = /^(?:[-+*/%<>=?:]|and\b|or\b)/.test(text.slice(next, next + 4));
+      const nextLineContinues = text[next] === "?" ||
+        (opStart && nextWidth % 4 !== 0 && nextWidth > indents[indents.length - 1]!);
       // Suppress the newline when inside brackets, or when the previous token
       // makes the line obviously incomplete (Pine's continuation rule).
       // `=>` is the exception: it ends a function header and opens an indented

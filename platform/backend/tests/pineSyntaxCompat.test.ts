@@ -48,3 +48,21 @@ plot(b.double(), "d")
 `);
   assert.deepEqual(p.d, [200, 202, 204, 206, 208]);
 });
+
+test("a wrapped line may start with its operator (non-multiple-of-4 indent)", () => {
+  // mihakralj sine.pine: `float Q = 0.0962 * … + 0.5769 * …` wrapped before `-`.
+  const p = plotsOf(`//@version=6
+indicator("wrap")
+f(x) =>
+    float q =  2 * x + 1
+             - x
+             + 10
+    q
+float r = close
+     * 2
+plot(f(close), "q")
+plot(r, "r")
+`);
+  assert.deepEqual(p.q, [111, 112, 113, 114, 115]);
+  assert.deepEqual(p.r, [200, 202, 204, 206, 208]);
+});
