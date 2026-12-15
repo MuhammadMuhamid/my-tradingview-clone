@@ -54,7 +54,14 @@ function serve(rows: Backtest[] = []): void {
   server.routes.set("GET /api/stress/runs", () => []);
   server.routes.set("GET /api/optimizer/runs", () => ({ runs: [] }));
   server.routes.set("GET /api/optimizer/trees", () => ({ trees: [] }));
+  // RESBT-01: the server lists the markets it can read and each venue's fee; the forms charge from it.
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "reachable", sentence: null, detail: null, checkedAt: "" },
+    suggestions: [], defaultMarket: null,
+    fees: { BINANCE: { venueId: "BINANCE", takerPct: 0.1, basis: "Binance Spot regular-user taker", source: "https://www.binance.com/en/fee/schedule", checked: "2026-12-15" } },
+  }));
   server.routes.set("POST /api/optimizer/runs/preview", () => ({
+    commissionPct: 0.1,
     gridSize: 6, total: 6, sampled: false, seed: null, barsPerRun: 2160, budget: 50, maxBudget: 200,
     feedBarsPerRun: 18_000, feedBarsTotal: 108_000, feeds: [{ symbol: "SOLUSDT", interval: "1m", bars: 18_000 }],
     objectiveText: "Overall score = in-sample net result % − worst drop %. Settings with fewer than 10 in-sample trades are not scored.",
@@ -72,7 +79,7 @@ test("Research has four task tabs, each with its purpose, and Backtest shows its
   assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
-  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · fees 0\.1 % per order · slippage 2 ticks · last 20 % shown separately · 1,000 USDT starting balance\. Change$/);
+  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % shown separately · 1,000 USDT starting balance\. Change$/);
   assertPresent(screen.queryByRole("link", { name: "Advanced research" }), "the Research app stays linked as Advanced research");
 
   fireEvent.click(screen.getByRole("tab", { name: "Stress" }));
@@ -185,6 +192,26 @@ test("X-11 an interrupted run says Interrupted in words; a queued run can be can
   await settle(4);
   assert.ok(cancelled, "Cancel asked the server");
   assertPresent(within(table).queryByText("cancelled"), "the row now reads cancelled");
+});
+
+test("JOURNEYS-C: a refused Cancel (the run already ended) shows how it ended at once, not Queued", async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  serve([row({ id, status: "queued", endReason: null })]);
+  const ended = row({ id, status: "error", endReason: null, error: "Binance is not available from this location" });
+  let reads = 0;
+  server.routes.set(`POST /api/backtests/${id}/cancel`, () => new Response(
+    JSON.stringify({ error: "This run has already ended, so there is nothing to cancel." }),
+    { status: 409, headers: { "content-type": "application/json" } }));
+  server.routes.set(`GET /api/backtests/${id}`, () => { reads += 1; return ended; });
+  await mount();
+  const table = screen.getAllByRole("table")[0]!;
+  assertPresent(within(table).queryByText("queued"), "the fixture row starts queued");
+  fireEvent.click(within(table).getByRole("button", { name: /^Cancel SOLUSDT 1h run/ }));
+  await settle(4);
+  assert.ok(reads >= 1, "the refused cancel did not re-read the run");
+  assert.equal(within(table).queryByText("queued"), null, "the badge still says Queued after the run ended");
+  assertPresent(within(table).queryByText("error"), "the badge says how the run really ended");
+  assert.equal(within(table).queryByRole("button", { name: /^Cancel SOLUSDT 1h run/ }), null, "Cancel is still offered on an ended run");
 });
 
 // ── RES-01 completion: objective, recorded inputs, apply, and the ordinary account ──

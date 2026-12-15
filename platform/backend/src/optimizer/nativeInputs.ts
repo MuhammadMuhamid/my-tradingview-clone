@@ -90,6 +90,12 @@ export interface InputManifest {
     /** Requested-range split; the engine re-derives it over the covered bars. */
     inSample: { startMs: number; endMs: number };
     outOfSample: { startMs: number; endMs: number };
+    /**
+     * RESBT-01 review F1: on a venue that keeps only recent history (Kraken),
+     * the warm-up start per interval every combination loads, fixed when the
+     * search was created. Absent for every other market.
+     */
+    warmupFloorMs?: Record<string, number>;
   };
   config: {
     strategyKey: string;

@@ -15,6 +15,7 @@
  */
 import type { Backtest, BacktestMetrics, Strategy, StrategyParams, Trade } from "./types";
 import { ENGINE_ORDER_SIZE, groupsFor } from "./paramSchema";
+import { marketLabel } from "./researchMarkets";
 
 // ── One denominator per row ─────────────────────────────────────────────────
 
@@ -201,6 +202,23 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
   const pair = /\b([A-Z0-9]{2,}(?:USDT|USDC|BUSD|BTC|ETH|FDUSD|EUR|TRY)?)\s+(\d+[mhdwM])\b/.exec(detail);
   const what = pair ? `${pair[1]} ${pair[2]}` : "this instrument";
 
+  /*
+   * RESBT-01: a run on Coinbase, Kraken or another crypto spot venue reads
+   * through the canonical candle service, whose refusals are already the
+   * reader's sentences (`backend/src/engine/marketSource.ts`): they name the
+   * venue and what to change. They are said as they are, before the Binance
+   * branches below could misname them.
+   */
+  if (/internal candle gap in instrument:v1:/i.test(detail)) {
+    return {
+      headline: "The venue published no candle for part of this window, and the engine will not simulate across missing bars.",
+      action: "Choose another window or a longer timeframe.",
+      detail,
+    };
+  }
+  if (/does not fill missing bars|serves only its most recent|Backtests run on crypto spot markets|on Binance \(the BTC filter\)|cannot be read from this server|is not a market this server can find|does not publish bars that build|publishes no price tick|returned no \S+ bars for/.test(detail)) {
+    return { headline: detail, action: "Change the market, timeframe or dates as the sentence says, then run again.", detail };
+  }
   if (/empty_series|returned no \S+ klines|no \S+ data for/i.test(detail)) {
     return {
       headline: `There were no candles for ${what} in the window you chose.`,
@@ -429,8 +447,22 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   const strategy = strategyFor(bt, strategies);
   const prov = (bt.resultProvenance ?? {}) as {
     engineVersion?: unknown; providerId?: unknown; feedId?: unknown;
-    costs?: { tickSize?: unknown };
+    costs?: { tickSize?: unknown; fee?: { basis?: unknown; venueId?: unknown; venueDefault?: { takerPct?: unknown; basis?: unknown; source?: unknown } } };
+    dataSource?: { venueLabel?: unknown; providerLabel?: unknown; providerSymbol?: unknown; feed?: unknown;
+      feeds?: { warmupShortened?: { reason?: unknown } }[] };
   };
+  // RESBT-01: where the bars came from and whose fee was charged, when the run recorded it.
+  const source = prov.dataSource && typeof prov.dataSource.providerLabel === "string" ? prov.dataSource : null;
+  const fee = prov.costs?.fee ?? null;
+  // A provider with a recent-history window (Kraken: 720 bars) may have shortened the warm-up.
+  const shortened = Array.isArray(source?.feeds)
+    ? source.feeds.map((f) => f?.warmupShortened?.reason).find((r): r is string => typeof r === "string") ?? null : null;
+  const feeDefault = fee?.venueDefault && typeof fee.venueDefault.takerPct === "number" ? fee.venueDefault : null;
+  const feeVenue = String(source?.venueLabel ?? fee?.venueId ?? "venue");
+  const feeWords = !fee ? "" : fee.basis === "venue_default_taker" && feeDefault
+    ? ` (${feeVenue} default taker)`
+    : feeDefault ? ` (stated for this run; ${feeVenue} default is ${feeDefault.takerPct}%)`
+      : " (stated for this run; no venue default on file)";
   const tick = typeof prov.costs?.tickSize === "number" ? prov.costs.tickSize : null;
   const { fraction, stated } = validationFractionOf(bt);
   /*
@@ -461,7 +493,8 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       value: strategy ? strategy.name : `Strategy #${bt.strategyId}`,
       title: strategy ? `key ${strategy.key}` : "This strategy is no longer registered",
     },
-    { label: "Symbol", value: bt.symbol },
+    { label: "Symbol", value: /^instrument:v1:/i.test(bt.symbol) ? marketLabel(bt.symbol) : bt.symbol,
+      ...(/^instrument:v1:/i.test(bt.symbol) ? { title: bt.symbol } : {}) },
     { label: "Timeframe", value: bt.timeframe },
     { label: "Window requested (UTC)", value: `${utcDay(bt.startTime)} → ${utcDay(bt.endTime)}`, title: `${bt.startTime} → ${bt.endTime}` },
     {
@@ -469,7 +502,10 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       value: `${validationLabel(fraction)}${stated ? "" : " (engine default)"}`,
     },
     { label: "Initial capital", value: bt.initialCapital.toLocaleString() },
-    { label: "Commission", value: `${bt.commissionPct}% per fill` },
+    {
+      label: "Commission", value: `${bt.commissionPct}% per fill${feeWords}`,
+      ...(feeDefault ? { title: `${String(feeDefault.basis)} · ${String(feeDefault.source)}` } : {}),
+    },
     {
       label: "Slippage",
       value: `${bt.slippageTicks} tick${bt.slippageTicks === 1 ? "" : "s"} per fill`,
@@ -490,8 +526,10 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
      */
     {
       label: "Data source",
-      value: noResult ?? (provider ? (PROVIDERS[provider] ?? provider) : "Not recorded on this run"),
-      ...(provider || feed ? { title: [provider, feed].filter(Boolean).join(" · ") } : {}),
+      value: noResult ?? (source ? `${String(source.providerLabel)} · ${String(source.providerSymbol)}${shortened ? " · warm-up shortened" : ""}`
+        : provider ? (PROVIDERS[provider] ?? provider) : "Not recorded on this run"),
+      ...(source ? { title: [String(source.feed ?? provider ?? ""), shortened].filter(Boolean).join(" · ") }
+        : provider || feed ? { title: [provider, feed].filter(Boolean).join(" · ") } : {}),
     },
     {
       label: "Engine",

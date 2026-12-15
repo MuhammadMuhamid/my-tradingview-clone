@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Card, CardHeader, Button, Field, TextInput, Select, Notice } from "@/components/ui";
 import { ParamForm } from "@/components/ParamForm";
 import { ApiError, api } from "@/lib/api";
@@ -9,14 +9,18 @@ import {
   DEFAULT_VALIDATION_FRACTION, RUN_LIMITS, VALIDATION_FRACTIONS, orderSizeHint, runFormProblem, strategyFor,
 } from "@/lib/backtestFigures";
 import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type StrategyParams, type SymbolInfo } from "@/lib/types";
-import { displayTicker } from "@/lib/instrument";
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
+import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { chargedFee, marketRefusal } from "@/lib/researchMarkets";
 
 const INTERVALS = INTERVAL_VALUES;
 
-/** The engine's defaults when a request states none — `backend/src/api/routes/backtests.ts`. */
-const DEFAULT_COMMISSION_PCT = 0.1;
+/**
+ * The engine's default when a request states none — `backend/src/api/routes/backtests.ts`.
+ * The commission has no form default (RESBT-01 review F4): unless the reader
+ * types one, the server charges the chosen venue's own default fee.
+ */
 const DEFAULT_SLIPPAGE_TICKS = 2;
 
 function isoDaysAgo(days: number): string {
@@ -53,7 +57,9 @@ export function BacktestForm({
   const [start, setStart] = useState(preset ? preset.startTime.slice(0, 10) : isoDaysAgo(30));
   const [end, setEnd] = useState(preset ? preset.endTime.slice(0, 10) : isoDaysAgo(0));
   const [capital, setCapital] = useState(preset?.initialCapital ?? 1000);
-  const [commissionPct, setCommissionPct] = useState(preset?.commissionPct ?? DEFAULT_COMMISSION_PCT);
+  const [commissionPct, setCommissionPct] = useState(preset?.commissionPct ?? Number.NaN);
+  /** A preset's commission, or one the reader typed, is sent; otherwise the venue's default applies. */
+  const [feeEdited, setFeeEdited] = useState(Boolean(preset));
   const [slippageTicks, setSlippageTicks] = useState(preset?.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS);
   /*
    * How much of the range is the validation window. The API has accepted
@@ -69,6 +75,30 @@ export function BacktestForm({
     Number((preset?.params ?? defaultParamsFor("ma_rr_v9")).qty_pct_equity ?? 0) > 0 ? "equity" : "cash");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<FailureCopy | null>(null);
+  /*
+   * RESBT-01: the markets this server can read, and its default. On a server
+   * Binance refuses (HTTP 451) the form starts on a reachable venue instead,
+   * unless a preset or the reader has already chosen. Changing the market
+   * returns the commission to that venue's default (review F4: sent only when
+   * the reader typed one, so the server applies the venue's own fee even when
+   * this list never answers), and the field says what will be charged.
+   */
+  const markets = useResearchMarkets();
+  const [marketChosen, setMarketChosen] = useState(Boolean(preset));
+  const chooseMarket = (next: string) => {
+    setMarketChosen(true);
+    setSymbol(next);
+    setFeeEdited(false);
+  };
+  useEffect(() => {
+    if (marketChosen || !markets?.defaultMarket) return;
+    setSymbol(markets.defaultMarket.symbol);
+    // Once: a later answer must not move a market the reader is looking at.
+    setMarketChosen(true);
+  }, [markets, marketChosen]);
+  const refusal = marketRefusal(symbol);
+  const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
+  const feeNoteId = useId();
 
   const submit = async () => {
     /*
@@ -79,7 +109,8 @@ export function BacktestForm({
     if (sizingMode === "equity" && !(Number(params.qty_pct_equity) > 0)) {
       setErr(said("Enter an equity percentage greater than 0 and at most 100.")); return;
     }
-    const problem = runFormProblem({ capital, commissionPct, slippageTicks, start, end, params, strategyKey }, Date.now());
+    if (refusal) { setErr(said(refusal)); return; }
+    const problem = runFormProblem({ capital, commissionPct: feeEdited ? commissionPct : 0, slippageTicks, start, end, params, strategyKey }, Date.now());
     if (problem) { setErr(said(problem)); return; }
     setBusy(true);
     setErr(null);
@@ -92,7 +123,7 @@ export function BacktestForm({
         endTime: new Date(end).toISOString(),
         params,
         initialCapital: capital,
-        commissionPct,
+        ...(feeEdited ? { commissionPct } : {}),
         slippageTicks,
         holdoutFraction: validation,
       });
@@ -145,16 +176,9 @@ export function BacktestForm({
                 : strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Symbol">
-            <Select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-              {/* A preset's symbol stays choosable even if the list has not arrived. */}
-              {!symbols.some((s) => s.symbol === symbol) && <option value={symbol}>{displayTicker(symbol)}</option>}
-              {/* The ticker, as the chart's symbol pill and Stress name it —
-                  not the qualified `BINANCE:SOL/USDT · SPOT` identity, which
-                  truncated in this field and named the market differently
-                  from every other place the reader had just seen it. */}
-              {symbols.map((s) => <option key={s.symbol} value={s.symbol}>{displayTicker(s.canonicalId ?? s.symbol)}</option>)}
-            </Select>
+          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+            {/* Ticker and venue, as the chart's symbol pill names it — never the canonical id. */}
+            <MarketPicker value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
           </Field>
           <Field label="Timeframe">
             <Select value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
@@ -171,11 +195,19 @@ export function BacktestForm({
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
               onChange={(e) => setCapital(num(e.target.value))} />
           </Field>
+          {/* The note sits beside the label, not in it: it is the field's description, not its name. */}
+          <div className="flex flex-col gap-1">
           <Field label="Commission % per fill">
-            <TextInput type="number" min={0} max={RUN_LIMITS.maxCommissionPct} step={0.01}
-              value={Number.isFinite(commissionPct) ? commissionPct : ""}
-              onChange={(e) => setCommissionPct(num(e.target.value))} />
+            <TextInput type="number" min={0} max={RUN_LIMITS.maxCommissionPct} step={0.01} placeholder="venue default"
+              aria-describedby={feeNoteId} data-fee-charged={charged.pct ?? ""}
+              value={charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
+              onChange={(e) => {
+                // Cleared: back to the venue's default.
+                setFeeEdited(e.target.value.trim() !== ""); setCommissionPct(num(e.target.value));
+              }} />
           </Field>
+          <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
+          </div>
           <Field label="Slippage (ticks)">
             <TextInput type="number" min={0} max={RUN_LIMITS.maxSlippageTicks} step={1}
               value={Number.isFinite(slippageTicks) ? slippageTicks : ""}

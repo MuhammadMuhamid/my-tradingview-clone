@@ -14,8 +14,9 @@
  * then the gate treats it exactly as before: no registry identity → BUY
  * refused while enforcing, SELL always allowed.
  *
- * The venue is fixed (C-01). Listing other venues here, disabled, says so
- * instead of hiding it; choosing a venue is not a methodology choice.
+ * The venue is fixed (C-01). Every other market is listed by kind of
+ * instrument with the plain reason it cannot be researched yet; choosing a
+ * venue is not a methodology choice.
  */
 import { venueRegistry } from "../market/venues";
 import type { BinanceSpotSymbolMeta, ShariahDbClient } from "./sync";
@@ -28,28 +29,85 @@ export const RESEARCH_VENUE = {
   label: "Binance — Spot, USDT pairs",
 } as const;
 
-export const UNSUPPORTED_VENUE_REASON =
-  "Not supported yet — classifications are researched per Binance listing";
+/** What kind of instrument a market trades. Screening methodology differs by kind. */
+export type InstrumentClass = "crypto_spot" | "crypto_derivative" | "security" | "other";
+
+export const INSTRUMENT_CLASS_LABEL: Record<InstrumentClass, string> = {
+  crypto_spot: "Crypto assets (spot)",
+  crypto_derivative: "Crypto derivatives (futures, perpetuals)",
+  security: "Securities (stocks, ETFs)",
+  other: "Other instruments (currencies, commodities, indices)",
+};
+
+/**
+ * Why each kind of market cannot be researched yet, in plain words. None of
+ * these is a ruling about the market; each is about what Trading Scene can
+ * honestly do today.
+ */
+export const INSTRUMENT_CLASS_REASON: Record<InstrumentClass, string> = {
+  crypto_spot:
+    "Not supported yet. A decision is recorded against one exact Binance Spot listing. Using it for the same coin on " +
+    "this exchange needs a verified link between the two listings, never a matching ticker, and that link is not built " +
+    "yet. Until then buying there is treated as not screened (refused while Shariah Mode is on); selling is never blocked.",
+  crypto_derivative:
+    "Not available. Futures and perpetual contracts need their own screening methodology, reviewed by a qualified " +
+    "scholar and approved by the owner. None is approved, so derivatives cannot be researched or classified here.",
+  security:
+    "Not available. Stocks and ETFs need a separate equity screening methodology (business activity and financial " +
+    "ratios). None is approved yet, so they cannot be researched under TS_SHARIAH_V1, which covers crypto assets only.",
+  other:
+    "Not available. Currencies, commodities and indices are not covered by the screening policy TS_SHARIAH_V1.",
+};
 
 export interface ResearchVenueOption {
   id: string;
   label: string;
   supported: boolean;
   reason: string | null;
+  instrumentClass: InstrumentClass;
+  classLabel: string;
 }
 
+/** Venue id → kind of market, for the venues the market-data registry knows. */
+const VENUE_CLASS: Record<string, InstrumentClass> = {
+  BINANCE_US: "crypto_spot", COINBASE: "crypto_spot", KRAKEN: "crypto_spot", OKX: "crypto_spot", BYBIT: "crypto_spot",
+  KUCOIN: "crypto_spot", GATEIO: "crypto_spot", ROBINHOOD: "crypto_spot",
+  HYPERLIQUID: "crypto_derivative", CME: "crypto_derivative",
+  NASDAQ: "security", NYSE: "security", ARCA: "security", AMEX: "security", BATS: "security",
+  OANDA: "other", NYMEX: "other", COMEX: "other", CBOE_INDEX: "other", NASDAQ_INDEX: "other", DJ_INDEX: "other",
+};
+
+/** Derivative markets of venues whose spot market is listed above (same venue, different instrument). */
+const DERIVATIVE_MARKETS: ReadonlyArray<{ venue: string; id: string; label: string }> = [
+  { venue: "BINANCE", id: "binance-futures", label: "Binance — USDⓈ-M futures" },
+  { venue: "BYBIT", id: "bybit-perpetuals", label: "Bybit — perpetual contracts" },
+  { venue: "OKX", id: "okx-perpetuals", label: "OKX — perpetual contracts" },
+];
+
+const option = (id: string, label: string, cls: InstrumentClass, supported = false): ResearchVenueOption => ({
+  id, label, supported, reason: supported ? null : INSTRUMENT_CLASS_REASON[cls],
+  instrumentClass: cls, classLabel: INSTRUMENT_CLASS_LABEL[cls],
+});
+
 /**
- * The supported venue first, then every other venue the market-data registry
- * knows (`market/venues.ts`) — real venues, never an invented list — each
- * disabled with the visible reason.
+ * Every market the page can name, grouped by kind of instrument: the
+ * supported one first, then every other venue the market-data registry knows
+ * (`market/venues.ts`) — real venues, never an invented list — each with the
+ * plain reason it cannot be researched.
  */
 export function researchVenueOptions(): ResearchVenueOption[] {
-  return [
-    { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label, supported: true, reason: null },
-    ...venueRegistry.all()
-      .filter((v) => v.id !== "BINANCE")
-      .map((v) => ({ id: v.id.toLowerCase(), label: v.label, supported: false, reason: UNSUPPORTED_VENUE_REASON })),
-  ];
+  const known = new Set(venueRegistry.all().map((v) => v.id));
+  const out: ResearchVenueOption[] = [option(RESEARCH_VENUE.id, RESEARCH_VENUE.label, "crypto_spot", true)];
+  for (const v of venueRegistry.all()) {
+    if (v.id === "BINANCE") continue;
+    const cls = VENUE_CLASS[v.id] ?? "other";
+    const kind = cls === "crypto_spot" ? " — Spot" : "";
+    out.push(option(v.id.toLowerCase(), `${v.label}${kind}`, cls));
+  }
+  for (const d of DERIVATIVE_MARKETS) if (known.has(d.venue)) out.push(option(d.id, d.label, "crypto_derivative"));
+  const order: InstrumentClass[] = ["crypto_spot", "crypto_derivative", "security", "other"];
+  return out.sort((a, b) => (a.supported === b.supported ? 0 : a.supported ? -1 : 1)
+    || order.indexOf(a.instrumentClass) - order.indexOf(b.instrumentClass));
 }
 
 /** The pairs a refresh stores: USDT-quoted, status TRADING, one per base asset. */

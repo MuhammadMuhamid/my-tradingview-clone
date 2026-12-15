@@ -1,7 +1,8 @@
 import { INTERVAL_MS, type Candle, type Interval } from "../types/market";
 import {
   MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber,
-  supported, unsupported, unknownNumber, type CanonicalInstrument, type PrecisionRules,
+  supported, unsupported, unknownNumber, type CanonicalAssetClass, type CanonicalInstrument, type PrecisionRules,
+  type SessionModel,
 } from "./model";
 import type {
   DerivativeObservation, FundingObservation, MarketDataProviderAdapter, ProviderAccess,
@@ -40,7 +41,23 @@ export interface NormalizedDerivativeListing {
    * TradFi perpetual). The contract stays a venue derivative; this only
    * names what it tracks and how the venue classified it.
    */
-  tradfi?: { underlyingClass: "equity" | "commodity" | "fx" | "index" | "unknown" };
+  tradfi?: {
+    underlyingClass: "equity" | "commodity" | "fx" | "index" | "unknown";
+    /** What the contract tracks, when the venue names it (XAU, XAG, US500…); the base asset otherwise. */
+    underlyingSymbol?: string;
+    /** The venue's own plain-words row label; a generic sentence otherwise. */
+    label?: string;
+  };
+  /**
+   * The market class the contract's price belongs to, when the venue says so
+   * (Coinbase Derivatives metals/energy/index futures, Kraken Futures
+   * Commodities/Indices/Forex perpetuals). Absent: `crypto` — the reviewed
+   * MARKET-01 default for every other derivative row, Binance TradFi included.
+   * `equity` is set only for a dated venue future on a single stock.
+   */
+  assetClass?: CanonicalAssetClass;
+  /** The venue's trading hours when it is not 24×7. Absent: continuous. */
+  sessions?: SessionModel;
 }
 
 export interface NormalizedDerivativeSnapshot {
@@ -111,6 +128,10 @@ const ws = (origins: readonly string[], topic: string): StreamContract => ({
   support: "supported", origins, protocol: "json_subscription", topic,
 });
 const noStream = (reason: string): StreamContract => ({ support: "unsupported", reason });
+/** Coinbase answers "number of candles requested should be less than 350"; 300 leaves room for its boundary rule. */
+export const COINBASE_DERIVATIVES_PAGE = 300;
+export const COINBASE_DERIVATIVES_POLLED =
+  "Coinbase Derivatives prices are read over public REST; the newest bar is as fresh as the chart's REST poll, not streamed";
 
 export const OFFICIAL_DERIVATIVE_DEFINITIONS: readonly OfficialDerivativeDefinition[] = Object.freeze([
   { id: "binance-derivatives", label: "Binance Futures", venueId: "BINANCE",
@@ -193,19 +214,33 @@ export const OFFICIAL_DERIVATIVE_DEFINITIONS: readonly OfficialDerivativeDefinit
       index: unsupported("oraclePx is an oracle price and is not normalized as a canonical index"),
     },
     rateLimit: retry("info endpoint limits") },
+  /*
+   * DERIV-01: Coinbase Derivatives (CDE, a CFTC-regulated DCM) publishes its
+   * futures catalog and candles on the keyless Advanced Trade public market
+   * endpoints — observed 2026-12-15 from a US host, no key. Market data only:
+   * trading these contracts needs an eligible, approved account and is not
+   * part of this adapter. Candles arrive over REST (< 350 per call), so the
+   * newest bar moves on the chart's REST poll, never as a live stream.
+   */
   { id: "coinbase-derivatives", label: "Coinbase Derivatives", venueId: "COINBASE",
-    access: { mode: "authentication_required", proof: "official_contract_only",
-      reason: "futures product visibility depends on eligible jurisdiction, account approval and authenticated Advanced Trade access" },
-    documentation: [{ ...doc("Coinbase Advanced Trade US futures",
-      "https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/guides/futures",
-      ["eligible US accounts only", "no production credentials were supplied or used"]), access: "authentication_required" }],
-    resolutions: [], pagination: { maxPageSize: 0, direction: "forward" },
-    tickerStream: noStream("authenticated eligible-account product discovery is unverified"),
-    candleStream: noStream("authenticated eligible-account product discovery is unverified"),
-    derivativeStream: noStream("authenticated eligible-account product discovery is unverified"),
-    fundingHistory: { support: "unsupported", reason: "authenticated eligible-account product discovery is unverified" },
-    rateLimit: retry("Advanced Trade account limits"),
-    unavailableReason: "Coinbase futures require an eligible, approved, authenticated account; fixture-only capability declaration" },
+    access: { mode: "public", proof: "live_public" },
+    documentation: [{ ...doc("Coinbase Advanced Trade public market data (products, candles)",
+      "https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/rest-api",
+      ["public market endpoints need no key", "fewer than 350 candles per request",
+        "Coinbase Derivatives contracts are Coinbase's own listings, not CME/COMEX/NYMEX contracts or cash indices",
+        "trading needs an eligible, approved US account and is outside this adapter"]), accessedOn: "2026-12-15" }],
+    resolutions: ["1m", "5m", "15m", "30m", "1h", "2h", "6h", "1d"],
+    pagination: { maxPageSize: COINBASE_DERIVATIVES_PAGE, direction: "forward",
+      limitation: "Coinbase Derivatives history starts at each contract's listing; hours with no trades have no bar" },
+    tickerStream: noStream(COINBASE_DERIVATIVES_POLLED),
+    candleStream: noStream(COINBASE_DERIVATIVES_POLLED),
+    derivativeStream: noStream(COINBASE_DERIVATIVES_POLLED),
+    fundingHistory: { support: "unsupported", reason: "the public product data carries only the current funding rate of perpetual-style contracts" },
+    priceRoles: {
+      mark: unsupported("the public product data publishes no mark price"),
+      index: unsupported("index_price is published for some perpetual-style contracts only and is not normalized"),
+    },
+    rateLimit: retry("Advanced Trade public endpoint limits") },
 ]);
 
 const decimals = (value: number): number => {
@@ -244,28 +279,37 @@ function canonical(definition: OfficialDerivativeDefinition, row: NormalizedDeri
    * replay), `fx` the OANDA calendar and bid/ask fills, `commodity` the
    * exchange futures filter; none of that is true of this contract. What it
    * tracks is said by `underlyingReference`, never by its identity.
+   *
+   * DERIV-01: a venue that classifies its own contract (Coinbase Derivatives'
+   * gold future, Kraken's Commodities/Indices/Forex perpetuals) passes that
+   * class explicitly, so the row is found under Commodities, Indices or
+   * Forex. Its price is a contract price on that venue either way, and the
+   * label says so. `equity` stays opt-in for dated single-stock futures.
    */
-  const identity = { canonicalId: "", venueId: definition.venueId, assetClass: "crypto" as const,
+  const identity = { canonicalId: "", venueId: definition.venueId, assetClass: row.assetClass ?? "crypto",
     instrumentType: row.kind, baseAsset: row.base.toUpperCase(), quoteAsset: row.quote.toUpperCase(),
     settlementAsset: row.settlement.toUpperCase(), series };
   identity.canonicalId = canonicalInstrumentId(identity);
   const maxLeverage = row.maxLeverage;
   const underlyingReference = row.tradfi ? { kind: "tracks_underlying" as const,
-    underlyingSymbol: identity.baseAsset, underlyingClass: row.tradfi.underlyingClass, directlyOwned: false as const,
-    label: `Perpetual contract tracking ${identity.baseAsset} — not the ${UNDERLYING_NOUN[row.tradfi.underlyingClass]} itself` }
+    underlyingSymbol: row.tradfi.underlyingSymbol ?? identity.baseAsset, underlyingClass: row.tradfi.underlyingClass,
+    directlyOwned: false as const,
+    label: row.tradfi.label ??
+      `Perpetual contract tracking ${identity.baseAsset} — not the ${UNDERLYING_NOUN[row.tradfi.underlyingClass]} itself` }
     : undefined;
   return { contractVersion: MARKET_CONTRACT_VERSION, identity, ...(underlyingReference ? { underlyingReference } : {}),
     listing: { providerId: definition.id, providerSymbol: row.symbol, status: row.status },
     currency: identity.quoteAsset, precision: precision(row),
     derivative: { kind: "contract", contractSize: { value: row.contractSize, unit: row.contractSizeUnit }, multiplier: row.multiplier,
       quantityUnit: row.quantityUnit, settlement: row.settlementMode, maturity },
-    sessions: { kind: "continuous", timezone: "UTC", calendarId: "24x7", supports24x7: true },
+    sessions: row.sessions ?? { kind: "continuous", timezone: "UTC", calendarId: "24x7", supports24x7: true },
     prices: { last: definition.priceRoles?.last ?? supported(), bid: unsupported("derivative snapshot does not normalize book quotes"),
       ask: unsupported("derivative snapshot does not normalize book quotes"),
       mid: unsupported("bid/ask midpoint is not a mark price"), mark: definition.priceRoles?.mark ?? supported(),
       index: definition.priceRoles?.index ?? supported() },
-    events: { corporateActions: { support: "unsupported", reason: row.tradfi
-      ? "a perpetual contract has no corporate actions; the venue settles underlying events through funding"
+    events: { corporateActions: { support: "unsupported", reason: row.tradfi && row.kind === "future"
+      ? "a venue futures contract carries no corporate-action feed in this adapter; the venue sets its own contract adjustments"
+      : row.tradfi ? "a perpetual contract has no corporate actions; the venue settles underlying events through funding"
       : "crypto contracts have no corporate actions" },
       funding: row.kind === "perpetual" ? { support: "supported",
         historical: definition.fundingHistory.support === "supported", stream: definition.derivativeStream.support === "supported" }
@@ -484,7 +528,44 @@ export function normalizeKrakenDerivativeListing(x: Record<string, unknown>): No
     expiry: date(x.lastTradingTime), expiryAt: instant(x.lastTradingTime), delivery: "cash",
     status: x.tradeable ? "active" : x.isExpired ? "delisted" : "halted", priceTick: num(x.tickSize),
     quantityLot: 1, minimumQuantity: 1, maxLeverage: initialMargin ? 1 / initialMargin : undefined,
-    marginModes: ["cross"], positionModes: ["one_way"], reduceOnly: true };
+    marginModes: ["cross"], positionModes: ["one_way"], reduceOnly: true, ...krakenTradfi(x, symbol, base, quote) };
+}
+
+/**
+ * DERIV-01: Kraken Futures files its traditional-market perpetuals under
+ * `category` (Commodities, Indices, Forex, Equities, xStocks, Pre-IPO) and
+ * names the price each tracks in `description` ("Gold 24/7 Pyth Index").
+ * Only those categories are classified; every other row — `PF_SPXUSD`
+ * included, which Kraken files under "Meme" (the SPX6900 token, priced near
+ * $0.24, not the S&P 500) — stays a plain crypto perpetual.
+ *
+ * Commodities, Indices and Forex rows take that market class so they are
+ * found under it; equity-tracking rows stay `crypto` (a 24/7 perpetual has
+ * no cash-stock session, borrow or split semantics — MARKET-01).
+ */
+const KRAKEN_CLASS: Readonly<Record<string, "commodity" | "index" | "fx" | "equity" | "unknown">> = {
+  Commodities: "commodity", Indices: "index", Forex: "fx", Equities: "equity", xStocks: "equity", "Pre-IPO": "unknown",
+};
+const KRAKEN_UNDERLYING: Readonly<Record<string, string>> = {
+  WTIOIL: "WTI", BRENTOIL: "BRENT",
+};
+function krakenTradfi(x: Record<string, unknown>, symbol: string, base: string, quote: string):
+Pick<NormalizedDerivativeListing, "tradfi" | "assetClass"> {
+  const underlyingClass = KRAKEN_CLASS[String(x.category ?? "")];
+  if (!underlyingClass || !symbol.startsWith("PF_")) return {};
+  const description = String(x.description ?? "").replace(/\s+/g, " ").trim();
+  const name = String(x.category) === "Forex" ? `${base}/${quote}`
+    : String(x.category) === "xStocks" ? `${String(x.base ?? base)} tokenized stock`
+      : description.replace(/\s*24\/7 Pyth Index$/i, "").replace(/\s*Perpetual$/i, "") || base;
+  const tracks = description ? `tracks Kraken's "${description}"` : `tracks the ${base}/${quote} rate`;
+  const not = underlyingClass === "commodity" ? "a contract, not the commodity itself"
+    : underlyingClass === "index" ? "a contract; its price is not the cash index"
+      : underlyingClass === "fx" ? "a contract, not the currency pair itself"
+        : underlyingClass === "equity" ? "a contract, not the stock itself" : "a contract, not the asset itself";
+  const label = `${name} perpetual (${symbol}) · Kraken Futures · ${tracks} · ${not}`;
+  return { tradfi: { underlyingClass, underlyingSymbol: KRAKEN_UNDERLYING[base] ?? base, label },
+    ...(underlyingClass === "commodity" || underlyingClass === "index" || underlyingClass === "fx"
+      ? { assetClass: underlyingClass } : {}) };
 }
 
 function fundingRows(rows: Array<{ rate: number; fundingAt: number }>, fallbackMs?: number):
@@ -534,6 +615,7 @@ function genericProductionDependencies(definition: OfficialDerivativeDefinition)
   if (id === "kraken-derivatives") return krakenDependencies();
   if (id === "kucoin-derivatives") return kucoinDependencies();
   if (id === "binance-derivatives") return binanceDerivativeDependencies();
+  if (id === "coinbase-derivatives") return coinbaseDerivativeDependencies();
   throw new Error(`no public production derivative client for ${id}`);
 }
 
@@ -802,11 +884,24 @@ function gateDependencies(): OfficialDerivativeDependencies {
       .filter((x) => x.fundingAt >= startMs && x.fundingAt <= endMs) };
 }
 
-function krakenDependencies(): OfficialDerivativeDependencies {
+/**
+ * Kraken Futures charts `time` is epoch MILLISECONDS (observed 2026-12-15:
+ * `1797372000000`). It was multiplied by 1000 as if seconds, which put every
+ * bar ~57,000 years out of the window: every Kraken Futures chart came back
+ * empty. A seconds value (< 1e12) is still accepted.
+ */
+export function krakenChartTime(value: unknown): number {
+  const n = num(value);
+  return Number.isFinite(n) && n > 0 && n < 1e12 ? n * 1000 : n;
+}
+
+export function krakenDependencies(fetchJson: (url: string, signal?: AbortSignal) => Promise<unknown> =
+  (url, signal) => json(url, {}, signal)): OfficialDerivativeDependencies {
   const instruments = new Map<string, NormalizedDerivativeListing>();
   const liquidation = new Map<string, { maintenanceMarginRate?: number; riskLimit?: { value: number; unit: "contracts" } }>();
-  const list = async (signal?: AbortSignal) => { const rows = objects(record(await json("https://futures.kraken.com/derivatives/api/v3/instruments", {}, signal)).instruments)
-      .filter((x) => x.tradfi !== true);
+  // DERIV-01: `tradfi: true` rows (Kraken's FX perpetuals) are listed and
+  // classified like every other traditional-market perpetual.
+  const list = async (signal?: AbortSignal) => { const rows = objects(record(await fetchJson("https://futures.kraken.com/derivatives/api/v3/instruments", signal)).instruments);
     return rows.map((x) => { const row = normalizeKrakenDerivativeListing(x), symbol = row.symbol;
       const firstTier = objects(x.marginLevels)[0]; liquidation.set(symbol, {
         ...(firstTier && Number.isFinite(num(firstTier.maintenanceMargin))
@@ -815,19 +910,125 @@ function krakenDependencies(): OfficialDerivativeDependencies {
           ? { riskLimit: { value: num(x.maxPositionSize), unit: "contracts" as const } } : {}),
       }); instruments.set(symbol, row); return row; }); };
   return { list,
-    candles: async (symbol, interval, startMs, endMs, signal) => normalizeCandles(objects(record(await json(`https://futures.kraken.com/api/charts/v1/trade/${encodeURIComponent(symbol)}/${intervalCode("kraken", interval)}?from=${Math.floor(startMs / 1000)}&to=${Math.floor(endMs / 1000)}`, {}, signal)).candles)
-      .map((x) => candle(symbol, interval, num(x.time) * 1000, x.open, x.high, x.low, x.close, x.volume)), symbol, interval, startMs, endMs),
-    snapshots: async (symbols, signal) => { const rows = objects(record(await json("https://futures.kraken.com/derivatives/api/v3/tickers", {}, signal)).tickers);
+    candles: async (symbol, interval, startMs, endMs, signal) => normalizeCandles(objects(record(await fetchJson(`https://futures.kraken.com/api/charts/v1/trade/${encodeURIComponent(symbol)}/${intervalCode("kraken", interval)}?from=${Math.floor(startMs / 1000)}&to=${Math.floor(endMs / 1000)}`, signal)).candles)
+      .map((x) => candle(symbol, interval, krakenChartTime(x.time), x.open, x.high, x.low, x.close, x.volume)), symbol, interval, startMs, endMs),
+    snapshots: async (symbols, signal) => { const rows = objects(record(await fetchJson("https://futures.kraken.com/derivatives/api/v3/tickers", signal)).tickers);
       const wanted = new Set(symbols); return rows.filter((x) => wanted.has(String(x.symbol))).map((x) => {
         const inverse = instruments.get(String(x.symbol))?.settlementMode === "inverse";
         return ({ symbol: String(x.symbol), observedAt: Date.now(),
         last: num(x.last), mark: num(x.markPrice), index: num(x.indexPrice),
         openInterest: { value: num(x.openInterest), unit: inverse ? "contracts" as const : "base" as const },
         volume24h: { value: num(x.vol24h), unit: inverse ? "contracts" as const : "base" as const }, ...liquidation.get(String(x.symbol)) }); }); },
-    fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(record(await json(
-      `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${encodeURIComponent(symbol)}`,
-      {}, signal)).rates).map((x) => ({ rate: num(x.relativeFundingRate), fundingAt: Date.parse(String(x.timestamp)) }))
+    fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(record(await fetchJson(
+      `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${encodeURIComponent(symbol)}`, signal)).rates).map((x) => ({ rate: num(x.relativeFundingRate), fundingAt: Date.parse(String(x.timestamp)) }))
       .filter((x) => x.fundingAt >= startMs && x.fundingAt <= endMs), 3_600_000) };
+}
+
+/* ── DERIV-01: Coinbase Derivatives (CDE) public market data ─────────────── */
+
+const COINBASE_PUBLIC = "https://api.coinbase.com/api/v3/brokerage/market";
+const COINBASE_GRANULARITY: Partial<Record<Interval, string>> = {
+  "1m": "ONE_MINUTE", "5m": "FIVE_MINUTE", "15m": "FIFTEEN_MINUTE", "30m": "THIRTY_MINUTE",
+  "1h": "ONE_HOUR", "2h": "TWO_HOUR", "6h": "SIX_HOUR", "1d": "ONE_DAY",
+};
+/**
+ * What a CDE contract code tracks, in the symbols the rest of the catalog
+ * uses (Kraken spells gold XAU, copper XCU), so one name alias finds both
+ * venues. A code not listed here tracks its contract root unit (CDEAAPL →
+ * AAPL). Crude oil is "OIL": which crude benchmark CDE references is not
+ * stated in the public product data.
+ */
+const CDE_UNDERLYING: Readonly<Record<string, string>> = {
+  GOL: "XAU", SLR: "XAG", PT: "XPT", CU: "XCU", NOL: "OIL", NGS: "NATGAS",
+  // Coinbase names it "US500 Index"; its price scale is not that index's level (the row says so).
+  US5: "US500",
+};
+/**
+ * Coinbase Derivatives non-24×7 contracts follow CDE's provider hours, which
+ * the public product data states one session at a time
+ * (`fcm_trading_session_details`), not as a weekly calendar. The calendar is
+ * declared, not invented: no weekly windows are claimed.
+ */
+const CDE_PROVIDER_HOURS: SessionModel = { kind: "calendar", timezone: "America/New_York",
+  calendarId: "coinbase-derivatives-provider-hours", supports24x7: false, weeklySessions: [] };
+
+/**
+ * One Advanced Trade public `FUTURE` product, or null when it is not a
+ * Coinbase Derivatives contract this adapter can name truthfully (another
+ * venue, no expiry, an asset type it does not recognise).
+ *
+ * Every CDE contract carries a real expiry — the "perpetual-style" US500 and
+ * single-stock contracts too (2030, 2089) — so each one is a dated future
+ * with its own contract identity; no continuous series is built. The row
+ * label names the contract, the venue and the expiry, and for an index
+ * contract that its price scale is Coinbase's, not the index level.
+ */
+export function normalizeCoinbaseDerivativeListing(x: Record<string, unknown>): NormalizedDerivativeListing | null {
+  const f = record(x.future_product_details);
+  if (String(f.venue ?? "").toLowerCase() !== "cde" || String(x.product_type ?? "") !== "FUTURE") return null;
+  const symbol = String(x.product_id ?? "");
+  const code = String(f.contract_code ?? "").toUpperCase();
+  const expiry = date(f.contract_expiry), expiryAt = instant(f.contract_expiry);
+  if (!symbol || !/^[A-Z0-9]{1,10}$/.test(code) || !expiry || !expiryAt) return null;
+  const types = Array.isArray(f.futures_asset_types) ? f.futures_asset_types.map(String) : [String(f.futures_asset_type ?? "")];
+  const sector = String(f.sector ?? "");
+  const kindOf = types.includes("FUTURES_ASSET_TYPE_CRYPTO") ? "crypto"
+    : types.includes("FUTURES_ASSET_TYPE_METALS") || types.includes("FUTURES_ASSET_TYPE_ENERGY") ? "commodity"
+      : types.includes("FUTURES_ASSET_TYPE_STOCKS") && sector === "FUTURES_SECTOR_EQUITIES" ? "index"
+        : types.includes("FUTURES_ASSET_TYPE_STOCKS") && sector === "FUTURES_SECTOR_CORPORATE" ? "equity" : null;
+  if (!kindOf) return null;
+  const size = positive(f.contract_size) ?? 0;
+  const perpetualStyle = f.funding_interval !== null && f.funding_interval !== undefined && f.funding_interval !== "";
+  const name = String(f.group_description || f.display_name || code).replace(/\s+/g, " ").trim();
+  const traditional = kindOf !== "crypto";
+  const underlyingSymbol = CDE_UNDERLYING[code] ?? String(f.contract_root_unit ?? code).toUpperCase().replace(/^CDE/, "");
+  const label = [`${name} (${code}) · Coinbase Derivatives`, `expires ${expiry}`,
+    ...(perpetualStyle ? ["perpetual-style contract with hourly funding and a dated final expiry"] : []),
+    ...(kindOf === "index" ? ["its price scale is Coinbase's contract scale, not the index level"] : []),
+    ...(kindOf === "equity" ? ["a futures contract, not the stock itself"] : [])].join(" · ");
+  return { symbol, base: code, quote: "USD", settlement: "USD", kind: "future", settlementMode: "linear",
+    contractSize: size, contractSizeUnit: "base", multiplier: size, quantityUnit: "contracts",
+    expiry, expiryAt, delivery: "provider_defined",
+    status: x.is_disabled === true || x.trading_disabled === true ? "halted" : "active",
+    priceTick: positive(x.price_increment), quantityLot: positive(x.base_increment),
+    minimumQuantity: positive(x.base_min_size), marginModes: ["cross"], positionModes: ["one_way"], reduceOnly: false,
+    ...(traditional ? { assetClass: kindOf, tradfi: { underlyingClass: kindOf, underlyingSymbol, label } } : {}),
+    ...(f.twenty_four_by_seven === true ? {} : { sessions: CDE_PROVIDER_HOURS }) };
+}
+
+/** Coinbase candle rows (newest first, epoch-second `start`) as canonical candles. */
+export function coinbaseDerivativeCandles(payload: unknown, symbol: string, interval: Interval): Candle[] {
+  return objects(record(payload).candles).map((x) =>
+    candle(symbol, interval, num(x.start) * 1000, x.open, x.high, x.low, x.close, x.volume));
+}
+
+export function coinbaseDerivativeDependencies(fetchJson: (url: string, signal?: AbortSignal) => Promise<unknown> =
+  (url, signal) => json(url, {}, signal)): OfficialDerivativeDependencies {
+  const products = async (signal?: AbortSignal) =>
+    objects(record(await fetchJson(`${COINBASE_PUBLIC}/products?product_type=FUTURE&limit=500`, signal)).products);
+  return {
+    list: async (signal) => (await products(signal)).flatMap((x) => {
+      const row = normalizeCoinbaseDerivativeListing(x); return row ? [row] : [];
+    }),
+    candles: async (symbol, interval, startMs, endMs, signal) => {
+      const granularity = COINBASE_GRANULARITY[interval];
+      if (!granularity) throw new Error(`Coinbase Derivatives does not serve ${interval} candles`);
+      return pageByTime({ symbol, interval, startMs, endMs, pageSize: COINBASE_DERIVATIVES_PAGE, signal,
+        fetchPage: async (from, to) => coinbaseDerivativeCandles(await fetchJson(
+          `${COINBASE_PUBLIC}/products/${encodeURIComponent(symbol)}/candles?granularity=${granularity}` +
+          `&start=${Math.floor(from / 1000)}&end=${Math.floor(to / 1000)}`, signal), symbol, interval) });
+    },
+    snapshots: async (symbols, signal) => {
+      const wanted = new Set(symbols); const observedAt = Date.now();
+      return (await products(signal)).filter((x) => wanted.has(String(x.product_id))).map((x) => {
+        const f = record(x.future_product_details);
+        return { symbol: String(x.product_id), observedAt, last: num(x.price),
+          openInterest: { value: num(f.open_interest), unit: "contracts" as const },
+          volume24h: { value: num(x.volume_24h), unit: "contracts" as const } };
+      });
+    },
+    fundingHistory: async () => { throw new Error("Coinbase Derivatives funding history is not public"); },
+  };
 }
 
 export const officialDerivativeAdapters: readonly MarketDataProviderAdapter[] = Object.freeze(

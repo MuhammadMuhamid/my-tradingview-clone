@@ -270,14 +270,32 @@ export const ASSET_CLASS_CHIPS: readonly AssetClassChip[] = [
   // Commodities ARE futures — NYMEX and COMEX contracts — so they live under
   // this chip's type menu rather than as a tenth chip of their own.
   { id: "futures", label: "Futures", query: { type: "future" }, providers: [], degraded: "" },
-  { id: "forex", label: "Forex", query: { type: "fx_pair" }, providers: [], degraded: "" },
+  // DERIV-01: Forex and Indices are asset CLASSES, not one product type: an
+  // OANDA pair and a Kraken EUR/USD perpetual are both forex; a cash index,
+  // a Coinbase Derivatives US500 future and a Kraken US Tech 100 perpetual
+  // are all indices. Each row still says which product it is.
+  { id: "forex", label: "Forex", query: { assetClass: "fx" }, providers: [], degraded: "" },
   { id: "crypto", label: "Crypto", query: { assetClass: "crypto" }, providers: [], degraded: "" },
-  { id: "indices", label: "Indices", query: { type: "index" }, providers: [], degraded: "" },
+  { id: "indices", label: "Indices", query: { assetClass: "index" }, providers: [], degraded: "" },
 ];
 
 export function chipById(id: SearchAssetClass): AssetClassChip {
   return ASSET_CLASS_CHIPS.find((chip) => chip.id === id) ?? ASSET_CLASS_CHIPS[0]!;
 }
+
+/**
+ * DERIV-01: Kraken Futures perpetuals whose class is not crypto (the backend
+ * classifies them from Kraken's own Commodities/Indices/Forex categories).
+ * The canonical id carries no class, so these open on the chip that lists
+ * them: Forex and Indices ask by class; commodity perpetuals are listed
+ * under All (the Futures chip opens on dated futures).
+ */
+const KRAKEN_TRADFI_PERP_CHIP: Readonly<Record<string, SearchAssetClass>> = Object.freeze({
+  "KRAKEN:EUR": "forex", "KRAKEN:GBP": "forex", "KRAKEN:CHF": "forex",
+  "KRAKEN:US100": "indices",
+  "KRAKEN:XAU": "all", "KRAKEN:XAG": "all", "KRAKEN:XCU": "all",
+  "KRAKEN:WTIOIL": "all", "KRAKEN:BRENTOIL": "all", "KRAKEN:NATGAS": "all",
+});
 
 /**
  * The chip the dialog opens on: the class of the instrument on the chart.
@@ -288,6 +306,8 @@ export function chipById(id: SearchAssetClass): AssetClassChip {
 export function chipForInstrument(current: string): SearchAssetClass {
   const parts = canonicalDisplayParts(current);
   if (!parts) return "crypto";
+  const tradfi = parts.type === "perpetual" ? KRAKEN_TRADFI_PERP_CHIP[`${parts.venue}:${parts.base}`] : undefined;
+  if (tradfi) return tradfi;
   switch (parts.type) {
     case "fx_pair": return "forex";
     case "index": return "indices";
@@ -324,8 +344,8 @@ export function typeOptionsFor(chip: SearchAssetClass): readonly SearchInstrumen
     // No "all" row: the chip IS the restriction, and the route filters by one
     // type at a time, so "all" here would quietly widen back to the catalogue.
     case "futures": return ["future", "continuous_future", "commodity"];
-    case "forex": return ["fx_pair"];
-    case "indices": return ["index"];
+    case "forex": return ["all", "fx_pair", "perpetual"];
+    case "indices": return ["all", "index", "future", "perpetual"];
     case "stocks": return ["stock"];
     case "funds": return ["etf"];
     default: return ["all", "spot", "perpetual", "future", "continuous_future",
@@ -478,15 +498,49 @@ export function degradedSummary(count: number): string {
  * sees other venues' rows and no reason. One source is named with its plain
  * reason; several are counted after the first, and the rest are in `title`.
  */
-export function degradedFooter(sources: readonly DegradedSource[]): { text: string; title: string } | null {
+export function degradedFooter(sources: readonly DegradedSource[],
+  lead: FooterLead | null = null): { text: string; title: string } | null {
   if (sources.length === 0) return null;
-  // A venue refusing this location leads: it is the one a reader cannot fix
-  // by connecting anything, and the reason their venue's rows are missing.
+  // JOURNEYS-C: when the query names a class (AAPL, EURUSD) whose source is
+  // the one not answering, that source leads, under the class's own name.
+  const led = lead ? sources.find((item) => lead.providers.includes(item.providerId)) : undefined;
+  // Otherwise a venue refusing this location leads: it is the one a reader
+  // cannot fix by connecting anything, and the reason their venue's rows are missing.
   const refused = (item: DegradedSource) => /not available from this (location|region)/i.test(item.reason) ? 0 : 1;
-  const first = [...sources].sort((a, b) => refused(a) - refused(b))[0]!;
+  const first = led ?? [...sources].sort((a, b) => refused(a) - refused(b))[0]!;
   const more = sources.length > 1 ? ` · ${sources.length - 1} more unavailable` : "";
-  return { text: `${first.label}: ${first.reason.replace(/\.$/, "")}${more}`,
+  return { text: `${led ? lead!.label : first.label}: ${first.reason.replace(/\.$/, "")}${more}`,
     title: [first, ...sources.filter((item) => item !== first)].map((item) => `${item.label}: ${item.reason}`).join("\n") };
+}
+
+/** A class the query names, and the sources that serve it (`degradedFooter`). */
+export interface FooterLead { providers: readonly string[]; label: string }
+
+const FIAT = new Set(["USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD", "SEK", "NOK", "DKK", "MXN",
+  "ZAR", "SGD", "HKD", "CNH", "CNY", "TRY", "PLN", "HUF", "CZK"]);
+/** Crypto venues whose spot lists are broad enough that a ticker missing from all of them is not a coin. */
+const MAJOR_SPOT_VENUES = new Set(["BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"]);
+
+/**
+ * Which class, if any, the query looks like (JOURNEYS-C).
+ *
+ * AAPL under All showed only crypto tokens named AAPL, and "U.S. stocks need
+ * your connection" was hidden behind "6 more unavailable". A query of two
+ * fiat currency codes (EURUSD, EUR/USD) is a forex pair. A 1–5 letter ticker
+ * (BRK.B allowed) that no major crypto venue lists as a spot coin is a stock
+ * ticker; BTC, SOL or SPX (a coin on Coinbase) are not.
+ */
+export function queryLead(term: string, rows: readonly SymbolSearchResult[]): FooterLead | null {
+  const raw = term.trim().toUpperCase();
+  const compact = raw.replace(/[\s/:_-]+/g, "");
+  if (/^[A-Z]{6}$/.test(compact) && FIAT.has(compact.slice(0, 3)) && FIAT.has(compact.slice(3))) {
+    return { providers: ["oanda-v20-fx-practice"], label: "Forex" };
+  }
+  if (!/^[A-Z]{1,5}(\.[A-Z])?$/.test(raw)) return null;
+  const coin = rows.some((row) => (row.instrumentType ?? "spot") === "spot"
+    && MAJOR_SPOT_VENUES.has(String(row.venueId ?? "").toUpperCase())
+    && [raw, raw === "BTC" ? "XBT" : raw].includes(String(row.baseAsset ?? "").toUpperCase()));
+  return coin ? null : { providers: chipById("stocks").providers, label: "U.S. stocks" };
 }
 
 /**
@@ -564,7 +618,28 @@ export const ASSET_NAMES: Readonly<Record<string, string>> = Object.freeze({
   ES: "E-Mini S&P 500", NQ: "E-Mini Nasdaq 100", YM: "E-Mini Dow", RTY: "E-Mini Russell 2000",
   GC: "Gold", SI: "Silver", HG: "Copper", CL: "Crude oil", NG: "Natural gas",
   ZB: "U.S. Treasury bond", ZN: "10-year T-note", ZC: "Corn", ZS: "Soybeans", ZW: "Wheat",
+  // Metal codes (ISO 4217 style), as crypto venues' commodity contracts use them.
+  XAU: "Gold", XAG: "Silver", XPT: "Platinum", XPD: "Palladium", XCU: "Copper",
 });
+
+/*
+ * JOURNEYS-C: a name is said only where the code means that market.
+ *
+ * Exchange futures roots are names only on an exchange contract: Kraken's
+ * spot `ES` and Gate.io's spot `SI` are crypto tokens, and read "E-Mini S&P
+ * 500 / U.S. dollar" and "Silver / Tether" beside "spot crypto". Metal codes
+ * are names on any contract (OKX's XAU perpetual is a perpetual on gold, and
+ * the row says perpetual), but never on a crypto spot token of that name.
+ */
+const FUTURES_ROOT_CODES = new Set(["ES", "NQ", "YM", "RTY", "GC", "SI", "HG", "CL", "NG", "ZB", "ZN", "ZC", "ZS", "ZW"]);
+const METAL_CODES = new Set(["XAU", "XAG", "XPT", "XPD", "XCU"]);
+
+function baseName(row: SymbolSearchResult): string {
+  const code = String(row.baseAsset ?? "").trim().toUpperCase();
+  if (FUTURES_ROOT_CODES.has(code) && !row.futures) return String(row.baseAsset ?? "");
+  if (METAL_CODES.has(code) && rowTypeWords(row) === "spot crypto") return String(row.baseAsset ?? "");
+  return assetName(row.baseAsset);
+}
 
 /** The instrument an asset code names, or the code when nothing is known. */
 export function assetName(code: string): string {
@@ -581,7 +656,7 @@ export function assetName(code: string): string {
 export function rowDescription(row: SymbolSearchResult): string {
   const tracked = underlyingOf(row);
   if (tracked) return tracked.label;
-  const pair = `${assetName(row.baseAsset)} / ${assetName(row.quoteAsset)}`;
+  const pair = `${baseName(row)} / ${assetName(row.quoteAsset)}`;
   if (row.instrumentType === "perpetual") return `${pair} perpetual`;
   if (row.series?.kind === "dated") return `${pair} ${contractMonth(row.series.expiry)}`;
   if (row.instrumentType === "continuous_future") return `${pair} continuous`;
@@ -637,8 +712,9 @@ const availabilityRank = (row: SymbolSearchResult): number => rowAvailability(ro
 /** What the instrument is, in quiet lowercase words: `spot crypto`, `futures`. */
 export function rowTypeWords(row: SymbolSearchResult): string {
   const type = row.instrumentType ?? "spot";
-  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks.
-  if (underlyingOf(row)) return "perpetual";
+  // A TradFi perpetual is a perpetual, never the stock or commodity it tracks;
+  // a venue future on one (Coinbase Derivatives gold) is futures.
+  if (underlyingOf(row)) return type === "future" ? "futures" : "perpetual";
   const traditional = Boolean(row.equity ?? row.fx ?? row.futures ?? row.referenceIndex);
   const base = type === "spot" ? "spot" : type === "perpetual" ? "perpetual"
     : type === "future" || type === "commodity" ? "futures"

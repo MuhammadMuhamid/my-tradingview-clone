@@ -626,7 +626,8 @@ interface ReviewImportOptions {
   publishedBy: string;
   /** Explicit per-asset sign-off from the operator, not the uploaded document. */
   acknowledgedAssetIds?: readonly string[];
-  checkReviewedRegistry?: (registry: Map<string, ImportRegistryAsset>) => void;
+  /** Runs after the mapping locks, inside the publishing transaction. */
+  checkReviewedRegistry?: (registry: Map<string, ImportRegistryAsset>, parsed: ParsedReviewResults) => void | Promise<void>;
 }
 
 function assertPublishedBy(value: unknown): string {
@@ -680,7 +681,7 @@ export async function importShariahReviewResultsWithin(
   await lockImportMappings(db, parsed.results.map((r) => r.assetId));
   const currentRegistry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
   validateAgainstRegistry(parsed, currentRegistry);
-  options.checkReviewedRegistry?.(currentRegistry);
+  await options.checkReviewedRegistry?.(currentRegistry, parsed);
   for (const result of parsed.results) {
     const evidenceIds: string[] = [];
     for (const entry of result.evidence) {

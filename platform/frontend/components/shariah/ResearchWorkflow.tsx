@@ -3,7 +3,8 @@
 /*
  * The Shariah research workflow, as one journey on /shariah:
  *
- *   ① Choose assets   ② Export research files   ③ Import results   ④ Approve
+ *   ① Choose market and assets   ② Set up and export research files
+ *   ③ Import and check results    ④ Review: approve or reject   ⑤ Decision history
  *
  * It decides nothing. The list is the backend's catalog; the split preview uses
  * the backend's rule and the backend applies it again; every returned file is
@@ -20,7 +21,8 @@ import {
   MAX_RESULT_FILE_BYTES, previewSplit, readChosenResultFiles, researchStatusLabel, shariahResearchApi, splitLabel,
   type ShariahApproveResult, type ShariahBatchDetail, type ShariahBatchDraft, type ShariahBatchFileState,
   type ShariahBatchSummary, type ShariahCatalog, type ShariahCatalogRefresh, type ShariahImportedFile,
-  type ShariahMode, type ShariahQuickFilter,
+  type ShariahMode, type ShariahQuickFilter, type ShariahRejectResult, type ShariahResearchDecision,
+  type ShariahResearchVenue,
 } from "@/lib/shariah";
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -41,7 +43,22 @@ const FILE_STATE: Record<ShariahBatchFileState, { label: string; tone: string }>
   needs_attention: { label: "Needs attention", tone: "text-warn" },
   not_returned: { label: "Not returned yet", tone: "text-ink-faint" },
   approved: { label: "Approved", tone: "text-ink-muted" },
+  rejected: { label: "Rejected — nothing published", tone: "text-ink-muted" },
 };
+
+const SUPPORTED_VENUE: ShariahResearchVenue = { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null };
+
+/** Markets grouped by kind of instrument, in the server's order. */
+function venueGroups(venues: readonly ShariahResearchVenue[]): Array<[string, ShariahResearchVenue[]]> {
+  const groups = new Map<string, ShariahResearchVenue[]>();
+  for (const v of venues) {
+    const key = v.classLabel ?? "Markets";
+    groups.set(key, [...(groups.get(key) ?? []), v]);
+  }
+  return [...groups.entries()];
+}
+
+const shortRevision = (r: string): string => r.slice(0, 12);
 
 function refreshSummary(r: ShariahCatalogRefresh): string {
   const parts = [`Loaded ${countLabel(r.catalog.listed, "listed asset", "listed assets")} from Binance`];
@@ -63,6 +80,8 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const [filter, setFilter] = useState<ShariahQuickFilter>("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [venueId, setVenueId] = useState(SUPPORTED_VENUE.id);
+  const [fields, setFields] = useState<ReadonlySet<string>>(() => new Set());
 
   const [splitBy, setSplitBy] = useState<"files" | "max">("files");
   const [fileCount, setFileCount] = useState("4");
@@ -89,6 +108,16 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const [approving, setApproving] = useState(false);
   const [approveResult, setApproveResult] = useState<ShariahApproveResult | null>(null);
   const [approveError, setApproveError] = useState<string | null>(null);
+
+  const [rejectMarks, setRejectMarks] = useState<{ revision: string; ids: ReadonlySet<string> } | null>(null);
+  const [rejectNote, setRejectNote] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectResult, setRejectResult] = useState<ShariahRejectResult | null>(null);
+  const [rejectError, setRejectError] = useState<string | null>(null);
+
+  const [decisions, setDecisions] = useState<ShariahResearchDecision[] | null>(null);
+  const [historyAll, setHistoryAll] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -121,11 +150,23 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
     }
   }, [canManage]);
 
+  const loadDecisions = useCallback(async () => {
+    if (!historyAll && !activeBatchId) { setDecisions([]); return; }
+    try {
+      setDecisions((await shariahResearchApi.decisions(historyAll ? null : activeBatchId)).decisions);
+      setHistoryError(null);
+    } catch (e) {
+      setHistoryError(readable(e));
+    }
+  }, [activeBatchId, historyAll]);
+
   useEffect(() => { void loadCatalog(); void loadBatches(); }, [loadCatalog, loadBatches]);
   useEffect(() => {
     setUploadReports([]); setAcknowledgements(null); setConfirmedRevision(null); setApproveResult(null); setApproveError(null);
+    setRejectMarks(null); setRejectNote(""); setRejectResult(null); setRejectError(null);
     if (activeBatchId) void loadBatch(activeBatchId); else { setBatch(null); setDraft(null); }
   }, [activeBatchId, loadBatch]);
+  useEffect(() => { void loadDecisions(); }, [loadDecisions]);
 
   // ── ① choose ────────────────────────────────────────────────────────────
 
@@ -171,10 +212,12 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
     try {
       const created = await shariahResearchApi.createBatch({
         baseAssets: [...selected], includeAlreadyOut,
+        ...(fields.size > 0 ? { researchFields: [...fields] } : {}),
         ...(splitBy === "files" ? { fileCount: Number(fileCount) } : { maxPerFile: Number(maxPerFile) }),
       });
       setSelected(new Set());
       setIncludeAlreadyOut(false);
+      setFields(new Set());
       await Promise.all([loadCatalog(), loadBatches(created.batchId), onRegistryChanged()]);
       setActiveBatchId(created.batchId);
     } catch (e) {
@@ -232,14 +275,14 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   for (const r of draftResults) tally[r.classification] += 1;
 
   const approve = async () => {
-    if (!currentDraft || !activeBatchId || !confirming || uploading || approving || unacknowledged.length > 0) return;
+    if (!currentDraft || !activeBatchId || !confirming || uploading || approving || rejecting || unacknowledged.length > 0 || marked.length > 0) return;
     setApproving(true); setApproveError(null);
     try {
       const result = await shariahResearchApi.approve(activeBatchId, currentDraft.revision, needingAck.map((r) => r.assetId).filter((id) => checkedIds.has(id)));
       setApproveResult(result);
       setConfirmedRevision(null);
       setAcknowledgements(null);
-      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), onRegistryChanged()]);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), onRegistryChanged(), loadDecisions()]);
     } catch (e) {
       setApproveError(readable(e));
       if (e instanceof ShariahBatchError && e.status === 409) {
@@ -248,6 +291,30 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       }
     } finally {
       setApproving(false);
+    }
+  };
+
+  const markedIds = currentDraft && rejectMarks?.revision === currentDraft.revision ? rejectMarks.ids : new Set<string>();
+  const marked = draftResults.filter((r) => markedIds.has(r.assetId));
+  const toApprove = draftResults.filter((r) => !markedIds.has(r.assetId));
+
+  const reject = async () => {
+    if (!currentDraft || !activeBatchId || marked.length === 0 || rejecting || approving || uploading) return;
+    if (rejectNote.trim().length === 0) { setRejectError("Say why you are rejecting them. The note is kept in the decision history."); return; }
+    setRejecting(true); setRejectError(null); setApproveResult(null);
+    try {
+      const result = await shariahResearchApi.reject(activeBatchId, currentDraft.revision, marked.map((r) => r.assetId), rejectNote.trim());
+      setRejectResult(result);
+      setRejectMarks(null); setRejectNote(""); setConfirmedRevision(null); setAcknowledgements(null);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), loadDecisions()]);
+    } catch (e) {
+      setRejectError(readable(e));
+      if (e instanceof ShariahBatchError && e.status === 409) {
+        setRejectMarks(null); setConfirmedRevision(null); setAcknowledgements(null); setDraft(null);
+        await loadBatch(activeBatchId);
+      }
+    } finally {
+      setRejecting(false);
     }
   };
 
@@ -260,11 +327,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   };
 
   const steps = [
-    ["1", "Choose assets"], ["2", "Export research files"], ["3", "Import results"],
-    ...(canManage ? [["4", "Approve"]] : []),
+    ["1", "Choose market and assets"], ["2", "Set up and export research files"], ["3", "Import and check results"],
+    ...(canManage ? [["4", "Review: approve or reject"]] : []), ["5", "Decision history"],
   ] as const;
-  const venues = catalog?.venues ?? [{ id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null }];
-  const unsupported = venues.filter((v) => !v.supported);
+  const venues = catalog?.venues ?? [SUPPORTED_VENUE];
+  const venue = venues.find((v) => v.id === venueId) ?? venues[0] ?? SUPPORTED_VENUE;
+  const optionalFields = catalog?.researchFields?.optional ?? [];
+  const requiredFields = catalog?.researchFields?.required ?? [];
 
   return (
     <div className="flex flex-col gap-3">
@@ -285,16 +354,21 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       {/* ── ① Choose assets ─────────────────────────────────────────────── */}
       <section id="shariah-step-1" aria-labelledby="shariah-step-1-title">
         <Card>
-          <CardHeader title={<span id="shariah-step-1-title">① Choose assets</span>} />
+          <CardHeader title={<span id="shariah-step-1-title">① Choose market and assets</span>} />
           <div className="flex flex-col gap-2 px-3 py-3">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <label htmlFor="shariah-exchange" className="text-ink-muted">Exchange</label>
-              <span data-help="The exchange whose listings are researched. Only Binance Spot USDT pairs are supported; the screening policy is the same whatever the exchange.">
-                <Select id="shariah-exchange" aria-label="Exchange" value="binance-spot-usdt" onChange={() => { /* one supported venue */ }}>
-                  {venues.map((v) => (
-                    <option key={v.id} value={v.id} disabled={!v.supported}>
-                      {v.supported ? v.label : `${v.label} — not supported yet`}
-                    </option>
+              <label htmlFor="shariah-exchange" className="text-ink-muted">Exchange or market</label>
+              <span data-help="The market whose listings are researched, grouped by kind of instrument. Choosing one that is not available shows why. Choosing a market is not a methodology choice.">
+                <Select id="shariah-exchange" aria-label="Exchange or market" value={venue.id}
+                  onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); }}>
+                  {venueGroups(venues).map(([group, list]) => (
+                    <optgroup key={group} label={group}>
+                      {list.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.supported ? v.label : `${v.label} — not available`}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </Select>
               </span>
@@ -309,11 +383,20 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                 </span>
               )}
             </div>
-            {unsupported.length > 0 && (
+            {venue.supported ? (
               <p className="text-xs text-ink-muted">
-                Other exchanges ({unsupported.map((v) => v.label).join(", ")}): {unsupported[0]!.reason}.
-                Choosing an exchange is not a methodology choice; the policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"} either way.
+                {venue.classLabel ?? "Crypto assets (spot)"}: each asset is researched as one exact listing (for example
+                BTC/USDT on Binance Spot), identified by its asset number, never by its ticker alone. Other markets in the
+                list explain why they are not available yet. The screening policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"}.
               </p>
+            ) : (
+              <Notice tone="info" role="status">
+                <span className="block font-medium text-ink">{venue.label}{venue.classLabel ? ` · ${venue.classLabel}` : ""}</span>
+                <span className="block">{venue.reason}</span>
+                <span className="mt-1 block">
+                  Nothing on this page changes for that market. Choose <b>{SUPPORTED_VENUE.label}</b> to research assets.
+                </span>
+              </Notice>
             )}
             {refreshResult && (
               <Notice tone={refreshResult.ok ? "success" : "error"} role={refreshResult.ok ? "status" : "alert"}>
@@ -322,13 +405,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             )}
             {catalogError && <Notice tone="error" role="alert">The asset list could not be read. {catalogError}</Notice>}
 
-            {catalog && assets.length === 0 && (
+            {venue.supported && catalog && assets.length === 0 && (
               <Empty>{canManage
                 ? "No assets yet. Select Refresh available assets to load the list from Binance."
                 : "No assets yet. An administrator loads the list from Binance with Refresh available assets."}</Empty>
             )}
 
-            {assets.length > 0 && (<>
+            {venue.supported && assets.length > 0 && (<>
               <div role="group" aria-label="Quick selectors" className="flex flex-wrap gap-1">
                 {SHARIAH_QUICK_FILTERS.map((f) => (
                   <span key={f.value} data-help={f.help}>
@@ -341,7 +424,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-56">
-                  <TextInput aria-label="Search ticker" placeholder="Search ticker" value={search}
+                  <TextInput className="w-full" aria-label="Search ticker" placeholder="Search ticker" value={search}
                     onChange={(e) => setSearch(e.target.value)} />
                 </span>
                 <span className="text-xs text-ink-faint">{countLabel(shown.length, "asset shown", "assets shown")}</span>
@@ -412,7 +495,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       {/* ── ② Export research files ─────────────────────────────────────── */}
       <section id="shariah-step-2" aria-labelledby="shariah-step-2-title">
         <Card>
-          <CardHeader title={<span id="shariah-step-2-title">② Export research files</span>} />
+          <CardHeader title={<span id="shariah-step-2-title">② Set up and export research files</span>} />
           <div className="flex flex-col gap-2 px-3 py-3 text-sm">
             {!canManage && (
               <p className="text-xs text-ink-muted">Only an administrator can export research files on this installation.</p>
@@ -428,7 +511,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   Number of files
                 </label>
                 <span className="w-20" data-help="The selection is split into this many files of near-equal size.">
-                  <TextInput aria-label="Number of files" inputMode="numeric" value={fileCount}
+                  <TextInput className="w-full" aria-label="Number of files" inputMode="numeric" value={fileCount}
                     disabled={splitBy !== "files"} onChange={(e) => setFileCount(e.target.value)} />
                 </span>
                 <label className="flex items-center gap-1.5">
@@ -436,10 +519,35 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   Maximum assets per file
                 </label>
                 <span className="w-20" data-help="Uses as few files as this maximum allows, then balances them.">
-                  <TextInput aria-label="Maximum assets per file" inputMode="numeric" value={maxPerFile}
+                  <TextInput className="w-full" aria-label="Maximum assets per file" inputMode="numeric" value={maxPerFile}
                     disabled={splitBy !== "max"} onChange={(e) => setMaxPerFile(e.target.value)} />
                 </span>
               </div>
+              <fieldset className="rounded-md border border-border px-3 py-2" aria-describedby="shariah-fields-help">
+                <legend className="px-1 text-xs font-medium text-ink">Research fields</legend>
+                <p id="shariah-fields-help" className="text-xs text-ink-muted">
+                  Always included (the screening policy needs every one of these, so they cannot be switched off):{" "}
+                  {requiredFields.length > 0 ? requiredFields.join("; ") : "the six policy answers, the classification, the reason and the sources"}.
+                </p>
+                {optionalFields.length > 0 && (<>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Also ask for these (optional). They help you review; they are not part of the classification and are not published.
+                  </p>
+                  <div role="group" aria-label="Optional research fields" className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                    {optionalFields.map((f) => (
+                      <label key={f.key} className="flex cursor-pointer items-center gap-1.5 text-xs text-ink">
+                        <Checkbox checked={fields.has(f.key)} label={f.label}
+                          onChange={(on) => setFields((prev) => {
+                            const next = new Set(prev);
+                            if (on) next.add(f.key); else next.delete(f.key);
+                            return next;
+                          })} />
+                        <span>{f.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </>)}
+              </fieldset>
               {selected.size > 0 && (
                 <p role="status" className={split.ok ? "text-ink" : "text-warn"}>
                   {split.ok
@@ -463,7 +571,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               )}
               <span className="self-start" data-help="Creates a numbered batch (SB-date-number) with one file per part of the split. Re-downloading it later gives the same files.">
                 <Button variant="primary" onClick={() => void createBatch()}
-                  disabled={exporting || !split.ok || selected.size === 0 || (alreadyOut.length > 0 && !includeAlreadyOut)}>
+                  disabled={exporting || !venue.supported || !split.ok || selected.size === 0 || (alreadyOut.length > 0 && !includeAlreadyOut)}>
                   {exporting ? "Creating…" : "Create research files"}
                 </Button>
               </span>
@@ -480,7 +588,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                     onChange={(e) => setActiveBatchId(e.target.value || null)}>
                     {batches.map((b) => (
                       <option key={b.batchId} value={b.batchId}>
-                        {b.batchId} — {b.assetCount} assets, {b.counts.outstanding} not returned, {b.counts.returned} returned, {b.counts.approved} approved{b.status === "closed" ? " (closed)" : ""}
+                        {b.batchId} — {b.assetCount} assets, {b.counts.outstanding} not returned, {b.counts.returned} returned, {b.counts.approved} approved{b.counts.rejected ? `, ${b.counts.rejected} rejected` : ""}{b.status === "closed" ? " (closed)" : ""}
                       </option>
                     ))}
                   </Select>
@@ -490,13 +598,17 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                 <div className="mt-2 flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-ink">{batch.batchId}</span>
-                    <span className="text-xs text-ink-faint">{countLabel(batch.fileCount, "file", "files")} · {batch.assetCount} assets · created {fmtUtcStamp(batch.createdAt)}</span>
+                    <span className="text-xs text-ink-faint">{countLabel(batch.fileCount, "file", "files")} · {batch.assetCount} assets · created {fmtUtcStamp(batch.createdAt)} by {batch.createdBy}</span>
                     <span data-help="One ZIP with every file, READ_ME_FIRST.txt, AI_RESEARCH_INSTRUCTIONS.md (a ready-to-paste prompt) and RETURN_TEMPLATE.json.">
                       <Button variant="primary" disabled={downloading} onClick={() => void download(() => shariahResearchApi.downloadZip(batch.batchId))}>
                         Download all (ZIP)
                       </Button>
                     </span>
                   </div>
+                  <p className="text-xs text-ink-muted">
+                    Extra research fields: {batch.researchFields && batch.researchFields.length > 0
+                      ? batch.researchFields.map((f) => f.label).join(", ") : "none (the policy's required answers only)"}.
+                  </p>
                   <p className="text-xs text-ink-muted">
                     The ZIP holds every research file plus READ_ME_FIRST.txt, AI_RESEARCH_INSTRUCTIONS.md (paste it into your
                     AI assistant) and RETURN_TEMPLATE.json. Give the assistant one file at a time; it returns one JSON file per file.
@@ -523,7 +635,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       {/* ── ③ Import results ────────────────────────────────────────────── */}
       <section id="shariah-step-3" aria-labelledby="shariah-step-3-title">
         <Card>
-          <CardHeader title={<span id="shariah-step-3-title">③ Import results</span>} />
+          <CardHeader title={<span id="shariah-step-3-title">③ Import and check results</span>} />
           <div className="flex flex-col gap-2 px-3 py-3 text-sm">
             {!batch && <p className="text-xs text-ink-muted">Create or choose a research batch first.</p>}
             {batch && canManage && batch.status === "open" && (
@@ -544,6 +656,14 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                 or drop them here. Choose every returned .json file at once, in any order; a file that needs attention can
                 be uploaded again on its own. Each file holds at most {MAX_ASSETS_PER_FILE} results.
               </div>
+            )}
+            {batch && (
+              <p className="text-xs text-ink-muted">
+                Each file is checked before it is kept: it belongs to this batch; it answers exactly its own assets (none
+                missing, added or answered twice) under the same tickers and policy; every required answer and source is
+                there; and nothing changed since it was exported (a relisting, or a newer decision, which an older file
+                can never replace). A file that fails is not kept, and each reason is listed. Nothing is published here.
+              </p>
             )}
             {batch && !canManage && (
               <p className="text-xs text-ink-muted">Only an administrator can import results on this installation.</p>
@@ -598,7 +718,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                               {f.lastIssues.length > 10 && <li>… and {f.lastIssues.length - 10} more</li>}
                             </ul>
                           )}
-                          {f.state === "needs_attention" && <span className="block text-ink-muted">Fix the file and upload it again.</span>}
+                          {f.state === "needs_attention" && (
+                            <span className="block text-ink-muted">
+                              {f.lastIssues.length > 0 && f.lastIssues.every((i) => /newer decision|newer review|relisted on Binance/.test(i.message))
+                                ? "This file's research is out of date and cannot be fixed by editing it. Export the assets again in a new batch if they need another review."
+                                : "Fix the file and upload it again."}
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -615,14 +741,14 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
         </Card>
       </section>
 
-      {/* ── ④ Approve (administrators only) ─────────────────────────────── */}
+      {/* ── ④ Review: approve or reject (administrators only) ──────────── */}
       {canManage && (
         <section id="shariah-step-4" aria-labelledby="shariah-step-4-title">
           <Card>
-            <CardHeader title={<span id="shariah-step-4-title">④ Approve</span>} />
+            <CardHeader title={<span id="shariah-step-4-title">④ Review: approve or reject</span>} />
             <div className="flex flex-col gap-2 px-3 py-3 text-sm">
-              {(!draft || draftResults.length === 0) && !approveResult && (
-                <p className="text-xs text-ink-muted">Nothing is waiting for approval. Ready files from step ③ appear here.</p>
+              {(!draft || draftResults.length === 0) && !approveResult && !rejectResult && (
+                <p className="text-xs text-ink-muted">Nothing is waiting for review. Ready files from step ③ appear here.</p>
               )}
               {approveResult && (
                 <Notice tone={approveResult.outcomes.every((o) => o.ok) ? "success" : "warn"} role="status">
@@ -635,56 +761,127 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   ))}
                 </Notice>
               )}
+              {rejectResult && (
+                <Notice tone="success" role="status">
+                  Rejected {rejectResult.rejected.map((r) => r.baseAsset).join(", ")}. Nothing was published and no status
+                  changed; {rejectResult.rejected.length === 1 ? "it is" : "they are"} recorded in the decision history and can be
+                  exported again for fresh research.
+                </Notice>
+              )}
               {currentDraft && draftResults.length > 0 && (<>
                 <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs">
                   <p className="font-semibold text-ink">
-                    You are about to approve {countLabel(draftResults.length, "classification", "classifications")} under
+                    {countLabel(draftResults.length, "classification is", "classifications are")} waiting for your decision under
                     screening policy {currentDraft.policyVersion}.
                   </p>
                   <p className="mt-0.5">
-                    This changes what everyone on this installation may BUY when Shariah Mode is on.
+                    Approving changes what everyone on this installation may BUY when Shariah Mode is on.
                     {" "}{tally.ELIGIBLE} Eligible · {tally.EXCLUDED} Excluded · {tally.REVIEW} Needs review.
                     {" "}{countLabel(needingAck.length, "decision needs", "decisions need")} your acknowledgement. Selling or reducing a position is never blocked.
                   </p>
                   <p className="mt-0.5 text-ink-muted">
-                    Each file is approved through the same checks as before and becomes an immutable publication with its evidence.
-                    Read the sources; an AI statement alone is not evidence.
+                    To reject one, tick &quot;Reject&quot; under it, say why, and select Reject. A rejected classification is not
+                    published and changes nothing; it is kept in the decision history. Then approve the rest. Each approved file
+                    becomes an immutable publication with its evidence. Read the sources; an AI statement alone is not evidence.
                   </p>
                 </div>
-                <ul aria-label="Decisions to approve" className="max-h-[420px] overflow-y-auto text-[11px] text-ink-muted">
+                <div role="group" aria-label="Decisions to review" className="max-h-[520px] overflow-y-auto text-[11px] text-ink-muted">
                   {draftResults.map((r) => (
-                    <PreviewRow key={r.assetId} result={r} notInLastPack={false}
-                      acknowledged={checkedIds.has(r.assetId)}
-                      onAcknowledge={(on) => {
-                        const revision = currentDraft.revision;
-                        setAcknowledgements((prev) => {
-                          const ids = new Set(prev?.revision === revision ? prev.ids : []);
-                          if (on) ids.add(r.assetId); else ids.delete(r.assetId);
-                          return { revision, ids };
-                        });
-                      }}
-                      disabled={approving} />
+                    <div key={r.assetId} data-review-asset={r.baseAsset}>
+                      <ul><PreviewRow result={r} notInLastPack={false}
+                        acknowledged={checkedIds.has(r.assetId)}
+                        onAcknowledge={(on) => {
+                          const revision = currentDraft.revision;
+                          setAcknowledgements((prev) => {
+                            const ids = new Set(prev?.revision === revision ? prev.ids : []);
+                            if (on) ids.add(r.assetId); else ids.delete(r.assetId);
+                            return { revision, ids };
+                          });
+                        }}
+                        disabled={approving || rejecting} /></ul>
+                      {r.rejectedElsewhere && r.rejectedElsewhere.length > 0 && (
+                        <div className="mb-1 ml-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1 text-[11px] text-ink" role="note">
+                          {/* `blocks` is the server's own rule: a rejection at or after this batch's export refuses approval. */}
+                          {r.rejectedElsewhere.map((x, i) => x.blocks ? (
+                            <span key={i} className="block text-warn">
+                              A newer review of {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                              {" "}It was recorded after this batch was exported, so approving this result will be refused. Export the asset again in a new batch if it needs another review.
+                            </span>
+                          ) : (
+                            <span key={i} className="block">
+                              Earlier research for {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                              <span className="text-ink-muted"> That rejection is older than this batch, so it does not block this result. Check this research addresses it.</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {r.additionalFields && Object.keys(r.additionalFields).length > 0 && (
+                        <dl className="mb-1 ml-2 grid grid-cols-[auto_1fr] gap-x-2 text-[11px]">
+                          {(currentDraft.researchFields ?? []).filter((f) => f.key in r.additionalFields!).map((f) => (
+                            <div key={f.key} className="contents">
+                              <dt className="text-ink-faint">{f.label}</dt>
+                              <dd className="break-words text-ink-muted">{r.additionalFields![f.key] ?? "Unknown (not established from a source)"}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
+                      <label className="mb-2 ml-2 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-ink">
+                        <Checkbox checked={markedIds.has(r.assetId)} label={`Reject ${r.baseAsset}`}
+                          disabled={approving || rejecting}
+                          onChange={(on) => {
+                            const revision = currentDraft.revision;
+                            setConfirmedRevision(null);
+                            setRejectMarks((prev) => {
+                              const ids = new Set(prev?.revision === revision ? prev.ids : []);
+                              if (on) ids.add(r.assetId); else ids.delete(r.assetId);
+                              return { revision, ids };
+                            });
+                          }} />
+                        <span>Reject this classification</span>
+                      </label>
+                    </div>
                   ))}
-                </ul>
+                </div>
+                {marked.length > 0 && (
+                  <div role="group" aria-label="Reject classifications" className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-xs">
+                    <p className="font-medium text-ink">
+                      Reject {marked.map((r) => r.baseAsset).join(", ")}: not published, no status changes.
+                    </p>
+                    <label htmlFor="shariah-reject-note" className="text-ink-muted">Why (kept in the decision history)</label>
+                    <TextInput id="shariah-reject-note" aria-label="Why these are rejected" value={rejectNote} maxLength={1000}
+                      onChange={(e) => setRejectNote(e.target.value)} placeholder="e.g. the cited page does not describe this token" />
+                    <span className="self-start">
+                      <Button variant="danger" disabled={rejecting || approving || uploading || rejectNote.trim().length === 0}
+                        onClick={() => void reject()}>
+                        {rejecting ? "Rejecting…" : `Reject ${countLabel(marked.length, "classification", "classifications")}`}
+                      </Button>
+                    </span>
+                  </div>
+                )}
+                {rejectError && <Notice tone="error" role="alert">Nothing was rejected. {rejectError}</Notice>}
                 {!confirming && (
                   <span className="self-start">
-                    <Button variant="primary" disabled={approving || uploading || unacknowledged.length > 0} onClick={() => setConfirmedRevision(currentDraft.revision)}>
+                    <Button variant="primary" disabled={approving || rejecting || uploading || unacknowledged.length > 0 || marked.length > 0}
+                      onClick={() => setConfirmedRevision(currentDraft.revision)}>
                       Review and approve…
                     </Button>
-                    {unacknowledged.length > 0 && (
+                    {marked.length > 0 && (
+                      <span className="ml-2 text-xs text-warn">Reject the ticked {marked.length === 1 ? "one" : "ones"} first, or untick {marked.length === 1 ? "it" : "them"}.</span>
+                    )}
+                    {marked.length === 0 && unacknowledged.length > 0 && (
                       <span className="ml-2 text-xs text-warn">
                         Acknowledge {unacknowledged.map((r) => r.baseAsset).join(", ")} first.
                       </span>
                     )}
                   </span>
                 )}
-                {confirming && (
+                {confirming && marked.length === 0 && (
                   <div role="alertdialog" aria-label="Confirm approval" className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs">
-                    <p className="font-semibold text-ink">Approve {countLabel(draftResults.length, "classification", "classifications")} now?</p>
+                    <p className="font-semibold text-ink">Approve {countLabel(toApprove.length, "classification", "classifications")} now?</p>
                     <p>They take effect for BUY decisions immediately when Shariah Mode is on, and cannot be edited afterwards — only superseded by a later decision.</p>
                     <span className="mt-2 flex gap-2">
                       <Button variant="primary" disabled={approving || uploading || unacknowledged.length > 0} onClick={() => void approve()}>
-                        {approving ? "Approving…" : `Approve ${countLabel(draftResults.length, "classification", "classifications")}`}
+                        {approving ? "Approving…" : `Approve ${countLabel(toApprove.length, "classification", "classifications")}`}
                       </Button>
                       <Button onClick={() => setConfirmedRevision(null)} disabled={approving}>Back</Button>
                     </span>
@@ -696,6 +893,68 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
           </Card>
         </section>
       )}
+
+      {/* ── ⑤ Decision history ──────────────────────────────────────────── */}
+      <section id="shariah-step-5" aria-labelledby="shariah-step-5-title">
+        <Card>
+          <CardHeader title={<span id="shariah-step-5-title">⑤ Decision history (research batches)</span>} />
+          <div className="flex flex-col gap-2 px-3 py-3 text-sm">
+            <p className="text-xs text-ink-muted">
+              Every approval and rejection made on this page through a research batch, newest first: who decided, when
+              (UTC), which file and which reviewed version of the results. This list cannot be edited or deleted. It does
+              not include decisions published another way (the single-file import or a decision typed by an
+              administrator); every published decision, however it was made, is in that asset&apos;s Published decision
+              history under Screened assets.
+            </p>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="History scope">
+              <Button pressed={!historyAll} className="h-7 px-2 text-xs" onClick={() => setHistoryAll(false)}>
+                {activeBatchId ? `This batch (${activeBatchId})` : "This batch"}
+              </Button>
+              <Button pressed={historyAll} className="h-7 px-2 text-xs" onClick={() => setHistoryAll(true)}>All batches</Button>
+            </div>
+            {historyError && <Notice tone="error" role="alert">The decision history could not be read. {historyError}</Notice>}
+            {decisions && decisions.length === 0 && !historyError && (
+              <p className="text-xs text-ink-muted">No decision recorded yet{historyAll ? "" : " for this batch"}.</p>
+            )}
+            {decisions && decisions.length > 0 && (
+              <div role="region" aria-label="Recorded decisions" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
+                <table className="w-full min-w-[46rem] text-left text-xs">
+                  <thead className="text-ink-faint">
+                    <tr>
+                      <th scope="col" className="py-1 pr-2 font-medium">When (UTC)</th>
+                      <th scope="col" className="py-1 pr-2 font-medium">Who</th>
+                      <th scope="col" className="py-1 pr-2 font-medium">Decision</th>
+                      <th scope="col" className="py-1 pr-2 font-medium">Asset</th>
+                      <th scope="col" className="py-1 pr-2 font-medium">Proposed</th>
+                      <th scope="col" className="py-1 pr-2 font-medium">File</th>
+                      <th scope="col" className="py-1 pr-2 font-medium">Reviewed version</th>
+                      <th scope="col" className="py-1 font-medium">Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {decisions.map((d) => (
+                      <tr key={d.decisionId} className="border-t border-border align-top" data-decision={d.decision} data-asset={d.baseAsset}>
+                        <td className="py-1 pr-2 text-ink-muted">{fmtUtcStamp(d.decidedAt)}</td>
+                        <td className="py-1 pr-2 text-ink">{d.decidedBy}</td>
+                        <td className={`py-1 pr-2 font-medium ${d.decision === "approved" ? "text-up" : "text-warn"}`}>
+                          {d.decision === "approved" ? "Approved" : "Rejected"}
+                        </td>
+                        <td className="py-1 pr-2 font-medium text-ink">{d.baseAsset}</td>
+                        <td className="py-1 pr-2 text-ink-muted">{d.classification}</td>
+                        <td className="py-1 pr-2 text-ink-muted">{d.fileId}</td>
+                        <td className="py-1 pr-2 tabular text-[11px] text-ink-faint" title={d.revision}>{shortRevision(d.revision)}</td>
+                        <td className="py-1 text-ink-muted">
+                          {d.decision === "approved" ? `Published as #${d.publicationId}` : d.note}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </Card>
+      </section>
     </div>
   );
 }

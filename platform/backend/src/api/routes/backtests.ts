@@ -2,14 +2,16 @@ import type { FastifyInstance } from "fastify";
 import * as backtests from "../../repositories/backtests";
 import { query } from "../../db/pool";
 import * as strategies from "../../repositories/strategies";
-import * as symbols from "../../repositories/symbols";
 import { isInterval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
 import * as deploymentRepo from "../../repositories/deployments";
 import * as alertRepo from "../../repositories/alerts";
 import { compareParity, type ParitySignal } from "../../engine/parityReport";
 import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem } from "../backtestRequest";
-import { engineDefaultParams } from "../../engine/backtester";
+import { engineDefaultParams, feedNeeds } from "../../engine/backtester";
+import type { ProviderRegistry } from "../../market/registry";
+import { providerRegistry } from "../../market/providers";
+import { checkBacktestMarket } from "../backtestMarket";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
@@ -53,7 +55,16 @@ const earliest = (s: readonly ParitySignal[]): number =>
 const latest = (s: readonly ParitySignal[]): number =>
   s.length === 0 ? Infinity : Math.max(...s.map((x) => x.barTime));
 
+/** The routes over an injected provider registry (tests read recorded fixtures). */
+export function backtestRoutesFor(registry: ProviderRegistry): (app: FastifyInstance) => Promise<void> {
+  return (app) => registerBacktestRoutes(app, registry);
+}
+
 export async function backtestRoutes(app: FastifyInstance): Promise<void> {
+  return registerBacktestRoutes(app, providerRegistry);
+}
+
+async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRegistry): Promise<void> {
   /**
    * Queue a backtest. If configId is given, its params/timeframe/symbol are
    * used as the base and body fields override them; the merged params are
@@ -104,7 +115,9 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
     if (!strategy) return reply.code(404).send({ error: "strategy not found" });
 
     let baseParams: StrategyParams = {};
-    let symbol = body.symbol?.toUpperCase();
+    // RESBT-01: a canonical id keeps its exact spelling; a ticker is
+    // upper-cased by the market check below.
+    let symbol = body.symbol;
     let timeframe = body.timeframe;
     if (body.configId) {
       const config = await strategies.getConfig(body.configId);
@@ -115,9 +128,6 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (!symbol) return reply.code(400).send({ error: "symbol is required" });
-    if (!(await symbols.getSymbol(symbol))) {
-      return reply.code(404).send({ error: `unknown symbol: ${symbol}` });
-    }
     if (!timeframe || !isInterval(timeframe)) {
       return reply.code(400).send({ error: `invalid timeframe: ${timeframe}` });
     }
@@ -128,6 +138,21 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
     // A config's stored parameters are merged under the body's, and a config
     // saved before these bounds existed must not smuggle a bad value past them.
     const params = { ...baseParams, ...(body.params ?? {}) };
+
+    /*
+     * RESBT-01: Binance pair, another crypto spot market, or a refusal — a
+     * stock, FX pair, future or perpetual is refused here before any read.
+     * The commission defaults to the venue's published taker fee, never
+     * Binance's on another venue. See `api/backtestMarket.ts`.
+     */
+    let feeds: ReturnType<typeof feedNeeds> = null;
+    try { feeds = feedNeeds(strategy.key, params, timeframe); } catch { /* the params checks below answer */ }
+    const market = await checkBacktestMarket(registry, {
+      symbol, timeframe, startMs: startTime, commissionPct: body.commissionPct,
+      binanceDefault: DEFAULT_COMMISSION_PCT, feeds: feeds ?? undefined,
+    });
+    if (!market.ok) return reply.code(market.code).send({ error: market.error });
+    symbol = market.symbol;
     const mergedProblem = paramsProblem(params);
     if (mergedProblem) return reply.code(400).send({ error: mergedProblem });
     const mergedSizing = sizingProblem(params, initialCapital, defaults);
@@ -142,7 +167,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
       endTime,
       params,
       initialCapital,
-      commissionPct: body.commissionPct ?? DEFAULT_COMMISSION_PCT,
+      commissionPct: market.commissionPct,
       slippageTicks: body.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS,
       holdoutFraction: body.holdoutFraction,
     });
@@ -160,7 +185,7 @@ export async function backtestRoutes(app: FastifyInstance): Promise<void> {
     // X-11: a dead worker cannot sweep its own runs, so every read does.
     await sweepStaleRuns();
     const [rows, registered] = await Promise.all([
-      listOrdinaryBacktests(q.symbol?.toUpperCase(), q.limit !== undefined ? Number(q.limit) : undefined),
+      listOrdinaryBacktests(q.symbol && /^instrument:v1:/i.test(q.symbol) ? q.symbol : q.symbol?.toUpperCase(), q.limit !== undefined ? Number(q.limit) : undefined),
       strategies.listStrategies(),
     ]);
     const keyOf = new Map(registered.map((s) => [s.id, s.key]));

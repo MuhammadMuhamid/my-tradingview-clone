@@ -35,19 +35,24 @@ function deps(listings: NormalizedDerivativeListing[] = [FIXTURE.perpetual], fai
   };
 }
 
-test("all target derivative providers declare official capability and Coinbase remains entitlement-gated", () => {
+test("all target derivative providers declare official capability; Coinbase Derivatives is keyless public market data", () => {
   assert.deepEqual(OFFICIAL_DERIVATIVE_DEFINITIONS.map((item) => item.id), [
     "binance-derivatives", "bybit-derivatives", "okx-derivatives", "kucoin-derivatives",
     "gateio-derivatives", "kraken-derivatives", "hyperliquid-perps", "coinbase-derivatives",
   ]);
   for (const definition of OFFICIAL_DERIVATIVE_DEFINITIONS) {
     assert.ok(definition.documentation.length > 0, definition.id);
-    assert.ok(definition.documentation.every((source) => source.accessedOn === "2026-09-10"));
+    // DERIV-01 re-verified Coinbase's public endpoints on 2026-12-15.
+    const accessed = definition.id === "coinbase-derivatives" ? "2026-12-15" : "2026-09-10";
+    assert.ok(definition.documentation.every((source) => source.accessedOn === accessed), definition.id);
   }
   const coinbase = OFFICIAL_DERIVATIVE_DEFINITIONS.at(-1)!;
-  assert.equal(coinbase.access.mode, "authentication_required");
-  assert.ok(coinbase.unavailableReason?.includes("eligible"));
+  assert.equal(coinbase.access.mode, "public");
+  assert.equal(coinbase.unavailableReason, undefined);
+  // Trading stays an eligible-account matter outside this read-only adapter.
+  assert.ok(coinbase.documentation[0]!.limits.some((limit) => limit.includes("eligible, approved US account")));
   assert.equal(coinbase.derivativeStream.support, "unsupported");
+  assert.equal(coinbase.candleStream.support, "unsupported");
   const hyperliquid = OFFICIAL_DERIVATIVE_DEFINITIONS.find((item) => item.id === "hyperliquid-perps")!;
   assert.equal(hyperliquid.tickerStream.support, "unsupported");
   assert.equal(hyperliquid.priceRoles?.index?.support, "unsupported");

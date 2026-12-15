@@ -317,3 +317,31 @@ export async function listDrawnInstruments(userId: string, limit = 200): Promise
 }
 
 export { DEFAULT_VENUE };
+
+/*
+ * ── The account's chart symbol (JOURNEYS-C) ─────────────────────────────────
+ *
+ * Studies and drawings already followed the account to a new browser; the
+ * symbol did not, so every new session opened on the built-in default. It is
+ * one value per account, last write wins: it is a preference, and the newest
+ * choice is the one the reader means.
+ */
+
+/** A symbol the chart can open: a canonical id or a ticker the instrument parser accepts; else null. */
+export function chartSymbolOrNull(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (value.length === 0 || value.length > 200) return null;
+  try { drawingIdentity(value); return normalizeCanonicalInstrumentId(value) ?? value; } catch { return null; }
+}
+
+export async function getChartSymbol(userId: string): Promise<string | null> {
+  const { rows } = await query<{ chart_symbol: string | null }>(
+    "SELECT chart_symbol FROM users WHERE id = $1", [userId]);
+  return rows[0]?.chart_symbol ?? null;
+}
+
+export async function setChartSymbol(userId: string, symbol: string): Promise<boolean> {
+  const { rowCount } = await query("UPDATE users SET chart_symbol = $2 WHERE id = $1", [userId, symbol]);
+  return (rowCount ?? 0) > 0;
+}

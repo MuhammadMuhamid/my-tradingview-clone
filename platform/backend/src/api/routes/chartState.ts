@@ -124,6 +124,20 @@ export async function chartStateRoutes(app: FastifyInstance): Promise<void> {
     return result.value;
   });
 
+  /**
+   * JOURNEYS-C: the symbol this account last opened on the chart, so a new
+   * browser opens there too. `{ symbol: null }` when it never chose one.
+   * Not offered to AI connections (absent from `security/aiTokens`' route list).
+   */
+  app.get("/api/chart-state/symbol", async (req) => ({ symbol: await chartState.getChartSymbol(userIdOf(req)) }));
+
+  app.put("/api/chart-state/symbol", async (req, reply) => {
+    const symbol = chartState.chartSymbolOrNull((req.body as { symbol?: unknown } | null)?.symbol);
+    if (!symbol) return reply.code(400).send({ error: "symbol must be an instrument the chart can open" });
+    if (!(await chartState.setChartSymbol(userIdOf(req), symbol))) return reply.code(404).send({ error: "account not found" });
+    return { symbol };
+  });
+
   /** Instruments with drawings stored — what the one-time import reads first. */
   app.get("/api/chart-state/instruments", async (req) => chartState.listDrawnInstruments(userIdOf(req)));
 }
