@@ -236,6 +236,15 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
       detail,
     };
   }
+  // JOURNEYS-A: a 451 is an answer, not silence. "Re-run shortly" sent the
+  // reader round a loop that can never succeed from this server.
+  if (/Binance 451|restricted location|not available from this location/i.test(detail)) {
+    return {
+      headline: "Binance refuses market-data requests from this server's location, so the history could not be downloaded.",
+      action: "Re-running will not help from here. Only dates this server has already stored can be tested.",
+      detail,
+    };
+  }
   if (/rate limit|Binance \d{3}|fetch failed|ECONN|ETIMEDOUT|timeout|network/i.test(detail)) {
     return {
       headline: "The exchange did not answer while the history was being fetched.",

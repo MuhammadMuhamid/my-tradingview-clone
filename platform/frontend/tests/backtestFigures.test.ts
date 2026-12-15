@@ -103,6 +103,11 @@ test("each known engine failure has its own sentence, and an unknown one still h
   assert.match(runFailure("invalid SOLUSDT 15m backfill: invalid_close_time").headline, /integrity check/);
   assert.match(runFailure("no tick size available for SOLUSDT").headline, /tick size/);
   assert.match(runFailure("Binance 502: bad gateway").headline, /did not answer/);
+  // JOURNEYS-A: a location refusal is not "did not answer", and re-running cannot fix it.
+  const refused = runFailure('Binance 451: {"code":0,"msg":"Service unavailable from a restricted location according to \'b. Eligibility\'"}');
+  assert.match(refused.headline, /refuses market-data requests from this server's location/);
+  assert.doesNotMatch(refused.action, /Re-run shortly/);
+  assert.doesNotMatch(refused.headline, /451|Eligibility/);
   assert.match(runFailure("Binance returned no 1h klines for ABCUSDT in range").headline, /no candles/);
   const unknown = runFailure("TypeError: cannot read properties of undefined");
   assert.match(unknown.headline, /stopped before/);
