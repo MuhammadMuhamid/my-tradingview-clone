@@ -18,6 +18,8 @@ export async function pushRoutes(app: FastifyInstance): Promise<void> {
     const body = req.body as {
       endpoint?: string;
       keys?: { p256dh?: string; auth?: string };
+      /** The page's own heartbeat, not the account asking for alerts here. */
+      refresh?: boolean;
     };
     const endpoint = body?.endpoint;
     const p256dh = body?.keys?.p256dh;
@@ -36,6 +38,10 @@ export async function pushRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: (err as Error).message });
     }
     const owner = userIdOf(req);
+    if (body.refresh === true && await pushRepo.ownedByAnother(owner, endpoint)) {
+      // Only an explicit Enable hands a device to another account.
+      return reply.code(409).send({ error: "This device's notifications belong to another account.", ownedElsewhere: true });
+    }
     const row = await pushRepo.saveSubscription(owner, {
       endpoint,
       p256dh,

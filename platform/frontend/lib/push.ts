@@ -10,7 +10,7 @@
  * installation, but `Notification.requestPermission()` will refuse — hence
  * `iosNeedsInstall()`.
  */
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 export type PushState = "unsupported" | "needs-install" | "denied" | "default" | "granted";
 
@@ -127,7 +127,16 @@ export async function refreshSubscription(): Promise<void> {
     const registration = await navigator.serviceWorker.getRegistration("/");
     const subscription = await registration?.pushManager.getSubscription();
     if (!subscription) return;
-    await api.subscribePush(subscription.toJSON() as PushSubscriptionJSON);
+    try {
+      await api.subscribePush(subscription.toJSON() as PushSubscriptionJSON, true);
+    } catch (err) {
+      // The subscription is another account's: one whose session here ended
+      // without a sign-out (expired). It is cancelled, so that account's
+      // alerts stop arriving on a browser someone else now uses, and this
+      // account is not enrolled without asking (F2).
+      if (err instanceof ApiError && err.status === 409) await subscription.unsubscribe().catch(() => false);
+      else throw err;
+    }
   } catch {
     // Offline, or the server is down. The next load tries again; a missed
     // heartbeat must never surface as an error in the UI.
@@ -141,4 +150,26 @@ export async function disablePush(): Promise<void> {
   if (!subscription) return;
   await api.unsubscribePush(subscription.endpoint);
   await subscription.unsubscribe();
+}
+
+/**
+ * Signing out: this device stops receiving the account's alerts (X-04).
+ *
+ * Unlike `disablePush`, the browser subscription is cancelled even when the
+ * server cannot be told — the browser's cancellation is what actually stops
+ * the notifications (the push service then refuses the endpoint and the
+ * server forgets it). Bounded, so sign-out never waits on a dead network.
+ */
+export async function releasePushOnSignOut(timeoutMs = 3_000): Promise<void> {
+  if (!pushSupported()) return;
+  const work = (async () => {
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return;
+    await api.unsubscribePush(subscription.endpoint).catch(() => undefined);
+    await subscription.unsubscribe().catch(() => false);
+  })().catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+  if (timer !== undefined) clearTimeout(timer);
 }

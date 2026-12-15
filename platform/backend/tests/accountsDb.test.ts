@@ -160,13 +160,27 @@ test("two accounts never see or touch each other's data", async (t) => {
     endpoint: "https://fcm.googleapis.com/fcm/send/shared-browser",
     keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" },
   };
+  const aliceDeviceCount = async () => (await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE u.email = 'alice@example.com'")).rows[0]!.n;
   assert.equal((await call(alice, "POST", "/api/push/subscribe", device)).json().devices, 1);
-  // The same browser, signed in as Bob, is a device of Bob's too.
+  // The same browser, signed in as Bob, becomes Bob's device ONLY (X-04/S-03):
+  // Alice's alerts must stop arriving on a browser someone else now uses.
+  // F2: Bob's page merely re-registering what the browser holds (the quiet
+  // heartbeat) does not take Alice's device; only his explicit Enable does.
+  const quiet = await call(bob, "POST", "/api/push/subscribe", { ...device, refresh: true });
+  assert.equal(quiet.statusCode, 409, quiet.body);
+  assert.equal(quiet.json().ownedElsewhere, true);
+  assert.equal(await aliceDeviceCount(), 1, "a heartbeat hands nothing over");
+  assert.equal((await call(alice, "POST", "/api/push/subscribe", { ...device, refresh: true })).statusCode, 201,
+    "the owner's own heartbeat still re-registers");
   assert.equal((await call(bob, "POST", "/api/push/subscribe", device)).json().devices, 1);
+  assert.equal(await aliceDeviceCount(), 0, "the shared browser no longer receives Alice's alerts");
+  // Bob still cannot remove a registration of Alice's.
+  const aliceOwn = { ...device, endpoint: "https://fcm.googleapis.com/fcm/send/alice-phone" };
+  assert.equal((await call(alice, "POST", "/api/push/subscribe", aliceOwn)).json().devices, 1);
+  assert.equal((await call(bob, "POST", "/api/push/unsubscribe", { endpoint: aliceOwn.endpoint })).json().devices, 1);
   assert.equal((await call(bob, "POST", "/api/push/unsubscribe", { endpoint: device.endpoint })).json().devices, 0);
-  const { rows: aliceDevices } = await query<{ n: number }>(
-    "SELECT count(*)::int AS n FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE u.email = 'alice@example.com'");
-  assert.equal(aliceDevices[0]!.n, 1, "Bob unsubscribing did not remove Alice's registration");
+  assert.equal(await aliceDeviceCount(), 1, "Bob unsubscribing did not remove Alice's registration");
 
   // ── reach ────────────────────────────────────────────────────────────────
   assert.equal((await call(bob, "GET", "/api/deployments")).statusCode, 403);
@@ -195,9 +209,20 @@ test("two accounts never see or touch each other's data", async (t) => {
   const alice2 = `${SESSION_COOKIE}=${/srtrend_session=([^;]+)/.exec(String(pwOk.headers["set-cookie"]))![1]!}`;
   assert.equal((await call(alice2, "GET", "/api/watchlists")).statusCode, 200);
 
+  // F2: "sign out everywhere" also stops every device of Alice's receiving her
+  // alerts — and touches nobody else's.
+  assert.equal((await call(alice2, "POST", "/api/push/subscribe",
+    { ...device, endpoint: "https://fcm.googleapis.com/fcm/send/alice-laptop" })).json().devices, 2);
+  assert.equal((await call(bob, "POST", "/api/push/subscribe",
+    { ...device, endpoint: "https://fcm.googleapis.com/fcm/send/bob-phone" })).statusCode, 201);
+  const bobDeviceCount = async () => (await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE u.email = 'bob@example.com'")).rows[0]!.n;
+  const bobBefore = await bobDeviceCount();
   const out = await call(alice2, "POST", "/api/auth/logout-all");
   assert.equal(out.statusCode, 200);
   assert.equal((await call(alice2, "GET", "/api/watchlists")).statusCode, 401);
+  assert.equal(await aliceDeviceCount(), 0, "no device keeps receiving the alerts of an account signed out everywhere");
+  assert.equal(await bobDeviceCount(), bobBefore, "another account's devices are untouched");
 
   // OD-6: a fresh credential, the password here (two-factor is off).
   const gone = await call(bob, "DELETE", "/api/auth/account",

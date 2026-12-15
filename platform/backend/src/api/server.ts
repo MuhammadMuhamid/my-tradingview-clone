@@ -40,6 +40,7 @@ import type { LiveRunner } from "../engine/liveRunner";
 import { SESSION_COOKIE, readCookie, sessionCookie } from "../security/session";
 import { DEV_ADMIN, canonicalRequestPath, userMayReachRoute } from "../security/requestUser";
 import { authenticate } from "./routes/auth";
+import { refuseCrossSiteWrites } from "../security/origin";
 
 /** Reachable without a session: health probes and the sign-in flows themselves. */
 const PUBLIC_PATHS = new Set([
@@ -216,6 +217,7 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.register(derivativeExecutionRoutes);
   app.register(equityExecutionRoutes);
   app.register(traditionalExecutionRoutes);
+  app.addHook("onRequest", refuseCrossSiteWrites);
 
   return app;
 }

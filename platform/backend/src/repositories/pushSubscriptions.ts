@@ -34,8 +34,19 @@ export async function saveSubscription(userId: string, input: {
   auth: string;
   userAgent?: string | null;
 }): Promise<PushSubscriptionRow> {
+  /*
+   * One browser subscription belongs to ONE account: whoever registered it
+   * last (X-04). On a shared device the next account's page re-registers the
+   * same endpoint, and the previous account's row used to stay beside it — so
+   * the previous account's alerts kept arriving on a device someone else was
+   * now using. Dropped in the same statement, so there is never a moment with
+   * two owners.
+   */
   const { rows } = await query<DbRow>(
-    `INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, last_seen_at, user_id)
+    `WITH handed_over AS (
+       DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id <> $5
+     )
+     INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, last_seen_at, user_id)
      VALUES ($1,$2,$3,$4, now(), $5)
      ON CONFLICT (user_id, endpoint) DO UPDATE
        SET p256dh = EXCLUDED.p256dh,
@@ -48,6 +59,28 @@ export async function saveSubscription(userId: string, input: {
     [input.endpoint, input.p256dh, input.auth, input.userAgent ?? null, userId]
   );
   return toRow(rows[0]!);
+}
+
+/**
+ * Whether another account holds this endpoint. A quiet re-registration (the
+ * heartbeat a page sends on its own) must not take a device over: on a shared
+ * browser whose previous session merely expired, the next account would
+ * otherwise start receiving alerts it never asked for.
+ */
+export async function ownedByAnother(userId: string, endpoint: string): Promise<boolean> {
+  const { rows } = await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM push_subscriptions WHERE endpoint = $1 AND user_id <> $2", [endpoint, userId]
+  );
+  return (rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * Every device of one account: "sign out everywhere" stops its alerts
+ * arriving on browsers whose sessions it has just ended.
+ */
+export async function deleteAllForUser(userId: string): Promise<number> {
+  const { rowCount } = await query("DELETE FROM push_subscriptions WHERE user_id = $1", [userId]);
+  return rowCount ?? 0;
 }
 
 /** One user's devices: an alert notifies its owner and nobody else. */

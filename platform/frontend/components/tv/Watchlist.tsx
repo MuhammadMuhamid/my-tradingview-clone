@@ -5,6 +5,7 @@ import { useAsk } from "@/components/AskDialog";
 import type { SymbolInfo } from "@/lib/types";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { api, type ServerWatchlist } from "@/lib/api";
+import { accountStorageOwner, ownsAccountStorage } from "@/lib/session";
 import { useWatchlistTickers, type WatchlistTicker } from "@/lib/useWatchlistTickers";
 import { describeStreamState } from "@/lib/marketStream";
 import { ContextMenu } from "@/components/tv/ContextMenu";
@@ -444,7 +445,10 @@ export function Watchlist({
           try {
             const raw = recall(LEGACY_KEY);
             const legacy = raw ? (JSON.parse(raw) as { lists?: NamedWatchlist[] }) : null;
+            // Only into the account this browser's storage belongs to (X-04).
+            const owner = legacy?.lists?.length ? await accountStorageOwner() : null;
             for (const [i, l] of (legacy?.lists ?? []).entries()) {
+              if (!ownsAccountStorage(owner)) break;
               if (!l?.name) continue;
               await api.upsertWatchlist({ name: l.name, symbols: l.symbols ?? [], position: i });
               seeded = true;
