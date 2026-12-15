@@ -20,7 +20,7 @@ type Access = "look" | "edit";
 
 const ACCESS: { id: Access; label: string; help: string }[] = [
   { id: "look", label: "Look only",
-    help: "It can see market data, your charts, the studies on them and your scripts, and check scripts. It cannot change anything." },
+    help: "It can see market data, your charts and the studies on them, your drawings, watchlists and alert settings, and your scripts, and check scripts. It cannot change anything." },
   { id: "edit", label: "Look and edit my charts",
     help: "Also add or remove studies on your chart panes and save your own scripts. Each change can be undone from the app." },
 ];

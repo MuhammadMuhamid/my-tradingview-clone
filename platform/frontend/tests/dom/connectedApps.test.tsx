@@ -53,6 +53,10 @@ test("create a Look-only connection with the password; the key and commands are 
   assert.match(document.body.textContent ?? "", /It can never place orders, see exchange keys, or touch another person's account\./);
   assert.match(document.body.textContent ?? "", /No apps are connected\./);
   assert.equal((screen.getByLabelText(/Look only/) as HTMLInputElement).checked, true, "Look only is the default");
+  // A look-only key reads drawings, watchlists and alert settings too
+  // (MCP-02 drawings_list, watchlist_list, alert_list); the person is told so.
+  assert.match(screen.getByLabelText(/Look only/).closest("label")?.textContent ?? "",
+    /your drawings, watchlists and alert settings/);
   const create = () => screen.getByRole("button", { name: /Create connection|Creating/ }) as HTMLButtonElement;
   assert.equal(create().disabled, true, "the password is required");
   fireEvent.change(screen.getByLabelText("Your password, to confirm"), { target: { value: "correct horse battery" } });
