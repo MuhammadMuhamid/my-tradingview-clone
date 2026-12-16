@@ -22,7 +22,9 @@ import path from "node:path";
 import { CATEGORY_LABELS, populatedCategories, searchStudies, studyById } from "../lib/native/catalog";
 import { SQUEEZE_STATE_COLORS, TA07_STUDIES } from "../lib/native/batches/ta07Studies";
 import { defaultParams, normalizeParams, type NativeParams } from "../lib/native/registry";
-import { superSmoother, trima, vidya } from "../lib/ta/batches/ta07";
+import {
+  percentileNearestRank, rollingKurtosis, rollingSkew, rollingSortino, superSmoother, trima, vidya, williamsAccumDist,
+} from "../lib/ta/batches/ta07";
 import type { Candle } from "../lib/types";
 
 interface Vector {
@@ -141,6 +143,23 @@ const CASES: Case[] = [
     plots: { macdv: "macdv", signal: "signal", hist: "hist" }, convergedFrom: 400,
   },
   { file: "premier_stoch", id: "premier_stoch", params: { length: 8, smoothing: 5 }, plots: { pso: "pso" } },
+  // ── batch 3 ──
+  { file: "chaikin_volatility", id: "chaikin_volatility", params: { length: 10, rocLength: 10 }, plots: { cv: "cv" } },
+  { file: "rogers_satchell", id: "rogers_satchell", params: { length: 10, annualFactor: 365 }, plots: { rs: "rs" } },
+  { file: "market_facilitation", id: "market_facilitation", params: {}, plots: { mfi: "mfi" } },
+  { file: "williams_ad", id: "williams_ad", params: {}, plots: { wad: "wad" } },
+  { file: "kurtosis", id: "kurtosis", params: { length: 30, source: "close" }, plots: { kurtosis: "kurtosis" } },
+  { file: "skewness", id: "skewness", params: { length: 30, source: "close" }, plots: { skew: "skew" } },
+  { file: "mean_deviation", id: "mean_deviation", params: { length: 20, source: "close" }, plots: { mad: "mad" } },
+  {
+    file: "rolling_percentile", id: "rolling_percentile", params: { length: 100, percentile: 50, source: "close" },
+    plots: { value: "value" },
+  },
+  { file: "sharpe_ratio", id: "sharpe_ratio", params: { length: 20, annualFactor: 365, source: "close" }, plots: { sharpe: "sharpe" } },
+  { file: "sortino_ratio", id: "sortino_ratio", params: { length: 20, annualFactor: 365, source: "close" }, plots: { sortino: "sortino" } },
+  { file: "butterworth", id: "butterworth", params: { length: 20, source: "close" }, plots: { filter: "butterworth" } },
+  { file: "gaussian_filter", id: "gaussian_filter", params: { length: 20, source: "close" }, plots: { filter: "gaussian_filter" } },
+  { file: "bandpass", id: "bandpass", params: { length: 20, bandwidth: 0.1, source: "close" }, plots: { bp: "bp" } },
 ];
 
 test("TA-07 — the vectors were made from the bars this test reads, by an independent library", () => {
@@ -227,6 +246,12 @@ test("TA-07 — the new studies are found by the names traders type, and Cycles 
   assert.equal(first("MACD-V"), "macd_v");
   assert.equal(first("VHF"), "vhf");
   assert.equal(first("efficiency ratio"), "efficiency_ratio");
+  assert.equal(first("WAD"), "williams_ad");
+  assert.equal(first("sharpe"), "sharpe_ratio");
+  assert.equal(first("sortino"), "sortino_ratio");
+  assert.equal(first("kurtosis"), "kurtosis");
+  assert.equal(first("butterworth"), "butterworth");
+  assert.equal(first("band pass"), "bandpass");
   assert.ok(populatedCategories().includes("cycles"));
   assert.equal(CATEGORY_LABELS.cycles, "Cycles");
 });
@@ -245,4 +270,21 @@ test("TA-07 — hand-worked edge cases the fixture does not reach", () => {
   const ss = superSmoother(new Array(30).fill(7), 10);
   assert.ok(Number.isNaN(ss[8]!));
   for (let i = 9; i < 30; i++) assert.ok(Math.abs(ss[i]! - 7) < 1e-12, `ssf[${i}] = ${ss[i]}`);
+  // Nearest rank: p50 of [5,1,4,2,3] is the ceil(2.5) = 3rd smallest = 3; p0 is the minimum,
+  // p100 the maximum, and p20 of five values the 1st smallest.
+  const w = [5, 1, 4, 2, 3];
+  assert.equal(percentileNearestRank(w, 5, 50)[4], 3);
+  assert.equal(percentileNearestRank(w, 5, 0)[4], 1);
+  assert.equal(percentileNearestRank(w, 5, 100)[4], 5);
+  assert.equal(percentileNearestRank(w, 5, 20)[4], 1);
+  // A window with no variance has no skew or kurtosis (na, not 0 or ±Infinity).
+  assert.ok(Number.isNaN(rollingSkew([2, 2, 2, 2], 4)[3]!));
+  assert.ok(Number.isNaN(rollingKurtosis([2, 2, 2, 2], 4)[3]!));
+  // Symmetric data has zero skew.
+  assert.ok(Math.abs(rollingSkew([1, 2, 3, 4, 5], 5)[4]!) < 1e-15);
+  // Sortino: a window with no losing bar has no downside deviation → na.
+  assert.ok(Number.isNaN(rollingSortino([1, 2, 3, 4, 5], 3)[4]!));
+  // Williams A/D: up close from 10 to 12 with low 11 adds 12 − min(11, 10) = 2;
+  // down close to 9 with high 13 adds 9 − max(13, 12) = −4; unchanged adds 0.
+  assert.deepEqual(williamsAccumDist([10, 12, 13, 9], [10, 11, 8, 8], [10, 12, 9, 9]), [0, 2, -2, -2]);
 });

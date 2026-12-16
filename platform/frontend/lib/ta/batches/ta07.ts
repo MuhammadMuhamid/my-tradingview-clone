@@ -829,3 +829,255 @@ export function premierStochastic(
   const ss = ema(ema(k, smoothing), smoothing);
   return ss.map((x) => (Number.isNaN(x) ? NaN : (Math.exp(x) - 1) / (Math.exp(x) + 1)));
 }
+
+// ── batch 3: volatility, volume, statistics, Ehlers filters ─────────────────
+
+/**
+ * Chaikin Volatility: the percent change, over `rocLen` bars, of an EMA of
+ * the bar range — widening ranges read positive.
+ */
+export function chaikinVolatility(high: number[], low: number[], len = 10, rocLen = 10): number[] {
+  const e = ema(high.map((h, i) => h - low[i]!), len);
+  return e.map((v, i) => {
+    const p = i >= rocLen ? e[i - rocLen]! : NaN;
+    return Number.isNaN(v) || Number.isNaN(p) || p === 0 ? NaN : finiteOrNaN(100 * (v / p - 1));
+  });
+}
+
+/**
+ * Rogers–Satchell volatility, annualised and in percent:
+ * 100·√(annual · mean(ln(h/c)·ln(h/o) + ln(l/c)·ln(l/o))). Unlike close-to-close
+ * volatility it uses the whole bar and is not biased by drift.
+ */
+export function rogersSatchell(
+  open: number[], high: number[], low: number[], close: number[], len = 10, annualFactor = 365
+): number[] {
+  const term = close.map((c, i) => {
+    const o = open[i]!;
+    const h = high[i]!;
+    const l = low[i]!;
+    if (!(o > 0 && h > 0 && l > 0 && c > 0)) return NaN;
+    return Math.log(h / c) * Math.log(h / o) + Math.log(l / c) * Math.log(l / o);
+  });
+  return sma(term, len).map((m) => (Number.isNaN(m) || m < 0 ? NaN : 100 * Math.sqrt(m * annualFactor)));
+}
+
+/** Bill Williams' Market Facilitation Index: price range per unit of volume. */
+export function marketFacilitationIndex(high: number[], low: number[], volume: number[]): number[] {
+  return high.map((h, i) => {
+    const v = volume[i]!;
+    return Number.isNaN(v) || v === 0 ? NaN : finiteOrNaN((h - low[i]!) / v);
+  });
+}
+
+/**
+ * Larry Williams' Accumulation/Distribution: a running sum of the close's
+ * distance from the true low on up closes and from the true high on down
+ * closes. Bar 0 is 0 (TA-Lib); a bar with a missing price adds nothing.
+ */
+export function williamsAccumDist(high: number[], low: number[], close: number[]): number[] {
+  const n = close.length;
+  const out = new Array<number>(n).fill(NaN);
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    const c = close[i]!;
+    if (Number.isNaN(c)) continue;
+    const pc = i > 0 ? close[i - 1]! : NaN;
+    if (!Number.isNaN(pc) && !Number.isNaN(high[i]!) && !Number.isNaN(low[i]!)) {
+      if (c > pc) acc += c - Math.min(low[i]!, pc);
+      else if (c < pc) acc += c - Math.max(high[i]!, pc);
+    }
+    out[i] = acc;
+  }
+  return out;
+}
+
+/** Apply `f` to every full window of `len` finite values (oldest first). */
+function rollingWindow(src: number[], len: number, f: (w: number[]) => number): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  const w = new Array<number>(len);
+  outer: for (let i = len - 1; i < n; i++) {
+    for (let k = 0; k < len; k++) {
+      const v = src[i - len + 1 + k]!;
+      if (!Number.isFinite(v)) continue outer;
+      w[k] = v;
+    }
+    out[i] = finiteOrNaN(f(w));
+  }
+  return out;
+}
+
+/** Central moments m2, m3, m4 of a window (two-pass). */
+function moments(w: number[]): { m2: number; m3: number; m4: number } {
+  const n = w.length;
+  let mean = 0;
+  for (const v of w) mean += v;
+  mean /= n;
+  let m2 = 0;
+  let m3 = 0;
+  let m4 = 0;
+  for (const v of w) {
+    const d = v - mean;
+    const d2 = d * d;
+    m2 += d2;
+    m3 += d2 * d;
+    m4 += d2 * d2;
+  }
+  return { m2: m2 / n, m3: m3 / n, m4: m4 / n };
+}
+
+/**
+ * Rolling sample skewness, the adjusted Fisher–Pearson coefficient that
+ * Excel's SKEW and pandas compute: g1·√(n(n−1))/(n−2). Needs n ≥ 3; na on a
+ * window with no variance.
+ */
+export function rollingSkew(src: number[], len = 30): number[] {
+  if (len < 3) return src.map(() => NaN);
+  return rollingWindow(src, len, (w) => {
+    const { m2, m3 } = moments(w);
+    if (m2 <= 0) return NaN;
+    const g1 = m3 / Math.pow(m2, 1.5);
+    return (g1 * Math.sqrt(len * (len - 1))) / (len - 2);
+  });
+}
+
+/**
+ * Rolling sample excess kurtosis, bias-corrected as Excel's KURT and pandas:
+ * ((n+1)·g2 + 6)·(n−1)/((n−2)(n−3)), g2 = m4/m2² − 3. Needs n ≥ 4.
+ */
+export function rollingKurtosis(src: number[], len = 30): number[] {
+  if (len < 4) return src.map(() => NaN);
+  return rollingWindow(src, len, (w) => {
+    const { m2, m4 } = moments(w);
+    if (m2 <= 0) return NaN;
+    const g2 = m4 / (m2 * m2) - 3;
+    return (((len + 1) * g2 + 6) * (len - 1)) / ((len - 2) * (len - 3));
+  });
+}
+
+/** Mean absolute deviation from the window's mean. */
+export function meanDeviation(src: number[], len = 20): number[] {
+  return rollingWindow(src, len, (w) => {
+    let mean = 0;
+    for (const v of w) mean += v;
+    mean /= w.length;
+    let s = 0;
+    for (const v of w) s += Math.abs(v - mean);
+    return s / w.length;
+  });
+}
+
+/**
+ * Nearest-rank percentile of the window, as Pine's
+ * `ta.percentile_nearest_rank`: the ⌈p/100 · n⌉-th smallest value (the
+ * smallest at p = 0).
+ */
+export function percentileNearestRank(src: number[], len = 100, percentile = 50): number[] {
+  const rank = Math.min(len, Math.max(1, Math.ceil((percentile / 100) * len)));
+  return rollingWindow(src, len, (w) => w.slice().sort((a, b) => a - b)[rank - 1]!);
+}
+
+/** One-bar simple returns; na on bar 0 and where the previous price is 0. */
+function simpleReturn(src: number[]): number[] {
+  return src.map((v, i) => {
+    const p = i > 0 ? src[i - 1]! : NaN;
+    return Number.isNaN(p) || p === 0 ? NaN : v / p - 1;
+  });
+}
+
+/**
+ * Rolling Sharpe ratio of one-bar simple returns: mean / sample standard
+ * deviation over `len` returns, × √annualFactor, risk-free rate 0.
+ */
+export function rollingSharpe(src: number[], len = 20, annualFactor = 365): number[] {
+  const k = Math.sqrt(Math.max(0, annualFactor));
+  return rollingWindow(simpleReturn(src), len, (w) => {
+    if (w.length < 2) return NaN;
+    let mean = 0;
+    for (const v of w) mean += v;
+    mean /= w.length;
+    let ss = 0;
+    for (const v of w) ss += (v - mean) * (v - mean);
+    const sd = Math.sqrt(ss / (w.length - 1));
+    return sd === 0 ? NaN : (mean / sd) * k;
+  });
+}
+
+/**
+ * Rolling Sortino ratio: mean return over the downside deviation, the root
+ * mean square of min(return, 0) over all `len` returns, × √annualFactor;
+ * target return 0. A window with no losing bar has no downside and is na.
+ */
+export function rollingSortino(src: number[], len = 20, annualFactor = 365): number[] {
+  const k = Math.sqrt(Math.max(0, annualFactor));
+  return rollingWindow(simpleReturn(src), len, (w) => {
+    let mean = 0;
+    let dd = 0;
+    for (const v of w) {
+      mean += v;
+      if (v < 0) dd += v * v;
+    }
+    mean /= w.length;
+    dd = Math.sqrt(dd / w.length);
+    return dd === 0 ? NaN : (mean / dd) * k;
+  });
+}
+
+/**
+ * Ehlers' "Swiss Army Knife" two-pole filter (TASC, January 2006):
+ * out = c0·(b0·x + b1·x[1] + b2·x[2]) + a1·out[1] + a2·out[2], with the
+ * coefficients of the chosen response. Angles are Ehlers' degrees.
+ *
+ * TA-Lib's seeding: the recursion runs from the first price, reading the
+ * price before it as that first price and the outputs before it as the first
+ * price (low-pass, unit gain) or 0 (band-pass), so a value exists from bar 0.
+ * A missing price emits na and leaves the state where it was.
+ */
+function swissArmyKnife(src: number[], c0: number, b0: number, b1: number, b2: number,
+  a1: number, a2: number, seed: "price" | "zero"): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  const start = firstFinite(src);
+  if (start >= n) return out;
+  const x0 = src[start]!;
+  let x1 = x0;
+  let x2 = x0;
+  let f1 = seed === "price" ? x0 : 0;
+  let f2 = f1;
+  for (let i = start; i < n; i++) {
+    const x = src[i]!;
+    if (!Number.isFinite(x)) continue;
+    const f = c0 * (b0 * x + b1 * x1 + b2 * x2) + a1 * f1 + a2 * f2;
+    x2 = x1;
+    x1 = x;
+    f2 = f1;
+    f1 = f;
+    out[i] = finiteOrNaN(f);
+  }
+  return out;
+}
+
+const DEG = Math.PI / 180;
+
+/** Ehlers' two-pole Gaussian low-pass. */
+export function gaussianFilter(src: number[], len = 20): number[] {
+  const beta = 2.415 * (1 - Math.cos((360 / len) * DEG));
+  const alpha = -beta + Math.sqrt(beta * beta + 2 * beta);
+  return swissArmyKnife(src, alpha * alpha, 1, 0, 0, 2 * (1 - alpha), -(1 - alpha) * (1 - alpha), "price");
+}
+
+/** Ehlers' two-pole Butterworth low-pass. */
+export function butterworthFilter(src: number[], len = 20): number[] {
+  const beta = 2.415 * (1 - Math.cos((360 / len) * DEG));
+  const alpha = -beta + Math.sqrt(beta * beta + 2 * beta);
+  return swissArmyKnife(src, (alpha * alpha) / 4, 1, 2, 1, 2 * (1 - alpha), -(1 - alpha) * (1 - alpha), "price");
+}
+
+/** Ehlers' band-pass, centred on a `len`-bar cycle with fractional `bandwidth`. */
+export function bandPassFilter(src: number[], len = 20, bandwidth = 0.1): number[] {
+  const beta = Math.cos((360 / len) * DEG);
+  const gamma = 1 / Math.cos(((720 * bandwidth) / len) * DEG);
+  const alpha = gamma - Math.sqrt(gamma * gamma - 1);
+  return swissArmyKnife(src, (1 - alpha) / 2, 1, 0, -1, beta * (1 + alpha), -alpha, "zero");
+}

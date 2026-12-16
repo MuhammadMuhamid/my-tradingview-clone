@@ -1677,5 +1677,160 @@
     "category": "momentum",
     "overlay": false,
     "description": "A smoothed stochastic squashed to ±1; readings beyond ±0.9 mark strong extremes."
+  },
+  {
+    "id": "chaikin_volatility",
+    "name": "Chaikin Volatility",
+    "aliases": [
+      "CV",
+      "CVI",
+      "Chaikin volatility"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Percent change in the average bar range over 10 bars: positive while ranges widen."
+  },
+  {
+    "id": "rogers_satchell",
+    "name": "Rogers-Satchell Volatility",
+    "aliases": [
+      "RS volatility",
+      "Rogers Satchell",
+      "OHLC volatility"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Annualised volatility (%) from each bar's open, high, low and close; not biased by trend."
+  },
+  {
+    "id": "market_facilitation",
+    "name": "Market Facilitation Index",
+    "aliases": [
+      "BW MFI",
+      "market facilitation",
+      "Bill Williams MFI"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Price range per unit of volume, coloured by Bill Williams' green, fade, fake and squat bars."
+  },
+  {
+    "id": "williams_ad",
+    "name": "Williams Accumulation/Distribution",
+    "aliases": [
+      "WAD",
+      "Williams AD",
+      "Williams A/D"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Running total of each close's distance from the true low (up bars) or true high (down bars)."
+  },
+  {
+    "id": "kurtosis",
+    "name": "Rolling Kurtosis",
+    "aliases": [
+      "kurtosis",
+      "excess kurtosis",
+      "KURT"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Excess kurtosis of recent values: above 0 means fatter tails (more extreme moves) than normal."
+  },
+  {
+    "id": "skewness",
+    "name": "Rolling Skewness",
+    "aliases": [
+      "skew",
+      "skewness"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Asymmetry of recent values: positive when the long tail is on the upside."
+  },
+  {
+    "id": "mean_deviation",
+    "name": "Mean Absolute Deviation",
+    "aliases": [
+      "MAD",
+      "mean deviation",
+      "average deviation",
+      "AVGDEV"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Average distance of recent values from their mean — a robust cousin of standard deviation."
+  },
+  {
+    "id": "rolling_percentile",
+    "name": "Rolling Percentile",
+    "aliases": [
+      "percentile nearest rank",
+      "rolling quantile",
+      "quantile",
+      "percentile line"
+    ],
+    "category": "statistics",
+    "overlay": true,
+    "description": "The value below which the chosen percent of the last N closes fall (nearest rank)."
+  },
+  {
+    "id": "sharpe_ratio",
+    "name": "Rolling Sharpe Ratio",
+    "aliases": [
+      "sharpe",
+      "Sharpe ratio"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Average return over its volatility for the last N bars, annualised; risk-free rate 0."
+  },
+  {
+    "id": "sortino_ratio",
+    "name": "Rolling Sortino Ratio",
+    "aliases": [
+      "sortino",
+      "Sortino ratio"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Average return over its downside volatility for the last N bars, annualised; target 0."
+  },
+  {
+    "id": "butterworth",
+    "name": "Ehlers Butterworth Filter",
+    "aliases": [
+      "Butterworth",
+      "Butterworth filter",
+      "SWAK butterworth"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' two-pole Butterworth low-pass: a very smooth line with a sharp cut-off."
+  },
+  {
+    "id": "gaussian_filter",
+    "name": "Ehlers Gaussian Filter",
+    "aliases": [
+      "Gaussian",
+      "Gaussian filter",
+      "SWAK gaussian"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' two-pole Gaussian low-pass: smooth, with less lag than an SMA of the same length."
+  },
+  {
+    "id": "bandpass",
+    "name": "Ehlers Band-Pass Filter",
+    "aliases": [
+      "band pass",
+      "bandpass",
+      "SWAK band-pass"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Keeps only the cycle near the chosen period, so its swings show that cycle's turns."
   }
 ]

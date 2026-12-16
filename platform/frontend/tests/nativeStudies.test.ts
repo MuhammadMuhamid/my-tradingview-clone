@@ -642,6 +642,9 @@ test("a path-dependent study is computed over the whole series, not a window", (
     // nearly nothing (VIDYA at |CMO| ~ 0, FRAMA at alpha 0.01, MAMA at its slow
     // limit), so a window started elsewhere stays apart for a long time.
     "vidya", "frama", "mama",
+    // TA-07: Williams A/D is a running total from bar 0; the Ehlers band-pass
+    // is a resonant filter whose start rings for hundreds of bars.
+    "williams_ad", "bandpass",
   ].sort());
   for (const def of unbounded) {
     assert.equal(computeWindow(series, def.warmup(defaultParams(def)),

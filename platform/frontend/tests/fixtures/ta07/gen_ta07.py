@@ -178,6 +178,53 @@ spec("premier_stoch", "Premier Stochastic Oscillator", {"length": 8, "smoothing"
      "Normalised stochastic 0.1*(K-50), double EMA-smoothed (5), mapped by (e^x - 1)/(e^x + 1).")
 
 
+# ── batch 3: volatility, volume, statistics, Ehlers filters ──────────────────────────────────
+spec("chaikin_volatility", "Chaikin Volatility", {"length": 10, "rocLength": 10},
+     {"cv": lambda d: talib.CVI(d.h, d.l, 10, 10)}, [TL + "CVI", "Marc Chaikin"],
+     "100 * (EMA10(high-low) / EMA10(high-low)[10] - 1).",
+     cross={"cv": lambda d: pta.cvi(d.H, d.L, 10) if hasattr(pta, "cvi") else d.C * np.nan})
+spec("rogers_satchell", "Rogers-Satchell Volatility", {"length": 10, "annualFactor": 365},
+     {"rs": lambda d: 100 * talib.ROGERSSATCHELL(d.o, d.h, d.l, d.c, 10, 365.0)},
+     [TL + "ROGERSSATCHELL (x100, annualisation 365)", "Rogers & Satchell, Annals of Applied Probability (1991)"],
+     "100 * sqrt(365 * mean(ln(h/c)ln(h/o) + ln(l/c)ln(l/o), 10)): a drift-independent volatility from OHLC. "
+     "The x100 (percent) and 365 match this product's Historical Volatility.")
+spec("market_facilitation", "Market Facilitation Index", {},
+     {"mfi": lambda d: talib.MARKETFI(d.h, d.l, d.v)}, [TL + "MARKETFI", "Bill Williams, Trading Chaos (1995)"],
+     "(high - low) / volume.", cross={"mfi": lambda d: pta.marketfi(d.H, d.L, d.V)})
+spec("williams_ad", "Williams Accumulation/Distribution", {},
+     {"wad": lambda d: talib.WAD(d.h, d.l, d.c)}, [TL + "WAD", "Larry Williams"],
+     "Running sum of close - min(low, close[1]) on up closes and close - max(high, close[1]) on down closes; bar 0 is 0.",
+     cross={"wad": lambda d: pta.wad(d.H, d.L, d.C)})
+spec("kurtosis", "Rolling Kurtosis", {"length": 30, "source": "close"},
+     {"kurtosis": lambda d: talib.KURTOSIS(d.c, 30)}, [TL + "KURTOSIS"],
+     "Sample excess kurtosis (bias-corrected, the Excel/pandas KURT) over 30 bars.",
+     cross={"kurtosis": lambda d: pta.kurtosis(d.C, 30)})
+spec("skewness", "Rolling Skewness", {"length": 30, "source": "close"},
+     {"skew": lambda d: talib.SKEW(d.c, 30)}, [TL + "SKEW"],
+     "Sample skewness (adjusted Fisher-Pearson, the Excel/pandas SKEW) over 30 bars.",
+     cross={"skew": lambda d: pta.skew(d.C, 30)})
+spec("mean_deviation", "Mean Absolute Deviation", {"length": 20, "source": "close"},
+     {"mad": lambda d: talib.AVGDEV(d.c, 20)}, [TL + "AVGDEV"],
+     "Mean of |price - SMA| over 20 bars.", cross={"mad": lambda d: pta.mad(d.C, 20)})
+spec("rolling_percentile", "Rolling Percentile", {"length": 100, "percentile": 50, "source": "close"},
+     {"value": lambda d: talib.PERCENTILE(d.c, 100, 50.0)}, [TL + "PERCENTILE (nearest rank)", "Pine ta.percentile_nearest_rank"],
+     "Nearest-rank percentile of the last 100 values: the ceil(p/100 * n)-th smallest.")
+spec("sharpe_ratio", "Rolling Sharpe Ratio", {"length": 20, "annualFactor": 365, "source": "close"},
+     {"sharpe": lambda d: talib.SHARPE(d.c, 20, 0.0, 365.0)}, [TL + "SHARPE (risk-free 0, annualisation 365)"],
+     "mean(simple return) / sample stdev(simple return) over 20 bars, x sqrt(365).")
+spec("sortino_ratio", "Rolling Sortino Ratio", {"length": 20, "annualFactor": 365, "source": "close"},
+     {"sortino": lambda d: talib.SORTINO(d.c, 20, 0.0, 365.0)}, [TL + "SORTINO (target 0, annualisation 365)"],
+     "mean(simple return) / sqrt(mean(min(return, 0)^2)) over 20 bars, x sqrt(365).")
+spec("butterworth", "Ehlers Butterworth Filter", {"length": 20, "source": "close"},
+     {"filter": lambda d: talib.SWAK_BUTTER(d.c, 20)}, [TL + "SWAK_BUTTER", "John Ehlers, Swiss Army Knife Indicator, TASC Jan 2006"],
+     "Two-pole Butterworth low-pass from Ehlers' Swiss Army Knife.")
+spec("gaussian_filter", "Ehlers Gaussian Filter", {"length": 20, "source": "close"},
+     {"filter": lambda d: talib.SWAK_GAUSS(d.c, 20)}, [TL + "SWAK_GAUSS", "John Ehlers, Swiss Army Knife Indicator, TASC Jan 2006"],
+     "Two-pole Gaussian low-pass from Ehlers' Swiss Army Knife.")
+spec("bandpass", "Ehlers Band-Pass Filter", {"length": 20, "bandwidth": 0.1, "source": "close"},
+     {"bp": lambda d: talib.SWAK_BP(d.c, 20, 0.1)}, [TL + "SWAK_BP", "John Ehlers, Swiss Army Knife Indicator, TASC Jan 2006"],
+     "Band-pass filter centred on a 20-bar cycle, bandwidth 0.1, from Ehlers' Swiss Army Knife.")
+
 # ── driver ───────────────────────────────────────────────────────────────────────────────────
 class Data:
     def __init__(self, rows):

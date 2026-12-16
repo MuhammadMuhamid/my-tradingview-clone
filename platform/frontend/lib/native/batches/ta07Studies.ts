@@ -16,7 +16,10 @@ import {
   ACCENT, AMBER, DOWN, MUTED, UP, VIOLET, num, ohlcv, resolveSource, sourceInput, str, zeroLevel,
 } from "@/lib/native/shared";
 import {
-  HT_LONG, HT_SHORT, accelerationBands, acceleratorOscillator, centerOfGravity, derivativeOscillator,
+  HT_LONG, HT_SHORT, accelerationBands, acceleratorOscillator, bandPassFilter, butterworthFilter,
+  centerOfGravity, chaikinVolatility, derivativeOscillator, gaussianFilter, marketFacilitationIndex,
+  meanDeviation, percentileNearestRank, rogersSatchell, rollingKurtosis, rollingSharpe, rollingSkew,
+  rollingSortino, williamsAccumDist,
   efficiencyRatio, forecastOscillator, frama, hilbertTransform, intradayMomentumIndex, kdj, macdV,
   mesaAdaptiveMa, premierStochastic, psychologicalLine, qstick, schaffTrendCycle, squeezeMomentum,
   superSmoother, t3, trima, verticalHorizontalFilter, vidya, waveTrend, zlema,
@@ -612,6 +615,212 @@ export const premierStochStudy: NativeStudyDef = {
   },
 };
 
+// ── batch 3: volatility, volume, statistics, Ehlers filters ─────────────────
+
+export const chaikinVolatilityStudy: NativeStudyDef = {
+  id: "chaikin_volatility",
+  name: "Chaikin Volatility",
+  aliases: ["CV", "CVI", "Chaikin volatility"],
+  category: "volatility",
+  overlay: false,
+  description: "Percent change in the average bar range over 10 bars: positive while ranges widen.",
+  inputs: [int("length", "Length", 10), int("rocLength", "Rate of change length", 10)],
+  plots: [{ id: "cv", title: "CV", style: "line", color: AMBER, width: 2 }],
+  levels: [zeroLevel],
+  precision: 2,
+  warmup: (p) => num(p, "length", 10) * 20 + num(p, "rocLength", 10),
+  compute: ({ candles, params }) => {
+    const { high, low } = ohlcv(candles);
+    return { plots: { cv: chaikinVolatility(high, low, num(params, "length", 10), num(params, "rocLength", 10)) } };
+  },
+};
+
+export const rogersSatchellStudy: NativeStudyDef = {
+  id: "rogers_satchell",
+  name: "Rogers-Satchell Volatility",
+  aliases: ["RS volatility", "Rogers Satchell", "OHLC volatility"],
+  category: "volatility",
+  overlay: false,
+  description: "Annualised volatility (%) from each bar's open, high, low and close; not biased by trend.",
+  inputs: [int("length", "Length", 10), int("annualFactor", "Periods per year", 365, 1, 1_000_000)],
+  plots: [{ id: "rs", title: "RS volatility", style: "line", color: AMBER, width: 2 }],
+  precision: 2,
+  warmup: (p) => num(p, "length", 10) + 1,
+  compute: ({ candles, params }) => {
+    const { open, high, low, close } = ohlcv(candles);
+    return { plots: { rs: rogersSatchell(open, high, low, close, num(params, "length", 10), num(params, "annualFactor", 365)) } };
+  },
+};
+
+/** Bill Williams' four bar types, by the direction of MFI and of volume. */
+export const MFI_ZONE_COLORS = { green: UP, fade: "#8d6e63", fake: ACCENT, squat: "#f48fb1" } as const;
+
+export const marketFacilitationStudy: NativeStudyDef = {
+  id: "market_facilitation",
+  name: "Market Facilitation Index",
+  aliases: ["BW MFI", "market facilitation", "Bill Williams MFI"],
+  category: "volume",
+  overlay: false,
+  description: "Price range per unit of volume, coloured by Bill Williams' green, fade, fake and squat bars.",
+  inputs: [],
+  plots: [{ id: "mfi", title: "MFI", style: "columns", color: UP }],
+  precision: 8,
+  warmup: () => 2,
+  compute: ({ candles }) => {
+    const { high, low, volume } = ohlcv(candles);
+    const mfi = marketFacilitationIndex(high, low, volume);
+    const colors = mfi.map((m, i) => {
+      if (Number.isNaN(m) || i === 0 || Number.isNaN(mfi[i - 1]!)) return null;
+      const up = m > mfi[i - 1]!;
+      const volUp = volume[i]! > volume[i - 1]!;
+      return up ? (volUp ? MFI_ZONE_COLORS.green : MFI_ZONE_COLORS.fake)
+        : (volUp ? MFI_ZONE_COLORS.squat : MFI_ZONE_COLORS.fade);
+    });
+    return { plots: { mfi }, colors: { mfi: colors } };
+  },
+};
+
+export const williamsAdStudy: NativeStudyDef = {
+  id: "williams_ad",
+  name: "Williams Accumulation/Distribution",
+  aliases: ["WAD", "Williams AD", "Williams A/D"],
+  category: "volume",
+  overlay: false,
+  description: "Running total of each close's distance from the true low (up bars) or true high (down bars).",
+  inputs: [],
+  plots: [{ id: "wad", title: "WAD", style: "line", color: ACCENT, width: 2 }],
+  precision: null,
+  // A running total from the first bar; a window would start it elsewhere.
+  unbounded: true,
+  warmup: () => 0,
+  compute: ({ candles }) => {
+    const { high, low, close } = ohlcv(candles);
+    return { plots: { wad: williamsAccumDist(high, low, close) } };
+  },
+};
+
+const statStudy = (opts: {
+  id: string; name: string; aliases: string[]; description: string; length: number; plot: string;
+  title: string; precision: number | null; levels?: NativeStudyDef["levels"];
+  fn: (s: number[], len: number) => number[];
+}): NativeStudyDef => ({
+  id: opts.id,
+  name: opts.name,
+  aliases: opts.aliases,
+  category: "statistics",
+  overlay: false,
+  description: opts.description,
+  inputs: [int("length", "Length", opts.length, 2), sourceInput],
+  plots: [{ id: opts.plot, title: opts.title, style: "line", color: ACCENT, width: 2 }],
+  ...(opts.levels ? { levels: opts.levels } : {}),
+  precision: opts.precision,
+  warmup: (p) => num(p, "length", opts.length) + 1,
+  compute: ({ candles, params, sources }) =>
+    ({ plots: { [opts.plot]: opts.fn(src(candles, params, sources), num(params, "length", opts.length)) } }),
+});
+
+export const kurtosisStudy = statStudy({
+  id: "kurtosis", name: "Rolling Kurtosis", aliases: ["kurtosis", "excess kurtosis", "KURT"],
+  description: "Excess kurtosis of recent values: above 0 means fatter tails (more extreme moves) than normal.",
+  length: 30, plot: "kurtosis", title: "Kurtosis", precision: 3, levels: [zeroLevel],
+  fn: (s, len) => rollingKurtosis(s, Math.max(4, len)),
+});
+
+export const skewnessStudy = statStudy({
+  id: "skewness", name: "Rolling Skewness", aliases: ["skew", "skewness"],
+  description: "Asymmetry of recent values: positive when the long tail is on the upside.",
+  length: 30, plot: "skew", title: "Skewness", precision: 3, levels: [zeroLevel],
+  fn: (s, len) => rollingSkew(s, Math.max(3, len)),
+});
+
+export const meanDeviationStudy = statStudy({
+  id: "mean_deviation", name: "Mean Absolute Deviation", aliases: ["MAD", "mean deviation", "average deviation", "AVGDEV"],
+  description: "Average distance of recent values from their mean — a robust cousin of standard deviation.",
+  length: 20, plot: "mad", title: "MAD", precision: null,
+  fn: (s, len) => meanDeviation(s, len),
+});
+
+export const rollingPercentileStudy: NativeStudyDef = {
+  id: "rolling_percentile",
+  name: "Rolling Percentile",
+  aliases: ["percentile nearest rank", "rolling quantile", "quantile", "percentile line"],
+  category: "statistics",
+  overlay: true,
+  description: "The value below which the chosen percent of the last N closes fall (nearest rank).",
+  inputs: [
+    int("length", "Length", 100, 1), dec("percentile", "Percentile", 50, 0, 100, 1), sourceInput,
+  ],
+  plots: [{ id: "value", title: "Percentile", style: "line", color: VIOLET, width: 2 }],
+  precision: null,
+  warmup: (p) => num(p, "length", 100) + 1,
+  compute: ({ candles, params, sources }) => ({
+    plots: {
+      value: percentileNearestRank(src(candles, params, sources), num(params, "length", 100), num(params, "percentile", 50)),
+    },
+  }),
+};
+
+const ratioStudy = (kind: "sharpe" | "sortino"): NativeStudyDef => ({
+  id: kind === "sharpe" ? "sharpe_ratio" : "sortino_ratio",
+  name: kind === "sharpe" ? "Rolling Sharpe Ratio" : "Rolling Sortino Ratio",
+  aliases: kind === "sharpe" ? ["sharpe", "Sharpe ratio"] : ["sortino", "Sortino ratio"],
+  category: "statistics",
+  overlay: false,
+  description: kind === "sharpe"
+    ? "Average return over its volatility for the last N bars, annualised; risk-free rate 0."
+    : "Average return over its downside volatility for the last N bars, annualised; target 0.",
+  inputs: [int("length", "Length", 20, 2), int("annualFactor", "Periods per year", 365, 1, 1_000_000), sourceInput],
+  plots: [{ id: kind, title: kind === "sharpe" ? "Sharpe" : "Sortino", style: "line", color: ACCENT, width: 2 }],
+  levels: [zeroLevel],
+  precision: 2,
+  warmup: (p) => num(p, "length", 20) + 2,
+  compute: ({ candles, params, sources }) => {
+    const s = src(candles, params, sources);
+    const len = num(params, "length", 20);
+    const k = num(params, "annualFactor", 365);
+    return { plots: { [kind]: kind === "sharpe" ? rollingSharpe(s, len, k) : rollingSortino(s, len, k) } };
+  },
+});
+
+export const sharpeStudy = ratioStudy("sharpe");
+export const sortinoStudy = ratioStudy("sortino");
+
+export const butterworthStudy = lineMa({
+  id: "butterworth", name: "Ehlers Butterworth Filter", aliases: ["Butterworth", "Butterworth filter", "SWAK butterworth"],
+  description: "Ehlers' two-pole Butterworth low-pass: a very smooth line with a sharp cut-off.",
+  length: 20, color: VIOLET,
+  warmup: (p) => num(p, "length", 20) * 10 + 10,
+  fn: (s, p) => butterworthFilter(s, Math.max(3, num(p, "length", 20))),
+});
+
+export const gaussianStudy = lineMa({
+  id: "gaussian_filter", name: "Ehlers Gaussian Filter", aliases: ["Gaussian", "Gaussian filter", "SWAK gaussian"],
+  description: "Ehlers' two-pole Gaussian low-pass: smooth, with less lag than an SMA of the same length.",
+  length: 20, color: AMBER,
+  warmup: (p) => num(p, "length", 20) * 10 + 10,
+  fn: (s, p) => gaussianFilter(s, Math.max(3, num(p, "length", 20))),
+});
+
+export const bandPassStudy: NativeStudyDef = {
+  id: "bandpass",
+  name: "Ehlers Band-Pass Filter",
+  aliases: ["band pass", "bandpass", "SWAK band-pass"],
+  category: "cycles",
+  overlay: false,
+  description: "Keeps only the cycle near the chosen period, so its swings show that cycle's turns.",
+  inputs: [int("length", "Period", 20, 3), dec("bandwidth", "Bandwidth", 0.1, 0.01, 1, 0.01), sourceInput],
+  plots: [{ id: "bp", title: "Band-pass", style: "line", color: ACCENT, width: 2 }],
+  levels: [zeroLevel],
+  precision: null,
+  // A resonant filter with a pole near the unit circle: a window start rings
+  // for hundreds of bars before it settles on the full-history values.
+  unbounded: true,
+  warmup: () => 0,
+  compute: ({ candles, params, sources }) => ({
+    plots: { bp: bandPassFilter(src(candles, params, sources), num(params, "length", 20), num(params, "bandwidth", 0.1)) },
+  }),
+};
+
 export const TA07_STUDIES: readonly NativeStudyDef[] = [
   // batch 1 — moving averages, adaptive filters, bands, Hilbert cycle studies
   t3Study, trimaStudy, zlemaStudy, vidyaStudy, framaStudy, mamaStudy, superSmootherStudy,
@@ -621,4 +830,8 @@ export const TA07_STUDIES: readonly NativeStudyDef[] = [
   kdjStudy, stcStudy, squeezeMomentumStudy, waveTrendStudy, acceleratorStudy, imiStudy, forecastOscStudy,
   psychologicalLineStudy, qstickStudy, efficiencyRatioStudy, vhfStudy, centerOfGravityStudy,
   derivativeOscStudy, macdVStudy, premierStochStudy,
+  // batch 3 — volatility, volume, statistics, Ehlers filters
+  chaikinVolatilityStudy, rogersSatchellStudy, marketFacilitationStudy, williamsAdStudy, kurtosisStudy,
+  skewnessStudy, meanDeviationStudy, rollingPercentileStudy, sharpeStudy, sortinoStudy, butterworthStudy,
+  gaussianStudy, bandPassStudy,
 ];
