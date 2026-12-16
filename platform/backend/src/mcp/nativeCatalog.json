@@ -1784,7 +1784,7 @@
     ],
     "category": "statistics",
     "overlay": false,
-    "description": "Average return over its volatility for the last N bars, annualised; risk-free rate 0."
+    "description": "Average return over its volatility for the last N bars, annualised for the chart's timeframe; risk-free rate 0."
   },
   {
     "id": "sortino_ratio",
@@ -1795,7 +1795,7 @@
     ],
     "category": "statistics",
     "overlay": false,
-    "description": "Average return over its downside volatility for the last N bars, annualised; target 0."
+    "description": "Average return over its downside volatility for the last N bars, annualised for the chart's timeframe; target 0."
   },
   {
     "id": "butterworth",
