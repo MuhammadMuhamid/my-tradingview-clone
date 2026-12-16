@@ -67,6 +67,9 @@ test("JOURNEYS-A: a Standard account is offered Research (its own Optimize), not
   assert.ok(row("/research"), "Research is missing from a Standard account's menu");
   assert.equal(row("/stress"), null);
   assert.equal(row("/optimizers"), null);
+  // Its /research is the Optimize view with its searches: no second and third row to it.
+  assert.equal(row("/research?tab=optimize"), null);
+  assert.equal(row("/research?tab=results"), null);
   assert.equal(ADMIN_ONLY_HREFS.has("/research"), false);
 });
 
@@ -98,7 +101,8 @@ test("JOURNEYS-C: /stress, which has no tabs of its own, keeps the Research stri
   account("admin");
   render(<AppRoute path="/stress"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), ["/research", "/stress", "/optimizers"]);
+  // UX-03: the page's own four names (Backtest · Optimize · Stress · Results).
+  assert.deepEqual(tabHrefs(), ["/research", "/research?tab=optimize", "/stress", "/research?tab=results"]);
 });
 
 // ── The product menu's nested rows (B11) ────────────────────────────────────
@@ -110,7 +114,7 @@ test("the menu indents a section tab under its destination", async () => {
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
   const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
-  for (const nested of ["/journal", "/bot", "/packages", "/stress", "/optimizers"]) {
+  for (const nested of ["/journal", "/bot", "/packages", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
     assert.equal(row(nested)?.getAttribute("data-nested"), "true", `${nested} is not marked nested`);
     assert.match(row(nested)?.className ?? "", /\bpl-5\b/, `${nested} is drawn flush`);
   }

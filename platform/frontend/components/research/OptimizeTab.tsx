@@ -306,7 +306,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     if (r.costs.slippageTicks != null) setSlippageTicks(r.costs.slippageTicks);
     setFilledFrom(`Filled from the recipe "${r.label}": ${sym ? displayTicker(sym) : "market unchanged"}`
       + `${tf ? ` ${tf}` : ""}, its dates and its costs. The settings to try are still yours, and the `
-      + "in-sample / later split is this form's own, shown below.");
+      + "split into a first part (ranked on) and a later part (the check) is this form's own, shown below.");
   };
 
   const cancel = async () => {
@@ -395,11 +395,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           <div className="flex flex-wrap items-end gap-3">
             <Field label={`Most settings to test (1–${MAX_SETTINGS})`}>
               <TextInput type="number" aria-label="Most settings to test" min={1} max={MAX_SETTINGS} value={budget}
+                data-help="The search stops after this many combinations. Trying more also makes the top result more likely to be luck."
                 onChange={(e) => setBudget(Math.round(Number(e.target.value)))} className="w-32" />
             </Field>
-            <Field label="Rank by (in-sample part)">
+            <Field label="Rank by (first part)">
               <Select aria-label="Rank by" value={metric} onChange={(e) => setMetric(e.target.value as OptimizationMetric)}
-                data-help="What decides the order of the results. Only the first part of the period is used; the rest is kept to check the result.">
+                data-help="What decides the order of the results. Only the first part of your dates is used (the in-sample part); the later part is kept to check the result.">
                 {(Object.keys(METRIC_LABEL) as OptimizationMetric[]).map((k) => <option key={k} value={k}>{METRIC_LABEL[k]}</option>)}
               </Select>
             </Field>
@@ -408,8 +409,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           <p data-optimize-defaults className="text-sm text-ink-muted">
             Using defaults: {capital.toLocaleString("en-US")} {quote} starting balance · fixed{" "}
             {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} {quote} per trade ·
-            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} in-sample
-            trades are not scored{ddLimit.trim() !== "" ? `, nor any with an in-sample worst drop above ${ddLimit} %` : ""}.{" "}
+            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} trades in the
+            first part are not scored{ddLimit.trim() !== "" ? `, nor any whose worst drop there is above ${ddLimit} %` : ""}.{" "}
             {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
             <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
               onClick={() => setChanging((c) => !c)}>{changing ? "Done" : "Change"}</button>
@@ -432,14 +433,17 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
               </div>
               <Field label="Slippage, ticks">
-                <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))} />
+                <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))}
+                  data-help="Each fill is assumed this many price ticks worse than the signal price, to allow for a moving market." />
               </Field>
-              <Field label="Fewest in-sample trades to score">
-                <TextInput type="number" value={minTrades} onChange={(e) => setMinTrades(Math.round(Number(e.target.value)))} />
+              <Field label="Fewest trades to score">
+                <TextInput type="number" value={minTrades} onChange={(e) => setMinTrades(Math.round(Number(e.target.value)))}
+                  data-help="A setting with fewer trades than this in the first part (in-sample) is listed but not ranked: too few trades say little." />
               </Field>
               <Field label="Worst-drop limit, % (empty = none)">
                 <TextInput type="number" aria-label="Worst-drop limit" min={0} max={100} step={0.5} value={ddLimit}
-                  placeholder="none" onChange={(e) => setDdLimit(e.target.value)} />
+                  placeholder="none" onChange={(e) => setDdLimit(e.target.value)}
+                  data-help="A setting whose worst fall from a high point in the first part is bigger than this is not ranked." />
               </Field>
             </div>
           )}
@@ -466,7 +470,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                   up to {preview.feedBarsPerRun.toLocaleString("en-US")} per setting.
                 </p>
                 <p className="mt-1 text-ink-muted">
-                  {preview.objectiveText} Planned in-sample dates are {fmtDate(startMs)} → {fmtDate(splitMs)}.
+                  {preview.objectiveText} First part (ranked on): {fmtDate(startMs)} → {fmtDate(splitMs)}.
                 </p>
               </>
             )}
@@ -540,8 +544,10 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
               <tr className="text-xs text-ink-muted">
                 <th className="px-2 py-1" />
                 <th className="px-2 py-1" />
-                <th colSpan={4} className="border-b border-border px-2 py-1 text-left font-medium">In-sample (used to rank)</th>
-                <th colSpan={2} className="border-b border-l border-border px-2 py-1 text-left font-medium">Out-of-sample (validation)</th>
+                <th colSpan={4} className="border-b border-border px-2 py-1 text-left font-medium"
+                  data-help="In-sample: the first part of your dates. Settings are ranked on it alone.">First part · ranked on</th>
+                <th colSpan={2} className="border-b border-l border-border px-2 py-1 text-left font-medium"
+                  data-help="Out-of-sample: the later dates the ranking never looked at. A setting that only did well in the first part was probably lucky.">Later part · the check</th>
                 <th className="px-2 py-1" />
               </tr>
               <tr className="border-b border-border text-left text-xs text-ink-muted">
@@ -588,15 +594,16 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
             </tbody>
           </table>
         </div>
-        {holdout && <p data-optimize-holdout className="text-sm text-ink">
-          Final holdout for rank 1 · {pct(holdout.netPct)} · {holdout.trades ?? "—"} trades
+        {holdout && <p data-optimize-holdout className="text-sm text-ink"
+          data-help="The holdout: the last part of your dates, kept out of the search and scored once, for rank 1 only.">
+          Final check for rank 1 · {pct(holdout.netPct)} · {holdout.trades ?? "—"} trades
         </p>}
         {dataset?.warning && <Notice tone="warn"><span data-optimize-dataset-warning>{dataset.warning}</span></Notice>}
         {engine?.warning && <Notice tone="warn">{engine.warning}</Notice>}
         {applied?.covered && <p className="text-xs text-ink-faint">
           Covered {fmtDate(applied.covered.startMs)} → {fmtDate(applied.covered.endMs)}
-          {applied.split && ` · in-sample to ${fmtDate(applied.split.inSample.endMs)}`
-            + ` · final holdout from ${fmtDate(applied.split.holdout.startMs)}`}.
+          {applied.split && ` · first part to ${fmtDate(applied.split.inSample.endMs)}`
+            + ` · final check from ${fmtDate(applied.split.holdout.startMs)}`}.
         </p>}
         {inputs && (
           <p data-optimize-inputs className="text-xs text-ink-faint">
@@ -680,7 +687,7 @@ export function RecipeSection({ strategyKey, onUse }: {
   const dateText = (r: ResearchRecipe) => {
     const s = r.dates.start ? fmtDate(r.dates.start) : "?";
     const e = !r.dates.end || r.dates.end === "now" ? "today" : fmtDate(r.dates.end);
-    return `${s} → ${e}${r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is out-of-sample` : ""}`;
+    return `${s} → ${e}${r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is kept for the check (out-of-sample)` : ""}`;
   };
 
   return (

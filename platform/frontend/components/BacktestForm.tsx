@@ -193,6 +193,7 @@ export function BacktestForm({
           </Field>
           <Field label="Initial capital">
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
+              data-help="The simulated account balance the run starts with."
               onChange={(e) => setCapital(num(e.target.value))} />
           </Field>
           {/* The note sits beside the label, not in it: it is the field's description, not its name. */}
@@ -211,10 +212,12 @@ export function BacktestForm({
           <Field label="Slippage (ticks)">
             <TextInput type="number" min={0} max={RUN_LIMITS.maxSlippageTicks} step={1}
               value={Number.isFinite(slippageTicks) ? slippageTicks : ""}
+              data-help="Each fill is assumed this many price ticks worse than the signal price, to allow for a moving market."
               onChange={(e) => setSlippageTicks(num(e.target.value))} />
           </Field>
           <Field label="Validation window" help="The last part of the range, scored on its own.">
-            <Select value={String(validation)} onChange={(e) => setValidation(Number(e.target.value))}>
+            <Select value={String(validation)} onChange={(e) => setValidation(Number(e.target.value))}
+              data-help="Also called the holdout: the last part of your dates, scored on its own as well. It is a fair check only if you did not tune the settings on it.">
               {!VALIDATION_FRACTIONS.some((f) => f === validation) && (
                 <option value={String(validation)}>Last {Math.round(validation * 100)}%</option>
               )}

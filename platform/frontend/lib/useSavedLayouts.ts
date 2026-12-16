@@ -32,6 +32,9 @@ export const LAYOUT_CHANGED_ELSEWHERE: FailureCopy = {
     + "The saved version is now on the chart; make your change again if you still want it.",
 };
 
+/** Said after "Keep mine": the person's workspace was written over the other copy. */
+export const LAYOUT_KEPT_MINE = "Kept your version of this layout and saved it over the other change.";
+
 /** JSON.stringify with recursively sorted keys — server JSONB reorders keys. */
 function stableStringify(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;
@@ -41,6 +44,12 @@ function stableStringify(v: unknown): string {
       .join(",")}}`;
   }
   return JSON.stringify(v);
+}
+
+/** What a saved layout puts on the chart: everything but its name and bookkeeping. */
+function workspaceOf(l: Layout): string {
+  const { id: _i, name: _n, updatedAt: _u, revision: _r, ...state } = l;
+  return stableStringify(state);
 }
 
 export interface SavedLayoutsInput {
@@ -150,6 +159,11 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
    * (carrying the old workspace) is dropped instead of written over it.
    */
   const held = useRef(new Map<string, string>());
+  /** The workspace as it is now, for a save started from a conflict answer rather than a render. */
+  const workspaceRef = useRef(workspaceState);
+  workspaceRef.current = workspaceState;
+  /** A conflict is being answered: autosave waits, and a second conflict does not open a second question. */
+  const resolving = useRef(false);
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const generation = useRef(0);
   const layoutsRef = useRef(layouts);
@@ -178,18 +192,62 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
   /*
    * MCP-03 review F1: the save named a revision that is no longer current —
    * another tab or a connected application saved this layout since. Re-read,
-   * put the saved version on the chart (so autosave cannot write the stale
-   * copy straight back over it), and say so plainly.
+   * and never write the stale copy over the other change without asking.
+   *
+   * UX-03 (recheck N2): it used to put the saved copy on the chart at once,
+   * which threw away every unsaved change in the workspace — with autosave off,
+   * everything since the last Ctrl+S — even when the other change was only a
+   * rename. Now:
+   *   - the other side changed nothing the chart shows (a rename): keep the
+   *     person's workspace, adopt the new revision, save it. Nothing to ask.
+   *   - it did: ask. "Keep mine" saves the workspace over it; "Load saved"
+   *     (and Escape) puts the saved copy on the chart, as before.
    */
-  const reloadAfterConflict = useCallback(async (id: string) => {
-    let all: Layout[] | null = null;
-    try { all = await layoutStore.listLayouts(); } catch { /* offline: keep what is shown */ }
-    if (all) setLayouts(all);
-    const fresh = all?.find((l) => l.id === id);
+  const reloadAfterConflict = useCallback(async (id: string): Promise<void> => {
+    if (resolving.current) return;
+    resolving.current = true;
+    // Saves queued before this answer carry a revision that is now refused.
     generation.current += 1;
-    if (fresh) { holdRevision(fresh); applyLayout(fresh, "restore"); }
-    onError(LAYOUT_CHANGED_ELSEWHERE);
-  }, [applyLayout, onError, holdRevision]);
+    const known = layoutsRef.current.find((l) => l.id === id) ?? null;
+    let fresh: Layout | undefined;
+    let asked = false;
+    let keepMine = false;
+    try {
+      let all: Layout[] | null = null;
+      try { all = await layoutStore.listLayouts(); } catch { /* offline: keep what is shown */ }
+      if (all) setLayouts(all);
+      fresh = all?.find((l) => l.id === id);
+      if (!fresh) { onError(LAYOUT_CHANGED_ELSEWHERE); return; }
+      const onlyRenamed = known !== null && workspaceOf(known) === workspaceOf(fresh);
+      if (onlyRenamed) keepMine = true;
+      else {
+        asked = true;
+        keepMine = await ask.confirm({
+          title: "This layout changed elsewhere",
+          body: "Another tab or a connected application saved this layout after this page read it. "
+            + "Keep mine saves what is on your chart over that change. Load saved puts the saved version "
+            + "on the chart instead, and your unsaved changes are lost.",
+          confirmLabel: "Keep mine",
+          cancelLabel: "Load saved",
+        });
+      }
+      holdRevision(fresh);
+      if (!keepMine) { applyLayout(fresh, "restore"); onError(LAYOUT_CHANGED_ELSEWHERE); return; }
+    } finally {
+      resolving.current = false;
+    }
+    try {
+      const saved = await chained(id, (base) => layoutStore.saveLayout(id, workspaceRef.current, base));
+      if (!saved) return;
+      adopt(saved);
+      await refreshLayouts();
+      setAutosaveError(null);
+      if (asked) onToast(LAYOUT_KEPT_MINE);
+    } catch (e) {
+      if (isStaleRevision(e)) { await reloadAfterConflict(id); return; }
+      onError(describeAction(e, "save the layout"));
+    }
+  }, [applyLayout, onError, onToast, holdRevision, ask, chained, adopt, refreshLayouts]);
 
   // Mount: import any pre-database layouts, sync deployment layouts, list them,
   // and restore the one the user left open.
@@ -224,6 +282,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
     if (!autosave || !currentLayoutId || !dirty) return;
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     autosaveTimer.current = setTimeout(() => {
+      if (resolving.current) return; // the person is answering a conflict; their answer saves
       // Autosave is the one place a failure should not interrupt: the user did
       // not ask for this write and is mid-work. It is still SAID, in the
       // layout menu's own state, rather than discarded.

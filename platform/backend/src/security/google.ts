@@ -18,6 +18,12 @@
  * expiry and `email_verified` are still checked, because they are claims
  * about WHO, not about transport.
  *
+ * UX-03 (X-18): a `nonce` rides along as defence in depth. It is sealed in the
+ * same cookie as `state`, sent to Google, and must come back inside the ID
+ * token, so an ID token minted for another sign-in attempt is refused even if
+ * PKCE and `state` were somehow satisfied. The signature is still not checked
+ * against Google's keys, for the §3.1.3.7 reason above.
+ *
  * Nothing here holds a Google access token past the callback: the platform
  * needs to know who signed in, not to act on their Google account.
  */
@@ -33,6 +39,8 @@ const ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 export interface OAuthState {
   state: string;
   verifier: string;
+  /** Sent to Google and required back in the ID token (OIDC `nonce`). */
+  nonce: string;
   /** Where to land afterwards — a path on this site, never a URL. */
   next: string;
   /** Set when a signed-in user is LINKING a provider, rather than signing in. */
@@ -62,6 +70,7 @@ export function newOAuthState(
   return {
     state: b64url(randomBytes(24)),
     verifier: b64url(randomBytes(48)),
+    nonce: b64url(randomBytes(24)),
     next: safeNext(next),
     linkUserId: link?.userId ?? null,
     linkVersion: link?.version ?? null,
@@ -83,7 +92,10 @@ export function openState(sealed: string | null, secret: string, now = Date.now(
   if (!safeEqual(mac, expected)) return null;
   try {
     const s = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as OAuthState;
-    if (typeof s.state !== "string" || typeof s.verifier !== "string" || !(s.exp > now)) return null;
+    // A state sealed before the nonce existed (at most ten minutes old) is
+    // refused like an expired one: the person is asked to try again.
+    if (typeof s.state !== "string" || typeof s.verifier !== "string" || typeof s.nonce !== "string"
+      || !(s.exp > now)) return null;
     const linkUserId = typeof s.linkUserId === "string" ? s.linkUserId : null;
     const linkVersion = Number.isInteger(s.linkVersion) ? s.linkVersion : null;
     // A link state must say which session it belongs to (states sealed before
@@ -121,6 +133,7 @@ export function authorizeUrl(opts: {
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", "openid email profile");
   url.searchParams.set("state", opts.state.state);
+  url.searchParams.set("nonce", opts.state.nonce);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("prompt", "select_account");
@@ -138,7 +151,7 @@ export class GoogleSignInError extends Error {}
 
 /** Exchange the code, and read who signed in. */
 export async function exchangeCode(opts: {
-  code: string; verifier: string; clientId: string; clientSecret: string; redirectUri: string;
+  code: string; verifier: string; nonce: string; clientId: string; clientSecret: string; redirectUri: string;
   fetchImpl?: typeof fetch; now?: number;
 }): Promise<GoogleIdentity> {
   const doFetch = opts.fetchImpl ?? fetch;
@@ -158,11 +171,11 @@ export async function exchangeCode(opts: {
   if (!res.ok) throw new GoogleSignInError(`Google refused the sign-in (${res.status})`);
   const body = await res.json() as { id_token?: unknown };
   if (typeof body.id_token !== "string") throw new GoogleSignInError("Google sent no identity");
-  return readIdToken(body.id_token, opts.clientId, opts.now ?? Date.now());
+  return readIdToken(body.id_token, opts.clientId, opts.now ?? Date.now(), opts.nonce);
 }
 
 /** The ID token's claims, checked. Exported for tests. */
-export function readIdToken(idToken: string, clientId: string, now: number): GoogleIdentity {
+export function readIdToken(idToken: string, clientId: string, now: number, nonce?: string): GoogleIdentity {
   const parts = idToken.split(".");
   if (parts.length !== 3) throw new GoogleSignInError("malformed identity token");
   let claims: Record<string, unknown>;
@@ -179,6 +192,9 @@ export function readIdToken(idToken: string, clientId: string, now: number): Goo
     throw new GoogleSignInError("identity token has expired");
   }
   if (typeof claims.sub !== "string" || !claims.sub) throw new GoogleSignInError("identity token has no subject");
+  if (nonce !== undefined && (typeof claims.nonce !== "string" || !safeEqual(claims.nonce, nonce))) {
+    throw new GoogleSignInError("identity token was not issued for this sign-in");
+  }
   if (typeof claims.email !== "string" || claims.email_verified !== true) {
     throw new GoogleSignInError("Google has not verified this account's email address");
   }

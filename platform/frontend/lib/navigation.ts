@@ -29,6 +29,12 @@ export interface NavLink {
    * not from what its name suggests — re-read the page before changing one.
    */
   help?: string;
+  /**
+   * Older addresses that render this same place. `/optimizers` is kept for its
+   * bookmarks (RES-01) but is the Research page's Results; a tab marked with
+   * it is the current one there, instead of the strip naming a sixth place.
+   */
+  aliases?: readonly string[];
 }
 
 /**
@@ -68,10 +74,19 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
     { href: "/bot", label: "Bot", help: "The Execution Bot, which places orders on the exchange: what it is doing, its limits, and how to halt it." },
     { href: "/packages", label: "Packages", help: "Bookkeeping for members in fixed-term cohorts: the money you record in and out. No trades are placed for members." },
   ],
+  /*
+   * UX-03: the same four names, in the same order, as the Research page's own
+   * tabs (`components/research/ResearchTabs`). The header used to say "Quick
+   * backtest · Stress analysis · Optimizer results" on /stress and on every
+   * /research/<id>, beside a page that said "Backtest · Optimize · Stress ·
+   * Results" — two vocabularies for one place, and no way to reach Optimize.
+   */
   "/research": [
-    { href: "/research", label: "Quick backtest", help: "Run one strategy over one market and period, and inspect every trade it took." },
-    { href: "/stress", label: "Stress analysis", help: "Run a strategy through the periods when the market behaved worst." },
-    { href: "/optimizers", label: "Optimizer results", help: "Read-only rankings of settings found by optimizer runs, beside the out-of-sample check for each." },
+    { href: "/research", label: "Backtest", help: "Test one set of settings on past prices, including fees, and see every trade it took." },
+    { href: "/research?tab=optimize", label: "Optimize", help: "Try many settings and rank them. The top one is partly luck, because many were compared." },
+    { href: "/stress", label: "Stress", help: "Run a strategy through the market's worst periods, picked with hindsight. It shows fragility, not expected results." },
+    { href: "/research?tab=results", label: "Results", aliases: ["/optimizers"],
+      help: "Everything you have run: settings searches, backtests and the research recipes' rankings, each beside its check on data the search never saw." },
   ],
 };
 
@@ -96,14 +111,28 @@ export function allNavLinks(): NavLink[] {
   return out;
 }
 
+/** `href` without its `?query`: the path a link lands on. */
+const pathOf = (href: string): string => href.split("?")[0];
+const under = (path: string, base: string): boolean => path === base || path.startsWith(`${base}/`);
+
 /** The primary destination a path belongs to, or null (login, not-found). */
 export function primaryFor(path: string): NavLink | null {
   for (const primary of PRIMARY_LINKS) {
     const tabs = SECTION_TABS[primary.href] ?? [];
-    const hrefs = [primary.href, ...tabs.map((t) => t.href)];
-    if (hrefs.some((h) => path === h || path.startsWith(`${h}/`))) return primary;
+    const hrefs = [primary.href, ...tabs.flatMap((t) => [pathOf(t.href), ...(t.aliases ?? [])])];
+    if (hrefs.some((h) => under(path, h))) return primary;
   }
   return null;
+}
+
+/**
+ * Whether a section tab is the page at `path` (a pathname, no query). A tab
+ * that names a page's `?tab=` is never current from the pathname alone; the
+ * strip is not drawn on that page anyway (see `PAGES_WITH_OWN_TABS`).
+ */
+export function isTabCurrent(tab: NavLink, path: string): boolean {
+  if (tab.aliases?.some((a) => under(path, a))) return true;
+  return !tab.href.includes("?") && under(path, tab.href);
 }
 
 /**
@@ -114,12 +143,17 @@ export function primaryFor(path: string): NavLink | null {
  * Optimize · Stress · Results": two strips naming the same places. The page's
  * tabs are the complete set, so on that page they are the only strip. /stress
  * and /optimizers have no tabs of their own and keep the header strip.
+ *
+ * UX-03: a single backtest (/research/<id>) showed the strip too, with
+ * "Quick backtest" lit because `/research/<id>` starts with `/research/`. That
+ * page is one result, not a task, and has its own "← Backtests" link; the
+ * strip there was a second way back that named a different place.
  */
-const PAGES_WITH_OWN_TABS: ReadonlySet<string> = new Set(["/research"]);
+const PAGES_WITH_OWN_TABS: readonly string[] = ["/research"];
 
 /** The tab strip a path should show, or null when its destination has none. */
 export function sectionTabsFor(path: string): readonly NavLink[] | null {
-  if (PAGES_WITH_OWN_TABS.has(path)) return null;
+  if (PAGES_WITH_OWN_TABS.some((p) => under(path, p))) return null;
   const primary = primaryFor(path);
   if (!primary) return null;
   return SECTION_TABS[primary.href] ?? null;
@@ -168,12 +202,15 @@ export const PRODUCT_NAME = "Trading Scene";
  */
 export const ADMIN_ONLY_HREFS: ReadonlySet<string> = new Set([
   "/trading", "/journal", "/bot", "/packages", "/stress", "/optimizers", "/operations",
+  // A Standard account's /research IS its Optimize view with its own searches
+  // listed under it; these two rows would be second and third links to it.
+  "/research?tab=optimize", "/research?tab=results",
 ]);
 /*
  * `/research` is NOT in that set (JOURNEYS-A). RES-01 gave an ordinary account
  * Research → Optimize (its own settings searches), but the rail still hid the
  * destination, so the page could only be reached by typing its address. Its
- * section tabs (`/stress`, `/optimizers`) stay the administrator's.
+ * other section tabs (Optimize, Stress, Results) stay the administrator's.
  */
 
 export const isAdminOnlyPath = (path: string): boolean =>

@@ -373,6 +373,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         onClick={() => props.onPanel((p) => (p === "watchlist" ? null : "watchlist"))}
         className={railBtn(props.panel === "watchlist")}
         data-tooltip="Watchlist"
+        data-help="Your lists of markets with their latest price and change. Click a row to show it on the focused chart."
         aria-label="Watchlist"
         aria-pressed={props.panel === "watchlist"}
       >
@@ -393,6 +394,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         disabled={props.replayBlocksLiveActions}
         className={railBtn(props.panel === "alerts")}
         data-tooltip={props.replayBlocksLiveActions ? "Exit Replay to manage live automation" : "Automations — running strategies and their order log"}
+        data-help="Strategies running on this market, what each did on its last bar, and their orders."
         aria-label={props.replayBlocksLiveActions ? "Exit Replay to manage live automation" : "Automations"}
         aria-pressed={props.panel === "alerts"}
       >
@@ -415,6 +417,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         onClick={() => props.onPanel((p) => (p === "objects" ? null : "objects"))}
         className={railBtn(props.panel === "objects")}
         data-tooltip="Object tree and Data window"
+        data-help="Every drawing and indicator on this chart, to select, hide or delete; and the values under the crosshair."
         aria-label="Object tree and Data window"
         aria-pressed={props.panel === "objects"}
       >
@@ -433,6 +436,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         onClick={() => props.onPanel((p) => (p === "indicators" ? null : "indicators"))}
         className={railBtn(props.panel === "indicators")}
         data-tooltip="Indicators"
+        data-help="The indicators on this chart: change their settings, hide or remove them, or add built-in ones."
         aria-label="Indicators"
         aria-pressed={props.panel === "indicators"}
       >
@@ -445,6 +449,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         onClick={() => props.onPanel((p) => (p === "ma" ? null : "ma"))}
         className={railBtn(props.panel === "ma")}
         data-tooltip="Moving averages, and every alert armed on this symbol"
+        data-help="Add moving-average lines quickly, and see the alerts waiting on this market."
         aria-label="Moving averages"
         aria-pressed={props.panel === "ma"}
       >
@@ -457,6 +462,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         onClick={() => props.onPanel((p) => (p === "correlation" ? null : "correlation"))}
         className={railBtn(props.panel === "correlation")}
         data-tooltip="Correlation — how the watchlist's instruments move together"
+        data-help="How closely the watchlist's markets have moved together: near 1 in step, near −1 opposite, near 0 unrelated."
         aria-label="Correlation"
         aria-pressed={props.panel === "correlation"}
       >

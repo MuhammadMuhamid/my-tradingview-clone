@@ -5,7 +5,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { fireEvent } from "@testing-library/react";
-import { advance, closeBrowser, compactSeries, resetBrowser, server, settle } from "./harness/env";
+import { advance, closeBrowser, compactSeries, FakeSocket, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
 import { CANONICAL, idFor } from "./harness/market";
 import { createWorkspace, WORKSPACE_STORAGE_KEY } from "@/lib/workspace";
@@ -78,4 +78,30 @@ test("this browser's own workspace wins, and a symbol the reader opens is saved 
   await advance(1700);
   assert.deepEqual(puts().map((c) => (c.body as { symbol: string }).symbol), [openSymbol()]);
   assert.notEqual(openSymbol(), before);
+});
+
+test("UX-03: with Binance refused here, a first session never asks for SOLUSDT on its way to the working market", async () => {
+  // DATA-06 saw the default's Binance request and socket fire on first paint,
+  // before the opening symbol arrived, and fail.
+  server.routes.set("GET /api/chart-state/symbol", () => ({ symbol: null }));
+  server.routes.set("GET /api/optimizer/runs/data-source", () => REFUSED);
+  await mountChart();
+  await settle(8);
+  assert.equal(openSymbol(), WORKING_FIRST_RUN_SYMBOL);
+  // Prices only: the watchlist seeded above legitimately asks for its own SOLUSDT quote.
+  const prices = server.calls.filter((c) => /candles|klines/i.test(c.path)
+    && /SOLUSDT|:BINANCE:spot:SOL:/.test(decodeURIComponent(c.path)));
+  assert.deepEqual(prices.map((c) => `${c.method} ${c.path}`), [], "the refused default's prices were still requested");
+  assert.ok(server.calls.some((c) => /candles/i.test(c.path) && /COINBASE/.test(decodeURIComponent(c.path))),
+    "the working market's prices were never asked for");
+  const sockets = FakeSocket.opened.map((s) => s.url).filter((u) => /solusdt@kline|kline.*solusdt/i.test(u));
+  assert.deepEqual(sockets, [], "a Binance socket was opened for the default");
+});
+
+test("UX-03: a returning browser draws its own workspace at once, without waiting on the opening reads", async () => {
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(createWorkspace({ symbol: "SOLUSDT", interval: "15m" })));
+  server.routes.set("GET /api/chart-state/symbol", () => new Promise(() => {}));
+  const chart = await mountChart();
+  await settle(4);
+  assert.equal(chart.container.querySelector("[data-opening-symbol]"), null, "a stored workspace waited for the server");
 });

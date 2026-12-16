@@ -345,7 +345,11 @@ test("the not-found page and the chart's product menu offer every destination th
   );
 
   const links = allNavLinks().map((l) => l.href);
-  for (const route of ["/chart", "/screener", "/alerts", "/optimizers", "/research",
+  // UX-03: /optimizers left this list on purpose. It is an alias of Research →
+  // Results (`/research?tab=results`), which the navigation offers instead; the
+  // route still renders for old bookmarks, and Results is current there.
+  assert.ok(fs.existsSync(path.join(ROOT, "app/optimizers/page.tsx")), "the /optimizers alias route was removed");
+  for (const route of ["/chart", "/screener", "/alerts", "/research?tab=results", "/research", "/research?tab=optimize", "/stress",
     "/trading", "/journal", "/bot", "/packages", "/operations", "/shariah", "/getting-started"]) {
     assert.ok(links.includes(route), `${route} is no longer reachable from navigation`);
   }

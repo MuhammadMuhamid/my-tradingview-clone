@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { giveLayout } from "./harness/register";
 import { AppRoute } from "./harness/routing";
-import { ChromeTooltip, HELP_DWELL_MS, InfoTip, TOOLTIP_NAME_DELAY_MS } from "@/components/ui";
+import { ChromeTooltip, HELP_DWELL_MS, InfoTip, LONG_PRESS_MS, TOOLTIP_NAME_DELAY_MS } from "@/components/ui";
 import { PageFrame, RAIL_LABELS_QUERY, RAIL_PREFERENCE_KEY, SESSION_CHECK_NOTICE } from "@/components/PageFrame";
 import { Nav } from "@/components/Nav";
 import { resetSessionForTests } from "@/lib/session";
@@ -181,6 +181,92 @@ test("only one ChromeTooltip listens, however many are mounted", async () => {
   fireEvent.pointerOver(screen.getByRole("button", { name: "Zoom" }));
   tick(TOOLTIP_NAME_DELAY_MS);
   assert.equal(document.querySelectorAll('[data-chrome-tooltip="true"]').length, 1);
+});
+
+// ── Touch: a long press is the hover a finger cannot do (UX-03) ─────────────
+
+function Pressable({ onPress }: { onPress: () => void }) {
+  return (
+    <div>
+      <ChromeTooltip />
+      <button type="button" aria-label="Halt" data-tooltip="Halt" data-help="Stops new orders. Open positions stay open."
+        onClick={onPress}>h</button>
+    </div>
+  );
+}
+
+async function mountPressable(): Promise<{ halt: HTMLElement; presses: () => number }> {
+  let n = 0;
+  render(<Pressable onPress={() => { n += 1; }} />);
+  await settle();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  return { halt: screen.getByRole("button", { name: "Halt" }), presses: () => n };
+}
+
+const touch = { pointerType: "touch", clientX: 40, clientY: 40 };
+
+test("touch: holding a control ~500 ms shows its name and explanation, and the lift does not press it", async () => {
+  const { halt, presses } = await mountPressable();
+  // A finger arrives with a pointerover; it must not start the hover timers that outlive the press.
+  fireEvent.pointerOver(halt, touch);
+  fireEvent.pointerDown(halt, touch);
+  tick(LONG_PRESS_MS - 10);
+  assertAbsent(bubble(), "nothing before the hold completes");
+  tick(10);
+  assert.equal(bubble()?.querySelector("div")?.textContent, "Halt", "the name");
+  assert.equal(helpText(), "Stops new orders. Open positions stay open.", "and the explanation, together");
+  assert.equal(halt.getAttribute("aria-describedby"), bubble()?.id);
+
+  fireEvent.pointerUp(halt, touch);
+  fireEvent.click(halt);
+  assert.equal(presses(), 0, "the lift after a long press pressed the control");
+  assert.ok(bubble(), "the bubble stays after the finger lifts");
+
+  // The next tap is an ordinary tap: it closes the bubble and presses the control.
+  fireEvent.pointerDown(halt, touch);
+  assertAbsent(bubble(), "a new press closes it");
+  fireEvent.pointerUp(halt, touch);
+  fireEvent.click(halt);
+  assert.equal(presses(), 1);
+});
+
+test("touch: a quick tap presses the control and shows nothing; a moving finger is a scroll", async () => {
+  const { halt, presses } = await mountPressable();
+  fireEvent.pointerDown(halt, touch);
+  tick(120);
+  fireEvent.pointerUp(halt, touch);
+  fireEvent.click(halt);
+  tick(LONG_PRESS_MS * 4);
+  assertAbsent(bubble(), "a tap is not a question");
+  assert.equal(presses(), 1);
+
+  fireEvent.pointerDown(halt, touch);
+  fireEvent.pointerMove(halt, { ...touch, clientY: 40 + 30 });
+  tick(LONG_PRESS_MS * 2);
+  assertAbsent(bubble(), "a finger that moved was scrolling");
+
+  // A mouse held down is a mouse press, not a question; it has hover for that.
+  fireEvent.pointerDown(halt, { pointerType: "mouse", clientX: 40, clientY: 40 });
+  tick(LONG_PRESS_MS * 2);
+  assertAbsent(bubble(), "a held mouse button showed the touch bubble");
+});
+
+test("touch: a control named only by aria-label is named in the bubble; one with its own hold is left alone", async () => {
+  render(<div>
+    <ChromeTooltip />
+    <button type="button" aria-label="Magnet" data-help="Snaps drawing points to a bar's open, high, low or close.">m</button>
+    <button type="button" aria-label="Trendline" data-hold-action="" data-help="Draws a line.">t</button>
+  </div>);
+  await settle();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Magnet" }), touch);
+  tick(LONG_PRESS_MS);
+  assert.equal(bubble()?.querySelector("div")?.textContent, "Magnet", "a finger never sees the rail's hover pill");
+  assert.match(helpText() ?? "", /Snaps drawing points/);
+
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Trendline" }), touch);
+  tick(LONG_PRESS_MS * 2);
+  assertAbsent(bubble(), "a control whose hold opens its own menu got the help bubble as well");
 });
 
 // ── InfoTip ─────────────────────────────────────────────────────────────────

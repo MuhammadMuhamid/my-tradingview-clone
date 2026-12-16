@@ -197,6 +197,8 @@ const todayISO = (): string => new Date().toISOString().slice(0, 10);
 const endOfTodayISO = (): string => `${todayISO()}T23:59:59.999Z`;
 
 const DEFAULT_SYMBOL = "SOLUSDT";
+/** Longest a first session waits for its opening symbol before drawing the default (UX-03). */
+const OPENING_SYMBOL_WAIT_MS = 6_000;
 const DEFAULT_INTERVAL: Interval = "15m";
 
 const NO_MARKERS: ChartMarker[] = [];
@@ -295,7 +297,16 @@ export default function TvWorkspace() {
       return;
     }
     let live = true;
+    /*
+     * UX-03: nothing on this page reads prices until the opening symbol is
+     * settled (see `symbolSettled` below), so a first session where Binance is
+     * refused no longer opens a SOLUSDT request and socket that can only fail.
+     * If the two reads hang, the built-in default is drawn after this long
+     * rather than an empty chart; a late answer still moves an untouched pane.
+     */
+    const giveUp = setTimeout(() => { if (live) setSymbolSettled(true); }, OPENING_SYMBOL_WAIT_MS);
     void openingSymbol({ saved: api.getChartSymbol, binanceReach: researchApi.marketDataSource }).then((next) => {
+      clearTimeout(giveUp);
       if (!live) return;
       // The opening symbol is not a choice the reader made, so it is not saved.
       savedSymbol.current = next ?? focusedPane(loaded).symbol;
@@ -306,7 +317,7 @@ export default function TvWorkspace() {
       }
       setSymbolSettled(true);
     });
-    return () => { live = false; };
+    return () => { live = false; clearTimeout(giveUp); };
   }, []);
   useEffect(() => {
     // Persisted only after the restore has landed, or the initial default
@@ -341,7 +352,8 @@ export default function TvWorkspace() {
   const activeHistory = useCandleHistory({ symbol, interval, bars },
     // IO-A2: loaded, not streamed, while a replay is running — the same rule
     // `useLivePrice` below has always followed. Replay outranks live absolutely.
-    { live: !replayActive });
+    // UX-03: and nothing at all before the opening symbol is known.
+    { live: !replayActive, enabled: symbolSettled });
   const candles = activeHistory.candles;
   const visibleCandles = useMemo(() => replayCandles(candles, replay), [candles, replay]);
   const replayLast = visibleCandles[visibleCandles.length - 1];
@@ -361,7 +373,7 @@ export default function TvWorkspace() {
    * store and no extra socket. Replay outranks it absolutely; before any live
    * frame the newest stored close is used and labelled as exactly that.
    */
-  const livePrice = useLivePrice(symbol, interval, { enabled: !replayActive });
+  const livePrice = useLivePrice(symbol, interval, { enabled: symbolSettled && !replayActive });
   /*
    * While a new window loads, `candles` deliberately still hold the PREVIOUS
    * instrument's bars so the chart does not blank between two symbols — and
@@ -3233,7 +3245,8 @@ export default function TvWorkspace() {
 
         {/* the panes */}
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <ChartWorkspace workspace={workspace} renderPane={renderPane} />
+          {symbolSettled ? <ChartWorkspace workspace={workspace} renderPane={renderPane} />
+            : <div role="status" data-opening-symbol="" className="flex flex-1 items-center justify-center text-sm text-ink-faint">Opening your chart…</div>}
           {sharedRangeRow && (
             <div ref={setRangeRowHost} data-shared-range-row="" className="flex min-h-[38px] shrink-0 flex-col" />
           )}

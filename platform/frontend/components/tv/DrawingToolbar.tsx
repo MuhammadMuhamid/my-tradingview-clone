@@ -724,9 +724,11 @@ export const GROUPS: GroupDef[] = [
  * be the first entry of the forecasting group, which is why that cell showed a
  * ruler where the reference shows a position.
  */
-export const SINGLES: { id: string; tool: DrawingTool; icon: string; label: string }[] = [
-  { id: "measure", tool: "ruler", icon: "ruler", label: "Measure" },
-  { id: "zoom-in", tool: "zoom", icon: "zoomIn", label: "Zoom in" },
+export const SINGLES: { id: string; tool: DrawingTool; icon: string; label: string; help: string }[] = [
+  { id: "measure", tool: "ruler", icon: "ruler", label: "Measure",
+    help: "Drag between two points to read the price change, percent, bars and time between them." },
+  { id: "zoom-in", tool: "zoom", icon: "zoomIn", label: "Zoom in",
+    help: "Drag a box over the bars you want to see larger." },
 ];
 
 
@@ -1617,6 +1619,8 @@ export function DrawingToolbar({
               }}
               onContextMenu={(e) => { e.preventDefault(); setFlyout(group.id); }}
               {...holdToOpen(group.id)}
+              /* Its own hold opens the flyout; the help bubble must not answer it too (UX-03). */
+              data-hold-action=""
               className={`${btn()} ${COARSE_CELL}`}
               /*
                * A tool button is a toggle, and until now the only thing that
@@ -1700,6 +1704,7 @@ export function DrawingToolbar({
             className={btn()}
             aria-pressed={tool === single.tool}
             aria-label={single.label}
+            data-help={single.help}
           >
             <Icon name={single.icon} />
           </button>
@@ -1715,7 +1720,8 @@ export function DrawingToolbar({
             ? onMagnetMode(magnetOn ? "off" : (magnetMode === "strong" ? "strong" : "weak"))
             : onMagnet(!magnet))}
           className={btn()} data-switch="" aria-pressed={magnetOn}
-          aria-label={magnetOn ? "Turn the magnet off" : "Turn the magnet on"}>
+          aria-label={magnetOn ? "Turn the magnet off" : "Turn the magnet on"}
+          data-help="Snaps drawing points to the nearest open, high, low or close of a bar.">
           <Icon name="magnet" />
         </button>
         {tip(magnetOn ? "Magnet on — anchors snap to OHLC" : "Magnet off")}
@@ -1740,7 +1746,8 @@ export function DrawingToolbar({
       <div className="group relative">
         <button onClick={() => onStayInDrawingMode(!stayInDrawingMode)}
           className={btn()} data-switch="" aria-pressed={stayInDrawingMode}
-          aria-label={stayInDrawingMode ? "Turn off keep drawing" : "Keep drawing"}>
+          aria-label={stayInDrawingMode ? "Turn off keep drawing" : "Keep drawing"}
+          data-help="Keeps the tool selected after each drawing, so you can draw several in a row.">
           <Icon name="stayInDrawingMode" />
         </button>
         {tip(stayInDrawingMode
@@ -1751,7 +1758,8 @@ export function DrawingToolbar({
       <div className="group relative">
         <button onClick={() => (onLockScope ? onLockScope("drawings") : onLocked(!locked))}
           className={btn()} data-switch="" aria-pressed={lockScope ? lockScope !== "none" : locked}
-          aria-label={locked ? "Unlock all drawings" : "Lock drawings and indicators"}>
+          aria-label={locked ? "Unlock all drawings" : "Lock drawings and indicators"}
+          data-help="Stops drawings from being moved or edited by accident. They stay visible.">
           <Icon name={(lockScope ? lockScope !== "none" : locked) ? "lock" : "unlock"} />
         </button>
         {tip(locked ? "Drawings locked" : "Lock drawings and indicators")}
@@ -1773,7 +1781,8 @@ export function DrawingToolbar({
       <div className="group relative">
         <button onClick={() => (onHideScope ? onHideScope("drawings") : onHidden(!hidden))}
           className={btn()} data-switch="" aria-pressed={hideScope ? hideScope !== "none" : hidden}
-          aria-label={hidden ? "Show all drawings" : "Hide all drawings"}>
+          aria-label={hidden ? "Show all drawings" : "Hide all drawings"}
+          data-help="Hides drawings from view without deleting them.">
           <Icon name={(hideScope ? hideScope !== "none" : hidden) ? "eyeOff" : "eye"} />
         </button>
         {tip(hidden ? "Drawings hidden" : "Hide all drawings")}
@@ -1808,6 +1817,7 @@ export function DrawingToolbar({
              ordinary ink — no red tint. */
           className={btn()}
           aria-label="Remove objects"
+          data-help="Deletes this chart's drawings. The menu beside it can remove indicators too."
         >
           <Icon name="trash" />
         </button>
