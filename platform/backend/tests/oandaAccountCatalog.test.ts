@@ -134,3 +134,34 @@ test("gold streams through the OANDA relay binding, on metals hours", () => {
   assert.equal(oandaSession("XAU_USD", sunday1730, true).open, false, "gold opens at 18:00 New York");
   assert.equal(oandaSession("XAU_USD", sunday1730 + 3_600_000, true).open, true);
 });
+
+test("a hung account read is aborted: the catalog answers with the built-in pairs within the timeout", async () => {
+  let signalSeen: AbortSignal | undefined;
+  const http: OandaHttp = { candles: async () => [], pricing: async () => [],
+    // Never answers and ignores its signal: the bound must hold anyway.
+    instruments: (signal) => { signalSeen = signal; return new Promise(() => {}); } };
+  const adapter = configuredOandaPracticeAdapter(oandaFxPracticeAdapter, http, Date.now, 200);
+  const started = Date.now();
+  const rows = await adapter.catalog.list();
+  assert.ok(Date.now() - started < 2_000, "search is not held by the account call");
+  assert.ok(signalSeen instanceof AbortSignal, "the account call gets a signal");
+  assert.equal(signalSeen!.aborted, true, "and it is aborted at the timeout");
+  assert.deepEqual(rows.map((row) => row.listing.providerSymbol).sort(), ["EUR_USD", "GBP_USD", "USD_JPY"]);
+});
+
+test("once rows are held, a refresh runs behind them: search never waits on it", async () => {
+  let now = 1_000_000;
+  let hang = false;
+  let reads = 0;
+  const http: OandaHttp = { candles: async () => [], pricing: async () => [],
+    instruments: () => { reads += 1; return hang ? new Promise(() => {}) : Promise.resolve(parseOandaAccountInstruments(ACCOUNT_LIST)); } };
+  const adapter = configuredOandaPracticeAdapter(oandaFxPracticeAdapter, http, () => now, 10_000);
+  assert.ok((await adapter.catalog.list()).some((row) => row.listing.providerSymbol === "XAU_USD"));
+  hang = true;
+  now += 6 * 3_600_000 + 1;
+  const started = Date.now();
+  const rows = await adapter.catalog.list();
+  assert.ok(Date.now() - started < 1_000, "the 6 h refresh does not block search");
+  assert.equal(reads, 2, "the refresh was started");
+  assert.ok(rows.some((row) => row.listing.providerSymbol === "XAU_USD"), "the held account rows are served meanwhile");
+});

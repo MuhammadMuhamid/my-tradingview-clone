@@ -374,12 +374,19 @@ export function oandaAccountRows(instruments: readonly OandaAccountInstrument[])
 /** How long one read of the account's instrument list is reused; a failed read is retried after a minute. */
 const ACCOUNT_LIST_TTL_MS = 6 * 3_600_000;
 const ACCOUNT_LIST_RETRY_MS = 60_000;
+/**
+ * The catalog (and so every search, crypto included) waits on the account read
+ * at most this long, and only while no account rows are held yet; a hung call
+ * is aborted and counts as a failed read.
+ */
+export const OANDA_ACCOUNT_LIST_TIMEOUT_MS = 5_000;
 
 export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapter,
   http: OandaHttp | null = (() => {
     const credentials = oandaPracticeCredentials();
     return credentials ? createOandaV20Http(credentials) : null;
-  })(), clock: () => number = Date.now): MarketDataProviderAdapter {
+  })(), clock: () => number = Date.now,
+  accountTimeoutMs: number = OANDA_ACCOUNT_LIST_TIMEOUT_MS): MarketDataProviderAdapter {
   if (adapter.id !== OANDA_PROVIDER_ID || !http) return adapter;
   // The stub's rows say "needs your connection"; with credentials configured
   // that is false. The rows say what the prices are instead; live/reconnecting
@@ -389,15 +396,25 @@ export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapte
     rows.map((row) => row.fx ? { ...row, fx: { ...row.fx, feed } } : row);
   // The account's own list, read once and reused (search reads the catalog
   // every few seconds). Until it answers, or if it fails, the built-in pairs stand.
+  // Once rows are held, a refresh runs behind them: search is never made to
+  // wait on it. The read is bounded (`accountTimeoutMs`) even if the HTTP
+  // client ignores its signal.
   let account: { rows: CanonicalInstrument[]; until: number } = { rows: [], until: 0 };
   let reading: Promise<void> | null = null;
+  const readAccount = (instruments: NonNullable<OandaHttp["instruments"]>): Promise<OandaAccountInstrument[]> => {
+    const signal = AbortSignal.timeout(accountTimeoutMs);
+    return new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      instruments.call(http, signal).then(resolve, reject);
+    });
+  };
   const accountRows = async (): Promise<CanonicalInstrument[]> => {
     if (http.instruments && clock() >= account.until) {
-      reading ??= http.instruments().then((list) => {
+      reading ??= readAccount(http.instruments).then((list) => {
         account = { rows: connected(oandaAccountRows(list)), until: clock() + ACCOUNT_LIST_TTL_MS };
       }, () => { account = { rows: account.rows, until: clock() + ACCOUNT_LIST_RETRY_MS }; })
         .finally(() => { reading = null; });
-      await reading;
+      if (account.rows.length === 0) await reading;
     }
     return account.rows;
   };
