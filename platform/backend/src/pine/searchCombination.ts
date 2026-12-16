@@ -171,7 +171,7 @@ export async function executePineCombination(
       priceBasis: market.kind === "fx"
         ? { execution: "mid ± half the bid/ask spread", valuation: "mid" }
         : { execution: "last", valuation: "last" },
-      sessionMode: market.kind === "equity" ? "us_equity_regular" : market.kind === "fx" ? "oanda_fx_week" : "continuous-24x7",
+      sessionMode: market.session.mode,
       adjustmentMode: market.kind === "equity" ? EQUITY_BACKTEST_ADJUSTMENT : "not_applicable",
       costs: {
         fee: pineFeeBasis(market.venueId, row.commissionPct, settings.commissionPct !== undefined, compiled.meta, applied),
