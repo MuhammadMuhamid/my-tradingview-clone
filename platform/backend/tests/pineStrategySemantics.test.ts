@@ -225,3 +225,97 @@ if bar_index == 4
   const { trades } = run(src, [FLAT, FLAT, FLAT, FLAT, FLAT, FLAT]);
   assert.deepEqual(trades.map((t) => [t.entryBar, t.exitBar]), [[1, 5]]);
 });
+
+// ── PINEFIX-01: the market's fill rules (RESBT-02 BrokerOptions) in the Pine emulator ──
+
+const T0 = Date.UTC(2024, 0, 1);
+const HOUR = 3_600_000;
+function runOn(src: string, rows: Ohlc[], opts: Partial<ConstructorParameters<typeof Broker>[0]>) {
+  const b = bars(rows);
+  const broker = new Broker({ initialCapital: 10_000, commissionPct: 0, slippageTicks: 0, tickSize: 0.01, qtyCash: 1_000, ...opts });
+  const out = new PineInterpreter(src).run({ bars: b, startIdx: 0, endIdx: b.length - 1, broker });
+  const trades = out.strategy!.closed.map((t) => ({
+    entryBar: t.entryBar, exitBar: t.exitBar, entry: Number(t.entryPrice.toFixed(8)), exit: Number(t.exitPrice!.toFixed(8)),
+    qty: Number(t.qty.toFixed(8)), pnl: Number(t.pnl!.toFixed(6)),
+  }));
+  return { out, trades, broker };
+}
+
+test("PINEFIX-01: half-spread on a long round trip — buy at the ask, target triggers on mid and sells at the bid", () => {
+  // Half-spread 0.50 from bar 0's open, 1.00 from bar 2's open. strategy() sets slippage 1 tick and no spread:
+  // the spread is the market's, not a strategy property, so the declaration cannot remove it.
+  const src = `//@version=5
+strategy("t", default_qty_type = strategy.fixed, default_qty_value = 2, slippage = 1)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+    strategy.exit("X", "L", limit = 105, stop = 95)`;
+  const halfSpread = { times: [T0, T0 + 2 * HOUR], values: [0.5, 1.0] };
+  const { trades, broker } = runOn(src, [FLAT, FLAT, [104, 105, 103, 104.5], FLAT], { halfSpread });
+  // Entry: bar 1 open 100 + slippage 0.01 + half-spread at bar 1's open (0.50) = 100.51.
+  // Exit: bar 2's mid high 105 reaches the limit 105 (the bid, 104, never does — levels trigger on mid,
+  // as the native broker's targets do); the sell fills at 105 − half-spread at bar 2's open (1.00) = 104.00,
+  // no slippage on a limit. P&L = (104.00 − 100.51) × 2 = 6.98. Spread paid = 0.50 × 2 + 1.00 × 2 = 3.00.
+  assert.deepEqual(trades, [{ entryBar: 1, exitBar: 2, entry: 100.51, exit: 104, qty: 2, pnl: 6.98 }]);
+  assert.equal(broker.spreadPaid, 3);
+  // process_orders_on_close: a close-time fill pays the spread in force at the bar's close time. The table
+  // adds 2.00 from 30 min into bar 2: entry at bar 0's close 100 + 0.50 = 100.50; strategy.close on bar 2
+  // fills at bar 2's close 104.5 − 2.00 = 102.50. P&L = (102.50 − 100.50) × 2 = 4.00.
+  const poc = `//@version=5
+strategy("t", default_qty_type = strategy.fixed, default_qty_value = 2, process_orders_on_close = true)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 2
+    strategy.close("L")`;
+  const late = { times: [T0, T0 + 2 * HOUR, T0 + 2.5 * HOUR], values: [0.5, 1.0, 2.0] };
+  assert.deepEqual(runOn(poc, [FLAT, FLAT, [104, 105, 103, 104.5], FLAT], { halfSpread: late }).trades,
+    [{ entryBar: 0, exitBar: 2, entry: 100.5, exit: 102.5, qty: 2, pnl: 4 }]);
+});
+
+test("PINEFIX-01: whole-unit sizing floors buys to the step, after a percent entry is cut to the cash; below one step is skipped", () => {
+  const roundTrip = (decl: string) => `//@version=5
+strategy("t"${decl})
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`;
+  // Cash 250 at bar 0's close 100 = 2.5 shares → 2. Fill at bar 1's open 100, close at bar 2's open 100.
+  const cash = runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 250, entryQtyStep: 1 });
+  assert.deepEqual(cash.trades.map((t) => t.qty), [2]);
+  // 100% of equity 1000 at the close 100 = 10 shares; bar 1 opens 101, so 10 × 101 = 1010 > 1000 cash:
+  // reduced to 1000 / 101 = 9.90 shares, then floored to 9 (not rounded up past the cash).
+  const pct = runOn(roundTrip(", default_qty_type = strategy.percent_of_equity, default_qty_value = 100"),
+    [FLAT, [101, 101, 101, 101], FLAT], { initialCapital: 1_000, entryQtyStep: 1 });
+  assert.deepEqual(pct.trades.map((t) => [t.entry, t.qty]), [[101, 9]]);
+  // An explicit fractional qty floors too: 2.9 → 2.
+  const explicit = runOn(roundTrip(", default_qty_type = strategy.fixed, default_qty_value = 2.9"), [FLAT, FLAT, FLAT], { entryQtyStep: 1 });
+  assert.deepEqual(explicit.trades.map((t) => t.qty), [2]);
+  // Cash 50 at 100 = 0.5 share → 0: no trade, and the run says why.
+  const none = runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 50, entryQtyStep: 1 });
+  assert.deepEqual(none.trades, []);
+  assert.ok(none.out.meta.warnings.some((w) => /1 entry was skipped: the order was for less than one whole unit \(this market trades in steps of 1\)/.test(w.message)));
+  // No step (crypto, fractional stocks): unchanged, 50 / 100 = 0.5.
+  assert.deepEqual(runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 50 }).trades.map((t) => t.qty), [0.5]);
+});
+
+test("PINEFIX-01: a cash-sized entry the gap or the ask makes dearer than the cash available is skipped, not cut", () => {
+  // TradingView "will not enter a trade if it does not have sufficient capital" (support 43000478450).
+  // Capital 1000, cash 1000 per entry, whole units, half-spread 1. Bar 0 signals at close 100: 1000 / 100 = 10 units;
+  // bar 1 opens 100, the ask is 101: 10 × 101 = 1010 > 1000 → skipped. Bar 2 signals at close 99: 1000 / 99 = 10.1 → 10
+  // units; bar 3 opens 100, ask 101: 1010 > 1000 → skipped. No trade; two skips in the warnings.
+  const src = `//@version=5
+strategy("t")
+if bar_index == 0 or bar_index == 2
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`;
+  const rows: Ohlc[] = [FLAT, FLAT, [99, 99, 99, 99], FLAT, FLAT];
+  const market = { initialCapital: 1_000, entryQtyStep: 1, halfSpread: { times: [T0], values: [1] } };
+  const skipped = runOn(src, rows, market);
+  assert.deepEqual(skipped.trades, []);
+  assert.ok(skipped.out.meta.warnings.some((w) => /2 entries were skipped: the order cost more than the cash available/.test(w.message)));
+  assert.ok(!skipped.out.meta.warnings.some((w) => /reduced/.test(w.message)));
+  // Cash 930 leaves room: 930 / 100 = 9.3 → 9 units × ask 101 = 909 ≤ 1000. Closed at bar 2's open 99 at the bid 98:
+  // P&L = (98 − 101) × 9 = −27.
+  const fits = runOn(src, rows, { ...market, qtyCash: 930 });
+  assert.deepEqual(fits.trades, [{ entryBar: 1, exitBar: 2, entry: 101, exit: 98, qty: 9, pnl: -27 }]);
+});
