@@ -340,3 +340,18 @@ test("a symbol with nothing stored is backfilled once, not twice", async () => {
   assert.equal(calls.filter((c) => c === "backfill").length, 1,
     "the depth path already fetched the whole window; the tail repair must not repeat it");
 });
+
+test("DATA-06: an FX/metal window that ends at Friday's close is a closed market, not a stale feed (the relay says which)", async () => {
+  const now = Date.now();
+  const forming = formingOpenTime(now, "15m");
+  // Two days behind the grid: a weekend.
+  const bars = series(forming - 2 * DAY, 300, "15m");
+  for (const symbol of ["instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", "instrument:v1:OANDA:commodity:XAU:USD:USD:cash"]) {
+    assert.equal(heldWindow(bars, { symbol, interval: "15m", bars: 300 }).stale, false, symbol);
+    const signal = new AbortController().signal;
+    assert.equal(await repairStaleTail({ symbol, interval: "15m", bars: 300 }, bars, signal), bars,
+      `${symbol}: no tail repair is fired at a closed market`);
+  }
+  // A 24x7 market two days behind IS stale.
+  assert.equal(heldWindow(bars, { symbol: "instrument:v1:COINBASE:spot:BTC:USD:USD:spot", interval: "15m", bars: 300 }).stale, true);
+});

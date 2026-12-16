@@ -27,7 +27,7 @@ import { CancellableRequest, isAbortError, LatestRequest } from "./requestGuard"
 import type { Candle } from "./types";
 import { resolutionMs, type Resolution } from "./resolution";
 import { describeFailure, type FailureCopy } from "./errorCopy";
-import { canonicalDisplayParts, isCanonicalInstrumentId, isEquityInstrumentId, isTraditionalInstrumentId } from "./instrument";
+import { canonicalDisplayParts, isCanonicalInstrumentId, isSessionMarketId, isTraditionalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
 import type { RelayStatus } from "./marketStream";
 
@@ -103,9 +103,10 @@ export async function repairStaleTail(
   request: HistoryRequest, data: Candle[], signal: AbortSignal
 ): Promise<Candle[]> {
   const { symbol, interval, bars } = request;
-  // A stock/ETF night's empty UTC buckets are a market closure, not a broken
-  // 24/7 stream. Server-side calendar completeness remains the authority.
-  if (isEquityInstrumentId(symbol)) return data;
+  // A stock/ETF night's (or an FX weekend's) empty UTC buckets are a market
+  // closure, not a broken 24/7 stream. Server-side session completeness and the
+  // relay's status remain the authority (DATA-06).
+  if (isSessionMarketId(symbol)) return data;
   const now = Date.now();
   if (!isTailStale(data, interval, now)) return data;
   if (!claimTailRepair(historyKey(request), now)) return data;
@@ -220,7 +221,9 @@ export const RELAY_STREAM_INTERVALS: readonly Resolution[] = ["1m", "3m", "5m", 
 export function canonicalCandleStreamSupported(symbol: string, interval: Resolution): boolean {
   const parts = canonicalDisplayParts(symbol);
   // Keyed providers (Alpaca stocks/ETFs, OANDA FX) stream through this app's server.
-  if (parts && ["stock", "etf", "fx_pair"].includes(parts.type)) return RELAY_STREAM_INTERVALS.includes(interval);
+  if (parts && (["stock", "etf", "fx_pair"].includes(parts.type) || (parts.type === "commodity" && parts.venue === "OANDA"))) {
+    return RELAY_STREAM_INTERVALS.includes(interval);
+  }
   if (!parts || !["spot", "perpetual", "future"].includes(parts.type)) return false;
   if (parts.venue === "BINANCE") return true;
   return STREAM_INTERVALS[parts.venue]?.includes(interval) === true;
@@ -235,7 +238,7 @@ export function canonicalCandleStreamSupported(symbol: string, interval: Resolut
 export function heldWindow(
   candles: Candle[], dataset: HistoryRequest, now = Date.now()
 ): HeldWindow {
-  return { candles, dataset, stale: isEquityInstrumentId(dataset.symbol)
+  return { candles, dataset, stale: isSessionMarketId(dataset.symbol)
     ? false : isTailStale(candles, dataset.interval, now) };
 }
 

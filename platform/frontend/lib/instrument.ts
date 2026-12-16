@@ -109,9 +109,24 @@ export function isEquityInstrumentId(raw: string): boolean {
   const parts = canonicalDisplayParts(raw); return parts?.type === "stock" || parts?.type === "etf";
 }
 
+/**
+ * DATA-06: a market with trading hours whose live state the server relay
+ * reports (U.S. stocks/ETFs, OANDA FX and metals). Its history legitimately
+ * stops at the last close over a night, a weekend or a holiday, so "behind
+ * the interval grid" is not staleness for it: the relay's status says
+ * "Market closed — last price …" when closed and "Reconnecting…" (stale)
+ * when a feed goes quiet during open hours.
+ */
+export function isSessionMarketId(raw: string): boolean {
+  const parts = canonicalDisplayParts(raw);
+  return parts?.type === "stock" || parts?.type === "etf" || parts?.type === "fx_pair" ||
+    (parts?.type === "commodity" && parts.venue === "OANDA");
+}
+
 export function isTraditionalInstrumentId(raw: string): boolean {
   const parts = canonicalDisplayParts(raw);
   return parts?.type === "fx_pair" || parts?.type === "continuous_future" || parts?.type === "index" ||
+    (parts?.type === "commodity" && parts.venue === "OANDA") ||
     (parts?.type === "future" && ["CME", "NYMEX", "COMEX", "CBOT"].includes(parts.venue));
 }
 
@@ -282,8 +297,9 @@ export function displayTicker(raw: string): string {
      * the `.P` suffix the reference uses; a dated series keeps its expiry,
      * because two contracts on one underlying are different instruments.
      */
-    const single = canonical.type === "stock" || canonical.type === "etf" ||
-      canonical.type === "index" || canonical.type === "commodity";
+    // DATA-06: a cash commodity (OANDA XAU_USD) is priced in a currency and
+    // is written as its pair, `XAUUSD`, as OANDA and the reference write it.
+    const single = canonical.type === "stock" || canonical.type === "etf" || canonical.type === "index";
     const root = single ? canonical.base : `${canonical.base}${canonical.quote}`;
     if (canonical.expiry) return `${root} ${canonical.expiry}`;
     return canonical.type === "perpetual" ? `${root}.P` : root;
@@ -322,6 +338,8 @@ const ASSET_NAMES: Readonly<Record<string, string>> = Object.freeze({
   USD: "U.S. Dollar", EUR: "Euro", GBP: "British Pound", JPY: "Japanese Yen",
   CHF: "Swiss Franc", AUD: "Australian Dollar", CAD: "Canadian Dollar",
   NZD: "New Zealand Dollar",
+  // OANDA's spot metals (type `commodity`), never a crypto token of that code.
+  XAU: "Gold", XAG: "Silver", XPT: "Platinum", XPD: "Palladium",
 });
 
 /** Quote currencies a legacy bare ticker can end with, longest first. */
@@ -351,7 +369,7 @@ export function displayName(raw: string): string {
    * is the one failure mode worse than being terse.
    */
   const pair: [string, string] | null = canonical
-    ? (canonical.type === "spot" || canonical.type === "fx_pair"
+    ? (canonical.type === "spot" || canonical.type === "fx_pair" || canonical.type === "commodity"
       ? [canonical.base, canonical.quote]
       : null)
     : splitBareTicker(ticker);

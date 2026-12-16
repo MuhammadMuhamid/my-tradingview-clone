@@ -97,3 +97,14 @@ test("the browser and the backend agree on the venue registry and the parse rule
   assert.doesNotMatch(backend.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""),
     /VENUES[\s\S]{0,200}BINANCE_US/, "BINANCE_US is not in the registry");
 });
+
+test("DATA-06: an OANDA cash metal is written as its pair and named, and is a session market", async () => {
+  const { displayTicker, displayName, isSessionMarketId, isTraditionalInstrumentId } = await import("../lib/instrument");
+  const gold = "instrument:v1:OANDA:commodity:XAU:USD:USD:cash";
+  assert.equal(displayTicker(gold), "XAUUSD");
+  assert.equal(displayName(gold), "Gold / U.S. Dollar");
+  assert.equal(isSessionMarketId(gold), true);
+  assert.equal(isTraditionalInstrumentId(gold), true);
+  assert.equal(isSessionMarketId("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash"), true);
+  assert.equal(isSessionMarketId("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), false, "24x7 crypto keeps grid staleness");
+});

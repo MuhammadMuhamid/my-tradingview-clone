@@ -985,7 +985,15 @@ function clock(epochMs: number): string {
  * The chart badge's words for a relayed stream. `label` is the chip;
  * `detail` the sentence (feed, reason, last update time).
  */
-export function describeRelayStatus(status: RelayStatus): {
+/** "16:59" the same day; "Fri 16:59" across a weekend or holiday (local time). */
+function closedSince(epochMs: number, now: number): string {
+  const at = new Date(epochMs);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(now).toDateString() === at.toDateString() ? time
+    : `${at.toLocaleDateString([], { weekday: "short" })} ${time}`;
+}
+
+export function describeRelayStatus(status: RelayStatus, now: number = Date.now()): {
   label: string; detail: string; tone: "live" | "warn" | "closed" | "error"; lastUpdate: string | null;
 } {
   const lastUpdate = status.lastUpdateAt ? clock(status.lastUpdateAt) : null;
@@ -1004,7 +1012,9 @@ export function describeRelayStatus(status: RelayStatus): {
       return { label: status.reasonCode === "connecting" ? "Connecting…" : "Reconnecting…", tone: "warn", lastUpdate,
         detail: `${status.reason} ${tail}` };
     case "market_closed":
-      return { label: "Market closed", tone: "closed", lastUpdate, detail: `${status.reason}. ${status.feed}`.trim() };
+      // DATA-06: closed is a state, not a fault: say when the last price was.
+      return { label: status.lastUpdateAt ? `Market closed — last price ${closedSince(status.lastUpdateAt, now)}` : "Market closed",
+        tone: "closed", lastUpdate, detail: `${status.reason}. ${status.feed}`.trim() };
     case "delayed":
       return { label: `Delayed ${Math.max(1, Math.round(status.delaySeconds / 60))} min`, tone: "warn", lastUpdate,
         detail: `${status.reason} ${tail}` };

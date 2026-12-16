@@ -313,7 +313,9 @@ export function chipForInstrument(current: string): SearchAssetClass {
     case "index": return "indices";
     case "stock": return "stocks";
     case "etf": return "funds";
-    case "future": case "continuous_future": case "commodity": return "futures";
+    case "future": case "continuous_future": return "futures";
+    // A cash commodity (OANDA gold) is not a dated future; the Futures chip opens on those.
+    case "commodity": return "all";
     default: return "crypto";
   }
 }
@@ -716,13 +718,14 @@ export function rowTypeWords(row: SymbolSearchResult): string {
   // a venue future on one (Coinbase Derivatives gold) is futures.
   if (underlyingOf(row)) return type === "future" ? "futures" : "perpetual";
   const traditional = Boolean(row.equity ?? row.fx ?? row.futures ?? row.referenceIndex);
+  // DATA-06: `commodity` is a cash price (OANDA XAU/USD), not a futures contract.
+  if (type === "commodity") return "commodity";
   const base = type === "spot" ? "spot" : type === "perpetual" ? "perpetual"
-    : type === "future" || type === "commodity" ? "futures"
+    : type === "future" ? "futures"
       : type === "continuous_future" ? "continuous futures"
         : type === "fx_pair" ? "forex" : type === "index" ? "index"
           : type === "stock" ? "stock" : "etf";
-  const crypto = !traditional && (type === "spot" || type === "perpetual" ||
-    type === "future" || type === "commodity");
+  const crypto = !traditional && (type === "spot" || type === "perpetual" || type === "future");
   return crypto ? `${base} crypto` : base;
 }
 
@@ -794,9 +797,18 @@ export const PRIMARY_EXECUTION_VENUE = "BINANCE";
 const PREFERRED_QUOTES = ["USDT", "USDC", "FDUSD", "USD", "EUR", "BTC", "ETH", "BNB"];
 
 /** Lower is better. 0 exact ticker, 1 exact pair, 2 base asset, 3 ticker prefix, 4 anything else. */
+/** Typed market names that mean a cash metal (the backend's NAME_ALIASES). */
+const METAL_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  GOLD: "XAU", SILVER: "XAG", PLATINUM: "XPT", PALLADIUM: "XPD",
+});
+
 function textRelevance(row: SymbolSearchResult, term: string): number {
   const ticker = rowTicker(row).toUpperCase();
   const pair = `${row.baseAsset}${row.quoteAsset}`.toUpperCase();
+  // DATA-06: "gold" means the gold price itself (OANDA XAU/USD), ahead of
+  // GOLD the Barrick stock and of XAU perpetuals, which stay listed after it.
+  if (row.instrumentType === "commodity" &&
+    (METAL_NAMES[term] === row.baseAsset.toUpperCase() || row.baseAsset.toUpperCase() === term || pair === term)) return -1;
   if (ticker === term) return 0;
   if (pair === term && (row.instrumentType ?? "spot") === "spot") return 1;
   if (row.baseAsset.toUpperCase() === term) return 2;
@@ -810,7 +822,7 @@ function venueRank(row: SymbolSearchResult): number {
 
 function productRank(row: SymbolSearchResult): number {
   switch (row.instrumentType ?? "spot") {
-    case "spot": case "stock": case "etf": case "fx_pair": case "index": return 0;
+    case "spot": case "stock": case "etf": case "fx_pair": case "index": case "commodity": return 0;
     case "perpetual": return 1;
     case "continuous_future": return 2;
     default: return 3;
