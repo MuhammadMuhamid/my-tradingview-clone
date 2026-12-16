@@ -305,6 +305,18 @@ test("Trading Scene MCP server", async (t) => {
     assert.equal(undone.structuredContent?.restored, true, JSON.stringify(undone));
     const after = (await call(ada.cookie, "GET", "/api/chart-state/panes/p6")).json() as { version: number; pine: unknown[] };
     assert.deepEqual([after.version, after.pine.length], [3, 0]);
+
+    // MCPFIX-01: a browser SESSION still holding the pre-undo list cannot write
+    // it back. On the version it read before the undo: refused, and the 409 is
+    // the current (empty) state. Without a version: a first write, refused
+    // because the row exists. Only a write on the current version lands.
+    for (const body of [{ pine: stored.pine, baseVersion: 2 }, { pine: stored.pine }]) {
+      const back = await call(ada.cookie, "PUT", "/api/chart-state/panes/p6", body);
+      assert.equal(back.statusCode, 409, `browser write-back over the undo: ${back.body}`);
+      assert.deepEqual([back.json().version, back.json().pine.length], [3, 0]);
+    }
+    const still = (await call(ada.cookie, "GET", "/api/chart-state/panes/p6")).json() as { version: number; pine: unknown[] };
+    assert.deepEqual([still.version, still.pine.length], [3, 0], "the undo stands");
   });
 
   await t.test("script_save undo restores the previous source only if unchanged since", async () => {

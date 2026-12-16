@@ -19,7 +19,7 @@ import {
   NO_DRAWINGS, PINE_RUN_LOADING, PRIMARY_INDICATOR_SCOPE, hydrate, invalidateReplayOutput,
   applyPlotStyles, loadStored, newKey, pineRunStatus, runIndicator, saveStored, storable,
   type PlotLook,
-  type AppliedIndicator, type PineParams,
+  type AppliedIndicator, type PineParams, type StoredIndicator,
 } from "@/lib/indicators";
 import { pushPanePine, syncPanePine } from "@/lib/chartStateSync";
 import { isAbortError } from "@/lib/requestGuard";
@@ -115,6 +115,20 @@ export function useIndicators(ctx: IndicatorContext) {
       void (async () => {
         const result = await pushPanePine(scope, storable(list), version.current);
         version.current = result.version;
+        /*
+         * MCPFIX-01: refused because another client changed this pane's Pine
+         * studies (an MCP `change_undo`, another tab): the server's list is the
+         * truth now — the mirror of `useNativeStudies`. Keeping this tab's list
+         * while taking the server's version meant the very next save (the next
+         * run settling is enough) wrote the stale list over the change.
+         */
+        if (result.adopted) {
+          const adopted = (result.pine as StoredIndicator[]).filter(
+            (row) => row && typeof (row as { source?: unknown }).source === "string");
+          const hydrated = adopted.map(hydrate);
+          setList(hydrated);
+          setDirtyKeys(hydrated.map((i) => i.key));
+        }
       })();
     }, 1_200);
   }, [list, scope]);

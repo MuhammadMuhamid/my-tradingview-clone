@@ -114,8 +114,11 @@ export function resetImportLog(): void {
 // ── the decision, as a pure function ───────────────────────────────────────
 
 export type SyncDecision =
-  /** The server has content; adopt it and leave local state alone. */
-  | { action: "adopt"; reason: "server-has-state" }
+  /**
+   * The server's list replaces this device's: it has content, or (MCPFIX-01)
+   * it was written EMPTY — another device or an AI client removed everything.
+   */
+  | { action: "adopt"; reason: "server-has-state" | "server-emptied" }
   /** Nothing on the server and nothing worth sending. */
   | { action: "nothing"; reason: "both-empty" | "already-imported" }
   /** Local state has never been imported and the server is empty; send it. */
@@ -197,7 +200,17 @@ export function decideSync(input: {
    * are the same statement.
    */
   const everWritten = input.serverEverWritten ?? input.serverVersion > 0;
-  if (input.alreadyImported || everWritten) {
+  /*
+   * MCPFIX-01: and this device adopts that deletion. Answering "nothing" left
+   * the caller holding its local list on the server's NEW version, so its next
+   * save — any edit, or simply the restored list being saved back on load —
+   * carried that list over the deletion without a conflict: an MCP
+   * `change_undo`, or a removal on another device, silently reverted by the
+   * next reload. A device with unsent work on a server that has not moved was
+   * answered above (`push`).
+   */
+  if (everWritten) return { action: "adopt", reason: "server-emptied" };
+  if (input.alreadyImported) {
     return { action: "nothing", reason: "already-imported" };
   }
   return { action: "import", reason: "first-sync" };
@@ -338,6 +351,18 @@ interface PaneRowState {
   version: number;
   native: string | null;
   pine: string | null;
+  /*
+   * MCPFIX-01: the earliest version this browser heard each half holding what
+   * it holds now (Infinity: never heard). A write based on version `b` may be
+   * re-based onto `version` only when its half has not changed since `b` —
+   * `<half>Since <= b`. Comparing with the half "as last heard" was not enough:
+   * the OTHER half's response is heard too, so a Pine change another client
+   * made (an MCP `change_undo`) became "what this browser last saw" the moment
+   * a built-in edit landed, and the Pine hook's stale list was then re-based
+   * over it.
+   */
+  nativeSince: number;
+  pineSince: number;
   tail: Promise<unknown>;
 }
 const paneRows = new Map<string, PaneRowState>();
@@ -345,7 +370,11 @@ const paneRows = new Map<string, PaneRowState>();
 function paneRow(scope: string): PaneRowState {
   let row = paneRows.get(scope);
   if (!row) {
-    row = { version: 0, native: null, pine: null, tail: Promise.resolve() };
+    row = {
+      version: 0, native: null, pine: null,
+      nativeSince: Number.POSITIVE_INFINITY, pineSince: Number.POSITIVE_INFINITY,
+      tail: Promise.resolve(),
+    };
     paneRows.set(scope, row);
   }
   return row;
@@ -358,8 +387,28 @@ function heardPaneRow(
   const row = paneRow(scope);
   if (said.version < row.version) return;
   row.version = said.version;
-  if (said.native !== undefined) row.native = JSON.stringify(said.native);
-  if (said.pine !== undefined) row.pine = JSON.stringify(said.pine);
+  if (said.native !== undefined) {
+    const native = JSON.stringify(said.native);
+    if (native !== row.native) row.nativeSince = said.version;
+    row.native = native;
+  }
+  if (said.pine !== undefined) {
+    const pine = JSON.stringify(said.pine);
+    if (pine !== row.pine) row.pineSince = said.version;
+    row.pine = pine;
+  }
+}
+
+/**
+ * The version a write of one half, based on `base`, may go out on.
+ *
+ * The newest version this browser heard (B-20) only when that half has not
+ * changed since `base`; otherwise `base` itself, so the server refuses the
+ * write and the conflict rule (adopt) applies.
+ */
+function rebasedFor(row: PaneRowState, half: "native" | "pine", base: number): number {
+  const since = half === "native" ? row.nativeSince : row.pineSince;
+  return since <= base ? Math.max(base, row.version) : base;
 }
 
 /** Run one write to a row after the one before it has settled. */
@@ -515,15 +564,16 @@ export async function pushPaneStudies(
     return await queuePaneWrite(scope, async (row) => {
       if (!ownsAccountStorage(owner)) throw new Error("account changed");
       let saved = await api.putChartPaneStudies(scope, {
-        native: payload, baseVersion: Math.max(baseVersion, row.version),
+        native: payload, baseVersion: rebasedFor(row, "native", baseVersion),
       });
-      // B-20: refused, but this half is exactly what this browser last saw —
-      // the version moved for some other reason. Re-based once, then the rules
-      // below apply as they always have.
-      if (saved.conflicted && saved.nativeWritten && row.native !== null
-        && JSON.stringify(saved.native) === row.native) {
+      // B-20: refused, but this half has not changed since the version this
+      // write was based on — the version moved for some other reason. Re-based
+      // once, then the rules below apply as they always have.
+      if (saved.conflicted && saved.nativeWritten) {
         heardPaneRow(scope, saved);
-        saved = await api.putChartPaneStudies(scope, { native: payload, baseVersion: saved.version });
+        if (rebasedFor(row, "native", baseVersion) === saved.version) {
+          saved = await api.putChartPaneStudies(scope, { native: payload, baseVersion: saved.version });
+        }
       }
       /*
        * ── A conflict that is not this half's conflict ────────────────────────
@@ -653,13 +703,14 @@ export async function pushPanePine(
     return await queuePaneWrite(scope, async (row) => {
       if (!ownsAccountStorage(owner)) throw new Error("account changed");
       let saved = await api.putChartPaneStudies(scope, {
-        pine, baseVersion: Math.max(baseVersion, row.version),
+        pine, baseVersion: rebasedFor(row, "pine", baseVersion),
       });
       // B-20: the same once-only re-base as `pushPaneStudies`, for this half.
-      if (saved.conflicted && saved.pineWritten && row.pine !== null
-        && JSON.stringify(saved.pine) === row.pine) {
+      if (saved.conflicted && saved.pineWritten) {
         heardPaneRow(scope, saved);
-        saved = await api.putChartPaneStudies(scope, { pine, baseVersion: saved.version });
+        if (rebasedFor(row, "pine", baseVersion) === saved.version) {
+          saved = await api.putChartPaneStudies(scope, { pine, baseVersion: saved.version });
+        }
       }
       // The mirror of `pushPaneStudies`: a write refused because the BUILT-IN
       // half created the row is not a conflict about Pine studies, so it is
