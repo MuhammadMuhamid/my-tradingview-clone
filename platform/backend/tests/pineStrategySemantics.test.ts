@@ -297,20 +297,25 @@ if bar_index == 1
   assert.deepEqual(runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 50 }).trades.map((t) => t.qty), [0.5]);
 });
 
-test("PINEFIX-01: a cash-sized entry the fill gap makes dearer buys cash ÷ fill price; cash the account lacks is skipped", () => {
-  // Capital 1000, cash 1000 per entry. Bar 0 signals at close 100 (10 units); bar 1 opens at the ask
-  // 100 + half-spread 1 = 101: 10 × 101 = 1010 > 1000. The 1000 asked for is held, so it buys
-  // 1000 / 101 = 9.90099 → 9 whole units (as the native broker would). Closed at bar 2's open 99 at the bid
-  // 98: P&L = (98 − 101) × 9 = −27; equity 973. Bar 2's entry asks for 1000 > 973 held: skipped.
+test("PINEFIX-01: a cash-sized entry the gap or the ask makes dearer than the cash available is skipped, not cut", () => {
+  // TradingView "will not enter a trade if it does not have sufficient capital" (support 43000478450).
+  // Capital 1000, cash 1000 per entry, whole units, half-spread 1. Bar 0 signals at close 100: 1000 / 100 = 10 units;
+  // bar 1 opens 100, the ask is 101: 10 × 101 = 1010 > 1000 → skipped. Bar 2 signals at close 99: 1000 / 99 = 10.1 → 10
+  // units; bar 3 opens 100, ask 101: 1010 > 1000 → skipped. No trade; two skips in the warnings.
   const src = `//@version=5
 strategy("t")
 if bar_index == 0 or bar_index == 2
     strategy.entry("L", strategy.long)
 if bar_index == 1
     strategy.close("L")`;
-  const { out, trades } = runOn(src, [FLAT, FLAT, [99, 99, 99, 99], FLAT, FLAT],
-    { initialCapital: 1_000, entryQtyStep: 1, halfSpread: { times: [T0], values: [1] } });
-  assert.deepEqual(trades, [{ entryBar: 1, exitBar: 2, entry: 101, exit: 98, qty: 9, pnl: -27 }]);
-  assert.ok(out.meta.warnings.some((w) => /1 entry was reduced/.test(w.message)));
-  assert.ok(out.meta.warnings.some((w) => /1 entry was skipped: the order cost more than the cash available/.test(w.message)));
+  const rows: Ohlc[] = [FLAT, FLAT, [99, 99, 99, 99], FLAT, FLAT];
+  const market = { initialCapital: 1_000, entryQtyStep: 1, halfSpread: { times: [T0], values: [1] } };
+  const skipped = runOn(src, rows, market);
+  assert.deepEqual(skipped.trades, []);
+  assert.ok(skipped.out.meta.warnings.some((w) => /2 entries were skipped: the order cost more than the cash available/.test(w.message)));
+  assert.ok(!skipped.out.meta.warnings.some((w) => /reduced/.test(w.message)));
+  // Cash 930 leaves room: 930 / 100 = 9.3 → 9 units × ask 101 = 909 ≤ 1000. Closed at bar 2's open 99 at the bid 98:
+  // P&L = (98 − 101) × 9 = −27.
+  const fits = runOn(src, rows, { ...market, qtyCash: 930 });
+  assert.deepEqual(fits.trades, [{ entryBar: 1, exitBar: 2, entry: 101, exit: 98, qty: 9, pnl: -27 }]);
 });

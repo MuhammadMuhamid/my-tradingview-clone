@@ -44,12 +44,16 @@
  * only. A short `strategy.entry` therefore behaves as under
  * `strategy.risk.allow_entry_in(strategy.direction.long)` — it closes the open
  * long and opens nothing — and the run carries a warning saying so. An entry
- * the account cannot pay for (spot, no margin) is reduced to the cash available
- * when sized as a percent of equity; when cash-sized (default_qty_type = cash)
- * and the account holds the cash asked for, it buys cash ÷ fill price (the
- * close-time conversion overshot through a gap or the spread — the native
- * broker's sizing); otherwise it is skipped. Each case is counted in the run's
- * warnings.
+ * the account cannot pay for at its fill price, commission included (spot, no
+ * margin), is SKIPPED — TradingView "will not enter a trade if it does not have
+ * sufficient capital" (support 43000478450; v6 margin 100 "does not open
+ * entries that require more money than is available"). This includes a fixed
+ * or cash-sized entry whose close-time quantity costs more at the next open
+ * (gap) or at the ask (spread). One documented platform exception: an entry
+ * sized as a percent of equity (no explicit qty) whose cost exceeds the cash —
+ * e.g. 100 % of equity plus commission, or a gap up — is REDUCED to the
+ * quantity the cash available buys, commission included. Every skip and
+ * reduction is counted in the run's warnings.
  *
  * Market fill rules (PINEFIX-01) — set by the platform from the market the run
  * is on (`MarketFill`, from the backtest's BrokerOptions), never by the
@@ -135,8 +139,6 @@ interface Order {
   fraction: number;
   /** Sizing that may be reduced to the cash available (percent of equity). */
   pctSized: boolean;
-  /** default_qty_type = cash, no explicit qty: the cash asked for (NaN otherwise). */
-  cash: number;
   limit: number;
   stop: number;
   /** stop-limit order whose stop has been reached: now a plain limit. */
@@ -273,8 +275,6 @@ export class PineStrategy {
   placeEntry(o: {
     kind: "entry" | "order"; id: string; side: 1 | -1; qty: number; pctSized: boolean;
     limit: number; stop: number; oca: Order["oca"]; comment: string;
-    /** Cash-sized (default_qty_type = cash, no explicit qty): the cash asked for. */
-    cash?: number;
   }): void {
     if (o.kind === "entry" && o.side === 1 && this.open.length >= this.settings.pyramiding) {
       // At the pyramiding limit: the call has no effect (Strategies page).
@@ -284,7 +284,7 @@ export class PineStrategy {
     // A call with the id of a pending order modifies that order.
     this.orders = this.orders.filter((x) => !(x.kind === o.kind && x.id === o.id));
     this.orders.push({
-      seq: ++this.seq, id: o.id, kind: o.kind, side: o.side, qty: o.qty, fraction: 1, pctSized: o.pctSized, cash: o.cash ?? NaN,
+      seq: ++this.seq, id: o.id, kind: o.kind, side: o.side, qty: o.qty, fraction: 1, pctSized: o.pctSized,
       limit: this.roundPrice(o.limit), stop: this.roundPrice(o.stop), stopHit: false,
       oca: o.oca, comment: o.comment, fromEntry: "",
     });
@@ -294,7 +294,7 @@ export class PineStrategy {
   placeClose(fromEntry: string, qty: number | null, fraction: number, comment: string, now: boolean): void {
     if (!this.open.some((t) => fromEntry === "" || t.entryId === fromEntry)) return;
     const order: Order = {
-      seq: ++this.seq, id: fromEntry, kind: "close", side: -1, qty, fraction, pctSized: false, cash: NaN,
+      seq: ++this.seq, id: fromEntry, kind: "close", side: -1, qty, fraction, pctSized: false,
       limit: NaN, stop: NaN, stopHit: false, oca: null, comment, fromEntry,
     };
     if (now) {
@@ -559,18 +559,9 @@ export class PineStrategy {
     const free = this.freeCash();
     const cost = px * qty + this.commission(px, qty);
     if (cost > free * (1 + 1e-9)) {
-      // Cash sizing converts the cash to a quantity at the signal bar's close;
-      // a gap to the fill price, or the ask on a spread market, can then cost
-      // more than the cash asked for. When that cash (and its commission) is
-      // available the entry buys cash ÷ fill price — what the native broker
-      // buys — rather than being skipped; cash the account does not hold is
-      // still skipped, as there (PINEFIX-01).
-      const cash = o.cash;
-      if (Number.isFinite(cash) && cash > 0 && cash + this.commission(px, cash / px) <= free * (1 + 1e-9)) {
-        qty = this.floorStep(cash / px);
-        this.reducedEntries++;
-        if (!(qty > EPS)) { this.stepSkippedEntries++; return; }
-      } else if (o.pctSized && free > 0) {
+      // TradingView skips an entry it cannot pay for; percent-of-equity sizing
+      // is the documented exception, reduced to the cash available (header).
+      if (o.pctSized && free > 0) {
         const s = this.settings;
         qty = s.commissionType === "percent" ? free / (px * (1 + s.commissionValue / 100))
           : s.commissionType === "cash_per_contract" ? free / (px + s.commissionValue)

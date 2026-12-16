@@ -3216,7 +3216,6 @@ export class PineInterpreter {
     st.placeEntry({
       kind, id: id || (kind === "entry" ? "Long" : "order"), side: 1, qty,
       pctSized: !Number.isFinite(qtyArg) && st.settings.qtyType === "percent_of_equity",
-      ...(!Number.isFinite(qtyArg) && st.settings.qtyType === "cash" ? { cash: st.settings.qtyValue } : {}),
       limit, stop, oca: ocaName ? { name: ocaName, type: ocaType } : null, comment,
     });
     return NaN;
