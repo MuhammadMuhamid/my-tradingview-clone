@@ -56,7 +56,7 @@ export const movingAverageStudy: NativeStudyDef = {
     "SMA", "EMA", "WMA", "HMA", "VWMA", "DEMA", "TEMA", "RMA", "SMMA", "average", "moving averages",
     // TradingView lists each average as its own built-in; these are its titles.
     "simple moving average", "exponential moving average", "weighted moving average",
-    "smoothed moving average", "hull moving average", "hull MA", "volume-weighted moving average",
+    "smoothed moving average", "smoothed MA", "hull moving average", "hull MA", "volume-weighted moving average",
     "volume weighted moving average", "double exponential moving average", "triple EMA",
     "triple exponential moving average",
   ],

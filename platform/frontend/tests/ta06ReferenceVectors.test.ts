@@ -267,6 +267,28 @@ test("TA-06 — searching the TradingView names finds each new study first", () 
 });
 
 /**
+ * Built-ins we already computed but that TradingView's own title did not find:
+ * the Help Center titles (EVIDENCE/ta01/tv_live_titles_20261214.txt, with the
+ * parenthesised abbreviation dropped) and their usual short forms.
+ */
+test("TA-06 — TradingView's titles for studies we already had find them first", () => {
+  const expectations: [string, string][] = [
+    ["Simple Moving Average", "ma"], ["Exponential Moving Average", "ma"], ["Weighted Moving Average", "ma"],
+    ["Smoothed Moving Average", "ma"], ["Smoothed MA", "ma"], ["SMMA", "ma"], ["Hull Moving Average", "ma"],
+    ["Hull MA", "ma"], ["Volume-Weighted Moving Average", "ma"], ["Double Exponential Moving Average", "ma"],
+    ["Triple EMA", "ma"], ["Moving Averages", "ma"],
+    ["On Balance Volume", "obv"], ["Average Directional Index", "adx"], ["Elder's Force Index", "efi"],
+    ["Envelope", "envelopes"], ["ENV", "envelopes"], ["Bollinger Bands %b", "bbpercent"],
+    ["Bollinger BandWidth", "bbwidth"], ["Donchian Channels", "donchian"], ["Money Flow", "mfi"],
+    ["Money Flow Index", "mfi"], ["Accumulation Distribution", "ad"], ["ADL", "ad"],
+    ["Multi-Time Period Charts", "prevperiod"], ["True Strength Index", "tsi"], ["Volume Oscillator", "volosc"],
+  ];
+  for (const [query, id] of expectations) {
+    assert.equal(searchStudies(query)[0]?.id, id, `"${query}" → ${searchStudies(query).slice(0, 3).map((d) => d.id)}`);
+  }
+});
+
+/**
  * Conventions chosen where TradingView's script is not published verbatim or
  * where it would print a value with no data behind it. Pinned so changing one
  * is deliberate; each needs one TradingView read-out at the parity bar.
