@@ -27,7 +27,7 @@ import { useNativeStudies } from "@/lib/useNativeStudies";
 import { useIndicators } from "@/lib/useIndicators";
 import { nativeStorageKey } from "@/lib/native/storage";
 import { indicatorStorageKey } from "@/lib/indicators";
-import { resetPaneRows } from "@/lib/chartStateSync";
+import { pushPaneStudies, resetPaneRows, syncPaneStudies } from "@/lib/chartStateSync";
 import type { Candle } from "@/lib/types";
 
 const SCOPE = "p1";
@@ -174,4 +174,72 @@ test("an open tab: a built-in edit after the Pine half moved does not launder th
   assert.ok(resurrecting.every((base) => base < removedAt),
     `a write carried the removed study on a version after its removal: bases ${resurrecting.join(",")}`);
   assert.equal(handle!.pine.list.length, 0);
+});
+
+// ── review F1/F2 (REVIEW-MCPFIX-01; adapted from the reviewer's repro) ──────
+
+const A = { key: "a", defId: "rsi", params: {}, styles: {}, visible: true };
+const B = { key: "b", defId: "rsi", params: {}, styles: {}, visible: false };
+const C = { key: "c", defId: "rsi", params: {}, styles: {}, visible: true };
+
+test("F1 — two queued saves of the SAME half: the second (newer) lands, it is not adopted away", async () => {
+  // The debounce fired again while the first PUT was in flight, so both were
+  // based on the version read before the first landed. The first is this
+  // tab's OWN write; it is no reason to refuse the newer list.
+  server.seedPane(SCOPE, { native: [A], version: 5, nativeWritten: true });
+  await syncPaneStudies(SCOPE);
+  const [r1, r2] = await Promise.all([
+    pushPaneStudies(SCOPE, [A, B] as never, 5),
+    pushPaneStudies(SCOPE, [A, B, C] as never, 5),
+  ]);
+  assert.deepEqual([r1.version, r1.adopted], [6, false]);
+  assert.deepEqual([r2.version, r2.adopted, r2.native.length], [7, false, 3],
+    "the newer edit was refused by this tab's own earlier save and replaced with it");
+  assert.deepEqual(server.getPane(SCOPE).native.map((s) => (s as { key: string }).key), ["a", "b", "c"]);
+});
+
+/** Close the page (timers die with it) and open it again: fresh module memory. */
+function reload(unmount: () => void): void {
+  unmount();
+  resetPaneRows();
+}
+
+test("F2 — an unsent edit on a server that has not moved since is pushed, even onto an emptied half", async () => {
+  server.seedPane(SCOPE, { native: [A], version: 3, nativeWritten: true });
+  let handle: Handle | null = null;
+  const first = render(<Pane onReady={(h) => { handle = h; }} />);
+  await settle(); await advance(2_000); await settle();
+  // The person removes every built-in study; that save lands (server half written EMPTY).
+  await act(async () => { handle!.native.remove(handle!.native.list[0]!.key); });
+  await settle(); await advance(2_000); await settle();
+  assert.deepEqual(server.getPane(SCOPE).native, []);
+  const emptiedAt = server.getPane(SCOPE).version;
+  // Then adds one and closes the tab inside the save's debounce.
+  await act(async () => { handle!.native.add("rsi"); });
+  reload(first.unmount);
+  assert.equal(server.getPane(SCOPE).version, emptiedAt, "nothing reached the server");
+
+  render(<Pane onReady={(h) => { handle = h; }} />);
+  await settle(); await advance(2_000); await settle();
+  assert.equal(handle!.native.list.length, 1, "the unsent study was replaced by the server's older empty list");
+  assert.equal(server.getPane(SCOPE).native.length, 1, "the unsent study never reached the server");
+});
+
+test("F2 — the same device, when ANOTHER client emptied the half since it last synced: the server wins", async () => {
+  // J-MCP as it happens: the reload after study_apply adopts the study…
+  server.seedPane(SCOPE, { pine: [STUDY], native: [], version: 324, pineWritten: true });
+  let handle: Handle | null = null;
+  const first = render(<Pane onReady={(h) => { handle = h; }} />);
+  await settle(); await advance(2_000); await settle(); await advance(2_000); await settle();
+  assert.equal(handle!.pine.list.length, 1);
+  reload(first.unmount);
+  // …then change_undo empties the Pine half, and the browser reloads.
+  server.seedPane(SCOPE, { pine: [], version: server.getPane(SCOPE).version + 1, pineWritten: true });
+  resurrecting = [];
+
+  render(<Pane onReady={(h) => { handle = h; }} />);
+  await settle(); await advance(2_000); await settle();
+  assert.equal(handle!.pine.list.length, 0, "the undone study is back on the chart");
+  assert.deepEqual(server.getPane(SCOPE).pine, []);
+  assert.deepEqual(resurrecting, [], "a write carried the undone study");
 });
