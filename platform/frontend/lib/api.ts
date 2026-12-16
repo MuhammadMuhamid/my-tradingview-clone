@@ -153,6 +153,8 @@ export interface PineScript {
   kind: "indicator" | "strategy";
   createdAt: string;
   updatedAt: string;
+  /** Opaque decimal string; changes on every save. */
+  revision?: string;
 }
 
 export interface PineInputDef {
@@ -2387,10 +2389,24 @@ export interface JobFields {
 export type OptimizationValue = number | boolean | string;
 export interface OptimizationVaried { key: string; values: OptimizationValue[] }
 export interface OptimizationRequest {
-  strategyKey: string; symbol: string; timeframe: string; startTime: string; endTime: string;
+  /** A built-in strategy, or (PINEOPT-01) `pineScriptId` for one of the account's Pine strategies. */
+  strategyKey?: string; pineScriptId?: string;
+  symbol: string; timeframe: string; startTime: string; endTime: string;
   baseParams: StrategyParams; varied: OptimizationVaried[]; budget: number;
   objective?: OptimizationObjective;
   initialCapital?: number; commissionPct?: number; slippageTicks?: number; holdoutFraction?: number;
+  /** Pine only: a cash order size for the search, over the script's own. */
+  qtyCash?: number;
+}
+/** PINEOPT-01: a Pine search's script, its inputs (titles for the results) and the properties its runs use. */
+export interface OptimizationPine {
+  scriptId: string | null; revision: string | null; name: string | null;
+  inputs: PineInputDef[]; labels: Record<string, string>;
+  settings: { initialCapital?: number; commissionPct?: number; slippageTicks?: number; qtyCash?: number };
+  effective: {
+    initialCapital: number; commissionType: string; commissionValue: number; slippageTicks: number;
+    qtyType: string; qtyValue: number; processOrdersOnClose: boolean;
+  } | null;
 }
 /** What "better" means; every choice reads the in-sample part only. */
 export type OptimizationMetric = "score" | "netPct" | "profitFactor";
@@ -2404,15 +2420,17 @@ export interface OptimizationPreview {
   /** The range every combination will run; the end is fixed at the last closed bar. */
   startTime?: string; endTime?: string;
   /** RESBT-01: the commission every setting is charged, and where the prices come from. */
-  commissionPct?: number;
+  commissionPct?: number | null;
   dataSource?: { venueId: string; venueLabel: string; providerId: string; providerLabel: string; providerSymbol: string };
+  pine?: OptimizationPine;
 }
 export interface OptimizationProgress {
   total: number; done: number; failed: number; cancelled: number; interrupted: number;
   running: number; waiting: number; finished: number;
 }
 export interface OptimizationRun {
-  id: string; strategyId: number; symbol: string; timeframe: string; startTime: string; endTime: string;
+  /** Null for a Pine search; `pine` names its script. */
+  id: string; strategyId: number | null; pine?: OptimizationPine | null; symbol: string; timeframe: string; startTime: string; endTime: string;
   varied: OptimizationVaried[]; objective?: OptimizationObjective; objectiveText: string; budget: number; gridSize: number; total: number;
   sampled: boolean; seed: number | null; holdoutFraction: number;
   initialCapital: number; commissionPct: number; slippageTicks: number;
@@ -2434,7 +2452,8 @@ export interface OptimizationInputs {
     inSample: { startMs: number; endMs: number }; outOfSample: { startMs: number; endMs: number };
   };
   config: {
-    strategyKey: string; baseParams: StrategyParams; seed: number | null; varied: OptimizationVaried[];
+    strategyKey: string; pine?: { scriptId?: string; settings?: OptimizationPine["settings"] };
+    baseParams: StrategyParams; seed: number | null; varied: OptimizationVaried[];
     budget: number; objective: OptimizationObjective; initialCapital: number; commissionPct: number; slippageTicks: number;
   };
   configDigest: string;

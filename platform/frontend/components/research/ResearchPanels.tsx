@@ -62,7 +62,10 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
   const [runs, setRuns] = useState<(OptimizationRun & { progress: OptimizationProgress })[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => { researchApi.listOptimizations().then((r) => setRuns(r.runs)).catch(() => setFailed(true)); }, []);
-  const name = (id: number) => strategies.find((s) => s.id === id)?.name ?? `#${id}`;
+  // PINEOPT-01: a Pine search names its script (the name it had when the search started).
+  const name = (r: OptimizationRun) => r.strategyId === null
+    ? `Pine: ${r.pine?.name ?? "script"}`
+    : strategies.find((s) => s.id === r.strategyId)?.name ?? `#${r.strategyId}`;
   return (
     <Card>
       <CardHeader title="Searches (Find better settings)" />
@@ -74,7 +77,7 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
               <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2">
                 <StatusBadge status={r.status} />
                 <button type="button" className={linkCls} onClick={() => onOpen(r.id)}>
-                  {name(r.strategyId)} · {displayTicker(r.symbol)} {r.timeframe}
+                  {name(r)} · {displayTicker(r.symbol)} {r.timeframe}
                 </button>
                 <span className="text-xs text-ink-faint">
                   {fmtDate(r.startTime)} → {fmtDate(r.endTime)} · tested {r.progress.done} of {r.progress.total} · {fmtAgo(r.createdAt)}
