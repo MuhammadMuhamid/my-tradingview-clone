@@ -119,6 +119,8 @@ export interface ChartBottomPanelProps {
    */
   toggleSignal: number;
   openParams: PineParams | undefined;
+  /** PINEOPT-01 "Backtest these": run the opened script once its values are in the editor. */
+  openRun?: boolean;
   onOpenScriptConsumed: () => void;
   onApplyToChart: (payload: { name: string; source: string; params: PineParams }) => void;
   editingApplied: boolean;
@@ -477,6 +479,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             appliedCount={props.indicatorCount}
             openScript={props.openScript}
             openParams={props.openParams}
+            openRun={props.openRun}
             onOpenScriptConsumed={props.onOpenScriptConsumed}
             onApplyToChart={props.onApplyToChart}
             editingApplied={props.editingApplied}
