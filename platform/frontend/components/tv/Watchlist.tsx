@@ -97,6 +97,31 @@ const STARTER_SYMBOLS: readonly string[] = [
   "XRPUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT",
 ];
 
+/**
+ * The starter pairs as this installation can quote them: the Binance pairs,
+ * or — where Binance refuses this location — the same bases on Coinbase that
+ * answer, exactly as the first-run Main Watchlist is chosen
+ * (`defaultWatchlistSymbols`). A starter button never adds a row that can
+ * only ever show "—".
+ */
+export function starterSymbolInfos(): SymbolInfo[] {
+  return STARTER_SYMBOLS.map((symbol) => ({
+    symbol, canonicalId: null, baseAsset: symbol.replace(/USDT$/, ""), quoteAsset: "USDT",
+    priceTick: null, qtyStep: null, minNotional: null, isActive: true,
+  }));
+}
+
+/** A starter chip's label: the base asset, whichever venue the pair is on. */
+export function starterLabel(symbol: string): string {
+  return canonicalDisplayParts(symbol)?.base ?? symbol.replace(/USDT$/, "");
+}
+
+/** The venue the starter pairs are on, in words, for the empty state's sentence. */
+export function starterVenue(starters: readonly string[]): string {
+  const parts = starters[0] ? canonicalDisplayParts(starters[0]) : null;
+  return parts?.venue === "COINBASE" ? "Coinbase" : parts?.venue === "KRAKEN" ? "Kraken" : "Binance";
+}
+
 /*
  * ── TVP8 R7-06: the list is grouped, and the grouping is a VIEW ────────────
  *
@@ -861,6 +886,18 @@ export function Watchlist({
    * "adding a symbol" means exactly one thing however it was reached — the
    * starter list is not a second, looser admission path.
    */
+  const emptyListShown = lists !== null && active !== null && visibleSymbols.length === 0;
+  const [starters, setStarters] = useState<readonly string[] | null>(null);
+  useEffect(() => {
+    if (!emptyListShown || starters !== null) return;
+    const ctrl = new AbortController();
+    defaultWatchlistSymbols(starterSymbolInfos(), ctrl.signal)
+      .then((ids) => { if (!ctrl.signal.aborted) setStarters(ids.length > 0 ? ids : STARTER_SYMBOLS); })
+      .catch(() => { if (!ctrl.signal.aborted) setStarters(STARTER_SYMBOLS); });
+    return () => ctrl.abort();
+  }, [emptyListShown, starters]);
+  const starterList = starters ?? [];
+
   const addSymbols = async (wanted: readonly string[], intoId?: string): Promise<boolean> => {
     const clean = wanted.map((s) => s.trim()).filter(Boolean);
     if (clean.length === 0) return false;
@@ -1396,30 +1433,31 @@ export function Watchlist({
             <div className="px-4 py-6">
               <p className="text-xs font-medium text-ink">Nothing on this list yet</p>
               <p className="mt-1 text-[11px] leading-relaxed text-ink-faint">
-                Press + to add a symbol, or start with the most liquid Binance
-                spot pairs.
+                {starters === null
+                  ? "Press + to add a symbol."
+                  : `Press + to add a symbol, or start with the most liquid ${starterVenue(starterList)} spot pairs.`}
               </p>
               <div className="mt-3 flex flex-wrap gap-1">
-                {STARTER_SYMBOLS.map((s) => (
+                {starterList.map((s) => (
                   <button
                     key={s}
                     onClick={() => void addSymbols([s])}
-                    aria-label={`Add ${s} to this watchlist`}
+                    aria-label={`Add ${starterLabel(s)} (${starterVenue([s])}) to this watchlist`}
                     className="rounded border border-border px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:border-control-border hover:text-ink"
                   >
-                    {s.replace(/USDT$/, "")}
+                    {starterLabel(s)}
                   </button>
                 ))}
               </div>
-              <button
-                onClick={() => void addSymbols(STARTER_SYMBOLS)}
+              {starterList.length > 0 && <button
+                onClick={() => void addSymbols(starterList)}
                 /* The same bordered chip as the symbols above it. A full-width
                    filled-accent CTA is a product tour, and this is a 300px panel
                    of a trading workstation. */
                 className="tvc-control mt-3 rounded-md border border-control-border px-1.5 py-0.5 text-[11px] text-ink-muted hover:text-ink"
               >
-                {`Add all ${STARTER_SYMBOLS.length}`}
-              </button>
+                {`Add all ${starterList.length}`}
+              </button>}
               <p className="mt-2 text-[10px] leading-relaxed text-ink-faint">
                 A starting point, not a recommendation — a watchlist row moves no
                 strategy, alert or order.

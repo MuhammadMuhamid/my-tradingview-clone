@@ -58,3 +58,19 @@ test("first run on a refused installation: the default list is created on Coinba
     "BTC on Coinbase (the fixture has no Coinbase SOL); never a Binance id that cannot quote");
   assert.ok(chart.container.querySelector(`[data-watchlist-row="instrument:v1:COINBASE:spot:BTC:USD:USD:spot"]`));
 });
+
+test("an empty list on a refused installation offers starter pairs on Coinbase, never Binance pairs that cannot quote", async () => {
+  server.legacyTickerRefusal = REASON;
+  server.seedWatchlist([]);
+  const chart = await mountChart();
+  await settle(12);
+  const text = chart.container.textContent ?? "";
+  assert.match(text, /most liquid Coinbase spot pairs/);
+  const chips = [...chart.container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Add "][aria-label$="to this watchlist"]')];
+  assert.deepEqual(chips.map((b) => b.getAttribute("aria-label")), ["Add BTC (Coinbase) to this watchlist"],
+    "only the pair Coinbase answers for in the fixture");
+  chips[0]!.click();
+  await settle(8);
+  const lists = [...server.watchlists.values()];
+  assert.deepEqual(lists[0]!.symbols, ["instrument:v1:COINBASE:spot:BTC:USD:USD:spot"]);
+});
