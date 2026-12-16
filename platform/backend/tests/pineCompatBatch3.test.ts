@@ -120,3 +120,31 @@ plot(f(close))
   assert.match(bad.errors[0]!.message, /out of bounds/);
   assert.equal(bad.errors[0]!.line, 3);
 });
+
+test("review F1: input.source with a stateful default advances it once per bar", () => {
+  const out = run(`//@version=6
+indicator("s")
+s = input.source(ta.cum(1.0), "S")
+e = input.source(ta.ema(close, 9), "E")
+plot(s, "s")
+plot(e, "e")
+plot(ta.ema(close, 9), "ref")
+`);
+  const p = Object.fromEntries(out.plots.map((x) => [x.title, x.data]));
+  assert.equal(p.s!.at(-1), B.length);
+  assert.deepEqual(p.e, p.ref);
+});
+
+test("review F2: time() refuses timeframe_bars_back instead of ignoring it", () => {
+  assert.throws(() => run(`//@version=6\nindicator("x")\nplot(time("D", timeframe_bars_back = 1))`),
+    (err: Error & { line?: number }) => /timeframe_bars_back are not supported/.test(err.message) && err.line === 3);
+});
+
+test("review F3: negative array indices only for //@version=6; v5 keeps TradingView's error", () => {
+  const v6 = run(`//@version=6\nindicator("x")\na = array.from(1.0, 2.0, 3.0)\nplot(array.get(a, -1))`);
+  assert.equal(v6.plots[0]!.data.at(-1), 3);
+  for (const call of ["array.get(a, -1)", "array.set(a, -1, 0.0)", "array.remove(a, -1)", "array.insert(a, -1, 0.0)"]) {
+    assert.throws(() => run(`//@version=5\nindicator("x")\na = array.from(1.0, 2.0, 3.0)\n${call}\nplot(1)`),
+      /index -1 is out of bounds/, call);
+  }
+});

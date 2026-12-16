@@ -50,13 +50,13 @@ function idx(v: PineValue, len: number, fn: string): number {
 /**
  * Array index for get/set/remove. Pine v6 accepts negative indices counting
  * from the end (-1 is the last element), bounded by the size like positive
- * ones (release notes, Nov 2024). Accepted for v5 scripts too, where
- * TradingView would raise an out-of-bounds error instead.
+ * ones (Arrays page of the v6 manual). Only for //@version=6 scripts: v5 and
+ * earlier keep TradingView's out-of-bounds error.
  */
-function arrIdx(v: PineValue, len: number, fn: string): number {
+function arrIdx(v: PineValue, len: number, fn: string, negative: boolean): number {
   const i = Math.trunc(num(v, fn));
   if (!Number.isFinite(i)) bad(`${fn}: index is na`);
-  if (i < -len || i >= len) {
+  if (i < (negative ? -len : 0) || i >= len) {
     bad(`${fn}: index ${i} is out of bounds for an array of size ${len}`);
   }
   return i < 0 ? len + i : i;
@@ -119,7 +119,8 @@ function compare(a: PineValue, b: PineValue): number {
 export function callArray(
   fn: string,
   args: PineValue[],
-  typeArg: string | null
+  typeArg: string | null,
+  negativeIndices = false
 ): PineValue {
   const a0 = (): PineArray => asArray(args[0] ?? null, `array.${fn}`);
   const name = `array.${fn}`;
@@ -141,10 +142,10 @@ export function callArray(
     case "copy": return new PineArray(a0().type, a0().items.slice());
 
     case "size": return a0().size;
-    case "get": { const a = a0(); return a.items[arrIdx(args[1]!, a.size, name)]!; }
+    case "get": { const a = a0(); return a.items[arrIdx(args[1]!, a.size, name, negativeIndices)]!; }
     case "set": {
       const a = a0();
-      a.items[arrIdx(args[1]!, a.size, name)] = args[2] ?? null;
+      a.items[arrIdx(args[1]!, a.size, name, negativeIndices)] = args[2] ?? null;
       return NaN;
     }
     case "push": {
@@ -173,7 +174,7 @@ export function callArray(
       const a = a0();
       const raw = Math.trunc(num(args[1]!, name));
       // Negative counts from the end, as for get/set/remove (Pine v6).
-      const at = raw < 0 ? a.size + raw : raw;
+      const at = raw < 0 && negativeIndices ? a.size + raw : raw;
       if (!(at >= 0 && at <= a.size)) bad(`${name}: index ${raw} is out of bounds`);
       checkGrowth(a.size, 1, name);
       a.items.splice(at, 0, args[2] ?? null);
@@ -181,7 +182,7 @@ export function callArray(
     }
     case "remove": {
       const a = a0();
-      return a.items.splice(arrIdx(args[1]!, a.size, name), 1)[0]!;
+      return a.items.splice(arrIdx(args[1]!, a.size, name, negativeIndices), 1)[0]!;
     }
     case "clear": { a0().items.length = 0; return NaN; }
     case "first": {

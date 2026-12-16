@@ -490,8 +490,12 @@ export class PineInterpreter {
     this.meta.warnings.push({ line, message });
   }
 
+  private readonly pineV6: boolean;
+
   constructor(source: string) {
     this.source = source;
+    // `//@version=N`; Pine v6 semantics (negative array indices) only apply from 6.
+    this.pineV6 = Number(/^\s*\/\/\s*@version\s*=\s*(\d+)/m.exec(source)?.[1] ?? 0) >= 6;
     this.program = parse(source);
     for (const st of this.program) {
       if (st.k === "func") {
@@ -1425,7 +1429,7 @@ export class PineInterpreter {
       const args = [recv, ...e.args.map((a) => this.evalExpr(a.value))];
       try {
         return ns === "array"
-          ? callArray(callee.name, args, e.typeArg ?? null)
+          ? callArray(callee.name, args, e.typeArg ?? null, this.pineV6)
           : callMatrix(callee.name, args, e.typeArg ?? null);
       } catch (err) {
         if (err instanceof PineRuntimeError) throw err;
@@ -1665,10 +1669,13 @@ export class PineInterpreter {
         const [timeframeE, sessionE, timezoneE, barsBackE] = this.args(
           e, ["timeframe", "session", "timezone", "bars_back"]
         );
-        if (barsBackE !== undefined || e.args.filter((arg) => !arg.name).length > 3) {
+        // v6 `timeframe_bars_back` (offset on the requested timeframe) is not
+        // implemented: refuse it rather than return the current HTF bar.
+        if (barsBackE !== undefined || e.args.filter((arg) => !arg.name).length > 3 ||
+          e.args.some((arg) => arg.name === "timeframe_bars_back")) {
           for (const arg of e.args) this.evalExpr(arg.value);
           throw new PineRuntimeError(
-            "time() supports only time(timeframe), time(timeframe, session), and time(timeframe, session, timezone)",
+            "time() supports only time(timeframe), time(timeframe, session), and time(timeframe, session, timezone) — bars_back and timeframe_bars_back are not supported yet",
             line
           );
         }
@@ -2455,7 +2462,7 @@ export class PineInterpreter {
     const args = e.args.map((a) => this.evalExpr(a.value));
     try {
       return ns === "array"
-        ? callArray(fn, args, e.typeArg ?? null)
+        ? callArray(fn, args, e.typeArg ?? null, this.pineV6)
         : callMatrix(fn, args, e.typeArg ?? null);
     } catch (err) {
       if (err instanceof PineRuntimeError) throw err;
@@ -2864,10 +2871,14 @@ export class PineInterpreter {
     // reduce `high` to the current bar's number and lose the name the input is
     // actually selecting, so take it from the AST instead.
     const isSource = path === "input.source";
+    // An expression default (`input.source(ta.ema(close, 9))`) is evaluated
+    // exactly once per bar: a stateful call evaluated twice would advance twice.
+    const sourceExpr = isSource && defvalE && defvalE.k !== "ident" && defvalE.k !== "member";
+    const exprVal: PineValue = sourceExpr ? this.evalExpr(defvalE) : NaN;
     const sourceName = isSource && defvalE
       ? (defvalE.k === "ident" ? defvalE.name
         : defvalE.k === "member" ? (memberPath(defvalE) ?? "close")
-          : toStr(this.argVal(defvalE, "close")) || "close")
+          : toStr(exprVal) || "close")
       : "";
     const raw = isSource ? sourceName : this.argVal(defvalE, NaN);
     // input.price / input.symbol / input.session all carry plain string values.
@@ -2916,8 +2927,8 @@ export class PineInterpreter {
       // So is a user variable (`input.source(mySeries)`): only built-in
       // series names resolve through builtinSeries.
       const named = this.builtinSeries(toStr(value) || "close", this.i, line);
-      if (override === undefined && defvalE && defvalE.k !== "member" &&
-        (defvalE.k !== "ident" || named === undefined)) {
+      if (override === undefined && sourceExpr) return this.num(exprVal, line);
+      if (override === undefined && defvalE?.k === "ident" && named === undefined) {
         return this.num(this.evalExpr(defvalE), line);
       }
       const v = named;
