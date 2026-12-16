@@ -8,17 +8,33 @@
  *
  * Recursive functions can't be windowed: their value depends on all prior
  * bars. Those get the small state machines below, which reproduce
- * `engine/ta.ts:recursiveMa` bar for bar (seed with the SMA of the first full
- * window of non-NaN input, then recurse; an NaN input emits NaN but preserves
- * state). `tests/pineStreamTa.test.ts` asserts that equivalence on random data.
+ * `engine/ta.ts:recursiveMa` bar for bar on na-free input (seed with the SMA of
+ * the first `length` values, then recurse). On na input they follow the Pine
+ * reference instead; see RecursiveMa.
  */
 
-/** ema/rma core — mirrors engine/ta.ts recursiveMa. */
+/**
+ * ema/rma core. Seeds with the SMA of the first `len` non-na values, then
+ * recurses.
+ *
+ * na handling follows the Pine reference remark for ta.ema / ta.rma: "na
+ * values in the source series are ignored; the function calculates on the
+ * length quantity of non-na values". So an na never resets anything: during
+ * warm-up it is skipped (the seed is the first `len` NON-na values, not `len`
+ * consecutive ones — this used to restart the count), and after seeding it
+ * emits na while the state carries to the next defined value. The reference's
+ * "same on pine" listings instead re-seed after na (`na(sum[1]) ? …`); that
+ * contradicts the remark for the built-in, and the remark is what is
+ * implemented. Unverified against a TradingView run on gappy data.
+ *
+ * engine/ta.ts recursiveMa (native studies) still restarts its warm-up on na;
+ * OHLC sources never contain na, so the two agree on every native input.
+ */
 export class RecursiveMa {
   private len: number;
   private alpha: number;
-  private run = 0;
-  private seedBuf: number[] = [];
+  private seedSum = 0;
+  private seedCount = 0;
   private seeded = false;
   private prev = NaN;
 
@@ -28,23 +44,15 @@ export class RecursiveMa {
   }
 
   next(v: number): number {
+    if (Number.isNaN(v)) return NaN; // ignored: state carries, output na
     if (!this.seeded) {
-      if (Number.isNaN(v)) {
-        this.run = 0;
-        this.seedBuf.length = 0;
-        return NaN;
-      }
-      this.run += 1;
-      this.seedBuf.push(v);
-      if (this.seedBuf.length > this.len) this.seedBuf.shift();
-      if (this.run >= this.len) {
-        this.seeded = true;
-        this.prev = this.seedBuf.reduce((a, b) => a + b, 0) / this.len;
-        return this.prev;
-      }
-      return NaN;
+      this.seedSum += v;
+      this.seedCount += 1;
+      if (this.seedCount < this.len) return NaN;
+      this.seeded = true;
+      this.prev = this.seedSum / this.len;
+      return this.prev;
     }
-    if (Number.isNaN(v)) return NaN; // gap: carry state, emit NaN
     this.prev = this.alpha * v + (1 - this.alpha) * this.prev;
     return this.prev;
   }

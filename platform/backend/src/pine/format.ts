@@ -236,13 +236,23 @@ export function messageFormat(fmt: string, args: FormatArg[]): string {
   return out;
 }
 
-/** K / M / B / T abbreviation used by `format.volume`. */
+/**
+ * K / M / B / T abbreviation used by `format.volume`.
+ *
+ * The unit is chosen on the ROUNDED value: 999999.6 is "1M", not "1000K", and
+ * 999.9996 is "1K", not "1000" (a rounding that reaches 1000 steps up a unit).
+ */
 export function formatVolume(v: number): string {
   if (Number.isNaN(v)) return "NaN";
   const a = Math.abs(v);
-  const units: [number, string][] = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];
-  for (const [k, s] of units) if (a >= k) return `${formatDecimal(v / k, "0.###")}${s}`;
-  return formatDecimal(v, "0.###");
+  const units: [number, string][] = [[1, ""], [1e3, "K"], [1e6, "M"], [1e9, "B"], [1e12, "T"]];
+  let u = 0;
+  while (u + 1 < units.length && a >= units[u + 1]![0]) u++;
+  for (; ; u++) {
+    const [k, suffix] = units[u]!;
+    const text = formatDecimal(v / k, "0.###");
+    if (u === units.length - 1 || Math.abs(Number(text)) < 1000) return `${text}${suffix}`;
+  }
 }
 
 /** Decimal places a tick size carries: 0.01 → 2, 1e-8 → 8, 5 → 0. */

@@ -301,3 +301,23 @@ test("syminfo on a canonical chart is the venue-qualified ticker", () => {
   assert.equal(pineChartSymbol(identity("stock", "NASDAQ", "AAPL", "USD")), "NASDAQ:AAPL");
   assert.equal(pineChartSymbol(identity("fx_pair", "OANDA", "EUR", "USD")), "OANDA:EURUSD");
 });
+
+test("PINE-03: an indicator on a canonical chart gets the instrument's tick for format.mintick and syminfo.mintick", async (t) => {
+  forbidDatabase(t);
+  const app = await server(t, fixtureDeps([]));
+  const start = BASE + 1600 * H;
+  const end = BASE + 1700 * H;
+  const res = await app.inject(run({
+    source: '//@version=5\nindicator("tick")\nplot(syminfo.mintick, "tick")\n' +
+      'plot(str.length(str.tostring(close + 0.123456, format.mintick)) - str.length(str.tostring(math.floor(close + 0.123456))), "frac")\n' +
+      'plot(syminfo.timezone == "Etc/UTC" ? 1 : 0, "utc")',
+    symbol: COINBASE, timeframe: "1h", startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString(),
+  }));
+  assert.equal(res.statusCode, 200, res.body);
+  const body = res.json() as RunBody;
+  assert.equal(body.ok, true, res.body);
+  const series = (title: string) => body.plots.find((p) => p.title === title)!.data;
+  assert.ok(series("tick").every((v) => v === 0.01), "syminfo.mintick is the listing's 0.01 tick");
+  assert.ok(series("frac").every((v) => v === 3), "format.mintick prints two decimals ('.12')");
+  assert.ok(series("utc").every((v) => v === 1), "a 24x7 crypto venue's exchange timezone is UTC");
+});

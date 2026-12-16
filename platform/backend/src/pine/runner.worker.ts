@@ -29,6 +29,10 @@ export interface PineWorkerRequest {
   timeBudgetMs: number;
   /** Extra feeds for cross-timeframe `request.security`, keyed by timeframe. */
   htf?: Record<string, Bars>;
+  /** The symbol's price tick, for `syminfo.mintick` / `format.mintick` (RunOptions.tickSize). */
+  tickSize?: number;
+  /** The exchange's IANA timezone (RunOptions.timezone); UTC when absent. */
+  timezone?: string;
 }
 
 /**
@@ -75,6 +79,8 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
       broker,
       timeBudgetMs: req.timeBudgetMs,
       htf: req.htf,
+      tickSize: req.tickSize,
+      timezone: req.timezone,
     });
     return {
       kind: "ok",

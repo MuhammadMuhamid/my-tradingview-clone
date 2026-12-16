@@ -54,6 +54,10 @@ export interface PineRunRequest {
   timeBudgetMs: number;
   /** Extra feeds for cross-timeframe `request.security`, keyed by timeframe. */
   htf?: Record<string, Bars>;
+  /** The symbol's price tick, for `syminfo.mintick` / `format.mintick` (RunOptions.tickSize). */
+  tickSize?: number;
+  /** The exchange's IANA timezone (RunOptions.timezone); UTC when absent. */
+  timezone?: string;
 }
 
 export type PineRunOutcome =

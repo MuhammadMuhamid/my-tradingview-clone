@@ -33,7 +33,8 @@ import {
 } from "./streamTa";
 import { callArray, callMatrix } from "./collections";
 import { isTaVariable, taVariableSeries, type TaVariable } from "./taVariables";
-import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, type FormatArg } from "./format";
+import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, tickDecimals, type FormatArg } from "./format";
+import { formatTime, localTime, parseDateString, resolveZone, zonedToUtc } from "./timeFns";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
 import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
 
@@ -213,6 +214,20 @@ class Series {
   private cap = 2;
   private head = 0;     // next write slot
   private count = 0;
+  /** Bar index of the last committed value; -1 before the first. */
+  private lastBar = -1;
+
+  /**
+   * Record this bar's value. Pine commits one value per bar to an expression's
+   * time series: an expression evaluated several times on one bar (a loop
+   * body, a re-evaluated call) overwrites that bar's slot rather than adding
+   * a bar of history. The last evaluation on the bar is the committed one.
+   */
+  commit(v: PineValue, bar: number): void {
+    if (this.lastBar === bar && this.count > 0) this.set(v);
+    else this.push(v);
+    this.lastBar = bar;
+  }
 
   ensure(cap: number): void {
     if (cap <= this.cap) return;
@@ -318,6 +333,21 @@ export interface RunOptions {
    * request for a timeframe that is absent still errors, by name.
    */
   htf?: Record<string, Bars>;
+  /**
+   * The chart symbol's minimum price increment (exchange PRICE_FILTER tick or
+   * the canonical instrument's `precision.priceTick`). `syminfo.mintick` and
+   * `str.tostring(x, format.mintick)` use it. A strategy's broker tick, from
+   * the same filters, wins when both are given. When neither is known,
+   * `syminfo.mintick` is na and `format.mintick` falls back to Pine's default
+   * number format (`#.##########`) rather than inventing a precision.
+   */
+  tickSize?: number;
+  /**
+   * IANA timezone of the symbol's exchange (`syminfo.timezone`, and the
+   * default timezone of `timestamp`, `str.format_time`, `hour`, `dayofweek`…).
+   * Crypto venues trade 24x7 on UTC, which is the default.
+   */
+  timezone?: string;
 }
 
 export interface RunOutput {
@@ -347,6 +377,10 @@ export class PineInterpreter {
   /** `method` declarations, by method name */
   private methods = new Map<string, Extract<Stmt, { k: "func" }>>();
   private callState = new Map<string, unknown>();
+  /** Per-bar committed state of call sites evaluated inside loops (see stateFor). */
+  private stateSnaps = new Map<string, { bar: number; state: unknown }>();
+  /** >0 while a for / for…in / while body (or header condition) is executing. */
+  private loopDepth = 0;
   /** Whole-feed `ta.*` variable series, valid for `taVarBars` only. */
   private taVarCache = new Map<string, number[]>();
   private taVarBars: Bars | null = null;
@@ -390,6 +424,14 @@ export class PineInterpreter {
   /** Timeframes seen during declaration. */
   private needTf = new Set<string>();
   private broker: Broker | undefined;
+  /** Line of the statement being executed, for internal-error diagnostics. */
+  private curLine = 1;
+  /** strategy.risk.allow_entry_in */
+  private allowEntry: "long" | "short" | "all" = "all";
+  /** RunOptions.tickSize (NaN when unknown); see `mintick()`. */
+  private tickSize = NaN;
+  /** RunOptions.timezone: the exchange timezone. */
+  private exchangeTz = "Etc/UTC";
   private inRange = false;
 
   private meta: PineMeta = {
@@ -448,8 +490,12 @@ export class PineInterpreter {
     this.meta.warnings.push({ line, message });
   }
 
+  private readonly pineV6: boolean;
+
   constructor(source: string) {
     this.source = source;
+    // `//@version=N`; Pine v6 semantics (negative array indices) only apply from 6.
+    this.pineV6 = Number(/^\s*\/\/\s*@version\s*=\s*(\d+)/m.exec(source)?.[1] ?? 0) >= 6;
     this.program = parse(source);
     for (const st of this.program) {
       if (st.k === "func") {
@@ -472,7 +518,28 @@ export class PineInterpreter {
       // different feed once that input is changed, and the caller loads feeds
       // from this result.
       interp.params = params ?? {};
-      const meta = interp.collectMeta();
+      let meta: PineMeta;
+      try {
+        meta = interp.collectMeta();
+      } catch (first) {
+        /*
+         * The declaration pass runs on a bar whose prices are all na. A script
+         * whose arithmetic is only invalid on na data (an empty array indexed
+         * because every value was skipped as na, a history offset computed
+         * from na) would be refused before it ever saw a real bar, although
+         * it runs on real ones. Retry once on a bar of plain finite prices:
+         * if that passes, the failure was an artifact of the synthetic bar
+         * and any genuine error will be reported by the run, at its line.
+         */
+        if (!(first instanceof PineRuntimeError)) throw first;
+        const retry = new PineInterpreter(source);
+        retry.params = params ?? {};
+        try {
+          meta = retry.collectMeta(1);
+        } catch {
+          throw first;
+        }
+      }
       return { meta, errors: [] };
     } catch (err) {
       if (err instanceof PineSyntaxError) {
@@ -513,10 +580,10 @@ export class PineInterpreter {
    * `indicator()`/`strategy()` and every `input.*` call is observed. Data
    * builtins read as na, which never affects a declaration.
    */
-  private collectMeta(): PineMeta {
+  private collectMeta(price = NaN): PineMeta {
     this.bars = {
-      symbol: "", interval: "1m", time: [0], open: [NaN], high: [NaN],
-      low: [NaN], close: [NaN], volume: [NaN], closeTime: [0], length: 1,
+      symbol: "", interval: "1m", time: [0], open: [price], high: [price],
+      low: [price], close: [price], volume: [price], closeTime: [0], length: 1,
     };
     this.i = 0;
     this.inRange = false;
@@ -534,6 +601,9 @@ export class PineInterpreter {
   run(opts: RunOptions): RunOutput {
     this.bars = opts.bars;
     this.broker = opts.broker;
+    this.tickSize = opts.tickSize !== undefined && opts.tickSize > 0 && Number.isFinite(opts.tickSize)
+      ? opts.tickSize : NaN;
+    if (opts.timezone) this.exchangeTz = opts.timezone;
     this.params = opts.params ?? {};
     this.htf = opts.htf ?? {};
     const { startIdx, endIdx } = opts;
@@ -636,10 +706,33 @@ export class PineInterpreter {
     this.scopes = [this.scopes[0] ?? new Map()];
     this.frameStack = [];
     this.frameFloor = 0;
-    for (const st of this.program) this.execStmt(st);
+    try {
+      for (const st of this.program) this.execStmt(st);
+    } catch (err) {
+      throw this.asScriptError(err);
+    }
+  }
+
+  /**
+   * Every failure leaves the interpreter as a line-numbered PineRuntimeError
+   * in plain English. A JavaScript fault inside the engine (a TypeError from a
+   * construct nobody anticipated) must never reach the editor as
+   * "undefined is not a function" or a stack trace.
+   */
+  private asScriptError(err: unknown): unknown {
+    if (err instanceof PineRuntimeError || err instanceof PineSyntaxError) return err;
+    if (err instanceof RangeError && /call stack/i.test(err.message)) return err;
+    const line = this.curLine;
+    if (err instanceof BreakSignal || err instanceof ContinueSignal) {
+      return new PineRuntimeError(
+        `'${err instanceof BreakSignal ? "break" : "continue"}' can only be used inside a for or while loop`, line);
+    }
+    return new PineRuntimeError(
+      "this engine could not evaluate this line — something on it is not supported yet", line);
   }
 
   private execStmt(st: Stmt): PineValue {
+    this.curLine = st.line;
     switch (st.k) {
       case "func": case "typedef":
         return NaN; // hoisted in the constructor
@@ -723,17 +816,22 @@ export class PineInterpreter {
         const step = st.step ? this.num(this.evalExpr(st.step), st.line) : (from <= to ? 1 : -1);
         if (step === 0) throw new PineRuntimeError("for-loop step cannot be 0", st.line);
         let guard = 0;
-        for (let v = from; step > 0 ? v <= to : v >= to; v += step) {
-          if (++guard > 100_000) throw new PineRuntimeError("for-loop exceeded 100000 iterations", st.line);
-          this.spendLoop(1, st.line);
-          if ((guard & 1023) === 0) this.checkDeadline(st.line);
-          this.declare(st.name, v, "none", st.line);
-          try {
-            this.execBlock(st.body);
-          } catch (e) {
-            if (e instanceof BreakSignal) break;
-            if (!(e instanceof ContinueSignal)) throw e;
+        this.loopDepth++;
+        try {
+          for (let v = from; step > 0 ? v <= to : v >= to; v += step) {
+            if (++guard > 100_000) throw new PineRuntimeError("for-loop exceeded 100000 iterations", st.line);
+            this.spendLoop(1, st.line);
+            if ((guard & 1023) === 0) this.checkDeadline(st.line);
+            this.declare(st.name, v, "none", st.line);
+            try {
+              this.execBlock(st.body);
+            } catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
           }
+        } finally {
+          this.loopDepth--;
         }
         return NaN;
       }
@@ -751,35 +849,45 @@ export class PineInterpreter {
         // cannot make the loop run forever.
         const snapshot = items.slice();
         this.spendLoop(snapshot.length, st.line);
-        for (let k = 0; k < snapshot.length; k++) {
-          if ((k & 1023) === 0) this.checkDeadline(st.line);
-          if (st.names.length > 1) {
-            this.declare(st.names[0]!, k, "none", st.line);
-            this.declare(st.names[1]!, snapshot[k]!, "none", st.line);
-          } else {
-            this.declare(st.names[0]!, snapshot[k]!, "none", st.line);
+        this.loopDepth++;
+        try {
+          for (let k = 0; k < snapshot.length; k++) {
+            if ((k & 1023) === 0) this.checkDeadline(st.line);
+            if (st.names.length > 1) {
+              this.declare(st.names[0]!, k, "none", st.line);
+              this.declare(st.names[1]!, snapshot[k]!, "none", st.line);
+            } else {
+              this.declare(st.names[0]!, snapshot[k]!, "none", st.line);
+            }
+            try {
+              this.execBlock(st.body);
+            } catch (err) {
+              if (err instanceof BreakSignal) break;
+              if (!(err instanceof ContinueSignal)) throw err;
+            }
           }
-          try {
-            this.execBlock(st.body);
-          } catch (err) {
-            if (err instanceof BreakSignal) break;
-            if (!(err instanceof ContinueSignal)) throw err;
-          }
+        } finally {
+          this.loopDepth--;
         }
         return NaN;
       }
       case "while": {
         let guard = 0;
-        while (this.truthy(this.evalExpr(st.cond))) {
-          if (++guard > 100_000) throw new PineRuntimeError("while-loop exceeded 100000 iterations", st.line);
-          this.spendLoop(1, st.line);
-          if ((guard & 1023) === 0) this.checkDeadline(st.line);
-          try {
-            this.execBlock(st.body);
-          } catch (e) {
-            if (e instanceof BreakSignal) break;
-            if (!(e instanceof ContinueSignal)) throw e;
+        this.loopDepth++;
+        try {
+          while (this.truthy(this.evalExpr(st.cond))) {
+            if (++guard > 100_000) throw new PineRuntimeError("while-loop exceeded 100000 iterations", st.line);
+            this.spendLoop(1, st.line);
+            if ((guard & 1023) === 0) this.checkDeadline(st.line);
+            try {
+              this.execBlock(st.body);
+            } catch (e) {
+              if (e instanceof BreakSignal) break;
+              if (!(e instanceof ContinueSignal)) throw e;
+            }
           }
+        } finally {
+          this.loopDepth--;
         }
         return NaN;
       }
@@ -910,6 +1018,8 @@ export class PineInterpreter {
       const sub = new PineInterpreter(this.source);
       sub.bars = bars;
       sub.params = this.params;
+      sub.tickSize = this.tickSize;
+      sub.exchangeTz = this.exchangeTz;
       sub.captureTf = tf;
       sub.captureInto = new Map();
       // The capture pass shares this run's budget: it is part of the same
@@ -1010,6 +1120,9 @@ export class PineInterpreter {
    * expression reads from the per-node ring buffer recorded on past bars.
    */
   private historyOf(base: Expr, offset: number, line: number): PineValue {
+    if (Number.isNaN(offset)) {
+      throw new PineRuntimeError("history offset is na — the number of bars back must be a number", line);
+    }
     if (offset < 0) throw new PineRuntimeError("history offset cannot be negative", line);
     if (!(offset <= LIMITS.historyOffset)) {
       throw new PineRuntimeError(
@@ -1037,7 +1150,7 @@ export class PineInterpreter {
 
   /** Record a node's value for later `[n]` access, and return it. */
   private record(node: object, v: PineValue): PineValue {
-    this.seriesOf(node).push(v);
+    this.seriesOf(node).commit(v, this.i);
     return v;
   }
 
@@ -1066,6 +1179,12 @@ export class PineInterpreter {
       case "time": return idx >= 0 && idx < b.length ? b.time[idx]! : NaN;
       case "time_close": return idx >= 0 && idx < b.length ? b.closeTime[idx]! : NaN;
       case "bar_index": return idx;
+      // Bar-time components in the exchange timezone (Pine: "in exchange timezone").
+      case "year": case "month": case "dayofmonth": case "dayofweek":
+      case "hour": case "minute": case "second": {
+        const t = idx >= 0 && idx < b.length ? b.time[idx]! : NaN;
+        return Number.isFinite(t) ? this.timePart(name, t, this.exchangeTz) : NaN;
+      }
       case "last_bar_index": return b.length - 1;
       case "barstate": return NaN;
       default: return undefined as unknown as PineValue;
@@ -1150,6 +1269,16 @@ export class PineInterpreter {
       case "math.e": return Math.E;
       case "strategy.long": return "long";
       case "strategy.short": return "short";
+      case "strategy.direction.long": return "long";
+      case "strategy.direction.short": return "short";
+      case "strategy.direction.all": return "all";
+      case "dayofweek.sunday": return 1;
+      case "dayofweek.monday": return 2;
+      case "dayofweek.tuesday": return 3;
+      case "dayofweek.wednesday": return 4;
+      case "dayofweek.thursday": return 5;
+      case "dayofweek.friday": return 6;
+      case "dayofweek.saturday": return 7;
       case "strategy.position_size":
         return this.broker ? this.broker.positionQty : 0;
       case "strategy.position_avg_price":
@@ -1162,6 +1291,22 @@ export class PineInterpreter {
         return this.broker ? this.broker.equityAt(this.bars.close[this.i] ?? NaN) : NaN;
       case "strategy.netprofit":
         return this.broker ? this.broker.realizedNet : 0;
+      // Pine's default initial_capital is 1,000,000; a run's broker carries the real one.
+      case "strategy.initial_capital":
+        return this.broker ? this.broker.opts.initialCapital : 1_000_000;
+      case "strategy.wintrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) > 0).length;
+      case "strategy.losstrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) < 0).length;
+      case "strategy.eventrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) === 0).length;
+      case "strategy.grossprofit":
+        return this.closedLegs().reduce((sum, t) => sum + Math.max(0, t.pnl ?? 0), 0);
+      case "strategy.grossloss":
+        return this.closedLegs().reduce((sum, t) => sum + Math.max(0, -(t.pnl ?? 0)), 0);
+      case "strategy.openprofit":
+        return this.broker && this.broker.positionQty > 0
+          ? (this.bars.close[this.i]! - this.broker.avgPrice) * this.broker.positionQty : 0;
+      // Sizing / commission / OCA enums are read as plain names, like other enums.
+      case "strategy.cash": case "strategy.fixed": case "strategy.percent_of_equity":
+        return path.slice(9);
       // `ta.tr` is a series, not a call. Pine reference: "Same as
       // ta.tr(false)" — na on a bar with no previous close (only `ta.atr`
       // uses the high−low fallback, via tr(true)).
@@ -1173,7 +1318,8 @@ export class PineInterpreter {
         return Math.max(hl, Math.abs(b.high[i]! - prev), Math.abs(b.low[i]! - prev));
       }
       case "syminfo.tickerid": case "syminfo.ticker": return this.bars.symbol;
-      case "syminfo.mintick": return this.broker?.opts.tickSize ?? NaN;
+      case "syminfo.mintick": return this.mintick();
+      case "syminfo.timezone": return this.exchangeTz;
       case "timeframe.period": return this.bars.interval;
       case "timeframe.isintraday": return resolutionMs(this.bars.interval) < 86_400_000;
       case "timeframe.isdaily": return this.bars.interval === "1d";
@@ -1188,12 +1334,16 @@ export class PineInterpreter {
       case "chart.bg_color": return "#121722";
       case "barstate.islast": return this.i === this.bars.length - 1;
       case "barstate.isfirst": return this.i === 0;
+      // Runs read completed bars only, so the last bar is the one before the
+      // realtime bar (or the dataset's last bar): Pine's definition.
+      case "barstate.islastconfirmedhistory": return this.i === this.bars.length - 1;
+      case "barstate.isnew": return true;
       case "barstate.isconfirmed": return true;
       case "barstate.isrealtime": return false;
       case "barstate.ishistory": return true;
       // Style/position enums are accepted and passed through as plain strings.
       default:
-        if (/^(plot|hline|shape|location|size|display|scale|format|extend|line|label|text|position|alert|order|xloc|yloc|barmerge|currency|session|adjustment|math)\./.test(path)) {
+        if (/^(plot|hline|shape|location|size|display|scale|format|extend|line|label|text|position|alert|order|xloc|yloc|barmerge|currency|session|adjustment|math|strategy\.commission|strategy\.oca)\./.test(path)) {
           return path.split(".").slice(1).join(".");
         }
         void line;
@@ -1279,7 +1429,7 @@ export class PineInterpreter {
       const args = [recv, ...e.args.map((a) => this.evalExpr(a.value))];
       try {
         return ns === "array"
-          ? callArray(callee.name, args, e.typeArg ?? null)
+          ? callArray(callee.name, args, e.typeArg ?? null, this.pineV6)
           : callMatrix(callee.name, args, e.typeArg ?? null);
       } catch (err) {
         if (err instanceof PineRuntimeError) throw err;
@@ -1390,12 +1540,33 @@ export class PineInterpreter {
     return x === undefined ? fallback : this.evalExpr(x);
   }
 
+  /**
+   * Internal state of a stateful builtin call site (ta.ema, ta.crossover, …).
+   *
+   * Pine commits a call's internal state once per bar (Execution model, "Time
+   * series in scopes"; CW10003): every evaluation on a bar starts from the
+   * state committed at the end of the previous bar, and the last evaluation's
+   * state is the one carried forward. Outside loops a call site runs at most
+   * once per bar, so nothing is needed. Inside a `for`/`while` body it runs
+   * once per iteration; without this, `ta.ema` advanced one step per
+   * iteration. The committed state is snapshotted on the first evaluation of
+   * the bar and restored before each later one.
+   */
   private stateFor<T>(e: Extract<Expr, { k: "call" }>, make: () => T): T {
     const key = `${this.frameKey()}${e.id}`;
     let s = this.callState.get(key) as T | undefined;
     if (s === undefined) {
       s = make();
       this.callState.set(key, s);
+    }
+    if (this.loopDepth > 0) {
+      const snap = this.stateSnaps.get(key);
+      if (!snap || snap.bar !== this.i) {
+        this.stateSnaps.set(key, { bar: this.i, state: cloneState(s) });
+      } else {
+        s = cloneState(snap.state) as T;
+        this.callState.set(key, s);
+      }
     }
     return s;
   }
@@ -1448,12 +1619,11 @@ export class PineInterpreter {
   private evalSeriesArg(arg: Expr | undefined, line: number): number {
     if (arg === undefined) throw new PineRuntimeError("missing series argument", line);
     const s = this.ownsHistory(arg) ? null : this.seriesOf(arg);
-    const before = s?.length;
     const v = this.evalExpr(arg);
-    // A builtin call records its own value (evalCall → record). Pushing it a
-    // second time put every bar into the window twice, so `ta.sma(math.abs(x), 3)`
-    // averaged ~1.5 bars and warmed up early. Push only what was not recorded.
-    if (s && s.length === before) s.push(v);
+    // A builtin call records its own value (evalCall → record), and a call
+    // inside a loop is evaluated once per iteration. `commit` keeps exactly one
+    // value per bar either way, so a window never sees a bar twice.
+    if (s) s.commit(v, this.i);
     return this.num(v, line);
   }
 
@@ -1492,33 +1662,55 @@ export class PineInterpreter {
       // ── inputs ──
       case "input": case "input.int": case "input.float": case "input.bool":
       case "input.string": case "input.source": case "input.color": case "input.timeframe":
-      case "input.price": case "input.session": case "input.symbol":
+      case "input.price": case "input.session": case "input.symbol": case "input.time":
         return this.declareInput(path, e);
 
       case "time": {
         const [timeframeE, sessionE, timezoneE, barsBackE] = this.args(
           e, ["timeframe", "session", "timezone", "bars_back"]
         );
-        if (barsBackE !== undefined || e.args.filter((arg) => !arg.name).length > 3) {
+        // v6 `timeframe_bars_back` (offset on the requested timeframe) is not
+        // implemented: refuse it rather than return the current HTF bar.
+        if (barsBackE !== undefined || e.args.filter((arg) => !arg.name).length > 3 ||
+          e.args.some((arg) => arg.name === "timeframe_bars_back")) {
           for (const arg of e.args) this.evalExpr(arg.value);
           throw new PineRuntimeError(
-            "time() supports only time(timeframe), time(timeframe, session), and time(timeframe, session, timezone)",
+            "time() supports only time(timeframe), time(timeframe, session), and time(timeframe, session, timezone) — bars_back and timeframe_bars_back are not supported yet",
             line
           );
         }
         const rawTimeframe = S(timeframeE, this.bars.interval).trim();
-        let interval: Resolution;
+        let interval: Resolution | null;
+        // Weekly / monthly ("W", "1W", "3M") have no platform interval, but
+        // their calendar boundaries are known (timeframeStart).
+        // Case-sensitive: Pine's "M" is a month; a platform "5m" is minutes.
+        const calendarTf = /^(\d+)?[WM]$/.test(rawTimeframe);
         try {
           interval = rawTimeframe === "" || rawTimeframe === this.bars.interval ||
             rawTimeframe.toLowerCase() === "chart"
             ? this.bars.interval
-            : pineTfToInterval(rawTimeframe, this.bars.interval);
+            : calendarTf ? null : pineTfToInterval(rawTimeframe, this.bars.interval);
         } catch {
           throw new PineRuntimeError(`unsupported time() timeframe '${rawTimeframe}'`, line);
         }
         if (interval !== this.bars.interval) {
+          /*
+           * time("1D") on a 1h chart: the open time of the higher-timeframe bar
+           * that contains this bar, so `ta.change(time("1D"))` marks a new day.
+           * Supported where the HTF boundaries are plain UTC calendar ones — a
+           * 24x7 UTC exchange (every crypto venue here). A session filter, a
+           * lower timeframe, or an exchange with its own trading day stays refused.
+           */
+          const utc = /^(Etc\/)?(UTC|GMT)$/i.test(this.exchangeTz);
+          const higher = interval === null || resolutionMs(interval) > resolutionMs(this.bars.interval);
+          if (sessionE === undefined && barsBackE === undefined && utc && higher) {
+            const t = this.bars.time[this.i] ?? NaN;
+            return Number.isFinite(t) ? timeframeStart(rawTimeframe, this.bars.interval, t) : NaN;
+          }
           throw new PineRuntimeError(
-            `time() session filtering supports only the chart timeframe ('${this.bars.interval}')`,
+            higher
+              ? `time('${rawTimeframe}', …) with a session, or on an exchange that is not on UTC, supports only the chart timeframe ('${this.bars.interval}')`
+              : `time('${rawTimeframe}') asks for a lower timeframe than the chart's ('${this.bars.interval}'), which this engine cannot read`,
             line
           );
         }
@@ -1526,7 +1718,8 @@ export class PineInterpreter {
         if (sessionE === undefined) return barTime;
         const session = S(sessionE).trim();
         if (session === "") return barTime;
-        const timezone = timezoneE === undefined ? "UTC" : S(timezoneE, "UTC").trim();
+        // Pine: the session's default timezone is the exchange's (syminfo.timezone).
+        const timezone = timezoneE === undefined ? this.exchangeTz : S(timezoneE, this.exchangeTz).trim();
         try {
           return sessionContains(barTime, session, timezone) ? barTime : NaN;
         } catch (err) {
@@ -1657,6 +1850,15 @@ export class PineInterpreter {
         const vals = e.args.map((a) => this.num(this.evalExpr(a.value), line));
         return vals.reduce((s, v) => s + v, 0) / vals.length;
       }
+      case "math.round_to_mintick": {
+        // Nearest multiple of the symbol's tick, ties up (Pine reference).
+        // With no known tick the value passes through unchanged.
+        const v = L(e.args[0]?.value);
+        const tick = this.mintick();
+        if (!(tick > 0)) return v;
+        const d = tickDecimals(tick);
+        return Number((Math.floor(v / tick + 0.5) * tick).toFixed(d));
+      }
       case "math.todegrees": return (L(e.args[0]?.value) * 180) / Math.PI;
       case "math.toradians": return (L(e.args[0]?.value) * Math.PI) / 180;
       case "math.sin": return Math.sin(L(e.args[0]?.value));
@@ -1707,6 +1909,41 @@ export class PineInterpreter {
         }
       }
       case "str.length": return S(e.args[0]?.value).length;
+
+      // ── time ──
+      case "timestamp": return this.timestampCall(e);
+      case "str.format_time": {
+        const [timeE, formatE, tzE] = this.args(e, ["time", "format", "timezone"]);
+        const t = L(timeE);
+        const fmt = S(formatE, "yyyy-MM-dd'T'HH:mm:ssZ");
+        const tz = tzE === undefined ? this.exchangeTz : S(tzE, this.exchangeTz);
+        if (!Number.isFinite(t)) return "NaN";
+        try {
+          return formatTime(t, fmt, resolveZone(tz));
+        } catch (err) {
+          throw new PineRuntimeError((err as Error).message, line);
+        }
+      }
+      case "year": case "month": case "dayofmonth": case "dayofweek":
+      case "hour": case "minute": case "second": {
+        // year(time, timezone) …: a component of any timestamp (default: exchange timezone).
+        const [timeE, tzE] = this.args(e, ["time", "timezone"]);
+        const t = L(timeE);
+        const tz = tzE === undefined ? this.exchangeTz : S(tzE, this.exchangeTz);
+        if (!Number.isFinite(t)) return NaN;
+        try {
+          return this.timePart(path, t, tz);
+        } catch (err) {
+          throw new PineRuntimeError((err as Error).message, line);
+        }
+      }
+      case "runtime.error": {
+        // The declaration pass runs on a synthetic all-na bar, so a guard such
+        // as `if na(src) runtime.error(…)` would fire on data that is not real.
+        const msg = S(e.args[0]?.value, "");
+        if (this.declaring) return NaN;
+        throw new PineRuntimeError(`the script stopped with its own error: ${msg}`, line);
+      }
 
       // ── ta: window functions (slice history → engine/ta.ts) ──
       case "ta.sma": case "ta.wma": case "ta.hma": case "ta.highest": case "ta.lowest":
@@ -1975,6 +2212,40 @@ export class PineInterpreter {
 
       // ── strategy ──
       case "strategy.entry": return this.strategyEntry(e);
+      case "strategy.closedtrades.entry_price": case "strategy.closedtrades.exit_price":
+      case "strategy.closedtrades.profit": case "strategy.closedtrades.size":
+      case "strategy.closedtrades.entry_bar_index": case "strategy.closedtrades.exit_bar_index":
+      case "strategy.closedtrades.entry_time": case "strategy.closedtrades.exit_time":
+      case "strategy.closedtrades.commission": {
+        // Index 0 is the first closed trade (Pine); out of range is na.
+        const n = Math.trunc(L(e.args[0]?.value));
+        const t = this.closedLegs()[n];
+        if (!t) return NaN;
+        switch (path.slice(22)) {
+          case "entry_price": return t.entryPrice;
+          case "exit_price": return t.exitPrice ?? NaN;
+          case "profit": return t.pnl ?? NaN;
+          case "size": return t.direction === "short" ? -t.qty : t.qty;
+          case "entry_bar_index": return t.entryBar;
+          case "exit_bar_index": return t.exitBar;
+          case "entry_time": return t.entryTime;
+          case "exit_time": return t.exitTime ?? NaN;
+          default: return t.commission;
+        }
+      }
+      case "strategy.risk.allow_entry_in": {
+        // Pine: entries in the disallowed direction only close the opposite
+        // position. The broker here is long-only (short entries already only
+        // close longs), so allow_entry_in(long) changes nothing and
+        // allow_entry_in(short) means no long position is ever opened.
+        const v = S(e.args[0]?.value, "all");
+        this.allowEntry = v === "long" || v === "short" ? v : "all";
+        if (this.allowEntry === "short") {
+          this.compatibilityWarning(line,
+            "strategy.risk.allow_entry_in(strategy.direction.short): strategies here are long-only, so no position will open");
+        }
+        return NaN;
+      }
       case "strategy.close": case "strategy.close_all": {
         const [id] = this.args(e, ["id"]);
         this.requireBroker(line).queueClose(S(id, "close") || "close");
@@ -2122,9 +2393,19 @@ export class PineInterpreter {
           }
           const series = this.htfValues.get(this.securityKey(e, want));
           if (!series) {
+            const fn = `request.${path.slice(8)}`;
+            let lower = false;
+            try { lower = wantItv !== null && resolutionMs(wantItv as Resolution) < resolutionMs(own); } catch { lower = false; }
+            if (lower || path === "request.security_lower_tf") {
+              throw new PineRuntimeError(
+                `${fn} asks for '${want}', a lower timeframe than the chart's '${own}'. This engine reads only the ` +
+                "chart's timeframe or higher — put the chart on that timeframe (or lower) to run this script",
+                line
+              );
+            }
             throw new PineRuntimeError(
-              `request.${path.slice(8)} for a different timeframe ('${want}' vs the chart's ` +
-              `'${own}') has no feed loaded — the caller must supply it in RunOptions.htf`,
+              `${fn} for timeframe '${want}' (the chart is '${own}'): no feed loaded — ` +
+              "the bars for that timeframe could not be read for this symbol",
               line
             );
           }
@@ -2165,7 +2446,7 @@ export class PineInterpreter {
           );
           return NaN;
         }
-        throw new PineRuntimeError(`unknown function '${path}'`, line);
+        throw new PineRuntimeError(unknownFunction(path), line);
     }
   }
 
@@ -2181,7 +2462,7 @@ export class PineInterpreter {
     const args = e.args.map((a) => this.evalExpr(a.value));
     try {
       return ns === "array"
-        ? callArray(fn, args, e.typeArg ?? null)
+        ? callArray(fn, args, e.typeArg ?? null, this.pineV6)
         : callMatrix(fn, args, e.typeArg ?? null);
     } catch (err) {
       if (err instanceof PineRuntimeError) throw err;
@@ -2318,9 +2599,9 @@ export class PineInterpreter {
     try {
       switch (format) {
         case "mintick": {
-          // Without a strategy broker the tick size is unknown; fall back to
-          // Pine's default format rather than inventing a precision.
-          const tick = this.broker?.opts.tickSize ?? NaN;
+          // With no known tick size, fall back to Pine's default format
+          // rather than inventing a precision (RunOptions.tickSize).
+          const tick = this.mintick();
           return tick > 0 ? formatMintick(v, tick) : formatDecimal(v, PINE_DEFAULT_NUMBER_FORMAT);
         }
         case "volume": return formatVolume(v);
@@ -2332,6 +2613,61 @@ export class PineInterpreter {
       if (err instanceof FormatError) throw new PineRuntimeError(err.message, line);
       throw err;
     }
+  }
+
+  /** The broker's closed trade legs (none in an indicator or the declaration pass). */
+  private closedLegs(): Broker["closed"] {
+    return this.broker ? this.broker.closed : [];
+  }
+
+  /** One calendar field of UNIX ms `t` in timezone `tz` (Pine numbering for dayofweek). */
+  private timePart(name: string, t: number, tz: string): number {
+    const lt = localTime(t, resolveZone(tz));
+    switch (name) {
+      case "year": return lt.year;
+      case "month": return lt.month;
+      case "dayofmonth": return lt.day;
+      case "dayofweek": return lt.dayOfWeek;
+      case "hour": return lt.hour;
+      case "minute": return lt.minute;
+      default: return lt.second;
+    }
+  }
+
+  /**
+   * timestamp(dateString) | timestamp(year, month, day, hour?, minute?, second?)
+   * | timestamp(timezone, year, month, day, hour?, minute?, second?).
+   * The numeric forms read the wall clock in the exchange timezone unless a
+   * timezone is given; the date-string form defaults to GMT+0 (Pine reference).
+   */
+  private timestampCall(e: Extract<Expr, { k: "call" }>): PineValue {
+    const line = e.line;
+    const named = new Map(e.args.filter((a) => a.name).map((a) => [a.name!, a.value] as const));
+    const positional = e.args.filter((a) => !a.name).map((a) => this.evalExpr(a.value));
+    try {
+      if (named.has("dateString") || (positional.length === 1 && typeof positional[0] === "string")) {
+        const raw = named.has("dateString") ? toStr(this.evalExpr(named.get("dateString")!)) : (positional[0] as string);
+        return parseDateString(raw);
+      }
+      let tz = this.exchangeTz;
+      if (named.has("timezone")) tz = toStr(this.evalExpr(named.get("timezone")!));
+      else if (typeof positional[0] === "string") tz = positional.shift() as string;
+      const fields = ["year", "month", "day", "hour", "minute", "second"].map((n, k) => {
+        const v = named.has(n) ? this.evalExpr(named.get(n)!) : positional[k];
+        return v === undefined ? (k < 3 ? NaN : 0) : this.num(v, line);
+      });
+      if (fields.some((v) => !Number.isFinite(v))) return NaN;
+      const [y, mo, d, h, mi, sec] = fields.map(Math.trunc) as [number, number, number, number, number, number];
+      return zonedToUtc(resolveZone(tz), y, mo, d, h, mi, sec);
+    } catch (err) {
+      if (err instanceof PineRuntimeError) throw err;
+      throw new PineRuntimeError((err as Error).message, line);
+    }
+  }
+
+  /** The symbol's tick: the strategy broker's, else RunOptions.tickSize, else na. */
+  private mintick(): number {
+    return this.broker?.opts.tickSize ?? this.tickSize;
   }
 
   /** Value of a `ta.*` built-in variable on the current bar (see ./taVariables.ts). */
@@ -2459,7 +2795,7 @@ export class PineInterpreter {
         if (prior.length === 0) return NaN;
         return (prior.filter((v) => v <= cur).length / prior.length) * 100;
       }
-      default: throw new PineRuntimeError(`unknown function '${path}'`, line);
+      default: throw new PineRuntimeError(unknownFunction(path), line);
     }
   }
 
@@ -2500,6 +2836,8 @@ export class PineInterpreter {
       if (broker.positionQty > 0) broker.queueClose("short signal");
       return NaN;
     }
+    // allow_entry_in(short): a long entry may only close a short, and there are none.
+    if (this.allowEntry === "short") return NaN;
     if (this.inRange) broker.queueEntry(toStr(this.argVal(id, "Long")) || "Long");
     return NaN;
   }
@@ -2533,10 +2871,14 @@ export class PineInterpreter {
     // reduce `high` to the current bar's number and lose the name the input is
     // actually selecting, so take it from the AST instead.
     const isSource = path === "input.source";
+    // An expression default (`input.source(ta.ema(close, 9))`) is evaluated
+    // exactly once per bar: a stateful call evaluated twice would advance twice.
+    const sourceExpr = isSource && defvalE && defvalE.k !== "ident" && defvalE.k !== "member";
+    const exprVal: PineValue = sourceExpr ? this.evalExpr(defvalE) : NaN;
     const sourceName = isSource && defvalE
       ? (defvalE.k === "ident" ? defvalE.name
         : defvalE.k === "member" ? (memberPath(defvalE) ?? "close")
-          : toStr(this.argVal(defvalE, "close")) || "close")
+          : toStr(exprVal) || "close")
       : "";
     const raw = isSource ? sourceName : this.argVal(defvalE, NaN);
     // input.price / input.symbol / input.session all carry plain string values.
@@ -2544,7 +2886,9 @@ export class PineInterpreter {
     const kind: PineInputDef["type"] =
       suffix === "price" || suffix === "symbol" || suffix === "session"
         ? "string"
-        : (suffix as PineInputDef["type"]);
+        // input.time's value is a UNIX-ms timestamp; the editor edits it as a number.
+        : suffix === "time" ? "int"
+          : (suffix as PineInputDef["type"]);
     const title = toStr(this.argVal(titleE ?? named.get("title"), ""));
     const key = this.declName ?? (title || `input_${e.id}`);
 
@@ -2577,8 +2921,17 @@ export class PineInterpreter {
     const value = override !== undefined ? override : raw;
     // input.source names a built-in series; resolve it to that series' value.
     if (kind === "source") {
-      const name = toStr(value) || "close";
-      const v = this.builtinSeries(name, this.i, line);
+      // A default that is an expression (`input.source(high - low, "Y")`)
+      // rather than a named series is that expression's value, unless the
+      // user picked a named source instead.
+      // So is a user variable (`input.source(mySeries)`): only built-in
+      // series names resolve through builtinSeries.
+      const named = this.builtinSeries(toStr(value) || "close", this.i, line);
+      if (override === undefined && sourceExpr) return this.num(exprVal, line);
+      if (override === undefined && defvalE?.k === "ident" && named === undefined) {
+        return this.num(this.evalExpr(defvalE), line);
+      }
+      const v = named;
       return v === undefined ? NaN : v;
     }
     if (kind === "int") return Math.trunc(this.num(value, line));
@@ -2989,6 +3342,23 @@ function timeframeBucket(raw: string, chart: Resolution, time: number): number {
   return Math.floor(time / resolutionMs(interval));
 }
 
+/** Open time (UTC ms) of the `raw` timeframe bucket containing `time` (see timeframeBucket). */
+function timeframeStart(raw: string, chart: Resolution, time: number): number {
+  // Pine spells days/weeks/months "D"/"W"/"M" (case-sensitive: "5m" is minutes).
+  const calendar = /^(\d+)?([DWM])$/.exec(raw);
+  if (calendar) {
+    const bucket = timeframeBucket(raw, chart, time);
+    const n = Math.max(1, Number(calendar[1] ?? 1));
+    if (calendar[2] === "D") return bucket * n * 86_400_000;
+    if (calendar[2] === "W") return (bucket * n * 7 - 3) * 86_400_000;
+    const months = bucket * n;
+    return Date.UTC(Math.floor(months / 12), months % 12, 1);
+  }
+  const interval = raw === chart ? chart : pineTfToInterval(raw, chart);
+  const ms = resolutionMs(interval);
+  return Math.floor(time / ms) * ms;
+}
+
 const SESSION_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
 
 /**
@@ -3106,6 +3476,27 @@ function mixColors(a: string | null, b: string | null, t: number): string | null
 
 /** Pine's documented default for `str.tostring(value)` without a format. */
 const PINE_DEFAULT_NUMBER_FORMAT = "#.##########";
+
+/**
+ * Plain-English error for a call this engine does not implement. Names the
+ * function; the line is attached by PineRuntimeError.
+ */
+function unknownFunction(path: string): string {
+  return `unknown function '${path}': it is not a built-in this engine supports, and the script does not declare it`;
+}
+
+/**
+ * Deep copy of a call site's internal state (small objects and class
+ * instances from ./streamTa.ts, plain records, number arrays), keeping each
+ * object's prototype so its methods still work.
+ */
+function cloneState(v: unknown): unknown {
+  if (v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map(cloneState);
+  const out = Object.create(Object.getPrototypeOf(v)) as Record<string, unknown>;
+  for (const k of Object.keys(v)) out[k] = cloneState((v as Record<string, unknown>)[k]);
+  return out;
+}
 
 function last(arr: number[]): number {
   const v = arr[arr.length - 1];
