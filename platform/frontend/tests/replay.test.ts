@@ -454,7 +454,7 @@ test("IO-A2 — the page tells reconcileReplay which event it is, and gates the 
   assert.match(page, /const sameWindow = reconciledDataset\.current === dataset;/,
     "and it must decide that from the dataset, not from the array identity");
 
-  assert.match(page, /\{ live: !replayActive \}/,
+  assert.match(page, /\{ live: !replayActive[,\s}]/,
     "a replay is a window onto history — it must not be streamed into");
   assert.match(hook, /const live = enabled && options\.live !== false;/,
     "the hook must have a flag separate from `enabled`");

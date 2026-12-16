@@ -45,7 +45,8 @@ test("closed equity sessions do not trigger crypto-style 24/7 tail repair", () =
     closeTime: old + 59_999, open: 100, high: 101, low: 99, close: 100, volume: 10 };
   assert.equal(heldWindow([bar], { symbol: aapl, interval: "1m", bars: 1000 },
     Date.parse("2026-03-09T12:00:00.000Z")).stale, false);
-  assert.match(read("lib/useCandleHistory.ts"), /Server-side calendar completeness remains the authority/);
+  // DATA-06 widened the rule from stocks/ETFs to every session market (FX, OANDA metals).
+  assert.match(read("lib/useCandleHistory.ts"), /if \(isSessionMarketId\(symbol\)\) return data;/);
 });
 
 test("workstation identity makes venue, session, feed delay and adjustment legible", () => {
