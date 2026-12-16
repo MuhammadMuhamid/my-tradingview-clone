@@ -25,6 +25,10 @@ import {
   weeklySessionOpen,
 } from "../src/engine/marketSource";
 import { checkBacktestMarket } from "../src/api/backtestMarket";
+import { researchMarkets } from "../src/api/researchMarkets";
+import { ProviderRegistry } from "../src/market/registry";
+import { createAlpacaUsEquityAdapter } from "../src/market/alpacaEquitiesAdapter";
+import { configuredOandaPracticeAdapter } from "../src/market/oandaV20";
 import { oandaFxPracticeAdapter } from "../src/market/officialTraditionalAdapters";
 import { oandaFxSessionOpen } from "../src/market/traditionalMarkets";
 import { equityDeps, equityRegistry, fxHalf, fxHttp, fxMid, fxRegistry, NOW } from "./support/sessionMarkets";
@@ -157,6 +161,24 @@ test("the route check accepts a stock with Alpaca's zero commission and no Binan
   assert.equal(out.ok, true);
   assert.equal((out as { commissionPct: number }).commissionPct, 0);
   assert.deepEqual(queries, []);
+});
+
+test("the forms are offered a stock, an ETF and FX pairs when connected, never as the default market", async () => {
+  const registry = new ProviderRegistry();
+  registry.register(createAlpacaUsEquityAdapter(equityDeps()));
+  registry.register(configuredOandaPracticeAdapter(oandaFxPracticeAdapter, fxHttp()));
+  const markets = await researchMarkets(registry, async () => ({ provider: "binance-spot" as const, label: "Binance Spot",
+    host: "api.binance.com", state: "refused_here" as const, sentence: "refused", detail: null, checkedAt: new Date().toISOString() }));
+  assert.deepEqual(markets.suggestions.map((m) => [m.symbol, m.label]), [
+    [AAPL, "AAPL (Nasdaq)"], ["instrument:v1:ARCA:etf:SPY:USD:USD:cash", "SPY (NYSE Arca)"],
+    [EURUSD, "OANDA EUR/USD"], ["instrument:v1:OANDA:fx_pair:USD:JPY:JPY:cash", "OANDA USD/JPY"]]);
+  assert.equal(markets.defaultMarket, null, "no crypto venue here, so no default is invented");
+  assert.equal(markets.fees.NASDAQ!.takerPct, 0);
+  // Not connected: nothing offered.
+  const bare = new ProviderRegistry();
+  bare.register(oandaFxPracticeAdapter);
+  assert.deepEqual((await researchMarkets(bare, async () => ({ provider: "binance-spot" as const, label: "Binance Spot",
+    host: "api.binance.com", state: "reachable" as const, sentence: null, detail: null, checkedAt: "" }))).suggestions, []);
 });
 
 // ── OANDA FX ────────────────────────────────────────────────────────────────

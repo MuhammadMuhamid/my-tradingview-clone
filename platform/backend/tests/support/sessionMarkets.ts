@@ -46,6 +46,8 @@ export function equityDeps(options: { missing?: (t: number) => boolean; base?: n
       status: "active", tradable: true, fractionable: true },
     { symbol: "WHL", name: "Whole Co", exchange: "NYSE", securityType: "stock", classificationSource: "fixture",
       status: "active", tradable: true, fractionable: false },
+    { symbol: "SPY", name: "SPDR S&P 500 ETF", exchange: "ARCA", securityType: "etf", classificationSource: "fixture",
+      status: "active", tradable: true, fractionable: true },
   ];
   return {
     list: async () => assets,
