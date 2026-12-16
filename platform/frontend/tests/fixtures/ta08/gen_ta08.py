@@ -79,7 +79,7 @@ spec("ehlers_highpass", "Ehlers High-Pass Filter (two poles)", {"length": 20, "p
 spec("ttm_trend", "TTM Trend", {"length": 6},
      {"trend": lambda d: pta.ttm_trend(d.H, d.L, d.C, 6).iloc[:, 0]}, [PT + "ttm_trend", "John Carter, Mastering the Trade (2005)"],
      "+1 when close > the average hl2 of the 6 bars before this one, else -1 (pandas-ta-classic, citing the "
-     "prorealcode listing). OpenAlgo's oa-ttmtrend.js includes the current bar in the average and differs on 3 bars.",
+     "prorealcode listing). OpenAlgo's oa-ttmtrend.js is a different indicator (the sign of an EMA(hlc3) slope), not a cross-check.",
      primary=PT.strip())
 spec("standard_error_bands", "Standard Error Bands", {"length": 21, "mult": 2, "smoothing": 3, "source": "close"},
      {"middle": lambda d: sebands(d.c)[0], "upper": lambda d: sebands(d.c)[1], "lower": lambda d: sebands(d.c)[2],
