@@ -32,12 +32,12 @@ import {
   AllTimeExtreme, Atr, BarsSince, Cum, Dmi, Ema, Keltner, RecursiveMa, Rsi, Sar, Supertrend,
   TrueRange, Tsi, ValueWhen, rmaState,
 } from "./streamTa";
-import { callArray, callMatrix } from "./collections";
+import { callArray, callMap, callMatrix } from "./collections";
 import { isTaVariable, taVariableSeries, type TaVariable } from "./taVariables";
 import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, tickDecimals, type FormatArg } from "./format";
 import { formatTime, localTime, parseDateString, resolveZone, zonedToUtc } from "./timeFns";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
-import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
+import { PineArray, PineDrawing, PineMap, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
 
 export type PineValue = Value;
 export { PineArray, PineMatrix, PineObject } from "./values";
@@ -892,12 +892,16 @@ export class PineInterpreter {
         const coll = this.evalExpr(st.iter);
         // Iterating na is a no-op, matching Pine, rather than an error.
         if (coll === null) return NaN;
+        const isMap = coll instanceof PineMap;
         const items = coll instanceof PineArray ? coll.items
           : coll instanceof PineMatrix ? coll.rows.map((r) => new PineArray(coll.type, r))
-            : null;
+            : coll instanceof PineMap ? [...coll.entries.values()]
+              : null;
         if (items === null) {
-          throw new PineRuntimeError("for-in expects an array or matrix", st.line);
+          throw new PineRuntimeError("for-in expects an array, matrix or map", st.line);
         }
+        // `for [key, value] in myMap` binds the key where an array binds its index.
+        const keys = isMap ? [...(coll as PineMap).entries.keys()] : null;
         // Pine iterates a snapshot, so mutating the array inside the body
         // cannot make the loop run forever.
         const snapshot = items.slice();
@@ -907,7 +911,7 @@ export class PineInterpreter {
           for (let k = 0; k < snapshot.length; k++) {
             if ((k & 1023) === 0) this.checkDeadline(st.line);
             if (st.names.length > 1) {
-              this.declare(st.names[0]!, k, "none", st.line);
+              this.declare(st.names[0]!, keys ? keys[k]! : k, "none", st.line);
               this.declare(st.names[1]!, snapshot[k]!, "none", st.line);
             } else {
               this.declare(st.names[0]!, snapshot[k]!, "none", st.line);
@@ -1518,13 +1522,14 @@ export class PineInterpreter {
     const userMethod = this.methodFor(callee.name, recv);
     if (userMethod) return this.callUser(userMethod, e, recv);
 
-    if (recv instanceof PineArray || recv instanceof PineMatrix) {
-      const ns = recv instanceof PineArray ? "array" : "matrix";
+    if (recv instanceof PineArray || recv instanceof PineMatrix || recv instanceof PineMap) {
+      const ns = recv instanceof PineArray ? "array" : recv instanceof PineMap ? "map" : "matrix";
       const args = [recv, ...e.args.map((a) => this.evalExpr(a.value))];
       try {
         return ns === "array"
           ? callArray(callee.name, args, e.typeArg ?? null, this.pineV6)
-          : callMatrix(callee.name, args, e.typeArg ?? null);
+          : ns === "map" ? callMap(callee.name, args, e.typeArg ?? null)
+            : callMatrix(callee.name, args, e.typeArg ?? null);
       } catch (err) {
         if (err instanceof PineRuntimeError) throw err;
         throw new PineRuntimeError((err as Error).message, e.line);
@@ -1571,6 +1576,7 @@ export class PineInterpreter {
       const type = t.replace(/\s+/g, "");
       if (recv instanceof PineArray) return type.startsWith("array") || type.endsWith("[]");
       if (recv instanceof PineMatrix) return type.startsWith("matrix");
+      if (recv instanceof PineMap) return type.startsWith("map");
       if (recv instanceof PineDrawing) return type === recv.kind;
       if (recv instanceof PineObject) return type === recv.type || type === "";
       if (typeof recv === "number") return type === "float" || type === "int" || type === "";
@@ -2597,9 +2603,7 @@ export class PineInterpreter {
         if (path.startsWith("array.") || path.startsWith("matrix.")) {
           return this.callCollection(path, e);
         }
-        if (path.startsWith("map.")) {
-          throw new PineRuntimeError(`maps (${path}) are not supported by this engine`, line);
-        }
+        if (path.startsWith("map.")) return this.callCollection(path, e);
         if (DRAWING_NS.test(path)) return this.callDrawingPath(path, e);
         if (path.startsWith("linefill.") || path.startsWith("polyline.")) {
           for (const arg of e.args) this.evalExpr(arg.value);
@@ -2626,7 +2630,8 @@ export class PineInterpreter {
     try {
       return ns === "array"
         ? callArray(fn, args, e.typeArg ?? null, this.pineV6)
-        : callMatrix(fn, args, e.typeArg ?? null);
+        : ns === "map" ? callMap(fn, args, e.typeArg ?? null)
+          : callMatrix(fn, args, e.typeArg ?? null);
     } catch (err) {
       if (err instanceof PineRuntimeError) throw err;
       throw new PineRuntimeError((err as Error).message, e.line);

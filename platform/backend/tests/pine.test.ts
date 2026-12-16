@@ -229,7 +229,8 @@ plot(atr, "atr")
 test("unsupported constructs fail with a line-numbered error, never silently", () => {
   const cases: [string, RegExp][] = [
     [`indicator("x")\nplot(ta.notARealFunction(close, 5))`, /unknown function/],
-    [`indicator("x")\nm = map.new<string, float>()`, /maps/],
+    // maps are supported since PINE-04; an unknown map function still fails by name
+    [`indicator("x")\nx = map.notARealFunction(map.new<string, float>())`, /map\.notARealFunction/],
     [`indicator("x")\na = array.notARealFunction(0)`, /array\.notARealFunction/],
     [`indicator("x")\nplot(undefinedVariable)`, /unknown identifier/],
   ];

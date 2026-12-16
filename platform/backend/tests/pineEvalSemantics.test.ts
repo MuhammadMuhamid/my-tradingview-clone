@@ -139,3 +139,35 @@ plot(on ? ta.sma(close, len) : na)`;
   const out = new PineInterpreter(src).run({ bars: B, startIdx: 0, endIdx: B.length - 1, params: { len: "20", on: "false" } });
   assert.equal(out.plots[0]!.data.at(-1), null);
 });
+
+test("maps: new/put/get/contains/remove/keys/values/size/copy, methods, for [k, v] in m", () => {
+  const out = run(`//@version=5
+indicator("m")
+var map<string, float> m = map.new<string, float>()
+prev = m.put("last", close)
+if bar_index % 2 == 0
+    map.put(m, "even", close)
+var counts = map.new<int, int>()
+d = bar_index % 3
+counts.put(d, nz(counts.get(d)) + 1)
+float total = 0.0
+for [k, v] in counts
+    total += k * v
+c = m.copy()
+c.remove("last")
+plot(m.get("last"), "last")
+plot(prev, "prev")
+plot(m.get("even"), "even")
+plot(m.size(), "size")
+plot(c.size(), "copy_size")
+plot(counts.contains(2) ? 1 : 0, "has2")
+plot(total, "total")
+plot(array.sum(counts.keys()), "ksum")
+plot(array.sum(counts.values()), "vsum")
+plot(m.get("missing"), "missing")`);
+  const last = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.at(-1)]));
+  assert.deepEqual(last, {
+    last: B.close.at(-1), prev: B.close.at(-2), even: B.close.at(-2), size: 2, copy_size: 1,
+    has2: 1, total: 0 * 27 + 1 * 27 + 2 * 26, ksum: 3, vsum: 80, missing: null,
+  });
+});
