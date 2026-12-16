@@ -27,7 +27,7 @@ import { useNativeStudies } from "@/lib/useNativeStudies";
 import { useIndicators } from "@/lib/useIndicators";
 import { nativeStorageKey } from "@/lib/native/storage";
 import { indicatorStorageKey } from "@/lib/indicators";
-import { pushPaneStudies, resetPaneRows, syncPaneStudies } from "@/lib/chartStateSync";
+import { pushPaneStudies, resetPaneRows, syncPanePine, syncPaneStudies } from "@/lib/chartStateSync";
 import type { Candle } from "@/lib/types";
 
 const SCOPE = "p1";
@@ -242,4 +242,30 @@ test("F2 — the same device, when ANOTHER client emptied the half since it last
   assert.equal(handle!.pine.list.length, 0, "the undone study is back on the chart");
   assert.deepEqual(server.getPane(SCOPE).pine, []);
   assert.deepEqual(resurrecting, [], "a write carried the undone study");
+});
+
+test("R-A — a stale tab's list, stored after a newer tab agreed with the server, is never pushed on reload", async () => {
+  // Tab 1 loads the study an MCP client added.
+  server.seedPane(SCOPE, { pine: [STUDY], native: [], version: 324, pineWritten: true });
+  let handle: Handle | null = null;
+  const tab1 = render(<Pane onReady={(h) => { handle = h; }} />);
+  await settle(); await advance(2_000); await settle(); await advance(2_000); await settle();
+  assert.equal(handle!.pine.list.length, 1);
+  // MCP change_undo; then tab 2 opens and agrees with the server (shared seen-record).
+  server.seedPane(SCOPE, { pine: [], version: server.getPane(SCOPE).version + 1, pineWritten: true });
+  const undoneAt = server.getPane(SCOPE).version;
+  const tab2 = await syncPanePine(SCOPE, [STUDY] as never);
+  assert.equal(tab2.decision.action, "adopt");
+  resurrecting = [];
+  // Tab 1, still stale, changes its list (hides the study) and is reloaded
+  // inside the save's debounce — its list reaches local storage, not the server.
+  await act(async () => { handle!.pine.toggleVisible(STUDY.key); });
+  reload(tab1.unmount);
+  assert.equal(server.getPane(SCOPE).version, undoneAt);
+
+  render(<Pane onReady={(h) => { handle = h; }} />);
+  await settle(); await advance(2_000); await settle();
+  assert.deepEqual(server.getPane(SCOPE).pine, [], "the stale tab's list was pushed over the undo");
+  assert.deepEqual(resurrecting, [], "a write carried the undone study");
+  assert.equal(handle!.pine.list.length, 0, "the undone study is back on the chart");
 });

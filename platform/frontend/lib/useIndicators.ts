@@ -21,7 +21,7 @@ import {
   type PlotLook,
   type AppliedIndicator, type PineParams, type StoredIndicator,
 } from "@/lib/indicators";
-import { pushPanePine, syncPanePine } from "@/lib/chartStateSync";
+import { notePaneLocalBase, pushPanePine, syncPanePine } from "@/lib/chartStateSync";
 import { isAbortError } from "@/lib/requestGuard";
 
 export interface IndicatorContext {
@@ -69,6 +69,7 @@ export function useIndicators(ctx: IndicatorContext) {
    */
   useEffect(() => {
     const local = loadStored(scope);
+    lastStored.current = JSON.stringify(local);
     if (local.length > 0) {
       const restored = local.map(hydrate);
       setList(restored);
@@ -101,10 +102,21 @@ export function useIndicators(ctx: IndicatorContext) {
   // Skip the first pass: on mount `list` is still empty while the restore
   // effect is landing, and saving there would wipe the stored studies.
   const restored = useRef(false);
+  /** The local list as this tab last read or wrote it (JSON). */
+  const lastStored = useRef<string | null>(null);
   useEffect(() => {
     if (!restored.current) { restored.current = true; return; }
     // Local storage immediately — the pane must survive a reload even offline.
-    saveStored(list, scope);
+    // Only when the list really changed (review R-A): local storage is shared
+    // by every tab, and a stale tab re-running its studies must not write its
+    // old list over one a newer tab stored. With it, the version the list was
+    // based on, so a stale list can never pass for unsent work on reload.
+    const stored = JSON.stringify(storable(list));
+    if (stored !== lastStored.current) {
+      saveStored(list, scope);
+      notePaneLocalBase(scope, "pine", version.current);
+      lastStored.current = stored;
+    }
     /*
      * The server after a pause, and only this pane's PINE half: the built-in
      * half belongs to `useNativeStudies`, and a writer that sends a list it

@@ -159,13 +159,48 @@ function notePaneSeen(scope: string, half: PaneHalf, version: number, list: read
   try { window.localStorage.setItem(PANE_SEEN_KEY, JSON.stringify(all)); } catch { /* quota: legacy rule applies */ }
 }
 
+/*
+ * ── Which version the LOCAL list was derived from (review R-A) ────────────
+ *
+ * The local list and the seen-record are shared by every tab of the browser.
+ * A stale tab (still showing a study an MCP client has since undone) could
+ * write its list locally AFTER a newer tab had agreed with the server; on the
+ * next load that list looked like an unsent edit on an unmoved server and was
+ * pushed over the undo. So whoever writes the local list also writes the
+ * server version that list was based on, and only a list based on exactly
+ * the version this browser last agreed on — which is also the server's
+ * current one — counts as unsent work. Anything else: the server wins.
+ */
+const PANE_LOCAL_BASE_KEY = "tv.chartState.paneLocalBase.v1";
+
+function readLocalBases(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PANE_LOCAL_BASE_KEY) ?? "{}") as Record<string, number>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Call beside every write of a pane half's LOCAL list: the version it was based on. */
+export function notePaneLocalBase(scope: string, half: PaneHalf, base: number): void {
+  if (typeof window === "undefined") return;
+  const all = readLocalBases();
+  all[`${half}:${scope}`] = base;
+  try { window.localStorage.setItem(PANE_LOCAL_BASE_KEY, JSON.stringify(all)); } catch { /* quota: server wins */ }
+}
+
 /** What `decideSync` needs to know about this device's copy of one half. */
 function paneLocalState(
-  scope: string, half: PaneHalf, local: readonly unknown[],
+  scope: string, half: PaneHalf, local: readonly unknown[], serverVersion: number,
 ): { localDirty?: boolean; lastSeenVersion?: number } {
   const seen = readPaneSeen()[`${half}:${scope}`];
   if (!seen || !Number.isFinite(seen.v)) return {};
-  return { localDirty: fingerprint(local) !== seen.h, lastSeenVersion: seen.v };
+  const base = readLocalBases()[`${half}:${scope}`];
+  const unsent = fingerprint(local) !== seen.h
+    && base === seen.v && seen.v === serverVersion;
+  return { localDirty: unsent, lastSeenVersion: seen.v };
 }
 
 // ── the decision, as a pure function ───────────────────────────────────────
@@ -545,7 +580,7 @@ export async function syncPaneStudies(
     serverEverWritten: server.nativeWritten,
     localCount: localNative.length,
     alreadyImported: hasImported("panes", scope),
-    ...paneLocalState(scope, "native", localNative),
+    ...paneLocalState(scope, "native", localNative, server.version),
   });
 
   if (decision.action === "push") {
@@ -566,6 +601,7 @@ export async function syncPaneStudies(
     // an empty one, and this build is never the thing that deletes a study it
     // simply did not recognise.
     saveStoredNative(native, scope);
+    notePaneLocalBase(scope, "native", server.version);
     noteImported("panes", scope);
     notePaneSeen(scope, "native", server.version, native);
     return { native, pine: server.pine, version: server.version, decision, offline: false };
@@ -588,6 +624,7 @@ export async function syncPaneStudies(
       noteImported("panes", scope);
       const native = saved.native as StoredNativeStudy[];
       saveStoredNative(native, scope);
+      notePaneLocalBase(scope, "native", saved.version);
       notePaneSeen(scope, "native", saved.version, native);
       return { native, pine: saved.pine, version: saved.version, decision, offline: false };
     } catch {
@@ -631,6 +668,7 @@ export async function pushPaneStudies(
   offline: boolean;
 }> {
   saveStoredNative(native, scope);
+  notePaneLocalBase(scope, "native", baseVersion);
   const owner = settledAccountOwner() ?? await accountStorageOwner();
   if (!ownsAccountStorage(owner)) return { native, version: baseVersion, conflicted: false, adopted: false, offline: true };
   try {
@@ -696,7 +734,10 @@ export async function pushPaneStudies(
        */
       const adopted = conflicted && saved.nativeWritten;
       const next = conflicted && !adopted ? native : (saved.native as StoredNativeStudy[]);
-      if (adopted) saveStoredNative(next, scope);
+      if (adopted) {
+        saveStoredNative(next, scope);
+        notePaneLocalBase(scope, "native", saved.version);
+      }
       heardPaneRow(scope, saved, conflicted ? undefined : "native");
       if (!conflicted) notePaneSeen(scope, "native", saved.version, native);
       else if (adopted) notePaneSeen(scope, "native", saved.version, next);
@@ -743,7 +784,7 @@ export async function syncPanePine(
     serverEverWritten: server.pineWritten,
     localCount: localPine.length,
     alreadyImported: hasImported("pine", scope),
-    ...paneLocalState(scope, "pine", localPine),
+    ...paneLocalState(scope, "pine", localPine, server.version),
   });
 
   if (decision.action === "push") {

@@ -55,7 +55,7 @@ import {
   buildStudyGraph, sourceLabels, sourceOptionsFor, studySourceToken,
   type SourceIssue, type SourceOption,
 } from "./native/graph";
-import { pushPaneStudies, syncPaneStudies } from "./chartStateSync";
+import { notePaneLocalBase, pushPaneStudies, syncPaneStudies } from "./chartStateSync";
 import { mergeDrawings } from "./pineDrawings";
 import type { PineDrawings } from "./api";
 import { PRICE_PANE_ID, type ChartDecoration, type ChartOverlay } from "./chartSeries";
@@ -217,6 +217,7 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
    */
   useEffect(() => {
     const local = loadStoredNative(scope);
+    lastStored.current = JSON.stringify(local);
     if (local.length > 0) setList(local.map((s) => ({ ...s })));
     let live = true;
     void (async () => {
@@ -239,10 +240,19 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
   // Skip the first pass: on mount `list` is still empty while the restore is
   // landing, and saving there would wipe the stored studies.
   const restored = useRef(false);
+  /** The local list as this tab last read or wrote it (JSON). */
+  const lastStored = useRef<string | null>(null);
   useEffect(() => {
     if (!restored.current) { restored.current = true; return; }
     // Local storage immediately — the pane must survive a reload even offline.
-    saveStoredNative(list, scope);
+    // Only on a real change, with the version it was based on (review R-A;
+    // see `notePaneLocalBase`).
+    const stored = JSON.stringify(list);
+    if (stored !== lastStored.current) {
+      saveStoredNative(list, scope);
+      notePaneLocalBase(scope, "native", version.current);
+      lastStored.current = stored;
+    }
     /*
      * The server after a pause. Dragging a settings slider changes `list` on
      * every frame, and a request per frame would be a denial of service
