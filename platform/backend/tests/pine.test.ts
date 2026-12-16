@@ -202,6 +202,13 @@ test("PINEOPT-02: an input's literal default carries its place in the source; a 
   assert.equal(meta.inputs.find((i) => i.key === "name")!.defval, "a'b");
 });
 
+test("PINEOPT-02 (review L2): one input declared by two calls has no single default place", () => {
+  const { meta, errors } = PineInterpreter.compile('indicator("Dup")\nplot(input.int(5, "L") + input.int(7, "L"))\nplot(input.int(3, "M"))');
+  assert.deepEqual(errors, []);
+  assert.deepEqual(meta.inputs.map((i) => [i.key, i.defvalAt ?? null]),
+    [["L", null], ["M", { line: 3, col: 16, len: 1 }]]);
+});
+
 test("strategy orders reach the broker and produce closed trades", () => {
   const broker = new Broker({
     initialCapital: 1000, commissionPct: 0.1, slippageTicks: 0,

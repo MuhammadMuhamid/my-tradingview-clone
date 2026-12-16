@@ -71,6 +71,9 @@ export function PineEditor({
   const [inputs, setInputs] = useState<PineInputDef[]>([]);
   /** The source `inputs` were compiled from: Save writes defaults only at places reported for exactly this source. */
   const [inputsSource, setInputsSource] = useState<string | null>(null);
+  /** The source on screen now, for a reply that may belong to an older one. */
+  const latestSource = useRef(source);
+  latestSource.current = source;
   const [params, setParams] = useState<Record<string, number | string | boolean>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -202,8 +205,11 @@ export function PineEditor({
         setShowConsole(true);
         return;
       }
-      setInputs(r.meta.inputs);
-      setInputsSource(source);
+      // A run that answers after the source changed holds an older compile: the newer check's inputs stay (review L1).
+      if (latestSource.current === source) {
+        setInputs(r.meta.inputs);
+        setInputsSource(source);
+      }
       if (apply) {
         onApplyToChart({ name: r.meta.title || name, source, params });
         setStatus(`${editingApplied ? "Updated on chart" : "Added to chart"} — ${r.plots?.length ?? 0} plot(s)`);

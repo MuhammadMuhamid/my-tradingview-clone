@@ -295,13 +295,64 @@ test("Save refuses in a sentence when a value shown cannot be written as the scr
   await settle(6);
   await advance(600);
   await settle(6);
-  const refusal = "Save cannot make 5 the default of Slow length: the script does not write that default as a plain value. "
+  const refusal = "Save cannot make 5 the default of Slow length: the script does not write that default as one plain value of its own. "
     + "Set Slow length back to 8 and Save, or edit that line of the script; Add to chart keeps these values with the chart.";
   assert.equal(document.querySelector("[data-pine-save-note]")?.textContent, refusal);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await settle(6);
   assert.equal(pineWrites().length, 0, "nothing is saved that differs from what is shown");
   assert.ok(text().includes(refusal));
+});
+
+test("the source edited after Apply: Save waits for the new check, then writes at the new places (PINEOPT-02, review L4)", async () => {
+  serveSavable(SOURCE);
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={{ ...SCRIPT } as never} openParams={{ fastLen: 2, slowLen: 5 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  // A line typed above the inputs moves both defaults down a line.
+  const edited = SOURCE.replace('strategy("MA cross")\n', 'strategy("MA cross")\n// tuned\n');
+  fireEvent.change(screen.getByRole("textbox", { name: "" }) as HTMLTextAreaElement, { target: { value: edited } });
+  await settle(2);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal(pineWrites().length, 0, "nothing is written at the old places");
+  assert.match(text(), /The script is still being checked\. Press Save again in a moment\./);
+  await advance(600);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal((pineWrites()[0]!.body as { source: string }).source,
+    edited.replace('input.int(1, "Fast length"', 'input.int(2, "Fast length"').replace('input.int(3, "Slow length"', 'input.int(5, "Slow length"'));
+});
+
+test("a run that answers after the source changed does not undo the newer check (PINEOPT-02, review L1)", async () => {
+  serveSavable(SOURCE);
+  const pending: { answer: (() => void) | null } = { answer: null };
+  server.routes.set("POST /api/pine/run", (body) => new Promise((resolve) => {
+    pending.answer = () => resolve({ ...compileWithPlaces((body as { source: string }).source), times: [], plots: [],
+      metrics: { netProfitPct: 1, maxDrawdownPct: 1, totalTrades: 3, winRatePct: 50, profitFactor: 1.2 } });
+  }));
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={{ ...SCRIPT } as never} openParams={{ fastLen: 2, slowLen: 5 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Compile" }));
+  await settle(2);
+  const edited = SOURCE.replace('strategy("MA cross")\n', 'strategy("MA cross")\n// tuned\n');
+  fireEvent.change(screen.getByRole("textbox", { name: "" }) as HTMLTextAreaElement, { target: { value: edited } });
+  await advance(600);
+  await settle(6);
+  assert.ok(pending.answer, "the run was sent");
+  pending.answer();
+  await settle(6);
+  assert.equal(document.querySelector("[data-pine-save-note]")?.textContent,
+    "Save writes Fast length 2 and Slow length 5 into the script as its defaults.");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal(pineWrites().length, 1, "Save is not stuck on an older check");
 });
 
 test("editing an applied study: the editor says Save keeps the script's defaults and saves the source as typed (PINEOPT-02)", async () => {

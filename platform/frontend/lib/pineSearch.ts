@@ -237,6 +237,29 @@ function writtenAs(input: PineInputDef, text: string): boolean {
   }
 }
 
+/**
+ * Why a value cannot be an input's value, in the engine's own rules and words
+ * (interpreter `checkOverride`), or null. A default is never checked when the
+ * script runs, so Save must not write one the input itself refuses (review M2).
+ */
+function outOfBounds(input: PineInputDef, value: InputValue): string | null {
+  if (input.type === "int" || input.type === "float") {
+    const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+    if (!Number.isFinite(n)) return "expected a number";
+    if (input.type === "int" && !Number.isInteger(n)) return "expected a whole number";
+    if (input.minval !== undefined && n < input.minval) return `it is below its minimum ${input.minval}`;
+    if (input.maxval !== undefined && n > input.maxval) return `it is above its maximum ${input.maxval}`;
+  }
+  if (input.type === "bool" && typeof value !== "boolean" && value !== "true" && value !== "false") return "expected true or false";
+  if (input.options && input.options.length > 0 && !input.options.some((o) => String(o) === String(value))) {
+    return `it is not one of its options ${input.options.map(String).join(", ")}`;
+  }
+  return null;
+}
+
+const sameSpan = (a: PineInputDef["defvalAt"], b: PineInputDef["defvalAt"]) =>
+  a !== undefined && b !== undefined && a.line === b.line && a.col === b.col && a.len === b.len;
+
 export type PineDefaultsPlan =
   /** Nothing shown differs from the script's defaults: Save saves the source as it is. */
   | { kind: "none" }
@@ -262,25 +285,44 @@ export function writePineDefaults(
   if (changed.length === 0) return { kind: "none" };
   const lines = source.split("\n");
   const edits: { line: number; col: number; len: number; text: string }[] = [];
+  const notPlain = (input: PineInputDef, value: InputValue): PineDefaultsPlan => {
+    const title = input.title || input.key;
+    return {
+      kind: "refuse",
+      reason: `Save cannot make ${String(value)} the default of ${title}: the script does not write that default `
+        + `as one plain value of its own. Set ${title} back to ${String(input.defval)} and Save, or edit that line of the script; `
+        + "Add to chart keeps these values with the chart.",
+    };
+  };
   for (const input of changed) {
     const value = params[input.key]!;
     const title = input.title || input.key;
+    const why = outOfBounds(input, value);
+    if (why) {
+      return { kind: "refuse", reason: `Save cannot make ${String(value)} the default of ${title}: ${why}. Nothing was saved.` };
+    }
     const literal = literalFor(input, value);
     const at = input.defvalAt;
     const lineText = at ? lines[at.line - 1] : undefined;
     const current = at && lineText !== undefined ? lineText.slice(at.col - 1, at.col - 1 + at.len) : null;
     if (literal === null || !at || current === null || current.length !== at.len || !writtenAs(input, current)) {
-      return {
-        kind: "refuse",
-        reason: `Save cannot make ${String(value)} the default of ${title}: the script does not write that default `
-          + `as a plain value. Set ${title} back to ${String(input.defval)} and Save, or edit that line of the script; `
-          + "Add to chart keeps these values with the chart.",
-      };
+      return notPlain(input, value);
     }
+    // One literal that is the default of two inputs (a function declaring an input, called twice) cannot hold
+    // two values, and changing it would change the other input too (review M1).
+    if (inputs.some((other) => other !== input && sameSpan(other.defvalAt, at))) return notPlain(input, value);
     edits.push({ line: at.line, col: at.col, len: at.len, text: literal });
   }
   // Right to left, so an earlier edit does not move a later one's column.
   edits.sort((a, b) => b.line - a.line || b.col - a.col);
+  for (let k = 1; k < edits.length; k++) {
+    const right = edits[k - 1]!;
+    const left = edits[k]!;
+    if (left.line === right.line && left.col + left.len > right.col) {
+      const input = changed.find((i) => i.defvalAt?.line === left.line && i.defvalAt.col === left.col) ?? changed[0]!;
+      return notPlain(input, params[input.key]!);
+    }
+  }
   for (const e of edits) {
     const text = lines[e.line - 1]!;
     lines[e.line - 1] = `${text.slice(0, e.col - 1)}${e.text}${text.slice(e.col - 1 + e.len)}`;

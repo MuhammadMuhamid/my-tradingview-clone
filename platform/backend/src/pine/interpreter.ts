@@ -504,6 +504,12 @@ export class PineInterpreter {
     format: "inherit", precision: null, warnings: [], securityTimeframes: [],
   };
   private inputsSeen = new Set<string>();
+  /**
+   * PINEOPT-02 (review L2): the input() call each key was first declared by. A
+   * second call under the same key (two unnamed inputs with one title) is one
+   * input whose value reaches both calls, so no single literal is its default.
+   */
+  private inputCalls = new Map<string, number>();
   private params: Record<string, number | string | boolean> = {};
   private plots = new Map<string, PinePlot>();
   private plotOrder: string[] = [];
@@ -3300,8 +3306,13 @@ export class PineInterpreter {
     const title = toStr(this.argVal(titleE ?? named.get("title"), ""));
     const key = this.declName ?? (title || `input_${e.id}`);
 
+    if (this.inputsSeen.has(key) && this.inputCalls.get(key) !== e.id) {
+      const shared = this.meta.inputs.find((d) => d.key === key);
+      if (shared?.defvalAt) delete shared.defvalAt;
+    }
     if (!this.inputsSeen.has(key)) {
       this.inputsSeen.add(key);
+      this.inputCalls.set(key, e.id);
       /*
        * Positional parameters follow each function's signature:
        * input.int/float(defval, title, minval, maxval, step, tooltip, …) or
