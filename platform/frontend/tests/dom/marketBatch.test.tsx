@@ -1,0 +1,223 @@
+/*
+ * BATCH-01 — one strategy, the same settings, on several markets.
+ *
+ * Backtest (native): one ordinary queued backtest per market; a refused market
+ * is its own row with its own reason; the results sit side by side, each with
+ * its own result link and no total. Optimize (Pine here; native uses the same
+ * path): one ordinary search per market, started one after another because an
+ * account runs one search at a time; a 409 stops the rest.
+ */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import type { ReactNode } from "react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import {
+  PathParamsContext, PathnameContext, SearchParamsContext,
+} from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
+import { BacktestForm } from "@/components/BacktestForm";
+import { BacktestBatchResults } from "@/components/research/BatchResults";
+import { OptimizeTab } from "@/components/research/OptimizeTab";
+import type { BacktestBatchRow } from "@/lib/marketBatch";
+import type { Strategy, SymbolInfo } from "@/lib/types";
+
+after(closeBrowser);
+beforeEach(resetBrowser);
+
+const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+const KRAKEN = "instrument:v1:KRAKEN:spot:XBT:USD:USD:spot";
+const EURUSD = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
+const PERP = "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual";
+const NO_DATA = "No 1h prices for this market in the chosen dates.";
+const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const ROUTER = { push: () => {}, replace: () => {}, prefetch: () => {}, back: () => {}, forward: () => {}, refresh: () => {}, hmrRefresh: () => {} };
+function Route({ children }: { children: ReactNode }) {
+  return (
+    <AppRouterContext.Provider value={ROUTER as never}>
+      <PathnameContext.Provider value="/research">
+        <PathParamsContext.Provider value={{}}>
+          <SearchParamsContext.Provider value={new URLSearchParams() as never}>{children}</SearchParamsContext.Provider>
+        </PathParamsContext.Provider>
+      </PathnameContext.Provider>
+    </AppRouterContext.Provider>
+  );
+}
+
+function serveMarkets(): void {
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+      sentence: "Binance refuses market-data requests from this server's location.", detail: null, checkedAt: "" },
+    suggestions: [
+      { symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot" },
+      { symbol: KRAKEN, label: "Kraken BTC/USD", venueId: "KRAKEN", venueLabel: "Kraken", providerId: "kraken-spot" },
+    ],
+    defaultMarket: { symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase",
+      providerId: "coinbase-spot", reason: "Binance refuses this server, so Coinbase BTC/USD is chosen instead." },
+    fees: {},
+  }));
+}
+
+const symbols = [] as SymbolInfo[];
+const strategies: Strategy[] = [{ id: 1, key: "ma_rr_v9", name: "MA + R:R", description: null, pineSource: null }];
+
+test("Backtest on several markets: one ordinary run each, refusals in their own rows, no substitute venue", async () => {
+  serveMarkets();
+  server.seedWatchlist([KRAKEN, EURUSD, PERP, COINBASE], "Majors");
+  let n = 0;
+  server.routes.set("POST /api/backtests", (body) => {
+    const b = body as { symbol: string };
+    if (b.symbol === KRAKEN) return json(400, { error: NO_DATA });
+    n += 1;
+    return json(201, { id: `run-${n}`, symbol: b.symbol, status: "queued" });
+  });
+  let got = null as { rows: BacktestBatchRow[]; summary: string } | null;
+  render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => assert.fail("one market was not asked for")}
+    onQueuedBatch={(rows, summary) => { got = { rows, summary }; }} />);
+  await settle(6);
+
+  fireEvent.change(screen.getByLabelText("Markets"), { target: { value: "several" } });
+  await settle(4);
+  const list = () => within(screen.getByRole("list", { name: "Markets in this batch" })).getAllByRole("listitem")
+    .map((li) => li.textContent ?? "");
+  assert.equal(list().length, 1, "the list starts on the market the form was on");
+  assert.match(list()[0]!, /BTC/);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  const majors = within(watchlist).getAllByRole("option").find((o) => /Majors/.test(o.textContent ?? ""))!;
+  fireEvent.change(watchlist, { target: { value: (majors as HTMLOptionElement).value } });
+  await settle(2);
+  assert.equal(list().length, 4);
+  assert.match(text(), /1 already in the list\./, "the duplicate is said, not silently dropped");
+  assert.ok(list().some((t) => /cannot run/.test(t)), "the perpetual is marked before running");
+
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest on 4 markets" }));
+  await settle(10);
+
+  const posts = server.callsTo("/api/backtests").filter((c) => c.method === "POST").map((c) => c.body as Record<string, unknown>);
+  assert.deepEqual(posts.map((p) => p.symbol), [COINBASE, KRAKEN, EURUSD], "the perpetual is refused here, never sent elsewhere");
+  for (const p of posts) {
+    assert.deepEqual({ ...p, symbol: null }, { ...posts[0], symbol: null }, "every market runs the same settings");
+  }
+  assert.ok(got, "the batch was handed to the page");
+  const rows = got!.rows;
+  assert.deepEqual(rows.map((r) => r.symbol), [COINBASE, KRAKEN, EURUSD, PERP]);
+  assert.equal(rows[0]!.run?.id, "run-1");
+  assert.equal(rows[1]!.run, null);
+  assert.equal(rows[1]!.refusal, NO_DATA, "the server's own sentence for that market");
+  assert.equal(rows[2]!.run?.id, "run-2");
+  assert.match(rows[3]!.refusal!, /^Backtests run on crypto spot markets/);
+  assert.match(got!.summary, /^MA \+ R:R · 5m · /);
+});
+
+test("the side-by-side table: each market's own figures and result link, refusals said, nothing totalled", async () => {
+  const metrics = { netProfit: 50, netProfitPct: 5, grossProfit: 80, grossLoss: 30, profitFactor: 2.67, totalTrades: 12,
+    winningTrades: 7, losingTrades: 5, winRatePct: 58.3, maxDrawdownPct: 3.2, avgTradePct: 0.4, avgBarsInTrade: 6,
+    commissionPaid: 2, entries: 12, winningEntries: 7, losingEntries: 5, entryWinRatePct: 58.3, entryProfitFactor: 2.67 };
+  const done = (id: string, symbol: string) => ({ id, symbol, timeframe: "1h", status: "done", metrics, error: null,
+    createdAt: "", startedAt: null, strategyId: 1 });
+  server.routes.set("GET /api/backtests/run-2", () => done("run-2", EURUSD));
+  const rows: BacktestBatchRow[] = [
+    { symbol: COINBASE, run: done("run-1", COINBASE) as never, refusal: null },
+    { symbol: KRAKEN, run: null, refusal: NO_DATA },
+    { symbol: EURUSD, run: { id: "run-2", symbol: EURUSD, status: "queued", metrics: null, createdAt: "", startedAt: null } as never, refusal: null },
+  ];
+  render(<Route><BacktestBatchResults rows={rows} title="Several markets" onClear={() => {}} /></Route>);
+  await settle(2);
+  const table = document.querySelector("[data-batch-results]")!;
+  assert.equal(table.querySelectorAll("tbody tr").length, 3, "one row per market, and no total row");
+  assert.match(text(), /Not run\. No 1h prices for this market in the chosen dates\./);
+  assert.match(text(), /not added up or averaged/);
+  assert.doesNotMatch(text(), /Total|Average|Portfolio/);
+  // The queued market is followed until it ends.
+  await advance(2600);
+  const links = screen.getAllByRole("link", { name: /^Open result for/ }).map((a) => a.getAttribute("href"));
+  assert.deepEqual(links, ["/research/run-1", "/research/run-2"]);
+  const eur = table.querySelector(`[data-batch-row="${EURUSD}"]`)!;
+  assert.match(eur.textContent ?? "", /\+5\.00%.*2\.67.*12.*-3\.20%/);
+});
+
+/* ── Optimize: a Pine strategy on several markets ─────────────────────────── */
+
+const ID = "3f2a1b0c-1111-4222-8333-444455556666";
+const SOURCE = '//@version=5\nstrategy("MA cross")\nfastLen = input.int(1, "Fast length", minval=1)\n';
+const SCRIPT = { id: ID, name: "MA cross", source: SOURCE, kind: "strategy", createdAt: "", updatedAt: "", revision: "4" };
+const INPUTS = [{ key: "fastLen", title: "Fast length", type: "int", defval: 1, minval: 1 }];
+const META = { kind: "strategy", title: "MA cross", shortTitle: "", overlay: true, format: "price", precision: 2,
+  inputs: INPUTS, warnings: [], securityTimeframes: [], strategy: { initialCapital: 10000 } };
+
+function servePineSearch(create: (symbol: string) => Response): void {
+  serveMarkets();
+  server.routes.set("GET /api/pine", () => [SCRIPT]);
+  server.routes.set(`GET /api/pine/${ID}`, () => SCRIPT);
+  server.routes.set("POST /api/pine/compile", () => ({ ok: true, meta: META, errors: [] }));
+  server.routes.set("POST /api/optimizer/runs/preview", () => ({
+    gridSize: 1, total: 1, sampled: false, seed: null, barsPerRun: 200, budget: 50, maxBudget: 200,
+    feedBarsPerRun: 400, feedBarsTotal: 400, feeds: [], objectiveText: "Overall score = …", commissionPct: 0.6 }));
+  server.routes.set("POST /api/optimizer/runs", (body) => create((body as { symbol: string }).symbol));
+  for (const [id, symbol] of [["s-1", COINBASE], ["s-3", EURUSD]] as const) {
+    server.routes.set(`GET /api/optimizer/runs/${id}`, () => ({
+      run: { id, strategyId: null, pine: { scriptId: ID, name: "MA cross", labels: { fastLen: "Fast length" } }, symbol,
+        timeframe: "1h", startTime: "", endTime: "", varied: [{ key: "fastLen", values: [1] }], objectiveText: "", budget: 50,
+        gridSize: 1, total: 1, sampled: false, seed: null, holdoutFraction: 0.2, initialCapital: 10000, commissionPct: 0.6,
+        slippageTicks: 2, status: "done", error: null, createdAt: "", finishedAt: "" },
+      progress: { total: 1, done: 1, failed: 0, cancelled: 0, interrupted: 0, running: 0, waiting: 0, finished: 1 },
+      caution: "", rows: [{ rank: 1, backtestId: `${id}-b`, settings: { fastLen: 1 },
+        inSample: { netPct: symbol === COINBASE ? 7.9 : -2.5, worstDropPct: 1.2, trades: 40, profitFactor: 1.8 },
+        outOfSample: { netPct: 1.5, trades: 9 }, score: 6.7, infinite: false, unscored: null, fewTrades: false }],
+    }));
+  }
+}
+
+async function openSeveral(): Promise<void> {
+  window.history.replaceState(null, "", `/research?tab=optimize&pine=${ID}&symbol=${encodeURIComponent(COINBASE)}&timeframe=1h`);
+  server.seedWatchlist([KRAKEN, EURUSD], "Mixed");
+  render(<Route><OptimizeTab strategies={strategies} symbols={symbols} /></Route>);
+  await settle(10);
+  fireEvent.change(screen.getByRole("textbox", { name: "Values to try for Fast length" }), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Markets to search"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  const mixed = within(watchlist).getAllByRole("option").find((o) => /Mixed/.test(o.textContent ?? ""))!;
+  fireEvent.change(watchlist, { target: { value: (mixed as HTMLOptionElement).value } });
+  await advance(350);
+  await settle(4);
+}
+
+test("Optimize a Pine strategy on several markets: one search each, in turn, refusals in their own rows", async () => {
+  servePineSearch((symbol) => symbol === KRAKEN ? json(400, { error: NO_DATA })
+    : json(201, { run: { id: symbol === COINBASE ? "s-1" : "s-3" }, progress: {}, inputs: null }));
+  await openSeveral();
+  fireEvent.click(screen.getByRole("button", { name: "Test 1 setting on each of 3 markets" }));
+  await settle(20);
+
+  const creates = server.callsTo("/api/optimizer/runs").filter((c) => c.method === "POST" && c.path.endsWith("/runs"))
+    .map((c) => c.body as Record<string, unknown>);
+  assert.deepEqual(creates.map((c) => c.symbol), [COINBASE, KRAKEN, EURUSD]);
+  for (const c of creates) {
+    assert.equal(c.pineScriptId, ID);
+    assert.deepEqual(c.varied, [{ key: "fastLen", values: [1] }], "one value: each search is a single backtest");
+  }
+  const table = document.querySelector("[data-batch-results]")!;
+  assert.equal(table.querySelectorAll("tbody tr").length, 3);
+  assert.match(table.querySelector(`[data-batch-row="${KRAKEN}"]`)!.textContent ?? "", /Not run.*No 1h prices/);
+  assert.match(table.querySelector(`[data-batch-row="${COINBASE}"]`)!.textContent ?? "", /\+7\.9 %.*1\.2 %.*40.*1\.80.*\+1\.5 %.*9/);
+  assert.match(table.querySelector(`[data-batch-row="${EURUSD}"]`)!.textContent ?? "", /-2\.5 %/);
+  assert.equal(screen.getAllByRole("button", { name: /^Open the search for/ }).length, 2);
+  assert.doesNotMatch(table.textContent ?? "", /Total|Average/);
+});
+
+test("a search already running for this account stops the batch: later markets are not started", async () => {
+  servePineSearch(() => json(409, { error: "You already have a search running. Wait for it to finish or cancel it, then start the next one." }));
+  await openSeveral();
+  fireEvent.click(screen.getByRole("button", { name: "Test 1 setting on each of 3 markets" }));
+  await settle(10);
+  const creates = server.callsTo("/api/optimizer/runs").filter((c) => c.method === "POST" && c.path.endsWith("/runs"));
+  assert.equal(creates.length, 1, "the one-search-at-a-time rule is respected, not retried around");
+  const rows = [...document.querySelectorAll("[data-batch-results] tbody tr")].map((r) => r.textContent ?? "");
+  assert.equal(rows.length, 3);
+  for (const r of rows) assert.match(r, /Not started/);
+  assert.match(rows[1]!, /You already have a search running/);
+});

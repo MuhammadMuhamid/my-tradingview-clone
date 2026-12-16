@@ -12,7 +12,9 @@ import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type Stra
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { MarketList } from "@/components/research/MarketList";
 import { amountCurrency, chargedFee, marketNote, marketRefusal } from "@/lib/researchMarkets";
+import { mixedCurrencyNote, refusalText, type BacktestBatchRow } from "@/lib/marketBatch";
 
 const INTERVALS = INTERVAL_VALUES;
 
@@ -28,12 +30,18 @@ function isoDaysAgo(days: number): string {
 }
 
 export function BacktestForm({
-  symbols, strategies, onQueued, preset = null,
+  symbols, strategies, onQueued, onQueuedBatch, preset = null,
 }: {
   symbols: SymbolInfo[];
   /** Every strategy the engine can actually run, from its own registry. */
   strategies: Strategy[];
   onQueued: (id: string) => void;
+  /**
+   * BATCH-01: the same run queued on several markets, one ordinary backtest
+   * each; a market that was refused carries the refusal instead of a run.
+   * Without it the form offers one market only.
+   */
+  onQueuedBatch?: (rows: BacktestBatchRow[], summary: string) => void;
   /**
    * A finished (or failed) run whose settings fill the form — "Edit and
    * re-run" on a result page. The caller remounts the form when it changes.
@@ -96,7 +104,10 @@ export function BacktestForm({
     // Once: a later answer must not move a market the reader is looking at.
     setMarketChosen(true);
   }, [markets, marketChosen]);
-  const refusal = marketRefusal(symbol);
+  /** BATCH-01: one market, or the same settings on each market of a list. */
+  const [several, setSeveral] = useState(false);
+  const [batch, setBatch] = useState<string[]>([]);
+  const refusal = several ? null : marketRefusal(symbol);
   const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
   const feeNoteId = useId();
 
@@ -112,21 +123,44 @@ export function BacktestForm({
     if (refusal) { setErr(said(refusal)); return; }
     const problem = runFormProblem({ capital, commissionPct: feeEdited ? commissionPct : 0, slippageTicks, start, end, params, strategyKey }, Date.now());
     if (problem) { setErr(said(problem)); return; }
+    if (several && batch.length === 0) { setErr(said("Add at least one market to the list.")); return; }
+    const request = (market: string) => ({
+      strategyKey,
+      symbol: market,
+      timeframe,
+      startTime: new Date(start).toISOString(),
+      endTime: new Date(end).toISOString(),
+      params,
+      initialCapital: capital,
+      ...(feeEdited ? { commissionPct } : {}),
+      slippageTicks,
+      holdoutFraction: validation,
+    });
     setBusy(true);
     setErr(null);
+    if (several && onQueuedBatch) {
+      /*
+       * One ordinary backtest per market, in list order. Each is checked by
+       * the server on its own; a refusal is that market's row, and the rest
+       * are still queued. No other venue is ever tried in its place.
+       */
+      const rows: BacktestBatchRow[] = [];
+      for (const market of batch) {
+        const refused = marketRefusal(market);
+        if (refused) { rows.push({ symbol: market, run: null, refusal: refused }); continue; }
+        try {
+          rows.push({ symbol: market, run: await api.createBacktest(request(market)), refusal: null });
+        } catch (e) {
+          rows.push({ symbol: market, run: null, refusal: refusalText(e, "queue the backtest") });
+        }
+      }
+      setBusy(false);
+      const name = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
+      onQueuedBatch(rows, `${name} · ${timeframe} · ${start} → ${end}`);
+      return;
+    }
     try {
-      const bt = await api.createBacktest({
-        strategyKey,
-        symbol,
-        timeframe,
-        startTime: new Date(start).toISOString(),
-        endTime: new Date(end).toISOString(),
-        params,
-        initialCapital: capital,
-        ...(feeEdited ? { commissionPct } : {}),
-        slippageTicks,
-        holdoutFraction: validation,
-      });
+      const bt = await api.createBacktest(request(symbol));
       onQueued(bt.id);
     } catch (e) {
       // A 400 here is this API describing the request in its own words —
@@ -143,8 +177,8 @@ export function BacktestForm({
   const num = (raw: string): number => (raw.trim() === "" ? Number.NaN : Number(raw));
   const hint = orderSizeHint(params, capital, strategyKey);
   // Review L2: amounts are in the market's quote currency (OANDA USD/JPY: yen).
-  const currency = amountCurrency(symbol);
-  const currencySuffix = currency ? ` (${currency})` : "";
+  const currency = amountCurrency(several ? batch[0] ?? "" : symbol);
+  const currencySuffix = several && mixedCurrencyNote(batch) ? " (each market's currency)" : currency ? ` (${currency})` : "";
   const sizingDefault = ENGINE_ORDER_SIZE[strategyKey];
   const equityPct = Number(params.qty_pct_equity ?? sizingDefault?.qty_pct_equity ?? 0);
   const cashSize = Number(params.qty_cash ?? sizingDefault?.qty_cash ?? 1000);
@@ -155,7 +189,28 @@ export function BacktestForm({
       <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"} />
       <div className="space-y-4 p-4">
         {/* RES-01: Binance answers 451 from some regions; say so before the run, not after. */}
-        <MarketDataNotice symbol={symbol} markets={markets} />
+        {!several && <MarketDataNotice symbol={symbol} markets={markets} />}
+        {onQueuedBatch && (
+          <div className="space-y-2">
+            <Select aria-label="Markets" value={several ? "several" : "one"} onChange={(e) => {
+              const on = e.target.value === "several";
+              setSeveral(on);
+              setErr(null);
+              if (on && batch.length === 0 && symbol !== "") setBatch([symbol]);
+            }}>
+              <option value="one">One market</option>
+              <option value="several">Several markets — the same settings on each</option>
+            </Select>
+            {several && (<>
+              <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={busy} />
+              <p data-batch-note className="text-xs text-ink-muted">
+                Each market is its own backtest with its own data checks and result page. A market that cannot be run is
+                listed with the reason; no other venue is used in its place. Results are shown side by side, never added up or averaged.
+              </p>
+              {mixedCurrencyNote(batch) && <Notice tone="warn"><span data-batch-currency>{mixedCurrencyNote(batch)}</span></Notice>}
+            </>)}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Field label="Strategy">
             {/*
@@ -179,10 +234,10 @@ export function BacktestForm({
                 : strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
+          {!several && <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
             {/* Ticker and venue, as the chart's symbol pill names it — never the canonical id. */}
             <MarketPicker value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
-          </Field>
+          </Field>}
           <Field label="Timeframe">
             <Select value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
               {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
@@ -204,13 +259,15 @@ export function BacktestForm({
           <Field label="Commission % per fill">
             <TextInput type="number" min={0} max={RUN_LIMITS.maxCommissionPct} step={0.01} placeholder="venue default"
               aria-describedby={feeNoteId} data-fee-charged={charged.pct ?? ""}
-              value={charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
+              value={several && !feeEdited ? "" : charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
               onChange={(e) => {
                 // Cleared: back to the venue's default.
                 setFeeEdited(e.target.value.trim() !== ""); setCommissionPct(num(e.target.value));
               }} />
           </Field>
-          <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
+          <span id={feeNoteId} className="text-xs text-ink-faint">
+            {several ? (feeEdited ? "This fee is charged on every market in the list." : "Each market is charged its own venue's default fee.") : charged.note}
+          </span>
           </div>
           <Field label="Slippage (ticks)">
             <TextInput type="number" min={0} max={RUN_LIMITS.maxSlippageTicks} step={1}
@@ -268,9 +325,13 @@ export function BacktestForm({
 
         <section aria-label="Research assumptions" className="rounded-md border border-border bg-surface-2/40 px-3 py-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Run assumptions</p>
-          <p className="mt-1 text-xs leading-5 text-ink">
-            {researchAssumptions(symbol).join(" · ")}
-          </p>
+          {several ? [...new Set(batch.map((s) => researchAssumptions(s).join(" · ")))].map((line) => (
+            <p key={line} className="mt-1 text-xs leading-5 text-ink">{line}</p>
+          )) : (
+            <p className="mt-1 text-xs leading-5 text-ink">
+              {researchAssumptions(symbol).join(" · ")}
+            </p>
+          )}
           <p className="mt-1 text-[11px] text-ink-faint">Unsupported session, adjustment, funding, roll or execution semantics fail before a run is queued.</p>
         </section>
 
@@ -288,7 +349,7 @@ export function BacktestForm({
 
         <div className="flex items-center gap-3">
           <Button variant="primary" onClick={submit} disabled={busy}>
-            {busy ? "Queuing…" : "Run backtest"}
+            {busy ? "Queuing…" : several ? `Run backtest on ${batch.length} market${batch.length === 1 ? "" : "s"}` : "Run backtest"}
           </Button>
           <span className="text-xs text-ink-faint">
             Provider data is fetched through the instrument contract when supported; a new range may take a moment.

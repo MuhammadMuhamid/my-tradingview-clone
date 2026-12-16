@@ -35,6 +35,11 @@ import { chargedFee, marketLabel, marketNote, marketRefusal } from "@/lib/resear
 import { canonicalDisplayParts } from "@/lib/instrument";
 import { pineApplyHref, pineDefaultValues, pineFields, pineRunSettings } from "@/lib/pineSearch";
 import { isInterval } from "@/lib/types";
+import { MarketList } from "@/components/research/MarketList";
+import { SearchBatchResults } from "@/components/research/BatchResults";
+import {
+  mixedCurrencyNote, refusalText, searchEnded, stopsBatch, type SearchBatchRow,
+} from "@/lib/marketBatch";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -188,6 +193,23 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
    * the fee to that venue's published taker rate, and the form says whose.
    */
   const { markets, failed: marketsFailed } = useResearchMarketsRead();
+  /*
+   * BATCH-01: the same search on several markets. An account runs one search
+   * at a time (the server's rule, migration 065), so they start one after
+   * another; the preview counts the settings on the list's first market.
+   */
+  const [several, setSeveral] = useState(false);
+  const [batch, setBatch] = useState<string[]>([]);
+  const [batchRows, setBatchRows] = useState<SearchBatchRow[] | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const stopBatch = useRef(false);
+  const batchRunId = useRef<string | null>(null);
+  // Leaving the tab starts no further market; a search already started finishes on the server.
+  useEffect(() => () => { stopBatch.current = true; }, []);
+  const previewMarket = several ? batch.find((s) => marketRefusal(s) === null) ?? null : null;
+  useEffect(() => {
+    if (previewMarket && previewMarket !== symbol) { setSymbol(previewMarket); setMarketChosen(true); }
+  }, [previewMarket, symbol]);
   const checkingMarkets = markets === null && !marketsFailed;
   const [marketChosen, setMarketChosen] = useState(false);
   const chooseMarket = (next: string) => {
@@ -401,6 +423,71 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       + "split into a first part (ranked on) and a later part (the check) is this form's own, shown below.");
   };
 
+  const runBatch = async (base: OptimizationRequest, list: readonly string[]) => {
+    stopBatch.current = false;
+    setErr(null);
+    let rows: SearchBatchRow[] = list.map((s) => ({ symbol: s, state: "waiting", runId: null, detail: null, note: null }));
+    const put = (i: number, patch: Partial<SearchBatchRow>) => {
+      rows = rows.map((r, j) => (j === i ? { ...r, ...patch } : r));
+      setBatchRows(rows);
+    };
+    const leaveRest = (from: number, note: string) => {
+      for (let j = from; j < rows.length; j += 1) put(j, { state: "not_started", note });
+    };
+    setBatchRows(rows);
+    setBatchRunning(true);
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        const market = list[i]!;
+        if (stopBatch.current) { leaveRest(i, "Not started: the batch was stopped."); break; }
+        const refused = marketRefusal(market);
+        if (refused) { put(i, { state: "refused", note: refused }); continue; }
+        let id: string;
+        try {
+          id = (await researchApi.createOptimization({ ...base, symbol: market })).run.id;
+        } catch (e) {
+          const why = refusalText(e, "start the search");
+          // Already running elsewhere, or the server is full: every later market would be refused too.
+          if (stopsBatch(e)) { put(i, { state: "not_started", note: why }); leaveRest(i + 1, `Not started: ${why}`); break; }
+          put(i, { state: "refused", note: why });
+          continue;
+        }
+        batchRunId.current = id;
+        put(i, { state: "running", runId: id });
+        onStarted?.(id);
+        // Follow it until it ends: the next search can start only then.
+        let misses = 0;
+        for (;;) {
+          try {
+            const d = await researchApi.getOptimization(id);
+            misses = 0;
+            const ended = searchEnded(d);
+            put(i, { detail: d, state: ended ? "ended" : "running" });
+            if (ended) break;
+          } catch (e) {
+            misses += 1;
+            if (misses >= 5) {
+              put(i, { note: describeAction(e, "read the search").headline });
+              leaveRest(i + 1, "Not started: this page lost track of the search before it.");
+              return;
+            }
+          }
+          await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        }
+      }
+    } finally {
+      batchRunId.current = null;
+      setBatchRunning(false);
+    }
+  };
+
+  /** Start no further market, and cancel the one running now (its finished settings are kept). */
+  const stopTheBatch = () => {
+    stopBatch.current = true;
+    const id = batchRunId.current;
+    if (id) researchApi.cancelOptimization(id).catch((e) => setErr(describeAction(e, "cancel the search").headline));
+  };
+
   const cancel = async () => {
     if (!runId) return;
     try {
@@ -434,9 +521,9 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 {pineId && !pineScripts.some((x) => x.id === pineId) && <option value={`pine:${pineId}`}>Pine script</option>}
               </Select>
             </Field>
-            <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
+            {!several && <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
               <MarketPicker ariaLabel="Market to optimize on" value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
-            </Field>
+            </Field>}
             <Field label="Timeframe">
               <Select aria-label="Timeframe to optimize on" value={timeframe} onChange={(e) => setTimeframe(e.target.value as Interval)}>
                 {INTERVAL_VALUES.map((i) => <option key={i} value={i}>{i}</option>)}
@@ -454,7 +541,27 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               The list of markets this server can read did not load. Choose one with &ldquo;Search all markets…&rdquo; in the Market list.
             </span></Notice>
           )}
-          <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />
+          {!several && <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />}
+          <div className="space-y-2">
+            <Select aria-label="Markets to search" value={several ? "several" : "one"} disabled={batchRunning}
+              onChange={(e) => {
+                const on = e.target.value === "several";
+                setSeveral(on);
+                if (on && batch.length === 0 && symbol !== "") setBatch([symbol]);
+              }}>
+              <option value="one">One market</option>
+              <option value="several">Several markets — one search on each</option>
+            </Select>
+            {several && (<>
+              <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={batchRunning} />
+              <p data-batch-note className="text-xs text-ink-muted">
+                The same settings are searched on each market, one market after another. Each market keeps its own data
+                checks; one that cannot be run is listed with the reason, and no other venue is used in its place. To
+                backtest one set of settings on each market, give every setting a single value.
+              </p>
+              {mixedCurrencyNote(batch) && <Notice tone="warn"><span data-batch-currency>{mixedCurrencyNote(batch)}</span></Notice>}
+            </>)}
+          </div>
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
           <div>
@@ -595,15 +702,28 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
           {err && <Notice tone="error" role="alert">{err}</Notice>}
           <div>
+            {several ? (
+              <Button variant="primary" onClick={() => { if (body && !checkingMarkets && batch.length > 0) void runBatch(body, batch); }}
+                // The preview is the first runnable market's; each market is checked by the server when its search starts.
+                disabled={batchRunning || batch.length === 0 || !body || checkingMarkets || detail?.run.status === "running"}>
+                {batchRunning ? "Running the markets…" : preview
+                  ? `Test ${preview.total} setting${preview.total === 1 ? "" : "s"} on each of ${batch.length} market${batch.length === 1 ? "" : "s"}`
+                  : `Test the settings on each of ${batch.length} market${batch.length === 1 ? "" : "s"}`}
+              </Button>
+            ) : (
             <Button variant="primary" onClick={() => { if (body && !checkingMarkets) void run(body); }}
-              disabled={busy || checkingMarkets || !preview || previewError !== null || detail?.run.status === "running"}>
+              disabled={busy || batchRunning || checkingMarkets || !preview || previewError !== null || detail?.run.status === "running"}>
               {busy ? "Starting…" : preview ? `Test ${preview.total} setting${preview.total === 1 ? "" : "s"}` : "Test settings"}
             </Button>
+            )}
             {checkingMarkets && <span role="status" data-optimize-checking-markets className="ml-2 text-sm text-ink-faint">
               Checking which markets this server can read…</span>}
           </div>
         </div>
       </Card>
+
+      {batchRows && <SearchBatchResults rows={batchRows} running={batchRunning} onStop={stopTheBatch}
+        onOpen={(id) => { setDetail(null); setRunId(id); }} onClear={() => setBatchRows(null)} />}
 
       {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
         currentPineRevision={detail.run.pine?.scriptId
