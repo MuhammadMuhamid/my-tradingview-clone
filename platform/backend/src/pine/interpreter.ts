@@ -375,7 +375,7 @@ export class PineInterpreter {
   /** user `type` declarations, by name */
   private types = new Map<string, TypeField[]>();
   /** `method` declarations, by method name */
-  private methods = new Map<string, Extract<Stmt, { k: "func" }>>();
+  private methods = new Map<string, Extract<Stmt, { k: "func" }>[]>();
   private callState = new Map<string, unknown>();
   /** Per-bar committed state of call sites evaluated inside loops (see stateFor). */
   private stateSnaps = new Map<string, { bar: number; state: unknown }>();
@@ -499,7 +499,7 @@ export class PineInterpreter {
     this.program = parse(source);
     for (const st of this.program) {
       if (st.k === "func") {
-        if (st.isMethod) this.methods.set(st.name, st);
+        if (st.isMethod) this.methods.set(st.name, [...(this.methods.get(st.name) ?? []), st]);
         else this.funcs.set(st.name, st);
       }
       if (st.k === "typedef") this.types.set(st.name, st.fields);
@@ -1353,8 +1353,29 @@ export class PineInterpreter {
 
   private evalBinary(e: Extract<Expr, { k: "bin" }>): PineValue {
     const op = e.op;
-    if (op === "and") return this.truthy(this.evalExpr(e.l)) && this.truthy(this.evalExpr(e.r));
-    if (op === "or") return this.truthy(this.evalExpr(e.l)) || this.truthy(this.evalExpr(e.r));
+    if (op === "and" || op === "or") {
+      /*
+       * Pine v6 evaluates `and`/`or` lazily; v5 and earlier evaluate BOTH
+       * operands on every bar (v6 migration guide, "Lazy evaluation of
+       * conditions"). The difference is visible whenever the right operand
+       * holds a stateful call: `position_size == 0 and ta.crossover(a, b)`
+       * must advance the crossover on every bar in v5, or it compares against
+       * a stale previous bar and fires late.
+       */
+      const l = this.truthy(this.evalExpr(e.l));
+      const decided = op === "and" ? !l : l;
+      if (this.pineV6 && decided) return l;
+      if (decided) {
+        // The value is already known. TradingView v5 would still raise a
+        // runtime error from the right operand (e.g. `size > 0 and
+        // array.first(a) > 0` on an empty array); the operand is evaluated
+        // for its state but such an error is not allowed to abort the run.
+        try { this.evalExpr(e.r); } catch (err) { if (!(err instanceof PineRuntimeError)) throw err; }
+        return l;
+      }
+      const r = this.truthy(this.evalExpr(e.r));
+      return op === "and" ? l && r : l || r;
+    }
     const l = this.evalExpr(e.l);
     const r = this.evalExpr(e.r);
     if (op === "==") return looseEq(l, r);
@@ -1421,8 +1442,18 @@ export class PineInterpreter {
       if (fields) return this.construct(callee.obj.name, fields, e);
     }
 
-    const recv = this.tryEvalObject(callee.obj);
+    let recv = this.tryEvalObject(callee.obj);
+    // `close.twice()`: a built-in series as the receiver of a user method.
+    if (recv === undefined && callee.obj.k === "ident" && this.methods.has(callee.name)) {
+      try { recv = this.evalExpr(callee.obj); } catch { recv = undefined; }
+    }
     if (recv === undefined) return undefined;
+
+    // A user `method` declared for this receiver's type wins over a built-in
+    // of the same name (`method push_cap(array<float> a, …)`, `method
+    // double(float x)`), as Pine resolves methods by the first parameter's type.
+    const userMethod = this.methodFor(callee.name, recv);
+    if (userMethod) return this.callUser(userMethod, e, recv);
 
     if (recv instanceof PineArray || recv instanceof PineMatrix) {
       const ns = recv instanceof PineArray ? "array" : "matrix";
@@ -1446,7 +1477,7 @@ export class PineInterpreter {
     }
 
     if (recv instanceof PineObject || recv === null) {
-      const m = this.methods.get(callee.name);
+      const m = this.methods.get(callee.name)?.[0];
       if (m) return this.callUser(m, e, recv);
       if (recv instanceof PineObject) {
         throw new PineRuntimeError(
@@ -1467,6 +1498,24 @@ export class PineInterpreter {
     const isNa = recv === null || (typeof recv === "number" && Number.isNaN(recv));
     if (baseIsValue && isNa) return NaN;
     return undefined;
+  }
+
+  /** The user method `name` whose first parameter's type fits `recv`, if any. */
+  private methodFor(name: string, recv: PineValue): Extract<Stmt, { k: "func" }> | undefined {
+    const candidates = this.methods.get(name);
+    if (!candidates) return undefined;
+    const fits = (t: string): boolean => {
+      const type = t.replace(/\s+/g, "");
+      if (recv instanceof PineArray) return type.startsWith("array") || type.endsWith("[]");
+      if (recv instanceof PineMatrix) return type.startsWith("matrix");
+      if (recv instanceof PineDrawing) return type === recv.kind;
+      if (recv instanceof PineObject) return type === recv.type || type === "";
+      if (typeof recv === "number") return type === "float" || type === "int" || type === "";
+      if (typeof recv === "string") return type === "string";
+      if (typeof recv === "boolean") return type === "bool";
+      return false;
+    };
+    return candidates.find((m) => fits(m.selfType ?? ""));
   }
 
   /** Build a `type` instance: named args, then positional, then defaults. */
@@ -2121,6 +2170,11 @@ export class PineInterpreter {
         const c = this.evalSeriesArg(src, line);
         this.evalSeriesArg(hi, line);
         this.evalSeriesArg(lo, line);
+        // Pine: 100 × (src − ta.lowest(low, n)) / (ta.highest(high, n) − ta.lowest(low, n)),
+        // so na until n bars exist — the same warm-up as ta.highest / ta.lowest.
+        this.ensureHistory(hi!, n);
+        this.ensureHistory(lo!, n);
+        if (this.historyDepth(hi!) < n || this.historyDepth(lo!) < n) return NaN;
         const hh = Math.max(...this.windowOf(hi, n, line).filter((x) => !Number.isNaN(x)));
         const ll = Math.min(...this.windowOf(lo, n, line).filter((x) => !Number.isNaN(x)));
         return hh === ll ? NaN : (100 * (c - ll)) / (hh - ll);
@@ -2720,13 +2774,16 @@ export class PineInterpreter {
     } else {
       const [src, len] = this.args(e, ["source", "length"]);
       n = this.taLength(this.argVal(len), line);
+      // ta.hma is a WMA of a WMA difference: its last value needs
+      // n + floor(sqrt(n)) − 1 source values, not n.
+      const span = path === "ta.hma" ? n + Math.max(1, Math.floor(Math.sqrt(n))) - 1 : n;
       this.evalSeriesArg(src, line);
-      this.ensureHistory(src!, n);
+      this.ensureHistory(src!, span);
       // Not enough bars yet: na, matching engine/ta.ts's warmup convention.
       // (The array helpers that skip NaN would otherwise answer from a partial
       // window — `ta.highest` being the obvious one.)
-      if (this.historyDepth(src!) < n) return NaN;
-      w = this.windowOf(src, n, line);
+      if (this.historyDepth(src!) < span) return NaN;
+      w = this.windowOf(src, span, line);
     }
     switch (path) {
       case "ta.cci": {
