@@ -183,8 +183,9 @@ export default function ScannerPage() {
   const categoryLabel = WORKSTATION_CATEGORIES.find((item) => item.id === category)?.label ?? category;
   const marketLabel = spotCategory
     ? snapshot?.market.spot
-      ? `${snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange} Spot`
-      : "Binance Spot"
+      ? `${snapshot.market.label ?? (snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange)} Spot`
+      // Before the snapshot names its venue: say only what is known.
+      : "Crypto Spot"
     : categoryLabel;
 
   /*

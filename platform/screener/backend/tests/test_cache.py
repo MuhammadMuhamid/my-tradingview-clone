@@ -247,7 +247,7 @@ def test_denominated_spot_market_is_suggested_never_substituted():
     assert "1000PEPE/USDT" in res.unresolved["PEPE/USDT"]
 
 
-def test_ccxt_adapter_forces_binance_spot_configuration(monkeypatch):
+def test_ccxt_adapter_forces_spot_configuration_on_an_allowlisted_exchange(monkeypatch):
     import ccxt.async_support as ccxt_async
 
     received = {}
@@ -267,8 +267,10 @@ def test_ccxt_adapter_forces_binance_spot_configuration(monkeypatch):
         "adjustForTimeDifference": True,
         "defaultType": "spot",
     }
-    with pytest.raises(ValueError, match="Binance Spot"):
+    with pytest.raises(ValueError, match="allowlisted Spot exchange"):
         CcxtFeed("binanceusdm")
+    with pytest.raises(ValueError, match="allowlisted Spot exchange"):
+        CcxtFeed("krakenfutures")
 
 
 def test_legacy_futures_rows_and_metadata_are_invisible_to_spot_cache(store):

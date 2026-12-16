@@ -13,11 +13,12 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   CANDLESTICK_PATTERNS, CHART_PATTERNS, isGroupOn, isPatternOn, parsePatternChartLink,
-  patternBlockReason, patternChartQuery, patternEntries, searchPatterns, setCandlePatternOn,
+  patternBlockReason, patternSource, patternChartQuery, patternEntries, searchPatterns, setCandlePatternOn,
   setGroupOn, setPatternOn, type CandleSwitchState, type PatternEntry,
 } from "../lib/patternLibrary";
 import { buildCommands, rankCommands, runCommand, type CommandHandlers } from "../lib/commandPalette";
 import { CATEGORY_OPTIONS } from "../lib/scanner/columns";
+import { patternProvenance } from "../lib/scanner/api";
 
 const SCREENER = path.join(__dirname, "..", "..", "screener", "backend", "app", "indicators");
 const py = (file: string): string => fs.readFileSync(path.join(SCREENER, file), "utf8");
@@ -141,10 +142,26 @@ test("the reason a chart cannot show patterns is said in words", () => {
   assert.equal(patternBlockReason("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot", false), null);
   assert.equal(patternBlockReason("BTCUSDT", false), null);
   assert.equal(patternBlockReason("instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot", false),
-    "Patterns work on Binance spot symbols. This chart is on Bybit.");
+    "Patterns work on crypto spot symbols from Binance, Coinbase or Kraken. This chart is on Bybit.");
   assert.match(patternBlockReason("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual", false)!,
     /This chart is on Binance perpetual\.$/);
   assert.equal(patternBlockReason("BTCUSDT", true), "Patterns are not shown during Bar Replay.");
+  // DATA-06: reachable spot venues run patterns too; stocks and FX do not (session gaps).
+  assert.equal(patternBlockReason("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", false), null);
+  assert.equal(patternBlockReason("instrument:v1:KRAKEN:spot:ETH:USD:USD:spot", false), null);
+  assert.match(patternBlockReason("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", false)!, /This chart is on /);
+  assert.match(patternBlockReason("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", false)!, /This chart is on /);
+});
+
+test("pattern requests carry the chart's own venue, never Binance for Coinbase bars", () => {
+  assert.equal(patternSource("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), "COINBASE:BTCUSD");
+  assert.equal(patternSource("instrument:v1:KRAKEN:spot:ETH:USD:USD:spot"), "KRAKEN:ETHUSD");
+  assert.equal(patternSource("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot"), "BTCUSDT");
+  assert.equal(patternSource("BTCUSDT"), "BTCUSDT");
+  assert.equal(patternSource("instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual"), null);
+  assert.equal(patternSource("instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot"), null);
+  assert.deepEqual(patternProvenance("COINBASE:BTCUSD"), { venue: "COINBASE", market_type: "spot", symbol: "BTCUSD" });
+  assert.deepEqual(patternProvenance("BTCUSDT"), { venue: "BINANCE", market_type: "spot", symbol: "BTCUSDT" });
 });
 
 test("a Screener link carries timeframe, overlay, pattern and bar — and reads back", () => {

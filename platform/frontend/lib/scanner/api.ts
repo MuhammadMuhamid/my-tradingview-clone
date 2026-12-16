@@ -26,6 +26,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/**
+ * The pattern detectors' provenance for a request symbol: `VENUE:PAIR`
+ * (`COINBASE:BTCUSD`, from `patternSource` in lib/patternLibrary) or a bare
+ * Binance Spot pair (`BTCUSDT`), which is how the boundary was first defined.
+ * The backend and the Scanner refuse any venue outside their allowlist.
+ */
+export function patternProvenance(symbol: string): { venue: string; market_type: "spot"; symbol: string } {
+  const match = /^([A-Z][A-Z0-9_]{1,23}):(.+)$/.exec(symbol);
+  return match ? { venue: match[1]!, market_type: "spot", symbol: match[2]! }
+    : { venue: "BINANCE", market_type: "spot", symbol };
+}
+
 function symbolPath(symbol: string): string {
   return symbol.split("/").map((asset) => encodeURIComponent(asset)).join("/");
 }
@@ -43,7 +55,7 @@ export const api = {
   }) => request<PatternAnalysis>("/api/scanner/patterns/analyze", {
     method: "POST",
     body: JSON.stringify({
-      venue: "BINANCE", market_type: "spot", symbol: input.symbol.replace(/^BINANCE:/, ""),
+      ...patternProvenance(input.symbol),
       timeframe: input.timeframe, as_of: input.asOf,
       candles: input.candles.slice(-2_000).map((bar) => ({
         open_time: bar.openTime, open: bar.open, high: bar.high, low: bar.low,
@@ -59,7 +71,7 @@ export const api = {
   }) => request<ClassicalAnalysis>("/api/scanner/classical-patterns/analyze", {
     method: "POST",
     body: JSON.stringify({
-      venue: "BINANCE", market_type: "spot", symbol: input.symbol.replace(/^BINANCE:/, ""),
+      ...patternProvenance(input.symbol),
       timeframe: input.timeframe, as_of: input.asOf,
       candles: input.candles.slice(-600).map((bar) => ({
         open_time: bar.openTime, open: bar.open, high: bar.high, low: bar.low,

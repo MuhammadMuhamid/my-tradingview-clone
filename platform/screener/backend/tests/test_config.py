@@ -62,10 +62,18 @@ def test_rejects_duplicate_symbols():
         validate(doc)
 
 
-def test_market_source_is_pinned_to_binance_spot(cfg):
-    assert cfg.doc["exchange"] == "binance"
-    with pytest.raises(ConfigError, match="Spot-only"):
+def test_market_source_is_an_allowlisted_spot_exchange_and_not_api_mutable(cfg):
+    assert cfg.doc["exchange"] == "binance"  # isolated_config pins the Binance seed
+    with pytest.raises(ConfigError, match="Spot"):
         cfg.update({"exchange": "binanceusdm"})
+    with pytest.raises(ConfigError, match="SCREENER_EXCHANGE"):
+        cfg.update({"exchange": "kraken"})
+    doc = json.loads(DEFAULT_PATH.read_text())
+    doc["symbols"] = []
+    for futures in ("binanceusdm", "krakenfutures", "coinbaseinternational"):
+        doc["exchange"] = futures
+        with pytest.raises(ConfigError, match="Spot-only"):
+            validate(doc)
 
 
 def test_legacy_user_exchange_override_cannot_reactivate_futures(tmp_path):
@@ -74,7 +82,7 @@ def test_legacy_user_exchange_override_cannot_reactivate_futures(tmp_path):
 
     cfg = ConfigStore(user_path=user)
 
-    assert cfg.doc["exchange"] == "binance"
+    assert cfg.doc["exchange"] == "coinbaseexchange"  # the shipped default Spot venue
     assert json.loads(user.read_text())["exchange"] == "binanceusdm"
 
 

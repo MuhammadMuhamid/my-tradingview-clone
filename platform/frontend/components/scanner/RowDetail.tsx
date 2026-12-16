@@ -158,7 +158,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
     return actions.chart && query ? actions.chart + query : null;
   };
   const marketLabel = row.market?.spot
-    ? `${row.market.exchange === "binance" ? "Binance" : row.market.exchange} Spot`
+    ? `${row.market.label ?? (row.market.exchange === "binance" ? "Binance" : row.market.exchange)} Spot`
     : "market identity unavailable";
   const linkClass = "inline-flex h-7 items-center rounded border border-border px-2 text-xs text-ink hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 

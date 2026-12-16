@@ -2,6 +2,14 @@ import type { ScreenerRow } from "@/lib/scanner/types";
 
 const PLATFORM_SYMBOL = /^[A-Z0-9]{2,24}$/;
 const SCANNER_SYMBOL = /^([A-Z0-9]{1,20})\/([A-Z0-9]{1,20})$/;
+/**
+ * DATA-06: Scanner venues whose ccxt Spot codes equal the Platform's canonical
+ * codes, so a row opens the chart of the exact instrument it was computed
+ * from. Kraken is absent: its Platform listing keeps Kraken's own codes (XBT
+ * for bitcoin), so a ccxt `BTC/USD` cannot be named without guessing.
+ */
+const CANONICAL_CHART_VENUES: Readonly<Record<string, string>> = { coinbaseexchange: "COINBASE" };
+const CANONICAL_SPOT_ID = /^instrument:v1:(COINBASE):spot:([A-Z0-9]{1,20}):([A-Z0-9]{1,20}):\3:spot$/;
 
 export interface ScannerActionHrefs {
   chart: string | null;
@@ -16,13 +24,14 @@ export interface ScannerActionHrefs {
  */
 export function platformSpotSymbol(row: ScreenerRow): string | null {
   const market = row.market;
-  if (!market || row.state === "unresolved" || market.exchange !== "binance" || !market.spot) {
-    return null;
-  }
+  if (!market || row.state === "unresolved" || !market.spot) return null;
+  const canonicalVenue = CANONICAL_CHART_VENUES[market.exchange];
+  if (market.exchange !== "binance" && !canonicalVenue) return null;
   const configured = market.config_symbol ?? row.symbol;
   if (configured !== row.symbol || market.native_symbol !== configured) return null;
   const match = SCANNER_SYMBOL.exec(configured);
   if (!match) return null;
+  if (canonicalVenue) return `instrument:v1:${canonicalVenue}:spot:${match[1]}:${match[2]}:${match[2]}:spot`;
   const compact = `${match[1]}${match[2]}`;
   return PLATFORM_SYMBOL.test(compact) ? compact : null;
 }
@@ -31,6 +40,9 @@ export function scannerActionHrefs(row: ScreenerRow): ScannerActionHrefs {
   const symbol = platformSpotSymbol(row);
   if (!symbol) return { chart: null, alert: null, trade: null };
   const query = `source=scanner&symbol=${encodeURIComponent(symbol)}`;
+  // Alerts and the Trade panel stay on their existing Binance Spot workflow;
+  // another venue's row opens its own chart only.
+  if (CANONICAL_SPOT_ID.test(symbol)) return { chart: `/chart?${query}`, alert: null, trade: null };
   return {
     chart: `/chart?${query}`,
     alert: `/alerts?${query}&create=level`,
@@ -38,11 +50,18 @@ export function scannerActionHrefs(row: ScreenerRow): ScannerActionHrefs {
   };
 }
 
+/** The link's symbol: a compact Binance pair (upper-cased) or an exact canonical spot id. */
+function scannerSymbol(params: URLSearchParams): string | null {
+  const raw = params.get("symbol") ?? "";
+  if (CANONICAL_SPOT_ID.test(raw)) return raw;
+  const symbol = raw.toUpperCase();
+  return PLATFORM_SYMBOL.test(symbol) ? symbol : null;
+}
+
 function scannerTarget(search: string): URLSearchParams | null {
   const params = new URLSearchParams(search);
   if (params.get("source") !== "scanner") return null;
-  const symbol = (params.get("symbol") ?? "").toUpperCase();
-  return PLATFORM_SYMBOL.test(symbol) ? params : null;
+  return scannerSymbol(params) ? params : null;
 }
 
 /** A Bot account or manual position id as it may appear in a deep link: plain, short, nothing else. */
@@ -73,7 +92,10 @@ export function parseScannerChartTarget(search: string): {
   if (!params) return null;
   const panel = params.get("panel");
   if (panel !== null && panel !== "manual") return null;
-  const target = { symbol: params.get("symbol")!.toUpperCase(), panel: panel as "manual" | null };
+  const symbol = scannerSymbol(params)!;
+  // The Trade panel prefill is a Binance Spot workflow only.
+  if (panel === "manual" && CANONICAL_SPOT_ID.test(symbol)) return null;
+  const target = { symbol, panel: panel as "manual" | null };
   const accountId = params.get("account");
   const positionId = params.get("position") ?? "";
   if (panel === "manual" && params.get("side") === "sell" && DEEP_LINK_ID.test(positionId)
@@ -104,5 +126,6 @@ export function tradePanelSellHref(pair: string, target: { accountId?: string | 
 export function parseScannerAlertTarget(search: string): { symbol: string } | null {
   const params = scannerTarget(search);
   if (!params || params.get("create") !== "level") return null;
-  return { symbol: params.get("symbol")!.toUpperCase() };
+  const symbol = scannerSymbol(params)!;
+  return CANONICAL_SPOT_ID.test(symbol) ? null : { symbol };
 }

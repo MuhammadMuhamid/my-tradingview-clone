@@ -9,5 +9,25 @@
     "JUP/USDT", "TIA/USDT", "SEI/USDT", "EIGEN/USDT", "PORTAL/USDT",
     "MANTA/USDT"
   ],
+  "by_exchange": {
+    "_note": "Per-venue seed lists: the same majors in the venue's own USD Spot pairs, checked against each venue's public market list on 2026-12-16. `symbols` above is Binance's list.",
+    "coinbaseexchange": [
+      "BTC/USD", "ETH/USD", "ALGO/USD", "SOL/USD", "ENA/USD",
+      "ZEC/USD", "PYTH/USD", "PUMP/USD", "ARB/USD", "BNB/USD",
+      "SUI/USD", "LINK/USD", "NEAR/USD", "AVAX/USD", "AAVE/USD",
+      "TAO/USD", "ONDO/USD", "INJ/USD", "FET/USD", "ALLO/USD",
+      "HBAR/USD", "RENDER/USD", "APT/USD", "KAITO/USD", "LDO/USD",
+      "JTO/USD", "APE/USD", "TIA/USD", "SEI/USD", "EIGEN/USD"
+    ],
+    "kraken": [
+      "BTC/USD", "ETH/USD", "ALGO/USD", "SOL/USD", "ENA/USD",
+      "ZEC/USD", "PYTH/USD", "PUMP/USD", "ARB/USD", "BNB/USD",
+      "SUI/USD", "LINK/USD", "NEAR/USD", "AVAX/USD", "AAVE/USD",
+      "TAO/USD", "ONDO/USD", "INJ/USD", "FET/USD", "ALLO/USD",
+      "HBAR/USD", "RENDER/USD", "APT/USD", "KAITO/USD", "LDO/USD",
+      "JST/USD", "SYN/USD", "JTO/USD", "APE/USD", "JUP/USD",
+      "TIA/USD", "SEI/USD", "EIGEN/USD", "PORTAL/USD"
+    ]
+  },
   "unverified": []
 }

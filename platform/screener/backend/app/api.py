@@ -30,7 +30,7 @@ _ANALYSIS_UNITS = {"s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000}
 
 
 def _analysis_duration_ms(value: str) -> int:
-    """Fixed chart resolutions, including exact derived Binance Spot bars."""
+    """Fixed chart resolutions, including exact derived Spot bars."""
     match = _ANALYSIS_TIMEFRAME.fullmatch(value)
     if match is None:
         raise ValueError("unsupported timeframe")
@@ -38,6 +38,33 @@ def _analysis_duration_ms(value: str) -> int:
     if duration > 86_400_000:
         raise ValueError("unsupported timeframe")
     return duration
+
+
+#: Canonical Platform venues whose SPOT crypto bars the pattern detectors may
+#: analyze: the Scanner's own venues (exchange.SPOT_EXCHANGES) plus Binance.US.
+#: All trade 24x7, so their bars form the contiguous UTC grid both detectors
+#: require (`_validated_pattern_rows`). Stocks/ETFs and OTC FX are not listed:
+#: their session gaps (nights, weekends) break that grid, and bridging them
+#: would change what "N bars back" means to every detector. Must equal the
+#: Platform's PATTERN_SPOT_VENUES (backend/src/api/routes/scanner.ts).
+PATTERN_SPOT_VENUES = frozenset({"BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"})
+
+
+def _pattern_source(payload: dict[str, Any]) -> tuple[str, str, str]:
+    """Exact field set plus explicit venue/market provenance shared by both pattern APIs."""
+    allowed = {"venue", "market_type", "symbol", "timeframe", "as_of", "candles", "settings"}
+    extra = set(payload) - allowed
+    if extra:
+        raise ValueError(f"unsupported field: {sorted(extra)[0]}")
+    venue = str(payload.get("venue", "")).upper()
+    if venue not in PATTERN_SPOT_VENUES:
+        raise ValueError(f"venue must be one of {', '.join(sorted(PATTERN_SPOT_VENUES))}")
+    if payload.get("market_type") != "spot":
+        raise ValueError("market_type must be spot")
+    symbol = str(payload.get("symbol", "")).upper()
+    if not symbol.isalnum() or not 3 <= len(symbol) <= 30:
+        raise ValueError("symbol must be an alphanumeric Spot pair symbol")
+    return venue, "spot", symbol
 
 
 def _validated_pattern_rows(source: Any, step: int, as_of: int) -> tuple[list[dict], int]:
@@ -188,24 +215,15 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.post("/api/patterns/analyze")
     async def analyze_patterns(payload: dict[str, Any] = Body(...)) -> dict:
-        """Analyze caller-supplied, completed Binance Spot OHLC bars only.
+        """Analyze caller-supplied, completed Spot OHLC bars from an allowlisted venue.
 
         This endpoint deliberately does not fetch and does not accept a generic
-        exchange identity. Its result is suitable for annotations and exports:
+        exchange identity: `venue` must be in `PATTERN_SPOT_VENUES` and is
+        echoed back exactly. Its result is suitable for annotations and exports:
         every occurrence names the exact source-bar open and confirmation time.
         """
         try:
-            allowed = {"venue", "market_type", "symbol", "timeframe", "as_of", "candles", "settings"}
-            extra = set(payload) - allowed
-            if extra:
-                raise ValueError(f"unsupported field: {sorted(extra)[0]}")
-            if str(payload.get("venue", "")).upper() != "BINANCE":
-                raise ValueError("venue must be BINANCE")
-            if payload.get("market_type") != "spot":
-                raise ValueError("market_type must be spot")
-            symbol = str(payload.get("symbol", "")).upper()
-            if not symbol.isalnum() or not 3 <= len(symbol) <= 30:
-                raise ValueError("symbol must be an alphanumeric Binance Spot symbol")
+            venue, market_type, symbol = _pattern_source(payload)
             timeframe = str(payload.get("timeframe", ""))
             step = _analysis_duration_ms(timeframe)
             as_of = int(payload.get("as_of"))
@@ -223,8 +241,8 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             return {
                 **result,
                 "source": {
-                    "venue": "BINANCE", "market_type": "spot", "symbol": symbol,
-                    "timeframe": timeframe, "ohlc": "caller_supplied_binance_spot",
+                    "venue": venue, "market_type": market_type, "symbol": symbol,
+                    "timeframe": timeframe, "ohlc": f"caller_supplied_{venue.lower()}_{market_type}",
                     "as_of": as_of, "closed_bars_analyzed": len(rows),
                     "forming_bars_excluded": excluded,
                 },
@@ -252,19 +270,9 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.post("/api/classical-patterns/analyze")
     async def analyze_classical_patterns(payload: dict[str, Any] = Body(...)) -> dict:
-        """Analyze only completed caller-supplied Binance Spot OHLC bars."""
+        """Analyze only completed caller-supplied Spot OHLC bars from an allowlisted venue."""
         try:
-            allowed = {"venue", "market_type", "symbol", "timeframe", "as_of", "candles", "settings"}
-            extra = set(payload) - allowed
-            if extra:
-                raise ValueError(f"unsupported field: {sorted(extra)[0]}")
-            if str(payload.get("venue", "")).upper() != "BINANCE":
-                raise ValueError("venue must be BINANCE")
-            if payload.get("market_type") != "spot":
-                raise ValueError("market_type must be spot")
-            symbol = str(payload.get("symbol", "")).upper()
-            if not symbol.isalnum() or not 3 <= len(symbol) <= 30:
-                raise ValueError("symbol must be an alphanumeric Binance Spot symbol")
+            venue, market_type, symbol = _pattern_source(payload)
             timeframe = str(payload.get("timeframe", ""))
             step = _analysis_duration_ms(timeframe)
             as_of = int(payload.get("as_of"))
@@ -282,8 +290,8 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             return {
                 **result,
                 "source": {
-                    "venue": "BINANCE", "market_type": "spot", "symbol": symbol,
-                    "timeframe": timeframe, "ohlc": "caller_supplied_binance_spot",
+                    "venue": venue, "market_type": market_type, "symbol": symbol,
+                    "timeframe": timeframe, "ohlc": f"caller_supplied_{venue.lower()}_{market_type}",
                     "as_of": as_of, "closed_bars_analyzed": len(rows),
                     "forming_bars_excluded": excluded,
                 },

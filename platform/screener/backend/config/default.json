@@ -1,5 +1,5 @@
 {
-  "exchange": "binance",
+  "exchange": "coinbaseexchange",
   "indicators": {
     "ema": {
       "enabled": true,

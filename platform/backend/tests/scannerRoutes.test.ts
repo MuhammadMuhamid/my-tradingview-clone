@@ -101,8 +101,16 @@ test("pattern analysis boundary is explicit, Spot-only, and bounded", async (t) 
     }],
   };
   assert.deepEqual(patternAnalysisRequest(body), body);
+  // DATA-06: reachable Spot venues carry their own provenance through unchanged.
+  for (const venue of ["COINBASE", "KRAKEN", "BINANCE_US"]) {
+    const other = { ...body, venue, symbol: "BTCUSD" };
+    assert.deepEqual(patternAnalysisRequest(other), other);
+  }
   for (const invalid of [
     { ...body, venue: "BYBIT" },
+    { ...body, venue: "OANDA" },
+    { ...body, venue: "NASDAQ", market_type: "stock" },
+    { ...body, venue: "coinbase" },
     { ...body, market_type: "future" },
     { ...body, timeframe: "1w" },
     { ...body, candles: [] },

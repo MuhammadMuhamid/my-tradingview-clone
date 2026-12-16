@@ -80,7 +80,7 @@ import {
 } from "@/lib/useClassicalPatterns";
 import { ClassicalPatternControls } from "@/components/tv/ClassicalPatternControls";
 import { Notice } from "@/components/ui";
-import { findPattern, type PatternOccurrenceTarget } from "@/lib/patternLibrary";
+import { findPattern, patternSource, type PatternOccurrenceTarget } from "@/lib/patternLibrary";
 import { timeAnchoredVisualsTruthful } from "@/lib/chartType";
 import type { MaAlert } from "@/lib/api";
 import { tradesThroughHorizon } from "@/lib/tradeChartTransforms";
@@ -108,7 +108,7 @@ import type { LegendStudyAlert } from "@/lib/menuPayloads";
 import { type Candle, type Trade } from "@/lib/types";
 import { useVolumeProfileRefinement } from "@/lib/useVolumeProfileRefinement";
 import {
-  displaySymbol, displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker,
+  displaySymbol, displayTicker, isCanonicalInstrumentId,
 } from "@/lib/instrument";
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
@@ -988,20 +988,18 @@ function ChartPaneImpl(props: ChartPaneProps) {
 
 
   /*
-   * Both pattern engines are an explicit BINANCE-spot boundary: the route
-   * validates `symbol` against `/^[A-Z0-9]{3,30}$/` after asserting BINANCE
-   * spot provenance (`backend/src/api/routes/scanner.ts`). The pane holds a
-   * canonical `instrument:v1:…` id, so handing it over verbatim made every
-   * analyse request fail our own gate with 400 "invalid Binance Spot symbol"
-   * — on every symbol, whether or not the Scanner service was running, which
-   * is also why the disclosure blamed the instrument instead of the engine.
-   *
-   * `legacyBinanceSpotTicker` is the reduction that boundary is defined in
-   * terms of, and it answers null for anything that is not BINANCE spot —
-   * exactly the case the engines cannot serve, so the overlay stays off and
-   * says nothing rather than asking for something that cannot be answered.
+   * Both pattern engines are an explicit spot-provenance boundary: the route
+   * accepts only allowlisted spot venues and validates `symbol` against
+   * `/^[A-Z0-9]{3,30}$/` (`backend/src/api/routes/scanner.ts`). The pane holds
+   * a canonical `instrument:v1:…` id, so handing it over verbatim failed that
+   * gate on every symbol. `patternSource` is the reduction the boundary is
+   * defined in terms of (`VENUE:PAIR`, or a bare Binance pair), and it answers
+   * null for anything the engines cannot serve — perpetuals, stocks, FX, other
+   * venues — so the overlay stays off rather than asking for the impossible.
    */
-  const patternTicker = useMemo(() => legacyBinanceSpotTicker(pane.symbol), [pane.symbol]);
+  // DATA-06: any allowlisted spot venue (`patternSource`), its venue carried with the bars.
+  const patternTicker = useMemo(() => patternSource(pane.symbol), [pane.symbol]);
+  const patternPair = patternTicker?.replace(/^[A-Z0-9_]+:/, "") ?? null;
   const occurrenceThrough = occurrence?.through ?? occurrence?.at;
   const occurrenceBarsReady = useMemo(() => !occurrence || (holdingRequested
     && visibleCandles.some((bar) => bar.openTime === occurrence.at && bar.closeTime <= Date.now())
@@ -1030,20 +1028,20 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const exactCandleAnalysis = useMemo(() => {
     if (occurrence?.kind !== "candles") return patternAnalysis.analysis;
     const analysis = patternAnalysis.analysis;
-    if (!occurrenceBarsReady || !analysis || analysis.source.symbol !== patternTicker
+    if (!occurrenceBarsReady || !analysis || analysis.source.symbol !== patternPair
       || analysis.source.timeframe !== pane.interval || analysis.input_end_open_time !== occurrenceThrough) return null;
     return { ...analysis, patterns: analysis.patterns.filter((hit) =>
       hit.id === occurrence.patternId && hit.open_time === occurrence.at) };
-  }, [occurrence, occurrenceBarsReady, patternAnalysis.analysis, patternTicker, pane.interval, occurrenceThrough]);
+  }, [occurrence, occurrenceBarsReady, patternAnalysis.analysis, patternPair, pane.interval, occurrenceThrough]);
   const exactClassicalAnalysis = useMemo(() => {
     if (occurrence?.kind !== "classical") return classicalAnalysis.analysis;
     const analysis = classicalAnalysis.analysis;
-    if (!occurrenceBarsReady || !analysis || analysis.source.symbol !== patternTicker
+    if (!occurrenceBarsReady || !analysis || analysis.source.symbol !== patternPair
       || analysis.source.timeframe !== pane.interval || analysis.input_end_open_time !== occurrenceThrough) return null;
     return { ...analysis, patterns: analysis.patterns.filter((hit) => hit.id === occurrence.patternId
       && hit.occurrence_id === occurrence.occurrenceId
       && (hit.breakout?.open_time ?? hit.detected_open_time) === occurrence.at) };
-  }, [occurrence, occurrenceBarsReady, classicalAnalysis.analysis, patternTicker, pane.interval, occurrenceThrough]);
+  }, [occurrence, occurrenceBarsReady, classicalAnalysis.analysis, patternPair, pane.interval, occurrenceThrough]);
   const occurrenceResult = occurrence?.kind === "candles" ? exactCandleAnalysis : exactClassicalAnalysis;
   const occurrenceRequest = occurrence?.kind === "candles" ? patternAnalysis : classicalAnalysis;
   const occurrenceFound = !!occurrenceResult?.patterns.length;
