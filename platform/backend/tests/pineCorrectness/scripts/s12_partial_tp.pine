@@ -1,0 +1,12 @@
+//@version=5
+strategy("Partial take profit", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, default_qty_value = 0.1, commission_type = strategy.commission.percent, commission_value = 0.1)
+fast = ta.ema(close, 12)
+slow = ta.ema(close, 26)
+atr = ta.atr(14)
+if ta.crossover(fast, slow)
+    strategy.entry("L", strategy.long)
+if strategy.position_size > 0
+    sl = strategy.position_avg_price - atr * 1.5
+    strategy.exit("TP1", "L", qty_percent = 50, limit = strategy.position_avg_price + atr, stop = sl)
+    strategy.exit("TP2", "L", limit = strategy.position_avg_price + atr * 3, stop = sl)
+plot(strategy.position_size, "pos")

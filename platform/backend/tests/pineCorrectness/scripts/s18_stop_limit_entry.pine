@@ -1,0 +1,7 @@
+//@version=5
+strategy("Stop-limit entry", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, default_qty_value = 0.05, commission_type = strategy.commission.percent, commission_value = 0.1, backtest_fill_limits_assumption = 2)
+hh = ta.highest(high, 5)
+if strategy.position_size == 0
+    strategy.entry("SL", strategy.long, stop = hh, limit = hh + 50)
+strategy.exit("SLX", "SL", profit = 100000, loss = 100000)
+plot(hh, "hh")

@@ -1,0 +1,37 @@
+//@version=5
+indicator("UDT, methods, arrays, loops")
+type Stats
+    float mean
+    float sd
+
+method push_cap(array<float> a, float v, int cap) =>
+    a.push(v)
+    if a.size() > cap
+        a.shift()
+    a
+
+stats(array<float> a) =>
+    float s = 0.0
+    for v in a
+        s += v
+    m = s / a.size()
+    float q = 0.0
+    for i = 0 to a.size() - 1
+        q += math.pow(a.get(i) - m, 2)
+    Stats.new(m, math.sqrt(q / a.size()))
+
+var closes = array.new_float()
+closes.push_cap(close, 20)
+st = stats(closes)
+plot(closes.size() == 20 ? st.mean : na, "mean20")
+plot(closes.size() == 20 ? st.sd : na, "sd20")
+// manual EMA with var, like a hand-written indicator
+var float myEma = na
+alpha = 2.0 / (10 + 1)
+myEma := na(myEma) ? close : alpha * close + (1 - alpha) * myEma
+plot(myEma, "my_ema")
+// while loop: count consecutive up closes
+int n = 0
+while n < 50 and n < bar_index and close[n] > close[n + 1]
+    n += 1
+plot(n, "up_streak")

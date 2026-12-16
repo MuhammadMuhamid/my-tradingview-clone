@@ -1,0 +1,11 @@
+//@version=5
+strategy("OCA breakout", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, default_qty_value = 0.05, commission_type = strategy.commission.percent, commission_value = 0.1)
+hi = ta.highest(high, 10)
+lo = ta.lowest(low, 10)
+if strategy.position_size == 0
+    strategy.entry("Breakout", strategy.long, stop = hi + 100, oca_name = "entry", oca_type = strategy.oca.cancel)
+    strategy.entry("Pullback", strategy.long, limit = lo - 100, oca_name = "entry", oca_type = strategy.oca.cancel)
+strategy.exit("X1", "Breakout", profit = 300000, loss = 150000)
+strategy.exit("X2", "Pullback", profit = 300000, loss = 150000)
+plot(hi, "hi")
+plot(lo, "lo")

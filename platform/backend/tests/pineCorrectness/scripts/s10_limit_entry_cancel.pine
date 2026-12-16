@@ -1,0 +1,12 @@
+//@version=5
+strategy("Limit pullback entry", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 90, commission_type = strategy.commission.percent, commission_value = 0.02)
+ema = ta.ema(close, 20)
+var int placedBar = na
+if strategy.position_size == 0 and ta.crossover(close, ema)
+    strategy.entry("PB", strategy.long, limit = ema)
+    placedBar := bar_index
+if not na(placedBar) and bar_index - placedBar >= 5 and strategy.position_size == 0
+    strategy.cancel("PB")
+    placedBar := na
+strategy.exit("PB TP", "PB", profit = 200000, loss = 120000)
+plot(ema, "ema")

@@ -1,0 +1,10 @@
+//@version=5
+strategy("Pyramiding dip buyer", overlay = true, pyramiding = 3, initial_capital = 30000, default_qty_type = strategy.cash, default_qty_value = 3000, commission_type = strategy.commission.percent, commission_value = 0.1)
+sma = ta.sma(close, 50)
+dip = close < close[1] and close[1] < close[2] and close > sma
+if dip
+    strategy.entry("Dip", strategy.long)
+if strategy.opentrades > 0 and bar_index - strategy.opentrades.entry_bar_index(0) >= 12
+    strategy.close_all(comment = "time exit")
+plot(strategy.opentrades, "open")
+plot(strategy.position_avg_price, "avg")

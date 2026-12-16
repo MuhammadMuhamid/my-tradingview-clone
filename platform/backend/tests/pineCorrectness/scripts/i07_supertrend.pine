@@ -1,0 +1,8 @@
+//@version=5
+indicator("Supertrend", overlay = true)
+atrPeriod = input.int(10, "ATR Length")
+factor = input.float(3.0, "Factor", step = 0.01)
+[supertrend, direction] = ta.supertrend(factor, atrPeriod)
+plot(direction < 0 ? supertrend : na, "up", style = plot.style_linebr)
+plot(direction < 0 ? na : supertrend, "down", style = plot.style_linebr)
+plot(direction, "dir")

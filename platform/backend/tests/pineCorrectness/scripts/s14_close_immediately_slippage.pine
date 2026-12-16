@@ -1,0 +1,8 @@
+//@version=5
+strategy("Immediate close + slippage", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, default_qty_value = 0.05, slippage = 5, commission_type = strategy.commission.percent, commission_value = 0.1)
+mom = ta.mom(close, 10)
+if ta.crossover(mom, 0)
+    strategy.entry("Mom", strategy.long)
+if ta.crossunder(mom, 0)
+    strategy.close("Mom", immediately = true)
+plot(mom, "mom")

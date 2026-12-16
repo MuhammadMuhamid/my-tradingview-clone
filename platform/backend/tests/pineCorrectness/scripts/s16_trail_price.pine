@@ -1,0 +1,9 @@
+//@version=6
+strategy("Donchian with absolute trail", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 40, commission_type = strategy.commission.percent, commission_value = 0.1)
+upper = ta.highest(high, 20)[1]
+if close > upper and strategy.position_size == 0
+    strategy.entry("DC", strategy.long)
+if strategy.position_size > 0
+    strategy.exit("DC trail", "DC", trail_price = strategy.position_avg_price * 1.02, trail_offset = 100000, stop = strategy.position_avg_price * 0.96)
+plot(upper, "upper")
+plot(strategy.position_size, "pos")

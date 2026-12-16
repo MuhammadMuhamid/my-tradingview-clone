@@ -1,0 +1,8 @@
+//@version=5
+indicator("HMA / VWMA / CCI / MFI")
+plot(ta.hma(close, 16), "hma")
+plot(ta.vwma(close, 20), "vwma")
+plot(ta.cci(hlc3, 20), "cci")
+plot(ta.mfi(hlc3, 14), "mfi")
+plot(ta.mom(close, 10), "mom")
+plot(ta.roc(close, 9), "roc")

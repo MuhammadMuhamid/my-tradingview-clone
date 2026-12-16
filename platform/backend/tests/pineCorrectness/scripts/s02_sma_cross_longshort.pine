@@ -1,0 +1,9 @@
+//@version=5
+strategy("SMA Cross Long/Short", overlay = true, initial_capital = 100000, default_qty_type = strategy.fixed, default_qty_value = 0.5, commission_type = strategy.commission.cash_per_order, commission_value = 2)
+fast = ta.sma(close, 10)
+slow = ta.sma(close, 30)
+if ta.crossover(fast, slow)
+    strategy.entry("Long", strategy.long)
+if ta.crossunder(fast, slow)
+    strategy.entry("Short", strategy.short)
+plot(strategy.position_size, "pos")

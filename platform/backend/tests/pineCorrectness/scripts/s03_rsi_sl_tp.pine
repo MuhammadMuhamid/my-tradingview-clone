@@ -1,0 +1,14 @@
+//@version=5
+strategy("RSI Mean Reversion with SL/TP", overlay = true, initial_capital = 10000, default_qty_type = strategy.cash, default_qty_value = 5000, commission_type = strategy.commission.percent, commission_value = 0.075)
+rsiLength = input.int(14, "RSI Length")
+oversold = input.int(30, "Oversold Level")
+overbought = input.int(70, "Overbought Level")
+stopLossPerc = input.float(3.0, "Stop Loss %", step = 0.1) / 100
+takeProfitPerc = input.float(6.0, "Take Profit %", step = 0.1) / 100
+rsi = ta.rsi(close, rsiLength)
+if ta.crossover(rsi, oversold) and strategy.position_size == 0
+    strategy.entry("Long", strategy.long)
+    strategy.exit("TP/SL", "Long", stop = close * (1 - stopLossPerc), limit = close * (1 + takeProfitPerc))
+if ta.crossunder(rsi, overbought)
+    strategy.close("Long", comment = "RSI overbought")
+plot(rsi, "rsi")

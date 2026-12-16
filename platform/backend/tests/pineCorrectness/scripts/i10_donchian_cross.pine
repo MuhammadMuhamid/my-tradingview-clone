@@ -1,0 +1,18 @@
+//@version=5
+indicator("Donchian + crosses", overlay = true)
+len = input.int(20)
+upper = ta.highest(high, len)
+lower = ta.lowest(low, len)
+plot(upper, "upper")
+plot(lower, "lower")
+plot(math.avg(upper, lower), "mid")
+var int ups = 0
+var int downs = 0
+if ta.crossover(close, upper[1])
+    ups += 1
+if ta.crossunder(close, lower[1])
+    downs += 1
+plot(ups, "ups")
+plot(downs, "downs")
+plot(ta.barssince(ta.crossover(ta.ema(close, 9), ta.ema(close, 21))), "since_cross")
+plot(ta.change(close, 3), "chg3")

@@ -1,0 +1,11 @@
+//@version=5
+strategy("Stoch RSI strategy", overlay = false, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 25, commission_type = strategy.commission.percent, commission_value = 0.1)
+rsi = ta.rsi(close, 14)
+k = ta.sma(ta.stoch(rsi, rsi, rsi, 14), 3)
+d = ta.sma(k, 3)
+if ta.crossover(k, d) and k < 20
+    strategy.entry("SR", strategy.long)
+if ta.crossunder(k, d) and k > 80
+    strategy.close("SR")
+plot(k, "k")
+plot(d, "d")

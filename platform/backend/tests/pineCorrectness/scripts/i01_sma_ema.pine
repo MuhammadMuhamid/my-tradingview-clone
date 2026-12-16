@@ -1,0 +1,7 @@
+//@version=5
+indicator("SMA + EMA", overlay = true)
+fastLen = input.int(9, "Fast EMA", minval = 1)
+slowLen = input.int(21, "Slow SMA", minval = 1)
+plot(ta.ema(close, fastLen), "ema")
+plot(ta.sma(close, slowLen), "sma")
+plot(ta.ema(hl2, 50), "ema_hl2_50")

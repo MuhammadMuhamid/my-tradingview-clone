@@ -1,0 +1,7 @@
+//@version=5
+strategy("RSI with tick-based exits", overlay = true, initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 0.2, commission_type = strategy.commission.percent, commission_value = 0.04, slippage = 3)
+rsi = ta.rsi(close, 14)
+if rsi < 35 and strategy.position_size == 0
+    strategy.entry("Buy", strategy.long)
+strategy.exit("Exit", "Buy", profit = 150000, loss = 100000)
+plot(rsi, "rsi")

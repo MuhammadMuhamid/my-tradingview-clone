@@ -1,0 +1,9 @@
+//@version=5
+strategy("strategy.order scaling", overlay = true, initial_capital = 50000, commission_type = strategy.commission.percent, commission_value = 0.1)
+rsi = ta.rsi(close, 14)
+if rsi < 40 and strategy.position_size < 0.3
+    strategy.order("buy", strategy.long, qty = 0.1)
+if rsi > 60 and strategy.position_size > 0
+    strategy.order("sell", strategy.short, qty = 0.1)
+plot(strategy.position_size, "pos")
+plot(strategy.netprofit, "net")
