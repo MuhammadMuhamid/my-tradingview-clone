@@ -172,7 +172,9 @@ test("'Apply to script' opens the chart's Pine editor on the search's market wit
   await advance(600); // the editor's debounced check reads the inputs
   await settle(6);
   assert.match(document.querySelector("[data-pine-from-search]")?.textContent ?? "",
-    /^Values from a settings search\. Add to chart to keep them with the chart, or Save to keep the script\.$/);
+    /^Values from a settings search\. Add to chart to keep them with the chart\.$/);
+  // PINEOPT-02: what Save will do with them is said too (this fixture's compile reports no default places).
+  assert.ok(document.querySelector("[data-pine-save-note]"), "the editor says what Save does with the values shown");
   assert.match(text(), /BTCUSDT · 1h/, "the editor is on the search's market and timeframe");
   const slow = screen.getByRole("spinbutton", { name: "Slow length" }) as HTMLInputElement;
   assert.equal(slow.value, "5");
@@ -215,6 +217,156 @@ test("'Backtest these' also runs the script once with that row's values, on the 
   assert.equal("slippageTicks" in runs[0]!, false, "a property the search did not send is left to the script");
   assert.match(document.querySelector("[data-pine-run-on]")?.textContent ?? "", /^Run on the search's dates, .* with the search's strategy properties\.$/);
   assert.equal(server.callsTo("/api/layouts").filter((c) => c.method !== "GET" && !c.path.endsWith("/sync-deployments")).length, 0);
+});
+
+/*
+ * PINEOPT-02: Save after "Apply to script". The editor showed the search's values
+ * while Save stored the source alone, so the script kept its old defaults and
+ * reopened with them. Save now writes the values shown into the script as its
+ * defaults, at the places the compile reports, or refuses in a sentence.
+ */
+function compileWithPlaces(source: string) {
+  const inputs = source.split("\n").flatMap((line, i) => {
+    const m = /^(\w+) = input\.int\((-?\d+), "([^"]+)"/.exec(line);
+    if (m) return [{ key: m[1]!, title: m[3]!, type: "int", defval: Number(m[2]), step: 1,
+      defvalAt: { line: i + 1, col: line.indexOf(m[2]!) + 1, len: m[2]!.length } }];
+    const computed = /^(\w+) = input\.int\(([A-Z]+ \+ \d+), "([^"]+)"/.exec(line);
+    return computed ? [{ key: computed[1]!, title: computed[3]!, type: "int", defval: 8, step: 1 }] : [];
+  });
+  return { ok: true, errors: [], meta: { ...META, inputs } };
+}
+
+function serveSavable(initial: string): { stored: () => string } {
+  let stored = initial;
+  server.routes.set("GET /api/pine", () => [{ ...SCRIPT, source: stored }]);
+  server.routes.set(`GET /api/pine/${ID}`, () => ({ ...SCRIPT, source: stored }));
+  server.routes.set(`PATCH /api/pine/${ID}`, (body) => {
+    stored = (body as { source: string }).source;
+    return { ...SCRIPT, source: stored, revision: "5" };
+  });
+  server.routes.set("POST /api/pine/compile", (body) => compileWithPlaces((body as { source: string }).source));
+  return { stored: () => stored };
+}
+
+const spin = (name: string) => (screen.getByRole("spinbutton", { name }) as HTMLInputElement).value;
+const pineWrites = () => server.callsTo("/api/pine").filter((c) => (c.method === "POST" || c.method === "PATCH")
+  && !c.path.endsWith("/compile") && !c.path.endsWith("/run"));
+
+test("Save after 'Apply to script' writes the applied values into the script as its defaults (PINEOPT-02)", async () => {
+  const saved = serveSavable(SOURCE);
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={{ ...SCRIPT } as never} openParams={{ fastLen: 2, slowLen: 5 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  assert.equal(document.querySelector("[data-pine-save-note]")?.textContent,
+    "Save writes Fast length 2 and Slow length 5 into the script as its defaults.");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  const writes = pineWrites();
+  assert.equal(writes.length, 1);
+  // Only the two default literals change; every other character is the script as written.
+  assert.equal((writes[0]!.body as { source: string }).source,
+    SOURCE.replace('input.int(1, "Fast length"', 'input.int(2, "Fast length"').replace('input.int(3, "Slow length"', 'input.int(5, "Slow length"'));
+  assert.match(text(), /Saved “MA cross” with Fast length 2 and Slow length 5 as its defaults/);
+  await advance(600);
+  await settle(6);
+  assert.equal(spin("Fast length"), "2");
+  assert.equal(spin("Slow length"), "5");
+  assert.equal(document.querySelector("[data-pine-save-note]"), null, "the values shown are now the script's defaults");
+  // Reopened from the saved list, the script shows what was saved.
+  const list = screen.getByRole("combobox", { name: "Saved Pine script" });
+  fireEvent.change(list, { target: { value: "" } });
+  await settle(4);
+  fireEvent.change(list, { target: { value: ID } });
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  assert.equal(spin("Fast length"), "2");
+  assert.equal(spin("Slow length"), "5");
+  assert.match(saved.stored(), /fastLen = input\.int\(2, "Fast length"/);
+});
+
+test("Save refuses in a sentence when a value shown cannot be written as the script's default (PINEOPT-02)", async () => {
+  const source = '//@version=5\nstrategy("MA cross")\nBASE = 7\nfastLen = input.int(1, "Fast length", minval=1)\nslowLen = input.int(BASE + 1, "Slow length")\n';
+  serveSavable(source);
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={{ ...SCRIPT, source } as never} openParams={{ fastLen: 2, slowLen: 5 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  const refusal = "Save cannot make 5 the default of Slow length: the script does not write that default as one plain value of its own. "
+    + "Set Slow length back to 8 and Save, or edit that line of the script; Add to chart keeps these values with the chart.";
+  assert.equal(document.querySelector("[data-pine-save-note]")?.textContent, refusal);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal(pineWrites().length, 0, "nothing is saved that differs from what is shown");
+  assert.ok(text().includes(refusal));
+});
+
+test("the source edited after Apply: Save waits for the new check, then writes at the new places (PINEOPT-02, review L4)", async () => {
+  serveSavable(SOURCE);
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={{ ...SCRIPT } as never} openParams={{ fastLen: 2, slowLen: 5 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  // A line typed above the inputs moves both defaults down a line.
+  const edited = SOURCE.replace('strategy("MA cross")\n', 'strategy("MA cross")\n// tuned\n');
+  fireEvent.change(screen.getByRole("textbox", { name: "" }) as HTMLTextAreaElement, { target: { value: edited } });
+  await settle(2);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal(pineWrites().length, 0, "nothing is written at the old places");
+  assert.match(text(), /The script is still being checked\. Press Save again in a moment\./);
+  await advance(600);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal((pineWrites()[0]!.body as { source: string }).source,
+    edited.replace('input.int(1, "Fast length"', 'input.int(2, "Fast length"').replace('input.int(3, "Slow length"', 'input.int(5, "Slow length"'));
+});
+
+test("a run that answers after the source changed does not undo the newer check (PINEOPT-02, review L1)", async () => {
+  serveSavable(SOURCE);
+  const pending: { answer: (() => void) | null } = { answer: null };
+  server.routes.set("POST /api/pine/run", (body) => new Promise((resolve) => {
+    pending.answer = () => resolve({ ...compileWithPlaces((body as { source: string }).source), times: [], plots: [],
+      metrics: { netProfitPct: 1, maxDrawdownPct: 1, totalTrades: 3, winRatePct: 50, profitFactor: 1.2 } });
+  }));
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={{ ...SCRIPT } as never} openParams={{ fastLen: 2, slowLen: 5 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Compile" }));
+  await settle(2);
+  const edited = SOURCE.replace('strategy("MA cross")\n', 'strategy("MA cross")\n// tuned\n');
+  fireEvent.change(screen.getByRole("textbox", { name: "" }) as HTMLTextAreaElement, { target: { value: edited } });
+  await advance(600);
+  await settle(6);
+  assert.ok(pending.answer, "the run was sent");
+  pending.answer();
+  await settle(6);
+  assert.equal(document.querySelector("[data-pine-save-note]")?.textContent,
+    "Save writes Fast length 2 and Slow length 5 into the script as its defaults.");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal(pineWrites().length, 1, "Save is not stuck on an older check");
+});
+
+test("editing an applied study: the editor says Save keeps the script's defaults and saves the source as typed (PINEOPT-02)", async () => {
+  serveSavable(SOURCE);
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={1} editingApplied openScript={{ ...SCRIPT } as never} openParams={{ fastLen: 2 }} />);
+  await settle(6);
+  await advance(600);
+  await settle(6);
+  assert.equal(document.querySelector("[data-pine-save-note]")?.textContent,
+    "Save keeps the script's own defaults; Update on chart keeps Fast length 2 with the chart's study.");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await settle(6);
+  assert.equal((pineWrites()[0]!.body as { source: string }).source, SOURCE);
 });
 
 test("an apply link carries title-keyed inputs and refuses prototype keys and malformed extras (review L6)", () => {

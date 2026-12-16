@@ -178,6 +178,37 @@ plot(ta.sma(close, len), "ma")
   assertMatches(out.plots[0]!.data, ta.sma(BARS.close, 50), "sma with len=50", 1e-9);
 });
 
+test("PINEOPT-02: an input's literal default carries its place in the source; a computed one does not", () => {
+  const source = [
+    'strategy("Spans")',
+    'fast = input.int(10, "Fast", minval=2)',
+    "off = input.float(defval = -1.5, title = 'Off')",
+    "name = input.string('a\\'b', \"Name\", options=['a\\'b', \"c\"])",
+    'on = input.bool(false, "On")',
+    'src = input.source(hl2, "Source")',
+    'col = input.color(#ff0000, "Colour")',
+    'BASE = 7',
+    'calc = input.int(BASE * 2, "Calc")',
+    'plot(close)',
+  ].join("\n");
+  const { meta, errors } = PineInterpreter.compile(source);
+  assert.deepEqual(errors, []);
+  const lines = source.split("\n");
+  const written = Object.fromEntries(meta.inputs.map((i) => [i.key,
+    i.defvalAt ? lines[i.defvalAt.line - 1]!.slice(i.defvalAt.col - 1, i.defvalAt.col - 1 + i.defvalAt.len) : null]));
+  assert.deepEqual(written, {
+    fast: "10", off: "-1.5", name: "'a\\'b'", on: "false", src: "hl2", col: "#ff0000", calc: null,
+  });
+  assert.equal(meta.inputs.find((i) => i.key === "name")!.defval, "a'b");
+});
+
+test("PINEOPT-02 (review L2): one input declared by two calls has no single default place", () => {
+  const { meta, errors } = PineInterpreter.compile('indicator("Dup")\nplot(input.int(5, "L") + input.int(7, "L"))\nplot(input.int(3, "M"))');
+  assert.deepEqual(errors, []);
+  assert.deepEqual(meta.inputs.map((i) => [i.key, i.defvalAt ?? null]),
+    [["L", null], ["M", { line: 3, col: 16, len: 1 }]]);
+});
+
 test("strategy orders reach the broker and produce closed trades", () => {
   const broker = new Broker({
     initialCapital: 1000, commissionPct: 0.1, slippageTicks: 0,
