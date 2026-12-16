@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { CATEGORY_LABELS, populatedCategories, searchStudies, studyById } from "../lib/native/catalog";
-import { TA07_STUDIES } from "../lib/native/batches/ta07Studies";
+import { SQUEEZE_STATE_COLORS, TA07_STUDIES } from "../lib/native/batches/ta07Studies";
 import { defaultParams, normalizeParams, type NativeParams } from "../lib/native/registry";
 import { superSmoother, trima, vidya } from "../lib/ta/batches/ta07";
 import type { Candle } from "../lib/types";
@@ -43,8 +43,11 @@ const CANDLES: Candle[] = (JSON.parse(RAW.toString("utf8")) as { rows: number[][
 const load = (id: string): Vector =>
   JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ta07", `${id}.json`), "utf8")) as Vector;
 
-function sameSeries(where: string, mine: readonly number[], expected: readonly (number | null)[], tol: number): void {
+function sameSeries(
+  where: string, mine: readonly number[], expected: readonly (number | null)[], tol: number, from = 0
+): void {
   assert.ok(mine.length >= expected.length, `${where}: produced ${mine.length} bars`);
+  assert.ok(from < expected.length - 100, `${where}: fewer than 100 compared bars`);
   for (let i = 0; i < expected.length; i++) {
     const e = expected[i];
     const m = mine[i]!;
@@ -53,6 +56,7 @@ function sameSeries(where: string, mine: readonly number[], expected: readonly (
       continue;
     }
     assert.ok(Number.isFinite(m), `${where}[${i}]: expected ${e}, got ${m}`);
+    if (i < from) continue;
     const rel = Math.abs(m - e) / Math.max(1, Math.abs(e));
     assert.ok(rel <= tol, `${where}[${i}]: expected ${e}, got ${m} (rel ${rel.toExponential(2)})`);
   }
@@ -74,6 +78,13 @@ interface Case {
   plots: Record<string, string>;
   defaults?: false;
   tolerance?: number;
+  /**
+   * Values are compared from this bar on; na positions everywhere. For a study
+   * whose first few hundred bars are a seeding convention on which the
+   * reference libraries themselves disagree (the vector's notes say which),
+   * and whose values then agree to 1e-12.
+   */
+  convergedFrom?: number;
 }
 
 const HT = 1e-8;
@@ -99,6 +110,37 @@ const CASES: Case[] = [
   },
   { file: "ht_sine", id: "ht_sine", params: { source: "close" }, plots: { sine: "sine", leadsine: "leadsine" }, tolerance: HT },
   { file: "ht_trendmode", id: "ht_trendmode", params: { source: "close" }, plots: { mode: "mode" }, tolerance: HT },
+  // ── batch 2 ──
+  { file: "kdj", id: "kdj", params: { length: 9, kSmooth: 3, dSmooth: 3 }, plots: { k: "k", d: "d", j: "j" } },
+  {
+    file: "stc", id: "stc", params: { cycleLength: 10, fastLength: 23, slowLength: 50, source: "close" },
+    plots: { stc: "stc" }, convergedFrom: 400,
+  },
+  {
+    file: "squeeze_momentum", id: "squeeze_momentum", params: { bbLength: 20, bbMult: 2, kcLength: 20, kcMult: 1.5 },
+    plots: { momentum: "momentum" },
+  },
+  {
+    file: "wavetrend", id: "wavetrend", params: { channelLength: 10, averageLength: 21, signalLength: 4 },
+    plots: { wt1: "wt1", wt2: "wt2" },
+  },
+  { file: "accelerator", id: "accelerator", params: { fast: 5, slow: 34, signal: 5 }, plots: { ac: "ac" } },
+  { file: "imi", id: "imi", params: { length: 14 }, plots: { imi: "imi" } },
+  { file: "forecast_osc", id: "forecast_osc", params: { length: 14, source: "close" }, plots: { fosc: "fosc" } },
+  { file: "psychological_line", id: "psychological_line", params: { length: 12, source: "close" }, plots: { psy: "psy" } },
+  { file: "qstick", id: "qstick", params: { length: 10 }, plots: { qstick: "qstick" } },
+  { file: "efficiency_ratio", id: "efficiency_ratio", params: { length: 10, source: "close" }, plots: { er: "er" } },
+  { file: "vhf", id: "vhf", params: { length: 28, source: "close" }, plots: { vhf: "vhf" } },
+  { file: "center_of_gravity", id: "center_of_gravity", params: { length: 10, source: "close" }, plots: { cg: "cg" } },
+  {
+    file: "derivative_osc", id: "derivative_osc",
+    params: { rsiLength: 14, firstLength: 5, secondLength: 3, signalLength: 9, source: "close" }, plots: { dosc: "dosc" },
+  },
+  {
+    file: "macd_v", id: "macd_v", params: { fast: 12, slow: 26, signal: 9 },
+    plots: { macdv: "macdv", signal: "signal", hist: "hist" }, convergedFrom: 400,
+  },
+  { file: "premier_stoch", id: "premier_stoch", params: { length: 8, smoothing: 5 }, plots: { pso: "pso" } },
 ];
 
 test("TA-07 — the vectors were made from the bars this test reads, by an independent library", () => {
@@ -139,7 +181,7 @@ for (const c of CASES) {
     const head = def.compute({ candles: CANDLES.slice(0, n), params, interval: "4h" });
     const full = def.compute({ candles: CANDLES, params, interval: "4h" });
     for (const [vectorId, plotId] of Object.entries(c.plots)) {
-      sameSeries(`${c.file}:${plotId}`, head.plots[plotId]!, v.plots[vectorId]!, tol);
+      sameSeries(`${c.file}:${plotId}`, head.plots[plotId]!, v.plots[vectorId]!, tol, c.convergedFrom ?? 0);
       sameValue(`${c.file}:${plotId} @parity bar`, full.plots[plotId]![v.fixture.parity_bar.index]!,
         v.at_parity_bar[vectorId]!, tol);
       const firstValid = head.plots[plotId]!.findIndex((x) => !Number.isNaN(x));
@@ -148,6 +190,22 @@ for (const c of CASES) {
     }
   });
 }
+
+test("TA-07 — Squeeze Momentum's dots carry the reference's squeeze state", () => {
+  const def = studyById("squeeze_momentum")!;
+  const state = load("squeeze_momentum").plots.squeeze!;
+  const out = def.compute({ candles: CANDLES.slice(0, state.length), params: defaultParams(def), interval: "4h" });
+  const want = { 1: SQUEEZE_STATE_COLORS.on, [-1]: SQUEEZE_STATE_COLORS.off, 0: SQUEEZE_STATE_COLORS.none } as Record<number, string>;
+  let on = 0;
+  for (let i = 0; i < state.length; i++) {
+    const s = state[i];
+    if (s === null) { assert.equal(out.colors!.squeeze![i], null, `squeeze state na at ${i}`); continue; }
+    assert.equal(out.colors!.squeeze![i], want[s!], `squeeze state at ${i}`);
+    assert.equal(out.plots.squeeze![i], 0, "the dots sit on the zero line");
+    if (s === 1) on++;
+  }
+  assert.ok(on > 0, "the fixture contains at least one squeeze");
+});
 
 test("TA-07 — the new studies are found by the names traders type, and Cycles is a labelled category", () => {
   const first = (q: string) => searchStudies(q)[0]?.id;
@@ -161,6 +219,14 @@ test("TA-07 — the new studies are found by the names traders type, and Cycles 
   assert.equal(first("acceleration bands"), "accbands");
   assert.equal(first("dominant cycle"), "ht_dcperiod");
   assert.equal(first("sine wave"), "ht_sine");
+  assert.equal(first("KDJ"), "kdj");
+  assert.equal(first("STC"), "stc");
+  assert.equal(first("TTM squeeze"), "squeeze_momentum");
+  assert.equal(first("WaveTrend"), "wavetrend");
+  assert.equal(first("accelerator"), "accelerator");
+  assert.equal(first("MACD-V"), "macd_v");
+  assert.equal(first("VHF"), "vhf");
+  assert.equal(first("efficiency ratio"), "efficiency_ratio");
   assert.ok(populatedCategories().includes("cycles"));
   assert.equal(CATEGORY_LABELS.cycles, "Cycles");
 });

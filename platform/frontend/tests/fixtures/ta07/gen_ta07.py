@@ -32,12 +32,14 @@ N = 300
 SPECS = []
 
 
-def spec(study, name, params, plots, citation, notes="", cross=None, mask_before=0, primary=None):
+def spec(study, name, params, plots, citation, notes="", cross=None, mask_before=0, primary=None, bars=N):
     """plots: {plot_id: callable(d) -> array}; cross: {plot_id: callable(d) -> array} (pandas-ta-classic).
     mask_before: bars the primary library fills with a placeholder inside its lookback (written as na).
-    primary: name of the library `plots` calls, when it is not TA-Lib."""
+    primary: name of the library `plots` calls, when it is not TA-Lib.
+    bars: rows written; longer for a study whose early bars are a seeding convention, so the test can
+          check a long converged stretch (the test says from which bar)."""
     SPECS.append(dict(study=study, name=name, params=params, plots=plots, citation=citation, notes=notes,
-                      cross=cross or {}, mask_before=mask_before,
+                      cross=cross or {}, mask_before=mask_before, bars=bars,
                       primary=primary or ("TA-Lib " + talib.__version__)))
 
 
@@ -106,8 +108,74 @@ spec("ht_trendmode", "Hilbert Trend vs Cycle Mode", {"source": "close"},
      "1 = trend, 0 = cycle. TA-Lib writes 0 inside its 63-bar lookback; the vector masks those bars as na.",
      cross={"mode": lambda d: pta.ht_trendmode(d.C, talib=False)}, mask_before=63)
 
-# Specs for later batches are appended below by batch.
-BATCH = {}
+
+# ── batch 2: momentum and trend oscillators ──────────────────────────────────────────────────
+def _kdj(d, i): return talib.KDJ(d.h, d.l, d.c, 9, 3, 13, 3, 13)[i]
+spec("kdj", "KDJ", {"length": 9, "kSmooth": 3, "dSmooth": 3},
+     {"k": lambda d: _kdj(d, 0), "d": lambda d: _kdj(d, 1), "j": lambda d: _kdj(d, 2)},
+     [TL + "KDJ", "Stochastic with J = 3K - 2D, smoothed with the 1/3 recursive average"],
+     "RSV = stochastic %K raw (9); K and D are Wilder-style averages (alpha 1/3) seeded by an SMA; J = 3K - 2D.",
+     cross={"k": lambda d: pta.kdj(d.H, d.L, d.C).iloc[:, 0], "d": lambda d: pta.kdj(d.H, d.L, d.C).iloc[:, 1],
+            "j": lambda d: pta.kdj(d.H, d.L, d.C).iloc[:, 2]})
+spec("stc", "Schaff Trend Cycle", {"cycleLength": 10, "fastLength": 23, "slowLength": 50, "source": "close"},
+     {"stc": lambda d: talib.STC(d.c, 23, 50, 10)}, [TL + "STC", "Doug Schaff, Schaff Trend Cycle (1999)"],
+     "A double stochastic of the MACD line, each pass smoothed by a 0.5 factor. The first ~300 bars depend on "
+     "how a window with no range and the smoothing are seeded; TA-Lib, pandas-ta-classic and the common Pine form "
+     "differ there and agree to 1e-12 after. 800 bars written; the test checks values from bar 400.",
+     cross={"stc": lambda d: pta.stc(d.C, 10, 23, 50).iloc[:, 0]}, bars=800)
+spec("squeeze_momentum", "Squeeze Momentum",
+     {"bbLength": 20, "bbMult": 2, "kcLength": 20, "kcMult": 1.5, "source": "close"},
+     {"momentum": lambda d: talib.SQZMOM(d.h, d.l, d.c, 20, 2.0, 20, 2.0, 1.5, 1.0)[0],
+      "squeeze": lambda d: (lambda q: (q.iloc[:, 1] - q.iloc[:, 2]).where(q.iloc[:, 0].notna()))(
+          pta.squeeze(d.H, d.L, d.C, 20, 2.0, 20, 1.5, lazybear=True))},
+     [TL + "SQZMOM (momentum)", PT + "squeeze(lazybear=True) (squeeze state)", "LazyBear, Squeeze Momentum Indicator (TradingView)"],
+     "momentum = linreg(close - avg(avg(HH20, LL20), SMA20), 20, 0) (TA-Lib). squeeze = 1 while the Bollinger "
+     "Bands (20, 2) are inside the Keltner Channels (SMA20 +/- 1.5 SMA(TR,20)), -1 while outside, 0 otherwise "
+     "(pandas-ta-classic: TA-Lib's state output is the three-level Squeeze Pro, a different convention).",
+     cross={"momentum": lambda d: pta.squeeze(d.H, d.L, d.C, 20, 2.0, 20, 1.5, lazybear=True).iloc[:, 0]})
+spec("wavetrend", "WaveTrend", {"channelLength": 10, "averageLength": 21, "signalLength": 4},
+     {"wt1": lambda d: talib.WAVETREND(d.h, d.l, d.c, 10, 21, 4)[0], "wt2": lambda d: talib.WAVETREND(d.h, d.l, d.c, 10, 21, 4)[1]},
+     [TL + "WAVETREND", "LazyBear, WaveTrend Oscillator (TradingView)"],
+     "esa = EMA(hlc3,10); d = EMA(|hlc3-esa|,10); ci = (hlc3-esa)/(0.015 d); wt1 = EMA(ci,21); wt2 = SMA(wt1,4).")
+spec("accelerator", "Accelerator Oscillator", {"fast": 5, "slow": 34, "signal": 5},
+     {"ac": lambda d: talib.AC(d.h, d.l, 5, 34, 5)}, [TL + "AC", "Bill Williams, Trading Chaos (1995)"],
+     "AO = SMA(hl2,5) - SMA(hl2,34); AC = AO - SMA(AO,5).")
+spec("imi", "Intraday Momentum Index", {"length": 14},
+     {"imi": lambda d: talib.IMI(d.o, d.c, 14)}, [TL + "IMI", "Tushar Chande"],
+     "100 * sum(close-open on up bars) / (sum up + sum |close-open| on down bars) over 14 bars.")
+spec("forecast_osc", "Chande Forecast Oscillator", {"length": 14, "source": "close"},
+     {"fosc": lambda d: talib.FOSC(d.c, 14)}, [TL + "FOSC", "Tushar Chande, Forecast Oscillator"],
+     "100 * (close - TSF[1]) / close: the previous bar's linear-regression forecast for this bar (TA-Lib/Tulip form; "
+     "pandas-ta-classic's cfo uses the current bar's regression endpoint instead).",
+     cross={"fosc": lambda d: pta.cfo(d.C, 14)})
+spec("psychological_line", "Psychological Line", {"length": 12, "source": "close"},
+     {"psy": lambda d: talib.PSY(d.c, 12)}, [TL + "PSY"],
+     "Percent of the last 12 bars that closed up.", cross={"psy": lambda d: pta.psl(d.C, length=12)})
+spec("qstick", "QStick", {"length": 10},
+     {"qstick": lambda d: talib.QSTICK(d.o, d.c, 10)}, [TL + "QSTICK", "Tushar Chande, The New Technical Trader (1994)"],
+     "SMA(close - open, 10).", cross={"qstick": lambda d: pta.qstick(d.O, d.C, 10)})
+spec("efficiency_ratio", "Kaufman Efficiency Ratio", {"length": 10, "source": "close"},
+     {"er": lambda d: talib.ER(d.c, 10)}, [TL + "ER", "Perry Kaufman, Smarter Trading (1995)"],
+     "|close - close[10]| / sum(|close - close[1]|, 10).", cross={"er": lambda d: pta.er(d.C, 10)})
+spec("vhf", "Vertical Horizontal Filter", {"length": 28, "source": "close"},
+     {"vhf": lambda d: talib.VHF(d.c, 28)}, [TL + "VHF", "Adam White, Futures (1991)"],
+     "(HH - LL of close over 28) / sum(|close - close[1]|, 28).", cross={"vhf": lambda d: pta.vhf(d.C, 28)})
+spec("center_of_gravity", "Center of Gravity", {"length": 10, "source": "close"},
+     {"cg": lambda d: talib.CG(d.c, 10)}, [TL + "CG", "John Ehlers, Cybernetic Analysis (2004)"],
+     "-sum((i+1) * price[i]) / sum(price[i]) over 10 bars.", cross={"cg": lambda d: pta.cg(d.C, 10)})
+spec("derivative_osc", "Derivative Oscillator", {"rsiLength": 14, "firstLength": 5, "secondLength": 3, "signalLength": 9, "source": "close"},
+     {"dosc": lambda d: talib.DOSC(d.c, 14, 5, 3, 9)}, [TL + "DOSC", "Constance Brown, Technical Analysis for the Trading Professional (1999)"],
+     "Wilder RSI(14) double-smoothed by EMA(5) and EMA(3), minus its SMA(9).")
+spec("macd_v", "MACD-V", {"fast": 12, "slow": 26, "signal": 9},
+     {"macdv": lambda d: talib.MACDV(d.h, d.l, d.c, 12, 26, 9)[0], "signal": lambda d: talib.MACDV(d.h, d.l, d.c, 12, 26, 9)[1],
+      "hist": lambda d: talib.MACDV(d.h, d.l, d.c, 12, 26, 9)[2]},
+     [TL + "MACDV", "Alex Spiroglou, MACD-V: Volatility Normalised Momentum (2022)"],
+     "100 * (EMA12 - EMA26) / ATR(26); signal EMA9; histogram the difference. TA-Lib seeds its averages "
+     "differently in the first ~300 bars; ours are Pine's (SMA-seeded EMA, Wilder ATR from bar 1). 800 bars "
+     "written; the test checks values from bar 400.", bars=800)
+spec("premier_stoch", "Premier Stochastic Oscillator", {"length": 8, "smoothing": 5},
+     {"pso": lambda d: talib.PSO(d.h, d.l, d.c, 8, 5)}, [TL + "PSO", "Lee Leibfarth, TASC Aug 2008"],
+     "Normalised stochastic 0.1*(K-50), double EMA-smoothed (5), mapped by (e^x - 1)/(e^x + 1).")
 
 
 # ── driver ───────────────────────────────────────────────────────────────────────────────────
@@ -140,7 +208,7 @@ def main():
     at = d.t.index(parity_ms)
     meta = {"path": "platform/frontend/tests/fixtures/binance-btcusdt-4h.json",
             "sha256": hashlib.sha256(raw).hexdigest(), "bars_in_fixture": len(d.t),
-            "vector_bars": f"rows[0:{N}], computed causally from row 0",
+            "vector_bars": "rows[0:bars], computed causally from row 0",
             "parity_bar": {"index": at, "openTime": parity_ms}}
     summary = {}
     for s in SPECS:
@@ -164,12 +232,12 @@ def main():
                           "max_rel_diff_all": float(rel[both].max()) if both.any() else None,
                           "max_rel_diff_second_half": float(rel[tail].max()) if tail.any() else None}
         doc = {"study": s["study"], "name": s["name"], "reference": s["primary"], "citation": s["citation"],
-               "params": s["params"], "notes": s["notes"], "fixture": meta,
+               "params": s["params"], "notes": s["notes"], "fixture": dict(meta, vector_bars=f"rows[0:{s['bars']}], computed causally from row 0"),
                "first_valid_index": {p: first_valid(a) for p, a in plots.items()},
                "at_parity_bar": {p: (None if math.isnan(a[at]) else float(a[at])) for p, a in plots.items()},
                "cross_check": cross,
                "tolerance": "1e-9 relative (Hilbert-transform studies 1e-8); null = na",
-               "plots": {p: [None if math.isnan(x) else float(x) for x in a[:N]] for p, a in plots.items()}}
+               "plots": {p: [None if math.isnan(x) else float(x) for x in a[:s["bars"]]] for p, a in plots.items()}}
         with open(os.path.join(out_dir, f"{s['study']}.json"), "w") as f:
             json.dump(doc, f, indent=0)
         summary[s["study"]] = {"first": doc["first_valid_index"],

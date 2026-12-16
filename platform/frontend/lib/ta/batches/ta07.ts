@@ -45,7 +45,9 @@
  * Where a study is a recursion, its seed is TA-Lib's, stated on the function.
  * A study's first value is at TA-Lib's lookback, so the na prefix matches too.
  * ──────────────────────────────────────────────────────────────────────────── */
-import { ema, highest, lowest, sma } from "../core";
+import {
+  ema, highest, linreg, lowest, rma, rollSum, rsi, sma, stdev, stochasticRaw, trueRange,
+} from "../core";
 
 const finiteOrNaN = (v: number): number => (Number.isFinite(v) ? v : NaN);
 
@@ -543,4 +545,287 @@ export function mesaAdaptiveMa(
     period = 0.2 * period + 0.8 * prevPeriod;
   }
   return { mama: mamaOut, fama: famaOut };
+}
+
+// ── batch 2: momentum and trend oscillators ─────────────────────────────────
+
+/**
+ * Some references report every output of a multi-line study from the bar on
+ * which the LAST of them exists (TA-Lib does). Where a study follows that, it
+ * says so; the earlier values are not wrong, they are just not reported.
+ */
+function maskBefore(series: number[], from: number): number[] {
+  return series.map((v, i) => (i < from ? NaN : v));
+}
+const firstValue = (s: readonly number[]): number => {
+  const i = s.findIndex((v) => !Number.isNaN(v));
+  return i < 0 ? s.length : i;
+};
+
+/**
+ * KDJ: the stochastic's raw %K (RSV) smoothed into K and D by Wilder's
+ * average (alpha 1/smooth, seeded by the SMA of its first window — the
+ * "1/3 weighting" of the classic definition), and J = 3K − 2D, which leads
+ * both and leaves 0–100. All three are reported from the first bar D exists,
+ * as TA-Lib does.
+ */
+export function kdj(
+  high: number[], low: number[], close: number[], len = 9, kSmooth = 3, dSmooth = 3
+): { k: number[]; d: number[]; j: number[] } {
+  const rsv = stochasticRaw(high, low, close, len);
+  const k = rma(rsv, kSmooth);
+  const d = rma(k, dSmooth);
+  const from = firstValue(d);
+  const j = k.map((v, i) => 3 * v - 2 * d[i]!);
+  return { k: maskBefore(k, from), d: maskBefore(d, from), j: maskBefore(j, from) };
+}
+
+/**
+ * One "stochastic of a series, then half-way smoothing" pass of the Schaff
+ * Trend Cycle. A window with no range keeps the previous stochastic value.
+ * The smoothing is seeded by the first stochastic value.
+ */
+function stcPass(src: number[], cycle: number, factor: number): number[] {
+  const hh = highest(src, cycle);
+  const ll = lowest(src, cycle);
+  const out = new Array<number>(src.length).fill(NaN);
+  let stoch = NaN;
+  let smooth = NaN;
+  // `highest`/`lowest` skip na, so a window is only full `cycle − 1` bars
+  // after the first value.
+  const from = firstValue(src) + cycle - 1;
+  for (let i = from; i < src.length; i++) {
+    const v = src[i]!;
+    const h = hh[i]!;
+    const l = ll[i]!;
+    if (Number.isNaN(v) || Number.isNaN(h) || Number.isNaN(l)) continue;
+    if (h - l > 0) stoch = (100 * (v - l)) / (h - l);
+    else if (Number.isNaN(stoch)) stoch = 100;
+    smooth = Number.isNaN(smooth) ? stoch : smooth + factor * (stoch - smooth);
+    out[i] = smooth;
+  }
+  return out;
+}
+
+/**
+ * Schaff Trend Cycle: the MACD line put through two stochastic-and-smooth
+ * passes over `cycle` bars (factor 0.5), so it swings 0–100 and turns earlier
+ * than the MACD it is made from.
+ */
+export function schaffTrendCycle(src: number[], cycle = 10, fast = 23, slow = 50): number[] {
+  const s = ema(src, slow);
+  const m = ema(src, fast).map((v, i) => v - s[i]!);
+  return stcPass(stcPass(m, cycle, 0.5), cycle, 0.5);
+}
+
+/**
+ * LazyBear's Squeeze Momentum. `momentum` is the linear-regression value of
+ * close minus the mid-point of (the Donchian middle, the SMA), over `kcLen`.
+ * `squeeze` is 1 while the Bollinger Bands (SMA ± bbMult·stdev) sit inside the
+ * Keltner Channels (SMA ± kcMult·SMA(true range)), −1 while they are fully
+ * outside, 0 otherwise.
+ */
+export function squeezeMomentum(
+  high: number[], low: number[], close: number[],
+  bbLen = 20, bbMult = 2, kcLen = 20, kcMult = 1.5
+): { momentum: number[]; squeeze: number[] } {
+  const basis = sma(close, bbLen);
+  const dev = stdev(close, bbLen);
+  const kcMid = sma(close, kcLen);
+  const tr = trueRange(high, low, close);
+  if (tr.length > 0) tr[0] = high[0]! - low[0]!;
+  const range = sma(tr, kcLen);
+  const hh = highest(high, kcLen);
+  const ll = lowest(low, kcLen);
+  const delta = close.map((c, i) => c - ((hh[i]! + ll[i]!) / 2 + kcMid[i]!) / 2);
+  const momentum = linreg(delta, kcLen, 0);
+  const squeeze = close.map((_, i) => {
+    const b = basis[i]!;
+    const d = dev[i]!;
+    const m = kcMid[i]!;
+    const r = range[i]!;
+    if ([b, d, m, r].some(Number.isNaN) || Number.isNaN(momentum[i]!)) return NaN;
+    const lowerBB = b - bbMult * d;
+    const upperBB = b + bbMult * d;
+    const lowerKC = m - kcMult * r;
+    const upperKC = m + kcMult * r;
+    if (lowerBB > lowerKC && upperBB < upperKC) return 1;
+    if (lowerBB < lowerKC && upperBB > upperKC) return -1;
+    return 0;
+  });
+  return { momentum, squeeze };
+}
+
+/**
+ * LazyBear's WaveTrend: a CCI-like channel index of hlc3 against its EMA,
+ * smoothed by an EMA (wt1), with an SMA(4) signal (wt2). Both are reported
+ * from the first bar wt2 exists, as TA-Lib does.
+ */
+export function waveTrend(
+  high: number[], low: number[], close: number[], channelLen = 10, averageLen = 21, signalLen = 4
+): { wt1: number[]; wt2: number[] } {
+  const ap = high.map((h, i) => (h + low[i]! + close[i]!) / 3);
+  const esa = ema(ap, channelLen);
+  const d = ema(ap.map((v, i) => Math.abs(v - esa[i]!)), channelLen);
+  const ci = ap.map((v, i) => {
+    const dd = d[i]!;
+    return Number.isNaN(dd) || dd === 0 ? NaN : (v - esa[i]!) / (0.015 * dd);
+  });
+  const wt1 = ema(ci, averageLen);
+  const wt2 = sma(wt1, signalLen);
+  return { wt1: maskBefore(wt1, firstValue(wt2)), wt2 };
+}
+
+/** Bill Williams' Accelerator Oscillator: AO minus its own SMA. */
+export function acceleratorOscillator(
+  high: number[], low: number[], fast = 5, slow = 34, signal = 5
+): number[] {
+  const mid = high.map((h, i) => (h + low[i]!) / 2);
+  const f = sma(mid, fast);
+  const s = sma(mid, slow);
+  const ao = f.map((v, i) => v - s[i]!);
+  const sig = sma(ao, signal);
+  return ao.map((v, i) => v - sig[i]!);
+}
+
+/**
+ * Chande's Intraday Momentum Index: the RSI construction applied to each
+ * bar's body (close − open) instead of the close-to-close change.
+ */
+export function intradayMomentumIndex(open: number[], close: number[], len = 14): number[] {
+  const up = close.map((c, i) => Math.max(c - open[i]!, 0));
+  const dn = close.map((c, i) => Math.max(open[i]! - c, 0));
+  const su = rollSum(up, len);
+  const sd = rollSum(dn, len);
+  return su.map((u, i) => {
+    const d = sd[i]!;
+    return Number.isNaN(u) || Number.isNaN(d) || u + d === 0 ? NaN : (100 * u) / (u + d);
+  });
+}
+
+/**
+ * Chande's Forecast Oscillator: how far the close is from the value the
+ * previous bar's linear regression forecast for it, as a percent of the close.
+ */
+export function forecastOscillator(src: number[], len = 14): number[] {
+  const tsf = linreg(src, len, -1);
+  return src.map((v, i) => {
+    const f = i > 0 ? tsf[i - 1]! : NaN;
+    return Number.isNaN(v) || Number.isNaN(f) || v === 0 ? NaN : finiteOrNaN((100 * (v - f)) / v);
+  });
+}
+
+/** Psychological Line: the percent of the last `len` bars that closed up. */
+export function psychologicalLine(src: number[], len = 12): number[] {
+  const up = src.map((v, i) => (i === 0 || Number.isNaN(v) || Number.isNaN(src[i - 1]!) ? NaN : v > src[i - 1]! ? 1 : 0));
+  return rollSum(up, len).map((s) => (Number.isNaN(s) ? NaN : (100 * s) / len));
+}
+
+/** Chande's QStick: the moving average of candle bodies, close − open. */
+export function qstick(open: number[], close: number[], len = 10): number[] {
+  return sma(close.map((c, i) => c - open[i]!), len);
+}
+
+/** Sum of absolute one-bar changes over `len` bars (the "path length"). */
+function pathLength(src: number[], len: number): number[] {
+  const absCh = src.map((v, i) => (i === 0 ? NaN : Math.abs(v - src[i - 1]!)));
+  return rollSum(absCh, len);
+}
+
+/**
+ * Kaufman's Efficiency Ratio: net change over `len` bars divided by the path
+ * length — 1 for a straight line, near 0 for noise. A flat window is na.
+ */
+export function efficiencyRatio(src: number[], len = 10): number[] {
+  const path = pathLength(src, len);
+  return src.map((v, i) => {
+    const p = path[i]!;
+    if (i < len || Number.isNaN(p) || p === 0) return NaN;
+    return Math.abs(v - src[i - len]!) / p;
+  });
+}
+
+/**
+ * White's Vertical Horizontal Filter: the range of the source over `len`
+ * bars divided by its path length. High = trending, low = congested.
+ */
+export function verticalHorizontalFilter(src: number[], len = 28): number[] {
+  const hh = highest(src, len);
+  const ll = lowest(src, len);
+  const path = pathLength(src, len);
+  return src.map((_, i) => {
+    const p = path[i]!;
+    if (Number.isNaN(p) || p === 0 || Number.isNaN(hh[i]!)) return NaN;
+    return (hh[i]! - ll[i]!) / p;
+  });
+}
+
+/**
+ * Ehlers' Center of Gravity: −Σ(k+1)·price[k] / Σprice[k] over `len` bars,
+ * newest k = 0. Turns at swing points with very little lag.
+ */
+export function centerOfGravity(src: number[], len = 10): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  outer: for (let i = len - 1; i < n; i++) {
+    let num = 0;
+    let den = 0;
+    for (let k = 0; k < len; k++) {
+      const v = src[i - k]!;
+      if (Number.isNaN(v)) continue outer;
+      num += (k + 1) * v;
+      den += v;
+    }
+    if (den !== 0) out[i] = finiteOrNaN(-num / den);
+  }
+  return out;
+}
+
+/**
+ * Constance Brown's Derivative Oscillator: Wilder's RSI double-smoothed by two
+ * EMAs, minus an SMA of itself — a MACD-style histogram of a smoothed RSI.
+ */
+export function derivativeOscillator(
+  src: number[], rsiLen = 14, firstLen = 5, secondLen = 3, signalLen = 9
+): number[] {
+  const smoothed = ema(ema(rsi(src, rsiLen), firstLen), secondLen);
+  const signal = sma(smoothed, signalLen);
+  return smoothed.map((v, i) => v - signal[i]!);
+}
+
+/**
+ * Spiroglou's MACD-V: the MACD line in units of ATR (×100), so a reading
+ * means the same thing across instruments and volatility regimes. All three
+ * outputs are reported from the first bar the signal exists, as TA-Lib does.
+ */
+export function macdV(
+  high: number[], low: number[], close: number[], fast = 12, slow = 26, signalLen = 9
+): { macdv: number[]; signal: number[]; hist: number[] } {
+  const f = ema(close, fast);
+  const s = ema(close, slow);
+  // TA-Lib's ATR: true range from bar 1, so the first ATR is at bar `slow`.
+  const a = rma(trueRange(high, low, close), slow);
+  const line = f.map((v, i) => {
+    const r = a[i]!;
+    return Number.isNaN(r) || r === 0 ? NaN : finiteOrNaN((100 * (v - s[i]!)) / r);
+  });
+  const signal = ema(line, signalLen);
+  const from = firstValue(signal);
+  return {
+    macdv: maskBefore(line, from),
+    signal,
+    hist: maskBefore(line.map((v, i) => v - signal[i]!), from),
+  };
+}
+
+/**
+ * Leibfarth's Premier Stochastic: a stochastic centred and scaled to ±5,
+ * double-smoothed by an EMA, then squashed to ±1 by (eˣ − 1)/(eˣ + 1).
+ */
+export function premierStochastic(
+  high: number[], low: number[], close: number[], len = 8, smoothing = 5
+): number[] {
+  const k = stochasticRaw(high, low, close, len).map((v) => 0.1 * (v - 50));
+  const ss = ema(ema(k, smoothing), smoothing);
+  return ss.map((x) => (Number.isNaN(x) ? NaN : (Math.exp(x) - 1) / (Math.exp(x) + 1)));
 }

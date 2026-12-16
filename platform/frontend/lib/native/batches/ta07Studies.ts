@@ -16,8 +16,10 @@ import {
   ACCENT, AMBER, DOWN, MUTED, UP, VIOLET, num, ohlcv, resolveSource, sourceInput, str, zeroLevel,
 } from "@/lib/native/shared";
 import {
-  HT_LONG, HT_SHORT, accelerationBands, frama, hilbertTransform, mesaAdaptiveMa, superSmoother, t3,
-  trima, vidya, zlema,
+  HT_LONG, HT_SHORT, accelerationBands, acceleratorOscillator, centerOfGravity, derivativeOscillator,
+  efficiencyRatio, forecastOscillator, frama, hilbertTransform, intradayMomentumIndex, kdj, macdV,
+  mesaAdaptiveMa, premierStochastic, psychologicalLine, qstick, schaffTrendCycle, squeezeMomentum,
+  superSmoother, t3, trima, verticalHorizontalFilter, vidya, waveTrend, zlema,
 } from "@/lib/ta/batches/ta07";
 
 const int = (key: string, title: string, defval: number, min = 1, max = 2000) =>
@@ -285,9 +287,338 @@ export const htTrendModeStudy: NativeStudyDef = {
   },
 };
 
+
+// ── batch 2: momentum and trend oscillators ─────────────────────────────────
+
+const level = (id: string, value: number, color = MUTED) =>
+  ({ id, title: String(value), value, color, dashed: true });
+
+/** Rising bars one colour, falling the other — the AO/AC convention. */
+const risingColors = (xs: number[]) =>
+  xs.map((v, i) => (Number.isNaN(v) ? null : i > 0 && v < xs[i - 1]! ? DOWN : UP));
+
+export const kdjStudy: NativeStudyDef = {
+  id: "kdj",
+  name: "KDJ",
+  aliases: ["KDJ", "KDJ stochastic", "random index"],
+  category: "momentum",
+  overlay: false,
+  description: "A stochastic with an extra J line (3K − 2D) that leads K and D and can leave 0–100.",
+  inputs: [int("length", "Length", 9), int("kSmooth", "K smoothing", 3), int("dSmooth", "D smoothing", 3)],
+  plots: [
+    { id: "k", title: "K", style: "line", color: ACCENT, width: 2 },
+    { id: "d", title: "D", style: "line", color: AMBER },
+    { id: "j", title: "J", style: "line", color: VIOLET },
+  ],
+  levels: [level("upper", 80), level("lower", 20)],
+  precision: 2,
+  warmup: (p) => num(p, "length", 9) + (num(p, "kSmooth", 3) + num(p, "dSmooth", 3)) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const r = kdj(high, low, close, num(params, "length", 9), num(params, "kSmooth", 3), num(params, "dSmooth", 3));
+    return { plots: { k: r.k, d: r.d, j: r.j } };
+  },
+};
+
+export const stcStudy: NativeStudyDef = {
+  id: "stc",
+  name: "Schaff Trend Cycle",
+  aliases: ["STC", "Schaff", "schaff trend"],
+  category: "momentum",
+  overlay: false,
+  description: "The MACD line run through a double stochastic: a 0–100 trend oscillator that turns early.",
+  inputs: [
+    int("cycleLength", "Cycle length", 10), int("fastLength", "Fast length", 23),
+    int("slowLength", "Slow length", 50), sourceInput,
+  ],
+  plots: [{ id: "stc", title: "STC", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 75), level("lower", 25)],
+  precision: 2,
+  warmup: (p) => num(p, "slowLength", 50) * 20 + num(p, "cycleLength", 10) * 6,
+  compute: ({ candles, params, sources }) => ({
+    plots: {
+      stc: schaffTrendCycle(src(candles, params, sources), num(params, "cycleLength", 10),
+        num(params, "fastLength", 23), num(params, "slowLength", 50)),
+    },
+  }),
+};
+
+/** LazyBear's histogram shades: bright while momentum grows, dark while it fades. */
+const SQZ_COLORS = { upUp: "#00e676", upDown: "#2e7d32", downDown: "#ff1744", downUp: "#8e0000" } as const;
+/** Squeeze dots: on (bands inside the channel), off (fired), none. */
+export const SQUEEZE_STATE_COLORS = { on: "#131722", off: "#9c9c9c", none: ACCENT } as const;
+
+export const squeezeMomentumStudy: NativeStudyDef = {
+  id: "squeeze_momentum",
+  name: "Squeeze Momentum",
+  aliases: ["SQZMOM", "TTM squeeze", "squeeze momentum indicator", "LazyBear squeeze", "squeeze"],
+  category: "momentum",
+  overlay: false,
+  description: "Momentum histogram plus dots that show when Bollinger Bands sit inside Keltner Channels (a squeeze).",
+  inputs: [
+    int("bbLength", "BB length", 20), dec("bbMult", "BB multiplier", 2, 0.1, 10, 0.1),
+    int("kcLength", "KC length", 20), dec("kcMult", "KC multiplier", 1.5, 0.1, 10, 0.1),
+  ],
+  plots: [
+    { id: "momentum", title: "Momentum", style: "histogram", color: UP },
+    { id: "squeeze", title: "Squeeze", style: "circles", color: MUTED, width: 2, notASource: true },
+  ],
+  precision: null,
+  warmup: (p) => Math.max(num(p, "bbLength", 20), num(p, "kcLength", 20)) * 2 + 2,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const r = squeezeMomentum(high, low, close, num(params, "bbLength", 20), num(params, "bbMult", 2),
+      num(params, "kcLength", 20), num(params, "kcMult", 1.5));
+    const m = r.momentum;
+    return {
+      plots: { momentum: m, squeeze: r.squeeze.map((q) => (Number.isNaN(q) ? NaN : 0)) },
+      colors: {
+        momentum: m.map((v, i) => {
+          if (Number.isNaN(v)) return null;
+          const prev = i > 0 ? m[i - 1]! : NaN;
+          const growing = Number.isNaN(prev) || (v > 0 ? v > prev : v < prev);
+          return v > 0 ? (growing ? SQZ_COLORS.upUp : SQZ_COLORS.upDown) : (growing ? SQZ_COLORS.downDown : SQZ_COLORS.downUp);
+        }),
+        squeeze: r.squeeze.map((q) => (Number.isNaN(q) ? null
+          : q === 1 ? SQUEEZE_STATE_COLORS.on : q === -1 ? SQUEEZE_STATE_COLORS.off : SQUEEZE_STATE_COLORS.none)),
+      },
+    };
+  },
+};
+
+export const waveTrendStudy: NativeStudyDef = {
+  id: "wavetrend",
+  name: "WaveTrend",
+  aliases: ["WT", "WaveTrend oscillator", "LazyBear WaveTrend", "wave trend"],
+  category: "momentum",
+  overlay: false,
+  description: "A smoothed channel index of the typical price with a 4-bar signal; extremes near ±60.",
+  inputs: [int("channelLength", "Channel length", 10), int("averageLength", "Average length", 21), int("signalLength", "Signal length", 4)],
+  plots: [
+    { id: "wt1", title: "WT1", style: "line", color: UP, width: 2 },
+    { id: "wt2", title: "WT2", style: "line", color: DOWN },
+    { id: "hist", title: "WT1 − WT2", style: "area", color: ACCENT, hiddenByDefault: true },
+  ],
+  levels: [level("ob1", 60, DOWN), level("ob2", 53), level("os2", -53), level("os1", -60, UP), zeroLevel],
+  precision: 2,
+  warmup: (p) => num(p, "channelLength", 10) * 40 + num(p, "averageLength", 21) * 20 + num(p, "signalLength", 4),
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const r = waveTrend(high, low, close, num(params, "channelLength", 10), num(params, "averageLength", 21),
+      num(params, "signalLength", 4));
+    return { plots: { wt1: r.wt1, wt2: r.wt2, hist: r.wt1.map((v, i) => v - r.wt2[i]!) } };
+  },
+};
+
+export const acceleratorStudy: NativeStudyDef = {
+  id: "accelerator",
+  name: "Accelerator Oscillator",
+  aliases: ["AC", "accelerator", "accelerator decelerator", "Bill Williams AC"],
+  category: "momentum",
+  overlay: false,
+  description: "Bill Williams' AC: the Awesome Oscillator minus its 5-bar average — momentum of momentum.",
+  inputs: [int("fast", "Fast length", 5), int("slow", "Slow length", 34), int("signal", "Signal length", 5)],
+  plots: [{ id: "ac", title: "AC", style: "histogram", color: UP }],
+  levels: [zeroLevel],
+  precision: null,
+  warmup: (p) => num(p, "slow", 34) + num(p, "signal", 5) + 1,
+  compute: ({ candles, params }) => {
+    const { high, low } = ohlcv(candles);
+    const ac = acceleratorOscillator(high, low, num(params, "fast", 5), num(params, "slow", 34), num(params, "signal", 5));
+    return { plots: { ac }, colors: { ac: risingColors(ac) } };
+  },
+};
+
+export const imiStudy: NativeStudyDef = {
+  id: "imi",
+  name: "Intraday Momentum Index",
+  aliases: ["IMI", "intraday momentum"],
+  category: "momentum",
+  overlay: false,
+  description: "An RSI of candle bodies (close − open) rather than of close-to-close changes.",
+  inputs: [int("length", "Length", 14)],
+  plots: [{ id: "imi", title: "IMI", style: "line", color: VIOLET, width: 2 }],
+  levels: [level("upper", 70), level("lower", 30)],
+  precision: 2,
+  warmup: (p) => num(p, "length", 14) + 1,
+  compute: ({ candles, params }) => {
+    const { open, close } = ohlcv(candles);
+    return { plots: { imi: intradayMomentumIndex(open, close, num(params, "length", 14)) } };
+  },
+};
+
+export const forecastOscStudy: NativeStudyDef = {
+  id: "forecast_osc",
+  name: "Chande Forecast Oscillator",
+  aliases: ["FOSC", "CFO", "forecast oscillator"],
+  category: "momentum",
+  overlay: false,
+  description: "Percent gap between the close and the linear-regression forecast for it made one bar earlier.",
+  inputs: [int("length", "Length", 14, 2), sourceInput],
+  plots: [{ id: "fosc", title: "FOSC", style: "line", color: ACCENT, width: 2 }],
+  levels: [zeroLevel],
+  precision: 3,
+  warmup: (p) => num(p, "length", 14) + 2,
+  compute: ({ candles, params, sources }) =>
+    ({ plots: { fosc: forecastOscillator(src(candles, params, sources), num(params, "length", 14)) } }),
+};
+
+export const psychologicalLineStudy: NativeStudyDef = {
+  id: "psychological_line",
+  name: "Psychological Line",
+  aliases: ["PSY", "PSL", "psychological"],
+  category: "momentum",
+  overlay: false,
+  description: "The percent of recent bars that closed higher — a simple gauge of crowd optimism.",
+  inputs: [int("length", "Length", 12), sourceInput],
+  plots: [{ id: "psy", title: "PSY", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 75), level("mid", 50), level("lower", 25)],
+  precision: 2,
+  warmup: (p) => num(p, "length", 12) + 2,
+  compute: ({ candles, params, sources }) =>
+    ({ plots: { psy: psychologicalLine(src(candles, params, sources), num(params, "length", 12)) } }),
+};
+
+export const qstickStudy: NativeStudyDef = {
+  id: "qstick",
+  name: "QStick",
+  aliases: ["QSTICK", "Q stick", "Chande QStick"],
+  category: "trend",
+  overlay: false,
+  description: "The average candle body (close − open): above zero, bars have mostly closed above their open.",
+  inputs: [int("length", "Length", 10)],
+  plots: [{ id: "qstick", title: "QStick", style: "line", color: ACCENT, width: 2 }],
+  levels: [zeroLevel],
+  precision: null,
+  warmup: (p) => num(p, "length", 10) + 1,
+  compute: ({ candles, params }) => {
+    const { open, close } = ohlcv(candles);
+    return { plots: { qstick: qstick(open, close, num(params, "length", 10)) } };
+  },
+};
+
+export const efficiencyRatioStudy: NativeStudyDef = {
+  id: "efficiency_ratio",
+  name: "Kaufman Efficiency Ratio",
+  aliases: ["ER", "efficiency ratio", "KER"],
+  category: "trend",
+  overlay: false,
+  description: "Net move divided by the path taken: 1 is a straight line, near 0 is noise.",
+  inputs: [int("length", "Length", 10), sourceInput],
+  plots: [{ id: "er", title: "ER", style: "line", color: ACCENT, width: 2 }],
+  precision: 4,
+  warmup: (p) => num(p, "length", 10) + 2,
+  compute: ({ candles, params, sources }) =>
+    ({ plots: { er: efficiencyRatio(src(candles, params, sources), num(params, "length", 10)) } }),
+};
+
+export const vhfStudy: NativeStudyDef = {
+  id: "vhf",
+  name: "Vertical Horizontal Filter",
+  aliases: ["VHF", "vertical horizontal"],
+  category: "trend",
+  overlay: false,
+  description: "The price range over the window divided by the path taken; rising means a trend is forming.",
+  inputs: [int("length", "Length", 28), sourceInput],
+  plots: [{ id: "vhf", title: "VHF", style: "line", color: AMBER, width: 2 }],
+  precision: 4,
+  warmup: (p) => num(p, "length", 28) + 2,
+  compute: ({ candles, params, sources }) =>
+    ({ plots: { vhf: verticalHorizontalFilter(src(candles, params, sources), num(params, "length", 28)) } }),
+};
+
+export const centerOfGravityStudy: NativeStudyDef = {
+  id: "center_of_gravity",
+  name: "Center of Gravity",
+  aliases: ["CG", "COG", "Ehlers center of gravity", "centre of gravity"],
+  category: "cycles",
+  overlay: false,
+  description: "Ehlers' weighted position of price in the window; it turns at swing points with little lag.",
+  inputs: [int("length", "Length", 10), sourceInput],
+  plots: [
+    { id: "cg", title: "CG", style: "line", color: ACCENT, width: 2 },
+    { id: "signal", title: "Signal", style: "line", color: AMBER },
+  ],
+  precision: 4,
+  warmup: (p) => num(p, "length", 10) + 2,
+  compute: ({ candles, params, sources }) => {
+    const cg = centerOfGravity(src(candles, params, sources), num(params, "length", 10));
+    // Ehlers' trigger: the CG one bar ago.
+    return { plots: { cg, signal: cg.map((_, i) => (i > 0 ? cg[i - 1]! : NaN)) } };
+  },
+};
+
+export const derivativeOscStudy: NativeStudyDef = {
+  id: "derivative_osc",
+  name: "Derivative Oscillator",
+  aliases: ["DOSC", "derivative oscillator", "Constance Brown"],
+  category: "momentum",
+  overlay: false,
+  description: "A double-smoothed RSI minus its own average, drawn as a histogram around zero.",
+  inputs: [
+    int("rsiLength", "RSI length", 14), int("firstLength", "First smoothing", 5),
+    int("secondLength", "Second smoothing", 3), int("signalLength", "Signal length", 9), sourceInput,
+  ],
+  plots: [{ id: "dosc", title: "DOSC", style: "histogram", color: UP }],
+  levels: [zeroLevel],
+  precision: 3,
+  warmup: (p) => (num(p, "rsiLength", 14) + num(p, "firstLength", 5) + num(p, "secondLength", 3)) * 20
+    + num(p, "signalLength", 9),
+  compute: ({ candles, params, sources }) => {
+    const d = derivativeOscillator(src(candles, params, sources), num(params, "rsiLength", 14),
+      num(params, "firstLength", 5), num(params, "secondLength", 3), num(params, "signalLength", 9));
+    return { plots: { dosc: d }, colors: { dosc: d.map((v) => (Number.isNaN(v) ? null : v >= 0 ? UP : DOWN)) } };
+  },
+};
+
+export const macdVStudy: NativeStudyDef = {
+  id: "macd_v",
+  name: "MACD-V",
+  aliases: ["MACDV", "MACD-V", "volatility normalised MACD", "volatility normalized MACD"],
+  category: "momentum",
+  overlay: false,
+  description: "MACD divided by ATR (×100), so readings compare across markets; beyond ±150 is stretched.",
+  inputs: [int("fast", "Fast length", 12), int("slow", "Slow length", 26), int("signal", "Signal length", 9)],
+  plots: [
+    { id: "hist", title: "Histogram", style: "histogram", color: MUTED },
+    { id: "macdv", title: "MACD-V", style: "line", color: ACCENT, width: 2 },
+    { id: "signal", title: "Signal", style: "line", color: AMBER },
+  ],
+  levels: [level("ob", 150, DOWN), level("upper", 50), zeroLevel, level("lower", -50), level("os", -150, UP)],
+  precision: 2,
+  warmup: (p) => (num(p, "slow", 26) + num(p, "signal", 9)) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const r = macdV(high, low, close, num(params, "fast", 12), num(params, "slow", 26), num(params, "signal", 9));
+    return { plots: { macdv: r.macdv, signal: r.signal, hist: r.hist } };
+  },
+};
+
+export const premierStochStudy: NativeStudyDef = {
+  id: "premier_stoch",
+  name: "Premier Stochastic Oscillator",
+  aliases: ["PSO", "premier stochastic", "Leibfarth"],
+  category: "momentum",
+  overlay: false,
+  description: "A smoothed stochastic squashed to ±1; readings beyond ±0.9 mark strong extremes.",
+  inputs: [int("length", "Stochastic length", 8), int("smoothing", "Smoothing", 5)],
+  plots: [{ id: "pso", title: "PSO", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("ob1", 0.9, DOWN), level("ob2", 0.2), zeroLevel, level("os2", -0.2), level("os1", -0.9, UP)],
+  precision: 3,
+  warmup: (p) => num(p, "length", 8) + num(p, "smoothing", 5) * 40,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    return { plots: { pso: premierStochastic(high, low, close, num(params, "length", 8), num(params, "smoothing", 5)) } };
+  },
+};
+
 export const TA07_STUDIES: readonly NativeStudyDef[] = [
   // batch 1 — moving averages, adaptive filters, bands, Hilbert cycle studies
   t3Study, trimaStudy, zlemaStudy, vidyaStudy, framaStudy, mamaStudy, superSmootherStudy,
   htTrendlineStudy, accbandsStudy,
   htDcPeriodStudy, htDcPhaseStudy, htPhasorStudy, htSineStudy, htTrendModeStudy,
+  // batch 2 — momentum and trend oscillators
+  kdjStudy, stcStudy, squeezeMomentumStudy, waveTrendStudy, acceleratorStudy, imiStudy, forecastOscStudy,
+  psychologicalLineStudy, qstickStudy, efficiencyRatioStudy, vhfStudy, centerOfGravityStudy,
+  derivativeOscStudy, macdVStudy, premierStochStudy,
 ];

@@ -1493,5 +1493,189 @@
     "category": "cycles",
     "overlay": false,
     "description": "1 while the Hilbert transform judges price to be trending, 0 while it is cycling."
+  },
+  {
+    "id": "kdj",
+    "name": "KDJ",
+    "aliases": [
+      "KDJ",
+      "KDJ stochastic",
+      "random index"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A stochastic with an extra J line (3K − 2D) that leads K and D and can leave 0–100."
+  },
+  {
+    "id": "stc",
+    "name": "Schaff Trend Cycle",
+    "aliases": [
+      "STC",
+      "Schaff",
+      "schaff trend"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The MACD line run through a double stochastic: a 0–100 trend oscillator that turns early."
+  },
+  {
+    "id": "squeeze_momentum",
+    "name": "Squeeze Momentum",
+    "aliases": [
+      "SQZMOM",
+      "TTM squeeze",
+      "squeeze momentum indicator",
+      "LazyBear squeeze",
+      "squeeze"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Momentum histogram plus dots that show when Bollinger Bands sit inside Keltner Channels (a squeeze)."
+  },
+  {
+    "id": "wavetrend",
+    "name": "WaveTrend",
+    "aliases": [
+      "WT",
+      "WaveTrend oscillator",
+      "LazyBear WaveTrend",
+      "wave trend"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A smoothed channel index of the typical price with a 4-bar signal; extremes near ±60."
+  },
+  {
+    "id": "accelerator",
+    "name": "Accelerator Oscillator",
+    "aliases": [
+      "AC",
+      "accelerator",
+      "accelerator decelerator",
+      "Bill Williams AC"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Bill Williams' AC: the Awesome Oscillator minus its 5-bar average — momentum of momentum."
+  },
+  {
+    "id": "imi",
+    "name": "Intraday Momentum Index",
+    "aliases": [
+      "IMI",
+      "intraday momentum"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "An RSI of candle bodies (close − open) rather than of close-to-close changes."
+  },
+  {
+    "id": "forecast_osc",
+    "name": "Chande Forecast Oscillator",
+    "aliases": [
+      "FOSC",
+      "CFO",
+      "forecast oscillator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Percent gap between the close and the linear-regression forecast for it made one bar earlier."
+  },
+  {
+    "id": "psychological_line",
+    "name": "Psychological Line",
+    "aliases": [
+      "PSY",
+      "PSL",
+      "psychological"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The percent of recent bars that closed higher — a simple gauge of crowd optimism."
+  },
+  {
+    "id": "qstick",
+    "name": "QStick",
+    "aliases": [
+      "QSTICK",
+      "Q stick",
+      "Chande QStick"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "The average candle body (close − open): above zero, bars have mostly closed above their open."
+  },
+  {
+    "id": "efficiency_ratio",
+    "name": "Kaufman Efficiency Ratio",
+    "aliases": [
+      "ER",
+      "efficiency ratio",
+      "KER"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Net move divided by the path taken: 1 is a straight line, near 0 is noise."
+  },
+  {
+    "id": "vhf",
+    "name": "Vertical Horizontal Filter",
+    "aliases": [
+      "VHF",
+      "vertical horizontal"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "The price range over the window divided by the path taken; rising means a trend is forming."
+  },
+  {
+    "id": "center_of_gravity",
+    "name": "Center of Gravity",
+    "aliases": [
+      "CG",
+      "COG",
+      "Ehlers center of gravity",
+      "centre of gravity"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' weighted position of price in the window; it turns at swing points with little lag."
+  },
+  {
+    "id": "derivative_osc",
+    "name": "Derivative Oscillator",
+    "aliases": [
+      "DOSC",
+      "derivative oscillator",
+      "Constance Brown"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A double-smoothed RSI minus its own average, drawn as a histogram around zero."
+  },
+  {
+    "id": "macd_v",
+    "name": "MACD-V",
+    "aliases": [
+      "MACDV",
+      "MACD-V",
+      "volatility normalised MACD",
+      "volatility normalized MACD"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "MACD divided by ATR (×100), so readings compare across markets; beyond ±150 is stretched."
+  },
+  {
+    "id": "premier_stoch",
+    "name": "Premier Stochastic Oscillator",
+    "aliases": [
+      "PSO",
+      "premier stochastic",
+      "Leibfarth"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A smoothed stochastic squashed to ±1; readings beyond ±0.9 mark strong extremes."
   }
 ]
