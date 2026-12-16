@@ -463,7 +463,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
 
     server.registerTool("research_strategies", {
       title: "Strategies I can test",
-      description: "The strategies a backtest or search can run, and whether this server can download the prices it needs right now.",
+      description: "The strategies a backtest or search can run, and whether Binance prices reach this server right now (other markets: research_markets).",
       inputSchema: z.object({}),
       annotations: READ,
     }, () => run(async () => {

@@ -260,7 +260,7 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
   if (/Binance 451|restricted location|not available from this location/i.test(detail)) {
     return {
       headline: "Binance refuses market-data requests from this server's location, so the history could not be downloaded.",
-      action: "Re-running will not help from here. Only dates this server has already stored can be tested.",
+      action: "Re-running will not help from here. Choose a market on another venue, such as Coinbase or Kraken, or dates this server has already stored.",
       detail,
     };
   }

@@ -79,7 +79,7 @@ test("Research has four task tabs, each with its purpose, and Backtest shows its
   assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
-  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % also scored on its own \(validation window\) · 1,000 USDT starting balance\. Change$/);
+  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % also scored on its own \(validation window\) · 1,000 starting balance in the market's quote currency\. Change$/);
   assertPresent(screen.queryByRole("link", { name: "Advanced research" }), "the Research app stays linked as Advanced research");
 
   fireEvent.click(screen.getByRole("tab", { name: "Stress" }));

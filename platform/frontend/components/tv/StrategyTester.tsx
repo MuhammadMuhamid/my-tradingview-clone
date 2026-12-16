@@ -8,9 +8,10 @@ import { TradeList } from "@/components/TradeList";
 import { Separator, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Backtest, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
-import type { StrategyProperties } from "./StrategySettingsModal";
+import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
 import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
-import { legacyBinanceSpotTicker } from "@/lib/instrument";
+import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
+import { marketRefusal } from "@/lib/researchMarkets";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 
 function isoDaysAgo(days: number): string {
@@ -101,9 +102,18 @@ export function StrategyTester({
    * with the reason on the button, and the timeframe is left to the user.
    */
   const backtestTimeframe = storedIntervalFor(timeframe);
-  const backtestSymbol = legacyBinanceSpotTicker(symbol);
+  /*
+   * UX-04: a Binance Spot pair goes as its store ticker; any other market the
+   * engine runs (crypto spot, U.S. stocks/ETFs, OANDA FX and metals —
+   * RESBT-01/02) goes as its canonical id, as the Research form sends it. The
+   * Tester said "Binance Spot only" long after the engine stopped being.
+   */
+  const legacyTicker = legacyBinanceSpotTicker(symbol);
+  const marketRefused = legacyTicker === null ? marketRefusal(symbol) : null;
+  const backtestSymbol = legacyTicker
+    ?? (marketRefused === null && canonicalDisplayParts(symbol) ? symbol : null);
   const backtestNotice = backtestSymbol === null
-    ? "This installed strategy engine is Binance Spot only; chart studies remain available for this instrument."
+    ? `${marketRefused ?? "The backtester cannot address this instrument."} Chart studies remain available.`
     : nativeOnlyNotice(timeframe, "the backtester");
 
   const launch = async (startDate = start, endDate = end) => {
@@ -129,7 +139,10 @@ export function StrategyTester({
             : 0,
         },
         initialCapital: properties.initialCapital,
-        commissionPct: properties.commissionPct,
+        // The default commission is Binance's; another venue is charged its
+        // own default by the server unless the reader set a figure (review F4).
+        ...(legacyTicker !== null || properties.commissionPct !== DEFAULT_PROPERTIES.commissionPct
+          ? { commissionPct: properties.commissionPct } : {}),
         slippageTicks: properties.slippageTicks,
       });
       setRun(bt);
