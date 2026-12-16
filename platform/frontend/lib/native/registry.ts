@@ -213,7 +213,7 @@ export interface FillDef {
 
 export type NativeCategory =
   | "moving-average" | "trend" | "momentum" | "volatility" | "volume"
-  | "levels" | "statistics";
+  | "levels" | "statistics" | "cycles";
 
 export interface NativeComputeInput {
   candles: readonly Candle[];

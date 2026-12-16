@@ -35,6 +35,7 @@ import { PROFILE_STUDIES } from "./profile";
 import { SESSIONS_STUDIES } from "./batches/sessionsStudies";
 import { STRUCTURE_BATCH_STUDIES } from "./batches/structureBatchStudies";
 import { TA06_STUDIES } from "./batches/ta06Studies";
+import { TA07_STUDIES } from "./batches/ta07Studies";
 
 /** Every native study this build ships. */
 /**
@@ -60,6 +61,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...STRUCTURE_BATCH_STUDIES,
   // TA-06: the remaining OHLCV-computable TradingView built-ins.
   ...TA06_STUDIES,
+  // TA-07: reused, permissively licensed implementations checked against TA-Lib.
+  ...TA07_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));
@@ -85,6 +88,7 @@ export const CATEGORY_LABELS: Record<NativeCategory, string> = {
   volume: "Volume & flow",
   levels: "Levels & structure",
   statistics: "Statistics",
+  cycles: "Cycles",
 };
 
 /** Categories that actually contain something, in display order. */
@@ -92,7 +96,7 @@ export function populatedCategories(
   studies: readonly NativeStudyDef[] = NATIVE_STUDIES
 ): NativeCategory[] {
   const order: NativeCategory[] = [
-    "moving-average", "trend", "momentum", "volatility", "volume", "levels", "statistics",
+    "moving-average", "trend", "momentum", "volatility", "volume", "levels", "statistics", "cycles",
   ];
   return order.filter((category) => studies.some((s) => s.category === category));
 }

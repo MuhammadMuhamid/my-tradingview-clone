@@ -1320,5 +1320,178 @@
     "category": "moving-average",
     "overlay": true,
     "description": "The rolling median of price, its EMA, and ATR bands around it."
+  },
+  {
+    "id": "t3",
+    "name": "T3 Moving Average",
+    "aliases": [
+      "T3",
+      "Tillson T3",
+      "T3 MA"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Tillson's smooth, low-lag average: six chained EMAs blended by a volume factor."
+  },
+  {
+    "id": "trima",
+    "name": "Triangular Moving Average",
+    "aliases": [
+      "TRIMA",
+      "TMA",
+      "triangular MA"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "An average of an average: weights rise to the middle of the window and fall again."
+  },
+  {
+    "id": "zlema",
+    "name": "Zero Lag EMA",
+    "aliases": [
+      "ZLEMA",
+      "ZLMA",
+      "zero lag exponential moving average"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "An EMA of price plus its own momentum, which removes most of the EMA's lag in a trend."
+  },
+  {
+    "id": "vidya",
+    "name": "Variable Index Dynamic Average",
+    "aliases": [
+      "VIDYA",
+      "Chande VIDYA",
+      "variable index dynamic average"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Chande's adaptive EMA: it speeds up in a directional move and nearly stops sideways."
+  },
+  {
+    "id": "frama",
+    "name": "Fractal Adaptive Moving Average",
+    "aliases": [
+      "FRAMA",
+      "Ehlers FRAMA",
+      "fractal adaptive"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' average on HL2 that follows price closely in trends and flattens in ranges."
+  },
+  {
+    "id": "mama",
+    "name": "MESA Adaptive Moving Average",
+    "aliases": [
+      "MAMA",
+      "FAMA",
+      "MESA",
+      "MESA adaptive"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' MAMA and its slower follower FAMA; the speed adapts to the measured cycle phase."
+  },
+  {
+    "id": "super_smoother",
+    "name": "Ehlers Super Smoother",
+    "aliases": [
+      "SSF",
+      "super smoother filter",
+      "Ehlers smoother"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' two-pole filter: very smooth, with less lag than an average of the same length."
+  },
+  {
+    "id": "ht_trendline",
+    "name": "Hilbert Instantaneous Trendline",
+    "aliases": [
+      "HT_TRENDLINE",
+      "instantaneous trendline",
+      "Ehlers trendline",
+      "HT trendline"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' trendline: an average over the dominant cycle the Hilbert transform measures."
+  },
+  {
+    "id": "accbands",
+    "name": "Acceleration Bands",
+    "aliases": [
+      "ACCBANDS",
+      "Headley acceleration bands",
+      "acceleration band"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "Headley's bands: averages of high and low widened by each bar's relative range."
+  },
+  {
+    "id": "ht_dcperiod",
+    "name": "Hilbert Dominant Cycle Period",
+    "aliases": [
+      "HT_DCPERIOD",
+      "dominant cycle",
+      "cycle period",
+      "HT period"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "The length, in bars, of the cycle the Hilbert transform finds in price (6 to 50)."
+  },
+  {
+    "id": "ht_dcphase",
+    "name": "Hilbert Dominant Cycle Phase",
+    "aliases": [
+      "HT_DCPHASE",
+      "cycle phase",
+      "HT phase"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Where price is within its dominant cycle, in degrees (−45 to 315)."
+  },
+  {
+    "id": "ht_phasor",
+    "name": "Hilbert Phasor Components",
+    "aliases": [
+      "HT_PHASOR",
+      "inphase quadrature",
+      "phasor"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "The in-phase and quadrature parts of detrended price, the raw output of the Hilbert transform."
+  },
+  {
+    "id": "ht_sine",
+    "name": "Hilbert Sine Wave",
+    "aliases": [
+      "HT_SINE",
+      "Ehlers sine wave",
+      "sinewave",
+      "sine wave"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Sine of the cycle phase and a 45° lead; crossings mark cycle turns in a ranging market."
+  },
+  {
+    "id": "ht_trendmode",
+    "name": "Hilbert Trend vs Cycle Mode",
+    "aliases": [
+      "HT_TRENDMODE",
+      "trend mode",
+      "cycle mode",
+      "trend vs cycle"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "1 while the Hilbert transform judges price to be trending, 0 while it is cycling."
   }
 ]

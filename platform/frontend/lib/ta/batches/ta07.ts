@@ -1,0 +1,546 @@
+/* ────────────────────────────────────────────────────────────────────────────
+ * TA-07 BATCH: indicators added by REUSE of published, permissively licensed
+ * implementations, each checked against an independent library's output.
+ *
+ * Arrays in, arrays out, NaN for na. The only import is `../core`, so this
+ * file can be mirrored into `backend/src/ta/batches/` if an alert ever needs
+ * one of these. Nothing reads them on the server today.
+ *
+ * ── Where the maths comes from (licences and attribution) ──────────────────
+ *
+ * Ported, with their licence notices kept here as MIT requires:
+ *
+ *   pandas-ta-classic — MIT. Copyright (c) 2021+ pandas-ta contributors,
+ *     Copyright (c) 2024+ pandas-ta-classic contributors
+ *     (github.com/xgboosted/pandas-ta-classic). The Hilbert-transform kernel
+ *     (`cycles/_hilbert.py`), MAMA (`overlap/mama.py`) and FRAMA
+ *     (`overlap/frama.py`) are line-for-line ports of its TA-Lib-compatible
+ *     loops; other studies follow its published formulas.
+ *
+ *   Permission is hereby granted, free of charge, to any person obtaining a
+ *   copy of this software and associated documentation files (the
+ *   "Software"), to deal in the Software without restriction, including
+ *   without limitation the rights to use, copy, modify, merge, publish,
+ *   distribute, sublicense, and/or sell copies of the Software, and to permit
+ *   persons to whom the Software is furnished to do so, subject to the
+ *   following conditions: The above copyright notice and this permission
+ *   notice shall be included in all copies or substantial portions of the
+ *   Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+ *
+ * Simple compositions of `core` primitives (T3, TRIMA, ZLEMA, Acceleration
+ * Bands …) are written from the authors' published definitions; no code was
+ * needed for them beyond what `core` already has.
+ *
+ * ── How it is checked ──────────────────────────────────────────────────────
+ *
+ * `tests/fixtures/ta07/gen_ta07.py` runs TA-Lib (C library, BSD-3-Clause) on
+ * the BTCUSDT 4h fixture and writes vectors; `tests/ta07ReferenceVectors.test.ts`
+ * asserts identical na positions and values to 1e-9 relative (1e-8 for the
+ * Hilbert studies). TA-Lib is NOT a source of this code — it is a separate C
+ * implementation — and pandas-ta-classic's own (talib=False) output is
+ * recorded beside it as a cross-check.
+ *
+ * ── Seeding ────────────────────────────────────────────────────────────────
+ *
+ * Where a study is a recursion, its seed is TA-Lib's, stated on the function.
+ * A study's first value is at TA-Lib's lookback, so the na prefix matches too.
+ * ──────────────────────────────────────────────────────────────────────────── */
+import { ema, highest, lowest, sma } from "../core";
+
+const finiteOrNaN = (v: number): number => (Number.isFinite(v) ? v : NaN);
+
+/** Index of the first finite value, or `n` when there is none. */
+function firstFinite(src: readonly number[]): number {
+  for (let i = 0; i < src.length; i++) if (Number.isFinite(src[i]!)) return i;
+  return src.length;
+}
+
+// ── moving averages ─────────────────────────────────────────────────────────
+
+/**
+ * Tillson T3: the generalised DEMA `GD(x) = EMA(x)·(1+v) − EMA(EMA(x))·v`
+ * applied three times, written as the usual six-EMA expansion. Each EMA is
+ * `core.ema`, seeded by the SMA of its first window, so the first value is at
+ * bar 6·(len − 1), as TA-Lib's.
+ */
+export function t3(src: number[], len = 5, vfactor = 0.7): number[] {
+  const e1 = ema(src, len);
+  const e2 = ema(e1, len);
+  const e3 = ema(e2, len);
+  const e4 = ema(e3, len);
+  const e5 = ema(e4, len);
+  const e6 = ema(e5, len);
+  const v = vfactor;
+  const c1 = -v * v * v;
+  const c2 = 3 * v * v + 3 * v * v * v;
+  const c3 = -6 * v * v - 3 * v - 3 * v * v * v;
+  const c4 = 1 + 3 * v + v * v * v + 3 * v * v;
+  return e6.map((x, i) => c1 * x + c2 * e5[i]! + c3 * e4[i]! + c4 * e3[i]!);
+}
+
+/**
+ * Triangular moving average: an SMA of an SMA whose lengths add to `len + 1`,
+ * so the weights rise linearly to the middle of the window and fall again.
+ * Odd n: SMA((n+1)/2) twice. Even n: SMA(n/2) then SMA(n/2 + 1).
+ */
+export function trima(src: number[], len = 20): number[] {
+  const a = len % 2 === 1 ? (len + 1) / 2 : len / 2;
+  const b = len % 2 === 1 ? (len + 1) / 2 : len / 2 + 1;
+  return sma(sma(src, a), b);
+}
+
+/**
+ * Zero-lag EMA (Ehlers & Way): an EMA of `2·src − src[lag]`, lag ⌊(n−1)/2⌋,
+ * which removes the EMA's lag on a straight-line trend.
+ */
+export function zlema(src: number[], len = 20): number[] {
+  const lag = Math.floor((len - 1) / 2);
+  const de = src.map((v, i) => (i >= lag ? 2 * v - src[i - lag]! : NaN));
+  return ema(de, len);
+}
+
+/**
+ * Chande's Variable Index Dynamic Average: an EMA whose smoothing constant is
+ * scaled by |CMO| over `cmoLen` bars, so it speeds up in a directional move
+ * and nearly stops in a sideways one.
+ *
+ * TA-Lib's seeding: the recursion starts from the first price, using the CMO
+ * of however many changes exist until `cmoLen` do; values are reported from
+ * bar `cmoLen`. A missing price emits na and leaves the average where it was.
+ */
+export function vidya(src: number[], len = 20, cmoLen = 9): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  const start = firstFinite(src);
+  if (start >= n) return out;
+  const alpha = 2 / (len + 1);
+  let prev = src[start]!;
+  for (let i = start + 1; i < n; i++) {
+    const v = src[i]!;
+    if (!Number.isFinite(v)) continue;
+    let up = 0;
+    let dn = 0;
+    for (let k = Math.max(start + 1, i - cmoLen + 1); k <= i; k++) {
+      const d = src[k]! - src[k - 1]!;
+      if (d > 0) up += d; else if (d < 0) dn -= d;
+    }
+    const k = up + dn !== 0 ? Math.abs((up - dn) / (up + dn)) : 0;
+    prev = alpha * k * v + (1 - alpha * k) * prev;
+    if (i - start >= cmoLen) out[i] = prev;
+  }
+  return out;
+}
+
+/**
+ * Ehlers' Fractal Adaptive Moving Average on hl2. The fractal dimension of the
+ * window comes from the high-low range of each half and of the whole:
+ * alpha = exp(−4.6·log2((R1 + R2)/R)), between 0.01 and 1. A window in which
+ * either half has no range, or the halves do not overlap enough to give a
+ * dimension above 1, follows the price (alpha 1), as TA-Lib's FRAMA does.
+ * Seeded with the price at bar `len − 1`; first value at bar `len`. `len` is
+ * rounded down to an even number.
+ *
+ * Port of pandas-ta-classic `_frama_loop` (MIT).
+ */
+export function frama(high: number[], low: number[], len = 16): number[] {
+  const n = high.length;
+  const out = new Array<number>(n).fill(NaN);
+  const full = Math.max(2, len - (len % 2));
+  const half = full / 2;
+  const price = high.map((h, i) => (h + low[i]!) / 2);
+  const high1 = highest(high, half);
+  const low1 = lowest(low, half);
+  if (n <= full) return out;
+  const expScale = -4.6 / Math.LN2;
+  let previous = price[full - 1]!;
+  for (let i = full; i < n; i++) {
+    const h1 = high1[i]!;
+    const l1 = low1[i]!;
+    const h2 = high1[i - half]!;
+    const l2 = low1[i - half]!;
+    const p = price[i]!;
+    if ([h1, l1, h2, l2, p].some((x) => !Number.isFinite(x))) continue;
+    const r1 = h1 - l1;
+    const r2 = h2 - l2;
+    const r = Math.max(h1, h2) - Math.min(l1, l2);
+    if (r1 > 0 && r2 > 0 && r1 + r2 > r) {
+      const alpha = Math.exp(expScale * Math.log((r1 + r2) / r));
+      previous = (1 - alpha) * previous + alpha * p;
+    } else {
+      previous = p;
+    }
+    out[i] = finiteOrNaN(previous);
+  }
+  return out;
+}
+
+/**
+ * Ehlers' two-pole Super Smoother, in his published form and TA-Lib's
+ * constants: a = exp(−1.414·3.14159/n), b = 2a·cos(1.414·180°/n), input the
+ * average of this and the previous price. The first three bars are the price
+ * itself ("if CurrentBar < 3"), and values are reported from bar
+ * max(n − 1, 3), as TA-Lib's SSF.
+ */
+export function superSmoother(src: number[], len = 10): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  const start = firstFinite(src);
+  if (start >= n) return out;
+  const a = Math.exp((-1.414 * 3.14159) / len);
+  const c2 = 2 * a * Math.cos((1.414 * Math.PI) / len);
+  const c3 = -a * a;
+  const c1 = 1 - c2 - c3;
+  const report = start + Math.max(len - 1, 3);
+  let s1 = NaN; // previous output
+  let s2 = NaN; // the one before
+  let prevIn = NaN;
+  let k = 0; // bars of state so far
+  for (let i = start; i < n; i++) {
+    const v = src[i]!;
+    if (!Number.isFinite(v)) continue;
+    const s = k < 3 ? v : c1 * (v + prevIn) / 2 + c2 * s1 + c3 * s2;
+    s2 = s1;
+    s1 = s;
+    prevIn = v;
+    k++;
+    if (i >= report) out[i] = finiteOrNaN(s);
+  }
+  return out;
+}
+
+// ── bands ───────────────────────────────────────────────────────────────────
+
+/**
+ * Price Headley's Acceleration Bands: SMAs of the high and low pushed out by
+ * `factor` times the bar's relative range, (high − low)/(high + low), around
+ * the SMA of the close. TA-Lib's ACCBANDS is factor 4.
+ */
+export function accelerationBands(
+  high: number[], low: number[], close: number[], len = 20, factor = 4
+): { upper: number[]; middle: number[]; lower: number[] } {
+  const ratio = high.map((h, i) => {
+    const l = low[i]!;
+    return h + l === 0 ? NaN : (factor * (h - l)) / (h + l);
+  });
+  const up = high.map((h, i) => h * (1 + ratio[i]!));
+  const dn = low.map((l, i) => l * (1 - ratio[i]!));
+  return { upper: sma(up, len), middle: sma(close, len), lower: sma(dn, len) };
+}
+
+// ── Ehlers' Hilbert transform (TA-Lib's HT_* family) ────────────────────────
+
+export interface HilbertResult {
+  period: number[];
+  phase: number[];
+  inphase: number[];
+  quadrature: number[];
+  sine: number[];
+  leadsine: number[];
+  trendmode: number[];
+  trendline: number[];
+}
+
+/**
+ * TA-Lib's lookbacks: HT_DCPERIOD and HT_PHASOR start their recursion at bar
+ * 12 and report from bar 32; HT_DCPHASE, HT_SINE, HT_TRENDMODE and
+ * HT_TRENDLINE start at bar 37 and report from bar 63. The start changes the
+ * values (it is where the recursion's state begins), so it is a parameter.
+ */
+export const HT_SHORT = { start: 12, lookback: 32 } as const;
+export const HT_LONG = { start: 37, lookback: 63 } as const;
+
+/**
+ * Ehlers' Hilbert-transform cycle measurement, every output at once.
+ *
+ * Port of pandas-ta-classic `_hilbert_transform_loop` (MIT), which reproduces
+ * TA-Lib's algorithm: WMA(4) smoothing, the 4-tap FIR Hilbert transform, the
+ * homodyne discriminator with its period clamps, the DC phase by DFT over the
+ * rounded period, and TA-Lib's four-step trend-mode rule. Bars before the
+ * first finite price, and inside the lookback, are na. A missing price makes
+ * every output na on that bar.
+ */
+export function hilbertTransform(
+  src: number[], opts: { start: number; lookback: number } = HT_SHORT
+): HilbertResult {
+  const total = src.length;
+  const nan = () => new Array<number>(total).fill(NaN);
+  const res: HilbertResult = {
+    period: nan(), phase: nan(), inphase: nan(), quadrature: nan(),
+    sine: nan(), leadsine: nan(), trendmode: nan(), trendline: nan(),
+  };
+  const first = firstFinite(src);
+  const c = src.slice(first);
+  const m = c.length;
+  if (m === 0) return res;
+  const zeros = () => new Float64Array(m);
+  const smoothPrice = zeros();
+  const detrend = zeros();
+  const i1 = zeros();
+  const q1 = zeros();
+  const ji = zeros();
+  const jq = zeros();
+  const i2 = zeros();
+  const q2 = zeros();
+  const re = zeros();
+  const im = zeros();
+  const period = zeros();
+  const smoothPeriod = new Float64Array(m).fill(NaN);
+  const itTrend = zeros();
+  const cum = new Float64Array(m + 1);
+  for (let k = 0; k < m; k++) cum[k + 1] = cum[k]! + c[k]!;
+  const htStart = opts.start;
+  const report = opts.lookback;
+  const fir = (x: Float64Array, i: number) =>
+    0.0962 * x[i]! + 0.5769 * x[i - 2]! - 0.5769 * x[i - 4]! - 0.0962 * x[i - 6]!;
+  const deg = 180 / Math.PI;
+
+  let daysInTrend = 0;
+  let prevSine = 0;
+  let prevLeadSine = 0;
+  let prevDcPhase = 0;
+
+  for (let i = 0; i < m; i++) {
+    if (i >= htStart && i >= 3) {
+      smoothPrice[i] = (4 * c[i]! + 3 * c[i - 1]! + 2 * c[i - 2]! + c[i - 3]!) / 10;
+    }
+    if (i < htStart) {
+      period[i] = 0;
+      smoothPeriod[i] = 0;
+      continue;
+    }
+    const adj = 0.075 * period[i - 1]! + 0.54;
+    detrend[i] = fir(smoothPrice, i) * adj;
+    q1[i] = fir(detrend, i) * adj;
+    i1[i] = detrend[i - 3]!;
+    ji[i] = fir(i1, i) * adj;
+    jq[i] = fir(q1, i) * adj;
+    i2[i] = i1[i]! - jq[i]!;
+    q2[i] = q1[i]! + ji[i]!;
+    i2[i] = 0.2 * i2[i]! + 0.8 * i2[i - 1]!;
+    q2[i] = 0.2 * q2[i]! + 0.8 * q2[i - 1]!;
+    re[i] = i2[i]! * i2[i - 1]! + q2[i]! * q2[i - 1]!;
+    im[i] = i2[i]! * q2[i - 1]! - q2[i]! * i2[i - 1]!;
+    re[i] = 0.2 * re[i]! + 0.8 * re[i - 1]!;
+    im[i] = 0.2 * im[i]! + 0.8 * im[i - 1]!;
+    let p = im[i]! !== 0 && re[i]! !== 0 ? 360 / (Math.atan(im[i]! / re[i]!) * deg) : period[i - 1]!;
+    p = Math.min(p, 1.5 * period[i - 1]!);
+    p = Math.max(p, 0.67 * period[i - 1]!);
+    p = Math.max(p, 6);
+    p = Math.min(p, 50);
+    period[i] = 0.2 * p + 0.8 * period[i - 1]!;
+    smoothPeriod[i] = 0.33 * period[i]! + 0.67 * smoothPeriod[i - 1]!;
+
+    const sp = smoothPeriod[i]!;
+    if (!Number.isFinite(sp)) continue;
+    const dcPeriodInt = Math.max(Math.trunc(sp + 0.5), 1);
+    let realPart = 0;
+    let imagPart = 0;
+    for (let j = 0; j < dcPeriodInt; j++) {
+      if (i - j < 0) continue;
+      const angle = (2 * Math.PI * j) / dcPeriodInt;
+      realPart += Math.sin(angle) * smoothPrice[i - j]!;
+      imagPart += Math.cos(angle) * smoothPrice[i - j]!;
+    }
+    let dcPhase: number;
+    if (Math.abs(imagPart) > 0) {
+      dcPhase = Math.atan(realPart / imagPart) * deg;
+    } else {
+      dcPhase = prevDcPhase;
+      if (realPart < 0) dcPhase -= 90;
+      else if (realPart > 0) dcPhase += 90;
+    }
+    dcPhase += 90;
+    if (sp > 0) dcPhase += 360 / sp;
+    if (imagPart < 0) dcPhase += 180;
+    if (dcPhase > 315) dcPhase -= 360;
+
+    const sine = Math.sin(dcPhase / deg);
+    const leadSine = Math.sin((dcPhase + 45) / deg);
+
+    const startIdx = Math.max(i - dcPeriodInt + 1, 0);
+    itTrend[i] = (cum[i + 1]! - cum[startIdx]!) / dcPeriodInt;
+    const trendline = (4 * itTrend[i]! + 3 * itTrend[i - 1]!
+      + 2 * (i >= 2 ? itTrend[i - 2]! : itTrend[0]!)
+      + (i >= 3 ? itTrend[i - 3]! : itTrend[0]!)) / 10;
+
+    let trend = 1;
+    if ((sine > leadSine && prevSine <= prevLeadSine) || (sine < leadSine && prevSine >= prevLeadSine)) {
+      daysInTrend = 0;
+      trend = 0;
+    }
+    daysInTrend++;
+    if (daysInTrend < 0.5 * sp) trend = 0;
+    const phaseDiff = dcPhase - prevDcPhase;
+    if (sp !== 0 && phaseDiff > (0.67 * 360) / sp && phaseDiff < (1.5 * 360) / sp) trend = 0;
+    if (trendline !== 0 && Math.abs((smoothPrice[i]! - trendline) / trendline) >= 0.015) trend = 1;
+
+    prevSine = sine;
+    prevLeadSine = leadSine;
+    prevDcPhase = dcPhase;
+
+    if (i < report) continue;
+    const at = first + i;
+    if (!Number.isFinite(src[at]!)) continue;
+    res.period[at] = finiteOrNaN(sp);
+    res.phase[at] = finiteOrNaN(dcPhase);
+    res.inphase[at] = finiteOrNaN(i1[i]!);
+    res.quadrature[at] = finiteOrNaN(q1[i]!);
+    res.sine[at] = finiteOrNaN(sine);
+    res.leadsine[at] = finiteOrNaN(leadSine);
+    res.trendmode[at] = trend;
+    res.trendline[at] = finiteOrNaN(trendline);
+  }
+  return res;
+}
+
+/**
+ * Ehlers' MESA Adaptive Moving Average and its Following average (FAMA).
+ *
+ * The rate of change of the Hilbert-transform phase sets alpha between
+ * `slowLimit` and `fastLimit`; FAMA follows MAMA at half that alpha. Port of
+ * pandas-ta-classic `_mama_loop` (MIT), which reproduces TA-Lib's MAMA
+ * exactly, including its even/odd-bar Hilbert delay lines. Starts at the first
+ * price with MAMA = FAMA = 0, reports from bar 32 (TA-Lib's lookback).
+ */
+export function mesaAdaptiveMa(
+  src: number[], fastLimit = 0.5, slowLimit = 0.05
+): { mama: number[]; fama: number[] } {
+  const total = src.length;
+  const mamaOut = new Array<number>(total).fill(NaN);
+  const famaOut = new Array<number>(total).fill(NaN);
+  const first = firstFinite(src);
+  const c = src.slice(first);
+  const m = c.length;
+  if (m < 4 || c.some((v) => !Number.isFinite(v))) {
+    // The delay lines cannot carry a gap; a series with one is not drawn.
+    return { mama: mamaOut, fama: famaOut };
+  }
+  const A = 0.0962;
+  const B = 0.5769;
+  const rad2deg = 180 / Math.PI;
+  /** One of the four Hilbert FIR delay lines, kept per bar parity as TA-Lib does. */
+  class Line {
+    odd = [0, 0, 0];
+    even = [0, 0, 0];
+    prevOdd = 0;
+    prevEven = 0;
+    prevInOdd = 0;
+    prevInEven = 0;
+    step(x: number, idx: number, even: boolean, adj: number): number {
+      const ht = A * x;
+      let out: number;
+      if (even) {
+        out = -this.even[idx]!;
+        this.even[idx] = ht;
+        out += ht - this.prevEven;
+        this.prevEven = B * this.prevInEven;
+        out += this.prevEven;
+        this.prevInEven = x;
+      } else {
+        out = -this.odd[idx]!;
+        this.odd[idx] = ht;
+        out += ht - this.prevOdd;
+        this.prevOdd = B * this.prevInOdd;
+        out += this.prevOdd;
+        this.prevInOdd = x;
+      }
+      return out * adj;
+    }
+  }
+  const det = new Line();
+  const q1Line = new Line();
+  const jiLine = new Line();
+  const jqLine = new Line();
+
+  let period = 0;
+  let prevI2 = 0;
+  let prevQ2 = 0;
+  let re = 0;
+  let im = 0;
+  let mama = 0;
+  let fama = 0;
+  let prevPhase = 0;
+  let hilbertIdx = 0;
+  let i1OddPrev2 = 0;
+  let i1OddPrev3 = 0;
+  let i1EvenPrev2 = 0;
+  let i1EvenPrev3 = 0;
+  const lookback = 32;
+
+  let trailingIdx = 0;
+  let wmaSub = c[0]! + c[1]! + c[2]!;
+  let wmaSum = c[0]! * 1 + c[1]! * 2 + c[2]! * 3;
+  let trailingValue = 0;
+  let smoothed = 0;
+  for (let idx = 3; idx < 12; idx++) {
+    if (idx >= m) return { mama: mamaOut, fama: famaOut };
+    const price = c[idx]!;
+    wmaSub += price;
+    wmaSub -= trailingValue;
+    wmaSum += price * 4;
+    trailingValue = c[trailingIdx++]!;
+    smoothed = wmaSum * 0.1;
+    wmaSum -= wmaSub;
+  }
+
+  for (let today = 12; today < m; today++) {
+    const adj = 0.075 * period + 0.54;
+    const value = c[today]!;
+    wmaSub += value;
+    wmaSub -= trailingValue;
+    wmaSum += value * 4;
+    trailingValue = c[trailingIdx++]!;
+    smoothed = wmaSum * 0.1;
+    wmaSum -= wmaSub;
+
+    const even = today % 2 === 0;
+    const detrender = det.step(smoothed, hilbertIdx, even, adj);
+    const q1 = q1Line.step(detrender, hilbertIdx, even, adj);
+    const i1Prev3 = even ? i1EvenPrev3 : i1OddPrev3;
+    const jI = jiLine.step(i1Prev3, hilbertIdx, even, adj);
+    const jQ = jqLine.step(q1, hilbertIdx, even, adj);
+    if (even) {
+      hilbertIdx++;
+      if (hilbertIdx === 3) hilbertIdx = 0;
+    }
+    const q2 = 0.2 * (q1 + jI) + 0.8 * prevQ2;
+    const i2 = 0.2 * (i1Prev3 - jQ) + 0.8 * prevI2;
+    if (even) {
+      i1OddPrev3 = i1OddPrev2;
+      i1OddPrev2 = detrender;
+    } else {
+      i1EvenPrev3 = i1EvenPrev2;
+      i1EvenPrev2 = detrender;
+    }
+    const phase = i1Prev3 !== 0 ? Math.atan(q1 / i1Prev3) * rad2deg : 0;
+
+    let deltaPhase = prevPhase - phase;
+    prevPhase = phase;
+    deltaPhase = Math.max(deltaPhase, 1);
+    let alpha: number;
+    if (deltaPhase > 1) {
+      alpha = Math.max(fastLimit / deltaPhase, slowLimit);
+    } else {
+      alpha = fastLimit;
+    }
+    mama = alpha * value + (1 - alpha) * mama;
+    fama = 0.5 * alpha * mama + (1 - 0.5 * alpha) * fama;
+    if (today >= lookback) {
+      mamaOut[first + today] = finiteOrNaN(mama);
+      famaOut[first + today] = finiteOrNaN(fama);
+    }
+
+    re = 0.2 * (i2 * prevI2 + q2 * prevQ2) + 0.8 * re;
+    im = 0.2 * (i2 * prevQ2 - q2 * prevI2) + 0.8 * im;
+    prevQ2 = q2;
+    prevI2 = i2;
+    const prevPeriod = period;
+    if (im !== 0 && re !== 0) period = 360 / (Math.atan(im / re) * rad2deg);
+    period = Math.min(period, 1.5 * prevPeriod);
+    period = Math.max(period, 0.67 * prevPeriod);
+    if (period < 6) period = 6;
+    else if (period > 50) period = 50;
+    period = 0.2 * period + 0.8 * prevPeriod;
+  }
+  return { mama: mamaOut, fama: famaOut };
+}
