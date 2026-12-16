@@ -61,6 +61,16 @@ export function marketNote(symbol: string): string | null {
   return null;
 }
 
+/**
+ * Review L2: the currency a run's capital and order size are in, when it is
+ * not a dollar (USD, USDT, USDC): OANDA USD/JPY → "JPY". Null otherwise, and
+ * for a Binance ticker.
+ */
+export function amountCurrency(symbol: string): string | null {
+  const quote = canonicalDisplayParts(symbol)?.quote ?? null;
+  return quote && !["USD", "USDT", "USDC"].includes(quote) ? quote : null;
+}
+
 /** The venue's default taker fee, when the backend has one on file. */
 export function venueFee(symbol: string, markets: Pick<ResearchMarkets, "fees"> | null): VenueFeeDefault | null {
   return markets?.fees[marketVenue(symbol)] ?? null;

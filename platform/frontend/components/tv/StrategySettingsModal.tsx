@@ -39,9 +39,11 @@ export const DEFAULT_PROPERTIES: StrategyProperties = {
  * Defaults reset, Cancel/Ok. Edits are local until Ok, exactly like TV.
  */
 export function StrategySettingsModal({
-  open, onClose, strategyName, strategyKey, params, properties, onApply,
+  open, onClose, strategyName, strategyKey, params, properties, onApply, currency = "USDT",
 }: {
   open: boolean;
+  /** Review L2: the chart market's quote currency, which capital and cash order size are in. */
+  currency?: string;
   onClose: () => void;
   strategyName: string;
   strategyKey: string;
@@ -148,7 +150,7 @@ export function StrategySettingsModal({
       ) : (
         <div className="grid grid-cols-2 gap-4">
           <label className="flex flex-col gap-1">
-            <span className="text-xs text-ink-muted">Initial capital (USDT)</span>
+            <span className="text-xs text-ink-muted">Initial capital ({currency})</span>
             <input type="number" value={props.initialCapital}
               onChange={(e) => setProps({ ...props, initialCapital: num(e.target.value) })}
               className={FIELD} />
@@ -163,7 +165,7 @@ export function StrategySettingsModal({
                 onChange={(e) => setProps({ ...props, qtyType: e.target.value as "cash" | "percent_of_equity" })}
                 className={FIELD}>
                 <option value="percent_of_equity">% of equity</option>
-                <option value="cash">USDT cash</option>
+                <option value="cash">{currency} cash</option>
               </select>
             </div>
           </label>

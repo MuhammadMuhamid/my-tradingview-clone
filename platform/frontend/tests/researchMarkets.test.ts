@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chargedFee, marketLabel, marketNote, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
+import { amountCurrency, chargedFee, marketLabel, marketNote, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
 import { drawdownText, runFailure, runSettings, runSymbolLabel } from "../lib/backtestFigures";
 import { researchAssumptions } from "../lib/workstation";
 import type { Backtest } from "../lib/types";
@@ -114,4 +114,32 @@ test("a run page names its market as a ticker and venue, and a zero drawdown is 
   assert.equal(drawdownText(0), "0.00%");
   assert.equal(drawdownText(0.001), "0.00%");
   assert.equal(drawdownText(12.345), "-12.35%");
+});
+
+test("review L2/M2: a yen-quoted run states JPY on its capital and order size; a stock run counts its no-trade bars", () => {
+  assert.equal(amountCurrency("instrument:v1:OANDA:fx_pair:USD:JPY:JPY:cash"), "JPY");
+  assert.equal(amountCurrency("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash"), null);
+  assert.equal(amountCurrency("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), null);
+  assert.equal(amountCurrency(COINBASE), null);
+  assert.equal(amountCurrency("BTCUSDT"), null);
+  const yen = {
+    id: "b", strategyId: 1, symbol: "instrument:v1:OANDA:fx_pair:USD:JPY:JPY:cash", timeframe: "1h", status: "done",
+    startTime: "2026-01-05T00:00:00Z", endTime: "2026-01-30T00:00:00Z", params: { qty_cash: 930 }, initialCapital: 150000,
+    commissionPct: 0, slippageTicks: 0, createdAt: "2026-02-01T00:00:00Z",
+    executionTruth: { sizing: { mode: "fixed_cash", value: 930 } },
+    resultProvenance: { accountCurrency: "JPY", sessionMode: "oanda_fx_week" },
+  } as unknown as Backtest;
+  const y = new Map(runSettings(yen, []).map((r) => [r.label, r]));
+  assert.equal(y.get("Initial capital")?.value, `${(150000).toLocaleString()} JPY`);
+  assert.equal(y.get("Position size")?.value, "930 JPY cash per entry");
+  const stock = {
+    ...yen, symbol: "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", initialCapital: 1000,
+    resultProvenance: { accountCurrency: "USD", sessionMode: "us_equity_regular", adjustmentMode: "split",
+      dataSource: { providerLabel: "Alpaca U.S. Equities", providerSymbol: "AAPL",
+        feeds: [{ noTradeBars: { count: 3, note: "3 1m bars missing while the market was open … taken as no trade." } }, {}] } },
+  } as unknown as Backtest;
+  const s = new Map(runSettings(stock, []).map((r) => [r.label, r]));
+  assert.equal(s.get("Initial capital")?.value, (1000).toLocaleString(), "dollars carry no suffix");
+  assert.equal(s.get("Market hours")?.value, "Regular session only; split-adjusted prices · 3 bars with no trade");
+  assert.match(s.get("Market hours")?.title ?? "", /taken as no trade/);
 });

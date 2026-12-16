@@ -491,7 +491,7 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   const qtyCash = bt.params.qty_cash;
   const sizingText = sizing
     ? sizing.mode === "fixed_cash"
-      ? `${sizing.value.toLocaleString()} cash per entry`
+      ? `${sizing.value.toLocaleString()}${amountWords(prov.accountCurrency)} cash per entry`
       : `${sizing.value}% of equity per entry (compounds)`
     : qtyPct > 0 ? `${qtyPct}% of equity per entry (compounds)`
       : qtyCash !== undefined ? `${Number(qtyCash).toLocaleString()} cash per entry`
@@ -514,7 +514,7 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       label: "Validation split",
       value: `${validationLabel(fraction)}${stated ? "" : " (engine default)"}`,
     },
-    { label: "Initial capital", value: bt.initialCapital.toLocaleString() },
+    { label: "Initial capital", value: `${bt.initialCapital.toLocaleString()}${amountWords(prov.accountCurrency)}` },
     {
       label: "Commission", value: `${bt.commissionPct}% per fill${feeWords}`,
       ...(feeDefault ? { title: `${String(feeDefault.basis)} · ${String(feeDefault.source)}` } : {}),
@@ -575,23 +575,34 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   ];
 }
 
+/** Review L2: " JPY" after an amount when the run's currency is not a dollar (USD, USDT, USDC). */
+function amountWords(currency: unknown): string {
+  return typeof currency === "string" && currency !== "" && !["USD", "USDT", "USDC"].includes(currency) ? ` ${currency}` : "";
+}
+
 /** RESBT-02: hours, prices, spread, currency and units of a stock or FX run. */
 function marketRows(prov: {
   costs?: { spread?: { paid?: unknown; meanHalfSpread?: unknown; note?: unknown } };
-  dataSource?: { feeds?: { closedDays?: { reason?: unknown }[] }[] };
+  dataSource?: { feeds?: { closedDays?: { reason?: unknown }[]; noTradeBars?: { count?: unknown; note?: unknown } }[] };
   accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
 }, noResult: string | null): SettingRow[] {
   if (noResult !== null) return [];
   const rows: SettingRow[] = [];
   const currency = typeof prov.accountCurrency === "string" ? prov.accountCurrency : null;
+  // Review M2: bars missing in short gaps while the market was open, taken as no trade (the chart feed's count).
+  const noTrade = (prov.dataSource?.feeds ?? [])[0]?.noTradeBars;
+  const noTradeCount = typeof noTrade?.count === "number" && noTrade.count > 0 ? noTrade.count : 0;
+  const noTradeWords = noTradeCount ? ` · ${noTradeCount} bar${noTradeCount === 1 ? "" : "s"} with no trade` : "";
+  const noTradeNote = noTradeCount && typeof noTrade?.note === "string" ? noTrade.note : null;
   if (prov.sessionMode === "us_equity_regular") {
-    rows.push({ label: "Market hours", value: `Regular session only; ${prov.adjustmentMode === "split" ? "split-adjusted" : "raw"} prices`,
-      title: "Nights, weekends and exchange holidays are not gaps. Dividends are not added back." });
+    rows.push({ label: "Market hours", value: `Regular session only; ${prov.adjustmentMode === "split" ? "split-adjusted" : "raw"} prices${noTradeWords}`,
+      title: ["Nights, weekends and exchange holidays are not gaps. Dividends are not added back.", noTradeNote].filter(Boolean).join(" ") });
   } else if (prov.sessionMode === "oanda_fx_week") {
     const closed = (prov.dataSource?.feeds ?? []).flatMap((f) => f?.closedDays ?? [])
       .map((d) => d?.reason).filter((r): r is string => typeof r === "string");
-    rows.push({ label: "Market hours", value: `OANDA's FX week (Sun 17:05 – Fri 16:59 New York)${closed.length ? ` · ${closed.length} closed day${closed.length === 1 ? "" : "s"}` : ""}`,
-      ...(closed.length ? { title: closed.join(" ") } : {}) });
+    const title = [...closed, ...(noTradeNote ? [noTradeNote] : [])];
+    rows.push({ label: "Market hours", value: `OANDA's FX week (Sun 17:05 – Fri 16:59 New York)${closed.length ? ` · ${closed.length} closed day${closed.length === 1 ? "" : "s"}` : ""}${noTradeWords}`,
+      ...(title.length ? { title: title.join(" ") } : {}) });
   }
   const spread = prov.costs?.spread;
   if (spread && typeof spread.paid === "number") {
