@@ -147,12 +147,15 @@ function fxOpenSlots(interval: Interval, startMs: number, endMs: number, missing
 
 export function fxHttp(options: { missing?: (t: number) => boolean; noBidAsk?: boolean; reads?: string[];
   /** RESBT-03: the account also lists XAU_USD (a METAL, as OANDA's instrument list reports gold). */
-  metals?: boolean } = {}): OandaHttp {
+  metals?: boolean;
+  /** RESBT-04: serve bars up to this instant instead of `NOW` (a fixture dated after February 2026). */
+  now?: number } = {}): OandaHttp {
+  const until = options.now ?? NOW;
   const http: OandaHttp = {
     candles: async (instrument, interval, startMs, endMs) => {
       options.reads?.push(`mid ${interval}`);
       const metal = isMetal(instrument);
-      return fxOpenSlots(interval, startMs, Math.min(endMs, NOW), options.missing, metal ? metalsOpenAt : undefined)
+      return fxOpenSlots(interval, startMs, Math.min(endMs, until), options.missing, metal ? metalsOpenAt : undefined)
         .map((t): OandaCandle => {
           if (metal) {
             const g = goldMid(t);
@@ -171,7 +174,7 @@ export function fxHttp(options: { missing?: (t: number) => boolean; noBidAsk?: b
     http.bidAsk = async (instrument, interval, startMs, endMs): Promise<BidAskBar[]> => {
       options.reads?.push(`bidask ${interval}`);
       const metal = isMetal(instrument);
-      return fxOpenSlots(interval, startMs, Math.min(endMs, NOW), options.missing, metal ? metalsOpenAt : undefined).map((t) => {
+      return fxOpenSlots(interval, startMs, Math.min(endMs, until), options.missing, metal ? metalsOpenAt : undefined).map((t) => {
         if (metal) {
           const mid = goldMid(t) - 0.4; const half = goldHalf(t);
           return { openTime: t, bidOpen: mid - half, askOpen: mid + half, bidClose: goldMid(t) - half, askClose: goldMid(t) + half };

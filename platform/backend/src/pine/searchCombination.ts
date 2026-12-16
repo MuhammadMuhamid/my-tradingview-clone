@@ -35,7 +35,7 @@ export const PINE_SEARCH_TIME_BUDGET_MS = Number(process.env.PINE_SEARCH_TIME_BU
 export const PINE_SEARCH_BUSY_LIMIT_MS = 30 * 60_000;
 
 export const PINE_ONLY_CANONICAL =
-  "Pine strategy searches run on crypto spot markets off Binance, U.S. stocks and ETFs, and OANDA FX. "
+  "Pine strategy searches run on crypto spot markets off Binance, U.S. stocks and ETFs, and OANDA FX and metals. "
   + "Choose one of those markets.";
 
 interface Parent {
