@@ -7,6 +7,7 @@ import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
 import { fmtNum, fmtPct, signClass } from "@/lib/format";
 import { Separator } from "@/components/ui";
 import { displayTicker } from "@/lib/instrument";
+import { pineMarketNotes } from "@/lib/backtestFigures";
 import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 
 /** What the editor hands the chart when you press "Add to chart". */
@@ -503,6 +504,13 @@ export function PineEditor({
                 <div key={label} className="flex justify-between gap-2">
                   <dt className="text-ink-muted">{label}</dt>
                   <dd className={`tabular ${cls}`}>{value}</dd>
+                </div>
+              ))}
+              {/* RESBT-02: warm-up shortened, bars with no trade, closed days — as the native result page says them. */}
+              {pineMarketNotes(result?.market).map((note) => (
+                <div key={note.label} className="flex justify-between gap-2" data-pine-market-note={note.label}>
+                  <dt className="text-ink-muted">{note.label}</dt>
+                  <dd className="text-warn" title={note.title}>{note.value}</dd>
                 </div>
               ))}
             </dl>

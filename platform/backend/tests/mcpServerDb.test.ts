@@ -171,10 +171,10 @@ test("Trading Scene MCP server", async (t) => {
       assert.ok(JSON.stringify(x.inputSchema).length < 5000, `${x.name} input schema under Codex's 5 kB cap`);
     }
     assert.match(tools.find((x) => x.name === "study_apply")!.description!, /reloaded/);
-    // PINE-MKT: an agent is told where Pine studies compute before it applies one.
+    // PINE-MKT: an agent is told where Pine studies compute before it applies one (RESBT-02: strategies off Binance too).
     for (const name of ["study_apply", "study_search"]) {
       assert.match(tools.find((x) => x.name === name)!.description!,
-        /Pine indicators run on any instrument the chart can show; strategy\(\) scripts run only on Binance Spot pairs/, name);
+        /Pine indicators run on any instrument the chart can show; strategy\(\) scripts run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX/, name);
     }
   });
 

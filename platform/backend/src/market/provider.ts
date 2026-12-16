@@ -159,6 +159,13 @@ export interface MarketDataProviderAdapter {
     closedBarsOnly?: boolean;
     fetch(providerSymbol: string, interval: Interval, startMs: number, endMs: number,
       signal?: AbortSignal): Promise<Candle[]>;
+    /**
+     * RESBT-02: the bid and ask at each bar's open and close, for a provider
+     * whose `fetch` bars are MID prices (OANDA). A backtest charges the spread
+     * from these; absent, no spread is known and none is invented.
+     */
+    bidAsk?(providerSymbol: string, interval: Interval, startMs: number, endMs: number,
+      signal?: AbortSignal): Promise<BidAskBar[]>;
   };
   readonly ticker: {
     availability: Support;
@@ -203,6 +210,9 @@ export interface EquityCorporateAction {
   newSymbol?: string;
 }
 
+/** One closed bar's bid and ask at its open and close (RESBT-02). */
+export interface BidAskBar { openTime: number; bidOpen: number; askOpen: number; bidClose: number; askClose: number }
+
 export interface EquityBarSet {
   bars: Candle[];
   adjustmentMode: EquityAdjustmentMode;
@@ -233,6 +243,8 @@ export interface EquityBarSet {
   sessionFilter?: "not_applied_to_daily_bars";
   /** The provider calendar days the bars were filtered against (regular-session bucket anchors). */
   sessionDays?: readonly MarketCalendarDay[];
+  /** Splits the provider marks incomplete, NOT applied to `bars` (review H2): a reader must refuse prices before them. */
+  incompleteSplits?: readonly EquityCorporateAction[];
 }
 
 export interface EquityMarketData {

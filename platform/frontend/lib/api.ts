@@ -279,6 +279,17 @@ export interface PineRunResult {
   trades?: Trade[];
   metrics?: Backtest["metrics"];
   equityCurve?: { t: number; equity: number; drawdownPct: number }[];
+  /** RESBT-02: a strategy on a canonical market says what it ran on (backend `runStrategyOnCanonical`). */
+  market?: PineStrategyMarket;
+}
+
+/** What a Pine strategy on a stock, FX or non-Binance crypto chart ran on; only the fields the result shows. */
+export interface PineStrategyMarket {
+  prices?: string;
+  accountCurrency?: string;
+  warmupShortened?: { reason?: string };
+  noTradeBars?: { count?: number; note?: string };
+  closedDays?: { reason?: string }[];
 }
 
 export type OptimizerSystem = "current" | "one-year" | "three-year";
@@ -2466,6 +2477,8 @@ export interface ResearchMarket { symbol: string; label: string; venueId: string
 /** RESBT-01: the markets the Backtest and Optimize forms offer, and the default for this server. */
 export interface ResearchMarkets {
   binance: MarketDataReach;
+  /** RESBT-02: per venue, where prices come from and how far back (absent from older servers). */
+  sources?: Record<string, { providerLabel: string; history: string }>;
   suggestions: ResearchMarket[];
   defaultMarket: (ResearchMarket & { reason: string }) | null;
   fees: Record<string, VenueFeeDefault>;

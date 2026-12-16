@@ -16,6 +16,7 @@
 import type { Backtest, BacktestMetrics, Strategy, StrategyParams, Trade } from "./types";
 import { ENGINE_ORDER_SIZE, groupsFor } from "./paramSchema";
 import { marketLabel } from "./researchMarkets";
+import type { PineStrategyMarket } from "./api";
 
 // ── One denominator per row ─────────────────────────────────────────────────
 
@@ -216,7 +217,7 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
       detail,
     };
   }
-  if (/does not fill missing bars|serves only its most recent|Backtests run on crypto spot markets|on Binance \(the BTC filter\)|cannot be read from this server|is not a market this server can find|does not publish bars that build|publishes no price tick|returned no \S+ bars for/.test(detail)) {
+  if (/does not fill missing bars|serves only its most recent|Backtests run on crypto spot markets|on Binance \(the BTC filter\)|cannot be read from this server|is not a market this server can find|does not publish bars that build|publishes no price tick|returned no \S+ bars for|and the market was open then|bid and ask|exchange calendar/.test(detail)) {
     return { headline: detail, action: "Change the market, timeframe or dates as the sentence says, then run again.", detail };
   }
   if (/empty_series|returned no \S+ klines|no \S+ data for/i.test(detail)) {
@@ -282,6 +283,17 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
     action: "Re-running with the same settings will reproduce it; the technical detail is below for a support request.",
     detail,
   };
+}
+
+/** A run's market as a page names it: `BTCUSD · Coinbase`, never the canonical id (UI contract). */
+export function runSymbolLabel(symbol: string): string {
+  return /^instrument:v1:/i.test(symbol) ? marketLabel(symbol) : symbol;
+}
+
+/** Max drawdown as a loss: `-12.34%`, and `0.00%` (not `-0.00%`) when there was none to two places. */
+export function drawdownText(pct: number, format: (n: number) => string = (n) => n.toFixed(2)): string {
+  const text = format(pct);
+  return /^[0.,\s]*$/.test(text) ? `${text}%` : `-${text}%`;
 }
 
 // ── The settings a result was produced under ────────────────────────────────
@@ -447,9 +459,11 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   const strategy = strategyFor(bt, strategies);
   const prov = (bt.resultProvenance ?? {}) as {
     engineVersion?: unknown; providerId?: unknown; feedId?: unknown;
-    costs?: { tickSize?: unknown; fee?: { basis?: unknown; venueId?: unknown; venueDefault?: { takerPct?: unknown; basis?: unknown; source?: unknown } } };
+    costs?: { tickSize?: unknown; fee?: { basis?: unknown; venueId?: unknown; venueDefault?: { takerPct?: unknown; basis?: unknown; source?: unknown } };
+      spread?: { paid?: unknown; meanHalfSpread?: unknown; note?: unknown } };
     dataSource?: { venueLabel?: unknown; providerLabel?: unknown; providerSymbol?: unknown; feed?: unknown;
-      feeds?: { warmupShortened?: { reason?: unknown } }[] };
+      feeds?: { warmupShortened?: { reason?: unknown }; closedDays?: { reason?: unknown }[] }[] };
+    accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
   };
   // RESBT-01: where the bars came from and whose fee was charged, when the run recorded it.
   const source = prov.dataSource && typeof prov.dataSource.providerLabel === "string" ? prov.dataSource : null;
@@ -478,7 +492,7 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   const qtyCash = bt.params.qty_cash;
   const sizingText = sizing
     ? sizing.mode === "fixed_cash"
-      ? `${sizing.value.toLocaleString()} cash per entry`
+      ? `${sizing.value.toLocaleString()}${amountWords(prov.accountCurrency)} cash per entry`
       : `${sizing.value}% of equity per entry (compounds)`
     : qtyPct > 0 ? `${qtyPct}% of equity per entry (compounds)`
       : qtyCash !== undefined ? `${Number(qtyCash).toLocaleString()} cash per entry`
@@ -493,7 +507,7 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       value: strategy ? strategy.name : `Strategy #${bt.strategyId}`,
       title: strategy ? `key ${strategy.key}` : "This strategy is no longer registered",
     },
-    { label: "Symbol", value: /^instrument:v1:/i.test(bt.symbol) ? marketLabel(bt.symbol) : bt.symbol,
+    { label: "Symbol", value: runSymbolLabel(bt.symbol),
       ...(/^instrument:v1:/i.test(bt.symbol) ? { title: bt.symbol } : {}) },
     { label: "Timeframe", value: bt.timeframe },
     { label: "Window requested (UTC)", value: `${utcDay(bt.startTime)} → ${utcDay(bt.endTime)}`, title: `${bt.startTime} → ${bt.endTime}` },
@@ -501,7 +515,7 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       label: "Validation split",
       value: `${validationLabel(fraction)}${stated ? "" : " (engine default)"}`,
     },
-    { label: "Initial capital", value: bt.initialCapital.toLocaleString() },
+    { label: "Initial capital", value: `${bt.initialCapital.toLocaleString()}${amountWords(prov.accountCurrency)}` },
     {
       label: "Commission", value: `${bt.commissionPct}% per fill${feeWords}`,
       ...(feeDefault ? { title: `${String(feeDefault.basis)} · ${String(feeDefault.source)}` } : {}),
@@ -531,6 +545,8 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       ...(source ? { title: [String(source.feed ?? provider ?? ""), shortened].filter(Boolean).join(" · ") }
         : provider || feed ? { title: [provider, feed].filter(Boolean).join(" · ") } : {}),
     },
+    // RESBT-02: what is particular to a stock or FX run, when the run recorded it.
+    ...marketRows(prov, noResult),
     {
       label: "Engine",
       value: noResult ?? engineVersion ?? (bt.engineFingerprint ? "Recorded" : "Not recorded on this run"),
@@ -558,6 +574,70 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
     },
     { label: "Created", value: utcStamp(bt.createdAt) },
   ];
+}
+
+/**
+ * Recheck: what the native result page says about warm-up, bars with no trade
+ * and closed days, for a Pine strategy result on a canonical market (same words).
+ */
+export function pineMarketNotes(market: PineStrategyMarket | undefined): SettingRow[] {
+  if (!market) return [];
+  const rows: SettingRow[] = [];
+  if (typeof market.warmupShortened?.reason === "string") {
+    rows.push({ label: "Warm-up", value: "warm-up shortened", title: market.warmupShortened.reason });
+  }
+  const count = typeof market.noTradeBars?.count === "number" ? market.noTradeBars.count : 0;
+  if (count > 0) {
+    rows.push({ label: "No trade", value: `${count} bar${count === 1 ? "" : "s"} with no trade`,
+      ...(typeof market.noTradeBars?.note === "string" ? { title: market.noTradeBars.note } : {}) });
+  }
+  const closed = (market.closedDays ?? []).map((d) => d?.reason).filter((r): r is string => typeof r === "string");
+  if (closed.length > 0) {
+    rows.push({ label: "Closed days", value: `${closed.length} closed day${closed.length === 1 ? "" : "s"}`, title: closed.join(" ") });
+  }
+  return rows;
+}
+
+/** Review L2: " JPY" after an amount when the run's currency is not a dollar (USD, USDT, USDC). */
+function amountWords(currency: unknown): string {
+  return typeof currency === "string" && currency !== "" && !["USD", "USDT", "USDC"].includes(currency) ? ` ${currency}` : "";
+}
+
+/** RESBT-02: hours, prices, spread, currency and units of a stock or FX run. */
+function marketRows(prov: {
+  costs?: { spread?: { paid?: unknown; meanHalfSpread?: unknown; note?: unknown } };
+  dataSource?: { feeds?: { closedDays?: { reason?: unknown }[]; noTradeBars?: { count?: unknown; note?: unknown } }[] };
+  accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
+}, noResult: string | null): SettingRow[] {
+  if (noResult !== null) return [];
+  const rows: SettingRow[] = [];
+  const currency = typeof prov.accountCurrency === "string" ? prov.accountCurrency : null;
+  // Review M2: bars missing in short gaps while the market was open, taken as no trade (the chart feed's count).
+  const noTrade = (prov.dataSource?.feeds ?? [])[0]?.noTradeBars;
+  const noTradeCount = typeof noTrade?.count === "number" && noTrade.count > 0 ? noTrade.count : 0;
+  const noTradeWords = noTradeCount ? ` · ${noTradeCount} bar${noTradeCount === 1 ? "" : "s"} with no trade` : "";
+  const noTradeNote = noTradeCount && typeof noTrade?.note === "string" ? noTrade.note : null;
+  if (prov.sessionMode === "us_equity_regular") {
+    rows.push({ label: "Market hours", value: `Regular session only; ${prov.adjustmentMode === "split" ? "split-adjusted" : "raw"} prices${noTradeWords}`,
+      title: ["Nights, weekends and exchange holidays are not gaps. Dividends are not added back.", noTradeNote].filter(Boolean).join(" ") });
+  } else if (prov.sessionMode === "oanda_fx_week") {
+    const closed = (prov.dataSource?.feeds ?? []).flatMap((f) => f?.closedDays ?? [])
+      .map((d) => d?.reason).filter((r): r is string => typeof r === "string");
+    const title = [...closed, ...(noTradeNote ? [noTradeNote] : [])];
+    rows.push({ label: "Market hours", value: `OANDA's FX week (Sun 17:05 – Fri 16:59 New York)${closed.length ? ` · ${closed.length} closed day${closed.length === 1 ? "" : "s"}` : ""}${noTradeWords}`,
+      ...(title.length ? { title: title.join(" ") } : {}) });
+  }
+  const spread = prov.costs?.spread;
+  if (spread && typeof spread.paid === "number") {
+    rows.push({ label: "Spread", value: `${spread.paid.toLocaleString(undefined, { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""} paid (half the bid/ask on each fill)`,
+      ...(typeof spread.note === "string" ? { title: spread.note } : {}) });
+  }
+  if (prov.sessionMode === "us_equity_regular" || prov.sessionMode === "oanda_fx_week") {
+    if (currency) rows.push({ label: "Currency", value: `All amounts in ${currency}` });
+    if (typeof prov.sizing?.note === "string") rows.push({ label: "Units", value: prov.sizing.note });
+    rows.push({ label: "Margin", value: "None — cash account, long only, no leverage" });
+  }
+  return rows;
 }
 
 /** The parameters a run used, sorted, as printable pairs. */
@@ -757,7 +837,7 @@ function figureRows(prefix: string, a: BacktestMetrics | null, b: BacktestMetric
   const pct = (n: number | undefined): string => n === undefined ? NOT_RECORDED : `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
   return [
     row("Net profit", pct(a?.netProfitPct), pct(b?.netProfitPct)),
-    row("Max drawdown", a ? `-${a.maxDrawdownPct.toFixed(2)}%` : NOT_RECORDED, b ? `-${b.maxDrawdownPct.toFixed(2)}%` : NOT_RECORDED),
+    row("Max drawdown", a ? drawdownText(a.maxDrawdownPct) : NOT_RECORDED, b ? drawdownText(b.maxDrawdownPct) : NOT_RECORDED),
     row("Trades", fa ? `${fa.count} ${unitOf(fa.basis, fa.count)}` : NOT_RECORDED, fb ? `${fb.count} ${unitOf(fb.basis, fb.count)}` : NOT_RECORDED),
     // A run with no entries has no rate to state; it says so, as the result page does.
     row("Win rate", fa ? (fa.count === 0 ? "no trades" : winRateText(fa)) : NOT_RECORDED,

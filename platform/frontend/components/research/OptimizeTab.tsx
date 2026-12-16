@@ -30,7 +30,7 @@ import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
-import { chargedFee, marketLabel, marketRefusal } from "@/lib/researchMarkets";
+import { chargedFee, marketLabel, marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { canonicalDisplayParts } from "@/lib/instrument";
 
 export const MAX_SETTINGS = 200;
@@ -334,7 +334,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
             </Field>
-            <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+            <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
               <MarketPicker ariaLabel="Market to optimize on" value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
             </Field>
             <Field label="Timeframe">
@@ -349,7 +349,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <TextInput type="date" aria-label="Search to" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
           </div>
-          <MarketDataNotice providerId={preview?.dataSource?.providerId} />
+          <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
           <div>

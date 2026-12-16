@@ -12,7 +12,7 @@ import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type Stra
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
-import { chargedFee, marketRefusal } from "@/lib/researchMarkets";
+import { amountCurrency, chargedFee, marketNote, marketRefusal } from "@/lib/researchMarkets";
 
 const INTERVALS = INTERVAL_VALUES;
 
@@ -142,6 +142,9 @@ export function BacktestForm({
 
   const num = (raw: string): number => (raw.trim() === "" ? Number.NaN : Number(raw));
   const hint = orderSizeHint(params, capital, strategyKey);
+  // Review L2: amounts are in the market's quote currency (OANDA USD/JPY: yen).
+  const currency = amountCurrency(symbol);
+  const currencySuffix = currency ? ` (${currency})` : "";
   const sizingDefault = ENGINE_ORDER_SIZE[strategyKey];
   const equityPct = Number(params.qty_pct_equity ?? sizingDefault?.qty_pct_equity ?? 0);
   const cashSize = Number(params.qty_cash ?? sizingDefault?.qty_cash ?? 1000);
@@ -152,7 +155,7 @@ export function BacktestForm({
       <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"} />
       <div className="space-y-4 p-4">
         {/* RES-01: Binance answers 451 from some regions; say so before the run, not after. */}
-        <MarketDataNotice />
+        <MarketDataNotice symbol={symbol} markets={markets} />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Field label="Strategy">
             {/*
@@ -176,7 +179,7 @@ export function BacktestForm({
                 : strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
             {/* Ticker and venue, as the chart's symbol pill names it — never the canonical id. */}
             <MarketPicker value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
           </Field>
@@ -191,7 +194,7 @@ export function BacktestForm({
           <Field label="End date">
             <TextInput type="date" value={end} max={isoDaysAgo(0)} onChange={(e) => setEnd(e.target.value)} />
           </Field>
-          <Field label="Initial capital">
+          <Field label={`Initial capital${currencySuffix}`}>
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
               data-help="The simulated account balance the run starts with."
               onChange={(e) => setCapital(num(e.target.value))} />
@@ -238,7 +241,7 @@ export function BacktestForm({
               <option value="equity">Percentage of current equity</option>
             </Select>
           </Field>
-          <Field label={byEquity ? "Equity per entry (%)" : "Cash per entry"}
+          <Field label={byEquity ? "Equity per entry (%)" : `Cash per entry${currencySuffix}`}
             help={byEquity ? "Uses the current account equity, including prior gains and losses." : "Fees also need available cash. After losses, entries may become unaffordable and be skipped."}>
             <TextInput type="number" min={0.01} max={byEquity ? 100 : 1e12} step={0.01}
               value={Number.isFinite(byEquity ? equityPct : cashSize) ? (byEquity ? equityPct : cashSize) : ""}

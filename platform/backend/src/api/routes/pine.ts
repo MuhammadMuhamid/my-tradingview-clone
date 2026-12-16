@@ -40,6 +40,10 @@ import {
   canonicalCandleSource, providerResolutionPlan, readCanonicalBars, resolveCanonical,
   type ProviderResolutionPlan, type ResolvedCanonical,
 } from "./marketCatalog";
+import {
+  BacktestMarketError, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick, venueDefaultFee,
+  type ResolvedSpotMarket,
+} from "../../engine/marketSource";
 
 /** Bars of history loaded before the requested start so indicators settle. */
 const WARMUP_BARS = 1500;
@@ -119,6 +123,13 @@ const compilesInFlight = new Map<string, number>();
  * Indicators need no broker and run on every chart.
  */
 export const STRATEGY_BINANCE_SPOT_ONLY = "Strategy tests run on Binance Spot pairs; indicators work on this chart.";
+/*
+ * RESBT-02: that refusal is gone. A strategy on a crypto spot, U.S. stock/ETF
+ * or OANDA FX chart runs through `runStrategyOnCanonical` with the native
+ * engine's market rules (`engine/marketSource.ts`): the venue's tick, fee and
+ * sizing, OANDA's spread, and a missing bar while the market traded refused.
+ * The constant stays exported for older clients' sentence matching.
+ */
 
 /** `instrument:v1:BINANCE:spot:BTC:USDT:…` → `BTCUSDT`, the Binance Spot store's own ticker. */
 export function binanceSpotTicker(canonicalId: string): string | null {
@@ -324,7 +335,8 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       });
     }
     if (canonicalId !== null) {
-      return runOnCanonical(req, reply, registry, { source, canonicalId, plan, startMs, endMs, params: body.params });
+      return runOnCanonical(req, reply, registry, { source, canonicalId, plan, startMs, endMs, params: body.params,
+        broker: body });
     }
 
     /*
@@ -555,7 +567,9 @@ function marketDataFailure(reply: FastifyReply, err: unknown): FastifyReply {
 async function runOnCanonical(
   req: FastifyRequest, reply: FastifyReply, registry: ProviderRegistry,
   run: { source: string; canonicalId: string; plan: ResolutionPlan; startMs: number; endMs: number;
-    params?: Record<string, number | string | boolean> },
+    params?: Record<string, number | string | boolean>;
+    /** The request's strategy settings (capital, costs, order size). */
+    broker?: StrategySettings },
 ): Promise<unknown> {
   const { source, canonicalId, plan, startMs, endMs } = run;
   const stepMs = plan.ms;
@@ -566,7 +580,7 @@ async function runOnCanonical(
     return { ok: false, errors: compiled.errors, meta: compiled.meta };
   }
   if (compiled.meta.kind === "strategy") {
-    return reply.code(422).send({ code: "pine_strategy_binance_spot_only", error: STRATEGY_BINANCE_SPOT_ONLY });
+    return runStrategyOnCanonical(req, reply, registry, compiled.meta, run);
   }
 
   let mapping: ResolvedCanonical | null;
@@ -647,6 +661,154 @@ async function runOnCanonical(
       tickSize: tick.state === "known" && tick.value > 0 ? tick.value : undefined,
       timezone: found.instrument.sessions.kind === "calendar" ? found.instrument.sessions.timezone : "Etc/UTC",
     });
+  } finally {
+    admitted.release();
+  }
+}
+
+interface StrategySettings {
+  initialCapital?: number; commissionPct?: number; slippageTicks?: number; qtyCash?: number; qtyPctEquity?: number;
+}
+
+/**
+ * RESBT-02: a Pine STRATEGY on a canonical chart (crypto spot off Binance,
+ * U.S. stocks/ETFs, OANDA FX), on the same market rules as a native backtest:
+ *
+ *   - bars through `readSpotFeed`: completed bars only (no lookahead), a bar
+ *     missing while the market traded refused, closed nights and weekends not
+ *     gaps; stocks at split-adjusted regular-session prices like a native
+ *     backtest (review H2: raw prices book a split as a crash);
+ *   - the venue's tick (a stock's by price), its default fee unless the
+ *     request states one, whole shares/units where the venue trades whole
+ *     units, and on OANDA every fill pays half the bid/ask spread;
+ *   - warm-up before the start, the account's source-bar ceiling and the
+ *     shared history admission, as for an indicator.
+ *
+ * Fills, sizing and the order model are the engine broker's, unchanged.
+ */
+async function runStrategyOnCanonical(
+  req: FastifyRequest, reply: FastifyReply, registry: ProviderRegistry, meta: PineMeta,
+  run: { source: string; canonicalId: string; plan: ResolutionPlan; startMs: number; endMs: number;
+    params?: Record<string, number | string | boolean>; broker?: StrategySettings },
+): Promise<unknown> {
+  const { source, canonicalId, plan, startMs, endMs } = run;
+  const settings = run.broker ?? {};
+  const problem = runSettingsProblem({ ...settings, startTime: startMs, endTime: endMs }, Date.now())
+    ?? paramsProblem({
+      ...(settings.qtyCash === undefined ? {} : { qty_cash: settings.qtyCash }),
+      ...(settings.qtyPctEquity === undefined ? {} : { qty_pct_equity: settings.qtyPctEquity }),
+    });
+  if (problem) return reply.code(400).send({ error: problem });
+  const interval = plan.id;
+  if (!isInterval(interval)) {
+    return reply.code(422).send({ code: "pine_strategy_timeframe",
+      error: `Strategy tests on this market run on standard timeframes (1m, 5m, 15m, 1h, 4h, 1d…); ${interval} is not one.` });
+  }
+  let market: ResolvedSpotMarket;
+  try {
+    market = await resolveSpotMarket(registry, canonicalId);
+  } catch (err) {
+    if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
+    return marketDataFailure(reply, err);
+  }
+  const fee = venueDefaultFee(market.venueId);
+  if (settings.commissionPct === undefined && !fee) {
+    return reply.code(400).send({ error: `No default fee is on file for ${market.venueLabel}. `
+      + `Enter the commission ${market.venueLabel} charges you per fill.` });
+  }
+  const commissionPct = settings.commissionPct ?? fee!.takerPct;
+  const stepMs = plan.ms;
+  const warmupFrom = startMs - WARMUP_BARS * stepMs;
+  const provider = registry.get(market.providerId)!;
+  const feedPlan = providerResolutionPlan(interval, provider.candles.resolutions);
+  if (!feedPlan) return reply.code(422).send({ error: `${provider.label} cannot serve ${interval} bars exactly` });
+  const native = canonicalCandleSource(provider, market.instrument, feedPlan, "regular").source;
+  const sourceBars = Math.floor((endMs - warmupFrom) / INTERVAL_MS[native]) + 1;
+  if (!isAdmin(req) && sourceBars > USER_MAX_HISTORY_BARS) {
+    return reply.code(400).send({
+      error: `this run would read about ${sourceBars.toLocaleString("en-US")} ${native} bars `
+        + `(warm-up included); an account may run a script over at most `
+        + `${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} ${native} bars at a time. `
+        + "Shorten the range or choose a coarser resolution.",
+    });
+  }
+  const admitted = admitHistoryRequest(req, reply, sourceBars);
+  if (!admitted.ok) return reply;
+  try {
+    /*
+     * Review H2: split-adjusted, as a native backtest reads them. Raw prices
+     * book a 4:1 split as a 75% loss on a position held across it; the
+     * result says the prices before a split differ from the raw chart.
+     * Review H1: on a market that closes the warm-up is WARMUP_BARS bars of
+     * trading time, and a higher timeframe is read from the chart's first
+     * bar, as on a 24/7 market where both start at `warmupFrom`.
+     */
+    const read = (tf: Interval, fromMs = warmupFrom, warmupBars = WARMUP_BARS) => readSpotFeed(registry, market, {
+      interval: tf, fromMs, startMs, endMs, warmupBars,
+    });
+    let candles: Candle[];
+    let chartSource: Awaited<ReturnType<typeof read>>["source"];
+    try {
+      ({ candles, source: chartSource } = await read(interval));
+    } catch (err) {
+      if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
+      return marketDataFailure(reply, err);
+    }
+    if (candles.length === 0) return reply.code(404).send({ error: `no ${interval} data for this instrument` });
+    const symbol = pineChartSymbol(market.instrument);
+    const bars: Bars = { ...toBars(candles), symbol };
+    const startIdx = Math.max(0, bars.time.findIndex((t) => t >= startMs));
+    const htf: Record<string, Bars> = {};
+    for (const raw of meta.securityTimeframes) {
+      const tf = normaliseTimeframe(raw);
+      if (!tf || tf === interval || INTERVAL_MS[tf] <= stepMs) continue;
+      try {
+        const rows = (await (market.kind === "crypto" ? read(tf) : read(tf, bars.time[0]!, 0))).candles;
+        if (rows.length > 0) htf[raw] = { ...toBars(rows), symbol };
+      } catch { /* the run then fails naming the timeframe, as on Binance */ }
+    }
+    let spread: Awaited<ReturnType<typeof readHalfSpreads>> | null = null;
+    if (market.kind === "fx") {
+      try {
+        spread = await readHalfSpreads(registry, market, { interval, startMs, endMs });
+      } catch (err) {
+        if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
+        return marketDataFailure(reply, err);
+      }
+    }
+    const tickSize = market.tickFromPrice ? usEquityTick(candles) : market.tickSize;
+    const broker: BrokerOptions = {
+      initialCapital: settings.initialCapital ?? DEFAULT_INITIAL_CAPITAL,
+      commissionPct,
+      slippageTicks: settings.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS,
+      tickSize,
+      qtyCash: settings.qtyCash ?? 930,
+      qtyPctEquity: settings.qtyPctEquity ?? 0,
+      ...(market.sizing.entryQtyStep > 0 ? { entryQtyStep: market.sizing.entryQtyStep } : {}),
+      ...(spread ? { halfSpread: spread.table } : {}),
+    };
+    const result = await executeRun(reply, meta, {
+      source, bars, startIdx, params: run.params, broker, htf, tickSize,
+      timezone: market.instrument.sessions.kind === "calendar" ? market.instrument.sessions.timezone : "Etc/UTC",
+    });
+    // What this test ran on, so the tester can say it (RESBT-02).
+    if (result && typeof result === "object" && "ok" in result && (result as { ok: unknown }).ok === true) {
+      return { ...(result as object), market: {
+        canonicalId: market.canonicalId, venueLabel: market.venueLabel, providerLabel: market.providerLabel,
+        accountCurrency: market.quoteAsset, sizing: market.sizing, tickSize,
+        fee: feeBasis(market.venueId, commissionPct),
+        ...(spread ? { spread: spread.summary } : {}),
+        prices: market.kind === "equity"
+          ? "regular session, split-adjusted: before a split they differ from the raw prices the chart draws"
+          : market.kind === "fx" ? "OANDA mid; buys at the ask, sells at the bid" : "venue trades",
+        ...(chartSource.adjustment ? { adjustment: chartSource.adjustment } : {}),
+        ...(chartSource.warmupShortened ? { warmupShortened: chartSource.warmupShortened } : {}),
+        ...(chartSource.noTradeBars ? { noTradeBars: chartSource.noTradeBars } : {}),
+        ...(chartSource.closedDays ? { closedDays: chartSource.closedDays } : {}),
+        margin: "none: cash account, long only, no leverage",
+      } };
+    }
+    return result;
   } finally {
     admitted.release();
   }

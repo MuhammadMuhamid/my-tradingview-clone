@@ -119,12 +119,12 @@ test("with Binance reachable the form keeps its Binance default", async () => {
 test("a market the engine cannot run is refused before anything is sent", async () => {
   let posted = false;
   server.routes.set("POST /api/backtests", () => { posted = true; return {id: "x"}; });
-  const preset = {id: "p", strategyId: 1, symbol: "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", timeframe: "1d",
+  const preset = {id: "p", strategyId: 1, symbol: "instrument:v1:CME:future:ES:USD:USD:dated-20270319", timeframe: "1d",
     startTime: "2026-01-01T00:00:00Z", endTime: "2026-02-01T00:00:00Z", params: {qty_cash: 100}, initialCapital: 1000,
     commissionPct: 0.1, slippageTicks: 2, holdoutFraction: null} as never;
   render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} preset={preset} />);
   await settle();
-  assert.ok(screen.getAllByText(/Backtests run on crypto spot markets; AAPL · Nasdaq is a stock\./).length > 0);
+  assert.ok(screen.getAllByText(/Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\./).length > 0);
   fireEvent.click(screen.getByRole("button", {name: /Run backtest/}));
   await settle();
   assert.equal(posted, false);

@@ -25,7 +25,7 @@
  */
 import type { Candle, Interval } from "../types/market";
 import { supported, type CanonicalInstrument, type FeedStatus } from "./model";
-import type { MarketDataProviderAdapter, TickerObservation } from "./provider";
+import type { BidAskBar, MarketDataProviderAdapter, TickerObservation } from "./provider";
 import { oandaFxSessionOpen, weeklySessionOpen } from "./traditionalMarkets";
 import { OANDA_METALS_SESSIONS, oandaFxInstrument, oandaMetalInstrument } from "./officialTraditionalAdapters";
 import { newYorkDate, newYorkInstant, type LiveUpstream, type UpstreamFailure } from "./liveRelay";
@@ -158,6 +158,8 @@ export interface OandaHttp {
   pricing(instruments: readonly string[], signal?: AbortSignal): Promise<OandaStreamMessage[]>;
   /** The account's tradeable instrument list (`GET /v3/accounts/{id}/instruments`). Optional for fakes. */
   instruments?(signal?: AbortSignal): Promise<OandaAccountInstrument[]>;
+  /** RESBT-02: complete bars' bid and ask (one `price=BA` request per page). */
+  bidAsk?(instrument: string, interval: Interval, startMs: number, endMs: number, signal?: AbortSignal): Promise<BidAskBar[]>;
 }
 
 export interface OandaAccountInstrument { name: string; type: string; pipLocation: number; displayPrecision: number }
@@ -171,6 +173,16 @@ export function parseOandaAccountInstruments(payload: unknown): OandaAccountInst
   });
 }
 
+/** Complete bars' bid and ask from one `price=BA` payload; a bar missing either side is left out. */
+export function parseOandaBidAsk(payload: unknown, instrument: string, interval: Interval): BidAskBar[] {
+  const asks = new Map(parseOandaCandles(payload, instrument, interval, "ask").map((bar) => [bar.openTime, bar]));
+  return parseOandaCandles(payload, instrument, interval, "bid").flatMap((bid) => {
+    const ask = asks.get(bid.openTime);
+    if (!ask || !bid.complete || !ask.complete) return [];
+    return [{ openTime: bid.openTime, bidOpen: bid.open, askOpen: ask.open, bidClose: bid.close, askClose: ask.close }];
+  });
+}
+
 export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeof fetch; restOrigin?: string }): OandaHttp {
   const fetchImpl = input.fetchImpl ?? fetch;
   const headers = { authorization: `Bearer ${input.token}`, "accept-datetime-format": "RFC3339" };
@@ -179,25 +191,30 @@ export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeo
     if (!response.ok) throw new OandaHttpError(httpFailure(response.status).message, response.status);
     return response.json() as Promise<unknown>;
   };
+  /** Forward pages of up to 5000 candles from `startMs` to `endMs`. */
+  const pages = async <T extends { openTime: number }>(instrument: string, interval: Interval, startMs: number,
+    endMs: number, price: "M" | "BA", signal: AbortSignal | undefined, parse: (payload: unknown) => T[]): Promise<T[]> => {
+    const granularity = GRANULARITY[interval];
+    const step = STEP[interval];
+    if (!granularity || !step) throw new Error(`OANDA candles do not support ${interval}`);
+    const out: T[] = [];
+    let from = startMs;
+    for (let page = 0; page < 200 && from <= endMs; page += 1) {
+      const count = Math.min(5000, Math.max(1, Math.ceil((endMs - from) / step) + 1));
+      const payload = await get(oandaReadUrl({ kind: "candles", instrument, granularity, price, from, count },
+        { rest: input.restOrigin }), signal);
+      const parsed = parse(payload).filter((bar) => bar.openTime >= from && bar.openTime <= endMs);
+      out.push(...parsed);
+      if (parsed.length < count) break;
+      from = parsed[parsed.length - 1]!.openTime + 1;
+    }
+    return out;
+  };
   return {
     async candles(instrument, interval, startMs, endMs, options = {}) {
-      const granularity = GRANULARITY[interval];
-      const step = STEP[interval];
-      if (!granularity || !step) throw new Error(`OANDA candles do not support ${interval}`);
       const basis = options.basis ?? "mid";
-      const price = basis === "mid" ? "M" : "BA";
-      const out: OandaCandle[] = [];
-      let from = startMs;
-      for (let page = 0; page < 200 && from <= endMs; page += 1) {
-        const count = Math.min(5000, Math.max(1, Math.ceil((endMs - from) / step) + 1));
-        const payload = await get(oandaReadUrl({ kind: "candles", instrument, granularity, price, from, count },
-          { rest: input.restOrigin }), options.signal);
-        const parsed = parseOandaCandles(payload, instrument, interval, basis)
-          .filter((bar) => bar.openTime >= from && bar.openTime <= endMs);
-        out.push(...parsed);
-        if (parsed.length < count) break;
-        from = parsed[parsed.length - 1]!.openTime + 1;
-      }
+      const out = await pages(instrument, interval, startMs, endMs, basis === "mid" ? "M" : "BA", options.signal,
+        (payload) => parseOandaCandles(payload, instrument, interval, basis));
       // Only the newest candle may be incomplete: it is the forming bar. Any other
       // incomplete candle is not a fact about the market and is dropped.
       return out.filter((bar, index) => bar.complete || index === out.length - 1);
@@ -205,6 +222,10 @@ export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeo
     async instruments(signal) {
       return parseOandaAccountInstruments(await get(oandaReadUrl({ kind: "account_instruments", accountId: input.accountId },
         { rest: input.restOrigin }), signal));
+    },
+    async bidAsk(instrument, interval, startMs, endMs, signal) {
+      return pages(instrument, interval, startMs, endMs, "BA", signal,
+        (payload) => parseOandaBidAsk(payload, instrument, interval));
     },
     async pricing(instruments, signal) {
       const payload = await get(oandaReadUrl({ kind: "pricing", accountId: input.accountId, instruments },
@@ -434,7 +455,8 @@ export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapte
     candles: { availability: supported(), resolutions: OANDA_RESOLUTIONS,
       pagination: { maxPageSize: 5000, direction: "forward" },
       stream: { support: "unsupported", reason: "streamed through the server relay (/api/market/v1/live), never browser-direct" },
-      fetch: (symbol, interval, startMs, endMs, signal) => http.candles(symbol, interval, startMs, endMs, { basis: "mid", signal }) },
+      fetch: (symbol, interval, startMs, endMs, signal) => http.candles(symbol, interval, startMs, endMs, { basis: "mid", signal }),
+      ...(http.bidAsk ? { bidAsk: http.bidAsk.bind(http) } : {}) },
     ticker: { ...adapter.ticker, availability: supported(),
       fetch: async (symbols): Promise<TickerObservation[]> => {
         const ids = await bySymbol();

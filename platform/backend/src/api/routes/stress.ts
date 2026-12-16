@@ -34,7 +34,7 @@ import { targetReturn, type TargetReturn } from "../../engine/stressTarget";
 import { isUuid, parseStressRunSettings } from "./stressRequest";
 import { paramsProblem, sizingProblem } from "../backtestRequest";
 import { backtestVisibleTo } from "../optimizationOwnership";
-import { engineDefaultParams } from "../../engine/backtester";
+import { engineDefaultParams, feedNeeds } from "../../engine/backtester";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
 import {
   DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
@@ -42,6 +42,12 @@ import {
 import { canonicalInstrumentId } from "../../market/model";
 import type { StrategyParams } from "../../types/strategy";
 import { pool, type query } from "../../db/pool";
+import type { ProviderRegistry } from "../../market/registry";
+import { providerRegistry } from "../../market/providers";
+import {
+  BacktestMarketError, classifyBacktestMarket, readSpotFeed, resolveSpotMarket, type ResolvedSpotMarket,
+} from "../../engine/marketSource";
+import { checkBacktestMarket } from "../backtestMarket";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState, type JobState } from "../../engine/worker";
 
 const METHODS: readonly StressMethod[] = [
@@ -71,10 +77,26 @@ interface BenchmarkResolution {
   canonicalInstrument: string | null;
   providerId: string;
   feedId: string;
+  /** RESBT-02: set for a market read through the canonical candle service (not the Binance store). */
+  market?: ResolvedSpotMarket;
 }
 
-async function resolveBenchmark(symbol: string): Promise<BenchmarkResolution | null> {
-  const info = await symbols.getSymbol(symbol);
+/**
+ * RESBT-02: a benchmark is any market a backtest can run on — a Binance pair
+ * from the store, or a Coinbase/Kraken pair, U.S. stock/ETF or OANDA FX pair
+ * through the canonical candle service — never substituted. Null for a
+ * Binance ticker this install does not track; a canonical market that cannot
+ * be read throws `BacktestMarketError` with the reason.
+ */
+async function resolveBenchmark(registry: ProviderRegistry, symbol: string): Promise<BenchmarkResolution | null> {
+  const classified = classifyBacktestMarket(symbol);
+  if (!classified.ok) throw new BacktestMarketError(classified.error);
+  if (classified.market.kind === "canonical") {
+    const market = await resolveSpotMarket(registry, classified.market.canonicalId);
+    return { symbol: market.canonicalId, canonicalInstrument: market.canonicalId, providerId: market.providerId,
+      feedId: `${market.providerId}:public-candles`, market };
+  }
+  const info = await symbols.getSymbol(classified.market.ticker);
   if (!info) return null;
   return {
     symbol: info.symbol,
@@ -85,6 +107,16 @@ async function resolveBenchmark(symbol: string): Promise<BenchmarkResolution | n
     providerId: "binance-spot",
     feedId: "binance-public-klines",
   };
+}
+
+/** The benchmark's closed bars over [startMs, endMs], from wherever it is read. */
+async function benchmarkCandles(registry: ProviderRegistry, benchmark: BenchmarkResolution, interval: Interval,
+  startMs: number, endMs: number, log: (msg: string) => void): Promise<Candle[]> {
+  if (benchmark.market) {
+    return (await readSpotFeed(registry, benchmark.market, { interval, fromMs: startMs, startMs, endMs })).candles;
+  }
+  await ensureCandles(benchmark.symbol, interval, startMs, endMs, log);
+  return candleRepo.getCandles(benchmark.symbol, interval, { from: startMs, to: endMs });
 }
 
 interface DiscoveryBody {
@@ -100,7 +132,7 @@ interface DiscoveryBody {
 }
 
 /** Everything both routes need, or the reply that says why they cannot have it. */
-async function prepareDiscovery(body: DiscoveryBody): Promise<
+async function prepareDiscovery(registry: ProviderRegistry, body: DiscoveryBody): Promise<
   | { ok: false; code: number; error: string }
   | {
       ok: true;
@@ -111,9 +143,17 @@ async function prepareDiscovery(body: DiscoveryBody): Promise<
       endMs: number;
     }
 > {
-  const benchmarkSymbol = (body.benchmarkSymbol ?? "").toUpperCase();
+  const raw = (body.benchmarkSymbol ?? "").trim();
+  // A Binance ticker is upper-cased as before; a canonical id is matched as the catalog spells it.
+  const benchmarkSymbol = /^instrument:v1:/i.test(raw) ? raw : raw.toUpperCase();
   if (!benchmarkSymbol) return { ok: false, code: 400, error: "benchmarkSymbol is required" };
-  const benchmark = await resolveBenchmark(benchmarkSymbol);
+  let benchmark: BenchmarkResolution | null;
+  try {
+    benchmark = await resolveBenchmark(registry, benchmarkSymbol);
+  } catch (error) {
+    if (error instanceof BacktestMarketError) return { ok: false, code: error.statusCode, error: error.message };
+    throw error;
+  }
   if (!benchmark) {
     return {
       ok: false, code: 404,
@@ -174,23 +214,36 @@ async function prepareDiscovery(body: DiscoveryBody): Promise<
 }
 
 export async function stressRoutes(app: FastifyInstance): Promise<void> {
+  return stressRoutesFor(providerRegistry)(app);
+}
+
+/** RESBT-02: the routes over an injectable registry, so tests read fixtures, never a network. */
+export function stressRoutesFor(registry: ProviderRegistry): (app: FastifyInstance) => Promise<void> {
+  return (app) => registerStressRoutes(app, registry);
+}
+
+async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegistry): Promise<void> {
   /** The benchmark's worst windows. No strategy is named, or can be. */
   app.post("/api/stress/windows", async (req, reply) => {
-    const prepared = await prepareDiscovery(req.body as DiscoveryBody);
+    const prepared = await prepareDiscovery(registry, req.body as DiscoveryBody);
     if (!prepared.ok) return reply.code(prepared.code).send({ error: prepared.error });
     const { benchmark, interval, config, startMs, endMs } = prepared;
 
-    await ensureCandles(benchmark.symbol, interval, startMs, endMs,
-      (msg) => req.log.info({ benchmark: benchmark.symbol }, msg));
-    const candles = await candleRepo.getCandles(
-      benchmark.symbol, interval, { from: startMs, to: endMs });
+    let candles: Candle[];
+    try {
+      candles = await benchmarkCandles(registry, benchmark, interval, startMs, endMs,
+        (msg) => req.log.info({ benchmark: benchmark.symbol }, msg));
+    } catch (error) {
+      if (error instanceof BacktestMarketError) return reply.code(error.statusCode).send({ error: error.message });
+      throw error;
+    }
 
     try {
-      const windows = discoverStressWindows(candles, config);
+      const windows = discoverStressWindows(candles, config, Boolean(benchmark.market && benchmark.market.kind !== "crypto"));
       return {
         windows,
         discovery: stressProvenance(
-          { ...benchmark, interval }, candles, config, benchmarkCoverage(candles, interval, startMs, endMs)),
+          benchmarkRecord(benchmark, interval), candles, config, benchmarkCoverage(candles, interval, startMs, endMs, benchmark)),
         // The searched period to draw the windows over; the candles are in hand.
         path: benchmarkPath(candles),
         epistemicNote: STRESS_EPISTEMIC_NOTE,
@@ -214,7 +267,7 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/stress/runs", async (req, reply) => {
     const body = (req.body ?? {}) as DiscoveryBody & Record<string, unknown>;
 
-    const prepared = await prepareDiscovery(body);
+    const prepared = await prepareDiscovery(registry, body);
     if (!prepared.ok) return reply.code(prepared.code).send({ error: prepared.error });
     const { benchmark, interval, config, startMs, endMs } = prepared;
 
@@ -252,9 +305,6 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
       timeframe = timeframe ?? config_.timeframe;
     }
     if (!symbol) return reply.code(400).send({ error: "symbol is required" });
-    if (!(await symbols.getSymbol(symbol))) {
-      return reply.code(404).send({ error: `unknown symbol: ${symbol}` });
-    }
     if (!timeframe || !isInterval(timeframe)) {
       return reply.code(400).send({ error: `invalid timeframe: ${timeframe}` });
     }
@@ -273,14 +323,30 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
       engineDefaultParams(settings.strategyKey));
     if (sized) return reply.code(400).send({ error: sized });
 
-    await ensureCandles(benchmark.symbol, interval, startMs, endMs,
-      (msg) => req.log.info({ benchmark: benchmark.symbol }, msg));
-    const candles = await candleRepo.getCandles(
-      benchmark.symbol, interval, { from: startMs, to: endMs });
+    /*
+     * RESBT-02: the traded market is checked as a backtest's is — a Binance
+     * pair, or any market a backtest runs on, on its exact id — and its
+     * commission defaults to that venue's fee, not Binance's.
+     */
+    const market = await checkBacktestMarket(registry, {
+      symbol, timeframe, startMs, commissionPct: settings.commissionPct, binanceDefault: DEFAULT_COMMISSION_PCT,
+      feeds: feedNeeds(settings.strategyKey, params, timeframe) ?? [],
+    });
+    if (!market.ok) return reply.code(market.code).send({ error: market.error });
+    symbol = market.symbol;
+
+    let candles: Candle[];
+    try {
+      candles = await benchmarkCandles(registry, benchmark, interval, startMs, endMs,
+        (msg) => req.log.info({ benchmark: benchmark.symbol }, msg));
+    } catch (error) {
+      if (error instanceof BacktestMarketError) return reply.code(error.statusCode).send({ error: error.message });
+      throw error;
+    }
 
     let discovered;
     try {
-      discovered = discoverStressWindows(candles, config);
+      discovered = discoverStressWindows(candles, config, Boolean(benchmark.market && benchmark.market.kind !== "crypto"));
     } catch (error) {
       if (error instanceof StressDiscoveryError) {
         return reply.code(400).send({ error: error.message });
@@ -295,7 +361,7 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const initialCapital = settings.initialCapital ?? DEFAULT_INITIAL_CAPITAL;
-    const commissionPct = settings.commissionPct ?? DEFAULT_COMMISSION_PCT;
+    const commissionPct = market.commissionPct;
     const slippageTicks = settings.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS;
     /*
      * The coordinator row is created FIRST, empty, so each child can carry its
@@ -319,8 +385,8 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
         initialCapital, commissionPct, slippageTicks,
         benchmarkSymbol: benchmark.symbol,
         benchmarkInterval: interval,
-        discovery: stressProvenance({ ...benchmark, interval }, candles, config,
-          benchmarkCoverage(candles, interval, startMs, endMs)),
+        discovery: stressProvenance(benchmarkRecord(benchmark, interval), candles, config,
+          benchmarkCoverage(candles, interval, startMs, endMs, benchmark)),
         windows: [],
       }, runQuery);
       const windows: stressRepo.StressRunWindow[] = [];
@@ -377,7 +443,7 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
     const children = await stressRepo.stressRunBacktests(run);
     const states = await jobStates(run.windows.map((w) => w.backtestId));
     const targets = await Promise.all(
-      run.windows.map((window) => tradedBuyAndHold(run.symbol, run.timeframe, window)));
+      run.windows.map((window) => tradedBuyAndHold(registry, run.symbol, run.timeframe, window)));
     return {
       ...explainEnding(run, states),
       results: run.windows.map((window, i) => {
@@ -429,8 +495,16 @@ export async function stressRoutes(app: FastifyInstance): Promise<void> {
     const run = await stressRepo.getStressRun(id);
     if (!run) return reply.code(404).send({ error: "stress run not found" });
     const { benchmark, searched } = run.discovery;
-    const candles = await candleRepo.getCandles(
-      benchmark.symbol, benchmark.interval, { from: searched.startMs, to: searched.endMs });
+    let candles: Candle[] = [];
+    try {
+      const resolved = /^instrument:v1:/i.test(benchmark.symbol) ? await resolveBenchmark(registry, benchmark.symbol) : null;
+      candles = resolved?.market
+        ? await benchmarkCandles(registry, resolved, benchmark.interval as Interval, searched.startMs, searched.endMs, () => {})
+        : await candleRepo.getCandles(benchmark.symbol, benchmark.interval as Interval, { from: searched.startMs, to: searched.endMs });
+    } catch (error) {
+      if (!(error instanceof BacktestMarketError)) throw error;
+      // The path is a drawing aid; a market that cannot be read now draws none.
+    }
     return { symbol: benchmark.symbol, interval: benchmark.interval, path: benchmarkPath(candles) };
   });
 }
@@ -461,10 +535,26 @@ function explainEnding<T extends stressRepo.StressRunRow>(run: T, states: Map<st
  * and the provenance must say so.
  */
 function benchmarkCoverage(
-  candles: readonly Candle[], interval: Interval, startMs: number, endMs: number,
+  candles: readonly Candle[], interval: Interval, startMs: number, endMs: number, benchmark?: BenchmarkResolution,
 ) {
-  return measureCandleCoverage((function* () { for (const c of candles) yield c.openTime; })(),
+  const measured = measureCandleCoverage((function* () { for (const c of candles) yield c.openTime; })(),
     interval, startMs, endMs, Date.now());
+  /*
+   * RESBT-02: a stock or FX benchmark closes; its bars were refused if one was
+   * missing while the market traded, so the grid's "missing" slots are closed
+   * nights, weekends and holidays, never gaps.
+   */
+  if (benchmark?.market && benchmark.market.kind !== "crypto") {
+    return { ...measured, expectedBars: candles.length, presentBars: candles.length, leadingMissingBars: 0,
+      interiorGaps: 0, interiorMissingBars: 0, firstGap: null, trailingMissingBars: 0, complete: candles.length > 0 };
+  }
+  return measured;
+}
+
+/** What discovery records about the benchmark (the resolved market itself stays out of the stored record). */
+function benchmarkRecord(benchmark: BenchmarkResolution, interval: Interval) {
+  const { market: _market, ...rest } = benchmark;
+  return { ...rest, interval };
 }
 
 /**
@@ -477,9 +567,27 @@ function benchmarkCoverage(
  * the store holds the traded symbol's bars for the window.
  */
 async function tradedBuyAndHold(
-  symbol: string, timeframe: Interval, window: { startMs: number; endMs: number },
+  registry: ProviderRegistry, symbol: string, timeframe: Interval, window: { startMs: number; endMs: number },
 ): Promise<TargetReturn | null> {
   const barMs = INTERVAL_MS[timeframe];
+  /*
+   * RESBT-02: a canonical market's bars come from the canonical candle
+   * service (cached for crypto; remembered briefly for stocks), not the
+   * Binance store. Null until it can be read.
+   */
+  if (/^instrument:v1:/i.test(symbol)) {
+    try {
+      const market = await resolveSpotMarket(registry, symbol);
+      const { candles } = await readSpotFeed(registry, market,
+        { interval: timeframe, fromMs: window.startMs, startMs: window.startMs, endMs: window.endMs });
+      const first = candles.find((c) => c.openTime >= window.startMs);
+      const last = [...candles].reverse().find((c) => c.closeTime <= window.endMs);
+      return targetReturn(first, last, window, barMs);
+    } catch (error) {
+      if (error instanceof BacktestMarketError) return null;
+      throw error;
+    }
+  }
   const [first] = await candleRepo.getCandles(symbol, timeframe,
     { from: window.startMs, to: window.endMs, limit: 1 });
   const [last] = await candleRepo.getCandles(symbol, timeframe,

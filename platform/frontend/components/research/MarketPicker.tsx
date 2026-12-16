@@ -35,13 +35,14 @@ export function useResearchMarkets(): ResearchMarkets | null {
   return markets;
 }
 
-export function MarketPicker({ value, onChange, symbols, markets, ariaLabel }: {
+export function MarketPicker({ value, onChange, symbols, markets, ariaLabel, disabled }: {
   value: string;
   onChange: (symbol: string) => void;
   /** Registered Binance pairs. */
   symbols: readonly SymbolInfo[];
   markets: ResearchMarkets | null;
   ariaLabel?: string;
+  disabled?: boolean;
 }) {
   const [searching, setSearching] = useState(false);
   const suggestions = markets?.suggestions ?? [];
@@ -51,6 +52,7 @@ export function MarketPicker({ value, onChange, symbols, markets, ariaLabel }: {
     <>
       <Select
         aria-label={ariaLabel}
+        disabled={disabled}
         data-market-picker
         value={value}
         onChange={(e) => {

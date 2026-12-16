@@ -32,7 +32,7 @@ import type { ClassicalOverlayState } from "@/lib/useClassicalPatterns";
 import type { Interval, Strategy, StrategyParams } from "@/lib/types";
 import { alertIntervalFor, nativeOnlyNotice, storedFallbackFor } from "@/lib/timeframes";
 import { editsInPriceDialog } from "@/lib/alertEditing";
-import { displayTicker } from "@/lib/instrument";
+import { canonicalDisplayParts, displayTicker } from "@/lib/instrument";
 
 export interface ChartDialogsProps {
   /** The focused pane's instrument and timeframe — what an alert is armed on. */
@@ -138,6 +138,7 @@ export function ChartDialogs(props: ChartDialogsProps) {
       strategyKey={strategyKey}
       params={params}
       properties={properties}
+      currency={canonicalDisplayParts(symbol)?.quote ?? "USDT"}
       onApply={props.onApplyStrategy}
     />
     <IndicatorBrowser

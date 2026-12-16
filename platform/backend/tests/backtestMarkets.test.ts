@@ -49,6 +49,8 @@ function fixtureDeps(fetches: Fetch[], options: {
   symbol?: string; missing?: readonly number[]; hangUntilAbort?: () => void; unavailable?: ProviderUnavailableError;
   /** The venue's first published bar for this market (nothing before it). */
   historyStart?: number;
+  /** RESBT-02: refuse a request spanning more than this many bars, as `pageByTime` does (512 pages). */
+  maxBarsPerRequest?: number;
 } = {}): OfficialSpotDependencies {
   const symbol = options.symbol ?? "BTC-USD";
   const [base, quote] = symbol.split(/[-/]/);
@@ -64,6 +66,10 @@ function fixtureDeps(fetches: Fetch[], options: {
         await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       }
       const step = INTERVAL_MS[interval];
+      const needed = Math.ceil((endMs - startMs + step) / step);
+      if (options.maxBarsPerRequest && needed > options.maxBarsPerRequest) {
+        throw new Error(`requested candle range needs ${Math.ceil(needed / 300)} pages; maximum is 512`);
+      }
       const rows: Candle[] = [];
       // Every bar that OPENS in the window, the forming one at endMs included, as a live venue answers.
       for (let t = Math.max(options.historyStart ?? BASE, Math.ceil(startMs / step) * step); t <= endMs; t += step) {
@@ -152,7 +158,9 @@ test("a fee the request stated is recorded as stated, beside the venue's default
   assert.equal(VENUE_DEFAULT_TAKER_FEES.BINANCE!.takerPct, DEFAULT_COMMISSION_PCT);
   for (const fee of Object.values(VENUE_DEFAULT_TAKER_FEES)) {
     assert.match(fee.source, /^https:\/\//, `${fee.venueId} names its source`);
-    assert.ok(fee.takerPct > 0 && fee.takerPct < 2);
+    // RESBT-02: zero only where the venue states it (Alpaca stocks, OANDA's spread-only pricing).
+    if (fee.takerPct === 0) assert.match(fee.basis, /Alpaca: commission-free|OANDA standard account: no commission/);
+    else assert.ok(fee.takerPct > 0 && fee.takerPct < 2);
   }
 });
 
@@ -205,12 +213,11 @@ test("a setting that reads a second market is refused on Coinbase, not substitut
   assert.deepEqual(fetches, []);
 });
 
-test("stocks, FX, futures and perpetuals are refused from the id, before any read", async (t) => {
+// RESBT-02: stocks and FX now run (tests/backtestSessionMarkets.test.ts); futures and perpetuals still do not.
+test("futures and perpetuals are refused from the id, before any read", async (t) => {
   const queries = strategyOnlyDatabase(t);
   const cases: [string, RegExp][] = [
-    ["instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", /Backtests run on crypto spot markets; .*AAPL is a stock\./],
-    ["instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", /EUR\/USD is an FX pair\./],
-    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /is a dated futures contract\./],
+    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\./],
     ["instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual", /Bybit BTC\/USDT is a perpetual futures contract\./],
   ];
   const fetches: Fetch[] = [];
@@ -312,4 +319,25 @@ test("a search combination whose fixed warm-up the venue no longer serves is ref
   await assert.rejects(
     executeBacktest(row({ symbol: KRAKEN, optimizationRunId: "r" }), () => {}, { registry, nowMs: created + 100 * H, warmupFloorMs: floors }),
     /fixed its warm-up .* no longer serves 1h bars that old/);
+});
+
+/*
+ * Lead, 2026-12-16: a 120-day Coinbase run of the default strategy failed
+ * every time — its 1m feed needs 579 pages of 300 bars, past the provider's
+ * 512-page per-request protection. Long ranges are now read in chunks.
+ */
+test("a 120-day Coinbase run whose strategy reads 1m bars is read in chunks under the 512-page limit", async (t) => {
+  strategyOnlyDatabase(t, "ma_rr_v9");
+  const fetches: Fetch[] = [];
+  const registry = registryWith(fixtureDeps(fetches, { maxBarsPerRequest: 300 * 512 }));
+  const startMs = BASE + 3000 * H;
+  const out = await executeBacktest(row({ params: { qty_cash: 100, btcEnable: false },
+    startTime: new Date(startMs).toISOString(), endTime: new Date(startMs + 120 * 24 * H).toISOString() }), () => {},
+    { registry, nowMs: startMs + 130 * 24 * H });
+  const oneMinute = fetches.filter((f) => f.interval === "1m");
+  assert.ok(oneMinute.length >= 2, `the 1m feed was read in more than one request: ${oneMinute.length}`);
+  for (const f of oneMinute) assert.ok((f.endMs - f.startMs) / MIN + 1 <= 300 * 512);
+  const feed = (out.provenance as any).dataset.feeds[`${COINBASE} 1m`];
+  assert.equal(feed.lastOpenMs, startMs + 120 * 24 * H - MIN, "every 1m bar to the end, none duplicated at a chunk edge");
+  assert.equal(feed.bars, (feed.lastOpenMs - feed.firstOpenMs) / MIN + 1);
 });

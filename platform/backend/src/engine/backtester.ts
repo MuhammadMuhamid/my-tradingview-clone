@@ -31,8 +31,8 @@ import { canonicalInstrumentId } from "../market/model";
 import type { ProviderRegistry } from "../market/registry";
 import { providerRegistry } from "../market/providers";
 import {
-  BacktestMarketError, classifyBacktestMarket, feeBasis, readSpotFeed, resolveSpotMarket,
-  type ResolvedSpotMarket, type SpotFeedSource,
+  BacktestMarketError, classifyBacktestMarket, EQUITY_BACKTEST_ADJUSTMENT, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick,
+  type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "./marketSource";
 
 /*
@@ -171,6 +171,12 @@ export type BacktestSegments =
       outOfSample: BacktestMetrics;
       holdout: BacktestMetrics;
       holdoutFraction: number;
+      /**
+       * Review L3: bars simulated in each window. The split is by calendar
+       * time, and on a market that closes a window's share of the bars can be
+       * much smaller than its share of the dates.
+       */
+      bars?: { inSample: number; outOfSample: number; holdout: number };
     }
   | { available: false; reason: string };
 
@@ -240,6 +246,11 @@ export function allEntriesSkippedReason(s: NonNullable<ExecutionTruth["skippedEn
   return `Every entry would have spent ${fmtCash(s.cash)} while the account held `
     + `${fmtCash(s.equity)}. A spot account has no margin, so all ${s.count} `
     + `${s.count === 1 ? "entry was" : "entries were"} skipped.`;
+}
+
+/** A loaded feed's bars as candles (for the price-dependent equity tick). */
+function candlesOf(bars: Bars): { low: number }[] {
+  return bars.low.map((low) => ({ low }));
 }
 
 /** The finest already-loaded feed strictly below `chartTf`, or null. */
@@ -373,11 +384,14 @@ export async function executeBacktest(
       const read = await readSpotFeed(registry, spot, {
         interval: need.interval, fromMs: from, startMs, endMs, signal: options.signal, nowMs: options.nowMs,
         warmupFloorMs: options.warmupFloorMs?.[need.interval],
+        // Review H1: stocks and FX count the warm-up in bars, not calendar time.
+        warmupBars: need.warmupBars,
       });
       candles = read.candles;
       feedSources.push(read.source);
       if (read.source.warmupShortened) log(read.source.warmupShortened.reason);
       if (read.source.droppedLeadingBucket) log(read.source.droppedLeadingBucket.reason);
+      if (read.source.noTradeBars) log(read.source.noTradeBars.note);
       if (candles.length === 0) {
         throw new BacktestMarketError(`${spot.venueLabel} returned no ${need.interval} bars for ${spot.providerSymbol} in this range.`);
       }
@@ -389,12 +403,29 @@ export async function executeBacktest(
     // Boundaries may be partial because a pair was newly listed or the cache
     // begins inside the requested warmup. A hole between two present candles
     // is never partial coverage: toBars would compress it into one bar step.
-    assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
+    // RESBT-02: stocks and FX close; `readSpotFeed` has already refused a
+    // missing bar while their market was open, and a closed night is no gap.
+    if (!spot || spot.kind === "crypto") assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
     datasetFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles);
     if (row.optimizationRunId) {
       windowFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles.filter((c) => c.openTime >= startMs));
     }
     feeds.set(toBars(candles));
+  }
+
+  /*
+   * RESBT-02: a U.S. stock's tick follows its price ($0.0001 below $1), and
+   * OANDA's bars are mids, so each fill is charged half the spread OANDA
+   * published at that bar.
+   */
+  if (spot?.tickFromPrice) tickSize = usEquityTick(feeds.has(row.symbol, row.timeframe)
+    ? candlesOf(feeds.get(row.symbol, row.timeframe)) : []);
+  let spread: { table: { times: number[]; values: number[] }; summary: SpreadSummary } | null = null;
+  if (spot?.kind === "fx") {
+    log(`reading ${spot.venueLabel} ${spot.providerSymbol} bid and ask for the spread`);
+    spread = await readHalfSpreads(registry, spot, {
+      interval: row.timeframe, startMs, endMs, nowMs: options.nowMs, signal: options.signal,
+    });
   }
 
   log(`running ${strategy.key} on ${row.symbol} ${row.timeframe}`);
@@ -426,6 +457,8 @@ export async function executeBacktest(
     qtyStep,
     minNotional,
     fillOnBarClose: Boolean(params.fill_bar_close ?? false),
+    ...(spot && spot.sizing.entryQtyStep > 0 ? { entryQtyStep: spot.sizing.entryQtyStep } : {}),
+    ...(spread ? { halfSpread: spread.table } : {}),
     /*
      * Bar magnifier: when the correction is on AND a finer feed than the chart
      * happens to be loaded (several strategies already request a 1m or 5m
@@ -518,6 +551,7 @@ export async function executeBacktest(
   const segments = computeSegments(
     covered, result.broker.closed, result.equityCurve,
     row.initialCapital, qtyPctEquity, row.holdoutFraction,
+    spot && spot.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
   );
 
   // A position still open at the end of the window: report it as a running
@@ -598,7 +632,10 @@ export async function executeBacktest(
         venueId: "BINANCE", instrumentType: "spot", baseAsset: binanceInfo!.baseAsset,
         quoteAsset: binanceInfo!.quoteAsset, settlementAsset: binanceInfo!.quoteAsset, series: { kind: "spot" },
       }),
-      assetClass: "crypto",
+      assetClass: spot ? spot.instrument.identity.assetClass : "crypto",
+      /* RESBT-02: every amount of the run — capital, order size, profit — is in this currency. */
+      accountCurrency: spot ? spot.quoteAsset : binanceInfo!.quoteAsset,
+      sizing: spot ? spot.sizing : { unit: "coins", entryQtyStep: 0, note: "Order size ÷ price, in fractions of a coin." },
       providerId: spot ? spot.providerId : "binance-spot",
       feedId: spot ? `${spot.providerId}:public-candles` : "binance-public-klines",
       /*
@@ -617,20 +654,26 @@ export async function executeBacktest(
           venueId: "BINANCE", venueLabel: "Binance", providerId: "binance-spot", providerLabel: "Binance Spot",
           providerSymbol: row.symbol, feed: "Binance Spot public klines, from the platform candle store",
         },
-      priceBasis: { execution: "last", valuation: "last" },
-      sessionMode: "continuous-24x7",
-      adjustmentMode: "not_applicable",
+      priceBasis: spot?.kind === "fx"
+        ? { execution: "mid ± half the bid/ask spread", valuation: "mid" }
+        : { execution: "last", valuation: "last" },
+      sessionMode: spot?.kind === "equity" ? "us_equity_regular" : spot?.kind === "fx" ? "oanda_fx_week" : "continuous-24x7",
+      adjustmentMode: spot?.kind === "equity" ? EQUITY_BACKTEST_ADJUSTMENT : "not_applicable",
       costs: {
         commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize,
         fee: feeBasis(spot ? spot.venueId : "BINANCE", row.commissionPct),
+        ...(spot?.tickFromPrice ? { tickRule: "U.S. equities: $0.01 at or above $1, $0.0001 below (Reg NMS Rule 612)" } : {}),
+        ...(spread ? { spread: { ...spread.summary, paid: result.broker.spreadPaid } } : {}),
       },
       fundingMethodology: "not_applicable",
       rolloverMethodology: "not_applicable",
       rollMethodology: "not_applicable",
       margin: { model: "cash", leverage: 1, position: "long_only" },
-      dataCompleteness: spot
-        ? "internal_gaps_rejected; short_folded_buckets_rejected; forming_bars_excluded"
-        : "internal_gaps_rejected; incomplete_live_bars_not_persisted",
+      dataCompleteness: !spot
+        ? "internal_gaps_rejected; incomplete_live_bars_not_persisted"
+        : spot.kind === "crypto"
+          ? "internal_gaps_rejected; short_folded_buckets_rejected; forming_bars_excluded"
+          : "bars_missing_while_market_open_rejected; closed_sessions_not_gaps; forming_bars_excluded",
       ...(row.optimizationRunId ? { nativeEngineFingerprint: nativeEngineFingerprint() } : {}),
       dataset: datasetFingerprint(datasetFeeds, row.optimizationRunId ? windowFeeds : undefined),
     },
@@ -641,6 +684,12 @@ export async function executeBacktest(
   };
 }
 
+/**
+ * Review L3: a stock or FX run whose holdout window holds fewer bars than this
+ * has no holdout score (the window can fall mostly on a weekend or holiday).
+ */
+export const MIN_SESSION_HOLDOUT_BARS = 10;
+
 /** The three-window division of a finished run, or the reason there is none. */
 function computeSegments(
   covered: { startMs: number; endMs: number } | null,
@@ -649,6 +698,7 @@ function computeSegments(
   initialCapital: number,
   qtyPctEquity: number,
   holdoutFraction: number | null | undefined,
+  minHoldoutBars = 0,
 ): BacktestSegments {
   if (covered === null) {
     return { available: false, reason: "This run simulated no bars, so it has no window to divide." };
@@ -674,6 +724,18 @@ function computeSegments(
   ): BacktestMetrics => computeSegmentMetrics(
     closed, equityCurve, initialCapital, w.startMs, w.endMs, { qtyPctEquity, inclusiveEnd },
   );
+  // One equity point per simulated bar.
+  const barsIn = (w: { startMs: number; endMs: number }, inclusiveEnd = false) => equityCurve
+    .filter((p) => p.t >= w.startMs && (inclusiveEnd ? p.t <= w.endMs : p.t < w.endMs)).length;
+  const bars = { inSample: barsIn(split.inSample), outOfSample: barsIn(split.outOfSample), holdout: barsIn(split.holdout, true) };
+  if (bars.holdout < minHoldoutBars) {
+    return {
+      available: false,
+      reason: `The holdout (the last ${Math.round((fraction ?? DEFAULT_HOLDOUT_FRACTION) * 100)}% of the dates) holds only `
+        + `${bars.holdout} bar${bars.holdout === 1 ? "" : "s"} of trading on this market, fewer than ${minHoldoutBars}, `
+        + "so it is not scored. Choose a longer range or a shorter timeframe.",
+    };
+  }
   return {
     available: true,
     split,
@@ -684,5 +746,6 @@ function computeSegments(
     // it still counts toward the headline metrics.
     holdout: score(split.holdout, true),
     holdoutFraction: fraction ?? DEFAULT_HOLDOUT_FRACTION,
+    bars,
   };
 }

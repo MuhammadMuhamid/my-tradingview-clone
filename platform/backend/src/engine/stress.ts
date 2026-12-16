@@ -189,6 +189,12 @@ function barMsOf(bar: Candle): number {
 /** Measured from the window's own bars `[i, j]`: what it spans, and what is missing in it. */
 export function stressWindowIntegrity(
   candles: readonly Candle[], i: number, j: number,
+  /**
+   * RESBT-02: true for a market that closes (stocks, FX) whose bars were
+   * already refused if one was missing while it traded, so every hole left
+   * is a closed night, weekend or holiday — not a missing bar.
+   */
+  holesAreClosures = false,
 ): StressWindowIntegrity {
   const first = candles[i]!;
   const last = candles[j]!;
@@ -198,7 +204,7 @@ export function stressWindowIntegrity(
   const gaps: StressMissingRange[] = [];
   for (let k = i + 1; k <= j; k += 1) {
     const before = candles[k - 1]!.openTime;
-    const slots = Math.round((candles[k]!.openTime - before) / step) - 1;
+    const slots = holesAreClosures ? 0 : Math.round((candles[k]!.openTime - before) / step) - 1;
     if (slots > 0) {
       missingBars += slots;
       gapCount += 1;
@@ -335,6 +341,7 @@ function rankAndSeparate(
   topN: number,
   minSeparationBars: number,
   method: StressMethod,
+  holesAreClosures = false,
 ): StressWindow[] {
   const chosen: number[] = [];
   while (chosen.length < topN) {
@@ -360,7 +367,7 @@ function rankAndSeparate(
       benchmarkDrawdownPct: stats.drawdownPct,
       benchmarkVolatilityPct: stats.volatilityPct,
       selectedBy: { metric: method, value: values[index]! },
-      integrity: stressWindowIntegrity(candles, index, j),
+      integrity: stressWindowIntegrity(candles, index, j, holesAreClosures),
     };
   });
 }
@@ -454,12 +461,14 @@ export function validateStressConfig(config: StressWindowConfig, positions?: num
  */
 export function discoverStressWindows(
   candles: readonly Candle[], config: StressWindowConfig,
+  /** See `stressWindowIntegrity`. */
+  holesAreClosures = false,
 ): StressWindow[] {
   const { method, lengthBars, topN } = config;
   validateStressConfig(config);
   const minSeparationBars = config.minSeparationBars ?? lengthBars;
 
-  if (method === "manual") return manualWindows(candles, config);
+  if (method === "manual") return manualWindows(candles, config, holesAreClosures);
 
   if (candles.length < lengthBars) {
     throw new StressDiscoveryError(
@@ -487,7 +496,7 @@ export function discoverStressWindows(
     // Severity is always "larger is worse", whatever the metric's own sign.
     severity[i] = method === "worst_return" ? -value : value;
   }
-  return rankAndSeparate(severity, values, candles, lengthBars, topN, minSeparationBars, method);
+  return rankAndSeparate(severity, values, candles, lengthBars, topN, minSeparationBars, method, holesAreClosures);
 }
 
 /**
@@ -500,7 +509,7 @@ export function discoverStressWindows(
  * refused rather than silently clipped.
  */
 function manualWindows(
-  candles: readonly Candle[], config: StressWindowConfig,
+  candles: readonly Candle[], config: StressWindowConfig, holesAreClosures = false,
 ): StressWindow[] {
   const requested = config.manualWindows ?? [];
   if (requested.length === 0) {
@@ -565,7 +574,7 @@ function manualWindows(
       benchmarkVolatilityPct: stats.volatilityPct,
       selectedBy: { metric: "manual", value: stats.returnPct },
       ...(window.label === undefined ? {} : { label: window.label }),
-      integrity: stressWindowIntegrity(candles, i, j),
+      integrity: stressWindowIntegrity(candles, i, j, holesAreClosures),
     };
   });
 }
