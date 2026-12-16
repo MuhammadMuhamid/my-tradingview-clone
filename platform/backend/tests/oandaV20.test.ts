@@ -272,3 +272,28 @@ test("F5: the FX day bucket in the first hour of the Monday after spring-forward
   // Month boundary: Wed 2026-04-01 03:00 EDT → Tue 31 March 17:00 EDT.
   assert.equal(fxDayBucketOpen(Date.UTC(2026, 3, 1, 7)), Date.UTC(2026, 2, 31, 21));
 });
+
+test("DATA-07: an unaligned start still reads every page (OANDA begins with the bar containing `from`)", async () => {
+  // Fake OANDA: candles exist every 15 min from T0 to END; a request answers with up to `count`
+  // candles starting at the bar that CONTAINS `from` (floor to 15 min), as OANDA does.
+  const STEP = 900_000, T0 = Date.UTC(2026, 8, 1), END = T0 + 7_200 * STEP; // 7,201 bars, needs 2 pages of 5,000
+  const requests: number[] = [];
+  const fetchImpl = (async (url: URL) => {
+    const from = Date.parse(url.searchParams.get("from")!), count = Number(url.searchParams.get("count"));
+    requests.push(count);
+    const first = Math.floor(from / STEP) * STEP;
+    const candles = [];
+    for (let t = first; t <= END && candles.length < count; t += STEP) {
+      candles.push({ time: new Date(t).toISOString(), volume: 1, complete: true, mid: { o: "1.1", h: "1.2", l: "1.0", c: "1.15" } });
+    }
+    return new Response(JSON.stringify({ candles }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const http = createOandaV20Http({ token: "t", accountId: "101-000-0000000-001", fetchImpl, restOrigin: "http://oanda.test" });
+  const start = T0 + 7 * 60_000; // unaligned, like a chart's "now − N bars"
+  const bars = await http.candles("EUR_USD", "15m", start, END);
+  // Expected by hand: bars T0+STEP … END = 7,200 bars (the T0 bar opens before `start`), across ≥2 requests.
+  assert.equal(bars.length, 7_200);
+  assert.equal(bars[0]!.openTime, T0 + STEP);
+  assert.equal(bars.at(-1)!.openTime, END);
+  assert.ok(requests.length >= 2, `pages requested: ${requests.length}`);
+});

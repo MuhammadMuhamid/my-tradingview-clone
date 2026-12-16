@@ -205,7 +205,12 @@ export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeo
         { rest: input.restOrigin }), signal);
       const parsed = parse(payload).filter((bar) => bar.openTime >= from && bar.openTime <= endMs);
       out.push(...parsed);
-      if (parsed.length < count) break;
+      // DATA-07: the last page is the one OANDA answered SHORT. Judge that by
+      // the candles it sent, not by those kept: an unaligned `from` makes OANDA
+      // start with the bar that contains it, which the filter above drops, so a
+      // full page kept count − 1 and the read used to stop after one page
+      // (a cold 15m FX chart ended a month early).
+      if (rows(record(payload).candles).length < count || parsed.length === 0) break;
       from = parsed[parsed.length - 1]!.openTime + 1;
     }
     return out;
