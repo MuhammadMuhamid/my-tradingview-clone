@@ -165,7 +165,8 @@ function BacktestsView() {
         ) : shown.length === 0 ? (
           <Empty>No run matches this filter.</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
+            {/* `relative`: the sr-only header labels are clipped here, not by the page panel (UX-02). */}
             <table className="w-full min-w-[940px] text-sm tabular">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-ink-muted">

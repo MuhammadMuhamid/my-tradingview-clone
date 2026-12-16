@@ -9,6 +9,8 @@
  *    is now `relative` (the containing block), so they are clipped with it.
  *  - /shariah: the "Exchange or market" select was 522px wide (its longest
  *    option, "… — not available") and pushed its card past the right edge.
+ *  - admin /optimizers and Research → Results: the Recipe / Rank selects sat in
+ *    an implicit grid column sized to the longest recipe name (right = 578px).
  *
  * jsdom lays nothing out, so the classes ARE the contract here (the same
  * approach as `alertsPhoneHeader.test.tsx`); the browser measurement is in the
@@ -22,6 +24,7 @@ import { AppRoute } from "./harness/routing";
 import { PageFrame } from "@/components/PageFrame";
 import { Nav } from "@/components/Nav";
 import ShariahPage from "@/app/shariah/page";
+import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { resetSessionForTests } from "@/lib/session";
 
 function admin(): void {
@@ -57,4 +60,14 @@ test("Shariah: the Exchange or market select is capped at its card's width on a 
   const wrapper = select.parentElement;
   assert.ok(classes(wrapper).includes("max-w-full") && classes(wrapper).includes("min-w-0"),
     "the help wrapper is a flex item that can shrink to the row");
+});
+
+test("Recipe leaderboards: the Recipe and Rank selects share a column that fits the phone", async () => {
+  render(<AppRoute path="/optimizers"><RecipeLeaderboards embedded /></AppRoute>);
+  await settle(6);
+  const label = screen.getByText("Rank leaderboard by").closest("label");
+  const grid = label?.parentElement ?? null;
+  const c = classes(grid);
+  assert.ok(c.includes("grid") && c.includes("grid-cols-1"), "one minmax(0, 1fr) column below md, not an implicit max-content one");
+  assert.ok(c.includes("md:grid-cols-2"), "two columns from md up, as before");
 });
