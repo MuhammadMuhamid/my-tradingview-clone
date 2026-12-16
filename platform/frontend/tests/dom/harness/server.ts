@@ -407,7 +407,7 @@ export class FixtureServer {
   seedWatchlist(symbols: readonly string[], name = "Main Watchlist"): ServerWatchlist {
     const row: ServerWatchlist = {
       id: `wl-${++this.watchlistSeq}`, name, symbols: [...symbols],
-      position: this.watchlists.size, updatedAt: new Date().toISOString(),
+      position: this.watchlists.size, updatedAt: new Date().toISOString(), revision: "1",
     };
     this.watchlists.set(row.id, row);
     return row;
@@ -443,6 +443,7 @@ export class FixtureServer {
       ...(over.workspace === undefined ? {} : { workspace: over.workspace }),
       createdAt: over.createdAt ?? now,
       updatedAt: over.updatedAt ?? now,
+      revision: over.revision ?? "1",
     } as ServerLayout;
   }
 
@@ -467,7 +468,11 @@ export class FixtureServer {
     if (method === "PATCH" && id) {
       const row = this.layouts.get(id);
       if (!row) return json(404, { error: `no layout ${id}` });
-      const next = { ...row, ...patch, id, updatedAt: new Date().toISOString() };
+      // The backend's revision rule (MCP-03 review F1): a save naming a stale
+      // revision is a 409 carrying the current copy; every save moves it on.
+      const { baseRevision, ...fields } = patch as Partial<ServerLayout> & { baseRevision?: string };
+      if (baseRevision !== undefined && baseRevision !== row.revision) return staleRevision(row);
+      const next = { ...row, ...fields, id, updatedAt: new Date().toISOString(), revision: nextRevision(row.revision) };
       this.layouts.set(id, next);
       return json(200, next);
     }
@@ -501,6 +506,7 @@ export class FixtureServer {
         symbols: patch.symbols ?? existing?.symbols ?? [],
         position: patch.position ?? existing?.position ?? this.watchlists.size,
         updatedAt: new Date().toISOString(),
+        revision: existing ? nextRevision(existing.revision) : "1",
       };
       this.watchlists.set(row.id, row);
       return json(200, row);
@@ -508,12 +514,15 @@ export class FixtureServer {
     if (method === "PATCH" && id) {
       const row = this.watchlists.get(id);
       if (!row) return json(404, { error: `no watchlist ${id}` });
+      const { baseRevision } = patch as { baseRevision?: string };
+      if (baseRevision !== undefined && baseRevision !== row.revision) return staleRevision(row);
       const next: ServerWatchlist = {
         ...row,
         name: patch.name ?? row.name,
         symbols: patch.symbols ?? row.symbols,
         position: patch.position ?? row.position,
         updatedAt: new Date().toISOString(),
+        revision: nextRevision(row.revision),
       };
       this.watchlists.set(id, next);
       return json(200, next);
@@ -714,6 +723,16 @@ function json(status: number, payload: unknown): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+/** The backend's next revision (decimal text, as `bigint` arrives over JSON). */
+function nextRevision(revision: string | undefined): string {
+  return String(Number(revision ?? "1") + 1);
+}
+
+/** The backend's answer to a save at a stale revision (MCP-03 review F1). */
+function staleRevision(current: unknown): Response {
+  return json(409, { code: "stale_revision", error: "This changed elsewhere since it was read.", current });
 }
 
 /** The single instance every test in a file shares; reset between them. */

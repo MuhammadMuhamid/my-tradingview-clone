@@ -484,6 +484,48 @@ test("Trading Scene MCP tools beyond V0", async (t) => {
     // Paths and markup never leave the MCP server.
     assert.equal((await tool(full, "research_start", start("../../api/admin"))).isError, true);
     assert.equal((await query("SELECT 1 FROM optimization_runs WHERE owner_user_id = $1 AND status = 'running'", [ada.id])).rowCount, 0);
+
+    /*
+     * The whole path on Coinbase, with no network: Coinbase's catalog is a
+     * recorded fixture behind the real official-spot adapter (as in
+     * backtestMarketsDb), and every other outbound read fails the way an
+     * unreachable host fails (Kraken offers nothing), so the one suggestion
+     * is Coinbase BTC/USD, which research_start then queues.
+     */
+    const { providerRegistry } = await import("../src/market/providers");
+    const { createOfficialSpotAdapter, OFFICIAL_SPOT_DEFINITIONS } = await import("../src/market/officialSpotAdapters");
+    const coinbase = providerRegistry.get("coinbase-spot")!;
+    const fixture = createOfficialSpotAdapter(OFFICIAL_SPOT_DEFINITIONS.find((d) => d.id === "coinbase-spot")!, {
+      list: async () => [{ symbol: "BTC-USD", base: "BTC", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 }],
+      candles: async () => { throw new Error("no candles are read to queue a run"); },
+      tickers: async () => [],
+    });
+    const catalog = coinbase.catalog as { list: unknown; metadata: unknown };
+    const real = { list: catalog.list, metadata: catalog.metadata, fetch: globalThis.fetch };
+    Object.assign(catalog, { list: fixture.catalog.list, metadata: fixture.catalog.metadata });
+    globalThis.fetch = (async () => { throw new TypeError("fetch failed (test: no network)"); }) as typeof fetch;
+    try {
+      const offered = sc<{ binance: { state: string }; suggestions: { symbol: string; venue: string }[];
+        default_market: { symbol: string } | null; fees: Record<string, unknown> }>(await tool(full, "research_markets"));
+      const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+      // Binance's reach is probed once and cached for the process (an earlier step may have reached the
+      // real host); whatever it is, a host Binance does not serve gets Coinbase as its default.
+      assert.ok(["reachable", "refused_here", "unreachable"].includes(offered.binance.state));
+      assert.equal(offered.default_market?.symbol ?? null, offered.binance.state === "reachable" ? null : COINBASE);
+      assert.deepEqual(offered.suggestions.map((s) => [s.symbol, s.venue]), [[COINBASE, "COINBASE"]]);
+      assert.ok(offered.fees.COINBASE, "each venue's default fee is offered");
+
+      const started = sc<{ run_id: string; symbol: string; status: string }>(
+        await tool(full, "research_start", start(offered.suggestions[0]!.symbol)));
+      assert.equal(started.symbol, COINBASE, JSON.stringify(started));
+      const row = (await query<{ symbol: string; owner_user_id: string }>(
+        "SELECT symbol, owner_user_id FROM optimization_runs WHERE id = $1", [started.run_id])).rows[0]!;
+      assert.deepEqual([row.symbol, row.owner_user_id], [COINBASE, ada.id], "queued on Coinbase, for this account");
+      assert.equal(sc<{ status: string }>(await tool(full, "research_cancel", { run_id: started.run_id })).status, "cancelled");
+    } finally {
+      Object.assign(catalog, { list: real.list, metadata: real.metadata });
+      globalThis.fetch = real.fetch;
+    }
   });
 
   await t.test("script_run reaches the run route behind research:run; errors are typed", async () => {
