@@ -1320,5 +1320,589 @@
     "category": "moving-average",
     "overlay": true,
     "description": "The rolling median of price, its EMA, and ATR bands around it."
+  },
+  {
+    "id": "t3",
+    "name": "T3 Moving Average",
+    "aliases": [
+      "T3",
+      "Tillson T3",
+      "T3 MA"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Tillson's smooth, low-lag average: six chained EMAs blended by a volume factor."
+  },
+  {
+    "id": "trima",
+    "name": "Triangular Moving Average",
+    "aliases": [
+      "TRIMA",
+      "TMA",
+      "triangular MA"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "An average of an average: weights rise to the middle of the window and fall again."
+  },
+  {
+    "id": "zlema",
+    "name": "Zero Lag EMA",
+    "aliases": [
+      "ZLEMA",
+      "ZLMA",
+      "zero lag exponential moving average"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "An EMA of price plus its own momentum, which removes most of the EMA's lag in a trend."
+  },
+  {
+    "id": "vidya",
+    "name": "Variable Index Dynamic Average",
+    "aliases": [
+      "VIDYA",
+      "Chande VIDYA",
+      "variable index dynamic average"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Chande's adaptive EMA: it speeds up in a directional move and nearly stops sideways."
+  },
+  {
+    "id": "frama",
+    "name": "Fractal Adaptive Moving Average",
+    "aliases": [
+      "FRAMA",
+      "Ehlers FRAMA",
+      "fractal adaptive"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' average on HL2 that follows price closely in trends and flattens in ranges."
+  },
+  {
+    "id": "mama",
+    "name": "MESA Adaptive Moving Average",
+    "aliases": [
+      "MAMA",
+      "FAMA",
+      "MESA",
+      "MESA adaptive"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' MAMA and its slower follower FAMA; the speed adapts to the measured cycle phase."
+  },
+  {
+    "id": "super_smoother",
+    "name": "Ehlers Super Smoother",
+    "aliases": [
+      "SSF",
+      "super smoother filter",
+      "Ehlers smoother"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' two-pole filter: very smooth, with less lag than an average of the same length."
+  },
+  {
+    "id": "ht_trendline",
+    "name": "Hilbert Instantaneous Trendline",
+    "aliases": [
+      "HT_TRENDLINE",
+      "instantaneous trendline",
+      "Ehlers trendline",
+      "HT trendline"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' trendline: an average over the dominant cycle the Hilbert transform measures."
+  },
+  {
+    "id": "accbands",
+    "name": "Acceleration Bands",
+    "aliases": [
+      "ACCBANDS",
+      "Headley acceleration bands",
+      "acceleration band"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "Headley's bands: averages of high and low widened by each bar's relative range."
+  },
+  {
+    "id": "ht_dcperiod",
+    "name": "Hilbert Dominant Cycle Period",
+    "aliases": [
+      "HT_DCPERIOD",
+      "dominant cycle",
+      "cycle period",
+      "HT period"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "The length, in bars, of the cycle the Hilbert transform finds in price (6 to 50)."
+  },
+  {
+    "id": "ht_dcphase",
+    "name": "Hilbert Dominant Cycle Phase",
+    "aliases": [
+      "HT_DCPHASE",
+      "cycle phase",
+      "HT phase"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Where price is within its dominant cycle, in degrees (−45 to 315)."
+  },
+  {
+    "id": "ht_phasor",
+    "name": "Hilbert Phasor Components",
+    "aliases": [
+      "HT_PHASOR",
+      "inphase quadrature",
+      "phasor"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "The in-phase and quadrature parts of detrended price, the raw output of the Hilbert transform."
+  },
+  {
+    "id": "ht_sine",
+    "name": "Hilbert Sine Wave",
+    "aliases": [
+      "HT_SINE",
+      "Ehlers sine wave",
+      "sinewave",
+      "sine wave"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Sine of the cycle phase and a 45° lead; crossings mark cycle turns in a ranging market."
+  },
+  {
+    "id": "ht_trendmode",
+    "name": "Hilbert Trend vs Cycle Mode",
+    "aliases": [
+      "HT_TRENDMODE",
+      "trend mode",
+      "cycle mode",
+      "trend vs cycle"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "1 while the Hilbert transform judges price to be trending, 0 while it is cycling."
+  },
+  {
+    "id": "kdj",
+    "name": "KDJ",
+    "aliases": [
+      "KDJ",
+      "KDJ stochastic",
+      "random index"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A stochastic with an extra J line (3K − 2D) that leads K and D and can leave 0–100."
+  },
+  {
+    "id": "stc",
+    "name": "Schaff Trend Cycle",
+    "aliases": [
+      "STC",
+      "Schaff",
+      "schaff trend"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The MACD line run through a double stochastic: a 0–100 trend oscillator that turns early."
+  },
+  {
+    "id": "squeeze_momentum",
+    "name": "Squeeze Momentum",
+    "aliases": [
+      "SQZMOM",
+      "TTM squeeze",
+      "squeeze momentum indicator",
+      "LazyBear squeeze",
+      "squeeze"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Momentum histogram plus dots that show when Bollinger Bands sit inside Keltner Channels (a squeeze)."
+  },
+  {
+    "id": "wavetrend",
+    "name": "WaveTrend",
+    "aliases": [
+      "WT",
+      "WaveTrend oscillator",
+      "LazyBear WaveTrend",
+      "wave trend"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A smoothed channel index of the typical price with a 4-bar signal; extremes near ±60."
+  },
+  {
+    "id": "accelerator",
+    "name": "Accelerator Oscillator",
+    "aliases": [
+      "AC",
+      "accelerator",
+      "accelerator decelerator",
+      "Bill Williams AC"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Bill Williams' AC: the Awesome Oscillator minus its 5-bar average — momentum of momentum."
+  },
+  {
+    "id": "imi",
+    "name": "Intraday Momentum Index",
+    "aliases": [
+      "IMI",
+      "intraday momentum"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "An RSI of candle bodies (close − open) rather than of close-to-close changes."
+  },
+  {
+    "id": "forecast_osc",
+    "name": "Chande Forecast Oscillator",
+    "aliases": [
+      "FOSC",
+      "CFO",
+      "forecast oscillator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Percent gap between the close and the linear-regression forecast for it made one bar earlier."
+  },
+  {
+    "id": "psychological_line",
+    "name": "Psychological Line",
+    "aliases": [
+      "PSY",
+      "PSL",
+      "psychological"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The percent of recent bars that closed higher — a simple gauge of crowd optimism."
+  },
+  {
+    "id": "qstick",
+    "name": "QStick",
+    "aliases": [
+      "QSTICK",
+      "Q stick",
+      "Chande QStick"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "The average candle body (close − open): above zero, bars have mostly closed above their open."
+  },
+  {
+    "id": "efficiency_ratio",
+    "name": "Kaufman Efficiency Ratio",
+    "aliases": [
+      "ER",
+      "efficiency ratio",
+      "KER"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Net move divided by the path taken: 1 is a straight line, near 0 is noise."
+  },
+  {
+    "id": "vhf",
+    "name": "Vertical Horizontal Filter",
+    "aliases": [
+      "VHF",
+      "vertical horizontal"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "The price range over the window divided by the path taken; rising means a trend is forming."
+  },
+  {
+    "id": "center_of_gravity",
+    "name": "Center of Gravity",
+    "aliases": [
+      "CG",
+      "COG",
+      "Ehlers center of gravity",
+      "centre of gravity"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' weighted position of price in the window; it turns at swing points with little lag."
+  },
+  {
+    "id": "derivative_osc",
+    "name": "Derivative Oscillator",
+    "aliases": [
+      "DOSC",
+      "derivative oscillator",
+      "Constance Brown"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A double-smoothed RSI minus its own average, drawn as a histogram around zero."
+  },
+  {
+    "id": "macd_v",
+    "name": "MACD-V",
+    "aliases": [
+      "MACDV",
+      "MACD-V",
+      "volatility normalised MACD",
+      "volatility normalized MACD"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "MACD divided by ATR (×100), so readings compare across markets; beyond ±150 is stretched."
+  },
+  {
+    "id": "premier_stoch",
+    "name": "Premier Stochastic Oscillator",
+    "aliases": [
+      "PSO",
+      "premier stochastic",
+      "Leibfarth"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "A smoothed stochastic squashed to ±1; readings beyond ±0.9 mark strong extremes."
+  },
+  {
+    "id": "chaikin_volatility",
+    "name": "Chaikin Volatility",
+    "aliases": [
+      "CV",
+      "CVI",
+      "Chaikin volatility"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Percent change in the average bar range over 10 bars: positive while ranges widen."
+  },
+  {
+    "id": "rogers_satchell",
+    "name": "Rogers-Satchell Volatility",
+    "aliases": [
+      "RS volatility",
+      "Rogers Satchell",
+      "OHLC volatility"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "Annualised volatility (%) from each bar's open, high, low and close; not biased by trend."
+  },
+  {
+    "id": "market_facilitation",
+    "name": "Market Facilitation Index",
+    "aliases": [
+      "BW MFI",
+      "market facilitation",
+      "Bill Williams MFI"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Price range per unit of volume, coloured by Bill Williams' green, fade, fake and squat bars."
+  },
+  {
+    "id": "williams_ad",
+    "name": "Williams Accumulation/Distribution",
+    "aliases": [
+      "WAD",
+      "Williams AD",
+      "Williams A/D"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Running total of each close's distance from the true low (up bars) or true high (down bars)."
+  },
+  {
+    "id": "kurtosis",
+    "name": "Rolling Kurtosis",
+    "aliases": [
+      "kurtosis",
+      "excess kurtosis",
+      "KURT"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Excess kurtosis of recent values: above 0 means fatter tails (more extreme moves) than normal."
+  },
+  {
+    "id": "skewness",
+    "name": "Rolling Skewness",
+    "aliases": [
+      "skew",
+      "skewness"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Asymmetry of recent values: positive when the long tail is on the upside."
+  },
+  {
+    "id": "mean_deviation",
+    "name": "Mean Absolute Deviation",
+    "aliases": [
+      "MAD",
+      "mean deviation",
+      "average deviation",
+      "AVGDEV"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Average distance of recent values from their mean — a robust cousin of standard deviation."
+  },
+  {
+    "id": "rolling_percentile",
+    "name": "Rolling Percentile",
+    "aliases": [
+      "percentile nearest rank",
+      "rolling quantile",
+      "quantile",
+      "percentile line"
+    ],
+    "category": "statistics",
+    "overlay": true,
+    "description": "The value below which the chosen percent of the last N closes fall (nearest rank)."
+  },
+  {
+    "id": "sharpe_ratio",
+    "name": "Rolling Sharpe Ratio",
+    "aliases": [
+      "sharpe",
+      "Sharpe ratio"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Average return over its volatility for the last N bars, annualised; risk-free rate 0."
+  },
+  {
+    "id": "sortino_ratio",
+    "name": "Rolling Sortino Ratio",
+    "aliases": [
+      "sortino",
+      "Sortino ratio"
+    ],
+    "category": "statistics",
+    "overlay": false,
+    "description": "Average return over its downside volatility for the last N bars, annualised; target 0."
+  },
+  {
+    "id": "butterworth",
+    "name": "Ehlers Butterworth Filter",
+    "aliases": [
+      "Butterworth",
+      "Butterworth filter",
+      "SWAK butterworth"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' two-pole Butterworth low-pass: a very smooth line with a sharp cut-off."
+  },
+  {
+    "id": "gaussian_filter",
+    "name": "Ehlers Gaussian Filter",
+    "aliases": [
+      "Gaussian",
+      "Gaussian filter",
+      "SWAK gaussian"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' two-pole Gaussian low-pass: smooth, with less lag than an SMA of the same length."
+  },
+  {
+    "id": "bandpass",
+    "name": "Ehlers Band-Pass Filter",
+    "aliases": [
+      "band pass",
+      "bandpass",
+      "SWAK band-pass"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Keeps only the cycle near the chosen period, so its swings show that cycle's turns."
+  },
+  {
+    "id": "laguerre_rsi",
+    "name": "Laguerre RSI",
+    "aliases": [
+      "LRSI",
+      "Laguerre",
+      "Ehlers Laguerre RSI"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Ehlers' fast RSI built from a four-stage Laguerre filter; gamma sets smoothness instead of a length."
+  },
+  {
+    "id": "brar",
+    "name": "BRAR",
+    "aliases": [
+      "BR AR",
+      "AR BR",
+      "popularity willingness",
+      "emotion indicator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Two sentiment ratios: AR compares highs and lows with the open, BR with the previous close; 100 is neutral."
+  },
+  {
+    "id": "ebsw",
+    "name": "Even Better Sinewave",
+    "aliases": [
+      "EBSW",
+      "Ehlers even better sinewave",
+      "even better sine wave"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' filtered, normalised wave: near ±1 while trending, swinging between them in a cycle."
+  },
+  {
+    "id": "ibs",
+    "name": "Internal Bar Strength",
+    "aliases": [
+      "IBS",
+      "bar strength"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Where each bar closed within its own range: 0 at the low, 1 at the high."
+  },
+  {
+    "id": "gann_hilo",
+    "name": "Gann HiLo Activator",
+    "aliases": [
+      "HiLo",
+      "Gann HiLo",
+      "HiLo activator",
+      "Gann high low"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "A trailing line under price (average of lows) in an uptrend and over it (average of highs) in a downtrend."
+  },
+  {
+    "id": "pgo",
+    "name": "Pretty Good Oscillator",
+    "aliases": [
+      "PGO",
+      "pretty good"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Distance of the close from its average, in ATRs; beyond ±3 is Johnson's breakout signal."
   }
 ]

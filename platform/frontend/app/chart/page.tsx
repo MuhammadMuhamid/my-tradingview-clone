@@ -3330,6 +3330,7 @@ export default function TvWorkspace() {
         onEditPine={(key) => editPine(active.id, key)}
         indicatorCount={onChartStudyCount}
         indicatorFocusKey={indicatorFocusKey}
+        onOpenIndicatorBrowser={() => setIndicatorBrowserOpen(true)}
         onOpenInEditor={openInEditor}
         onEditIndicator={editIndicator}
         tradingSymbol={tradingSymbol}

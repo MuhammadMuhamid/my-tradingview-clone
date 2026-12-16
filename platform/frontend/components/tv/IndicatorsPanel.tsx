@@ -10,6 +10,7 @@ import { ContextMenu } from "@/components/tv/ContextMenu";
 import { studyMenu } from "@/lib/menuPayloads";
 import type { MenuEntry } from "@/lib/contextMenu";
 import { labelDuplicateInstances } from "@/lib/chartSeries";
+import { NATIVE_STUDIES } from "@/lib/native/catalog";
 
 /**
  * TradingView's "Indicators" dialog, as a side panel: a library of saved Pine
@@ -21,7 +22,7 @@ import { labelDuplicateInstances } from "@/lib/chartSeries";
  */
 export function IndicatorsPanel({
   indicators, nativeStudies, onOpenInEditor, onEditIndicator, onEditNative, onEditPine,
-  focusKey = null,
+  onOpenBrowser, focusKey = null,
 }: {
   indicators: IndicatorsApi;
   /** The focused pane's built-in studies, or null while it is still mounting. */
@@ -40,6 +41,16 @@ export function IndicatorsPanel({
    * surface with no dialog still gets the editor rather than nothing.
    */
   onEditPine?: (key: string) => void;
+  /**
+   * Open the Indicators dialog on its built-in library.
+   *
+   * TA-07: on a phone this panel IS the "Studies" tab of the bottom bar, and
+   * it listed only saved Pine scripts — the built-in catalogue was reachable
+   * only through the toolbar's ⋯ overflow, which nothing on this panel said.
+   * The first row of the panel now opens the same dialog the toolbar's
+   * Indicators button opens, so a built-in is one tap from "Studies".
+   */
+  onOpenBrowser?: () => void;
   /**
    * Open this instance's settings when the panel appears. Set by the gear on a
    * pane, so "settings" from the chart lands on the fields rather than on a
@@ -224,6 +235,19 @@ export function IndicatorsPanel({
 
   return (
     <div className="flex h-full w-[279px] shrink-0 flex-col border-l border-border bg-surface">
+      {/* ── the built-in catalogue (the Indicators dialog) ── */}
+      {onOpenBrowser && (
+        <div className="border-b border-border px-3 py-2">
+          <button
+            onClick={onOpenBrowser}
+            className={`${btn} flex w-full items-center justify-between`}
+            title="Open the Indicators dialog"
+          >
+            <span>Add built-in indicator…</span>
+            <span className="text-ink-faint">{NATIVE_STUDIES.length}</span>
+          </button>
+        </div>
+      )}
       {/* ── library ── */}
       <div className="border-b border-border px-3 py-2">
         <div className="mb-2 flex items-center gap-2">
@@ -336,8 +360,9 @@ export function IndicatorsPanel({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {indicators.list.length === 0 && (nativeStudies?.list.length ?? 0) === 0 && (
             <div className="text-[11px] text-ink-faint">
-              Nothing applied. Open Indicators for the built-in studies, or click a
-              script above to add it to the chart.
+              {onOpenBrowser
+                ? "Nothing applied. Add a built-in indicator, or click a script above to add it to the chart."
+                : "Nothing applied. Open Indicators for the built-in studies, or click a script above to add it to the chart."}
             </div>
           )}
           {/*

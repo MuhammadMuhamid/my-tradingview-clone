@@ -638,6 +638,15 @@ test("a path-dependent study is computed over the whole series, not a window", (
     "flux_sr_mtf",
     // Market structure and swing liquidity: state machines over every bar.
     "msb_ob", "liquidity_swings",
+    // TA-07: adaptive averages seeded at the first bar whose speed can fall to
+    // nearly nothing (VIDYA at |CMO| ~ 0, FRAMA at alpha 0.01, MAMA at its slow
+    // limit), so a window started elsewhere stays apart for a long time.
+    "vidya", "frama", "mama",
+    // TA-07: Williams A/D is a running total from bar 0; the Ehlers band-pass
+    // is a resonant filter whose start rings for hundreds of bars.
+    "williams_ad", "bandpass",
+    // TA-07: Gann HiLo holds its line until the next breakout, like a stop.
+    "gann_hilo",
   ].sort());
   for (const def of unbounded) {
     assert.equal(computeWindow(series, def.warmup(defaultParams(def)),
