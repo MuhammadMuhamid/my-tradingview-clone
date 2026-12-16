@@ -292,6 +292,15 @@ export interface ExecutionTruth {
    * recorded before the engine checked.
    */
   skippedEntries?: { count: number; cash: number; equity: number; firstMs: number };
+  /**
+   * UNITSKIP-01: entries skipped because the order size bought less than one
+   * whole share / ounce / unit of a whole-unit market — the order size was too
+   * small, not the account. `unitCost` is one step at `price`, fees included.
+   */
+  belowOneUnit?: {
+    count: number; unit: "share" | "ounce" | "unit"; price: number; unitCost: number;
+    orderCash: number; equity: number; firstMs: number;
+  };
 }
 
 /** One adverse period, and the benchmark statistics that selected it. */

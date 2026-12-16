@@ -122,6 +122,7 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
               ),
               equityCurve: downsampleEquity(out.equityCurve),
               strategySettings: out.strategy.settings,
+              ...(out.strategy.belowOneUnit ? { belowOneUnit: out.strategy.belowOneUnit } : {}),
               ...(req.segments ? searchFigures(req.segments, out.equityCurve, out.strategy) : {}),
             }
           : {}),

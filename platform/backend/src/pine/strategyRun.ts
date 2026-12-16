@@ -21,7 +21,7 @@ import type { BrokerOptions } from "../engine/broker";
 import { toBars, type Bars } from "../engine/mtf";
 import { nativeEngineFingerprint } from "../engine/backtester";
 import {
-  BacktestMarketError, feeBasis, readHalfSpreads, readSpotFeed, usEquityTick,
+  BacktestMarketError, entryUnitOf, feeBasis, readHalfSpreads, readSpotFeed, usEquityTick,
   type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "../engine/marketSource";
 import { checkSeries } from "../data/candleSeries";
@@ -185,7 +185,7 @@ export async function loadPineStrategyMarket(registry: ProviderRegistry, market:
     tickSize,
     qtyCash: settings.qtyCash ?? DEFAULT_PINE_QTY_CASH,
     qtyPctEquity: settings.qtyPctEquity ?? 0,
-    ...(market.sizing.entryQtyStep > 0 ? { entryQtyStep: market.sizing.entryQtyStep } : {}),
+    ...(market.sizing.entryQtyStep > 0 ? { entryQtyStep: market.sizing.entryQtyStep, entryUnit: entryUnitOf(market) } : {}),
     ...(spread ? { halfSpread: spread.table } : {}),
   };
   return {

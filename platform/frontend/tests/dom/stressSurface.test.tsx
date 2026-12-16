@@ -341,6 +341,21 @@ test("C-09 each window counts the entries the account could not afford", async (
   assert.equal(cells[1]!.textContent, "0", "a window that afforded every entry says zero, not blank");
 });
 
+test("UNITSKIP-01 entries below one whole unit are counted as skipped, with their own reason", async () => {
+  const detail = stressRun();
+  const first = detail.results[0]!.backtest!;
+  detail.results[0]!.backtest = {
+    ...first,
+    executionTruth: { ...first.executionTruth!,
+      belowOneUnit: { count: 5, unit: "share", price: 412.5, unitCost: 412.5, orderCash: 300, equity: 1000, firstMs: T0 } },
+  };
+  await mountRun(detail);
+  const cells = [...document.querySelectorAll("[data-stress-skipped]")];
+  assert.equal(cells[0]!.textContent, "5");
+  assert.match(cells[0]!.getAttribute("title") ?? "", /5 entries skipped — the order bought less than one whole share \(412\.50 per share at the first\)/);
+  assert.doesNotMatch(cells[0]!.getAttribute("title") ?? "", /held/);
+});
+
 test("each window says why it qualified, its benchmark and its rank", async () => {
   await mountRun();
   assert.ok(screen.getByText("Rank"));

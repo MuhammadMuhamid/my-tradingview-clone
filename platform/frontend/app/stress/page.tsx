@@ -171,7 +171,7 @@ function WindowTable({ detail }: { detail: StressRunDetail }) {
             <th className="px-4 py-2 font-medium text-right">Strategy DD</th>
             <th className="px-4 py-2 font-medium text-right">Trades</th>
             <th className="px-4 py-2 font-medium text-right"
-              title="Entries the strategy signalled that the account could not pay for at the time — each would have spent more than it held. Skipped, not traded.">
+              title="Entries the strategy signalled that were not traded: the account could not pay for them at the time, or the order bought less than one whole share, ounce or unit. Skipped, not traded.">
               Skipped
             </th>
             <th className="px-4 py-2 font-medium text-right">Win %</th>
@@ -194,6 +194,13 @@ function WindowTable({ detail }: { detail: StressRunDetail }) {
             const truth = backtest?.executionTruth ?? null;
             const covered = truth?.covered ?? null;
             const skipped = truth?.skippedEntries ?? null;
+            // UNITSKIP-01: entries below one whole share / ounce / unit are skipped too, for their own reason.
+            const below = truth?.belowOneUnit ?? null;
+            const skippedCount = (skipped?.count ?? 0) + (below?.count ?? 0);
+            const skippedWhy = [
+              skipped ? `${skipped.count} entr${skipped.count === 1 ? "y" : "ies"} skipped — the first would have spent ${fmtNum(skipped.cash, 0)} while the account held ${fmtNum(skipped.equity, 0)}` : null,
+              below ? `${below.count} entr${below.count === 1 ? "y" : "ies"} skipped — the order bought less than one whole ${below.unit} (${fmtNum(below.price, 2)} per ${below.unit} at the first)` : null,
+            ].filter(Boolean).join("; ");
             /*
              * Both ends. The sibling check in `RunWindows` guarded only the
              * start and was corrected; this one, written in the same commit,
@@ -271,11 +278,9 @@ function WindowTable({ detail }: { detail: StressRunDetail }) {
                   early loss reads as a strategy that went quiet unless the
                   count is beside the trades.
                 */}
-                <td className={`px-4 py-2 text-right ${skipped ? "text-warn" : "text-ink-muted"}`} data-stress-skipped
-                  title={skipped
-                    ? `${skipped.count} entr${skipped.count === 1 ? "y" : "ies"} skipped — the first would have spent ${fmtNum(skipped.cash, 0)} while the account held ${fmtNum(skipped.equity, 0)}`
-                    : truth ? undefined : "Not recorded for this run"}>
-                  {m === null ? "—" : skipped ? skipped.count : truth ? 0 : "—"}
+                <td className={`px-4 py-2 text-right ${skippedCount > 0 ? "text-warn" : "text-ink-muted"}`} data-stress-skipped
+                  title={skippedCount > 0 ? skippedWhy : truth ? undefined : "Not recorded for this run"}>
+                  {m === null ? "—" : skippedCount > 0 ? skippedCount : truth ? 0 : "—"}
                 </td>
                 <td className="px-4 py-2 text-right">
                   {m && m.totalTrades > 0 ? `${fmtNum(m.winRatePct, 1)}%` : "—"}

@@ -21,7 +21,7 @@
  * so a chart never invents a plausible but semantically wrong substitute.
  */
 import * as ta from "../engine/ta";
-import { Broker, type BrokerOptions } from "../engine/broker";
+import { Broker, oneUnitAdvice, type BrokerOptions } from "../engine/broker";
 import { PineStrategy, type MarketFill, type PineClosedTrade, type StrategySettings, type QtyType, type CommissionType, type OcaType } from "./strategy";
 import { pineTfToInterval, type Bars } from "../engine/mtf";
 import { resolutionMs, type Resolution } from "../data/resolution";
@@ -414,6 +414,8 @@ export interface RunOutput {
     netProfit: number;
     positionSize: number;
     avgPrice: number;
+    /** UNITSKIP-01: entries skipped below one whole step, and the first of them. */
+    belowOneUnit?: { count: number; time: number; price: number; qty: number; unitCost: number; cashFree: number };
   };
 }
 
@@ -764,9 +766,15 @@ export class PineInterpreter {
       if (st.skippedEntries > 0) {
         this.compatibilityWarning(0, `${st.skippedEntries} entr${st.skippedEntries === 1 ? "y was" : "ies were"} skipped: the order cost more than the cash available (spot account, no margin)`);
       }
-      if (st.stepSkippedEntries > 0) {
-        const step = this.broker.opts.entryQtyStep ?? 0;
-        this.compatibilityWarning(0, `${st.stepSkippedEntries} entr${st.stepSkippedEntries === 1 ? "y was" : "ies were"} skipped: the order was for less than one whole unit (this market trades in steps of ${step})`);
+      if (st.stepSkippedEntries > 0 && st.firstStepSkip) {
+        // UNITSKIP-01: the order size, not the account, was short — say what
+        // the first one asked for and the order size that buys one step.
+        const f = st.firstStepSkip;
+        const unit = this.broker.opts.entryUnit ?? "unit";
+        const n = (v: number, digits: number) => v.toLocaleString("en-US", { maximumSignificantDigits: digits });
+        this.compatibilityWarning(0, `${st.stepSkippedEntries} entr${st.stepSkippedEntries === 1 ? "y was" : "ies were"} skipped: `
+          + `the order was for less than one whole ${unit} (${n(f.qty, 3)} ${unit} at ${n(f.price, 6)}; this market trades in whole ${unit}s). `
+          + oneUnitAdvice(unit, f.unitCost, f.cashFree));
       }
       // Callers that hold the broker read results from it.
       this.broker.closed.splice(0, this.broker.closed.length, ...st.closed);
@@ -778,6 +786,7 @@ export class PineInterpreter {
       strategy = {
         settings: st.settings, closed: st.closed, commissionPaid: st.commissionPaid,
         netProfit: st.netProfit, positionSize: st.positionSize, avgPrice: st.avgPrice,
+        ...(st.firstStepSkip ? { belowOneUnit: { count: st.stepSkippedEntries, ...st.firstStepSkip } } : {}),
       };
     }
 

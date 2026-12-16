@@ -292,7 +292,15 @@ if bar_index == 1
   // Cash 50 at 100 = 0.5 share → 0: no trade, and the run says why.
   const none = runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 50, entryQtyStep: 1 });
   assert.deepEqual(none.trades, []);
-  assert.ok(none.out.meta.warnings.some((w) => /1 entry was skipped: the order was for less than one whole unit \(this market trades in steps of 1\)/.test(w.message)));
+  // UNITSKIP-01: the order size, not the account, was short — it names the order, the price and the size that buys one.
+  assert.ok(none.out.meta.warnings.some((w) => w.message === "1 entry was skipped: the order was for less than one whole unit "
+    + "(0.5 unit at 100; this market trades in whole units). Raise the order size to at least 100 (one unit at that price, fees included)."),
+  JSON.stringify(none.out.meta.warnings));
+  assert.ok(!none.out.meta.warnings.some((w) => /cost more than the cash available/.test(w.message)));
+  assert.deepEqual(none.out.strategy!.belowOneUnit, { count: 1, time: T0 + HOUR, price: 100, qty: 0.5, unitCost: 100, cashFree: 10_000 });
+  // An ounce market says ounce.
+  const ounce = runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 50, entryQtyStep: 1, entryUnit: "ounce" });
+  assert.ok(ounce.out.meta.warnings.some((w) => /less than one whole ounce \(0\.5 ounce at 100; this market trades in whole ounces\)/.test(w.message)));
   // No step (crypto, fractional stocks): unchanged, 50 / 100 = 0.5.
   assert.deepEqual(runOn(roundTrip(""), [FLAT, FLAT, FLAT], { qtyCash: 50 }).trades.map((t) => t.qty), [0.5]);
 });

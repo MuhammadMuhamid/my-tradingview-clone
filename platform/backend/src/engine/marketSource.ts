@@ -46,6 +46,7 @@ import { foldBars } from "../data/resolution";
 import type { BidAskBar, EquityAdjustmentMode, MarketCalendarDay } from "../market/provider";
 import { equityCalendarDate, EquitySemanticError, incompleteSplitMessage } from "../market/usEquities";
 import type { SessionModel } from "../market/model";
+import type { EntryUnit } from "./broker";
 
 /** A refusal a reader can act on. `statusCode` is what a route answers with it. */
 export class BacktestMarketError extends Error {
@@ -325,6 +326,15 @@ export async function resolveSpotMarket(registry: ProviderRegistry, canonicalId:
     qtyStep: known(instrument.precision.quantityLot as { state: string; value?: number }),
     minNotional: known(instrument.precision.minimumNotional as { state: string; value?: number }),
   };
+}
+
+/**
+ * UNITSKIP-01: what one whole step of a whole-unit market is called — a share
+ * (a stock Alpaca does not trade in fractions), an ounce (OANDA metals: one
+ * troy ounce a unit), else a unit (OANDA FX base currency). Words only.
+ */
+export function entryUnitOf(market: Pick<ResolvedSpotMarket, "kind" | "session">): EntryUnit {
+  return market.kind === "equity" ? "share" : market.session.mode === "oanda_metals_week" ? "ounce" : "unit";
 }
 
 /** What one feed of a canonical run was read from, for the result's provenance. */

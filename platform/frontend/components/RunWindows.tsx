@@ -36,6 +36,32 @@ function SkippedEntriesNotice({ execution }: { execution: ExecutionTruth | null 
   );
 }
 
+/**
+ * UNITSKIP-01: entries whose order bought less than one whole share / ounce /
+ * unit. Not the account's doing — it could pay — so it never says "held less";
+ * it names the price and the order size that buys one. Silent when the run
+ * took nothing: `noEntryReason` then carries the engine's own sentence.
+ */
+function BelowOneUnitNotice({ execution }: { execution: ExecutionTruth | null }) {
+  const b = execution?.belowOneUnit;
+  if (!b || b.count <= 0 || execution?.noEntryReason) return null;
+  const day = new Date(b.firstMs).toISOString().slice(0, 10);
+  const atLeast = b.unitCost >= 100 ? fmtNum(Math.ceil(b.unitCost - 1e-9), 0) : fmtNum(Math.ceil(b.unitCost * 100 - 1e-9) / 100, 2);
+  return (
+    <Notice tone="warn">
+      <span className="font-medium">
+        This run could not have taken {b.count} of its {b.count === 1 ? "entry" : "entries"}.
+      </span>{" "}
+      Each order of {fmtNum(b.orderCash, 0)} bought less than one whole {b.unit} ({fmtNum(b.price, 2)} per{" "}
+      {b.unit} at the first, on {day}), and this market trades in whole {b.unit}s only, so they were
+      skipped; every figure here is the trades that were taken.{" "}
+      {b.unitCost > b.equity
+        ? `One whole ${b.unit} costs ${atLeast} (fees included), more than the account held, so the account and the order size both need to be at least that.`
+        : `Raise the order size to at least ${atLeast} (one ${b.unit} at that price, fees included).`}
+    </Notice>
+  );
+}
+
 function days(w: SegmentWindow): number {
   return Math.max(0, Math.round((w.endMs - w.startMs) / 86_400_000));
 }
@@ -216,6 +242,9 @@ export function RunWindows({ segments, execution, initialCapital, stressRunId = 
         {execution?.skippedEntries && !execution.noEntryReason && (
           <div className="px-4 pb-4"><SkippedEntriesNotice execution={execution} /></div>
         )}
+        {execution?.belowOneUnit && !execution.noEntryReason && (
+          <div className="px-4 pb-4"><BelowOneUnitNotice execution={execution} /></div>
+        )}
       </Card>
     );
   }
@@ -328,6 +357,9 @@ export function RunWindows({ segments, execution, initialCapital, stressRunId = 
       )}
       {execution?.skippedEntries && !execution.noEntryReason && (
         <div className="px-4 pt-3"><SkippedEntriesNotice execution={execution} /></div>
+      )}
+      {execution?.belowOneUnit && !execution.noEntryReason && (
+        <div className="px-4 pt-3"><BelowOneUnitNotice execution={execution} /></div>
       )}
       {short && (
         <div className="px-4 pt-3">
