@@ -45,6 +45,7 @@ from .indicators import adx as adx_mod
 from .indicators import candles as candles_mod
 from .indicators import sr as sr_mod
 from .indicators import supertrend as st_mod
+from .exchange import SPOT_EXCHANGES
 from .indicators import vfi as vfi_mod
 from .scoring import compute as compute_score
 from .timeframes import duration_ms
@@ -467,7 +468,9 @@ def calibration_provenance(
         if key not in {"mode", "empirical"}
     }
     exchange_id = exchange or config.get("exchange")
-    is_spot = exchange_id == "binance"
+    # Every allowlisted Scanner venue is a Spot market (DATA-06: Coinbase and
+    # Kraken too). Only a legacy Futures id reads as a perpetual.
+    is_spot = exchange_id in SPOT_EXCHANGES
     market_type = (
         "spot" if is_spot
         else "usd_m_perpetual" if exchange_id == "binanceusdm"
