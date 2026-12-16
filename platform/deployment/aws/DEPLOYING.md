@@ -200,6 +200,10 @@ docker compose --env-file .env -f compose.app.yml up -d --no-deps backend
 If you add it, set `SCANNER_SERVICE_URL` and `SCANNER_SERVICE_TOKEN`
 (`openssl rand -hex 32`) for the backend, and the same token for the screener.
 The backend refuses to start in production with the URL but no token.
+Give the screener `SCREENER_EXCHANGE=binance` on a host that reaches Binance
+(this one does): unset, it reads Coinbase Spot, whose rows have no Shariah
+decisions and no Alert/Trade actions, and the saved Binance symbol list is
+not used.
 
 **Stock and FX charts (optional).** `ALPACA_PAPER_API_KEY` /
 `ALPACA_PAPER_API_SECRET` (an Alpaca paper account's data key) and

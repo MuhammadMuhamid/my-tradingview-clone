@@ -204,9 +204,20 @@ export function candleCompleteness(rows: readonly Candle[], startMs: number, end
       for (let slot = opens[present - 1]! + stepMs; slot <= closedEnd; slot += stepMs) if (open(slot)) missingBars += 1;
     }
   }
+  // The weekly model has no holiday calendar (OANDA publishes none): a day the
+  // provider did not trade inside the declared week (25 Dec, 1 Jan) is counted
+  // missing. Said whenever a session market reports a gap, so it is not read as
+  // an outage on its own.
+  const holidayNote = sessions && sessions.kind !== "continuous" && missingBars > 0
+    ? HOLIDAY_LIMITATION : undefined;
+  const said = [limitation, holidayNote].filter(Boolean).join(" ");
   return { complete: missingBars === 0, missingBars, truncated,
-    ...(limitation ? { limitation } : {}) };
+    ...(said ? { limitation: said } : {}) };
 }
+
+/** Why a weekly-session market's missing-bar count may include a market holiday. */
+export const HOLIDAY_LIMITATION = "Counted against the weekly trading hours, which list no holidays: "
+  + "a day the provider did not trade (such as 25 December or 1 January) is counted as missing.";
 
 /**
  * `now` is injectable for the same reason every other clock-reading route

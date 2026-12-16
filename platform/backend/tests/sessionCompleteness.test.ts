@@ -94,3 +94,18 @@ test("U.S. equities: a holiday and a weekend are not expected sessions (exchange
   assert.equal(expectedEquityBars(calendar, "1d", start, end, "regular"), 5, "Thanksgiving and the weekend are not expected");
   assert.equal(expectedEquityBars(calendar, "1h", start, end, "regular"), 5 * 7, "regular session hours only, no overnight");
 });
+
+test("a holiday inside the weekly session is counted, and the count says why it may be one", async () => {
+  const { HOLIDAY_LIMITATION } = await import("../src/api/routes/marketCatalog");
+  const DAY = 86_400_000;
+  // OANDA daily bars open 17:00 New York, Sunday–Thursday; no bar for 2026-12-24 (Christmas).
+  const opens: number[] = [];
+  for (let d = 0; d < 21; d += 1) {
+    const date = new Date(Date.parse("2026-12-13T12:00:00Z") + d * DAY).toISOString().slice(0, 10);
+    if (new Date(`${date}T12:00:00Z`).getUTCDay() <= 4 && date !== "2026-12-24") opens.push(newYorkInstant(date, 17));
+  }
+  const now = opens[opens.length - 1]! + 3 * DAY;
+  const rows = opens.map((t) => candle(t, DAY));
+  assert.deepEqual(candleCompleteness(rows, opens[0]!, now, DAY, false, undefined, EURUSD.sessions, now),
+    { complete: false, missingBars: 1, truncated: false, limitation: HOLIDAY_LIMITATION });
+});
