@@ -343,6 +343,37 @@ function spanWords(ms: number): string {
 }
 
 /**
+ * Source bars one provider read may span: a provider pages at most 512 times
+ * per request (`pageByTime`, a per-request protection), so a long range is
+ * read as several requests of this many bars, kept well inside it.
+ */
+export const CHUNK_PAGES = 400;
+
+/**
+ * `readCanonicalBars` over a range of any length (crypto spot and FX), in
+ * consecutive reads of at most `CHUNK_PAGES` provider pages each, one after
+ * another under the registry's own rate limits. Chunk edges fall on bucket
+ * boundaries of the requested interval, so no folded bar is split. Before
+ * this, a 120-day Coinbase run reading a 1m feed failed every time with
+ * "requested candle range needs 579 pages; maximum is 512" (lead, 2026-12-16).
+ */
+export async function readCanonicalInChunks(registry: ProviderRegistry,
+  input: Parameters<typeof readCanonicalBars>[1]): Promise<Candle[]> {
+  const provider = registry.get(input.mapping.providerId);
+  const sourceMs = INTERVAL_MS[input.source];
+  const pageSize = provider?.candles.pagination.maxPageSize ?? 1;
+  const span = Math.max(input.plan.ms, Math.floor((CHUNK_PAGES * pageSize * sourceMs) / input.plan.ms) * input.plan.ms);
+  if (input.endMs - input.startMs < span) return (await readCanonicalBars(registry, input)).rows;
+  const rows: Candle[] = [];
+  for (let from = input.startMs; from <= input.endMs; from += span) {
+    const to = Math.min(input.endMs, from + span - 1);
+    const part = await readCanonicalBars(registry, { ...input, startMs: from, requestedStartMs: Math.max(from, input.requestedStartMs), endMs: to });
+    rows.push(...part.rows.filter((row) => row.openTime >= from && row.openTime <= to));
+  }
+  return rows;
+}
+
+/**
  * Searches on a venue with a recent-history window fix their warm-up start
  * this many source bars inside the window (a tenth of it), so combinations
  * that run later in the search can still load exactly the same bars.
@@ -485,7 +516,7 @@ async function readCryptoFeed(registry: ProviderRegistry, market: ResolvedSpotMa
   }
 
   const horizon = Math.min(endMs, nowMs);
-  const { rows } = await readCanonicalBars(registry, {
+  const rows = await readCanonicalInChunks(registry, {
     canonicalId: market.canonicalId,
     mapping: { providerId: market.providerId, providerSymbol: market.providerSymbol, instrument: market.instrument },
     plan, sessionFold, source: native, startMs: fromMs, requestedStartMs: fromMs, endMs: horizon, signal,
@@ -709,11 +740,10 @@ async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotM
   const native = plan.source;
   const nativePlan = providerResolutionPlan(native, provider.candles.resolutions)!;
   const horizon = Math.min(endMs, nowMs);
-  const read = await readCanonicalBars(registry, {
+  const nativeRows = completedAtOrBefore(await readCanonicalInChunks(registry, {
     canonicalId: market.canonicalId, mapping, plan: nativePlan, sessionFold: false, source: native,
     startMs: fromMs, requestedStartMs: fromMs, endMs: horizon, signal,
-  });
-  const nativeRows = completedAtOrBefore(read.rows, horizon) as Candle[];
+  }), horizon) as Candle[];
   const open = weeklySessionOpen(market.instrument.sessions);
   const openBetween = (a: number, b: number) => openDuring(a, b, open);
   const closures = assertNoSessionGaps(nativeRows, `${market.venueLabel} ${market.providerSymbol} ${native}`, openBetween,

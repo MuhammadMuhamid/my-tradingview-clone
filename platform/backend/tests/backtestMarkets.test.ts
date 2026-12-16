@@ -49,6 +49,8 @@ function fixtureDeps(fetches: Fetch[], options: {
   symbol?: string; missing?: readonly number[]; hangUntilAbort?: () => void; unavailable?: ProviderUnavailableError;
   /** The venue's first published bar for this market (nothing before it). */
   historyStart?: number;
+  /** RESBT-02: refuse a request spanning more than this many bars, as `pageByTime` does (512 pages). */
+  maxBarsPerRequest?: number;
 } = {}): OfficialSpotDependencies {
   const symbol = options.symbol ?? "BTC-USD";
   const [base, quote] = symbol.split(/[-/]/);
@@ -64,6 +66,10 @@ function fixtureDeps(fetches: Fetch[], options: {
         await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       }
       const step = INTERVAL_MS[interval];
+      const needed = Math.ceil((endMs - startMs + step) / step);
+      if (options.maxBarsPerRequest && needed > options.maxBarsPerRequest) {
+        throw new Error(`requested candle range needs ${Math.ceil(needed / 300)} pages; maximum is 512`);
+      }
       const rows: Candle[] = [];
       // Every bar that OPENS in the window, the forming one at endMs included, as a live venue answers.
       for (let t = Math.max(options.historyStart ?? BASE, Math.ceil(startMs / step) * step); t <= endMs; t += step) {
@@ -313,4 +319,25 @@ test("a search combination whose fixed warm-up the venue no longer serves is ref
   await assert.rejects(
     executeBacktest(row({ symbol: KRAKEN, optimizationRunId: "r" }), () => {}, { registry, nowMs: created + 100 * H, warmupFloorMs: floors }),
     /fixed its warm-up .* no longer serves 1h bars that old/);
+});
+
+/*
+ * Lead, 2026-12-16: a 120-day Coinbase run of the default strategy failed
+ * every time — its 1m feed needs 579 pages of 300 bars, past the provider's
+ * 512-page per-request protection. Long ranges are now read in chunks.
+ */
+test("a 120-day Coinbase run whose strategy reads 1m bars is read in chunks under the 512-page limit", async (t) => {
+  strategyOnlyDatabase(t, "ma_rr_v9");
+  const fetches: Fetch[] = [];
+  const registry = registryWith(fixtureDeps(fetches, { maxBarsPerRequest: 300 * 512 }));
+  const startMs = BASE + 3000 * H;
+  const out = await executeBacktest(row({ params: { qty_cash: 100, btcEnable: false },
+    startTime: new Date(startMs).toISOString(), endTime: new Date(startMs + 120 * 24 * H).toISOString() }), () => {},
+    { registry, nowMs: startMs + 130 * 24 * H });
+  const oneMinute = fetches.filter((f) => f.interval === "1m");
+  assert.ok(oneMinute.length >= 2, `the 1m feed was read in more than one request: ${oneMinute.length}`);
+  for (const f of oneMinute) assert.ok((f.endMs - f.startMs) / MIN + 1 <= 300 * 512);
+  const feed = (out.provenance as any).dataset.feeds[`${COINBASE} 1m`];
+  assert.equal(feed.lastOpenMs, startMs + 120 * 24 * H - MIN, "every 1m bar to the end, none duplicated at a chunk edge");
+  assert.equal(feed.bars, (feed.lastOpenMs - feed.firstOpenMs) / MIN + 1);
 });
