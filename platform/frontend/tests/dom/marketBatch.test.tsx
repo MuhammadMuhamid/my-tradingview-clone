@@ -412,3 +412,36 @@ test("REVIEW: the 20-market cap holds in the form and says what was left out", a
   assert.equal((screen.getByLabelText("Add a market") as HTMLSelectElement).disabled, true, "a full list takes no more");
   assert.ok(screen.getByRole("button", { name: "Run backtest on 20 markets" }));
 });
+
+/* J-BATCH (live, 92d5f12): a Pine script that declares no commission was described as
+   "fees 0.6 % per order on every market" — the first market's venue default — while each
+   search was charged its own venue's fee (Coinbase 0.6 %, Nasdaq 0 %, OANDA 0 %). */
+function pinePreviewWith(effectiveCommission: number): void {
+  server.routes.set("POST /api/optimizer/runs/preview", () => ({
+    gridSize: 1, total: 1, sampled: false, seed: null, barsPerRun: 200, budget: 50, maxBudget: 200,
+    feedBarsPerRun: 400, feedBarsTotal: 400, feeds: [], objectiveText: "Overall score = …", commissionPct: effectiveCommission,
+    pine: { inputs: [], settings: {}, effective: { initialCapital: 10000, commissionType: "percent",
+      commissionValue: effectiveCommission, slippageTicks: 2, qtyType: "cash", qtyValue: 1000, processOrdersOnClose: false } } }));
+}
+
+test("J-BATCH: a Pine script with no fee of its own, on several markets, is charged each venue's default — and says so", async () => {
+  servePineSearch(() => json(201, { run: { id: "s-1" }, progress: {}, inputs: null }));
+  pinePreviewWith(0.6);
+  await openSeveral();
+  const defaults = (document.querySelector("[data-optimize-defaults]")?.textContent ?? "").replace(/\s+/g, " ");
+  assert.match(defaults, /fees each market's own venue default/);
+  assert.doesNotMatch(defaults, /0\.6 % per order/);
+  assert.doesNotMatch(defaults, /thefirst/);
+  assert.match(defaults, /trades in the first part/);
+});
+
+test("J-BATCH: a Pine script that declares its commission is charged it on every market, and the form says it is the script's", async () => {
+  servePineSearch(() => json(201, { run: { id: "s-1" }, progress: {}, inputs: null }));
+  server.routes.set("POST /api/pine/compile", () => ({ ok: true, errors: [],
+    meta: { ...META, strategy: { initialCapital: 10000, commissionType: "percent", commissionValue: 0.1 } } }));
+  pinePreviewWith(0.1);
+  await openSeveral();
+  const defaults = (document.querySelector("[data-optimize-defaults]")?.textContent ?? "").replace(/\s+/g, " ");
+  assert.match(defaults, /fees 0\.1 % per order on every market, as the script declares/);
+  assert.doesNotMatch(defaults, /own venue default/);
+});

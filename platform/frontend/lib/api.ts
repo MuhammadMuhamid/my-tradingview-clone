@@ -181,6 +181,8 @@ export interface PineMeta {
   precision: number | null;
   inputs: PineInputDef[];
   warnings: { line: number; message: string }[];
+  /** A strategy's own strategy() properties, only those the script declares. */
+  strategy?: { commissionType?: string; commissionValue?: number; initialCapital?: number };
 }
 
 export interface PineCompileError { line: number; col: number; message: string }

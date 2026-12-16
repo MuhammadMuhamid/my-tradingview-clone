@@ -176,6 +176,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const [pineId, setPineId] = useState<string | null>(null);
   const [pineInputs, setPineInputs] = useState<PineInputDef[] | null>(null);
   const [pineErr, setPineErr] = useState<string | null>(null);
+  /** Whether the chosen Pine script's strategy() declares its own commission (else each venue's default applies). */
+  const [pineDeclaresFee, setPineDeclaresFee] = useState(false);
   const [capitalEdited, setCapitalEdited] = useState(false);
   const [slippageEdited, setSlippageEdited] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -306,11 +308,16 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   // The preview's figure is the server's — the fee the search will charge.
   const feeUsed = preview?.commissionPct ?? charged.pct;
   const pineFee = preview?.pine?.effective ?? null;
+  // A Pine search is charged the fee typed here, else the one its strategy() declares, else each
+  // market's own venue default (pineSearch.effectivePineSettings); the preview speaks for the
+  // first market only, so with several markets a venue default is never stated as one figure.
+  const scriptFee = pineId !== null && pineDeclaresFee && !feeEdited;
   const feeWords = pineFee && pineFee.commissionType !== "percent"
-    ? `${pineFee.commissionValue} ${pineFee.commissionType.replace(/_/g, " ")}, as the script declares`
-    : several && !feeEdited && !pineId ? "each market's own venue default"
+    ? `${pineFee.commissionValue} ${pineFee.commissionType.replace(/_/g, " ")}${several ? " on every market" : ""}, as the script declares`
+    : several && !feeEdited && !scriptFee ? "each market's own venue default"
     : feeUsed !== null && feeUsed !== undefined && Number.isFinite(feeUsed)
-      ? `${feeUsed} % per order${several ? " on every market" : ""}` : "at the venue's default rate, set by the server";
+      ? `${feeUsed} % per order${several ? " on every market" : ""}${scriptFee ? ", as the script declares" : ""}`
+      : "at the venue's default rate, set by the server";
 
   // The exact count, from the server, before anything runs.
   useEffect(() => {
@@ -352,14 +359,14 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
   const chooseStrategy = (key: string) => {
     if (key.startsWith("pine:")) { void choosePine(key.slice(5)); return; }
-    setPineId(null); setPineInputs(null); setPineErr(null);
+    setPineId(null); setPineInputs(null); setPineErr(null); setPineDeclaresFee(false);
     setStrategyKey(key);
     setVaried(initialVaried(key));
   };
 
   /** A Pine strategy: its inputs come from compiling its saved source; two numbers are proposed to vary. */
   async function choosePine(id: string) {
-    setPineId(id); setPineInputs(null); setPineErr(null); setVaried({});
+    setPineId(id); setPineInputs(null); setPineErr(null); setVaried({}); setPineDeclaresFee(false);
     try {
       const script = await api.getPineScript(id);
       const compiled = await api.compilePine(script.source);
@@ -368,6 +375,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         return;
       }
       setPineInputs(compiled.meta.inputs);
+      setPineDeclaresFee(compiled.meta.strategy?.commissionType !== undefined
+        || compiled.meta.strategy?.commissionValue !== undefined);
       const numeric = pineFields(compiled.meta.inputs).filter((f) => f.type === "int" || f.type === "float").slice(0, 2);
       setVaried(Object.fromEntries(numeric.map((f) => [f.key, pineDefaultValues(f).map(show).join(", ")])));
     } catch (e) {
@@ -650,12 +659,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               Using the script&rsquo;s strategy() properties unless changed here:{" "}
               {pineEffective.initialCapital.toLocaleString("en-US")} {quote} starting balance ·{" "}
               {pineEffective.qtyType === "fixed" ? `${pineEffective.qtyValue} units` : `${pineEffective.qtyValue.toLocaleString("en-US")} ${quote}`} per trade ·
-              fees {pineEffective.commissionType === "percent" ? `${pineEffective.commissionValue} % per order` : `${pineEffective.commissionValue} ${pineEffective.commissionType.replace(/_/g, " ")}`}
-              {" "}· slippage {pineEffective.slippageTicks} ticks · settings with fewer than {minTrades} trades in the
-            </> : <>Using the script&rsquo;s strategy() properties · settings with fewer than {minTrades} trades in the</>) : <>
+              fees {feeWords}
+              {" "}· slippage {pineEffective.slippageTicks} ticks · settings with fewer than {minTrades} trades in the{" "}
+            </> : <>Using the script&rsquo;s strategy() properties · settings with fewer than {minTrades} trades in the{" "}</>) : <>
             Using defaults: {capital.toLocaleString("en-US")} {quote} starting balance · fixed{" "}
             {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} {quote} per trade ·
-            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} trades in the</>}
+            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} trades in the{" "}</>}
             first part are not scored{ddLimit.trim() !== "" ? `, nor any whose worst drop there is above ${ddLimit} %` : ""}.{" "}
             {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
             <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
