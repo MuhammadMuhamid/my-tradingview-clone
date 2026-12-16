@@ -86,7 +86,7 @@ export function equityRegistry(deps = equityDeps()): ProviderRegistry {
 
 // ── OANDA fixture ───────────────────────────────────────────────────────────
 
-const STEP: Partial<Record<Interval, number>> = { "1m": MIN, "5m": 5 * MIN, "15m": 15 * MIN, "1h": H };
+const STEP: Partial<Record<Interval, number>> = { "1m": MIN, "5m": 5 * MIN, "15m": 15 * MIN, "1h": H, "1d": 24 * H };
 
 export function fxMid(t: number): number {
   const i = t / H;

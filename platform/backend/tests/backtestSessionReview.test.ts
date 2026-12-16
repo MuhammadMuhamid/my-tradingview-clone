@@ -39,7 +39,7 @@ async function feed(registry: ReturnType<typeof equityRegistry>, id: string, int
   forgetRememberedReads();
   const market = await resolveSpotMarket(registry, id);
   const startMs = Date.parse(startIso);
-  const ms = { "1m": MIN, "3m": 3 * MIN, "15m": 15 * MIN, "1h": H, "4h": 4 * H } as Record<string, number>;
+  const ms = { "1m": MIN, "3m": 3 * MIN, "15m": 15 * MIN, "30m": 30 * MIN, "1h": H, "4h": 4 * H, "1d": 24 * H } as Record<string, number>;
   return readSpotFeed(registry, market, { interval, fromMs: startMs - warmupBars * ms[interval]!, startMs,
     endMs: Date.parse(endIso), nowMs: NOW, warmupBars });
 }
@@ -260,4 +260,65 @@ test("L4: remembered stock reads are capped by bars as well as by entries", asyn
     limitRememberedReads(previous);
     forgetRememberedReads();
   }
+});
+
+// ── RECHECK-RESBT-02 ────────────────────────────────────────────────────────
+
+test("recheck M2: AAPL 3m (from 1m) and 30m (from 15m) judge holes on the provider's bars, not on the folded ones", async () => {
+  // Clean: 13–15 Jan, 390 minutes a day = 130 3m bars and 13 30m bars a day; nothing missing.
+  const clean3 = await feed(equityRegistry(), AAPL, "3m", "2026-01-13T00:00:00Z", "2026-01-16T00:00:00Z");
+  assert.equal(clean3.candles.length, 3 * 130);
+  assert.equal(clean3.source.noTradeBars, undefined);
+  const clean30 = await feed(equityRegistry(), AAPL, "30m" as Interval, "2026-01-13T00:00:00Z", "2026-01-16T00:00:00Z");
+  assert.equal(clean30.candles.length, 3 * 13);
+  assert.equal(clean30.source.noTradeBars, undefined);
+  // 30m: 10:15 and 10:30 ET (15:15Z, 15:30Z) gone — one in each of two 30m buckets, adjacent: 2 > 1, refused.
+  const a = Date.parse("2026-01-14T15:15:00Z");
+  await assert.rejects(feed(equityRegistry(equityDeps({ missing: (x) => x === a || x === a + 15 * MIN })), AAPL, "30m" as Interval,
+    "2026-01-13T00:00:00Z", "2026-01-16T00:00:00Z"),
+  (error: Error) => error instanceof BacktestMarketError
+      && /15m: there is no bar from 2026-01-14T15:15 UTC to 2026-01-14T15:45 UTC, and the market was open then/.test(error.message));
+  // 3m: 15 missing minutes are no trade, 16 (or the review's 17) refused.
+  const at = Date.parse("2026-01-14T16:00:00Z");
+  const ok = await feed(equityRegistry(equityDeps({ missing: (x) => x >= at && x < at + 15 * MIN })), AAPL, "3m",
+    "2026-01-13T00:00:00Z", "2026-01-16T00:00:00Z");
+  assert.equal(ok.source.noTradeBars?.count, 15);
+  assert.equal(ok.candles.length, 3 * 130 - 5);
+  for (const minutes of [16, 17]) {
+    await assert.rejects(feed(equityRegistry(equityDeps({ missing: (x) => x >= at && x < at + minutes * MIN })), AAPL, "3m",
+      "2026-01-13T00:00:00Z", "2026-01-16T00:00:00Z"),
+    (error: Error) => error instanceof BacktestMarketError
+        && new RegExp(`1m: there is no bar from 2026-01-14T16:00 UTC to ${iso(at + minutes * MIN)} UTC`).test(error.message));
+  }
+});
+
+test("recheck H2: an incomplete split refuses only when it falls after the first bar kept", async () => {
+  // 200 15m bars before Mon 12 Jan: 9, 8, 7, 6, 5 Jan (130), 2 Jan (156), 31 Dec (182), the last 18 of 30 Dec.
+  // The read reaches back to Sat 27 Dec, so a split on 30 Dec rescales only 29 Dec bars, which are not kept.
+  const deps = (exDate: string) => {
+    const base = equityDeps();
+    return { ...base, corporateActions: async () => [{ id: "s", canonicalInstrumentId: AAPL, providerSymbol: "AAPL",
+      type: "split" as const, exDate, processDate: exDate, dataQuality: "incomplete" as const, splitRatio: 2 }] };
+  };
+  const kept = await feed(equityRegistry(deps("2025-12-30")), AAPL, "15m", "2026-01-12T00:00:00Z", "2026-01-14T00:00:00Z", 200);
+  // 16:00 − 18 × 15 min = 11:30 ET = 16:30Z.
+  assert.equal(iso(kept.candles[0]!.openTime), "2025-12-30T16:30");
+  assert.equal(kept.candles.filter((c) => c.openTime < Date.parse("2026-01-12T00:00:00Z")).length, 200);
+  await assert.rejects(feed(equityRegistry(deps("2025-12-31")), AAPL, "15m", "2026-01-12T00:00:00Z", "2026-01-14T00:00:00Z", 200),
+    (error: Error) => error instanceof BacktestMarketError && /AAPL has a split on 2025-12-31 that the provider marks as incomplete/.test(error.message));
+});
+
+test("recheck M1: a missing weekday OANDA 1d bar goes through the holiday rule: Christmas accepted, a Wednesday refused", async () => {
+  // Fixture daily bars on the UTC day: Sunday to Friday open, Saturday closed.
+  const wed = Date.parse("2026-01-07T00:00:00Z");
+  await assert.rejects(feed(fxRegistry(fxHttp({ missing: (x) => x === wed })), EURUSD, "1d", "2025-12-29T00:00:00Z", "2026-01-10T00:00:00Z"),
+    (error: Error) => error instanceof BacktestMarketError
+      && /no bar from 2026-01-07T00:00 UTC to 2026-01-08T00:00 UTC, and the market was open then/.test(error.message)
+      && /At this timeframe no missing bar is taken as a stretch with no trade/.test(error.message));
+  const xmas = Date.parse("2025-12-25T00:00:00Z");
+  const out = await feed(fxRegistry(fxHttp({ missing: (x) => x === xmas })), EURUSD, "1d", "2025-12-21T00:00:00Z", "2025-12-28T00:00:00Z");
+  assert.deepEqual(out.source.closedDays?.map((d) => [iso(d.fromMs), iso(d.toMs)]), [["2025-12-25T00:00", "2025-12-26T00:00"]]);
+  assert.equal(out.source.noTradeBars, undefined);
+  // 21–27 Dec: Sun 21, Mon–Wed 22–24, Fri 26 (Thu 25 missing, Sat 27 closed) = 5 bars.
+  assert.equal(out.candles.length, 5);
 });

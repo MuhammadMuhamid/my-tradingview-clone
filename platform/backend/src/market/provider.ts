@@ -243,6 +243,8 @@ export interface EquityBarSet {
   sessionFilter?: "not_applied_to_daily_bars";
   /** The provider calendar days the bars were filtered against (regular-session bucket anchors). */
   sessionDays?: readonly MarketCalendarDay[];
+  /** Splits the provider marks incomplete, NOT applied to `bars` (review H2): a reader must refuse prices before them. */
+  incompleteSplits?: readonly EquityCorporateAction[];
 }
 
 export interface EquityMarketData {

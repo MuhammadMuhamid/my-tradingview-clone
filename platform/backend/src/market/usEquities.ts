@@ -228,10 +228,11 @@ function actionApplies(mode: EquityAdjustmentMode, action: EquityCorporateAction
  * as the explicit reference, then scale earlier OHLC by (close-cash)/close.
  */
 export function replayCorporateActions(rawBars: readonly Candle[], actions: readonly EquityCorporateAction[],
-  mode: EquityAdjustmentMode): { bars: Candle[]; actionIds: string[] } {
+  mode: EquityAdjustmentMode): { bars: Candle[]; actionIds: string[]; incompleteSplits: EquityCorporateAction[] } {
   let bars = rawBars.map((bar) => ({ ...bar }));
   const used: string[] = [];
-  if (mode === "raw") return { bars, actionIds: used };
+  const incompleteSplits: EquityCorporateAction[] = [];
+  if (mode === "raw") return { bars, actionIds: used, incompleteSplits };
   for (const action of [...actions].filter((item) => actionApplies(mode, item))
       .sort((a, b) => a.exDate.localeCompare(b.exDate) || a.id.localeCompare(b.id))) {
     const prior = bars.filter((bar) => equityCalendarDate(bar.openTime) < action.exDate);
@@ -240,14 +241,12 @@ export function replayCorporateActions(rawBars: readonly Candle[], actions: read
       /*
        * Review H2: skipping it silently would leave a split inside split-adjusted
        * bars — a 4:1 split read as a 75% crash. A split the provider has not
-       * finished publishing is refused; an incomplete dividend (a ~1% step) is
-       * still left out, as before.
+       * finished publishing is not applied and is returned in `incompleteSplits`;
+       * `readCanonicalBars` refuses it (`incompleteSplitMessage`), or the engine
+       * does once it knows which bars it keeps. An incomplete dividend (a ~1%
+       * step) is still left out, as before.
        */
-      if (action.type === "split") {
-        throw new EquitySemanticError(`${action.providerSymbol} has a split on ${action.exDate} that the provider marks `
-          + "as incomplete, so split-adjusted prices across that date cannot be built. Choose a range that does not "
-          + "include it, or try again once the provider has finished publishing it.");
-      }
+      if (action.type === "split") incompleteSplits.push(action);
       continue;
     }
     let priceFactor: number | null = null;
@@ -267,7 +266,14 @@ export function replayCorporateActions(rawBars: readonly Candle[], actions: read
     } : bar);
     used.push(action.id);
   }
-  return { bars, actionIds: used };
+  return { bars, actionIds: used, incompleteSplits };
+}
+
+/** The refusal for a split the provider marks incomplete (review H2). */
+export function incompleteSplitMessage(action: Pick<EquityCorporateAction, "providerSymbol" | "exDate">): string {
+  return `${action.providerSymbol} has a split on ${action.exDate} that the provider marks as incomplete, so `
+    + "split-adjusted prices across that date cannot be built. Choose a range that does not include it, or try again "
+    + "once the provider has finished publishing it.";
 }
 
 export class EquitySemanticError extends Error {

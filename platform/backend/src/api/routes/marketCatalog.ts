@@ -9,7 +9,7 @@ import { ProviderUnavailableError } from "../../market/retry";
 import { foldBars, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
 import {
-  assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, needsSessionAnchoredBuckets,
+  assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, incompleteSplitMessage, needsSessionAnchoredBuckets,
 } from "../../market/usEquities";
 import type { EquityAdjustmentMode, EquityBarSet, EquitySessionMode, MarketDataProviderAdapter } from "../../market/provider";
 import { assertTraditionalResearchSemantics, TraditionalMarketSemanticError } from "../../market/traditionalMarkets";
@@ -129,8 +129,13 @@ export function canonicalCandleSource(provider: MarketDataProviderAdapter, instr
 export async function readCanonicalBars(registry: ProviderRegistry, input: {
   canonicalId: string; mapping: ResolvedCanonical; plan: ProviderResolutionPlan;
   sessionFold: boolean; source: Interval; startMs: number; requestedStartMs: number; endMs: number;
-  /** Required for an equity instrument: the chart's adjustment, session and feed. */
-  equity?: { adjustment: EquityAdjustmentMode; session: EquitySessionMode; feed: string };
+  /**
+   * Required for an equity instrument: the chart's adjustment, session and feed.
+   * `deferIncompleteSplits`: return a split the provider marks incomplete in
+   * `dataset.incompleteSplits` instead of refusing (the engine refuses it only
+   * when it falls inside the bars it keeps).
+   */
+  equity?: { adjustment: EquityAdjustmentMode; session: EquitySessionMode; feed: string; deferIncompleteSplits?: boolean };
   signal?: AbortSignal;
 }): Promise<{ rows: Candle[]; dataset?: EquityBarSet; cacheOutcome?: string }> {
   const { canonicalId, mapping, plan, sessionFold, source, startMs, requestedStartMs, endMs, signal } = input;
@@ -145,6 +150,8 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
       instrument: mapping.instrument, interval: source, startMs, endMs, adjustment: equity.adjustment,
       session: equity.session, feed: equity.feed, signal,
     }));
+    const incomplete = dataset.incompleteSplits?.[0];
+    if (incomplete && !equity.deferIncompleteSplits) throw new EquitySemanticError(incompleteSplitMessage(incomplete));
     const days = sessionFold ? dataset.sessionDays ?? await registry.call(provider.id, (registered) =>
       registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
     const folded = sessionFold
@@ -495,9 +502,16 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
           if (error instanceof EquitySemanticError) return reply.code(error.status).send({ error: error.message });
           throw error;
         }
-        const read = await readCanonicalBars(registry, { canonicalId, mapping, plan, sessionFold, source,
-          startMs, requestedStartMs, endMs, equity: { adjustment, session, feed: query.feed ?? "iex" },
-          signal: controller.signal });
+        let read;
+        try {
+          read = await readCanonicalBars(registry, { canonicalId, mapping, plan, sessionFold, source,
+            startMs, requestedStartMs, endMs, equity: { adjustment, session, feed: query.feed ?? "iex" },
+            signal: controller.signal });
+        } catch (error) {
+          // An adjusted chart across a split the provider marks incomplete (review H2).
+          if (error instanceof EquitySemanticError) return reply.code(error.status).send({ error: error.message });
+          throw error;
+        }
         const dataset = read.dataset!;
         const named = read.rows.slice(-limit);
         const semantics = { adjustmentMode: dataset.adjustmentMode, sessionMode: dataset.sessionMode,
