@@ -18,7 +18,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Card, CardHeader, Field, Notice, Select, StatusBadge, TextInput } from "@/components/ui";
 import {
-  ApiError, researchApi,
+  ApiError, api, researchApi,
+  type PineInputDef, type PineScript,
   type OptimizationDetail, type OptimizationInputs, type OptimizationMetric, type OptimizationPreview,
   type OptimizationRequest, type OptimizationValue, type OptimizationVaried,
   type ResearchRecipe, type ResearchRecipeRun, type ResearchRecipeStrategy,
@@ -29,9 +30,11 @@ import { displayTicker } from "@/lib/instrument";
 import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
-import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { chargedFee, marketLabel, marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { canonicalDisplayParts } from "@/lib/instrument";
+import { pineApplyHref, pineDefaultValues, pineFields, pineRunSettings } from "@/lib/pineSearch";
+import { isInterval } from "@/lib/types";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -97,6 +100,9 @@ export function parseValues(f: SchemaField, text: string): { values: Optimizatio
   const bad = parts.find((_, i) => !Number.isFinite(nums[i]!));
   if (bad !== undefined) return { error: `${f.label} takes numbers; "${bad}" is not one.` };
   if (f.type === "int" && nums.some((n) => !Number.isInteger(n))) return { error: `${f.label} takes whole numbers.` };
+  // A Pine number input with options takes only those (review L3).
+  const outside = f.options && f.options.length > 0 ? nums.find((n) => !f.options!.map(Number).includes(n)) : undefined;
+  if (outside !== undefined) return { error: `${f.label} has no option ${outside}. Options: ${f.options!.join(", ")}.` };
   return { values: nums };
 }
 
@@ -132,7 +138,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   admin?: boolean;
 }) {
   const [strategyKey, setStrategyKey] = useState("ma_rr_v9");
-  const [symbol, setSymbol] = useState(symbols.find((s) => s.symbol === "SOLUSDT")?.symbol ?? symbols[0]?.symbol ?? "SOLUSDT");
+  /*
+   * No market until the server says which it can read (lead-found race): a
+   * Binance placeholder here could be searched before /markets answered, on a
+   * server Binance refuses. "" until then, or until the reader chooses.
+   */
+  const [symbol, setSymbol] = useState("");
   const [timeframe, setTimeframe] = useState<Interval>("15m");
   const [start, setStart] = useState(isoDaysAgo(90));
   const [end, setEnd] = useState(isoDaysAgo(0));
@@ -151,6 +162,17 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
    */
   const [feeEdited, setFeeEdited] = useState(false);
   const [slippageTicks, setSlippageTicks] = useState(2);
+  /*
+   * PINEOPT-01: a search over one of the account's Pine strategies. Its
+   * capital, fee and slippage are the script's strategy() declaration unless
+   * the reader changes them here, so only edited values are sent.
+   */
+  const [pineScripts, setPineScripts] = useState<PineScript[]>([]);
+  const [pineId, setPineId] = useState<string | null>(null);
+  const [pineInputs, setPineInputs] = useState<PineInputDef[] | null>(null);
+  const [pineErr, setPineErr] = useState<string | null>(null);
+  const [capitalEdited, setCapitalEdited] = useState(false);
+  const [slippageEdited, setSlippageEdited] = useState(false);
   const [changing, setChanging] = useState(false);
   const [previewResult, setPreviewResult] = useState<{ request: OptimizationRequest; result: OptimizationPreview } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -165,7 +187,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
    * venue when Binance refuses this server (HTTP 451). A market change sets
    * the fee to that venue's published taker rate, and the form says whose.
    */
-  const markets = useResearchMarkets();
+  const { markets, failed: marketsFailed } = useResearchMarketsRead();
+  const checkingMarkets = markets === null && !marketsFailed;
   const [marketChosen, setMarketChosen] = useState(false);
   const chooseMarket = (next: string) => {
     setMarketChosen(true);
@@ -173,17 +196,37 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     setFeeEdited(false);
   };
   useEffect(() => {
-    if (marketChosen || !markets?.defaultMarket) return;
-    setSymbol(markets.defaultMarket.symbol);
-    setMarketChosen(true);
-  }, [markets, marketChosen]);
+    if (marketChosen || !markets) return;
+    if (markets.defaultMarket) {
+      setSymbol(markets.defaultMarket.symbol);
+      setMarketChosen(true);
+    } else if (markets.binance.state === "reachable") {
+      // Binance answers this server: its usual pair, as before.
+      setSymbol(symbols.find((s) => s.symbol === "SOLUSDT")?.symbol ?? symbols[0]?.symbol ?? "SOLUSDT");
+    }
+  }, [markets, marketChosen, symbols]);
+  useEffect(() => {
+    api.listPineScripts().then((all) => setPineScripts(all.filter((x) => x.kind === "strategy"))).catch(() => {});
+    // "Optimize this script" from the Pine editor: ?pine=<id>&symbol=…&timeframe=…
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("pine");
+    if (!id || initialRunId) return;
+    const sym = q.get("symbol");
+    if (sym) { setSymbol(sym); setMarketChosen(true); }
+    const tf = q.get("timeframe");
+    if (isInterval(tf) && tf !== "1s") setTimeframe(tf as Interval);
+    void choosePine(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const refusal = marketRefusal(symbol);
   const quote = canonicalDisplayParts(symbol)?.quote ?? "USDT";
   const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
   const feeNoteId = useId();
 
-  const fields = useMemo(() => fieldsOf(strategyKey), [strategyKey]);
-  const strategyName = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
+  const fields = useMemo(() => (pineId ? pineFields(pineInputs ?? []) : fieldsOf(strategyKey)), [pineId, pineInputs, strategyKey]);
+  const pineName = pineScripts.find((x) => x.id === pineId)?.name ?? "your Pine strategy";
+  const strategyName = pineId ? pineName : strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
 
   const parsed = useMemo(() => {
     const out: OptimizationVaried[] = [];
@@ -200,10 +243,22 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
   const body = useMemo<OptimizationRequest | null>(() => {
     if ("error" in parsed) return null;
+    if (symbol === "") return null;
     if (feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0)) return null;
     const from = Date.parse(start);
     const to = Date.parse(`${end}T23:59:59Z`);
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
+    if (pineId) {
+      return {
+        pineScriptId: pineId, symbol, timeframe,
+        startTime: new Date(from).toISOString(), endTime: new Date(to).toISOString(),
+        baseParams: {}, varied: parsed.varied!, budget,
+        objective: { metric, minTrades, ddWeight: 1, maxDrawdownPct: ddLimit.trim() === "" ? null : Number(ddLimit) },
+        holdoutFraction: HOLDOUT_FRACTION,
+        ...(capitalEdited ? { initialCapital: capital } : {}), ...(feeEdited ? { commissionPct } : {}),
+        ...(slippageEdited ? { slippageTicks } : {}),
+      };
+    }
     const sizing = ENGINE_ORDER_SIZE[strategyKey] ?? { qty_cash: 1000, qty_pct_equity: 0 };
     return {
       strategyKey, symbol, timeframe,
@@ -213,18 +268,23 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       objective: { metric, minTrades, ddWeight: 1, maxDrawdownPct: ddLimit.trim() === "" ? null : Number(ddLimit) },
       initialCapital: capital, ...(feeEdited ? { commissionPct } : {}), slippageTicks, holdoutFraction: HOLDOUT_FRACTION,
     };
-  }, [parsed, strategyKey, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, feeEdited, commissionPct, slippageTicks]);
+  }, [parsed, strategyKey, pineId, symbol, timeframe, start, end, budget, minTrades, metric, ddLimit, capital, capitalEdited,
+    feeEdited, commissionPct, slippageTicks, slippageEdited]);
   const preview = previewResult?.request === body ? previewResult.result : null;
   // The preview's figure is the server's — the fee the search will charge.
   const feeUsed = preview?.commissionPct ?? charged.pct;
-  const feeWords = feeUsed !== null && feeUsed !== undefined && Number.isFinite(feeUsed)
-    ? `${feeUsed} % per order` : "at the venue's default rate, set by the server";
+  const pineFee = preview?.pine?.effective ?? null;
+  const feeWords = pineFee && pineFee.commissionType !== "percent"
+    ? `${pineFee.commissionValue} ${pineFee.commissionType.replace(/_/g, " ")}, as the script declares`
+    : feeUsed !== null && feeUsed !== undefined && Number.isFinite(feeUsed)
+      ? `${feeUsed} % per order` : "at the venue's default rate, set by the server";
 
   // The exact count, from the server, before anything runs.
   useEffect(() => {
     setPreviewError(null);
     if (!body) {
       setPreviewError("error" in parsed ? parsed.error!
+        : symbol === "" ? (checkingMarkets ? "Checking which markets this server can read…" : "Choose a market.")
         : feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0) ? "Enter a fee of 0 or more, or clear the field for the venue's default."
           : "Choose a start date before the end date.");
       return;
@@ -236,7 +296,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         .catch((e) => { if (live) setPreviewError(e instanceof ApiError ? e.detail : describeAction(e, "count the settings").headline); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
-  }, [body, parsed]);
+  }, [body, parsed, checkingMarkets]);
 
   // Follow the run that is open, while it runs.
   useEffect(() => {
@@ -258,9 +318,29 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   }, [runId]);
 
   const chooseStrategy = (key: string) => {
+    if (key.startsWith("pine:")) { void choosePine(key.slice(5)); return; }
+    setPineId(null); setPineInputs(null); setPineErr(null);
     setStrategyKey(key);
     setVaried(initialVaried(key));
   };
+
+  /** A Pine strategy: its inputs come from compiling its saved source; two numbers are proposed to vary. */
+  async function choosePine(id: string) {
+    setPineId(id); setPineInputs(null); setPineErr(null); setVaried({});
+    try {
+      const script = await api.getPineScript(id);
+      const compiled = await api.compilePine(script.source);
+      if (compiled.meta.kind !== "strategy") {
+        setPineErr("This script has no trading rules (strategy()) — add entries/exits first.");
+        return;
+      }
+      setPineInputs(compiled.meta.inputs);
+      const numeric = pineFields(compiled.meta.inputs).filter((f) => f.type === "int" || f.type === "float").slice(0, 2);
+      setVaried(Object.fromEntries(numeric.map((f) => [f.key, pineDefaultValues(f).map(show).join(", ")])));
+    } catch (e) {
+      setPineErr(describeAction(e, "read the script").headline);
+    }
+  }
 
   const run = async (request: OptimizationRequest) => {
     setBusy(true); setErr(null);
@@ -276,6 +356,18 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
   const replay = (inputs: OptimizationInputs) => {
     const { config, dataset } = inputs;
+    if (config.strategyKey === "pine") {
+      // The script as it is saved NOW, with the recorded inputs and the properties the reader set then.
+      const pine = config.pine ?? {};
+      if (!pine.scriptId) { setErr("This search's script was deleted, so it cannot be run again."); return; }
+      void run({
+        pineScriptId: pine.scriptId, symbol: dataset.symbol, timeframe: dataset.timeframe,
+        startTime: new Date(dataset.startMs).toISOString(), endTime: new Date(dataset.endMs).toISOString(),
+        baseParams: config.baseParams, varied: config.varied, budget: config.budget, objective: config.objective,
+        holdoutFraction: dataset.holdoutFraction, ...(pine.settings ?? {}),
+      });
+      return;
+    }
     void run({
       strategyKey: config.strategyKey, symbol: dataset.symbol, timeframe: dataset.timeframe,
       startTime: new Date(dataset.startMs).toISOString(), endTime: new Date(dataset.endMs).toISOString(),
@@ -318,6 +410,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   };
 
   const unused = fields.filter((f) => !(f.key in varied) && f.key !== "qty_cash" && f.key !== "qty_pct_equity");
+  const pineEffective = preview?.pine?.effective ?? null;
   const startMs = new Date(start).getTime();
   // The server fixes the end at the last closed bar; show the range it will actually run.
   const endMs = preview?.endTime ? Date.parse(preview.endTime) : new Date(`${end}T23:59:59Z`).getTime();
@@ -330,8 +423,15 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         <div className="space-y-4 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Strategy">
-              <Select aria-label="Strategy to optimize" value={strategyKey} onChange={(e) => chooseStrategy(e.target.value)}>
+              <Select aria-label="Strategy to optimize" value={pineId ? `pine:${pineId}` : strategyKey}
+                onChange={(e) => chooseStrategy(e.target.value)}>
                 {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+                {pineScripts.length > 0 && (
+                  <optgroup label="Your Pine strategies">
+                    {pineScripts.map((x) => <option key={x.id} value={`pine:${x.id}`}>{x.name}</option>)}
+                  </optgroup>
+                )}
+                {pineId && !pineScripts.some((x) => x.id === pineId) && <option value={`pine:${pineId}`}>Pine script</option>}
               </Select>
             </Field>
             <Field label="Market" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
@@ -349,13 +449,22 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <TextInput type="date" aria-label="Search to" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
           </div>
+          {marketsFailed && !marketChosen && (
+            <Notice tone="warn"><span data-optimize-markets-failed>
+              The list of markets this server can read did not load. Choose one with &ldquo;Search all markets…&rdquo; in the Market list.
+            </span></Notice>
+          )}
           <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
           <div>
             <p className="mb-2 text-sm font-medium text-ink">Settings to try</p>
-            {fields.length === 0 && (
-              <p className="text-sm text-ink-muted">This strategy has no settings form yet, so there is nothing to vary.</p>
+            {pineErr && <Notice tone="error" role="alert"><span data-pine-error>{pineErr}</span></Notice>}
+            {pineId && !pineErr && pineInputs === null && <p role="status" className="text-sm text-ink-faint">Reading the script&rsquo;s inputs…</p>}
+            {fields.length === 0 && (pineId === null || pineInputs !== null) && !pineErr && (
+              <p className="text-sm text-ink-muted">{pineId
+                ? "This script declares no number, on/off or list input, so there is nothing to vary."
+                : "This strategy has no settings form yet, so there is nothing to vary."}</p>
             )}
             <div className="space-y-2">
               {Object.entries(varied).map(([key, text]) => {
@@ -382,7 +491,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 <Select aria-label="Add a setting to vary" value=""
                   onChange={(e) => {
                     const f = fields.find((x) => x.key === e.target.value);
-                    if (f) setVaried((v) => ({ ...v, [f.key]: defaultValues(f).map(show).join(", ") }));
+                    // A Pine input's proposal is its own (its options, its step and bounds).
+                    if (f) setVaried((v) => ({ ...v, [f.key]: (pineId ? pineDefaultValues : defaultValues)(f).map(show).join(", ") }));
                   }}>
                   <option value="">Add a setting to vary…</option>
                   {unused.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
@@ -407,9 +517,16 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           </div>
 
           <p data-optimize-defaults className="text-sm text-ink-muted">
+            {pineId ? (pineEffective ? <>
+              Using the script&rsquo;s strategy() properties unless changed here:{" "}
+              {pineEffective.initialCapital.toLocaleString("en-US")} {quote} starting balance ·{" "}
+              {pineEffective.qtyType === "fixed" ? `${pineEffective.qtyValue} units` : `${pineEffective.qtyValue.toLocaleString("en-US")} ${quote}`} per trade ·
+              fees {pineEffective.commissionType === "percent" ? `${pineEffective.commissionValue} % per order` : `${pineEffective.commissionValue} ${pineEffective.commissionType.replace(/_/g, " ")}`}
+              {" "}· slippage {pineEffective.slippageTicks} ticks · settings with fewer than {minTrades} trades in the
+            </> : <>Using the script&rsquo;s strategy() properties · settings with fewer than {minTrades} trades in the</>) : <>
             Using defaults: {capital.toLocaleString("en-US")} {quote} starting balance · fixed{" "}
             {(ENGINE_ORDER_SIZE[strategyKey]?.qty_cash ?? 1000).toLocaleString("en-US")} {quote} per trade ·
-            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} trades in the
+            fees {feeWords} · slippage {slippageTicks} ticks · settings with fewer than {minTrades} trades in the</>}
             first part are not scored{ddLimit.trim() !== "" ? `, nor any whose worst drop there is above ${ddLimit} %` : ""}.{" "}
             {/* accent-is-meaning: a link-styled control that opens the settings, not a selection state */}
             <button type="button" className="text-accent underline-offset-2 hover:underline" aria-expanded={changing}
@@ -418,7 +535,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           {changing && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Field label={`Starting balance (${quote})`}>
-                <TextInput type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
+                <TextInput type="number" value={capital} onChange={(e) => { setCapital(Number(e.target.value)); setCapitalEdited(true); }} />
               </Field>
               <div className="flex flex-col gap-1">
               <Field label="Fees, % per order">
@@ -433,7 +550,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
               </div>
               <Field label="Slippage, ticks">
-                <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))}
+                <TextInput type="number" value={slippageTicks} onChange={(e) => { setSlippageTicks(Number(e.target.value)); setSlippageEdited(true); }}
                   data-help="Each fill is assumed this many price ticks worse than the signal price, to allow for a moving market." />
               </Field>
               <Field label="Fewest trades to score">
@@ -478,30 +595,42 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
           {err && <Notice tone="error" role="alert">{err}</Notice>}
           <div>
-            <Button variant="primary" onClick={() => { if (body) void run(body); }}
-              disabled={busy || !preview || previewError !== null || detail?.run.status === "running"}>
+            <Button variant="primary" onClick={() => { if (body && !checkingMarkets) void run(body); }}
+              disabled={busy || checkingMarkets || !preview || previewError !== null || detail?.run.status === "running"}>
               {busy ? "Starting…" : preview ? `Test ${preview.total} setting${preview.total === 1 ? "" : "s"}` : "Test settings"}
             </Button>
+            {checkingMarkets && <span role="status" data-optimize-checking-markets className="ml-2 text-sm text-ink-faint">
+              Checking which markets this server can read…</span>}
           </div>
         </div>
       </Card>
 
       {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
-        strategyName={strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
+        currentPineRevision={detail.run.pine?.scriptId
+          ? pineScripts.find((x) => x.id === detail.run.pine!.scriptId)?.revision ?? null : null}
+        strategyName={detail.run.pine ? `Pine: ${detail.run.pine.name ?? "script"}`
+          : strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
-      {admin && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe} />}
+      {admin && !pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe} />}
     </div>
   );
 }
 
-function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }: {
+function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, currentPineRevision = null }: {
   detail: OptimizationDetail; strategyName: string; onCancel: () => void; onReplay: (inputs: OptimizationInputs) => void;
   admin: boolean; busy: boolean;
+  /** The Pine script's revision as saved now, when this account's script list has it. */
+  currentPineRevision?: string | null;
 }) {
   const { run, progress, rows, caution, inputs, dataset, engine, applied, holdout } = detail;
   const metric = run.objective?.metric ?? "score";
   const active = progress.running + progress.waiting > 0;
   const keys = run.varied.map((v) => v.key);
+  // PINEOPT-01: a Pine search's rows read by input title ("Slow length 5"), not the variable name.
+  const labelOf = (k: string) => run.pine?.labels[k] ?? k;
+  const pine = run.pine ?? null;
+  const settingsText = (r: { settings: Record<string, OptimizationValue> }, sep: string) =>
+    keys.map((k) => `${labelOf(k)} ${show(r.settings[k]!)}`).join(sep);
   return (
     <Card>
       <CardHeader
@@ -566,7 +695,7 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
               {rows.map((r) => (
                 <tr key={r.backtestId} className="border-b border-border/50">
                   <td className="px-2 py-1 text-ink-faint">{r.rank ?? "—"}</td>
-                  <td className="px-2 py-1">{keys.map((k) => `${k} ${show(r.settings[k]!)}`).join(" · ")}</td>
+                  <td className="px-2 py-1">{settingsText(r, " · ")}</td>
                   <td className="px-2 py-1 text-right">{pct(r.inSample.netPct)}</td>
                   <td className="px-2 py-1 text-right">{r.inSample.worstDropPct === null ? "—" : `${r.inSample.worstDropPct.toFixed(1)} %`}</td>
                   <td className="px-2 py-1 text-right">
@@ -580,13 +709,28 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
                   <td className="border-l border-border px-2 py-1 text-right">{pct(r.outOfSample.netPct)}</td>
                   <td className="px-2 py-1 text-right">{r.outOfSample.trades ?? "—"}</td>
                   <td className="whitespace-nowrap px-2 py-1 text-right">
-                    {admin && r.inSample.netPct !== null && (<>
+                    {pine?.scriptId && r.inSample.netPct !== null && isInterval(run.timeframe) && (<>
+                      {/* accent-is-meaning: links into the Pine editor with exactly these input values */}
+                      <Link className="text-accent underline-offset-2 hover:underline" data-pine-apply
+                        href={pineApplyHref({ scriptId: pine.scriptId, symbol: run.symbol, interval: run.timeframe,
+                          params: { ...(detail.inputs?.config.baseParams ?? {}), ...r.settings } as Record<string, OptimizationValue> })}
+                        aria-label={`Apply ${settingsText(r, ", ")} to the script`}>Apply to script</Link>
+                      {" · "}
+                      <Link className="text-accent underline-offset-2 hover:underline" data-pine-backtest
+                        href={pineApplyHref({ scriptId: pine.scriptId, symbol: run.symbol, interval: run.timeframe, run: true,
+                          // The search's dates and the properties it sent, not the chart's (review L6).
+                          window: { startTime: run.startTime, endTime: run.endTime },
+                          settings: pineRunSettings(pine.settings as Record<string, unknown>),
+                          params: { ...(detail.inputs?.config.baseParams ?? {}), ...r.settings } as Record<string, OptimizationValue> })}
+                        aria-label={`Backtest ${settingsText(r, ", ")} on the chart`}>Backtest these</Link>
+                    </>)}
+                    {!pine && admin && r.inSample.netPct !== null && (<>
                       {/* accent-is-meaning: links to this row's run and to the prefilled Backtest form */}
                       <Link className="text-accent underline-offset-2 hover:underline" href={`/research/${r.backtestId}`}>Open</Link>
                       {" · "}
                       {/* Apply: the Backtest form, prefilled with exactly these settings, to try them on other dates. */}
                       <Link className="text-accent underline-offset-2 hover:underline" href={`/research?from=${encodeURIComponent(r.backtestId)}`}
-                        aria-label={`Backtest settings ${keys.map((k) => `${k} ${show(r.settings[k]!)}`).join(", ")}`}>Backtest these</Link>
+                        aria-label={`Backtest settings ${settingsText(r, ", ")}`}>Backtest these</Link>
                     </>)}
                   </td>
                 </tr>
@@ -615,9 +759,18 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
             {run.seed !== null ? ` · sample seed ${run.seed}` : ""}.
           </p>
         )}
-        {inputs && !active && run.status !== "running" && (
+        {inputs && !active && run.status !== "running" && (pine ? (<>
+          {/* REVIEW-PINEOPT-01 L1: a Pine re-run reads the script as saved now, not the frozen copy. */}
+          {pine.revision && currentPineRevision && currentPineRevision !== pine.revision && (
+            <Notice tone="warn"><span data-optimize-pine-edited>
+              {pine.name ?? "This script"} was edited after this search, so running it again uses the edited script
+              and its numbers can differ from these.
+            </span></Notice>
+          )}
+          <Button disabled={busy} onClick={() => onReplay(inputs)}>Run again on the script as saved now</Button>
+        </>) : (
           <Button disabled={busy} onClick={() => onReplay(inputs)}>Run again with recorded inputs</Button>
-        )}
+        ))}
       </div>
     </Card>
   );

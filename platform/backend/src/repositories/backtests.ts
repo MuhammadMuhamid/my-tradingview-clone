@@ -12,7 +12,9 @@ import type { StrategyParams } from "../types/strategy";
 
 export interface DbBacktest {
   id: string;
-  strategy_id: number;
+  strategy_id: number | null;
+  pine_script_id?: string | null;
+  pine_revision?: string | null;
   config_id: string | null;
   symbol: string;
   timeframe: Interval;
@@ -62,6 +64,8 @@ export function toBacktestRow(r: DbBacktest): BacktestRow {
     executionTruth: r.execution_truth ?? null,
     stressRunId: r.stress_run_id ?? null,
     ...(r.optimization_run_id ? { optimizationRunId: r.optimization_run_id } : {}),
+    // pg returns a bigint as a string, which is how a revision stays exact.
+    ...(r.pine_revision != null ? { pineScriptId: r.pine_script_id ?? null, pineRevision: String(r.pine_revision) } : {}),
     semanticsStatus: r.result_provenance ? "reproducible"
       : r.engine_fingerprint ? "engine_only_legacy" : "historical_unversioned",
     startedAt: r.started_at ? r.started_at.toISOString() : null,
@@ -71,12 +75,13 @@ export function toBacktestRow(r: DbBacktest): BacktestRow {
 }
 
 export async function createBacktest(req: BacktestRequest, runQuery: typeof query = query): Promise<BacktestRow> {
+  const pine = req.pineRevision !== undefined;
   const { rows } = await runQuery<DbBacktest>(
     `INSERT INTO backtests
        (strategy_id, config_id, symbol, timeframe, start_time, end_time,
         params, initial_capital, commission_pct, slippage_ticks, holdout_fraction,
-        stress_run_id${req.optimizationRunId ? ", optimization_run_id, optimization_ordinal" : ""})
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${req.optimizationRunId ? ",$13,$14" : ""})
+        stress_run_id${req.optimizationRunId ? ", optimization_run_id, optimization_ordinal" : ""}${pine ? ", pine_script_id, pine_revision" : ""})
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${req.optimizationRunId ? ",$13,$14" : ""}${pine ? (req.optimizationRunId ? ",$15,$16" : ",$13,$14") : ""})
      RETURNING *`,
     [
       req.strategyId,
@@ -92,6 +97,7 @@ export async function createBacktest(req: BacktestRequest, runQuery: typeof quer
       req.holdoutFraction ?? null,
       req.stressRunId ?? null,
       ...(req.optimizationRunId ? [req.optimizationRunId, req.optimizationOrdinal] : []),
+      ...(pine ? [req.pineScriptId ?? null, req.pineRevision] : []),
     ]
   );
   return toBacktestRow(rows[0]!);

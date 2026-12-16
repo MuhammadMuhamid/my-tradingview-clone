@@ -15,8 +15,9 @@ import { ensureCandles, syncExchangeFilters } from "../data/binanceRest";
 import { assertNoInternalCandleGaps } from "../data/candleSeries";
 import { DEFAULT_MERGE_CONVENTION, FeedStore, subBarsFor, toBars, type Bars } from "./mtf";
 import type { RejectedEntry } from "./broker";
-import { computeMetrics, computeSegmentMetrics, downsampleEquity, entryFigures, toTradeRecords } from "./metrics";
-import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "./holdout";
+import { computeMetrics, downsampleEquity, entryFigures, toTradeRecords } from "./metrics";
+import type { WindowSplit } from "./holdout";
+import { MIN_SESSION_HOLDOUT_BARS, computeSegments } from "./segments";
 import { datasetFingerprint, feedFingerprint, type FeedFingerprint } from "../optimizer/nativeInputs";
 import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint, describeCorrections } from "./corrections";
 import { maRrV9Module } from "./strategies/ma_rr_v9";
@@ -190,7 +191,7 @@ export interface ExecutionTruth {
    * Fixed cash, or a percentage of equity that compounds. The two are not
    * comparable and two product surfaces defaulted to different ones.
    */
-  sizing: { mode: "fixed_cash" | "percent_of_equity"; value: number };
+  sizing: { mode: "fixed_cash" | "percent_of_equity" | "fixed_quantity"; value: number };
   /**
    * When an entry fills. `next_bar_open` is the default; `signal_bar_close` is
    * TradingView's `process_orders_on_close` and assumes zero latency — one
@@ -292,6 +293,8 @@ export async function executeBacktest(
   // pure tests, but production backtests/optimizers may only create corrected
   // results. Existing rows retain their original fingerprint unchanged.
   assertCorrectedEngine(ACTIVE_CORRECTIONS);
+  // A Pine search combination runs on the Pine pool (`pine/searchCombination.ts`), never here.
+  if (row.strategyId === null) throw new Error("This row is a Pine search combination; the native engine does not run it.");
   const strategy = await strategyRepo.getStrategyById(row.strategyId);
   if (!strategy) throw new Error(`strategy id ${row.strategyId} not found`);
   // Strategy modules share the same runtime contract but have distinct resolved
@@ -684,68 +687,9 @@ export async function executeBacktest(
   };
 }
 
-/**
- * Review L3: a stock or FX run whose holdout window holds fewer bars than this
- * has no holdout score (the window can fall mostly on a weekend or holiday).
+/*
+ * PINEOPT-01: the three-window division moved to `./segments.ts` (no database
+ * imports), so the Pine worker thread scores a search combination with the
+ * same function. Re-exported here for existing callers.
  */
-export const MIN_SESSION_HOLDOUT_BARS = 10;
-
-/** The three-window division of a finished run, or the reason there is none. */
-function computeSegments(
-  covered: { startMs: number; endMs: number } | null,
-  closed: Parameters<typeof computeSegmentMetrics>[0],
-  equityCurve: EquityPoint[],
-  initialCapital: number,
-  qtyPctEquity: number,
-  holdoutFraction: number | null | undefined,
-  minHoldoutBars = 0,
-): BacktestSegments {
-  if (covered === null) {
-    return { available: false, reason: "This run simulated no bars, so it has no window to divide." };
-  }
-  if (qtyPctEquity > 0) {
-    return {
-      available: false,
-      reason: "This run sizes each entry as a percentage of equity, so it compounds: "
-        + "a later window's outcomes depend on how the earlier one performed, and scoring "
-        + "the windows separately would produce numbers with no meaning. Re-run with a "
-        + "fixed cash size to see the in-sample, out-of-sample and holdout split.",
-    };
-  }
-  const fraction = holdoutFraction ?? undefined;
-  let split: WindowSplit;
-  try {
-    split = splitWindows(covered, fraction === undefined ? {} : { holdoutFraction: fraction });
-  } catch (error) {
-    return { available: false, reason: (error as Error).message };
-  }
-  const score = (
-    w: { startMs: number; endMs: number }, inclusiveEnd = false,
-  ): BacktestMetrics => computeSegmentMetrics(
-    closed, equityCurve, initialCapital, w.startMs, w.endMs, { qtyPctEquity, inclusiveEnd },
-  );
-  // One equity point per simulated bar.
-  const barsIn = (w: { startMs: number; endMs: number }, inclusiveEnd = false) => equityCurve
-    .filter((p) => p.t >= w.startMs && (inclusiveEnd ? p.t <= w.endMs : p.t < w.endMs)).length;
-  const bars = { inSample: barsIn(split.inSample), outOfSample: barsIn(split.outOfSample), holdout: barsIn(split.holdout, true) };
-  if (bars.holdout < minHoldoutBars) {
-    return {
-      available: false,
-      reason: `The holdout (the last ${Math.round((fraction ?? DEFAULT_HOLDOUT_FRACTION) * 100)}% of the dates) holds only `
-        + `${bars.holdout} bar${bars.holdout === 1 ? "" : "s"} of trading on this market, fewer than ${minHoldoutBars}, `
-        + "so it is not scored. Choose a longer range or a shorter timeframe.",
-    };
-  }
-  return {
-    available: true,
-    split,
-    inSample: score(split.inSample),
-    outOfSample: score(split.outOfSample),
-    // The LAST window closes at its end: `holdout.endMs` is the final simulated
-    // bar, and a half-open window would score that bar in nothing at all while
-    // it still counts toward the headline metrics.
-    holdout: score(split.holdout, true),
-    holdoutFraction: fraction ?? DEFAULT_HOLDOUT_FRACTION,
-    bars,
-  };
-}
+export { MIN_SESSION_HOLDOUT_BARS, computeSegments } from "./segments";

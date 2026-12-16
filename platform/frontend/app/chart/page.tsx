@@ -28,6 +28,7 @@ import { applyTemplateTo } from "@/lib/indicatorTemplates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { captureLayoutWorkspace, restoreLayoutWorkspace } from "@/lib/layoutWorkspace";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
+import { parsePineApplyLink, type PineRunSettings } from "@/lib/pineSearch";
 import { useAsk } from "@/components/AskDialog";
 import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import { ChartPane } from "@/components/tv/ChartPane";
@@ -1334,7 +1335,8 @@ export default function TvWorkspace() {
    */
   const [deepLinkOwnsLoad] = useState(() => typeof window !== "undefined"
     && (parseApplyLink(window.location.search) !== null
-      || parseScannerChartTarget(window.location.search) !== null));
+      || parseScannerChartTarget(window.location.search) !== null
+      || parsePineApplyLink(window.location.search) !== null));
 
   const savedLayouts = useSavedLayouts({
     workspaceState,
@@ -1726,6 +1728,38 @@ export default function TvWorkspace() {
   /** Each chart owns an independent study instance; detector truth remains shared. */
   const candleOverlays = usePaneCandleOverlays(patternPaneIds);
   const classicalOverlays = usePaneClassicalOverlays(patternPaneIds);
+  /*
+   * PINEOPT-01: a settings search's "Apply to script" / "Backtest these".
+   * The link moves the pane to the search's market and timeframe and opens
+   * the script in the Pine editor with that row's input values. Nothing is
+   * written: the reader adds it to the chart (the study keeps the values) or
+   * saves it. "Backtest these" also runs it once, as Compile does.
+   */
+  const pineLinkHandled = useRef(false);
+  const [pineLinkParams, setPineLinkParams] = useState<Record<string, number | string | boolean> | undefined>(undefined);
+  const [pineLinkRun, setPineLinkRun] = useState(false);
+  const [pineLinkRunWith, setPineLinkRunWith] = useState<{
+    window?: { startTime: string; endTime: string }; settings?: PineRunSettings } | null>(null);
+  useEffect(() => {
+    if (!workspaceReady || pineLinkHandled.current) return;
+    pineLinkHandled.current = true;
+    const link = parsePineApplyLink(window.location.search);
+    if (!link) return;
+    const paneId = workspace.activePaneId;
+    setWorkspace((ws) => applyPaneInterval(
+      applyPaneSymbol(ws, paneId, link.symbol, { ...DEFAULT_SYNC, symbol: true }), paneId, link.interval, DEFAULT_SYNC));
+    setTrades([]);
+    api.getPineScript(link.scriptId)
+      .then((script) => {
+        setEditingIndicatorKey(null);
+        setPineLinkParams(link.params);
+        setPineLinkRun(link.run);
+        setPineLinkRunWith(link.run ? { ...(link.window ? { window: link.window } : {}), ...(link.settings ? { settings: link.settings } : {}) } : null);
+        setEditorScript(script);
+      })
+      .catch((e) => setErr(describeAction(e, "open the script")));
+  }, [workspaceReady, workspace.activePaneId]);
+
   const scannerPrefilled = useRef(false);
   useEffect(() => {
     if (!workspaceReady || scannerPrefilled.current) return;
@@ -3277,8 +3311,10 @@ export default function TvWorkspace() {
           openScript={editorScript}
           openParams={editingIndicatorKey
             ? activeIndicatorList.find((item) => item.key === editingIndicatorKey)?.params
-            : undefined}
-          onOpenScriptConsumed={() => setEditorScript(null)}
+            : pineLinkParams}
+          openRun={pineLinkRun}
+          openRunWith={pineLinkRunWith}
+          onOpenScriptConsumed={() => { setEditorScript(null); setPineLinkParams(undefined); setPineLinkRun(false); setPineLinkRunWith(null); }}
           onApplyToChart={applyPine}
           editingApplied={editingIndicatorKey !== null}
           manualState={manualState}

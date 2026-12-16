@@ -4,7 +4,8 @@ import type { StrategyParams } from "./strategy";
 export type BacktestStatus = "queued" | "running" | "done" | "error";
 
 export interface BacktestRequest {
-  strategyId: number;
+  /** Null only for a combination of a Pine search (PINEOPT-01, migration 071). */
+  strategyId: number | null;
   configId?: string;
   symbol: string;
   timeframe: Interval;
@@ -32,6 +33,9 @@ export interface BacktestRequest {
   stressRunId?: string;
   optimizationRunId?: string;
   optimizationOrdinal?: number;
+  /** A Pine search combination: the script and the revision its parent froze. */
+  pineScriptId?: string | null;
+  pineRevision?: string;
 }
 
 export interface TradeRecord {
@@ -146,7 +150,11 @@ export interface BacktestMetrics {
 export interface BacktestRow {
   id: string;
   optimizationRunId?: string | null;
-  strategyId: number;
+  /** Null for a combination of a Pine search; `pineRevision` is set instead. */
+  strategyId: number | null;
+  /** PINEOPT-01: the Pine script a search combination ran, and its revision (decimal string). */
+  pineScriptId?: string | null;
+  pineRevision?: string | null;
   configId: string | null;
   symbol: string;
   timeframe: Interval;

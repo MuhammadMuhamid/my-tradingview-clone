@@ -41,12 +41,16 @@ import {
   type ProviderResolutionPlan, type ResolvedCanonical,
 } from "./marketCatalog";
 import {
-  BacktestMarketError, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick, venueDefaultFee,
+  BacktestMarketError, resolveSpotMarket, venueDefaultFee,
   type ResolvedSpotMarket,
 } from "../../engine/marketSource";
+import {
+  DEFAULT_PINE_QTY_CASH, WARMUP_BARS, loadPineStrategyMarket, normaliseTimeframe, pineChartSymbol, pineFeeBasis,
+  pineStrategyOverrides,
+  type PineStrategyMarket, type PineStrategySettings,
+} from "../../pine/strategyRun";
+import type { StrategySettings as PineStrategyProperties } from "../../pine/strategy";
 
-/** Bars of history loaded before the requested start so indicators settle. */
-const WARMUP_BARS = 1500;
 const MAX_SOURCE_BYTES = 200_000;
 /**
  * Upper bound on bars a single run may load. Caps both the interpreter's work
@@ -137,17 +141,8 @@ export function binanceSpotTicker(canonicalId: string): string | null {
   return match ? `${match[1]}${match[2]}`.toUpperCase() : null;
 }
 
-/**
- * What `syminfo.ticker` / `syminfo.tickerid` read on a canonical chart, and
- * what `request.security` compares a symbol against (`sameSymbol`): the
- * venue-qualified ticker, so `COINBASE:BTCUSD` and a bare `BTCUSD` are the
- * chart's own while `BINANCE:BTCUSD` is another market and stays refused.
- */
-export function pineChartSymbol(instrument: CanonicalInstrument): string {
-  const { venueId, instrumentType, baseAsset, quoteAsset } = instrument.identity;
-  const single = instrumentType === "stock" || instrumentType === "etf" || instrumentType === "index";
-  return `${venueId}:${single ? baseAsset : `${baseAsset}${quoteAsset}`}`.toUpperCase();
-}
+// Moved to `pine/strategyRun.ts` (shared with the settings-search worker); re-exported for existing callers.
+export { normaliseTimeframe, pineChartSymbol };
 
 export async function pineRoutes(app: FastifyInstance): Promise<void> {
   return registerPineRoutes(app, providerRegistry);
@@ -277,6 +272,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       slippageTicks?: number;
       qtyCash?: number;
       qtyPctEquity?: number;
+      fillOnBarClose?: boolean;
     };
 
     let source = body.source;
@@ -336,7 +332,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
     }
     if (canonicalId !== null) {
       return runOnCanonical(req, reply, registry, { source, canonicalId, plan, startMs, endMs, params: body.params,
-        broker: body });
+        broker: strategySettingsOf(body) });
     }
 
     /*
@@ -450,13 +446,15 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
           commissionPct: body.commissionPct ?? DEFAULT_COMMISSION_PCT,
           slippageTicks: body.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS,
           tickSize,
-          qtyCash: body.qtyCash ?? 930,
+          qtyCash: body.qtyCash ?? DEFAULT_PINE_QTY_CASH,
           qtyPctEquity: body.qtyPctEquity ?? 0,
         };
       }
 
       return await executeRun(reply, compiled.meta, {
         source, bars, startIdx, params: body.params, broker: brokerOptions, htf, tickSize, timezone: "Etc/UTC",
+        // PINEOPT-01: what the user sent wins over the script's strategy() declaration.
+        ...(isStrategy ? { strategyOverrides: pineStrategyOverrides(strategySettingsOf(body)) } : {}),
       });
     } finally {
       admitted.release();
@@ -474,6 +472,8 @@ async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
   broker: BrokerOptions | null; htf: Record<string, Bars>;
   /** The symbol's price tick and exchange timezone (PINE-03: format.mintick, timestamp, …). */
   tickSize?: number; timezone?: string;
+  /** Strategy properties the user set; they win over the script's declaration. */
+  strategyOverrides?: Partial<PineStrategyProperties>;
 }): Promise<unknown> {
   const { source, bars, startIdx, htf } = run;
   /*
@@ -502,6 +502,7 @@ async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
       htf,
       tickSize: run.tickSize,
       timezone: run.timezone,
+      ...(run.strategyOverrides ? { strategyOverrides: run.strategyOverrides } : {}),
       // A chart request has a user waiting on it. It no longer blocks
       // anything else either, because it runs off this thread — but it is
       // still bounded, and the thread is terminated if it overruns.
@@ -666,8 +667,18 @@ async function runOnCanonical(
   }
 }
 
-interface StrategySettings {
-  initialCapital?: number; commissionPct?: number; slippageTicks?: number; qtyCash?: number; qtyPctEquity?: number;
+type StrategySettings = PineStrategySettings;
+
+/** Only the strategy properties the request actually carries (PINEOPT-01). */
+function strategySettingsOf(body: PineStrategySettings): PineStrategySettings {
+  const out: PineStrategySettings = {};
+  if (body.initialCapital !== undefined) out.initialCapital = body.initialCapital;
+  if (body.commissionPct !== undefined) out.commissionPct = body.commissionPct;
+  if (body.slippageTicks !== undefined) out.slippageTicks = body.slippageTicks;
+  if (body.qtyCash !== undefined) out.qtyCash = body.qtyCash;
+  if (body.qtyPctEquity !== undefined) out.qtyPctEquity = body.qtyPctEquity;
+  if (typeof body.fillOnBarClose === "boolean") out.fillOnBarClose = body.fillOnBarClose;
+  return out;
 }
 
 /**
@@ -736,67 +747,30 @@ async function runStrategyOnCanonical(
   if (!admitted.ok) return reply;
   try {
     /*
-     * Review H2: split-adjusted, as a native backtest reads them. Raw prices
-     * book a 4:1 split as a 75% loss on a position held across it; the
-     * result says the prices before a split differ from the raw chart.
-     * Review H1: on a market that closes the warm-up is WARMUP_BARS bars of
-     * trading time, and a higher timeframe is read from the chart's first
-     * bar, as on a 24/7 market where both start at `warmupFrom`.
+     * The bars, feeds, spread and broker: `pine/strategyRun.ts`, shared with
+     * the settings-search worker so a search combination runs on exactly this.
      */
-    const read = (tf: Interval, fromMs = warmupFrom, warmupBars = WARMUP_BARS) => readSpotFeed(registry, market, {
-      interval: tf, fromMs, startMs, endMs, warmupBars,
-    });
-    let candles: Candle[];
-    let chartSource: Awaited<ReturnType<typeof read>>["source"];
+    let loaded: PineStrategyMarket;
     try {
-      ({ candles, source: chartSource } = await read(interval));
+      loaded = await loadPineStrategyMarket(registry, market, {
+        interval, startMs, endMs, securityTimeframes: meta.securityTimeframes, settings, commissionPct,
+      });
     } catch (err) {
       if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
       return marketDataFailure(reply, err);
     }
-    if (candles.length === 0) return reply.code(404).send({ error: `no ${interval} data for this instrument` });
-    const symbol = pineChartSymbol(market.instrument);
-    const bars: Bars = { ...toBars(candles), symbol };
-    const startIdx = Math.max(0, bars.time.findIndex((t) => t >= startMs));
-    const htf: Record<string, Bars> = {};
-    for (const raw of meta.securityTimeframes) {
-      const tf = normaliseTimeframe(raw);
-      if (!tf || tf === interval || INTERVAL_MS[tf] <= stepMs) continue;
-      try {
-        const rows = (await (market.kind === "crypto" ? read(tf) : read(tf, bars.time[0]!, 0))).candles;
-        if (rows.length > 0) htf[raw] = { ...toBars(rows), symbol };
-      } catch { /* the run then fails naming the timeframe, as on Binance */ }
-    }
-    let spread: Awaited<ReturnType<typeof readHalfSpreads>> | null = null;
-    if (market.kind === "fx") {
-      try {
-        spread = await readHalfSpreads(registry, market, { interval, startMs, endMs });
-      } catch (err) {
-        if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
-        return marketDataFailure(reply, err);
-      }
-    }
-    const tickSize = market.tickFromPrice ? usEquityTick(candles) : market.tickSize;
-    const broker: BrokerOptions = {
-      initialCapital: settings.initialCapital ?? DEFAULT_INITIAL_CAPITAL,
-      commissionPct,
-      slippageTicks: settings.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS,
-      tickSize,
-      qtyCash: settings.qtyCash ?? 930,
-      qtyPctEquity: settings.qtyPctEquity ?? 0,
-      ...(market.sizing.entryQtyStep > 0 ? { entryQtyStep: market.sizing.entryQtyStep } : {}),
-      ...(spread ? { halfSpread: spread.table } : {}),
-    };
+    const { bars, startIdx, htf, broker, tickSize, spread, chartSource } = loaded;
     const result = await executeRun(reply, meta, {
-      source, bars, startIdx, params: run.params, broker, htf, tickSize,
-      timezone: market.instrument.sessions.kind === "calendar" ? market.instrument.sessions.timezone : "Etc/UTC",
+      source, bars, startIdx, params: run.params, broker, htf, tickSize, timezone: loaded.timezone,
+      strategyOverrides: loaded.strategyOverrides,
     });
     // What this test ran on, so the tester can say it (RESBT-02).
     if (result && typeof result === "object" && "ok" in result && (result as { ok: unknown }).ok === true) {
       return { ...(result as object), market: {
         canonicalId: market.canonicalId, venueLabel: market.venueLabel, providerLabel: market.providerLabel,
         accountCurrency: market.quoteAsset, sizing: market.sizing, tickSize,
-        fee: feeBasis(market.venueId, commissionPct),
+        fee: pineFeeBasis(market.venueId, commissionPct, settings.commissionPct !== undefined, meta,
+          (result as { strategySettings?: PineStrategyProperties }).strategySettings),
         ...(spread ? { spread: spread.summary } : {}),
         prices: market.kind === "equity"
           ? "regular session, split-adjusted: before a split they differ from the raw prices the chart draws"
@@ -812,28 +786,4 @@ async function runStrategyOnCanonical(
   } finally {
     admitted.release();
   }
-}
-
-/**
- * Map the timeframe strings Pine scripts use onto the platform's intervals.
- *
- * Pine writes intraday minutes as a bare number ("60" is one hour) and days,
- * weeks and months as "D"/"W"/"M". Returns null for anything this platform has
- * no feed for, including weekly and monthly.
- */
-export function normaliseTimeframe(raw: string): Interval | null {
-  const t = raw.trim();
-  if (t === "") return null;
-  const upper = t.toUpperCase();
-  if (upper === "D" || upper === "1D") return "1d";
-  // Bare digits are minutes in Pine.
-  if (/^\d+$/.test(t)) {
-    const mins = Number(t);
-    const byMinutes: Record<number, Interval> = {
-      1: "1m", 3: "3m", 5: "5m", 15: "15m", 30: "30m",
-      60: "1h", 120: "2h", 240: "4h", 360: "6h", 720: "12h", 1440: "1d",
-    };
-    return byMinutes[mins] ?? null;
-  }
-  return isInterval(t) ? t : null;
 }

@@ -26,13 +26,19 @@ const SEARCH = "__search_all_markets__";
 
 /** The forms' market list, read once; null until it answers (or if it never does). */
 export function useResearchMarkets(): ResearchMarkets | null {
+  return useResearchMarketsRead().markets;
+}
+
+/** The markets this server can read, and whether asking failed (null and false while the answer is pending). */
+export function useResearchMarketsRead(): { markets: ResearchMarkets | null; failed: boolean } {
   const [markets, setMarkets] = useState<ResearchMarkets | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    researchApi.researchMarkets().then((m) => { if (live) setMarkets(m); }).catch(() => {});
+    researchApi.researchMarkets().then((m) => { if (live) setMarkets(m); }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, []);
-  return markets;
+  return { markets, failed };
 }
 
 export function MarketPicker({ value, onChange, symbols, markets, ariaLabel, disabled }: {
@@ -66,7 +72,9 @@ export function MarketPicker({ value, onChange, symbols, markets, ariaLabel, dis
           by their group. A preset's or a searched market stays choosable
           even if no list names it.
         */}
-        {!listed && (
+        {/* No market yet: nothing is chosen for the reader before the server says what it can read. */}
+        {value === "" && <option value="" disabled>Choose a market…</option>}
+        {!listed && value !== "" && (
           <optgroup label={venueGroup(value)}>
             <option value={value}>{displayTicker(value)}</option>
           </optgroup>

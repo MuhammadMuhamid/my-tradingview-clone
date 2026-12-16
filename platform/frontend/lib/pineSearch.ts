@@ -1,0 +1,176 @@
+/**
+ * PINEOPT-01: Research → Optimize over a Pine strategy, and the way back.
+ *
+ *   - `pineFields`: a script's input() declarations as the Optimize form's
+ *     fields (`paramSchema.Field`). Source, colour and timeframe inputs and
+ *     free-text string inputs are not offered: a search cannot vary them
+ *     (the server refuses them too, by name).
+ *   - `pineDefaultValues`: the values the form proposes — the default and a
+ *     step either side, inside the input's own bounds; every option of a list.
+ *   - `pineApplyHref` / `parsePineApplyLink`: the "Apply to script" link from
+ *     a result row to the chart's Pine editor with those input values. Opening
+ *     it writes nothing (FE-06): the editor shows the script with the values;
+ *     the reader adds it to the chart (which keeps the values with the chart's
+ *     study, the existing persistence) or saves it.
+ */
+import type { OptimizationValue, PineInputDef } from "@/lib/api";
+import type { Field } from "@/lib/paramSchema";
+import { isInterval, type Interval } from "@/lib/types";
+
+/** The inputs a search can vary, as form fields. */
+export function pineFields(inputs: readonly PineInputDef[]): Field[] {
+  const out: Field[] = [];
+  for (const i of inputs) {
+    const label = i.title || i.key;
+    const base = { key: i.key, label, default: i.defval, ...(i.tooltip ? { help: i.tooltip } : {}) };
+    if (i.type === "bool") out.push({ ...base, type: "bool" });
+    else if (i.type === "int" || i.type === "float") {
+      // A number input with options takes only those (the server refuses others, review L3).
+      out.push({ ...base, type: i.type,
+        ...(i.minval !== undefined ? { min: i.minval } : {}), ...(i.maxval !== undefined ? { max: i.maxval } : {}),
+        ...(i.step !== undefined ? { step: i.step } : {}),
+        ...(i.options && i.options.length > 0 ? { options: i.options.map(String) } : {}) });
+    } else if (i.type === "string" && i.options && i.options.length > 0) {
+      out.push({ ...base, type: "select", options: i.options.map(String) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The default and about a quarter of it either side (never less than one step), on
+ * the input's step and within its bounds; every option (a number input's too); on and off.
+ */
+export function pineDefaultValues(f: Field): OptimizationValue[] {
+  if (f.type === "bool") return [true, false];
+  if (f.type === "select" || f.type === "timeframe") return (f.options ?? []).slice(0, 20);
+  if (f.options && f.options.length > 0) return f.options.slice(0, 20).map(Number);
+  const d = Number(f.default);
+  const quarter = f.type === "int" ? Math.round(Math.abs(d) * 0.25) : Math.abs(d) * 0.25;
+  const step = f.step !== undefined
+    ? Math.max(f.step, Math.round(quarter / f.step) * f.step)
+    : f.type === "int" ? Math.max(1, quarter) : quarter || 0.1;
+  const clamp = (v: number) => {
+    let x = v;
+    if (f.min !== undefined) x = Math.max(f.min, x);
+    if (f.max !== undefined) x = Math.min(f.max, x);
+    return f.type === "int" ? Math.round(x) : Number(x.toFixed(6));
+  };
+  return [...new Set([clamp(d - step), clamp(d), clamp(d + step)])];
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SYMBOL_RE = /^(instrument:v1:[A-Za-z0-9:._-]{1,160}|[A-Z0-9]{2,24})$/;
+/*
+ * An input's key is its variable name, or — for an inline input() outside any
+ * declaration — its TITLE ("Fast length"), as the interpreter keys it. So any
+ * short printable text is a key (review L6), except names that would reach an
+ * object's prototype.
+ */
+const KEY_RE = /^[^\u0000-\u001f\u007f]{1,100}$/;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** The strategy properties a search sent (the rest came from the script's strategy()). */
+export interface PineRunSettings {
+  initialCapital?: number; commissionPct?: number; slippageTicks?: number; qtyCash?: number; fillOnBarClose?: boolean;
+}
+const SETTING_KEYS = ["initialCapital", "commissionPct", "slippageTicks", "qtyCash", "fillOnBarClose"] as const;
+
+export interface PineApplyLink {
+  scriptId: string;
+  symbol: string;
+  interval: Interval;
+  params: Record<string, number | string | boolean>;
+  /** "Backtest these": run the strategy on the chart once the editor holds the values. */
+  run: boolean;
+  /** "Backtest these": the search's dates, so the one run covers what the row was scored on. */
+  window?: { startTime: string; endTime: string };
+  /** "Backtest these": the strategy properties the search sent; the script's strategy() supplies the rest. */
+  settings?: PineRunSettings;
+}
+
+/** Only the known properties, each a finite number (or a boolean for fillOnBarClose); null when any is malformed. */
+function checkSettings(raw: unknown): PineRunSettings | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: PineRunSettings = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(SETTING_KEYS as readonly string[]).includes(key)) return null;
+    if (key === "fillOnBarClose") {
+      if (typeof value !== "boolean") return null;
+      out.fillOnBarClose = value;
+    } else {
+      if (typeof value !== "number" || !Number.isFinite(value)) return null;
+      out[key as Exclude<keyof PineRunSettings, "fillOnBarClose">] = value;
+    }
+  }
+  return out;
+}
+
+/** The search's own properties, as a "Backtest these" link carries them. */
+export function pineRunSettings(raw: Record<string, unknown> | null | undefined): PineRunSettings {
+  const out: Record<string, unknown> = {};
+  for (const key of SETTING_KEYS) if (raw && raw[key] !== undefined) out[key] = raw[key];
+  return checkSettings(out) ?? {};
+}
+
+function encode(params: object): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(params));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decode(text: string): unknown {
+  const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+}
+
+export function pineApplyHref(link: Omit<PineApplyLink, "run"> & { run?: boolean }): string {
+  const q = new URLSearchParams({
+    source: "pine-search", pineScript: link.scriptId, symbol: link.symbol, interval: link.interval,
+    pineParams: encode(link.params),
+  });
+  if (link.run) q.set("pineRun", "1");
+  if (link.window) { q.set("pineFrom", link.window.startTime); q.set("pineTo", link.window.endTime); }
+  if (link.settings && Object.keys(link.settings).length > 0) q.set("pineSettings", encode(link.settings));
+  return `/chart?${q.toString()}`;
+}
+
+/** The link's request, every field checked; null when it is not one or is malformed. Performs no I/O. */
+export function parsePineApplyLink(search: string): PineApplyLink | null {
+  const q = new URLSearchParams(search);
+  if (q.get("source") !== "pine-search") return null;
+  const scriptId = q.get("pineScript") ?? "";
+  const symbol = q.get("symbol") ?? "";
+  const interval = q.get("interval");
+  if (!UUID_RE.test(scriptId) || !SYMBOL_RE.test(symbol) || !isInterval(interval)) return null;
+  let raw: unknown;
+  try { raw = decode(q.get("pineParams") ?? ""); } catch { return null; }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > 64) return null;
+  const params: Record<string, number | string | boolean> = {};
+  for (const [key, value] of entries) {
+    if (!KEY_RE.test(key) || FORBIDDEN_KEYS.has(key)) return null;
+    if (typeof value === "number" ? !Number.isFinite(value)
+      : typeof value === "string" ? value.length > 200 : typeof value !== "boolean") return null;
+    params[key] = value as number | string | boolean;
+  }
+  const link: PineApplyLink = { scriptId, symbol, interval, params, run: q.get("pineRun") === "1" };
+  const from = q.get("pineFrom");
+  const to = q.get("pineTo");
+  if (from !== null || to !== null) {
+    const startMs = Date.parse(from ?? "");
+    const endMs = Date.parse(to ?? "");
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs) return null;
+    link.window = { startTime: new Date(startMs).toISOString(), endTime: new Date(endMs).toISOString() };
+  }
+  const settingsText = q.get("pineSettings");
+  if (settingsText !== null) {
+    let settings: PineRunSettings | null;
+    try { settings = checkSettings(decode(settingsText)); } catch { return null; }
+    if (settings === null) return null;
+    link.settings = settings;
+  }
+  return link;
+}
