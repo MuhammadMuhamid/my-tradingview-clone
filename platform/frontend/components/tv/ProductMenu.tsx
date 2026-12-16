@@ -711,7 +711,7 @@ function MenuLink(
     onDone: () => void; note?: string;
     /**
      * A section tab under its destination (Journal under Trading, Stress and
-     * Optimizer results under Research). `productMenuLinks` always said so;
+     * Optimize, Stress and Results under Research). `productMenuLinks` always said so;
      * the row drew flush, so the menu read as eleven peers. 16px more inset.
      */
     nested?: boolean;
@@ -762,8 +762,12 @@ export const GLYPHS: Record<string, React.ReactNode> = {
   "/alerts": <><circle cx="12" cy="13.5" r="6.5" /><path d="M12 10.5v3.5l2 1.2" /><path d="M4.5 4.5L3 6" /><path d="M19.5 4.5L21 6" /></>,
   // Research: a flask — a backtest is an experiment.
   "/research": <><path d="M10 3h4" /><path d="M11 3v6l-4.7 8.8A1.5 1.5 0 007.6 20h8.8a1.5 1.5 0 001.3-2.2L13 9V3" /><path d="M8.6 14h6.8" /></>,
-  // Optimizer results: parameter sliders.
-  "/optimizers": <><path d="M4 7h16M4 12h16M4 17h16" /><circle cx="9" cy="7" r="1.8" /><circle cx="15" cy="12" r="1.8" /><circle cx="10" cy="17" r="1.8" /></>,
+  // Research → Optimize: parameter sliders.
+  "/research?tab=optimize": <><path d="M4 7h16M4 12h16M4 17h16" /><circle cx="9" cy="7" r="1.8" /><circle cx="15" cy="12" r="1.8" /><circle cx="10" cy="17" r="1.8" /></>,
+  // Research → Stress: a price path that falls through a floor.
+  "/stress": <><path d="M4 6l4 5 3-2 4 7 3-2 2 3" /><path d="M4 19h16" /></>,
+  // Research → Results: a ranked list.
+  "/research?tab=results": <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></>,
   // Operations: stacked services.
   "/operations": <><rect x="4" y="4.5" width="16" height="6" rx="1.5" /><rect x="4" y="13.5" width="16" height="6" rx="1.5" /><path d="M7.5 7.5h.01M7.5 16.5h.01" /></>,
   // Shariah screening: a shield with a check.

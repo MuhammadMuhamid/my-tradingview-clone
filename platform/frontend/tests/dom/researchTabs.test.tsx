@@ -79,7 +79,7 @@ test("Research has four task tabs, each with its purpose, and Backtest shows its
   assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
-  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % shown separately · 1,000 USDT starting balance\. Change$/);
+  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % also scored on its own \(validation window\) · 1,000 USDT starting balance\. Change$/);
   assertPresent(screen.queryByRole("link", { name: "Advanced research" }), "the Research app stays linked as Advanced research");
 
   fireEvent.click(screen.getByRole("tab", { name: "Stress" }));
@@ -130,8 +130,11 @@ test("a running search shows real progress, Cancel, and the in-sample / later sp
   assert.match(progress.textContent ?? "", /Tested 2 of 3 settings/);
   assertPresent(screen.queryByRole("button", { name: "Cancel this search" }), "a running search can be cancelled");
   const table = screen.getByRole("table", { name: "Tested settings, ranked" });
-  assert.match(table.textContent ?? "", /In-sample \(used to rank\)/);
-  assert.match(table.textContent ?? "", /Out-of-sample \(validation\)/);
+  // UX-03: plain names on the table; the technical term is the hover help.
+  assert.match(table.textContent ?? "", /First part · ranked on/);
+  assert.match(table.textContent ?? "", /Later part · the check/);
+  assert.match(table.querySelector("th[data-help^='In-sample']")?.textContent ?? "", /First part/);
+  assert.match(table.querySelector("th[data-help^='Out-of-sample']")?.textContent ?? "", /Later part/);
   assert.equal(document.querySelector("[data-optimize-holdout]"), null);
   assert.match(table.textContent ?? "", /few trades/);
   assert.match(text(), /partly luck/);
@@ -498,7 +501,7 @@ test("separation: rows keep the in-sample order; a better later part does not mo
   assert.match(body[0]!, /^1rrRatio 2\+4\.0 %/, "rank 1 is the better in-sample row");
   assert.match(body[0]!, /-1\.0 %/);
   assert.match(body[1]!, /^2rrRatio 1\+2\.0 %.*\+9\.0 %/, "its better later part leaves it second");
-  assert.match(table.textContent ?? "", /Out-of-sample \(validation\)/);
+  assert.match(table.textContent ?? "", /Later part · the check/);
   assert.doesNotMatch(table.textContent ?? "", /\+7\.0 %|Held up/);
   assert.match(document.querySelector("[data-optimize-holdout]")?.textContent ?? "", /rank 1 · \+7\.0 % · 11 trades/);
 });

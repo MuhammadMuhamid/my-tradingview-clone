@@ -344,17 +344,18 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null }: {
                   <th className="px-4 py-2 text-left">Rank</th>
                   <th className="px-4 py-2 text-left">Coin</th>
                   <th className="px-4 py-2 text-right">Net %</th>
-                  <th className="px-4 py-2 text-right">Max DD</th>
+                  <th className="px-4 py-2 text-right" data-help="Max drawdown: the largest fall from a high point, in the searched (in-sample) window.">Max DD</th>
                   <th className="px-4 py-2 text-right">Win %</th>
                   <th className="px-4 py-2 text-right">Trades</th>
-                  <th className="px-4 py-2 text-right">PF</th>
+                  <th className="px-4 py-2 text-right" data-help="Profit factor: gross profit ÷ gross loss. Above 1 made money.">PF</th>
                   <th className="px-4 py-2 text-right">SL loss %</th>
-                  <th className="px-2 py-2 text-center text-ink-faint border-l border-border">OOS Net %</th>
+                  <th className="px-2 py-2 text-center text-ink-faint border-l border-border"
+                    data-help="OOS = out-of-sample: the later dates the search did not tune on. These columns are the check.">OOS Net %</th>
                   <th className="px-4 py-2 text-right">OOS DD</th>
                   <th className="px-4 py-2 text-right">OOS Win %</th>
                   <th className="px-4 py-2 text-right">OOS Trades</th>
                   <th className="px-4 py-2 text-right">OOS SL loss %</th>
-                  <th className="px-4 py-2 text-right">Held up?</th>
+                  <th className="px-4 py-2 text-right" data-help="Yes when the setting made money in both parts. No means it only did well where it was searched.">Held up?</th>
                   <th className="px-4 py-2 text-right">Tests</th>
                 </tr>
               </thead>

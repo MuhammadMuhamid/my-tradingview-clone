@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useStreamSummary } from "@/lib/navStatus";
-import { allNavLinks, linksFor, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
+import { allNavLinks, isTabCurrent, linksFor, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { useIsAdmin } from "@/lib/session";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
@@ -80,7 +80,7 @@ export function Nav() {
           <>
             <span aria-hidden="true" className="my-2 hidden w-px shrink-0 bg-[var(--ts-rail-separator)] sm:block" />
             {tabs.map((t) => {
-              const active = path === t.href || path.startsWith(`${t.href}/`);
+              const active = isTabCurrent(t, path);
               return (
                 <Link
                   key={t.href}

@@ -324,7 +324,7 @@ function BacktestsView() {
 
       {tab === "backtest" && (<>
       <p data-backtest-defaults className="text-sm text-ink-muted">
-        Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % shown separately ·
+        Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % also scored on its own (validation window) ·
         1,000 USDT starting balance.{" "}
         <a href="#new-backtest" className="text-accent underline-offset-2 hover:underline">Change</a>
       </p>
