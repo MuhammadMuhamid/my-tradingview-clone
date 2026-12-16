@@ -444,4 +444,8 @@ test("J-BATCH: a Pine script that declares its commission is charged it on every
   const defaults = (document.querySelector("[data-optimize-defaults]")?.textContent ?? "").replace(/\s+/g, " ");
   assert.match(defaults, /fees 0\.1 % per order on every market, as the script declares/);
   assert.doesNotMatch(defaults, /own venue default/);
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  await settle(2);
+  assert.doesNotMatch(text(), /Each market is charged its own venue's default fee/);
+  assert.match(text(), /The script's own fee \(its strategy\(\) commission\) is charged on every market in the list\./);
 });

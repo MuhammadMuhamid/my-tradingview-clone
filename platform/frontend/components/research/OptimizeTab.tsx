@@ -686,7 +686,9 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                   }} />
               </Field>
               <span id={feeNoteId} className="text-xs text-ink-faint">
-                {several ? (feeEdited ? "This fee is charged on every market in the list." : "Each market is charged its own venue's default fee.") : charged.note}
+                {several ? (feeEdited ? "This fee is charged on every market in the list."
+                  : scriptFee ? "The script's own fee (its strategy() commission) is charged on every market in the list."
+                  : "Each market is charged its own venue's default fee.") : charged.note}
               </span>
               </div>
               <Field label="Slippage, ticks">
