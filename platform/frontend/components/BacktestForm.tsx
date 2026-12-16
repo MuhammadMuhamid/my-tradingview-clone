@@ -152,7 +152,7 @@ export function BacktestForm({
       <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"} />
       <div className="space-y-4 p-4">
         {/* RES-01: Binance answers 451 from some regions; say so before the run, not after. */}
-        <MarketDataNotice />
+        <MarketDataNotice symbol={symbol} markets={markets} />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Field label="Strategy">
             {/*

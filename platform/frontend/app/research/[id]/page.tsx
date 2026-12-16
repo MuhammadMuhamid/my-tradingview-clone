@@ -13,7 +13,7 @@ import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
 import { api } from "@/lib/api";
-import { olderEngineNotice, refusedSettingsNotice, runFailure } from "@/lib/backtestFigures";
+import { olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
 import { fmtDate, fmtPrice, UTC_DATE_NOTE } from "@/lib/format";
@@ -146,7 +146,7 @@ function BacktestDetailView() {
   return (
     <PageShell>
       <PageHeader
-        title={`${bt.symbol} · ${bt.timeframe}`}
+        title={`${runSymbolLabel(bt.symbol)} · ${bt.timeframe}`}
         leading={<Link href="/research"><Button variant="ghost">← Backtests</Button></Link>}
         actions={<>
           <StatusBadge status={jobStatusLabel(bt)} />

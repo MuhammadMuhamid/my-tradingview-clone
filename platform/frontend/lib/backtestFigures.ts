@@ -284,6 +284,17 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
   };
 }
 
+/** A run's market as a page names it: `BTCUSD · Coinbase`, never the canonical id (UI contract). */
+export function runSymbolLabel(symbol: string): string {
+  return /^instrument:v1:/i.test(symbol) ? marketLabel(symbol) : symbol;
+}
+
+/** Max drawdown as a loss: `-12.34%`, and `0.00%` (not `-0.00%`) when there was none to two places. */
+export function drawdownText(pct: number, format: (n: number) => string = (n) => n.toFixed(2)): string {
+  const text = format(pct);
+  return /^[0.,\s]*$/.test(text) ? `${text}%` : `-${text}%`;
+}
+
 // ── The settings a result was produced under ────────────────────────────────
 
 export interface SettingRow {
@@ -495,7 +506,7 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       value: strategy ? strategy.name : `Strategy #${bt.strategyId}`,
       title: strategy ? `key ${strategy.key}` : "This strategy is no longer registered",
     },
-    { label: "Symbol", value: /^instrument:v1:/i.test(bt.symbol) ? marketLabel(bt.symbol) : bt.symbol,
+    { label: "Symbol", value: runSymbolLabel(bt.symbol),
       ...(/^instrument:v1:/i.test(bt.symbol) ? { title: bt.symbol } : {}) },
     { label: "Timeframe", value: bt.timeframe },
     { label: "Window requested (UTC)", value: `${utcDay(bt.startTime)} → ${utcDay(bt.endTime)}`, title: `${bt.startTime} → ${bt.endTime}` },
@@ -792,7 +803,7 @@ function figureRows(prefix: string, a: BacktestMetrics | null, b: BacktestMetric
   const pct = (n: number | undefined): string => n === undefined ? NOT_RECORDED : `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
   return [
     row("Net profit", pct(a?.netProfitPct), pct(b?.netProfitPct)),
-    row("Max drawdown", a ? `-${a.maxDrawdownPct.toFixed(2)}%` : NOT_RECORDED, b ? `-${b.maxDrawdownPct.toFixed(2)}%` : NOT_RECORDED),
+    row("Max drawdown", a ? drawdownText(a.maxDrawdownPct) : NOT_RECORDED, b ? drawdownText(b.maxDrawdownPct) : NOT_RECORDED),
     row("Trades", fa ? `${fa.count} ${unitOf(fa.basis, fa.count)}` : NOT_RECORDED, fb ? `${fb.count} ${unitOf(fb.basis, fb.count)}` : NOT_RECORDED),
     // A run with no entries has no rate to state; it says so, as the result page does.
     row("Win rate", fa ? (fa.count === 0 ? "no trades" : winRateText(fa)) : NOT_RECORDED,

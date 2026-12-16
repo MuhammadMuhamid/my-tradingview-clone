@@ -1,6 +1,7 @@
 import type { BacktestMetrics } from "@/lib/types";
 import { fmtNum, fmtPct, signClass } from "@/lib/format";
 import {
+  drawdownText,
   LOW_SAMPLE_RUN, avgIsLegMean, profitFactorText, profitFactorTone, tradeFigures, unitOf, winRateText,
 } from "@/lib/backtestFigures";
 
@@ -60,7 +61,7 @@ export function Metrics({ m, initialCapital }: { m: BacktestMetrics; initialCapi
         />
         <Tile
           label="Max drawdown"
-          value={`-${fmtNum(m.maxDrawdownPct)}%`}
+          value={drawdownText(m.maxDrawdownPct, (n) => fmtNum(n))}
           valueClass={m.maxDrawdownPct < 20 ? "text-ink" : "text-down"}
         />
         <Tile

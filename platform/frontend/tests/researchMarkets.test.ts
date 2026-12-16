@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chargedFee, marketLabel, marketNote, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
-import { runFailure, runSettings } from "../lib/backtestFigures";
+import { drawdownText, runFailure, runSettings, runSymbolLabel } from "../lib/backtestFigures";
 import { researchAssumptions } from "../lib/workstation";
 import type { Backtest } from "../lib/types";
 
@@ -106,4 +106,12 @@ test("an FX result names its hours, spread, currency, units and that no margin w
   assert.equal(rows.get("Margin")?.value, "None — cash account, long only, no leverage");
   assert.equal(runFailure("OANDA OTC FX EUR_USD 1h: there is no bar from 2026-01-14T15:00 UTC to 2026-01-14T16:00 UTC, and the market was open then (…).").action,
     "Change the market, timeframe or dates as the sentence says, then run again.");
+});
+
+test("a run page names its market as a ticker and venue, and a zero drawdown is not negative", () => {
+  assert.equal(runSymbolLabel(COINBASE), "BTCUSD · Coinbase");
+  assert.equal(runSymbolLabel("BTCUSDT"), "BTCUSDT");
+  assert.equal(drawdownText(0), "0.00%");
+  assert.equal(drawdownText(0.001), "0.00%");
+  assert.equal(drawdownText(12.345), "-12.35%");
 });

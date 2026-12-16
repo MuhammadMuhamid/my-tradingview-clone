@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import type { Backtest, Strategy, SymbolInfo } from "@/lib/types";
 import { fmtPct, fmtDate, fmtAgo, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
+  runSymbolLabel,
   deleteBlocked, olderEngineTitle, profitFactorText, profitFactorTone, refusedSettingsNotice, runFailure,
   runMatches, strategyFor, tradeFigures, winRateText,
 } from "@/lib/backtestFigures";
@@ -73,7 +74,7 @@ function BacktestsView() {
     const strategy = strategyFor(r, strategies);
     const ok = await ask.confirm({
       title: "Delete this backtest?",
-      body: `${r.symbol} · ${r.timeframe}${strategy ? ` · ${strategy.name}` : ""}, created ${fmtDate(r.createdAt)}. `
+      body: `${runSymbolLabel(r.symbol)} · ${r.timeframe}${strategy ? ` · ${strategy.name}` : ""}, created ${fmtDate(r.createdAt)}. `
         + "Its result and every trade it recorded are removed. This cannot be undone.",
       confirmLabel: "Delete run",
       tone: "danger",

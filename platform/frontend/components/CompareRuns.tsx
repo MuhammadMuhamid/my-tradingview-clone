@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Button, Card, CardHeader } from "@/components/ui";
-import { compareRuns, type CompareRow } from "@/lib/backtestFigures";
+import { compareRuns, runSymbolLabel, type CompareRow } from "@/lib/backtestFigures";
 import type { Backtest, Strategy } from "@/lib/types";
 import { fmtDate } from "@/lib/format";
 
@@ -46,7 +46,7 @@ export function CompareRuns({ a, b, strategies, onClear }: {
   const head = (bt: Backtest, letter: "A" | "B") => (
     <Link href={`/research/${bt.id}`}
       className="rounded text-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-      <span className="text-ink-faint">{letter} · </span>{bt.symbol} · {bt.timeframe}
+      <span className="text-ink-faint">{letter} · </span>{runSymbolLabel(bt.symbol)} · {bt.timeframe}
       <span className="block text-xs font-normal text-ink-faint">{fmtDate(bt.createdAt)}</span>
     </Link>
   );

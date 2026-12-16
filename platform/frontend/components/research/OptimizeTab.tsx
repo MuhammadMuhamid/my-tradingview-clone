@@ -349,7 +349,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <TextInput type="date" aria-label="Search to" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
           </div>
-          <MarketDataNotice providerId={preview?.dataSource?.providerId} />
+          <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
           <div>

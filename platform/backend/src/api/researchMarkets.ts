@@ -27,8 +27,13 @@ import { VENUE_DEFAULT_TAKER_FEES, type VenueFeeDefault } from "../engine/market
 
 export interface ResearchMarket { symbol: string; label: string; venueId: string; venueLabel: string; providerId: string }
 
+/** RESBT-02: where a venue's prices come from and how far back it serves, in words. */
+export interface VenueSource { providerLabel: string; history: string }
+
 export interface ResearchMarkets {
   binance: MarketDataReach;
+  /** RESBT-02: per venue this server can read candles from. */
+  sources: Record<string, VenueSource>;
   suggestions: ResearchMarket[];
   defaultMarket: (ResearchMarket & { reason: string }) | null;
   fees: Record<string, VenueFeeDefault>;
@@ -106,6 +111,25 @@ async function otherSuggestions(registry: ProviderRegistry): Promise<ResearchMar
   return found;
 }
 
+/**
+ * Each readable venue's source and history reach, from the provider's own
+ * declaration: a recent-history window is stated in bars; otherwise the run
+ * loads whatever the provider publishes and the result states the range it
+ * actually loaded. No start date is claimed that was not observed.
+ */
+export function venueSources(registry: ProviderRegistry): Record<string, VenueSource> {
+  const out: Record<string, VenueSource> = {};
+  for (const provider of registry.all()) {
+    if (provider.candles.availability.support !== "supported" || registry.health(provider.id).state === "unavailable") continue;
+    const window = provider.candles.pagination.maximumBars;
+    const history = window !== undefined
+      ? `History: only the most recent ${window.toLocaleString("en-US")} bars of each timeframe.`
+      : "History: as far back as it publishes; the result shows the dates actually loaded.";
+    for (const venueId of provider.venueIds) out[venueId] ??= { providerLabel: provider.label, history };
+  }
+  return out;
+}
+
 export async function researchMarkets(
   registry: ProviderRegistry, reach: () => Promise<MarketDataReach> = () => marketDataReach(),
 ): Promise<ResearchMarkets> {
@@ -120,5 +144,5 @@ export async function researchMarkets(
       ? `Binance refuses market-data requests from this server's location, so ${first.label} is chosen instead.`
       : `Binance market data could not be reached just now, so ${first.label} is chosen instead.`,
   };
-  return { binance, suggestions, defaultMarket, fees: { ...VENUE_DEFAULT_TAKER_FEES } };
+  return { binance, sources: venueSources(registry), suggestions, defaultMarket, fees: { ...VENUE_DEFAULT_TAKER_FEES } };
 }

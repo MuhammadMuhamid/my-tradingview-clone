@@ -617,3 +617,26 @@ test("UX-02 market data: a search priced from another provider does not carry th
   await settle(4);
   assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
 });
+
+test("RESBT-02 market data: on a 451 host whose forms start on Coinbase, the notice names Coinbase's source, not Binance's refusal", async () => {
+  serve();
+  const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  const refused = { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+    sentence: "Binance refuses market-data requests from this server's location, so Binance prices cannot be downloaded here.",
+    detail: null, checkedAt: "2026-12-16T10:00:00Z" };
+  server.routes.set("GET /api/optimizer/runs/data-source", () => refused);
+  const market = { symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot" };
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: refused, suggestions: [market], defaultMarket: { ...market, reason: "Binance refuses this server." },
+    sources: { COINBASE: { providerLabel: "Coinbase Exchange Spot", history: "History: as far back as it publishes; the result shows the dates actually loaded." } },
+    fees: { COINBASE: { venueId: "COINBASE", takerPct: 0.6, basis: "Coinbase Exchange $0–10K tier taker", source: "https://help.coinbase.com/", checked: "2026-12-15" } },
+  }));
+  await mount();
+  assert.equal(document.querySelector("[data-market-data-notice]"), null, "no Binance sentence above a Coinbase backtest");
+  assert.match(document.querySelector("[data-market-source]")?.textContent ?? "",
+    /^Prices from Coinbase Exchange Spot\. History: as far back as it publishes/);
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(6);
+  assert.equal(document.querySelector("[data-market-data-notice]"), null, "nor above a Coinbase search");
+  assert.equal(document.querySelector("[data-market-source]")?.getAttribute("data-market-source"), "COINBASE");
+});

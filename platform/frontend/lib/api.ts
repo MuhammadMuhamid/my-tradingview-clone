@@ -2466,6 +2466,8 @@ export interface ResearchMarket { symbol: string; label: string; venueId: string
 /** RESBT-01: the markets the Backtest and Optimize forms offer, and the default for this server. */
 export interface ResearchMarkets {
   binance: MarketDataReach;
+  /** RESBT-02: per venue, where prices come from and how far back (absent from older servers). */
+  sources?: Record<string, { providerLabel: string; history: string }>;
   suggestions: ResearchMarket[];
   defaultMarket: (ResearchMarket & { reason: string }) | null;
   fees: Record<string, VenueFeeDefault>;

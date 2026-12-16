@@ -10,7 +10,8 @@
  */
 import { useEffect, useState } from "react";
 import { Notice } from "@/components/ui";
-import { researchApi, type MarketDataReach } from "@/lib/api";
+import { researchApi, type MarketDataReach, type ResearchMarkets } from "@/lib/api";
+import { marketVenue } from "@/lib/researchMarkets";
 
 /**
  * `providerId` — where the chosen market's prices actually come from, when the
@@ -20,7 +21,16 @@ import { researchApi, type MarketDataReach } from "@/lib/api";
  * two sentences a first-time reader cannot reconcile (UX-02). Unknown
  * (`undefined`) keeps the warning: saying it needlessly is the safer error.
  */
-export function MarketDataNotice({ providerId }: { providerId?: string } = {}) {
+/*
+ * RESBT-02 (lead, J-RESEARCH): the Binance sentence stood above a Coinbase
+ * market — "Binance prices cannot be downloaded … will fail" — when nothing
+ * about the run touched Binance. With `symbol` given, the Binance notice is
+ * said only for a Binance market; any other market gets its own source and
+ * how far back it serves.
+ */
+export function MarketDataNotice({ providerId, symbol, markets }: {
+  providerId?: string; symbol?: string; markets?: ResearchMarkets | null;
+} = {}) {
   const [reach, setReach] = useState<MarketDataReach | null>(null);
   useEffect(() => {
     let live = true;
@@ -28,6 +38,15 @@ export function MarketDataNotice({ providerId }: { providerId?: string } = {}) {
     researchApi.marketDataSource().then((r) => { if (live) setReach(r); }).catch(() => {});
     return () => { live = false; };
   }, []);
+  if (symbol !== undefined && marketVenue(symbol) !== "BINANCE") {
+    const source = markets?.sources?.[marketVenue(symbol)];
+    if (!source) return null;
+    return (
+      <Notice tone="info" role="status">
+        <span data-market-source={marketVenue(symbol)}>Prices from {source.providerLabel}. {source.history}</span>
+      </Notice>
+    );
+  }
   if (!reach || reach.state === "reachable" || !reach.sentence) return null;
   if (providerId !== undefined && providerId !== reach.provider) return null;
   return (
