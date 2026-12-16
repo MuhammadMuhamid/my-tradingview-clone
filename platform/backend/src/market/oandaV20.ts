@@ -205,7 +205,12 @@ export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeo
         { rest: input.restOrigin }), signal);
       const parsed = parse(payload).filter((bar) => bar.openTime >= from && bar.openTime <= endMs);
       out.push(...parsed);
-      if (parsed.length < count) break;
+      // DATA-07: the last page is the one OANDA answered SHORT. Judge that by
+      // the candles it sent, not by those kept: an unaligned `from` makes OANDA
+      // start with the bar that contains it, which the filter above drops, so a
+      // full page kept count − 1 and the read used to stop after one page
+      // (a cold 15m FX chart ended a month early).
+      if (rows(record(payload).candles).length < count || parsed.length === 0) break;
       from = parsed[parsed.length - 1]!.openTime + 1;
     }
     return out;
@@ -392,6 +397,33 @@ export function oandaAccountRows(instruments: readonly OandaAccountInstrument[])
   });
 }
 
+/**
+ * GOLD-01: precious metals OANDA prices for accounts whose instrument list
+ * leaves them out (a U.S. practice account cannot TRADE metals, so
+ * `/accounts/{id}/instruments` omits them, yet their candles and prices are
+ * readable). A metal from this list is added only when the account's own
+ * read-only pricing call returns a price for it — never assumed. Precision is
+ * OANDA's published instrument precision. USD-quoted only: they share the
+ * metals week this platform models.
+ */
+export const OANDA_PRICED_METALS: readonly OandaAccountInstrument[] = [
+  { name: "XAU_USD", type: "METAL", pipLocation: -2, displayPrecision: 3 },
+  { name: "XAG_USD", type: "METAL", pipLocation: -4, displayPrecision: 5 },
+  { name: "XPT_USD", type: "METAL", pipLocation: -2, displayPrecision: 3 },
+  { name: "XPD_USD", type: "METAL", pipLocation: -2, displayPrecision: 3 },
+];
+
+/** The metals the account list omits but the account's pricing answers for (read-only). */
+export async function pricedMetalsMissingFrom(http: OandaHttp, listed: readonly OandaAccountInstrument[],
+  signal?: AbortSignal): Promise<OandaAccountInstrument[]> {
+  const have = new Set(listed.map((item) => item.name));
+  const candidates = OANDA_PRICED_METALS.filter((metal) => !have.has(metal.name));
+  if (candidates.length === 0) return [];
+  const priced = new Set((await http.pricing(candidates.map((metal) => metal.name), signal))
+    .flatMap((row) => row.kind === "price" && Number.isFinite(row.bid) && Number.isFinite(row.ask) ? [row.instrument] : []));
+  return candidates.filter((metal) => priced.has(metal.name));
+}
+
 /** How long one read of the account's instrument list is reused; a failed read is retried after a minute. */
 const ACCOUNT_LIST_TTL_MS = 6 * 3_600_000;
 const ACCOUNT_LIST_RETRY_MS = 60_000;
@@ -426,7 +458,12 @@ export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapte
     const signal = AbortSignal.timeout(accountTimeoutMs);
     return new Promise((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      instruments.call(http, signal).then(resolve, reject);
+      instruments.call(http, signal).then(async (listed) => {
+        // GOLD-01: metals the list omits but the account prices. A failed
+        // pricing probe keeps the list as it is (no metal is assumed).
+        const extra = await pricedMetalsMissingFrom(http, listed, signal).catch(() => []);
+        return [...listed, ...extra];
+      }).then(resolve, reject);
     });
   };
   const accountRows = async (): Promise<CanonicalInstrument[]> => {
