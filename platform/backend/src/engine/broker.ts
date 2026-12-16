@@ -65,6 +65,14 @@ export interface BrokerOptions {
   entryQtyStep?: number;
 
   /**
+   * UNITSKIP-01: what one `entryQtyStep` is called (a share, an ounce of a
+   * metal, a unit of an FX base currency), for the sentence that says why an
+   * entry below one step was skipped. Words only: sizing and fills ignore it.
+   * Unset: "unit".
+   */
+  entryUnit?: EntryUnit;
+
+  /**
    * RESBT-02: half the bid/ask spread, in price units, by time — for markets
    * whose bars are MID prices (OANDA FX). A buy fills half a spread above the
    * mid (at the ask), a sell half a spread below (at the bid), using the value
@@ -90,6 +98,26 @@ export function halfSpreadAt(table: BrokerOptions["halfSpread"], time: number): 
     if (times[mid]! <= time) lo = mid; else hi = mid - 1;
   }
   return values[lo]!;
+}
+
+/** UNITSKIP-01: the name of one whole step of a whole-unit market. */
+export type EntryUnit = "share" | "ounce" | "unit";
+
+/**
+ * UNITSKIP-01: the advice for an entry skipped because its order bought less
+ * than one whole step — the smallest order size that buys one, fees included,
+ * rounded UP so the figure it names is enough. When one step costs more than
+ * the account held (`cashHeld`), a bigger order alone would be refused too,
+ * and the sentence says so.
+ */
+export function oneUnitAdvice(unit: EntryUnit | undefined, unitCost: number, cashHeld?: number): string {
+  const up = unitCost >= 100
+    ? Math.ceil(unitCost - 1e-9).toLocaleString("en-US")
+    : (Math.ceil(unitCost * 100 - 1e-9) / 100).toFixed(2);
+  const one = `one ${unit ?? "unit"} at that price, fees included`;
+  return cashHeld !== undefined && unitCost > cashHeld
+    ? `One whole ${unit ?? "unit"} costs ${up} (fees included), more than the account held, so the account and the order size both need to be at least that.`
+    : `Raise the order size to at least ${up} (${one}).`;
 }
 
 /** One finer-resolution step inside a chart bar. */
@@ -125,15 +153,24 @@ export interface ClosedLeg extends TradeRecord {
   intendedTriggerPrice?: number | null;
 }
 
-/** An entry skipped because its cash exceeded the account's equity. */
+/**
+ * An entry skipped because its cash exceeded the account's equity, or
+ * (`belowOneUnit`) because it bought less than one whole `entryQtyStep`.
+ */
 export interface RejectedEntry {
   bar: number;
   /** Bar open time the entry would have filled at. */
   time: number;
-  /** Quote the entry would have spent. */
+  /** Quote the entry would have spent; for `belowOneUnit`, what one step costs, fees included. */
   cash: number;
   /** Equity the account held at that moment. */
   equity: number;
+  /**
+   * UNITSKIP-01: set when the account could pay but the order size bought
+   * less than one whole step: the fill price, the step, and the order's cash.
+   * Kept apart so the result never says the account "held less" for it.
+   */
+  belowOneUnit?: { price: number; step: number; orderCash: number };
 }
 
 export class Broker {
@@ -142,7 +179,8 @@ export class Broker {
   private readonly corrections: CorrectionSet;
   /** Legs the exchange would have rejected, for the report. */
   readonly rejectedLegs: { bar: number; id: string; qty: number; reason: string }[] = [];
-  /** Entries the account could not pay for (`affordableEntries`), for the report. */
+  /** Entries the account could not pay for (`affordableEntries`) or that bought less than one
+   *  whole step (`belowOneUnit`), for the report. */
   readonly rejectedEntries: RejectedEntry[] = [];
 
   positionQty = 0;
@@ -350,7 +388,8 @@ export class Broker {
         // Whole steps only; the tolerance keeps an exact multiple from flooring down.
         qty = Math.floor(qty / step + 1e-9) * step;
         if (qty <= 0) {
-          this.rejectedEntries.push({ bar: i, time: bars.time[i]!, cash: fillPx * step * (1 + feeRate), equity });
+          this.rejectedEntries.push({ bar: i, time: bars.time[i]!, cash: fillPx * step * (1 + feeRate), equity,
+            belowOneUnit: { price: fillPx, step, orderCash: cash } });
           this.legs = [];
           return;
         }

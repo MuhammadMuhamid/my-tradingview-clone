@@ -196,6 +196,12 @@ export class PineStrategy {
   skippedEntries = 0;
   /** Buys skipped because they floored to less than one `entryQtyStep`. */
   stepSkippedEntries = 0;
+  /**
+   * UNITSKIP-01: the first of `stepSkippedEntries` — its fill price, the
+   * quantity it asked for, what one step cost then (fees included) and the
+   * cash free — so the run can say the order size, not the account, was short.
+   */
+  firstStepSkip: { time: number; price: number; qty: number; unitCost: number; cashFree: number } | null = null;
   /** Half-spread paid across every fill, in quote currency (as Broker.spreadPaid). */
   spreadPaid = 0;
 
@@ -553,8 +559,17 @@ export class PineStrategy {
     px += half;
     let qty = o.qty ?? 0;
     if (!(qty > EPS)) return;
+    const asked = qty;
     qty = this.floorStep(qty);
-    if (!(qty > EPS)) { this.stepSkippedEntries++; return; }
+    if (!(qty > EPS)) {
+      this.stepSkippedEntries++;
+      if (!this.firstStepSkip) {
+        const step = this.market.entryQtyStep ?? 0;
+        this.firstStepSkip = { time: this.bars.time[i]!, price: px, qty: asked,
+          unitCost: px * step + this.commission(px, step), cashFree: this.freeCash() };
+      }
+      return;
+    }
     // Spot, no margin: an entry must be paid for, commission included.
     const free = this.freeCash();
     const cost = px * qty + this.commission(px, qty);

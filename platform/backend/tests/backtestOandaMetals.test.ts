@@ -19,6 +19,7 @@ import {
 } from "../src/engine/marketSource";
 import { checkBacktestMarket } from "../src/api/backtestMarket";
 import { pineRoutesFor } from "../src/api/routes/pine";
+import { executePineCombination } from "../src/pine/searchCombination";
 import { OANDA_METALS_SESSIONS } from "../src/market/officialTraditionalAdapters";
 import { pool } from "../src/db/pool";
 import { config } from "../src/config";
@@ -200,4 +201,88 @@ test("the route check and a Pine strategy accept XAU/USD; the Pine trade's P/L i
   assert.ok(Math.abs(trade!.pnl - qty * (exit - entry)) < 1e-6, `${trade!.pnl} vs ${qty * (exit - entry)}`);
   assert.equal(body.market.accountCurrency, "USD");
   assert.equal(body.market.spread.basis, "oanda_bid_ask_at_bar_open");
+});
+
+// ── UNITSKIP-01: an order below one whole ounce says so, on all three paths ──
+// Gold is ~2,650 an ounce in the fixture; 1,000 per order buys 0.38 ounce, which floors to none.
+// The account (100,000) could pay: the reason is the order size, never "the account held less".
+
+test("UNITSKIP-01 a native XAU/USD run at 1,000 per order: 0 trades, and the reason is the order size below one ounce", async (t) => {
+  strategyOnlyDatabase(t);
+  const row = {
+    id: "00000000-0000-4000-8000-000000000039", strategyId: 7, configId: null, symbol: XAU, timeframe: "1h",
+    startTime: "2026-01-05T00:00:00.000Z", endTime: "2026-01-30T00:00:00.000Z",
+    params: { qty_cash: 1_000 }, initialCapital: 100_000, commissionPct: 0, slippageTicks: 0, holdoutFraction: null,
+    status: "running", error: null, metrics: null, equityCurve: null, engineFingerprint: null,
+    resultProvenance: null, segments: null, optimizationRunId: null,
+  } as unknown as BacktestRow;
+  const out = await executeBacktest(row, () => {}, { registry: metals(), nowMs: NOW });
+  assert.equal(out.trades.length, 0);
+  const truth = out.executionTruth;
+  assert.equal(truth.skippedEntries, undefined, "the account could pay: nothing was unaffordable");
+  const below = truth.belowOneUnit!;
+  assert.ok(below && below.count > 0, "the skipped entries are recorded as below one unit");
+  assert.equal(below.unit, "ounce");
+  assert.equal(below.orderCash, 1_000);
+  const at = below.firstMs;
+  assert.ok(Math.abs(below.price - (goldMid(at) - 0.4 + goldHalf(at))) < 1e-9, "the first one's fill price, at the ask");
+  assert.ok(Math.abs(below.unitCost - below.price) < 1e-9, "one ounce at that price, no fee here");
+  assert.match(truth.noEntryReason ?? "", new RegExp(`^An order of 1,000 buys less than one whole ounce at 2,6\\d\\d, and this market `
+    + `trades in whole ounces only, so (all ${below.count} entries were|1 entry was) skipped\\. Raise the order size to at least `
+    + `${Math.ceil(below.unitCost).toLocaleString("en-US")} \\(one ounce at that price, fees included\\)\\.$`));
+  assert.doesNotMatch(truth.noEntryReason ?? "", /held|margin/, "not the account's reason");
+});
+
+async function goldPineApp(t: TestContext) {
+  t.mock.method(pool, "query", async () => { throw new Error("reached the Binance store"); });
+  const previous = config.authEnabled;
+  config.authEnabled = true;
+  const app = Fastify({ logger: false });
+  app.decorateRequest("user", null);
+  app.addHook("onRequest", async (req) => { req.user = { id: ADMIN_USER_ID, role: "admin", sessionVersion: 1 }; });
+  await app.register(pineRoutesFor(metals()));
+  t.after(async () => { config.authEnabled = previous; await app.close(); t.mock.restoreAll(); forgetRememberedReads(); });
+  return app;
+}
+const GOLD_CROSS = `//@version=5\nstrategy("g")\nfast = input.int(5, "Fast")\nslow = input.int(20, "Slow")\n`
+  + `f = ta.sma(close, fast)\ns = ta.sma(close, slow)\nif ta.crossover(f, s)\n    strategy.entry("L", strategy.long)\n`
+  + `if ta.crossunder(f, s)\n    strategy.close("L")`;
+
+test("UNITSKIP-01 a Pine run on XAU/USD at 1,000 per order: the warning names the ounce, the price and the order size that buys one", async (t) => {
+  const app = await goldPineApp(t);
+  const res = await app.inject({ method: "POST", url: "/api/pine/run", payload: { source: GOLD_CROSS, symbol: XAU, timeframe: "1h",
+    startTime: "2026-01-12T00:00:00.000Z", endTime: "2026-01-24T00:00:00.000Z", initialCapital: 100_000, qtyCash: 1_000,
+    slippageTicks: 0 } });
+  const body = res.json() as { ok: boolean; trades: unknown[]; meta: { warnings: { message: string }[] } };
+  assert.equal(body.ok, true, res.body);
+  assert.equal(body.trades.length, 0);
+  const warning = body.meta.warnings.map((w) => w.message).find((m) => /skipped/.test(m)) ?? "";
+  assert.match(warning, /^\d+ entr(y was|ies were) skipped: the order was for less than one whole ounce \(0\.3\d+ ounce at 2,6\d\d(\.\d+)?; this market trades in whole ounces\)\. Raise the order size to at least 2,6\d\d \(one ounce at that price, fees included\)\.$/);
+  assert.ok(!body.meta.warnings.some((w) => /cost more than the cash available/.test(w.message)), "not the account's reason");
+});
+
+test("UNITSKIP-01 a Pine search setting on XAU/USD at 1,000 per order: its result says why it took nothing", async (t) => {
+  t.mock.method(pool, "query", async (sql: string) => {
+    if (/FROM optimization_runs WHERE id/.test(sql)) {
+      // As found live: an account of 10,000, 1,000 per order.
+      return { rows: [{ pine_source: GOLD_CROSS, pine_settings: { qtyCash: 1000, initialCapital: 10_000 }, pine_script_id: "s", pine_revision: "1", pine_name: "g" }] };
+    }
+    throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
+  });
+  t.after(() => { t.mock.restoreAll(); forgetRememberedReads(); });
+  forgetRememberedReads();
+  const row = {
+    id: "00000000-0000-4000-8000-000000000049", strategyId: null, configId: null, symbol: XAU, timeframe: "1h",
+    startTime: "2026-01-12T00:00:00.000Z", endTime: "2026-01-24T00:00:00.000Z", params: { fast: 5, slow: 20 },
+    initialCapital: 100_000, commissionPct: 0, slippageTicks: 0, holdoutFraction: null, status: "running", error: null,
+    metrics: null, equityCurve: null, engineFingerprint: null, resultProvenance: null, segments: null,
+    optimizationRunId: "00000000-0000-4000-8000-0000000000ab", pineRevision: 1,
+  } as unknown as BacktestRow;
+  const out = await executePineCombination(row, () => {}, { registry: metals(), nowMs: NOW });
+  assert.equal(out.metrics.totalTrades, 0);
+  const below = out.executionTruth.belowOneUnit!;
+  assert.ok(below && below.count > 0);
+  assert.equal(below.unit, "ounce");
+  assert.match(out.executionTruth.noEntryReason ?? "",
+    /^An order of (999|1,00\d) buys less than one whole ounce at 2,6\d\d, and this market trades in whole ounces only, so .* skipped\. Raise the order size to at least 2,6\d\d \(one ounce at that price, fees included\)\.$/);
 });

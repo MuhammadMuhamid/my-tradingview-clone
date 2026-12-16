@@ -200,6 +200,41 @@ test("C-01 a run that skipped every entry says so once, in the engine's sentence
   assertPresent(screen.queryByText(/all 39 entries were skipped/), "the engine's own sentence carries the count");
 });
 
+test("UNITSKIP-01 entries below one whole ounce say the order size was short, never that the account held less", () => {
+  const execution = {
+    requested: { startMs: T0, endMs: T0 + 100 * DAY },
+    covered: { startMs: T0, endMs: T0 + 100 * DAY },
+    barsProcessed: 2400,
+    sizing: { mode: "fixed_cash" as const, value: 1_000 },
+    fillTiming: "next_bar_open" as const,
+    belowOneUnit: { count: 4, unit: "ounce" as const, price: 2650.15, unitCost: 2652.8, orderCash: 1_000, equity: 10_000,
+      firstMs: T0 + 30 * DAY },
+  };
+  render(<RunWindows segments={run().segments} execution={execution} initialCapital={10_000} />);
+  assertPresent(screen.queryByText("This run could not have taken 4 of its entries."), "the count is said");
+  assertPresent(screen.queryByText(/Each order of 1,000 bought less than one whole ounce \(2,650\.15 per ounce at the first, on 2026-01-31\), and this market trades in whole ounces only/),
+    "the reason is the order size, with the price");
+  assertPresent(screen.queryByText(/Raise the order size to at least 2,653 \(one ounce at that price, fees included\)\./),
+    "and the order size that buys one");
+  assertAbsent(screen.queryByText(/held less|no margin/), "not the account's reason");
+});
+
+test("UNITSKIP-01 a run that took nothing below one whole unit says it once, in the engine's sentence", () => {
+  const execution = {
+    requested: { startMs: T0, endMs: T0 + 100 * DAY },
+    covered: { startMs: T0, endMs: T0 + 100 * DAY },
+    barsProcessed: 2400,
+    sizing: { mode: "fixed_cash" as const, value: 1_000 },
+    fillTiming: "next_bar_open" as const,
+    noEntryReason: "An order of 1,000 buys less than one whole ounce at 2,650, and this market trades in whole ounces only, "
+      + "so all 6 entries were skipped. Raise the order size to at least 2,653 (one ounce at that price, fees included).",
+    belowOneUnit: { count: 6, unit: "ounce" as const, price: 2650.15, unitCost: 2652.8, orderCash: 1_000, equity: 10_000, firstMs: T0 },
+  };
+  render(<RunWindows segments={run().segments} execution={execution} initialCapital={10_000} />);
+  assert.equal(screen.queryAllByText(/could not have taken/).length, 1, "one notice, not two");
+  assertPresent(screen.queryByText(/all 6 entries were skipped\. Raise the order size to at least 2,653/), "the engine's own sentence carries the advice");
+});
+
 test("C-05 every screen-reader-only label on the result page's chart has a positioned ancestor", async () => {
   /*
    * `sr-only` is `position: absolute`. Without a positioned ancestor its

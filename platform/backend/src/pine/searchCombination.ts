@@ -17,11 +17,11 @@
  */
 import { createHash } from "node:crypto";
 import { query } from "../db/pool";
-import type { BacktestOutput, ExecuteOptions, ExecutionTruth } from "../engine/backtester";
+import { belowOneUnitReason, type BacktestOutput, type ExecuteOptions, type ExecutionTruth } from "../engine/backtester";
 import { MIN_SESSION_HOLDOUT_BARS } from "../engine/segments";
 import { DEFAULT_HOLDOUT_FRACTION } from "../engine/holdout";
 import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint } from "../engine/corrections";
-import { BacktestMarketError, classifyBacktestMarket, EQUITY_BACKTEST_ADJUSTMENT, resolveSpotMarket } from "../engine/marketSource";
+import { BacktestMarketError, classifyBacktestMarket, entryUnitOf, EQUITY_BACKTEST_ADJUSTMENT, resolveSpotMarket } from "../engine/marketSource";
 import { providerRegistry } from "../market/providers";
 import { datasetFingerprint, feedFingerprint } from "../optimizer/nativeInputs";
 import type { BacktestMetrics, BacktestRow, EquityPoint, TradeRecord } from "../types/backtest";
@@ -144,6 +144,7 @@ export async function executePineCombination(
     metrics?: BacktestMetrics; trades?: TradeRecord[]; equityCurve?: EquityPoint[];
     strategySettings?: StrategySettings; segments?: BacktestOutput["segments"];
     covered?: { startMs: number; endMs: number } | null; barsProcessed?: number;
+    belowOneUnit?: { count: number; time: number; price: number; qty: number; unitCost: number; cashFree: number };
   };
   if (!run.metrics || !run.strategySettings || !run.segments) throw new Error("The Pine run returned no strategy result.");
   const applied = run.strategySettings;
@@ -159,6 +160,16 @@ export async function executePineCombination(
         : { mode: "fixed_cash", value: applied.qtyValue },
     fillTiming: applied.processOrdersOnClose ? "signal_bar_close" : "next_bar_open",
   };
+  // UNITSKIP-01: entries whose order bought less than one whole share / ounce /
+  // unit, on this setting's own result — and, when it took nothing, why.
+  const below = run.belowOneUnit;
+  if (below) {
+    executionTruth.belowOneUnit = {
+      count: below.count, unit: entryUnitOf(market), price: below.price, unitCost: below.unitCost,
+      orderCash: below.price * below.qty, equity: below.cashFree, firstMs: below.time,
+    };
+    if (run.metrics.totalTrades === 0) executionTruth.noEntryReason = belowOneUnitReason(executionTruth.belowOneUnit);
+  }
   return {
     metrics: run.metrics,
     equityCurve: run.equityCurve ?? [],

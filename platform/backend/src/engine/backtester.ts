@@ -14,7 +14,7 @@ import * as strategyRepo from "../repositories/strategies";
 import { ensureCandles, syncExchangeFilters } from "../data/binanceRest";
 import { assertNoInternalCandleGaps } from "../data/candleSeries";
 import { DEFAULT_MERGE_CONVENTION, FeedStore, subBarsFor, toBars, type Bars } from "./mtf";
-import type { RejectedEntry } from "./broker";
+import { oneUnitAdvice, type EntryUnit, type RejectedEntry } from "./broker";
 import { computeMetrics, downsampleEquity, entryFigures, toTradeRecords } from "./metrics";
 import type { WindowSplit } from "./holdout";
 import { MIN_SESSION_HOLDOUT_BARS, computeSegments } from "./segments";
@@ -32,7 +32,7 @@ import { canonicalInstrumentId } from "../market/model";
 import type { ProviderRegistry } from "../market/registry";
 import { providerRegistry } from "../market/providers";
 import {
-  BacktestMarketError, classifyBacktestMarket, EQUITY_BACKTEST_ADJUSTMENT, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick,
+  BacktestMarketError, classifyBacktestMarket, entryUnitOf, EQUITY_BACKTEST_ADJUSTMENT, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick,
   type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "./marketSource";
 
@@ -226,6 +226,26 @@ export interface ExecutionTruth {
     /** When the first one would have filled. */
     firstMs: number;
   };
+  /**
+   * UNITSKIP-01: entries skipped because the order size bought less than one
+   * whole share / ounce / unit of a whole-unit market (`entryQtyStep`) — the
+   * account could pay for the order, the order could not buy one step. Kept
+   * apart from `skippedEntries`, whose reason ("the account held less") is a
+   * different one. Absent when none was.
+   */
+  belowOneUnit?: {
+    count: number;
+    unit: EntryUnit;
+    /** The first skipped entry's fill price. */
+    price: number;
+    /** One step at that price, fees included: the smallest order that buys one. */
+    unitCost: number;
+    /** The order's cash at the first one. */
+    orderCash: number;
+    /** What the account held then. */
+    equity: number;
+    firstMs: number;
+  };
 }
 
 /** A quote amount for a sentence: whole units from 100 up, cents below. */
@@ -233,20 +253,48 @@ function fmtCash(n: number): string {
   return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2);
 }
 
-/** The broker's skipped entries as the run records them, or null when none was. */
+/** The broker's unaffordable entries as the run records them, or null when none was. */
 export function skippedEntriesTruth(
   rejected: readonly RejectedEntry[],
 ): ExecutionTruth["skippedEntries"] | null {
-  const first = rejected[0];
+  const unaffordable = rejected.filter((r) => !r.belowOneUnit);
+  const first = unaffordable[0];
   if (!first) return null;
-  return { count: rejected.length, cash: first.cash, equity: first.equity, firstMs: first.time };
+  return { count: unaffordable.length, cash: first.cash, equity: first.equity, firstMs: first.time };
 }
 
-/** Why a run whose every entry was unaffordable took no trade, as a sentence. */
-export function allEntriesSkippedReason(s: NonNullable<ExecutionTruth["skippedEntries"]>): string {
-  return `Every entry would have spent ${fmtCash(s.cash)} while the account held `
-    + `${fmtCash(s.equity)}. A spot account has no margin, so all ${s.count} `
+/** UNITSKIP-01: the entries that bought less than one whole step, or null when none did. */
+export function belowOneUnitTruth(
+  rejected: readonly RejectedEntry[], unit: EntryUnit,
+): ExecutionTruth["belowOneUnit"] | null {
+  const below = rejected.filter((r) => r.belowOneUnit);
+  const first = below[0];
+  if (!first?.belowOneUnit) return null;
+  return {
+    count: below.length, unit, price: first.belowOneUnit.price, unitCost: first.cash,
+    orderCash: first.belowOneUnit.orderCash, equity: first.equity, firstMs: first.time,
+  };
+}
+
+/**
+ * Why a run whose every entry was unaffordable took no trade, as a sentence.
+ * `sole` false: other entries were skipped for another reason, so not "all".
+ */
+export function allEntriesSkippedReason(s: NonNullable<ExecutionTruth["skippedEntries"]>, sole = true): string {
+  return `${sole ? "Every entry" : `${s.count} ${s.count === 1 ? "entry" : "entries"}`} would have spent ${fmtCash(s.cash)} while the account held `
+    + `${fmtCash(s.equity)}. A spot account has no margin, so ${sole ? "all " : ""}${s.count} `
     + `${s.count === 1 ? "entry was" : "entries were"} skipped.`;
+}
+
+/**
+ * UNITSKIP-01: why entries below one whole step were skipped, as sentences —
+ * the order size, not the account, was too small — and the order size that
+ * would buy one. `sole` false: other entries were skipped for another reason.
+ */
+export function belowOneUnitReason(b: NonNullable<ExecutionTruth["belowOneUnit"]>, sole = true): string {
+  const n = `${sole && b.count > 1 ? "all " : ""}${b.count} ${b.count === 1 ? "entry was" : "entries were"}`;
+  return `An order of ${fmtCash(b.orderCash)} buys less than one whole ${b.unit} at ${fmtCash(b.price)}, and this `
+    + `market trades in whole ${b.unit}s only, so ${n} skipped. ${oneUnitAdvice(b.unit, b.unitCost, b.equity)}`;
 }
 
 /** A loaded feed's bars as candles (for the price-dependent equity tick). */
@@ -527,6 +575,8 @@ export async function executeBacktest(
     .rejectedEntries ?? [];
   const skipped = skippedEntriesTruth(rejectedEntries);
   if (skipped) executionTruth.skippedEntries = skipped;
+  const belowOneUnit = belowOneUnitTruth(rejectedEntries, spot ? entryUnitOf(spot) : "unit");
+  if (belowOneUnit) executionTruth.belowOneUnit = belowOneUnit;
   if (metrics.totalTrades === 0) {
     const explain = (module as { explainNoEntries?: (p: StrategyParams) => string | null })
       .explainNoEntries;
@@ -536,7 +586,14 @@ export async function executeBacktest(
     // as much as an entry condition that can never be met — the strategy
     // signalled and the account could not pay. Said in the same place, so the
     // stress table and the result page both carry it.
-    else if (skipped) executionTruth.noEntryReason = allEntriesSkippedReason(skipped);
+    // UNITSKIP-01: an order below one whole share / ounce / unit is the order
+    // size's fault, not the account's, and is said as such.
+    else if (skipped || belowOneUnit) {
+      executionTruth.noEntryReason = [
+        belowOneUnit ? belowOneUnitReason(belowOneUnit, !skipped) : null,
+        skipped ? allEntriesSkippedReason(skipped, !belowOneUnit) : null,
+      ].filter(Boolean).join(" ");
+    }
   }
 
   /*

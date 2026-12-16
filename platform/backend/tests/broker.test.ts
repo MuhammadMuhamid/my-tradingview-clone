@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Broker } from "../src/engine/broker";
 import type { Bars } from "../src/engine/mtf";
 import { allCorrections, noCorrections } from "../src/engine/corrections";
-import { allEntriesSkippedReason, skippedEntriesTruth } from "../src/engine/backtester";
+import { allEntriesSkippedReason, belowOneUnitReason, belowOneUnitTruth, skippedEntriesTruth } from "../src/engine/backtester";
 
 const approx = (a: number, b: number, eps = 1e-9): void => {
   assert.ok(Math.abs(a - b) < eps, `expected ${a} ≈ ${b}`);
@@ -435,4 +435,35 @@ test("C-01 the run records skipped entries, and a run that skipped all of them s
     + "A spot account has no margin, so all 2 entries were skipped.");
   assert.match(allEntriesSkippedReason({ count: 1, cash: 930, equity: 42.5, firstMs: 0 }),
     /held 42\.50\. .* all 1 entry was skipped\.$/);
+});
+
+test("UNITSKIP-01 an entry below one whole step is the order size's fault, not the account's", () => {
+  // Gold at 2,650.15 an ounce, 1,000 per order, 0.1% fee, an account of 10,000: 0.377 ounce floors to none.
+  const b = new Broker({ initialCapital: 10_000, commissionPct: 0.1, slippageTicks: 0, tickSize: 0.01, qtyCash: 1_000,
+    entryQtyStep: 1, corrections: allCorrections() });
+  const gold = makeBars([[2650.15, 2651, 2649, 2650.15], [2650.15, 2651, 2649, 2650.15]]);
+  b.queueEntry("e");
+  b.processOpen(gold, 1);
+  assert.equal(b.positionQty, 0);
+  assert.equal(b.rejectedEntries.length, 1);
+  const r = b.rejectedEntries[0]!;
+  assert.deepEqual(r.belowOneUnit, { price: 2650.15, step: 1, orderCash: 1_000 });
+  assert.ok(Math.abs(r.cash - 2650.15 * 1.001) < 1e-9, "one ounce, fee included");
+  // The account could pay: nothing is recorded as unaffordable, and the sentence says why and what would do.
+  assert.equal(skippedEntriesTruth(b.rejectedEntries), null);
+  const truth = belowOneUnitTruth(b.rejectedEntries, "ounce")!;
+  assert.deepEqual({ ...truth, unitCost: Number(truth.unitCost.toFixed(6)) },
+    { count: 1, unit: "ounce", price: 2650.15, unitCost: 2652.80015, orderCash: 1_000, equity: 10_000, firstMs: gold.time[1]! });
+  assert.equal(belowOneUnitReason(truth),
+    "An order of 1,000 buys less than one whole ounce at 2,650, and this market trades in whole ounces only, "
+    + "so 1 entry was skipped. Raise the order size to at least 2,653 (one ounce at that price, fees included).");
+  // One ounce dearer than the account: a bigger order alone would be refused too, and it says so.
+  assert.match(belowOneUnitReason({ ...truth, count: 3, equity: 2_000 }),
+    /so all 3 entries were skipped\. One whole ounce costs 2,653 \(fees included\), more than the account held, so the account and the order size both need to be at least that\.$/);
+  // Both reasons in one run: each sentence carries its own count, neither says "all".
+  const mixed = [...b.rejectedEntries, { bar: 5, time: 5, cash: 1_000, equity: 400 }];
+  const skipped = skippedEntriesTruth(mixed)!;
+  assert.deepEqual(skipped, { count: 1, cash: 1_000, equity: 400, firstMs: 5 });
+  assert.equal(belowOneUnitTruth(mixed, "ounce")!.count, 1);
+  assert.doesNotMatch(belowOneUnitReason(truth, false) + allEntriesSkippedReason(skipped, false), /\ball\b|Every/);
 });
