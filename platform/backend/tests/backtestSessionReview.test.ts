@@ -208,7 +208,7 @@ test("M2: EUR/USD 3m from 1m: 15 missing minutes are no-trade bars, 16 are refus
 
 // ── M3: single-pass fold check ──────────────────────────────────────────────
 
-test("M3: 28 days of EUR/USD 3m folded from 1m read and check well under 2 s", async () => {
+test("M3: 28 days of EUR/USD 3m folded from 1m read and check in well under 2 s (asserted < 0.5 s)", async () => {
   const registry = fxRegistry();
   const market = await resolveSpotMarket(registry, EURUSD);
   const endMs = Date.parse("2026-02-13T00:00:00Z"); const startMs = endMs - 28 * 86_400_000;
@@ -221,7 +221,8 @@ test("M3: 28 days of EUR/USD 3m folded from 1m read and check well under 2 s", a
   // Counted from OANDA's hours (Sun 17:05 – Fri 16:59 NY, daily break 16:59–17:05): 9,580 3m buckets
   // hold at least one open minute between 16 Jan and 13 Feb 2026.
   assert.equal(out.candles.length, 9_580);
-  assert.ok(elapsed < 2_000, `took ${Math.round(elapsed)} ms`);
+  // Before the fix the per-bucket filter made this ~16 s (review M3); a single pass takes tens of ms.
+  assert.ok(elapsed < 500, `took ${Math.round(elapsed)} ms`);
 });
 
 // ── L3 / L4 ─────────────────────────────────────────────────────────────────

@@ -22,7 +22,9 @@
  *
  * RESBT-02: U.S. stocks and ETFs (Alpaca) and OANDA FX run on the same path.
  * Their markets close, so a closed night, weekend or holiday is not a gap;
- * only a missing bar while the market was open is (`assertNoSessionGaps`).
+ * only a missing bar while the market was open is (`assertNoSessionGaps`;
+ * a stretch of a few bars with no trade is counted and packed, not refused).
+ * Their warm-up is counted in bars of trading time, not calendar time.
  * Stocks read regular-session, split-adjusted IEX bars; FX reads OANDA mid
  * bars and every fill pays half the bid/ask spread OANDA published for that
  * bar (`readHalfSpreads`), never mid at zero cost.
@@ -273,7 +275,8 @@ export async function resolveSpotMarket(registry: ProviderRegistry, canonicalId:
     : kind === "equity"
       ? fractional
         ? { unit: "shares", entryQtyStep: 0, note: "Order size ÷ price, in fractional shares (Alpaca trades this one in fractions)." }
-        : { unit: "shares", entryQtyStep: 1, note: "Whole shares only (Alpaca does not trade this one in fractions)." }
+        : { unit: "shares", entryQtyStep: 1, note: "Whole shares only (Alpaca does not trade this one in fractions). "
+          + "Counted at split-adjusted prices, so before a split the real whole-share step was larger (review L5)." }
       : { unit: "units", entryQtyStep: 1, note: "Whole units of the base currency, as OANDA trades." };
   return {
     kind,
@@ -944,7 +947,6 @@ async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotM
           + `(${window.hours}). The engine does not fill missing bars. Choose another timeframe or date range.`);
       }
       noTradeBars += count;
-      if (bars.length === 1) break;
     }
   }
 
@@ -1019,7 +1021,8 @@ export async function readHalfSpreads(registry: ProviderRegistry, market: Resolv
       basis: "oanda_bid_ask_at_bar_open", interval: native, bars: valid.length,
       meanHalfSpread: mean(values), maxHalfSpread: Math.max(...values), meanHalfSpreadPct: mean(pct),
       note: "Bars are OANDA mid prices. Each buy fills half the spread above the mid and each sell half below, "
-        + `using OANDA's bid and ask at the open of the ${native} bar the fill falls in.`,
+        + `using OANDA's bid and ask at the open of the ${native} bar the fill falls in, stop and target exits included `
+        + "(a spike in the spread inside a bar is not charged); a bar with no OANDA bid/ask uses the last one published.",
     },
   };
 }
