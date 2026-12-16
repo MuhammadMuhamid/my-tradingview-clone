@@ -165,3 +165,31 @@ test("once rows are held, a refresh runs behind them: search never waits on it",
   assert.equal(reads, 2, "the refresh was started");
   assert.ok(rows.some((row) => row.listing.providerSymbol === "XAU_USD"), "the held account rows are served meanwhile");
 });
+
+test("GOLD-01: a U.S. practice account lists only CURRENCY; metals it can PRICE still join (read-only), unpriced ones do not", async () => {
+  const pricingAsked: string[][] = [];
+  const http = (pricingFails: boolean): OandaHttp => ({
+    candles: async () => [],
+    instruments: async () => parseOandaAccountInstruments({ instruments: [
+      { name: "EUR_USD", type: "CURRENCY", pipLocation: -4, displayPrecision: 5 }] }),
+    pricing: async (instruments) => {
+      pricingAsked.push([...instruments]);
+      if (pricingFails) throw new Error("HTTP 503");
+      // OANDA answers gold and silver; platinum/palladium are not priced for this account.
+      return ["XAU_USD", "XAG_USD"].filter((name) => instruments.includes(name)).map((instrument) => ({
+        kind: "price" as const, instrument, time: 1_797_000_000_000, bid: 2650.1, ask: 2650.5, tradeable: true }));
+    },
+  });
+  const rows = await configuredOandaPracticeAdapter(oandaFxPracticeAdapter, http(false)).catalog.list();
+  const by = new Map(rows.map((row) => [row.listing.providerSymbol, row]));
+  assert.deepEqual(pricingAsked[0], ["XAU_USD", "XAG_USD", "XPT_USD", "XPD_USD"], "only USD precious metals are probed");
+  assert.equal(by.get("XAU_USD")?.identity.canonicalId, "instrument:v1:OANDA:commodity:XAU:USD:USD:cash");
+  const tick = by.get("XAU_USD")!.precision.priceTick;
+  assert.equal(tick.state === "known" && tick.value, 0.001);
+  assert.equal(by.get("XAG_USD")?.identity.canonicalId, "instrument:v1:OANDA:commodity:XAG:USD:USD:cash");
+  assert.equal(by.has("XPT_USD"), false, "a metal the account does not price is never assumed");
+  assert.equal(by.has("XPD_USD"), false);
+  const none = await configuredOandaPracticeAdapter(oandaFxPracticeAdapter, http(true)).catalog.list();
+  assert.equal(none.some((row) => row.identity.assetClass === "commodity"), false, "a failed pricing probe adds no metal");
+  assert.ok(none.some((row) => row.listing.providerSymbol === "EUR_USD"), "and FX still lists");
+});

@@ -12,7 +12,7 @@
 "slowLength": 50,
 "source": "close"
 },
-"notes": "A double stochastic of the MACD line, each pass smoothed by a 0.5 factor. The first ~300 bars depend on how a window with no range and the smoothing are seeded; TA-Lib, pandas-ta-classic and the common Pine form differ there and agree to 1e-12 after. 800 bars written; the test checks values from bar 400.",
+"notes": "A double stochastic of the MACD line, each pass smoothed by a 0.5 factor. The first ~300 bars depend on how a window with no range and the smoothing are seeded; TA-Lib, pandas-ta-classic and the common Pine form differ there and agree to 1e-12 after. 800 bars written; the test checks values from bar 240.",
 "fixture": {
 "path": "platform/frontend/tests/fixtures/binance-btcusdt-4h.json",
 "sha256": "14b5762c7d93050f8aff223093bf17e93d6a8e8231d33c7e0357c5a11d685737",

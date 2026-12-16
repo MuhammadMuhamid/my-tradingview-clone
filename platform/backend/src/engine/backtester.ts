@@ -660,7 +660,7 @@ export async function executeBacktest(
       priceBasis: spot?.kind === "fx"
         ? { execution: "mid ± half the bid/ask spread", valuation: "mid" }
         : { execution: "last", valuation: "last" },
-      sessionMode: spot?.kind === "equity" ? "us_equity_regular" : spot?.kind === "fx" ? "oanda_fx_week" : "continuous-24x7",
+      sessionMode: spot ? spot.session.mode : "continuous-24x7",
       adjustmentMode: spot?.kind === "equity" ? EQUITY_BACKTEST_ADJUSTMENT : "not_applicable",
       costs: {
         commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize,

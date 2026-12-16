@@ -147,7 +147,8 @@ function storedDefIds(chart: MountedChart): string[] {
   return local;
 }
 
-test("TA-06 — eight mixed studies: each in its place, removed out of order, a reload keeps the rest", async () => {
+// ~22 s alone on integration (REVIEW-TA-07): the runner's 20 s default is too tight under load.
+test("TA-06 — eight mixed studies: each in its place, removed out of order, a reload keeps the rest", { timeout: 90_000 }, async () => {
   let chart = await mountChart();
   await settle();
   await addStudies(chart, ADD_ORDER);

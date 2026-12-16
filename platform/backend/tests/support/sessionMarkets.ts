@@ -100,32 +100,82 @@ export function fxHalf(t: number): number {
   return Number(ny) === 17 ? 0.0003 : 0.00006;
 }
 
-function fxOpenSlots(interval: Interval, startMs: number, endMs: number, missing?: (t: number) => boolean): number[] {
+// ── OANDA gold (RESBT-03) ───────────────────────────────────────────────────
+
+const NY_PARTS = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit",
+  minute: "2-digit", hourCycle: "h23" });
+/**
+ * OANDA's published metals hours, written out here independently of the
+ * catalog's `OANDA_METALS_SESSIONS`: Sunday 18:00 to Friday 17:00 New York,
+ * closed 17:00–18:00 every weekday.
+ */
+export function metalsOpenAt(t: number): boolean {
+  const parts = Object.fromEntries(NY_PARTS.formatToParts(new Date(t)).map((p) => [p.type, p.value]));
+  const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  switch (parts.weekday) {
+    case "Sat": return false;
+    case "Sun": return minute >= 18 * 60;
+    case "Fri": return minute < 17 * 60;
+    default: return minute < 17 * 60 || minute >= 18 * 60;
+  }
+}
+
+export function goldMid(t: number): number {
+  const i = t / H;
+  return 2650 + 20 * Math.sin(i / 30) + 6 * Math.sin(i / 5);
+}
+
+/** Half-spread: 15 cents normally, 50 cents in the hour after the 18:00 New York reopen. */
+export function goldHalf(t: number): number {
+  const ny = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" })
+    .format(new Date(t));
+  return Number(ny) === 18 ? 0.5 : 0.15;
+}
+
+const isMetal = (instrument: string) => instrument.startsWith("XAU_");
+
+function fxOpenSlots(interval: Interval, startMs: number, endMs: number, missing?: (t: number) => boolean,
+  open: (t: number) => boolean = oandaFxSessionOpen): number[] {
   const step = STEP[interval]!;
   const out: number[] = [];
   for (let t = Math.ceil(startMs / step) * step; t <= endMs; t += step) {
-    if (!openDuring(t, t + step, oandaFxSessionOpen) || missing?.(t)) continue;
+    if (!openDuring(t, t + step, open) || missing?.(t)) continue;
     out.push(t);
   }
   return out;
 }
 
-export function fxHttp(options: { missing?: (t: number) => boolean; noBidAsk?: boolean; reads?: string[] } = {}): OandaHttp {
+export function fxHttp(options: { missing?: (t: number) => boolean; noBidAsk?: boolean; reads?: string[];
+  /** RESBT-03: the account also lists XAU_USD (a METAL, as OANDA's instrument list reports gold). */
+  metals?: boolean } = {}): OandaHttp {
   const http: OandaHttp = {
     candles: async (instrument, interval, startMs, endMs) => {
       options.reads?.push(`mid ${interval}`);
-      return fxOpenSlots(interval, startMs, Math.min(endMs, NOW), options.missing).map((t): OandaCandle => {
-        const c = fxMid(t);
-        return { symbol: instrument, interval, openTime: t, closeTime: t + STEP[interval]! - 1,
-          open: c - 0.0002, high: c + 0.0008, low: c - 0.0008, close: c, volume: 50, complete: true };
-      });
+      const metal = isMetal(instrument);
+      return fxOpenSlots(interval, startMs, Math.min(endMs, NOW), options.missing, metal ? metalsOpenAt : undefined)
+        .map((t): OandaCandle => {
+          if (metal) {
+            const g = goldMid(t);
+            return { symbol: instrument, interval, openTime: t, closeTime: t + STEP[interval]! - 1,
+              open: g - 0.4, high: g + 1.5, low: g - 1.5, close: g, volume: 40, complete: true };
+          }
+          const c = fxMid(t);
+          return { symbol: instrument, interval, openTime: t, closeTime: t + STEP[interval]! - 1,
+            open: c - 0.0002, high: c + 0.0008, low: c - 0.0008, close: c, volume: 50, complete: true };
+        });
     },
     pricing: async () => [],
+    ...(options.metals ? { instruments: async () => [{ name: "XAU_USD", type: "METAL", pipLocation: -2, displayPrecision: 3 }] } : {}),
   };
   if (!options.noBidAsk) {
-    http.bidAsk = async (_instrument, interval, startMs, endMs): Promise<BidAskBar[]> => {
+    http.bidAsk = async (instrument, interval, startMs, endMs): Promise<BidAskBar[]> => {
       options.reads?.push(`bidask ${interval}`);
-      return fxOpenSlots(interval, startMs, Math.min(endMs, NOW), options.missing).map((t) => {
+      const metal = isMetal(instrument);
+      return fxOpenSlots(interval, startMs, Math.min(endMs, NOW), options.missing, metal ? metalsOpenAt : undefined).map((t) => {
+        if (metal) {
+          const mid = goldMid(t) - 0.4; const half = goldHalf(t);
+          return { openTime: t, bidOpen: mid - half, askOpen: mid + half, bidClose: goldMid(t) - half, askClose: goldMid(t) + half };
+        }
         const mid = fxMid(t) - 0.0002; const half = fxHalf(t);
         return { openTime: t, bidOpen: mid - half, askOpen: mid + half, bidClose: fxMid(t) - half, askClose: fxMid(t) + half };
       });

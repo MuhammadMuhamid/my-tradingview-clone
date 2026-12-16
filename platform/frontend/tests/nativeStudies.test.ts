@@ -647,6 +647,8 @@ test("a path-dependent study is computed over the whole series, not a window", (
     "williams_ad", "bandpass",
     // TA-07: Gann HiLo holds its line until the next breakout, like a stop.
     "gann_hilo",
+    // TA-08: Wilder's ASI is a running total of swings from bar 0.
+    "asi",
   ].sort());
   for (const def of unbounded) {
     assert.equal(computeWindow(series, def.warmup(defaultParams(def)),

@@ -37,12 +37,18 @@ export function marketLabel(symbol: string): string {
  */
 export function marketRefusal(symbol: string): string | null {
   const parts = canonicalDisplayParts(symbol);
-  if (!parts || RUNNABLE.has(parts.type)) return null;
-  return `Backtests run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX; ${marketLabel(symbol)} is `
-    + `${CLASS_WORDS[parts.type] ?? "not one of them"}.`;
+  if (!parts) return null;
+  // RESBT-03: a commodity runs only on OANDA, whose metals carry their trading hours.
+  if (parts.type === "commodity" && parts.venue !== "OANDA") {
+    return `Backtests run on ${BACKTEST_MARKETS}; ${marketLabel(symbol)} is a commodity, and only OANDA metals `
+      + "come with the trading hours a backtest needs here.";
+  }
+  if (RUNNABLE.has(parts.type)) return null;
+  return `Backtests run on ${BACKTEST_MARKETS}; ${marketLabel(symbol)} is ${CLASS_WORDS[parts.type] ?? "not one of them"}.`;
 }
 
-const RUNNABLE = new Set(["spot", "stock", "etf", "fx_pair"]);
+const BACKTEST_MARKETS = "crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals";
+const RUNNABLE = new Set(["spot", "stock", "etf", "fx_pair", "commodity"]);
 
 /**
  * What is different about running on this market, in one line, or null for
@@ -56,6 +62,11 @@ export function marketNote(symbol: string): string | null {
   if (parts?.type === "fx_pair") {
     const quote = symbol.split(":")[5] ?? "the quote currency";
     return `OANDA mid prices; each buy pays the ask and each sell the bid. Amounts are in ${quote}. `
+      + "No margin, leverage or overnight financing is simulated.";
+  }
+  if (parts?.type === "commodity" && parts.venue === "OANDA") {
+    return `OANDA mid prices on OANDA's metals hours (Sun 18:00 – Fri 17:00 New York, closed 17:00–18:00 daily); `
+      + `each buy pays the ask and each sell the bid, in whole units. Amounts are in ${parts.quote}. `
       + "No margin, leverage or overnight financing is simulated.";
   }
   return null;

@@ -116,7 +116,7 @@ const CASES: Case[] = [
   { file: "kdj", id: "kdj", params: { length: 9, kSmooth: 3, dSmooth: 3 }, plots: { k: "k", d: "d", j: "j" } },
   {
     file: "stc", id: "stc", params: { cycleLength: 10, fastLength: 23, slowLength: 50, source: "close" },
-    plots: { stc: "stc" }, convergedFrom: 400,
+    plots: { stc: "stc" }, convergedFrom: 240,
   },
   {
     file: "squeeze_momentum", id: "squeeze_momentum", params: { bbLength: 20, bbMult: 2, kcLength: 20, kcMult: 1.5 },
@@ -140,12 +140,12 @@ const CASES: Case[] = [
   },
   {
     file: "macd_v", id: "macd_v", params: { fast: 12, slow: 26, signal: 9 },
-    plots: { macdv: "macdv", signal: "signal", hist: "hist" }, convergedFrom: 400,
+    plots: { macdv: "macdv", signal: "signal", hist: "hist" }, convergedFrom: 320,
   },
   { file: "premier_stoch", id: "premier_stoch", params: { length: 8, smoothing: 5 }, plots: { pso: "pso" } },
   // ── batch 3 ──
   { file: "chaikin_volatility", id: "chaikin_volatility", params: { length: 10, rocLength: 10 }, plots: { cv: "cv" } },
-  { file: "rogers_satchell", id: "rogers_satchell", params: { length: 10, annualFactor: 365 }, plots: { rs: "rs" } },
+  { file: "rogers_satchell", id: "rogers_satchell", params: { length: 10, annualFactor: 365 }, plots: { rs: "rs" }, defaults: false },
   { file: "market_facilitation", id: "market_facilitation", params: {}, plots: { mfi: "mfi" } },
   { file: "williams_ad", id: "williams_ad", params: {}, plots: { wad: "wad" } },
   { file: "kurtosis", id: "kurtosis", params: { length: 30, source: "close" }, plots: { kurtosis: "kurtosis" } },
@@ -155,8 +155,8 @@ const CASES: Case[] = [
     file: "rolling_percentile", id: "rolling_percentile", params: { length: 100, percentile: 50, source: "close" },
     plots: { value: "value" },
   },
-  { file: "sharpe_ratio", id: "sharpe_ratio", params: { length: 20, annualFactor: 365, source: "close" }, plots: { sharpe: "sharpe" } },
-  { file: "sortino_ratio", id: "sortino_ratio", params: { length: 20, annualFactor: 365, source: "close" }, plots: { sortino: "sortino" } },
+  { file: "sharpe_ratio", id: "sharpe_ratio", params: { length: 20, annualFactor: 365, source: "close" }, plots: { sharpe: "sharpe" }, defaults: false },
+  { file: "sortino_ratio", id: "sortino_ratio", params: { length: 20, annualFactor: 365, source: "close" }, plots: { sortino: "sortino" }, defaults: false },
   { file: "butterworth", id: "butterworth", params: { length: 20, source: "close" }, plots: { filter: "butterworth" } },
   { file: "gaussian_filter", id: "gaussian_filter", params: { length: 20, source: "close" }, plots: { filter: "gaussian_filter" } },
   { file: "bandpass", id: "bandpass", params: { length: 20, bandwidth: 0.1, source: "close" }, plots: { bp: "bp" } },

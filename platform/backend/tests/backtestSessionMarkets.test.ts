@@ -74,7 +74,7 @@ test("stocks, ETFs and FX are runnable ids; futures, perpetuals and indices are 
     assert.deepEqual(classifyBacktestMarket(id), { ok: true, market: { kind: "canonical", canonicalId: id, venueId: id.split(":")[2] } });
   }
   const refused: [string, RegExp][] = [
-    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\.$/],
+    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX and metals; .* is a dated futures contract\.$/],
     ["instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual", /is a perpetual futures contract\.$/],
     ["instrument:v1:CBOE_INDEX:index:SPX:USD:USD:cash", /is an index\.$/],
   ];

@@ -28,6 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sourceHash, LIBRARY_VERSION } from "../src/pine/librarySeed";
 import { INDICATOR_LIBRARY } from "../src/pine/library";
+import { MIHAKRALJ_LIBRARY } from "../src/pine/libraryMihakralj";
 import { PineInterpreter } from "../src/pine/interpreter";
 
 const ROOT = path.join(__dirname, "..");
@@ -127,5 +128,40 @@ test("the shipped example strategies are the verified correctness-corpus scripts
   for (const entry of strategies) {
     const match = files.find((f) => fs.readFileSync(path.join(corpus, f), "utf8") === entry.source);
     assert.ok(match, `${entry.name} is not one of the verified corpus scripts`);
+  }
+});
+
+test("TA-08 — every bundled MIT script compiles, draws finite values on deterministic bars, and carries its licence", () => {
+  const n = 600;
+  const T0 = Date.UTC(2026, 0, 1);
+  const H = 3_600_000;
+  const close = Array.from({ length: n }, (_, i) => 100 + 10 * Math.sin(i / 9) + 4 * Math.sin(i / 3.7) + i * 0.02);
+  const bars = {
+    symbol: "T", interval: "1h" as const, time: close.map((_, i) => T0 + i * H),
+    open: close.map((c, i) => (i ? close[i - 1]! : c)), high: close.map((c) => c + 1.2), low: close.map((c) => c - 1.1),
+    close, volume: close.map((_, i) => 1000 + 300 * Math.abs(Math.sin(i / 5))),
+    closeTime: close.map((_, i) => T0 + (i + 1) * H - 1), length: n,
+  };
+  assert.equal(MIHAKRALJ_LIBRARY.length, 18);
+  for (const entry of MIHAKRALJ_LIBRARY) {
+    assert.ok(INDICATOR_LIBRARY.some((e) => e.name === entry.name && e.source === entry.source), `${entry.name} is shipped`);
+    // Attribution: upstream file, copyright line and the MIT permission + warranty text travel with the script.
+    assert.match(entry.upstream, /^https:\/\/github\.com\/mihakralj\/pinescript\/blob\/[0-9a-f]{40}\/indicators\/.+\.pine$/);
+    assert.equal(entry.license, "MIT");
+    assert.ok(entry.source.includes(`// Source: ${entry.upstream}`), `${entry.name}: source URL`);
+    for (const line of ["// Copyright (c) 2025 Miha Kralj", "// The above copyright notice and this permission notice shall be included in all",
+      "// THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR", "// © mihakralj"]) {
+      assert.ok(entry.source.includes(line), `${entry.name}: licence text "${line}"`);
+    }
+    const { errors } = PineInterpreter.compile(entry.source);
+    assert.deepEqual(errors, [], `${entry.name} does not compile`);
+    const out = new PineInterpreter(entry.source).run({ bars: bars as never, startIdx: 0, endIdx: n - 1 });
+    const plots = out.plots.filter((p) => p.data.length === n);
+    assert.ok(plots.length > 0, `${entry.name} draws no plot`);
+    for (const p of plots) {
+      const tail = p.data.slice(-200);
+      assert.ok(tail.every((v) => typeof v === "number" && Number.isFinite(v)),
+        `${entry.name}:${p.title} has a non-finite value in the last 200 bars`);
+    }
   }
 });

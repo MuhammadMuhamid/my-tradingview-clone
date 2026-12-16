@@ -75,8 +75,11 @@ test("a Pine strategy runs on a stock chart: regular-session split-adjusted bars
 
 test("a Pine strategy runs on OANDA EUR/USD: buys at the ask, sells at the bid, across weekends", async (t) => {
   const { app, queries } = await server(t);
+  // Cash 930 (the route default), not the whole 1000 capital: sized at the signal close, an entry filled at the ask
+  // after a gap can cost more than 1000, and TradingView "will not enter a trade if it does not have sufficient
+  // capital" (support 43000478450) — the emulator skips it (PINEFIX-01 review).
   const res = await app.inject({ method: "POST", url: "/api/pine/run",
-    payload: { source: STRATEGY, symbol: EURUSD, ...window, qtyCash: 1000, slippageTicks: 0 } });
+    payload: { source: STRATEGY, symbol: EURUSD, ...window, qtyCash: 930, slippageTicks: 0 } });
   assert.equal(res.statusCode, 200, res.body);
   const body = res.json() as Body;
   assert.equal(body.ok, true, JSON.stringify(body.errors));

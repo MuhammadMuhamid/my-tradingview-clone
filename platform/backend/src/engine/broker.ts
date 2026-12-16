@@ -74,6 +74,24 @@ export interface BrokerOptions {
   halfSpread?: { times: number[]; values: number[] };
 }
 
+/**
+ * RESBT-02: the half-spread in force at `time` in a `halfSpread` table — the
+ * latest entry at or before it (the first entry for a time before the table).
+ * 0 with no table. Shared with the Pine strategy emulator (`pine/strategy.ts`).
+ */
+export function halfSpreadAt(table: BrokerOptions["halfSpread"], time: number): number {
+  if (!table) return 0;
+  const { times, values } = table;
+  let lo = 0;
+  let hi = times.length - 1;
+  if (time < times[0]!) return values[0]!;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid]! <= time) lo = mid; else hi = mid - 1;
+  }
+  return values[lo]!;
+}
+
 /** One finer-resolution step inside a chart bar. */
 export interface SubBar {
   open: number;
@@ -259,17 +277,7 @@ export class Broker {
    * or before it (the first entry for a time before the table). 0 with no table.
    */
   private spreadAt(time: number): number {
-    const table = this.opts.halfSpread;
-    if (!table) return 0;
-    const { times, values } = table;
-    let lo = 0;
-    let hi = times.length - 1;
-    if (time < times[0]!) return values[0]!;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (times[mid]! <= time) lo = mid; else hi = mid - 1;
-    }
-    return values[lo]!;
+    return halfSpreadAt(this.opts.halfSpread, time);
   }
 
   /** strategy.close("Long") at bar close. */

@@ -12,6 +12,7 @@
  * frontend-only, as TA-04/05/06's batches are.
  */
 import type { NativeParams, NativeStudyDef } from "@/lib/native/registry";
+import { annualFactorFor } from "@/lib/native/annualisation";
 import {
   ACCENT, AMBER, DOWN, MUTED, UP, VIOLET, num, ohlcv, resolveSource, sourceInput, str, zeroLevel,
 } from "@/lib/native/shared";
@@ -28,6 +29,16 @@ import {
 
 const int = (key: string, title: string, defval: number, min = 1, max = 2000) =>
   ({ kind: "number", key, title, defval, min, max, integer: true } as const);
+/**
+ * "Periods per year": 0 (the default) means the chart's own — its timeframe
+ * on its market's trading calendar (`lib/native/annualisation`).
+ */
+export const annualFactorInput = {
+  kind: "number", key: "annualFactor", title: "Periods per year (0 = from chart)", defval: 0, min: 0,
+  max: 1_000_000, integer: true,
+  tooltip: "0 annualises by the chart's timeframe and market hours (e.g. 4h crypto = 2190, 1D stock = 252).",
+} as const;
+
 const dec = (key: string, title: string, defval: number, min: number, max: number, step: number) =>
   ({ kind: "number", key, title, defval, min, max, step, integer: false } as const);
 
@@ -397,7 +408,7 @@ export const waveTrendStudy: NativeStudyDef = {
   category: "momentum",
   overlay: false,
   description: "A smoothed channel index of the typical price with a 4-bar signal; extremes near ±60.",
-  inputs: [int("channelLength", "Channel length", 10), int("averageLength", "Average length", 21), int("signalLength", "Signal length", 4)],
+  inputs: [int("channelLength", "Channel length", 10, 2), int("averageLength", "Average length", 21), int("signalLength", "Signal length", 4)],
   plots: [
     { id: "wt1", title: "WT1", style: "line", color: UP, width: 2 },
     { id: "wt2", title: "WT2", style: "line", color: DOWN },
@@ -643,13 +654,14 @@ export const rogersSatchellStudy: NativeStudyDef = {
   category: "volatility",
   overlay: false,
   description: "Annualised volatility (%) from each bar's open, high, low and close; not biased by trend.",
-  inputs: [int("length", "Length", 10), int("annualFactor", "Periods per year", 365, 1, 1_000_000)],
+  inputs: [int("length", "Length", 10), annualFactorInput],
   plots: [{ id: "rs", title: "RS volatility", style: "line", color: AMBER, width: 2 }],
   precision: 2,
   warmup: (p) => num(p, "length", 10) + 1,
-  compute: ({ candles, params }) => {
+  compute: ({ candles, params, interval }) => {
     const { open, high, low, close } = ohlcv(candles);
-    return { plots: { rs: rogersSatchell(open, high, low, close, num(params, "length", 10), num(params, "annualFactor", 365)) } };
+    const k = annualFactorFor(num(params, "annualFactor", 0), interval, candles[0]?.symbol);
+    return { plots: { rs: rogersSatchell(open, high, low, close, num(params, "length", 10), k) } };
   },
 };
 
@@ -768,17 +780,17 @@ const ratioStudy = (kind: "sharpe" | "sortino"): NativeStudyDef => ({
   category: "statistics",
   overlay: false,
   description: kind === "sharpe"
-    ? "Average return over its volatility for the last N bars, annualised; risk-free rate 0."
-    : "Average return over its downside volatility for the last N bars, annualised; target 0.",
-  inputs: [int("length", "Length", 20, 2), int("annualFactor", "Periods per year", 365, 1, 1_000_000), sourceInput],
+    ? "Average return over its volatility for the last N bars, annualised for the chart's timeframe; risk-free rate 0."
+    : "Average return over its downside volatility for the last N bars, annualised for the chart's timeframe; target 0.",
+  inputs: [int("length", "Length", 20, 2), annualFactorInput, sourceInput],
   plots: [{ id: kind, title: kind === "sharpe" ? "Sharpe" : "Sortino", style: "line", color: ACCENT, width: 2 }],
   levels: [zeroLevel],
   precision: 2,
   warmup: (p) => num(p, "length", 20) + 2,
-  compute: ({ candles, params, sources }) => {
+  compute: ({ candles, params, sources, interval }) => {
     const s = src(candles, params, sources);
     const len = num(params, "length", 20);
-    const k = num(params, "annualFactor", 365);
+    const k = annualFactorFor(num(params, "annualFactor", 0), interval, candles[0]?.symbol);
     return { plots: { [kind]: kind === "sharpe" ? rollingSharpe(s, len, k) : rollingSortino(s, len, k) } };
   },
 });
