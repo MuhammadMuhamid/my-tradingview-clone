@@ -27,6 +27,8 @@ import { useSessionRole } from "@/lib/session";
 import { OptimizeTab } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
+import { BacktestBatchResults } from "@/components/research/BatchResults";
+import type { BacktestBatchRow } from "@/lib/marketBatch";
 
 /** At most this many runs are compared at once — a side-by-side, not a table. */
 const COMPARE_MAX = 2;
@@ -69,6 +71,8 @@ function BacktestsView() {
   const [openSearch, setOpenSearch] = useState<string | null>(null);
   /** A recipe leaderboard to preselect (`?tree=` from Optimize's recipe section). */
   const [leaderTree, setLeaderTree] = useState<string | null>(null);
+  /** BATCH-01: the markets of the last several-markets backtest, side by side. */
+  const [batch, setBatch] = useState<{ rows: BacktestBatchRow[]; title: string } | null>(null);
 
   const remove = async (r: Backtest): Promise<void> => {
     const strategy = strategyFor(r, strategies);
@@ -349,7 +353,14 @@ function BacktestsView() {
       <div id="new-backtest" />
           <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
         symbols={symbols} strategies={strategies} preset={preset}
-        onQueued={(id) => router.push(`/research/${id}`)} />
+        onQueued={(id) => router.push(`/research/${id}`)}
+        onQueuedBatch={(rows, summary) => {
+          setBatch({ rows, title: `Several markets · ${summary}` });
+          void refresh();
+          document.getElementById("batch-results")?.scrollIntoView?.({ block: "start" });
+        }} />
+      <div id="batch-results" />
+      {batch && <BacktestBatchResults rows={batch.rows} title={batch.title} onClear={() => setBatch(null)} />}
       {runsCard}
       {compare}
       </>)}
