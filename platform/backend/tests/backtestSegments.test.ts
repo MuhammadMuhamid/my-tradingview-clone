@@ -112,8 +112,10 @@ test("the engine records the refusal in words a reader can act on", async () => 
   // a missing block reads as "not implemented", and the real answer is "this
   // run's sizing makes the question meaningless, and here is what to change".
   const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("./src/engine/backtester.ts", `file://${process.cwd()}/`), "utf8");
+  // The split moved from backtester.ts into segments.ts (PINEOPT-01, shared
+  // with Pine runs); the backtester still calls it. Read both.
+  const read = (file: string) => readFile(new URL(`./src/engine/${file}`, `file://${process.cwd()}/`), "utf8");
+  const source = (await read("backtester.ts")) + (await read("segments.ts"));
   assert.match(source, /available: false/, "a run that cannot split must say so explicitly");
   assert.match(source, /fixed cash size/,
     "the refusal must name the change that would answer the question");
