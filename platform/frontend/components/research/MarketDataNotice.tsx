@@ -12,7 +12,15 @@ import { useEffect, useState } from "react";
 import { Notice } from "@/components/ui";
 import { researchApi, type MarketDataReach } from "@/lib/api";
 
-export function MarketDataNotice() {
+/**
+ * `providerId` — where the chosen market's prices actually come from, when the
+ * form knows it (Optimize's preview). The check is about Binance only, so a
+ * search priced from Coinbase showed "Binance prices cannot be downloaded … a
+ * search … will fail" directly above "Prices from Coinbase Exchange Spot" —
+ * two sentences a first-time reader cannot reconcile (UX-02). Unknown
+ * (`undefined`) keeps the warning: saying it needlessly is the safer error.
+ */
+export function MarketDataNotice({ providerId }: { providerId?: string } = {}) {
   const [reach, setReach] = useState<MarketDataReach | null>(null);
   useEffect(() => {
     let live = true;
@@ -21,6 +29,7 @@ export function MarketDataNotice() {
     return () => { live = false; };
   }, []);
   if (!reach || reach.state === "reachable" || !reach.sentence) return null;
+  if (providerId !== undefined && providerId !== reach.provider) return null;
   return (
     <Notice tone={reach.state === "refused_here" ? "warn" : "info"} role="status">
       <span data-market-data-notice={reach.state} title={reach.detail ?? undefined}>{reach.sentence}</span>

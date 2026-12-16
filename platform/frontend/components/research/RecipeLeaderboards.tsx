@@ -248,7 +248,8 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null }: {
       />
 
       <Methodology />
-      <div className="grid gap-3 md:grid-cols-2">
+      {/* UX-02: grid-cols-1 (minmax(0,1fr)) — an implicit column took the longest recipe name and ran 188px off a phone. */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1">
           <span className="text-xs font-medium text-ink-muted">Recipe</span>
           <Select

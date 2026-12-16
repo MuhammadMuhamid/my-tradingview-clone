@@ -6,7 +6,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import type { ReactNode } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
   PathParamsContext, PathnameContext, SearchParamsContext,
@@ -583,4 +583,37 @@ test("market data: a server that reaches Binance shows no notice", async () => {
   }));
   await mount();
   assert.equal(document.querySelector("[data-market-data-notice]"), null);
+});
+
+test("UX-02 market data: a search priced from another provider does not carry the Binance warning; a Binance one does", async () => {
+  serve();
+  server.routes.set("GET /api/optimizer/runs/data-source", () => ({
+    provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+    sentence: "Binance refuses market-data requests from this server's location, so Binance prices cannot be downloaded here.",
+    detail: null, checkedAt: "2026-12-14T10:00:00Z",
+  }));
+  let providerId = "coinbase-spot";
+  server.routes.set("POST /api/optimizer/runs/preview", () => ({
+    commissionPct: 0.6,
+    gridSize: 6, total: 6, sampled: false, seed: null, barsPerRun: 2160, budget: 50, maxBudget: 200,
+    feedBarsPerRun: 18_000, feedBarsTotal: 108_000, feeds: [{ symbol: "SOLUSDT", interval: "1m", bars: 18_000 }],
+    objectiveText: "Overall score = in-sample net result % − worst drop %.",
+    dataSource: { venueId: "X", venueLabel: "X", providerId, providerLabel: providerId, providerSymbol: "SOL-USD" },
+  }));
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(6);
+  await new Promise((r) => setTimeout(r, 350)); // the preview is debounced
+  await settle(4);
+  assert.match(text(), new RegExp(`Prices from ${providerId}`), "the preview names the provider");
+  assert.equal(document.querySelector("[data-market-data-notice]"), null, "no Binance warning above a Coinbase-priced search");
+
+  cleanup();
+  providerId = "binance-spot";
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(6);
+  await new Promise((r) => setTimeout(r, 350)); // the preview is debounced
+  await settle(4);
+  assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
 });

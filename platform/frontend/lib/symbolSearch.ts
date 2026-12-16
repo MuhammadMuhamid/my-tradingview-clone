@@ -851,6 +851,34 @@ export function rankSearchResults(
     .map((entry) => entry.row);
 }
 
+/**
+ * UX-02: the rows that may stay on screen while a TYPED query is still being
+ * answered.
+ *
+ * On a cold catalogue the answer to "BTC" takes seconds, and until it landed
+ * the dialog kept whatever it was showing: the unfiltered "Your symbols"
+ * starting list (ETH and SOL under "BTC"), or the previous query's rows. A
+ * starting list answered no query, so it is never shown under typed text;
+ * rows that answered an earlier query stay only where they match what is
+ * typed now (by prefix of the ticker, the base or a word of the name).
+ * An empty box keeps everything.
+ */
+export function rowsWhileSearching(
+  rows: readonly SymbolSearchResult[], term: string, startingList: boolean,
+): SymbolSearchResult[] {
+  const squash = (text: string | undefined): string => (text ?? "").toUpperCase().replace(/[\s/:-]+/g, "");
+  const q = squash(term);
+  if (q.length === 0) return [...rows];
+  if (startingList) return [];
+  // Prefix matches only: "ETH" is inside "Tether", so a substring test kept
+  // every USDT pair under "ETH".
+  return rows.filter((row) => {
+    const description = rowDescription(row);
+    return [rowTicker(row), row.symbol, row.baseAsset, description, ...description.split(/[\s/:-]+/)]
+      .some((text) => squash(text).startsWith(q));
+  });
+}
+
 /** The part of a description the query matched, so the row can mark it. */
 export function matchParts(text: string, term: string): { pre: string; hit: string; post: string } | null {
   const needle = term.trim();
