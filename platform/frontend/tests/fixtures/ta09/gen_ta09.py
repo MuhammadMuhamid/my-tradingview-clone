@@ -12,12 +12,17 @@ Two bar sets:
          (`synthBars` in tests/ta09ReferenceVectors.test.ts) and checks their checksum first.
 Each pattern's output is stored sparsely (see "notes" in the JSON).
 
+Also writes one vector per other TA-09 study (cpr, cti, natr, adxr, tsf, ravi) in TA-07/08's format.
+
 With a third argument `--seeds 1,2,3` it instead writes TA-Lib's output on those extra synthetic seeds to the
 output directory as extra_seeds.json (evidence only; not committed).
 """
 import hashlib, json, os, sys
 
+import datetime, math
+
 import numpy as np
+import pandas as pd
 import talib
 import talib.abstract
 
@@ -112,10 +117,107 @@ def extra_seeds(out_dir, seeds):
         json.dump(doc, f, separators=(",", ":"))
 
 
+# ── TA-09 studies other than candlesticks: per-study vectors in TA-07/08's format ────────────────
+TL = "TA-Lib " + talib.__version__ + " "
+VSPECS = []
+
+
+def vspec(study, name, params, plots, citation, notes="", primary=None, converged_from=0, mask=None, ours_first=None):
+    VSPECS.append(dict(study=study, name=name, params=params, plots=plots, citation=citation, notes=notes,
+                       primary=primary or ("TA-Lib " + talib.__version__), converged_from=converged_from, mask=mask,
+                       ours_first=ours_first))
+
+
+def daily_cpr(d):
+    """TA-Lib CPR on UTC-day bars aggregated from the 4h bars, then held on every 4h bar of the next day."""
+    day = (np.array(d.t) // 86_400_000).astype(np.int64)
+    keys, start = np.unique(day, return_index=True)
+    end = np.r_[start[1:], len(day)]
+    dh = np.array([d.h[a:b].max() for a, b in zip(start, end)])
+    dl = np.array([d.l[a:b].min() for a, b in zip(start, end)])
+    dc = np.array([d.c[b - 1] for a, b in zip(start, end)])
+    up, mid, lo = talib.CPR(dh, dl, dc)
+    idx = np.searchsorted(keys, day)
+    return up[idx], mid[idx], lo[idx]
+
+
+def flat(d, n):
+    return (pd.Series(d.c).rolling(n).max() == pd.Series(d.c).rolling(n).min()).to_numpy()
+
+
+vspec("cpr", "Central Pivot Range", {"anchor": "1d"},
+      {"upper": lambda d: daily_cpr(d)[0], "pivot": lambda d: daily_cpr(d)[1], "lower": lambda d: daily_cpr(d)[2]},
+      [TL + "CPR on UTC-day bars aggregated from the 4h fixture", "Frank Ochoa, Secrets of a Pivot Boss (2010)"],
+      "Pivot = (H+L+C)/3 of the previous day, BC = (H+L)/2, TC = 2*Pivot - BC; upper/lower = max/min(TC, BC). "
+      "TA-Lib's CPR reads the previous BAR, so it runs on daily bars (pandas-free aggregation in this script) and each "
+      "4h bar of a day carries that day's value.")
+vspec("cti", "Correlation Trend Indicator", {"length": 20, "source": "close"}, {"cti": lambda d: talib.CTI(d.c, 20)},
+      [TL + "CTI", "John Ehlers, Correlation As A Trend Indicator, TASC May 2020"],
+      "Pearson correlation of the last 20 closes with a straight line. TA-Lib reports 0 on a window with no range; "
+      "ours is na there (product rule) - masked here; the BTC bars have none.", mask=lambda d: flat(d, 20))
+vspec("natr", "Normalized ATR", {"length": 14}, {"natr": lambda d: talib.NATR(d.h, d.l, d.c, 14)}, [TL + "NATR"],
+      "100 * ATR(14) / close. TA-Lib's ATR starts at bar 14 from the mean of TR[1..14]; ours is the chart's ATR "
+      "(Pine's, TR[0] = high - low, RMA seeded by SMA at bar 13). Wilder's smoothing forgets the seed; agree to 1e-9 "
+      "by bar 320, compared from 340. Ours has its first value at bar 13 (Pine's ATR), TA-Lib's at 14.",
+      converged_from=340, ours_first={"natr": 13})
+vspec("adxr", "ADX Rating", {"length": 14}, {"adxr": lambda d: talib.ADXR(d.h, d.l, d.c, 14)}, [TL + "ADXR",
+      "J. Welles Wilder, New Concepts in Technical Trading Systems (1978)"],
+      "(ADX + ADX 13 bars ago) / 2. ADX is the chart's ADX (Pine seeding); TA-Lib seeds Wilder's sums differently, "
+      "agree to 1e-9 by bar 330, compared from 360.", converged_from=360)
+vspec("tsf", "Time Series Forecast", {"length": 14, "source": "close"}, {"tsf": lambda d: talib.TSF(d.c, 14)}, [TL + "TSF"],
+      "The 14-bar least-squares line extended one bar ahead: intercept + slope * 14.")
+vspec("ravi", "Range Action Verification Index", {"shortLength": 7, "longLength": 65, "source": "close"},
+      {"ravi": lambda d: 100 * np.abs(pd.Series(d.c).rolling(7).mean() - pd.Series(d.c).rolling(65).mean())
+       / np.abs(pd.Series(d.c).rolling(65).mean())},
+      ["pandas " + pd.__version__ + " rolling means", "Tushar Chande, Beyond Technical Analysis (2001)"],
+      "100 * |SMA(7) - SMA(65)| / SMA(65). Plain pandas; OpenAlgo's oa-ravi.js needs a host sma, so it is not an "
+      "independent check and is not used.", primary="pandas " + pd.__version__)
+
+
+class Data:
+    def __init__(self, rows):
+        self.t = [r[0] for r in rows]
+        for k, j in (("o", 1), ("h", 2), ("l", 3), ("c", 4), ("v", 5)):
+            setattr(self, k, np.array([float(r[j]) for r in rows], dtype=float))
+
+
+def write_vectors(raw, out_dir, n=400):
+    d = Data(json.loads(raw)["rows"])
+    parity_ms = int(datetime.datetime(2026, 9, 13, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    at = d.t.index(parity_ms)
+    for s in VSPECS:
+        plots = {}
+        for pid, fn in s["plots"].items():
+            a = np.asarray(fn(d), dtype=float).copy()
+            a[np.isinf(a)] = np.nan
+            if s["mask"] is not None:
+                a[s["mask"](d)] = np.nan
+            plots[pid] = a
+        first = lambda a: (int(np.flatnonzero(~np.isnan(a))[0]) if (~np.isnan(a)).any() else None)
+        doc = {"study": s["study"], "name": s["name"], "reference": s["primary"], "citation": s["citation"],
+               "params": s["params"], "notes": s["notes"],
+               "fixture": {"path": "platform/frontend/tests/fixtures/binance-btcusdt-4h.json",
+                           "sha256": hashlib.sha256(raw).hexdigest(), "bars_in_fixture": len(d.t),
+                           "vector_bars": f"rows[0:{n}], computed causally from row 0",
+                           "parity_bar": {"index": at, "openTime": parity_ms}},
+               "first_valid_index": {p: first(a) for p, a in plots.items()},
+               "ours_first_valid": s["ours_first"],
+               "converged_from": s["converged_from"],
+               "at_parity_bar": {p: (None if math.isnan(a[at]) else float(a[at])) for p, a in plots.items()},
+               "tolerance": "1e-9 relative from converged_from; null = na",
+               "plots": {p: [None if math.isnan(x) else float(x) for x in a[:n]] for p, a in plots.items()}}
+        with open(os.path.join(out_dir, f"{s['study']}.json"), "w") as f:
+            json.dump(doc, f, indent=0)
+        print(s["study"], json.dumps(doc["first_valid_index"]))
+
+
 def main():
     fixture_path, out_dir = sys.argv[1], sys.argv[2]
     if len(sys.argv) > 4 and sys.argv[3] == "--seeds":
         return extra_seeds(out_dir, [int(x) for x in sys.argv[4].split(",")])
+    if len(sys.argv) > 3 and sys.argv[3] == "--full":  # evidence: all 2000 bars of each study vector
+        return write_vectors(open(fixture_path, "rb").read(), out_dir, n=2000)
+    write_vectors(open(fixture_path, "rb").read(), out_dir)
     raw = open(fixture_path, "rb").read()
     btc = [r[1:5] for r in json.loads(raw)["rows"]]
     syn = synth_bars()

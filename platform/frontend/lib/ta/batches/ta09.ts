@@ -452,3 +452,70 @@ export const cdlThreeLineStrike = (b: Ohlc) => scan(b, 8, (x) => {
     return bull || bear ? x.color(i - 1) * 100 : 0;
   };
 });
+
+// ────────────────────────────────────────────────────────────────────────────
+// Other TA-09 studies. Checked against TA-Lib 0.8.4 (CPR, CTI, NATR, ADXR,
+// TSF) or plain pandas (RAVI), in `tests/fixtures/ta09/<study>.json`.
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Frank Ochoa's Central Pivot Range from one period's high, low and close:
+ * pivot (H+L+C)/3, bottom central (H+L)/2, top central 2·pivot − BC; `upper`
+ * and `lower` are the larger and smaller of TC and BC (TA-Lib CPR).
+ */
+export function cprLevels(high: number, low: number, close: number): { upper: number; pivot: number; lower: number } {
+  const pivot = (high + low + close) / 3;
+  const bc = (high + low) / 2;
+  const tc = pivot - bc + pivot;
+  return { upper: Math.max(tc, bc), pivot, lower: Math.min(tc, bc) };
+}
+
+/**
+ * Ehlers' Correlation Trend Indicator (TASC, May 2020): the Pearson
+ * correlation of the last `len` values with a straight rising line. +1 a
+ * perfectly straight rise, −1 a straight fall. na on a window with no range.
+ */
+export function correlationTrend(src: readonly number[], len = 20): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  if (len < 2) return out;
+  const mx = (len - 1) / 2;
+  let sxx = 0;
+  for (let k = 0; k < len; k++) sxx += (k - mx) * (k - mx);
+  outer: for (let i = len - 1; i < n; i++) {
+    let sum = 0;
+    for (let k = 0; k < len; k++) {
+      const v = src[i - len + 1 + k]!;
+      if (!Number.isFinite(v)) continue outer;
+      sum += v;
+    }
+    const my = sum / len;
+    let sxy = 0;
+    let syy = 0;
+    for (let k = 0; k < len; k++) {
+      const dy = src[i - len + 1 + k]! - my;
+      sxy += (k - mx) * dy;
+      syy += dy * dy;
+    }
+    if (!(syy > 0)) continue;
+    out[i] = Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+  }
+  return out;
+}
+
+/** Wilder's ADX Rating: the mean of the ADX and the ADX `len − 1` bars earlier (TA-Lib ADXR). */
+export function adxRating(adxSeries: readonly number[], len = 14): number[] {
+  const lag = Math.max(0, len - 1);
+  return adxSeries.map((a, i) => (i >= lag ? (a + adxSeries[i - lag]!) / 2 : NaN));
+}
+
+/**
+ * Chande's Range Action Verification Index: how far the short simple average
+ * is from the long one, in percent of the long. Above ~3 a trend, below a range.
+ */
+export function ravi(shortMa: readonly number[], longMa: readonly number[]): number[] {
+  return shortMa.map((s, i) => {
+    const l = longMa[i]!;
+    return Number.isFinite(s) && Number.isFinite(l) && l !== 0 ? (100 * Math.abs(s - l)) / Math.abs(l) : NaN;
+  });
+}

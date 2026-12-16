@@ -171,3 +171,74 @@ test("TA-09 — panned back, a bounded drawing study keeps the viewport's marks 
     { overlays: [], decorations: [], values: {}, insufficient: false }, 30, 40);
   assert.equal(plain.drawings, undefined);
 });
+
+// ── the other TA-09 studies: per-study vectors in TA-07/08's format ─────────
+
+interface Vector {
+  study: string;
+  reference: string;
+  params: Record<string, number | string>;
+  fixture: { sha256: string; parity_bar: { index: number; openTime: number } };
+  first_valid_index: Record<string, number | null>;
+  /** Our first value, where the reference starts later (Pine's ATR seed vs TA-Lib's). */
+  ours_first_valid: Record<string, number> | null;
+  converged_from: number;
+  at_parity_bar: Record<string, number | null>;
+  plots: Record<string, (number | null)[]>;
+}
+const BTC_CANDLES: Candle[] = BTC_ROWS.map((r) => ({
+  symbol: "BTCUSDT", interval: "4h", openTime: r[0]!, closeTime: r[0]! + 4 * 3_600_000 - 1,
+  open: r[1]!, high: r[2]!, low: r[3]!, close: r[4]!, volume: r[5]!,
+}));
+const VECTORS = ["cpr", "cti", "natr", "adxr", "tsf", "ravi"];
+const rel = (a: number, b: number) => Math.abs(a - b) / Math.max(1, Math.abs(b));
+const ownFirstOf = (v: Vector, pid: string) => v.ours_first_valid?.[pid] ?? v.first_valid_index[pid];
+
+for (const file of VECTORS) {
+  test(`TA-09 — ${file} matches its reference on every bar (from its converged bar)`, () => {
+    const v = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ta09", `${file}.json`), "utf8")) as Vector;
+    assert.equal(v.fixture.sha256, DOC.btc.sha256);
+    assert.match(v.reference, /^(TA-Lib 0\.8\.4|pandas )/);
+    const def = studyById(v.study)!;
+    assert.ok(def, `${v.study} is not registered`);
+    assert.deepEqual({ ...defaultParams(def), ...v.params }, defaultParams(def), `${file}: vector made with non-default params`);
+    const n = Object.values(v.plots)[0]!.length;
+    const head = def.compute({ candles: BTC_CANDLES.slice(0, n), params: defaultParams(def), interval: "4h" });
+    const full = def.compute({ candles: BTC_CANDLES, params: defaultParams(def), interval: "4h" });
+    let compared = 0;
+    for (const [pid, want] of Object.entries(v.plots)) {
+      const mine = head.plots[pid]!;
+      for (let i = 0; i < want.length; i++) {
+        const e = want[i];
+        const m = mine[i]!;
+        const ownFirst = v.ours_first_valid?.[pid];
+        if (ownFirst !== undefined && i < ownFirst) { assert.ok(Number.isNaN(m), `${file}:${pid}[${i}] before our first bar`); continue; }
+        if (ownFirst !== undefined && i < v.converged_from) { assert.ok(Number.isFinite(m), `${file}:${pid}[${i}] is na`); continue; }
+        if (e === null || e === undefined) { assert.ok(Number.isNaN(m), `${file}:${pid}[${i}]: expected na, got ${m}`); continue; }
+        if (i < v.converged_from) { assert.ok(Number.isFinite(m), `${file}:${pid}[${i}] is na`); continue; }
+        assert.ok(rel(m, e) <= 1e-9, `${file}:${pid}[${i}]: ${m} vs ${e}`);
+        compared++;
+      }
+      assert.equal(mine.findIndex((x) => !Number.isNaN(x)), ownFirstOf(v, pid), `${file}:${pid} first bar`);
+      const p = v.at_parity_bar[pid]!;
+      const fm = full.plots[pid]![v.fixture.parity_bar.index]!;
+      assert.ok(p === null ? Number.isNaN(fm) : rel(fm, p) <= 1e-9, `${file}:${pid} @parity ${fm} vs ${p}`);
+    }
+    assert.ok(compared >= 40, `${file}: only ${compared} values compared`);
+  });
+}
+
+test("TA-09 — the other studies are found by the names traders type", () => {
+  const first = (q: string) => searchStudies(q)[0]?.id;
+  assert.equal(first("CPR"), "cpr");
+  assert.equal(first("central pivot range"), "cpr");
+  assert.equal(first("CTI"), "cti");
+  assert.equal(first("NATR"), "natr");
+  assert.equal(first("ATR %"), "natr");
+  assert.equal(first("ADXR"), "adxr");
+  assert.equal(first("TSF"), "tsf");
+  assert.equal(first("RAVI"), "ravi");
+  // ATR and ADX still come first for their own names.
+  assert.equal(first("ATR"), "atr");
+  assert.equal(first("ADX"), "adx");
+});

@@ -577,8 +577,8 @@ test("a windowed study agrees with a full-history one on every visible bar", () 
         if (full.drawings) {
           const firstVisible = Math.floor(window[window.length - visible]!.openTime / 1000);
           const lastVisible = Math.floor(window[window.length - 1]!.openTime / 1000);
-          const shown = (d: typeof full.drawings) =>
-            JSON.stringify(d!.labels.filter((l) => l.x >= firstVisible && l.x <= lastVisible));
+          const shown = (d: typeof partial.drawings) =>
+            JSON.stringify((d?.labels ?? []).filter((l) => l.x >= firstVisible && l.x <= lastVisible));
           assert.equal(shown(partial.drawings), shown(full.drawings), `${where}: visible labels differ`);
         }
         for (const plot of def.plots) {
@@ -641,6 +641,8 @@ test("a path-dependent study is computed over the whole series, not a window", (
     // Structure: a level is defined by where it FORMED, and a window that does
     // not contain the pivot cannot know the level exists.
     "pivots", "prevperiod", "srzones", "swings",
+    // TA-09: the Central Pivot Range is a previous period's levels, as prevperiod.
+    "cpr",
     // A zig-zag: each leg starts where the last one ended, back to the first.
     "auto_fib",
     // TA-05: the same zig-zag (Zig Zag, Fib Extension, Pitchfork), and

@@ -13,7 +13,11 @@
 import type { Candle } from "@/lib/types";
 import type { PineDrawings } from "@/lib/api";
 import type { NativeInput, NativeStudyDef, PlotDef } from "@/lib/native/registry";
-import { AMBER, DOWN, UP, num } from "@/lib/native/shared";
+import {
+  ACCENT, AMBER, DOWN, MUTED, UP, VIOLET, num, ohlcv, resolveSource, sourceInput, str, zeroLevel,
+} from "@/lib/native/shared";
+import { PERIOD_ANCHORS, completedPeriods } from "@/lib/native/levels";
+import { adx, atr, linreg, sma } from "@/lib/ta/core";
 import * as cdl from "@/lib/ta/batches/ta09";
 
 /** How a pattern's TA-Lib value is read: its sign, or always one way. */
@@ -177,4 +181,140 @@ function patternStudy(spec: PatternSpec): NativeStudyDef {
 
 export const CANDLE_PATTERN_STUDIES: readonly NativeStudyDef[] = CANDLE_PATTERNS.map(patternStudy);
 
-export const TA09_STUDIES: readonly NativeStudyDef[] = [...CANDLE_PATTERN_STUDIES];
+// ── more TA-Lib references ──────────────────────────────────────────────────
+
+const int = (key: string, title: string, defval: number, min = 1, max = 2000) =>
+  ({ kind: "number", key, title, defval, min, max, integer: true } as const);
+const level = (id: string, value: number, color = MUTED) => ({ id, title: String(value), value, color, dashed: true });
+type Input = Parameters<NativeStudyDef["compute"]>[0];
+const src = (i: Input) => resolveSource(i.candles, str(i.params, "source", "close"), i.sources);
+
+export const cprStudy: NativeStudyDef = {
+  id: "cpr",
+  name: "Central Pivot Range",
+  aliases: ["CPR", "central pivot range", "Frank Ochoa", "pivot range", "TC BC"],
+  category: "levels",
+  overlay: true,
+  description: "The last completed day's (or week's) pivot with its top and bottom central levels; a narrow range often precedes a trend day.",
+  inputs: [{ kind: "select", key: "anchor", title: "Period", defval: "1d", options: PERIOD_ANCHORS }],
+  plots: [
+    { id: "upper", title: "Top central", style: "stepline", color: ACCENT },
+    { id: "pivot", title: "Pivot", style: "stepline", color: AMBER, width: 2 },
+    { id: "lower", title: "Bottom central", style: "stepline", color: ACCENT },
+  ],
+  fills: [{ id: "range", firstPlotId: "upper", secondPlotId: "lower", color: "#4f8cff22" }],
+  precision: null,
+  // Levels from whole periods, as Previous Period High / Low / Close.
+  unbounded: true,
+  warmup: () => 0,
+  compute: ({ candles, params }) => {
+    const n = candles.length;
+    const upper = new Array<number>(n).fill(NaN);
+    const pivot = new Array<number>(n).fill(NaN);
+    const lower = new Array<number>(n).fill(NaN);
+    const periods = completedPeriods(candles, str(params, "anchor", "1d"));
+    for (let p = 0; p < periods.length; p++) {
+      const lv = cdl.cprLevels(periods[p]!.high, periods[p]!.low, periods[p]!.close);
+      const to = p + 1 < periods.length ? periods[p + 1]!.endIndex : n - 1;
+      for (let i = periods[p]!.endIndex + 1; i <= to && i < n; i++) {
+        upper[i] = lv.upper;
+        pivot[i] = lv.pivot;
+        lower[i] = lv.lower;
+      }
+    }
+    return { plots: { upper, pivot, lower } };
+  },
+};
+
+export const ctiStudy: NativeStudyDef = {
+  id: "cti",
+  name: "Correlation Trend Indicator",
+  aliases: ["CTI", "Ehlers CTI", "correlation trend"],
+  category: "trend",
+  overlay: false,
+  description: "Ehlers: how closely price has followed a straight line. +1 a clean rise, −1 a clean fall, near 0 no trend.",
+  inputs: [int("length", "Length", 20, 2), sourceInput],
+  plots: [{ id: "cti", title: "CTI", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 0.5), zeroLevel, level("lower", -0.5)],
+  precision: 3,
+  warmup: (q) => num(q, "length", 20),
+  compute: (i) => ({ plots: { cti: cdl.correlationTrend(src(i), num(i.params, "length", 20)) } }),
+};
+
+export const natrStudy: NativeStudyDef = {
+  id: "natr",
+  name: "Normalized ATR",
+  aliases: ["NATR", "ATR %", "ATR percent", "normalised ATR", "normalized average true range"],
+  category: "volatility",
+  overlay: false,
+  description: "The Average True Range as a percent of the close, so volatility compares across prices and instruments.",
+  inputs: [int("length", "Length", 14)],
+  plots: [{ id: "natr", title: "NATR", style: "line", color: AMBER, width: 2 }],
+  precision: 2,
+  warmup: (q) => num(q, "length", 14) * 20,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const a = atr(high, low, close, num(params, "length", 14));
+    return { plots: { natr: a.map((v, i) => (close[i]! !== 0 && Number.isFinite(v) ? (100 * v) / close[i]! : NaN)) } };
+  },
+};
+
+export const adxrStudy: NativeStudyDef = {
+  id: "adxr",
+  name: "ADX Rating",
+  aliases: ["ADXR", "average directional movement rating", "Wilder ADXR"],
+  category: "trend",
+  overlay: false,
+  description: "Wilder's ADXR: the ADX averaged with its value a length ago — a slower, steadier read of trend strength.",
+  inputs: [int("length", "Length", 14, 2)],
+  plots: [
+    { id: "adxr", title: "ADXR", style: "line", color: VIOLET, width: 2 },
+    { id: "adx", title: "ADX", style: "line", color: MUTED },
+  ],
+  levels: [level("threshold", 25)],
+  precision: 2,
+  warmup: (q) => num(q, "length", 14) * 41,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const len = num(params, "length", 14);
+    const a = adx(high, low, close, len, len).adx;
+    return { plots: { adxr: cdl.adxRating(a, len), adx: a } };
+  },
+};
+
+export const tsfStudy: NativeStudyDef = {
+  id: "tsf",
+  name: "Time Series Forecast",
+  aliases: ["TSF", "time series forecast", "linear regression forecast"],
+  category: "trend",
+  overlay: true,
+  description: "The least-squares line through the last bars, extended one bar ahead: where the recent trend points next.",
+  inputs: [int("length", "Length", 14, 2), sourceInput],
+  plots: [{ id: "tsf", title: "TSF", style: "line", color: VIOLET, width: 2 }],
+  precision: null,
+  warmup: (q) => num(q, "length", 14),
+  compute: (i) => ({ plots: { tsf: linreg(src(i), num(i.params, "length", 14), -1) } }),
+};
+
+export const raviStudy: NativeStudyDef = {
+  id: "ravi",
+  name: "Range Action Verification Index",
+  aliases: ["RAVI", "Chande RAVI", "range action verification"],
+  category: "trend",
+  overlay: false,
+  description: "Chande: the gap between a short and a long simple average, in percent. Above 3 the market is trending.",
+  inputs: [int("shortLength", "Short length", 7), int("longLength", "Long length", 65, 2), sourceInput],
+  plots: [{ id: "ravi", title: "RAVI", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("trend", 3, AMBER)],
+  precision: 2,
+  warmup: (q) => Math.max(num(q, "shortLength", 7), num(q, "longLength", 65)),
+  compute: (i) => {
+    const x = src(i);
+    return { plots: { ravi: cdl.ravi(sma(x, num(i.params, "shortLength", 7)), sma(x, num(i.params, "longLength", 65))) } };
+  },
+};
+
+export const TA09_STUDIES: readonly NativeStudyDef[] = [
+  ...CANDLE_PATTERN_STUDIES,
+  cprStudy, ctiStudy, natrStudy, adxrStudy, tsfStudy, raviStudy,
+];

@@ -2577,5 +2577,81 @@
     "category": "patterns",
     "overlay": true,
     "description": "After a long black candle, a white one closing only back at its low: the fall should continue."
+  },
+  {
+    "id": "cpr",
+    "name": "Central Pivot Range",
+    "aliases": [
+      "CPR",
+      "central pivot range",
+      "Frank Ochoa",
+      "pivot range",
+      "TC BC"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "The last completed day's (or week's) pivot with its top and bottom central levels; a narrow range often precedes a trend day."
+  },
+  {
+    "id": "cti",
+    "name": "Correlation Trend Indicator",
+    "aliases": [
+      "CTI",
+      "Ehlers CTI",
+      "correlation trend"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Ehlers: how closely price has followed a straight line. +1 a clean rise, −1 a clean fall, near 0 no trend."
+  },
+  {
+    "id": "natr",
+    "name": "Normalized ATR",
+    "aliases": [
+      "NATR",
+      "ATR %",
+      "ATR percent",
+      "normalised ATR",
+      "normalized average true range"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "The Average True Range as a percent of the close, so volatility compares across prices and instruments."
+  },
+  {
+    "id": "adxr",
+    "name": "ADX Rating",
+    "aliases": [
+      "ADXR",
+      "average directional movement rating",
+      "Wilder ADXR"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Wilder's ADXR: the ADX averaged with its value a length ago — a slower, steadier read of trend strength."
+  },
+  {
+    "id": "tsf",
+    "name": "Time Series Forecast",
+    "aliases": [
+      "TSF",
+      "time series forecast",
+      "linear regression forecast"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "The least-squares line through the last bars, extended one bar ahead: where the recent trend points next."
+  },
+  {
+    "id": "ravi",
+    "name": "Range Action Verification Index",
+    "aliases": [
+      "RAVI",
+      "Chande RAVI",
+      "range action verification"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Chande: the gap between a short and a long simple average, in percent. Above 3 the market is trending."
   }
 ]
