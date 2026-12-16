@@ -30,7 +30,7 @@ import { displayTicker } from "@/lib/instrument";
 import { fmtDate } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
-import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { chargedFee, marketLabel, marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { canonicalDisplayParts } from "@/lib/instrument";
 import { pineApplyHref, pineDefaultValues, pineFields, pineRunSettings } from "@/lib/pineSearch";
@@ -138,7 +138,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   admin?: boolean;
 }) {
   const [strategyKey, setStrategyKey] = useState("ma_rr_v9");
-  const [symbol, setSymbol] = useState(symbols.find((s) => s.symbol === "SOLUSDT")?.symbol ?? symbols[0]?.symbol ?? "SOLUSDT");
+  /*
+   * No market until the server says which it can read (lead-found race): a
+   * Binance placeholder here could be searched before /markets answered, on a
+   * server Binance refuses. "" until then, or until the reader chooses.
+   */
+  const [symbol, setSymbol] = useState("");
   const [timeframe, setTimeframe] = useState<Interval>("15m");
   const [start, setStart] = useState(isoDaysAgo(90));
   const [end, setEnd] = useState(isoDaysAgo(0));
@@ -182,7 +187,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
    * venue when Binance refuses this server (HTTP 451). A market change sets
    * the fee to that venue's published taker rate, and the form says whose.
    */
-  const markets = useResearchMarkets();
+  const { markets, failed: marketsFailed } = useResearchMarketsRead();
+  const checkingMarkets = markets === null && !marketsFailed;
   const [marketChosen, setMarketChosen] = useState(false);
   const chooseMarket = (next: string) => {
     setMarketChosen(true);
@@ -190,10 +196,15 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     setFeeEdited(false);
   };
   useEffect(() => {
-    if (marketChosen || !markets?.defaultMarket) return;
-    setSymbol(markets.defaultMarket.symbol);
-    setMarketChosen(true);
-  }, [markets, marketChosen]);
+    if (marketChosen || !markets) return;
+    if (markets.defaultMarket) {
+      setSymbol(markets.defaultMarket.symbol);
+      setMarketChosen(true);
+    } else if (markets.binance.state === "reachable") {
+      // Binance answers this server: its usual pair, as before.
+      setSymbol(symbols.find((s) => s.symbol === "SOLUSDT")?.symbol ?? symbols[0]?.symbol ?? "SOLUSDT");
+    }
+  }, [markets, marketChosen, symbols]);
   useEffect(() => {
     api.listPineScripts().then((all) => setPineScripts(all.filter((x) => x.kind === "strategy"))).catch(() => {});
     // "Optimize this script" from the Pine editor: ?pine=<id>&symbol=…&timeframe=…
@@ -232,6 +243,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
   const body = useMemo<OptimizationRequest | null>(() => {
     if ("error" in parsed) return null;
+    if (symbol === "") return null;
     if (feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0)) return null;
     const from = Date.parse(start);
     const to = Date.parse(`${end}T23:59:59Z`);
@@ -272,6 +284,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     setPreviewError(null);
     if (!body) {
       setPreviewError("error" in parsed ? parsed.error!
+        : symbol === "" ? (checkingMarkets ? "Checking which markets this server can read…" : "Choose a market.")
         : feeEdited && !(Number.isFinite(commissionPct) && commissionPct >= 0) ? "Enter a fee of 0 or more, or clear the field for the venue's default."
           : "Choose a start date before the end date.");
       return;
@@ -283,7 +296,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         .catch((e) => { if (live) setPreviewError(e instanceof ApiError ? e.detail : describeAction(e, "count the settings").headline); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
-  }, [body, parsed]);
+  }, [body, parsed, checkingMarkets]);
 
   // Follow the run that is open, while it runs.
   useEffect(() => {
@@ -436,6 +449,11 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <TextInput type="date" aria-label="Search to" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
           </div>
+          {marketsFailed && !marketChosen && (
+            <Notice tone="warn"><span data-optimize-markets-failed>
+              The list of markets this server can read did not load. Choose one with &ldquo;Search all markets…&rdquo; in the Market list.
+            </span></Notice>
+          )}
           <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
@@ -577,10 +595,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
 
           {err && <Notice tone="error" role="alert">{err}</Notice>}
           <div>
-            <Button variant="primary" onClick={() => { if (body) void run(body); }}
-              disabled={busy || !preview || previewError !== null || detail?.run.status === "running"}>
+            <Button variant="primary" onClick={() => { if (body && !checkingMarkets) void run(body); }}
+              disabled={busy || checkingMarkets || !preview || previewError !== null || detail?.run.status === "running"}>
               {busy ? "Starting…" : preview ? `Test ${preview.total} setting${preview.total === 1 ? "" : "s"}` : "Test settings"}
             </Button>
+            {checkingMarkets && <span role="status" data-optimize-checking-markets className="ml-2 text-sm text-ink-faint">
+              Checking which markets this server can read…</span>}
           </div>
         </div>
       </Card>

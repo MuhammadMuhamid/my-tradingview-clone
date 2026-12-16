@@ -259,3 +259,65 @@ test("a market refusal the server words for the reader is shown in its words, no
   assert.ok(text().includes(`${sentence} Nothing was added to the chart.`), text());
   assert.doesNotMatch(text(), /could not be run against this symbol and interval|422|pine_strategy_market/);
 });
+
+/** The Optimize form's own routes, with the markets answer left to the test. */
+function serveOptimizeForm(markets: (body: unknown, url: URL) => unknown): void {
+  servePine();
+  server.routes.set("GET /api/strategies", () => [{ id: 1, key: "ma_rr_v9", name: "MA + R:R v9", description: null, pineSource: null }]);
+  server.routes.set("GET /api/backtests", () => []);
+  server.routes.set("GET /api/stress/runs", () => []);
+  server.routes.set("GET /api/optimizer/runs", () => ({ runs: [] }));
+  server.routes.set("GET /api/optimizer/runs/markets", markets);
+  server.routes.set("POST /api/optimizer/runs/preview", (body) => ({
+    gridSize: 9, total: 9, sampled: false, seed: null, barsPerRun: 200, budget: 50, maxBudget: 200,
+    feedBarsPerRun: 1700, feedBarsTotal: 15300, feeds: [], objectiveText: "Overall score = …", commissionPct: 0.6,
+    dataSource: { venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot", providerLabel: "Coinbase",
+      providerSymbol: (body as { symbol: string }).symbol } }));
+}
+
+test("the standard Optimize form waits for the server's markets: no Binance placeholder is previewed or searched (lead race)", async () => {
+  let answer: (value: unknown) => void = () => {};
+  serveOptimizeForm(() => new Promise((resolve) => { answer = resolve; }));
+  window.history.replaceState(null, "", "/research?tab=optimize");
+  render(<Route><ResearchPage /></Route>);
+  await settle(10);
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(6);
+  const testButton = () => screen.getAllByRole("button").find((b) => /^Test( \d+)? settings?$/.test(b.textContent ?? ""))!;
+  assert.equal(testButton().hasAttribute("disabled"), true, "nothing can start while the markets are unknown");
+  assert.match(document.querySelector("[data-optimize-checking-markets]")?.textContent ?? "", /^\s*Checking which markets this server can read…\s*$/);
+  assert.equal(server.callsTo("/api/optimizer/runs/preview").length, 0, "no placeholder market is even counted");
+  fireEvent.click(testButton());
+  await settle(4);
+  assert.equal(server.callsTo("/api/optimizer/runs").filter((c) => c.method === "POST").length, 0);
+
+  // The server answers slowly: Binance refuses it, Coinbase is the default.
+  answer({ binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused",
+    sentence: "Binance refuses this server's location.", detail: null, checkedAt: "" },
+  suggestions: [{ symbol: COINBASE, venueLabel: "Coinbase" }],
+  defaultMarket: { symbol: COINBASE, reason: "Binance refuses this server; Coinbase answers it." }, fees: {} });
+  await settle(10);
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(6);
+  const previews = server.callsTo("/api/optimizer/runs/preview").map((c) => (c.body as { symbol: string }).symbol);
+  assert.ok(previews.length > 0);
+  assert.deepEqual([...new Set(previews)], [COINBASE], "only the server's default market was ever previewed");
+  assert.equal(document.querySelector("[data-optimize-checking-markets]"), null);
+  assert.equal(testButton().hasAttribute("disabled"), false);
+});
+
+test("when the markets cannot be read, the form says so and waits for the reader to choose one", async () => {
+  serveOptimizeForm(() => new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "content-type": "application/json" } }));
+  window.history.replaceState(null, "", "/research?tab=optimize");
+  render(<Route><ResearchPage /></Route>);
+  await settle(10);
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(6);
+  assert.match(document.querySelector("[data-optimize-markets-failed]")?.textContent?.replace(/\s+/g, " ") ?? "",
+    /^The list of markets this server can read did not load\. Choose one with “Search all markets…” in the Market list\.$/);
+  assert.equal(server.callsTo("/api/optimizer/runs/preview").length, 0, "no market was chosen for the reader");
+  const picker = screen.getByRole("combobox", { name: "Market to optimize on" }) as HTMLSelectElement;
+  assert.equal(picker.value, "");
+  assert.ok([...picker.options].some((o) => o.textContent === "Search all markets…"), "the search stays available");
+  assert.match(text(), /Choose a market\./);
+});
