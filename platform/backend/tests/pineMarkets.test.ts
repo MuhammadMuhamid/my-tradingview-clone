@@ -207,17 +207,27 @@ test("request.security for another symbol is still refused on a canonical chart"
   }
 });
 
-test("a strategy on a non-Binance chart is refused in a plain sentence, before any data is read", async (t) => {
+// RESBT-02: a strategy on a non-Binance chart runs now, on that venue's own costs.
+test("a strategy on a Coinbase chart runs on Coinbase bars at Coinbase's fee, and says so", async (t) => {
   const queries = forbidDatabase(t);
   const fetches: Fetch[] = [];
   const app = await server(t, fixtureDeps(fetches));
-  const res = await app.inject(run({ source: STRATEGY, symbol: COINBASE, timeframe: "1h",
+  const cycle = '//@version=5\nstrategy("s")\nif bar_index % 10 == 3\n    strategy.entry("L", strategy.long)\nif bar_index % 10 == 8\n    strategy.close("L")';
+  const res = await app.inject(run({ source: cycle, symbol: COINBASE, timeframe: "1h",
     startTime: new Date(BASE + 2000 * H).toISOString(), endTime: new Date(BASE + 2100 * H).toISOString() }));
-  assert.equal(res.statusCode, 422, res.body);
-  assert.deepEqual(res.json(), { code: "pine_strategy_binance_spot_only", error: STRATEGY_BINANCE_SPOT_ONLY });
-  assert.equal(STRATEGY_BINANCE_SPOT_ONLY, "Strategy tests run on Binance Spot pairs; indicators work on this chart.");
-  assert.deepEqual(fetches, []);
+  assert.equal(res.statusCode, 200, res.body);
+  const body = res.json() as RunBody & { trades?: unknown[]; market: Record<string, any> };
+  assert.equal(body.ok, true, res.body);
+  assert.ok((body.trades ?? []).length > 0, "the strategy traded");
+  assert.equal(body.market.canonicalId, COINBASE);
+  assert.equal(body.market.fee.basis, "venue_default_taker");
+  assert.equal(body.market.fee.appliedPct, 0.6);
+  assert.equal(body.market.tickSize, 0.01);
+  assert.match(body.market.margin, /no leverage/);
+  assert.ok(fetches.every((f) => f.interval === "1h"));
   assert.deepEqual(queries, []);
+  // The old refusal's sentence stays exported for older clients.
+  assert.equal(STRATEGY_BINANCE_SPOT_ONLY, "Strategy tests run on Binance Spot pairs; indicators work on this chart.");
 });
 
 test("an ordinary account is held to the same source-bar ceiling and run size as on Binance", async (t) => {
