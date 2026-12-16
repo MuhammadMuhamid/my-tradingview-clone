@@ -676,8 +676,8 @@ interface StrategySettings {
  *
  *   - bars through `readSpotFeed`: completed bars only (no lookahead), a bar
  *     missing while the market traded refused, closed nights and weekends not
- *     gaps; stocks at the chart's own regular-session RAW prices so trades sit
- *     on the bars drawn (a native backtest uses split-adjusted ones);
+ *     gaps; stocks at split-adjusted regular-session prices like a native
+ *     backtest (review H2: raw prices book a split as a crash);
  *   - the venue's tick (a stock's by price), its default fee unless the
  *     request states one, whole shares/units where the venue trades whole
  *     units, and on OANDA every fill pays half the bid/ask spread;
@@ -735,12 +735,21 @@ async function runStrategyOnCanonical(
   const admitted = admitHistoryRequest(req, reply, sourceBars);
   if (!admitted.ok) return reply;
   try {
-    const read = (tf: Interval) => readSpotFeed(registry, market, {
-      interval: tf, fromMs: warmupFrom, startMs, endMs, equityAdjustment: "raw",
+    /*
+     * Review H2: split-adjusted, as a native backtest reads them. Raw prices
+     * book a 4:1 split as a 75% loss on a position held across it; the
+     * result says the prices before a split differ from the raw chart.
+     * Review H1: on a market that closes the warm-up is WARMUP_BARS bars of
+     * trading time, and a higher timeframe is read from the chart's first
+     * bar, as on a 24/7 market where both start at `warmupFrom`.
+     */
+    const read = (tf: Interval, fromMs = warmupFrom, warmupBars = WARMUP_BARS) => readSpotFeed(registry, market, {
+      interval: tf, fromMs, startMs, endMs, warmupBars,
     });
     let candles: Candle[];
+    let chartSource: Awaited<ReturnType<typeof read>>["source"];
     try {
-      candles = (await read(interval)).candles;
+      ({ candles, source: chartSource } = await read(interval));
     } catch (err) {
       if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
       return marketDataFailure(reply, err);
@@ -754,7 +763,7 @@ async function runStrategyOnCanonical(
       const tf = normaliseTimeframe(raw);
       if (!tf || tf === interval || INTERVAL_MS[tf] <= stepMs) continue;
       try {
-        const rows = (await read(tf)).candles;
+        const rows = (await (market.kind === "crypto" ? read(tf) : read(tf, bars.time[0]!, 0))).candles;
         if (rows.length > 0) htf[raw] = { ...toBars(rows), symbol };
       } catch { /* the run then fails naming the timeframe, as on Binance */ }
     }
@@ -789,8 +798,13 @@ async function runStrategyOnCanonical(
         accountCurrency: market.quoteAsset, sizing: market.sizing, tickSize,
         fee: feeBasis(market.venueId, commissionPct),
         ...(spread ? { spread: spread.summary } : {}),
-        prices: market.kind === "equity" ? "regular session, raw (as the chart draws them)"
+        prices: market.kind === "equity"
+          ? "regular session, split-adjusted: before a split they differ from the raw prices the chart draws"
           : market.kind === "fx" ? "OANDA mid; buys at the ask, sells at the bid" : "venue trades",
+        ...(chartSource.adjustment ? { adjustment: chartSource.adjustment } : {}),
+        ...(chartSource.warmupShortened ? { warmupShortened: chartSource.warmupShortened } : {}),
+        ...(chartSource.noTradeBars ? { noTradeBars: chartSource.noTradeBars } : {}),
+        ...(chartSource.closedDays ? { closedDays: chartSource.closedDays } : {}),
         margin: "none: cash account, long only, no leverage",
       } };
     }

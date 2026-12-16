@@ -234,9 +234,22 @@ export function replayCorporateActions(rawBars: readonly Candle[], actions: read
   if (mode === "raw") return { bars, actionIds: used };
   for (const action of [...actions].filter((item) => actionApplies(mode, item))
       .sort((a, b) => a.exDate.localeCompare(b.exDate) || a.id.localeCompare(b.id))) {
-    if (action.dataQuality !== "complete") continue;
     const prior = bars.filter((bar) => equityCalendarDate(bar.openTime) < action.exDate);
     if (prior.length === 0) continue;
+    if (action.dataQuality !== "complete") {
+      /*
+       * Review H2: skipping it silently would leave a split inside split-adjusted
+       * bars — a 4:1 split read as a 75% crash. A split the provider has not
+       * finished publishing is refused; an incomplete dividend (a ~1% step) is
+       * still left out, as before.
+       */
+      if (action.type === "split") {
+        throw new EquitySemanticError(`${action.providerSymbol} has a split on ${action.exDate} that the provider marks `
+          + "as incomplete, so split-adjusted prices across that date cannot be built. Choose a range that does not "
+          + "include it, or try again once the provider has finished publishing it.");
+      }
+      continue;
+    }
     let priceFactor: number | null = null;
     let volumeFactor = 1;
     if (action.type === "split" && Number.isFinite(action.splitRatio) && action.splitRatio! > 0) {

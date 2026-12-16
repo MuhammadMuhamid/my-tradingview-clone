@@ -131,13 +131,14 @@ test("a stock backtest runs on regular-session bars: nights, weekends, a holiday
   assert.ok(split.inSample.endMs <= split.outOfSample.startMs && split.outOfSample.endMs <= split.holdout.startMs, JSON.stringify(split));
 });
 
-test("a 15m bar missing inside a stock's session is refused; so is a whole missing hour", async (t) => {
+test("one 15m bar missing inside a stock's session is a bar with no trade (review M2); a whole missing hour is refused", async (t) => {
   strategyOnlyDatabase(t);
   const inBucket = Date.parse("2026-01-14T16:00:00Z"); // 11:00 ET
-  await assert.rejects(
-    executeBacktest(row({}), () => {}, { registry: equityRegistry(equityDeps({ missing: (x) => x === inBucket })), nowMs: NOW }),
-    (error: Error) => error instanceof BacktestMarketError && /fewer 15m bars than it spans/.test(error.message)
-      && /does not fill missing bars/.test(error.message));
+  const out = await executeBacktest(row({}), () => {},
+    { registry: equityRegistry(equityDeps({ missing: (x) => x === inBucket })), nowMs: NOW });
+  const feeds = (out.provenance as any).dataSource.feeds;
+  // The 1h and the 4h feed are both built from the same 15m bars, each missing the one.
+  assert.deepEqual(feeds.map((f: any) => f.noTradeBars?.count), [1, 1]);
   forgetRememberedReads();
   // 10:30–11:30 ET gone entirely: no short bucket, a hole while the market was open.
   const from = Date.parse("2026-01-14T15:30:00Z"); const to = Date.parse("2026-01-14T16:30:00Z");
@@ -252,13 +253,13 @@ test("an FX backtest runs across weekends, folds Sunday's short 4h bucket, and c
   assert.ok(p.costs.spread.paid >= spread - 1e-9, "spread paid covers at least every entry's half-spread");
 });
 
-test("an FX bar missing while OANDA was open is refused; a whole holiday is recorded, not refused", async (t) => {
+test("two FX bars missing while OANDA was open are refused (one is a no-trade bar, review M2); a whole holiday is recorded, not refused", async (t) => {
   strategyOnlyDatabase(t);
   const wed = Date.parse("2026-01-14T15:00:00Z");
   await assert.rejects(
-    executeBacktest(row({ symbol: EURUSD }), () => {}, { registry: fxRegistry(fxHttp({ missing: (x) => x === wed })), nowMs: NOW }),
+    executeBacktest(row({ symbol: EURUSD }), () => {}, { registry: fxRegistry(fxHttp({ missing: (x) => x === wed || x === wed + H })), nowMs: NOW }),
     (error: Error) => error instanceof BacktestMarketError
-      && /no bar from 2026-01-14T15:00 UTC to 2026-01-14T16:00 UTC, and the market was open then \(OANDA FX trades/.test(error.message));
+      && /no bar from 2026-01-14T15:00 UTC to 2026-01-14T17:00 UTC, and the market was open then \(OANDA FX trades/.test(error.message));
   forgetRememberedReads();
   // New Year's Day: nothing from 31 Dec 17:05 to 1 Jan 17:00 New York.
   const from = Date.parse("2025-12-31T22:00:00Z"); const to = Date.parse("2026-01-01T22:00:00Z");

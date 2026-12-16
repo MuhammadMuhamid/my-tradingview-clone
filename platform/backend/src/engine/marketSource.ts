@@ -42,6 +42,7 @@ import {
 import { completedAtOrBefore } from "../pine/horizon";
 import { foldBars } from "../data/resolution";
 import type { BidAskBar, EquityAdjustmentMode, MarketCalendarDay } from "../market/provider";
+import { EquitySemanticError } from "../market/usEquities";
 import type { SessionModel } from "../market/model";
 
 /** A refusal a reader can act on. `statusCode` is what a route answers with it. */
@@ -308,6 +309,8 @@ export interface SpotFeedSource {
   adjustment?: EquityAdjustmentMode;
   /** FX: whole trading days with no bar, taken as days OANDA did not trade. */
   closedDays?: { fromMs: number; toMs: number; reason: string }[];
+  /** Stocks and FX (review M2): source bars missing while the market was open, in short gaps taken as no trade. */
+  noTradeBars?: { count: number; note: string };
 }
 
 /**
@@ -461,6 +464,12 @@ export interface SpotFeedInput {
   warmupFloorMs?: number;
   /** U.S. equities: the price adjustment; `EQUITY_BACKTEST_ADJUSTMENT` unless a caller states another. */
   equityAdjustment?: EquityAdjustmentMode;
+  /**
+   * Stocks and FX (review H1): how many bars of warm-up must precede the
+   * start. Defaults to (startMs − fromMs) ÷ the interval, which is what every
+   * strategy's `warmupMs` and Pine's warm-up are on a 24/7 market.
+   */
+  warmupBars?: number;
 }
 
 /**
@@ -622,33 +631,96 @@ export function regularSessionDuring(fromMs: number, toMs: number, days: readonl
   return days.some((day) => Date.parse(day.open) < toMs && Date.parse(day.close) > fromMs);
 }
 
+/** One minute and one day, in ms. */
+const MIN_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+/**
+ * Review M2: the longest run of missing source bars inside trading hours that
+ * is taken as bars with NO TRADE rather than lost data: 15 minutes of 1m or 5m
+ * bars, one bar at 15m and longer. Alpaca publishes a bar only when a trade
+ * prints on IEX (a few percent of U.S. volume), and OANDA omits a candle with
+ * no tick, so a quiet minute or a short halt has no bar. Such a bar is left
+ * out — the bars either side are packed together, as a chart draws a market
+ * that did not trade — never invented; the count is on the result. A longer
+ * hole is refused.
+ */
+export function shortHoleBars(sourceMs: number): number {
+  return sourceMs <= 5 * MIN_MS ? Math.floor((15 * MIN_MS) / sourceMs) : 1;
+}
+
+/** Source bars of `stepMs` in [fromMs, toMs) during which the market was open, counted up to `cap`. */
+function openSlots(fromMs: number, toMs: number, stepMs: number,
+  openBetween: (fromMs: number, toMs: number) => boolean, cap: number): number {
+  let count = 0;
+  for (let t = fromMs; t < toMs && count < cap; t += stepMs) if (openBetween(t, Math.min(t + stepMs, toMs))) count += 1;
+  return count;
+}
+
+/** Minutes of [fromMs, toMs) the market was open. */
+function openMinutes(fromMs: number, toMs: number, open: OpenAt): number {
+  let minutes = 0;
+  for (let t = fromMs; t < toMs; t += MIN_MS) if (open(t)) minutes += 1;
+  return minutes;
+}
+
+const NY_MONTH_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "2-digit", day: "2-digit" });
+/** Whether [fromMs, toMs) includes any instant of 25 December or 1 January, New York date. */
+export function coversFxHoliday(fromMs: number, toMs: number): boolean {
+  const holiday = (ms: number) => { const day = NY_MONTH_DAY.format(new Date(ms)); return day === "12/25" || day === "01/01"; };
+  for (let t = fromMs; t < toMs; t += 3_600_000) if (holiday(t)) return true;
+  return toMs > fromMs && holiday(toMs - 1);
+}
+
+/** How a series' holes are judged (see `assertNoSessionGaps`). */
+export interface SessionHoleRules {
+  /** Whether the market was open at any instant of [fromMs, toMs). */
+  openBetween: (fromMs: number, toMs: number) => boolean;
+  /** The length of one bar of the series: a hole is counted in these. */
+  sourceMs: number;
+  /**
+   * FX only: OANDA's weekly hours. FX has no holiday calendar here, so a hole
+   * holding at least `FX_CLOSED_DAY_MS` of OPEN market time (closed weekend
+   * hours do not count) and covering 25 December or 1 January, New York date,
+   * is taken as a day OANDA did not trade. Any other long hole is refused.
+   */
+  fxOpen?: OpenAt;
+}
+
 /**
  * Refuse a series with a bar missing while the market was open. Only the time
  * between two present bars is judged: a closed night, weekend or holiday is
  * not a gap, and the engine packs the bars either side together as every
- * charting tool does for a market that closes. A missing bar during trading
- * hours would pack time the market actually traded, so it is refused.
+ * charting tool does for a market that closes. A run of at most
+ * `shortHoleBars` missing bars is a stretch with no trade, counted and packed
+ * the same way (review M2). A longer hole while the market was open would
+ * pack time the market actually traded, so it is refused.
  */
-export function assertNoSessionGaps(candles: readonly Candle[], label: string,
-  openBetween: (fromMs: number, toMs: number) => boolean, hours: string,
-  /**
-   * FX has no holiday calendar here: a hole at least this long is taken as a
-   * day the market did not trade (Christmas, New Year), returned so the result
-   * says so. A shorter hole while the market was open is refused.
-   */
-  closedDayMs = Infinity): { fromMs: number; toMs: number }[] {
-  const closures: { fromMs: number; toMs: number }[] = [];
+export function assertNoSessionGaps(candles: readonly Candle[], label: string, rules: SessionHoleRules, hours: string):
+  { closures: { fromMs: number; toMs: number; openMs: number }[]; noTradeBars: number } {
+  const closures: { fromMs: number; toMs: number; openMs: number }[] = [];
+  const limit = shortHoleBars(rules.sourceMs);
+  let noTradeBars = 0;
   for (let k = 1; k < candles.length; k++) {
     const holeFrom = candles[k - 1]!.closeTime + 1;
     const holeTo = candles[k]!.openTime;
-    if (holeTo > holeFrom && openBetween(holeFrom, holeTo)) {
-      if (holeTo - holeFrom >= closedDayMs) { closures.push({ fromMs: holeFrom, toMs: holeTo }); continue; }
-      throw new BacktestMarketError(`${label}: there is no bar from ${new Date(holeFrom).toISOString().slice(0, 16)} UTC `
-        + `to ${new Date(holeTo).toISOString().slice(0, 16)} UTC, and the market was open then (${hours}). `
-        + "The engine does not fill missing bars. Choose another timeframe or date range.");
+    if (!(holeTo > holeFrom) || !rules.openBetween(holeFrom, holeTo)) continue;
+    const missing = openSlots(holeFrom, holeTo, rules.sourceMs, rules.openBetween, limit + 1);
+    if (missing <= limit) { noTradeBars += missing; continue; }
+    if (rules.fxOpen) {
+      const openMs = openMinutes(holeFrom, holeTo, rules.fxOpen) * MIN_MS;
+      if (openMs >= FX_CLOSED_DAY_MS && coversFxHoliday(holeFrom, holeTo)) {
+        closures.push({ fromMs: holeFrom, toMs: holeTo, openMs });
+        continue;
+      }
     }
+    throw new BacktestMarketError(`${label}: there is no bar from ${new Date(holeFrom).toISOString().slice(0, 16)} UTC `
+      + `to ${new Date(holeTo).toISOString().slice(0, 16)} UTC, and the market was open then (${hours}). `
+      + `A gap of up to ${limit} bar${limit === 1 ? "" : "s"} is taken as a stretch with no trade; this one is longer`
+      + `${rules.fxOpen ? ", and a whole day without bars is taken as closed only on 25 December or 1 January" : ""}. `
+      + "The engine does not fill missing bars. Choose another timeframe or date range.");
   }
-  return closures;
+  return { closures, noTradeBars };
 }
 
 /** The U.S. equity tick for a run: $0.0001 if the price went below $1, else $0.01 (Reg NMS Rule 612). */
@@ -660,50 +732,91 @@ export function usEquityTick(candles: readonly { low: number }[]): number {
  * Reads a search repeats for every combination, kept briefly: an Alpaca stock
  * read (bars, calendar and splits) or an OANDA spread read is the same for
  * each setting of one search. Only windows that have fully closed are kept.
+ * Review L4: capped by the bars held as well as by entries, so a few
+ * multi-year 1m reads cannot hold the worker's memory.
  */
 const READ_TTL_MS = 10 * 60_000;
 const READ_MAX = 24;
-const reads = new Map<string, { at: number; value: Promise<unknown> }>();
-function remembered<T>(key: string, load: () => Promise<T>): Promise<T> {
+export const READ_MAX_BARS = 1_500_000;
+let readMaxBars = READ_MAX_BARS;
+const reads = new Map<string, { at: number; value: Promise<unknown>; bars: number }>();
+function remembered<T>(key: string, load: () => Promise<T>, weigh: (value: T) => number = () => 0): Promise<T> {
   const hit = reads.get(key);
   if (hit && Date.now() - hit.at < READ_TTL_MS) return hit.value as Promise<T>;
   const value = load();
-  reads.set(key, { at: Date.now(), value });
-  value.catch(() => { if (reads.get(key)?.value === value) reads.delete(key); });
-  while (reads.size > READ_MAX) reads.delete(reads.keys().next().value!);
+  const entry = { at: Date.now(), value: value as Promise<unknown>, bars: 0 };
+  reads.set(key, entry);
+  value.then((resolved) => {
+    if (reads.get(key) !== entry) return;
+    entry.bars = weigh(resolved);
+    trimRemembered();
+  }, () => { if (reads.get(key) === entry) reads.delete(key); });
+  trimRemembered();
   return value;
+}
+function trimRemembered(): void {
+  let bars = 0;
+  for (const entry of reads.values()) bars += entry.bars;
+  while (reads.size > READ_MAX || (bars > readMaxBars && reads.size > 1)) {
+    const oldest = reads.keys().next().value!;
+    bars -= reads.get(oldest)!.bars;
+    reads.delete(oldest);
+  }
 }
 
 /** Test hook: forget remembered reads. */
 export function forgetRememberedReads(): void { reads.clear(); }
+/** Test hook: cap the bars remembered (returns the previous cap). */
+export function limitRememberedReads(maxBars: number): number {
+  const previous = readMaxBars;
+  readMaxBars = maxBars;
+  return previous;
+}
+/** Test hook: how many reads, and bars, are remembered. */
+export function rememberedReadsSize(): { entries: number; bars: number } {
+  let bars = 0;
+  for (const entry of reads.values()) bars += entry.bars;
+  return { entries: reads.size, bars };
+}
 
 const OANDA_HOURS = "OANDA FX trades Sunday 17:05 to Friday 16:59 New York time";
-/** A hole this long in OANDA's week is a day it did not trade (see `assertNoSessionGaps`). */
+/** Open-market time a hole in OANDA's week must hold to be a day it did not trade (see `SessionHoleRules`). */
 export const FX_CLOSED_DAY_MS = 20 * 3_600_000;
 const US_HOURS = "regular U.S. trading hours on the exchange calendar";
 
 /**
- * A U.S. stock/ETF or OANDA FX feed: closed bars of `interval` over
- * [fromMs, endMs], read through `readCanonicalBars` like the chart.
- *
- *   - Stocks: regular session only (09:30–16:00 New York, the provider's
- *     calendar for holidays and early closes), split-adjusted, IEX feed, up to
- *     the end of Alpaca's 15-minute historical embargo. A bucket missing a
- *     15-minute source bar inside the session is refused.
- *   - FX: OANDA mid bars. Buckets are built on the UTC grid as the chart's;
- *     a bucket the session leaves short (Sunday's open, Friday's close) is a
- *     real bar of the hours that traded. Every source bar missing while the
- *     market was open is refused.
- *   - Both: only bars that had closed by min(endMs, now) — no forming bar.
+ * Review H1: how far before the start a session market's warm-up read begins
+ * for `bars` bars of `intervalMs`. Stocks trade 6.5 of 24 hours on 5 of 7
+ * days (intraday bars need ~5.2× their length in calendar time; daily bars
+ * 1.5×), OANDA FX 5 of 7 days (1.45×), plus a long weekend of slack. If the
+ * read still holds too few bars it is widened again (`readSessionFeed`).
  */
-async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotMarket,
-  input: SpotFeedInput): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
+export function sessionWarmupSpanMs(kind: "equity" | "fx", intervalMs: number, bars: number): number {
+  const factor = kind === "equity" ? (intervalMs >= DAY_MS ? 1.5 : 5.2) : 1.45;
+  return Math.ceil(bars * intervalMs * factor) + (kind === "equity" ? 5 : 4) * DAY_MS;
+}
+/** Times a short warm-up read is doubled before the run records the warm-up as shortened. */
+const WARMUP_WIDENINGS = 3;
+
+/** One read of a session market's bars over [fromMs, horizon], not yet judged. */
+interface SessionWindow {
+  /** Closed bars of the run's interval. */
+  bars: (Candle & { complete?: boolean })[];
+  /** The closed provider bars `bars` were built from (the same rows when not folded). */
+  source: Candle[];
+  native: Interval; sourceMs: number; folded: boolean;
+  rules: SessionHoleRules; hours: string;
+  provenance: Pick<SpotFeedSource, "session" | "adjustment">;
+}
+
+async function readSessionWindow(registry: ProviderRegistry, market: ResolvedSpotMarket, input: SpotFeedInput,
+  requestedFromMs: number): Promise<SessionWindow> {
   const { interval, endMs, signal } = input;
   const nowMs = input.nowMs ?? Date.now();
   const { provider, plan } = spotFeedPlan(registry, market, interval);
   const label = `${market.venueLabel} ${market.providerSymbol} ${interval}`;
   const mapping = { providerId: market.providerId, providerSymbol: market.providerSymbol, instrument: market.instrument };
-  const fromMs = Math.floor(input.fromMs / plan.ms) * plan.ms;
+  const fromMs = Math.floor(requestedFromMs / plan.ms) * plan.ms;
 
   if (market.kind === "equity") {
     const equity = market.instrument.equity!;
@@ -711,71 +824,149 @@ async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotM
     const horizon = Math.min(endMs, nowMs - equity.marketData.historicalEmbargoSeconds * 1000);
     const { sessionFold, source: native } = canonicalCandleSource(provider, market.instrument, plan, "regular");
     const key = `equity|${market.canonicalId}|${interval}|${fromMs}|${horizon}|${adjustment}`;
-    const read = await remembered(key, () => readCanonicalBars(registry, {
-      canonicalId: market.canonicalId, mapping, plan, sessionFold, source: native, startMs: fromMs,
-      requestedStartMs: fromMs, endMs: horizon, signal,
-      equity: { adjustment, session: "regular", feed: equity.marketData.defaultFeed },
-    }));
-    const days = read.dataset?.sessionDays ?? [];
-    const closed = completedAtOrBefore(read.rows, horizon) as (Candle & { complete?: boolean })[];
-    const short = closed.find((row) => row.complete === false);
-    if (short) {
-      throw new BacktestMarketError(`${label}: the bar at ${new Date(short.openTime).toISOString().slice(0, 16)} UTC `
-        + `would be built from fewer ${native} bars than it spans, because ${market.providerLabel} published no bar for part of `
-        + "a trading session. The engine does not fill missing bars. Choose another timeframe or date range.");
-    }
-    if (closed.length > 1 && days.length === 0) {
+    const read = await remembered(key, async () => {
+      let out;
+      try {
+        out = await readCanonicalBars(registry, {
+          canonicalId: market.canonicalId, mapping, plan, sessionFold, source: native, startMs: fromMs,
+          requestedStartMs: fromMs, endMs: horizon, signal,
+          equity: { adjustment, session: "regular", feed: equity.marketData.defaultFeed },
+        });
+      } catch (error) {
+        // An adjustment that cannot be built (a split the provider marks incomplete) is a refusal, in its words.
+        if (error instanceof EquitySemanticError) throw new BacktestMarketError(`${label}: ${error.message}`);
+        throw error;
+      }
+      // Folded: the 15m bars each bucket was built from, kept once (review L4: not the whole dataset twice).
+      const source = sessionFold ? [...(out.dataset?.bars ?? [])].sort((a, b) => a.openTime - b.openTime) : out.rows;
+      return { rows: out.rows, source, days: out.dataset?.sessionDays ?? [] };
+    }, (value) => value.rows.length + (value.source === value.rows ? 0 : value.source.length));
+    const bars = completedAtOrBefore(read.rows, horizon) as (Candle & { complete?: boolean })[];
+    if (bars.length > 1 && read.days.length === 0) {
       throw new BacktestMarketError(`${label}: the exchange calendar for these dates could not be read, so closed `
         + "days cannot be told from missing bars. Try again.");
     }
-    assertNoSessionGaps(closed, label, (a, b) => regularSessionDuring(a, b, days), US_HOURS);
+    const days = read.days;
     return {
-      candles: closed.map((row) => ({ symbol: market.canonicalId, interval, openTime: row.openTime, closeTime: row.closeTime,
-        open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume })),
-      source: { interval, native, folded: sessionFold || !plan.native, session: "regular", adjustment },
+      bars, source: sessionFold ? completedAtOrBefore(read.source, horizon) as Candle[] : bars,
+      native, sourceMs: INTERVAL_MS[native], folded: sessionFold || !plan.native,
+      rules: { openBetween: (a, b) => regularSessionDuring(a, b, days), sourceMs: INTERVAL_MS[native] },
+      hours: US_HOURS, provenance: { session: "regular", adjustment },
     };
   }
 
-  // FX: the native bars, checked against the weekly session, then folded.
+  // FX: OANDA's native bars, judged against the weekly session, then folded.
   const native = plan.source;
   const nativePlan = providerResolutionPlan(native, provider.candles.resolutions)!;
   const horizon = Math.min(endMs, nowMs);
-  const nativeRows = completedAtOrBefore(await readCanonicalInChunks(registry, {
+  const source = completedAtOrBefore(await readCanonicalInChunks(registry, {
     canonicalId: market.canonicalId, mapping, plan: nativePlan, sessionFold: false, source: native,
     startMs: fromMs, requestedStartMs: fromMs, endMs: horizon, signal,
   }), horizon) as Candle[];
   const open = weeklySessionOpen(market.instrument.sessions);
-  const openBetween = (a: number, b: number) => openDuring(a, b, open);
-  const closures = assertNoSessionGaps(nativeRows, `${market.venueLabel} ${market.providerSymbol} ${native}`, openBetween,
-    OANDA_HOURS, FX_CLOSED_DAY_MS);
-  let candles: Candle[] = nativeRows;
-  if (!plan.native) {
-    const sourceMs = INTERVAL_MS[native];
-    const buckets = completedAtOrBefore(foldBars(nativeRows, plan) as Candle[], horizon);
-    // Inside the series every hole was just checked; a bucket's own edges are checked here.
-    for (const bucket of buckets) {
-      const inside = nativeRows.filter((row) => row.openTime >= bucket.openTime && row.openTime <= bucket.closeTime);
-      const first = inside[0]; const last = inside.at(-1);
-      if (!first || !last) continue;
-      // A bucket edge inside a day OANDA did not trade (`closures`) is closed time too.
-      const missing = (a: number, b: number) => openBetween(a, b)
-        && !closures.some((c) => c.fromMs <= a && b <= c.toMs);
-      const leading = missing(bucket.openTime, first.openTime);
-      const trailing = missing(last.openTime + sourceMs, bucket.closeTime + 1);
-      if (leading || trailing) {
-        throw new BacktestMarketError(`${label}: the bar at ${new Date(bucket.openTime).toISOString().slice(0, 16)} UTC `
-          + `would be built from fewer ${native} bars than traded, because ${market.providerLabel} published no bar for part of it `
-          + `while the market was open (${OANDA_HOURS}). The engine does not fill missing bars. Choose another timeframe or date range.`);
-      }
-    }
-    candles = buckets;
-  }
   return {
-    candles: candles.map((row) => ({ symbol: market.canonicalId, interval, openTime: row.openTime, closeTime: row.closeTime,
+    bars: plan.native ? source : completedAtOrBefore(foldBars(source, plan) as Candle[], horizon),
+    source, native, sourceMs: INTERVAL_MS[native], folded: !plan.native,
+    rules: { openBetween: (a, b) => openDuring(a, b, open), sourceMs: INTERVAL_MS[native], fxOpen: open },
+    hours: OANDA_HOURS, provenance: { session: "oanda_fx_week" },
+  };
+}
+
+/**
+ * A U.S. stock/ETF or OANDA FX feed: closed bars of `interval` from the
+ * warm-up through min(endMs, now), read through `readCanonicalBars` like the
+ * chart.
+ *
+ *   - Warm-up (review H1): the strategy's warm-up is a number of BARS. A
+ *     market that closes has far fewer bars than calendar time suggests (a
+ *     Tuesday after a long weekend has no 15m bar for three days), so the read
+ *     reaches back in trading time until that many bars precede the start,
+ *     and keeps exactly that many. When the provider's history runs out first
+ *     the run says so (`warmupShortened`).
+ *   - Stocks: regular session only (09:30–16:00 New York, the provider's
+ *     calendar for holidays and early closes), split-adjusted unless a caller
+ *     states another adjustment, IEX feed, up to the end of Alpaca's 15-minute
+ *     historical embargo. 1h and 4h bars are built from 15m bars anchored at
+ *     the 09:30 open.
+ *   - FX: OANDA mid bars. Buckets are built on the UTC grid as the chart's;
+ *     a bucket the session leaves short (Sunday's open, Friday's close) is a
+ *     real bar of the hours that traded.
+ *   - Both: a source bar missing while the market was open is judged by
+ *     `assertNoSessionGaps` (a short stretch with no trade is counted and
+ *     packed, a longer hole refused), including at the edges of the first and
+ *     last folded bar. Only bars that had closed by min(endMs, now).
+ */
+async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotMarket,
+  input: SpotFeedInput): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
+  const { interval, startMs } = input;
+  const kind = market.kind as "equity" | "fx";
+  const intervalMs = INTERVAL_MS[interval];
+  const wanted = Math.max(0, Math.ceil(input.warmupBars ?? (startMs - input.fromMs) / intervalMs));
+  const before = (window: SessionWindow) => window.bars.filter((bar) => bar.openTime < startMs).length;
+
+  let span = wanted > 0 ? sessionWarmupSpanMs(kind, intervalMs, wanted) : 0;
+  let window = await readSessionWindow(registry, market, input, wanted > 0 ? Math.min(input.fromMs, startMs - span) : input.fromMs);
+  let loaded = before(window);
+  for (let widening = 0; loaded < wanted && widening < WARMUP_WIDENINGS; widening += 1) {
+    span *= 2;
+    const wider = await readSessionWindow(registry, market, input, Math.min(input.fromMs, startMs - span));
+    const more = before(wider);
+    const exhausted = more <= loaded;
+    window = wider; loaded = more;
+    if (exhausted) break; // nothing older: the provider's history for this market begins here
+  }
+
+  // Exactly `wanted` bars before the start, then everything from the start on.
+  const earlier = window.bars.filter((bar) => bar.openTime < startMs);
+  const cut = loaded > wanted ? earlier[loaded - wanted]!.openTime : window.bars[0]?.openTime ?? startMs;
+  const bars = window.bars.filter((bar) => bar.openTime >= cut);
+  const lastClose = bars.at(-1)?.closeTime ?? cut;
+  const source = window.folded ? window.source.filter((row) => row.openTime >= cut && row.openTime <= lastClose) : bars;
+
+  const sourceLabel = `${market.venueLabel} ${market.providerSymbol} ${window.native}`;
+  const { closures, noTradeBars: inside } = assertNoSessionGaps(source, sourceLabel, window.rules, window.hours);
+  let noTradeBars = inside;
+  if (window.folded && bars.length > 0 && source.length > 0) {
+    // Inside the series every hole was just judged; what is left is the first bar's
+    // leading edge and the last bar's trailing edge (a single pass, review M3).
+    const limit = shortHoleBars(window.sourceMs);
+    const missing = (a: number, b: number) => openSlots(a, b, window.sourceMs, (x, y) => window.rules.openBetween(x, y)
+      && !closures.some((c) => c.fromMs <= x && y <= c.toMs), limit + 1);
+    for (const [bucket, from, to] of [
+      [bars[0]!, bars[0]!.openTime, source[0]!.openTime],
+      [bars.at(-1)!, source.at(-1)!.openTime + window.sourceMs, bars.at(-1)!.closeTime + 1],
+    ] as const) {
+      const count = to > from ? missing(from, to) : 0;
+      if (count > limit) {
+        throw new BacktestMarketError(`${market.venueLabel} ${market.providerSymbol} ${interval}: the bar at `
+          + `${new Date(bucket.openTime).toISOString().slice(0, 16)} UTC would be built from fewer ${window.native} bars `
+          + `than traded, because ${market.providerLabel} published no bar for part of it while the market was open `
+          + `(${window.hours}). The engine does not fill missing bars. Choose another timeframe or date range.`);
+      }
+      noTradeBars += count;
+      if (bars.length === 1) break;
+    }
+  }
+
+  const warmupShortened: SpotFeedSource["warmupShortened"] = loaded < wanted ? {
+    requestedFromMs: input.fromMs, loadedFromMs: bars[0]?.openTime ?? startMs,
+    reason: `${market.providerLabel} has only ${loaded} ${interval} bar${loaded === 1 ? "" : "s"} of ${market.providerSymbol} `
+      + `before this run's start, and the strategy asks for ${wanted} to warm its indicators up, so the first signals `
+      + "may differ from a run with longer history.",
+  } : undefined;
+  const limit = shortHoleBars(window.sourceMs);
+  return {
+    candles: bars.map((row) => ({ symbol: market.canonicalId, interval, openTime: row.openTime, closeTime: row.closeTime,
       open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume })),
-    source: { interval, native, folded: !plan.native, session: "oanda_fx_week",
-      ...(closures.length > 0 ? { closedDays: closures.map((c) => ({ ...c,
-        reason: `No ${native} bar for ${Math.round((c.toMs - c.fromMs) / 3_600_000)} hours of the trading week: taken as a day OANDA did not trade (a holiday).` })) } : {}) },
+    source: { interval, native: window.native, folded: window.folded, ...window.provenance,
+      ...(warmupShortened ? { warmupShortened } : {}),
+      ...(noTradeBars > 0 ? { noTradeBars: { count: noTradeBars,
+        note: `${noTradeBars} ${window.native} bar${noTradeBars === 1 ? "" : "s"} missing while the market was open, `
+          + `each in a gap of at most ${limit} bar${limit === 1 ? "" : "s"}: taken as no trade (${market.providerLabel} `
+          + "publishes a bar only when there is a trade or a tick) and left out, as a chart does. No bar was invented." } } : {}),
+      ...(closures.length > 0 ? { closedDays: closures.map((c) => ({ fromMs: c.fromMs, toMs: c.toMs,
+        reason: `No ${window.native} bar for ${Math.round(c.openMs / 3_600_000)} hours of OANDA's trading week over `
+          + "25 December or 1 January: taken as a day OANDA did not trade (a holiday)." })) } : {}) },
   };
 }
 
@@ -810,7 +1001,7 @@ export async function readHalfSpreads(registry: ProviderRegistry, market: Resolv
   const rows = await remembered(key, () => registry.call(provider.id, (adapter) => {
     if (!adapter.candles.bidAsk) throw new BacktestMarketError(`${provider.label} cannot serve bid and ask prices here.`);
     return adapter.candles.bidAsk(market.providerSymbol, native, fromMs, horizon, input.signal);
-  })) as BidAskBar[];
+  }), (value) => (value as unknown[]).length) as BidAskBar[];
   const valid = rows.filter((row) => row.openTime + sourceMs - 1 <= horizon
     && Number.isFinite(row.bidOpen) && Number.isFinite(row.askOpen) && row.askOpen >= row.bidOpen && row.bidOpen > 0)
     .sort((a, b) => a.openTime - b.openTime);
