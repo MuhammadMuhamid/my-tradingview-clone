@@ -602,3 +602,46 @@ test("UX-02 an earlier query's rows are narrowed to the new query while it is an
   await advance(50);
   assert.equal(dialog.querySelector("[data-search-progress]"), null);
 });
+
+/*
+ * SEARCH-01 (UX-02 HIGH): on a crypto chart, typing AAPL listed only crypto
+ * tokens, because the Crypto chip the dialog opened on was sent as a hard
+ * `assetClass=crypto`. A different symbol typed into the box searches every
+ * class unless the reader clicked a chip themselves.
+ */
+const typeInto = async (dialog: HTMLElement, value: string): Promise<void> => {
+  const box = dialog.querySelector<HTMLInputElement>("input")!;
+  fireEvent.change(box, { target: { value } });
+  await advance(220);
+  await settle();
+};
+
+test("SEARCH-01 typing another symbol on a crypto chart searches every class and lists the stock", async () => {
+  const { dialog } = await openDialog();
+  assert.equal(chip(dialog, "Crypto").getAttribute("aria-pressed"), "true", "precondition: opens on Crypto");
+  await typeInto(dialog, "AAPL");
+  const last = asked.at(-1)!;
+  assert.equal(last.searchParams.get("q"), "AAPL");
+  assert.equal(last.searchParams.get("assetClass"), null, "the guessed Crypto chip still filtered the search");
+  assert.equal(chip(dialog, "All").getAttribute("aria-pressed"), "true");
+  const text = rowsOf(dialog).map((row) => row.textContent ?? "").join(" | ");
+  assert.match(text, /AAPL[^|]*stock[^|]*Nasdaq/, `the NASDAQ AAPL stock is not listed: ${text}`);
+});
+
+test("SEARCH-01 a chip the reader clicked is respected while they type", async () => {
+  const { dialog } = await openDialog();
+  fireEvent.click(chip(dialog, "Crypto"));
+  await advance(220);
+  await typeInto(dialog, "AAPL");
+  assert.equal(asked.at(-1)!.searchParams.get("assetClass"), "crypto", "an explicit chip was overridden");
+  assert.equal(chip(dialog, "Crypto").getAttribute("aria-pressed"), "true");
+});
+
+test("SEARCH-01 a letter typed on the chart opens the dialog on All", async () => {
+  const view = render(<SymbolSearch open current={CURRENT} seed="A" onClose={() => {}} onSelect={() => {}} />);
+  await settle();
+  await advance(220);
+  const dialog = view.baseElement.querySelector<HTMLElement>('[role="dialog"][aria-label="Symbol search"]')!;
+  assert.equal(chip(dialog, "All").getAttribute("aria-pressed"), "true");
+  assert.equal(asked.at(-1)!.searchParams.get("assetClass"), null);
+});
