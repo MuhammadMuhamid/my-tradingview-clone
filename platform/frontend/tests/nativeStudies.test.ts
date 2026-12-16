@@ -645,6 +645,8 @@ test("a path-dependent study is computed over the whole series, not a window", (
     // TA-07: Williams A/D is a running total from bar 0; the Ehlers band-pass
     // is a resonant filter whose start rings for hundreds of bars.
     "williams_ad", "bandpass",
+    // TA-07: Gann HiLo holds its line until the next breakout, like a stop.
+    "gann_hilo",
   ].sort());
   for (const def of unbounded) {
     assert.equal(computeWindow(series, def.warmup(defaultParams(def)),

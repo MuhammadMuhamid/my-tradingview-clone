@@ -1832,5 +1832,77 @@
     "category": "cycles",
     "overlay": false,
     "description": "Keeps only the cycle near the chosen period, so its swings show that cycle's turns."
+  },
+  {
+    "id": "laguerre_rsi",
+    "name": "Laguerre RSI",
+    "aliases": [
+      "LRSI",
+      "Laguerre",
+      "Ehlers Laguerre RSI"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Ehlers' fast RSI built from a four-stage Laguerre filter; gamma sets smoothness instead of a length."
+  },
+  {
+    "id": "brar",
+    "name": "BRAR",
+    "aliases": [
+      "BR AR",
+      "AR BR",
+      "popularity willingness",
+      "emotion indicator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Two sentiment ratios: AR compares highs and lows with the open, BR with the previous close; 100 is neutral."
+  },
+  {
+    "id": "ebsw",
+    "name": "Even Better Sinewave",
+    "aliases": [
+      "EBSW",
+      "Ehlers even better sinewave",
+      "even better sine wave"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' filtered, normalised wave: near ±1 while trending, swinging between them in a cycle."
+  },
+  {
+    "id": "ibs",
+    "name": "Internal Bar Strength",
+    "aliases": [
+      "IBS",
+      "bar strength"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Where each bar closed within its own range: 0 at the low, 1 at the high."
+  },
+  {
+    "id": "gann_hilo",
+    "name": "Gann HiLo Activator",
+    "aliases": [
+      "HiLo",
+      "Gann HiLo",
+      "HiLo activator",
+      "Gann high low"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "A trailing line under price (average of lows) in an uptrend and over it (average of highs) in a downtrend."
+  },
+  {
+    "id": "pgo",
+    "name": "Pretty Good Oscillator",
+    "aliases": [
+      "PGO",
+      "pretty good"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Distance of the close from its average, in ATRs; beyond ±3 is Johnson's breakout signal."
   }
 ]

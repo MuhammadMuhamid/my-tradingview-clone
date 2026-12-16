@@ -19,7 +19,8 @@ import {
   HT_LONG, HT_SHORT, accelerationBands, acceleratorOscillator, bandPassFilter, butterworthFilter,
   centerOfGravity, chaikinVolatility, derivativeOscillator, gaussianFilter, marketFacilitationIndex,
   meanDeviation, percentileNearestRank, rogersSatchell, rollingKurtosis, rollingSharpe, rollingSkew,
-  rollingSortino, williamsAccumDist,
+  rollingSortino, williamsAccumDist, brar, evenBetterSinewave, gannHiLo, internalBarStrength, laguerreRsi,
+  prettyGoodOscillator,
   efficiencyRatio, forecastOscillator, frama, hilbertTransform, intradayMomentumIndex, kdj, macdV,
   mesaAdaptiveMa, premierStochastic, psychologicalLine, qstick, schaffTrendCycle, squeezeMomentum,
   superSmoother, t3, trima, verticalHorizontalFilter, vidya, waveTrend, zlema,
@@ -821,6 +822,123 @@ export const bandPassStudy: NativeStudyDef = {
   }),
 };
 
+// ── batch 4: pandas-ta-classic references (and IBS) ─────────────────────────
+
+export const laguerreRsiStudy: NativeStudyDef = {
+  id: "laguerre_rsi",
+  name: "Laguerre RSI",
+  aliases: ["LRSI", "Laguerre", "Ehlers Laguerre RSI"],
+  category: "momentum",
+  overlay: false,
+  description: "Ehlers' fast RSI built from a four-stage Laguerre filter; gamma sets smoothness instead of a length.",
+  inputs: [dec("gamma", "Gamma", 0.5, 0.05, 0.95, 0.05), sourceInput],
+  plots: [{ id: "lrsi", title: "LRSI", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 80), level("lower", 20)],
+  precision: 2,
+  // The filter forgets its seed by a factor of gamma per bar.
+  warmup: (p) => Math.ceil(21 / -Math.log(Math.min(0.95, Math.max(0.05, num(p, "gamma", 0.5))))) + 10,
+  compute: ({ candles, params, sources }) =>
+    ({ plots: { lrsi: laguerreRsi(src(candles, params, sources), num(params, "gamma", 0.5)) } }),
+};
+
+export const brarStudy: NativeStudyDef = {
+  id: "brar",
+  name: "BRAR",
+  aliases: ["BR AR", "AR BR", "popularity willingness", "emotion indicator"],
+  category: "momentum",
+  overlay: false,
+  description: "Two sentiment ratios: AR compares highs and lows with the open, BR with the previous close; 100 is neutral.",
+  inputs: [int("length", "Length", 26)],
+  plots: [
+    { id: "ar", title: "AR", style: "line", color: AMBER, width: 2 },
+    { id: "br", title: "BR", style: "line", color: ACCENT, width: 2 },
+  ],
+  levels: [level("neutral", 100)],
+  precision: 2,
+  warmup: (p) => num(p, "length", 26) + 2,
+  compute: ({ candles, params }) => {
+    const { open, high, low, close } = ohlcv(candles);
+    const r = brar(open, high, low, close, num(params, "length", 26));
+    return { plots: { ar: r.ar, br: r.br } };
+  },
+};
+
+export const ebswStudy: NativeStudyDef = {
+  id: "ebsw",
+  name: "Even Better Sinewave",
+  aliases: ["EBSW", "Ehlers even better sinewave", "even better sine wave"],
+  category: "cycles",
+  overlay: false,
+  description: "Ehlers' filtered, normalised wave: near ±1 while trending, swinging between them in a cycle.",
+  inputs: [int("length", "High-pass length", 40, 3), int("bars", "Smoothing length", 10), sourceInput],
+  plots: [{ id: "ebsw", title: "EBSW", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 0.85), zeroLevel, level("lower", -0.85)],
+  precision: 4,
+  warmup: (p) => num(p, "length", 40) * 10 + 100,
+  compute: ({ candles, params, sources }) => ({
+    plots: { ebsw: evenBetterSinewave(src(candles, params, sources), num(params, "length", 40), num(params, "bars", 10)) },
+  }),
+};
+
+export const ibsStudy: NativeStudyDef = {
+  id: "ibs",
+  name: "Internal Bar Strength",
+  aliases: ["IBS", "bar strength"],
+  category: "momentum",
+  overlay: false,
+  description: "Where each bar closed within its own range: 0 at the low, 1 at the high.",
+  inputs: [],
+  plots: [{ id: "ibs", title: "IBS", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 0.8), level("mid", 0.5), level("lower", 0.2)],
+  precision: 3,
+  warmup: () => 1,
+  compute: ({ candles }) => {
+    const { high, low, close } = ohlcv(candles);
+    return { plots: { ibs: internalBarStrength(high, low, close) } };
+  },
+};
+
+export const gannHiLoStudy: NativeStudyDef = {
+  id: "gann_hilo",
+  name: "Gann HiLo Activator",
+  aliases: ["HiLo", "Gann HiLo", "HiLo activator", "Gann high low"],
+  category: "trend",
+  overlay: true,
+  description: "A trailing line under price (average of lows) in an uptrend and over it (average of highs) in a downtrend.",
+  inputs: [int("highLength", "High length", 13), int("lowLength", "Low length", 21)],
+  plots: [{ id: "hilo", title: "HiLo", style: "stepline", color: ACCENT, width: 2 }],
+  precision: null,
+  // The line holds its value until the next breakout, which may be far back.
+  unbounded: true,
+  warmup: () => 0,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    const r = gannHiLo(high, low, close, num(params, "highLength", 13), num(params, "lowLength", 21));
+    return {
+      plots: { hilo: r.hilo },
+      colors: { hilo: r.direction.map((d) => (Number.isNaN(d) ? null : d > 0 ? UP : DOWN)) },
+    };
+  },
+};
+
+export const pgoStudy: NativeStudyDef = {
+  id: "pgo",
+  name: "Pretty Good Oscillator",
+  aliases: ["PGO", "pretty good"],
+  category: "momentum",
+  overlay: false,
+  description: "Distance of the close from its average, in ATRs; beyond ±3 is Johnson's breakout signal.",
+  inputs: [int("length", "Length", 14)],
+  plots: [{ id: "pgo", title: "PGO", style: "line", color: ACCENT, width: 2 }],
+  levels: [level("upper", 3, DOWN), zeroLevel, level("lower", -3, UP)],
+  precision: 3,
+  warmup: (p) => num(p, "length", 14) * 40,
+  compute: ({ candles, params }) => {
+    const { high, low, close } = ohlcv(candles);
+    return { plots: { pgo: prettyGoodOscillator(high, low, close, num(params, "length", 14)) } };
+  },
+};
+
 export const TA07_STUDIES: readonly NativeStudyDef[] = [
   // batch 1 — moving averages, adaptive filters, bands, Hilbert cycle studies
   t3Study, trimaStudy, zlemaStudy, vidyaStudy, framaStudy, mamaStudy, superSmootherStudy,
@@ -834,4 +952,6 @@ export const TA07_STUDIES: readonly NativeStudyDef[] = [
   chaikinVolatilityStudy, rogersSatchellStudy, marketFacilitationStudy, williamsAdStudy, kurtosisStudy,
   skewnessStudy, meanDeviationStudy, rollingPercentileStudy, sharpeStudy, sortinoStudy, butterworthStudy,
   gaussianStudy, bandPassStudy,
+  // batch 4 — pandas-ta-classic references, corroborated by OpenAlgo's ports; IBS (TA-Lib)
+  laguerreRsiStudy, brarStudy, ebswStudy, ibsStudy, gannHiLoStudy, pgoStudy,
 ];

@@ -15,7 +15,9 @@
  *     (github.com/xgboosted/pandas-ta-classic). The Hilbert-transform kernel
  *     (`cycles/_hilbert.py`), MAMA (`overlap/mama.py`) and FRAMA
  *     (`overlap/frama.py`) are line-for-line ports of its TA-Lib-compatible
- *     loops; other studies follow its published formulas.
+ *     loops; Laguerre RSI (`momentum/lrsi.py`), Even Better Sinewave
+ *     (`cycles/ebsw.py`) and BRAR (`momentum/brar.py`) are ports of its own
+ *     implementations; other studies follow its published formulas.
  *
  *   Permission is hereby granted, free of charge, to any person obtaining a
  *   copy of this software and associated documentation files (the
@@ -1080,4 +1082,146 @@ export function bandPassFilter(src: number[], len = 20, bandwidth = 0.1): number
   const gamma = 1 / Math.cos(((720 * bandwidth) / len) * DEG);
   const alpha = gamma - Math.sqrt(gamma * gamma - 1);
   return swissArmyKnife(src, (1 - alpha) / 2, 1, 0, -1, beta * (1 + alpha), -alpha, "zero");
+}
+
+// ── batch 4: pandas-ta-classic references ───────────────────────────────────
+
+/**
+ * Ehlers' Laguerre RSI: an RSI of the four stages of a Laguerre filter, so
+ * one `gamma` (0–1) trades smoothness for lag instead of a length. Port of
+ * pandas-ta-classic `lrsi` (MIT): stages seeded at the first price, reported
+ * from the next bar, 0 when the stages coincide.
+ */
+export function laguerreRsi(src: number[], gamma = 0.5): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  const start = firstFinite(src);
+  if (start >= n) return out;
+  let l0 = src[start]!;
+  let l1 = l0;
+  let l2 = l0;
+  let l3 = l0;
+  for (let i = start + 1; i < n; i++) {
+    const x = src[i]!;
+    if (!Number.isFinite(x)) continue;
+    const p0 = l0;
+    const p1 = l1;
+    const p2 = l2;
+    l0 = (1 - gamma) * x + gamma * p0;
+    l1 = -gamma * l0 + p0 + gamma * p1;
+    l2 = -gamma * l1 + p1 + gamma * p2;
+    l3 = -gamma * l2 + p2 + gamma * l3;
+    const cu = Math.max(l0 - l1, 0) + Math.max(l1 - l2, 0) + Math.max(l2 - l3, 0);
+    const cd = Math.max(l1 - l0, 0) + Math.max(l2 - l1, 0) + Math.max(l3 - l2, 0);
+    out[i] = finiteOrNaN(cu + cd === 0 ? 0 : (100 * cu) / (cu + cd));
+  }
+  return out;
+}
+
+/**
+ * BRAR, the "popularity" (AR) and "willingness" (BR) sentiment pair:
+ * AR = 100·Σ(high − open)/Σ(open − low); BR = 100·Σmax(high − close[1], 0)
+ * / Σmax(close[1] − low, 0), over `len` bars. A zero denominator is na.
+ */
+export function brar(
+  open: number[], high: number[], low: number[], close: number[], len = 26
+): { ar: number[]; br: number[] } {
+  const ho = rollSum(high.map((h, i) => h - open[i]!), len);
+  const ol = rollSum(open.map((o, i) => o - low[i]!), len);
+  const hc = rollSum(high.map((h, i) => (i === 0 ? NaN : Math.max(h - close[i - 1]!, 0))), len);
+  const cl = rollSum(low.map((l, i) => (i === 0 ? NaN : Math.max(close[i - 1]! - l, 0))), len);
+  const ratio = (a: number[], b: number[]) =>
+    a.map((x, i) => (Number.isNaN(x) || Number.isNaN(b[i]!) || b[i] === 0 ? NaN : finiteOrNaN((100 * x) / b[i]!)));
+  return { ar: ratio(ho, ol), br: ratio(hc, cl) };
+}
+
+/**
+ * Ehlers' Even Better Sinewave: a high-pass of price, smoothed by a Super
+ * Smoother, normalised by its own power to −1..1 — near ±1 in a trend,
+ * swinging in a cycle. Port of pandas-ta-classic `ebsw` (MIT), which follows
+ * the prorealcode listing: the recursion starts at bar 11 and values are
+ * reported from bar `length`.
+ */
+export function evenBetterSinewave(src: number[], length = 40, bars = 10): number[] {
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  const first = firstFinite(src);
+  const angle = (2 * Math.PI) / length;
+  const alpha1 = (1 - Math.sin(angle)) / Math.cos(angle);
+  const ang = (Math.SQRT2 * Math.PI) / bars;
+  const a1 = Math.exp(-ang);
+  const c2 = 2 * a1 * Math.cos(ang);
+  const c3 = -a1 * a1;
+  const c1 = 1 - c2 - c3;
+  let lastHP = 0;
+  let fh0 = 0;
+  let fh1 = 0;
+  for (let i = first + 11; i < n; i++) {
+    const x = src[i]!;
+    const px = src[i - 1]!;
+    if (!Number.isFinite(x) || !Number.isFinite(px)) continue;
+    const hp = 0.5 * (1 + alpha1) * (x - px) + alpha1 * lastHP;
+    const filt = (c1 * (hp + lastHP)) / 2 + c2 * fh1 + c3 * fh0;
+    let wave = (filt + fh1 + fh0) / 3;
+    const pwr = (filt * filt + fh1 * fh1 + fh0 * fh0) / 3;
+    wave = pwr > 0 ? wave / Math.sqrt(pwr) : 0;
+    fh0 = fh1;
+    fh1 = filt;
+    lastHP = hp;
+    if (i - first >= length) out[i] = finiteOrNaN(wave);
+  }
+  return out;
+}
+
+/** Internal Bar Strength: where the close sits in the bar's range, 0–1. */
+export function internalBarStrength(high: number[], low: number[], close: number[]): number[] {
+  return close.map((c, i) => {
+    const r = high[i]! - low[i]!;
+    return Number.isNaN(r) || r === 0 ? NaN : finiteOrNaN((c - low[i]!) / r);
+  });
+}
+
+/**
+ * Krausz's Gann HiLo Activator: a stop-like line that is the SMA of lows
+ * while price has broken above the SMA of highs, and the SMA of highs after
+ * it breaks below the SMA of lows (each compared with the previous bar's
+ * average). `direction` is 1 on the low (long) side, −1 on the high side.
+ */
+export function gannHiLo(
+  high: number[], low: number[], close: number[], highLen = 13, lowLen = 21
+): { hilo: number[]; direction: number[] } {
+  const n = close.length;
+  const hma = sma(high, highLen);
+  const lma = sma(low, lowLen);
+  const hilo = new Array<number>(n).fill(NaN);
+  const direction = new Array<number>(n).fill(NaN);
+  for (let i = 1; i < n; i++) {
+    const c = close[i]!;
+    if (c > hma[i - 1]!) {
+      hilo[i] = lma[i]!;
+      direction[i] = 1;
+    } else if (c < lma[i - 1]!) {
+      hilo[i] = hma[i]!;
+      direction[i] = -1;
+    } else {
+      hilo[i] = hilo[i - 1]!;
+      direction[i] = direction[i - 1]!;
+    }
+  }
+  return { hilo, direction };
+}
+
+/**
+ * Mark Johnson's Pretty Good Oscillator: the distance of the close from its
+ * SMA in units of an EMA-smoothed ATR (Wilder's, true range from bar 1).
+ * Readings beyond ±3 are the classic breakout thresholds.
+ */
+export function prettyGoodOscillator(high: number[], low: number[], close: number[], len = 14): number[] {
+  const avg = sma(close, len);
+  const smoothedAtr = ema(rma(trueRange(high, low, close), len), len);
+  return close.map((c, i) => {
+    const a = smoothedAtr[i]!;
+    if (Number.isNaN(a) || Number.isNaN(avg[i]!)) return NaN;
+    return a === 0 ? 0 : finiteOrNaN((c - avg[i]!) / a);
+  });
 }

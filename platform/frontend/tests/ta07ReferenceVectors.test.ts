@@ -160,6 +160,13 @@ const CASES: Case[] = [
   { file: "butterworth", id: "butterworth", params: { length: 20, source: "close" }, plots: { filter: "butterworth" } },
   { file: "gaussian_filter", id: "gaussian_filter", params: { length: 20, source: "close" }, plots: { filter: "gaussian_filter" } },
   { file: "bandpass", id: "bandpass", params: { length: 20, bandwidth: 0.1, source: "close" }, plots: { bp: "bp" } },
+  // ── batch 4 ──
+  { file: "laguerre_rsi", id: "laguerre_rsi", params: { gamma: 0.5, source: "close" }, plots: { lrsi: "lrsi" } },
+  { file: "brar", id: "brar", params: { length: 26 }, plots: { ar: "ar", br: "br" } },
+  { file: "ebsw", id: "ebsw", params: { length: 40, bars: 10, source: "close" }, plots: { ebsw: "ebsw" } },
+  { file: "ibs", id: "ibs", params: {}, plots: { ibs: "ibs" } },
+  { file: "gann_hilo", id: "gann_hilo", params: { highLength: 13, lowLength: 21 }, plots: { hilo: "hilo" } },
+  { file: "pgo", id: "pgo", params: { length: 14 }, plots: { pgo: "pgo" } },
 ];
 
 test("TA-07 — the vectors were made from the bars this test reads, by an independent library", () => {
@@ -252,6 +259,12 @@ test("TA-07 — the new studies are found by the names traders type, and Cycles 
   assert.equal(first("kurtosis"), "kurtosis");
   assert.equal(first("butterworth"), "butterworth");
   assert.equal(first("band pass"), "bandpass");
+  assert.equal(first("Laguerre"), "laguerre_rsi");
+  assert.equal(first("BRAR"), "brar");
+  assert.equal(first("EBSW"), "ebsw");
+  assert.equal(first("IBS"), "ibs");
+  assert.equal(first("Gann HiLo"), "gann_hilo");
+  assert.equal(first("PGO"), "pgo");
   assert.ok(populatedCategories().includes("cycles"));
   assert.equal(CATEGORY_LABELS.cycles, "Cycles");
 });

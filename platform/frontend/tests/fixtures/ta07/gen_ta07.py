@@ -225,6 +225,37 @@ spec("bandpass", "Ehlers Band-Pass Filter", {"length": 20, "bandwidth": 0.1, "so
      {"bp": lambda d: talib.SWAK_BP(d.c, 20, 0.1)}, [TL + "SWAK_BP", "John Ehlers, Swiss Army Knife Indicator, TASC Jan 2006"],
      "Band-pass filter centred on a 20-bar cycle, bandwidth 0.1, from Ehlers' Swiss Army Knife.")
 
+# ── batch 4: studies whose reference is pandas-ta-classic (no TA-Lib equivalent) ────────────────
+# For these the independent corroboration is OpenAlgo's MIT JavaScript port of mihakralj's Pine
+# (a third implementation), run on the same bars by EVIDENCE/ta07/oa_crosscheck.mjs; its agreement is
+# stated in each note. IBS is TA-Lib's.
+spec("laguerre_rsi", "Laguerre RSI", {"gamma": 0.5, "source": "close"},
+     {"lrsi": lambda d: pta.lrsi(d.C, gamma=0.5)}, [PT + "lrsi", "John Ehlers, Time Warp - Without Space Travel (2004)"],
+     "Four-stage Laguerre filter seeded at the first close; LRSI = 100*CU/(CU+CD) of its stage differences, from bar 1; "
+     "0 when the stages are equal. OpenAlgo's port (0..1 scale) agrees to 1e-9 from bar 51 (it seeds differently).",
+     primary=PT.strip())
+spec("brar", "BRAR", {"length": 26},
+     {"ar": lambda d: pta.brar(d.O, d.H, d.L, d.C, 26).iloc[:, 0], "br": lambda d: pta.brar(d.O, d.H, d.L, d.C, 26).iloc[:, 1]},
+     [PT + "brar"],
+     "AR = 100*sum(high-open)/sum(open-low); BR = 100*sum(max(high-close[1],0))/sum(max(close[1]-low,0)), 26 bars. "
+     "OpenAlgo's port agrees exactly.", primary=PT.strip())
+spec("ebsw", "Even Better Sinewave", {"length": 40, "bars": 10, "source": "close"},
+     {"ebsw": lambda d: pta.ebsw(d.C, 40, 10)}, [PT + "ebsw", "John Ehlers, Cycle Analytics for Traders (2013)"],
+     "High-pass (length 40) then Super Smoother (10), normalised by its power to -1..1; recursion from bar 11, reported "
+     "from bar 40 (the prorealcode listing). OpenAlgo's port agrees to 1e-9 from bar 157.", primary=PT.strip())
+spec("gann_hilo", "Gann HiLo Activator", {"highLength": 13, "lowLength": 21},
+     {"hilo": lambda d: pta.hilo(d.H, d.L, d.C, 13, 21).iloc[:, 0]}, [PT + "hilo", "Robert Krausz, TASC Feb 1998"],
+     "SMA13(high) and SMA21(low); after a close above the previous bar's high average the line is the low average, "
+     "after a close below the previous low average it is the high average, otherwise it holds. Our code is written "
+     "from that definition, not ported.", primary=PT.strip())
+spec("pgo", "Pretty Good Oscillator", {"length": 14},
+     {"pgo": lambda d: pta.pgo(d.H, d.L, d.C, 14)}, [PT + "pgo", "Mark Johnson"],
+     "(close - SMA14(close)) / EMA14(ATR14), ATR as TA-Lib's (Wilder, true range from bar 1). Written from the "
+     "definition, not ported.", primary=PT.strip())
+spec("ibs", "Internal Bar Strength", {},
+     {"ibs": lambda d: talib.IBS(d.h, d.l, d.c)}, [TL + "IBS"],
+     "(close - low) / (high - low): where the bar closed within its own range.")
+
 # ── driver ───────────────────────────────────────────────────────────────────────────────────
 class Data:
     def __init__(self, rows):
