@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { amountCurrency, chargedFee, marketLabel, marketNote, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
-import { drawdownText, runFailure, runSettings, runSymbolLabel } from "../lib/backtestFigures";
+import { drawdownText, pineMarketNotes, runFailure, runSettings, runSymbolLabel } from "../lib/backtestFigures";
 import { researchAssumptions } from "../lib/workstation";
 import type { Backtest } from "../lib/types";
 
@@ -142,4 +142,18 @@ test("review L2/M2: a yen-quoted run states JPY on its capital and order size; a
   assert.equal(s.get("Initial capital")?.value, (1000).toLocaleString(), "dollars carry no suffix");
   assert.equal(s.get("Market hours")?.value, "Regular session only; split-adjusted prices · 3 bars with no trade");
   assert.match(s.get("Market hours")?.title ?? "", /taken as no trade/);
+});
+
+test("recheck: a Pine strategy result names a shortened warm-up, bars with no trade and closed days in the result page's words", () => {
+  assert.deepEqual(pineMarketNotes(undefined), []);
+  assert.deepEqual(pineMarketNotes({ prices: "venue trades" }), []);
+  assert.deepEqual(pineMarketNotes({
+    warmupShortened: { reason: "Alpaca U.S. Equities has only 813 1h bars of AAPL before this run's start" },
+    noTradeBars: { count: 2, note: "2 15m bars missing while the market was open" },
+    closedDays: [{ reason: "No 1h bar for 24 hours … a holiday." }],
+  }), [
+    { label: "Warm-up", value: "warm-up shortened", title: "Alpaca U.S. Equities has only 813 1h bars of AAPL before this run's start" },
+    { label: "No trade", value: "2 bars with no trade", title: "2 15m bars missing while the market was open" },
+    { label: "Closed days", value: "1 closed day", title: "No 1h bar for 24 hours … a holiday." },
+  ]);
 });

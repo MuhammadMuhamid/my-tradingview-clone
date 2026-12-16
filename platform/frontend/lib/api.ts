@@ -279,6 +279,17 @@ export interface PineRunResult {
   trades?: Trade[];
   metrics?: Backtest["metrics"];
   equityCurve?: { t: number; equity: number; drawdownPct: number }[];
+  /** RESBT-02: a strategy on a canonical market says what it ran on (backend `runStrategyOnCanonical`). */
+  market?: PineStrategyMarket;
+}
+
+/** What a Pine strategy on a stock, FX or non-Binance crypto chart ran on; only the fields the result shows. */
+export interface PineStrategyMarket {
+  prices?: string;
+  accountCurrency?: string;
+  warmupShortened?: { reason?: string };
+  noTradeBars?: { count?: number; note?: string };
+  closedDays?: { reason?: string }[];
 }
 
 export type OptimizerSystem = "current" | "one-year" | "three-year";

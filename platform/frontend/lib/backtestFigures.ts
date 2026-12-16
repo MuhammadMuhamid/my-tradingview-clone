@@ -16,6 +16,7 @@
 import type { Backtest, BacktestMetrics, Strategy, StrategyParams, Trade } from "./types";
 import { ENGINE_ORDER_SIZE, groupsFor } from "./paramSchema";
 import { marketLabel } from "./researchMarkets";
+import type { PineStrategyMarket } from "./api";
 
 // ── One denominator per row ─────────────────────────────────────────────────
 
@@ -573,6 +574,28 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
     },
     { label: "Created", value: utcStamp(bt.createdAt) },
   ];
+}
+
+/**
+ * Recheck: what the native result page says about warm-up, bars with no trade
+ * and closed days, for a Pine strategy result on a canonical market (same words).
+ */
+export function pineMarketNotes(market: PineStrategyMarket | undefined): SettingRow[] {
+  if (!market) return [];
+  const rows: SettingRow[] = [];
+  if (typeof market.warmupShortened?.reason === "string") {
+    rows.push({ label: "Warm-up", value: "warm-up shortened", title: market.warmupShortened.reason });
+  }
+  const count = typeof market.noTradeBars?.count === "number" ? market.noTradeBars.count : 0;
+  if (count > 0) {
+    rows.push({ label: "No trade", value: `${count} bar${count === 1 ? "" : "s"} with no trade`,
+      ...(typeof market.noTradeBars?.note === "string" ? { title: market.noTradeBars.note } : {}) });
+  }
+  const closed = (market.closedDays ?? []).map((d) => d?.reason).filter((r): r is string => typeof r === "string");
+  if (closed.length > 0) {
+    rows.push({ label: "Closed days", value: `${closed.length} closed day${closed.length === 1 ? "" : "s"}`, title: closed.join(" ") });
+  }
+  return rows;
 }
 
 /** Review L2: " JPY" after an amount when the run's currency is not a dollar (USD, USDT, USDC). */
