@@ -365,3 +365,36 @@ test("JOURNEYS-C: Operations has a Research item that says what stops Research h
   // Without Research evidence (the header's compact health) there is no item.
   assert.equal(buildOperationsOverview(status(), scannerHealthy).items.some((i) => i.id === "research"), false);
 });
+
+test("UX-04: Research says what runs here and that Binance does not, when the registry shows other sources", () => {
+  const refused = { ...REACHABLE, state: "refused_here" as const,
+    sentence: "Binance refuses market-data requests from this server's location, so Binance prices cannot be downloaded here." };
+  const configured = { mode: "authentication_required" };
+  const candles = { candles: { support: "supported" }, catalog: { support: "supported" } };
+  const providers = [
+    provider("binance-spot", "Binance Spot", "unavailable", { capabilities: candles,
+      health: { state: "unavailable", consecutiveFailures: 9, lastSuccessAt: null, lastFailureAt: T, stale: false } }),
+    provider("coinbase-spot", "Coinbase Exchange Spot", "healthy", { capabilities: candles }),
+    provider("kraken-spot", "Kraken Spot", "healthy", { capabilities: candles }),
+    provider("binance-derivatives", "Binance Futures", "healthy", { capabilities: candles }),
+    provider("alpaca-us-equities", "Alpaca U.S. Equities", "unknown", { access: configured, capabilities: candles }),
+    provider("oanda-v20-fx-practice", "OANDA FX · practice", "unknown", { access: configured, capabilities: candles }),
+  ];
+  const row = item(buildOperationsOverview(status(), scannerHealthy,
+    { providers: { value: providers }, research: { service: { runs: 0 }, prices: refused } }), "research");
+  assert.equal(row.status, "Partial");
+  assert.equal(row.summary, "Backtest, Optimize and Stress run on crypto spot (Coinbase, Kraken), U.S. stocks and ETFs, "
+    + "and OANDA FX and metals. Binance prices cannot be downloaded here.");
+  assert.ok(row.facts.includes("Binance Spot prices (api.binance.com): refuses this location"), row.facts.join(" | "));
+
+  // Without Alpaca/OANDA credentials those markets are not claimed.
+  const cryptoOnly = providers.slice(0, 4);
+  assert.equal(item(buildOperationsOverview(status(), scannerHealthy,
+    { providers: { value: cryptoOnly }, research: { service: { runs: 0 }, prices: refused } }), "research").summary,
+  "Backtest, Optimize and Stress run on crypto spot (Coinbase, Kraken). Binance prices cannot be downloaded here.");
+  // With nothing else readable, the Binance refusal stays the headline.
+  const alone = item(buildOperationsOverview(status(), scannerHealthy,
+    { providers: { value: providers.slice(0, 1) }, research: { service: { runs: 0 }, prices: refused } }), "research");
+  assert.equal(alone.status, "Limited");
+  assert.match(alone.summary, /^Binance refuses market-data requests/);
+});
