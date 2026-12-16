@@ -173,6 +173,26 @@ export async function upsertBuiltinScript(input: {
   return toRow(rows[0]!);
 }
 
+/**
+ * Move a shipped library row to the name the library now gives it. Same row,
+ * same id, so anything pointing at it still does. Only an ownerless 'builtin'
+ * row is touched; the seed decides whether it is still unedited.
+ */
+export async function renameBuiltinScript(id: string, name: string): Promise<boolean> {
+  const res = await query(
+    `UPDATE pine_scripts SET name = $2, updated_at = now(), revision = revision + 1
+     WHERE id = $1 AND user_id IS NULL AND origin = 'builtin'`,
+    [id, name]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+/** Remove a stale shipped copy (ownerless, 'builtin' only; the seed checks it is unedited). */
+export async function deleteBuiltinScript(id: string): Promise<boolean> {
+  const res = await query(
+    "DELETE FROM pine_scripts WHERE id = $1 AND user_id IS NULL AND origin = 'builtin'", [id]);
+  return (res.rowCount ?? 0) > 0;
+}
+
 export async function updateScript(
   userId: string,
   id: string,

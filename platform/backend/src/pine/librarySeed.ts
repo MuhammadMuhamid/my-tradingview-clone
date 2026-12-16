@@ -43,7 +43,23 @@ import * as scripts from "../repositories/pineScripts";
  * this seed writes, so a later build can say what an installation is running
  * rather than only that it differs.
  */
-export const LIBRARY_VERSION = "3";
+export const LIBRARY_VERSION = "4";
+
+/**
+ * Library entries that shipped under another name, old → new.
+ *
+ * TA-09 labelled the two Jurik approximations (REVIEW-TA-08 L4). Without this
+ * an installation seeded by TA-08 kept the old rows beside the new ones, so
+ * every user saw each script twice, once without the label. An unedited
+ * builtin row under the old name is renamed in place (same id) and then
+ * refreshed like any other entry; if the new name is already installed, the
+ * stale copy is removed. A row under the old name that somebody wrote or
+ * edited is left alone, as everywhere else in this file.
+ */
+export const RENAMED_LIBRARY_SCRIPTS: Readonly<Record<string, string>> = {
+  "Jurik Moving Average (JMA)": "Jurik Moving Average (JMA) - approximation, MIT mihakralj",
+  "Relative Strength Xtra (RSX)": "Relative Strength Xtra (RSX) - approximation, MIT mihakralj",
+};
 
 /** The identity of a source, for "is this still what we shipped". */
 export function sourceHash(source: string): string {
@@ -56,7 +72,10 @@ export type SeedOutcome =
   | "unchanged"
   | "kept-user-edit"
   | "kept-user-script"
-  | "compile-failed";
+  | "compile-failed"
+  /** An old library name moved to its new one (same row), or its stale copy removed. */
+  | "renamed"
+  | "retired";
 
 export interface SeedResult {
   name: string;
@@ -92,6 +111,32 @@ export async function seedIndicatorLibrary(options: {
   const summary: SeedSummary = {
     results: [], installed: 0, updated: 0, unchanged: 0, kept: 0, failed: [],
   };
+
+  // Entries the library renamed: move (or retire) our own unedited copy first,
+  // so the loop below refreshes it under the new name instead of adding a twin.
+  for (const [oldName, newName] of Object.entries(RENAMED_LIBRARY_SCRIPTS)) {
+    const oldKey = oldName.trim().toLowerCase();
+    const newKey = newName.trim().toLowerCase();
+    const old = byName.get(oldKey);
+    if (!old || old.origin !== "builtin") continue;
+    if (old.builtinHash !== null && sourceHash(old.source) !== old.builtinHash) {
+      summary.results.push({
+        name: oldName, outcome: "kept-user-edit",
+        detail: `edited since install; the library now ships it as "${newName}"`,
+      });
+      log(`  keep  ${oldName} — edited since install (library name now ${newName})`);
+      continue;
+    }
+    const current = byName.get(newKey);
+    if (!options.dryRun) {
+      if (current) await scripts.deleteBuiltinScript(old.id);
+      else await scripts.renameBuiltinScript(old.id, newName);
+    }
+    byName.delete(oldKey);
+    if (!current) byName.set(newKey, { ...old, name: newName });
+    summary.results.push({ name: oldName, outcome: current ? "retired" : "renamed", detail: newName });
+    log(`  ${current ? "drop " : "move "} ${oldName} → ${newName}`);
+  }
 
   for (const entry of INDICATOR_LIBRARY) {
     const { meta, errors } = PineInterpreter.compile(entry.source);
