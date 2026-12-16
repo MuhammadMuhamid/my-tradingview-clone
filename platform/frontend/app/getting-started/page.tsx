@@ -284,12 +284,13 @@ export default function GettingStarted() {
         <div className="min-w-0 space-y-8 lg:order-first">
           <Callout tone="note" title="If you read only one paragraph">
             <p>
-              Trading Scene charts Binance <strong className="text-ink">Spot</strong>{" "}
-              markets, watches them for conditions you define, and decides when to
-              trade. It holds no exchange credential and places no order itself: it
-              hands the decision to a separate execution Bot, and the Bot is the only
-              component that talks to Binance. Everything is Spot — there is no
-              futures, leverage, margin or short selling anywhere in this product.
+              Trading Scene charts crypto markets from several exchanges (and U.S.
+              stocks, ETFs and FX when this server is connected to them), watches them
+              for conditions you define, and decides when to trade. It holds no
+              exchange trading key and places no order itself: it hands the decision to
+              a separate execution Bot, and the Bot is the only component that trades.
+              Every order is <strong className="text-ink">Spot</strong> — there is no
+              futures, leverage, margin or short selling in any order it sends.
             </p>
           </Callout>
 
@@ -304,15 +305,15 @@ export default function GettingStarted() {
             </p>
             <p>
               It is the component that <strong className="text-ink">decides</strong>. It
-              loads and stores Binance Spot candles, evaluates strategies and alert
+              loads and stores market candles, evaluates strategies and alert
               conditions on them, and produces buy and sell decisions. It does not
               execute them.
             </p>
             <Terms
               rows={[
-                ["Market", <>Binance Spot only, long-only. USDT-quoted pairs are the working universe.</>],
-                ["Credentials", <>None. No Binance API key exists anywhere in this application.</>],
-                ["Data", <>Public Binance Spot endpoints for history, plus a live websocket for the forming candle.</>],
+                ["Market", <>Charts: crypto Spot from Binance, Coinbase, Kraken and other exchanges, plus U.S. stocks and ETFs (Alpaca) and FX and metals (OANDA) when this server is connected to them. Orders: Spot, long-only.</>],
+                ["Credentials", <>No trading key exists anywhere in this application. An operator may set read-only market-data keys (Alpaca, OANDA practice).</>],
+                ["Data", <>Public exchange endpoints for history, plus a live stream for the forming candle. Where Binance refuses this server&rsquo;s location, its markets say so and the other venues still work.</>],
                 ["Sign-in", <>On by default. The login screen says <C>You stay signed in on this device for 90 days</C>. An installation configured without authentication shows no <C>Sign out</C> control at all, rather than a button that does nothing.</>],
                 ["Navigation", <>The left rail: <C>Chart</C>, <C>Screener</C>, <C>Trading</C> (with <C>Automations</C>, <C>Journal</C>, <C>Bot</C> and <C>Packages</C> as tabs), <C>Alerts</C>, <C>Research</C>, <C>Operations</C> and <C>Shariah screening</C>. A Standard account sees Chart, Screener, Alerts and Shariah screening. This page is the <C>?</C> at the top right; <C>My packages</C> is in the account menu.</>],
               ]}
@@ -551,8 +552,8 @@ export default function GettingStarted() {
           {/* ── 6 ── */}
           <Section id="scanner" title={SECTIONS[5]!.title}>
             <p>
-              <A href="/screener">Screener</A> — headed <C>Market Screener</C> — ranks Binance
-              Spot symbols against a 1h / 15m / 5m checklist and shows the result
+              <A href="/screener">Screener</A> — headed <C>Market Screener</C> — ranks crypto
+              Spot symbols from one exchange, which the page names, against a 1h / 15m / 5m checklist and shows the result
               as one dense table. The calculation belongs to a separate service; this
               page is the authenticated window onto its cached snapshot, refreshed on
               screen every fifteen seconds while the tab is visible.
@@ -574,7 +575,7 @@ export default function GettingStarted() {
                 ["Columns", <>Grouped and collapsible: <C>Symbol</C>, <C>Strategy</C>, <C>EMA</C>, <C>RSI</C>, <C>MACD</C>, <C>VFI</C>, <C>ADX</C>, <C>VWAP</C>, <C>Candles</C>, <C>Supertrend</C>, <C>S&amp;R</C> and <C>Pivots</C>. <C>More columns</C> reveals the rest.</>],
                 ["What the percentages are", <>The page states it in its own footer: checklist percentages are the share of conditions currently passing, <strong className="text-ink">not probabilities</strong>, and the Confluence Score is not a probability either.</>],
                 ["Shariah column", <><C>ELIGIBLE</C>, <C>REVIEW</C>, <C>EXCLUDED</C>, or <C>UNKNOWN</C> for an asset that is not in the screened registry. <C>Shariah-eligible only</C> filters to what Shariah Mode would let you buy.</>],
-                ["Unresolved rows", <>A symbol that does not resolve to an exact active Binance Spot market stays <C>unresolved</C> rather than being substituted with something similar, and its Spot actions are unavailable.</>],
+                ["Unresolved rows", <>A symbol that does not resolve to an exact active Spot market on that exchange stays <C>unresolved</C> rather than being substituted with something similar, and its Spot actions are unavailable.</>],
                 ["Stale cells", <>Marked, with the reason on hover: the source bar is older than twice its own timeframe.</>],
               ]}
             />
@@ -916,6 +917,7 @@ export default function GettingStarted() {
                 ["Backtests", <><A href="/research">Backtests</A> runs a strategy over history and lets you inspect every trade it took. A run is queued and polled to <C>done</C>; the window is labelled <C>Window (UTC)</C>, and its detail page has a <C>chart</C> tab and a <C>trades</C> tab. Above roughly forty markers the arrows keep their position and colour and drop their price labels — the Trades tab has every fill price.</>],
                 ["Optimizers", <><A href="/optimizers">Optimizers</A> shows in-sample leaderboards beside the out-of-sample window each row was never fitted on. Read its own <C>How these numbers were produced — read before trusting one</C> card before acting on a row; it is opened for you the first time. A <C>FAILED</C> verdict means the edge did not survive on unseen data.</>],
                 ["Windows on a result", <>A finished backtest divides into three windows, all cut from the one simulation over the range you chose: two <C>Development</C> windows (in sample, then out of sample) and a <C>Validation</C> window — the last fifth by default, or the share you pick in the form. The validation window is not withheld: the headline figures and the equity curve include it, and a different range moves it, so it is a check on the development windows only if you did not tune the strategy against it. Every count and rate is per entry, so a partial take-profit does not count one trade twice. A run that sizes each entry as a percentage of equity compounds, so its windows cannot be scored separately; the panel says so rather than showing a number that would mean nothing. The same panel states what actually ran: the window covered as against the window requested, the position size, and whether an entry fills at the next bar&rsquo;s open or at the signal bar&rsquo;s close.</>],
+                ["Markets", <>Backtest, Optimize and Stress run on crypto Spot markets, U.S. stocks and ETFs, and OANDA FX and metals. Futures, perpetuals and indices cannot be backtested. Where Binance refuses this server, the forms start on another venue.</>],
                 ["Stress analysis", <><A href="/stress">Stress analysis</A> runs a strategy through the periods in which the market itself behaved worst. The benchmark need not be the instrument you trade — a SOL strategy meets the market&rsquo;s stress largely through BTC. Windows are found from benchmark price data alone, before any strategy is named, and you can ask for them on their own with <C>Find the windows</C>. Each window then runs as an ordinary backtest. These windows are chosen with hindsight, so the result measures robustness against conditions already known to be bad; it is not out-of-sample evidence and the page says so above every number.</>],
                 ["Where the research lives", <>The trees and the runs themselves belong to the Backtester, not to this application. If no research checkout is configured, Optimizers reports an empty registry rather than inventing one.</>],
               ]}

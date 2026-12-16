@@ -96,13 +96,27 @@ function nameList(names: readonly string[], max = 4): string {
  *
  * A source whose last answer is older than its freshness window is "stale" to
  * the registry. That is idleness (nobody asked), not a fault, so it counts as
- * answering here; only failures and refusals are problems. A source that needs
- * credentials is listed as such, never as working or failing.
+ * answering here; only failures and refusals are problems. A source whose
+ * credentials are not set up is listed as such, never as working or failing;
+ * one whose credentials are set up is judged by its answers like any other.
  */
+/**
+ * A source that needs credentials which are not set up. `access.mode` alone
+ * cannot tell: Alpaca and OANDA keep "authentication_required" once their
+ * keys are configured, and then declare candles and catalog supported. A
+ * registry without capabilities (an older server) keeps the old reading.
+ */
+export function needsYourConnection(p: MarketProviderHealth): boolean {
+  if (p.access?.mode !== "authentication_required") return false;
+  const caps = p.capabilities;
+  if (!caps) return true;
+  return caps.candles?.support !== "supported" && caps.catalog?.support !== "supported";
+}
+
 export function marketDataFromProviders(providers: readonly MarketProviderHealth[]): HealthItem {
   const source = "Market-data provider registry from /api/market/v1/providers";
-  const needsConnection = providers.filter((p) => p.access?.mode === "authentication_required");
-  const open = providers.filter((p) => p.access?.mode !== "authentication_required");
+  const needsConnection = providers.filter(needsYourConnection);
+  const open = providers.filter((p) => !needsYourConnection(p));
   const problem = (p: MarketProviderHealth): string | null => {
     const h = p.health;
     if (h.state === "unavailable") {
@@ -119,6 +133,11 @@ export function marketDataFromProviders(providers: readonly MarketProviderHealth
   if (answering.length > 0) facts.push(`Answering: ${nameList(answering.map((p) => p.label))}`);
   // One fact per failing source, so the reason stays beside its venue.
   for (const p of failing) facts.push(`${p.label}: ${problem(p)!.replace(/\.$/, "")}`);
+  // Credentials are set up but nothing has asked this source since the server
+  // started: said as such, neither "answering" nor "needs your connection".
+  const setUpIdle = open.filter((p) => p.access?.mode === "authentication_required"
+    && problem(p) === null && p.health.lastSuccessAt === null);
+  if (setUpIdle.length > 0) facts.push(`Set up, not asked yet: ${nameList(setUpIdle.map((p) => p.label))}`);
   if (needsConnection.length > 0) facts.push(`Needs your connection: ${nameList(needsConnection.map((p) => p.label))}`);
   const lastAnswer = Math.max(0, ...answering.map((p) => p.health.lastSuccessAt ?? 0));
   if (lastAnswer > 0) facts.push(`Last answer: ${formatTimestamp(lastAnswer)}`);
@@ -341,7 +360,28 @@ function scanner(evidence: ScannerEvidence): HealthItem {
  * JOURNEYS-C: Research (Backtest, Optimize, recipes) had no health item, so an
  * operator learned that it could not work here only by running something.
  */
-export function research(evidence: ResearchEvidence): HealthItem {
+/**
+ * UX-04: what Research can price here, in words, from the registry the
+ * charts read (the same rule as the backend's `venueSources`: candles
+ * declared supported and not unavailable). Null when nothing is readable or
+ * the registry was not read.
+ */
+export function researchMarketsWords(providers: readonly MarketProviderHealth[] | undefined): string | null {
+  if (!providers) return null;
+  const readable = providers.filter((p) => p.capabilities?.candles?.support === "supported"
+    && p.health.state !== "unavailable");
+  const crypto = readable.filter((p) => /-spot$/.test(p.id) && p.id !== "binance-spot")
+    .map((p) => p.label.replace(/( Exchange)? Spot$/, ""));
+  const parts: string[] = [];
+  if (crypto.length > 0) parts.push(`crypto spot (${nameList(crypto, 2)})`);
+  if (readable.some((p) => p.id.startsWith("alpaca-"))) parts.push("U.S. stocks and ETFs");
+  if (readable.some((p) => p.id.startsWith("oanda-"))) parts.push("OANDA FX and metals");
+  if (parts.length === 0) return null;
+  const list = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")}${parts.length > 2 ? "," : ""} and ${parts[parts.length - 1]}`;
+  return `Backtest, Optimize and Stress run on ${list}.`;
+}
+
+export function research(evidence: ResearchEvidence, providers?: readonly MarketProviderHealth[]): HealthItem {
   const source = "Research service via /api/research/optimize/runs; backtest prices via /api/optimizer/runs/data-source";
   if (evidence.loading) {
     return { id: "research", name: "Research", status: "Loading", tone: "neutral", impact: "neutral",
@@ -357,12 +397,15 @@ export function research(evidence: ResearchEvidence): HealthItem {
   const pricesRefused = !!prices && !("error" in prices) && prices.state !== "reachable";
   const pricesUnknown = !prices || "error" in prices;
   if (prices && !("error" in prices)) {
-    facts.push(`Backtest prices: ${prices.label} (${prices.host}) ${prices.state === "reachable" ? "reachable"
+    facts.push(`${prices.label} prices (${prices.host}): ${prices.state === "reachable" ? "reachable"
       : prices.state === "refused_here" ? "refuses this location" : "not answering"}`);
   } else {
-    facts.push(`Backtest prices: ${prices && "error" in prices ? prices.error : "not checked"}`);
+    facts.push(`Binance prices: ${prices && "error" in prices ? prices.error : "not checked"}`);
   }
-  if (pricesRefused) {
+  // UX-04: Binance is one source among several. Once the registry shows
+  // others Research can read, the refusal is the exception, not the headline.
+  const works = researchMarketsWords(providers);
+  if (pricesRefused && !works) {
     return { id: "research", name: "Research", status: "Limited", tone: "warning", impact: "attention",
       summary: (prices as MarketDataReach).sentence
         ?? `${(prices as MarketDataReach).label} cannot be downloaded here, so backtests over new dates fail.`,
@@ -374,9 +417,15 @@ export function research(evidence: ResearchEvidence): HealthItem {
         : "The Research service did not answer. Backtest and Stress work without it.",
       facts, source };
   }
+  if (pricesRefused) {
+    const binance = (prices as MarketDataReach).state === "refused_here"
+      ? "Binance prices cannot be downloaded here." : "Binance prices could not be reached just now.";
+    return { id: "research", name: "Research", status: "Partial", tone: "warning", impact: "attention",
+      summary: `${works} ${binance}`, facts, source };
+  }
   if (pricesUnknown) {
     return { id: "research", name: "Research", status: "Unknown", tone: "neutral", impact: "attention",
-      summary: "The Research service answers, but whether backtest prices can be downloaded was not checked.",
+      summary: "The Research service answers, but whether Binance prices can be downloaded was not checked.",
       facts, source };
   }
   return { id: "research", name: "Research", status: "Healthy", tone: "positive", impact: "normal",
@@ -506,7 +555,7 @@ export function buildOperationsOverview(status: OpsStatus, scannerEvidence: Scan
   more: { providers?: ProviderEvidence; research?: ResearchEvidence } = {}): OperationsOverview {
   const items = [
     marketData(status, more.providers), liveRunner(status), alertRunner(status), scanner(scannerEvidence),
-    ...(more.research ? [research(more.research)] : []),
+    ...(more.research ? [research(more.research, more.providers?.value)] : []),
     database(status), delivery(status), tradingMode(status),
   ];
   return overviewFromItems(status, items);
