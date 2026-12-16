@@ -81,8 +81,10 @@ test("the final equity point is inside the holdout it ends", () => {
 
 test("the engine asks for the inclusive end on the LAST window only", async () => {
   const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("./src/engine/backtester.ts", `file://${process.cwd()}/`), "utf8");
+  // The split moved from backtester.ts into segments.ts (PINEOPT-01, shared
+  // with Pine runs); the backtester still calls it. Read both.
+  const read = (file: string) => readFile(new URL(`./src/engine/${file}`, `file://${process.cwd()}/`), "utf8");
+  const source = (await read("backtester.ts")) + (await read("segments.ts"));
   assert.match(source, /holdout: score\(split\.holdout, true\)/,
     "the holdout must be scored with its end included");
   assert.match(source, /inSample: score\(split\.inSample\)/,
