@@ -36,6 +36,7 @@ import { SESSIONS_STUDIES } from "./batches/sessionsStudies";
 import { STRUCTURE_BATCH_STUDIES } from "./batches/structureBatchStudies";
 import { TA06_STUDIES } from "./batches/ta06Studies";
 import { TA07_STUDIES } from "./batches/ta07Studies";
+import { TA08_STUDIES } from "./batches/ta08Studies";
 
 /** Every native study this build ships. */
 /**
@@ -63,6 +64,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...TA06_STUDIES,
   // TA-07: reused, permissively licensed implementations checked against TA-Lib.
   ...TA07_STUDIES,
+  // TA-08: more reuse — TA-Lib, pandas-ta-classic and OpenAlgo (MIT) references.
+  ...TA08_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));

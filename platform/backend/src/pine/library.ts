@@ -33,7 +33,12 @@
  * Sources are embedded rather than read from `.pine` files because the build
  * compiles `src` with tsc, which copies TypeScript and nothing else — a
  * sibling asset would simply not exist in the image.
+ *
+ * TA-08: the entries after these are MIT-licensed scripts by mihakralj
+ * (`libraryMihakralj.ts`, generated; upstream URL and full licence notice in
+ * each source). They run unmodified in this engine's v6 dialect.
  */
+import { MIHAKRALJ_LIBRARY } from "./libraryMihakralj";
 
 export interface LibraryScript {
   name: string;
@@ -97,4 +102,6 @@ export const INDICATOR_LIBRARY: LibraryScript[] = [
     name: "MTF Trend Filter Strategy",
     source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"MTF trend filter\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nhtfEma = request.security(syminfo.tickerid, \"D\", ta.ema(close, 10))\nfast = ta.ema(close, 8)\nslow = ta.ema(close, 21)\nif ta.crossover(fast, slow) and close > htfEma\n    strategy.entry(\"Trend\", strategy.long)\n    strategy.exit(\"Stop\", \"Trend\", loss = 200000)\nif ta.crossunder(fast, slow)\n    strategy.close(\"Trend\")\nplot(htfEma, \"htf_ema\")\n",
   },
+  // TA-08: MIT scripts by mihakralj, with attribution (see libraryMihakralj.ts).
+  ...MIHAKRALJ_LIBRARY.map(({ name, source }) => ({ name, source })),
 ];

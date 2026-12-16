@@ -1784,7 +1784,7 @@
     ],
     "category": "statistics",
     "overlay": false,
-    "description": "Average return over its volatility for the last N bars, annualised; risk-free rate 0."
+    "description": "Average return over its volatility for the last N bars, annualised for the chart's timeframe; risk-free rate 0."
   },
   {
     "id": "sortino_ratio",
@@ -1795,7 +1795,7 @@
     ],
     "category": "statistics",
     "overlay": false,
-    "description": "Average return over its downside volatility for the last N bars, annualised; target 0."
+    "description": "Average return over its downside volatility for the last N bars, annualised for the chart's timeframe; target 0."
   },
   {
     "id": "butterworth",
@@ -1904,5 +1904,230 @@
     "category": "momentum",
     "overlay": false,
     "description": "Distance of the close from its average, in ATRs; beyond ±3 is Johnson's breakout signal."
+  },
+  {
+    "id": "asi",
+    "name": "Accumulative Swing Index",
+    "aliases": [
+      "ASI",
+      "swing index",
+      "Wilder ASI",
+      "accumulation swing index",
+      "SI"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Wilder's running total of each bar's swing: a price line built from opens, highs, lows and closes."
+  },
+  {
+    "id": "bias",
+    "name": "BIAS",
+    "aliases": [
+      "BIAS",
+      "disparity index",
+      "disparity",
+      "bias ratio",
+      "乖离率"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "How far price is from its simple average, in percent."
+  },
+  {
+    "id": "gator",
+    "name": "Gator Oscillator",
+    "aliases": [
+      "Gator",
+      "Bill Williams gator",
+      "gator oscillator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Bill Williams' Alligator as two histograms: jaw–teeth gap above zero, teeth–lips below."
+  },
+  {
+    "id": "ttm_trend",
+    "name": "TTM Trend",
+    "aliases": [
+      "TTM trend",
+      "John Carter trend",
+      "TTM"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "+1 (green) when the close is above the average HL2 of the previous bars, −1 (red) below."
+  },
+  {
+    "id": "coral_trend",
+    "name": "Coral Trend",
+    "aliases": [
+      "Coral",
+      "coral trend indicator",
+      "LazyBear coral"
+    ],
+    "category": "trend",
+    "overlay": true,
+    "description": "A smooth, low-lag trend line from six cascaded EMAs; green while rising, red while falling."
+  },
+  {
+    "id": "bbi",
+    "name": "Bull and Bear Index",
+    "aliases": [
+      "BBI",
+      "bull bear index",
+      "多空指标",
+      "multi-average"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "The mean of four simple averages (3, 6, 12, 24): one line for short to medium trend."
+  },
+  {
+    "id": "decycler",
+    "name": "Ehlers Decycler",
+    "aliases": [
+      "decycler",
+      "Ehlers decycler",
+      "simple decycler"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Price minus its high-pass: the trend with cycles shorter than the period removed, almost without lag."
+  },
+  {
+    "id": "ultimate_smoother",
+    "name": "Ehlers Ultimate Smoother",
+    "aliases": [
+      "ultimate smoother",
+      "Ehlers US",
+      "USF"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Ehlers' 2024 smoother: price minus a high-pass, so it is smooth with no lag in the pass band."
+  },
+  {
+    "id": "laguerre_filter",
+    "name": "Ehlers Laguerre Filter",
+    "aliases": [
+      "Laguerre filter",
+      "Laguerre average",
+      "Laguerre MA"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "A four-stage Laguerre average: one damping factor (gamma) sets smoothness against lag."
+  },
+  {
+    "id": "apz",
+    "name": "Adaptive Price Zone",
+    "aliases": [
+      "APZ",
+      "adaptive price zone",
+      "Leibfarth APZ"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "Leibfarth's bands: a fast double EMA of price, widened by a double EMA of the bar range."
+  },
+  {
+    "id": "standard_error_bands",
+    "name": "Standard Error Bands",
+    "aliases": [
+      "SEB",
+      "standard error",
+      "standard error bands",
+      "Andersen bands",
+      "STDERR"
+    ],
+    "category": "volatility",
+    "overlay": true,
+    "description": "Linear regression ± its standard error, smoothed: tight in a clean trend, wide in noise."
+  },
+  {
+    "id": "relative_volume",
+    "name": "Relative Volume",
+    "aliases": [
+      "RVOL",
+      "relative volume",
+      "volume ratio"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "This bar's volume over the average of the bars before it: 1 is normal, 2 is double."
+  },
+  {
+    "id": "volume_roc",
+    "name": "Volume Rate of Change",
+    "aliases": [
+      "VROC",
+      "volume ROC",
+      "volume rate of change"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Percent change in volume over the length: surges in participation stand out."
+  },
+  {
+    "id": "ehlers_highpass",
+    "name": "Ehlers High-Pass Filter",
+    "aliases": [
+      "high-pass",
+      "high pass filter",
+      "HPF",
+      "SWAK high-pass",
+      "detrend"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Price with its long cycles removed: what is left oscillates around zero."
+  },
+  {
+    "id": "reflex",
+    "name": "Ehlers Reflex",
+    "aliases": [
+      "Reflex",
+      "Ehlers reflex"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' cycle oscillator with almost no lag: swings around zero, ±1 a typical turn."
+  },
+  {
+    "id": "trendflex",
+    "name": "Ehlers Trendflex",
+    "aliases": [
+      "Trendflex",
+      "Ehlers trendflex",
+      "trend flex"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' trend oscillator: positive while the smoothed price rises over its recent past."
+  },
+  {
+    "id": "cyber_cycle",
+    "name": "Ehlers Cyber Cycle",
+    "aliases": [
+      "Cyber Cycle",
+      "Ehlers cyber cycle",
+      "cybernetic cycle"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "Ehlers' smoothed high-pass of price with a one-bar trigger: crossings mark cycle turns."
+  },
+  {
+    "id": "voss",
+    "name": "Ehlers Voss Predictive Filter",
+    "aliases": [
+      "Voss",
+      "Voss predictor",
+      "Ehlers Voss",
+      "predictive filter"
+    ],
+    "category": "cycles",
+    "overlay": false,
+    "description": "A band-pass of price and Voss' predictor, which leads it by a few bars at cycle turns."
   }
 ]

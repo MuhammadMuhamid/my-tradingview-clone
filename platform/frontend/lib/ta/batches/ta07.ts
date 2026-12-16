@@ -25,9 +25,18 @@
  *   without limitation the rights to use, copy, modify, merge, publish,
  *   distribute, sublicense, and/or sell copies of the Software, and to permit
  *   persons to whom the Software is furnished to do so, subject to the
- *   following conditions: The above copyright notice and this permission
- *   notice shall be included in all copies or substantial portions of the
- *   Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+ *   following conditions:
+ *
+ *   The above copyright notice and this permission notice shall be included
+ *   in all copies or substantial portions of the Software.
+ *
+ *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+ *   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ *   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+ *   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+ *   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ *   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+ *   USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
  * Simple compositions of `core` primitives (T3, TRIMA, ZLEMA, Acceleration
  * Bands …) are written from the authors' published definitions; no code was
@@ -57,6 +66,26 @@ const finiteOrNaN = (v: number): number => (Number.isFinite(v) ? v : NaN);
 function firstFinite(src: readonly number[]): number {
   for (let i = 0; i < src.length; i++) if (Number.isFinite(src[i]!)) return i;
   return src.length;
+}
+
+/**
+ * Run a recursion over the finite values only, and put its outputs back on
+ * the bars they came from: an na bar is na in every output and leaves the
+ * recursion's state exactly as it was (core's "a NaN input preserves state").
+ * For ports whose delay lines would otherwise carry a NaN forward for ever.
+ */
+export function overFinite<T extends { [K in keyof T]: number[] }>(src: number[], run: (c: number[]) => T): T {
+  const at: number[] = [];
+  for (let i = 0; i < src.length; i++) if (Number.isFinite(src[i]!)) at.push(i);
+  if (at.length === src.length) return run(src);
+  const compact = run(at.map((i) => src[i]!));
+  const out: Record<string, number[]> = {};
+  for (const [key, series] of Object.entries(compact) as [string, number[]][]) {
+    const full = new Array<number>(src.length).fill(NaN);
+    for (let j = 0; j < at.length; j++) full[at[j]!] = series[j]!;
+    out[key] = full;
+  }
+  return out as unknown as T;
 }
 
 // ── moving averages ─────────────────────────────────────────────────────────
@@ -261,11 +290,16 @@ export const HT_LONG = { start: 37, lookback: 63 } as const;
  * homodyne discriminator with its period clamps, the DC phase by DFT over the
  * rounded period, and TA-Lib's four-step trend-mode rule. Bars before the
  * first finite price, and inside the lookback, are na. A missing price makes
- * every output na on that bar.
+ * every output na on that bar and leaves the recursion where it was, so one
+ * gap in a `study:` source does not blank everything after it.
  */
 export function hilbertTransform(
   src: number[], opts: { start: number; lookback: number } = HT_SHORT
 ): HilbertResult {
+  return overFinite(src, (c) => hilbertCore(c, opts));
+}
+
+function hilbertCore(src: number[], opts: { start: number; lookback: number }): HilbertResult {
   const total = src.length;
   const nan = () => new Array<number>(total).fill(NaN);
   const res: HilbertResult = {
@@ -404,21 +438,24 @@ export function hilbertTransform(
  * `slowLimit` and `fastLimit`; FAMA follows MAMA at half that alpha. Port of
  * pandas-ta-classic `_mama_loop` (MIT), which reproduces TA-Lib's MAMA
  * exactly, including its even/odd-bar Hilbert delay lines. Starts at the first
- * price with MAMA = FAMA = 0, reports from bar 32 (TA-Lib's lookback).
+ * price with MAMA = FAMA = 0, reports from bar 32 (TA-Lib's lookback). An na
+ * price is na in both outputs and does not advance the recursion.
  */
 export function mesaAdaptiveMa(
   src: number[], fastLimit = 0.5, slowLimit = 0.05
 ): { mama: number[]; fama: number[] } {
+  return overFinite(src, (c) => mamaCore(c, fastLimit, slowLimit));
+}
+
+function mamaCore(src: number[], fastLimit: number, slowLimit: number): { mama: number[]; fama: number[] } {
   const total = src.length;
   const mamaOut = new Array<number>(total).fill(NaN);
   const famaOut = new Array<number>(total).fill(NaN);
   const first = firstFinite(src);
   const c = src.slice(first);
   const m = c.length;
-  if (m < 4 || c.some((v) => !Number.isFinite(v))) {
-    // The delay lines cannot carry a gap; a series with one is not drawn.
-    return { mama: mamaOut, fama: famaOut };
-  }
+  // `overFinite` hands this only finite prices: a gap holds the state.
+  if (m < 4) return { mama: mamaOut, fama: famaOut };
   const A = 0.0962;
   const B = 0.5769;
   const rad2deg = 180 / Math.PI;
@@ -574,12 +611,31 @@ const firstValue = (s: readonly number[]): number => {
 export function kdj(
   high: number[], low: number[], close: number[], len = 9, kSmooth = 3, dSmooth = 3
 ): { k: number[]; d: number[]; j: number[] } {
-  const rsv = stochasticRaw(high, low, close, len);
-  const k = rma(rsv, kSmooth);
+  const { raw, flat } = stochasticWithFlat(high, low, close, len);
+  // A window with no range has no RSV (na on the chart), but the averages
+  // still step, on RSV 0, as TA-Lib's and pandas-ta's do: resuming from the
+  // pre-flat state would disagree with both for ~50 bars after the flat.
+  const k = rma(raw.map((v, i) => (flat[i] ? 0 : v)), kSmooth);
   const d = rma(k, dSmooth);
   const from = firstValue(d);
   const j = k.map((v, i) => 3 * v - 2 * d[i]!);
-  return { k: maskBefore(k, from), d: maskBefore(d, from), j: maskBefore(j, from) };
+  const show = (s: number[]) => maskBefore(s, from).map((v, i) => (flat[i] ? NaN : v));
+  return { k: show(k), d: show(d), j: show(j) };
+}
+
+/**
+ * The stochastic's raw %K, and which bars have a full window with no range
+ * (high = low throughout), where %K is undefined and `stochasticRaw` is na.
+ */
+function stochasticWithFlat(
+  high: number[], low: number[], close: number[], len: number
+): { raw: number[]; flat: boolean[] } {
+  const hh = highest(high, len);
+  const ll = lowest(low, len);
+  const raw = stochasticRaw(high, low, close, len);
+  const flat = raw.map((v, i) =>
+    Number.isNaN(v) && !Number.isNaN(close[i]!) && !Number.isNaN(hh[i]!) && hh[i] === ll[i]);
+  return { raw, flat };
 }
 
 /**
@@ -806,6 +862,8 @@ export function macdV(
   const f = ema(close, fast);
   const s = ema(close, slow);
   // TA-Lib's ATR: true range from bar 1, so the first ATR is at bar `slow`.
+  // (Pine's `ta.atr` also counts bar 0's high − low; the two converge.) The
+  // EMAs are SMA-seeded as Pine's and `core.ema` are.
   const a = rma(trueRange(high, low, close), slow);
   const line = f.map((v, i) => {
     const r = a[i]!;
@@ -827,9 +885,12 @@ export function macdV(
 export function premierStochastic(
   high: number[], low: number[], close: number[], len = 8, smoothing = 5
 ): number[] {
-  const k = stochasticRaw(high, low, close, len).map((v) => 0.1 * (v - 50));
+  const { raw, flat } = stochasticWithFlat(high, low, close, len);
+  // A window with no range is na on the chart; the smoothing steps on the
+  // neutral %K 50 there, as TA-Lib's PSO does, so the line resumes on its value.
+  const k = raw.map((v, i) => 0.1 * ((flat[i] ? 50 : v) - 50));
   const ss = ema(ema(k, smoothing), smoothing);
-  return ss.map((x) => (Number.isNaN(x) ? NaN : (Math.exp(x) - 1) / (Math.exp(x) + 1)));
+  return ss.map((x, i) => (Number.isNaN(x) || flat[i] ? NaN : (Math.exp(x) - 1) / (Math.exp(x) + 1)));
 }
 
 // ── batch 3: volatility, volume, statistics, Ehlers filters ─────────────────
@@ -977,7 +1038,44 @@ export function meanDeviation(src: number[], len = 20): number[] {
  */
 export function percentileNearestRank(src: number[], len = 100, percentile = 50): number[] {
   const rank = Math.min(len, Math.max(1, Math.ceil((percentile / 100) * len)));
-  return rollingWindow(src, len, (w) => w.slice().sort((a, b) => a - b)[rank - 1]!);
+  const n = src.length;
+  const out = new Array<number>(n).fill(NaN);
+  if (len < 1) return out;
+  // The window's finite values kept sorted: each bar inserts one value and
+  // removes one by binary search, O(len) per bar for the shift rather than a
+  // full sort (REVIEW-TA-07 F3: 1.5 s at length 1000 over 10k bars before).
+  const sorted = new Float64Array(len);
+  let size = 0;
+  let nonFinite = 0;
+  const lowerBound = (v: number): number => {
+    let lo = 0;
+    let hi = size;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sorted[mid]! < v) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  for (let i = 0; i < n; i++) {
+    if (i >= len) {
+      const old = src[i - len]!;
+      if (Number.isFinite(old)) {
+        const at = lowerBound(old);
+        sorted.copyWithin(at, at + 1, size);
+        size--;
+      } else nonFinite--;
+    }
+    const v = src[i]!;
+    if (Number.isFinite(v)) {
+      const at = lowerBound(v);
+      sorted.copyWithin(at + 1, at, size);
+      sorted[at] = v;
+      size++;
+    } else nonFinite++;
+    if (i >= len - 1 && nonFinite === 0) out[i] = sorted[rank - 1]!;
+  }
+  return out;
 }
 
 /** One-bar simple returns; na on bar 0 and where the previous price is 0. */
@@ -1036,7 +1134,7 @@ export function rollingSortino(src: number[], len = 20, annualFactor = 365): num
  * price (low-pass, unit gain) or 0 (band-pass), so a value exists from bar 0.
  * A missing price emits na and leaves the state where it was.
  */
-function swissArmyKnife(src: number[], c0: number, b0: number, b1: number, b2: number,
+export function swissArmyKnife(src: number[], c0: number, b0: number, b1: number, b2: number,
   a1: number, a2: number, seed: "price" | "zero"): number[] {
   const n = src.length;
   const out = new Array<number>(n).fill(NaN);

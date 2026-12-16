@@ -121,7 +121,7 @@ spec("stc", "Schaff Trend Cycle", {"cycleLength": 10, "fastLength": 23, "slowLen
      {"stc": lambda d: talib.STC(d.c, 23, 50, 10)}, [TL + "STC", "Doug Schaff, Schaff Trend Cycle (1999)"],
      "A double stochastic of the MACD line, each pass smoothed by a 0.5 factor. The first ~300 bars depend on "
      "how a window with no range and the smoothing are seeded; TA-Lib, pandas-ta-classic and the common Pine form "
-     "differ there and agree to 1e-12 after. 800 bars written; the test checks values from bar 400.",
+     "differ there and agree to 1e-12 after. 800 bars written; the test checks values from bar 240.",
      cross={"stc": lambda d: pta.stc(d.C, 10, 23, 50).iloc[:, 0]}, bars=800)
 spec("squeeze_momentum", "Squeeze Momentum",
      {"bbLength": 20, "bbMult": 2, "kcLength": 20, "kcMult": 1.5, "source": "close"},
@@ -171,8 +171,9 @@ spec("macd_v", "MACD-V", {"fast": 12, "slow": 26, "signal": 9},
       "hist": lambda d: talib.MACDV(d.h, d.l, d.c, 12, 26, 9)[2]},
      [TL + "MACDV", "Alex Spiroglou, MACD-V: Volatility Normalised Momentum (2022)"],
      "100 * (EMA12 - EMA26) / ATR(26); signal EMA9; histogram the difference. TA-Lib seeds its averages "
-     "differently in the first ~300 bars; ours are Pine's (SMA-seeded EMA, Wilder ATR from bar 1). 800 bars "
-     "written; the test checks values from bar 400.", bars=800)
+     "differently in the first ~300 bars; ours are SMA-seeded EMAs (as Pine's) over TA-Lib's Wilder ATR (true range "
+     "from bar 1; Pine's ta.atr also counts bar 0's high-low). 800 bars "
+     "written; the test checks values from bar 320.", bars=800)
 spec("premier_stoch", "Premier Stochastic Oscillator", {"length": 8, "smoothing": 5},
      {"pso": lambda d: talib.PSO(d.h, d.l, d.c, 8, 5)}, [TL + "PSO", "Lee Leibfarth, TASC Aug 2008"],
      "Normalised stochastic 0.1*(K-50), double EMA-smoothed (5), mapped by (e^x - 1)/(e^x + 1).")
