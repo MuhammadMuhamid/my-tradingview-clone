@@ -395,6 +395,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           <div className="flex flex-wrap items-end gap-3">
             <Field label={`Most settings to test (1–${MAX_SETTINGS})`}>
               <TextInput type="number" aria-label="Most settings to test" min={1} max={MAX_SETTINGS} value={budget}
+                data-help="The search stops after this many combinations. Trying more also makes the top result more likely to be luck."
                 onChange={(e) => setBudget(Math.round(Number(e.target.value)))} className="w-32" />
             </Field>
             <Field label="Rank by (first part)">
@@ -432,7 +433,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
               </div>
               <Field label="Slippage, ticks">
-                <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))} />
+                <TextInput type="number" value={slippageTicks} onChange={(e) => setSlippageTicks(Number(e.target.value))}
+                  data-help="Each fill is assumed this many price ticks worse than the signal price, to allow for a moving market." />
               </Field>
               <Field label="Fewest trades to score">
                 <TextInput type="number" value={minTrades} onChange={(e) => setMinTrades(Math.round(Number(e.target.value)))}
@@ -440,7 +442,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               </Field>
               <Field label="Worst-drop limit, % (empty = none)">
                 <TextInput type="number" aria-label="Worst-drop limit" min={0} max={100} step={0.5} value={ddLimit}
-                  placeholder="none" onChange={(e) => setDdLimit(e.target.value)} />
+                  placeholder="none" onChange={(e) => setDdLimit(e.target.value)}
+                  data-help="A setting whose worst fall from a high point in the first part is bigger than this is not ranked." />
               </Field>
             </div>
           )}

@@ -1354,12 +1354,22 @@ export function NumberField({
  * attribute, so they never get one. There is no animation, so a
  * reduced-motion preference has nothing to turn off.
  *
+ * Touch has no hover (UX-03). A finger held still on a control for
+ * `LONG_PRESS_MS` shows the name and the explanation together, and the click
+ * the lift would otherwise make is swallowed, so asking what a button does
+ * never also presses it. Moving more than a few pixels is a scroll or a drag,
+ * and cancels it. The bubble stays until the next press, scroll or blur.
+ *
  * Mounted by `PageFrame` for every page and by the chart for itself; however
  * many are mounted, only the first one listens and draws, so a control never
  * gets two bubbles.
  */
 export const TOOLTIP_NAME_DELAY_MS = 260;
 export const HELP_DWELL_MS = 1750;
+/** A touch held this long, without moving, shows the name and the explanation. */
+export const LONG_PRESS_MS = 500;
+/** Further than this (px) and a held finger is scrolling or dragging, not asking. */
+const LONG_PRESS_SLOP = 10;
 /** How long a bubble showing an explanation survives the pointer leaving its control. */
 const HELP_LEAVE_GRACE_MS = 150;
 const TOOLTIP_MAX_WIDTH = 320;
@@ -1421,6 +1431,10 @@ export function ChromeTooltip() {
     let pointerDriven = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
     let leaveTimer: ReturnType<typeof setTimeout> | null = null;
+    // Touch: the press being timed, and the control whose next click is the lift.
+    let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+    let swallowClickOn: HTMLElement | null = null;
+    const cancelPress = (): void => { if (press) { clearTimeout(press.timer); press = null; } };
 
     const clearTimers = (): void => { timers.splice(0).forEach(clearTimeout); };
     const cancelLeave = (): void => { if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; } };
@@ -1437,9 +1451,11 @@ export function ChromeTooltip() {
       setTip(null);
     };
 
-    const show = (el: HTMLElement, withHelp: boolean): void => {
+    const show = (el: HTMLElement, withHelp: boolean, touch = false): void => {
       if (!el.isConnected) { hide(); return; }
-      const name = el.getAttribute("data-tooltip") || null;
+      // A control whose name is drawn by its own hover pill (the drawing rail)
+      // has no `data-tooltip`; a finger never sees that pill, so the bubble names it.
+      const name = el.getAttribute("data-tooltip") || (touch ? el.getAttribute("aria-label") : null) || null;
       const help = withHelp ? el.getAttribute("data-help") || null : null;
       if (!name && !help) return;
       const box = el.getBoundingClientRect();
@@ -1494,7 +1510,38 @@ export function ChromeTooltip() {
       if (target.contains(event.target as Node)) hide();
     };
 
-    const down = (): void => { pointerDriven = true; hide(); };
+    const down = (event: PointerEvent): void => {
+      pointerDriven = true;
+      cancelPress();
+      swallowClickOn = null;
+      hide();
+      if (event.pointerType !== "touch") return;
+      const el = targetOf(event.target);
+      // A control with its own hold gesture (a rail cell's flyout) keeps it.
+      if (!el || el.closest("[data-hold-action]")) return;
+      press = {
+        x: event.clientX, y: event.clientY,
+        timer: setTimeout(() => {
+          press = null;
+          target = el;
+          swallowClickOn = el;
+          show(el, true, true);
+        }, LONG_PRESS_MS),
+      };
+    };
+    const move = (event: PointerEvent): void => {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP) cancelPress();
+    };
+    // The lift after a long press is not a tap: the reader asked, they did not choose.
+    const click = (event: MouseEvent): void => {
+      const held = swallowClickOn;
+      swallowClickOn = null;
+      if (held && held.contains(event.target as Node)) { event.preventDefault(); event.stopPropagation(); }
+    };
+    // A held link opens the platform's own menu (copy, open in new tab) on some phones.
+    const menu = (event: Event): void => {
+      if (swallowClickOn && swallowClickOn.contains(event.target as Node)) event.preventDefault();
+    };
     const key = (event: KeyboardEvent): void => {
       pointerDriven = false;
       if (event.key === "Escape" && target) hide();
@@ -1502,6 +1549,11 @@ export function ChromeTooltip() {
 
     document.addEventListener("pointerover", over, true);
     document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointermove", move, true);
+    document.addEventListener("pointerup", cancelPress, true);
+    document.addEventListener("pointercancel", cancelPress, true);
+    document.addEventListener("click", click, true);
+    document.addEventListener("contextmenu", menu, true);
     document.addEventListener("focusin", focusIn, true);
     document.addEventListener("focusout", focusOut, true);
     document.addEventListener("keydown", key, true);
@@ -1511,8 +1563,14 @@ export function ChromeTooltip() {
     window.addEventListener("blur", hide);
     return () => {
       hide();
+      cancelPress();
       document.removeEventListener("pointerover", over, true);
       document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("pointerup", cancelPress, true);
+      document.removeEventListener("pointercancel", cancelPress, true);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("contextmenu", menu, true);
       document.removeEventListener("focusin", focusIn, true);
       document.removeEventListener("focusout", focusOut, true);
       document.removeEventListener("keydown", key, true);

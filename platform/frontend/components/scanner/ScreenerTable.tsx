@@ -220,7 +220,10 @@ export function ScreenerTable({
               return (
                 <th
                   key={header.id}
-                  title={spec.title ?? spec.header}
+                  /* UX-03: the column's explanation is the product's help bubble, so it
+                     reaches touch (long press) and keyboard, not only a mouse's native title. */
+                  title={spec.title ? undefined : spec.header}
+                  data-help={spec.title}
                   aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none"}
                   className={`select-none text-right font-medium text-ink-muted ${
                     spec.group === "Symbol" ? "sticky-col text-left" : ""
