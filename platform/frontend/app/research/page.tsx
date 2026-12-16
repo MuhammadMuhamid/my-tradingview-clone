@@ -385,13 +385,15 @@ function UserOptimizeView() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [openSearch, setOpenSearch] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  /** UX-03: "could not read" is not "there are none" — an empty Strategy list said nothing. */
+  const [strategiesFailed, setStrategiesFailed] = useState<FailureCopy | null>(null);
   /** Bumped when a search starts, so the list below re-reads and shows it (JOURNEYS-A). */
   const [listVersion, setListVersion] = useState(0);
   useEffect(() => {
     api.listSymbols().then(setSymbols).catch(() => {});
     researchApi.optimizerStrategies()
       .then((r) => setStrategies(r.strategies.map((s) => ({ ...s, description: null, pineSource: null }) as Strategy)))
-      .catch(() => {});
+      .catch((e) => setStrategiesFailed(describeAction(e, "load the strategies a search can run")));
     setOpenSearch(new URLSearchParams(window.location.search).get("run"));
     setReady(true);
   }, []);
@@ -399,6 +401,11 @@ function UserOptimizeView() {
     <PageShell>
       <PageHeader title="Research" description={TAB_PURPOSE.optimize} />
       <p data-user-optimize-note className="text-sm text-ink-muted">{USER_OPTIMIZE_NOTE}</p>
+      {strategiesFailed && (
+        <Notice tone="error" role="alert">
+          <span data-strategies-failed>{strategiesFailed.headline} A search cannot start until they load; reload the page to try again.</span>
+        </Notice>
+      )}
       {ready && <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch}
         onStarted={() => setListVersion((v) => v + 1)} />}
       <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />

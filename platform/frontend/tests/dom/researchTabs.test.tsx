@@ -305,6 +305,24 @@ test("an ordinary account gets Optimize only: its own searches, no admin tabs, l
   assertPresent(screen.queryByText("Searches (Find better settings)"), "the account's own searches are listed");
 });
 
+test("UX-03: an ordinary account whose strategy list could not be read is told so, not shown an empty choice", async () => {
+  serve();
+  server.routes.set("GET /api/auth/me", () => ({
+    authenticated: true, authEnabled: true,
+    user: { id: "33333333-3333-4333-8333-333333333333", email: "u@example.test", displayName: "U", avatarUrl: null,
+      role: "user", onboarded: true, hasPassword: true, passwordManagedByServer: false, googleLinked: false,
+      createdAt: "2026-10-16T00:00:00.000Z" },
+    providers: { google: false, signups: true },
+  }));
+  server.routes.set("GET /api/optimizer/runs/strategies", () => new Response("down", { status: 503 }));
+  window.history.replaceState(null, "", "/research");
+  await mount();
+  await settle(6);
+  const notice = assertPresent(document.querySelector("[data-strategies-failed]"), "the failure is said");
+  assert.match(notice.textContent ?? "", /^Could not load the strategies a search can run\./);
+  assert.match(notice.textContent ?? "", /A search cannot start until they load/);
+});
+
 // ── RES-01 review: isolation, cancel, interruption, cap, determinism, separation, presets, data source ──
 
 test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon as it starts", async () => {
