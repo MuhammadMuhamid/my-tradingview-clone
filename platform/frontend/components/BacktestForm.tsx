@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Card, CardHeader, Button, Field, TextInput, Select, Notice } from "@/components/ui";
 import { ParamForm } from "@/components/ParamForm";
 import { ApiError, api } from "@/lib/api";
@@ -14,7 +14,7 @@ import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
 import { MarketList } from "@/components/research/MarketList";
 import { amountCurrency, chargedFee, marketNote, marketRefusal } from "@/lib/researchMarkets";
-import { mixedCurrencyNote, refusalText, type BacktestBatchRow } from "@/lib/marketBatch";
+import { mixedCurrencyNote, refusalText, stopsBatch, type BacktestBatchRow } from "@/lib/marketBatch";
 
 const INTERVALS = INTERVAL_VALUES;
 
@@ -107,6 +107,9 @@ export function BacktestForm({
   /** BATCH-01: one market, or the same settings on each market of a list. */
   const [several, setSeveral] = useState(false);
   const [batch, setBatch] = useState<string[]>([]);
+  /** Review L1: a form that has gone queues no more markets. */
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const refusal = several ? null : marketRefusal(symbol);
   const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
   const feeNoteId = useId();
@@ -145,15 +148,22 @@ export function BacktestForm({
        * are still queued. No other venue is ever tried in its place.
        */
       const rows: BacktestBatchRow[] = [];
+      let stopped: string | null = null;
       for (const market of batch) {
+        if (!mounted.current) return;
+        if (stopped) { rows.push({ symbol: market, run: null, refusal: `Not queued: ${stopped}` }); continue; }
         const refused = marketRefusal(market);
         if (refused) { rows.push({ symbol: market, run: null, refusal: refused }); continue; }
         try {
           rows.push({ symbol: market, run: await api.createBacktest(request(market)), refusal: null });
         } catch (e) {
-          rows.push({ symbol: market, run: null, refusal: refusalText(e, "queue the backtest") });
+          const why = refusalText(e, "queue the backtest");
+          rows.push({ symbol: market, run: null, refusal: why });
+          // Review L2: the server is full (429), so every later market would be refused too.
+          if (stopsBatch(e)) stopped = why;
         }
       }
+      if (!mounted.current) return;
       setBusy(false);
       const name = strategies.find((s) => s.key === strategyKey)?.name ?? strategyKey;
       onQueuedBatch(rows, `${name} · ${timeframe} · ${start} → ${end}`);

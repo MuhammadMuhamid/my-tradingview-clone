@@ -221,3 +221,194 @@ test("a search already running for this account stops the batch: later markets a
   for (const r of rows) assert.match(r, /Not started/);
   assert.match(rows[1]!, /You already have a search running/);
 });
+
+/* ── Review fixes (REVIEW-BATCH-01) ────────────────────────────────────────── */
+
+const USDJPY = "instrument:v1:OANDA:fx_pair:USD:JPY:JPY:cash";
+const creates = () => server.callsTo("/api/optimizer/runs")
+  .filter((c) => c.method === "POST" && c.path.endsWith("/runs")).map((c) => c.body as Record<string, unknown>);
+const cancels = () => server.calls.filter((c) => c.method === "POST" && /\/cancel$/.test(c.path)).map((c) => c.path);
+const running = (id: string, symbol: string) => ({
+  run: { id, strategyId: 1, symbol, timeframe: "15m", startTime: "", endTime: "", varied: [], objectiveText: "", budget: 50,
+    gridSize: 1, total: 1, sampled: false, seed: null, holdoutFraction: 0.2, initialCapital: 1000, commissionPct: 0.6,
+    slippageTicks: 2, status: "running", error: null, createdAt: "", finishedAt: null },
+  progress: { total: 1, done: 0, failed: 0, cancelled: 0, interrupted: 0, running: 1, waiting: 0, finished: 0 }, caution: "", rows: [] });
+
+test("REVIEW MED-1: Stop pressed while a search is being created cancels that search once it exists", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  servePineSearch(() => json(201, { run: { id: "s-1" }, progress: {}, inputs: null }));
+  server.routes.set("POST /api/optimizer/runs", async () => { await gate; return json(201, { run: { id: "s-1" }, progress: {}, inputs: null }); });
+  server.routes.set("GET /api/optimizer/runs/s-1", () => running("s-1", COINBASE));
+  server.routes.set("POST /api/optimizer/runs/s-1/cancel", () => ({ ok: true }));
+  await openSeveral();
+  fireEvent.click(screen.getByRole("button", { name: "Test 1 setting on each of 3 markets" }));
+  await settle(3);
+  fireEvent.click(screen.getByRole("button", { name: "Stop the remaining markets" }));
+  release();
+  await settle(8);
+  assert.deepEqual(cancels(), ["/api/optimizer/runs/s-1/cancel"], "the search that started anyway is cancelled");
+  // Once the cancelled search reads as ended, the rest are said not started.
+  server.routes.set("GET /api/optimizer/runs/s-1", () => ({ ...running("s-1", COINBASE),
+    run: { ...running("s-1", COINBASE).run, status: "cancelled" },
+    progress: { total: 1, done: 0, failed: 0, cancelled: 1, interrupted: 0, running: 0, waiting: 0, finished: 1 } }));
+  await advance(2600);
+  await settle(4);
+  assert.equal(creates().length, 1, "no further market is started");
+  const rows = [...document.querySelectorAll("[data-batch-results] tbody tr")].map((r) => r.textContent ?? "");
+  assert.match(rows[1]!, /Not started: the batch was stopped\./);
+});
+
+test("REVIEW: Stop while a search runs cancels it; a 409 because it just ended is not shown as an error", async () => {
+  servePineSearch(() => json(201, { run: { id: "s-1" }, progress: {}, inputs: null }));
+  server.routes.set("GET /api/optimizer/runs/s-1", () => running("s-1", COINBASE));
+  server.routes.set("POST /api/optimizer/runs/s-1/cancel", () => json(409, { error: "This search has already ended." }));
+  await openSeveral();
+  fireEvent.click(screen.getByRole("button", { name: "Test 1 setting on each of 3 markets" }));
+  await settle(8);
+  fireEvent.click(screen.getByRole("button", { name: "Stop the remaining markets" }));
+  await settle(6);
+  assert.deepEqual(cancels(), ["/api/optimizer/runs/s-1/cancel"]);
+  assert.equal(screen.queryByRole("alert"), null, "the batch stopped; there is nothing to report");
+  // The search is then read as ended; the rest never start.
+  server.routes.set("GET /api/optimizer/runs/s-1", () => ({ ...running("s-1", COINBASE),
+    run: { ...running("s-1", COINBASE).run, status: "cancelled" },
+    progress: { total: 1, done: 0, failed: 0, cancelled: 1, interrupted: 0, running: 0, waiting: 0, finished: 1 } }));
+  await advance(2600);
+  await settle(4);
+  assert.equal(creates().length, 1);
+  assert.equal(screen.getByRole("button", { name: "Close" }).textContent, "Close", "the batch has finished");
+});
+
+test("REVIEW: leaving the tab mid-search stops following it and starts no further market", async () => {
+  servePineSearch(() => json(201, { run: { id: "s-1" }, progress: {}, inputs: null }));
+  server.routes.set("GET /api/optimizer/runs/s-1", () => running("s-1", COINBASE));
+  window.history.replaceState(null, "", `/research?tab=optimize&pine=${ID}&symbol=${encodeURIComponent(COINBASE)}&timeframe=1h`);
+  server.seedWatchlist([KRAKEN, EURUSD], "Mixed");
+  const view = render(<Route><OptimizeTab strategies={strategies} symbols={symbols} /></Route>);
+  await settle(10);
+  fireEvent.change(screen.getByRole("textbox", { name: "Values to try for Fast length" }), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Markets to search"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  fireEvent.change(watchlist, { target: { value: (within(watchlist).getAllByRole("option").find((o) => /Mixed/.test(o.textContent ?? "")) as HTMLOptionElement).value } });
+  await advance(350);
+  await settle(4);
+  fireEvent.click(screen.getByRole("button", { name: "Test 1 setting on each of 3 markets" }));
+  await settle(8);
+  view.unmount();
+  const polls = server.callsTo("/api/optimizer/runs/s-1").length;
+  await advance(5200);
+  assert.equal(server.callsTo("/api/optimizer/runs/s-1").length, polls, "no polling after the tab is gone");
+  assert.equal(creates().length, 1, "no further market is started");
+  assert.deepEqual(cancels(), [], "leaving is not Stop: the started search finishes on the server");
+});
+
+test("REVIEW: a native strategy's search on several markets, and the form speaks for each market", async () => {
+  serveMarkets();
+  server.routes.set("GET /api/pine", () => []);
+  server.routes.set("POST /api/optimizer/runs/preview", () => ({
+    gridSize: 9, total: 9, sampled: false, seed: null, barsPerRun: 200, budget: 50, maxBudget: 200,
+    feedBarsPerRun: 400, feedBarsTotal: 3600, feeds: [], objectiveText: "Overall score = …", commissionPct: 0.6,
+    dataSource: { venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot", providerLabel: "Coinbase", providerSymbol: "BTC-USD" } }));
+  let n = 0;
+  server.routes.set("POST /api/optimizer/runs", () => { n += 1; return json(201, { run: { id: `n-${n}` }, progress: {}, inputs: null }); });
+  for (const [id, symbol] of [["n-1", COINBASE], ["n-2", USDJPY]] as const) {
+    server.routes.set(`GET /api/optimizer/runs/${id}`, () => ({ ...running(id, symbol),
+      run: { ...running(id, symbol).run, status: "done" },
+      progress: { total: 9, done: 9, failed: 0, cancelled: 0, interrupted: 0, running: 0, waiting: 0, finished: 9 } }));
+  }
+  server.seedWatchlist([USDJPY], "Yen");
+  window.history.replaceState(null, "", "/research?tab=optimize");
+  render(<Route><OptimizeTab strategies={strategies} symbols={symbols} /></Route>);
+  await settle(10);
+  fireEvent.change(screen.getByLabelText("Markets to search"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  fireEvent.change(watchlist, { target: { value: (within(watchlist).getAllByRole("option").find((o) => /Yen/.test(o.textContent ?? "")) as HTMLOptionElement).value } });
+  await advance(350);
+  await settle(4);
+  // MED-2: nothing about the first market is stated as if it held for all.
+  const defaults = document.querySelector("[data-optimize-defaults]")?.textContent ?? "";
+  assert.match(defaults, /\(each market's own currency\) starting balance/);
+  assert.match(defaults, /fees each market's own venue default/);
+  assert.doesNotMatch(defaults, /0\.6 % per order/);
+  const review = document.querySelector("[data-optimize-review]")?.textContent ?? "";
+  assert.match(review, /on each of 2 markets, 15m,/);
+  assert.doesNotMatch(review, /Prices from Coinbase/);
+  assert.match(text(), /priced in USD, JPY/);
+
+  fireEvent.click(screen.getByRole("button", { name: "Test 9 settings on each of 2 markets" }));
+  await settle(20);
+  assert.deepEqual(creates().map((c) => c.symbol), [COINBASE, USDJPY]);
+  for (const c of creates()) {
+    assert.equal(c.strategyKey, "ma_rr_v9");
+    assert.equal("pineScriptId" in c, false);
+    assert.equal("commissionPct" in c, false, "each venue's own fee: none is sent");
+    assert.deepEqual({ ...c, symbol: null }, { ...creates()[0], symbol: null });
+  }
+  assert.equal(document.querySelectorAll("[data-batch-results] tbody tr").length, 2);
+  assert.ok(document.querySelector("[data-batch-results]")?.closest("div.space-y-4")?.querySelector("[data-batch-currency]"),
+    "the results say the currencies differ too");
+});
+
+test("REVIEW L2: a full server (429) stops a backtest batch instead of asking once per market", async () => {
+  serveMarkets();
+  server.seedWatchlist([KRAKEN, EURUSD], "Majors");
+  server.routes.set("POST /api/backtests", () => json(429, { error: "The backtest queue is full. Try again later." }));
+  let got = null as BacktestBatchRow[] | null;
+  render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} onQueuedBatch={(rows) => { got = rows; }} />);
+  await settle(6);
+  fireEvent.change(screen.getByLabelText("Markets"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  fireEvent.change(watchlist, { target: { value: (within(watchlist).getAllByRole("option").find((o) => /Majors/.test(o.textContent ?? "")) as HTMLOptionElement).value } });
+  await settle(2);
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest on 3 markets" }));
+  await settle(10);
+  assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1);
+  assert.deepEqual(got!.map((r) => r.refusal), ["The backtest queue is full. Try again later.",
+    "Not queued: The backtest queue is full. Try again later.", "Not queued: The backtest queue is full. Try again later."]);
+});
+
+test("REVIEW L1: a backtest form that goes away mid-batch queues no further market", async () => {
+  serveMarkets();
+  server.seedWatchlist([KRAKEN, EURUSD], "Majors");
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  server.routes.set("POST /api/backtests", async () => { await gate; return json(201, { id: "run-1", status: "queued" }); });
+  const view = render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}}
+    onQueuedBatch={() => assert.fail("the page that asked is gone")} />);
+  await settle(6);
+  fireEvent.change(screen.getByLabelText("Markets"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  fireEvent.change(watchlist, { target: { value: (within(watchlist).getAllByRole("option").find((o) => /Majors/.test(o.textContent ?? "")) as HTMLOptionElement).value } });
+  await settle(2);
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest on 3 markets" }));
+  await settle(3);
+  view.unmount();
+  release();
+  await settle(8);
+  assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1);
+});
+
+test("REVIEW: the 20-market cap holds in the form and says what was left out", async () => {
+  serveMarkets();
+  const many = Array.from({ length: 25 }, (_, i) => `instrument:v1:ALPACA:stock:T${String.fromCharCode(65 + i)}:USD:USD:cash`);
+  server.seedWatchlist(many, "Big list");
+  render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} onQueuedBatch={() => {}} />);
+  await settle(6);
+  fireEvent.change(screen.getByLabelText("Markets"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  fireEvent.change(watchlist, { target: { value: (within(watchlist).getAllByRole("option").find((o) => /Big list/.test(o.textContent ?? "")) as HTMLOptionElement).value } });
+  await settle(2);
+  assert.equal(within(screen.getByRole("list", { name: "Markets in this batch" })).getAllByRole("listitem").length, 20);
+  // The list started on the form's market, so 19 of the 25 fit.
+  const note = document.querySelector("[data-market-list-note]")?.textContent ?? "";
+  assert.match(note, /^6 not added: a batch holds at most 20 markets \(TT, TU, TV, TW, TX, TY\)\./);
+  assert.doesNotMatch(note, /instrument:v1/i, "tickers, never canonical ids");
+  assert.equal((screen.getByLabelText("Add a market") as HTMLSelectElement).disabled, true, "a full list takes no more");
+  assert.ok(screen.getByRole("button", { name: "Run backtest on 20 markets" }));
+});

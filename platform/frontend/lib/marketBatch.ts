@@ -111,7 +111,8 @@ export interface BacktestBatchRow {
 /** One market of a several-markets search, in the order the searches run. */
 export interface SearchBatchRow {
   symbol: string;
-  state: "waiting" | "running" | "ended" | "refused" | "not_started";
+  /** `unread`: started, but its status could not be read again (it may still be running). */
+  state: "waiting" | "running" | "ended" | "refused" | "not_started" | "unread";
   runId: string | null;
   detail: OptimizationDetail | null;
   /** The refusal, or why this market was not started. */

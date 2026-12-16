@@ -9,18 +9,24 @@
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Button, Card, CardHeader, StatusBadge } from "@/components/ui";
+import { Button, Card, CardHeader, Notice, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtPct } from "@/lib/format";
 import { jobEnding, jobStatusLabel } from "@/components/research/jobState";
 import {
   drawdownText, profitFactorText, refusedSettingsNotice, runFailure, tradeFigures, winRateText,
 } from "@/lib/backtestFigures";
-import { bestSetting, type BacktestBatchRow, type SearchBatchRow } from "@/lib/marketBatch";
+import { bestSetting, mixedCurrencyNote, type BacktestBatchRow, type SearchBatchRow } from "@/lib/marketBatch";
 import { marketLabel } from "@/lib/researchMarkets";
 
 const POLL_MS = 2500;
 const NOT_SUMMED = "Each market is a separate run on its own starting balance. The figures are not added up or averaged.";
+
+/** Review L5: percentages compare across currencies; the money behind them does not. */
+function CurrencyNote({ symbols }: { symbols: readonly string[] }) {
+  const note = mixedCurrencyNote(symbols);
+  return note ? <div className="px-4 pt-3"><Notice tone="warn"><span data-batch-currency>{note}</span></Notice></div> : null;
+}
 
 const pending = (r: BacktestBatchRow) => r.run !== null && (r.run.status === "queued" || r.run.status === "running");
 
@@ -53,6 +59,7 @@ export function BacktestBatchResults({ rows: initial, title, onClear }: {
           <Button variant="ghost" onClick={onClear}>Close</Button>
         </span>
       } />
+      <CurrencyNote symbols={rows.map((r) => r.symbol)} />
       <p className="px-4 pt-3 text-xs text-ink-muted" data-batch-not-summed>{NOT_SUMMED}</p>
       <div className="relative overflow-x-auto">
         <table data-batch-results className="w-full min-w-[760px] text-sm tabular">
@@ -143,6 +150,7 @@ export function SearchBatchResults({ rows, running, onStop, onOpen, onClear }: {
           last one starts; a search that has started finishes on the server either way.</p>
         <p data-batch-not-summed>{NOT_SUMMED} Each row shows that market&rsquo;s rank-1 setting.</p>
       </div>
+      <CurrencyNote symbols={rows.map((r) => r.symbol)} />
       <div className="relative overflow-x-auto">
         <table data-batch-results className="w-full min-w-[820px] text-sm tabular">
           <thead>
@@ -170,7 +178,7 @@ export function SearchBatchResults({ rows, running, onStop, onOpen, onClear }: {
               const d = r.detail;
               const best = d ? bestSetting(d) : null;
               const status = r.state === "refused" ? "Not run" : r.state === "not_started" ? "Not started"
-                : r.state === "waiting" ? "Waiting" : null;
+                : r.state === "waiting" ? "Waiting" : r.state === "unread" ? "Status could not be read" : null;
               return (
                 <tr key={r.symbol} data-batch-row={r.symbol} className="border-b border-border/50">
                   <td className="px-4 py-2 font-medium">{marketLabel(r.symbol)}</td>

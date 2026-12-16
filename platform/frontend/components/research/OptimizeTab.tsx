@@ -202,10 +202,15 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const [batch, setBatch] = useState<string[]>([]);
   const [batchRows, setBatchRows] = useState<SearchBatchRow[] | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
+  /** The reader pressed Stop. */
   const stopBatch = useRef(false);
+  /*
+   * Leaving the tab starts no further market and stops following the one
+   * running; a search already started finishes on the server (Searches lists it).
+   */
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const batchRunId = useRef<string | null>(null);
-  // Leaving the tab starts no further market; a search already started finishes on the server.
-  useEffect(() => () => { stopBatch.current = true; }, []);
   const previewMarket = several ? batch.find((s) => marketRefusal(s) === null) ?? null : null;
   useEffect(() => {
     if (previewMarket && previewMarket !== symbol) { setSymbol(previewMarket); setMarketChosen(true); }
@@ -242,7 +247,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   }, []);
 
   const refusal = marketRefusal(symbol);
-  const quote = canonicalDisplayParts(symbol)?.quote ?? "USDT";
+  /*
+   * Review MED-2: on several markets the preview is the first runnable one's,
+   * but the currency, the venue fee and the price source are each market's own.
+   */
+  const mixedNote = several ? mixedCurrencyNote(batch) : null;
+  const quote = mixedNote ? "(each market's own currency)" : canonicalDisplayParts(symbol)?.quote ?? "USDT";
   const charged = chargedFee(symbol, feeEdited, commissionPct, markets);
   const feeNoteId = useId();
 
@@ -298,8 +308,9 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const pineFee = preview?.pine?.effective ?? null;
   const feeWords = pineFee && pineFee.commissionType !== "percent"
     ? `${pineFee.commissionValue} ${pineFee.commissionType.replace(/_/g, " ")}, as the script declares`
+    : several && !feeEdited && !pineId ? "each market's own venue default"
     : feeUsed !== null && feeUsed !== undefined && Number.isFinite(feeUsed)
-      ? `${feeUsed} % per order` : "at the venue's default rate, set by the server";
+      ? `${feeUsed} % per order${several ? " on every market" : ""}` : "at the venue's default rate, set by the server";
 
   // The exact count, from the server, before anything runs.
   useEffect(() => {
@@ -439,6 +450,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     try {
       for (let i = 0; i < list.length; i += 1) {
         const market = list[i]!;
+        if (!mounted.current) return;
         if (stopBatch.current) { leaveRest(i, "Not started: the batch was stopped."); break; }
         const refused = marketRefusal(market);
         if (refused) { put(i, { state: "refused", note: refused }); continue; }
@@ -455,9 +467,13 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         batchRunId.current = id;
         put(i, { state: "running", runId: id });
         onStarted?.(id);
+        // Stop was pressed while this search was being created: it is cancelled
+        // now, or it would hold the account's one search for its whole length.
+        if (stopBatch.current) await cancelBatchSearch(id);
         // Follow it until it ends: the next search can start only then.
         let misses = 0;
         for (;;) {
+          if (!mounted.current) return;
           try {
             const d = await researchApi.getOptimization(id);
             misses = 0;
@@ -467,7 +483,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
           } catch (e) {
             misses += 1;
             if (misses >= 5) {
-              put(i, { note: describeAction(e, "read the search").headline });
+              put(i, { state: "unread", note: `${describeAction(e, "read the search").headline} It may still be running; open it under Searches.` });
               leaveRest(i + 1, "Not started: this page lost track of the search before it.");
               return;
             }
@@ -485,7 +501,13 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const stopTheBatch = () => {
     stopBatch.current = true;
     const id = batchRunId.current;
-    if (id) researchApi.cancelOptimization(id).catch((e) => setErr(describeAction(e, "cancel the search").headline));
+    if (id) void cancelBatchSearch(id);
+  };
+  /** A search that ended on its own as Stop was pressed answers 409: the batch has stopped all the same. */
+  const cancelBatchSearch = async (id: string) => {
+    try { await researchApi.cancelOptimization(id); } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409) && mounted.current) setErr(describeAction(e, "cancel the search").headline);
+    }
   };
 
   const cancel = async () => {
@@ -559,7 +581,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 checks; one that cannot be run is listed with the reason, and no other venue is used in its place. To
                 backtest one set of settings on each market, give every setting a single value.
               </p>
-              {mixedCurrencyNote(batch) && <Notice tone="warn"><span data-batch-currency>{mixedCurrencyNote(batch)}</span></Notice>}
+              {mixedNote && <Notice tone="warn"><span data-batch-currency>{mixedNote}</span></Notice>}
             </>)}
           </div>
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
@@ -647,14 +669,16 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <div className="flex flex-col gap-1">
               <Field label="Fees, % per order">
                 <TextInput type="number" step={0.01} placeholder="venue default" aria-describedby={feeNoteId}
-                  value={charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
+                  value={several && !feeEdited ? "" : charged.pct !== null && Number.isFinite(charged.pct) ? charged.pct : ""}
                   onChange={(e) => {
                     // Cleared: back to the venue's default.
                     const empty = e.target.value.trim() === "";
                     setFeeEdited(!empty); setCommissionPct(empty ? Number.NaN : Number(e.target.value));
                   }} />
               </Field>
-              <span id={feeNoteId} className="text-xs text-ink-faint">{charged.note}</span>
+              <span id={feeNoteId} className="text-xs text-ink-faint">
+                {several ? (feeEdited ? "This fee is charged on every market in the list." : "Each market is charged its own venue's default fee.") : charged.note}
+              </span>
               </div>
               <Field label="Slippage, ticks">
                 <TextInput type="number" value={slippageTicks} onChange={(e) => { setSlippageTicks(Number(e.target.value)); setSlippageEdited(true); }}
@@ -681,9 +705,15 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                   {preview.sampled
                     ? `${preview.gridSize.toLocaleString("en-US")} combinations are possible; ${preview.total} of them, chosen at random (seed ${preview.seed}), will be tested`
                     : `${preview.total} setting${preview.total === 1 ? "" : "s"} will be tested`}{" "}
-                  on {strategyName}, {marketLabel(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.
+                  {several
+                    ? <>on {strategyName}, on each of {batch.length} market{batch.length === 1 ? "" : "s"}, {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)} (counted on {marketLabel(symbol)}).</>
+                    : <>on {strategyName}, {marketLabel(symbol)} {timeframe}, {fmtDate(startMs)} → {fmtDate(endMs)}.</>}
                 </p>
-                {preview.dataSource && (
+                {several ? (
+                  <p data-optimize-data-source className="mt-1 text-ink-muted">
+                    Each market&rsquo;s prices come from its own venue, checked when its search starts · fees {feeWords}.
+                  </p>
+                ) : preview.dataSource && (
                   <p data-optimize-data-source className="mt-1 text-ink-muted">
                     Prices from {preview.dataSource.providerLabel} ({preview.dataSource.providerSymbol}) · fees{" "}
                     {feeWords}.
