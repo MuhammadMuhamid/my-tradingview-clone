@@ -214,7 +214,11 @@ export function PineEditor({
        * clean compile. A refusal the product can name (a strategy off Binance
        * Spot, a market unavailable here) is named (`pineRunFault`).
        */
-      setRunFault(pineRunFault(e instanceof Error ? e.message : String(e)));
+      // A market refusal the server words for the reader (missing candles, a closed session…):
+      // its own sentence, which names what to change (review L4).
+      setRunFault(e instanceof ApiError && e.code === "pine_strategy_market" && e.detail
+        ? `${e.detail} Nothing was added to the chart.`
+        : pineRunFault(e instanceof Error ? e.message : String(e)));
       setShowConsole(true);
     } finally {
       setBusy(false);

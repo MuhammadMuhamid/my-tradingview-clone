@@ -25,9 +25,11 @@ export function pineFields(inputs: readonly PineInputDef[]): Field[] {
     const base = { key: i.key, label, default: i.defval, ...(i.tooltip ? { help: i.tooltip } : {}) };
     if (i.type === "bool") out.push({ ...base, type: "bool" });
     else if (i.type === "int" || i.type === "float") {
+      // A number input with options takes only those (the server refuses others, review L3).
       out.push({ ...base, type: i.type,
         ...(i.minval !== undefined ? { min: i.minval } : {}), ...(i.maxval !== undefined ? { max: i.maxval } : {}),
-        ...(i.step !== undefined ? { step: i.step } : {}) });
+        ...(i.step !== undefined ? { step: i.step } : {}),
+        ...(i.options && i.options.length > 0 ? { options: i.options.map(String) } : {}) });
     } else if (i.type === "string" && i.options && i.options.length > 0) {
       out.push({ ...base, type: "select", options: i.options.map(String) });
     }
@@ -35,12 +37,19 @@ export function pineFields(inputs: readonly PineInputDef[]): Field[] {
   return out;
 }
 
-/** The default and one step either side, within the bounds; every option; on and off. */
+/**
+ * The default and about a quarter of it either side (never less than one step), on
+ * the input's step and within its bounds; every option (a number input's too); on and off.
+ */
 export function pineDefaultValues(f: Field): OptimizationValue[] {
   if (f.type === "bool") return [true, false];
   if (f.type === "select" || f.type === "timeframe") return (f.options ?? []).slice(0, 20);
+  if (f.options && f.options.length > 0) return f.options.slice(0, 20).map(Number);
   const d = Number(f.default);
-  const step = f.step ?? (f.type === "int" ? Math.max(1, Math.round(Math.abs(d) * 0.25)) : Math.abs(d) * 0.25 || 0.1);
+  const quarter = f.type === "int" ? Math.round(Math.abs(d) * 0.25) : Math.abs(d) * 0.25;
+  const step = f.step !== undefined
+    ? Math.max(f.step, Math.round(quarter / f.step) * f.step)
+    : f.type === "int" ? Math.max(1, quarter) : quarter || 0.1;
   const clamp = (v: number) => {
     let x = v;
     if (f.min !== undefined) x = Math.max(f.min, x);

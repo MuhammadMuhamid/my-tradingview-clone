@@ -100,6 +100,9 @@ export function parseValues(f: SchemaField, text: string): { values: Optimizatio
   const bad = parts.find((_, i) => !Number.isFinite(nums[i]!));
   if (bad !== undefined) return { error: `${f.label} takes numbers; "${bad}" is not one.` };
   if (f.type === "int" && nums.some((n) => !Number.isInteger(n))) return { error: `${f.label} takes whole numbers.` };
+  // A Pine number input with options takes only those (review L3).
+  const outside = f.options && f.options.length > 0 ? nums.find((n) => !f.options!.map(Number).includes(n)) : undefined;
+  if (outside !== undefined) return { error: `${f.label} has no option ${outside}. Options: ${f.options!.join(", ")}.` };
   return { values: nums };
 }
 
@@ -470,7 +473,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 <Select aria-label="Add a setting to vary" value=""
                   onChange={(e) => {
                     const f = fields.find((x) => x.key === e.target.value);
-                    if (f) setVaried((v) => ({ ...v, [f.key]: defaultValues(f).map(show).join(", ") }));
+                    // A Pine input's proposal is its own (its options, its step and bounds).
+                    if (f) setVaried((v) => ({ ...v, [f.key]: (pineId ? pineDefaultValues : defaultValues)(f).map(show).join(", ") }));
                   }}>
                   <option value="">Add a setting to vary…</option>
                   {unused.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}

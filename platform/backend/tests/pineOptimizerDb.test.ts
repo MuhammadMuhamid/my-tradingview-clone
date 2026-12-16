@@ -328,12 +328,15 @@ test("the Pine run route: the user's commission wins over strategy(), the script
   const H = INTERVAL_MS["1h"];
   const BASE = Date.UTC(2026, 5, 1);
   const registry = new ProviderRegistry();
+  /** Set to drop two hours from the venue's answer (review L4). */
+  let gapAt: number | null = null;
   registry.register(createOfficialSpotAdapter(OFFICIAL_SPOT_DEFINITIONS.find((d) => d.id === "coinbase-spot")!, {
     list: async () => [{ symbol: "BTC-USD", base: "BTC", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 }],
     candles: async (providerSymbol, interval, startMs, endMs) => {
       const step = INTERVAL_MS[interval];
       const rows: Candle[] = [];
       for (let ts = Math.max(BASE, Math.ceil(startMs / step) * step); ts <= endMs; ts += step) {
+        if (gapAt !== null && (ts === gapAt || ts === gapAt + H)) continue;
         const close = 100 + 10 * Math.sin((ts - BASE) / H / 7);
         rows.push({ symbol: providerSymbol, interval, openTime: ts, closeTime: ts + step - 1,
           open: close, high: close + 1, low: close - 1, close, volume: 1 });
@@ -364,6 +367,17 @@ test("the Pine run route: the user's commission wins over strategy(), the script
   assert.equal(sent.market.fee.basis, "stated_by_request");
   assert.equal(sent.strategySettings.initialCapital, 5000);
   assert.equal(sent.strategySettings.qtyValue, 250);
+
+  // A hole in a crypto venue's candles is refused in the reader's words, as the canonical refusals are (review L4).
+  // (Hours not read yet: the registry keeps the candles it has read.)
+  forgetRememberedReads();
+  gapAt = BASE + 2700 * H;
+  const gapped = await app.inject({ method: "POST", url: "/api/pine/run", payload: { source: MA_CROSS, symbol: COINBASE,
+    timeframe: "1h", startTime: new Date(BASE + 2600 * H).toISOString(), endTime: new Date(BASE + 2800 * H).toISOString() } });
+  assert.equal(gapped.statusCode, 422, gapped.body);
+  assert.deepEqual(gapped.json(), { code: "pine_strategy_market", error: "Coinbase BTC-USD 1h: 2 bars are missing in this period "
+    + "(the first gap is between 2026-09-21 11:00 UTC and 2026-09-21 14:00 UTC), because Coinbase published no candle then. "
+    + "The engine does not fill missing bars. Choose another timeframe or date range." });
 });
 
 test("a busy Pine pool is a wait, not a failure; a cancel while waiting stops it", async () => {

@@ -17,7 +17,8 @@ import { mountChart } from "./harness/chart";
 import ResearchPage from "@/app/research/page";
 import { PineEditor } from "@/components/tv/PineEditor";
 import { resetSessionForTests } from "@/lib/session";
-import { parsePineApplyLink } from "@/lib/pineSearch";
+import { parsePineApplyLink, pineDefaultValues, pineFields } from "@/lib/pineSearch";
+import { parseValues } from "@/components/research/OptimizeTab";
 import { createWorkspace, WORKSPACE_STORAGE_KEY } from "@/lib/workspace";
 
 after(closeBrowser);
@@ -228,4 +229,33 @@ test("an apply link carries title-keyed inputs and refuses prototype keys and ma
   assert.equal(parsePineApplyLink(href({ a: 1 }, { pineFrom: "2026-09-01T00:00:00Z" })), null, "half a window");
   assert.equal(parsePineApplyLink(href({ a: 1 }, { pineSettings: btoa(JSON.stringify({ leverage: 5 })) })), null, "unknown property");
   assert.equal(parsePineApplyLink(href({ a: 1 }, { pineSettings: btoa(JSON.stringify({ commissionPct: "0.1" })) })), null);
+});
+
+test("a number input with options proposes and accepts only its options; ranges are about a quarter wide (review L3)", () => {
+  const [pick, len, tiny] = pineFields([
+    { key: "pick", title: "Pick", type: "int", defval: 14, options: [7, 14, 21] },
+    { key: "len", title: "Length", type: "int", defval: 14, minval: 2, step: 1 },
+    { key: "tiny", title: "Tiny", type: "int", defval: 1, minval: 1 },
+  ] as never);
+  assert.deepEqual(pineDefaultValues(pick!), [7, 14, 21], "the options, as numbers — not 13, 14, 15");
+  assert.deepEqual(parseValues(pick!, "7, 21"), { values: [7, 21] });
+  assert.deepEqual(parseValues(pick!, "7, 13"), { error: "Pick has no option 13. Options: 7, 14, 21." });
+  assert.deepEqual(pineDefaultValues(len!), [10, 14, 18], "a quarter either side, on the step");
+  assert.deepEqual(pineDefaultValues(tiny!), [1, 2], "never under one step, within minval");
+});
+
+test("a market refusal the server words for the reader is shown in its words, not the generic sentence (review L4)", async () => {
+  servePine();
+  const sentence = "Coinbase BTC-USD 1h: 2 bars are missing in this period (the first gap is between 2026-08-10 19:00 UTC and "
+    + "2026-08-10 22:00 UTC), because Coinbase published no candle then. The engine does not fill missing bars. "
+    + "Choose another timeframe or date range.";
+  server.routes.set("POST /api/pine/run", async () => new Response(JSON.stringify({ code: "pine_strategy_market", error: sentence }),
+    { status: 422, headers: { "content-type": "application/json" } }));
+  render(<PineEditor symbol={COINBASE} timeframe="1h" startTime="2026-01-01T00:00:00Z" endTime="2026-02-01T00:00:00Z"
+    onApplyToChart={() => {}} appliedCount={0} openScript={SCRIPT as never} />);
+  await settle(6);
+  fireEvent.click(screen.getByRole("button", { name: "Compile" }));
+  await settle(6);
+  assert.ok(text().includes(`${sentence} Nothing was added to the chart.`), text());
+  assert.doesNotMatch(text(), /could not be run against this symbol and interval|422|pine_strategy_market/);
 });

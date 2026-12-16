@@ -24,7 +24,7 @@ import {
   BacktestMarketError, feeBasis, readHalfSpreads, readSpotFeed, usEquityTick,
   type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "../engine/marketSource";
-import { assertNoInternalCandleGaps } from "../data/candleSeries";
+import { checkSeries } from "../data/candleSeries";
 import type { CanonicalInstrument } from "../market/model";
 import type { ProviderRegistry } from "../market/registry";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../types/market";
@@ -142,10 +142,17 @@ export async function loadPineStrategyMarket(registry: ProviderRegistry, market:
    */
   const gapless = (rows: Candle[], tf: Interval) => {
     if (market.kind !== "crypto") return rows;
-    try {
-      assertNoInternalCandleGaps(rows, tf, `${market.venueLabel} ${market.providerSymbol} ${tf}`);
-    } catch (err) {
-      throw new BacktestMarketError((err as Error).message);
+    // The same check as assertNoInternalCandleGaps, said as the reader's sentence (review L4),
+    // in the words the canonical market refusals use.
+    const gaps = checkSeries(rows, tf).gaps;
+    if (gaps.length > 0) {
+      const first = gaps[0]!;
+      const missing = gaps.reduce((n, g) => n + g.missingBars, 0);
+      const at = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      throw new BacktestMarketError(`${market.venueLabel} ${market.providerSymbol} ${tf}: ${missing} bar${missing === 1 ? " is" : "s are"} `
+        + `missing in this period (the first gap is between ${at(first.afterOpenTime)} and ${at(first.beforeOpenTime)}), `
+        + `because ${market.venueLabel} published no candle then. The engine does not fill missing bars. `
+        + "Choose another timeframe or date range.");
     }
     return rows;
   };
