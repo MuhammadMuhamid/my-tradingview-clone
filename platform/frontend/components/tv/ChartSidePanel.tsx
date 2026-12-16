@@ -80,6 +80,8 @@ export interface ChartSidePanelProps {
   onEditNative: (key: string) => void;
   /** Open the Inputs dialog for one of the focused pane's Pine studies. */
   onEditPine?: (key: string) => void;
+  /** Open the Indicators dialog (the built-in catalogue) — the panel's first row. */
+  onOpenIndicatorBrowser?: () => void;
   indicatorCount: number;
   indicatorFocusKey: string | null;
   onOpenInEditor: (script: PineScript) => void;
@@ -286,6 +288,11 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
                 nativeStudies={props.nativeStudies}
                 onEditNative={props.onEditNative}
                 onEditPine={props.onEditPine}
+                onOpenBrowser={props.onOpenIndicatorBrowser && (() => {
+                  // A phone drawer would sit over the dialog; the dialog is the destination.
+                  if (isMobile) props.onClosePanel();
+                  props.onOpenIndicatorBrowser!();
+                })}
                 onOpenInEditor={props.onOpenInEditor}
                 onEditIndicator={props.onEditIndicator}
                 focusKey={props.indicatorFocusKey}
