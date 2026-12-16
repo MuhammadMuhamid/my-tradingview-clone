@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { ASSET_CLASSES, MARKET_CONTRACT_VERSION, effectiveListingStatus, type CanonicalInstrument } from "../../market/model";
+import {
+  ASSET_CLASSES, MARKET_CONTRACT_VERSION, effectiveListingStatus, type CanonicalInstrument, type SessionModel,
+} from "../../market/model";
 import { providerRegistry } from "../../market/providers";
 import { venueRegistry } from "../../market/venues";
 import { INTERVAL_MS, type Candle, type Interval } from "../../types/market";
@@ -12,7 +14,9 @@ import {
   assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, needsSessionAnchoredBuckets,
 } from "../../market/usEquities";
 import type { EquityAdjustmentMode, EquityBarSet, EquitySessionMode, MarketDataProviderAdapter } from "../../market/provider";
-import { assertTraditionalResearchSemantics, TraditionalMarketSemanticError } from "../../market/traditionalMarkets";
+import {
+  assertTraditionalResearchSemantics, TraditionalMarketSemanticError, weeklySessionOverlaps,
+} from "../../market/traditionalMarkets";
 import { SCREENER_FIELDS, screenerFieldsFor, workstationCategory, type WorkstationCategory } from "../../market/workstation";
 import { isAdmin } from "../../security/requestUser";
 import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
@@ -160,14 +164,47 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   return { rows: named(foldBars(cached.rows, plan) as Candle[]), cacheOutcome: cached.outcome };
 }
 
-function candleCompleteness(rows: readonly Candle[], startMs: number, endMs: number,
-  stepMs: number, truncated: boolean, limitation?: string): CandleCompleteness {
-  const closedEnd = Math.min(endMs, Date.now() - stepMs);
-  const expected = closedEnd < startMs ? 0 : Math.floor((closedEnd - startMs) / stepMs) + 1;
-  const present = new Set(rows.filter((row) => row.openTime >= startMs && row.openTime <= closedEnd &&
+/**
+ * How many closed bars of [startMs, endMs] are missing.
+ *
+ * DATA-06: a market with a weekly session (OANDA FX/metals: Sunday evening to
+ * Friday afternoon New York) has no bars while it is closed, so those slots
+ * are not missing. EUR/USD daily said "15 missing of 50" because every
+ * weekend day was counted. With a calendar session, only slots that overlap
+ * the declared session count, walked on the provider's own bar grid (the
+ * spacing between the bars it returned — OANDA's daily bar opens at 17:00
+ * New York, not on a UTC midnight). A slot must fit inside a gap by half a
+ * step, so a DST hour does not invent a bar. 24x7 markets keep the plain
+ * count. U.S. equities never reach here: their adapter counts against the
+ * exchange calendar, holidays included (`expectedEquityBars`).
+ */
+export function candleCompleteness(rows: readonly Candle[], startMs: number, endMs: number,
+  stepMs: number, truncated: boolean, limitation?: string, sessions?: SessionModel,
+  now: number = Date.now()): CandleCompleteness {
+  const closedEnd = Math.min(endMs, now - stepMs);
+  const opens = [...new Set(rows.filter((row) => row.openTime >= startMs && row.openTime <= closedEnd &&
       (row as Candle & { complete?: boolean }).complete !== false)
-    .map((row) => row.openTime)).size;
-  return { complete: present >= expected, missingBars: Math.max(0, expected - present), truncated,
+    .map((row) => row.openTime))].sort((a, b) => a - b);
+  const present = opens.length;
+  let missingBars: number;
+  if (!sessions || sessions.kind === "continuous") {
+    const expected = closedEnd < startMs ? 0 : Math.floor((closedEnd - startMs) / stepMs) + 1;
+    missingBars = Math.max(0, expected - present);
+  } else {
+    const open = (slot: number) => weeklySessionOverlaps(sessions, slot, stepMs);
+    const half = stepMs / 2;
+    missingBars = 0;
+    if (present === 0) {
+      for (let slot = startMs; slot <= closedEnd; slot += stepMs) if (open(slot)) missingBars += 1;
+    } else {
+      for (let slot = opens[0]! - stepMs; slot >= startMs; slot -= stepMs) if (open(slot)) missingBars += 1;
+      for (let index = 1; index < present; index += 1) {
+        for (let slot = opens[index - 1]! + stepMs; slot < opens[index]! - half; slot += stepMs) if (open(slot)) missingBars += 1;
+      }
+      for (let slot = opens[present - 1]! + stepMs; slot <= closedEnd; slot += stepMs) if (open(slot)) missingBars += 1;
+    }
+  }
+  return { complete: missingBars === 0, missingBars, truncated,
     ...(limitation ? { limitation } : {}) };
 }
 
@@ -365,7 +402,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         (compactTerm.length >= 2 && (compactPair(item).includes(compactTerm)
           || item.listing.providerSymbol.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(compactTerm)));
     }).sort((a, b) => {
-      const score = (item: typeof a) => item.listing.providerSymbol.toUpperCase() === term ? 0
+      // DATA-06: a market's own cash price (OANDA XAU/USD for "gold", "XAU",
+      // "XAUUSD") leads; GOLD the Barrick stock and the XAU perpetuals stay
+      // listed after it, each with its own type.
+      const score = (item: typeof a) => item.identity.instrumentType === "commodity" &&
+        ((alias !== null && aliasReaches(alias, item)) || item.identity.baseAsset === term || compactPair(item) === compactTerm) ? -1
+        : item.listing.providerSymbol.toUpperCase() === term ? 0
         : item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm
           || (alias !== null && aliasReaches(alias, item)) ? 1
           : item.listing.providerSymbol.toUpperCase().startsWith(term) ? 2 : 3;
@@ -520,7 +562,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       // request is not "199,995 bars missing" — those bars were never asked for.
       const windowStartMs = Math.max(requestedStartMs, startMs, endMs - (limit - 1) * plan.ms);
       const completeness = { ...candleCompleteness(named, windowStartMs, endMs, plan.ms,
-        truncated, provider.candles.pagination.limitation), ...(historyLimit ? { note: historyLimit } : {}) };
+        truncated, provider.candles.pagination.limitation, mapping.instrument.sessions), ...(historyLimit ? { note: historyLimit } : {}) };
       const traditional = mapping.instrument.fx ? { priceBasis: query.priceBasis, marketStructure: "otc_provider_quote",
         spreadIncluded: query.priceBasis === "bid" || query.priceBasis === "ask", providerHours: mapping.instrument.sessions,
         rollover: mapping.instrument.fx.rollover }
