@@ -645,6 +645,17 @@ function drawingKey(symbol: string): string {
   return tryStoredSymbol(symbol) ?? symbol.trim().toUpperCase();
 }
 
+/**
+ * The drawings in a list the canvas can render. Server lists (another device,
+ * the REST API, an MCP client) reach the chart without passing `loadDrawings`,
+ * so they are filtered here too: one drawing without a style used to throw in
+ * the axis-tag pass and take the whole chart page down. The list itself is
+ * stored unfiltered (see `readStore`): a newer build's drawing survives.
+ */
+export function renderableDrawings(list: readonly unknown[]): Drawing[] {
+  return list.filter(isValidDrawing);
+}
+
 export function loadDrawings(symbol: string): Drawing[] {
   const all = readStore()[drawingKey(symbol)];
   return Array.isArray(all) ? all.filter(isValidDrawing) : [];

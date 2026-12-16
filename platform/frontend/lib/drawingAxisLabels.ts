@@ -45,7 +45,8 @@ export function drawingAxisTags(
   if (hidden) return [];
   const tags: AxisTag[] = [];
   for (const d of drawings) {
-    if (d.hidden || !drawingVisibleOnTimeframe(d, interval)) continue;
+    // A drawing without a style has no chip to draw (and must not throw: CHARTFIX-01).
+    if (!d.style || d.hidden || !drawingVisibleOnTimeframe(d, interval)) continue;
     const points = LEVEL_TOOLS.has(d.tool) ? d.points.slice(0, 1)
       : d.style.priceLabels === true ? d.points : [];
     const seen = new Set<number>();

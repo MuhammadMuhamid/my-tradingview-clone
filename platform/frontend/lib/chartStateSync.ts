@@ -36,7 +36,7 @@
  * minute apart is, and last-adopted-then-written handles that correctly.
  */
 import { api } from "@/lib/api";
-import { loadDrawings, saveDrawings, type Drawing } from "@/lib/drawings";
+import { loadDrawings, renderableDrawings, saveDrawings, type Drawing } from "@/lib/drawings";
 import {
   loadStoredNative, saveStoredNative, unknownStoredNative, PRIMARY_SCOPE,
   type StoredNativeStudy,
@@ -252,7 +252,7 @@ export async function syncDrawings(
     // thing in existence, so it goes up rather than being replaced.
     const pushed = await pushDrawings(symbol, local, server.version);
     return {
-      drawings: pushed.drawings, version: pushed.version,
+      drawings: renderableDrawings(pushed.drawings), version: pushed.version,
       decision, offline: pushed.offline,
     };
   }
@@ -262,7 +262,7 @@ export async function syncDrawings(
     // Written through the local store too, so an offline reload still has it.
     saveDrawings(symbol, adopted);
     noteImported("drawings", symbol);
-    return { drawings: adopted, version: server.version, decision, offline: false };
+    return { drawings: renderableDrawings(adopted), version: server.version, decision, offline: false };
   }
 
   if (decision.action === "import") {
@@ -274,7 +274,7 @@ export async function syncDrawings(
       // another device got there first, so adopt rather than retry.
       const drawings = saved.drawings as Drawing[];
       saveDrawings(symbol, drawings);
-      return { drawings, version: saved.version, decision, offline: false };
+      return { drawings: renderableDrawings(drawings), version: saved.version, decision, offline: false };
     } catch {
       // The import failed. Local state is untouched and will be tried again.
       return { drawings: local, version: server.version, decision, offline: true };
@@ -307,7 +307,7 @@ export async function pushDrawings(
     const { conflicted } = saved;
     const next = saved.drawings as Drawing[];
     if (conflicted) saveDrawings(symbol, next);
-    return { drawings: next, version: saved.version, conflicted, offline: false };
+    return { drawings: renderableDrawings(next), version: saved.version, conflicted, offline: false };
   } catch {
     // Offline. The edit is in localStorage and will go up on the next sync.
     return { drawings, version: baseVersion, conflicted: false, offline: true };
