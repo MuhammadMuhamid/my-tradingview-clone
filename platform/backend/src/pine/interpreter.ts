@@ -741,6 +741,10 @@ export class PineInterpreter {
           t: this.bars.time[i]!,
           equity,
           drawdownPct: peak > 0 ? ((peak - Math.min(equity, lowEquity)) / peak) * 100 : 0,
+          // Window drawdowns (in-sample / out-of-sample / holdout) mark the low too, as
+          // native points do; without it they fell back to closes (REVIEW-PINEOPT-01 M1).
+          // Long-only (strategy.ts), so the bar's low is the intrabar worst case.
+          low: lowEquity,
         });
       }
     }

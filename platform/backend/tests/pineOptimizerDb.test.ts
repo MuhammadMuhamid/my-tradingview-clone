@@ -252,6 +252,25 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     assert.equal("src" in byParams(1, 3).params, false);
   });
 
+  await t.test("window drawdowns mark the bar low, as the headline figure does (review M1)", async () => {
+    const { rows } = await query<{ params: Record<string, number>; metrics: { maxDrawdownPct: number };
+      equity_curve: { equity: number; low?: number }[];
+      segments: { available: boolean; inSample: { maxDrawdownPct: number }; outOfSample: { maxDrawdownPct: number } } }>(
+      "SELECT params, metrics, equity_curve, segments FROM backtests WHERE optimization_run_id = $1", [runId]);
+    for (const row of rows) {
+      assert.equal(row.segments.available, true);
+      assert.ok(row.equity_curve.every((p) => typeof p.low === "number" && p.low <= p.equity + 1e-9),
+        "each equity point carries its value at the bar's low");
+      // The fixture repeats every 20 bars, so each window holds the same worst drop as the
+      // whole run. With close-only points the windows would understate it.
+      assert.ok(row.metrics.maxDrawdownPct > 0, JSON.stringify(row.params));
+      for (const w of [row.segments.inSample, row.segments.outOfSample]) {
+        assert.ok(Math.abs(w.maxDrawdownPct - row.metrics.maxDrawdownPct) < 1e-9,
+          `${JSON.stringify(row.params)}: window ${w.maxDrawdownPct} vs headline ${row.metrics.maxDrawdownPct}`);
+      }
+    }
+  });
+
   await t.test("ranked on in-sample net, titles not keys, holdout for rank 1, one engine", async () => {
     const res = await get(`/api/optimizer/runs/${runId}`, ALICE);
     assert.equal(res.statusCode, 200);
