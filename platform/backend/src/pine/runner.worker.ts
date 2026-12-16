@@ -95,14 +95,17 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
         ohlcPlots: out.ohlcPlots,
         shapes: out.shapes,
         drawings: out.drawings,
-        ...(broker
+        ...(out.strategy
           ? {
-              trades: toTradeRecords(broker.closed),
+              // Pine order emulator results (./strategy.ts); the capital is
+              // the script's declared initial_capital when it sets one.
+              trades: toTradeRecords(out.strategy.closed),
               metrics: computeMetrics(
-                broker.closed, out.equityCurve,
-                broker.opts.initialCapital, broker.commissionPaid
+                out.strategy.closed, out.equityCurve,
+                out.strategy.settings.initialCapital, out.strategy.commissionPaid
               ),
               equityCurve: downsampleEquity(out.equityCurve),
+              strategySettings: out.strategy.settings,
             }
           : {}),
       },
