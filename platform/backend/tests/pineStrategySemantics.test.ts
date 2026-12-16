@@ -212,3 +212,16 @@ plot(strategy.position_size, "pos")`;
 indicator("i")
 strategy.entry("L", strategy.long)`).errors[0]?.message ?? "", /require a strategy\(\) script/);
 });
+
+test("RESBT-02 report: an entry that can fire on bar 0 (if bar_index < 3) compiles and trades", () => {
+  const src = `//@version=5
+strategy("s", overlay = true, default_qty_type = strategy.fixed, default_qty_value = 1)
+if bar_index < 3
+    strategy.entry("L", strategy.long)
+if bar_index == 4
+    strategy.close("L")`;
+  // The declaration pass executes bar 0, where the entry branch is taken.
+  assert.deepEqual(PineInterpreter.compile(src).errors, []);
+  const { trades } = run(src, [FLAT, FLAT, FLAT, FLAT, FLAT, FLAT]);
+  assert.deepEqual(trades.map((t) => [t.entryBar, t.exitBar]), [[1, 5]]);
+});
