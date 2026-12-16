@@ -668,7 +668,7 @@ def s05():
 def s06():
     st, d = supertrend(3.0, 10)
     ch = change([float(v) for v in d])
-    b = Broker(10000, "fixed", 0.05, "cash_per_order", 1.5)
+    b = Broker(10000, "percent_of_equity", 50, "cash_per_order", 1.5)
 
     def logic(i):
         if not isna(ch[i]) and ch[i] < 0:
@@ -763,7 +763,7 @@ def s11():
 def s12():
     f, s = ema(C, 12), ema(C, 26)
     a = atr(14)
-    b = Broker(10000, "fixed", 0.1, "percent", 0.1)
+    b = Broker(10000, "percent_of_equity", 50, "percent", 0.1)
     pos = []
 
     def logic(i):

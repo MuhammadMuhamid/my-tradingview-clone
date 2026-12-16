@@ -1,4 +1,6 @@
 //@version=5
+// Trading Scene built-in example strategy, written for this platform (no third-party code).
+// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.
 strategy("EMA Crossover Strategy", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)
 fastLength = input.int(9, "Fast EMA Length", minval = 1)
 slowLength = input.int(21, "Slow EMA Length", minval = 1)
