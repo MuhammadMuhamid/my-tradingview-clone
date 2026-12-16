@@ -18,17 +18,23 @@ export interface Arg { name?: string; value: Expr }
 /** One field of a user-declared `type`, with its optional default. */
 export interface TypeField { name: string; type: string; def: Expr | null }
 
+/**
+ * Where a literal (or a bare name) is written: line and column (1-based) and its
+ * length in the source. Kept so an editor can rewrite an input's default in place.
+ */
+export interface SrcSpan { line: number; col: number; len: number }
+
 export type Expr =
-  | { k: "num"; v: number }
-  | { k: "str"; v: string }
-  | { k: "color"; v: string }
-  | { k: "bool"; v: boolean }
+  | { k: "num"; v: number; at?: SrcSpan }
+  | { k: "str"; v: string; at?: SrcSpan }
+  | { k: "color"; v: string; at?: SrcSpan }
+  | { k: "bool"; v: boolean; at?: SrcSpan }
   | { k: "na" }
-  | { k: "ident"; name: string; line: number }
+  | { k: "ident"; name: string; line: number; at?: SrcSpan }
   | { k: "member"; obj: Expr; name: string; line: number }
   | { k: "call"; callee: Expr; args: Arg[]; id: number; line: number; typeArg?: string | null }
   | { k: "hist"; base: Expr; offset: Expr; line: number }
-  | { k: "un"; op: string; arg: Expr; line: number }
+  | { k: "un"; op: string; arg: Expr; line: number; at?: SrcSpan }
   | { k: "bin"; op: string; l: Expr; r: Expr; line: number }
   | { k: "cond"; c: Expr; t: Expr; f: Expr; line: number }
   | { k: "tuple"; items: Expr[]; line: number }
@@ -56,6 +62,9 @@ export type Stmt =
   | { k: "continue"; line: number };
 
 /** Type keywords that may prefix a declaration (`float x = 1`). */
+/** A token's place in the source (a string's raw length; any other token's text is its source). */
+const span = (tk: Token): SrcSpan => ({ line: tk.line, col: tk.col, len: tk.len ?? tk.value.length });
+
 const TYPE_KEYWORDS = new Set([
   "int", "float", "bool", "string", "color", "line", "label", "box", "table", "series", "simple", "const",
   // collection types, which take a generic argument: `array<float> xs`
@@ -656,8 +665,13 @@ class Parser {
     if (this.at("op", "-") || this.at("op", "+") || this.at("kw", "not")) {
       const op = this.cur.value;
       const line = this.cur.line;
+      const col = this.cur.col;
       this.p++;
-      return { k: "un", op, arg: this.parseUnary(), line };
+      const arg = this.parseUnary();
+      // A signed number literal (`-5`) spans its sign, when both are on one line.
+      const at = (op === "-" || op === "+") && arg.k === "num" && arg.at && arg.at.line === line
+        ? { line, col, len: arg.at.col + arg.at.len - col } : undefined;
+      return { k: "un", op, arg, line, ...(at ? { at } : {}) };
     }
     return this.parsePostfix();
   }
@@ -749,13 +763,13 @@ class Parser {
   private parsePrimary(): Expr {
     const tk = this.cur;
     switch (tk.type) {
-      case "num": this.p++; return { k: "num", v: Number(tk.value) };
-      case "str": this.p++; return { k: "str", v: tk.value };
-      case "color": this.p++; return { k: "color", v: tk.value };
-      case "ident": this.p++; return { k: "ident", name: tk.value, line: tk.line };
+      case "num": this.p++; return { k: "num", v: Number(tk.value), at: span(tk) };
+      case "str": this.p++; return { k: "str", v: tk.value, at: span(tk) };
+      case "color": this.p++; return { k: "color", v: tk.value, at: span(tk) };
+      case "ident": this.p++; return { k: "ident", name: tk.value, line: tk.line, at: span(tk) };
       case "kw":
-        if (tk.value === "true") { this.p++; return { k: "bool", v: true }; }
-        if (tk.value === "false") { this.p++; return { k: "bool", v: false }; }
+        if (tk.value === "true") { this.p++; return { k: "bool", v: true, at: span(tk) }; }
+        if (tk.value === "false") { this.p++; return { k: "bool", v: false, at: span(tk) }; }
         // `box(na)`, `float(x)` — a type keyword in call position is a cast.
         if (TYPE_KEYWORDS.has(tk.value) && this.peek(1).type === "op" && this.peek(1).value === "(") {
           this.p++;

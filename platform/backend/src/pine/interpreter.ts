@@ -58,6 +58,13 @@ export interface PineInputDef {
   options?: (string | number)[];
   group?: string;
   tooltip?: string;
+  /**
+   * PINEOPT-02: where the default is written, when it is a plain literal (a
+   * number, string, true/false, #colour, or a source's built-in name such as
+   * `close`) — so the editor can write new defaults into the script in place.
+   * Absent when the default is computed (a constant, an expression).
+   */
+  defvalAt?: { line: number; col: number; len: number };
 }
 
 export interface PinePlot {
@@ -3331,6 +3338,8 @@ export class PineInterpreter {
       if (optionsExpr && optionsExpr.k === "tuple") {
         def.options = optionsExpr.items.map((x) => this.evalExpr(x) as string | number);
       }
+      const at = defvalE ? literalSpan(defvalE, isSource) : undefined;
+      if (at) def.defvalAt = at;
       this.meta.inputs.push(def);
     }
 
@@ -3983,6 +3992,19 @@ function defaultFieldValue(type: string): PineValue {
 
 /** Built-in series a generic `input(x)` may name as a source. */
 const BUILTIN_SOURCES = new Set(["open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4", "hlcc4"]);
+
+/**
+ * PINEOPT-02: an input's default written as a plain literal, and where; undefined
+ * for anything computed. A source input's default may be a built-in name (`close`).
+ */
+function literalSpan(e: Expr, isSource: boolean): { line: number; col: number; len: number } | undefined {
+  switch (e.k) {
+    case "num": case "str": case "bool": case "color": return e.at;
+    case "un": return e.at;
+    case "ident": return isSource && BUILTIN_SOURCES.has(e.name) ? e.at : undefined;
+    default: return undefined;
+  }
+}
 
 function inferKind(v: PineValue): PineInputDef["type"] {
   if (typeof v === "boolean") return "bool";

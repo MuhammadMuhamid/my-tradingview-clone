@@ -19,6 +19,8 @@ export interface Token {
   value: string;
   line: number;   // 1-based
   col: number;    // 1-based
+  /** A string literal's length in the source, quotes and escapes included (its value is unescaped). */
+  len?: number;
 }
 
 export class PineSyntaxError extends Error {
@@ -72,8 +74,8 @@ export function tokenize(source: string): Token[] {
   let pendingTernaries = 0;
 
   const col = (): number => i - lineStart + 1;
-  const push = (type: TokenType, value: string, c = col()): void => {
-    tokens.push({ type, value, line, col: c });
+  const push = (type: TokenType, value: string, c = col(), len?: number): void => {
+    tokens.push({ type, value, line, col: c, ...(len !== undefined ? { len } : {}) });
   };
   const lastReal = (): Token | undefined => {
     for (let k = tokens.length - 1; k >= 0; k--) {
@@ -208,6 +210,7 @@ export function tokenize(source: string): Token[] {
     // strings
     if (c === '"' || c === "'") {
       const quote = c;
+      const start = i;
       const startCol = col();
       i++;
       let out = "";
@@ -224,7 +227,7 @@ export function tokenize(source: string): Token[] {
       }
       if (i >= text.length) throw new PineSyntaxError("unterminated string", line, startCol);
       i++; // closing quote
-      push("str", out, startCol);
+      push("str", out, startCol, i - start);
       continue;
     }
 
