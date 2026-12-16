@@ -6,6 +6,9 @@
  * server Binance refuses (HTTP 451) every choice failed. A run may now be on
  * any crypto spot market the chart can show; the backend reads it through the
  * canonical candle service and refuses anything else before a read.
+ *
+ * RESBT-02: U.S. stocks/ETFs (Alpaca) and OANDA FX run too; `marketNote`
+ * says in a line what is different about them.
  */
 import type { ResearchMarkets, VenueFeeDefault } from "./api";
 import { canonicalDisplayParts, displayTicker, displayVenue } from "./instrument";
@@ -34,8 +37,28 @@ export function marketLabel(symbol: string): string {
  */
 export function marketRefusal(symbol: string): string | null {
   const parts = canonicalDisplayParts(symbol);
-  if (!parts || parts.type === "spot") return null;
-  return `Backtests run on crypto spot markets; ${marketLabel(symbol)} is ${CLASS_WORDS[parts.type] ?? "not one"}.`;
+  if (!parts || RUNNABLE.has(parts.type)) return null;
+  return `Backtests run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX; ${marketLabel(symbol)} is `
+    + `${CLASS_WORDS[parts.type] ?? "not one of them"}.`;
+}
+
+const RUNNABLE = new Set(["spot", "stock", "etf", "fx_pair"]);
+
+/**
+ * What is different about running on this market, in one line, or null for
+ * crypto. No margin or leverage is simulated on any market.
+ */
+export function marketNote(symbol: string): string | null {
+  const parts = canonicalDisplayParts(symbol);
+  if (parts?.type === "stock" || parts?.type === "etf") {
+    return "Regular hours only, split-adjusted Alpaca (IEX) prices, no commission. Cash account: no margin, no shorting.";
+  }
+  if (parts?.type === "fx_pair") {
+    const quote = symbol.split(":")[5] ?? "the quote currency";
+    return `OANDA mid prices; each buy pays the ask and each sell the bid. Amounts are in ${quote}. `
+      + "No margin, leverage or overnight financing is simulated.";
+  }
+  return null;
 }
 
 /** The venue's default taker fee, when the backend has one on file. */

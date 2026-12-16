@@ -216,7 +216,7 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
       detail,
     };
   }
-  if (/does not fill missing bars|serves only its most recent|Backtests run on crypto spot markets|on Binance \(the BTC filter\)|cannot be read from this server|is not a market this server can find|does not publish bars that build|publishes no price tick|returned no \S+ bars for/.test(detail)) {
+  if (/does not fill missing bars|serves only its most recent|Backtests run on crypto spot markets|on Binance \(the BTC filter\)|cannot be read from this server|is not a market this server can find|does not publish bars that build|publishes no price tick|returned no \S+ bars for|and the market was open then|bid and ask|exchange calendar/.test(detail)) {
     return { headline: detail, action: "Change the market, timeframe or dates as the sentence says, then run again.", detail };
   }
   if (/empty_series|returned no \S+ klines|no \S+ data for/i.test(detail)) {
@@ -447,9 +447,11 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   const strategy = strategyFor(bt, strategies);
   const prov = (bt.resultProvenance ?? {}) as {
     engineVersion?: unknown; providerId?: unknown; feedId?: unknown;
-    costs?: { tickSize?: unknown; fee?: { basis?: unknown; venueId?: unknown; venueDefault?: { takerPct?: unknown; basis?: unknown; source?: unknown } } };
+    costs?: { tickSize?: unknown; fee?: { basis?: unknown; venueId?: unknown; venueDefault?: { takerPct?: unknown; basis?: unknown; source?: unknown } };
+      spread?: { paid?: unknown; meanHalfSpread?: unknown; note?: unknown } };
     dataSource?: { venueLabel?: unknown; providerLabel?: unknown; providerSymbol?: unknown; feed?: unknown;
-      feeds?: { warmupShortened?: { reason?: unknown } }[] };
+      feeds?: { warmupShortened?: { reason?: unknown }; closedDays?: { reason?: unknown }[] }[] };
+    accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
   };
   // RESBT-01: where the bars came from and whose fee was charged, when the run recorded it.
   const source = prov.dataSource && typeof prov.dataSource.providerLabel === "string" ? prov.dataSource : null;
@@ -531,6 +533,8 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       ...(source ? { title: [String(source.feed ?? provider ?? ""), shortened].filter(Boolean).join(" · ") }
         : provider || feed ? { title: [provider, feed].filter(Boolean).join(" · ") } : {}),
     },
+    // RESBT-02: what is particular to a stock or FX run, when the run recorded it.
+    ...marketRows(prov, noResult),
     {
       label: "Engine",
       value: noResult ?? engineVersion ?? (bt.engineFingerprint ? "Recorded" : "Not recorded on this run"),
@@ -558,6 +562,37 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
     },
     { label: "Created", value: utcStamp(bt.createdAt) },
   ];
+}
+
+/** RESBT-02: hours, prices, spread, currency and units of a stock or FX run. */
+function marketRows(prov: {
+  costs?: { spread?: { paid?: unknown; meanHalfSpread?: unknown; note?: unknown } };
+  dataSource?: { feeds?: { closedDays?: { reason?: unknown }[] }[] };
+  accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
+}, noResult: string | null): SettingRow[] {
+  if (noResult !== null) return [];
+  const rows: SettingRow[] = [];
+  const currency = typeof prov.accountCurrency === "string" ? prov.accountCurrency : null;
+  if (prov.sessionMode === "us_equity_regular") {
+    rows.push({ label: "Market hours", value: `Regular session only; ${prov.adjustmentMode === "split" ? "split-adjusted" : "raw"} prices`,
+      title: "Nights, weekends and exchange holidays are not gaps. Dividends are not added back." });
+  } else if (prov.sessionMode === "oanda_fx_week") {
+    const closed = (prov.dataSource?.feeds ?? []).flatMap((f) => f?.closedDays ?? [])
+      .map((d) => d?.reason).filter((r): r is string => typeof r === "string");
+    rows.push({ label: "Market hours", value: `OANDA's FX week (Sun 17:05 – Fri 16:59 New York)${closed.length ? ` · ${closed.length} closed day${closed.length === 1 ? "" : "s"}` : ""}`,
+      ...(closed.length ? { title: closed.join(" ") } : {}) });
+  }
+  const spread = prov.costs?.spread;
+  if (spread && typeof spread.paid === "number") {
+    rows.push({ label: "Spread", value: `${spread.paid.toLocaleString(undefined, { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""} paid (half the bid/ask on each fill)`,
+      ...(typeof spread.note === "string" ? { title: spread.note } : {}) });
+  }
+  if (prov.sessionMode === "us_equity_regular" || prov.sessionMode === "oanda_fx_week") {
+    if (currency) rows.push({ label: "Currency", value: `All amounts in ${currency}` });
+    if (typeof prov.sizing?.note === "string") rows.push({ label: "Units", value: prov.sizing.note });
+    rows.push({ label: "Margin", value: "None — cash account, long only, no leverage" });
+  }
+  return rows;
 }
 
 /** The parameters a run used, sorted, as printable pairs. */

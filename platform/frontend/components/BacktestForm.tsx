@@ -12,7 +12,7 @@ import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type Stra
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
-import { chargedFee, marketRefusal } from "@/lib/researchMarkets";
+import { chargedFee, marketNote, marketRefusal } from "@/lib/researchMarkets";
 
 const INTERVALS = INTERVAL_VALUES;
 
@@ -176,7 +176,7 @@ export function BacktestForm({
                 : strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : undefined)}>
+          <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
             {/* Ticker and venue, as the chart's symbol pill names it — never the canonical id. */}
             <MarketPicker value={symbol} onChange={chooseMarket} symbols={symbols} markets={markets} />
           </Field>

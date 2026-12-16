@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chargedFee, marketLabel, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
+import { chargedFee, marketLabel, marketNote, marketRefusal, marketVenue, venueFee } from "../lib/researchMarkets";
 import { runFailure, runSettings } from "../lib/backtestFigures";
 import { researchAssumptions } from "../lib/workstation";
 import type { Backtest } from "../lib/types";
@@ -15,13 +15,25 @@ const fees = { fees: {
   BINANCE: { venueId: "BINANCE", takerPct: 0.1, basis: "Binance Spot regular-user taker", source: "https://www.binance.com/", checked: "2026-12-15" },
 } };
 
-test("only crypto spot markets may be backtested, said before a run", () => {
+test("crypto spot, U.S. stocks/ETFs and OANDA FX may be backtested; anything else is said before a run", () => {
   assert.equal(marketRefusal(COINBASE), null);
   assert.equal(marketRefusal("SOLUSDT"), null);
-  assert.equal(marketRefusal("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"),
-    "Backtests run on crypto spot markets; AAPL · Nasdaq is a stock.");
-  assert.match(marketRefusal("instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual")!, /is a perpetual futures contract\.$/);
-  assert.match(marketRefusal("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash")!, /is an FX pair\.$/);
+  // RESBT-02: stocks, ETFs and FX run now.
+  assert.equal(marketRefusal("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), null);
+  assert.equal(marketRefusal("instrument:v1:ARCA:etf:SPY:USD:USD:cash"), null);
+  assert.equal(marketRefusal("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash"), null);
+  assert.match(marketRefusal("instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual")!,
+    /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a perpetual futures contract\.$/);
+  assert.match(marketRefusal("instrument:v1:CME:future:ES:USD:USD:dated-20270319")!, /is a dated futures contract\.$/);
+});
+
+test("a stock or FX market says in one line what differs, including no margin", () => {
+  assert.equal(marketNote(COINBASE), null);
+  assert.match(marketNote("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash")!, /Regular hours only.*no commission.*no margin/);
+  const fx = marketNote("instrument:v1:OANDA:fx_pair:USD:JPY:JPY:cash")!;
+  assert.match(fx, /each buy pays the ask and each sell the bid/);
+  assert.match(fx, /Amounts are in JPY/);
+  assert.match(fx, /No margin, leverage or overnight financing/);
 });
 
 test("the fee note says what will be charged and whose figure it is", () => {
@@ -71,4 +83,27 @@ test("a canonical market's refusal is said in its own words, not as a Binance fa
   const gap = runFailure(`internal candle gap in ${COINBASE} 1m: 2 1m bar(s) missing; first gap is after …`);
   assert.match(gap.headline, /venue published no candle/);
   assert.deepEqual(researchAssumptions(COINBASE).slice(0, 2), ["Engine v2-corrected", "COINBASE public candles"]);
+});
+
+test("an FX result names its hours, spread, currency, units and that no margin was used", () => {
+  const bt = {
+    id: "b", strategyId: 1, symbol: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", timeframe: "1h", status: "done",
+    startTime: "2026-01-05T00:00:00Z", endTime: "2026-01-30T00:00:00Z", params: { qty_cash: 500 }, initialCapital: 1000,
+    commissionPct: 0, slippageTicks: 0, createdAt: "2026-02-01T00:00:00Z",
+    resultProvenance: { accountCurrency: "USD", sessionMode: "oanda_fx_week",
+      sizing: { note: "Whole units of the base currency, as OANDA trades." },
+      dataSource: { providerLabel: "OANDA FX · practice", providerSymbol: "EUR_USD", feed: "OANDA public candles",
+        feeds: [{ closedDays: [{ reason: "No 1h bar for 24 hours of the trading week: taken as a day OANDA did not trade (a holiday)." }] }] },
+      costs: { tickSize: 0.0001, spread: { paid: 1.234, note: "Bars are OANDA mid prices." },
+        fee: { venueId: "OANDA", basis: "venue_default_taker", venueDefault: { takerPct: 0, basis: "OANDA standard account", source: "https://www.oanda.com/" } } } },
+  } as unknown as Backtest;
+  const rows = new Map(runSettings(bt, []).map((r) => [r.label, r]));
+  assert.match(rows.get("Market hours")?.value ?? "", /OANDA's FX week .* 1 closed day$/);
+  assert.match(rows.get("Market hours")?.title ?? "", /did not trade/);
+  assert.equal(rows.get("Spread")?.value, "1.23 USD paid (half the bid/ask on each fill)");
+  assert.equal(rows.get("Currency")?.value, "All amounts in USD");
+  assert.match(rows.get("Units")?.value ?? "", /Whole units/);
+  assert.equal(rows.get("Margin")?.value, "None — cash account, long only, no leverage");
+  assert.equal(runFailure("OANDA OTC FX EUR_USD 1h: there is no bar from 2026-01-14T15:00 UTC to 2026-01-14T16:00 UTC, and the market was open then (…).").action,
+    "Change the market, timeframe or dates as the sentence says, then run again.");
 });
