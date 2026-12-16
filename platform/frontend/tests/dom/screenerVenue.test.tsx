@@ -19,6 +19,7 @@ beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
 
 type Venue = { exchange: string; venue: string; label: string };
+const BINANCE: Venue = { exchange: "binance", venue: "BINANCE", label: "Binance" };
 const COINBASE: Venue = { exchange: "coinbaseexchange", venue: "COINBASE", label: "Coinbase" };
 const KRAKEN: Venue = { exchange: "kraken", venue: "KRAKEN", label: "Kraken" };
 
@@ -98,4 +99,40 @@ test("a Kraken row says Kraken and offers no chart it cannot name exactly", asyn
   assert.equal(within(detail).queryAllByRole("link", { name: "Open Chart" }).length, 0);
   const unavailable = within(detail).getByRole("button", { name: "Spot actions unavailable" });
   assert.match(unavailable.getAttribute("title") ?? "", /Kraken Spot/);
+});
+
+function serveShariah(): void {
+  server.routes.set("GET /api/shariah/universe", () => ({
+    policyVersion: "TS_SHARIAH_V1", prohibitedCategories: ["LENDING"], reviewPolicy: { reviewMaxAgeDays: 365 },
+    counts: { total: 1, active: 1, eligible: 1, review: 0, excluded: 0, dueForReReview: 0 },
+    assets: [{ baseAsset: "BTC", binanceAvailable: true, effectiveStatus: "ELIGIBLE" }],
+  }));
+  server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1" }));
+}
+
+test("on Coinbase the Shariah-eligible toggle is disabled and says why, instead of emptying the list", async () => {
+  serve(COINBASE, [row(COINBASE, "BTC/USD", 100_000), row(COINBASE, "ETH/USD", 3_000)]);
+  serveShariah();
+  render(<ScannerPage />);
+  await settle(8);
+  const toggle = screen.getByRole("button", { name: "Shariah-eligible only" });
+  assert.equal(toggle.hasAttribute("disabled"), true);
+  const reason = document.querySelector("[data-screener-shariah-venue]");
+  assert.equal(reason?.textContent,
+    "Shariah decisions exist for Binance Spot listings only; Coinbase Spot rows are unassessed (UNKNOWN).");
+  assert.equal(toggle.getAttribute("aria-describedby"), reason?.id);
+  fireEvent.click(toggle);
+  await settle(2);
+  assert.deepEqual(symbolRows(), ["BTC/USD", "ETH/USD"], "the rows stay");
+});
+
+test("on Binance the Shariah-eligible toggle still filters by the registry", async () => {
+  serve(BINANCE, [row(BINANCE, "BTC/USDT", 100_000), row(BINANCE, "ETH/USDT", 3_000)]);
+  serveShariah();
+  render(<ScannerPage />);
+  await settle(8);
+  assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
+  fireEvent.click(screen.getByRole("button", { name: "Shariah-eligible only" }));
+  await settle(2);
+  assert.deepEqual(symbolRows(), ["BTC/USDT"]);
 });
