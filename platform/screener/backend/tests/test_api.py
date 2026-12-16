@@ -98,6 +98,10 @@ def test_snapshot_market_identity_is_explicitly_spot(client):
     body = client.get("/api/screener").json()
     assert body["market"] == {
         "exchange": "fakeex",
+        # Not an allowlisted venue (a test double): its id, never another venue's.
+        "venue": "FAKEEX",
+        "label": "fakeex",
+        "history_limit_bars": None,
         "market_type": "spot",
         "contract_type": None,
         "linear": False,
@@ -182,7 +186,10 @@ def test_classical_analysis_excludes_forming_bar_and_preserves_causal_provenance
 
 
 @pytest.mark.parametrize("patch", [
-    {"venue": "COINBASE"},
+    # DATA-06: COINBASE/KRAKEN spot are now accepted with their own provenance
+    # (tests/test_venues.py); a venue outside the allowlist still is not.
+    {"venue": "BYBIT"},
+    {"venue": "OANDA"},
     {"market_type": "future"},
     {"symbol": "BTC/USDT"},
     {"timeframe": "calendar"},

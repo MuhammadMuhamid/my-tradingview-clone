@@ -180,11 +180,19 @@ export default function ScannerPage() {
     };
   }, [snapshot, shariahStatuses]);
 
+  /*
+   * DATA-06: Shariah decisions are keyed by Binance Spot listing (a ticker on
+   * another venue may be a different project), so rows from any other venue
+   * are unassessed. The "eligible only" toggle would just empty the table
+   * there; it is disabled and says why instead. No ruling is borrowed.
+   */
+  const shariahVenueAssessed = !snapshot || snapshot.exchange.toLowerCase() === "binance";
   const categoryLabel = WORKSTATION_CATEGORIES.find((item) => item.id === category)?.label ?? category;
   const marketLabel = spotCategory
     ? snapshot?.market.spot
-      ? `${snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange} Spot`
-      : "Binance Spot"
+      ? `${snapshot.market.label ?? (snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange)} Spot`
+      // Before the snapshot names its venue: say only what is known.
+      : "Crypto Spot"
     : categoryLabel;
 
   /*
@@ -426,6 +434,8 @@ export default function ScannerPage() {
             </span>
             <button
               className="scanner-control"
+              disabled={!shariahVenueAssessed}
+              aria-describedby={shariahVenueAssessed ? undefined : "screener-shariah-venue"}
               onClick={() => setFilters((old) => {
                 const showingEligibleOnly = old.categorical.shariah?.length === 1
                   && old.categorical.shariah[0] === "ELIGIBLE";
@@ -437,6 +447,11 @@ export default function ScannerPage() {
               {filters.categorical.shariah?.length === 1 && filters.categorical.shariah[0] === "ELIGIBLE"
                 ? "Show all statuses" : "Shariah-eligible only"}
             </button>
+            {!shariahVenueAssessed && (
+              <span id="screener-shariah-venue" data-screener-shariah-venue>
+                Shariah decisions exist for Binance Spot listings only; {marketLabel} rows are unassessed (UNKNOWN).
+              </span>
+            )}
           </p>
         )}
         {spotCategory && busy && busy !== "Refreshing" && <p role="status" className="mt-1 text-xs text-ink-muted">{busy}…</p>}

@@ -21,7 +21,9 @@ import pandas as pd
 from . import calibration as calib
 from .cache import CandleCache, SeriesStatus, now_ms
 from .config import CONFIG_DIR, ConfigStore
-from .exchange import CcxtFeed, MarketFeed, SymbolResolution, resolve_symbols
+from .exchange import (
+    SPOT_EXCHANGES, CcxtFeed, MarketFeed, SymbolResolution, history_cap_for, resolve_symbols, venue_for,
+)
 from . import strategy as strat
 from .indicators import REGISTRY, STRATEGY_EXTRAS
 from .indicators import pivots as pivots_mod
@@ -195,13 +197,24 @@ class ScreenerService:
     # --- market identity ----------------------------------------------
 
     def market_contract(self) -> dict[str, Any]:
-        """Stable Spot identity for downstream Platform consumers."""
+        """Stable Spot identity for downstream Platform consumers.
+
+        `venue` is the Platform's canonical venue id for the exchange the rows
+        were computed from (COINBASE, KRAKEN, BINANCE), so a consumer never has
+        to guess — and never labels one venue's data as another's.
+        `history_limit_bars` is set when the venue serves no deeper history.
+        """
+        exchange = self.cache.exchange_id
+        spec = SPOT_EXCHANGES.get(exchange)
         return {
-            "exchange": self.cache.exchange_id,
+            "exchange": exchange,
+            "venue": venue_for(exchange),
+            "label": spec["label"] if spec else exchange,
             "market_type": "spot",
             "contract_type": None,
             "linear": False,
             "spot": True,
+            "history_limit_bars": history_cap_for(exchange),
         }
 
     def data_readiness(self) -> tuple[str, str | None]:
@@ -214,7 +227,8 @@ class ScreenerService:
         """
         total = len(self.config.doc["symbols"])
         resolved = len(self.resolution.native)
-        market = f"{self.cache.exchange_id} spot"
+        spec = SPOT_EXCHANGES.get(self.cache.exchange_id)
+        market = f"{spec['label'] if spec else self.cache.exchange_id} spot"
         if total == 0:
             return "unavailable", "no symbols are configured"
         if resolved == 0:

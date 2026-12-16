@@ -1,4 +1,4 @@
-# Multi-Coin Multi-Timeframe Binance Spot Scanner
+# Multi-Coin Multi-Timeframe Crypto Spot Scanner
 
 The Python service is the calculation authority behind Platform's native,
 authenticated `/scanner` route. It is **not** a TradingView indicator — 36
@@ -7,8 +7,17 @@ symbol/timeframe contexts, and Pine caps `request.*()` at 40 (64 on
 Professional). The Pine files under `../mtf_suite/` are a different project;
 `screener.rtf` is a reference for indicator *math* only.
 
-The production market is Binance Spot (`ccxt.binance`, `defaultType: spot`).
-Mahamid's Scanner logic is unchanged by the market migration.
+The market is one allowlisted crypto Spot venue chosen by the deployment with
+`SCREENER_EXCHANGE` (`coinbaseexchange` — the shipped default in
+`config/default.json` — `kraken`, or `binance`; ccxt `defaultType: spot`).
+Binance answers HTTP 451 from some hosts, so the default is a venue that
+answers; a deployment that can reach Binance sets `SCREENER_EXCHANGE=binance`
+to keep the USDT list. Every snapshot and row names its venue
+(`market.venue`/`market.label`), and each venue has its own seed list in
+`config/symbols.json` — one venue's list is never resolved against another.
+Coinbase has no native 4h: it is folded from 1h on the same UTC grid. Kraken
+serves only its latest 720 bars per timeframe. Mahamid's Scanner logic is
+unchanged by the market migration.
 
 **This tool does not predict price.** It ranks current indicator state across a watchlist. That is
 the whole product.
@@ -407,7 +416,7 @@ Three details that took a couple of attempts to get right, recorded so they are 
   bar's close time is exposed per series so the UI can render provenance and grey out stale cells.
 - **TTL is the bar duration.** A 1h series is not re-fetched until the next hourly bar closes.
 - **Market identity is explicit.** Everything above `app/exchange.py` talks to a `MarketFeed`
-  protocol for deterministic tests, while production is pinned to Binance Spot. The ccxt adapter
+  protocol for deterministic tests, while production is pinned to the `SPOT_EXCHANGES` allowlist. The ccxt adapter
   forces `defaultType: spot` and exact resolution refuses any perpetual, dated future or alias.
 - **Legacy state is isolated, not rewritten.** SQLite keys candles and series metadata by
   `(exchange, symbol, timeframe)` and calibrations by the same identity. Old `binanceusdm` rows may

@@ -187,9 +187,16 @@ test("badge words: Live, Reconnecting…, Market closed, Delayed N min, Unavaila
   assert.equal(describeRelayStatus(status("reconnecting", "subscription_refresh", "The live symbol list changed.")).label,
     "Updating live feed…");
   assert.equal(describeRelayStatus(status("reconnecting", "connecting", "Connecting")).label, "Connecting…");
-  const closed = describeRelayStatus(status("market_closed", "session_closed", "Market closed (after hours) — last price at 15:59 ET", at));
-  assert.equal(closed.label, "Market closed");
+  const closed = describeRelayStatus(status("market_closed", "session_closed", "Market closed (after hours) — last price at 15:59 ET", at), at + 60_000);
+  // DATA-06: closed says when the last price was, on the chip itself (same day: the time).
+  assert.match(closed.label, /^Market closed — last price \d{1,2}:\d{2}/);
+  assert.equal(closed.tone, "closed", "closed is not a warning");
   assert.match(closed.detail, /last price at 15:59 ET/);
+  // Across a weekend the day is named as well.
+  assert.match(describeRelayStatus(status("market_closed", "session_closed", "FX market closed", at), at + 2 * 86_400_000).label,
+    /^Market closed — last price [A-Za-z]+\.? \d{1,2}:\d{2}/);
+  assert.equal(describeRelayStatus(status("market_closed", "session_closed", "Market closed")).label, "Market closed",
+    "no time is invented when none was received");
   assert.equal(describeRelayStatus({ ...status("delayed", "delayed", "Delayed"), delaySeconds: 900 }).label, "Delayed 15 min");
   assert.equal(describeRelayStatus(status("unavailable", "auth_failed", "Alpaca rejected the API key.")).label,
     "Unavailable — Alpaca rejected the API key.");

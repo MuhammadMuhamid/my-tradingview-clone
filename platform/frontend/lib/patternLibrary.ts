@@ -263,20 +263,43 @@ export function searchPatterns(list: readonly PatternEntry[], query: string): Pa
 /* ── Where patterns can run ─────────────────────────────────────────────── */
 
 /**
+ * Venues whose SPOT crypto bars the pattern detectors analyze. Must equal
+ * PATTERN_SPOT_VENUES in backend/src/api/routes/scanner.ts and the Scanner's
+ * app/api.py. 24x7 markets only: the detectors need one contiguous UTC grid.
+ */
+export const PATTERN_SPOT_VENUES: readonly string[] = ["BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"];
+
+/**
+ * What the pattern detectors are told this chart is: `VENUE:PAIR` for a
+ * canonical spot instrument on an allowlisted venue, the bare pair for a
+ * legacy Binance Spot ticker, or null when patterns cannot run on it. The
+ * venue travels with the bars, so Coinbase bars are never analyzed as Binance.
+ */
+export function patternSource(symbol: string): string | null {
+  const parts = canonicalDisplayParts(symbol);
+  if (parts) {
+    if (parts.type !== "spot" || !PATTERN_SPOT_VENUES.includes(parts.venue)) return null;
+    const pair = `${parts.base}${parts.quote}`;
+    return parts.venue === "BINANCE" ? pair : `${parts.venue}:${pair}`;
+  }
+  return legacyBinanceSpotTicker(symbol);
+}
+
+/**
  * Why patterns cannot be shown on this chart, or null when they can.
  *
  * Both reasons are the ones `ChartPane` already enforces silently: analysis
- * runs only for a Binance spot instrument (`legacyBinanceSpotTicker`) and never
- * during a Replay.
+ * runs only for a spot instrument on an allowlisted venue (`patternSource`)
+ * and never during a Replay.
  */
 export function patternBlockReason(symbol: string, replayActive: boolean): string | null {
-  if (legacyBinanceSpotTicker(symbol) === null) {
+  if (patternSource(symbol) === null) {
     const parts = canonicalDisplayParts(symbol);
     const venue = displayVenue(symbol) ?? parts?.venue ?? "another market";
     const market = parts && parts.type !== "spot"
       ? `${venue} ${parts.type === "perpetual" ? "perpetual" : parts.type.replace(/_/g, " ")}`
       : venue;
-    return `Patterns work on Binance spot symbols. This chart is on ${market}.`;
+    return `Patterns work on crypto spot symbols from Binance, Coinbase or Kraken. This chart is on ${market}.`;
   }
   if (replayActive) return "Patterns are not shown during Bar Replay.";
   return null;

@@ -74,17 +74,26 @@ function preset(value: string): string {
   return encodeURIComponent(value);
 }
 
+/**
+ * Canonical venues whose SPOT crypto bars the pattern detectors analyze: the
+ * Scanner's own venues plus Binance.US. 24x7 markets only — the detectors need
+ * one contiguous UTC bar grid, which stock/ETF sessions and the FX weekend
+ * break. Must equal PATTERN_SPOT_VENUES in screener/backend/app/api.py.
+ */
+export const PATTERN_SPOT_VENUES: ReadonlySet<string> = new Set(["BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"]);
+
 /** Strict allowlist for the explicit pattern-analysis service boundary. */
 export function patternAnalysisRequest(value: unknown): Record<string, unknown> {
   const body = record(value, "pattern analysis");
   exactKeys(body, new Set([
     "venue", "market_type", "symbol", "timeframe", "as_of", "candles", "settings",
   ]), "pattern analysis");
-  if (body.venue !== "BINANCE" || body.market_type !== "spot") {
-    throw new ScannerServiceError("pattern analysis requires BINANCE spot provenance", 400);
+  if (typeof body.venue !== "string" || !PATTERN_SPOT_VENUES.has(body.venue) || body.market_type !== "spot") {
+    throw new ScannerServiceError(
+      `pattern analysis requires spot provenance on ${[...PATTERN_SPOT_VENUES].join(", ")}`, 400);
   }
   if (typeof body.symbol !== "string" || !PATTERN_SYMBOL.test(body.symbol)) {
-    throw new ScannerServiceError("invalid Binance Spot symbol", 400);
+    throw new ScannerServiceError("invalid Spot pair symbol", 400);
   }
   if (typeof body.timeframe !== "string" || parseResolution(body.timeframe) === null) {
     throw new ScannerServiceError("invalid chart timeframe", 400);

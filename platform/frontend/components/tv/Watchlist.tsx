@@ -6,7 +6,7 @@ import type { SymbolInfo } from "@/lib/types";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { WATCHLISTS_CHANGED_EVENT, api, isStaleRevision, revisionedApi, type ServerWatchlist } from "@/lib/api";
 import { accountStorageOwner, ownsAccountStorage } from "@/lib/session";
-import { useWatchlistTickers, type WatchlistTicker } from "@/lib/useWatchlistTickers";
+import { defaultWatchlistSymbols, useWatchlistTickers, type WatchlistTicker } from "@/lib/useWatchlistTickers";
 import { describeStreamState } from "@/lib/marketStream";
 import { ContextMenu } from "@/components/tv/ContextMenu";
 import {
@@ -532,7 +532,8 @@ export function Watchlist({
     void (async () => {
       try {
         await api.upsertWatchlist({
-          name: "Main Watchlist", symbols: symbols.map((s) => s.canonicalId ?? s.symbol), position: 0,
+          // DATA-06: on a reachable venue when Binance refuses this location.
+          name: "Main Watchlist", symbols: await defaultWatchlistSymbols(symbols), position: 0,
         });
         await reload();
       } catch (e) {
@@ -697,7 +698,7 @@ export function Watchlist({
    * `lib/useWatchlistTickers`. The rows are never `—` for want of a socket.
    */
   const visibleSymbolNames = useMemo(() => manualSymbols.map((s) => s.symbol), [manualSymbols]);
-  const { tickers, stream, issues } = useWatchlistTickers(visibleSymbolNames);
+  const { tickers, stream, issues, unavailable } = useWatchlistTickers(visibleSymbolNames);
 
   const updateList = (id: string, fn: (list: NamedWatchlist) => NamedWatchlist) => {
     const target = lists?.find((l) => l.id === id);
@@ -1631,7 +1632,10 @@ export function Watchlist({
                      * whether the number is live, and whether the market is
                      * open.
                      */
-                    title={`${name}${s.venue ? ` · ${s.venue}` : ""} · ${feedWord(tickers[s.symbol] ?? null)} · ${marketLine(s, tickers[s.symbol] ?? null).label}`
+                    title={(unavailable[s.symbol]
+                      // DATA-06: a row with no quote here says why, not just "—".
+                      ? `${name}${s.venue ? ` · ${s.venue}` : ""} · no quote: ${unavailable[s.symbol]}. Nothing is substituted; add the Coinbase or Kraken pair from search.`
+                      : `${name}${s.venue ? ` · ${s.venue}` : ""} · ${feedWord(tickers[s.symbol] ?? null)} · ${marketLine(s, tickers[s.symbol] ?? null).label}`)
                       + (notes[s.symbol] ? `\n${notes[s.symbol]}` : "")}>
                     {/*
                       The ticker comes FIRST in the DOM and second on screen.

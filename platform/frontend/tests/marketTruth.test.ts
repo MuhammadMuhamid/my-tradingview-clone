@@ -134,3 +134,22 @@ test("JOURNEYS-C: a commodity name is said only where the code means that commod
   assert.equal(rowDescription(row({ baseAsset: "SI", venueId: "GATEIO" })), "SI / Tether");
   assert.equal(rowDescription(row({ baseAsset: "ES", quoteAsset: "USD", venueId: "KRAKEN" })), "ES / U.S. dollar");
 });
+
+// ── DATA-06 ───────────────────────────────────────────────────────────────
+
+test("DATA-06: 'gold', 'XAU' and 'XAUUSD' lead with OANDA XAU/USD; GOLD (Barrick) and the perpetual stay distinct", () => {
+  const xau = row({ canonicalId: "instrument:v1:OANDA:commodity:XAU:USD:USD:cash", symbol: "XAU_USD", baseAsset: "XAU",
+    quoteAsset: "USD", instrumentType: "commodity", venueId: "OANDA" });
+  const barrick = row({ canonicalId: "instrument:v1:NYSE:stock:GOLD:USD:USD:cash", symbol: "GOLD", baseAsset: "GOLD",
+    quoteAsset: "USD", instrumentType: "stock", venueId: "NYSE" });
+  const perp = row({ canonicalId: "instrument:v1:KRAKEN:perpetual:XAU:USD:USD:perpetual", symbol: "PF_XAUUSD", baseAsset: "XAU",
+    quoteAsset: "USD", instrumentType: "perpetual", venueId: "KRAKEN" });
+  for (const q of ["gold", "GOLD", "XAU", "XAUUSD", "XAU/USD"]) {
+    assert.equal(rankSearchResults([barrick, perp, xau], q)[0], xau, q);
+  }
+  assert.deepEqual(rankSearchResults([perp, xau, barrick], "gold").slice(1).map((item) => item.symbol).sort(), ["GOLD", "PF_XAUUSD"]);
+  assert.equal(rowTypeWords(xau), "commodity", "a cash metal is not 'futures crypto'");
+  assert.equal(rowTypeWords(barrick), "stock");
+  assert.match(rowTypeWords(perp), /^perpetual/);
+  assert.equal(rowDescription(xau), "Gold / U.S. dollar");
+});

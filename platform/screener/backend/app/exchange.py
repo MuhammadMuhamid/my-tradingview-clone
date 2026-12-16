@@ -1,8 +1,12 @@
-"""Exchange abstraction for the canonical Binance Spot Scanner feed.
+"""Exchange abstraction for the Scanner's Spot market feed.
 
 Everything above this module talks to `MarketFeed`, never to ccxt. That keeps
 network behavior testable with a fake while the production adapter remains
-explicitly pinned to the product's Binance Spot market identity.
+pinned to an explicit allowlist of Spot venues (`SPOT_EXCHANGES`). Binance
+answers HTTP 451 from some hosts (the US preview among them), so the shipped
+default is Coinbase Exchange Spot; Binance and Kraken stay selectable with
+`SCREENER_EXCHANGE` (see config.py). A row always names the venue it was
+computed from — data from one venue is never labelled as another's.
 """
 
 from __future__ import annotations
@@ -16,11 +20,42 @@ from .timeframes import duration_ms as timeframe_ms
 log = logging.getLogger(__name__)
 
 BINANCE_SPOT = "binance"
+COINBASE_SPOT = "coinbaseexchange"
+KRAKEN_SPOT = "kraken"
+DEFAULT_SPOT_EXCHANGE = COINBASE_SPOT
 
-# Bars returned per `fetch_ohlcv` call, measured — ccxt does not expose these
-# uniformly. Asking for more is silently truncated, which is how a "750-bar"
-# series quietly becomes a 500-bar one.
-_PAGE_CAPS = {BINANCE_SPOT: 1000}
+#: The only ccxt exchange ids the Scanner may use, each a SPOT market. `venue`
+#: is the Platform's canonical venue id (instrument:v1:<venue>:spot:…), so a
+#: Screener row names the same venue a chart of that pair does.
+#: `page_cap`: bars returned per `fetch_ohlcv` call, measured — ccxt does not
+#: expose these uniformly, and asking for more is silently truncated, which is
+#: how a "750-bar" series quietly becomes a 500-bar one.
+#: `history_cap`: the deepest history the venue serves at all. Kraken's public
+#: OHLC endpoint returns only the most recent 720 bars of any interval; older
+#: pages do not exist, so the series is 720 bars and says so (never padded).
+SPOT_EXCHANGES: dict[str, dict] = {
+    BINANCE_SPOT: {"venue": "BINANCE", "label": "Binance", "page_cap": 1000, "history_cap": None},
+    COINBASE_SPOT: {"venue": "COINBASE", "label": "Coinbase", "page_cap": 300, "history_cap": None},
+    KRAKEN_SPOT: {"venue": "KRAKEN", "label": "Kraken", "page_cap": 720, "history_cap": 720},
+}
+_PAGE_CAPS = {key: spec["page_cap"] for key, spec in SPOT_EXCHANGES.items()}
+
+#: A timeframe the venue does not publish (Coinbase has no 4h) is built from
+#: the largest native timeframe that divides it, on the same UTC grid. This
+#: bounds the native bars read for one derived series (2400 1h bars -> ~600 4h
+#: bars), so a derived column costs a fixed number of requests.
+DERIVED_NATIVE_BAR_CAP = 2400
+
+
+def venue_for(exchange_id: str) -> str:
+    """The Platform's canonical venue id for an allowlisted ccxt exchange id."""
+    spec = SPOT_EXCHANGES.get(exchange_id)
+    return spec["venue"] if spec else exchange_id.upper()
+
+
+def history_cap_for(exchange_id: str) -> int | None:
+    spec = SPOT_EXCHANGES.get(exchange_id)
+    return spec["history_cap"] if spec else None
 
 
 @runtime_checkable
@@ -90,13 +125,16 @@ def _match_market(markets: dict[str, dict], symbol: str) -> tuple[str | None, st
 class CcxtFeed:
     """`ccxt.async_support` adapter. Rate limiting is delegated to ccxt itself."""
 
-    def __init__(self, exchange_id: str = BINANCE_SPOT, options: dict | None = None) -> None:
+    def __init__(self, exchange_id: str = DEFAULT_SPOT_EXCHANGE, options: dict | None = None) -> None:
         import ccxt.async_support as ccxt_async
 
+        if exchange_id not in SPOT_EXCHANGES:
+            raise ValueError(
+                "Scanner market feed must be an allowlisted Spot exchange "
+                f"({', '.join(SPOT_EXCHANGES)}); got {exchange_id!r}"
+            )
         if not hasattr(ccxt_async, exchange_id):
             raise ValueError(f"unknown exchange id: {exchange_id!r}")
-        if exchange_id != BINANCE_SPOT:
-            raise ValueError("Scanner market feed must be Binance Spot")
         self.id = exchange_id
         client_options = dict((options or {}).get("options") or {})
         client_options["defaultType"] = "spot"
@@ -110,6 +148,35 @@ class CcxtFeed:
         return self._markets
 
     async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[list[float]]:
+        """`limit` bars of `timeframe`, derived from a native timeframe when the venue has none."""
+        native = self._native_source(timeframe)
+        if native is None:
+            return await self._fetch_native(symbol, timeframe, limit)
+        source_tf, factor = native
+        want = min(limit * factor + factor, DERIVED_NATIVE_BAR_CAP)
+        rows = await self._fetch_native(symbol, source_tf, want)
+        return aggregate_bars(rows, timeframe)
+
+    def _native_source(self, timeframe: str) -> tuple[str, int] | None:
+        """None when `timeframe` is native (or the client does not say); else (source, factor)."""
+        native = getattr(self._client, "timeframes", None)
+        if not isinstance(native, dict) or not native or timeframe in native:
+            return None
+        step = timeframe_ms(timeframe)
+        best: tuple[str, int] | None = None
+        for candidate in native:
+            try:
+                candidate_ms = timeframe_ms(candidate)
+            except ValueError:
+                continue
+            if candidate_ms < step and step % candidate_ms == 0:
+                if best is None or candidate_ms > timeframe_ms(best[0]):
+                    best = (candidate, step // candidate_ms)
+        if best is None:
+            raise ValueError(f"{self.id} publishes no timeframe that {timeframe} can be built from")
+        return best
+
+    async def _fetch_native(self, symbol: str, timeframe: str, limit: int) -> list[list[float]]:
         """Fetch `limit` bars, paginating backwards when the exchange caps a page.
 
         Binance returns at most 1000 Spot bars per call regardless of what you
@@ -118,6 +185,11 @@ class CcxtFeed:
         Two pages put it under 1e-7, which is what the §8.1 tolerance needs.
         """
         page_cap = self._page_cap()
+        history_cap = history_cap_for(self.id)
+        if history_cap is not None:
+            # Older pages do not exist on this venue; asking for them only
+            # spends requests. The series is shorter, and its bar count says so.
+            limit = min(limit, history_cap)
         if limit <= page_cap:
             return await self._client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
 
@@ -152,6 +224,33 @@ class CcxtFeed:
 
     async def close(self) -> None:
         await self._client.close()
+
+
+def aggregate_bars(rows: list[list[float]], timeframe: str) -> list[list[float]]:
+    """Fold native OHLCV rows into `timeframe` buckets on the UTC grid.
+
+    open = first open, high = max, low = min, close = last close, volume = sum.
+    The oldest bucket is dropped: the native window may begin inside it, and a
+    bucket built from part of its bars would be a different bar. A bucket with
+    a missing interior bar (no trades in that hour) is still exact. The newest
+    bucket may be forming; the cache drops forming bars by open time + step.
+    """
+    step = timeframe_ms(timeframe)
+    buckets: dict[int, list[float]] = {}
+    for row in sorted(rows, key=lambda r: int(r[0])):
+        ts = int(row[0])
+        bucket = (ts // step) * step
+        o, h, l, c, v = (float(x) for x in row[1:6])
+        held = buckets.get(bucket)
+        if held is None:
+            buckets[bucket] = [bucket, o, h, l, c, v]
+        else:
+            held[2] = max(held[2], h)
+            held[3] = min(held[3], l)
+            held[4] = c
+            held[5] += v
+    ordered = [buckets[key] for key in sorted(buckets)]
+    return ordered[1:]
 
 
 async def resolve_symbols(feed: MarketFeed, symbols: list[str]) -> SymbolResolution:

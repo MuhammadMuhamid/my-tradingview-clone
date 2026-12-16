@@ -449,6 +449,14 @@ export class LiveRelay {
       this.phase = "idle";
       this.attempt = 0;
       this.readySince = null;
+      // DATA-06: nobody is left to recover anything for. The next first viewer
+      // opens a FRESH connection ("Connecting…"), not a recovery that refills a
+      // "missed" gap under "Reconnecting…". A fatal refusal (rejected key,
+      // connection limit) is kept with its retry time so it is neither hidden
+      // nor retried early.
+      this.everReady = false;
+      this.staleFlag = false;
+      if (this.failure && !this.failure.fatal && this.failure.code !== "connection_limit") this.failure = null;
       return;
     }
     if (this.watchdog === null) this.watchdog = this.clock.setInterval(() => this.tick(), this.opts.watchdogMs);

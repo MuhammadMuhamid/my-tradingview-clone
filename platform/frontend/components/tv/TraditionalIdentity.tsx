@@ -33,6 +33,8 @@ export function TraditionalIdentity({ symbol, dense }: { symbol: string; dense: 
     : continuous ? `${continuous.selection.toUpperCase()} · ${continuous.adjustment.replaceAll("_", " ")} · RESEARCH ONLY`
       : reference ? "REFERENCE · READ-ONLY"
         : futures ? `${futures.contractCode} · ${futures.chainPosition.toUpperCase()} · ${date(futures.expiry)}`
+          // DATA-06: an OANDA spot metal (XAU/USD): OTC dealer quotes, charted at mid, read-only here.
+          : item && identity.type === "commodity" ? "MID · OTC BID/ASK · READ-ONLY"
           /*
            * TVP7: `null`, not "metadata pending", when the fetch FAILED.
            * Both branches were independent — the summary fell through to

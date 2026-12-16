@@ -1,5 +1,5 @@
 import type { Candle } from "../types/market";
-import type { CanonicalInstrument } from "./model";
+import type { CanonicalInstrument, SessionModel } from "./model";
 
 export type FxPriceBasis = "bid" | "ask" | "mid";
 
@@ -34,10 +34,17 @@ const WEEKDAY: Readonly<Record<string, number>> = Object.freeze({
   Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
 });
 
+const ZONED_FORMATS = new Map<string, Intl.DateTimeFormat>();
+
 function zonedClock(at: number, timezone: string): { day: number; minutes: number } {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(new Date(at));
+  let format = ZONED_FORMATS.get(timezone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    ZONED_FORMATS.set(timezone, format);
+  }
+  const parts = format.formatToParts(new Date(at));
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
   return { day: WEEKDAY[part("weekday")] ?? -1, minutes: Number(part("hour")) * 60 + Number(part("minute")) };
 }
@@ -50,6 +57,44 @@ export function oandaFxSessionOpen(at: number): boolean {
   if (day === 0) return minutes >= open;
   if (day >= 1 && day <= 4) return minutes < close || minutes >= open;
   return day === 5 && minutes < close;
+}
+
+const clockMinutes = (text: string): number => {
+  const [hours, minutes] = text.split(":").map(Number) as [number, number];
+  return hours * 60 + minutes;
+};
+
+/**
+ * Whether an instrument's declared weekly session (`sessions.weeklySessions`)
+ * is open at `at`. A continuous (24x7) market is always open. Holidays are
+ * not part of a weekly model; callers that know a calendar (U.S. equities)
+ * use it instead.
+ */
+export function weeklySessionOpen(sessions: SessionModel, at: number): boolean {
+  if (sessions.kind === "continuous") return true;
+  const { day, minutes } = zonedClock(at, sessions.timezone);
+  return sessions.weeklySessions.some((window) => window.days.includes(day) &&
+    minutes >= clockMinutes(window.open) && minutes < clockMinutes(window.close));
+}
+
+/**
+ * Whether any part of the bar [openTime, openTime + stepMs) falls inside the
+ * declared weekly session: the bars a provider can be expected to have.
+ * One zoned clock read per bar; the bar is then laid on the week in minutes
+ * (a DST change inside one bar shifts an edge by at most an hour, twice a year).
+ */
+export function weeklySessionOverlaps(sessions: SessionModel, openTime: number, stepMs: number): boolean {
+  if (sessions.kind === "continuous") return true;
+  const WEEK = 7 * 1440;
+  const length = Math.max(1, Math.ceil(stepMs / 60_000));
+  if (length >= WEEK) return sessions.weeklySessions.length > 0;
+  const { day, minutes } = zonedClock(openTime, sessions.timezone);
+  const from = day * 1440 + minutes;
+  return sessions.weeklySessions.some((window) => window.days.some((windowDay) => {
+    const open = windowDay * 1440 + clockMinutes(window.open);
+    const close = windowDay * 1440 + clockMinutes(window.close);
+    return [-WEEK, 0, WEEK].some((shift) => from + shift < close && open < from + shift + length);
+  }));
 }
 
 /** Representative CME Globex trade session: 17:00-16:00 CT with its daily break. */

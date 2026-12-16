@@ -428,8 +428,9 @@ def test_legacy_unfingerprinted_calibration_never_returns_a_rate():
 
 
 def test_provenance_identifies_binance_spot(cfg):
+    # The shipped default venue is Coinbase (DATA-06); Binance is named explicitly.
     _, provenance = calibration.calibration_fingerprint(
-        cfg, "BTC/USDT", "1h", native_symbol="BTC/USDT"
+        cfg, "BTC/USDT", "1h", exchange="binance", native_symbol="BTC/USDT"
     )
     assert provenance["market"] == {
         "exchange": "binance",
@@ -442,6 +443,25 @@ def test_provenance_identifies_binance_spot(cfg):
         "config": "BTC/USDT",
         "native": "BTC/USDT",
     }
+
+
+@pytest.mark.parametrize("exchange", ["coinbaseexchange", "kraken"])
+def test_provenance_names_every_allowlisted_venue_as_spot(cfg, exchange):
+    """DATA-06: a Coinbase or Kraken calibration is Spot provenance, never a perpetual."""
+    fingerprint, provenance = calibration.calibration_fingerprint(
+        cfg, "BTC/USD", "1h", exchange=exchange, native_symbol="BTC/USD"
+    )
+    assert provenance["market"] == {
+        "exchange": exchange,
+        "market_type": "spot",
+        "contract_type": None,
+        "linear": False,
+        "spot": True,
+    }
+    binance, _ = calibration.calibration_fingerprint(
+        cfg, "BTC/USD", "1h", exchange="binance", native_symbol="BTC/USD"
+    )
+    assert fingerprint != binance, "one venue's calibration is never current for another"
 
 
 def test_futures_calibration_fingerprint_is_stale_for_spot(result, cfg):

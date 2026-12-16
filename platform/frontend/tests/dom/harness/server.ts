@@ -146,6 +146,12 @@ export class FixtureServer {
    */
   private interposer: ((request: RecordedCall) => void) | null = null;
 
+  /**
+   * DATA-06: when set, `/api/symbols/tickers` answers the backend's typed
+   * refusal (HTTP 422 with this reason), as it does where Binance answers 451.
+   */
+  legacyTickerRefusal: string | null = null;
+
   /** Run `fn` just before each request is answered; `null` clears it. */
   interpose(fn: ((request: RecordedCall) => void) | null): void {
     this.interposer = fn;
@@ -212,6 +218,7 @@ export class FixtureServer {
     this.calls.length = 0;
     this.offline = false;
     this.interposer = null;
+    this.legacyTickerRefusal = null;
     this.candlesByKey.clear();
     this.fallbackCandles = [];
     this.tracked.clear();
@@ -613,6 +620,10 @@ export class FixtureServer {
       return json(200, marketTickers(ids));
     }
     if (path === "/api/symbols/tickers") {
+      if (this.legacyTickerRefusal) {
+        return json(422, { error: this.legacyTickerRefusal,
+          unavailable: { kind: "not_available_here", reason: this.legacyTickerRefusal } });
+      }
       const symbols = (url.searchParams.get("symbols") ?? "").split(",").map((v) => v.trim()).filter(Boolean);
       return json(200, legacyTickers(symbols));
     }

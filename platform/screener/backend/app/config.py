@@ -8,6 +8,7 @@ file the API mutates; deleting it restores defaults.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from copy import deepcopy
 from dataclasses import dataclass
@@ -15,12 +16,16 @@ from pathlib import Path
 from typing import Any
 
 from .timeframes import SUPPORTED, is_supported
-from .exchange import BINANCE_SPOT
+from .exchange import BINANCE_SPOT, SPOT_EXCHANGES
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 DEFAULT_PATH = CONFIG_DIR / "default.json"
 USER_PATH = CONFIG_DIR / "user.json"
 SYMBOLS_PATH = CONFIG_DIR / "symbols.json"
+
+#: Selects the Spot venue at startup (an allowlisted ccxt id, see
+#: exchange.SPOT_EXCHANGES). Unset: `config/default.json`'s `exchange`.
+EXCHANGE_ENV = "SCREENER_EXCHANGE"
 
 #: Slots `strategy.timeframes` may name. "4h" carries no checklist rules — it
 #: feeds columns only. "1m" is still allowed but no longer configured: the
@@ -55,8 +60,11 @@ def _deep_merge(base: dict, override: dict) -> dict:
 def validate(doc: dict[str, Any]) -> None:
     if not isinstance(doc.get("exchange"), str) or not doc["exchange"]:
         raise ConfigError("`exchange` must be a non-empty string")
-    if doc["exchange"] != BINANCE_SPOT:
-        raise ConfigError("`exchange` must be 'binance' (Trading Scene is Spot-only)")
+    if doc["exchange"] not in SPOT_EXCHANGES:
+        raise ConfigError(
+            "`exchange` must be one of the allowlisted Spot exchanges "
+            f"({', '.join(SPOT_EXCHANGES)}) — Trading Scene's Scanner is Spot-only"
+        )
 
     symbols = doc.get("symbols")
     if not isinstance(symbols, list) or not all(isinstance(s, str) and "/" in s for s in symbols):
@@ -170,21 +178,42 @@ class ConfigStore:
     def reload(self) -> dict[str, Any]:
         with self._lock:
             doc = json.loads(self._default_path.read_text())
-            canonical_exchange = doc["exchange"]
+            canonical_exchange = (os.environ.get(EXCHANGE_ENV) or "").strip() or doc["exchange"]
+            if canonical_exchange not in SPOT_EXCHANGES:
+                raise ConfigError(
+                    f"{EXCHANGE_ENV}={canonical_exchange!r} is not an allowlisted Spot exchange "
+                    f"({', '.join(SPOT_EXCHANGES)})"
+                )
 
+            # Symbols are per venue: Binance lists BTC/USDT, Coinbase BTC/USD.
+            # A list seeded for one venue is never resolved against another.
             seed = json.loads(self._symbols_path.read_text())
-            doc["symbols"] = list(seed.get("symbols", []))
+            by_exchange = seed.get("by_exchange") or {}
+            if canonical_exchange in by_exchange:
+                doc["symbols"] = list(by_exchange[canonical_exchange])
+            else:
+                doc["symbols"] = list(seed.get("symbols", [])) if canonical_exchange == BINANCE_SPOT else []
             self._unverified = [
                 UnverifiedSymbol(raw=u["raw"], note=u.get("note", ""))
                 for u in seed.get("unverified", [])
             ]
 
             if self._user_path.exists():
-                doc = _deep_merge(doc, json.loads(self._user_path.read_text()))
+                overrides = json.loads(self._user_path.read_text())
+                user_symbols = (overrides.pop("symbols_by_exchange", None) or {}).get(canonical_exchange)
+                # A top-level `symbols` override predates per-venue lists; it
+                # was written while the Scanner was Binance-only.
+                legacy_symbols = overrides.pop("symbols", None)
+                doc = _deep_merge(doc, overrides)
+                if user_symbols is not None:
+                    doc["symbols"] = list(user_symbols)
+                elif legacy_symbols is not None and canonical_exchange == BINANCE_SPOT:
+                    doc["symbols"] = list(legacy_symbols)
 
-            # Market source is a product invariant, not a user preference. Keep
-            # a legacy override file intact as history, but never let its former
-            # `binanceusdm` value reactivate Futures or prevent Spot startup.
+            # Market source is a deployment choice (SCREENER_EXCHANGE), never a
+            # user preference. Keep a legacy override file intact as history,
+            # but never let its former `binanceusdm` value reactivate Futures
+            # or prevent Spot startup.
             doc["exchange"] = canonical_exchange
 
             validate(doc)
@@ -204,11 +233,21 @@ class ConfigStore:
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         """Deep-merge `patch`, validate the result, then persist to user.json."""
         with self._lock:
+            if "exchange" in patch and patch["exchange"] != self._doc.get("exchange"):
+                raise ConfigError(
+                    f"the Scanner market is chosen by the deployment ({EXCHANGE_ENV}), "
+                    "not by a config change; it must stay an allowlisted Spot exchange"
+                )
             candidate = _deep_merge(self._doc, patch)
             validate(candidate)
 
             overrides = json.loads(self._user_path.read_text()) if self._user_path.exists() else {}
-            overrides = _deep_merge(overrides, patch)
+            stored = dict(patch)
+            if "symbols" in stored:
+                # Persisted per venue, so switching SCREENER_EXCHANGE never
+                # resolves one venue's list against another venue's markets.
+                stored["symbols_by_exchange"] = {self._doc["exchange"]: stored.pop("symbols")}
+            overrides = _deep_merge(overrides, stored)
             tmp = self._user_path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(overrides, indent=2))
             tmp.replace(self._user_path)

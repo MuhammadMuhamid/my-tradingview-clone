@@ -26,12 +26,13 @@
 import type { Candle, Interval } from "../types/market";
 import { supported, type CanonicalInstrument, type FeedStatus } from "./model";
 import type { MarketDataProviderAdapter, TickerObservation } from "./provider";
-import { oandaFxSessionOpen } from "./traditionalMarkets";
+import { oandaFxSessionOpen, weeklySessionOpen } from "./traditionalMarkets";
+import { OANDA_METALS_SESSIONS, oandaFxInstrument, oandaMetalInstrument } from "./officialTraditionalAdapters";
 import { newYorkDate, newYorkInstant, type LiveUpstream, type UpstreamFailure } from "./liveRelay";
 
 export const OANDA_PRACTICE_REST_ORIGIN = "https://api-fxpractice.oanda.com";
 export const OANDA_PRACTICE_STREAM_ORIGIN = "https://stream-fxpractice.oanda.com";
-export const OANDA_FEED_LABEL = "Indicative mid prices from an OANDA practice account — FX, not exchange-traded";
+export const OANDA_FEED_LABEL = "Indicative mid prices from an OANDA practice account — OTC FX/metals quotes, not exchange-traded";
 export const OANDA_PROVIDER_ID = "oanda-v20-fx-practice";
 export const OANDA_NEEDS_CONNECTION = "Needs your connection — add your free OANDA practice account";
 export const OANDA_RELAY_MAX_INSTRUMENTS = 20;
@@ -57,7 +58,9 @@ export function oandaPracticeCredentials(env: NodeJS.ProcessEnv = process.env): 
 export type OandaReadPath =
   | { kind: "candles"; instrument: string; granularity: string; price: "M" | "B" | "A" | "BA" | "MBA"; from: number; count: number }
   | { kind: "pricing"; accountId: string; instruments: readonly string[] }
-  | { kind: "pricing_stream"; accountId: string; instruments: readonly string[] };
+  | { kind: "pricing_stream"; accountId: string; instruments: readonly string[] }
+  /** The instruments this practice account may price (read-only account metadata). */
+  | { kind: "account_instruments"; accountId: string };
 
 /** The ONLY URL builder in this module. Every path is a read-only market-data path. */
 export function oandaReadUrl(path: OandaReadPath, origins: { rest?: string; stream?: string } = {}): URL {
@@ -72,6 +75,9 @@ export function oandaReadUrl(path: OandaReadPath, origins: { rest?: string; stre
     return url;
   }
   if (!ACCOUNT.test(path.accountId)) throw new Error("invalid OANDA practice account id");
+  if (path.kind === "account_instruments") {
+    return new URL(`/v3/accounts/${path.accountId}/instruments`, origins.rest ?? OANDA_PRACTICE_REST_ORIGIN);
+  }
   if (path.instruments.length === 0 || !path.instruments.every((item) => INSTRUMENT.test(item))) {
     throw new Error("invalid OANDA instrument list");
   }
@@ -150,6 +156,19 @@ export interface OandaHttp {
   candles(instrument: string, interval: Interval, startMs: number, endMs: number,
     options?: { basis?: "mid" | "bid" | "ask"; signal?: AbortSignal }): Promise<OandaCandle[]>;
   pricing(instruments: readonly string[], signal?: AbortSignal): Promise<OandaStreamMessage[]>;
+  /** The account's tradeable instrument list (`GET /v3/accounts/{id}/instruments`). Optional for fakes. */
+  instruments?(signal?: AbortSignal): Promise<OandaAccountInstrument[]>;
+}
+
+export interface OandaAccountInstrument { name: string; type: string; pipLocation: number; displayPrecision: number }
+
+export function parseOandaAccountInstruments(payload: unknown): OandaAccountInstrument[] {
+  return rows(record(payload).instruments).flatMap((row) => {
+    const name = String(row.name ?? ""), type = String(row.type ?? "");
+    const pipLocation = Number(row.pipLocation), displayPrecision = Number(row.displayPrecision);
+    if (!INSTRUMENT.test(name) || !type || !Number.isInteger(pipLocation) || !Number.isInteger(displayPrecision)) return [];
+    return [{ name, type, pipLocation, displayPrecision }];
+  });
 }
 
 export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeof fetch; restOrigin?: string }): OandaHttp {
@@ -182,6 +201,10 @@ export function createOandaV20Http(input: OandaCredentials & { fetchImpl?: typeo
       // Only the newest candle may be incomplete: it is the forming bar. Any other
       // incomplete candle is not a fact about the market and is dropped.
       return out.filter((bar, index) => bar.complete || index === out.length - 1);
+    },
+    async instruments(signal) {
+      return parseOandaAccountInstruments(await get(oandaReadUrl({ kind: "account_instruments", accountId: input.accountId },
+        { rest: input.restOrigin }), signal));
     },
     async pricing(instruments, signal) {
       const payload = await get(oandaReadUrl({ kind: "pricing", accountId: input.accountId, instruments },
@@ -306,6 +329,17 @@ export function fxDayBucketOpen(epochMs: number): number {
   return newYorkInstant(new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10), 17);
 }
 
+const METALS_WEEK = { kind: "calendar" as const, timezone: "America/New_York", calendarId: "OANDA_METALS_WEEK",
+  supports24x7: false as const, weeklySessions: OANDA_METALS_SESSIONS };
+
+/** OANDA metals (XAU_USD, …) keep their own week; every other relayed OANDA instrument is an FX pair. */
+export function oandaSession(symbol: string, now: number, tradeable: boolean | null): { open: boolean; reason?: string } {
+  if (!/^X(AU|AG|PT|PD|CU)_/.test(symbol)) return fxSession(now, tradeable);
+  if (tradeable === false) return { open: false, reason: "Market closed (OANDA reports the price is not tradeable)" };
+  if (!weeklySessionOpen(METALS_WEEK, now)) return { open: false, reason: "Metals market closed" };
+  return { open: true };
+}
+
 /** Closed when OANDA says the price is not tradeable, or outside OANDA's published FX week. */
 export function fxSession(now: number, tradeable: boolean | null): { open: boolean; reason?: string } {
   if (tradeable === false) return { open: false, reason: "FX market closed (OANDA reports the price is not tradeable)" };
@@ -320,24 +354,81 @@ export function fxSession(now: number, tradeable: boolean | null): { open: boole
  * "Needs your connection" and never contacts OANDA. Any other adapter is
  * returned unchanged, so the registration loop passes every adapter through.
  */
+/**
+ * The rows an account's instrument list adds (DATA-06): every CURRENCY pair
+ * and every METAL (XAU_USD gold, XAG_USD silver, …) this practice account
+ * can price. CFDs (indices, energy, bonds, single stocks) are left out: their
+ * hours and identities differ per contract and nothing here models them, so
+ * listing them would chart them on the wrong session.
+ */
+export function oandaAccountRows(instruments: readonly OandaAccountInstrument[]): CanonicalInstrument[] {
+  return instruments.flatMap((item) => {
+    const [base, quote] = item.name.split("_") as [string, string];
+    if (!/^[A-Z]{3}$/.test(base) || !/^[A-Z]{3}$/.test(quote)) return [];
+    if (item.type === "CURRENCY") return [oandaFxInstrument(item.name, base, quote, 10 ** item.pipLocation)];
+    if (item.type === "METAL") return [oandaMetalInstrument(item.name, base, quote, Number((10 ** -item.displayPrecision).toPrecision(1)))];
+    return [];
+  });
+}
+
+/** How long one read of the account's instrument list is reused; a failed read is retried after a minute. */
+const ACCOUNT_LIST_TTL_MS = 6 * 3_600_000;
+const ACCOUNT_LIST_RETRY_MS = 60_000;
+/**
+ * The catalog (and so every search, crypto included) waits on the account read
+ * at most this long, and only while no account rows are held yet; a hung call
+ * is aborted and counts as a failed read.
+ */
+export const OANDA_ACCOUNT_LIST_TIMEOUT_MS = 5_000;
+
 export function configuredOandaPracticeAdapter(adapter: MarketDataProviderAdapter,
   http: OandaHttp | null = (() => {
     const credentials = oandaPracticeCredentials();
     return credentials ? createOandaV20Http(credentials) : null;
-  })()): MarketDataProviderAdapter {
+  })(), clock: () => number = Date.now,
+  accountTimeoutMs: number = OANDA_ACCOUNT_LIST_TIMEOUT_MS): MarketDataProviderAdapter {
   if (adapter.id !== OANDA_PROVIDER_ID || !http) return adapter;
-  const bySymbol = async () => new Map((await adapter.catalog.list()).map((item: CanonicalInstrument) =>
-    [item.listing.providerSymbol, item.identity.canonicalId]));
   // The stub's rows say "needs your connection"; with credentials configured
   // that is false. The rows say what the prices are instead; live/reconnecting
   // is the relay's status on the chart, never a catalog claim.
   const feed: FeedStatus = { status: "provider_indicative", label: OANDA_FEED_LABEL, delaySeconds: 0 };
   const connected = (rows: readonly CanonicalInstrument[]): CanonicalInstrument[] =>
     rows.map((row) => row.fx ? { ...row, fx: { ...row.fx, feed } } : row);
+  // The account's own list, read once and reused (search reads the catalog
+  // every few seconds). Until it answers, or if it fails, the built-in pairs stand.
+  // Once rows are held, a refresh runs behind them: search is never made to
+  // wait on it. The read is bounded (`accountTimeoutMs`) even if the HTTP
+  // client ignores its signal.
+  let account: { rows: CanonicalInstrument[]; until: number } = { rows: [], until: 0 };
+  let reading: Promise<void> | null = null;
+  const readAccount = (instruments: NonNullable<OandaHttp["instruments"]>): Promise<OandaAccountInstrument[]> => {
+    const signal = AbortSignal.timeout(accountTimeoutMs);
+    return new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      instruments.call(http, signal).then(resolve, reject);
+    });
+  };
+  const accountRows = async (): Promise<CanonicalInstrument[]> => {
+    if (http.instruments && clock() >= account.until) {
+      reading ??= readAccount(http.instruments).then((list) => {
+        account = { rows: connected(oandaAccountRows(list)), until: clock() + ACCOUNT_LIST_TTL_MS };
+      }, () => { account = { rows: account.rows, until: clock() + ACCOUNT_LIST_RETRY_MS }; })
+        .finally(() => { reading = null; });
+      if (account.rows.length === 0) await reading;
+    }
+    return account.rows;
+  };
+  const list = async (): Promise<CanonicalInstrument[]> => {
+    const builtIn = connected(await adapter.catalog.list());
+    const known = new Set(builtIn.map((row) => row.listing.providerSymbol));
+    return [...builtIn, ...(await accountRows()).filter((row) => !known.has(row.listing.providerSymbol))];
+  };
+  const bySymbol = async () => new Map((await list()).map((item: CanonicalInstrument) =>
+    [item.listing.providerSymbol, item.identity.canonicalId]));
   return { ...adapter,
     catalog: { ...adapter.catalog,
-      list: async () => connected(await adapter.catalog.list()),
-      metadata: async (symbols) => connected(await adapter.catalog.metadata(symbols)) },
+      list,
+      metadata: async (symbols) => (await list()).filter((row) => symbols.includes(row.listing.providerSymbol)) },
     access: { mode: "authentication_required", proof: "official_contract_only",
       reason: "OANDA practice token/account configured; read-only candles and pricing; trading paths are never built" },
     candles: { availability: supported(), resolutions: OANDA_RESOLUTIONS,

@@ -219,7 +219,7 @@ test("unsupported venue: the tab says which market and why", async () => {
   await settle(4);
   await openPatternsTab();
   assert.equal(within(dialog()).getByRole("status").textContent,
-    "Patterns work on Binance spot symbols. This chart is on Bybit.");
+    "Patterns work on crypto spot symbols from Binance, Coinbase or Kraken. This chart is on Bybit.");
   assert.equal(sw("Engulfing - Bullish").hasAttribute("disabled"), true);
 });
 

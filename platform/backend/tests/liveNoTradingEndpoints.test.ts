@@ -44,7 +44,9 @@ test("no live-data module contains a trading path or a trading/live host", () =>
 
 function allowed(url: URL): boolean {
   if (url.origin === OANDA_PRACTICE_REST_ORIGIN) return /^\/v3\/instruments\/[A-Z0-9]+_[A-Z0-9]+\/candles$/.test(url.pathname)
-    || /^\/v3\/accounts\/[\d-]+\/pricing$/.test(url.pathname);
+    || /^\/v3\/accounts\/[\d-]+\/pricing$/.test(url.pathname)
+    // DATA-06: the account's instrument list (read-only metadata: which pairs/metals it may price).
+    || /^\/v3\/accounts\/[\d-]+\/instruments$/.test(url.pathname);
   if (url.origin === OANDA_PRACTICE_STREAM_ORIGIN) return /^\/v3\/accounts\/[\d-]+\/pricing\/stream$/.test(url.pathname);
   return url.href === ALPACA_IEX_STREAM_URL;
 }
@@ -54,7 +56,8 @@ test("every URL the live-data clients request is a market-data URL", async () =>
   const fetchImpl = (async (input: string | URL | Request) => {
     requested.push(new URL(String(input instanceof Request ? input.url : input)));
     const url = new URL(String(input));
-    const body = url.pathname.endsWith("/candles") ? { candles: [] } : { prices: [] };
+    const body = url.pathname.endsWith("/candles") ? { candles: [] }
+      : url.pathname.endsWith("/instruments") ? { instruments: [] } : { prices: [] };
     return new Response(url.pathname.endsWith("/stream") ? "" : JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
   const credentials = { token: "fixture", accountId: "101-004-1234567-001" };
@@ -62,12 +65,13 @@ test("every URL the live-data clients request is a market-data URL", async () =>
   await client.candles("EUR_USD", "1m", Date.UTC(2026, 11, 14), Date.UTC(2026, 11, 14, 1));
   await client.candles("USD_JPY", "1d", Date.UTC(2026, 0, 1), Date.UTC(2026, 11, 1), { basis: "bid" });
   await client.pricing(["EUR_USD", "GBP_USD"]);
+  await client.instruments!();
   const upstream = createOandaPricingUpstream({ ...credentials, fetchImpl });
   await new Promise<void>((resolve) => {
     const connection = upstream.open(["EUR_USD"], { onReady: () => {}, onTick: () => {}, onAlive: () => {},
       onFailure: () => {}, onClose: () => { connection.close(); resolve(); } });
   });
-  assert.ok(requested.length >= 4);
+  assert.ok(requested.length >= 5);
   for (const url of requested) {
     assert.ok(allowed(url), `not a market-data URL: ${url.href}`);
     assert.doesNotMatch(url.pathname, TRADING_PATH);

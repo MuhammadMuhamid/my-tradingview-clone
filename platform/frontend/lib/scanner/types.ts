@@ -13,6 +13,12 @@ export type Timeframe = (typeof TIMEFRAMES)[number];
 
 export interface MarketIdentity {
   exchange: string;
+  /** Canonical Platform venue the rows were computed from (COINBASE, KRAKEN, BINANCE). */
+  venue?: string;
+  /** Reader-facing venue name ("Coinbase"). */
+  label?: string;
+  /** Set when the venue serves no deeper history (Kraken: 720 bars). */
+  history_limit_bars?: number | null;
   market_type: "spot";
   contract_type: null;
   linear: boolean;

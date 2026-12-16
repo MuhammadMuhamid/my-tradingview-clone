@@ -399,3 +399,35 @@ test("F3: a provider's incomplete outage minute stays withheld until a final can
   assert.equal(chart.bars.get(outageMinute)?.volume, 10);
   r.close();
 });
+
+test("DATA-06: a chart opened on an idle relay that streamed before says Connecting, then Live — never Reconnecting/backfilling", async () => {
+  // The EUR/USD chart in the J-MARKETS evidence (05-eurusd-chart.png) showed
+  // "Reconnecting…" while FX was open: the relay had streamed earlier in the
+  // process, went idle when its last viewer left, and the next first viewer's
+  // connection was treated as a RECOVERY (refill a "missed" gap up to the
+  // next whole minute) instead of a fresh start.
+  const clock = new FakeClock(T0 + 30_000);
+  const upstream = new FakeUpstream();
+  const { relay: r } = relay({ clock, upstream });
+  const first = new ChartModel();
+  const sub = r.subscribe("SPY", "15m", first.apply);
+  assert.ok(sub.ok);
+  await settle();
+  upstream.last.ready();
+  assert.equal(first.lastStatus, "live:streaming");
+  sub.ok && sub.unsubscribe();
+  assert.equal(r.stats().phase, "idle");
+
+  await clock.advance(10 * MIN);
+  const chart = new ChartModel();
+  const again = r.subscribe("SPY", "15m", chart.apply);
+  assert.ok(again.ok);
+  await settle();
+  assert.equal(chart.statuses[0], "reconnecting:connecting", "a fresh connection is 'Connecting…', not a reconnect");
+  upstream.last.ready();
+  await settle();
+  assert.equal(chart.lastStatus, "live:streaming", `statuses: ${chart.statuses.join(", ")}`);
+  assert.ok(!chart.statuses.some((status) => status === "reconnecting:backfilling" || status === "reconnecting:upstream_closed"),
+    `no reconnect wording on a fresh open: ${chart.statuses.join(", ")}`);
+  r.close();
+});

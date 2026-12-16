@@ -81,6 +81,44 @@ const OANDA_FX = Object.freeze([
   fx(OANDA_ID, "USD_JPY", "USD", "JPY", 0.01),
 ]);
 
+/** One more OANDA currency pair, as the connected practice account lists it (`oandaV20.ts`). */
+export function oandaFxInstrument(symbol: string, base: string, quote: string, pipSize: number): CanonicalInstrument {
+  return fx(OANDA_ID, symbol, base, quote, pipSize);
+}
+
+/**
+ * OANDA's published metals hours (New York): Sunday 18:00 to Friday 17:00
+ * with a daily break 17:00-18:00. Holiday hours can differ.
+ */
+export const OANDA_METALS_SESSIONS = Object.freeze([{ days: [0], open: "18:00", close: "24:00" },
+  { days: [1, 2, 3, 4], open: "00:00", close: "17:00" }, { days: [1, 2, 3, 4], open: "18:00", close: "24:00" },
+  { days: [5], open: "00:00", close: "17:00" }]);
+
+/**
+ * A spot precious-metal price (XAU_USD = gold in US dollars) quoted OTC by
+ * OANDA, as the connected practice account lists it (instrument type METAL).
+ *
+ * Identity: `commodity` on venue OANDA, cash series — never a perpetual,
+ * a future or the stock that shares a ticker (GOLD is Barrick). Read-only
+ * here: no execution path is declared for it (`traditionalExecution.ts`
+ * accepts only FX pairs and futures). Listed only when an account is
+ * connected, so there is no "needs your connection" row to declare.
+ */
+export function oandaMetalInstrument(symbol: string, base: string, quote: string, tick: number): CanonicalInstrument {
+  const identity = { canonicalId: "", venueId: "OANDA", assetClass: "commodity" as const,
+    instrumentType: "commodity" as const, baseAsset: base, quoteAsset: quote, settlementAsset: quote,
+    series: { kind: "cash" as const } };
+  identity.canonicalId = canonicalInstrumentId(identity);
+  return { contractVersion: MARKET_CONTRACT_VERSION, identity,
+    listing: { providerId: OANDA_ID, providerSymbol: symbol, status: "active" }, currency: quote,
+    precision: { ...price(tick), quantityLot: knownNumber(1, "one unit"), minimumQuantity: knownNumber(1, "one unit") },
+    derivative: { kind: "none" }, sessions: { kind: "calendar", timezone: "America/New_York",
+      calendarId: "OANDA_METALS_WEEK", supports24x7: false, weeklySessions: OANDA_METALS_SESSIONS },
+    prices: { last: no("OTC metal has no centralized consolidated last trade"), bid: supported(), ask: supported(),
+      mid: supported(), mark: no("no canonical mark"), index: no("no canonical index") },
+    events: events(), execution: paperDirections(false), compliance: UNKNOWN_COMPLIANCE };
+}
+
 export const oandaFxPracticeAdapter: MarketDataProviderAdapter = {
   id: OANDA_ID, label: "OANDA FX · practice", venueIds: ["OANDA"],
   healthPolicy: { staleAfterMs: 15_000, unavailableAfterFailures: 3 },

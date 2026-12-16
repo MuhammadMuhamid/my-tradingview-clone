@@ -102,3 +102,24 @@ test("OD-7: the link for one position round-trips through the parser, and only p
     "/chart?source=scanner&symbol=SOLUSDT&panel=manual&side=sell&position=pos-9");
   assert.equal(tradePanelSellHref("/", { positionId: "pos-9" }), null);
 });
+
+test("DATA-06: a Coinbase Screener row opens its own Coinbase chart, never a Binance one", () => {
+  const coinbase = spotRow({ symbol: "BTC/USD", market: {
+    exchange: "coinbaseexchange", venue: "COINBASE", label: "Coinbase", market_type: "spot", contract_type: null,
+    linear: false, spot: true, config_symbol: "BTC/USD", native_symbol: "BTC/USD" } });
+  const id = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  assert.equal(platformSpotSymbol(coinbase), id);
+  assert.deepEqual(scannerActionHrefs(coinbase), {
+    chart: `/chart?source=scanner&symbol=${encodeURIComponent(id)}`, alert: null, trade: null,
+  });
+  assert.deepEqual(parseScannerChartTarget(`?source=scanner&symbol=${encodeURIComponent(id)}`), { symbol: id, panel: null });
+  // The Trade panel and alert prefills stay Binance Spot workflows.
+  assert.equal(parseScannerChartTarget(`?source=scanner&symbol=${encodeURIComponent(id)}&panel=manual`), null);
+  assert.equal(parseScannerAlertTarget(`?source=scanner&symbol=${encodeURIComponent(id)}&create=level`), null);
+  // Kraken's Platform listing keeps Kraken's own codes (XBT): no guessed link.
+  const kraken = spotRow({ symbol: "BTC/USD", market: { ...coinbase.market!, exchange: "kraken", venue: "KRAKEN" } });
+  assert.deepEqual(scannerActionHrefs(kraken), { chart: null, alert: null, trade: null });
+  // Only a spot id, on an allowlisted venue, is accepted from a link.
+  assert.equal(parseScannerChartTarget("?source=scanner&symbol=instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual"), null);
+  assert.equal(parseScannerChartTarget("?source=scanner&symbol=instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot"), null);
+});
