@@ -176,7 +176,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
               {actions.alert && <Link href={actions.alert} className={linkClass}>Create Alert</Link>}
               {actions.trade && canTrade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
               {!actions.chart && (
-                <button disabled title="Exact Binance Spot identity is unresolved"
+                <button disabled title={`No chart instrument matches ${row.symbol} on ${marketLabel} exactly`}
                   className={`${linkClass} cursor-not-allowed text-ink-muted opacity-60`}>
                   Spot actions unavailable
                 </button>
@@ -193,7 +193,9 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
               )}
             </div>
             <p className="mt-1 text-[10px] text-ink-muted">
-              Chart opens this exact Spot pair. {canTrade ? "Alert and Trade only prefill their existing review flows; neither action saves, arms, sizes, or submits anything."
+              {actions.chart ? `Chart opens this exact ${marketLabel} pair. ` : ""}
+              {!actions.alert ? ""
+                : canTrade ? "Alert and Trade only prefill their existing review flows; neither action saves, arms, sizes, or submits anything."
                 : "Alert only prefills the alert dialog; it saves and arms nothing until you confirm."}
             </p>
           </section>

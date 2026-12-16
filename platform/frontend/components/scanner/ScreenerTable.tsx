@@ -289,7 +289,8 @@ export function ScreenerTable({
                     const spec = specs.find((s) => s.id === cell.column.id)!;
                     if (spec.id === "symbol") {
                       return (
-                        <td key={cell.id} className="sticky-col font-medium">
+                        <td key={cell.id} className="sticky-col font-medium"
+                          title={data.market?.spot ? `${data.symbol} · ${data.market.label ?? data.market.exchange} Spot` : data.symbol}>
                           <span className="mr-1 text-ink-muted">
                             {isOpen ? "−" : "+"}
                           </span>
