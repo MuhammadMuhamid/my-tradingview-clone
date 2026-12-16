@@ -44,6 +44,7 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
   const Fastify = (await import("fastify")).default;
   const { optimizerRunRoutesFor } = await import("../src/api/routes/optimizerRuns");
   const { backtestRoutesFor } = await import("../src/api/routes/backtests");
+  const { stressRoutesFor } = await import("../src/api/routes/stress");
   const { executeBacktest } = await import("../src/engine/backtester");
   const worker = await import("../src/engine/worker");
   const { ProviderRegistry } = await import("../src/market/registry");
@@ -69,6 +70,7 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
   });
   await app.register(optimizerRunRoutesFor(registry));
   await app.register(backtestRoutesFor(registry));
+  await app.register(stressRoutesFor(registry));
   t.after(() => app.close());
 
   const post = (url: string, payload: object, as?: string) =>
@@ -119,4 +121,38 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
       assert.ok(rows.every((r) => r.symbol === symbol && r.venue === venue));
     });
   }
+
+  await t.test("Stress: an OANDA benchmark's weekends are not gaps, and a stock strategy runs through its worst windows", async () => {
+    const found = await post("/api/stress/windows", { benchmarkSymbol: EURUSD, benchmarkInterval: "1h",
+      startTime: window.startTime, endTime: window.endTime, method: "worst_return", lengthBars: 48, topN: 2 });
+    assert.equal(found.statusCode, 200, found.body);
+    assert.equal(found.json().windows.length, 2);
+    for (const w of found.json().windows) assert.equal(w.integrity.status, "complete", JSON.stringify(w.integrity));
+    assert.equal(found.json().discovery.benchmark.symbol, EURUSD);
+    assert.equal(found.json().discovery.benchmark.providerId, "oanda-v20-fx-practice");
+    assert.equal(found.json().discovery.benchmark.market, undefined, "the resolved market is not stored");
+
+    const created = await post("/api/stress/runs", { strategyKey: "msb_st", symbol: AAPL, timeframe: "1h",
+      params: { qty_cash: 500 }, benchmarkSymbol: AAPL, benchmarkInterval: "1h",
+      startTime: window.startTime, endTime: window.endTime, method: "deepest_drawdown", lengthBars: 14, topN: 2 });
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(created.json().symbol, AAPL);
+    assert.equal(Number(created.json().commissionPct), 0, "Alpaca's commission, not Binance's 0.1 %");
+    let n = 0;
+    while (n < 5 && await run()) n += 1;
+    assert.equal(n, 2);
+    const detail = await get(`/api/stress/runs/${created.json().id}`);
+    assert.equal(detail.status, "done", JSON.stringify(detail.results.map((r: any) => r.backtest?.error)));
+    for (const r of detail.results) {
+      assert.equal(r.backtest.status, "done");
+      assert.ok(r.target, "the stock's own buy-and-hold over the window is read through the canonical service");
+    }
+    const path = await get(`/api/stress/runs/${created.json().id}/benchmark`);
+    assert.ok(path.path.length > 10, "the benchmark path is drawn");
+
+    const refused = await post("/api/stress/windows", { benchmarkSymbol: "instrument:v1:CME:future:ES:USD:USD:dated-20270319",
+      benchmarkInterval: "1h", startTime: window.startTime, endTime: window.endTime, method: "worst_return", lengthBars: 24, topN: 1 });
+    assert.equal(refused.statusCode, 422);
+    assert.match(refused.json().error, /is a dated futures contract/);
+  });
 });
