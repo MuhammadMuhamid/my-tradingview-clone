@@ -9,6 +9,7 @@
  *   2. Within `arm_bars` bars of it (the break bar included), the first bar that
  *      CLOSES above both the session VWAP (UTC day, hlc3) and the 50 EMA.
  *   3. With `entry_type = "sr"` the break must also come within `sr_window_bars`
+ *      (chart BARS — RESBT-03: on a market that closes, closed time is not bars)
  *      after price tested a validated support on 15m, 1h or 4h: a Flux-style
  *      pivot support, not broken by a close, that had already held
  *      `sr_min_prior_tests` earlier tests. A test is a bar whose low reaches the
@@ -123,6 +124,20 @@ export function supportTests(b: Bars, p: MsbSrParams): { at: number; price: numb
   return out;
 }
 
+/**
+ * RESBT-03: whether a support test at `at` is within `windowBars` chart bars
+ * of bar `i`, counted in BARS, not calendar time: on a market that closes,
+ * a weekend or night between them is not bars. `j` is the first chart bar
+ * whose close is at or after `at`. The elapsed time is (i − j) whole bars
+ * plus `at`'s offset inside bar j, so on a 24/7 series (one bar every
+ * `barMs`) this is exactly `closeTime[i] − at ≤ windowBars × barMs`, the
+ * calendar rule it replaces.
+ */
+export function withinChartBars(closeTime: ArrayLike<number>, i: number, j: number, at: number,
+  windowBars: number, barMs: number): boolean {
+  return (i - j) * barMs + (closeTime[j]! - at) <= windowBars * barMs;
+}
+
 export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interval, p: MsbSrParams): MsbSrSignals {
   const chart = feeds.get(symbol, chartTf);
   const n = chart.length;
@@ -156,12 +171,15 @@ export function computeSignals(feeds: FeedStore, symbol: string, chartTf: Interv
     if (p.sr_use_4h && feeds.has(symbol, "4h")) tfs.push("4h");
     for (const tf of new Set(tfs)) events.push(...supportTests(feeds.get(symbol, tf), p));
     events.sort((a, b) => a.at - b.at);
-    const windowMs = p.sr_window_bars * INTERVAL_MS[chartTf];
+    const barMs = INTERVAL_MS[chartTf];
     let k = -1;
+    let j = 0;
     for (let i = 0; i < n; i++) {
       const now = chart.closeTime[i]!;
       while (k + 1 < events.length && events[k + 1]!.at <= now) k++;
-      if (k >= 0 && now - events[k]!.at <= windowMs) srTest[i] = events[k]!.price;
+      if (k < 0) continue;
+      while (chart.closeTime[j]! < events[k]!.at) j++;
+      if (withinChartBars(chart.closeTime, i, j, events[k]!.at, p.sr_window_bars, barMs)) srTest[i] = events[k]!.price;
     }
     // Tests that completed within this bar: the highest such support is the
     // one price is sitting on.

@@ -33,6 +33,8 @@ async function prepare(): Promise<string | null> {
 const QUIET = { info: () => {}, error: () => {} };
 const AAPL = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
 const EURUSD = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
+/** RESBT-03: OANDA gold, on OANDA's metals week. */
+const XAU = "instrument:v1:OANDA:commodity:XAU:USD:USD:cash";
 
 test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read back", async (t) => {
   const skip = await prepare();
@@ -60,7 +62,7 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
 
   const registry = new ProviderRegistry();
   registry.register(createAlpacaUsEquityAdapter(equityDeps()));
-  registry.register(configuredOandaPracticeAdapter(oandaFxPracticeAdapter, fxHttp()));
+  registry.register(configuredOandaPracticeAdapter(oandaFxPracticeAdapter, fxHttp({ metals: true })));
 
   const app = Fastify({ logger: false });
   app.decorateRequest("user", null);
@@ -81,9 +83,12 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
   const run = () => worker.processNextBacktest(QUIET,
     (job, log, options) => executeBacktest(job, log, { ...options, registry }), 25);
 
-  for (const [symbol, venue, label] of [[AAPL, "NASDAQ", "Nasdaq"], [EURUSD, "OANDA", "OANDA"]] as const) {
+  for (const [symbol, venue, label] of [[AAPL, "NASDAQ", "Nasdaq"], [EURUSD, "OANDA", "OANDA"], [XAU, "OANDA", "OANDA gold"]] as const) {
+    // Gold costs ~$2,650 an ounce and OANDA trades whole ounces: a larger account, so the run trades.
+    const sizing = symbol === XAU ? { initialCapital: 100_000, qty_cash: 10_000 } : { initialCapital: 1000, qty_cash: 500 };
     await t.test(`${label}: a backtest is queued on the exact id with the venue's zero commission and runs`, async () => {
-      const created = await post("/api/backtests", { strategyKey: "msb_st", symbol, ...window, params: { qty_cash: 500 } });
+      const created = await post("/api/backtests", { strategyKey: "msb_st", symbol, ...window,
+        initialCapital: sizing.initialCapital, params: { qty_cash: sizing.qty_cash } });
       assert.equal(created.statusCode, 201, created.body);
       assert.equal(created.json().symbol, symbol);
       assert.equal(created.json().commissionPct, 0, "no commission at Alpaca or OANDA (spread charged separately on FX)");
@@ -93,11 +98,16 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
       assert.equal(done.resultProvenance.dataSource.venueId, venue);
       assert.equal(done.resultProvenance.costs.fee.basis, "venue_default_taker");
       if (venue === "OANDA") assert.equal(done.resultProvenance.costs.spread.basis, "oanda_bid_ask_at_bar_open");
+      if (symbol === XAU) {
+        assert.equal(done.resultProvenance.sessionMode, "oanda_metals_week");
+        assert.ok(done.metrics.totalTrades > 0, "gold trades in whole ounces");
+      }
       assert.ok(done.metrics, "metrics stored");
     });
 
     await t.test(`${label}: a 2×2 search ranks four settings computed on one dataset`, async () => {
-      const request = { strategyKey: "msb_st", symbol, ...window, baseParams: { qty_cash: 500, qty_pct_equity: 0 },
+      const request = { strategyKey: "msb_st", symbol, ...window, initialCapital: sizing.initialCapital,
+        baseParams: { qty_cash: sizing.qty_cash, qty_pct_equity: 0 },
         varied: [{ key: "st_period", values: [10, 12] }, { key: "st_mult", values: [3, 4] }], budget: 4,
         objective: { minTrades: 0 } };
       const preview = await post("/api/optimizer/runs/preview", request, USER);
@@ -149,6 +159,23 @@ test("backtests and searches on a U.S. stock and on OANDA FX: queue, run, read b
     }
     const path = await get(`/api/stress/runs/${created.json().id}/benchmark`);
     assert.ok(path.path.length > 10, "the benchmark path is drawn");
+
+    // RESBT-03: gold as benchmark and traded market; the metals week's daily break and weekends are not gaps.
+    const gold = await post("/api/stress/windows", { benchmarkSymbol: XAU, benchmarkInterval: "1h",
+      startTime: window.startTime, endTime: window.endTime, method: "worst_return", lengthBars: 46, topN: 2 });
+    assert.equal(gold.statusCode, 200, gold.body);
+    for (const w of gold.json().windows) assert.equal(w.integrity.status, "complete", JSON.stringify(w.integrity));
+    const goldRun = await post("/api/stress/runs", { strategyKey: "msb_st", symbol: XAU, timeframe: "1h",
+      initialCapital: 100_000, params: { qty_cash: 10_000 }, benchmarkSymbol: XAU, benchmarkInterval: "1h",
+      startTime: window.startTime, endTime: window.endTime, method: "deepest_drawdown", lengthBars: 46, topN: 1 });
+    assert.equal(goldRun.statusCode, 201, goldRun.body);
+    assert.equal(Number(goldRun.json().commissionPct), 0, "OANDA: no commission, the spread is charged");
+    n = 0;
+    while (n < 5 && await run()) n += 1;
+    assert.equal(n, 1);
+    const goldDetail = await get(`/api/stress/runs/${goldRun.json().id}`);
+    assert.equal(goldDetail.status, "done", JSON.stringify(goldDetail.results.map((r: any) => r.backtest?.error)));
+    assert.ok(goldDetail.results[0].target, "gold's own buy-and-hold over the window");
 
     const refused = await post("/api/stress/windows", { benchmarkSymbol: "instrument:v1:CME:future:ES:USD:USD:dated-20270319",
       benchmarkInterval: "1h", startTime: window.startTime, endTime: window.endTime, method: "worst_return", lengthBars: 24, topN: 1 });

@@ -149,7 +149,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
   if (has("research:run", "scripts:read")) {
     server.registerTool("script_run", {
       title: "Run a script on a market",
-      description: "Run one of my (or a library) Pine scripts, or Pine source, on an instrument and timeframe, and get a short summary: each plot's last values and range, markers, and for strategy() scripts the test metrics. Nothing is saved. Uses the Platform's computing limits (it may answer busy). Pine indicators run on any instrument the chart can show; strategy() scripts run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX, at each venue's own fee (OANDA: the bid/ask spread), with no margin or leverage.",
+      description: "Run one of my (or a library) Pine scripts, or Pine source, on an instrument and timeframe, and get a short summary: each plot's last values and range, markers, and for strategy() scripts the test metrics. Nothing is saved. Uses the Platform's computing limits (it may answer busy). Pine indicators run on any instrument the chart can show; strategy() scripts run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals, at each venue's own fee (OANDA: the bid/ask spread), with no margin or leverage.",
       inputSchema: z.object({
         script_id: uuidArg("the script").optional(),
         source: z.string().min(1).max(200_000).optional(),
@@ -495,7 +495,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
   if (canWrite("research:run", "research:read")) {
     server.registerTool("research_start", {
       title: "Start a backtest or search",
-      description: "Queue a simulation on a crypto spot market, a U.S. stock or ETF (Alpaca, regular hours, split-adjusted, no commission) or an OANDA FX pair (mid prices, each fill pays half the bid/ask spread) — a Binance ticker such as BTCUSDT, or a canonical id from research_markets / market_search: a backtest (vary one setting with a single value) or a bounded search over settings (at most 50 here). The website's limits apply: one running search per account, and the server's queue cap (QUOTA_EXCEEDED). Poll with research_get; stop with research_cancel. Simulation only: nothing trades; no margin or leverage is simulated. Futures, perpetuals and indices are refused.",
+      description: "Queue a simulation on a crypto spot market, a U.S. stock or ETF (Alpaca, regular hours, split-adjusted, no commission) or an OANDA FX pair or metal such as XAU/USD gold (mid prices, each fill pays half the bid/ask spread) — a Binance ticker such as BTCUSDT, or a canonical id from research_markets / market_search: a backtest (vary one setting with a single value) or a bounded search over settings (at most 50 here). The website's limits apply: one running search per account, and the server's queue cap (QUOTA_EXCEEDED). Poll with research_get; stop with research_cancel. Simulation only: nothing trades; no margin or leverage is simulated. Futures, perpetuals and indices are refused.",
       inputSchema: z.object({
         strategy_key: z.string().min(1).max(60).describe("from research_strategies"),
         symbol: z.string().max(200).regex(RESEARCH_SYMBOL_RE)
@@ -519,7 +519,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
       }
       // The server's own market check (RESBT-01) decides; 422 is a market it cannot simulate.
       if (res.status === 422) throw new ToolError("UNSUPPORTED_CAPABILITY", said(res.body) || "This market cannot be simulated.",
-        "Use a crypto spot market, U.S. stock/ETF or OANDA FX pair: see research_markets.");
+        "Use a crypto spot market, U.S. stock/ETF, OANDA FX pair or OANDA metal: see research_markets.");
       if (res.status !== 201) throw new ToolError(res.status === 404 ? "NOT_FOUND" : "INVALID_INPUT", said(res.body) || "Refused.");
       return { ...runSummary(res.body.run), progress: res.body.progress,
         next: "Poll with research_get; results appear as settings finish." };

@@ -140,7 +140,7 @@ test("backtests and searches on Coinbase: queue, run, read back, refuse, cancel"
     // RESBT-02: stocks and FX run now; a dated future is still refused in one sentence.
     const future = await post("/api/backtests", { strategyKey: "msb_st", symbol: "instrument:v1:CME:future:ES:USD:USD:dated-20270319", ...window });
     assert.equal(future.statusCode, 422);
-    assert.match(future.json().error, /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\.$/);
+    assert.match(future.json().error, /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX and metals; .* is a dated futures contract\.$/);
     const perp = await post("/api/optimizer/runs/preview", { strategyKey: "msb_st",
       symbol: "instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual", ...window,
       varied: [{ key: "st_period", values: [10, 12] }] }, USER);

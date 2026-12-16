@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { FeedStore, type Bars } from "../src/engine/mtf";
 import {
   computeSignals, dailyFibPivots, msbSrModule, planTrade, resolveParams, supportTests, type MsbSrSignals,
+  withinChartBars,
 } from "../src/engine/strategies/msb_sr";
 import { pivotLevels } from "../src/ta/core";
 import { INTERVAL_MS, type Interval } from "../src/types/market";
@@ -150,4 +151,37 @@ test("msb_sr support entry buys on the validated test candle with the stop below
   const plan = planTrade(sig, first.entryBar - 1, first.entryPrice, NaN, NaN, p, support)!;
   assert.ok(Math.abs(plan.stop - support * 0.995) < 1e-9, "stop 0.5% below the support");
   assert.throws(() => resolveParams({ sl_mode: "support" }), /needs entry_type/);
+});
+
+// ── RESBT-03: the S/R window in chart bars ──────────────────────────────────
+
+test("RESBT-03: on a 24/7 series the S/R window in bars is exactly the old calendar rule", () => {
+  const ms = 3_600_000;
+  const closeTime = Array.from({ length: 60 }, (_, k) => k * ms + ms - 1);
+  for (const window of [1, 5, 32]) {
+    for (let i = 0; i < closeTime.length; i++) {
+      for (let e = 0; e <= i; e++) {
+        for (const offset of [0, 1, ms / 2, ms - 1]) {
+          const at = closeTime[e]! - offset;
+          const j = closeTime.findIndex((c) => c >= at);
+          assert.equal(withinChartBars(closeTime, i, j, at, window, ms), closeTime[i]! - at <= window * ms,
+            `i=${i} e=${e} offset=${offset} window=${window}`);
+        }
+      }
+    }
+  }
+});
+
+test("RESBT-03: on a stock's 1h bars a test three bars back across a weekend is inside a 5-bar window", () => {
+  const ms = 3_600_000;
+  // Friday 9 Jan 2026 14:30Z–20:30Z (7 bars), then Monday 12 Jan from 14:30Z.
+  const fri = Date.parse("2026-01-09T14:30:00Z"); const mon = Date.parse("2026-01-12T14:30:00Z");
+  const closeTime = [...Array.from({ length: 7 }, (_, k) => fri + k * ms + ms - 1), ...Array.from({ length: 7 }, (_, k) => mon + k * ms + ms - 1)];
+  const at = closeTime[6]!; // a support test on Friday's last bar
+  // Monday's third bar (index 9) is 3 bars later; in calendar time it is ~65 hours later.
+  assert.equal(withinChartBars(closeTime, 9, 6, at, 5, ms), true);
+  assert.ok(closeTime[9]! - at > 5 * ms, "the calendar rule would have dropped it");
+  // Six bars later (index 12) is outside a 5-bar window.
+  assert.equal(withinChartBars(closeTime, 12, 6, at, 5, ms), false);
+  assert.equal(withinChartBars(closeTime, 11, 6, at, 5, ms), true);
 });
