@@ -37,6 +37,7 @@ import { STRUCTURE_BATCH_STUDIES } from "./batches/structureBatchStudies";
 import { TA06_STUDIES } from "./batches/ta06Studies";
 import { TA07_STUDIES } from "./batches/ta07Studies";
 import { TA08_STUDIES } from "./batches/ta08Studies";
+import { TA09_STUDIES } from "./batches/ta09Studies";
 
 /** Every native study this build ships. */
 /**
@@ -66,6 +67,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...TA07_STUDIES,
   // TA-08: more reuse — TA-Lib, pandas-ta-classic and OpenAlgo (MIT) references.
   ...TA08_STUDIES,
+  // TA-09: candlestick patterns (TA-Lib CDL*) and more TA-Lib/OpenAlgo references.
+  ...TA09_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));
@@ -92,6 +95,7 @@ export const CATEGORY_LABELS: Record<NativeCategory, string> = {
   levels: "Levels & structure",
   statistics: "Statistics",
   cycles: "Cycles",
+  patterns: "Candlestick patterns",
 };
 
 /** Categories that actually contain something, in display order. */
@@ -99,7 +103,7 @@ export function populatedCategories(
   studies: readonly NativeStudyDef[] = NATIVE_STUDIES
 ): NativeCategory[] {
   const order: NativeCategory[] = [
-    "moving-average", "trend", "momentum", "volatility", "volume", "levels", "statistics", "cycles",
+    "moving-average", "trend", "momentum", "volatility", "volume", "levels", "statistics", "cycles", "patterns",
   ];
   return order.filter((category) => studies.some((s) => s.category === category));
 }

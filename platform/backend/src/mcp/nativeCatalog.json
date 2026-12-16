@@ -2131,5 +2131,451 @@
     "category": "cycles",
     "overlay": false,
     "description": "A band-pass of price and Voss' predictor, which leads it by a few bars at cycle turns."
+  },
+  {
+    "id": "cdl_doji",
+    "name": "Doji",
+    "aliases": [
+      "CDLDOJI",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Open and close almost equal: indecision."
+  },
+  {
+    "id": "cdl_doji_star",
+    "name": "Doji Star",
+    "aliases": [
+      "bullish doji star",
+      "bearish doji star",
+      "CDLDOJISTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A doji gapping away from a long candle: a warning the move may reverse."
+  },
+  {
+    "id": "cdl_dragonfly_doji",
+    "name": "Dragonfly Doji",
+    "aliases": [
+      "CDLDRAGONFLYDOJI",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A doji at the top of a long lower shadow: sellers pushed and were rejected."
+  },
+  {
+    "id": "cdl_gravestone_doji",
+    "name": "Gravestone Doji",
+    "aliases": [
+      "CDLGRAVESTONEDOJI",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A doji at the bottom of a long upper shadow: buyers pushed and were rejected."
+  },
+  {
+    "id": "cdl_long_legged_doji",
+    "name": "Long-Legged Doji",
+    "aliases": [
+      "long legged doji",
+      "CDLLONGLEGGEDDOJI",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A doji with long shadows: wide swings that went nowhere."
+  },
+  {
+    "id": "cdl_hammer",
+    "name": "Hammer",
+    "aliases": [
+      "bullish hammer",
+      "CDLHAMMER",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A small body on a long lower shadow, at the lows: a possible bottom."
+  },
+  {
+    "id": "cdl_hanging_man",
+    "name": "Hanging Man",
+    "aliases": [
+      "CDLHANGINGMAN",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "The hammer shape at the highs: a possible top."
+  },
+  {
+    "id": "cdl_inverted_hammer",
+    "name": "Inverted Hammer",
+    "aliases": [
+      "CDLINVERTEDHAMMER",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A small body under a long upper shadow, gapping down: a possible bottom."
+  },
+  {
+    "id": "cdl_shooting_star",
+    "name": "Shooting Star",
+    "aliases": [
+      "CDLSHOOTINGSTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A small body under a long upper shadow, gapping up: a possible top."
+  },
+  {
+    "id": "cdl_engulfing",
+    "name": "Engulfing",
+    "aliases": [
+      "bullish engulfing",
+      "bearish engulfing",
+      "engulfing pattern",
+      "CDLENGULFING",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A body that engulfs the previous opposite one: bullish when white engulfs black, bearish the other way."
+  },
+  {
+    "id": "cdl_harami",
+    "name": "Harami",
+    "aliases": [
+      "bullish harami",
+      "bearish harami",
+      "CDLHARAMI",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A small body inside the previous long one: the move is stalling."
+  },
+  {
+    "id": "cdl_harami_cross",
+    "name": "Harami Cross",
+    "aliases": [
+      "CDLHARAMICROSS",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A doji inside the previous long body: a stronger stall than a harami."
+  },
+  {
+    "id": "cdl_piercing",
+    "name": "Piercing Line",
+    "aliases": [
+      "piercing pattern",
+      "CDLPIERCING",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "After a long black candle, a white one opens below its low and closes above its midpoint."
+  },
+  {
+    "id": "cdl_dark_cloud_cover",
+    "name": "Dark Cloud Cover",
+    "aliases": [
+      "CDLDARKCLOUDCOVER",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "After a long white candle, a black one opens above its high and closes deep into its body."
+  },
+  {
+    "id": "cdl_morning_star",
+    "name": "Morning Star",
+    "aliases": [
+      "CDLMORNINGSTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Long black, a small star gapping lower, then a white candle closing well into the first: a bottom."
+  },
+  {
+    "id": "cdl_evening_star",
+    "name": "Evening Star",
+    "aliases": [
+      "CDLEVENINGSTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Long white, a small star gapping higher, then a black candle closing well into the first: a top."
+  },
+  {
+    "id": "cdl_morning_doji_star",
+    "name": "Morning Doji Star",
+    "aliases": [
+      "CDLMORNINGDOJISTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A morning star whose star is a doji."
+  },
+  {
+    "id": "cdl_evening_doji_star",
+    "name": "Evening Doji Star",
+    "aliases": [
+      "CDLEVENINGDOJISTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "An evening star whose star is a doji."
+  },
+  {
+    "id": "cdl_three_white_soldiers",
+    "name": "Three White Soldiers",
+    "aliases": [
+      "3 white soldiers",
+      "CDL3WHITESOLDIERS",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Three rising white candles, each opening in the last and closing near its high."
+  },
+  {
+    "id": "cdl_three_black_crows",
+    "name": "Three Black Crows",
+    "aliases": [
+      "3 black crows",
+      "CDL3BLACKCROWS",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "After a white candle, three falling black ones, each opening in the last and closing near its low."
+  },
+  {
+    "id": "cdl_three_inside",
+    "name": "Three Inside Up/Down",
+    "aliases": [
+      "three inside up",
+      "three inside down",
+      "CDL3INSIDE",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A harami confirmed by a close beyond the first candle's open."
+  },
+  {
+    "id": "cdl_three_outside",
+    "name": "Three Outside Up/Down",
+    "aliases": [
+      "three outside up",
+      "three outside down",
+      "CDL3OUTSIDE",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "An engulfing confirmed by a further close in its direction."
+  },
+  {
+    "id": "cdl_marubozu",
+    "name": "Marubozu",
+    "aliases": [
+      "marubozu white",
+      "marubozu black",
+      "CDLMARUBOZU",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A long body with almost no shadows: one side in control from open to close."
+  },
+  {
+    "id": "cdl_spinning_top",
+    "name": "Spinning Top",
+    "aliases": [
+      "spinning top white",
+      "spinning top black",
+      "CDLSPINNINGTOP",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A small body between longer shadows: indecision."
+  },
+  {
+    "id": "cdl_kicking",
+    "name": "Kicking",
+    "aliases": [
+      "kicker",
+      "CDLKICKING",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Two opposite marubozu with a gap between them: the second sets the direction."
+  },
+  {
+    "id": "cdl_abandoned_baby",
+    "name": "Abandoned Baby",
+    "aliases": [
+      "CDLABANDONEDBABY",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A doji isolated by gaps on both sides between two opposite long candles: a sharp reversal."
+  },
+  {
+    "id": "cdl_tristar",
+    "name": "Tri-Star",
+    "aliases": [
+      "tristar",
+      "tri star",
+      "CDLTRISTAR",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Three dojis, the middle one gapping away: a rare reversal."
+  },
+  {
+    "id": "cdl_three_methods",
+    "name": "Rising/Falling Three Methods",
+    "aliases": [
+      "rising three methods",
+      "falling three methods",
+      "CDLRISEFALL3METHODS",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A long candle, three small ones held inside it against the trend, then a long one resuming it: continuation."
+  },
+  {
+    "id": "cdl_tasuki_gap",
+    "name": "Tasuki Gap",
+    "aliases": [
+      "upside tasuki gap",
+      "downside tasuki gap",
+      "CDLTASUKIGAP",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A gap in the trend's direction that the next, opposite candle fails to close: continuation."
+  },
+  {
+    "id": "cdl_belt_hold",
+    "name": "Belt-hold",
+    "aliases": [
+      "belt hold",
+      "CDLBELTHOLD",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "A long candle opening on its extreme: white from its low, black from its high."
+  },
+  {
+    "id": "cdl_three_line_strike",
+    "name": "Three-Line Strike",
+    "aliases": [
+      "three line strike",
+      "CDL3LINESTRIKE",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "Three stepping candles, then one opposite candle wiping them out."
+  },
+  {
+    "id": "cdl_on_neck",
+    "name": "On-Neck",
+    "aliases": [
+      "on neck",
+      "CDLONNECK",
+      "candlestick",
+      "candlestick pattern",
+      "candle pattern"
+    ],
+    "category": "patterns",
+    "overlay": true,
+    "description": "After a long black candle, a white one closing only back at its low: the fall should continue."
   }
 ]
