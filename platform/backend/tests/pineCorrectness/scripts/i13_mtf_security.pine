@@ -1,0 +1,10 @@
+//@version=5
+indicator("Daily levels on an intraday chart", overlay = true)
+dClose = request.security(syminfo.tickerid, "D", close)
+dHigh = request.security(syminfo.tickerid, "D", high)
+dEma = request.security(syminfo.tickerid, "1D", ta.ema(close, 5))
+plot(dClose, "d_close")
+plot(dHigh, "d_high")
+plot(dEma, "d_ema5")
+newDay = ta.change(time("D")) > 0
+plot(newDay ? 1 : 0, "new_day")

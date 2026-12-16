@@ -41,6 +41,28 @@ const BARS: Bars = {
   closeTime: rows.map((r) => r[0] + 4 * 3_600_000 - 1), length: rows.length,
 };
 
+/** UTC-day bars folded from the chart bars; the incomplete last day is dropped (the route feeds completed bars only). */
+function daily(b: Bars): Bars {
+  const out: Bars = { symbol: b.symbol, interval: "1d", time: [], open: [], high: [], low: [], close: [], volume: [], closeTime: [], length: 0 };
+  let cur = NaN;
+  for (let i = 0; i < b.length; i++) {
+    const d = Math.floor(b.time[i]! / 86_400_000);
+    if (d !== cur) {
+      cur = d;
+      out.time.push(d * 86_400_000); out.open.push(b.open[i]!); out.high.push(b.high[i]!); out.low.push(b.low[i]!);
+      out.close.push(b.close[i]!); out.volume.push(b.volume[i]!); out.closeTime.push(b.closeTime[i]!);
+    } else {
+      const k = out.time.length - 1;
+      out.high[k] = Math.max(out.high[k]!, b.high[i]!); out.low[k] = Math.min(out.low[k]!, b.low[i]!);
+      out.close[k] = b.close[i]!; out.volume[k]! += b.volume[i]!; out.closeTime[k] = b.closeTime[i]!;
+    }
+  }
+  for (const k of ["time", "open", "high", "low", "close", "volume", "closeTime"] as const) out[k].pop();
+  out.length = out.time.length;
+  return out;
+}
+const DAILY = daily(BARS);
+
 function close(a: number | null | undefined, b: number | null | undefined): boolean {
   if (a === null || a === undefined || Number.isNaN(a)) return b === null || b === undefined;
   if (b === null || b === undefined) return false;
@@ -60,8 +82,11 @@ export function checkScript(name: string): Verdict {
     : undefined;
   let out;
   try {
+    // Feeds for request.security, as the route loads them (same symbol).
+    const htf = Object.fromEntries(PineInterpreter.compile(source).meta.securityTimeframes
+      .filter((tf) => tf === "D" || tf === "1D").map((tf) => [tf, DAILY]));
     out = new PineInterpreter(source).run({
-      bars: BARS, startIdx: 0, endIdx: BARS.length - 1, broker, tickSize: fixture.tickSize, timeBudgetMs: 60_000,
+      bars: BARS, startIdx: 0, endIdx: BARS.length - 1, broker, tickSize: fixture.tickSize, timeBudgetMs: 60_000, htf,
     });
   } catch (err) {
     if (err instanceof PineRuntimeError || err instanceof PineSyntaxError) {

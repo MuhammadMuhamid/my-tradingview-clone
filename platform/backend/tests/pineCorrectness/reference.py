@@ -865,6 +865,52 @@ def s18():
     return {"hh": hh}, b
 
 
+DAY = 86_400_000
+H4 = 4 * 3_600_000
+
+
+def daily():
+    """Fold the 4h bars into UTC days; the last (incomplete) day is dropped, as the
+    platform feeds only completed higher-timeframe bars."""
+    days = []
+    for i in range(N):
+        d = T[i] // DAY
+        if days and days[-1]["d"] == d:
+            x = days[-1]
+            x["h"] = max(x["h"], H[i]); x["l"] = min(x["l"], L[i]); x["c"] = C[i]; x["ct"] = T[i] + H4 - 1
+        else:
+            days.append({"d": d, "o": O[i], "h": H[i], "l": L[i], "c": C[i], "ct": T[i] + H4 - 1})
+    return days[:-1]
+
+
+def security(values, days):
+    """request.security(lookahead_off) on history: the value of the last
+    higher-timeframe bar that has closed by this chart bar's close."""
+    out, k = [], -1
+    for i in range(N):
+        ct = T[i] + H4 - 1
+        while k + 1 < len(days) and days[k + 1]["ct"] <= ct:
+            k += 1
+        out.append(NA if k < 0 else values[k])
+    return out
+
+
+def s19():
+    days = daily()
+    htf = security(ema([d["c"] for d in days], 10), days)
+    f, s = ema(C, 8), ema(C, 21)
+    b = Broker(10000, "percent_of_equity", 50, "percent", 0.1)
+
+    def logic(i):
+        if crossover(f, s, i) and not isna(htf[i]) and C[i] > htf[i]:
+            b.entry("Trend")
+            b.exit("Stop", "Trend", loss=200000)
+        if crossunder(f, s, i):
+            b.close("Trend")
+    run_strategy(b, logic)
+    return {"htf_ema": htf}, b
+
+
 def indicators():
     out = {}
     out["i01_sma_ema"] = {"ema": ema(C, 9), "sma": sma(C, 21), "ema_hl2_50": ema(HL2, 50)}
@@ -944,6 +990,13 @@ def indicators():
         arr["asum"].append(sum(w))
         arr["argmax"].append(float(w.index(max(w))))
     out["i12_arrays"] = arr
+    days = daily()
+    out["i13_mtf_security"] = {
+        "d_close": security([d["c"] for d in days], days),
+        "d_high": security([d["h"] for d in days], days),
+        "d_ema5": security(ema([d["c"] for d in days], 5), days),
+        "new_day": [0.0 if i == 0 else (1.0 if T[i] // DAY != T[i - 1] // DAY else 0.0) for i in range(N)],
+    }
     return out
 
 
@@ -996,7 +1049,7 @@ def main():
         "s05_bb_breakout_stop": s05, "s06_supertrend": s06, "s07_macd_trail": s07, "s08_atr_sizing": s08,
         "s09_pyramiding": s09, "s10_limit_entry_cancel": s10, "s11_poc_ema_cross": s11, "s12_partial_tp": s12,
         "s13_order_buy_sell": s13, "s14_close_immediately_slippage": s14, "s15_oca_breakout": s15,
-        "s16_trail_price": s16, "s17_stoch_rsi": s17, "s18_stop_limit_entry": s18,
+        "s16_trail_price": s16, "s17_stoch_rsi": s17, "s18_stop_limit_entry": s18, "s19_mtf_trend_filter": s19,
     }
     for name, fn in strategies.items():
         plots, b = fn()

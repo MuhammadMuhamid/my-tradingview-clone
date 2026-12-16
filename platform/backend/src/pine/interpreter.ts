@@ -1081,6 +1081,13 @@ export class PineInterpreter {
       sub.budgetMs = this.budgetMs;
       sub.loopBudget = this.loopBudget;
       sub.meta = { ...this.meta, inputs: [] };
+      // A strategy's order calls run on the higher timeframe too; they must
+      // not fail there (and place nothing: the pass is never in range). The
+      // pass sees a flat position.
+      if (this.strat) {
+        sub.strat = new PineStrategy({ ...this.strat.settings });
+        sub.stratDeclared = true;
+      }
       for (let j = 0; j < bars.length; j++) {
         sub.checkDeadline(0);
         sub.i = j;
