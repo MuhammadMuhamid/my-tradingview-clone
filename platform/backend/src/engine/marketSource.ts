@@ -64,10 +64,16 @@ const CANONICAL = /^instrument:v1:([A-Z][A-Z0-9_]{1,23}):([a-z_]+):/i;
 const BINANCE_SPOT = /^instrument:v1:BINANCE:spot:([A-Z0-9]+):([A-Z0-9]+):/i;
 
 /** What a backtest runs on, in one phrase, for refusals. */
-export const BACKTEST_MARKETS_WORDS = "crypto spot markets, U.S. stocks and ETFs, and OANDA FX";
+export const BACKTEST_MARKETS_WORDS = "crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals";
 
-/** Instrument types a backtest may run on; the catalog row decides the rest (`resolveSpotMarket`). */
-const RUNNABLE_TYPES: ReadonlySet<string> = new Set(["spot", "stock", "etf", "fx_pair"]);
+/**
+ * Instrument types a backtest may run on; the catalog row decides the rest
+ * (`resolveSpotMarket`). A commodity runs only on OANDA, whose metals (XAU/USD
+ * gold, …) carry OANDA's published metals week; no other venue's commodity row
+ * here has trading hours, so a closed market could not be told from missing bars.
+ */
+const RUNNABLE_TYPES: ReadonlySet<string> = new Set(["spot", "stock", "etf", "fx_pair", "commodity"]);
+const COMMODITY_HOURS_WORDS = "only OANDA metals come with the trading hours a backtest needs here";
 
 const CLASS_WORDS: Record<InstrumentType, string> = {
   spot: "a spot market",
@@ -101,6 +107,10 @@ export function classifyBacktestMarket(raw: string): { ok: true; market: Backtes
     return { ok: false, error: "Choose a market." };
   }
   const type = canonical[2]!.toLowerCase() as InstrumentType;
+  if (type === "commodity" && canonical[1]!.toUpperCase() !== "OANDA") {
+    return { ok: false, error: `Backtests run on ${BACKTEST_MARKETS_WORDS}; ${marketWords(value)} is a commodity, and `
+      + `${COMMODITY_HOURS_WORDS}.` };
+  }
   if (!RUNNABLE_TYPES.has(type)) {
     const words = CLASS_WORDS[type] ?? "not one of them";
     return { ok: false, error: `Backtests run on ${BACKTEST_MARKETS_WORDS}; ${marketWords(value)} is ${words}.` };
@@ -203,11 +213,16 @@ export function feeBasis(venueId: string, commissionPct: number): Record<string,
  */
 export type MarketKind = "crypto" | "equity" | "fx";
 
+/** RESBT-03: which trading week a run's bars were judged against, and the hours in words for refusals. */
+export interface MarketSession { mode: "continuous-24x7" | "us_equity_regular" | "oanda_fx_week" | "oanda_metals_week"; hours: string }
+
 /** Split-adjusted: a backtest across a split must not read it as a crash. Dividends are not added back. */
 export const EQUITY_BACKTEST_ADJUSTMENT: EquityAdjustmentMode = "split";
 
 export interface ResolvedSpotMarket {
+  /** `fx`: OANDA's OTC prices — FX pairs and (RESBT-03) metals: mid bars, half the bid/ask spread per fill. */
   kind: MarketKind;
+  session: MarketSession;
   /** The currency every amount of the run is in: capital, order size, profit. */
   quoteAsset: string;
   /** What the engine buys, and whether in whole steps (`entryQtyStep` > 0) or fractions. */
@@ -244,10 +259,19 @@ export async function resolveSpotMarket(registry: ProviderRegistry, canonicalId:
   if (!mapping) throw new BacktestMarketError(`${marketWords(canonicalId)} is not a market this server can find.`, 404);
   const { instrument } = mapping;
   const identity = instrument.identity;
+  const sessions = instrument.sessions;
+  // RESBT-03: an OANDA metal keeps OANDA's metals week (`OANDA_METALS_SESSIONS`).
+  const metal = identity.instrumentType === "commodity" && identity.venueId === "OANDA"
+    && sessions.kind === "calendar" && sessions.weeklySessions.length > 0;
   const kind: MarketKind | null = identity.assetClass === "crypto" && identity.instrumentType === "spot" ? "crypto"
     : instrument.equity && (identity.instrumentType === "stock" || identity.instrumentType === "etf") ? "equity"
-      : instrument.fx && instrument.sessions.kind === "calendar" ? "fx"
-        : null;
+      : instrument.fx && sessions.kind === "calendar" ? "fx"
+        : metal ? "fx"
+          : null;
+  if (!kind && identity.instrumentType === "commodity") {
+    throw new BacktestMarketError(`Backtests run on ${BACKTEST_MARKETS_WORDS}; ${marketWords(canonicalId)} is a commodity `
+      + `with no trading hours on file here, so a closed market cannot be told from missing bars; ${COMMODITY_HOURS_WORDS}.`);
+  }
   if (!kind) {
     throw new BacktestMarketError(`Backtests run on ${BACKTEST_MARKETS_WORDS}; ${marketWords(canonicalId)} is `
       + `${CLASS_WORDS[identity.instrumentType] ?? "not one of them"}.`);
@@ -277,9 +301,16 @@ export async function resolveSpotMarket(registry: ProviderRegistry, canonicalId:
         ? { unit: "shares", entryQtyStep: 0, note: "Order size ÷ price, in fractional shares (Alpaca trades this one in fractions)." }
         : { unit: "shares", entryQtyStep: 1, note: "Whole shares only (Alpaca does not trade this one in fractions). "
           + "Counted at split-adjusted prices, so before a split the real whole-share step was larger (review L5)." }
-      : { unit: "units", entryQtyStep: 1, note: "Whole units of the base currency, as OANDA trades." };
+      : metal
+        ? { unit: "units", entryQtyStep: 1, note: `Whole units of ${identity.baseAsset} (gold, silver: one troy ounce each), as OANDA trades.` }
+        : { unit: "units", entryQtyStep: 1, note: "Whole units of the base currency, as OANDA trades." };
+  const session: MarketSession = kind === "crypto" ? { mode: "continuous-24x7", hours: "24/7" }
+    : kind === "equity" ? { mode: "us_equity_regular", hours: US_HOURS }
+      : metal ? { mode: "oanda_metals_week", hours: OANDA_METALS_HOURS }
+        : { mode: "oanda_fx_week", hours: OANDA_HOURS };
   return {
     kind,
+    session,
     quoteAsset: identity.quoteAsset,
     sizing,
     tickFromPrice: kind === "equity",
@@ -786,6 +817,7 @@ export function rememberedReadsSize(): { entries: number; bars: number } {
 }
 
 const OANDA_HOURS = "OANDA FX trades Sunday 17:05 to Friday 16:59 New York time";
+const OANDA_METALS_HOURS = "OANDA metals trade Sunday 18:00 to Friday 17:00 New York time, with a daily break 17:00–18:00";
 /** Open-market time a hole in OANDA's week must hold to be a day it did not trade (see `SessionHoleRules`). */
 export const FX_CLOSED_DAY_MS = 20 * 3_600_000;
 const US_HOURS = "regular U.S. trading hours on the exchange calendar";
@@ -881,7 +913,7 @@ async function readSessionWindow(registry: ProviderRegistry, market: ResolvedSpo
     // A whole OANDA trading day with no bar is never "no trade": it is a holiday by the rule above, or refused.
     rules: { openBetween: (a, b) => openDuring(a, b, open), sourceMs: INTERVAL_MS[native], fxOpen: open,
       ...(INTERVAL_MS[native] >= DAY_MS ? { shortHoleLimit: 0 } : {}) },
-    hours: OANDA_HOURS, provenance: { session: "oanda_fx_week" },
+    hours: market.session.hours, provenance: { session: market.session.mode },
   };
 }
 

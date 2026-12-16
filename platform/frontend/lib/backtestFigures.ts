@@ -620,11 +620,14 @@ function marketRows(prov: {
   if (prov.sessionMode === "us_equity_regular") {
     rows.push({ label: "Market hours", value: `Regular session only; ${prov.adjustmentMode === "split" ? "split-adjusted" : "raw"} prices${noTradeWords}`,
       title: ["Nights, weekends and exchange holidays are not gaps. Dividends are not added back.", noTradeNote].filter(Boolean).join(" ") });
-  } else if (prov.sessionMode === "oanda_fx_week") {
+  } else if (prov.sessionMode === "oanda_fx_week" || prov.sessionMode === "oanda_metals_week") {
     const closed = (prov.dataSource?.feeds ?? []).flatMap((f) => f?.closedDays ?? [])
       .map((d) => d?.reason).filter((r): r is string => typeof r === "string");
     const title = [...closed, ...(noTradeNote ? [noTradeNote] : [])];
-    rows.push({ label: "Market hours", value: `OANDA's FX week (Sun 17:05 – Fri 16:59 New York)${closed.length ? ` · ${closed.length} closed day${closed.length === 1 ? "" : "s"}` : ""}${noTradeWords}`,
+    // RESBT-03: OANDA metals keep their own week, with a daily break.
+    const week = prov.sessionMode === "oanda_fx_week" ? "OANDA's FX week (Sun 17:05 – Fri 16:59 New York)"
+      : "OANDA's metals week (Sun 18:00 – Fri 17:00 New York, closed 17:00–18:00 daily)";
+    rows.push({ label: "Market hours", value: `${week}${closed.length ? ` · ${closed.length} closed day${closed.length === 1 ? "" : "s"}` : ""}${noTradeWords}`,
       ...(title.length ? { title: title.join(" ") } : {}) });
   }
   const spread = prov.costs?.spread;
@@ -632,7 +635,7 @@ function marketRows(prov: {
     rows.push({ label: "Spread", value: `${spread.paid.toLocaleString(undefined, { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""} paid (half the bid/ask on each fill)`,
       ...(typeof spread.note === "string" ? { title: spread.note } : {}) });
   }
-  if (prov.sessionMode === "us_equity_regular" || prov.sessionMode === "oanda_fx_week") {
+  if (prov.sessionMode === "us_equity_regular" || prov.sessionMode === "oanda_fx_week" || prov.sessionMode === "oanda_metals_week") {
     if (currency) rows.push({ label: "Currency", value: `All amounts in ${currency}` });
     if (typeof prov.sizing?.note === "string") rows.push({ label: "Units", value: prov.sizing.note });
     rows.push({ label: "Margin", value: "None — cash account, long only, no leverage" });

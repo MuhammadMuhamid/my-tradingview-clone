@@ -23,7 +23,7 @@ test("crypto spot, U.S. stocks/ETFs and OANDA FX may be backtested; anything els
   assert.equal(marketRefusal("instrument:v1:ARCA:etf:SPY:USD:USD:cash"), null);
   assert.equal(marketRefusal("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash"), null);
   assert.match(marketRefusal("instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual")!,
-    /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a perpetual futures contract\.$/);
+    /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX and metals; .* is a perpetual futures contract\.$/);
   assert.match(marketRefusal("instrument:v1:CME:future:ES:USD:USD:dated-20270319")!, /is a dated futures contract\.$/);
 });
 
@@ -156,4 +156,22 @@ test("recheck: a Pine strategy result names a shortened warm-up, bars with no tr
     { label: "No trade", value: "2 bars with no trade", title: "2 15m bars missing while the market was open" },
     { label: "Closed days", value: "1 closed day", title: "No 1h bar for 24 hours … a holiday." },
   ]);
+});
+
+test("RESBT-03: OANDA gold is runnable with its metals hours stated; a commodity elsewhere is refused in a sentence", () => {
+  const XAU = "instrument:v1:OANDA:commodity:XAU:USD:USD:cash";
+  assert.equal(marketRefusal(XAU), null);
+  assert.match(marketNote(XAU) ?? "", /OANDA's metals hours \(Sun 18:00 – Fri 17:00 New York, closed 17:00–18:00 daily\).*Amounts are in USD/);
+  assert.match(marketRefusal("instrument:v1:KRAKEN:commodity:XAU:USD:USD:cash") ?? "",
+    /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX and metals; .* is a commodity, and only OANDA metals come with the trading hours a backtest needs here\.$/);
+  const bt = {
+    id: "g", strategyId: 1, symbol: XAU, timeframe: "1h", status: "done",
+    startTime: "2026-01-05T00:00:00Z", endTime: "2026-01-30T00:00:00Z", params: { qty_cash: 10000 }, initialCapital: 100000,
+    commissionPct: 0, slippageTicks: 0, createdAt: "2026-02-01T00:00:00Z",
+    resultProvenance: { accountCurrency: "USD", sessionMode: "oanda_metals_week", sizing: { note: "Whole units of XAU" } },
+  } as unknown as Backtest;
+  const rows = new Map(runSettings(bt, []).map((r) => [r.label, r]));
+  assert.equal(rows.get("Market hours")?.value, "OANDA's metals week (Sun 18:00 – Fri 17:00 New York, closed 17:00–18:00 daily)");
+  assert.equal(rows.get("Currency")?.value, "All amounts in USD");
+  assert.equal(rows.get("Margin")?.value, "None — cash account, long only, no leverage");
 });

@@ -217,7 +217,7 @@ test("a setting that reads a second market is refused on Coinbase, not substitut
 test("futures and perpetuals are refused from the id, before any read", async (t) => {
   const queries = strategyOnlyDatabase(t);
   const cases: [string, RegExp][] = [
-    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\./],
+    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX and metals; .* is a dated futures contract\./],
     ["instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual", /Bybit BTC\/USDT is a perpetual futures contract\./],
   ];
   const fetches: Fetch[] = [];

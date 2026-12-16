@@ -124,7 +124,7 @@ test("a market the engine cannot run is refused before anything is sent", async 
     commissionPct: 0.1, slippageTicks: 2, holdoutFraction: null} as never;
   render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} preset={preset} />);
   await settle();
-  assert.ok(screen.getAllByText(/Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\./).length > 0);
+  assert.ok(screen.getAllByText(/Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX and metals; .* is a dated futures contract\./).length > 0);
   fireEvent.click(screen.getByRole("button", {name: /Run backtest/}));
   await settle();
   assert.equal(posted, false);
