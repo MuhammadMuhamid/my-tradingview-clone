@@ -516,7 +516,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     let identity;
     try {
       identity = await exchangeCode({
-        code: q.code, verifier: state.verifier, clientId: config.googleClientId,
+        code: q.code, verifier: state.verifier, nonce: state.nonce, clientId: config.googleClientId,
         clientSecret: config.googleClientSecret, redirectUri: redirectUri(),
       });
     } catch (err) {

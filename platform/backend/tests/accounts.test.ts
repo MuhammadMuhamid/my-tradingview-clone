@@ -9,7 +9,7 @@ import {
 } from "../src/security/session";
 import { userMayReach, useUserLoaderForTests } from "../src/security/requestUser";
 import {
-  openState, readIdToken, safeNext, sealState, newOAuthState, GoogleSignInError,
+  openState, readIdToken, safeNext, sealState, newOAuthState, GoogleSignInError, authorizeUrl, exchangeCode,
 } from "../src/security/google";
 import { config } from "../src/config";
 import { buildServer } from "../src/api/server";
@@ -156,6 +156,33 @@ test("Google's identity token is checked for issuer, audience, expiry and a veri
     assert.throws(() => readIdToken(idToken(bad), "client-1", now), GoogleSignInError, why);
   }
   assert.equal(readIdToken(idToken({ ...good, picture: "http://insecure" }), "client-1", now).picture, null);
+});
+
+test("X-18: Google sign-in carries a nonce, and an ID token without this sign-in's nonce is refused", async () => {
+  const now = 1_800_000_000_000;
+  const state = newOAuthState("/chart", null, now);
+  assert.match(state.nonce, /^[A-Za-z0-9_-]{32}$/, "a fresh random nonce per sign-in");
+  assert.notEqual(newOAuthState("/chart", null, now).nonce, state.nonce);
+  const url = new URL(authorizeUrl({ clientId: "client-1", redirectUri: "https://x/cb", state }));
+  assert.equal(url.searchParams.get("nonce"), state.nonce, "Google is not asked to bind the token to this sign-in");
+  // It survives the round trip in the sealed cookie; a state sealed without one is refused.
+  assert.equal(openState(sealState(state, SECRET), SECRET, now + 1_000)?.nonce, state.nonce);
+  const { nonce: _gone, ...legacy } = state;
+  assert.equal(openState(sealState(legacy as typeof state, SECRET), SECRET, now + 1_000), null);
+
+  const claims = {
+    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600,
+    sub: "1234567890", email: "trader@example.com", email_verified: true, nonce: state.nonce,
+  };
+  const google = (c: Record<string, unknown>) => (async () => Response.json({ id_token: idToken(c) })) as unknown as typeof fetch;
+  const exchange = (c: Record<string, unknown>) => exchangeCode({
+    code: "c", verifier: state.verifier, nonce: state.nonce, clientId: "client-1", clientSecret: "s",
+    redirectUri: "https://x/cb", fetchImpl: google(c), now,
+  });
+  assert.equal((await exchange(claims)).sub, "1234567890");
+  await assert.rejects(exchange({ ...claims, nonce: "another-sign-in" }), GoogleSignInError);
+  const { nonce: _n, ...noNonce } = claims;
+  await assert.rejects(exchange(noNonce), GoogleSignInError);
 });
 
 test("the OAuth state is sealed, expires, and only ever sends the user to a path on this site", () => {

@@ -78,6 +78,8 @@ test("provider links and the unverified-account reclaim", async (t) => {
   let github: { id: number; email: string; avatar?: string } = { id: 0, email: "" };
   let google: { sub: string; email: string; picture?: string } = { sub: "", email: "" };
   let tokenExchanges = 0;
+  /** X-18: what Google was asked to bind the ID token to, echoed back as Google does. */
+  let googleNonce: string | null = null;
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL) => {
     const u = String(url);
@@ -87,7 +89,8 @@ test("provider links and the unverified-account reclaim", async (t) => {
     if (u.includes("oauth2.googleapis.com/token")) {
       tokenExchanges += 1;
       const claims = { iss: "https://accounts.google.com", aud: "google-id", exp: Math.floor(Date.now() / 1000) + 600,
-        sub: google.sub, email: google.email, email_verified: true, name: "Owner", picture: google.picture };
+        sub: google.sub, email: google.email, email_verified: true, name: "Owner", picture: google.picture,
+        ...(googleNonce ? { nonce: googleNonce } : {}) };
       const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
       return Response.json({ id_token: `${b64({ alg: "none" })}.${b64(claims)}.sig` });
     }
@@ -145,6 +148,7 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.equal(res.statusCode, 302, res.body);
     const location = String(res.headers.location);
     const oauth = cookiesOf(res).map((c) => /^srtrend_oauth=([^;]+)/.exec(c)?.[1]).find(Boolean);
+    if (location.startsWith("https://accounts.google.com")) googleNonce = new URL(location).searchParams.get("nonce");
     return {
       res, location,
       state: location.startsWith("https://") ? new URL(location).searchParams.get("state") : null,
