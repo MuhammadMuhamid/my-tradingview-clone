@@ -22,7 +22,7 @@
  */
 import * as ta from "../engine/ta";
 import { Broker, type BrokerOptions } from "../engine/broker";
-import { PineStrategy, type PineClosedTrade, type StrategySettings, type QtyType, type CommissionType, type OcaType } from "./strategy";
+import { PineStrategy, type MarketFill, type PineClosedTrade, type StrategySettings, type QtyType, type CommissionType, type OcaType } from "./strategy";
 import { pineTfToInterval, type Bars } from "../engine/mtf";
 import { resolutionMs, type Resolution } from "../data/resolution";
 import type { EquityPoint } from "../types/backtest";
@@ -692,7 +692,11 @@ export class PineInterpreter {
     this.bars = opts.bars;
     this.broker = opts.broker;
     this.stratOverrides = opts.strategyOverrides ?? {};
-    this.strat = opts.broker ? new PineStrategy({ ...settingsFromBroker(opts.broker.opts), ...this.stratOverrides }) : undefined;
+    // The market's spread and whole-unit sizing are platform rules: passed apart
+    // from the settings, so neither strategy() nor an override can change them.
+    this.strat = opts.broker
+      ? new PineStrategy({ ...settingsFromBroker(opts.broker.opts), ...this.stratOverrides }, marketFromBroker(opts.broker.opts))
+      : undefined;
     this.tickSize = opts.tickSize !== undefined && opts.tickSize > 0 && Number.isFinite(opts.tickSize)
       ? opts.tickSize : NaN;
     if (opts.timezone) this.exchangeTz = opts.timezone;
@@ -756,9 +760,14 @@ export class PineInterpreter {
       if (st.skippedEntries > 0) {
         this.compatibilityWarning(0, `${st.skippedEntries} entr${st.skippedEntries === 1 ? "y was" : "ies were"} skipped: the order cost more than the cash available (spot account, no margin)`);
       }
+      if (st.stepSkippedEntries > 0) {
+        const step = this.broker.opts.entryQtyStep ?? 0;
+        this.compatibilityWarning(0, `${st.stepSkippedEntries} entr${st.stepSkippedEntries === 1 ? "y was" : "ies were"} skipped: the order was for less than one whole unit (this market trades in steps of ${step})`);
+      }
       // Callers that hold the broker read results from it.
       this.broker.closed.splice(0, this.broker.closed.length, ...st.closed);
       this.broker.commissionPaid = st.commissionPaid;
+      this.broker.spreadPaid = st.spreadPaid;
       this.broker.realizedNet = st.netProfit;
       this.broker.positionQty = st.positionSize;
       this.broker.avgPrice = st.avgPrice;
@@ -3207,6 +3216,7 @@ export class PineInterpreter {
     st.placeEntry({
       kind, id: id || (kind === "entry" ? "Long" : "order"), side: 1, qty,
       pctSized: !Number.isFinite(qtyArg) && st.settings.qtyType === "percent_of_equity",
+      ...(!Number.isFinite(qtyArg) && st.settings.qtyType === "cash" ? { cash: st.settings.qtyValue } : {}),
       limit, stop, oca: ocaName ? { name: ocaName, type: ocaType } : null, comment,
     });
     return NaN;
@@ -3986,6 +3996,14 @@ function normaliseStyle(s: string): PinePlot["style"] {
   if (v.includes("stepline")) return "stepline";
   if (v.includes("area")) return "area";
   return "line";
+}
+
+/** The market's fill rules (PINEFIX-01), from the backtest broker options. */
+export function marketFromBroker(o: BrokerOptions): MarketFill {
+  return {
+    ...(o.halfSpread ? { halfSpread: o.halfSpread } : {}),
+    ...(o.entryQtyStep !== undefined && o.entryQtyStep > 0 ? { entryQtyStep: o.entryQtyStep } : {}),
+  };
 }
 
 /** Platform defaults for a strategy run, from the backtest broker options. */

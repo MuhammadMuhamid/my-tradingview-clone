@@ -45,10 +45,33 @@
  * `strategy.risk.allow_entry_in(strategy.direction.long)` — it closes the open
  * long and opens nothing — and the run carries a warning saying so. An entry
  * the account cannot pay for (spot, no margin) is reduced to the cash available
- * when sized as a percent of equity, otherwise skipped; each case is counted in
- * the run's warnings.
+ * when sized as a percent of equity; when cash-sized (default_qty_type = cash)
+ * and the account holds the cash asked for, it buys cash ÷ fill price (the
+ * close-time conversion overshot through a gap or the spread — the native
+ * broker's sizing); otherwise it is skipped. Each case is counted in the run's
+ * warnings.
+ *
+ * Market fill rules (PINEFIX-01) — set by the platform from the market the run
+ * is on (`MarketFill`, from the backtest's BrokerOptions), never by the
+ * script's strategy() declaration or a strategy override, and applied exactly
+ * as the native broker (`engine/broker.ts`) applies them:
+ *
+ *   - Half-spread (OANDA FX, whose bars are mid prices): every buy fills half
+ *     the spread above the price the rules above give (at the ask), every sell
+ *     half below (at the bid), on top of slippage. The half-spread is the one in
+ *     force at the bar's open for fills at the open or inside the bar, and at
+ *     the bar's close time for fills at the close (process_orders_on_close,
+ *     `immediately`). Limit, stop and trailing levels trigger on the MID bars —
+ *     as the native broker's stop/target legs do — so a limit buy can fill half a
+ *     spread above its limit and a limit sell half a spread below: the bid/ask
+ *     path inside a bar is not known.
+ *   - Whole-unit sizing (`entryQtyStep`: 1 share for a stock Alpaca does not
+ *     trade in fractions, 1 unit of OANDA FX): a buy's quantity is floored to
+ *     whole steps before the cash check, and again after a percent-of-equity
+ *     entry is reduced to the cash available. A buy that floors to zero is
+ *     skipped and counted (`stepSkippedEntries`).
  */
-import type { ClosedLeg } from "../engine/broker";
+import { halfSpreadAt, type BrokerOptions, type ClosedLeg } from "../engine/broker";
 import type { Bars } from "../engine/mtf";
 
 export type QtyType = "fixed" | "cash" | "percent_of_equity";
@@ -68,6 +91,13 @@ export interface StrategySettings {
   processOrdersOnClose: boolean;
   /** Ticks a limit price must be exceeded by before it fills. */
   fillLimitsAssumption: number;
+}
+
+/** Platform market rules a script cannot change (see the header). */
+export interface MarketFill {
+  halfSpread?: BrokerOptions["halfSpread"];
+  /** > 0: buy quantities are whole multiples of this. */
+  entryQtyStep?: number;
 }
 
 /** A trade still open, for `strategy.opentrades.*`. */
@@ -105,6 +135,8 @@ interface Order {
   fraction: number;
   /** Sizing that may be reduced to the cash available (percent of equity). */
   pctSized: boolean;
+  /** default_qty_type = cash, no explicit qty: the cash asked for (NaN otherwise). */
+  cash: number;
   limit: number;
   stop: number;
   /** stop-limit order whose stop has been reached: now a plain limit. */
@@ -160,6 +192,10 @@ export class PineStrategy {
   /** Counters reported as warnings at the end of a run. */
   reducedEntries = 0;
   skippedEntries = 0;
+  /** Buys skipped because they floored to less than one `entryQtyStep`. */
+  stepSkippedEntries = 0;
+  /** Half-spread paid across every fill, in quote currency (as Broker.spreadPaid). */
+  spreadPaid = 0;
 
   private orders: Order[] = [];
   private exits: ExitSpec[] = [];
@@ -171,9 +207,13 @@ export class PineStrategy {
   private tradeNo = 0;
   private bars!: Bars;
   private bar = 0;
+  /** Time whose half-spread the fills now being made pay: the bar's open or close time. */
+  private fillTime = 0;
+  private readonly market: Readonly<MarketFill>;
 
-  constructor(settings: StrategySettings) {
+  constructor(settings: StrategySettings, market: MarketFill = {}) {
     this.settings = settings;
+    this.market = market;
   }
 
   // ── position views ───────────────────────────────────────────────────────
@@ -233,6 +273,8 @@ export class PineStrategy {
   placeEntry(o: {
     kind: "entry" | "order"; id: string; side: 1 | -1; qty: number; pctSized: boolean;
     limit: number; stop: number; oca: Order["oca"]; comment: string;
+    /** Cash-sized (default_qty_type = cash, no explicit qty): the cash asked for. */
+    cash?: number;
   }): void {
     if (o.kind === "entry" && o.side === 1 && this.open.length >= this.settings.pyramiding) {
       // At the pyramiding limit: the call has no effect (Strategies page).
@@ -242,7 +284,7 @@ export class PineStrategy {
     // A call with the id of a pending order modifies that order.
     this.orders = this.orders.filter((x) => !(x.kind === o.kind && x.id === o.id));
     this.orders.push({
-      seq: ++this.seq, id: o.id, kind: o.kind, side: o.side, qty: o.qty, fraction: 1, pctSized: o.pctSized,
+      seq: ++this.seq, id: o.id, kind: o.kind, side: o.side, qty: o.qty, fraction: 1, pctSized: o.pctSized, cash: o.cash ?? NaN,
       limit: this.roundPrice(o.limit), stop: this.roundPrice(o.stop), stopHit: false,
       oca: o.oca, comment: o.comment, fromEntry: "",
     });
@@ -252,10 +294,11 @@ export class PineStrategy {
   placeClose(fromEntry: string, qty: number | null, fraction: number, comment: string, now: boolean): void {
     if (!this.open.some((t) => fromEntry === "" || t.entryId === fromEntry)) return;
     const order: Order = {
-      seq: ++this.seq, id: fromEntry, kind: "close", side: -1, qty, fraction, pctSized: false,
+      seq: ++this.seq, id: fromEntry, kind: "close", side: -1, qty, fraction, pctSized: false, cash: NaN,
       limit: NaN, stop: NaN, stopHit: false, oca: null, comment, fromEntry,
     };
     if (now) {
+      this.fillTime = this.closeTimeOf(this.bar);
       this.fillClose(order, this.bars.close[this.bar]!, this.bar);
       return;
     }
@@ -290,6 +333,8 @@ export class PineStrategy {
     this.bar = i;
     const o = bars.open[i]!, h = bars.high[i]!, l = bars.low[i]!, c = bars.close[i]!;
     if (![o, h, l, c].every(Number.isFinite)) return;
+    // Fills at the open and inside the bar pay the spread at the bar's open.
+    this.fillTime = bars.time[i]!;
     if (!this.settings.processOrdersOnClose) this.fillMarketOrders(o, i);
     const highFirst = h - o < o - l;
     const path = highFirst ? [o, h, l, c] : [o, l, h, c];
@@ -307,8 +352,27 @@ export class PineStrategy {
   onBarClose(bars: Bars, i: number): void {
     if (this.settings.processOrdersOnClose) {
       const c = bars.close[i]!;
+      this.fillTime = this.closeTimeOf(i);
       if (Number.isFinite(c)) this.fillMarketOrders(c, i);
     }
+  }
+
+  private closeTimeOf(i: number): number {
+    const t = this.bars.closeTime?.[i];
+    return t !== undefined && Number.isFinite(t) ? t : this.bars.time[i]!;
+  }
+
+  /** Half the bid/ask spread charged on the fill being made (0 off spread markets). */
+  private half(): number {
+    return halfSpreadAt(this.market.halfSpread, this.fillTime);
+  }
+
+  /** Floor a buy quantity to whole `entryQtyStep`s (unchanged with no step). */
+  private floorStep(qty: number): number {
+    const step = this.market.entryQtyStep ?? 0;
+    if (!(step > 0)) return qty;
+    // Same rule as Broker: the tolerance keeps an exact multiple from flooring down.
+    return Math.floor(qty / step + 1e-9) * step;
   }
 
   private isMarket(o: Order): boolean {
@@ -484,18 +548,35 @@ export class PineStrategy {
       return;
     }
     if (o.kind === "entry" && this.open.length >= this.settings.pyramiding) return;
+    // A buy on mid-price bars fills at the ask, half a spread higher.
+    const half = this.half();
+    px += half;
     let qty = o.qty ?? 0;
     if (!(qty > EPS)) return;
+    qty = this.floorStep(qty);
+    if (!(qty > EPS)) { this.stepSkippedEntries++; return; }
     // Spot, no margin: an entry must be paid for, commission included.
     const free = this.freeCash();
     const cost = px * qty + this.commission(px, qty);
     if (cost > free * (1 + 1e-9)) {
-      if (o.pctSized && free > 0) {
+      // Cash sizing converts the cash to a quantity at the signal bar's close;
+      // a gap to the fill price, or the ask on a spread market, can then cost
+      // more than the cash asked for. When that cash (and its commission) is
+      // available the entry buys cash ÷ fill price — what the native broker
+      // buys — rather than being skipped; cash the account does not hold is
+      // still skipped, as there (PINEFIX-01).
+      const cash = o.cash;
+      if (Number.isFinite(cash) && cash > 0 && cash + this.commission(px, cash / px) <= free * (1 + 1e-9)) {
+        qty = this.floorStep(cash / px);
+        this.reducedEntries++;
+        if (!(qty > EPS)) { this.stepSkippedEntries++; return; }
+      } else if (o.pctSized && free > 0) {
         const s = this.settings;
         qty = s.commissionType === "percent" ? free / (px * (1 + s.commissionValue / 100))
           : s.commissionType === "cash_per_contract" ? free / (px + s.commissionValue)
             : (free - s.commissionValue) / px;
         this.reducedEntries++;
+        qty = this.floorStep(qty);
         if (!(qty > EPS)) { this.skippedEntries++; return; }
       } else {
         this.skippedEntries++;
@@ -504,6 +585,7 @@ export class PineStrategy {
     }
     const comm = this.commission(px, qty);
     this.commissionPaid += comm;
+    this.spreadPaid += half * qty;
     this.open.push({
       entryId: o.id, entryComment: o.comment, entryBar: i, entryTime: this.bars.time[i]!,
       entryPrice: px, qty, entryComm: comm, entryCommTotal: comm, maxPrice: px, minPrice: px, key: ++this.tradeKey,
@@ -544,6 +626,9 @@ export class PineStrategy {
 
   /** Close `qty` from `trades` in order (first in, first out). */
   private closeQty(trades: OpenTrade[], qty: number, px: number, i: number, reason: string, exitId: string): void {
+    // Every close is a sell: on mid-price bars it fills at the bid, half a spread lower.
+    const half = this.half();
+    px -= half;
     if (!Number.isFinite(px) || px <= 0) return;
     // One closing order: cash_per_order is charged once for the whole order
     // ("imposes a commission on each order"), shared by the legs it closes.
@@ -554,6 +639,7 @@ export class PineStrategy {
       if (!this.open.includes(t)) continue;
       const q = Math.min(left, t.qty);
       left -= q;
+      this.spreadPaid += half * q;
       const exitComm = this.settings.commissionType === "cash_per_order"
         ? this.settings.commissionValue * (orderQty > 0 ? q / orderQty : 1)
         : this.commission(px, q);
