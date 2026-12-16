@@ -21,6 +21,7 @@
  * 404 — the same answer as an id that does not exist. One running search per
  * account, at most `MAX_BUDGET` combinations each.
  */
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { pool, query } from "../../db/pool";
 import * as backtests from "../../repositories/backtests";
@@ -42,6 +43,14 @@ import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
 import type { BacktestMetrics } from "../../types/backtest";
 import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId } from "../backtestRequest";
+import * as pineScripts from "../../repositories/pineScripts";
+import { PineBusyError, compilePineInWorker } from "../../pine/runInWorker";
+import { WARMUP_BARS, normaliseTimeframe, pineEngineFingerprint, type PineStrategySettings } from "../../pine/strategyRun";
+import { PINE_ONLY_CANONICAL } from "../../pine/searchCombination";
+import {
+  OPTIMIZABLE_PINE_TYPES, checkPineParams, effectivePineSettings, pineValueProblem, recordedInputs, unknownInput,
+  type RecordedInput,
+} from "../../optimizer/pineSearch";
 import { DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS } from "./backtests";
 import {
   DEFAULT_BUDGET, DEFAULT_OBJECTIVE, MAX_BARS_PER_RUN, MAX_BUDGET, MAX_QUEUED_SEARCH_COMBINATIONS,
@@ -58,13 +67,27 @@ export const OPTIMIZATION_CAUTION =
 
 interface Body {
   strategyKey?: unknown; symbol?: unknown; timeframe?: unknown;
+  /** PINEOPT-01: search the account's own (or a library) Pine strategy instead of a native one. */
+  pineScriptId?: unknown; qtyCash?: unknown; qtyPctEquity?: unknown; fillOnBarClose?: unknown;
   startTime?: unknown; endTime?: unknown;
   baseParams?: unknown; varied?: unknown; budget?: unknown; objective?: unknown;
   initialCapital?: unknown; commissionPct?: unknown; slippageTicks?: unknown; holdoutFraction?: unknown;
 }
 
+/** A Pine search's script, frozen at creation (PINEOPT-01). */
+interface PineSearch {
+  scriptId: string; revision: string; name: string; source: string;
+  inputs: RecordedInput[];
+  /** The strategy properties the USER sent; everything else is the script's strategy(). */
+  settings: PineStrategySettings;
+  /** What a run will use: the user's, else the script's declaration, else the platform's. */
+  effective: ReturnType<typeof effectivePineSettings>;
+}
+
 interface Validated {
-  strategyId: number; strategyKey: string; symbol: string; timeframe: Interval;
+  /** Null for a Pine search (`pine` is set instead). */
+  strategyId: number | null; strategyKey: string; symbol: string; timeframe: Interval;
+  pine: PineSearch | null;
   /** RESBT-01: the provider the search reads, and the non-Binance market when it is one. */
   providerId: string; spot: ResolvedSpotMarket | null;
   /**
@@ -86,8 +109,39 @@ const feedList = (feeds: readonly FeedBarCost[]) =>
 
 type Check = { ok: true; value: Validated } | { ok: false; code: number; error: string };
 
-export async function validate(body: Body, nowMs = Date.now(), registry: ProviderRegistry = providerRegistry): Promise<Check> {
+/** The budget and the ranking rule of a search, native or Pine. */
+function searchShape(body: Body): { budget: number; objective: Objective } | { error: string } {
+  const budget = body.budget === undefined ? DEFAULT_BUDGET : body.budget;
+  if (typeof budget !== "number" || !Number.isInteger(budget) || budget < 1 || budget > MAX_BUDGET) {
+    return { error: `The budget must be a whole number of settings from 1 to ${MAX_BUDGET}.` };
+  }
+  const o = (body.objective ?? {}) as Partial<Objective>;
+  const objective: Objective = {
+    metric: o.metric ?? DEFAULT_OBJECTIVE.metric!,
+    minTrades: o.minTrades ?? DEFAULT_OBJECTIVE.minTrades,
+    ddWeight: o.ddWeight ?? DEFAULT_OBJECTIVE.ddWeight,
+    maxDrawdownPct: o.maxDrawdownPct ?? null,
+  };
+  if (!(OBJECTIVE_METRICS as readonly unknown[]).includes(objective.metric)) {
+    return { error: "Rank by one of: overall score, net result, profit factor." };
+  }
+  if (objective.maxDrawdownPct !== null
+    && (typeof objective.maxDrawdownPct !== "number" || !(objective.maxDrawdownPct > 0 && objective.maxDrawdownPct <= 100))) {
+    return { error: "The worst-drop limit must be a percentage above 0 and at most 100, or empty for no limit." };
+  }
+  if (!Number.isInteger(objective.minTrades) || objective.minTrades < 0 || objective.minTrades > 1000) {
+    return { error: "Minimum trades must be a whole number from 0 to 1000." };
+  }
+  if (typeof objective.ddWeight !== "number" || !(objective.ddWeight >= 0 && objective.ddWeight <= 10)) {
+    return { error: "The drop penalty weight must be from 0 to 10." };
+  }
+  return { budget, objective };
+}
+
+export async function validate(body: Body, nowMs = Date.now(), registry: ProviderRegistry = providerRegistry,
+  owner: string | null = null): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
+  if (body.pineScriptId !== undefined) return validatePine(body, nowMs, registry, owner);
   if (typeof body.strategyKey !== "string" || !body.strategyKey) return bad("Choose a strategy.");
   const settings = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
   if (settings) return bad(settings);
@@ -136,30 +190,9 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   const baseParams = { ...(defaults ?? {}), ...((body.baseParams ?? {}) as StrategyParams) };
   for (const v of varied) delete baseParams[v.key];
 
-  const budget = body.budget === undefined ? DEFAULT_BUDGET : body.budget;
-  if (typeof budget !== "number" || !Number.isInteger(budget) || budget < 1 || budget > MAX_BUDGET) {
-    return bad(`The budget must be a whole number of settings from 1 to ${MAX_BUDGET}.`);
-  }
-  const o = (body.objective ?? {}) as Partial<Objective>;
-  const objective: Objective = {
-    metric: o.metric ?? DEFAULT_OBJECTIVE.metric!,
-    minTrades: o.minTrades ?? DEFAULT_OBJECTIVE.minTrades,
-    ddWeight: o.ddWeight ?? DEFAULT_OBJECTIVE.ddWeight,
-    maxDrawdownPct: o.maxDrawdownPct ?? null,
-  };
-  if (!(OBJECTIVE_METRICS as readonly unknown[]).includes(objective.metric)) {
-    return bad("Rank by one of: overall score, net result, profit factor.");
-  }
-  if (objective.maxDrawdownPct !== null
-    && (typeof objective.maxDrawdownPct !== "number" || !(objective.maxDrawdownPct > 0 && objective.maxDrawdownPct <= 100))) {
-    return bad("The worst-drop limit must be a percentage above 0 and at most 100, or empty for no limit.");
-  }
-  if (!Number.isInteger(objective.minTrades) || objective.minTrades < 0 || objective.minTrades > 1000) {
-    return bad("Minimum trades must be a whole number from 0 to 1000.");
-  }
-  if (typeof objective.ddWeight !== "number" || !(objective.ddWeight >= 0 && objective.ddWeight <= 10)) {
-    return bad("The drop penalty weight must be from 0 to 10.");
-  }
+  const shape = searchShape(body);
+  if ("error" in shape) return bad(shape.error);
+  const { budget, objective } = shape;
 
   const initialCapital = (body.initialCapital as number | undefined) ?? DEFAULT_INITIAL_CAPITAL;
   const pct = Number(baseParams.qty_pct_equity ?? defaults?.qty_pct_equity ?? 0);
@@ -223,12 +256,168 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   return {
     ok: true,
     value: {
-      strategyId: strategy.id, strategyKey: strategy.key, symbol, timeframe, startMs, endMs, requestedEndMs,
+      strategyId: strategy.id, strategyKey: strategy.key, pine: null, symbol, timeframe, startMs, endMs, requestedEndMs,
       providerId: market.spot ? market.spot.providerId : "binance-spot", spot: market.spot,
       warmupFloorMs: market.spot ? searchWarmupFloors(registry, market.spot, [...spotIntervals], nowMs) : {},
       baseParams, varied, budget, objective, plan, initialCapital,
       commissionPct: market.commissionPct,
       slippageTicks: (body.slippageTicks as number | undefined) ?? DEFAULT_SLIPPAGE_TICKS,
+      holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
+      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
+    },
+  };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The engine generation a Pine search records (the fingerprint says which build). */
+export const PINE_ENGINE_VERSION = "pine-v1";
+export const PINE_NO_TRADING_RULES = "This script has no trading rules (strategy()) — add entries/exits first.";
+
+/**
+ * PINEOPT-01: a search over a Pine strategy() script the account can read
+ * (its own, or the shared library). The script is compiled on the compile
+ * pool; its input() declarations are what may be varied (`optimizer/
+ * pineSearch.ts`); the market is a canonical one, read exactly as a direct
+ * Pine strategy run reads it; and the order size must be fixed so each part
+ * of the period can be scored on its own — the native search's rule.
+ */
+async function validatePine(body: Body, nowMs: number, registry: ProviderRegistry, owner: string | null): Promise<Check> {
+  const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
+  if (body.strategyKey !== undefined) return bad("Choose a built-in strategy or a Pine script, not both.");
+  if (typeof body.pineScriptId !== "string" || !UUID_RE.test(body.pineScriptId) || owner === null) return bad("script not found", 404);
+  const settingsProblem = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
+  if (settingsProblem) return bad(settingsProblem);
+  if (body.qtyPctEquity !== undefined && body.qtyPctEquity !== 0) {
+    return bad("A search needs a fixed cash amount per trade, so each part of the period can be scored on its own. "
+      + "Set the order size to cash.");
+  }
+  const sizeProblem = body.qtyCash === undefined ? null : paramsProblem({ qty_cash: body.qtyCash });
+  if (sizeProblem) return bad(sizeProblem);
+  if (body.fillOnBarClose !== undefined && typeof body.fillOnBarClose !== "boolean") return bad("Fill on bar close takes true or false.");
+  // Another account's script is "not found", the same answer as an id that does not exist.
+  const script = await pineScripts.getScript(owner, body.pineScriptId);
+  if (!script) return bad("script not found", 404);
+
+  if (typeof body.timeframe !== "string" || !isInterval(body.timeframe)) return bad(`invalid timeframe: ${String(body.timeframe)}`);
+  const timeframe = body.timeframe;
+  const startMs = new Date(body.startTime as string).getTime();
+  const requestedEndMs = new Date(body.endTime as string).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(requestedEndMs) || startMs >= requestedEndMs) {
+    return bad("Choose a start date before the end date.");
+  }
+
+  let compiled;
+  try {
+    compiled = await compilePineInWorker(script.source);
+  } catch (err) {
+    if (err instanceof PineBusyError) return bad("The script checker is busy. Try again in a moment.", 503);
+    throw err;
+  }
+  if (!compiled) return bad("The script could not be checked.", 503);
+  const first = compiled.errors[0];
+  if (first) return bad(`${script.name} has an error at line ${first.line}: ${first.message}. Fix it in the Pine editor first.`);
+  const { meta } = compiled;
+  if (meta.kind !== "strategy" || !meta.strategy) return bad(PINE_NO_TRADING_RULES);
+  const htfIntervals = [...new Set(meta.securityTimeframes.map(normaliseTimeframe)
+    .filter((tf): tf is Interval => tf !== null && tf !== timeframe && INTERVAL_MS[tf] > INTERVAL_MS[timeframe]))];
+
+  const market = await checkBacktestMarket(registry, {
+    symbol: body.symbol, timeframe, startMs, nowMs,
+    commissionPct: body.commissionPct as number | undefined, binanceDefault: DEFAULT_COMMISSION_PCT,
+    feeds: htfIntervals.map((interval) => ({ symbol: null, interval })),
+    marginFraction: SEARCH_WARMUP_MARGIN_FRACTION,
+  });
+  if (!market.ok) return bad(market.error, market.code);
+  if (!market.spot) return bad(PINE_ONLY_CANONICAL, 422);
+  const spot = market.spot;
+  const step = INTERVAL_MS[timeframe];
+  const endMs = Math.min(requestedEndMs, Math.floor(nowMs / step) * step - 1);
+  if (endMs - startMs < 3) return bad("The period has no time to split across closed bars. Choose an earlier start date.");
+
+  // What may be varied: the script's own inputs, checked by name, type and bounds.
+  const inputs = meta.inputs;
+  if (Array.isArray(body.varied)) {
+    for (const item of body.varied as unknown[]) {
+      const v = item as Partial<VariedParam> | null;
+      if (!v || typeof v.key !== "string" || !Array.isArray(v.values)) continue;
+      const def = inputs.find((i) => i.key === v.key);
+      if (!def) return bad(unknownInput(v.key, script.name, inputs));
+      for (const value of v.values) {
+        const problem = pineValueProblem(def, value);
+        if (problem) return bad(problem);
+      }
+    }
+  }
+  const defaults = Object.fromEntries(inputs.filter((i) => OPTIMIZABLE_PINE_TYPES.includes(i.type))
+    .map((i) => [i.key, i.defval])) as StrategyParams;
+  const variedRefusal = variedProblem(body.varied, defaults, script.name);
+  if (variedRefusal) return bad(variedRefusal);
+  const varied = (body.varied as VariedParam[]).map((v) => ({ key: v.key, values: [...v.values] }));
+  if (body.baseParams !== undefined && (typeof body.baseParams !== "object" || body.baseParams === null || Array.isArray(body.baseParams))) {
+    return bad("baseParams must be an object of input values.");
+  }
+  const checked = checkPineParams(inputs, script.name, varied, (body.baseParams ?? {}) as Record<string, unknown>);
+  if ("error" in checked) return bad(checked.error);
+  const baseParams = checked.baseParams as StrategyParams;
+
+  const settings: PineStrategySettings = {
+    ...(body.initialCapital !== undefined ? { initialCapital: body.initialCapital as number } : {}),
+    ...(body.commissionPct !== undefined ? { commissionPct: body.commissionPct as number } : {}),
+    ...(body.slippageTicks !== undefined ? { slippageTicks: body.slippageTicks as number } : {}),
+    ...(body.qtyCash !== undefined ? { qtyCash: body.qtyCash as number } : {}),
+    ...(body.fillOnBarClose !== undefined ? { fillOnBarClose: body.fillOnBarClose as boolean } : {}),
+  };
+  const effective = effectivePineSettings(meta.strategy, settings, market.commissionPct);
+  if (effective.qtyType === "percent_of_equity") {
+    return bad(`${script.name} sizes each order as a percentage of equity (its strategy() default_qty_type), so its results `
+      + "compound and the parts of the period cannot be scored on their own. Set a cash order size for the search.");
+  }
+
+  const shape = searchShape(body);
+  if ("error" in shape) return bad(shape.error);
+  const { budget, objective } = shape;
+  const barsPerRun = Math.ceil((endMs - startMs) / step);
+  if (barsPerRun > MAX_BARS_PER_RUN) {
+    return bad(`This period is ${n(barsPerRun)} ${timeframe} bars; a search allows at most `
+      + `${n(MAX_BARS_PER_RUN)} per setting. Shorten the period or use a longer timeframe.`);
+  }
+  const plan = planCombinations(varied, budget);
+  if (plan.total * barsPerRun > MAX_TOTAL_BARS) {
+    const most = Math.max(1, Math.floor(MAX_TOTAL_BARS / barsPerRun));
+    return bad(`${plan.total} settings × ${n(barsPerRun)} bars is more than this server allows `
+      + `in one search (${n(MAX_TOTAL_BARS)} bars). Test at most ${most} settings, or shorten the period.`);
+  }
+  // Every feed one run loads, warm-up included: the chart's and each request.security timeframe's.
+  const symbol = market.symbol;
+  const feeds: FeedBarCost[] = [timeframe, ...htfIntervals].map((interval) => ({
+    symbol, interval, bars: Math.ceil((endMs - startMs) / INTERVAL_MS[interval]) + WARMUP_BARS,
+  }));
+  const feedBarsPerRun = feeds.reduce((sum, f) => sum + f.bars, 0);
+  const feedBarsTotal = feedBarsPerRun * plan.total;
+  if (feedBarsPerRun > MAX_FEED_BARS_PER_RUN) {
+    return bad(`One setting would load ${n(feedBarsPerRun)} candles (${feedList(feeds)}), warm-up included. `
+      + `A search allows at most ${n(MAX_FEED_BARS_PER_RUN)} per setting. Choose a shorter period or a longer timeframe.`);
+  }
+  if (feedBarsTotal > MAX_TOTAL_FEED_BARS) {
+    const fits = Math.max(1, Math.floor(MAX_TOTAL_FEED_BARS / feedBarsPerRun));
+    return bad(`${plan.total} settings would load ${n(feedBarsTotal)} candles in all, more than this server allows `
+      + `in one search (${n(MAX_TOTAL_FEED_BARS)}). Try ${fits} settings or shorten the period.`);
+  }
+  return {
+    ok: true,
+    value: {
+      strategyId: null, strategyKey: "pine", symbol, timeframe, startMs, endMs, requestedEndMs,
+      pine: {
+        scriptId: script.id, revision: script.revision, name: script.name, source: script.source,
+        inputs: recordedInputs(inputs), settings, effective,
+      },
+      providerId: spot.providerId, spot,
+      warmupFloorMs: searchWarmupFloors(registry, spot, [timeframe, ...htfIntervals], nowMs),
+      baseParams, varied, budget, objective, plan,
+      initialCapital: effective.initialCapital,
+      // The broker's default (the request's, else the venue's): the script's declaration wins over it.
+      commissionPct: market.commissionPct,
+      slippageTicks: effective.slippageTicks,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
       barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
     },
@@ -245,12 +434,14 @@ function dataSourceOf(v: Pick<Validated, "spot" | "symbol">) {
 }
 
 interface DbRun {
-  id: string; strategy_id: number; symbol: string; timeframe: Interval; start_time: Date; end_time: Date;
+  id: string; strategy_id: number | null; symbol: string; timeframe: Interval; start_time: Date; end_time: Date;
   base_params: StrategyParams; varied: VariedParam[]; objective: Objective; budget: number;
   grid_size: string; total: number; sampled: boolean; seed: number | null;
   initial_capital: string; commission_pct: string; slippage_ticks: string; holdout_fraction: string;
   status: "running" | "done" | "cancelled" | "error"; error: string | null; created_at: Date; finished_at: Date | null;
   owner_user_id: string | null; input_manifest: InputManifest | null;
+  pine_script_id?: string | null; pine_revision?: string | null; pine_name?: string | null;
+  pine_inputs?: RecordedInput[] | null; pine_settings?: PineStrategySettings | null;
 }
 interface DbChild {
   id: string; params: StrategyParams; status: "queued" | "running" | "done" | "error";
@@ -272,6 +463,27 @@ function runView(r: DbRun) {
     slippageTicks: Number(r.slippage_ticks), holdoutFraction: Number(r.holdout_fraction),
     status: r.status, error: r.error, createdAt: r.created_at.toISOString(),
     finishedAt: r.finished_at ? r.finished_at.toISOString() : null,
+    /*
+     * PINEOPT-01: a Pine search names its script and frozen revision, and
+     * each input's title so rows read "Fast length 9", not "fastLen 9". The
+     * properties are the ones the runs used (the user's, else the script's).
+     */
+    pine: r.pine_inputs ? {
+      scriptId: r.pine_script_id ?? null, revision: r.pine_revision != null ? String(r.pine_revision) : null,
+      name: r.pine_name ?? null, inputs: r.pine_inputs,
+      labels: Object.fromEntries(r.pine_inputs.map((i) => [i.key, i.title || i.key])),
+      settings: r.pine_settings ?? {},
+      effective: (r.input_manifest?.config as { pine?: { effective?: unknown } } | undefined)?.pine?.effective ?? null,
+    } : null,
+  };
+}
+
+/** A validated Pine search as the preview states it. */
+function pineView(p: PineSearch) {
+  return {
+    scriptId: p.scriptId, revision: p.revision, name: p.name, inputs: p.inputs,
+    labels: Object.fromEntries(p.inputs.map((i) => [i.key, i.title || i.key])),
+    settings: p.settings, effective: p.effective,
   };
 }
 
@@ -295,7 +507,8 @@ async function children(id: string): Promise<DbChild[]> {
   const { rows } = await query<DbChild>(
     `SELECT id, params, status, end_reason, metrics, segments,
             result_provenance->'dataset'->'windowFeeds' AS window_feeds,
-            COALESCE(result_provenance->>'nativeEngineFingerprint', engine_fingerprint) AS engine_fingerprint,
+            COALESCE(result_provenance->>'pineEngineFingerprint', result_provenance->>'nativeEngineFingerprint',
+                     engine_fingerprint) AS engine_fingerprint,
             execution_truth->'covered' AS covered, error
        FROM backtests
       WHERE optimization_run_id = $1 ORDER BY optimization_ordinal ASC NULLS LAST, created_at, id`, [id]);
@@ -388,7 +601,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
   app.get("/api/optimizer/runs/markets", async () => researchMarkets(registry));
 
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
-    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, userIdOf(req));
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
     return {
@@ -400,13 +613,16 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       objectiveText: objectiveText(v.objective),
       startTime: new Date(v.startMs).toISOString(), endTime: new Date(v.endMs).toISOString(),
       // RESBT-01: where the prices come from and the commission every setting is charged.
-      symbol: v.symbol, commissionPct: v.commissionPct, dataSource: dataSourceOf(v),
+      symbol: v.symbol, dataSource: dataSourceOf(v),
+      // PINEOPT-01: a Pine search is charged the script's declared commission unless the request states one.
+      commissionPct: v.pine ? (v.pine.effective.commissionType === "percent" ? v.pine.effective.commissionValue : null) : v.commissionPct,
+      ...(v.pine ? { pine: pineView(v.pine) } : {}),
     };
   });
 
   app.post("/api/optimizer/runs", async (req, reply) => {
     const owner = userIdOf(req);
-    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, owner);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
 
@@ -418,7 +634,9 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
 
     const split = splitWindows({ startMs: v.startMs, endMs: v.endMs }, { holdoutFraction: v.holdoutFraction });
     const manifest = buildManifest({
-      engine: { version: NATIVE_ENGINE_VERSION, fingerprint: nativeEngineFingerprint() },
+      engine: v.pine
+        ? { version: PINE_ENGINE_VERSION, fingerprint: pineEngineFingerprint() }
+        : { version: NATIVE_ENGINE_VERSION, fingerprint: nativeEngineFingerprint() },
       dataset: {
         provider: v.providerId, symbol: v.symbol, timeframe: v.timeframe,
         requested: { startMs: v.startMs, endMs: v.requestedEndMs },
@@ -430,6 +648,11 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         strategyKey: v.strategyKey, baseParams: v.baseParams, varied: v.varied, objective: v.objective,
         budget: v.budget, gridSize: v.plan.gridSize, total: v.plan.total, sampled: v.plan.sampled, seed: v.plan.seed,
         initialCapital: v.initialCapital, commissionPct: v.commissionPct, slippageTicks: v.slippageTicks,
+        ...(v.pine ? { pine: {
+          scriptId: v.pine.scriptId, revision: v.pine.revision, name: v.pine.name,
+          sourceSha256: createHash("sha256").update(v.pine.source).digest("hex"),
+          settings: v.pine.settings, effective: v.pine.effective,
+        } } : {}),
       },
     });
 
@@ -455,12 +678,16 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         `INSERT INTO optimization_runs
            (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied, objective,
             budget, grid_size, total, sampled, seed, initial_capital, commission_pct, slippage_ticks, holdout_fraction,
-            owner_user_id, input_manifest)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+            owner_user_id, input_manifest,
+            pine_script_id, pine_revision, pine_name, pine_source, pine_inputs, pine_settings)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) RETURNING *`,
         [v.strategyId, v.symbol, v.timeframe, new Date(v.startMs), new Date(v.endMs),
           JSON.stringify(v.baseParams), JSON.stringify(v.varied), JSON.stringify(v.objective),
           v.budget, v.plan.gridSize, v.plan.total, v.plan.sampled, v.plan.seed,
-          v.initialCapital, v.commissionPct, v.slippageTicks, v.holdoutFraction, owner, JSON.stringify(manifest)],
+          v.initialCapital, v.commissionPct, v.slippageTicks, v.holdoutFraction, owner, JSON.stringify(manifest),
+          // PINEOPT-01: the script's source FROZEN here; every combination runs this text.
+          v.pine?.scriptId ?? null, v.pine?.revision ?? null, v.pine?.name ?? null, v.pine?.source ?? null,
+          v.pine ? JSON.stringify(v.pine.inputs) : null, v.pine ? JSON.stringify(v.pine.settings) : null],
       );
       for (const [ordinal, combination] of v.plan.combinations.entries()) {
         await backtests.createBacktest({
@@ -468,6 +695,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
           startTime: v.startMs, endTime: v.endMs, params: { ...v.baseParams, ...combination },
           initialCapital: v.initialCapital, commissionPct: v.commissionPct, slippageTicks: v.slippageTicks,
           holdoutFraction: v.holdoutFraction, optimizationRunId: parent!.id, optimizationOrdinal: ordinal,
+          ...(v.pine ? { pineScriptId: v.pine.scriptId, pineRevision: v.pine.revision } : {}),
         }, runQuery);
       }
       return parent!;

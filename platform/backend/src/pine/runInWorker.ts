@@ -65,6 +65,8 @@ export interface PineRunRequest {
    * in turn wins over the platform defaults in `broker` (RunOptions).
    */
   strategyOverrides?: Partial<StrategySettings>;
+  /** PINEOPT-01: score a search combination's windows in the worker thread (`PineWorkerRequest.segments`). */
+  segments?: { holdoutFraction: number; minHoldoutBars: number };
 }
 
 export type PineRunOutcome =

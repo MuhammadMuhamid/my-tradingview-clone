@@ -15,6 +15,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { Broker, type BrokerOptions } from "../engine/broker";
 import { assertCorrectedEngine } from "../engine/corrections";
 import { computeMetrics, downsampleEquity, toTradeRecords } from "../engine/metrics";
+import { computeSegments } from "../engine/segments";
 import { PineInterpreter, PineRuntimeError, type PineError, type PineMeta } from "./interpreter";
 import { PineSyntaxError } from "./lexer";
 import type { StrategySettings } from "./strategy";
@@ -40,6 +41,13 @@ export interface PineWorkerRequest {
    * in turn wins over the platform defaults in `broker` (RunOptions).
    */
   strategyOverrides?: Partial<StrategySettings>;
+  /**
+   * PINEOPT-01, a settings-search combination: score the in-sample,
+   * out-of-sample and holdout windows HERE, from the closed legs and the full
+   * per-bar equity curve, with the native engine's own `computeSegments`. The
+   * parent only ever sees the downsampled curve and trade records.
+   */
+  segments?: { holdoutFraction: number; minHoldoutBars: number };
 }
 
 /**
@@ -114,6 +122,7 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
               ),
               equityCurve: downsampleEquity(out.equityCurve),
               strategySettings: out.strategy.settings,
+              ...(req.segments ? searchFigures(req.segments, out.equityCurve, out.strategy) : {}),
             }
           : {}),
       },
@@ -123,6 +132,23 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
     if (errors) return { kind: "script-error", errors };
     return { kind: "crash", message: (err as Error).message };
   }
+}
+
+/** A search combination's windows, its covered range and bars processed (PINEOPT-01). */
+function searchFigures(
+  opts: NonNullable<PineWorkerRequest["segments"]>,
+  equityCurve: { t: number; equity: number; drawdownPct: number }[],
+  strategy: { settings: StrategySettings; closed: Parameters<typeof computeSegments>[1] },
+): Record<string, unknown> {
+  const covered = equityCurve.length > 0
+    ? { startMs: equityCurve[0]!.t, endMs: equityCurve[equityCurve.length - 1]!.t } : null;
+  // A compounding order size cannot be split honestly; computeSegments says so.
+  const pct = strategy.settings.qtyType === "percent_of_equity" ? strategy.settings.qtyValue : 0;
+  return {
+    covered, barsProcessed: equityCurve.length,
+    segments: computeSegments(covered, strategy.closed, equityCurve, strategy.settings.initialCapital, pct,
+      opts.holdoutFraction, opts.minHoldoutBars),
+  };
 }
 
 export function compilePine(req: PineCompileWorkerRequest): PineWorkerResponse {

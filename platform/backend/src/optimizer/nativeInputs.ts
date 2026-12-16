@@ -111,6 +111,8 @@ export interface InputManifest {
     initialCapital: number;
     commissionPct: number;
     slippageTicks: number;
+    /** PINEOPT-01: a Pine search's script, frozen revision and source hash, and the properties it runs with. */
+    pine?: Record<string, unknown>;
   };
   /** sha256 over the effective dataset range, config and engine. */
   configDigest: string;

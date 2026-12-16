@@ -33,6 +33,8 @@ import { query } from "../db/pool";
 import * as backtestRepo from "../repositories/backtests";
 import type { BacktestRow } from "../types/backtest";
 import { executeBacktest, nativeEngineFingerprint } from "./backtester";
+import { executePineCombination } from "../pine/searchCombination";
+import { pineEngineFingerprint } from "../pine/strategyRun";
 
 const POLL_MS = 3000;
 export const HEARTBEAT_MS = 5_000;
@@ -185,6 +187,15 @@ type Execute = (
   options?: { signal?: AbortSignal; warmupFloorMs?: Record<string, number> },
 ) => ReturnType<typeof executeBacktest>;
 
+/**
+ * PINEOPT-01: a combination of a Pine settings search (no native strategy,
+ * a Pine revision instead) runs on the Pine worker pool; every other row on
+ * the native engine, as before.
+ */
+export const executeQueuedRow: Execute = (job, log, options) => job.strategyId === null
+  ? executePineCombination(job, log, options)
+  : executeBacktest(job, log, options);
+
 export const ENGINE_CHANGED_MESSAGE =
   "Not run: this server's engine changed after the search started, so this setting would not be computed "
   + "the same way as the ones already tested. Start the search again to compare on one engine.";
@@ -196,15 +207,18 @@ export const ENGINE_CHANGED_MESSAGE =
  */
 async function refuseIfEngineChanged(job: BacktestRow): Promise<{ refused: boolean; warmupFloorMs?: Record<string, number> }> {
   if (!job.optimizationRunId) return { refused: false };
-  const { rows } = await query<{ fingerprint: string | null; floors: Record<string, number> | null }>(
+  const { rows } = await query<{ fingerprint: string | null; floors: Record<string, number> | null; pine: boolean }>(
     `SELECT input_manifest->'engine'->>'fingerprint' AS fingerprint,
-            input_manifest->'dataset'->'warmupFloorMs' AS floors
+            input_manifest->'dataset'->'warmupFloorMs' AS floors,
+            pine_source IS NOT NULL AS pine
        FROM optimization_runs WHERE id = $1`,
     [job.optimizationRunId],
   );
   const recorded = rows[0]?.fingerprint ?? null;
+  // PINEOPT-01: a Pine search recorded the Pine engine (interpreter + native broker/metrics).
+  const current = rows[0]?.pine ? pineEngineFingerprint() : nativeEngineFingerprint();
   // RESBT-01 review F1: the search's fixed warm-up start, when its venue keeps only recent history.
-  if (recorded === nativeEngineFingerprint()) return { refused: false, ...(rows[0]?.floors ? { warmupFloorMs: rows[0].floors } : {}) };
+  if (recorded === current) return { refused: false, ...(rows[0]?.floors ? { warmupFloorMs: rows[0].floors } : {}) };
   await query(
     `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
       WHERE id = $1 AND status = 'running'`,
@@ -219,7 +233,7 @@ async function refuseIfEngineChanged(job: BacktestRow): Promise<{ refused: boole
  */
 export async function processNextBacktest(
   log: Pick<FastifyBaseLogger, "info" | "error">,
-  execute: Execute = executeBacktest,
+  execute: Execute = executeQueuedRow,
   heartbeatMs = HEARTBEAT_MS,
 ): Promise<boolean> {
   const job = await backtestRepo.claimNextQueued();

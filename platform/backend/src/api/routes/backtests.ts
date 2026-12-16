@@ -193,7 +193,7 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     const activeFingerprint = correctionsFingerprint();
     const states = await jobStates(rows.map((r) => r.id));
     return rows.map((row) => withJobState(
-      withReadTruth(row, keyOf.get(row.strategyId) ?? null, { nowMs, activeFingerprint }), states));
+      withReadTruth(row, (row.strategyId === null ? undefined : keyOf.get(row.strategyId)) ?? null, { nowMs, activeFingerprint }), states));
   });
 
   app.get("/api/backtests/:id", async (req, reply) => {
@@ -204,7 +204,8 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     await sweepStaleRuns();
     const row = await backtests.getBacktest(id);
     if (!row) return reply.code(404).send({ error: "backtest not found" });
-    const strategy = await strategies.getStrategyById(row.strategyId);
+    // PINEOPT-01: a Pine search combination has no native strategy.
+    const strategy = row.strategyId === null ? null : await strategies.getStrategyById(row.strategyId);
     return withJobState(withReadTruth(row, strategy?.key ?? null), await jobStates([id]));
   });
 
@@ -226,7 +227,8 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       return reply.code(409).send({ error: "This run has already ended, so there is nothing to cancel." });
     }
     const row = (await backtests.getBacktest(id))!;
-    const strategy = await strategies.getStrategyById(row.strategyId);
+    // PINEOPT-01: a Pine search combination has no native strategy.
+    const strategy = row.strategyId === null ? null : await strategies.getStrategyById(row.strategyId);
     return reply.code(result.outcome === "cancelled" ? 200 : 202)
       .send(withJobState(withReadTruth(row, strategy?.key ?? null), await jobStates([id])));
   });
