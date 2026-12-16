@@ -45,22 +45,42 @@ interface Parent {
 
 type Log = (msg: string) => void;
 
-/** `fn`, retried while the Pine pool is full. `log` throws once the run is cancelled. */
+/** How often a combination still waiting for a Pine worker says so in the log (review L5). */
+export const PINE_BUSY_LOG_EVERY_MS = 60_000;
+
+/**
+ * `fn`, retried every second while the Pine pool is full. `log` throws once the
+ * run is cancelled, and so does an aborted `signal` (the worker aborts it on the
+ * same heartbeat), so a cancel still ends the wait within a retry. The wait is
+ * logged when it starts, then once a minute, not on every retry (review L5).
+ */
 export async function whenPineWorkerFree<T>(fn: () => Promise<T>, log: Log,
-  opts: { retryMs?: number; limitMs?: number; sleep?: (ms: number) => Promise<void> } = {}): Promise<T> {
-  const started = Date.now();
+  opts: { retryMs?: number; limitMs?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal;
+    now?: () => number } = {}): Promise<T> {
+  const now = opts.now ?? Date.now;
+  const started = now();
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let loggedAt: number | null = null;
   for (;;) {
     try {
-      return await fn();
+      const value = await fn();
+      if (loggedAt !== null) log("a Pine worker is free; running");
+      return value;
     } catch (err) {
       if (!(err instanceof PineBusyError)) throw err;
-      if (Date.now() - started > (opts.limitMs ?? PINE_SEARCH_BUSY_LIMIT_MS)) {
+      const waited = now() - started;
+      if (waited > (opts.limitMs ?? PINE_SEARCH_BUSY_LIMIT_MS)) {
         throw new Error("The Pine workers stayed busy for 30 minutes, so this setting was not run. Run the search again later.");
       }
-      log("waiting for a free Pine worker");
+      if (loggedAt === null) {
+        log("waiting for a free Pine worker");
+        loggedAt = now();
+      } else if (now() - loggedAt >= PINE_BUSY_LOG_EVERY_MS) {
+        log(`still waiting for a free Pine worker (${Math.round(waited / 60_000)} min)`);
+        loggedAt = now();
+      }
+      if (opts.signal?.aborted) throw new Error("Cancelled while waiting for a free Pine worker.");
       await sleep(opts.retryMs ?? 1_000);
-      log("retrying on the Pine worker pool");
     }
   }
 }
@@ -89,7 +109,7 @@ export async function executePineCombination(
   const market = await resolveSpotMarket(registry, row.symbol);
 
   // The declaration pass with THIS combination's inputs: `request.security` timeframes can depend on one.
-  const compiled = await whenPineWorkerFree(() => compilePineInWorker(source, params, signal), log);
+  const compiled = await whenPineWorkerFree(() => compilePineInWorker(source, params, signal), log, { signal });
   if (!compiled) throw new Error("cancelled");
   const first = compiled.errors[0];
   if (first) throw new Error(`The script stopped at line ${first.line}: ${first.message}`);
@@ -110,7 +130,7 @@ export async function executePineCombination(
       holdoutFraction: row.holdoutFraction ?? DEFAULT_HOLDOUT_FRACTION,
       minHoldoutBars: market.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
     },
-  }, signal), log);
+  }, signal), log, { signal });
   if (outcome.kind === "aborted") throw new Error("cancelled");
   if (outcome.kind === "timeout") {
     throw new Error(`The script did not finish within ${Math.round(outcome.budgetMs / 1000)}s on this setting and was stopped.`);

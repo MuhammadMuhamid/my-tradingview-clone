@@ -392,7 +392,26 @@ test("a busy Pine pool is a wait, not a failure; a cancel while waiting stops it
   }, (msg) => waits.push(msg), { sleep: async () => {} });
   assert.equal(value, "ran");
   assert.equal(calls, 3);
-  assert.equal(waits.filter((m) => m === "waiting for a free Pine worker").length, 2);
+  // Logged when the wait starts and when it ends, not on every retry (review L5).
+  assert.deepEqual(waits, ["waiting for a free Pine worker", "a Pine worker is free; running"]);
+
+  // A long wait says so once a minute: 150 retries a second apart log at 0 s, 60 s and 120 s, then the end.
+  let clock = 0;
+  let busy = 0;
+  const long: string[] = [];
+  await whenPineWorkerFree(async () => { busy += 1; if (busy <= 150) throw new PineBusyError(); return "ran"; },
+    (msg) => long.push(msg), { sleep: async (ms) => { clock += ms; }, now: () => clock });
+  assert.deepEqual(long, ["waiting for a free Pine worker", "still waiting for a free Pine worker (1 min)",
+    "still waiting for a free Pine worker (2 min)", "a Pine worker is free; running"]);
+
+  // A cancel seen by the worker's heartbeat (its aborted signal) ends the wait without another log line.
+  const cancel = new AbortController();
+  let tries = 0;
+  const quiet: string[] = [];
+  await assert.rejects(whenPineWorkerFree(async () => { tries += 1; if (tries === 3) cancel.abort(); throw new PineBusyError(); },
+    (msg) => quiet.push(msg), { sleep: async () => {}, signal: cancel.signal }), /Cancelled while waiting/);
+  assert.equal(tries, 3);
+  assert.deepEqual(quiet, ["waiting for a free Pine worker"]);
 
   // The worker's log throws once a cancel has been seen; the wait ends there.
   await assert.rejects(whenPineWorkerFree(async () => { throw new PineBusyError(); },
