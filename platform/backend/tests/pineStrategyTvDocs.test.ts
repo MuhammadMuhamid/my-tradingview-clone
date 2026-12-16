@@ -121,7 +121,7 @@ plot(strategy.position_size, "pos")`;
   // (b) bar 2 low exactly 95.00 → reached: long 1 @ 95 from bar 2.
   const b = run(src, [[100, 101, 99, 100], [97, 98, 95.01, 96], [96, 97, 95, 96], [96, 97, 95.5, 96]]);
   assert.deepEqual(plot(b.out, "pos"), [0, 0, 1, 1]);
-  assert.equal(b.out.strategy!.open[0]!.entryPrice, 95);
+  assert.equal(b.out.strategy!.avgPrice, 95);
 });
 
 test("TV-5 stop-limit: the stop creates a limit order, which then needs its own price", () => {
@@ -137,8 +137,7 @@ if bar_index == 0
     strategy.entry("L", strategy.long, stop = 105, limit = 104)
 plot(strategy.position_size, "pos")`, [[100, 101, 99, 100], [103, 106, 102.5, 104.5], [104.5, 105, 103.8, 104], [104, 105, 103, 104]]);
   assert.deepEqual(plot(out, "pos"), [0, 0, 1, 1]);
-  assert.equal(out.strategy!.open[0]!.entryPrice, 104);
-  assert.equal(out.strategy!.open[0]!.entryBar, 2);
+  assert.equal(out.strategy!.avgPrice, 104); // position_size 0 → 1 on bar 2 (above) = entry bar 2
 });
 
 test("TV-6 profit and loss both inside one bar: the open's nearer extreme is walked first (both directions)", () => {
@@ -173,10 +172,19 @@ if bar_index == 0
   const pre: Ohlc[] = [[100, 101, 99, 100], [100, 101, 99.5, 100.5], [100, 104, 99, 103]]; // bar 2 high 104 < 105: inactive
   // (a) bar 3 [103,108,102.5,107]: open nearer low (0.5 vs 5) → O→L→H→C. Up-leg passes 105 (active),
   //     best 108 → stop 106; 108 → 107 never reaches 106.
-  //     bar 4 [107,107.5,104,105]: open nearer high (0.5 vs 3) → O→H→L→C: best 107.5 → stop 105.50;
-  //     the down-leg reaches 105.50 → exit 105.50. P/L = 5.5.
+  //     bar 4 [107,107.5,104,105]: open nearer high (0.5 vs 3) → O→H→L→C: 107.5 is not a new high
+  //     (best stays 108, stop stays 106); the down-leg reaches 106 → exit 106. P/L = 6.
+  //     CORRECTED after the first run: as authored this expected 105.50 (best 107.5), which misread
+  //     [S] "The exit order does not change its price level when the price decreases or does not
+  //     reach a new high" / the stop keeps "a maximum distance of trailOffsetInput ticks from the
+  //     best value". Run-1 output is in C/EVIDENCE/pine04-review/tvdocs-run1-as-authored.txt.
   const a = run(src, [...pre, [103, 108, 102.5, 107], [107, 107.5, 104, 105], [105, 106, 104, 105]]).trades;
-  assert.deepEqual(a.map((t) => [t.exitBar, t.exit, t.pnl, t.id]), [[4, 105.5, 5.5, "T"]]);
+  assert.deepEqual(a.map((t) => [t.exitBar, t.exit, t.pnl, t.id]), [[4, 106, 6, "T"]]);
+  // (c) the stop ratchets on a later new high: bar 4 [107,110,107,109.5] (open nearer the low,
+  //     O→L→H→C; 107 > 106, no fill; new best 110 → stop 108); bar 5 [109,109.5,107,107.5] (open
+  //     nearer the high) falls through 108 → exit 108. P/L = 8.
+  const c = run(src, [...pre, [103, 108, 102.5, 107], [107, 110, 107, 109.5], [109, 109.5, 107, 107.5], [107, 108, 106, 107]]).trades;
+  assert.deepEqual(c.map((t) => [t.exitBar, t.exit, t.pnl]), [[5, 108, 8]]);
   // (b) bar 3 [103,108,102.5,105]: same path, best 108 → stop 106, then 108 → 105 crosses 106 → exit 106
   //     on the activation bar. P/L = 6.
   const b = run(src, [...pre, [103, 108, 102.5, 105], [105, 106, 104, 105]]).trades;
@@ -201,7 +209,7 @@ if bar_index == 5
 plot(strategy.opentrades, "n")`, rows);
   assert.deepEqual(trades.map((t) => [t.entryBar, t.entry, t.exitBar, t.exit, t.pnl]), [[1, 101, 6, 106, 5], [2, 102, 6, 106, 4]]);
   assert.deepEqual(plot(out, "n"), [0, 1, 2, 2, 2, 2, 0, 0, 1]);
-  assert.equal(out.strategy!.open[0]!.entryPrice, 108);
+  assert.equal(out.strategy!.avgPrice, 108); // the one open trade
 });
 
 test("TV-9 commission on a round trip: percent of each fill's value, and cash per order", () => {

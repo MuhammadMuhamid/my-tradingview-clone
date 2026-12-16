@@ -545,13 +545,18 @@ export class PineStrategy {
   /** Close `qty` from `trades` in order (first in, first out). */
   private closeQty(trades: OpenTrade[], qty: number, px: number, i: number, reason: string, exitId: string): void {
     if (!Number.isFinite(px) || px <= 0) return;
+    // One closing order: cash_per_order is charged once for the whole order
+    // ("imposes a commission on each order"), shared by the legs it closes.
+    const orderQty = Math.min(qty, trades.reduce((s, t) => s + (this.open.includes(t) ? t.qty : 0), 0));
     let left = qty;
     for (const t of trades) {
       if (left <= EPS) break;
       if (!this.open.includes(t)) continue;
       const q = Math.min(left, t.qty);
       left -= q;
-      const exitComm = this.commission(px, q);
+      const exitComm = this.settings.commissionType === "cash_per_order"
+        ? this.settings.commissionValue * (orderQty > 0 ? q / orderQty : 1)
+        : this.commission(px, q);
       const share = t.qty > 0 ? t.entryComm * (q / t.qty) : 0;
       const pnl = (px - t.entryPrice) * q - exitComm - share;
       t.entryComm -= share;
@@ -585,8 +590,11 @@ export class PineStrategy {
       }
     }
     if (this.open.length === 0) {
-      // Flat: exits and closes belonged to the position that just ended.
-      this.exits = [];
+      // Flat: exits and closes belonged to the position that just ended —
+      // except an exit naming a still-pending entry, which waits for that
+      // entry to fill (strategy.exit reference).
+      const pending = new Set(this.orders.filter((o) => o.kind !== "close" && o.side === 1).map((o) => o.id));
+      this.exits = this.exits.filter((x) => x.fromEntry !== "" && pending.has(x.fromEntry));
       this.brackets.clear();
       this.orders = this.orders.filter((o) => o.kind !== "close" && !(o.kind === "order" && o.side === -1));
     }
