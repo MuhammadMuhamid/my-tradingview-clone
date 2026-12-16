@@ -161,7 +161,8 @@ test("TA-08 — the new studies are found by the names traders type", () => {
   assert.equal(first("ASI"), "asi");
   assert.equal(first("BIAS"), "bias");
   assert.equal(first("Gator"), "gator");
-  assert.equal(first("RVOL"), "relative_volume");
+  // REVIEW-TA-08 L3: TradingView's RVOL (at time) first, this one next.
+  assert.deepEqual(searchStudies("RVOL").slice(0, 2).map((d) => d.id), ["rvol_at_time", "relative_volume"]);
   assert.equal(first("VROC"), "volume_roc");
   assert.equal(first("BBI"), "bbi");
   assert.equal(first("APZ"), "apz");

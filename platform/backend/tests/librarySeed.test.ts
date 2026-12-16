@@ -165,3 +165,17 @@ test("TA-08 — every bundled MIT script compiles, draws finite values on determ
     }
   }
 });
+
+test("REVIEW-TA-08 L4 — Jurik's names are labelled as Miha Kralj's MIT approximations, in the name and the script", () => {
+  const jurik = MIHAKRALJ_LIBRARY.filter((e) => /\/(jma|rsx)\.pine$/.test(e.upstream));
+  assert.equal(jurik.length, 2);
+  for (const entry of jurik) {
+    assert.match(entry.name, /- approximation, MIT mihakralj$/, entry.name);
+    assert.ok(entry.source.includes("// Note: an independent approximation of Jurik Research's proprietary indicator"),
+      `${entry.name}: the script says it is an approximation`);
+  }
+  // Nothing else is renamed: every other bundled name is still the script's own indicator() title.
+  for (const entry of MIHAKRALJ_LIBRARY.filter((e) => !jurik.includes(e))) {
+    assert.ok(entry.source.includes(`indicator("${entry.name}"`), `${entry.name} is not its script's title`);
+  }
+});

@@ -1917,7 +1917,7 @@
     ],
     "category": "momentum",
     "overlay": false,
-    "description": "Wilder's running total of each bar's swing: a price line built from opens, highs, lows and closes."
+    "description": "Wilder's running total of each bar's swing, built from opens, highs, lows and closes. Its scale is 1/T (the limit move), so read the shape and the sign, not the number."
   },
   {
     "id": "bias",
@@ -2046,15 +2046,17 @@
   },
   {
     "id": "relative_volume",
-    "name": "Relative Volume",
+    "name": "Relative Volume (Prior Bars)",
     "aliases": [
-      "RVOL",
-      "relative volume",
+      "RVOL bars",
+      "RVOL prior bars",
+      "relative volume bars",
+      "TA-Lib RVOL",
       "volume ratio"
     ],
     "category": "volume",
     "overlay": false,
-    "description": "This bar's volume over the average of the bars before it: 1 is normal, 2 is double."
+    "description": "This bar's volume over the average of the bars just before it: 1 is normal, 2 is double. For the same time of day, use Relative Volume at Time."
   },
   {
     "id": "volume_roc",

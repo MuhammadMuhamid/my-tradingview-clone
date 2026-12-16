@@ -519,10 +519,20 @@ export function laguerreFilter(src: number[], gamma = 0.8): number[] {
  * Ehlers' Voss Predictive Filter (TASC, August 2019): a band-pass at `period`
  * (fractional `bandwidth`) and the Voss predictor, which leads it by about
  * `predict` bars. Per Ehlers' listing the band-pass is 0 on the first six
- * bars and the predictor's past values before bar 0 are 0.
+ * bars and the predictor's past values before bar 0 are 0. "Bars" are the
+ * source's finite values: an na bar is na in both outputs and holds state.
  */
 export function vossPredictor(
   src: number[], period = 20, predict = 3, bandwidth = 0.25
+): { filt: number[]; voss: number[] } {
+  // An na bar (a study source's warm-up, a gap) is skipped and holds the
+  // filter's state, as the Cyber Cycle's does (REVIEW-TA-08 L1): reading it
+  // as 0 restarted the band-pass from zero after every gap.
+  return overFinite(src, (c) => vossCore(c, period, predict, bandwidth));
+}
+
+function vossCore(
+  src: number[], period: number, predict: number, bandwidth: number
 ): { filt: number[]; voss: number[] } {
   const n = src.length;
   const filt = new Array<number>(n).fill(NaN);

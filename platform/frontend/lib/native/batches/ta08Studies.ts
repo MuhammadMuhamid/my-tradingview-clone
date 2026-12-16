@@ -40,8 +40,15 @@ export const asiStudy: NativeStudyDef = {
   aliases: ["ASI", "swing index", "Wilder ASI", "accumulation swing index", "SI"],
   category: "momentum",
   overlay: false,
-  description: "Wilder's running total of each bar's swing: a price line built from opens, highs, lows and closes.",
-  inputs: [dec("limitMove", "Limit move (T)", 3, 0.001, 1_000_000, 0.001)],
+  description: "Wilder's running total of each bar's swing, built from opens, highs, lows and closes. "
+    + "Its scale is 1/T (the limit move), so read the shape and the sign, not the number.",
+  inputs: [{
+    ...dec("limitMove", "Limit move (T)", 3, 0.001, 1_000_000, 0.001),
+    tooltip: "Wilder's T: the largest move a market may make in one session, in price units. "
+      + "Every Swing Index is divided by T, so with the default 3 (TA-Lib's and OpenAlgo's) a $100,000 coin "
+      + "shows values in the thousands. Set T to about a typical day's range to get Wilder's ±100 scale. "
+      + "The line's shape and its signs do not depend on T.",
+  }],
   plots: [
     { id: "asi", title: "ASI", style: "line", color: ACCENT, width: 2 },
     { id: "si", title: "Swing Index", style: "histogram", color: MUTED, hiddenByDefault: true },
@@ -260,11 +267,16 @@ export const standardErrorBandsStudy: NativeStudyDef = {
 
 export const relativeVolumeStudy: NativeStudyDef = {
   id: "relative_volume",
-  name: "Relative Volume",
-  aliases: ["RVOL", "relative volume", "volume ratio"],
+  // "(Prior Bars)" because TradingView's RVOL is Relative Volume at Time
+  // (`rvol_at_time`), which compares the same time of day. A bare "RVOL" or
+  // "relative volume" still finds that one first and this one second
+  // (REVIEW-TA-08 L3).
+  name: "Relative Volume (Prior Bars)",
+  aliases: ["RVOL bars", "RVOL prior bars", "relative volume bars", "TA-Lib RVOL", "volume ratio"],
   category: "volume",
   overlay: false,
-  description: "This bar's volume over the average of the bars before it: 1 is normal, 2 is double.",
+  description: "This bar's volume over the average of the bars just before it: 1 is normal, 2 is double. "
+    + "For the same time of day, use Relative Volume at Time.",
   inputs: [int("length", "Length", 20)],
   plots: [{ id: "rvol", title: "RVOL", style: "columns", color: ACCENT }],
   levels: [level("one", 1), level("two", 2, AMBER)],
