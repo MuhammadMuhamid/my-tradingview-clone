@@ -1,0 +1,60 @@
+/**
+ * DATA-06: where Binance refuses this location (HTTP 451 upstream, a typed
+ * 422 from this app's server), the watchlist's Binance rows say why they have
+ * no quote, the browser never opens the Binance mini-ticker socket that can
+ * only fail, no other venue's price is put on a Binance row, and a first-run
+ * default list is created on a venue that answers (Coinbase), naming it.
+ */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { closeBrowser, compactSeries, FakeSocket, resetBrowser, server, settle } from "./harness/env";
+import { mountChart } from "./harness/chart";
+import { CANONICAL } from "./harness/market";
+import { resetInstrumentStatsCache } from "@/lib/useInstrumentStats";
+
+const REASON = "Binance is not available from this location";
+
+beforeEach(() => {
+  resetBrowser();
+  resetInstrumentStatsCache();
+  server.setCandles("SOLUSDT", "15m", compactSeries(300));
+});
+after(closeBrowser);
+
+const miniTickerSockets = () => FakeSocket.opened.filter((socket) => /miniTicker/i.test(socket.url));
+
+test("Binance rows on a refused installation: reason on the row and in the header, no mini-ticker socket, no substitute price", async () => {
+  server.legacyTickerRefusal = REASON;
+  server.seedWatchlist([CANONICAL.SOLUSDT!, CANONICAL.BTCUSDT!]);
+  const chart = await mountChart();
+  await settle(8);
+  const row = chart.container.querySelector<HTMLElement>(`[data-watchlist-row="${CANONICAL.BTCUSDT}"]`);
+  assert.ok(row, "the Binance BTC row is listed");
+  const button = row.querySelector<HTMLElement>("button");
+  assert.match(button?.getAttribute("title") ?? "", /no quote: Binance is not available from this location/);
+  assert.equal((row.querySelector<HTMLElement>('[data-col="last"]')?.textContent ?? "").trim(), "—",
+    "no price from another venue is put on a Binance row");
+  assert.equal(miniTickerSockets().length, 0,
+    `the Binance mini-ticker socket can only fail here and must not open: ${FakeSocket.opened.map((s) => s.url).join(", ")}`);
+  assert.match(chart.container.textContent ?? "", /some quotes unavailable/);
+});
+
+test("Binance reachable: the rows seed and the mini-ticker socket opens as before", async () => {
+  server.seedWatchlist([CANONICAL.SOLUSDT!, CANONICAL.BTCUSDT!]);
+  const chart = await mountChart();
+  await settle(8);
+  const row = chart.container.querySelector<HTMLElement>(`[data-watchlist-row="${CANONICAL.BTCUSDT}"]`);
+  assert.notEqual((row?.querySelector<HTMLElement>('[data-col="last"]')?.textContent ?? "").trim(), "—");
+  assert.equal(miniTickerSockets().length, 1, "one combined Binance mini-ticker socket");
+});
+
+test("first run on a refused installation: the default list is created on Coinbase, only with pairs Coinbase answers", async () => {
+  server.legacyTickerRefusal = REASON;
+  const chart = await mountChart();
+  await settle(12);
+  const lists = [...server.watchlists.values()];
+  assert.equal(lists.length, 1, "one default list");
+  assert.deepEqual(lists[0]!.symbols, ["instrument:v1:COINBASE:spot:BTC:USD:USD:spot"],
+    "BTC on Coinbase (the fixture has no Coinbase SOL); never a Binance id that cannot quote");
+  assert.ok(chart.container.querySelector(`[data-watchlist-row="instrument:v1:COINBASE:spot:BTC:USD:USD:spot"]`));
+});

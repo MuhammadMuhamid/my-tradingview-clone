@@ -18,7 +18,7 @@
  * those — a closed socket stayed closed until the symbol set changed.
  */
 import { useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { describeFailure, failureReason } from "./errorCopy";
 import { isAbortError } from "./requestGuard";
 import {
@@ -26,6 +26,7 @@ import {
 } from "./marketStream";
 import { canonicalDisplayParts, isCanonicalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
+import type { SymbolInfo } from "./types";
 
 export interface WatchlistTicker {
   last: number;
@@ -102,16 +103,75 @@ export function retainTickers(
   return next;
 }
 
+/**
+ * DATA-06: the server's typed answer that Binance cannot be reached from this
+ * installation (HTTP 422 with the venue's own reason, e.g. "Binance is not
+ * available from this location"), or null for any other failure.
+ */
+export function binanceRefusal(cause: unknown): string | null {
+  return cause instanceof ApiError && cause.status === 422 && cause.detail ? cause.detail : null;
+}
+
+/** The header sentence for Binance rows on an installation that cannot reach Binance. */
+export function binanceRowsUnavailableIssue(reason: string, symbols: readonly string[]): string {
+  const named = symbols.slice(0, 4).join(", ") + (symbols.length > 4 ? ` and ${symbols.length - 4} more` : "");
+  return `${reason.replace(/\.$/, "")}: ${named} ${symbols.length === 1 ? "is a Binance symbol" : "are Binance symbols"}, ` +
+    "so no quote is shown for them and none is substituted. Add the Coinbase or Kraken pair from search to see its quotes.";
+}
+
+/**
+ * DATA-06: the symbols the first-run "Main Watchlist" is created with.
+ *
+ * It is seeded from the installation's tracked symbols, which are Binance
+ * spot pairs. Where Binance refuses this location those rows can never show
+ * a quote, so the default list is created on Coinbase instead — only with
+ * pairs Coinbase actually answers for, each row naming Coinbase as its
+ * venue. Nothing is relabelled: a Binance row is never shown with another
+ * venue's price, and a list that already exists is never rewritten.
+ */
+export async function defaultWatchlistSymbols(symbols: readonly SymbolInfo[], signal?: AbortSignal): Promise<string[]> {
+  const ids = symbols.map((s) => s.canonicalId ?? s.symbol);
+  const isBinance = (s: SymbolInfo) => {
+    const parts = s.canonicalId ? canonicalDisplayParts(s.canonicalId) : null;
+    return parts ? parts.venue === "BINANCE" && parts.type === "spot" : true;
+  };
+  const binance = symbols.filter(isBinance);
+  if (binance.length === 0) return ids;
+  try {
+    await api.tickers(binance.map((s) => s.symbol.toUpperCase()), signal);
+    return ids;
+  } catch (cause) {
+    if (binanceRefusal(cause) === null) return ids;
+  }
+  const candidates = [...new Set(binance.map((s) => s.baseAsset.toUpperCase()))]
+    .map((base) => `instrument:v1:COINBASE:spot:${base}:USD:USD:spot`);
+  const answered = await api.marketTickers(candidates, signal).catch(() => null);
+  const found = new Set(answered?.providers.flatMap((group) => group.observations.map((row) => row.canonicalInstrumentId)) ?? []);
+  const reachable = candidates.filter((id) => found.has(id));
+  if (reachable.length === 0) return ids;
+  return [...reachable, ...symbols.filter((s) => !isBinance(s)).map((s) => s.canonicalId ?? s.symbol)];
+}
+
 export function useWatchlistTickers(symbols: readonly string[]): {
   tickers: Record<string, WatchlistTicker>;
   stream: StreamState;
   issues: string[];
+  /** Rows that cannot have a quote here, with the reason (DATA-06: Binance refused at this location). */
+  unavailable: Record<string, string>;
 } {
   const [tickers, setTickers] = useState<Record<string, WatchlistTicker>>({});
   const [stream, setStream] = useState<StreamState>(IDLE);
   const [canonicalStates, setCanonicalStates] = useState<Record<string, StreamState>>({});
   const [issues, setIssues] = useState<string[]>([]);
   const [canonicalStreamEligible, setCanonicalStreamEligible] = useState<string[]>([]);
+  /*
+   * DATA-06: the Binance rows' seed answer gates their socket. Where Binance
+   * refuses this location (HTTP 451 upstream, a typed 422 here) the browser's
+   * `wss://stream.binance.com` socket can only fail too, so it is never
+   * opened; the rows say why instead of showing a bare "—".
+   * `null` = not answered yet; "ok" = open the socket.
+   */
+  const [binanceSeed, setBinanceSeed] = useState<{ key: string; refusal: string | null } | null>(null);
   // Identity by content, so a re-rendered parent with the same list does not
   // re-open the socket.
   const contentKey = symbols.map((s) => isCanonicalInstrumentId(s) ? s : s.toUpperCase()).join("\u0000");
@@ -164,14 +224,19 @@ export function useWatchlistTickers(symbols: readonly string[]): {
     const controller = new AbortController();
     const binanceSymbols = combined.map((item) => item.providerSymbol);
     const binanceRead = (binanceSymbols.length > 0 ? api.tickers(binanceSymbols, controller.signal) : Promise.resolve([]))
-      .then((rows) => ({ rows, error: null as string | null }))
+      .then((rows) => ({ rows, error: null as string | null, refusal: null as string | null }))
       // REV-UX-01: the header shows this line; the cause is not the copy.
-      .catch((cause) => ({ rows: [], error: describeFailure(cause, "Binance quotes").headline }));
+      .catch((cause) => {
+        const refusal = binanceRefusal(cause);
+        // A refusal is said once, below, for as long as it stands (the 15 s poll resets `issues`).
+        return { rows: [], refusal, error: refusal ? null : describeFailure(cause, "Binance quotes").headline };
+      });
     const canonicalRead = (canonicalRemote.length > 0 ? api.marketTickers(canonicalRemote, controller.signal) : Promise.resolve(null))
       .then((market) => ({ market, error: null as string | null }))
       .catch((cause) => ({ market: null, error: describeFailure(cause, "Provider quotes").headline }));
     void Promise.all([binanceRead, canonicalRead]).then(([binanceResult, canonicalResult]) => {
       if (controller.signal.aborted) return;
+      setBinanceSeed({ key, refusal: binanceResult.refusal });
       const rows = binanceResult.rows;
       const market = canonicalResult.market;
       setCanonicalStreamEligible(market?.providers.flatMap((group) => group.observations)
@@ -202,10 +267,13 @@ export function useWatchlistTickers(symbols: readonly string[]): {
       });
     });
     return () => controller.abort();
-  }, [list, combined, combinedByProviderSymbol, canonicalRemote]);
+  }, [list, combined, combinedByProviderSymbol, canonicalRemote, key]);
 
+  const binanceAnswered = binanceSeed !== null && binanceSeed.key === key;
+  const binanceRefused = binanceAnswered ? binanceSeed.refusal : null;
   useEffect(() => {
-    if (combined.length === 0) { setStream(IDLE); return; }
+    // Opened once the seed has answered, and never where Binance refused it.
+    if (combined.length === 0 || !binanceAnswered || binanceRefused !== null) { setStream(IDLE); return; }
     const path = combinedStreamPath(combined.map((item) => miniTickerStreamName(item.providerSymbol)));
     const release = marketStreams.subscribe(key, path, {
       onState: setStream,
@@ -224,7 +292,7 @@ export function useWatchlistTickers(symbols: readonly string[]): {
       },
     });
     return release;
-  }, [key, combined, combinedByProviderSymbol]);
+  }, [key, combined, combinedByProviderSymbol, binanceAnswered, binanceRefused]);
 
   useEffect(() => {
     if (directCanonical.length === 0) return;
@@ -305,8 +373,12 @@ export function useWatchlistTickers(symbols: readonly string[]): {
       : states.some((state) => state.status === "connecting" || state.status === "open")
         ? states.find((state) => state.status === "connecting" || state.status === "open")!
         : states.some((state) => state.status === "live") ? states.find((state) => state.status === "live")! : IDLE;
+  const refusalIssues = binanceRefused === null ? []
+    : [binanceRowsUnavailableIssue(binanceRefused, combined.map((item) => item.providerSymbol))];
   const boundedIssues = directCanonical.length > MAX_CANONICAL_WATCHLIST_STREAMS
-    ? [...issues, `${directCanonical.length - MAX_CANONICAL_WATCHLIST_STREAMS} additional instruments use the shared 15-second provider snapshot to avoid excess subscriptions.`]
-    : issues;
-  return { tickers, stream: aggregateStream, issues: boundedIssues };
+    ? [...refusalIssues, ...issues, `${directCanonical.length - MAX_CANONICAL_WATCHLIST_STREAMS} additional instruments use the shared 15-second provider snapshot to avoid excess subscriptions.`]
+    : [...refusalIssues, ...issues];
+  const unavailable = useMemo(() => binanceRefused === null ? {}
+    : Object.fromEntries(combined.map((item) => [item.storageKey, binanceRefused])), [binanceRefused, combined]);
+  return { tickers, stream: aggregateStream, issues: boundedIssues, unavailable };
 }
