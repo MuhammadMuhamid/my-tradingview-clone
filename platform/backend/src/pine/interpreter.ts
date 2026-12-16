@@ -215,10 +215,32 @@ const NAMED_COLORS: Record<string, string> = {
   fuchsia: "#e040fb",
 };
 
+/**
+ * A history read found that a value this series once held was already
+ * discarded (its buffer grew too late — e.g. `src[i]` with `i` rising with
+ * `bar_index`). TradingView sizes the buffer and re-executes the script in
+ * that case (max_bars_back); `run()` does the same, so the read never silently
+ * answers na for a bar that exists.
+ */
+class HistoryLost extends Error {
+  constructor(readonly scope: string, readonly ordinal: number, readonly need: number) {
+    super("history buffer too small");
+  }
+}
+
 /** Circular history buffer for one expression node or variable. */
 class Series {
   private buf: PineValue[] = [];
-  private cap = 2;
+  private cap: number;
+  /** Identity for re-execution hints: which interpreter pass, nth series created. */
+  private readonly scope: string;
+  private readonly ordinal: number;
+
+  constructor(cap = 2, scope = "", ordinal = -1) {
+    this.cap = cap;
+    this.scope = scope;
+    this.ordinal = ordinal;
+  }
   private head = 0;     // next write slot
   private count = 0;
   /** Bar index of the last committed value; -1 before the first. */
@@ -270,7 +292,11 @@ class Series {
     const len = this.buf.length;
     if (offset < 0 || len === 0) return NaN;
     const stored = Math.min(this.count, len);
-    if (offset >= stored) return NaN;
+    if (offset >= stored) {
+      // The bar existed but its value was overwritten before the buffer grew.
+      if (offset < this.count && this.ordinal >= 0) throw new HistoryLost(this.scope, this.ordinal, offset + 1);
+      return NaN;
+    }
     const idx = (((this.head - 1 - offset) % len) + len) % len;
     const v = this.buf[idx];
     return v === undefined ? NaN : v;
@@ -631,6 +657,38 @@ export class PineInterpreter {
   }
 
   run(opts: RunOptions): RunOutput {
+    /*
+     * TradingView's max_bars_back: when a history read reaches a bar whose
+     * value the buffer already dropped, size that buffer and execute the
+     * script again from the first bar, within the same time budget. Buffers
+     * grow geometrically, so a reference that deepens every bar costs a
+     * handful of re-executions, not one per bar.
+     */
+    const hints = new Map<string, Map<number, number>>();
+    let deadline: number | undefined;
+    for (let attempt = 0; ; attempt++) {
+      const interp = attempt === 0 ? this : new PineInterpreter(this.source);
+      interp.historyHints = hints;
+      try {
+        return interp.runOnce(opts, deadline);
+      } catch (err) {
+        if (!(err instanceof HistoryLost)) throw err;
+        deadline ??= interp.deadline;
+        const scope = hints.get(err.scope) ?? new Map<number, number>();
+        hints.set(err.scope, scope);
+        const prev = scope.get(err.ordinal) ?? 2;
+        const next = Math.min(LIMITS.historyOffset + 1, Math.max(err.need, prev * 4, 64));
+        if (attempt >= 12 || next <= prev) {
+          throw new PineRuntimeError(
+            `a history reference needed ${err.need.toLocaleString()} bars of a series after they were discarded; ` +
+            "reference that depth from the first bars (e.g. read x[n] with its largest n early) or use max_bars_back", interp.curLine);
+        }
+        scope.set(err.ordinal, next);
+      }
+    }
+  }
+
+  private runOnce(opts: RunOptions, sharedDeadline?: number): RunOutput {
     this.bars = opts.bars;
     this.broker = opts.broker;
     this.stratOverrides = opts.strategyOverrides ?? {};
@@ -648,7 +706,7 @@ export class PineInterpreter {
       Math.max(opts.timeBudgetMs ?? LIMITS.timeMs, 1_000),
       LIMITS.maxTimeMs
     );
-    this.deadline = Date.now() + budget;
+    this.deadline = sharedDeadline ?? Date.now() + budget;
     this.budgetMs = budget;
     this.loopBudget = LIMITS.loopIterations;
 
@@ -775,7 +833,7 @@ export class PineInterpreter {
    * "undefined is not a function" or a stack trace.
    */
   private asScriptError(err: unknown): unknown {
-    if (err instanceof PineRuntimeError || err instanceof PineSyntaxError) return err;
+    if (err instanceof PineRuntimeError || err instanceof PineSyntaxError || err instanceof HistoryLost) return err;
     if (err instanceof RangeError && /call stack/i.test(err.message)) return err;
     const line = this.curLine;
     if (err instanceof BreakSignal || err instanceof ContinueSignal) {
@@ -1013,7 +1071,7 @@ export class PineInterpreter {
       }
       return;
     }
-    const slot: VarSlot = { series: new Series(), declaredBar: this.i };
+    const slot: VarSlot = { series: this.newSeries(), declaredBar: this.i };
     slot.series.push(value);
     scope.set(name, slot);
   }
@@ -1081,6 +1139,7 @@ export class PineInterpreter {
       sub.exchangeTz = this.exchangeTz;
       sub.captureTf = tf;
       sub.captureInto = new Map();
+      sub.historyHints = this.historyHints;
       // The capture pass shares this run's budget: it is part of the same
       // request, and must not be able to double the time it takes.
       sub.deadline = this.deadline;
@@ -1121,11 +1180,25 @@ export class PineInterpreter {
     return this.frameStack.length === 0 ? "" : `${this.frameStack.join(">")}>`;
   }
 
+  /** History-buffer sizes learned by earlier executions, by pass scope then series ordinal. */
+  private historyHints = new Map<string, Map<number, number>>();
+  private seriesCount = 0;
+
+  private hintScope(): string {
+    return this.captureTf === null ? "main" : `htf:${this.captureTf}`;
+  }
+
+  private newSeries(): Series {
+    const scope = this.hintScope();
+    const ordinal = this.seriesCount++;
+    return new Series(this.historyHints.get(scope)?.get(ordinal) ?? 2, scope, ordinal);
+  }
+
   private seriesOf(node: object): Series {
     const key = `${this.frameKey()}${this.idOf(node)}`;
     let s = this.nodeSeries.get(key);
     if (!s) {
-      s = new Series();
+      s = this.newSeries();
       this.nodeSeries.set(key, s);
     }
     return s;
@@ -1316,7 +1389,8 @@ export class PineInterpreter {
         // the base as a value rather than a namespace, and callers rely on
         // that to no-op setters instead of reporting an unknown function.
         return this.evalExpr(obj);
-      } catch {
+      } catch (err) {
+        if (err instanceof HistoryLost) throw err;
         return undefined;
       }
     }
@@ -1514,7 +1588,7 @@ export class PineInterpreter {
     let recv = this.tryEvalObject(callee.obj);
     // `close.twice()`: a built-in series as the receiver of a user method.
     if (recv === undefined && callee.obj.k === "ident" && this.methods.has(callee.name)) {
-      try { recv = this.evalExpr(callee.obj); } catch { recv = undefined; }
+      try { recv = this.evalExpr(callee.obj); } catch (err) { if (err instanceof HistoryLost) throw err; recv = undefined; }
     }
     if (recv === undefined) return undefined;
 
@@ -2830,7 +2904,7 @@ export class PineInterpreter {
       const [y, mo, d, h, mi, sec] = fields.map(Math.trunc) as [number, number, number, number, number, number];
       return zonedToUtc(resolveZone(tz), y, mo, d, h, mi, sec);
     } catch (err) {
-      if (err instanceof PineRuntimeError) throw err;
+      if (err instanceof PineRuntimeError || err instanceof HistoryLost) throw err;
       throw new PineRuntimeError((err as Error).message, line);
     }
   }

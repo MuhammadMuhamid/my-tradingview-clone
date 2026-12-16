@@ -15,6 +15,7 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { BrokerOptions } from "../engine/broker";
+import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
 import type { PineError, PineMeta } from "./interpreter";
 import type { PineCompileWorkerRequest, PineWorkerRequest, PineWorkerResponse } from "./runner.worker";
@@ -58,6 +59,12 @@ export interface PineRunRequest {
   tickSize?: number;
   /** The exchange's IANA timezone (RunOptions.timezone); UTC when absent. */
   timezone?: string;
+  /**
+   * Strategy properties the USER set explicitly (a Properties panel, an
+   * optimizer axis). They win over the script's strategy() declaration, which
+   * in turn wins over the platform defaults in `broker` (RunOptions).
+   */
+  strategyOverrides?: Partial<StrategySettings>;
 }
 
 export type PineRunOutcome =

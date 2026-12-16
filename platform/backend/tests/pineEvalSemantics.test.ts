@@ -171,3 +171,23 @@ plot(m.get("missing"), "missing")`);
     has2: 1, total: 0 * 27 + 1 * 27 + 2 * 26, ksum: 3, vsum: 80, missing: null,
   });
 });
+
+test("a history reference that deepens every bar reads real values (buffer re-sized and the script re-run)", () => {
+  // src[i] with i up to bar_index: the oldest bar is needed one bar after the
+  // buffer would have dropped it. TradingView answers with the real value.
+  const out = run(`//@version=5
+indicator("x")
+f(series float src) =>
+    float s = 0.0
+    for i = 0 to bar_index
+        s += nz(src[i])
+    s
+plot(f(close), "sum")
+plot(close[bar_index], "first")`);
+  let acc = 0;
+  B.close.forEach((c, i) => {
+    acc += c;
+    assert.ok(Math.abs((out.sum![i] as number) - acc) < 1e-6, `sum at bar ${i}`);
+    assert.equal(out.first![i], B.close[0]);
+  });
+});

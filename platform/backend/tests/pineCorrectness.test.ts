@@ -133,7 +133,7 @@ test("correctness corpus: every script matches the independent reference", () =>
   const verdicts = names.map(checkScript);
   const table = verdicts.map((v) => `${v.status.padEnd(8)} ${v.name.padEnd(34)} ${v.detail}`).join("\n");
   const tally = (p: (v: Verdict) => boolean): string => `${verdicts.filter((v) => p(v) && v.status === "PASS").length}/${verdicts.filter(p).length}`;
-  console.log(`${table}\nindicators ${tally((v) => v.name.startsWith("i"))} exact, strategies ${tally((v) => v.name.startsWith("s"))} exact`);
+  console.log(`${table}\nindicators ${tally((v) => !v.name.startsWith("s"))} exact, strategies ${tally((v) => v.name.startsWith("s"))} exact`);
   assert.ok(names.length >= 25, "at least 25 scripts");
   assert.deepEqual(verdicts.filter((v) => v.status !== "PASS"), []);
 });

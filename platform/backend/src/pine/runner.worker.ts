@@ -17,6 +17,7 @@ import { assertCorrectedEngine } from "../engine/corrections";
 import { computeMetrics, downsampleEquity, toTradeRecords } from "../engine/metrics";
 import { PineInterpreter, PineRuntimeError, type PineError, type PineMeta } from "./interpreter";
 import { PineSyntaxError } from "./lexer";
+import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
 
 export interface PineWorkerRequest {
@@ -33,6 +34,12 @@ export interface PineWorkerRequest {
   tickSize?: number;
   /** The exchange's IANA timezone (RunOptions.timezone); UTC when absent. */
   timezone?: string;
+  /**
+   * Strategy properties the USER set explicitly (a Properties panel, an
+   * optimizer axis). They win over the script's strategy() declaration, which
+   * in turn wins over the platform defaults in `broker` (RunOptions).
+   */
+  strategyOverrides?: Partial<StrategySettings>;
 }
 
 /**
@@ -81,6 +88,7 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
       htf: req.htf,
       tickSize: req.tickSize,
       timezone: req.timezone,
+      strategyOverrides: req.strategyOverrides,
     });
     return {
       kind: "ok",

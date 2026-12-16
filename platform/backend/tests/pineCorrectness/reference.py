@@ -990,6 +990,9 @@ def indicators():
         arr["asum"].append(sum(w))
         arr["argmax"].append(float(w.index(max(w))))
     out["i12_arrays"] = arr
+    out["m01_dema"] = {"DEMA": mk_dema(C, 10)}
+    out["m02_kama"] = {"KAMA": mk_kama(C, 10, 2.0 / 3.0, 2.0 / 31.0)}
+    out["m03_alma"] = {"ALMA": mk_alma(C, 50)}
     days = daily()
     out["i13_mtf_security"] = {
         "d_close": security([d["c"] for d in days], days),
@@ -997,6 +1000,61 @@ def indicators():
         "d_ema5": security(ema([d["c"] for d in days], 5), days),
         "new_day": [0.0 if i == 0 else (1.0 if T[i] // DAY != T[i - 1] // DAY else 0.0) for i in range(N)],
     }
+    return out
+
+
+# ── MIT corpus scripts (mihakralj/pinescript, MIT; scripts/m0*.pine), re-implemented
+#    from their own Pine source ─────────────────────────────────────────────────
+def mk_dema(src, period):
+    a = 2.0 / (period + 1)
+    beta = 1.0 - a
+    warm, e, r1, r2 = True, 1.0, 0.0, 0.0
+    out = []
+    for x in src:
+        r1 = a * (x - r1) + r1
+        if warm:
+            e *= beta
+            c = 1.0 / (1.0 - e)
+            e1 = c * r1
+            r2 = a * (e1 - r2) + r2
+            e2 = c * r2
+            warm = e > 1e-10
+        else:
+            e1 = r1
+            r2 = a * (e1 - r2) + r2
+            e2 = r2
+        out.append(2 * e1 - e2)
+    return out
+
+
+def mk_kama(src, period, fast_alpha, slow_alpha):
+    state, out = NA, []
+    for i, x in enumerate(src):
+        change_val = abs(x - src[i - period]) if i >= period else NA
+        vol = sum(abs(src[k] - src[k - 1]) for k in range(i - period + 1, i + 1)) if i >= period else NA
+        er = change_val / vol if not isna(change_val) and not isna(vol) and vol != 0 else 0.0
+        sc = (er * (fast_alpha - slow_alpha) + slow_alpha) ** 2
+        state = x if isna(state) else state + sc * (x - state)
+        out.append(state)
+    return out
+
+
+def mk_alma(src, period, offset=0.85, sigma=6.0):
+    out = []
+    for i, x in enumerate(src):
+        p = min(i + 1, period)
+        if p <= 1:
+            out.append(x)
+            continue
+        m = (1.0 - offset) * (p - 1)
+        s = p / sigma
+        s2 = 2.0 * s * s
+        num = den = 0.0
+        for k in range(p):
+            w = math.exp(-((k - m) ** 2) / s2)
+            num += src[i - k] * w
+            den += w
+        out.append(num / den if den else x)
     return out
 
 
