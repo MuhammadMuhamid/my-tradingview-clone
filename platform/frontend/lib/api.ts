@@ -2528,6 +2528,9 @@ export const aiConnectionAbilitiesApi = {
 export interface ServerWatchlist { revision?: string }
 export interface ServerLayout { revision?: string }
 
+/** Recheck N3: another part of this page changed a watchlist; an open panel re-reads. */
+export const WATCHLISTS_CHANGED_EVENT = "ts:watchlists-changed";
+
 /** A 409 from a save made at a revision that is no longer current. */
 export const isStaleRevision = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
 

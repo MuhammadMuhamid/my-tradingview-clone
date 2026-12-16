@@ -152,3 +152,28 @@ test("F1 layout — a save over a layout changed elsewhere is refused; the page 
   assert.equal(server.layouts.get("l1")!.timeframe, "4h");
   assert.equal(server.layouts.get("l1")!.revision, "3");
 });
+
+test("N1 layout — two saves from ONE tab, the first still in flight, chain revisions; no false conflict", async () => {
+  // The recheck's probe, as a test: a slow network holds the first save while
+  // Ctrl+S is pressed again. Both used to send revision 1; the second was
+  // refused and the page blamed "another tab or a connected application".
+  setAutosave(false);
+  server.seedLayouts([{ id: "l1", name: "Scalp desk", symbol: "SOLUSDT", timeframe: "15m" }]);
+  window.localStorage.setItem("srtrend.currentLayout.v1", "l1");
+  const chart = await mountChart();
+  await settle(4);
+
+  let n = 0;
+  const release = server.hold((r) => r.method === "PATCH" && r.path.includes("/api/layouts/l1") && ++n === 1);
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await settle(4);
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await settle(8);
+  release();
+  await settle(10);
+
+  const sent = patchesTo("/api/layouts/l1").map((c) => (c.body as { baseRevision?: string }).baseRevision);
+  assert.deepEqual(sent, ["1", "2"], "the second save must wait for the first and name the revision it returned");
+  assert.equal(server.layouts.get("l1")!.revision, "3");
+  assert.doesNotMatch(chart.container.textContent ?? "", /changed elsewhere/, "a same-tab save is not a conflict");
+});

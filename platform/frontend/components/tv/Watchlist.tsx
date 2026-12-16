@@ -4,7 +4,7 @@ import { recall, remember } from "@/lib/browserStorage";
 import { useAsk } from "@/components/AskDialog";
 import type { SymbolInfo } from "@/lib/types";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
-import { api, isStaleRevision, revisionedApi, type ServerWatchlist } from "@/lib/api";
+import { WATCHLISTS_CHANGED_EVENT, api, isStaleRevision, revisionedApi, type ServerWatchlist } from "@/lib/api";
 import { accountStorageOwner, ownsAccountStorage } from "@/lib/session";
 import { useWatchlistTickers, type WatchlistTicker } from "@/lib/useWatchlistTickers";
 import { describeStreamState } from "@/lib/marketStream";
@@ -449,6 +449,25 @@ export function Watchlist({
     setActiveId(pick?.id ?? null);
     return rows;
   };
+
+  /*
+   * Recheck N3: the chart's own "Add to watchlist" writes a list too. Re-read
+   * after it, in the save queue, so this panel's next edit names the new
+   * revision instead of being refused as "changed elsewhere".
+   */
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  const activeRef = useRef(activeId);
+  activeRef.current = activeId;
+  useEffect(() => {
+    const onChanged = () => {
+      saveChain.current = saveChain.current.then(async () => {
+        try { await reloadRef.current(activeRef.current ?? undefined); } catch { /* the next read retries */ }
+      });
+    };
+    window.addEventListener(WATCHLISTS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(WATCHLISTS_CHANGED_EVENT, onChanged);
+  }, []);
 
   useEffect(() => {
     void (async () => {

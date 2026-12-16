@@ -193,10 +193,10 @@ export async function saveLayout(id: string, state: WorkspaceState, baseRevision
   }, baseRevision));
 }
 
-export async function renameLayout(id: string, name: string, baseRevision?: string): Promise<void> {
+export async function renameLayout(id: string, name: string, baseRevision?: string): Promise<Layout | null> {
   const clean = name.trim();
-  if (!clean) return;
-  await revisionedApi.updateLayout(id, { name: clean }, baseRevision);
+  if (!clean) return null;
+  return fromServer(await revisionedApi.updateLayout(id, { name: clean }, baseRevision));
 }
 
 export async function deleteLayout(id: string): Promise<void> {
