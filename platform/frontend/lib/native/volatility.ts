@@ -37,7 +37,7 @@ import {
 export const bbPercentBStudy: NativeStudyDef = {
   id: "bbpercent",
   name: "Bollinger %B",
-  aliases: ["%B", "percent b"],
+  aliases: ["%B", "percent b", "bollinger bands %b", "bollinger %b"],
   category: "volatility",
   overlay: false,
   description: "Where price sits across the Bollinger band: 0 at the lower, 1 at the upper.",
@@ -66,7 +66,7 @@ export const bbPercentBStudy: NativeStudyDef = {
 export const bbWidthStudy: NativeStudyDef = {
   id: "bbwidth",
   name: "Bollinger Band Width",
-  aliases: ["BBW", "band width", "squeeze"],
+  aliases: ["BBW", "band width", "squeeze", "bollinger bandwidth"],
   category: "volatility",
   overlay: false,
   description: "Band width as a fraction of the basis — a squeeze reads as a trough.",
@@ -119,7 +119,7 @@ export const keltnerStudy: NativeStudyDef = {
 export const donchianStudy: NativeStudyDef = {
   id: "donchian",
   name: "Donchian Channels",
-  aliases: ["donchian", "price channel"],
+  aliases: ["donchian", "price channel", "DC"],
   category: "volatility",
   overlay: true,
   description: "The highest high and lowest low of the window, with their midpoint.",
@@ -203,7 +203,7 @@ export const choppinessStudy: NativeStudyDef = {
 export const mfiStudy: NativeStudyDef = {
   id: "mfi",
   name: "Money Flow Index",
-  aliases: ["MFI", "money flow"],
+  aliases: ["MFI", "money flow", "money flow index"],
   category: "volume",
   overlay: false,
   description: "RSI weighted by volume — a 0–100 read on money moving in or out.",
@@ -244,7 +244,7 @@ export const cmfStudy: NativeStudyDef = {
 export const adStudy: NativeStudyDef = {
   id: "ad",
   name: "Accumulation / Distribution",
-  aliases: ["A/D", "accumulation", "distribution"],
+  aliases: ["A/D", "accumulation", "distribution", "accumulation distribution", "ADL", "accumulation/distribution line"],
   category: "volume",
   overlay: false,
   description: "The money-flow multiplier, accumulated bar by bar.",
@@ -263,7 +263,7 @@ export const adStudy: NativeStudyDef = {
 export const volumeOscStudy: NativeStudyDef = {
   id: "volosc",
   name: "Volume Oscillator",
-  aliases: ["volume oscillator", "PVO", "percentage volume oscillator"],
+  aliases: ["volume oscillator", "vol osc"],
   category: "volume",
   overlay: false,
   description: "The spread between a fast and a slow volume average, in percent.",

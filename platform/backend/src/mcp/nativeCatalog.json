@@ -11,7 +11,21 @@
       "DEMA",
       "TEMA",
       "RMA",
-      "average"
+      "SMMA",
+      "average",
+      "moving averages",
+      "simple moving average",
+      "exponential moving average",
+      "weighted moving average",
+      "smoothed moving average",
+      "smoothed MA",
+      "hull moving average",
+      "hull MA",
+      "volume-weighted moving average",
+      "volume weighted moving average",
+      "double exponential moving average",
+      "triple EMA",
+      "triple exponential moving average"
     ],
     "category": "moving-average",
     "overlay": true,
@@ -123,7 +137,8 @@
     "id": "obv",
     "name": "On-Balance Volume",
     "aliases": [
-      "OBV"
+      "OBV",
+      "on balance volume"
     ],
     "category": "volume",
     "overlay": false,
@@ -137,7 +152,8 @@
       "DMI",
       "directional movement",
       "+DI",
-      "-DI"
+      "-DI",
+      "average directional index"
     ],
     "category": "trend",
     "overlay": false,
@@ -240,7 +256,8 @@
     "name": "Envelopes",
     "aliases": [
       "envelope",
-      "moving average envelope"
+      "moving average envelope",
+      "ENV"
     ],
     "category": "trend",
     "overlay": true,
@@ -372,8 +389,7 @@
     "name": "True Strength Index",
     "aliases": [
       "TSI",
-      "SMI ergodic",
-      "SMI ergodic indicator"
+      "true strength"
     ],
     "category": "momentum",
     "overlay": false,
@@ -447,7 +463,9 @@
     "name": "Elder Force Index",
     "aliases": [
       "force index",
-      "EFI"
+      "EFI",
+      "elder's force index",
+      "elders force index"
     ],
     "category": "volume",
     "overlay": false,
@@ -529,7 +547,9 @@
     "name": "Bollinger %B",
     "aliases": [
       "%B",
-      "percent b"
+      "percent b",
+      "bollinger bands %b",
+      "bollinger %b"
     ],
     "category": "volatility",
     "overlay": false,
@@ -541,7 +561,8 @@
     "aliases": [
       "BBW",
       "band width",
-      "squeeze"
+      "squeeze",
+      "bollinger bandwidth"
     ],
     "category": "volatility",
     "overlay": false,
@@ -563,7 +584,8 @@
     "name": "Donchian Channels",
     "aliases": [
       "donchian",
-      "price channel"
+      "price channel",
+      "DC"
     ],
     "category": "volatility",
     "overlay": true,
@@ -609,7 +631,8 @@
     "name": "Money Flow Index",
     "aliases": [
       "MFI",
-      "money flow"
+      "money flow",
+      "money flow index"
     ],
     "category": "volume",
     "overlay": false,
@@ -631,7 +654,10 @@
     "aliases": [
       "A/D",
       "accumulation",
-      "distribution"
+      "distribution",
+      "accumulation distribution",
+      "ADL",
+      "accumulation/distribution line"
     ],
     "category": "volume",
     "overlay": false,
@@ -642,8 +668,7 @@
     "name": "Volume Oscillator",
     "aliases": [
       "volume oscillator",
-      "PVO",
-      "percentage volume oscillator"
+      "vol osc"
     ],
     "category": "volume",
     "overlay": false,
@@ -815,7 +840,9 @@
       "previous day",
       "previous week",
       "PWH",
-      "PWL"
+      "PWL",
+      "multi-time period charts",
+      "multi-time period"
     ],
     "category": "levels",
     "overlay": true,
@@ -1071,5 +1098,227 @@
     "category": "momentum",
     "overlay": false,
     "description": "Regular and hidden divergence between price and RSI pivots. A mark appears Pivot Lookback Right bars (5) after its pivot, drawn back on the pivot bar."
+  },
+  {
+    "id": "net_volume",
+    "name": "Net Volume",
+    "aliases": [
+      "net volume",
+      "NV",
+      "signed volume"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Each bar's volume, positive on an up close and negative on a down close."
+  },
+  {
+    "id": "nvi",
+    "name": "Negative Volume Index",
+    "aliases": [
+      "NVI",
+      "negative volume"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Starts at 1000 and adds the close's percent change on bars where volume fell — the quiet days."
+  },
+  {
+    "id": "pvi",
+    "name": "Positive Volume Index",
+    "aliases": [
+      "PVI",
+      "positive volume"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Starts at 1000 and adds the close's percent change on bars where volume rose — the busy days."
+  },
+  {
+    "id": "klinger",
+    "name": "Klinger Oscillator",
+    "aliases": [
+      "KO",
+      "KVO",
+      "klinger",
+      "klinger volume oscillator"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Fast minus slow EMA of volume signed by the typical price's direction, with a signal."
+  },
+  {
+    "id": "pvo",
+    "name": "Percentage Volume Oscillator",
+    "aliases": [
+      "PVO",
+      "percentage volume oscillator",
+      "volume ppo"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "The PPO of volume: fast minus slow volume EMA as a percent of the slow, with signal."
+  },
+  {
+    "id": "trend_strength",
+    "name": "Trend Strength Index",
+    "aliases": [
+      "trend strength",
+      "trend strength index",
+      "price time correlation"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Correlation of price with time over the window: +1 a straight rise, −1 a straight fall."
+  },
+  {
+    "id": "relative_volatility",
+    "name": "Relative Volatility Index",
+    "aliases": [
+      "RVI",
+      "relative volatility",
+      "relative volatility index",
+      "dorsey"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "The RSI construction applied to standard deviation: is volatility on the up side?"
+  },
+  {
+    "id": "bbtrend",
+    "name": "BBTrend",
+    "aliases": [
+      "BBTrend",
+      "bollinger trend",
+      "bb trend"
+    ],
+    "category": "volatility",
+    "overlay": false,
+    "description": "How far a short and a long Bollinger Band have pulled apart, signed by side."
+  },
+  {
+    "id": "chop_zone",
+    "name": "Chop Zone",
+    "aliases": [
+      "chop zone",
+      "choppy zone",
+      "ema angle"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "Colour bands for the angle of EMA(34): blue-greens trend up, reds down, yellow is chop."
+  },
+  {
+    "id": "pmo",
+    "name": "Price Momentum Oscillator",
+    "aliases": [
+      "PMO",
+      "decisionpoint",
+      "price momentum"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "DecisionPoint's doubly smoothed rate of change, with a signal line."
+  },
+  {
+    "id": "rci",
+    "name": "Rank Correlation Index",
+    "aliases": [
+      "RCI",
+      "rank correlation",
+      "spearman"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Spearman rank correlation of price with time, −100 to +100."
+  },
+  {
+    "id": "rci_ribbon",
+    "name": "RCI Ribbon",
+    "aliases": [
+      "RCI ribbon",
+      "rank correlation ribbon"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Three Rank Correlation Indexes — short, middle and long — in one pane."
+  },
+  {
+    "id": "smi_ergodic",
+    "name": "SMI Ergodic Indicator",
+    "aliases": [
+      "SMI ergodic",
+      "SMII",
+      "ergodic",
+      "SMI ergodic indicator",
+      "blau ergodic"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Blau's True Strength Index on TradingView's 20/5/5 scale (−1 to 1), with a signal."
+  },
+  {
+    "id": "smi_ergodic_osc",
+    "name": "SMI Ergodic Oscillator",
+    "aliases": [
+      "SMIO",
+      "ergodic oscillator",
+      "SMI ergodic oscillator"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "The SMI Ergodic Indicator minus its signal line, as a histogram."
+  },
+  {
+    "id": "woodies_cci",
+    "name": "Woodies CCI",
+    "aliases": [
+      "woodies",
+      "woodie cci",
+      "turbo cci",
+      "CCI turbo"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "CCI(14) as a coloured histogram with a fast turbo CCI(6), as Ken Wood trades it."
+  },
+  {
+    "id": "ma_cross",
+    "name": "MA Cross",
+    "aliases": [
+      "MA cross",
+      "moving average cross",
+      "MovingAvg Cross",
+      "MovingAvg2Line Cross",
+      "golden cross",
+      "death cross"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "A short and a long moving average, with a mark on every bar where they cross."
+  },
+  {
+    "id": "ma_ribbon",
+    "name": "Moving Average Ribbon",
+    "aliases": [
+      "MA ribbon",
+      "moving average ribbon",
+      "ribbon",
+      "4 moving averages"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "Four moving averages (20, 50, 100, 200) in one study, each with its own type."
+  },
+  {
+    "id": "median",
+    "name": "Median",
+    "aliases": [
+      "median",
+      "rolling median",
+      "median bands"
+    ],
+    "category": "moving-average",
+    "overlay": true,
+    "description": "The rolling median of price, its EMA, and ATR bands around it."
   }
 ]

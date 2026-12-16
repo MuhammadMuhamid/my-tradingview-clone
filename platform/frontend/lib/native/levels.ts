@@ -375,7 +375,7 @@ export const srZonesStudy: NativeStudyDef = {
 export const previousPeriodStudy: NativeStudyDef = {
   id: "prevperiod",
   name: "Previous Period High / Low / Close",
-  aliases: ["PDH", "PDL", "previous day", "previous week", "PWH", "PWL"],
+  aliases: ["PDH", "PDL", "previous day", "previous week", "PWH", "PWL", "multi-time period charts", "multi-time period"],
   category: "levels",
   overlay: true,
   description: "The last completed day's or week's high, low and close, held as levels.",

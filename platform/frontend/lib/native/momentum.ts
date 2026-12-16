@@ -166,7 +166,7 @@ export const tsiStudy: NativeStudyDef = {
   name: "True Strength Index",
   // TradingView's SMI Ergodic Indicator is this TSI with long 20, short 5,
   // signal 5, plotted unscaled (−1..1) where this one is ×100.
-  aliases: ["TSI", "SMI ergodic", "SMI ergodic indicator"],
+  aliases: ["TSI", "true strength"],
   category: "momentum",
   overlay: false,
   description: "Double-smoothed momentum over double-smoothed absolute momentum.",
@@ -370,7 +370,7 @@ export const coppockStudy: NativeStudyDef = {
 export const forceIndexStudy: NativeStudyDef = {
   id: "efi",
   name: "Elder Force Index",
-  aliases: ["force index", "EFI"],
+  aliases: ["force index", "EFI", "elder's force index", "elders force index"],
   category: "volume",
   overlay: false,
   description: "Signed price change scaled by the volume behind it.",
