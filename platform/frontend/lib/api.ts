@@ -2145,7 +2145,7 @@ export const api = {
     startTime?: string; endTime?: string;
     params?: Record<string, number | string | boolean>;
     initialCapital?: number; commissionPct?: number; slippageTicks?: number;
-    qtyCash?: number; qtyPctEquity?: number;
+    qtyCash?: number; qtyPctEquity?: number; fillOnBarClose?: boolean;
   }, signal?: AbortSignal) => req<PineRunResult>("/api/pine/run", {
     method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}),
   }),

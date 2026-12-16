@@ -96,7 +96,7 @@ test("Optimize opens on the script, proposes its inputs, and its results apply b
     dataSource: { venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot", providerLabel: "Coinbase", providerSymbol: "BTC-USD" },
     pine }));
   // Recorded at revision 3; the script is saved at revision 4 now (review L1).
-  const run = { id: RUN, strategyId: null, pine: { ...pine, revision: "3" }, symbol: COINBASE, timeframe: "1h", startTime: "2026-09-01T00:00:00Z",
+  const run = { id: RUN, strategyId: null, pine: { ...pine, revision: "3", settings: { commissionPct: 0.1 } }, symbol: COINBASE, timeframe: "1h", startTime: "2026-09-01T00:00:00Z",
     endTime: "2026-10-01T00:00:00Z", varied: [{ key: "fastLen", values: [1, 2] }, { key: "slowLen", values: [2, 3, 4] }],
     objectiveText: "Overall score = …", budget: 50, gridSize: 6, total: 6, sampled: false, seed: null, holdoutFraction: 0.2,
     initialCapital: 10000, commissionPct: 0.6, slippageTicks: 2, status: "done", error: null, createdAt: "", finishedAt: "" };
@@ -145,7 +145,13 @@ test("Optimize opens on the script, proposes its inputs, and its results apply b
   const link = parsePineApplyLink(new URL(apply.getAttribute("href")!, "http://x").search);
   assert.deepEqual(link, { scriptId: ID, symbol: COINBASE, interval: "1h", params: { mode: "Both", fastLen: 1, slowLen: 3 }, run: false });
   const backtest = screen.getByRole("link", { name: "Backtest Fast length 1, Slow length 3 on the chart" });
-  assert.equal(parsePineApplyLink(new URL(backtest.getAttribute("href")!, "http://x").search)?.run, true);
+  const again = parsePineApplyLink(new URL(backtest.getAttribute("href")!, "http://x").search)!;
+  assert.equal(again.run, true);
+  // The search's dates and the property it sent, not the chart's range (review L6).
+  assert.deepEqual(again.window, { startTime: "2026-09-01T00:00:00.000Z", endTime: "2026-10-01T00:00:00.000Z" });
+  assert.deepEqual(again.settings, { commissionPct: 0.1 });
+  assert.equal(parsePineApplyLink(new URL(apply.getAttribute("href")!, "http://x").search)?.window, undefined,
+    "Apply only sets values");
   // A re-run reads the script as saved now; it says so, and warns that the script changed.
   assert.equal(screen.queryByRole("button", { name: "Run again with recorded inputs" }), null);
   screen.getByRole("button", { name: "Run again on the script as saved now" });
@@ -185,17 +191,41 @@ test("'Backtest these' also runs the script once with that row's values, on the 
   server.setDefaultCandles(compactSeries(300, { intervalMs: 3_600_000 }));
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(createWorkspace({ symbol: "SOLUSDT", interval: "15m" })));
   const q = new URLSearchParams({ source: "pine-search", pineScript: ID, symbol: "BTCUSDT", interval: "1h", pineRun: "1",
-    pineParams: btoa(JSON.stringify({ fastLen: 2, slowLen: 5 })).replace(/=+$/, "") });
+    pineParams: btoa(JSON.stringify({ fastLen: 2, slowLen: 5 })).replace(/=+$/, ""),
+    pineFrom: "2026-09-01T00:00:00.000Z", pineTo: "2026-10-01T00:00:00.000Z",
+    pineSettings: btoa(JSON.stringify({ commissionPct: 0.1, initialCapital: 5000 })).replace(/=+$/, "") });
   window.history.replaceState(null, "", `/chart?${q.toString()}`);
   await mountChart();
   await settle(10);
   await advance(600);
   await settle(6);
-  const runs = server.callsTo("/api/pine/run").map((c) => c.body as { source: string; symbol: string; timeframe: string; params: unknown });
+  const runs = server.callsTo("/api/pine/run").map((c) => c.body as { source: string; symbol: string; timeframe: string; params: unknown;
+    startTime: string; endTime: string; commissionPct?: number; initialCapital?: number; slippageTicks?: number });
   assert.equal(runs.length, 1, "one run, not one per render");
   assert.equal(runs[0]!.source, SOURCE);
   assert.deepEqual(runs[0]!.params, { fastLen: 2, slowLen: 5 });
   assert.equal(runs[0]!.symbol, "BTCUSDT");
   assert.equal(runs[0]!.timeframe, "1h");
+  // On the search's dates and with the properties it sent, not the chart's range (review L6).
+  assert.equal(runs[0]!.startTime, "2026-09-01T00:00:00.000Z");
+  assert.equal(runs[0]!.endTime, "2026-10-01T00:00:00.000Z");
+  assert.equal(runs[0]!.commissionPct, 0.1);
+  assert.equal(runs[0]!.initialCapital, 5000);
+  assert.equal("slippageTicks" in runs[0]!, false, "a property the search did not send is left to the script");
+  assert.match(document.querySelector("[data-pine-run-on]")?.textContent ?? "", /^Run on the search's dates, .* with the search's strategy properties\.$/);
   assert.equal(server.callsTo("/api/layouts").filter((c) => c.method !== "GET" && !c.path.endsWith("/sync-deployments")).length, 0);
+});
+
+test("an apply link carries title-keyed inputs and refuses prototype keys and malformed extras (review L6)", () => {
+  const href = (params: object, extra: Record<string, string> = {}) => `?${new URLSearchParams({ source: "pine-search", pineScript: ID,
+    symbol: "BTCUSDT", interval: "1h", pineParams: btoa(JSON.stringify(params)).replace(/=+$/, ""), ...extra }).toString()}`;
+  // An inline input() outside any declaration is keyed by its title.
+  assert.deepEqual(parsePineApplyLink(href({ "Fast length": 2 }))?.params, { "Fast length": 2 });
+  assert.equal(parsePineApplyLink('?source=pine-search&pineScript=' + ID + '&symbol=BTCUSDT&interval=1h&pineParams='
+    + btoa('{"__proto__":1}').replace(/=+$/, "")), null);
+  assert.equal(parsePineApplyLink(href({ constructor: 1 })), null);
+  assert.equal(parsePineApplyLink(href({ a: 1 }, { pineFrom: "2026-10-01T00:00:00Z", pineTo: "2026-09-01T00:00:00Z" })), null, "dates backwards");
+  assert.equal(parsePineApplyLink(href({ a: 1 }, { pineFrom: "2026-09-01T00:00:00Z" })), null, "half a window");
+  assert.equal(parsePineApplyLink(href({ a: 1 }, { pineSettings: btoa(JSON.stringify({ leverage: 5 })) })), null, "unknown property");
+  assert.equal(parsePineApplyLink(href({ a: 1 }, { pineSettings: btoa(JSON.stringify({ commissionPct: "0.1" })) })), null);
 });

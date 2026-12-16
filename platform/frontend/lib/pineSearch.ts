@@ -52,7 +52,20 @@ export function pineDefaultValues(f: Field): OptimizationValue[] {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SYMBOL_RE = /^(instrument:v1:[A-Za-z0-9:._-]{1,160}|[A-Z0-9]{2,24})$/;
-const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/*
+ * An input's key is its variable name, or — for an inline input() outside any
+ * declaration — its TITLE ("Fast length"), as the interpreter keys it. So any
+ * short printable text is a key (review L6), except names that would reach an
+ * object's prototype.
+ */
+const KEY_RE = /^[^\u0000-\u001f\u007f]{1,100}$/;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** The strategy properties a search sent (the rest came from the script's strategy()). */
+export interface PineRunSettings {
+  initialCapital?: number; commissionPct?: number; slippageTicks?: number; qtyCash?: number; fillOnBarClose?: boolean;
+}
+const SETTING_KEYS = ["initialCapital", "commissionPct", "slippageTicks", "qtyCash", "fillOnBarClose"] as const;
 
 export interface PineApplyLink {
   scriptId: string;
@@ -61,9 +74,37 @@ export interface PineApplyLink {
   params: Record<string, number | string | boolean>;
   /** "Backtest these": run the strategy on the chart once the editor holds the values. */
   run: boolean;
+  /** "Backtest these": the search's dates, so the one run covers what the row was scored on. */
+  window?: { startTime: string; endTime: string };
+  /** "Backtest these": the strategy properties the search sent; the script's strategy() supplies the rest. */
+  settings?: PineRunSettings;
 }
 
-function encode(params: Record<string, OptimizationValue>): string {
+/** Only the known properties, each a finite number (or a boolean for fillOnBarClose); null when any is malformed. */
+function checkSettings(raw: unknown): PineRunSettings | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: PineRunSettings = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(SETTING_KEYS as readonly string[]).includes(key)) return null;
+    if (key === "fillOnBarClose") {
+      if (typeof value !== "boolean") return null;
+      out.fillOnBarClose = value;
+    } else {
+      if (typeof value !== "number" || !Number.isFinite(value)) return null;
+      out[key as Exclude<keyof PineRunSettings, "fillOnBarClose">] = value;
+    }
+  }
+  return out;
+}
+
+/** The search's own properties, as a "Backtest these" link carries them. */
+export function pineRunSettings(raw: Record<string, unknown> | null | undefined): PineRunSettings {
+  const out: Record<string, unknown> = {};
+  for (const key of SETTING_KEYS) if (raw && raw[key] !== undefined) out[key] = raw[key];
+  return checkSettings(out) ?? {};
+}
+
+function encode(params: object): string {
   const bytes = new TextEncoder().encode(JSON.stringify(params));
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -81,6 +122,8 @@ export function pineApplyHref(link: Omit<PineApplyLink, "run"> & { run?: boolean
     pineParams: encode(link.params),
   });
   if (link.run) q.set("pineRun", "1");
+  if (link.window) { q.set("pineFrom", link.window.startTime); q.set("pineTo", link.window.endTime); }
+  if (link.settings && Object.keys(link.settings).length > 0) q.set("pineSettings", encode(link.settings));
   return `/chart?${q.toString()}`;
 }
 
@@ -99,10 +142,26 @@ export function parsePineApplyLink(search: string): PineApplyLink | null {
   if (entries.length > 64) return null;
   const params: Record<string, number | string | boolean> = {};
   for (const [key, value] of entries) {
-    if (!KEY_RE.test(key)) return null;
+    if (!KEY_RE.test(key) || FORBIDDEN_KEYS.has(key)) return null;
     if (typeof value === "number" ? !Number.isFinite(value)
       : typeof value === "string" ? value.length > 200 : typeof value !== "boolean") return null;
     params[key] = value as number | string | boolean;
   }
-  return { scriptId, symbol, interval, params, run: q.get("pineRun") === "1" };
+  const link: PineApplyLink = { scriptId, symbol, interval, params, run: q.get("pineRun") === "1" };
+  const from = q.get("pineFrom");
+  const to = q.get("pineTo");
+  if (from !== null || to !== null) {
+    const startMs = Date.parse(from ?? "");
+    const endMs = Date.parse(to ?? "");
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs) return null;
+    link.window = { startTime: new Date(startMs).toISOString(), endTime: new Date(endMs).toISOString() };
+  }
+  const settingsText = q.get("pineSettings");
+  if (settingsText !== null) {
+    let settings: PineRunSettings | null;
+    try { settings = checkSettings(decode(settingsText)); } catch { return null; }
+    if (settings === null) return null;
+    link.settings = settings;
+  }
+  return link;
 }

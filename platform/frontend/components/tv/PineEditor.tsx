@@ -4,12 +4,13 @@ import { useAsk } from "@/components/AskDialog";
 import { type Resolution } from "@/lib/resolution";
 import { ApiError, api, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
 import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
-import { fmtNum, fmtPct, signClass } from "@/lib/format";
+import { fmtDateTime, fmtNum, fmtPct, signClass } from "@/lib/format";
 import { Separator } from "@/components/ui";
 import { displayTicker } from "@/lib/instrument";
 import { pineMarketNotes } from "@/lib/backtestFigures";
 import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 import { isInterval } from "@/lib/types";
+import type { PineRunSettings } from "@/lib/pineSearch";
 
 /** What the editor hands the chart when you press "Add to chart". */
 export interface PineChartPayload {
@@ -29,7 +30,7 @@ export interface PineChartPayload {
  */
 export function PineEditor({
   symbol, timeframe, startTime, endTime, onApplyToChart, appliedCount,
-  openScript, openParams, openRun = false, onOpenScriptConsumed, editingApplied = false,
+  openScript, openParams, openRun = false, openRunWith, onOpenScriptConsumed, editingApplied = false,
 }: {
   symbol: string;
   timeframe: Resolution;
@@ -44,6 +45,11 @@ export function PineEditor({
   openParams?: Record<string, number | string | boolean>;
   /** Run the opened script once (a search's "Backtest these"); nothing is added to the chart. */
   openRun?: boolean;
+  /**
+   * That run's dates and strategy properties: the search's, not the chart's range
+   * (review L6), so the one run is scored as the search row was.
+   */
+  openRunWith?: { window?: { startTime: string; endTime: string }; settings?: PineRunSettings } | null;
   onOpenScriptConsumed?: () => void;
   /** Apply replaces an existing chart instance instead of adding another. */
   editingApplied?: boolean;
@@ -56,7 +62,9 @@ export function PineEditor({
   /** The source as last saved or opened: a search runs the SAVED script, so edits must be saved first. */
   const [savedSource, setSavedSource] = useState<string | null>(null);
   /** A run asked for by a search link, for this source once it is in the editor. */
-  const pendingRun = useRef<string | null>(null);
+  const pendingRun = useRef<{ source: string; with: NonNullable<typeof openRunWith> } | null>(null);
+  /** What the last run used instead of the chart's range, said beside its result. */
+  const [runOn, setRunOn] = useState<string | null>(null);
   /** The input values came from a settings search's row (until the reader changes them or opens another script). */
   const [fromSearch, setFromSearch] = useState(false);
   const [result, setResult] = useState<PineRunResult | null>(null);
@@ -101,7 +109,7 @@ export function PineEditor({
     setSource(openScript.source);
     setSavedSource(openScript.id ? openScript.source : null);
     setParams(openParams ?? {});
-    pendingRun.current = openRun ? openScript.source : null;
+    pendingRun.current = openRun ? { source: openScript.source, with: openRunWith ?? {} } : null;
     // A fault belongs to the script that produced it. Carrying it across an
     // open leaves "run failed" attributed to a script that was never run, and
     // it outranks the compile summary — so a clean recompile stays masked.
@@ -109,7 +117,7 @@ export function PineEditor({
     setFromSearch(Boolean(openParams && Object.keys(openParams).length > 0 && !editingApplied));
     setStatus(`Opened “${openScript.name}”`);
     onOpenScriptConsumed?.();
-  }, [openScript, openParams, openRun, onOpenScriptConsumed, editingApplied]);
+  }, [openScript, openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied]);
 
   const errors = useMemo(() => result?.errors ?? [], [result?.errors]);
   const errorLines = useMemo(() => new Set(errors.map((e) => e.line)), [errors]);
@@ -129,7 +137,7 @@ export function PineEditor({
 
   // A prior result belongs to its old temporal context. Clear it immediately;
   // the next explicit run uses the new exact replay boundary.
-  useEffect(() => { setResult(null); setStatus(null); setRunFault(null); }, [symbol, timeframe, startTime, endTime]);
+  useEffect(() => { setResult(null); setStatus(null); setRunFault(null); setRunOn(null); }, [symbol, timeframe, startTime, endTime]);
 
   // Compile (no data fetch) as you type, so the console tracks the source.
   useEffect(() => {
@@ -166,18 +174,25 @@ export function PineEditor({
     return () => { clearTimeout(t); clearTimeout(retry); cancel.abort(); };
   }, [source]);
 
-  const run = useCallback(async (apply: boolean) => {
+  const run = useCallback(async (apply: boolean, using?: NonNullable<typeof openRunWith>) => {
     if (runSymbol === null) return;
     setBusy(true);
     setStatus(null);
     setRunFault(null);
+    setRunOn(null);
+    // B-12: clamped to what one run may load, as the chart's own path is.
+    const range = pineRunRange(using?.window ?? { startTime, endTime }, timeframe);
     try {
       const r = await api.runPine({
-        source, symbol: runSymbol, timeframe,
-        // B-12: clamped to what one run may load, as the chart's own path is.
-        ...pineRunRange({ startTime, endTime }, timeframe),
+        source, symbol: runSymbol, timeframe, ...range,
         params,
+        ...(using?.settings ?? {}),
       });
+      if (using?.window) {
+        const clipped = range.startTime !== new Date(Date.parse(using.window.startTime)).toISOString();
+        setRunOn(`Run on the search's dates, ${fmtDateTime(range.startTime)} → ${fmtDateTime(range.endTime)}, `
+          + `with the search's strategy properties${clipped ? ": only the latest part of the search's dates, the most one run loads" : ""}.`);
+      }
       setResult(r);
       if (!r.ok) {
         setStatus(`${r.errors.length} error${r.errors.length === 1 ? "" : "s"}`);
@@ -208,9 +223,10 @@ export function PineEditor({
 
   // "Backtest these": once the opened source and its values are in place, run it (no chart change).
   useEffect(() => {
-    if (pendingRun.current === null || pendingRun.current !== source) return;
+    if (pendingRun.current === null || pendingRun.current.source !== source) return;
+    const using = pendingRun.current.with;
     pendingRun.current = null;
-    void run(false);
+    void run(false, using);
   }, [run, source]);
 
   const save = async () => {
@@ -475,6 +491,7 @@ export function PineEditor({
             Values from a settings search. Add to chart to keep them with the chart, or Save to keep the script.
           </p>
         )}
+        {runOn && <p data-pine-run-on className="mb-2 text-[11px] text-ink-muted">{runOn}</p>}
         {inputs.length === 0 && <div className="text-xs text-ink-faint">No input() declarations.</div>}
         {inputs.map((inp) => {
           const value = params[inp.key] ?? inp.defval;

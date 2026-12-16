@@ -28,7 +28,7 @@ import { applyTemplateTo } from "@/lib/indicatorTemplates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { captureLayoutWorkspace, restoreLayoutWorkspace } from "@/lib/layoutWorkspace";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
-import { parsePineApplyLink } from "@/lib/pineSearch";
+import { parsePineApplyLink, type PineRunSettings } from "@/lib/pineSearch";
 import { useAsk } from "@/components/AskDialog";
 import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import { ChartPane } from "@/components/tv/ChartPane";
@@ -1738,6 +1738,8 @@ export default function TvWorkspace() {
   const pineLinkHandled = useRef(false);
   const [pineLinkParams, setPineLinkParams] = useState<Record<string, number | string | boolean> | undefined>(undefined);
   const [pineLinkRun, setPineLinkRun] = useState(false);
+  const [pineLinkRunWith, setPineLinkRunWith] = useState<{
+    window?: { startTime: string; endTime: string }; settings?: PineRunSettings } | null>(null);
   useEffect(() => {
     if (!workspaceReady || pineLinkHandled.current) return;
     pineLinkHandled.current = true;
@@ -1752,6 +1754,7 @@ export default function TvWorkspace() {
         setEditingIndicatorKey(null);
         setPineLinkParams(link.params);
         setPineLinkRun(link.run);
+        setPineLinkRunWith(link.run ? { ...(link.window ? { window: link.window } : {}), ...(link.settings ? { settings: link.settings } : {}) } : null);
         setEditorScript(script);
       })
       .catch((e) => setErr(describeAction(e, "open the script")));
@@ -3310,7 +3313,8 @@ export default function TvWorkspace() {
             ? activeIndicatorList.find((item) => item.key === editingIndicatorKey)?.params
             : pineLinkParams}
           openRun={pineLinkRun}
-          onOpenScriptConsumed={() => { setEditorScript(null); setPineLinkParams(undefined); setPineLinkRun(false); }}
+          openRunWith={pineLinkRunWith}
+          onOpenScriptConsumed={() => { setEditorScript(null); setPineLinkParams(undefined); setPineLinkRun(false); setPineLinkRunWith(null); }}
           onApplyToChart={applyPine}
           editingApplied={editingIndicatorKey !== null}
           manualState={manualState}

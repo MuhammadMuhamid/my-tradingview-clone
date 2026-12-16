@@ -33,7 +33,7 @@ import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
 import { chargedFee, marketLabel, marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { canonicalDisplayParts } from "@/lib/instrument";
-import { pineApplyHref, pineDefaultValues, pineFields } from "@/lib/pineSearch";
+import { pineApplyHref, pineDefaultValues, pineFields, pineRunSettings } from "@/lib/pineSearch";
 import { isInterval } from "@/lib/types";
 
 export const MAX_SETTINGS = 200;
@@ -694,6 +694,9 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, c
                       {" · "}
                       <Link className="text-accent underline-offset-2 hover:underline" data-pine-backtest
                         href={pineApplyHref({ scriptId: pine.scriptId, symbol: run.symbol, interval: run.timeframe, run: true,
+                          // The search's dates and the properties it sent, not the chart's (review L6).
+                          window: { startTime: run.startTime, endTime: run.endTime },
+                          settings: pineRunSettings(pine.settings as Record<string, unknown>),
                           params: { ...(detail.inputs?.config.baseParams ?? {}), ...r.settings } as Record<string, OptimizationValue> })}
                         aria-label={`Backtest ${settingsText(r, ", ")} on the chart`}>Backtest these</Link>
                     </>)}

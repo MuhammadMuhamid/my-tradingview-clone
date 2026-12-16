@@ -32,6 +32,7 @@ import type { StrategyProperties } from "@/components/tv/StrategySettingsModal";
 import type { PineParams } from "@/lib/indicators";
 import type { ManualTradingState, PineScript } from "@/lib/api";
 import type { OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
+import type { PineRunSettings } from "@/lib/pineSearch";
 
 /**
  * Bottom-panel preference key. Phones and desktops store it separately so one
@@ -121,6 +122,8 @@ export interface ChartBottomPanelProps {
   openParams: PineParams | undefined;
   /** PINEOPT-01 "Backtest these": run the opened script once its values are in the editor. */
   openRun?: boolean;
+  /** That run's dates and strategy properties: the search's (review L6). */
+  openRunWith?: { window?: { startTime: string; endTime: string }; settings?: PineRunSettings } | null;
   onOpenScriptConsumed: () => void;
   onApplyToChart: (payload: { name: string; source: string; params: PineParams }) => void;
   editingApplied: boolean;
@@ -480,6 +483,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             openScript={props.openScript}
             openParams={props.openParams}
             openRun={props.openRun}
+            openRunWith={props.openRunWith}
             onOpenScriptConsumed={props.onOpenScriptConsumed}
             onApplyToChart={props.onApplyToChart}
             editingApplied={props.editingApplied}
