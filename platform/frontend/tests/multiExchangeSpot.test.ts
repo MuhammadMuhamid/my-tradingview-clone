@@ -22,7 +22,7 @@ test("canonical chart reads use market.v1 while legacy Binance reads retain thei
   const source = fs.readFileSync(path.join(ROOT, "lib/api.ts"), "utf8");
   assert.match(source, /symbol\.toLowerCase\(\)\.startsWith\("instrument:v1:"\)/);
   assert.match(source, /api\/market\/v1\/candles/);
-  assert.match(source, /api\/symbols\/\$\{symbol\}\/candles/);
+  assert.match(source, /api\/symbols\/\$\{(?:encodeURIComponent\()?symbol\)?\}\/candles/);
 });
 
 test("non-Binance tail refresh never calls the Binance backfill mutation", () => {

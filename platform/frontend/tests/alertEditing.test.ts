@@ -752,7 +752,7 @@ test("ALERTS — NO CREATE DIALOG CAN SILENTLY RE-ARM A PAUSED ALERT", () => {
   // And the upsert this is about is real, not assumed.
   const repo = fs.readFileSync(
     path.join(__dirname, "..", "..", "backend", "src", "repositories", "maAlerts.ts"), "utf8");
-  assert.match(repo, /ON CONFLICT \$\{CONFLICT_TARGET\[kind\]\} DO UPDATE SET/);
+  assert.match(repo, /ON CONFLICT \$\{CONFLICT_TARGET\[kind\]\} (?:\$\{opts\.createOnly \? "DO NOTHING" : `)?DO UPDATE SET/);
   assert.match(repo, /enabled\s*=\s*EXCLUDED\.enabled/,
     "if the upsert stopped writing `enabled`, this whole rule would be moot");
 });
