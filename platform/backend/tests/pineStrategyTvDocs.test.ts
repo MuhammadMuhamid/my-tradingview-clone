@@ -291,3 +291,27 @@ if bar_index == 1
   assert.deepEqual(trades.map((t) => [t.entryBar, t.entry, t.exitBar, t.exit, t.id]),
     [[1, 100, 2, 100, "A"], [3, 90, 4, 100, "XB"]]);
 });
+
+test("TV-13 and/or: v6 is lazy, v5 evaluates both operands (side-effecting right operand)", () => {
+  // [V6] "The `and` and `or` conditions are now evaluated lazily rather than strictly"; v6 "stops
+  //      evaluating once it determines the overall condition's result"; in v5 every bool expression
+  //      except `?:` is evaluated strictly (both operands run).
+  // f() pushes onto a global var array (Pine forbids assigning a global inside a function, but
+  // mutating a referenced array is allowed). Per bar: `false and f()` + `true or f()` → v6: 0 calls,
+  // v5: 2 calls. `true and f()` always runs f in both → +1. After 3 bars: v6 = 3, v5 = 9.
+  const src = (v: number) => `//@version=${v}
+indicator("t")
+var calls = array.new_int()
+f() =>
+    array.push(calls, 1)
+    true
+a = false and f()
+b = true or f()
+c = true and f()
+plot(array.size(calls), "n")`;
+  const rows: Ohlc[] = [[100, 101, 99, 100], [100, 101, 99, 100], [100, 101, 99, 100]];
+  const b = bars(rows);
+  const n = (v: number) => new PineInterpreter(src(v)).run({ bars: b, startIdx: 0, endIdx: 2 }).plots.find((p) => p.title === "n")!.data;
+  assert.deepEqual(n(6), [1, 2, 3]);
+  assert.deepEqual(n(5), [3, 6, 9]);
+});
