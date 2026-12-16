@@ -122,7 +122,8 @@ test("migration filenames stay ordered and unique — they are applied by sort o
   // isolated mission branch; once 018 is present, this is contiguous again.
   // Sprint 2 reserves 062 and 063 for shariah01 and res01 and leaves 065
   // unused unless SAFE-01 needs it. MCP's revision migration follows at 066.
-  const reservedConcurrent = new Set(["018", "062", "063", "065"]);
+  // 067 (RESBT-01) and 068 (SHARIAH-02) are reserved for concurrent lanes; MCP-03 is 069.
+  const reservedConcurrent = new Set(["018", "062", "063", "065", "067", "068"]);
   const lastNumber = Number(numbers[numbers.length - 1]);
   const throughLast = Array.from(
     { length: lastNumber }, (_, i) => String(i + 1).padStart(3, "0")

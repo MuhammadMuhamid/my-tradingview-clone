@@ -26,7 +26,7 @@
  * on first load, then kept as a local backup under a `.migrated` key. Only
  * the current-layout pointer and the autosave toggle stay device-local.
  */
-import { api, type ServerLayout } from "./api";
+import { api, revisionedApi, type ServerLayout } from "./api";
 import { forget, recall, remember } from "./browserStorage";
 import { accountStorageOwner, ownsAccountStorage } from "./session";
 import type { StrategyParams } from "./types";
@@ -73,6 +73,11 @@ export interface Layout extends WorkspaceState {
   id: string;
   name: string;
   updatedAt: number;
+  /**
+   * MCP-03 review F1: the server revision this copy was read at. Every save
+   * names it, so a stale tab cannot silently undo a change made elsewhere.
+   */
+  revision?: string;
 }
 
 const LEGACY_KEY = "srtrend.layouts.v1";
@@ -101,6 +106,7 @@ function fromServer(l: ServerLayout): Layout {
     // exactly as it did.
     ...(l.workspace ? { workspace: l.workspace as LayoutWorkspace } : {}),
     updatedAt: Date.parse(l.updatedAt),
+    ...(l.revision ? { revision: l.revision } : {}),
   };
 }
 
@@ -174,8 +180,8 @@ export async function createLayout(name: string, state: WorkspaceState): Promise
  * "Layout saved" when the request failed means they close the tab believing the
  * arrangement is safe. These now throw, and the caller decides what to say.
  */
-export async function saveLayout(id: string, state: WorkspaceState): Promise<Layout> {
-  return fromServer(await api.updateLayout(id, {
+export async function saveLayout(id: string, state: WorkspaceState, baseRevision?: string): Promise<Layout> {
+  return fromServer(await revisionedApi.updateLayout(id, {
     symbol: state.symbol,
     timeframe: state.interval,
     bars: state.bars,
@@ -184,13 +190,13 @@ export async function saveLayout(id: string, state: WorkspaceState): Promise<Lay
     properties: state.properties,
     movingAverages: state.movingAverages,
     ...(state.workspace ? { workspace: state.workspace } : {}),
-  }));
+  }, baseRevision));
 }
 
-export async function renameLayout(id: string, name: string): Promise<void> {
+export async function renameLayout(id: string, name: string, baseRevision?: string): Promise<Layout | null> {
   const clean = name.trim();
-  if (!clean) return;
-  await api.updateLayout(id, { name: clean });
+  if (!clean) return null;
+  return fromServer(await revisionedApi.updateLayout(id, { name: clean }, baseRevision));
 }
 
 export async function deleteLayout(id: string): Promise<void> {

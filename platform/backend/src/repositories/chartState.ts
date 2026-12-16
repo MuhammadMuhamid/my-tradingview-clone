@@ -100,9 +100,9 @@ function drawingIdentity(rawSymbol: string): { venue: string; ticker: string } {
  * row yet" and "an empty list" are the same thing to a chart, and making the
  * caller distinguish them would put that decision in three places.
  */
-export async function getDrawings(userId: string, rawSymbol: string): Promise<DrawingState> {
+export async function getDrawings(userId: string, rawSymbol: string, sql = query): Promise<DrawingState> {
   const id = drawingIdentity(rawSymbol);
-  const { rows } = await query<DrawingRow>(
+  const { rows } = await sql<DrawingRow>(
     "SELECT * FROM chart_drawings WHERE user_id = $3 AND venue = $1 AND symbol = $2",
     [id.venue, id.ticker, userId]
   );
@@ -125,7 +125,7 @@ export async function getDrawings(userId: string, rawSymbol: string): Promise<Dr
  * has never synced cannot flatten a chart another device already populated.
  */
 export async function putDrawings(
-  userId: string, rawSymbol: string, drawings: unknown[], baseVersion: number
+  userId: string, rawSymbol: string, drawings: unknown[], baseVersion: number, sql = query,
 ): Promise<DrawingState | VersionConflict<DrawingState>> {
   const id = drawingIdentity(rawSymbol);
   if (!Array.isArray(drawings)) throw new Error("drawings must be a list");
@@ -138,7 +138,7 @@ export async function putDrawings(
     // First write. `ON CONFLICT DO NOTHING` rather than an upsert: a row that
     // already exists means somebody else got there first, and this write was
     // made in ignorance of them.
-    const { rows } = await query<DrawingRow>(
+    const { rows } = await sql<DrawingRow>(
       `INSERT INTO chart_drawings (user_id, venue, symbol, drawings, version)
        VALUES ($4, $1, $2, $3::jsonb, 1)
        ON CONFLICT (user_id, venue, symbol) DO NOTHING
@@ -146,10 +146,10 @@ export async function putDrawings(
       [id.venue, id.ticker, payload, userId]
     );
     if (rows[0]) return toDrawingState(rows[0]);
-    return { conflict: true, current: await getDrawings(userId, rawSymbol) };
+    return { conflict: true, current: await getDrawings(userId, rawSymbol, sql) };
   }
 
-  const { rows } = await query<DrawingRow>(
+  const { rows } = await sql<DrawingRow>(
     `UPDATE chart_drawings
         SET drawings = $3::jsonb, version = version + 1, updated_at = now()
       WHERE user_id = $5 AND venue = $1 AND symbol = $2 AND version = $4
@@ -157,7 +157,7 @@ export async function putDrawings(
     [id.venue, id.ticker, payload, baseVersion, userId]
   );
   if (rows[0]) return toDrawingState(rows[0]);
-  return { conflict: true, current: await getDrawings(userId, rawSymbol) };
+  return { conflict: true, current: await getDrawings(userId, rawSymbol, sql) };
 }
 
 interface StudyRow {

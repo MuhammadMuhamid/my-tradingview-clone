@@ -33,16 +33,60 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
 import { pool, query } from "../db/pool";
 import * as aiTokens from "../repositories/aiTokens";
+import { normalizeCanonicalInstrumentId } from "../market/model";
 import { bearerFailureLimiter, clientKey } from "./rateLimit";
 
-export const AI_SCOPES = ["market:read", "workspace:read", "workspace:write", "scripts:read", "scripts:write"] as const;
+export const AI_SCOPES = [
+  "market:read", "workspace:read", "workspace:write", "scripts:read", "scripts:write",
+  // MCP-03 (migration 069). Never part of a preset: each is ticked by the
+  // person when the connection is created, so no existing connection gains it.
+  "drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run",
+] as const;
 export type AiScope = typeof AI_SCOPES[number];
 
-/** The two choices the Profile page offers. */
+/** The two base choices the Profile page offers. Unchanged since MCP-01. */
 export const AI_ACCESS_PRESETS: Record<"look" | "edit", readonly AiScope[]> = {
   look: ["market:read", "workspace:read", "scripts:read"],
   edit: ["market:read", "workspace:read", "scripts:read", "workspace:write", "scripts:write"],
 };
+
+/**
+ * Abilities a person may add on top of a preset, each with the plain words
+ * the Profile page shows beside its checkbox. An ability that needs another
+ * one to be useful lists it in `needs`; it is added with it and the page says
+ * so (seeing research results is needed to start research).
+ */
+export const AI_EXTRA_SCOPES: Readonly<Record<
+  "drawings:write" | "layouts:write" | "watchlists:write" | "alerts:write" | "research:read" | "research:run",
+  { label: string; help: string; needs: readonly AiScope[] }
+>> = {
+  "drawings:write": { label: "Draw on my charts",
+    help: "Add, change and delete drawings (lines, levels, boxes, text) on your charts.", needs: [] },
+  "layouts:write": { label: "Change my saved layouts",
+    help: "Rename a saved layout and switch its symbol or timeframe.", needs: [] },
+  "watchlists:write": { label: "Change my watchlists",
+    help: "Create and rename watchlists, and add or remove symbols.", needs: [] },
+  "alerts:write": { label: "Change my alerts",
+    help: "Create, change, pause and delete your chart alerts. Alerts that fire send you notifications.", needs: [] },
+  "research:read": { label: "See my research results",
+    help: "Read your backtest and optimization results.", needs: [] },
+  "research:run": { label: "Run research",
+    help: "Run your scripts on market data, and start or cancel backtests and optimizations. "
+      + "This uses Trading Scene's computing time, with the same limits as the website.", needs: ["research:read"] },
+};
+export type AiExtraScope = keyof typeof AI_EXTRA_SCOPES;
+export const isAiExtraScope = (s: unknown): s is AiExtraScope =>
+  typeof s === "string" && Object.prototype.hasOwnProperty.call(AI_EXTRA_SCOPES, s);
+
+/** The full scope list for a preset plus the abilities the person ticked (and what those need). */
+export function scopesFor(access: "look" | "edit", extra: readonly AiExtraScope[]): AiScope[] {
+  const out = new Set<AiScope>(AI_ACCESS_PRESETS[access]);
+  for (const scope of extra) {
+    out.add(scope);
+    for (const need of AI_EXTRA_SCOPES[scope].needs) out.add(need);
+  }
+  return AI_SCOPES.filter((s) => out.has(s));
+}
 
 /** 90 days, then the person makes a new one. */
 export const AI_TOKEN_TTL_MS = 90 * 86_400_000;
@@ -72,6 +116,31 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/watchlists", "workspace:read"],
   ["GET /api/ma-alerts", "workspace:read"],
   ["PUT /api/chart-state/panes/:scope", "workspace:write"],
+  // MCP-03. Each write below is checked again at commit (authorizeMutation)
+  // and needs the base revision the connection read.
+  ["PUT /api/chart-state/drawings/:symbol", "drawings:write"],
+  ["PATCH /api/layouts/:id", "layouts:write"],
+  // Create only (an existing name is a 409); rename and symbols by id.
+  ["POST /api/watchlists", "watchlists:write"],
+  ["PATCH /api/watchlists/:id", "watchlists:write"],
+  // Create only (an identical alert is a 409); edit and delete by id.
+  ["POST /api/ma-alerts", "alerts:write"],
+  ["PATCH /api/ma-alerts/:id", "alerts:write"],
+  ["DELETE /api/ma-alerts/:id", "alerts:write"],
+  // Research → Optimize, the routes an ordinary account's browser uses, with
+  // the same per-account admission (one running search, budget and queue caps).
+  ["GET /api/optimizer/runs", "research:read"],
+  ["GET /api/optimizer/runs/:id", "research:read"],
+  ["GET /api/optimizer/runs/strategies", "research:read"],
+  ["GET /api/optimizer/runs/data-source", "research:read"],
+  // Review: the markets the Backtest/Optimize forms offer (RESBT-01), so an AI can find a valid one.
+  ["GET /api/optimizer/runs/markets", "research:read"],
+  ["POST /api/optimizer/runs/preview", "research:run"],
+  ["POST /api/optimizer/runs", "research:run"],
+  ["POST /api/optimizer/runs/:id/cancel", "research:run"],
+  // Run a script on candles: compute, with the run pool's and history
+  // admission's existing limits. Writes nothing.
+  ["POST /api/pine/run", "research:run"],
   ["GET /api/pine", "scripts:read"],
   ["GET /api/pine/:id", "scripts:read"],
   ["POST /api/pine/compile", "scripts:read"],
@@ -89,9 +158,27 @@ export function aiRouteScope(method: string, routeUrl: string | undefined): AiSc
 
 // Writes depend on reading the current state, including the scripts used by
 // study_apply. Enforce those dependencies at the API, not only in tools/list.
-const WRITE_SCOPES: ReadonlyMap<string, readonly AiScope[]> = new Map([
+// Every route here is a mutation that runs inside `authorizeMutation`.
+const workspaceWrite = (scope: AiScope): readonly AiScope[] => [scope, "workspace:read"];
+const researchRun: readonly AiScope[] = ["research:run", "research:read"];
+export const WRITE_SCOPES: ReadonlyMap<string, readonly AiScope[]> = new Map([
   ["PUT /api/chart-state/panes/:scope", ["workspace:write", "workspace:read", "scripts:read"]],
   ["POST /api/pine", ["scripts:write", "scripts:read"]],
+  ["PUT /api/chart-state/drawings/:symbol", workspaceWrite("drawings:write")],
+  ["PATCH /api/layouts/:id", workspaceWrite("layouts:write")],
+  ["POST /api/watchlists", workspaceWrite("watchlists:write")],
+  ["PATCH /api/watchlists/:id", workspaceWrite("watchlists:write")],
+  ["POST /api/ma-alerts", workspaceWrite("alerts:write")],
+  ["PATCH /api/ma-alerts/:id", workspaceWrite("alerts:write")],
+  ["DELETE /api/ma-alerts/:id", workspaceWrite("alerts:write")],
+  ["POST /api/optimizer/runs", researchRun],
+  ["POST /api/optimizer/runs/:id/cancel", researchRun],
+]);
+
+/** Routes that write nothing but need more than one scope. */
+const READ_SCOPES: ReadonlyMap<string, readonly AiScope[]> = new Map([
+  ["POST /api/optimizer/runs/preview", researchRun],
+  ["POST /api/pine/run", ["research:run", "scripts:read"]],
 ]);
 
 function writeScopes(req: FastifyRequest): readonly AiScope[] | undefined {
@@ -110,7 +197,8 @@ function deny(reply: FastifyReply, reason: AiDenial): FastifyReply {
     return reply.code(403).send({ code: reason, error: "AI connections cannot use this part of Trading Scene." });
   }
   return reply.code(403).send({ code: "scope_missing", scope: reason,
-    error: `This connection was not allowed to do this (it needs "${reason}"). Create a connection with "Look and edit my charts" to allow changes.` });
+    error: `This connection was not allowed to do this (it needs "${reason}"). `
+      + "Connections never gain abilities: create a new one in Profile → Connected applications and tick what it may do." });
 }
 
 export interface AiPrincipal {
@@ -163,7 +251,9 @@ export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Pro
     accountRole: token.role };
   const scope = aiRouteScope(req.method, req.routeOptions.url);
   if (scope === undefined) return deny(reply, "not_available_to_ai");
-  const missing = (writeScopes(req) ?? (scope === null ? [] : [scope])).find((s) => !token.scopes.includes(s));
+  const needed = writeScopes(req) ?? READ_SCOPES.get(`${req.method} ${req.routeOptions.url}`)
+    ?? (scope === null ? [] : [scope]);
+  const missing = needed.find((s) => !token.scopes.includes(s));
   return missing ? deny(reply, missing) : undefined;
 }
 
@@ -210,8 +300,47 @@ export async function authorizeMutation<T>(
     return { value };
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { discard = true; }
+    // A row or queue lock held past lock_timeout is contention, not a fault:
+    // nothing was written, and the caller should simply retry (review F2).
+    if (isLockTimeout(error)) {
+      return { denied: reply.code(429).send({ code: "busy", error: BUSY_MESSAGE }) };
+    }
     throw error;
   } finally {
     client.release(discard);
   }
 }
+
+/**
+ * A revision a bearer write names as its precondition (MCP-03): the decimal
+ * text of a positive bigint, as the repositories return it. Undefined when
+ * the value is anything else, so the route answers 400 before any write.
+ */
+export function baseRevisionOf(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^[1-9][0-9]{0,18}$/.test(value)) return undefined;
+  if (value.length === 19 && value > "9223372036854775807") return undefined;
+  return value;
+}
+
+/** The refusal a bearer write gets when it names no usable base revision. */
+export const NEEDS_BASE_REVISION =
+  "An AI connection must send baseRevision: the revision it read. Read the item again, then retry.";
+
+/**
+ * MCP-03 review F3: what an AI connection may put in a layout or watchlist as
+ * a symbol — a canonical instrument id, or a plain ticker (letters and digits,
+ * 2 to 30). Nothing with a path, markup or a stray separator, and nothing long.
+ */
+const AI_TICKER_RE = /^[A-Za-z0-9]{2,30}$/;
+const AI_CANONICAL_MAX = 200;
+export function aiSymbolOk(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const value = raw.trim();
+  if (!value || value.length > AI_CANONICAL_MAX) return false;
+  return AI_TICKER_RE.test(value) || normalizeCanonicalInstrumentId(value) !== null;
+}
+
+/** MCP-03 review F2: Postgres lock_timeout (55P03) means busy, not broken. */
+export const isLockTimeout = (error: unknown): boolean =>
+  (error as { code?: string } | null)?.code === "55P03";
+export const BUSY_MESSAGE = "The server is busy right now. Wait a few seconds and try again.";

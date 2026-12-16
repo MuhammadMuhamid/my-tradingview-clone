@@ -4,7 +4,7 @@ import { recall, remember } from "@/lib/browserStorage";
 import { useAsk } from "@/components/AskDialog";
 import type { SymbolInfo } from "@/lib/types";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
-import { api, type ServerWatchlist } from "@/lib/api";
+import { WATCHLISTS_CHANGED_EVENT, api, isStaleRevision, revisionedApi, type ServerWatchlist } from "@/lib/api";
 import { accountStorageOwner, ownsAccountStorage } from "@/lib/session";
 import { useWatchlistTickers, type WatchlistTicker } from "@/lib/useWatchlistTickers";
 import { describeStreamState } from "@/lib/marketStream";
@@ -41,6 +41,13 @@ import { AssetMark, WatchlistDetails, type MarketLine } from "@/components/tv/Wa
 import { WatchlistAddBox } from "@/components/tv/WatchlistAddBox";
 
 type NamedWatchlist = ServerWatchlist;
+
+/** Review F1: a save met a newer copy of the list saved elsewhere. */
+const LIST_CHANGED_ELSEWHERE: FailureCopy = {
+  headline: "This list changed elsewhere; reloaded.",
+  detail: "Another tab or a connected application changed this watchlist after this page read it. "
+    + "The current list is shown; make your change again if you still want it.",
+};
 
 /**
  * Lists live in the database, not localStorage: the same watchlist has to be
@@ -423,8 +430,18 @@ export function Watchlist({
     | { at: { x: number; y: number }; label: string; symbol: string | null; entries: MenuEntry[] }
   >(null);
 
+  /*
+   * MCP-03 review F1: every save names the revision this page holds, so a
+   * stale page cannot silently undo a change made elsewhere (another tab, a
+   * connected application). Saves go one at a time, each naming the revision
+   * the previous one returned; a fresh read resets what is held.
+   */
+  const savedRevision = useRef(new Map<string, string>());
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
+
   const reload = async (selectId?: string) => {
     const rows = await api.listWatchlists();
+    savedRevision.current.clear();
     setLists(rows);
     const stored = recall(ACTIVE_KEY);
     const wanted = selectId ?? stored;
@@ -432,6 +449,25 @@ export function Watchlist({
     setActiveId(pick?.id ?? null);
     return rows;
   };
+
+  /*
+   * Recheck N3: the chart's own "Add to watchlist" writes a list too. Re-read
+   * after it, in the save queue, so this panel's next edit names the new
+   * revision instead of being refused as "changed elsewhere".
+   */
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  const activeRef = useRef(activeId);
+  activeRef.current = activeId;
+  useEffect(() => {
+    const onChanged = () => {
+      saveChain.current = saveChain.current.then(async () => {
+        try { await reloadRef.current(activeRef.current ?? undefined); } catch { /* the next read retries */ }
+      });
+    };
+    window.addEventListener(WATCHLISTS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(WATCHLISTS_CHANGED_EVENT, onChanged);
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -668,8 +704,17 @@ export function Watchlist({
     if (!target) return;
     const next = fn(target);
     setLists((prev) => prev?.map((l) => (l.id === next.id ? next : l)) ?? prev);
-    api.updateWatchlist(next.id, { name: next.name, symbols: next.symbols })
-      .catch((e: Error) => setErr(describeAction(e, "read the watchlists")));
+    saveChain.current = saveChain.current.then(async () => {
+      const base = savedRevision.current.get(id) ?? target.revision;
+      try {
+        const saved = await revisionedApi.updateWatchlist(next.id, { name: next.name, symbols: next.symbols }, base);
+        if (saved.revision) savedRevision.current.set(id, saved.revision);
+      } catch (e) {
+        if (!isStaleRevision(e)) { setErr(describeAction(e, "read the watchlists")); return; }
+        try { await reload(id); } catch { /* the message below still stands */ }
+        setErr(LIST_CHANGED_ELSEWHERE);
+      }
+    });
   };
   const updateActive = (fn: (list: NamedWatchlist) => NamedWatchlist) => {
     if (active) updateList(active.id, fn);

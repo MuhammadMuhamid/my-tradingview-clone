@@ -261,7 +261,10 @@ test("the menu decides nothing about persistence", () => {
 
 test("this wave changed no saved-layout persistence and added no cloud sync", () => {
   const hook = read("lib/useSavedLayouts.ts");
-  assert.match(hook, /await layoutStore\.saveLayout\(currentLayoutId, workspaceState\)/);
+  // MCP-03 review F1 / recheck N1: the same store and call, now naming the
+  // revision the previous save returned, one save at a time
+  // (tests/dom/revisionConflict.test.tsx).
+  assert.match(hook, /layoutStore\.saveLayout\(currentLayoutId, workspaceState, base\)/);
   assert.match(hook, /layoutStore\.createLayout\(name, workspaceState\)/);
   // The authority is still the same server-side store, and the pane
   // arrangement is still device-local — see the hook's own header.

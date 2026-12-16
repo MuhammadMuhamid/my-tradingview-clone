@@ -10,9 +10,17 @@
  *
  * The token lives only in this component's state until "Done" and is never
  * written to storage. The server keeps only its hash.
+ *
+ * MCP-03: beyond the two presets, the person may tick extra abilities
+ * (drawings, layouts, watchlists, alerts, research). Each is off unless ticked,
+ * described in the server's own plain words, and fixed for the connection's
+ * life: a connection never gains an ability; the person creates a new one.
  */
 import { useCallback, useEffect, useState } from "react";
-import { aiConnectionsApi, ApiError, type AiConnection, type AiConnectionCreated } from "@/lib/api";
+import {
+  aiConnectionAbilitiesApi, aiConnectionsApi, ApiError,
+  type AiConnection, type AiConnectionAbility, type AiConnectionCreated,
+} from "@/lib/api";
 import { Button, Card, CardHeader, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 
@@ -25,8 +33,14 @@ const ACCESS: { id: Access; label: string; help: string }[] = [
     help: "Also add or remove studies on your chart panes and save your own scripts. Each change can be undone from the app." },
 ];
 
-const accessLabel = (scopes: string[]): string =>
+const presetLabel = (scopes: string[]): string =>
   scopes.includes("workspace:write") || scopes.includes("scripts:write") ? "Look and edit my charts" : "Look only";
+
+/** The preset, plus every extra ability the connection was created with, by name. */
+const accessLabel = (scopes: string[], abilities: AiConnectionAbility[] | null): string => {
+  const extra = (abilities ?? []).filter((a) => scopes.includes(a.scope)).map((a) => a.label);
+  return extra.length ? `${presetLabel(scopes)} + ${extra.join(", ")}` : presetLabel(scopes);
+};
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -104,6 +118,8 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
   const [list, setList] = useState<AiConnection[] | null>(null);
   const [name, setName] = useState("Claude Code");
   const [access, setAccess] = useState<Access>("look");
+  const [abilities, setAbilities] = useState<AiConnectionAbility[] | null>(null);
+  const [extra, setExtra] = useState<string[]>([]);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [askWith, setAskWith] = useState<"code" | "password" | "none">(twoFactorEnabled ? "code" : hasPassword ? "password" : "none");
@@ -120,6 +136,26 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
     catch (e) { setMessage({ ok: false, text: (e as Error).message }); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // An older server has no extra abilities to offer; the presets still work.
+  useEffect(() => {
+    aiConnectionAbilitiesApi.list().then((r) => setAbilities(r.extra)).catch(() => setAbilities([]));
+  }, []);
+
+  /** Ticking an ability ticks what it needs; unticking a need unticks what depends on it. */
+  const toggle = (scope: string, on: boolean): void => {
+    const all = abilities ?? [];
+    setExtra((cur) => {
+      const next = new Set(cur);
+      if (on) {
+        next.add(scope);
+        for (const need of all.find((a) => a.scope === scope)?.needs ?? []) next.add(need);
+      } else {
+        next.delete(scope);
+        for (const a of all) if (a.needs.includes(scope)) next.delete(a.scope);
+      }
+      return all.map((a) => a.scope).filter((s) => next.has(s));
+    });
+  };
 
   const ready = name.trim().length > 0 && name.trim().length <= 60
     && (askWith === "code" ? code.length === 6 : askWith === "password" && password.length > 0);
@@ -129,8 +165,10 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
     setBusy(true); setMessage(null);
     try {
       const credential = askWith === "code" ? { code: withCode } : askWith === "password" ? { password } : undefined;
-      setCreated(await aiConnectionsApi.create(name.trim(), access, credential));
-      setCode(""); setPassword("");
+      setCreated(extra.length
+        ? await aiConnectionAbilitiesApi.create(name.trim(), access, extra, credential)
+        : await aiConnectionsApi.create(name.trim(), access, credential));
+      setCode(""); setPassword(""); setExtra([]);
       await load();
     } catch (e) {
       // The server decides which credential it wants; follow it.
@@ -182,6 +220,27 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                 </label>
               ))}
             </fieldset>
+            {abilities && abilities.length > 0 && (
+              <fieldset className="mt-4" data-testid="ai-extra-abilities">
+                <legend className="text-[13px] text-ink-muted">It may also — each is off unless you tick it</legend>
+                {abilities.map((a) => {
+                  const neededBy = abilities.filter((b) => b.needs.includes(a.scope) && extra.includes(b.scope));
+                  return (
+                    <label key={a.scope} className="mt-2 flex items-start gap-2 text-[14px]" data-help={a.help}>
+                      <input type="checkbox" checked={extra.includes(a.scope)} onChange={(e) => toggle(a.scope, e.target.checked)}
+                        className="mt-1" />
+                      <span>{a.label}<span className="block text-[12px] text-ink-faint">{a.help}
+                        {neededBy.length > 0 && ` Needed by “${neededBy.map((b) => b.label).join(", ")}”.`}</span></span>
+                    </label>
+                  );
+                })}
+                <p className="mt-2 text-[12px] text-ink-faint">
+                  None of these can place orders, run the Bot, start a live strategy or change administrator settings.
+                  A connection keeps the abilities it was created with. To allow more later, create a new connection and
+                  revoke the old one.
+                </p>
+              </fieldset>
+            )}
             <div className="mt-4">
               {askWith === "code" && (
                 <OneTimeCodeInput id="ai-code" label="6-digit code from your authenticator app" value={code}
@@ -237,7 +296,7 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-medium">{c.name}</span>
                     <span className="text-ink-faint">
-                      {accessLabel(c.scopes)} · created {day(c.createdAt)} · {lastUsed(c.lastUsedAt)} · until {day(c.expiresAt)}
+                      {accessLabel(c.scopes, abilities)} · created {day(c.createdAt)} · {lastUsed(c.lastUsedAt)} · until {day(c.expiresAt)}
                     </span>
                     <span className="flex-1" />
                     <button type="button" className="text-ink-muted underline hover:text-ink"

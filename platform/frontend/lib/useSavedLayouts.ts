@@ -23,6 +23,14 @@ import { useAsk } from "@/components/AskDialog";
 import * as layoutStore from "./layouts";
 import type { Layout, WorkspaceState } from "./layouts";
 import { describeAction, type FailureCopy } from "./errorCopy";
+import { isStaleRevision } from "./api";
+
+/** What the person is told when a save met a newer copy saved elsewhere (review F1). */
+export const LAYOUT_CHANGED_ELSEWHERE: FailureCopy = {
+  headline: "This layout changed elsewhere; reloaded.",
+  detail: "Another tab or a connected application saved this layout after this page read it. "
+    + "The saved version is now on the chart; make your change again if you still want it.",
+};
 
 /** JSON.stringify with recursively sorted keys — server JSONB reorders keys. */
 function stableStringify(v: unknown): string {
@@ -119,7 +127,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
 
   const dirty = useMemo(() => {
     if (!currentLayout) return false;
-    const { id: _i, name: _n, updatedAt: _u, ...saved } = currentLayout;
+    const { id: _i, name: _n, updatedAt: _u, revision: _r, ...saved } = currentLayout;
     return stableStringify(saved) !== stableStringify(workspaceState);
   }, [currentLayout, workspaceState]);
 
@@ -128,6 +136,60 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       setLayouts(await layoutStore.listLayouts());
     } catch { /* backend offline — keep the current list */ }
   }, []);
+
+  /*
+   * MCP-03 recheck N1: saves from THIS tab go one at a time, each naming the
+   * revision the previous one returned (as `Watchlist.tsx` does). Without
+   * this, an autosave still in flight and a Ctrl+S (or two autosaves on a slow
+   * network) both sent the same held revision, the second was refused as
+   * "changed elsewhere", and the reload could drop the newest edit.
+   *
+   * `held` is the revision the page's workspace is known to match: set when a
+   * layout is put on the chart and by every save that lands. `generation`
+   * moves when a conflict reloads the saved copy, so a save queued before that
+   * (carrying the old workspace) is dropped instead of written over it.
+   */
+  const held = useRef(new Map<string, string>());
+  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  const generation = useRef(0);
+  const layoutsRef = useRef(layouts);
+  layoutsRef.current = layouts;
+  const holdRevision = useCallback((l: Layout) => {
+    if (l.revision) held.current.set(l.id, l.revision);
+  }, []);
+  /** Run `write` after every earlier save, with the revision it should name; `null` when superseded by a reload. */
+  const chained = useCallback(<T,>(id: string, write: (base: string | undefined) => Promise<T>): Promise<T | null> => {
+    const queuedAt = generation.current;
+    const run = saveChain.current.then(() => {
+      if (generation.current !== queuedAt) return null;
+      return write(held.current.get(id) ?? layoutsRef.current.find((l) => l.id === id)?.revision);
+    });
+    saveChain.current = run.catch(() => undefined);
+    return run;
+  }, []);
+
+  /** Keep the held revision current the moment a save lands, before the re-list. */
+  const adopt = useCallback((saved: Layout | null) => {
+    if (!saved) return;
+    holdRevision(saved);
+    setLayouts((prev) => prev.map((l) => (l.id === saved.id ? saved : l)));
+  }, [holdRevision]);
+
+  /*
+   * MCP-03 review F1: the save named a revision that is no longer current —
+   * another tab or a connected application saved this layout since. Re-read,
+   * put the saved version on the chart (so autosave cannot write the stale
+   * copy straight back over it), and say so plainly.
+   */
+  const reloadAfterConflict = useCallback(async (id: string) => {
+    let all: Layout[] | null = null;
+    try { all = await layoutStore.listLayouts(); } catch { /* offline: keep what is shown */ }
+    if (all) setLayouts(all);
+    const fresh = all?.find((l) => l.id === id);
+    generation.current += 1;
+    if (fresh) { holdRevision(fresh); applyLayout(fresh, "restore"); }
+    onError(LAYOUT_CHANGED_ELSEWHERE);
+  }, [applyLayout, onError, holdRevision]);
 
   // Mount: import any pre-database layouts, sync deployment layouts, list them,
   // and restore the one the user left open.
@@ -149,12 +211,13 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       const l = curId ? all.find((x) => x.id === curId) ?? null : null;
       if (l) {
         setCurrentLayoutId(l.id);
+        holdRevision(l);
         applyLayout(l, "restore");
         onRestored();
       }
     })();
     return () => { live = false; };
-  }, [skipRestore, applyLayout, onRestored]);
+  }, [skipRestore, applyLayout, onRestored, holdRevision]);
 
   // Autosave (debounced) when enabled and the workspace drifts from the layout.
   useEffect(() => {
@@ -164,20 +227,27 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       // Autosave is the one place a failure should not interrupt: the user did
       // not ask for this write and is mid-work. It is still SAID, in the
       // layout menu's own state, rather than discarded.
-      void layoutStore.saveLayout(currentLayoutId, workspaceState)
+      void chained(currentLayoutId, (base) => layoutStore.saveLayout(currentLayoutId, workspaceState, base))
+        .then(adopt)
         .then(refreshLayouts)
         .then(() => setAutosaveError(null))
-        .catch((e: Error) => setAutosaveError(e.message));
+        .catch((e: Error) => {
+          if (isStaleRevision(e)) { setAutosaveError(null); void reloadAfterConflict(currentLayoutId); return; }
+          setAutosaveError(e.message);
+        });
     }, 800);
     return () => { if (autosaveTimer.current) clearTimeout(autosaveTimer.current); };
-  }, [autosave, currentLayoutId, dirty, workspaceState, refreshLayouts]);
+  }, [autosave, currentLayoutId, dirty, workspaceState, refreshLayouts, chained, adopt, reloadAfterConflict]);
 
 
   // ⌘S / Ctrl+S saves the current layout, like TV.
   const saveNow = useCallback(async () => {
     try {
       if (currentLayoutId) {
-        await layoutStore.saveLayout(currentLayoutId, workspaceState);
+        const saved = await chained(currentLayoutId,
+          (base) => layoutStore.saveLayout(currentLayoutId, workspaceState, base));
+        if (!saved) return; // superseded: the saved copy was reloaded meanwhile, and the person told
+        adopt(saved);
         await refreshLayouts();
         setAutosaveError(null);
         onToast("Layout saved");
@@ -202,11 +272,13 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
         }
       }
     } catch (e) {
+      if (currentLayoutId && isStaleRevision(e)) { await reloadAfterConflict(currentLayoutId); return; }
       // Previously this reported "Layout saved" whether or not anything was
       // saved, which is the one thing a save confirmation must never do.
       onError(describeAction(e, "save the layout"));
     }
-  }, [currentLayoutId, workspaceState, defaultName, refreshLayouts, onToast, onError, ask]);
+  }, [currentLayoutId, workspaceState, defaultName, refreshLayouts, onToast, onError, ask, chained, adopt,
+    reloadAfterConflict]);
 
   const layoutHandlers = useMemo(() => ({
     onSelect: (id: string) => {
@@ -218,6 +290,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       // by it, so switching has to be the thing that writes it.
       setRecents(layoutStore.noteLayoutOpened(id));
       setCurrentLayoutId(id);
+      holdRevision(l);
       applyLayout(l, "open");
       onRestored();
     },
@@ -257,9 +330,12 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
         defaultValue: currentLayout?.name ?? "", confirmLabel: "Rename",
       }).then((name) => {
       if (name === null) return;
-      void layoutStore.renameLayout(currentLayoutId, name)
+      void chained(currentLayoutId, (base) => layoutStore.renameLayout(currentLayoutId, name, base))
+        .then(adopt)
         .then(refreshLayouts)
-        .catch((e: Error) => onError(describeAction(e, "rename the layout")));
+        .catch((e: Error) => isStaleRevision(e)
+          ? reloadAfterConflict(currentLayoutId)
+          : onError(describeAction(e, "rename the layout")));
       });
     },
     onDelete: (id: string) => {
@@ -282,7 +358,8 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       });
     },
   }), [layouts, applyLayout, onRestored, saveNow, autosave, defaultName,
-    workspaceState, currentLayout, currentLayoutId, refreshLayouts, onError, ask]);
+    workspaceState, currentLayout, currentLayoutId, refreshLayouts, onError, ask, chained, adopt, holdRevision,
+    reloadAfterConflict]);
   // ⌘S / Ctrl+S saves the current layout, like TV.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

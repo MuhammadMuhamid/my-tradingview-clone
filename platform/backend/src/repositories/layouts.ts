@@ -38,6 +38,8 @@ export interface LayoutRow {
   workspace: unknown;
   createdAt: string;
   updatedAt: string;
+  /** Counts every edit (migration 069). An AI connection names it to change the layout. */
+  revision: string;
 }
 
 interface DbLayout {
@@ -62,6 +64,7 @@ interface DbLayout {
   workspace: unknown;
   created_at: Date;
   updated_at: Date;
+  revision?: string | number;
 }
 
 function toRow(r: DbLayout): LayoutRow {
@@ -78,6 +81,7 @@ function toRow(r: DbLayout): LayoutRow {
     workspace: r.workspace ?? null,
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
+    revision: String(r.revision ?? "1"),
   };
 }
 
@@ -143,7 +147,8 @@ export async function upsertLayoutByName(
        -- Same reasoning as the line above: deployment sync does not own the
        -- workspace, so a NULL keeps what the user arranged.
        workspace = COALESCE($9::jsonb, chart_layouts.workspace),
-       updated_at = now()
+       updated_at = now(),
+       revision = chart_layouts.revision + 1
      RETURNING *`,
     [
       cleanName, state.symbol, state.timeframe, state.bars, state.strategyKey,
@@ -156,11 +161,18 @@ export async function upsertLayoutByName(
   return toRow(rows[0]!);
 }
 
+/**
+ * Change one of the account's layouts. With `baseRevision` the change applies
+ * only if the layout is still at that revision; otherwise the answer is
+ * `"stale"` (it exists at another revision) or null (no such layout here).
+ */
 export async function updateLayout(
   userId: string,
   id: string,
-  patch: Partial<LayoutState> & { name?: string }
-): Promise<LayoutRow | null> {
+  patch: Partial<LayoutState> & { name?: string },
+  opts: { baseRevision?: string; sql?: typeof query } = {},
+): Promise<LayoutRow | null | "stale"> {
+  const sql = opts.sql ?? query;
   const sets: string[] = [];
   const params: unknown[] = [id, userId];
   const push = (col: string, v: unknown) => {
@@ -176,14 +188,26 @@ export async function updateLayout(
   if (patch.properties !== undefined) push("properties", JSON.stringify(patch.properties));
   if (patch.movingAverages !== undefined) push("moving_averages", JSON.stringify(patch.movingAverages));
   if (patch.workspace !== undefined) push("workspace", JSON.stringify(patch.workspace));
-  if (sets.length === 0) return getLayout(userId, id);
+  const current = async () => (await sql<DbLayout>(
+    "SELECT * FROM chart_layouts WHERE id = $1 AND user_id = $2", [id, userId])).rows[0];
+  if (sets.length === 0) {
+    const row = await current();
+    if (!row) return null;
+    return opts.baseRevision !== undefined && String(row.revision) !== opts.baseRevision ? "stale" : toRow(row);
+  }
+  let guard = "";
+  if (opts.baseRevision !== undefined) {
+    params.push(opts.baseRevision);
+    guard = ` AND revision = $${params.length}::bigint`;
+  }
 
-  const { rows } = await query<DbLayout>(
-    `UPDATE chart_layouts SET ${sets.join(", ")}, updated_at = now()
-     WHERE id = $1 AND user_id = $2 RETURNING *`,
+  const { rows } = await sql<DbLayout>(
+    `UPDATE chart_layouts SET ${sets.join(", ")}, updated_at = now(), revision = revision + 1
+     WHERE id = $1 AND user_id = $2${guard} RETURNING *`,
     params
   );
-  return rows[0] ? toRow(rows[0]) : null;
+  if (rows[0]) return toRow(rows[0]);
+  return opts.baseRevision !== undefined && await current() ? "stale" : null;
 }
 
 export async function deleteLayout(userId: string, id: string): Promise<boolean> {

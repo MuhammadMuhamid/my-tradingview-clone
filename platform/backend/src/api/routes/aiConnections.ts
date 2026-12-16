@@ -15,6 +15,11 @@
  * the administrator with no credential at all, so there is nothing to ask for.
  *
  * The token is returned once, in the creation response, and never again.
+ *
+ * What a connection may do is fixed when it is created: a preset (`look`,
+ * `edit`) plus the extra abilities the person ticked (`extra`, MCP-03), each
+ * shown with plain words. Nothing here can widen an existing connection; to
+ * allow more, the person creates a new one (again confirmed).
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +30,7 @@ import * as users from "../../repositories/users";
 import { userIdOf } from "../../security/requestUser";
 import { Refusal, resolveStepUp } from "../../security/stepUp";
 import {
-  AI_ACCESS_PRESETS, AI_TOKEN_TTL_MS, MAX_ACTIVE_AI_TOKENS, hashAiToken, newAiToken,
+  AI_EXTRA_SCOPES, AI_TOKEN_TTL_MS, MAX_ACTIVE_AI_TOKENS, hashAiToken, isAiExtraScope, newAiToken, scopesFor,
 } from "../../security/aiTokens";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,6 +78,11 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
+  /** The abilities a person may tick, in the words the Profile page shows. Static; no account data. */
+  app.get("/api/auth/ai-connections/abilities", async () => ({
+    extra: Object.entries(AI_EXTRA_SCOPES).map(([scope, a]) => ({ scope, label: a.label, help: a.help, needs: a.needs })),
+  }));
+
   app.get("/api/auth/ai-connections", async (req) => ({
     connections: await aiTokens.listTokens(userIdOf(req)),
   }));
@@ -80,12 +90,17 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/auth/ai-connections", async (req, reply) => {
     const id = userIdOf(req);
     const body = (typeof req.body === "object" && req.body !== null ? req.body : {}) as
-      { name?: unknown; access?: unknown };
+      { name?: unknown; access?: unknown; extra?: unknown };
     const name = cleanName(body.name);
     if (!name) return reply.code(400).send({ code: "invalid_name", error: "Give the connection a name of up to 60 characters." });
     const access = body.access === undefined ? "look" : body.access;
     if (access !== "look" && access !== "edit") {
       return reply.code(400).send({ code: "invalid_access", error: "access must be look or edit." });
+    }
+    const extra = body.extra === undefined ? [] : body.extra;
+    if (!Array.isArray(extra) || extra.length > Object.keys(AI_EXTRA_SCOPES).length || !extra.every(isAiExtraScope)) {
+      return reply.code(400).send({ code: "invalid_access",
+        error: `extra must list abilities from: ${Object.keys(AI_EXTRA_SCOPES).join(", ")}.` });
     }
     const account = await users.getUser(id);
     if (!account) return reply.code(401).send({ error: "not authenticated" });
@@ -105,7 +120,7 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     }
     const token = newAiToken();
     const created = await aiTokens.createToken(id, {
-      name, tokenHash: hashAiToken(token), scopes: AI_ACCESS_PRESETS[access], ttlMs: AI_TOKEN_TTL_MS,
+      name, tokenHash: hashAiToken(token), scopes: scopesFor(access, extra), ttlMs: AI_TOKEN_TTL_MS,
       maxActive: MAX_ACTIVE_AI_TOKENS,
     });
     if (created === "full") return tooMany(reply);

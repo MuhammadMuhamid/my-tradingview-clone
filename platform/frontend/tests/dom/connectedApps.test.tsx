@@ -124,3 +124,45 @@ test("without the server's folder, the placeholder is explained before the first
   assert.ok(hint.compareDocumentPosition(claude) & Node.DOCUMENT_POSITION_FOLLOWING);
   assert.match(claude.textContent ?? "", /--prefix "\/path\/to\/Trading-Scene\/platform\/platform\/backend"/);
 });
+
+test("MCP-03: extra abilities are off unless ticked, explained in plain words, and named on the connection", async () => {
+  me();
+  const ABILITIES = [
+    { scope: "drawings:write", label: "Draw on my charts", help: "Add, change and delete drawings on your charts.", needs: [] },
+    { scope: "research:read", label: "See my research results", help: "Read your backtest and optimization results.", needs: [] },
+    { scope: "research:run", label: "Run research", help: "Start or cancel backtests and optimizations, with the website's limits.", needs: ["research:read"] },
+  ];
+  const made = { ...CONNECTION, scopes: [...CONNECTION.scopes, "research:read", "research:run"] };
+  let list: unknown[] = [];
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("GET /api/auth/ai-connections/abilities", () => ({ extra: ABILITIES }));
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: list }));
+  server.routes.set("POST /api/auth/ai-connections", (body) => {
+    sent = body as Record<string, unknown>;
+    list = [made];
+    return { connection: made, token: TOKEN, connect: { url: "http://127.0.0.1:4000", backendDir: null } };
+  });
+  await open();
+  const box = (name: RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+  for (const a of ABILITIES) assert.equal(box(new RegExp(a.label)).checked, false, `${a.label} starts off`);
+  assert.match(screen.getByTestId("ai-extra-abilities").textContent ?? "",
+    /None of these can place orders, run the Bot, start a live strategy or change administrator settings\./);
+  assert.match(screen.getByTestId("ai-extra-abilities").textContent ?? "", /To allow more later, create a new connection/);
+  fireEvent.click(box(/Run research/));
+  await settle();
+  assert.equal(box(/See my research results/).checked, true, "running research brings seeing its results");
+  assert.match(box(/See my research results/).closest("label")?.textContent ?? "", /Needed by “Run research”/);
+  fireEvent.click(box(/See my research results/));
+  await settle();
+  assert.equal(box(/Run research/).checked, false, "and unticking the need unticks what depends on it");
+  fireEvent.click(box(/Run research/));
+  await settle();
+  fireEvent.change(screen.getByLabelText("Your password, to confirm"), { target: { value: "pw" } });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Create connection/ }));
+  await settle(6);
+  assert.deepEqual(sent, { name: "Claude Code", access: "look", extra: ["research:read", "research:run"], credential: { password: "pw" } });
+  fireEvent.click(screen.getByRole("button", { name: "Done — I saved the key" }));
+  await settle(3);
+  assert.match(document.body.textContent ?? "", /Look only \+ See my research results, Run research · created/);
+});

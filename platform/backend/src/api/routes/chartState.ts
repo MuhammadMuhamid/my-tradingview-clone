@@ -51,6 +51,10 @@ export async function chartStateRoutes(app: FastifyInstance): Promise<void> {
   app.put("/api/chart-state/drawings/:symbol", async (req, reply) => {
     const { symbol } = req.params as { symbol: string };
     const b = req.body as { drawings?: unknown; baseVersion?: unknown };
+    // An AI connection (MCP-03) states the version it read, as for panes.
+    if (req.aiToken && (typeof b?.baseVersion !== "number" || !Number.isSafeInteger(b.baseVersion) || b.baseVersion < 0)) {
+      return reply.code(400).send({ error: "A drawings write needs an explicit non-negative integer baseVersion." });
+    }
     const drawings = listOr400(b?.drawings);
     if (!drawings) return reply.code(400).send({ error: "drawings must be a list" });
     if (drawings.length > chartState.MAX_ITEMS) {
@@ -59,9 +63,12 @@ export async function chartStateRoutes(app: FastifyInstance): Promise<void> {
       });
     }
     try {
-      const result = await chartState.putDrawings(
+      // Re-authorised at commit for an AI connection; a browser write is unchanged.
+      const written = await authorizeMutation(req, reply, (sql) => chartState.putDrawings(
         userIdOf(req),
-        symbol, drawings, baseVersionOf(b?.baseVersion));
+        symbol, drawings, baseVersionOf(b?.baseVersion), sql));
+      if ("denied" in written) return written.denied;
+      const result = written.value;
       if (chartState.isConflict(result)) return reply.code(409).send(result.current);
       return result;
     } catch (cause) {

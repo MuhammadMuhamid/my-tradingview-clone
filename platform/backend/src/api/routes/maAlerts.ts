@@ -36,6 +36,7 @@ import { alertEvaluation } from "../../alerts/evaluationGate";
 import { scannerRequest } from "../../scanner/client";
 import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../../market/model";
 import { userIdOf } from "../../security/requestUser";
+import { NEEDS_BASE_REVISION, authorizeMutation, baseRevisionOf } from "../../security/aiTokens";
 
 export const MAX_BULK_ALERTS = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -478,7 +479,14 @@ export function alertPatchHandler(deps: AlertPatchDeps = {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = req.params as { id: string };
     if (!UUID.test(id)) return reply.code(400).send(bad("id must be a UUID"));
-    const b = (req.body ?? {}) as Record<string, unknown>;
+    const b = { ...((req.body ?? {}) as Record<string, unknown>) };
+    // An AI connection (MCP-03) edits only at the revision it read.
+    let baseRevision: string | undefined;
+    if (req.aiToken) {
+      baseRevision = baseRevisionOf(b.baseRevision);
+      if (baseRevision === undefined) return reply.code(400).send(bad(NEEDS_BASE_REVISION));
+      delete b.baseRevision;
+    }
 
     const row = await deps.getAlert(id, userIdOf(req));
     if (!row) return reply.code(404).send(bad("alert not found"));
@@ -486,6 +494,22 @@ export function alertPatchHandler(deps: AlertPatchDeps = {
     const plan = await planAlertPatch(row, b, deps);
     if ("status" in plan) return reply.code(plan.status).send(plan.body);
     const { patch } = plan;
+
+    if (baseRevision !== undefined) {
+      const userId = userIdOf(req);
+      let result;
+      try {
+        result = await authorizeMutation(req, reply,
+          (sql) => maAlertRepo.updateAlertAtRevision(sql, id, patch, userId, baseRevision!));
+      } catch (error) {
+        if (error instanceof AlertConflictError) return reply.code(409).send(bad(error.message));
+        throw error;
+      }
+      if ("denied" in result) return result.denied;
+      if (result.value === "stale") return reply.code(409).send(bad("The alert changed since it was read."));
+      if (!result.value) return reply.code(404).send(bad("alert not found"));
+      return { ...result.value, warning: isIntrabar(result.value.frequency) ? INTRABAR_WARNING : null };
+    }
 
     let updated: MaAlertRow | null;
     try {
@@ -654,7 +678,7 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
     const note = readNote(b.note);
     if ("error" in note) return reply.code(400).send(note);
 
-    const row = await maAlertRepo.upsertAlert({
+    const input: maAlertRepo.MaAlertInput = {
       userId: userIdOf(req),
       symbol, timeframe, frequency, cooldownMin,
       canonicalInstrumentId: identity.canonicalInstrumentId,
@@ -667,7 +691,19 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
       patternSettings: b.patternSettings as Record<string, unknown> | undefined,
       enabled: b.enabled === undefined ? true : Boolean(b.enabled),
       note: note.value,
-    });
+    };
+    let row: MaAlertRow;
+    if (req.aiToken) {
+      // An AI connection (MCP-03) only creates: re-arming an identical alert
+      // would reset its history, so that is a 409. Re-authorised at commit.
+      const result = await authorizeMutation(req, reply,
+        (sql) => maAlertRepo.upsertAlert(input, { createOnly: true, sql }));
+      if ("denied" in result) return result.denied;
+      if (!result.value) return reply.code(409).send(bad("An alert on exactly this condition already exists."));
+      row = result.value;
+    } else {
+      row = await maAlertRepo.upsertAlert(input);
+    }
     return reply.code(201).send({
       ...row,
       // The UI must show this beside an intrabar alert; serving it with the row
@@ -683,6 +719,19 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete("/api/ma-alerts/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (req.aiToken) {
+      // An AI connection (MCP-03) deletes only the revision it read: ?baseRevision=N.
+      if (!UUID.test(id)) return reply.code(404).send(bad("alert not found"));
+      const baseRevision = baseRevisionOf((req.query as { baseRevision?: unknown } | undefined)?.baseRevision);
+      if (baseRevision === undefined) return reply.code(400).send(bad(NEEDS_BASE_REVISION));
+      const userId = userIdOf(req);
+      const result = await authorizeMutation(req, reply,
+        (sql) => maAlertRepo.deleteAlertAtRevision(sql, id, userId, baseRevision));
+      if ("denied" in result) return result.denied;
+      if (result.value === "stale") return reply.code(409).send(bad("The alert changed since it was read."));
+      if (!result.value) return reply.code(404).send(bad("alert not found"));
+      return reply.code(204).send();
+    }
     const ok = await maAlertRepo.deleteAlert(id, userIdOf(req));
     if (!ok) return reply.code(404).send(bad("alert not found"));
     return reply.code(204).send();

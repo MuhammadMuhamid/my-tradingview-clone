@@ -33,6 +33,7 @@ import { researchMarkets } from "../researchMarkets";
 import { SEARCH_WARMUP_MARGIN_FRACTION, searchWarmupFloors, type ResolvedSpotMarket } from "../../engine/marketSource";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../engine/holdout";
 import { userIdOf } from "../../security/requestUser";
+import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
 import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
@@ -432,27 +433,24 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       },
     });
 
-    // The parent and every child together: until COMMIT the worker cannot
-    // claim a child, and a reader cannot see a half-queued run.
-    const client = await pool.connect();
-    const runQuery: typeof query = (text, values) => client.query(text, values);
-    try {
-      await client.query("BEGIN");
+    /*
+     * The parent and every child together: until COMMIT the worker cannot
+     * claim a child, and a reader cannot see a half-queued run. Returns the
+     * parent, or the queue's state when there is no room (nothing written).
+     * MCP-03: an AI connection's request runs this inside `authorizeMutation`,
+     * so the same transaction also re-checks that the connection is still
+     * alive and allowed to start research at commit.
+     */
+    const queueRun = async (runQuery: typeof query): Promise<DbRun | { waiting: number; room: number }> => {
       // Review F2: a server-wide bound on queued search work. Serialised, so two
       // searches created at once cannot both slip under it.
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('optimizer_runs_queue'))");
-      const { rows: queue } = await client.query<{ waiting: number }>(
+      await runQuery("SELECT pg_advisory_xact_lock(hashtext('optimizer_runs_queue'))");
+      const { rows: queue } = await runQuery<{ waiting: number }>(
         `SELECT count(*)::int AS waiting FROM backtests
           WHERE optimization_run_id IS NOT NULL AND status IN ('queued', 'running')`);
       const waiting = queue[0]?.waiting ?? 0;
       const room = MAX_QUEUED_SEARCH_COMBINATIONS - waiting;
-      if (v.plan.total > room) {
-        await client.query("ROLLBACK");
-        return reply.code(429).send({ error: room <= 0
-          ? `The server is busy with other searches (${n(waiting)} settings waiting). Try again later.`
-          : `The server is busy with other searches (${n(waiting)} settings waiting). `
-            + `Test at most ${room} settings now, or try again later.` });
-      }
+      if (v.plan.total > room) return { waiting, room };
       const { rows: [parent] } = await runQuery<DbRun>(
         `INSERT INTO optimization_runs
            (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied, objective,
@@ -472,12 +470,42 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
           holdoutFraction: v.holdoutFraction, optimizationRunId: parent!.id, optimizationOrdinal: ordinal,
         }, runQuery);
       }
+      return parent!;
+    };
+    const busy = (q: { waiting: number; room: number }) => reply.code(429).send({ error: q.room <= 0
+      ? `The server is busy with other searches (${n(q.waiting)} settings waiting). Try again later.`
+      : `The server is busy with other searches (${n(q.waiting)} settings waiting). `
+        + `Test at most ${q.room} settings now, or try again later.` });
+    const created = (parent: DbRun) =>
+      reply.code(201).send({ run: runView(parent), progress: progressOf([], v.plan.total), inputs: manifest });
+    // The one-running-search-per-account index (migration 063).
+    const alreadyRunning = (error: unknown) => (error as { code?: string }).code === "23505";
+
+    if (req.aiToken) {
+      try {
+        const result = await authorizeMutation(req, reply, queueRun);
+        if ("denied" in result) return result.denied;
+        return "room" in result.value ? busy(result.value) : created(result.value);
+      } catch (error) {
+        if (alreadyRunning(error)) return reply.code(409).send({ error: ALREADY_RUNNING });
+        throw error;
+      }
+    }
+
+    const client = await pool.connect();
+    const runQuery: typeof query = (text, values) => client.query(text, values);
+    try {
+      await client.query("BEGIN");
+      const queued = await queueRun(runQuery);
+      if ("room" in queued) {
+        await client.query("ROLLBACK");
+        return busy(queued);
+      }
       await client.query("COMMIT");
-      return reply.code(201).send({ run: runView(parent!), progress: progressOf([], v.plan.total), inputs: manifest });
+      return created(queued);
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
-      // The one-running-search-per-account index (migration 063).
-      if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: ALREADY_RUNNING });
+      if (alreadyRunning(error)) return reply.code(409).send({ error: ALREADY_RUNNING });
       throw error;
     } finally {
       client.release();
@@ -561,9 +589,13 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send(NOT_FOUND);
     const own = ownedBy(req, 2);
-    const { rows: [found] } = await query<DbRun>(
+    // MCP-03: for an AI connection the decision to cancel commits only while
+    // the connection is alive and allowed; stopping the combinations follows it.
+    const marked = await authorizeMutation(req, reply, (sql) => sql<DbRun>(
       `UPDATE optimization_runs SET status = 'cancelled', finished_at = now()
-        WHERE id = $1 AND status = 'running' AND ${own.sql} RETURNING *`, [id, ...own.params]);
+        WHERE id = $1 AND status = 'running' AND ${own.sql} RETURNING *`, [id, ...own.params]));
+    if ("denied" in marked) return marked.denied;
+    const found = marked.value.rows[0];
     if (!found) {
       return (await findOwnedRun(req, id)) === null
         ? reply.code(404).send(NOT_FOUND)

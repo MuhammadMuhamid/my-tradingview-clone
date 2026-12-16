@@ -89,6 +89,7 @@ interface DbAlert {
   completed_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  revision?: string | number;
 }
 
 // pg returns numeric as string to preserve precision; these are display-scale
@@ -180,6 +181,7 @@ function toRow(r: DbAlert): MaAlertRow {
     completedAt: iso(r.completed_at),
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
+    revision: String(r.revision ?? "1"),
   };
 }
 
@@ -371,7 +373,17 @@ export function alertIdentityKey(
 
 export const CONFLICT_TARGETS_FOR_TEST: Readonly<Record<string, string>> = CONFLICT_TARGET;
 
-export async function upsertAlert(input: MaAlertInput): Promise<MaAlertRow> {
+/**
+ * Create an alert, or (the browser's contract) re-arm the identical one.
+ * `createOnly` (an AI connection, MCP-03) never touches an existing alert:
+ * the answer is null when an identical one already exists.
+ */
+export async function upsertAlert(input: MaAlertInput): Promise<MaAlertRow>;
+export async function upsertAlert(input: MaAlertInput, opts: { createOnly: true; sql?: typeof query }): Promise<MaAlertRow | null>;
+export async function upsertAlert(
+  input: MaAlertInput, opts: { createOnly?: boolean; sql?: typeof query } = {},
+): Promise<MaAlertRow | null> {
+  const sql = opts.sql ?? query;
   const kind = input.conditionKind ?? "ma";
   // Internal seed/import callers historically supplied only the runner symbol.
   // Derive its canonical envelope here too, so an upsert cannot erase identity
@@ -379,7 +391,7 @@ export async function upsertAlert(input: MaAlertInput): Promise<MaAlertRow> {
   const canonicalInstrumentId = input.canonicalInstrumentId ?? canonicalizeLegacySpotSymbol(input.symbol);
   const providerId = input.providerId ?? (canonicalInstrumentId?.startsWith("instrument:v1:BINANCE:spot:")
     ? "binance-spot" : null);
-  const { rows } = await query<DbAlert>(
+  const { rows } = await sql<DbAlert>(
     `INSERT INTO ma_alerts
        (symbol, timeframe, condition_kind, ma_type, ma_length, mode,
         ma2_type, ma2_length, target_price, price_direction,
@@ -407,7 +419,7 @@ export async function upsertAlert(input: MaAlertInput): Promise<MaAlertRow> {
              $30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,
              $43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61,$62,
              $63,$64,$65,$66,$67,$68,$69,$70,$71,$72,$73)
-     ON CONFLICT ${CONFLICT_TARGET[kind]} DO UPDATE SET
+     ON CONFLICT ${CONFLICT_TARGET[kind]} ${opts.createOnly ? "DO NOTHING" : `DO UPDATE SET
        near_min_pct        = EXCLUDED.near_min_pct,
        near_max_pct        = EXCLUDED.near_max_pct,
        enabled             = EXCLUDED.enabled,
@@ -465,7 +477,8 @@ export async function upsertAlert(input: MaAlertInput): Promise<MaAlertRow> {
        completed_at        = NULL,
        last_fired_at       = NULL,
        last_fired_bar_time = NULL,
-       updated_at          = now()
+       updated_at          = now(),
+       revision            = ma_alerts.revision + 1`}
      RETURNING *`,
     [
       input.symbol.toUpperCase(), input.timeframe, kind,
@@ -506,7 +519,7 @@ export async function upsertAlert(input: MaAlertInput): Promise<MaAlertRow> {
       input.lsLength ?? null, input.lsArea ?? null, input.lsSide ?? null,
     ]
   );
-  return toRow(rows[0]!);
+  return rows[0] ? toRow(rows[0]) : null;
 }
 
 export async function listAlerts(opts: {
@@ -689,7 +702,7 @@ export async function updateAlert(
   const sets = keys.map((k, i) => `${k} = $${i + 3}`);
   try {
     const { rows } = await query<DbAlert>(
-      `UPDATE ma_alerts SET ${sets.join(", ")}, updated_at = now()
+      `UPDATE ma_alerts SET ${sets.join(", ")}, updated_at = now(), revision = revision + 1
        WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2::uuid) RETURNING *`,
       [id, userId, ...keys.map((k) => cols[k])]
     );
@@ -700,6 +713,45 @@ export async function updateAlert(
     if ((error as { code?: string }).code === "23505") throw new AlertConflictError();
     throw error;
   }
+}
+
+/**
+ * An AI connection's edit (MCP-03): applies only if the account's alert is
+ * still at `baseRevision`. `"stale"` when it exists at another revision, null
+ * when this account has no such alert. Runs on the caller's transaction.
+ */
+export async function updateAlertAtRevision(
+  sql: typeof query, id: string, patch: MaAlertPatch, userId: string, baseRevision: string,
+): Promise<MaAlertRow | null | "stale"> {
+  const cols = patchColumns(patch);
+  if (patch.enabled === true) cols.completed_at = null;
+  if (patch.resetLastSide) cols.last_side = null;
+  const keys = Object.keys(cols);
+  const sets = keys.map((k, i) => `${k} = $${i + 4}`);
+  try {
+    const { rows } = await sql<DbAlert>(
+      `UPDATE ma_alerts SET ${[...sets, "updated_at = now()", "revision = revision + 1"].join(", ")}
+       WHERE id = $1 AND user_id = $2::uuid AND revision = $3::bigint RETURNING *`,
+      [id, userId, baseRevision, ...keys.map((k) => cols[k])]
+    );
+    if (rows[0]) return toRow(rows[0]);
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") throw new AlertConflictError();
+    throw error;
+  }
+  const { rows } = await sql("SELECT 1 FROM ma_alerts WHERE id = $1 AND user_id = $2", [id, userId]);
+  return rows[0] ? "stale" : null;
+}
+
+/** Delete at a revision (an AI connection, MCP-03): as `updateAlertAtRevision`. */
+export async function deleteAlertAtRevision(
+  sql: typeof query, id: string, userId: string, baseRevision: string,
+): Promise<boolean | "stale"> {
+  const { rowCount } = await sql(
+    "DELETE FROM ma_alerts WHERE id = $1 AND user_id = $2 AND revision = $3::bigint", [id, userId, baseRevision]);
+  if ((rowCount ?? 0) > 0) return true;
+  const { rows } = await sql("SELECT 1 FROM ma_alerts WHERE id = $1 AND user_id = $2", [id, userId]);
+  return rows[0] ? "stale" : false;
 }
 
 export async function deleteAlert(id: string, userId: string): Promise<boolean> {
@@ -746,7 +798,8 @@ export async function bulkActAlerts(
           `UPDATE ma_alerts
              SET enabled = $2,
                  completed_at = CASE WHEN $2 THEN NULL ELSE completed_at END,
-                 updated_at = now()
+                 updated_at = now(),
+                 revision = revision + 1
            WHERE id = ANY($1::uuid[]) AND user_id = $3`,
           [ids, action === "resume", userId]
         );

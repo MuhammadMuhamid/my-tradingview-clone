@@ -12,7 +12,7 @@
 
 export type ToolErrorCode =
   | "INVALID_INPUT" | "NOT_FOUND" | "PERMISSION_DENIED" | "UNSUPPORTED_CAPABILITY"
-  | "STALE_REVISION" | "SERVICE_UNAVAILABLE";
+  | "STALE_REVISION" | "SERVICE_UNAVAILABLE" | "CONFLICT" | "QUOTA_EXCEEDED";
 
 /** A failure the model can act on: a code, a plain message, what to do next. */
 export class ToolError extends Error {
@@ -27,7 +27,8 @@ export class ToolError extends Error {
 
 export interface ApiResponse<T> { status: number; body: T; headers: Headers }
 
-export type PlatformApi = <T = unknown>(method: "GET" | "POST" | "PUT", path: string,
+export type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type PlatformApi = <T = unknown>(method: ApiMethod, path: string,
   body?: unknown, options?: { allow?: number[] }) => Promise<ApiResponse<T>>;
 
 /** The Platform's own refusal text, short and from this codebase (never a stack). */
@@ -54,7 +55,7 @@ export function errorFor(status: number, body: unknown): ToolError {
   if (status === 409) return new ToolError("STALE_REVISION", "It changed since you read it.", "Read it again, then retry.");
   if (status === 422) return new ToolError("UNSUPPORTED_CAPABILITY", said || "Not supported for this market.");
   if (status === 400) return new ToolError("INVALID_INPUT", said || "The request was not valid.");
-  if (status === 429) return new ToolError("SERVICE_UNAVAILABLE", "Trading Scene is busy or rate-limited.", "Wait a little, then retry.");
+  if (status === 429) return new ToolError("QUOTA_EXCEEDED", said || "Trading Scene is busy or rate-limited.", "Wait a little, then retry.");
   return new ToolError("SERVICE_UNAVAILABLE", status >= 500 && said ? `Trading Scene could not do this: ${said}`
     : `Trading Scene answered ${status}.`, "Retry later. Nothing was fabricated.");
 }
@@ -69,7 +70,7 @@ const TIMEOUT_MS = 20_000;
 export function platformApi(baseUrl: string, token: string,
   fetchImpl: typeof fetch = fetch): PlatformApi {
   const base = baseUrl.replace(/\/+$/, "");
-  return async <T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, options: { allow?: number[] } = {}) => {
+  return async <T>(method: ApiMethod, path: string, body?: unknown, options: { allow?: number[] } = {}) => {
     let res: Response;
     try {
       res = await fetchImpl(`${base}${path}`, {
