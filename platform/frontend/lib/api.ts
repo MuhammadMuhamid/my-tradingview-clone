@@ -1842,6 +1842,11 @@ export interface MarketProviderHealth {
     unavailable?: { kind: string; reason: string };
   };
   access?: { mode?: string; reason?: string };
+  /**
+   * What the provider declares it can serve. A provider whose access needs
+   * credentials declares candles/catalog "supported" only once they are set up.
+   */
+  capabilities?: { catalog?: { support?: string }; candles?: { support?: string } };
 }
 
 export const api = {

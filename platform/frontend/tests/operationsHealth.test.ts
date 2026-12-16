@@ -290,6 +290,39 @@ test("JOURNEYS-C: with no feed rows, Market data reads the registry: working ven
   assert.equal(market.facts.some((f) => /Alpaca/.test(f) && /Answering/.test(f)), false, "a source needing credentials is never 'answering'");
 });
 
+test("UX-04: a source whose credentials are set up is never 'Needs your connection'; idle is said, health is not claimed", () => {
+  const value = status();
+  value.feeds.rows = [];
+  const configured = { mode: "authentication_required" };
+  const supported = { catalog: { support: "supported" }, candles: { support: "supported" } };
+  const missing = { catalog: { support: "unsupported" }, candles: { support: "unsupported" } };
+  const registry = [
+    provider("kraken-spot", "Kraken Spot", "healthy"),
+    // Keys set up and serving charts: answering.
+    provider("alpaca-us-equities", "Alpaca U.S. Equities", "healthy", { access: configured, capabilities: supported }),
+    // Keys set up, nobody asked yet: neither answering nor needing a connection.
+    provider("oanda-v20-fx-practice", "OANDA FX · practice", "unknown", { access: configured, capabilities: supported,
+      health: { state: "unknown", consecutiveFailures: 0, lastSuccessAt: null, lastFailureAt: null, stale: false } }),
+    // No credentials: still needs the person's connection.
+    provider("robinhood-crypto", "Robinhood Crypto", "unknown", { access: configured, capabilities: missing,
+      health: { state: "unknown", consecutiveFailures: 0, lastSuccessAt: null, lastFailureAt: null, stale: false } }),
+  ];
+  const market = item(buildOperationsOverview(value, scannerHealthy, { providers: { value: registry } }), "market-data");
+  assert.equal(market.status, "Healthy");
+  assert.ok(market.facts.includes("Answering: Kraken Spot, Alpaca U.S. Equities"), market.facts.join(" | "));
+  assert.ok(market.facts.includes("Set up, not asked yet: OANDA FX · practice"), market.facts.join(" | "));
+  assert.ok(market.facts.includes("Needs your connection: Robinhood Crypto"), market.facts.join(" | "));
+  assert.equal(market.facts.some((f) => /Needs your connection/.test(f) && /Alpaca|OANDA/.test(f)), false);
+
+  // Keys set up but the provider refuses them: a failure, named, not a connection request.
+  const refused = [registry[0]!, provider("oanda-v20-fx-practice", "OANDA FX · practice", "unavailable", {
+    access: configured, capabilities: supported,
+    health: { state: "unavailable", consecutiveFailures: 3, lastSuccessAt: null, lastFailureAt: T, stale: false } })];
+  const partial = item(buildOperationsOverview(value, scannerHealthy, { providers: { value: refused } }), "market-data");
+  assert.equal(partial.status, "Partial");
+  assert.ok(partial.facts.includes("OANDA FX · practice: no answer after 3 attempts"), partial.facts.join(" | "));
+});
+
 test("JOURNEYS-C: registry evidence never invents health", () => {
   const value = status();
   value.feeds.rows = [];

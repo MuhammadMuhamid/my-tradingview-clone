@@ -96,13 +96,27 @@ function nameList(names: readonly string[], max = 4): string {
  *
  * A source whose last answer is older than its freshness window is "stale" to
  * the registry. That is idleness (nobody asked), not a fault, so it counts as
- * answering here; only failures and refusals are problems. A source that needs
- * credentials is listed as such, never as working or failing.
+ * answering here; only failures and refusals are problems. A source whose
+ * credentials are not set up is listed as such, never as working or failing;
+ * one whose credentials are set up is judged by its answers like any other.
  */
+/**
+ * A source that needs credentials which are not set up. `access.mode` alone
+ * cannot tell: Alpaca and OANDA keep "authentication_required" once their
+ * keys are configured, and then declare candles and catalog supported. A
+ * registry without capabilities (an older server) keeps the old reading.
+ */
+export function needsYourConnection(p: MarketProviderHealth): boolean {
+  if (p.access?.mode !== "authentication_required") return false;
+  const caps = p.capabilities;
+  if (!caps) return true;
+  return caps.candles?.support !== "supported" && caps.catalog?.support !== "supported";
+}
+
 export function marketDataFromProviders(providers: readonly MarketProviderHealth[]): HealthItem {
   const source = "Market-data provider registry from /api/market/v1/providers";
-  const needsConnection = providers.filter((p) => p.access?.mode === "authentication_required");
-  const open = providers.filter((p) => p.access?.mode !== "authentication_required");
+  const needsConnection = providers.filter(needsYourConnection);
+  const open = providers.filter((p) => !needsYourConnection(p));
   const problem = (p: MarketProviderHealth): string | null => {
     const h = p.health;
     if (h.state === "unavailable") {
@@ -119,6 +133,11 @@ export function marketDataFromProviders(providers: readonly MarketProviderHealth
   if (answering.length > 0) facts.push(`Answering: ${nameList(answering.map((p) => p.label))}`);
   // One fact per failing source, so the reason stays beside its venue.
   for (const p of failing) facts.push(`${p.label}: ${problem(p)!.replace(/\.$/, "")}`);
+  // Credentials are set up but nothing has asked this source since the server
+  // started: said as such, neither "answering" nor "needs your connection".
+  const setUpIdle = open.filter((p) => p.access?.mode === "authentication_required"
+    && problem(p) === null && p.health.lastSuccessAt === null);
+  if (setUpIdle.length > 0) facts.push(`Set up, not asked yet: ${nameList(setUpIdle.map((p) => p.label))}`);
   if (needsConnection.length > 0) facts.push(`Needs your connection: ${nameList(needsConnection.map((p) => p.label))}`);
   const lastAnswer = Math.max(0, ...answering.map((p) => p.health.lastSuccessAt ?? 0));
   if (lastAnswer > 0) facts.push(`Last answer: ${formatTimestamp(lastAnswer)}`);
