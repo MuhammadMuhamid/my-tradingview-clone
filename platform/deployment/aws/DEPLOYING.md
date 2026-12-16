@@ -208,6 +208,22 @@ account) turn on read-only stock/ETF and FX charts with live updates. Unset,
 those markets show "Needs your connection". They never enable orders. Do not use
 keys from a funded or trading-enabled account.
 
+Alpaca needs a third value, `ALPACA_EQUITY_CLASSIFICATION_FILE`: all three are
+set together or none, and the backend refuses to start with only the keys. The
+file says which symbols are stocks and which are ETFs (Alpaca's asset list does
+not say reliably); symbols missing from it are not offered. Generate it on the
+host from the public Nasdaq Trader symbol directory and point the variable at
+the container path (the folder is mounted read-only by `compose.app.yml`):
+
+    sudo mkdir -p /opt/srtrend/market-data
+    sudo python3 platform/backend/scripts/generate-alpaca-classification.py \
+      /opt/srtrend/market-data/alpaca-equity-classification.json
+    # .env: ALPACA_EQUITY_CLASSIFICATION_FILE=/app/market-data/alpaca-equity-classification.json
+
+Re-run it now and then (new listings appear only after a refresh and a backend
+restart). The Basic (free) Alpaca data plan streams the IEX exchange only, and
+IEX history starts on 2020-07-27; the charts say "IEX exchange only".
+
 **Things that stay local.** The MCP connection for AI clients (Profile →
 Connected applications) runs on the user's own computer over stdio against the
 API; nothing extra is deployed. The Research "Find better settings" recipes
