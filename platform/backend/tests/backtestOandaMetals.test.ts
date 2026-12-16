@@ -116,10 +116,10 @@ test("gaps follow the FX rules on the metals week: one hour no-trade, two around
     "2026-01-12T00:00:00Z", "2026-01-15T00:00:00Z"),
   (e: Error) => e instanceof BacktestMarketError
       && /no bar from 2026-01-13T21:00 UTC to 2026-01-14T00:00 UTC, and the market was open then \(OANDA metals trade Sunday 18:00 to Friday 17:00/.test(e.message));
-  // A 22-hour Wednesday outage is not a holiday.
+  // A 22-hour Wednesday outage is not a holiday (RESBT-04: metals holidays are U.S. market holidays).
   await assert.rejects(feed(metals((t) => t >= Date.parse("2026-01-14T00:00:00Z") && t < Date.parse("2026-01-14T22:00:00Z")),
     "2026-01-12T00:00:00Z", "2026-01-17T00:00:00Z"),
-  (e: Error) => e instanceof BacktestMarketError && /taken as closed only on 25 December or 1 January/.test(e.message));
+  (e: Error) => e instanceof BacktestMarketError && /taken as closed only on a U\.S\. market holiday/.test(e.message));
   // Christmas: nothing from Wed 24 Dec 18:00 to Thu 25 Dec 18:00 NY — 23 open hours (6 + 17), over 25 December.
   const xmas = await feed(metals((t) => t >= Date.parse("2025-12-24T23:00:00Z") && t < Date.parse("2025-12-25T23:00:00Z")),
     "2025-12-22T00:00:00Z", "2025-12-27T00:00:00Z");

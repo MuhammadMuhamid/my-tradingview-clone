@@ -706,6 +706,80 @@ export function coversFxHoliday(fromMs: number, toMs: number): boolean {
   return toMs > fromMs && holiday(toMs - 1);
 }
 
+/**
+ * RESBT-04: U.S. market holidays on which OANDA's metals close early or all
+ * day, as OANDA's own bars show (C/EVIDENCE/resbt04, XAU_USD and XAG_USD,
+ * November 2024 to December 2026) and as CME Globex metals hours do. Closed
+ * all day: New Year's Day, Good Friday, Christmas Day. Early close (13:00 to
+ * 15:00 New York) and reopening at 18:00: MLK Day, Presidents' Day, Memorial
+ * Day, Juneteenth, Independence Day, Labor Day, Thanksgiving and the day
+ * after, Christmas Eve. A date on a weekend moves to the Friday before or the
+ * Monday after, except 1 January on a Saturday (no holiday then). New Year's
+ * Eve is not here: metals stop at the regular 17:00 then.
+ */
+export function usMetalsHolidays(year: number): ReadonlyMap<string, { name: string; closedAllDay: boolean }> {
+  let days = METALS_HOLIDAYS.get(year);
+  if (days) return days;
+  const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const nth = (month: number, weekday: number, n: number) =>
+    Date.UTC(year, month, 1 + ((weekday - new Date(Date.UTC(year, month, 1)).getUTCDay() + 7) % 7) + 7 * (n - 1));
+  const observed = (month: number, day: number) => {
+    const ms = Date.UTC(year, month, day); const weekday = new Date(ms).getUTCDay();
+    return weekday === 6 ? ms - DAY_MS : weekday === 0 ? ms + DAY_MS : ms;
+  };
+  // Easter Sunday (anonymous Gregorian computus); Good Friday is two days before.
+  const a = year % 19; const b = Math.floor(year / 100); const c = year % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const easter = Date.UTC(year, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+  const lastMonday = Date.UTC(year, 5, 0) - ((new Date(Date.UTC(year, 5, 0)).getUTCDay() + 6) % 7) * DAY_MS;
+  const thanksgiving = nth(10, 4, 4);
+  const early: [string, number][] = [["MLK Day", nth(0, 1, 3)], ["Presidents' Day", nth(1, 1, 3)],
+    ["Memorial Day", lastMonday], ["Juneteenth", observed(5, 19)], ["Independence Day", observed(6, 4)],
+    ["Labor Day", nth(8, 1, 1)], ["Thanksgiving", thanksgiving], ["the day after Thanksgiving", thanksgiving + DAY_MS],
+    ["Christmas Eve", Date.UTC(year, 11, 24)]];
+  const closed: [string, number][] = [["Good Friday", easter - 2 * DAY_MS], ["Christmas Day", observed(11, 25)],
+    ...(new Date(Date.UTC(year, 0, 1)).getUTCDay() === 6 ? [] : [["New Year's Day", observed(0, 1)] as [string, number]])];
+  const built = new Map<string, { name: string; closedAllDay: boolean }>();
+  for (const [name, ms] of early) built.set(ymd(ms), { name, closedAllDay: false });
+  for (const [name, ms] of closed) built.set(ymd(ms), { name, closedAllDay: true });
+  METALS_HOLIDAYS.set(year, built);
+  return built;
+}
+const METALS_HOLIDAYS = new Map<number, ReadonlyMap<string, { name: string; closedAllDay: boolean }>>();
+/** The earliest holiday early close seen in OANDA's metals bars: 13:00 New York (CME: 12:00 CT). */
+const METALS_EARLY_CLOSE_MIN = 13 * 60;
+const NY_DATE_TIME = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit",
+  day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/**
+ * RESBT-04: the U.S. holidays an OANDA metals hole is explained by, or null.
+ * A metals trading day runs from 18:00 New York the evening before to 17:00.
+ * Every open minute of the hole must fall in a holiday's trading day: on a
+ * day closed all day, anywhere in it; on an early-close day, from 13:00 that
+ * afternoon on. So a hole that starts before the early close or runs past the
+ * 18:00 reopen is not a holiday, and is refused like any other.
+ */
+export function metalsHolidayClosure(fromMs: number, toMs: number, open: OpenAt): string | null {
+  const names: string[] = [];
+  for (let t = fromMs; t < toMs; t += MIN_MS) {
+    if (!open(t)) continue;
+    const p = Object.fromEntries(NY_DATE_TIME.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    const minute = Number(p.hour) * 60 + Number(p.minute);
+    const date = `${p.year}-${p.month}-${p.day}`;
+    const tradingDate = minute >= 18 * 60
+      ? new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10) : date;
+    const holiday = usMetalsHolidays(Number(tradingDate.slice(0, 4))).get(tradingDate);
+    if (!holiday || (!holiday.closedAllDay && (tradingDate !== date || minute < METALS_EARLY_CLOSE_MIN))) return null;
+    const day = new Date(`${tradingDate}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long",
+      year: "numeric", timeZone: "UTC" });
+    const label = `${holiday.name} (${day})`;
+    if (!names.includes(label)) names.push(label);
+  }
+  return names.length > 0 ? names.join(" and ") : null;
+}
+
 /** How a series' holes are judged (see `assertNoSessionGaps`). */
 export interface SessionHoleRules {
   /** Whether the market was open at any instant of [fromMs, toMs). */
@@ -719,9 +793,17 @@ export interface SessionHoleRules {
    * is taken as a day OANDA did not trade. Any other long hole is refused.
    */
   fxOpen?: OpenAt;
+  /**
+   * OANDA metals only (RESBT-04): instead of the FX rule above, a long hole is
+   * a closure when U.S. market holidays explain it (`metalsHolidayClosure`).
+   */
+  metalsHolidays?: boolean;
   /** Overrides `shortHoleBars(sourceMs)`: OANDA daily bars take no missing bar as no trade (recheck). */
   shortHoleLimit?: number;
 }
+
+/** A hole taken as closed market time; `holiday` names the U.S. holidays for an OANDA metal (RESBT-04). */
+export interface SessionClosure { fromMs: number; toMs: number; openMs: number; holiday?: string }
 
 /**
  * Refuse a series with a bar missing while the market was open. Only the time
@@ -733,8 +815,8 @@ export interface SessionHoleRules {
  * pack time the market actually traded, so it is refused.
  */
 export function assertNoSessionGaps(candles: readonly Candle[], label: string, rules: SessionHoleRules, hours: string):
-  { closures: { fromMs: number; toMs: number; openMs: number }[]; noTradeBars: number } {
-  const closures: { fromMs: number; toMs: number; openMs: number }[] = [];
+  { closures: SessionClosure[]; noTradeBars: number } {
+  const closures: SessionClosure[] = [];
   const limit = rules.shortHoleLimit ?? shortHoleBars(rules.sourceMs);
   let noTradeBars = 0;
   for (let k = 1; k < candles.length; k++) {
@@ -743,7 +825,13 @@ export function assertNoSessionGaps(candles: readonly Candle[], label: string, r
     if (!(holeTo > holeFrom) || !rules.openBetween(holeFrom, holeTo)) continue;
     const missing = openSlots(holeFrom, holeTo, rules.sourceMs, rules.openBetween, limit + 1);
     if (missing <= limit) { noTradeBars += missing; continue; }
-    if (rules.fxOpen) {
+    if (rules.fxOpen && rules.metalsHolidays) {
+      const holiday = metalsHolidayClosure(holeFrom, holeTo, rules.fxOpen);
+      if (holiday) {
+        closures.push({ fromMs: holeFrom, toMs: holeTo, openMs: openMinutes(holeFrom, holeTo, rules.fxOpen) * MIN_MS, holiday });
+        continue;
+      }
+    } else if (rules.fxOpen) {
       const openMs = openMinutes(holeFrom, holeTo, rules.fxOpen) * MIN_MS;
       if (openMs >= FX_CLOSED_DAY_MS && coversFxHoliday(holeFrom, holeTo)) {
         closures.push({ fromMs: holeFrom, toMs: holeTo, openMs });
@@ -754,7 +842,9 @@ export function assertNoSessionGaps(candles: readonly Candle[], label: string, r
       + `to ${new Date(holeTo).toISOString().slice(0, 16)} UTC, and the market was open then (${hours}). `
       + (limit === 0 ? "At this timeframe no missing bar is taken as a stretch with no trade"
         : `A gap of up to ${limit} bar${limit === 1 ? "" : "s"} is taken as a stretch with no trade; this one is longer`)
-      + `${rules.fxOpen ? ", and a whole day without bars is taken as closed only on 25 December or 1 January" : ""}. `
+      + (rules.metalsHolidays ? ", and missing hours are taken as closed only on a U.S. market holiday, when OANDA metals "
+        + "close early or all day"
+        : rules.fxOpen ? ", and a whole day without bars is taken as closed only on 25 December or 1 January" : "") + ". "
       + "The engine does not fill missing bars. Choose another timeframe or date range.");
   }
   return { closures, noTradeBars };
@@ -912,6 +1002,7 @@ async function readSessionWindow(registry: ProviderRegistry, market: ResolvedSpo
     source, native, sourceMs: INTERVAL_MS[native], folded: !plan.native,
     // A whole OANDA trading day with no bar is never "no trade": it is a holiday by the rule above, or refused.
     rules: { openBetween: (a, b) => openDuring(a, b, open), sourceMs: INTERVAL_MS[native], fxOpen: open,
+      ...(market.session.mode === "oanda_metals_week" ? { metalsHolidays: true } : {}),
       ...(INTERVAL_MS[native] >= DAY_MS ? { shortHoleLimit: 0 } : {}) },
     hours: market.session.hours, provenance: { session: market.session.mode },
   };
@@ -1017,8 +1108,12 @@ async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotM
           + `each in a gap of at most ${limit} bar${limit === 1 ? "" : "s"}: taken as no trade (${market.providerLabel} `
           + "publishes a bar only when there is a trade or a tick) and left out, as a chart does. No bar was invented." } } : {}),
       ...(closures.length > 0 ? { closedDays: closures.map((c) => ({ fromMs: c.fromMs, toMs: c.toMs,
-        reason: `No ${window.native} bar for ${Math.round(c.openMs / 3_600_000)} hours of OANDA's trading week over `
-          + "25 December or 1 January: taken as a day OANDA did not trade (a holiday)." })) } : {}) },
+        reason: c.holiday
+          ? `No ${window.native} bar for ${Number((c.openMs / 3_600_000).toFixed(1))} hours of OANDA's metals week on `
+            + `${c.holiday}: OANDA metals close early or all day on U.S. market holidays, so these hours were taken `
+            + "as closed and the bars either side packed together. No bar was invented."
+          : `No ${window.native} bar for ${Math.round(c.openMs / 3_600_000)} hours of OANDA's trading week over `
+            + "25 December or 1 January: taken as a day OANDA did not trade (a holiday)." })) } : {}) },
   };
 }
 
