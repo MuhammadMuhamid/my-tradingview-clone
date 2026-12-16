@@ -20,6 +20,30 @@ import { PERIOD_ANCHORS, completedPeriods } from "@/lib/native/levels";
 import { adx, atr, linreg, sma } from "@/lib/ta/core";
 import * as cdl from "@/lib/ta/batches/ta09";
 
+/** WCAG relative luminance of a #rrggbb colour (alpha ignored). */
+function luminance(hex: string): number | null {
+  const m = /^#([0-9a-f]{6})/i.exec(hex.trim());
+  if (!m) return null;
+  const channel = (i: number) => {
+    const c = parseInt(m[1]!.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+}
+
+/**
+ * REVIEW-TA-09 L1: a pattern label's text colour, whichever of white or chart
+ * ink reads better on the label's fill (white on amber was 1.8:1). A colour
+ * this cannot parse keeps white.
+ */
+export function labelInk(fill: string): string {
+  const l = luminance(fill);
+  if (l === null) return "#ffffff";
+  const onWhite = 1.05 / (l + 0.05);
+  const onInk = (l + 0.05) / ((luminance("#131722") ?? 0) + 0.05);
+  return onInk > onWhite ? "#131722" : "#ffffff";
+}
+
 /** How a pattern's TA-Lib value is read: its sign, or always one way. */
 type Polarity = "signed" | "bull" | "bear" | "neutral";
 
@@ -161,12 +185,13 @@ function patternStudy(spec: PatternSpec): NativeStudyDef {
         const look = styles?.[plotId];
         if (look && !look.visible) continue;
         const c = candles[i]!;
+        const fill = look?.color ?? plotsFor(spec.polarity).find((p) => p.id === plotId)!.color;
         drawings.labels.push({
           x: Math.floor(c.openTime / 1000),
           y: bullish ? c.low : c.high,
           text: spec.code,
-          color: look?.color ?? plotsFor(spec.polarity).find((p) => p.id === plotId)!.color,
-          textColor: "#ffffff",
+          color: fill,
+          textColor: labelInk(fill),
           style: bullish ? "style_label_up" : "style_label_down",
           size: "small",
           yloc: bullish ? "belowbar" : "abovebar",
