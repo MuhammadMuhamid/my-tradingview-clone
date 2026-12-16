@@ -217,7 +217,7 @@ export function candleCompleteness(rows: readonly Candle[], startMs: number, end
   // missing. Said whenever a session market reports a gap, so it is not read as
   // an outage on its own.
   const holidayNote = sessions && sessions.kind !== "continuous" && missingBars > 0
-    ? HOLIDAY_LIMITATION : undefined;
+    ? (sessions.calendarId === "OANDA_METALS_WEEK" ? METALS_HOLIDAY_LIMITATION : HOLIDAY_LIMITATION) : undefined;
   const said = [limitation, holidayNote].filter(Boolean).join(" ");
   return { complete: missingBars === 0, missingBars, truncated,
     ...(said ? { limitation: said } : {}) };
@@ -225,8 +225,11 @@ export function candleCompleteness(rows: readonly Candle[], startMs: number, end
 
 /** Why a weekly-session market's missing-bar count may include a market holiday. */
 export const HOLIDAY_LIMITATION = "Counted against the weekly trading hours, which list no holidays: "
-  + "hours the provider did not trade (such as 25 December, 1 January, or a U.S. holiday's early close for metals) "
-  + "are counted as missing.";
+  + "a day the provider did not trade (such as 25 December or 1 January) is counted as missing.";
+/** The same for OANDA metals, which also stop early or close on U.S. market holidays (RESBT-04). */
+export const METALS_HOLIDAY_LIMITATION = "Counted against the weekly trading hours, which list no holidays: "
+  + "hours the provider did not trade (a U.S. holiday's early close or closed day, such as Good Friday or "
+  + "25 December) are counted as missing.";
 
 /**
  * `now` is injectable for the same reason every other clock-reading route

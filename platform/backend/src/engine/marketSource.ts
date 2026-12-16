@@ -713,7 +713,8 @@ export function coversFxHoliday(fromMs: number, toMs: number): boolean {
  * all day: New Year's Day, Good Friday, Christmas Day. Early close (13:00 to
  * 15:00 New York) and reopening at 18:00: MLK Day, Presidents' Day, Memorial
  * Day, Juneteenth, Independence Day, Labor Day, Thanksgiving and the day
- * after, Christmas Eve. A date on a weekend moves to the Friday before or the
+ * after, Christmas Eve. Juneteenth from 2022, its first year on the CME
+ * holiday calendar. A date on a weekend moves to the Friday before or the
  * Monday after, except 1 January on a Saturday (no holiday then). New Year's
  * Eve is not here: metals stop at the regular 17:00 then.
  */
@@ -736,7 +737,8 @@ export function usMetalsHolidays(year: number): ReadonlyMap<string, { name: stri
   const lastMonday = Date.UTC(year, 5, 0) - ((new Date(Date.UTC(year, 5, 0)).getUTCDay() + 6) % 7) * DAY_MS;
   const thanksgiving = nth(10, 4, 4);
   const early: [string, number][] = [["MLK Day", nth(0, 1, 3)], ["Presidents' Day", nth(1, 1, 3)],
-    ["Memorial Day", lastMonday], ["Juneteenth", observed(5, 19)], ["Independence Day", observed(6, 4)],
+    ["Memorial Day", lastMonday], ...(year >= 2022 ? [["Juneteenth", observed(5, 19)] as [string, number]] : []),
+    ["Independence Day", observed(6, 4)],
     ["Labor Day", nth(8, 1, 1)], ["Thanksgiving", thanksgiving], ["the day after Thanksgiving", thanksgiving + DAY_MS],
     ["Christmas Eve", Date.UTC(year, 11, 24)]];
   const closed: [string, number][] = [["Good Friday", easter - 2 * DAY_MS], ["Christmas Day", observed(11, 25)],
@@ -758,26 +760,50 @@ const NY_DATE_TIME = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_Y
  * A metals trading day runs from 18:00 New York the evening before to 17:00.
  * Every open minute of the hole must fall in a holiday's trading day: on a
  * day closed all day, anywhere in it; on an early-close day, from 13:00 that
- * afternoon on. So a hole that starts before the early close or runs past the
- * 18:00 reopen is not a holiday, and is refused like any other.
+ * afternoon on. The hole must also last to that day's 17:00 close (its last
+ * open minute is 16:59), and a hole that begins on a day closed all day must
+ * begin at the 18:00 reopen that starts it — so bars that stop mid-morning
+ * on Good Friday, or come back at 16:00 on an early-close day, are an outage,
+ * not a holiday, and are refused like any other hole (REVIEW-RESBT-04 F1).
  */
 export function metalsHolidayClosure(fromMs: number, toMs: number, open: OpenAt): string | null {
   const names: string[] = [];
+  // New York wall-clock offset per UTC hour: daylight-saving changes fall on
+  // whole hours, so one Intl call per hour instead of one per minute (F3).
+  const offsets = new Map<number, number>();
+  const wallClock = (t: number): Date => {
+    const hourMs = Math.floor(t / 3_600_000) * 3_600_000;
+    let offset = offsets.get(hourMs);
+    if (offset === undefined) {
+      const p = Object.fromEntries(NY_DATE_TIME.formatToParts(new Date(hourMs)).map((x) => [x.type, x.value]));
+      offset = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute)) - hourMs;
+      offsets.set(hourMs, offset);
+    }
+    return new Date(t + offset);
+  };
+  let first = true;
+  let lastMinute = -1;
+  let lastTradingDate = "";
   for (let t = fromMs; t < toMs; t += MIN_MS) {
     if (!open(t)) continue;
-    const p = Object.fromEntries(NY_DATE_TIME.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
-    const minute = Number(p.hour) * 60 + Number(p.minute);
-    const date = `${p.year}-${p.month}-${p.day}`;
+    const wall = wallClock(t);
+    const minute = wall.getUTCHours() * 60 + wall.getUTCMinutes();
+    const date = wall.toISOString().slice(0, 10);
     const tradingDate = minute >= 18 * 60
       ? new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10) : date;
     const holiday = usMetalsHolidays(Number(tradingDate.slice(0, 4))).get(tradingDate);
     if (!holiday || (!holiday.closedAllDay && (tradingDate !== date || minute < METALS_EARLY_CLOSE_MIN))) return null;
+    if (first && holiday.closedAllDay && minute !== 18 * 60) return null;
+    first = false;
+    lastMinute = minute;
+    if (tradingDate === lastTradingDate) continue;
+    lastTradingDate = tradingDate;
     const day = new Date(`${tradingDate}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long",
       year: "numeric", timeZone: "UTC" });
     const label = `${holiday.name} (${day})`;
     if (!names.includes(label)) names.push(label);
   }
-  return names.length > 0 ? names.join(" and ") : null;
+  return names.length > 0 && lastMinute === 16 * 60 + 59 ? names.join(" and ") : null;
 }
 
 /** How a series' holes are judged (see `assertNoSessionGaps`). */

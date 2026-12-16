@@ -17,7 +17,9 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { executeBacktest } from "../src/engine/backtester";
-import { BacktestMarketError, forgetRememberedReads, readSpotFeed, resolveSpotMarket, usMetalsHolidays } from "../src/engine/marketSource";
+import { BacktestMarketError, forgetRememberedReads, metalsHolidayClosure, readSpotFeed, resolveSpotMarket, usMetalsHolidays,
+  weeklySessionOpen } from "../src/engine/marketSource";
+import { OANDA_METALS_SESSIONS } from "../src/market/officialTraditionalAdapters";
 import { pineRoutesFor } from "../src/api/routes/pine";
 import { checkBacktestMarket } from "../src/api/backtestMarket";
 import { executePineCombination } from "../src/pine/searchCombination";
@@ -193,4 +195,75 @@ test("a Pine parameter search on gold 1h: the route's market check gives a spot 
   const chart = (out.provenance as any).dataSource.feeds[0];
   assert.deepEqual(chart.closedDays.map((d: any) => [iso(d.fromMs), iso(d.toMs)]), [["2026-05-25T19:00", "2026-05-25T22:00"]]);
   assert.equal((out.provenance as any).sessionMode, "oanda_metals_week");
+});
+
+// REVIEW-RESBT-04 F1/F2/F4: the rule itself, on the metals week's own open hours.
+const metalsOpen = weeklySessionOpen({ kind: "calendar", timezone: "America/New_York", calendarId: "OANDA_METALS_WEEK",
+  supports24x7: false, weeklySessions: OANDA_METALS_SESSIONS });
+/** New York wall clock → UTC ms. */
+function ny(date: string, hhmm: string): number {
+  for (const hoursBehind of [4, 5]) {
+    const ms = Date.parse(`${date}T${hhmm}:00Z`) + hoursBehind * H;
+    const back = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric",
+      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(ms)).replace(", ", "T");
+    if (back === `${date}T${hhmm}`) return ms;
+  }
+  throw new Error(`no such New York time ${date} ${hhmm}`);
+}
+const closure = (from: [string, string], to: [string, string]) => metalsHolidayClosure(ny(...from), ny(...to), metalsOpen);
+
+test("a hole inside a holiday that does not last to the 17:00 close is an outage, not a closure (F1)", () => {
+  assert.equal(closure(["2025-01-20", "13:00"], ["2025-01-20", "18:00"]), "MLK Day (20 January 2025)");
+  assert.equal(closure(["2025-01-20", "14:00"], ["2025-01-20", "16:00"]), null, "bars back at 16:00 on MLK Day");
+  assert.equal(closure(["2025-04-17", "17:00"], ["2025-04-20", "18:00"]), "Good Friday (18 April 2025)");
+  assert.equal(closure(["2025-04-17", "17:00"], ["2025-04-18", "10:00"]), null, "bars back Good Friday morning");
+  assert.equal(closure(["2025-04-18", "09:00"], ["2025-04-20", "18:00"]), null, "bars stop mid-morning on Good Friday");
+  assert.equal(closure(["2025-04-17", "15:00"], ["2025-04-20", "18:00"]), null, "starts before Thursday's close");
+});
+
+test("Juneteenth is a metals holiday from 2022 only (F2)", () => {
+  assert.equal(closure(["2021-06-18", "13:00"], ["2021-06-20", "18:00"]), null);
+  assert.equal(closure(["2020-06-19", "13:00"], ["2020-06-21", "18:00"]), null);
+  assert.equal(usMetalsHolidays(2021).has("2021-06-18"), false);
+  assert.equal(usMetalsHolidays(2022).get("2022-06-20")?.name, "Juneteenth");
+  assert.equal(closure(["2026-06-19", "13:00"], ["2026-06-21", "18:00"]), "Juneteenth (19 June 2026)");
+});
+
+test("the calendar 2020–2030: Good Friday by the computus and weekend shifts (F4)", () => {
+  const goodFriday: Record<number, string> = { 2020: "04-10", 2021: "04-02", 2022: "04-15", 2023: "04-07",
+    2024: "03-29", 2025: "04-18", 2026: "04-03", 2027: "03-26", 2028: "04-14", 2029: "03-30", 2030: "04-19" };
+  for (const [year, day] of Object.entries(goodFriday)) {
+    assert.deepEqual(usMetalsHolidays(Number(year)).get(`${year}-${day}`), { name: "Good Friday", closedAllDay: true }, year);
+  }
+  // Christmas on a Saturday is closed the Friday before; on a Sunday, the Monday after.
+  assert.equal(usMetalsHolidays(2021).get("2021-12-24")?.name, "Christmas Day");
+  assert.equal(usMetalsHolidays(2022).get("2022-12-26")?.name, "Christmas Day");
+  assert.equal(closure(["2022-12-25", "18:00"], ["2022-12-26", "18:00"]), "Christmas Day (26 December 2022)");
+  // 1 January on a Sunday moves to Monday; on a Saturday there is no holiday.
+  assert.equal(usMetalsHolidays(2023).get("2023-01-02")?.name, "New Year's Day");
+  assert.equal([...usMetalsHolidays(2022).values()].some((h) => h.name === "New Year's Day"), false);
+  // 4 July on a Saturday (2020) early-closes Friday 3 July; on a Sunday (2027), Monday 5 July.
+  assert.equal(usMetalsHolidays(2020).get("2020-07-03")?.name, "Independence Day");
+  assert.equal(usMetalsHolidays(2027).get("2027-07-05")?.name, "Independence Day");
+  // An ordinary 3 July (2025, a Thursday) is no holiday.
+  assert.equal(closure(["2025-07-03", "13:00"], ["2025-07-03", "18:00"]), null);
+  // Thanksgiving is the fourth Thursday, across the November DST change.
+  assert.equal(closure(["2026-11-26", "13:00"], ["2026-11-26", "18:00"]), "Thanksgiving (26 November 2026)");
+  assert.equal(closure(["2030-11-28", "13:00"], ["2030-11-28", "18:00"]), "Thanksgiving (28 November 2030)");
+});
+
+test("the catalog's missing-bar note names metals holidays only for metals (F5)", async () => {
+  const { candleCompleteness, HOLIDAY_LIMITATION, METALS_HOLIDAY_LIMITATION } = await import("../src/api/routes/marketCatalog");
+  const week = (calendarId: string) => ({ kind: "calendar" as const, timezone: "America/New_York", calendarId,
+    supports24x7: false as const, weeklySessions: OANDA_METALS_SESSIONS });
+  // A Monday with one 1h bar missing (Memorial Day 2026, 19:00Z).
+  const start = Date.parse("2026-05-25T17:00:00Z");
+  const rows = [17, 18, 20].map((h) => ({ openTime: Date.parse(`2026-05-25T${h}:00:00Z`) })) as never;
+  const end = Date.parse("2026-05-25T20:00:00Z");
+  assert.equal(candleCompleteness(rows, start, end, H, false, undefined, week("OANDA_METALS_WEEK"), LATE).limitation,
+    METALS_HOLIDAY_LIMITATION);
+  assert.equal(candleCompleteness(rows, start, end, H, false, undefined, week("OANDA_FX_WEEK"), LATE).limitation,
+    HOLIDAY_LIMITATION);
+  assert.match(HOLIDAY_LIMITATION, /25 December or 1 January/);
+  assert.doesNotMatch(HOLIDAY_LIMITATION, /metal/i);
 });
