@@ -378,6 +378,10 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
    * you about it, and neither does this.
    */
   const addFirstResult = useCallback((): void => {
+    // On the Patterns tab the reader is reaching for a pattern: a same-named
+    // native study (TA-09's TA-Lib candlestick studies, e.g. "Engulfing") must
+    // not take the Enter meant for the pattern switch.
+    if (kind === "pattern" && patternHits[0]) { switchPattern(patternHits[0], true); return; }
     const first = nativeList[0];
     if (first && props.nativeStudies) { addNative(first); return; }
     const script = scriptList[0];
@@ -385,7 +389,7 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     // Only ever ON: Enter adds, and a pattern already shown stays shown.
     const pattern = patternHits[0];
     if (pattern) switchPattern(pattern, true);
-  }, [nativeList, scriptList, patternHits, props.nativeStudies, addNative, addScript, switchPattern]);
+  }, [kind, nativeList, scriptList, patternHits, props.nativeStudies, addNative, addScript, switchPattern]);
 
   /** The `?` tooltip: what the row's second line used to say, on demand. */
   const nativeInfo = useCallback((def: NativeStudyDef): string => {

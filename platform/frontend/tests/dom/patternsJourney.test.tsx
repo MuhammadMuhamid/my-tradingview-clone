@@ -112,7 +112,9 @@ test("blocked palette command opens Patterns with its venue reason and does not 
   saveWorkspace(createWorkspace({ symbol: BYBIT, interval: "15m" }));
   server.setCandles(BYBIT, "15m", compactSeries(300));
   await mountChart();
-  await runPalette("hammer");
+  // "hammer" also finds TA-09's TA-Lib Hammer study (a native study, listed first):
+  // choose the pattern row itself, as with "Head and shoulders" above.
+  await runPalette("hammer", "Hammer - Bullish");
   assert.equal(dialog().getByRole("tab", { name: "Patterns" }).getAttribute("aria-selected"), "true");
   assert.match(dialog().getByRole("status").textContent!, /This chart is on Bybit/);
   assert.equal(checked("Hammer - Bullish"), "false");
