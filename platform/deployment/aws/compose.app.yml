@@ -64,6 +64,10 @@ services:
       # OANDA: practice-account token (indicative FX prices).
       ALPACA_PAPER_API_KEY: ${ALPACA_PAPER_API_KEY:-}
       ALPACA_PAPER_API_SECRET: ${ALPACA_PAPER_API_SECRET:-}
+      # Required together with the two Alpaca keys (the backend refuses to start
+      # otherwise): stock/ETF classification, e.g.
+      # /app/market-data/alpaca-equity-classification.json (see DEPLOYING.md).
+      ALPACA_EQUITY_CLASSIFICATION_FILE: ${ALPACA_EQUITY_CLASSIFICATION_FILE:-}
       OANDA_PRACTICE_TOKEN: ${OANDA_PRACTICE_TOKEN:-}
       OANDA_PRACTICE_ACCOUNT_ID: ${OANDA_PRACTICE_ACCOUNT_ID:-}
     expose:
@@ -71,6 +75,7 @@ services:
     volumes:
       - ./global-bundle.pem:/etc/ssl/certs/aws-rds-global-bundle.pem:ro
       - /opt/srtrend/optimizer-dashboard:/app/optimizer-dashboard:ro
+      - /opt/srtrend/market-data:/app/market-data:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 20s
