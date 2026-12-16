@@ -358,8 +358,9 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
           <div className="flex flex-col gap-2 px-3 py-3">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <label htmlFor="shariah-exchange" className="text-ink-muted">Exchange or market</label>
-              <span data-help="The market whose listings are researched, grouped by kind of instrument. Choosing one that is not available shows why. Choosing a market is not a methodology choice.">
-                <Select id="shariah-exchange" aria-label="Exchange or market" value={venue.id}
+              {/* UX-02: capped at the card's width — the longest option ("… — not available") made it 522px on a 390px phone. */}
+              <span className="min-w-0 max-w-full" data-help="The market whose listings are researched, grouped by kind of instrument. Choosing one that is not available shows why. Choosing a market is not a methodology choice.">
+                <Select id="shariah-exchange" aria-label="Exchange or market" className="max-w-full" value={venue.id}
                   onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); }}>
                   {venueGroups(venues).map(([group, list]) => (
                     <optgroup key={group} label={group}>

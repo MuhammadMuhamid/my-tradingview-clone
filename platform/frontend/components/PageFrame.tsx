@@ -137,7 +137,16 @@ export function PageFrame({ children }: { children: ReactNode }) {
           </button>
         )}
       </nav>
-      {main("min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface outline-none",
+      {/*
+        UX-02: `relative` makes the panel the containing block of every
+        absolutely-positioned element on the page that has no positioned
+        ancestor — chiefly `sr-only` labels in wide tables. Without it they
+        resolved against the viewport, escaped this panel's overflow clip, and
+        the admin /research runs table (sr-only "Actions" at x≈1090) made the
+        whole document scroll sideways on a 390px phone. Popovers are `fixed`
+        and unaffected.
+      */}
+      {main("relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-surface outline-none",
         <SessionCheckNotice path={path} />)}
     </div>
   );
