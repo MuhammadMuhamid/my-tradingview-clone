@@ -1,0 +1,12 @@
+//@version=5
+strategy("ATR risk sizing", overlay = true, initial_capital = 25000, commission_type = strategy.commission.cash_per_contract, commission_value = 3)
+riskPerTrade = input.float(250, "Risk per trade ($)")
+atr = ta.atr(14)
+ema50 = ta.ema(close, 50)
+if close > ema50 and close[1] <= ema50[1] and strategy.position_size == 0
+    stopDist = atr * 2
+    qty = riskPerTrade / stopDist
+    strategy.entry("ATR Long", strategy.long, qty = qty)
+    strategy.exit("ATR Exit", "ATR Long", stop = close - stopDist, limit = close + stopDist * 3)
+plot(atr, "atr")
+plot(ema50, "ema50")

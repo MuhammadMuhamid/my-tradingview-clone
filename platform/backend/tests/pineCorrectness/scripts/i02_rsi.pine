@@ -1,0 +1,9 @@
+//@version=5
+indicator("RSI")
+len = input.int(14, "RSI Length", minval = 1)
+src = input.source(close, "Source")
+r = ta.rsi(src, len)
+plot(r, "rsi")
+plot(ta.sma(r, 14), "rsi_ma")
+hline(70)
+hline(30)

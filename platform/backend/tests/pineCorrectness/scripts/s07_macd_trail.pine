@@ -1,0 +1,11 @@
+//@version=5
+strategy("MACD with trailing stop", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 100, commission_type = strategy.commission.percent, commission_value = 0.05)
+[macdLine, signalLine, _] = ta.macd(close, 12, 26, 9)
+trailPoints = input.int(80000, "Trail activation (ticks)")
+trailOffset = input.int(40000, "Trail offset (ticks)")
+if ta.crossover(macdLine, signalLine) and macdLine < 0
+    strategy.entry("MACD Long", strategy.long)
+strategy.exit("Trail", "MACD Long", trail_points = trailPoints, trail_offset = trailOffset, loss = 150000)
+if ta.crossunder(macdLine, signalLine) and macdLine > 0
+    strategy.close("MACD Long")
+plot(macdLine, "macd")

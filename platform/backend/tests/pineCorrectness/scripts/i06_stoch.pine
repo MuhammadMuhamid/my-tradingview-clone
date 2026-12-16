@@ -1,0 +1,9 @@
+//@version=5
+indicator("Stochastic")
+periodK = input.int(14, "%K Length", minval = 1)
+smoothK = input.int(1, "%K Smoothing", minval = 1)
+periodD = input.int(3, "%D Smoothing", minval = 1)
+k = ta.sma(ta.stoch(close, high, low, periodK), smoothK)
+d = ta.sma(k, periodD)
+plot(k, "k")
+plot(d, "d")

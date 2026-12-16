@@ -1,0 +1,8 @@
+//@version=5
+indicator("DMI")
+len = input.int(14, "DI Length")
+lensig = input.int(14, "ADX Smoothing")
+[diplus, diminus, adx] = ta.dmi(len, lensig)
+plot(diplus, "plus")
+plot(diminus, "minus")
+plot(adx, "adx")

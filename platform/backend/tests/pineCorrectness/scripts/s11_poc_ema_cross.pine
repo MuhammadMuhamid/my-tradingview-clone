@@ -1,0 +1,9 @@
+//@version=5
+strategy("EMA cross on close", overlay = true, process_orders_on_close = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)
+fastEMA = ta.ema(close, 9)
+slowEMA = ta.ema(close, 21)
+if ta.crossover(fastEMA, slowEMA)
+    strategy.entry("Long", strategy.long)
+if ta.crossunder(fastEMA, slowEMA)
+    strategy.close("Long")
+plot(strategy.position_size, "pos")

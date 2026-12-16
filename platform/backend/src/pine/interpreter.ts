@@ -21,7 +21,8 @@
  * so a chart never invents a plausible but semantically wrong substitute.
  */
 import * as ta from "../engine/ta";
-import { Broker } from "../engine/broker";
+import { Broker, type BrokerOptions } from "../engine/broker";
+import { PineStrategy, type PineClosedTrade, type StrategySettings, type QtyType, type CommissionType, type OcaType } from "./strategy";
 import { pineTfToInterval, type Bars } from "../engine/mtf";
 import { resolutionMs, type Resolution } from "../data/resolution";
 import type { EquityPoint } from "../types/backtest";
@@ -31,12 +32,12 @@ import {
   AllTimeExtreme, Atr, BarsSince, Cum, Dmi, Ema, Keltner, RecursiveMa, Rsi, Sar, Supertrend,
   TrueRange, Tsi, ValueWhen, rmaState,
 } from "./streamTa";
-import { callArray, callMatrix } from "./collections";
+import { callArray, callMap, callMatrix } from "./collections";
 import { isTaVariable, taVariableSeries, type TaVariable } from "./taVariables";
 import { FormatError, formatDecimal, formatMintick, formatVolume, messageFormat, tickDecimals, type FormatArg } from "./format";
 import { formatTime, localTime, parseDateString, resolveZone, zonedToUtc } from "./timeFns";
 import { DrawingRegistry, callDrawing, paramNamesFor as drawingParamNames, type DrawnOutput } from "./drawings";
-import { PineArray, PineDrawing, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
+import { PineArray, PineDrawing, PineMap, PineMatrix, PineObject, isRef, type PineValue as Value } from "./values";
 
 export type PineValue = Value;
 export { PineArray, PineMatrix, PineObject } from "./values";
@@ -171,6 +172,12 @@ export interface PineMeta {
    * deterministic and never fetches data.
    */
   securityTimeframes: string[];
+  /**
+   * strategy() properties the script declares (initial_capital,
+   * default_qty_type, commission_*, pyramiding, …), as TradingView's
+   * Properties tab would show them. Absent for indicators.
+   */
+  strategy?: Partial<StrategySettings>;
 }
 
 /**
@@ -208,10 +215,32 @@ const NAMED_COLORS: Record<string, string> = {
   fuchsia: "#e040fb",
 };
 
+/**
+ * A history read found that a value this series once held was already
+ * discarded (its buffer grew too late — e.g. `src[i]` with `i` rising with
+ * `bar_index`). TradingView sizes the buffer and re-executes the script in
+ * that case (max_bars_back); `run()` does the same, so the read never silently
+ * answers na for a bar that exists.
+ */
+class HistoryLost extends Error {
+  constructor(readonly scope: string, readonly ordinal: number, readonly need: number) {
+    super("history buffer too small");
+  }
+}
+
 /** Circular history buffer for one expression node or variable. */
 class Series {
   private buf: PineValue[] = [];
-  private cap = 2;
+  private cap: number;
+  /** Identity for re-execution hints: which interpreter pass, nth series created. */
+  private readonly scope: string;
+  private readonly ordinal: number;
+
+  constructor(cap = 2, scope = "", ordinal = -1) {
+    this.cap = cap;
+    this.scope = scope;
+    this.ordinal = ordinal;
+  }
   private head = 0;     // next write slot
   private count = 0;
   /** Bar index of the last committed value; -1 before the first. */
@@ -263,7 +292,11 @@ class Series {
     const len = this.buf.length;
     if (offset < 0 || len === 0) return NaN;
     const stored = Math.min(this.count, len);
-    if (offset >= stored) return NaN;
+    if (offset >= stored) {
+      // The bar existed but its value was overwritten before the buffer grew.
+      if (offset < this.count && this.ordinal >= 0) throw new HistoryLost(this.scope, this.ordinal, offset + 1);
+      return NaN;
+    }
     const idx = (((this.head - 1 - offset) % len) + len) % len;
     const v = this.buf[idx];
     return v === undefined ? NaN : v;
@@ -318,8 +351,16 @@ export interface RunOptions {
   endIdx: number;
   /** user overrides for input.* defaults, keyed by PineInputDef.key */
   params?: Record<string, number | string | boolean>;
-  /** strategy execution; omit for indicator-only evaluation */
+  /**
+   * Strategy execution; omit for indicator-only evaluation. Its options are the
+   * platform's defaults for properties the script's strategy() declaration does
+   * not set; the Pine order emulator (./strategy.ts) runs the orders, and its
+   * results are mirrored into this broker after the run (and returned in
+   * RunOutput.strategy).
+   */
   broker?: Broker;
+  /** Properties the user set explicitly; these win over the script's declaration. */
+  strategyOverrides?: Partial<StrategySettings>;
   /**
    * Wall-clock budget for this run, ms. Defaults to LIMITS.timeMs, which is
    * sized for the live alert runner — an interactive chart request can afford
@@ -365,6 +406,15 @@ export interface RunOutput {
   times: number[];
   /** close-marked equity, only when a broker was supplied */
   equityCurve: EquityPoint[];
+  /** Strategy results, only when a broker was supplied. */
+  strategy?: {
+    settings: StrategySettings;
+    closed: PineClosedTrade[];
+    commissionPaid: number;
+    netProfit: number;
+    positionSize: number;
+    avgPrice: number;
+  };
 }
 
 export class PineInterpreter {
@@ -375,7 +425,7 @@ export class PineInterpreter {
   /** user `type` declarations, by name */
   private types = new Map<string, TypeField[]>();
   /** `method` declarations, by method name */
-  private methods = new Map<string, Extract<Stmt, { k: "func" }>>();
+  private methods = new Map<string, Extract<Stmt, { k: "func" }>[]>();
   private callState = new Map<string, unknown>();
   /** Per-bar committed state of call sites evaluated inside loops (see stateFor). */
   private stateSnaps = new Map<string, { bar: number; state: unknown }>();
@@ -424,6 +474,14 @@ export class PineInterpreter {
   /** Timeframes seen during declaration. */
   private needTf = new Set<string>();
   private broker: Broker | undefined;
+  /** Pine order emulator for a strategy run (see ./strategy.ts). */
+  private strat: PineStrategy | undefined;
+  private stratOverrides: Partial<StrategySettings> = {};
+  private stratDeclared = false;
+  /** Orders of a strategy evaluated with no broker land here and are never filled. */
+  private inertStrat: PineStrategy | undefined;
+  /** Running max drawdown of close-marked equity (strategy.max_drawdown). */
+  private maxDrawdown = 0;
   /** Line of the statement being executed, for internal-error diagnostics. */
   private curLine = 1;
   /** strategy.risk.allow_entry_in */
@@ -499,7 +557,7 @@ export class PineInterpreter {
     this.program = parse(source);
     for (const st of this.program) {
       if (st.k === "func") {
-        if (st.isMethod) this.methods.set(st.name, st);
+        if (st.isMethod) this.methods.set(st.name, [...(this.methods.get(st.name) ?? []), st]);
         else this.funcs.set(st.name, st);
       }
       if (st.k === "typedef") this.types.set(st.name, st.fields);
@@ -599,8 +657,42 @@ export class PineInterpreter {
   }
 
   run(opts: RunOptions): RunOutput {
+    /*
+     * TradingView's max_bars_back: when a history read reaches a bar whose
+     * value the buffer already dropped, size that buffer and execute the
+     * script again from the first bar, within the same time budget. Buffers
+     * grow geometrically, so a reference that deepens every bar costs a
+     * handful of re-executions, not one per bar.
+     */
+    const hints = new Map<string, Map<number, number>>();
+    let deadline: number | undefined;
+    for (let attempt = 0; ; attempt++) {
+      const interp = attempt === 0 ? this : new PineInterpreter(this.source);
+      interp.historyHints = hints;
+      try {
+        return interp.runOnce(opts, deadline);
+      } catch (err) {
+        if (!(err instanceof HistoryLost)) throw err;
+        deadline ??= interp.deadline;
+        const scope = hints.get(err.scope) ?? new Map<number, number>();
+        hints.set(err.scope, scope);
+        const prev = scope.get(err.ordinal) ?? 2;
+        const next = Math.min(LIMITS.historyOffset + 1, Math.max(err.need, prev * 4, 64));
+        if (attempt >= 12 || next <= prev) {
+          throw new PineRuntimeError(
+            `a history reference needed ${err.need.toLocaleString()} bars of a series after they were discarded; ` +
+            "reference that depth from the first bars (e.g. read x[n] with its largest n early) or use max_bars_back", interp.curLine);
+        }
+        scope.set(err.ordinal, next);
+      }
+    }
+  }
+
+  private runOnce(opts: RunOptions, sharedDeadline?: number): RunOutput {
     this.bars = opts.bars;
     this.broker = opts.broker;
+    this.stratOverrides = opts.strategyOverrides ?? {};
+    this.strat = opts.broker ? new PineStrategy({ ...settingsFromBroker(opts.broker.opts), ...this.stratOverrides }) : undefined;
     this.tickSize = opts.tickSize !== undefined && opts.tickSize > 0 && Number.isFinite(opts.tickSize)
       ? opts.tickSize : NaN;
     if (opts.timezone) this.exchangeTz = opts.timezone;
@@ -609,12 +701,12 @@ export class PineInterpreter {
     const { startIdx, endIdx } = opts;
 
     const equityCurve: EquityPoint[] = [];
-    let peak = this.broker?.opts.initialCapital ?? 0;
+    let peak = NaN;
     const budget = Math.min(
       Math.max(opts.timeBudgetMs ?? LIMITS.timeMs, 1_000),
       LIMITS.maxTimeMs
     );
-    this.deadline = Date.now() + budget;
+    this.deadline = sharedDeadline ?? Date.now() + budget;
     this.budgetMs = budget;
     this.loopBudget = LIMITS.loopIterations;
 
@@ -628,17 +720,19 @@ export class PineInterpreter {
       this.inRange = i >= startIdx;
       if (this.inRange) {
         this.times.push(this.bars.time[i]! / 1000);
-        this.broker?.processOpen(this.bars, i);
-        this.broker?.processIntrabar(this.bars, i, { tp: {}, sl: "SL" });
+        this.strat?.onBarOpen(this.bars, i);
       }
+      this.strat?.beginBar(this.bars, i);
       this.execBar();
-      if (this.inRange && this.broker) {
-        this.broker.processClose(this.bars, i);
+      if (this.inRange && this.strat) {
+        this.strat.onBarClose(this.bars, i);
         // Same convention as the built-in strategies: close-marked equity,
         // drawdown measured against the running peak using the bar's low.
-        const equity = this.broker.equityAt(this.bars.close[i]!);
-        const lowEquity = this.broker.equityAt(this.bars.low[i]!);
+        const equity = this.strat.equityAt(this.bars.close[i]!);
+        const lowEquity = this.strat.equityAt(this.bars.low[i]!);
+        if (Number.isNaN(peak)) peak = this.strat.settings.initialCapital;
         if (equity > peak) peak = equity;
+        this.maxDrawdown = Math.max(this.maxDrawdown, peak - equity);
         equityCurve.push({
           t: this.bars.time[i]!,
           equity,
@@ -647,13 +741,31 @@ export class PineInterpreter {
       }
     }
 
-    // Cumulative profit per closed leg (the trade-list column).
-    if (this.broker) {
+    let strategy: RunOutput["strategy"];
+    if (this.strat && this.broker) {
+      const st = this.strat;
+      // Cumulative profit per closed leg (the trade-list column).
       let cum = 0;
-      for (const trade of this.broker.closed) {
+      for (const trade of st.closed) {
         cum += trade.pnl ?? 0;
         trade.cumProfit = cum;
       }
+      if (st.reducedEntries > 0) {
+        this.compatibilityWarning(0, `${st.reducedEntries} entr${st.reducedEntries === 1 ? "y was" : "ies were"} reduced to the cash available (spot account, no margin)`);
+      }
+      if (st.skippedEntries > 0) {
+        this.compatibilityWarning(0, `${st.skippedEntries} entr${st.skippedEntries === 1 ? "y was" : "ies were"} skipped: the order cost more than the cash available (spot account, no margin)`);
+      }
+      // Callers that hold the broker read results from it.
+      this.broker.closed.splice(0, this.broker.closed.length, ...st.closed);
+      this.broker.commissionPaid = st.commissionPaid;
+      this.broker.realizedNet = st.netProfit;
+      this.broker.positionQty = st.positionSize;
+      this.broker.avgPrice = st.avgPrice;
+      strategy = {
+        settings: st.settings, closed: st.closed, commissionPaid: st.commissionPaid,
+        netProfit: st.netProfit, positionSize: st.positionSize, avgPrice: st.avgPrice,
+      };
     }
 
     return {
@@ -683,6 +795,7 @@ export class PineInterpreter {
       }),
       times: this.times,
       equityCurve,
+      ...(strategy ? { strategy } : {}),
     };
   }
 
@@ -720,7 +833,7 @@ export class PineInterpreter {
    * "undefined is not a function" or a stack trace.
    */
   private asScriptError(err: unknown): unknown {
-    if (err instanceof PineRuntimeError || err instanceof PineSyntaxError) return err;
+    if (err instanceof PineRuntimeError || err instanceof PineSyntaxError || err instanceof HistoryLost) return err;
     if (err instanceof RangeError && /call stack/i.test(err.message)) return err;
     const line = this.curLine;
     if (err instanceof BreakSignal || err instanceof ContinueSignal) {
@@ -839,12 +952,16 @@ export class PineInterpreter {
         const coll = this.evalExpr(st.iter);
         // Iterating na is a no-op, matching Pine, rather than an error.
         if (coll === null) return NaN;
+        const isMap = coll instanceof PineMap;
         const items = coll instanceof PineArray ? coll.items
           : coll instanceof PineMatrix ? coll.rows.map((r) => new PineArray(coll.type, r))
-            : null;
+            : coll instanceof PineMap ? [...coll.entries.values()]
+              : null;
         if (items === null) {
-          throw new PineRuntimeError("for-in expects an array or matrix", st.line);
+          throw new PineRuntimeError("for-in expects an array, matrix or map", st.line);
         }
+        // `for [key, value] in myMap` binds the key where an array binds its index.
+        const keys = isMap ? [...(coll as PineMap).entries.keys()] : null;
         // Pine iterates a snapshot, so mutating the array inside the body
         // cannot make the loop run forever.
         const snapshot = items.slice();
@@ -854,7 +971,7 @@ export class PineInterpreter {
           for (let k = 0; k < snapshot.length; k++) {
             if ((k & 1023) === 0) this.checkDeadline(st.line);
             if (st.names.length > 1) {
-              this.declare(st.names[0]!, k, "none", st.line);
+              this.declare(st.names[0]!, keys ? keys[k]! : k, "none", st.line);
               this.declare(st.names[1]!, snapshot[k]!, "none", st.line);
             } else {
               this.declare(st.names[0]!, snapshot[k]!, "none", st.line);
@@ -954,7 +1071,7 @@ export class PineInterpreter {
       }
       return;
     }
-    const slot: VarSlot = { series: new Series(), declaredBar: this.i };
+    const slot: VarSlot = { series: this.newSeries(), declaredBar: this.i };
     slot.series.push(value);
     scope.set(name, slot);
   }
@@ -1022,12 +1139,20 @@ export class PineInterpreter {
       sub.exchangeTz = this.exchangeTz;
       sub.captureTf = tf;
       sub.captureInto = new Map();
+      sub.historyHints = this.historyHints;
       // The capture pass shares this run's budget: it is part of the same
       // request, and must not be able to double the time it takes.
       sub.deadline = this.deadline;
       sub.budgetMs = this.budgetMs;
       sub.loopBudget = this.loopBudget;
       sub.meta = { ...this.meta, inputs: [] };
+      // A strategy's order calls run on the higher timeframe too; they must
+      // not fail there (and place nothing: the pass is never in range). The
+      // pass sees a flat position.
+      if (this.strat) {
+        sub.strat = new PineStrategy({ ...this.strat.settings });
+        sub.stratDeclared = true;
+      }
       for (let j = 0; j < bars.length; j++) {
         sub.checkDeadline(0);
         sub.i = j;
@@ -1055,11 +1180,25 @@ export class PineInterpreter {
     return this.frameStack.length === 0 ? "" : `${this.frameStack.join(">")}>`;
   }
 
+  /** History-buffer sizes learned by earlier executions, by pass scope then series ordinal. */
+  private historyHints = new Map<string, Map<number, number>>();
+  private seriesCount = 0;
+
+  private hintScope(): string {
+    return this.captureTf === null ? "main" : `htf:${this.captureTf}`;
+  }
+
+  private newSeries(): Series {
+    const scope = this.hintScope();
+    const ordinal = this.seriesCount++;
+    return new Series(this.historyHints.get(scope)?.get(ordinal) ?? 2, scope, ordinal);
+  }
+
   private seriesOf(node: object): Series {
     const key = `${this.frameKey()}${this.idOf(node)}`;
     let s = this.nodeSeries.get(key);
     if (!s) {
-      s = new Series();
+      s = this.newSeries();
       this.nodeSeries.set(key, s);
     }
     return s;
@@ -1250,7 +1389,8 @@ export class PineInterpreter {
         // the base as a value rather than a namespace, and callers rely on
         // that to no-op setters instead of reporting an unknown function.
         return this.evalExpr(obj);
-      } catch {
+      } catch (err) {
+        if (err instanceof HistoryLost) throw err;
         return undefined;
       }
     }
@@ -1280,20 +1420,24 @@ export class PineInterpreter {
       case "dayofweek.friday": return 6;
       case "dayofweek.saturday": return 7;
       case "strategy.position_size":
-        return this.broker ? this.broker.positionQty : 0;
+        return this.strat ? this.strat.positionSize : 0;
       case "strategy.position_avg_price":
-        return this.broker ? this.broker.avgPrice : NaN;
+        return this.strat ? this.strat.avgPrice : NaN;
+      case "strategy.position_entry_name":
+        return this.strat?.open[0]?.entryId ?? "";
       case "strategy.closedtrades":
-        return this.broker ? this.broker.closed.length : 0;
+        return this.strat ? this.strat.closed.length : 0;
       case "strategy.opentrades":
-        return this.broker && this.broker.positionQty > 0 ? 1 : 0;
+        return this.strat ? this.strat.open.length : 0;
       case "strategy.equity":
-        return this.broker ? this.broker.equityAt(this.bars.close[this.i] ?? NaN) : NaN;
+        return this.strat ? this.strat.equityAt(this.bars.close[this.i] ?? NaN) : NaN;
       case "strategy.netprofit":
-        return this.broker ? this.broker.realizedNet : 0;
-      // Pine's default initial_capital is 1,000,000; a run's broker carries the real one.
+        return this.strat ? this.strat.netProfit : 0;
+      case "strategy.max_drawdown":
+        return this.maxDrawdown;
+      // Pine's default initial_capital is 1,000,000; a run carries the real one.
       case "strategy.initial_capital":
-        return this.broker ? this.broker.opts.initialCapital : 1_000_000;
+        return this.strat ? this.strat.settings.initialCapital : 1_000_000;
       case "strategy.wintrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) > 0).length;
       case "strategy.losstrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) < 0).length;
       case "strategy.eventrades": return this.closedLegs().filter((t) => (t.pnl ?? 0) === 0).length;
@@ -1302,8 +1446,7 @@ export class PineInterpreter {
       case "strategy.grossloss":
         return this.closedLegs().reduce((sum, t) => sum + Math.max(0, -(t.pnl ?? 0)), 0);
       case "strategy.openprofit":
-        return this.broker && this.broker.positionQty > 0
-          ? (this.bars.close[this.i]! - this.broker.avgPrice) * this.broker.positionQty : 0;
+        return this.strat && this.strat.open.length > 0 ? this.strat.openProfit(this.bars.close[this.i]!) : 0;
       // Sizing / commission / OCA enums are read as plain names, like other enums.
       case "strategy.cash": case "strategy.fixed": case "strategy.percent_of_equity":
         return path.slice(9);
@@ -1353,8 +1496,29 @@ export class PineInterpreter {
 
   private evalBinary(e: Extract<Expr, { k: "bin" }>): PineValue {
     const op = e.op;
-    if (op === "and") return this.truthy(this.evalExpr(e.l)) && this.truthy(this.evalExpr(e.r));
-    if (op === "or") return this.truthy(this.evalExpr(e.l)) || this.truthy(this.evalExpr(e.r));
+    if (op === "and" || op === "or") {
+      /*
+       * Pine v6 evaluates `and`/`or` lazily; v5 and earlier evaluate BOTH
+       * operands on every bar (v6 migration guide, "Lazy evaluation of
+       * conditions"). The difference is visible whenever the right operand
+       * holds a stateful call: `position_size == 0 and ta.crossover(a, b)`
+       * must advance the crossover on every bar in v5, or it compares against
+       * a stale previous bar and fires late.
+       */
+      const l = this.truthy(this.evalExpr(e.l));
+      const decided = op === "and" ? !l : l;
+      if (this.pineV6 && decided) return l;
+      if (decided) {
+        // The value is already known. TradingView v5 would still raise a
+        // runtime error from the right operand (e.g. `size > 0 and
+        // array.first(a) > 0` on an empty array); the operand is evaluated
+        // for its state but such an error is not allowed to abort the run.
+        try { this.evalExpr(e.r); } catch (err) { if (!(err instanceof PineRuntimeError)) throw err; }
+        return l;
+      }
+      const r = this.truthy(this.evalExpr(e.r));
+      return op === "and" ? l && r : l || r;
+    }
     const l = this.evalExpr(e.l);
     const r = this.evalExpr(e.r);
     if (op === "==") return looseEq(l, r);
@@ -1421,16 +1585,27 @@ export class PineInterpreter {
       if (fields) return this.construct(callee.obj.name, fields, e);
     }
 
-    const recv = this.tryEvalObject(callee.obj);
+    let recv = this.tryEvalObject(callee.obj);
+    // `close.twice()`: a built-in series as the receiver of a user method.
+    if (recv === undefined && callee.obj.k === "ident" && this.methods.has(callee.name)) {
+      try { recv = this.evalExpr(callee.obj); } catch (err) { if (err instanceof HistoryLost) throw err; recv = undefined; }
+    }
     if (recv === undefined) return undefined;
 
-    if (recv instanceof PineArray || recv instanceof PineMatrix) {
-      const ns = recv instanceof PineArray ? "array" : "matrix";
+    // A user `method` declared for this receiver's type wins over a built-in
+    // of the same name (`method push_cap(array<float> a, …)`, `method
+    // double(float x)`), as Pine resolves methods by the first parameter's type.
+    const userMethod = this.methodFor(callee.name, recv);
+    if (userMethod) return this.callUser(userMethod, e, recv);
+
+    if (recv instanceof PineArray || recv instanceof PineMatrix || recv instanceof PineMap) {
+      const ns = recv instanceof PineArray ? "array" : recv instanceof PineMap ? "map" : "matrix";
       const args = [recv, ...e.args.map((a) => this.evalExpr(a.value))];
       try {
         return ns === "array"
           ? callArray(callee.name, args, e.typeArg ?? null, this.pineV6)
-          : callMatrix(callee.name, args, e.typeArg ?? null);
+          : ns === "map" ? callMap(callee.name, args, e.typeArg ?? null)
+            : callMatrix(callee.name, args, e.typeArg ?? null);
       } catch (err) {
         if (err instanceof PineRuntimeError) throw err;
         throw new PineRuntimeError((err as Error).message, e.line);
@@ -1446,7 +1621,7 @@ export class PineInterpreter {
     }
 
     if (recv instanceof PineObject || recv === null) {
-      const m = this.methods.get(callee.name);
+      const m = this.methods.get(callee.name)?.[0];
       if (m) return this.callUser(m, e, recv);
       if (recv instanceof PineObject) {
         throw new PineRuntimeError(
@@ -1467,6 +1642,25 @@ export class PineInterpreter {
     const isNa = recv === null || (typeof recv === "number" && Number.isNaN(recv));
     if (baseIsValue && isNa) return NaN;
     return undefined;
+  }
+
+  /** The user method `name` whose first parameter's type fits `recv`, if any. */
+  private methodFor(name: string, recv: PineValue): Extract<Stmt, { k: "func" }> | undefined {
+    const candidates = this.methods.get(name);
+    if (!candidates) return undefined;
+    const fits = (t: string): boolean => {
+      const type = t.replace(/\s+/g, "");
+      if (recv instanceof PineArray) return type.startsWith("array") || type.endsWith("[]");
+      if (recv instanceof PineMatrix) return type.startsWith("matrix");
+      if (recv instanceof PineMap) return type.startsWith("map");
+      if (recv instanceof PineDrawing) return type === recv.kind;
+      if (recv instanceof PineObject) return type === recv.type || type === "";
+      if (typeof recv === "number") return type === "float" || type === "int" || type === "";
+      if (typeof recv === "string") return type === "string";
+      if (typeof recv === "boolean") return type === "bool";
+      return false;
+    };
+    return candidates.find((m) => fits(m.selfType ?? ""));
   }
 
   /** Build a `type` instance: named args, then positional, then defaults. */
@@ -1656,6 +1850,7 @@ export class PineInterpreter {
           const supplied = e.args.find((a) => a.name === arg);
           if (supplied) this.drawings.setLimit(kind, this.num(this.evalExpr(supplied.value), line));
         }
+        if (path === "strategy") this.declareStrategy(e);
         return NaN;
       }
 
@@ -2121,6 +2316,11 @@ export class PineInterpreter {
         const c = this.evalSeriesArg(src, line);
         this.evalSeriesArg(hi, line);
         this.evalSeriesArg(lo, line);
+        // Pine: 100 × (src − ta.lowest(low, n)) / (ta.highest(high, n) − ta.lowest(low, n)),
+        // so na until n bars exist — the same warm-up as ta.highest / ta.lowest.
+        this.ensureHistory(hi!, n);
+        this.ensureHistory(lo!, n);
+        if (this.historyDepth(hi!) < n || this.historyDepth(lo!) < n) return NaN;
         const hh = Math.max(...this.windowOf(hi, n, line).filter((x) => !Number.isNaN(x)));
         const ll = Math.min(...this.windowOf(lo, n, line).filter((x) => !Number.isNaN(x)));
         return hh === ll ? NaN : (100 * (c - ll)) / (hh - ll);
@@ -2211,17 +2411,21 @@ export class PineInterpreter {
       }
 
       // ── strategy ──
-      case "strategy.entry": return this.strategyEntry(e);
+      case "strategy.entry": return this.strategyEntry(e, "entry");
+      case "strategy.order": return this.strategyEntry(e, "order");
       case "strategy.closedtrades.entry_price": case "strategy.closedtrades.exit_price":
       case "strategy.closedtrades.profit": case "strategy.closedtrades.size":
       case "strategy.closedtrades.entry_bar_index": case "strategy.closedtrades.exit_bar_index":
       case "strategy.closedtrades.entry_time": case "strategy.closedtrades.exit_time":
-      case "strategy.closedtrades.commission": {
+      case "strategy.closedtrades.commission": case "strategy.closedtrades.entry_id":
+      case "strategy.closedtrades.exit_id": case "strategy.closedtrades.entry_comment":
+      case "strategy.closedtrades.exit_comment": {
         // Index 0 is the first closed trade (Pine); out of range is na.
         const n = Math.trunc(L(e.args[0]?.value));
         const t = this.closedLegs()[n];
+        const field = path.slice(22);
         if (!t) return NaN;
-        switch (path.slice(22)) {
+        switch (field) {
           case "entry_price": return t.entryPrice;
           case "exit_price": return t.exitPrice ?? NaN;
           case "profit": return t.pnl ?? NaN;
@@ -2230,14 +2434,37 @@ export class PineInterpreter {
           case "exit_bar_index": return t.exitBar;
           case "entry_time": return t.entryTime;
           case "exit_time": return t.exitTime ?? NaN;
+          case "entry_id": return t.entryId;
+          case "exit_id": return t.exitId;
+          case "entry_comment": return "";
+          case "exit_comment": return t.exitReason ?? "";
           default: return t.commission;
+        }
+      }
+      case "strategy.opentrades.entry_price": case "strategy.opentrades.size":
+      case "strategy.opentrades.entry_bar_index": case "strategy.opentrades.entry_time":
+      case "strategy.opentrades.entry_id": case "strategy.opentrades.profit":
+      case "strategy.opentrades.commission": case "strategy.opentrades.entry_comment": {
+        const n = Math.trunc(L(e.args[0]?.value));
+        const t = this.strat?.open[n];
+        if (!t) return NaN;
+        switch (path.slice(20)) {
+          case "entry_price": return t.entryPrice;
+          case "size": return t.qty;
+          case "entry_bar_index": return t.entryBar;
+          case "entry_time": return t.entryTime;
+          case "entry_id": return t.entryId;
+          case "entry_comment": return t.entryComment;
+          case "commission": return t.entryCommTotal;
+          // Unrealised profit net of the entry commission (equity identity).
+          default: return (this.bars.close[this.i]! - t.entryPrice) * t.qty - t.entryComm;
         }
       }
       case "strategy.risk.allow_entry_in": {
         // Pine: entries in the disallowed direction only close the opposite
-        // position. The broker here is long-only (short entries already only
-        // close longs), so allow_entry_in(long) changes nothing and
-        // allow_entry_in(short) means no long position is ever opened.
+        // position. Strategies here are long-only, so allow_entry_in(long)
+        // is what already happens and allow_entry_in(short) means no long
+        // position is ever opened.
         const v = S(e.args[0]?.value, "all");
         this.allowEntry = v === "long" || v === "short" ? v : "all";
         if (this.allowEntry === "short") {
@@ -2247,12 +2474,30 @@ export class PineInterpreter {
         return NaN;
       }
       case "strategy.close": case "strategy.close_all": {
-        const [id] = this.args(e, ["id"]);
-        this.requireBroker(line).queueClose(S(id, "close") || "close");
+        const all = path === "strategy.close_all";
+        let idE: Expr | undefined, commentE: Expr | undefined, qtyE: Expr | undefined,
+          qtyPctE: Expr | undefined, immediatelyE: Expr | undefined;
+        if (all) [commentE, , immediatelyE] = this.args(e, ["comment", "alert_message", "immediately"]);
+        else [idE, commentE, qtyE, qtyPctE, , immediatelyE] = this.args(e, ["id", "comment", "qty", "qty_percent", "alert_message", "immediately"]);
+        const st = this.requireStrategy(line);
+        const id = all ? "" : S(idE, "");
+        const comment = S(commentE, "");
+        const qty = L(qtyE);
+        const pct = L(qtyPctE);
+        const now = B(immediatelyE, false);
+        if (!this.inRange) return NaN;
+        if (!all && id === "") return NaN;
+        st.placeClose(id, Number.isFinite(qty) ? qty : null,
+          Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) / 100 : 1, comment, now);
         return NaN;
       }
       case "strategy.exit": return this.strategyExit(e);
-      case "strategy.cancel": case "strategy.cancel_all": return NaN;
+      case "strategy.cancel": case "strategy.cancel_all": {
+        const st = this.requireStrategy(line);
+        if (!this.inRange) return NaN;
+        st.cancel(path === "strategy.cancel_all" ? null : S(this.args(e, ["id"])[0], ""));
+        return NaN;
+      }
 
       // ── alerts (accepted, not delivered from a backtest) ──
       case "alert": case "alertcondition": return NaN;
@@ -2434,9 +2679,7 @@ export class PineInterpreter {
         if (path.startsWith("array.") || path.startsWith("matrix.")) {
           return this.callCollection(path, e);
         }
-        if (path.startsWith("map.")) {
-          throw new PineRuntimeError(`maps (${path}) are not supported by this engine`, line);
-        }
+        if (path.startsWith("map.")) return this.callCollection(path, e);
         if (DRAWING_NS.test(path)) return this.callDrawingPath(path, e);
         if (path.startsWith("linefill.") || path.startsWith("polyline.")) {
           for (const arg of e.args) this.evalExpr(arg.value);
@@ -2463,7 +2706,8 @@ export class PineInterpreter {
     try {
       return ns === "array"
         ? callArray(fn, args, e.typeArg ?? null, this.pineV6)
-        : callMatrix(fn, args, e.typeArg ?? null);
+        : ns === "map" ? callMap(fn, args, e.typeArg ?? null)
+          : callMatrix(fn, args, e.typeArg ?? null);
     } catch (err) {
       if (err instanceof PineRuntimeError) throw err;
       throw new PineRuntimeError((err as Error).message, e.line);
@@ -2615,9 +2859,9 @@ export class PineInterpreter {
     }
   }
 
-  /** The broker's closed trade legs (none in an indicator or the declaration pass). */
-  private closedLegs(): Broker["closed"] {
-    return this.broker ? this.broker.closed : [];
+  /** The strategy's closed trade legs (none in an indicator or the declaration pass). */
+  private closedLegs(): PineClosedTrade[] {
+    return this.strat ? this.strat.closed : [];
   }
 
   /** One calendar field of UNIX ms `t` in timezone `tz` (Pine numbering for dayofweek). */
@@ -2660,14 +2904,14 @@ export class PineInterpreter {
       const [y, mo, d, h, mi, sec] = fields.map(Math.trunc) as [number, number, number, number, number, number];
       return zonedToUtc(resolveZone(tz), y, mo, d, h, mi, sec);
     } catch (err) {
-      if (err instanceof PineRuntimeError) throw err;
+      if (err instanceof PineRuntimeError || err instanceof HistoryLost) throw err;
       throw new PineRuntimeError((err as Error).message, line);
     }
   }
 
   /** The symbol's tick: the strategy broker's, else RunOptions.tickSize, else na. */
   private mintick(): number {
-    return this.broker?.opts.tickSize ?? this.tickSize;
+    return this.strat?.settings.tickSize ?? this.tickSize;
   }
 
   /** Value of a `ta.*` built-in variable on the current bar (see ./taVariables.ts). */
@@ -2720,13 +2964,16 @@ export class PineInterpreter {
     } else {
       const [src, len] = this.args(e, ["source", "length"]);
       n = this.taLength(this.argVal(len), line);
+      // ta.hma is a WMA of a WMA difference: its last value needs
+      // n + floor(sqrt(n)) − 1 source values, not n.
+      const span = path === "ta.hma" ? n + Math.max(1, Math.floor(Math.sqrt(n))) - 1 : n;
       this.evalSeriesArg(src, line);
-      this.ensureHistory(src!, n);
+      this.ensureHistory(src!, span);
       // Not enough bars yet: na, matching engine/ta.ts's warmup convention.
       // (The array helpers that skip NaN would otherwise answer from a partial
       // window — `ta.highest` being the obvious one.)
-      if (this.historyDepth(src!) < n) return NaN;
-      w = this.windowOf(src, n, line);
+      if (this.historyDepth(src!) < span) return NaN;
+      w = this.windowOf(src, span, line);
     }
     switch (path) {
       case "ta.cci": {
@@ -2817,48 +3064,175 @@ export class PineInterpreter {
     return n;
   }
 
-  private requireBroker(line: number): Broker {
-    if (!this.broker) {
+  private requireStrategy(line: number): PineStrategy {
+    if (!this.strat && this.meta.kind === "strategy") {
+      // A strategy evaluated without a broker — the declaration pass, or an
+      // indicator-style run: its orders go nowhere and it stays flat. Only
+      // the run's emulator (this.strat) ever fills anything.
+      this.inertStrat ??= new PineStrategy({
+        initialCapital: 1_000_000, pyramiding: 1, qtyType: "fixed", qtyValue: 1, commissionType: "percent",
+        commissionValue: 0, slippageTicks: 0, tickSize: 0.01, processOrdersOnClose: false, fillLimitsAssumption: 0,
+      });
+      return this.inertStrat;
+    }
+    if (!this.strat) {
       throw new PineRuntimeError(
         "strategy.* calls require a strategy() script — declare strategy(\"…\") at the top", line
       );
     }
-    return this.broker;
+    return this.strat;
   }
 
-  private strategyEntry(e: Extract<Expr, { k: "call" }>): PineValue {
-    const [id, direction] = this.args(e, ["id", "direction", "qty", "limit", "stop", "comment"]);
-    const dir = toStr(this.argVal(direction, "long"));
-    const broker = this.requireBroker(e.line);
+  /**
+   * strategy() properties. The script's declaration is what TradingView's
+   * Properties tab starts from; properties it does not set keep the platform's
+   * defaults (RunOptions.broker), and explicit user overrides win over both.
+   * Applied once, on the first bar (declaration arguments are constants).
+   */
+  private declareStrategy(e: Extract<Expr, { k: "call" }>): void {
+    const line = e.line;
+    const [, , , , , , pyrE, cooE, , , fillAssumeE, qtyTypeE, qtyValueE, capitalE, , slipE,
+      commTypeE, commValueE, pocE, cerE] = this.args(e, [
+      "title", "shorttitle", "overlay", "format", "precision", "scale", "pyramiding",
+      "calc_on_order_fills", "calc_on_every_tick", "max_bars_back", "backtest_fill_limits_assumption",
+      "default_qty_type", "default_qty_value", "initial_capital", "currency", "slippage",
+      "commission_type", "commission_value", "process_orders_on_close", "close_entries_rule",
+    ]);
+    if (this.stratDeclared && !this.declaring) return;
+    const num = (x: Expr | undefined): number => this.optNum(x, line);
+    const declared: Partial<StrategySettings> = {};
+    const capital = num(capitalE);
+    if (Number.isFinite(capital)) declared.initialCapital = capital;
+    const pyr = num(pyrE);
+    if (Number.isFinite(pyr)) declared.pyramiding = Math.max(1, Math.trunc(pyr));
+    if (qtyTypeE !== undefined || qtyValueE !== undefined) {
+      const t = toStr(this.argVal(qtyTypeE, "fixed"));
+      if (t !== "fixed" && t !== "cash" && t !== "percent_of_equity") {
+        throw new PineRuntimeError(`strategy(): unknown default_qty_type '${t}'`, line);
+      }
+      declared.qtyType = t as QtyType;
+      const v = num(qtyValueE);
+      declared.qtyValue = Number.isFinite(v) ? v : 1;
+    }
+    if (commTypeE !== undefined || commValueE !== undefined) {
+      const t = toStr(this.argVal(commTypeE, "commission.percent")).replace(/^commission\./, "");
+      if (t !== "percent" && t !== "cash_per_contract" && t !== "cash_per_order") {
+        throw new PineRuntimeError(`strategy(): unknown commission_type '${t}'`, line);
+      }
+      declared.commissionType = t as CommissionType;
+      const v = num(commValueE);
+      declared.commissionValue = Number.isFinite(v) ? v : 0;
+    }
+    const slip = num(slipE);
+    if (Number.isFinite(slip)) declared.slippageTicks = Math.max(0, Math.trunc(slip));
+    if (pocE !== undefined) declared.processOrdersOnClose = this.truthy(this.evalExpr(pocE));
+    const fa = num(fillAssumeE);
+    if (Number.isFinite(fa)) declared.fillLimitsAssumption = Math.max(0, Math.trunc(fa));
+    if (cooE !== undefined && this.truthy(this.evalExpr(cooE))) {
+      throw new PineRuntimeError(
+        "strategy(calc_on_order_fills = true) is not supported: the script runs once per bar, on its close", line);
+    }
+    if (cerE !== undefined && toStr(this.evalExpr(cerE)).toUpperCase() === "ANY") {
+      this.compatibilityWarning(line,
+        "close_entries_rule = \"ANY\": strategy.close/strategy.exit close the trades of the entry they name; partial FIFO interactions between pyramided entries are not modelled");
+    }
+    for (const [k, v] of Object.entries(declared)) {
+      if (typeof v === "number" && (!Number.isFinite(v) || v < 0)) {
+        throw new PineRuntimeError(`strategy(): ${k} must be a nonnegative number (got ${v})`, line);
+      }
+    }
+    if (declared.initialCapital !== undefined && !(declared.initialCapital > 0)) {
+      throw new PineRuntimeError("strategy(): initial_capital must be greater than 0", line);
+    }
+    this.meta.strategy = declared;
+    if (this.strat && !this.stratDeclared) {
+      this.strat.settings = { ...this.strat.settings, ...declared, ...this.stratOverrides };
+    }
+    this.stratDeclared = true;
+  }
+
+  /** Optional numeric argument: NaN when absent or na. */
+  private optNum(x: Expr | undefined, line: number): number {
+    return x === undefined ? NaN : this.num(this.evalExpr(x), line);
+  }
+
+  /** strategy.entry / strategy.order (see ./strategy.ts for the fill model). */
+  private strategyEntry(e: Extract<Expr, { k: "call" }>, kind: "entry" | "order"): PineValue {
+    const line = e.line;
+    const [idE, directionE, qtyE, limitE, stopE, ocaNameE, ocaTypeE, commentE] = this.args(
+      e, ["id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", "comment"]
+    );
+    const st = this.requireStrategy(line);
+    const whenE = e.args.find((a) => a.name === "when")?.value;
+    if (whenE !== undefined && !this.truthy(this.evalExpr(whenE))) return NaN;
+    const id = toStr(this.argVal(idE, ""));
+    const dir = toStr(this.argVal(directionE, "long"));
+    const qtyArg = this.optNum(qtyE, line);
+    const limit = this.optNum(limitE, line);
+    const stop = this.optNum(stopE, line);
+    const comment = toStr(this.argVal(commentE, ""));
+    const ocaName = toStr(this.argVal(ocaNameE, ""));
+    const ocaType = toStr(this.argVal(ocaTypeE, "none")).replace(/^oca\./, "") as OcaType;
+    if (!this.inRange) return NaN;
+    const close = this.bars.close[this.i]!;
+    const priced = Number.isFinite(limit) || Number.isFinite(stop);
     if (dir === "short") {
-      // The broker is long-only (as is every strategy this platform runs);
-      // a short entry closes any long rather than silently reversing.
-      if (broker.positionQty > 0) broker.queueClose("short signal");
+      if (kind === "order") {
+        // A sell order reduces the long position; past it, it would open a short.
+        if (st.positionSize <= 0) {
+          this.compatibilityWarning(line,
+            "strategy.order(…, strategy.short) with no long position would open a short; short positions are not simulated (spot, long only), so it is ignored");
+          return NaN;
+        }
+        const qty = Number.isFinite(qtyArg) ? qtyArg : st.defaultQty(close);
+        st.placeEntry({ kind, id, side: -1, qty, pctSized: false, limit, stop, oca: ocaName ? { name: ocaName, type: ocaType } : null, comment });
+        return NaN;
+      }
+      if (priced) {
+        throw new PineRuntimeError(
+          "strategy.entry(…, strategy.short) with limit/stop: short positions are not simulated here (spot, long only)", line);
+      }
+      this.compatibilityWarning(line,
+        "short entries are not simulated (spot, long only): strategy.entry(…, strategy.short) closes the open long and opens nothing, as with strategy.risk.allow_entry_in(strategy.direction.long); a long/short TradingView backtest will differ");
+      st.placeClose("", null, 1, comment || id, false);
       return NaN;
     }
     // allow_entry_in(short): a long entry may only close a short, and there are none.
     if (this.allowEntry === "short") return NaN;
-    if (this.inRange) broker.queueEntry(toStr(this.argVal(id, "Long")) || "Long");
+    if (Number.isFinite(qtyArg) && qtyArg <= 0) {
+      throw new PineRuntimeError(`${kind === "entry" ? "strategy.entry" : "strategy.order"}: qty must be greater than 0 (got ${qtyArg})`, line);
+    }
+    const qty = Number.isFinite(qtyArg) ? qtyArg : st.defaultQty(close);
+    if (!(qty > 0) || !Number.isFinite(qty)) return NaN;
+    st.placeEntry({
+      kind, id: id || (kind === "entry" ? "Long" : "order"), side: 1, qty,
+      pctSized: !Number.isFinite(qtyArg) && st.settings.qtyType === "percent_of_equity",
+      limit, stop, oca: ocaName ? { name: ocaName, type: ocaType } : null, comment,
+    });
     return NaN;
   }
 
   private strategyExit(e: Extract<Expr, { k: "call" }>): PineValue {
-    const [id, , qty, , limit, stop] = this.args(
-      e, ["id", "from_entry", "qty", "qty_percent", "limit", "stop", "trail_price", "trail_points", "trail_offset", "comment"]
-    );
-    const broker = this.requireBroker(e.line);
-    if (!this.inRange || broker.positionQty <= 0) return NaN;
-    const lim = this.num(this.argVal(limit), e.line);
-    const stp = this.num(this.argVal(stop), e.line);
-    if (Number.isNaN(lim) && Number.isNaN(stp)) return NaN;
-    const q = this.num(this.argVal(qty), e.line);
-    broker.setExitLeg(
-      toStr(this.argVal(id, "exit")) || "exit",
-      Number.isNaN(q) ? null : q,
-      Number.isNaN(lim) ? Infinity : lim,
-      Number.isNaN(stp) ? -Infinity : stp,
-      this.i
-    );
+    const line = e.line;
+    const names = ["id", "from_entry", "qty", "qty_percent", "profit", "limit", "loss", "stop",
+      "trail_price", "trail_points", "trail_offset", "oca_name", "comment", "comment_profit",
+      "comment_loss", "comment_trailing"];
+    const a = this.args(e, names);
+    const st = this.requireStrategy(line);
+    const whenE = e.args.find((x) => x.name === "when")?.value;
+    if (whenE !== undefined && !this.truthy(this.evalExpr(whenE))) return NaN;
+    const n = (k: number): number => this.optNum(a[k], line);
+    const str = (k: number): string => toStr(this.argVal(a[k], ""));
+    const spec = {
+      id: str(0) || "exit", fromEntry: str(1), qty: n(2), qtyPercent: n(3), profit: n(4), limit: n(5),
+      loss: n(6), stop: n(7), trailPrice: n(8), trailPoints: n(9), trailOffset: n(10),
+      comment: str(12), commentProfit: str(13), commentLoss: str(14), commentTrailing: str(15),
+    };
+    if (!this.inRange) return NaN;
+    const trail = Number.isFinite(spec.trailOffset) && (Number.isFinite(spec.trailPrice) || Number.isFinite(spec.trailPoints));
+    // With every level na the call creates no order (a common warm-up state).
+    if (![spec.profit, spec.limit, spec.loss, spec.stop].some(Number.isFinite) && !trail) return NaN;
+    st.placeExit(spec);
     return NaN;
   }
 
@@ -2870,7 +3244,16 @@ export class PineInterpreter {
     // `input.source(high, …)` names a series. Evaluating the default would
     // reduce `high` to the current bar's number and lose the name the input is
     // actually selecting, so take it from the AST instead.
-    const isSource = path === "input.source";
+    // Generic `input(close, …)` (and v4 `input(…, type = input.source)`) is a
+    // source input too: it names a series, so the editor offers sources and
+    // an override selects one, instead of freezing the series into a number.
+    const v4Type = named.get("type");
+    const v4Kind = path === "input" && v4Type?.k === "member" ? memberPath(v4Type)?.replace(/^input\./, "") : undefined;
+    const genericSource = path === "input" && defvalE !== undefined && (
+      v4Kind === "source" ||
+      (v4Kind === undefined && ((defvalE.k === "ident" && this.lookup(defvalE.name) === undefined &&
+        BUILTIN_SOURCES.has(defvalE.name)) || false)));
+    const isSource = path === "input.source" || genericSource;
     // An expression default (`input.source(ta.ema(close, 9))`) is evaluated
     // exactly once per bar: a stateful call evaluated twice would advance twice.
     const sourceExpr = isSource && defvalE && defvalE.k !== "ident" && defvalE.k !== "member";
@@ -2882,7 +3265,12 @@ export class PineInterpreter {
       : "";
     const raw = isSource ? sourceName : this.argVal(defvalE, NaN);
     // input.price / input.symbol / input.session all carry plain string values.
-    const suffix = path === "input" ? inferKind(raw) : path.split(".")[1]!;
+    const v4Suffix: Record<string, string> = {
+      integer: "int", float: "float", bool: "bool", string: "string", resolution: "timeframe",
+      session: "session", symbol: "symbol", color: "color", time: "time", price: "price",
+    };
+    const suffix = isSource ? "source"
+      : path === "input" ? (v4Kind && v4Suffix[v4Kind] ? v4Suffix[v4Kind]! : inferKind(raw)) : path.split(".")[1]!;
     const kind: PineInputDef["type"] =
       suffix === "price" || suffix === "symbol" || suffix === "session"
         ? "string"
@@ -2894,21 +3282,37 @@ export class PineInterpreter {
 
     if (!this.inputsSeen.has(key)) {
       this.inputsSeen.add(key);
-      const optionsExpr = named.get("options");
+      /*
+       * Positional parameters follow each function's signature:
+       * input.int/float(defval, title, minval, maxval, step, tooltip, …) or
+       * (defval, title, options, tooltip, …); input.string/timeframe/session
+       * (defval, title, options, tooltip, …).
+       */
+      const positional = e.args.filter((a) => !a.name).map((a) => a.value);
+      const third = positional[2];
+      const numeric = kind === "int" || kind === "float";
+      const optionsExpr = named.get("options") ??
+        (third?.k === "tuple" && (numeric || kind === "string" || kind === "timeframe" || suffix === "session") ? third : undefined);
       const def: PineInputDef = {
         key,
         title: title || key,
         type: kind,
         defval: raw as number | string | boolean,
       };
-      const min = named.get("minval");
-      const max = named.get("maxval");
-      const step = named.get("step");
+      const byPos = numeric && third?.k !== "tuple";
+      const min = named.get("minval") ?? (byPos ? positional[2] : undefined);
+      const max = named.get("maxval") ?? (byPos ? positional[3] : undefined);
+      const step = named.get("step") ?? (byPos ? positional[4] : undefined);
       const group = named.get("group");
       const tooltip = named.get("tooltip");
       if (min) def.minval = this.num(this.evalExpr(min), line);
       if (max) def.maxval = this.num(this.evalExpr(max), line);
       if (step) def.step = this.num(this.evalExpr(step), line);
+      // input.int steps by 1 unless told otherwise (Pine reference).
+      if (kind === "int" && def.step === undefined) def.step = 1;
+      for (const k of ["minval", "maxval", "step"] as const) {
+        if (def[k] !== undefined && !Number.isFinite(def[k])) delete def[k];
+      }
       if (group) def.group = toStr(this.evalExpr(group));
       if (tooltip) def.tooltip = toStr(this.evalExpr(tooltip));
       if (optionsExpr && optionsExpr.k === "tuple") {
@@ -2918,6 +3322,7 @@ export class PineInterpreter {
     }
 
     const override = this.params[key];
+    if (override !== undefined) this.checkOverride(key, override, line);
     const value = override !== undefined ? override : raw;
     // input.source names a built-in series; resolve it to that series' value.
     if (kind === "source") {
@@ -2934,10 +3339,36 @@ export class PineInterpreter {
       const v = named;
       return v === undefined ? NaN : v;
     }
-    if (kind === "int") return Math.trunc(this.num(value, line));
-    if (kind === "float") return this.num(value, line);
-    if (kind === "bool") return this.truthy(value);
+    // Overrides may arrive as strings from a query/form ("14", "false").
+    const n = typeof value === "string" && (kind === "int" || kind === "float") ? Number(value) : value;
+    if (kind === "int") return Math.trunc(this.num(n, line));
+    if (kind === "float") return this.num(n, line);
+    if (kind === "bool") return value === "false" ? false : value === "true" ? true : this.truthy(value);
     return value as PineValue;
+  }
+
+  /**
+   * A user/optimizer override must be a value the input could take in
+   * TradingView's settings dialog; anything else is refused by name rather
+   * than silently truncated or used out of range.
+   */
+  private checkOverride(key: string, v: number | string | boolean, line: number): void {
+    const def = this.meta.inputs.find((d) => d.key === key);
+    if (!def) return;
+    const bad = (why: string): never => {
+      throw new PineRuntimeError(`input '${def.title}' (${key}) = ${JSON.stringify(v)}: ${why}`, line);
+    };
+    if (def.type === "int" || def.type === "float") {
+      const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+      if (!Number.isFinite(n)) bad(`expected a number`);
+      if (def.type === "int" && !Number.isInteger(n)) bad("expected a whole number");
+      if (def.minval !== undefined && n < def.minval) bad(`below its minimum ${def.minval}`);
+      if (def.maxval !== undefined && n > def.maxval) bad(`above its maximum ${def.maxval}`);
+    }
+    if (def.type === "bool" && typeof v !== "boolean" && v !== "true" && v !== "false") bad("expected true or false");
+    if (def.options && def.options.length > 0 && !def.options.some((o) => String(o) === String(v))) {
+      bad(`not one of its options ${JSON.stringify(def.options)}`);
+    }
   }
 
   // ── plots ────────────────────────────────────────────────────────────────
@@ -3537,6 +3968,9 @@ function defaultFieldValue(type: string): PineValue {
   }
 }
 
+/** Built-in series a generic `input(x)` may name as a source. */
+const BUILTIN_SOURCES = new Set(["open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4", "hlcc4"]);
+
 function inferKind(v: PineValue): PineInputDef["type"] {
   if (typeof v === "boolean") return "bool";
   if (typeof v === "string") return "string";
@@ -3552,4 +3986,21 @@ function normaliseStyle(s: string): PinePlot["style"] {
   if (v.includes("stepline")) return "stepline";
   if (v.includes("area")) return "area";
   return "line";
+}
+
+/** Platform defaults for a strategy run, from the backtest broker options. */
+export function settingsFromBroker(o: BrokerOptions): StrategySettings {
+  const pct = o.qtyPctEquity ?? 0;
+  return {
+    initialCapital: o.initialCapital,
+    pyramiding: 1,
+    qtyType: pct > 0 ? "percent_of_equity" : "cash",
+    qtyValue: pct > 0 ? pct : o.qtyCash,
+    commissionType: "percent",
+    commissionValue: o.commissionPct,
+    slippageTicks: o.slippageTicks,
+    tickSize: o.tickSize,
+    processOrdersOnClose: o.fillOnBarClose ?? false,
+    fillLimitsAssumption: 0,
+  };
 }

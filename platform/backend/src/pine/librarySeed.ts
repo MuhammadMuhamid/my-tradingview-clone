@@ -43,7 +43,7 @@ import * as scripts from "../repositories/pineScripts";
  * this seed writes, so a later build can say what an installation is running
  * rather than only that it differs.
  */
-export const LIBRARY_VERSION = "1";
+export const LIBRARY_VERSION = "2";
 
 /** The identity of a source, for "is this still what we shipped". */
 export function sourceHash(source: string): string {

@@ -11,7 +11,7 @@
  * out-of-range reads are an error rather than `undefined`. Silence here would
  * surface as an unexplained `na` many bars later.
  */
-import { PineArray, PineMatrix, defaultFor, isRef, type PineValue } from "./values";
+import { PineArray, PineMap, PineMatrix, defaultFor, isRef, type PineValue } from "./values";
 
 function bad(msg: string): never { throw new Error(msg); }
 
@@ -438,5 +438,69 @@ export function callMatrix(
     }
     default:
       bad(`matrix.${fn} is not supported by this engine`);
+  }
+}
+
+/** Pine's map size limit (map.new reference: up to 50,000 key-value pairs). */
+const MAX_MAP_PAIRS = 50_000;
+
+function asMap(v: PineValue, fn: string): PineMap {
+  if (v instanceof PineMap) return v;
+  if (v === null) bad(`${fn}: map is na`);
+  bad(`${fn}: expected a map`);
+}
+
+function mapKey(v: PineValue, fn: string): number | string | boolean {
+  if (typeof v === "string" || typeof v === "boolean") return v;
+  if (typeof v === "number") {
+    if (Number.isNaN(v)) bad(`${fn}: a map key cannot be na`);
+    return v;
+  }
+  bad(`${fn}: map keys must be int, float, bool, string or color values`);
+}
+
+/** `map.*` builtins (and their method forms, receiver first). */
+export function callMap(fn: string, args: PineValue[], typeArg: string | null): PineValue {
+  const name = `map.${fn}`;
+  const m0 = (): PineMap => asMap(args[0] ?? null, name);
+  switch (fn) {
+    case "new": {
+      const [k = "string", v = "float"] = (typeArg ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+      return new PineMap(k, v);
+    }
+    case "copy": return new PineMap(m0().keyType, m0().valueType, new Map(m0().entries));
+    case "size": return m0().entries.size;
+    case "put": {
+      const m = m0();
+      const k = mapKey(args[1] ?? null, name);
+      const prev = m.entries.has(k) ? m.entries.get(k)! : defaultFor(m.valueType);
+      if (!m.entries.has(k) && m.entries.size >= MAX_MAP_PAIRS) bad(`${name}: a map holds at most ${MAX_MAP_PAIRS.toLocaleString()} pairs`);
+      m.entries.set(k, args[2] ?? null);
+      return prev;
+    }
+    case "put_all": {
+      const m = m0();
+      const other = asMap(args[1] ?? null, name);
+      for (const [k, v] of other.entries) m.entries.set(k, v);
+      if (m.entries.size > MAX_MAP_PAIRS) bad(`${name}: a map holds at most ${MAX_MAP_PAIRS.toLocaleString()} pairs`);
+      return NaN;
+    }
+    case "get": {
+      const m = m0();
+      const k = mapKey(args[1] ?? null, name);
+      return m.entries.has(k) ? m.entries.get(k)! : defaultFor(m.valueType);
+    }
+    case "contains": return m0().entries.has(mapKey(args[1] ?? null, name));
+    case "remove": {
+      const m = m0();
+      const k = mapKey(args[1] ?? null, name);
+      const prev = m.entries.has(k) ? m.entries.get(k)! : defaultFor(m.valueType);
+      m.entries.delete(k);
+      return prev;
+    }
+    case "clear": m0().entries.clear(); return NaN;
+    case "keys": { const m = m0(); return new PineArray(m.keyType, [...m.entries.keys()]); }
+    case "values": { const m = m0(); return new PineArray(m.valueType, [...m.entries.values()]); }
+    default: bad(`${name} is not a supported map function`);
   }
 }

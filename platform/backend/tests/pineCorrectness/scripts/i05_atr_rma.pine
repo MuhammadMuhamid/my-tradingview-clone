@@ -1,0 +1,6 @@
+//@version=5
+indicator("ATR / RMA / TR")
+plot(ta.atr(14), "atr")
+plot(ta.rma(close, 10), "rma")
+plot(ta.tr(true), "tr")
+plot(ta.wma(close, 10), "wma")

@@ -1,0 +1,17 @@
+//@version=5
+indicator("arrays/max/median/percentile, string")
+var a = array.new_float(0)
+a.unshift(close)
+if a.size() > 30
+    a.pop()
+full = a.size() == 30
+plot(full ? a.max() : na, "amax")
+plot(full ? a.min() : na, "amin")
+plot(full ? a.median() : na, "amedian")
+plot(full ? a.avg() : na, "aavg")
+plot(full ? a.stdev() : na, "astdev")
+sorted = a.copy()
+sorted.sort(order.ascending)
+plot(full ? sorted.get(0) : na, "sorted_first")
+plot(full ? a.sum() : na, "asum")
+plot(full ? array.indexof(a, a.max()) : na, "argmax")

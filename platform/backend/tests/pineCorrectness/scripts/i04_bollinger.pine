@@ -1,0 +1,11 @@
+//@version=5
+indicator("Bollinger Bands", overlay = true)
+length = input.int(20, minval = 1)
+mult = input.float(2.0, minval = 0.001, maxval = 50)
+[basis, upper, lower] = ta.bb(close, length, mult)
+plot(basis, "basis")
+plot(upper, "upper")
+plot(lower, "lower")
+bbr = (close - lower) / (upper - lower)
+plot(bbr, "percent_b")
+plot(ta.stdev(close, length), "stdev")

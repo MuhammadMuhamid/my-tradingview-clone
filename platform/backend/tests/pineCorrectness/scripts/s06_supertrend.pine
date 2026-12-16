@@ -1,0 +1,12 @@
+//@version=5
+// Trading Scene built-in example strategy, written for this platform (no third-party code).
+// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.
+strategy("Supertrend Strategy", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.cash_per_order, commission_value = 1.5)
+atrPeriod = input.int(10, "ATR Length")
+factor = input.float(3.0, "Factor")
+[st, dir] = ta.supertrend(factor, atrPeriod)
+if ta.change(dir) < 0
+    strategy.entry("ST Long", strategy.long)
+if ta.change(dir) > 0
+    strategy.close("ST Long")
+plot(st, "st")

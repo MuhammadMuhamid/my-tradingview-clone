@@ -1,0 +1,9 @@
+//@version=5
+indicator("MACD")
+fast = input.int(12, "Fast Length")
+slow = input.int(26, "Slow Length")
+sig = input.int(9, "Signal Smoothing")
+[macdLine, signalLine, hist] = ta.macd(close, fast, slow, sig)
+plot(macdLine, "macd")
+plot(signalLine, "signal")
+plot(hist, "hist", style = plot.style_columns)

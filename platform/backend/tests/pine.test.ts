@@ -221,14 +221,16 @@ plot(atr, "atr")
 `, broker);
   assert.ok(broker.closed.length > 0);
   const reasons = new Set(broker.closed.map((t) => t.exitReason));
-  // every exit came from a bracket leg, not an unlabelled close
-  for (const r of reasons) assert.ok(r === "TP" || r === "SL", `unexpected exit reason ${r}`);
+  // every exit came from the bracket, labelled with its exit id as
+  // TradingView's List of Trades does (PINE-04; was a generic "TP"/"SL")
+  for (const r of reasons) assert.equal(r, "X", `unexpected exit reason ${r}`);
 });
 
 test("unsupported constructs fail with a line-numbered error, never silently", () => {
   const cases: [string, RegExp][] = [
     [`indicator("x")\nplot(ta.notARealFunction(close, 5))`, /unknown function/],
-    [`indicator("x")\nm = map.new<string, float>()`, /maps/],
+    // maps are supported since PINE-04; an unknown map function still fails by name
+    [`indicator("x")\nx = map.notARealFunction(map.new<string, float>())`, /map\.notARealFunction/],
     [`indicator("x")\na = array.notARealFunction(0)`, /array\.notARealFunction/],
     [`indicator("x")\nplot(undefinedVariable)`, /unknown identifier/],
   ];

@@ -20,11 +20,11 @@ export type PineValue =
   | PineValue[]
   | PineRef | null;
 
-export type PineRef = PineArray | PineMatrix | PineObject | PineDrawing;
+export type PineRef = PineArray | PineMatrix | PineObject | PineDrawing | PineMap;
 
 export function isRef(v: unknown): v is PineRef {
   return v instanceof PineArray || v instanceof PineMatrix ||
-    v instanceof PineObject || v instanceof PineDrawing;
+    v instanceof PineObject || v instanceof PineDrawing || v instanceof PineMap;
 }
 
 export type DrawingKind = "line" | "label" | "box" | "table" | "linefill";
@@ -83,6 +83,21 @@ export class PineMatrix {
   }
   get numRows(): number { return this.rows.length; }
   get numCols(): number { return this.rows[0]?.length ?? 0; }
+}
+
+/**
+ * `map<K, V>`: keys are fundamental values (int/float/bool/string/color);
+ * iteration order is insertion order, as in Pine (`map.keys`, `for [k, v] in m`).
+ */
+export class PineMap {
+  readonly keyType: PineTypeTag;
+  readonly valueType: PineTypeTag;
+  entries: Map<number | string | boolean, PineValue>;
+  constructor(keyType: PineTypeTag, valueType: PineTypeTag, entries = new Map<number | string | boolean, PineValue>()) {
+    this.keyType = keyType;
+    this.valueType = valueType;
+    this.entries = entries;
+  }
 }
 
 /** An instance of a user-declared `type`. */

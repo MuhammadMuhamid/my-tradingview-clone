@@ -118,3 +118,14 @@ test("only the seed may claim a script as the library's", () => {
     "a user's save must never mark a script as the library's");
   assert.match(repo, /origin = 'builtin'/, "and the builtin path must set it explicitly");
 });
+
+test("the shipped example strategies are the verified correctness-corpus scripts, byte for byte", () => {
+  const corpus = path.join(ROOT, "tests", "pineCorrectness", "scripts");
+  const files = fs.readdirSync(corpus).filter((f) => f.endsWith(".pine"));
+  const strategies = INDICATOR_LIBRARY.filter((e) => /^\s*strategy\(/m.test(e.source));
+  assert.ok(strategies.length >= 6);
+  for (const entry of strategies) {
+    const match = files.find((f) => fs.readFileSync(path.join(corpus, f), "utf8") === entry.source);
+    assert.ok(match, `${entry.name} is not one of the verified corpus scripts`);
+  }
+});
