@@ -168,6 +168,8 @@ export interface PineInputDef {
   options?: (string | number)[];
   group?: string;
   tooltip?: string;
+  /** Where the default is written in the source, when it is a plain literal (PINEOPT-02: Save writes new defaults there). */
+  defvalAt?: { line: number; col: number; len: number };
 }
 
 export interface PineMeta {

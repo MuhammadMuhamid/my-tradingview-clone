@@ -10,7 +10,7 @@ import { displayTicker } from "@/lib/instrument";
 import { pineMarketNotes } from "@/lib/backtestFigures";
 import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 import { isInterval } from "@/lib/types";
-import type { PineRunSettings } from "@/lib/pineSearch";
+import { changedInputs, inputValueList, writePineDefaults, type PineRunSettings } from "@/lib/pineSearch";
 
 /** What the editor hands the chart when you press "Add to chart". */
 export interface PineChartPayload {
@@ -69,6 +69,8 @@ export function PineEditor({
   const [fromSearch, setFromSearch] = useState(false);
   const [result, setResult] = useState<PineRunResult | null>(null);
   const [inputs, setInputs] = useState<PineInputDef[]>([]);
+  /** The source `inputs` were compiled from: Save writes defaults only at places reported for exactly this source. */
+  const [inputsSource, setInputsSource] = useState<string | null>(null);
   const [params, setParams] = useState<Record<string, number | string | boolean>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -150,6 +152,7 @@ export function PineEditor({
           if (seq !== checkSeq.current) return;
           setCheckNote(null);
           setInputs(r.meta.inputs);
+          setInputsSource(source);
           setResult((prev) => prev
             ? { ...prev, ok: r.errors.length === 0, errors: r.errors, meta: r.meta }
             : { ...r, ok: r.errors.length === 0 });
@@ -200,6 +203,7 @@ export function PineEditor({
         return;
       }
       setInputs(r.meta.inputs);
+      setInputsSource(source);
       if (apply) {
         onApplyToChart({ name: r.meta.title || name, source, params });
         setStatus(`${editingApplied ? "Updated on chart" : "Added to chart"} — ${r.plots?.length ?? 0} plot(s)`);
@@ -233,16 +237,49 @@ export function PineEditor({
     void run(false, using);
   }, [run, source]);
 
+  /*
+   * PINEOPT-02: what Save does with the values shown. The inputs column shows
+   * values that may differ from the script's defaults (a search's "Apply to
+   * script", or values typed there). Save used to store the source alone, so the
+   * editor kept showing those values while the saved script kept its old
+   * defaults. Now Save writes them into the script as its defaults, or is refused
+   * in a sentence when a default is not a plain value it can rewrite. An applied
+   * chart study's values stay the study's: "Update on chart" keeps them, and the
+   * sentence says Save does not.
+   */
+  const changed = useMemo(() => changedInputs(inputs, params), [inputs, params]);
+  const savePlan = useMemo(
+    () => (editingApplied || inputsSource !== source ? null : writePineDefaults(source, inputs, params)),
+    [editingApplied, inputsSource, source, inputs, params]);
+  const saveNote = changed.length === 0 ? null
+    : editingApplied
+      ? `Save keeps the script's own defaults; Update on chart keeps ${inputValueList(changed, params)} with the chart's study.`
+      : savePlan?.kind === "write"
+        ? `Save writes ${inputValueList(savePlan.changed, params)} into the script as its defaults.`
+        : savePlan?.kind === "refuse" ? savePlan.reason : null;
+
   const save = async () => {
     const clean = name.trim();
     if (!clean) return;
+    let next = source;
+    let written: PineInputDef[] = [];
+    if (!editingApplied && changed.length > 0) {
+      // The places come from the compile of the source on screen; until it answers, nothing is guessed.
+      if (savePlan === null) { setStatus("The script is still being checked. Press Save again in a moment."); return; }
+      if (savePlan.kind === "refuse") { setStatus(savePlan.reason); return; }
+      if (savePlan.kind === "write") { next = savePlan.source; written = savePlan.changed; }
+    }
     try {
       const saved = scriptId
-        ? await api.updatePineScript(scriptId, { name: clean, source })
-        : await api.savePineScript(clean, source);
+        ? await api.updatePineScript(scriptId, { name: clean, source: next })
+        : await api.savePineScript(clean, next);
       setScriptId(saved.id);
-      setSavedSource(source);
-      setStatus(`Saved “${saved.name}”`);
+      setSource(next);
+      setSavedSource(next);
+      if (written.length > 0) setFromSearch(false);
+      setStatus(written.length > 0
+        ? `Saved “${saved.name}” with ${inputValueList(written, params)} as its defaults`
+        : `Saved “${saved.name}”`);
       await refresh();
     } catch (e) {
       setStatus((e as Error).message);
@@ -492,9 +529,10 @@ export function PineEditor({
         <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Inputs</div>
         {fromSearch && (
           <p role="status" data-pine-from-search className="mb-2 text-[11px] text-ink-muted">
-            Values from a settings search. Add to chart to keep them with the chart, or Save to keep the script.
+            Values from a settings search. Add to chart to keep them with the chart.
           </p>
         )}
+        {saveNote && <p role="status" data-pine-save-note className="mb-2 text-[11px] text-ink-muted">{saveNote}</p>}
         {runOn && <p data-pine-run-on className="mb-2 text-[11px] text-ink-muted">{runOn}</p>}
         {inputs.length === 0 && <div className="text-xs text-ink-faint">No input() declarations.</div>}
         {inputs.map((inp) => {

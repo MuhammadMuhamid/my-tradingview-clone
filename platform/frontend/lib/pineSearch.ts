@@ -174,3 +174,116 @@ export function parsePineApplyLink(search: string): PineApplyLink | null {
   }
   return link;
 }
+
+// ── PINEOPT-02: Save writes the values shown as the script's defaults ────────
+
+type InputValue = number | string | boolean;
+
+const BUILTIN_SOURCES = new Set(["open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4", "hlcc4"]);
+
+function sameValue(input: PineInputDef, value: InputValue): boolean {
+  if (input.type === "int" || input.type === "float") return Number(value) === Number(input.defval);
+  if (input.type === "bool") return String(value) === String(input.defval);
+  return String(value) === String(input.defval);
+}
+
+/** The inputs whose shown value differs from the script's default. */
+export function changedInputs(inputs: readonly PineInputDef[], params: Record<string, InputValue>): PineInputDef[] {
+  return inputs.filter((i) => params[i.key] !== undefined && !sameValue(i, params[i.key]!));
+}
+
+/** "Fast 20 and Slow 60": the inputs and values a sentence names. */
+export function inputValueList(inputs: readonly PineInputDef[], params: Record<string, InputValue>): string {
+  const parts = inputs.map((i) => `${i.title || i.key} ${String(params[i.key])}`);
+  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+/** The value as Pine source text for this input's kind, or null when it cannot be written as a plain literal. */
+function literalFor(input: PineInputDef, value: InputValue): string | null {
+  switch (input.type) {
+    case "int": {
+      const n = Number(value);
+      return typeof value !== "boolean" && Number.isInteger(n) ? String(n) : null;
+    }
+    case "float": {
+      const n = Number(value);
+      if (typeof value === "boolean" || value === "" || !Number.isFinite(n)) return null;
+      return Number.isInteger(n) ? n.toFixed(1) : String(n);
+    }
+    case "bool":
+      return value === true || value === "true" ? "true" : value === false || value === "false" ? "false" : null;
+    case "string": case "timeframe":
+      return typeof value === "string"
+        ? `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t")}"`
+        : null;
+    case "color":
+      return typeof value === "string" && /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value) ? value : null;
+    case "source":
+      return typeof value === "string" && BUILTIN_SOURCES.has(value) ? value : null;
+    default:
+      return null;
+  }
+}
+
+/** Whether the text at the default's place is the kind of literal this input's default is. */
+function writtenAs(input: PineInputDef, text: string): boolean {
+  switch (input.type) {
+    case "int": case "float": return /^[-+]?(?:\d|\.\d)/.test(text) && Number(text) === Number(input.defval);
+    case "bool": return text === String(input.defval);
+    case "string": case "timeframe": return /^(["']).*\1$/s.test(text);
+    case "color": return text.startsWith("#");
+    case "source": return text === String(input.defval);
+    default: return false;
+  }
+}
+
+export type PineDefaultsPlan =
+  /** Nothing shown differs from the script's defaults: Save saves the source as it is. */
+  | { kind: "none" }
+  /** Save saves `source`, with `changed` written as the defaults of those inputs. */
+  | { kind: "write"; source: string; changed: PineInputDef[] }
+  /** Save would not be truthful: the sentence says why and what to do. */
+  | { kind: "refuse"; reason: string };
+
+/**
+ * The source Save should store so that what the editor shows is what the script
+ * keeps: each input whose shown value differs from its default gets that value
+ * written over its default literal, at the place the compile reported
+ * (`defvalAt`), and nothing else in the source changes. An input whose default
+ * is computed (a constant, an expression) cannot be rewritten that way, so Save
+ * is refused in a sentence rather than storing something other than what is shown.
+ *
+ * `inputs` must be the compile of exactly `source`.
+ */
+export function writePineDefaults(
+  source: string, inputs: readonly PineInputDef[], params: Record<string, InputValue>,
+): PineDefaultsPlan {
+  const changed = changedInputs(inputs, params);
+  if (changed.length === 0) return { kind: "none" };
+  const lines = source.split("\n");
+  const edits: { line: number; col: number; len: number; text: string }[] = [];
+  for (const input of changed) {
+    const value = params[input.key]!;
+    const title = input.title || input.key;
+    const literal = literalFor(input, value);
+    const at = input.defvalAt;
+    const lineText = at ? lines[at.line - 1] : undefined;
+    const current = at && lineText !== undefined ? lineText.slice(at.col - 1, at.col - 1 + at.len) : null;
+    if (literal === null || !at || current === null || current.length !== at.len || !writtenAs(input, current)) {
+      return {
+        kind: "refuse",
+        reason: `Save cannot make ${String(value)} the default of ${title}: the script does not write that default `
+          + `as a plain value. Set ${title} back to ${String(input.defval)} and Save, or edit that line of the script; `
+          + "Add to chart keeps these values with the chart.",
+      };
+    }
+    edits.push({ line: at.line, col: at.col, len: at.len, text: literal });
+  }
+  // Right to left, so an earlier edit does not move a later one's column.
+  edits.sort((a, b) => b.line - a.line || b.col - a.col);
+  for (const e of edits) {
+    const text = lines[e.line - 1]!;
+    lines[e.line - 1] = `${text.slice(0, e.col - 1)}${e.text}${text.slice(e.col - 1 + e.len)}`;
+  }
+  return { kind: "write", source: lines.join("\n"), changed };
+}
