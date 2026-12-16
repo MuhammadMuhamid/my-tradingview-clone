@@ -225,12 +225,24 @@ export function SymbolSearch({
   menuCursorRef.current = menuCursor;
   const menusRef = useRef<FilterMenu[]>([]);
 
+  /*
+   * SEARCH-01: the chip the dialog opens on is a guess from the chart, not the
+   * reader's choice. Typing a DIFFERENT symbol (AAPL on a BTC chart) is a
+   * search of the whole catalogue until they click a chip themselves.
+   */
+  const chipPicked = useRef(false);
+  const openedTicker = useRef("");
+
   // Fresh dialog every time it opens, pre-seeded with the chart's own TICKER
   // so Enter re-selects it and typing replaces it (the selection is
   // highlighted), and on the chip of the chart's own asset class.
   useEffect(() => {
     if (!open) return;
-    const chart = chipForInstrument(current);
+    const seeded = seed !== undefined && seed.length > 0;
+    // A letter typed on the chart starts a new search: it opens on All.
+    const chart = seeded ? "all" : chipForInstrument(current);
+    chipPicked.current = false;
+    openedTicker.current = mode === "compare" ? "" : displayTicker(current).toUpperCase();
     /*
      * Three ways in, three starting terms.
      *
@@ -671,7 +683,15 @@ export function SymbolSearch({
           <input
             ref={inputRef}
             value={term}
-            onChange={(e) => setTerm(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTerm(next);
+              const typed = next.trim().toUpperCase();
+              if (!chipPicked.current && chip !== "all" && typed !== "" && typed !== openedTicker.current) {
+                setChip("all");
+                setType(chipTypeDefault("all"));
+              }
+            }}
             placeholder="Symbol"
             aria-label={`Search ${SEARCH_VENUE} ${SEARCH_MARKET}`}
             /*
@@ -721,6 +741,7 @@ export function SymbolSearch({
               <button
                 key={item.id}
                 onClick={() => {
+                  chipPicked.current = true;
                   setChip(item.id);
                   setType(chipTypeDefault(item.id));
                   setExpiry(LIVE_EXPIRIES);
