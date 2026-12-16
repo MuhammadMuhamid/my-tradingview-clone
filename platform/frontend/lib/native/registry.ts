@@ -213,7 +213,7 @@ export interface FillDef {
 
 export type NativeCategory =
   | "moving-average" | "trend" | "momentum" | "volatility" | "volume"
-  | "levels" | "statistics" | "cycles";
+  | "levels" | "statistics" | "cycles" | "patterns";
 
 export interface NativeComputeInput {
   candles: readonly Candle[];
@@ -404,6 +404,14 @@ export interface NativeStudyDef {
    * screen cannot squash the candles into a thin band. Absent means include.
    */
   autoscale?: "exclude";
+
+  /**
+   * TA-09: a study that marks the bars where something happens (a candlestick
+   * pattern) by drawing labels. Drawing nothing then means "none in these
+   * bars", not "not enough history" — that is said only when the bars are
+   * fewer than the study's `warmup`.
+   */
+  markers?: boolean;
 
   compute: (input: NativeComputeInput) => NativeComputeOutput;
 }

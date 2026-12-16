@@ -35,7 +35,7 @@ import {
 } from "@/lib/native/shared";
 
 /** The anchor periods a pivot study can be computed from. */
-const ANCHORS = [
+export const PERIOD_ANCHORS = [
   { value: "1d", label: "Daily" },
   { value: "1w", label: "Weekly" },
   { value: "1M", label: "Monthly" },
@@ -379,7 +379,7 @@ export const previousPeriodStudy: NativeStudyDef = {
   category: "levels",
   overlay: true,
   description: "The last completed day's or week's high, low and close, held as levels.",
-  inputs: [{ kind: "select", key: "anchor", title: "Period", defval: "1d", options: ANCHORS }],
+  inputs: [{ kind: "select", key: "anchor", title: "Period", defval: "1d", options: PERIOD_ANCHORS }],
   plots: [
     { id: "high", title: "Previous high", style: "stepline", color: DOWN },
     { id: "low", title: "Previous low", style: "stepline", color: UP },

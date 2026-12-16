@@ -315,14 +315,35 @@ export function mergeTailSegment(
       ],
     };
   });
+  /*
+   * TA-09: drawings join the same way as plots — the viewport's before the
+   * gap, the tail's from its first converged bar — so a bounded drawing study
+   * (the candlestick patterns) keeps its marks when panned back.
+   */
+  const drawings = view.drawings || tail.drawings ? joinDrawings(view.drawings, tail.drawings, gapTime, tailFrom) : null;
   return {
     overlays,
     decorations,
     values: tail.values,
     insufficient: tail.insufficient,
+    ...(drawings ? { drawings } : {}),
     ...(tail.unavailable ? { unavailable: tail.unavailable } : {}),
     ...(view.series ? { series: view.series } : {}),
     ...(tail.series ? { tailSeries: tail.series } : {}),
+  };
+}
+
+/** Drawings of a viewport window before `gapTime` and of a tail window from `tailFrom` (seconds). */
+function joinDrawings(
+  view: PineDrawings | undefined, tail: PineDrawings | undefined, gapTime: number, tailFrom: number,
+): PineDrawings {
+  const before = <T>(xs: readonly T[] | undefined, at: (x: T) => number) => (xs ?? []).filter((x) => at(x) < gapTime);
+  const from = <T>(xs: readonly T[] | undefined, at: (x: T) => number) => (xs ?? []).filter((x) => at(x) >= tailFrom);
+  return {
+    lines: [...before(view?.lines, (l) => l.x1), ...from(tail?.lines, (l) => l.x1)],
+    boxes: [...before(view?.boxes, (b) => b.left), ...from(tail?.boxes, (b) => b.left)],
+    labels: [...before(view?.labels, (l) => l.x), ...from(tail?.labels, (l) => l.x)],
+    tables: tail?.tables ?? view?.tables ?? [],
   };
 }
 
@@ -552,9 +573,11 @@ export function runNativeStudy(
      * report that it could not speak while drawing a correct line from bar 14.
      */
     // A study that only DRAWS has no series values; it has spoken if it drew.
-    insufficient: result.drawings
-      ? drawingCount(result.drawings) === 0 && Object.values(values).every((v) => v === null)
-      : Object.values(values).every((v) => v === null),
+    insufficient: def.markers
+      ? candles.length <= def.warmup(params)
+      : result.drawings
+        ? drawingCount(result.drawings) === 0 && Object.values(values).every((v) => v === null)
+        : Object.values(values).every((v) => v === null),
     ...(extra.captureSeries ? { series: result.plots } : {}),
     ...(result.drawings ? { drawings: result.drawings } : {}),
     ...(typeof result.unavailable === "string" && result.unavailable

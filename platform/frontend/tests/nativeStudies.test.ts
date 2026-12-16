@@ -41,6 +41,7 @@ import {
   loadStoredNative, nativeStorageKey, saveStoredNative, unknownStoredNative, PRIMARY_SCOPE,
 } from "../lib/native/storage";
 import { PRICE_PANE_ID } from "../lib/chartSeries";
+import { CANDLE_PATTERN_STUDIES } from "../lib/native/batches/ta09Studies";
 import type { Candle, Interval } from "../lib/types";
 import { logReturns, stdev } from "../lib/ta/core";
 import fs from "node:fs";
@@ -98,7 +99,9 @@ const run = (def: NativeStudyDef, candles: Candle[], params?: NativeParams) =>
  * `drawingOnly` plots are Style-tab rows, never series, and what they produce
  * is `drawings`.
  */
-const DRAWING_STUDIES = new Set(["pivots", "flux_sr_mtf", "msb_ob", "liquidity_swings", "zigzag"]);
+const DRAWING_STUDIES = new Set(["pivots", "flux_sr_mtf", "msb_ob", "liquidity_swings", "zigzag",
+  // TA-09: every candlestick pattern marks bars with labels.
+  ...CANDLE_PATTERN_STUDIES.map((d) => d.id)]);
 const producesSomething = (out: ReturnType<NativeStudyDef["compute"]>): boolean =>
   Object.keys(out.plots).length > 0 || (out.drawings !== undefined);
 
@@ -570,7 +573,16 @@ test("a windowed study agrees with a full-history one on every visible bar", () 
         const offset = series.length - window.length
           - (series.length - viewport.firstVisibleIndex - visible);
         const where = `${def.id} ${JSON.stringify(params)} @${viewport.firstVisibleIndex}`;
+        // A drawing study's marks on the visible bars must be the same marks (TA-09: bounded drawing studies).
+        if (full.drawings) {
+          const firstVisible = Math.floor(window[window.length - visible]!.openTime / 1000);
+          const lastVisible = Math.floor(window[window.length - 1]!.openTime / 1000);
+          const shown = (d: typeof partial.drawings) =>
+            JSON.stringify((d?.labels ?? []).filter((l) => l.x >= firstVisible && l.x <= lastVisible));
+          assert.equal(shown(partial.drawings), shown(full.drawings), `${where}: visible labels differ`);
+        }
         for (const plot of def.plots) {
+          if (plot.drawingOnly) continue;
           const a = full.plots[plot.id]!;
           const b = partial.plots[plot.id]!;
           for (let i = window.length - visible; i < window.length; i++) {
@@ -629,6 +641,8 @@ test("a path-dependent study is computed over the whole series, not a window", (
     // Structure: a level is defined by where it FORMED, and a window that does
     // not contain the pivot cannot know the level exists.
     "pivots", "prevperiod", "srzones", "swings",
+    // TA-09: the Central Pivot Range is a previous period's levels, as prevperiod.
+    "cpr",
     // A zig-zag: each leg starts where the last one ended, back to the first.
     "auto_fib",
     // TA-05: the same zig-zag (Zig Zag, Fib Extension, Pitchfork), and
