@@ -20,8 +20,15 @@
  * of `ma_rr_v9`, which names Binance BTCUSDT) is refused on a non-Binance run
  * rather than substituted.
  *
- * Stocks, ETFs, FX, futures, perpetuals, commodities and indices are refused
- * from the id alone, before any read.
+ * RESBT-02: U.S. stocks and ETFs (Alpaca) and OANDA FX run on the same path.
+ * Their markets close, so a closed night, weekend or holiday is not a gap;
+ * only a missing bar while the market was open is (`assertNoSessionGaps`).
+ * Stocks read regular-session, split-adjusted IEX bars; FX reads OANDA mid
+ * bars and every fill pays half the bid/ask spread OANDA published for that
+ * bar (`readHalfSpreads`), never mid at zero cost.
+ *
+ * Futures, perpetuals, commodities and indices are refused from the id alone,
+ * before any read.
  */
 import type { Candle, Interval } from "../types/market";
 import { INTERVAL_MS } from "../types/market";
@@ -33,6 +40,9 @@ import {
   canonicalCandleSource, providerResolutionPlan, readCanonicalBars, resolveCanonical,
 } from "../api/routes/marketCatalog";
 import { completedAtOrBefore } from "../pine/horizon";
+import { foldBars } from "../data/resolution";
+import type { BidAskBar, EquityAdjustmentMode, MarketCalendarDay } from "../market/provider";
+import type { SessionModel } from "../market/model";
 
 /** A refusal a reader can act on. `statusCode` is what a route answers with it. */
 export class BacktestMarketError extends Error {
@@ -49,6 +59,12 @@ export type BacktestMarket =
 const CANONICAL = /^instrument:v1:([A-Z][A-Z0-9_]{1,23}):([a-z_]+):/i;
 /** Same reduction as `binanceSpotTicker` in `routes/pine.ts` (PINE-MKT). */
 const BINANCE_SPOT = /^instrument:v1:BINANCE:spot:([A-Z0-9]+):([A-Z0-9]+):/i;
+
+/** What a backtest runs on, in one phrase, for refusals. */
+export const BACKTEST_MARKETS_WORDS = "crypto spot markets, U.S. stocks and ETFs, and OANDA FX";
+
+/** Instrument types a backtest may run on; the catalog row decides the rest (`resolveSpotMarket`). */
+const RUNNABLE_TYPES: ReadonlySet<string> = new Set(["spot", "stock", "etf", "fx_pair"]);
 
 const CLASS_WORDS: Record<InstrumentType, string> = {
   spot: "a spot market",
@@ -82,9 +98,9 @@ export function classifyBacktestMarket(raw: string): { ok: true; market: Backtes
     return { ok: false, error: "Choose a market." };
   }
   const type = canonical[2]!.toLowerCase() as InstrumentType;
-  if (type !== "spot") {
-    const words = CLASS_WORDS[type] ?? "not a crypto spot market";
-    return { ok: false, error: `Backtests run on crypto spot markets; ${marketWords(value)} is ${words}.` };
+  if (!RUNNABLE_TYPES.has(type)) {
+    const words = CLASS_WORDS[type] ?? "not one of them";
+    return { ok: false, error: `Backtests run on ${BACKTEST_MARKETS_WORDS}; ${marketWords(value)} is ${words}.` };
   }
   return { ok: true, market: { kind: "canonical", canonicalId: value, venueId: canonical[1]!.toUpperCase() } };
 }
@@ -135,6 +151,26 @@ export const VENUE_DEFAULT_TAKER_FEES: Readonly<Record<string, VenueFeeDefault>>
     basis: "Kraken Pro Tier 1 ($0–2.5K) spot taker",
     source: "https://www.kraken.com/pro/fees", checked: "2026-12-15",
   },
+  /*
+   * RESBT-02. OANDA standard (spread-only) accounts pay no commission: the
+   * cost is the spread, which every FX fill is charged separately from
+   * OANDA's own bid and ask candles (`readHalfSpreads`). Financing on
+   * positions held past 17:00 New York is not modelled.
+   */
+  OANDA: {
+    venueId: "OANDA", takerPct: 0,
+    basis: "OANDA standard account: no commission; the bid/ask spread is charged on every fill instead",
+    source: "https://www.oanda.com/us-en/trading/our-pricing/", checked: "2026-12-16",
+  },
+  ...Object.fromEntries((["NASDAQ", "NYSE", "ARCA", "AMEX", "BATS"] as const).map((venueId) => [venueId, {
+    // U.S. stocks and ETFs read through Alpaca, which charges no commission on
+    // self-directed stock/ETF trades. Its regulatory pass-through fees (FINRA
+    // TAF on sales, CAT on both sides; docs.alpaca.markets/docs/regulatory-fees,
+    // checked 2026-12-16) are fractions of a cent per share and not modelled.
+    venueId, takerPct: 0,
+    basis: "Alpaca: commission-free U.S. stock and ETF trades (regulatory pass-through fees are not modelled)",
+    source: "https://docs.alpaca.markets/docs/regulatory-fees", checked: "2026-12-16",
+  }])),
 });
 
 export function venueDefaultFee(venueId: string): VenueFeeDefault | null {
@@ -157,7 +193,24 @@ export function feeBasis(venueId: string, commissionPct: number): Record<string,
 
 // ── Resolution and reads ────────────────────────────────────────────────────
 
+/**
+ * Which kind of market a run reads. `crypto`: continuous 24/7 crypto spot;
+ * `equity`: U.S. stock or ETF, regular session; `fx`: OANDA, mid prices with a
+ * weekly session.
+ */
+export type MarketKind = "crypto" | "equity" | "fx";
+
+/** Split-adjusted: a backtest across a split must not read it as a crash. Dividends are not added back. */
+export const EQUITY_BACKTEST_ADJUSTMENT: EquityAdjustmentMode = "split";
+
 export interface ResolvedSpotMarket {
+  kind: MarketKind;
+  /** The currency every amount of the run is in: capital, order size, profit. */
+  quoteAsset: string;
+  /** What the engine buys, and whether in whole steps (`entryQtyStep` > 0) or fractions. */
+  sizing: { unit: "coins" | "shares" | "units"; entryQtyStep: number; note: string };
+  /** U.S. equities: `tickSize` is set from the run's prices ($0.01, or $0.0001 below $1). */
+  tickFromPrice: boolean;
   canonicalId: string;
   venueId: string;
   venueLabel: string;
@@ -187,18 +240,45 @@ export async function resolveSpotMarket(registry: ProviderRegistry, canonicalId:
   }
   if (!mapping) throw new BacktestMarketError(`${marketWords(canonicalId)} is not a market this server can find.`, 404);
   const { instrument } = mapping;
-  if (instrument.identity.assetClass !== "crypto" || instrument.identity.instrumentType !== "spot") {
-    throw new BacktestMarketError(`Backtests run on crypto spot markets; ${marketWords(canonicalId)} is `
-      + `${CLASS_WORDS[instrument.identity.instrumentType] ?? "not one"}.`);
+  const identity = instrument.identity;
+  const kind: MarketKind | null = identity.assetClass === "crypto" && identity.instrumentType === "spot" ? "crypto"
+    : instrument.equity && (identity.instrumentType === "stock" || identity.instrumentType === "etf") ? "equity"
+      : instrument.fx && instrument.sessions.kind === "calendar" ? "fx"
+        : null;
+  if (!kind) {
+    throw new BacktestMarketError(`Backtests run on ${BACKTEST_MARKETS_WORDS}; ${marketWords(canonicalId)} is `
+      + `${CLASS_WORDS[identity.instrumentType] ?? "not one of them"}.`);
   }
   const provider = registry.get(mapping.providerId)!;
   const known = (n: { state: string; value?: number }) => (n.state === "known" && typeof n.value === "number" ? n.value : 0);
-  const tickSize = known(instrument.precision.priceTick as { state: string; value?: number });
+  // U.S. stocks quote in $0.01 at or above $1 and $0.0001 below (Reg NMS Rule 612); the
+  // run's own prices choose (`usEquityTick`). Everything else uses the catalog's tick.
+  const tickSize = kind === "equity" ? 0.01 : known(instrument.precision.priceTick as { state: string; value?: number });
   if (!(tickSize > 0)) {
     throw new BacktestMarketError(`${provider.label} publishes no price tick for ${mapping.providerSymbol}, `
       + "so slippage in ticks cannot be priced.");
   }
+  if (kind !== "crypto" && provider.candles.availability.support !== "supported") {
+    throw new BacktestMarketError(`${marketWords(canonicalId)} cannot be read from this server: `
+      + `${provider.candles.availability.reason ?? `${provider.label} is not connected`}`);
+  }
+  if (kind === "fx" && !provider.candles.bidAsk) {
+    throw new BacktestMarketError(`${provider.label} cannot serve bid and ask prices here, so the spread `
+      + `${marketWords(canonicalId)} costs cannot be charged. A backtest on mid prices with no spread is not offered.`);
+  }
+  const fractional = instrument.equity?.fractional.support === "supported";
+  const sizing: ResolvedSpotMarket["sizing"] = kind === "crypto"
+    ? { unit: "coins", entryQtyStep: 0, note: "Order size ÷ price, in fractions of a coin." }
+    : kind === "equity"
+      ? fractional
+        ? { unit: "shares", entryQtyStep: 0, note: "Order size ÷ price, in fractional shares (Alpaca trades this one in fractions)." }
+        : { unit: "shares", entryQtyStep: 1, note: "Whole shares only (Alpaca does not trade this one in fractions)." }
+      : { unit: "units", entryQtyStep: 1, note: "Whole units of the base currency, as OANDA trades." };
   return {
+    kind,
+    quoteAsset: identity.quoteAsset,
+    sizing,
+    tickFromPrice: kind === "equity",
     canonicalId: instrument.identity.canonicalId,
     venueId: instrument.identity.venueId,
     venueLabel: venueRegistry.get(instrument.identity.venueId)?.label ?? instrument.identity.venueId,
@@ -223,6 +303,11 @@ export interface SpotFeedSource {
   warmupShortened?: { requestedFromMs: number; loadedFromMs: number; reason: string };
   /** Set when the venue's history begins inside the first bucket, which is then left out (review F3). */
   droppedLeadingBucket?: { openTime: number; reason: string };
+  /** RESBT-02, stocks and FX: the trading hours the bars were checked against, and the stock price adjustment. */
+  session?: string;
+  adjustment?: EquityAdjustmentMode;
+  /** FX: whole trading days with no bar, taken as days OANDA did not trade. */
+  closedDays?: { fromMs: number; toMs: number; reason: string }[];
 }
 
 /**
@@ -335,7 +420,7 @@ export function searchWarmupFloors(registry: ProviderRegistry, market: Pick<Reso
  *
  * The caller still runs `assertNoInternalCandleGaps`, exactly as on Binance.
  */
-export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedSpotMarket, input: {
+export interface SpotFeedInput {
   interval: Interval; fromMs: number; startMs: number; endMs: number; nowMs?: number; signal?: AbortSignal;
   /**
    * A search combination's warm-up start, fixed when the search was created
@@ -343,7 +428,22 @@ export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedS
    * the venue no longer serves it, so every combination reads the same bars.
    */
   warmupFloorMs?: number;
-}): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
+  /** U.S. equities: the price adjustment; `EQUITY_BACKTEST_ADJUSTMENT` unless a caller states another. */
+  equityAdjustment?: EquityAdjustmentMode;
+}
+
+/**
+ * One feed of a run (see `readCryptoFeed` and `readSessionFeed`). The bars are
+ * checked for gaps here for session markets; the caller still runs
+ * `assertNoInternalCandleGaps` on crypto, exactly as on Binance.
+ */
+export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedSpotMarket,
+  input: SpotFeedInput): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
+  return market.kind === "crypto" ? readCryptoFeed(registry, market, input) : readSessionFeed(registry, market, input);
+}
+
+async function readCryptoFeed(registry: ProviderRegistry, market: ResolvedSpotMarket,
+  input: SpotFeedInput): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
   const { interval, startMs, endMs, signal } = input;
   const nowMs = input.nowMs ?? Date.now();
   const { provider, plan } = spotFeedPlan(registry, market, interval);
@@ -433,5 +533,272 @@ export async function readSpotFeed(registry: ProviderRegistry, market: ResolvedS
     candles,
     source: { interval, native, folded: !plan.native, ...(warmupShortened ? { warmupShortened } : {}),
       ...(droppedLeadingBucket ? { droppedLeadingBucket } : {}) },
+  };
+}
+
+// ── RESBT-02: markets that close ────────────────────────────────────────────
+
+/** Is the market open at this instant? */
+export type OpenAt = (ms: number) => boolean;
+
+const ZONED = new Map<string, Intl.DateTimeFormat>();
+const WEEKDAYS: Readonly<Record<string, number>> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+/**
+ * The catalog's weekly trading hours as a predicate (OANDA FX: Sunday 17:05
+ * to Friday 16:59 New York, with a six-minute break each day). Holidays are
+ * not in a weekly schedule: a holiday with no bars is refused as a gap rather
+ * than assumed closed.
+ */
+export function weeklySessionOpen(sessions: SessionModel): OpenAt {
+  if (sessions.kind === "continuous") return () => true;
+  let format = ZONED.get(sessions.timezone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", { timeZone: sessions.timezone, weekday: "short", hour: "2-digit",
+      minute: "2-digit", hourCycle: "h23" });
+    ZONED.set(sessions.timezone, format);
+  }
+  const zone = format;
+  const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const windows = sessions.weeklySessions.map((w) => ({ days: new Set(w.days), open: minutes(w.open), close: minutes(w.close) }));
+  return (ms) => {
+    let day = -1; let hour = 0; let minute = 0;
+    for (const part of zone.formatToParts(new Date(ms))) {
+      if (part.type === "weekday") day = WEEKDAYS[part.value] ?? -1;
+      else if (part.type === "hour") hour = Number(part.value);
+      else if (part.type === "minute") minute = Number(part.value);
+    }
+    const at = hour * 60 + minute;
+    return windows.some((w) => w.days.has(day) && at >= w.open && at < w.close);
+  };
+}
+
+/**
+ * Whether [fromMs, toMs) holds any instant the market is open. Probed at both
+ * ends and every 30 minutes between: a session shorter than that cannot hide
+ * inside a hole, and every weekly session here lasts hours.
+ */
+export function openDuring(fromMs: number, toMs: number, open: OpenAt): boolean {
+  if (toMs <= fromMs) return false;
+  const last = toMs - 60_000 >= fromMs ? toMs - 60_000 : fromMs;
+  if (open(fromMs) || open(last)) return true;
+  for (let t = fromMs + 1_800_000; t < last; t += 1_800_000) if (open(t)) return true;
+  return false;
+}
+
+/** Whether [fromMs, toMs) overlaps a regular U.S. session on the provider's calendar (holidays and early closes included). */
+export function regularSessionDuring(fromMs: number, toMs: number, days: readonly MarketCalendarDay[]): boolean {
+  return days.some((day) => Date.parse(day.open) < toMs && Date.parse(day.close) > fromMs);
+}
+
+/**
+ * Refuse a series with a bar missing while the market was open. Only the time
+ * between two present bars is judged: a closed night, weekend or holiday is
+ * not a gap, and the engine packs the bars either side together as every
+ * charting tool does for a market that closes. A missing bar during trading
+ * hours would pack time the market actually traded, so it is refused.
+ */
+export function assertNoSessionGaps(candles: readonly Candle[], label: string,
+  openBetween: (fromMs: number, toMs: number) => boolean, hours: string,
+  /**
+   * FX has no holiday calendar here: a hole at least this long is taken as a
+   * day the market did not trade (Christmas, New Year), returned so the result
+   * says so. A shorter hole while the market was open is refused.
+   */
+  closedDayMs = Infinity): { fromMs: number; toMs: number }[] {
+  const closures: { fromMs: number; toMs: number }[] = [];
+  for (let k = 1; k < candles.length; k++) {
+    const holeFrom = candles[k - 1]!.closeTime + 1;
+    const holeTo = candles[k]!.openTime;
+    if (holeTo > holeFrom && openBetween(holeFrom, holeTo)) {
+      if (holeTo - holeFrom >= closedDayMs) { closures.push({ fromMs: holeFrom, toMs: holeTo }); continue; }
+      throw new BacktestMarketError(`${label}: there is no bar from ${new Date(holeFrom).toISOString().slice(0, 16)} UTC `
+        + `to ${new Date(holeTo).toISOString().slice(0, 16)} UTC, and the market was open then (${hours}). `
+        + "The engine does not fill missing bars. Choose another timeframe or date range.");
+    }
+  }
+  return closures;
+}
+
+/** The U.S. equity tick for a run: $0.0001 if the price went below $1, else $0.01 (Reg NMS Rule 612). */
+export function usEquityTick(candles: readonly { low: number }[]): number {
+  return candles.some((c) => c.low < 1) ? 0.0001 : 0.01;
+}
+
+/**
+ * Reads a search repeats for every combination, kept briefly: an Alpaca stock
+ * read (bars, calendar and splits) or an OANDA spread read is the same for
+ * each setting of one search. Only windows that have fully closed are kept.
+ */
+const READ_TTL_MS = 10 * 60_000;
+const READ_MAX = 24;
+const reads = new Map<string, { at: number; value: Promise<unknown> }>();
+function remembered<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = reads.get(key);
+  if (hit && Date.now() - hit.at < READ_TTL_MS) return hit.value as Promise<T>;
+  const value = load();
+  reads.set(key, { at: Date.now(), value });
+  value.catch(() => { if (reads.get(key)?.value === value) reads.delete(key); });
+  while (reads.size > READ_MAX) reads.delete(reads.keys().next().value!);
+  return value;
+}
+
+/** Test hook: forget remembered reads. */
+export function forgetRememberedReads(): void { reads.clear(); }
+
+const OANDA_HOURS = "OANDA FX trades Sunday 17:05 to Friday 16:59 New York time";
+/** A hole this long in OANDA's week is a day it did not trade (see `assertNoSessionGaps`). */
+export const FX_CLOSED_DAY_MS = 20 * 3_600_000;
+const US_HOURS = "regular U.S. trading hours on the exchange calendar";
+
+/**
+ * A U.S. stock/ETF or OANDA FX feed: closed bars of `interval` over
+ * [fromMs, endMs], read through `readCanonicalBars` like the chart.
+ *
+ *   - Stocks: regular session only (09:30–16:00 New York, the provider's
+ *     calendar for holidays and early closes), split-adjusted, IEX feed, up to
+ *     the end of Alpaca's 15-minute historical embargo. A bucket missing a
+ *     15-minute source bar inside the session is refused.
+ *   - FX: OANDA mid bars. Buckets are built on the UTC grid as the chart's;
+ *     a bucket the session leaves short (Sunday's open, Friday's close) is a
+ *     real bar of the hours that traded. Every source bar missing while the
+ *     market was open is refused.
+ *   - Both: only bars that had closed by min(endMs, now) — no forming bar.
+ */
+async function readSessionFeed(registry: ProviderRegistry, market: ResolvedSpotMarket,
+  input: SpotFeedInput): Promise<{ candles: Candle[]; source: SpotFeedSource }> {
+  const { interval, endMs, signal } = input;
+  const nowMs = input.nowMs ?? Date.now();
+  const { provider, plan } = spotFeedPlan(registry, market, interval);
+  const label = `${market.venueLabel} ${market.providerSymbol} ${interval}`;
+  const mapping = { providerId: market.providerId, providerSymbol: market.providerSymbol, instrument: market.instrument };
+  const fromMs = Math.floor(input.fromMs / plan.ms) * plan.ms;
+
+  if (market.kind === "equity") {
+    const equity = market.instrument.equity!;
+    const adjustment = input.equityAdjustment ?? EQUITY_BACKTEST_ADJUSTMENT;
+    const horizon = Math.min(endMs, nowMs - equity.marketData.historicalEmbargoSeconds * 1000);
+    const { sessionFold, source: native } = canonicalCandleSource(provider, market.instrument, plan, "regular");
+    const key = `equity|${market.canonicalId}|${interval}|${fromMs}|${horizon}|${adjustment}`;
+    const read = await remembered(key, () => readCanonicalBars(registry, {
+      canonicalId: market.canonicalId, mapping, plan, sessionFold, source: native, startMs: fromMs,
+      requestedStartMs: fromMs, endMs: horizon, signal,
+      equity: { adjustment, session: "regular", feed: equity.marketData.defaultFeed },
+    }));
+    const days = read.dataset?.sessionDays ?? [];
+    const closed = completedAtOrBefore(read.rows, horizon) as (Candle & { complete?: boolean })[];
+    const short = closed.find((row) => row.complete === false);
+    if (short) {
+      throw new BacktestMarketError(`${label}: the bar at ${new Date(short.openTime).toISOString().slice(0, 16)} UTC `
+        + `would be built from fewer ${native} bars than it spans, because ${market.providerLabel} published no bar for part of `
+        + "a trading session. The engine does not fill missing bars. Choose another timeframe or date range.");
+    }
+    if (closed.length > 1 && days.length === 0) {
+      throw new BacktestMarketError(`${label}: the exchange calendar for these dates could not be read, so closed `
+        + "days cannot be told from missing bars. Try again.");
+    }
+    assertNoSessionGaps(closed, label, (a, b) => regularSessionDuring(a, b, days), US_HOURS);
+    return {
+      candles: closed.map((row) => ({ symbol: market.canonicalId, interval, openTime: row.openTime, closeTime: row.closeTime,
+        open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume })),
+      source: { interval, native, folded: sessionFold || !plan.native, session: "regular", adjustment },
+    };
+  }
+
+  // FX: the native bars, checked against the weekly session, then folded.
+  const native = plan.source;
+  const nativePlan = providerResolutionPlan(native, provider.candles.resolutions)!;
+  const horizon = Math.min(endMs, nowMs);
+  const read = await readCanonicalBars(registry, {
+    canonicalId: market.canonicalId, mapping, plan: nativePlan, sessionFold: false, source: native,
+    startMs: fromMs, requestedStartMs: fromMs, endMs: horizon, signal,
+  });
+  const nativeRows = completedAtOrBefore(read.rows, horizon) as Candle[];
+  const open = weeklySessionOpen(market.instrument.sessions);
+  const openBetween = (a: number, b: number) => openDuring(a, b, open);
+  const closures = assertNoSessionGaps(nativeRows, `${market.venueLabel} ${market.providerSymbol} ${native}`, openBetween,
+    OANDA_HOURS, FX_CLOSED_DAY_MS);
+  let candles: Candle[] = nativeRows;
+  if (!plan.native) {
+    const sourceMs = INTERVAL_MS[native];
+    const buckets = completedAtOrBefore(foldBars(nativeRows, plan) as Candle[], horizon);
+    // Inside the series every hole was just checked; a bucket's own edges are checked here.
+    for (const bucket of buckets) {
+      const inside = nativeRows.filter((row) => row.openTime >= bucket.openTime && row.openTime <= bucket.closeTime);
+      const first = inside[0]; const last = inside.at(-1);
+      if (!first || !last) continue;
+      // A bucket edge inside a day OANDA did not trade (`closures`) is closed time too.
+      const missing = (a: number, b: number) => openBetween(a, b)
+        && !closures.some((c) => c.fromMs <= a && b <= c.toMs);
+      const leading = missing(bucket.openTime, first.openTime);
+      const trailing = missing(last.openTime + sourceMs, bucket.closeTime + 1);
+      if (leading || trailing) {
+        throw new BacktestMarketError(`${label}: the bar at ${new Date(bucket.openTime).toISOString().slice(0, 16)} UTC `
+          + `would be built from fewer ${native} bars than traded, because ${market.providerLabel} published no bar for part of it `
+          + `while the market was open (${OANDA_HOURS}). The engine does not fill missing bars. Choose another timeframe or date range.`);
+      }
+    }
+    candles = buckets;
+  }
+  return {
+    candles: candles.map((row) => ({ symbol: market.canonicalId, interval, openTime: row.openTime, closeTime: row.closeTime,
+      open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume })),
+    source: { interval, native, folded: !plan.native, session: "oanda_fx_week",
+      ...(closures.length > 0 ? { closedDays: closures.map((c) => ({ ...c,
+        reason: `No ${native} bar for ${Math.round((c.toMs - c.fromMs) / 3_600_000)} hours of the trading week: taken as a day OANDA did not trade (a holiday).` })) } : {}) },
+  };
+}
+
+/** What a run's spread charge was built from, for the result. */
+export interface SpreadSummary {
+  basis: "oanda_bid_ask_at_bar_open";
+  interval: Interval;
+  bars: number;
+  /** Mean and largest half-spread, in price units and as a percent of the mid. */
+  meanHalfSpread: number;
+  maxHalfSpread: number;
+  meanHalfSpreadPct: number;
+  note: string;
+}
+
+/**
+ * OANDA's spread over [startMs, min(endMs, now)] at the chart's native
+ * interval: half of (ask − bid) at each bar's open, for the broker's
+ * `halfSpread` table. A buy fills half a spread above the mid bar's price and
+ * a sell half a spread below. Refused, never assumed zero, when OANDA has no
+ * bid/ask for the window.
+ */
+export async function readHalfSpreads(registry: ProviderRegistry, market: ResolvedSpotMarket, input: {
+  interval: Interval; startMs: number; endMs: number; nowMs?: number; signal?: AbortSignal;
+}): Promise<{ table: { times: number[]; values: number[] }; summary: SpreadSummary }> {
+  const { provider, plan } = spotFeedPlan(registry, market, input.interval);
+  const native = plan.source;
+  const sourceMs = INTERVAL_MS[native];
+  const fromMs = Math.floor(input.startMs / sourceMs) * sourceMs;
+  const horizon = Math.min(input.endMs, input.nowMs ?? Date.now());
+  const key = `spread|${market.canonicalId}|${native}|${fromMs}|${horizon}`;
+  const rows = await remembered(key, () => registry.call(provider.id, (adapter) => {
+    if (!adapter.candles.bidAsk) throw new BacktestMarketError(`${provider.label} cannot serve bid and ask prices here.`);
+    return adapter.candles.bidAsk(market.providerSymbol, native, fromMs, horizon, input.signal);
+  })) as BidAskBar[];
+  const valid = rows.filter((row) => row.openTime + sourceMs - 1 <= horizon
+    && Number.isFinite(row.bidOpen) && Number.isFinite(row.askOpen) && row.askOpen >= row.bidOpen && row.bidOpen > 0)
+    .sort((a, b) => a.openTime - b.openTime);
+  if (valid.length === 0) {
+    throw new BacktestMarketError(`${market.providerLabel} returned no bid and ask prices for ${market.providerSymbol} `
+      + "in this range, so the spread cannot be charged. Choose another date range.");
+  }
+  const times = valid.map((row) => row.openTime);
+  const values = valid.map((row) => (row.askOpen - row.bidOpen) / 2);
+  const pct = valid.map((row, k) => (values[k]! / ((row.askOpen + row.bidOpen) / 2)) * 100);
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  return {
+    table: { times, values },
+    summary: {
+      basis: "oanda_bid_ask_at_bar_open", interval: native, bars: valid.length,
+      meanHalfSpread: mean(values), maxHalfSpread: Math.max(...values), meanHalfSpreadPct: mean(pct),
+      note: "Bars are OANDA mid prices. Each buy fills half the spread above the mid and each sell half below, "
+        + `using OANDA's bid and ask at the open of the ${native} bar the fill falls in.`,
+    },
   };
 }

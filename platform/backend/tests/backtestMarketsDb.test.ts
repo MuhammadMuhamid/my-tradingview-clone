@@ -137,9 +137,10 @@ test("backtests and searches on Coinbase: queue, run, read back, refuse, cancel"
 
   await t.test("refusals happen before anything is queued", async () => {
     const before = lists.length;
-    const stock = await post("/api/backtests", { strategyKey: "msb_st", symbol: "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", ...window });
-    assert.equal(stock.statusCode, 422);
-    assert.match(stock.json().error, /^Backtests run on crypto spot markets; .*AAPL is a stock\.$/);
+    // RESBT-02: stocks and FX run now; a dated future is still refused in one sentence.
+    const future = await post("/api/backtests", { strategyKey: "msb_st", symbol: "instrument:v1:CME:future:ES:USD:USD:dated-20270319", ...window });
+    assert.equal(future.statusCode, 422);
+    assert.match(future.json().error, /^Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\.$/);
     const perp = await post("/api/optimizer/runs/preview", { strategyKey: "msb_st",
       symbol: "instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual", ...window,
       varied: [{ key: "st_period", values: [10, 12] }] }, USER);

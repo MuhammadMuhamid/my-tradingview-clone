@@ -54,6 +54,24 @@ export interface BrokerOptions {
    * simply does not pass one.
    */
   magnifier?: (bars: Bars, i: number) => readonly SubBar[] | null;
+
+  /**
+   * RESBT-02: whole-unit sizing. When set (> 0), an entry's quantity is
+   * floored to a multiple of this step: 1 for a stock Alpaca does not trade in
+   * fractions, 1 for OANDA FX units. An entry that buys less than one step is
+   * skipped and recorded in `rejectedEntries`. Unset (crypto, fractional
+   * stocks): quantity is cash ÷ price, as before.
+   */
+  entryQtyStep?: number;
+
+  /**
+   * RESBT-02: half the bid/ask spread, in price units, by time — for markets
+   * whose bars are MID prices (OANDA FX). A buy fills half a spread above the
+   * mid (at the ask), a sell half a spread below (at the bid), using the value
+   * at or before the fill time. `times` ascend. Plain arrays, so the options
+   * cross a worker-thread boundary (Pine strategies). Unset: no spread.
+   */
+  halfSpread?: { times: number[]; values: number[] };
 }
 
 /** One finer-resolution step inside a chart bar. */
@@ -120,6 +138,8 @@ export class Broker {
 
   realizedNet = 0;
   commissionPaid = 0;
+  /** RESBT-02: spread paid across every fill (half a spread per fill), in quote currency. */
+  spreadPaid = 0;
   closed: ClosedLeg[] = [];
 
   private pending: PendingMarket | null = null;
@@ -143,6 +163,16 @@ export class Broker {
     if (!Number.isFinite(pct) || pct < 0
       || (!(pct > 0) && (!Number.isFinite(opts.qtyCash) || opts.qtyCash <= 0))) {
       throw new Error("Position sizing must be finite and positive (or zero equity sizing with positive cash).");
+    }
+    const step = opts.entryQtyStep ?? 0;
+    if (!Number.isFinite(step) || step < 0) throw new Error("Entry quantity step must be finite and nonnegative.");
+    if (opts.halfSpread) {
+      const { times, values } = opts.halfSpread;
+      if (times.length !== values.length || times.length === 0
+        || values.some((v) => !Number.isFinite(v) || v < 0)
+        || times.some((t, k) => !Number.isFinite(t) || (k > 0 && t <= times[k - 1]!))) {
+        throw new Error("Spread table must hold ascending times and finite nonnegative half-spreads.");
+      }
     }
     this.opts = opts;
     this.slip = opts.slippageTicks * opts.tickSize;
@@ -224,6 +254,24 @@ export class Broker {
     this.pending = { action: "entry", reason };
   }
 
+  /**
+   * RESBT-02: the half-spread in force at `time` — the latest table entry at
+   * or before it (the first entry for a time before the table). 0 with no table.
+   */
+  private spreadAt(time: number): number {
+    const table = this.opts.halfSpread;
+    if (!table) return 0;
+    const { times, values } = table;
+    let lo = 0;
+    let hi = times.length - 1;
+    if (time < times[0]!) return values[0]!;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (times[mid]! <= time) lo = mid; else hi = mid - 1;
+    }
+    return values[lo]!;
+  }
+
   /** strategy.close("Long") at bar close. */
   queueClose(reason: string): void {
     this.pending = { action: "close", reason };
@@ -263,7 +311,8 @@ export class Broker {
     if (!order) return;
     this.pending = null;
     if (order.action === "entry" && this.positionQty === 0) {
-      const fillPx = px + this.slip;
+      const half = this.spreadAt(this.opts.fillOnBarClose ? bars.closeTime[i]! : bars.time[i]!);
+      const fillPx = px + this.slip + half;
       if (!Number.isFinite(fillPx) || fillPx <= 0) {
         throw new Error("Entry fill price must be positive and finite; check the price and slippage.");
       }
@@ -287,8 +336,19 @@ export class Broker {
         this.legs = [];
         return;
       }
-      const qty = cash / fillPx;
+      let qty = cash / fillPx;
+      const step = this.opts.entryQtyStep ?? 0;
+      if (step > 0) {
+        // Whole steps only; the tolerance keeps an exact multiple from flooring down.
+        qty = Math.floor(qty / step + 1e-9) * step;
+        if (qty <= 0) {
+          this.rejectedEntries.push({ bar: i, time: bars.time[i]!, cash: fillPx * step * (1 + feeRate), equity });
+          this.legs = [];
+          return;
+        }
+      }
       const commission = fillPx * qty * feeRate;
+      this.spreadPaid += half * qty;
       this.positionQty = qty;
       this.avgPrice = fillPx;
       this.entryQty = qty;
@@ -453,6 +513,10 @@ export class Broker {
     qty: number, px: number, time: number, bar: number, reason: string,
     intendedTriggerPrice: number | null = null
   ): void {
+    // RESBT-02: a sell on mid-price bars fills at the bid, half a spread lower.
+    const half = this.spreadAt(time);
+    px -= half;
+    this.spreadPaid += half * qty;
     if (!Number.isFinite(px) || px <= 0) {
       throw new Error("Exit fill price must be positive and finite; check the price and slippage.");
     }

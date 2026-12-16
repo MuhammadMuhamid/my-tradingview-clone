@@ -31,8 +31,8 @@ import { canonicalInstrumentId } from "../market/model";
 import type { ProviderRegistry } from "../market/registry";
 import { providerRegistry } from "../market/providers";
 import {
-  BacktestMarketError, classifyBacktestMarket, feeBasis, readSpotFeed, resolveSpotMarket,
-  type ResolvedSpotMarket, type SpotFeedSource,
+  BacktestMarketError, classifyBacktestMarket, EQUITY_BACKTEST_ADJUSTMENT, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick,
+  type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "./marketSource";
 
 /*
@@ -242,6 +242,11 @@ export function allEntriesSkippedReason(s: NonNullable<ExecutionTruth["skippedEn
     + `${s.count === 1 ? "entry was" : "entries were"} skipped.`;
 }
 
+/** A loaded feed's bars as candles (for the price-dependent equity tick). */
+function candlesOf(bars: Bars): { low: number }[] {
+  return bars.low.map((low) => ({ low }));
+}
+
 /** The finest already-loaded feed strictly below `chartTf`, or null. */
 function finestLoadedFeedBelow(
   feeds: FeedStore,
@@ -389,12 +394,29 @@ export async function executeBacktest(
     // Boundaries may be partial because a pair was newly listed or the cache
     // begins inside the requested warmup. A hole between two present candles
     // is never partial coverage: toBars would compress it into one bar step.
-    assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
+    // RESBT-02: stocks and FX close; `readSpotFeed` has already refused a
+    // missing bar while their market was open, and a closed night is no gap.
+    if (!spot || spot.kind === "crypto") assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
     datasetFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles);
     if (row.optimizationRunId) {
       windowFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles.filter((c) => c.openTime >= startMs));
     }
     feeds.set(toBars(candles));
+  }
+
+  /*
+   * RESBT-02: a U.S. stock's tick follows its price ($0.0001 below $1), and
+   * OANDA's bars are mids, so each fill is charged half the spread OANDA
+   * published at that bar.
+   */
+  if (spot?.tickFromPrice) tickSize = usEquityTick(feeds.has(row.symbol, row.timeframe)
+    ? candlesOf(feeds.get(row.symbol, row.timeframe)) : []);
+  let spread: { table: { times: number[]; values: number[] }; summary: SpreadSummary } | null = null;
+  if (spot?.kind === "fx") {
+    log(`reading ${spot.venueLabel} ${spot.providerSymbol} bid and ask for the spread`);
+    spread = await readHalfSpreads(registry, spot, {
+      interval: row.timeframe, startMs, endMs, nowMs: options.nowMs, signal: options.signal,
+    });
   }
 
   log(`running ${strategy.key} on ${row.symbol} ${row.timeframe}`);
@@ -426,6 +448,8 @@ export async function executeBacktest(
     qtyStep,
     minNotional,
     fillOnBarClose: Boolean(params.fill_bar_close ?? false),
+    ...(spot && spot.sizing.entryQtyStep > 0 ? { entryQtyStep: spot.sizing.entryQtyStep } : {}),
+    ...(spread ? { halfSpread: spread.table } : {}),
     /*
      * Bar magnifier: when the correction is on AND a finer feed than the chart
      * happens to be loaded (several strategies already request a 1m or 5m
@@ -598,7 +622,10 @@ export async function executeBacktest(
         venueId: "BINANCE", instrumentType: "spot", baseAsset: binanceInfo!.baseAsset,
         quoteAsset: binanceInfo!.quoteAsset, settlementAsset: binanceInfo!.quoteAsset, series: { kind: "spot" },
       }),
-      assetClass: "crypto",
+      assetClass: spot ? spot.instrument.identity.assetClass : "crypto",
+      /* RESBT-02: every amount of the run — capital, order size, profit — is in this currency. */
+      accountCurrency: spot ? spot.quoteAsset : binanceInfo!.quoteAsset,
+      sizing: spot ? spot.sizing : { unit: "coins", entryQtyStep: 0, note: "Order size ÷ price, in fractions of a coin." },
       providerId: spot ? spot.providerId : "binance-spot",
       feedId: spot ? `${spot.providerId}:public-candles` : "binance-public-klines",
       /*
@@ -617,20 +644,26 @@ export async function executeBacktest(
           venueId: "BINANCE", venueLabel: "Binance", providerId: "binance-spot", providerLabel: "Binance Spot",
           providerSymbol: row.symbol, feed: "Binance Spot public klines, from the platform candle store",
         },
-      priceBasis: { execution: "last", valuation: "last" },
-      sessionMode: "continuous-24x7",
-      adjustmentMode: "not_applicable",
+      priceBasis: spot?.kind === "fx"
+        ? { execution: "mid ± half the bid/ask spread", valuation: "mid" }
+        : { execution: "last", valuation: "last" },
+      sessionMode: spot?.kind === "equity" ? "us_equity_regular" : spot?.kind === "fx" ? "oanda_fx_week" : "continuous-24x7",
+      adjustmentMode: spot?.kind === "equity" ? EQUITY_BACKTEST_ADJUSTMENT : "not_applicable",
       costs: {
         commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize,
         fee: feeBasis(spot ? spot.venueId : "BINANCE", row.commissionPct),
+        ...(spot?.tickFromPrice ? { tickRule: "U.S. equities: $0.01 at or above $1, $0.0001 below (Reg NMS Rule 612)" } : {}),
+        ...(spread ? { spread: { ...spread.summary, paid: result.broker.spreadPaid } } : {}),
       },
       fundingMethodology: "not_applicable",
       rolloverMethodology: "not_applicable",
       rollMethodology: "not_applicable",
       margin: { model: "cash", leverage: 1, position: "long_only" },
-      dataCompleteness: spot
-        ? "internal_gaps_rejected; short_folded_buckets_rejected; forming_bars_excluded"
-        : "internal_gaps_rejected; incomplete_live_bars_not_persisted",
+      dataCompleteness: !spot
+        ? "internal_gaps_rejected; incomplete_live_bars_not_persisted"
+        : spot.kind === "crypto"
+          ? "internal_gaps_rejected; short_folded_buckets_rejected; forming_bars_excluded"
+          : "bars_missing_while_market_open_rejected; closed_sessions_not_gaps; forming_bars_excluded",
       ...(row.optimizationRunId ? { nativeEngineFingerprint: nativeEngineFingerprint() } : {}),
       dataset: datasetFingerprint(datasetFeeds, row.optimizationRunId ? windowFeeds : undefined),
     },

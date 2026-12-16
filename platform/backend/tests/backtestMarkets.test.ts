@@ -152,7 +152,9 @@ test("a fee the request stated is recorded as stated, beside the venue's default
   assert.equal(VENUE_DEFAULT_TAKER_FEES.BINANCE!.takerPct, DEFAULT_COMMISSION_PCT);
   for (const fee of Object.values(VENUE_DEFAULT_TAKER_FEES)) {
     assert.match(fee.source, /^https:\/\//, `${fee.venueId} names its source`);
-    assert.ok(fee.takerPct > 0 && fee.takerPct < 2);
+    // RESBT-02: zero only where the venue states it (Alpaca stocks, OANDA's spread-only pricing).
+    if (fee.takerPct === 0) assert.match(fee.basis, /Alpaca: commission-free|OANDA standard account: no commission/);
+    else assert.ok(fee.takerPct > 0 && fee.takerPct < 2);
   }
 });
 
@@ -205,12 +207,11 @@ test("a setting that reads a second market is refused on Coinbase, not substitut
   assert.deepEqual(fetches, []);
 });
 
-test("stocks, FX, futures and perpetuals are refused from the id, before any read", async (t) => {
+// RESBT-02: stocks and FX now run (tests/backtestSessionMarkets.test.ts); futures and perpetuals still do not.
+test("futures and perpetuals are refused from the id, before any read", async (t) => {
   const queries = strategyOnlyDatabase(t);
   const cases: [string, RegExp][] = [
-    ["instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", /Backtests run on crypto spot markets; .*AAPL is a stock\./],
-    ["instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", /EUR\/USD is an FX pair\./],
-    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /is a dated futures contract\./],
+    ["instrument:v1:CME:future:ES:USD:USD:dated-20270319", /Backtests run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX; .* is a dated futures contract\./],
     ["instrument:v1:BYBIT:perpetual:BTC:USDT:USDT:perpetual", /Bybit BTC\/USDT is a perpetual futures contract\./],
   ];
   const fetches: Fetch[] = [];
