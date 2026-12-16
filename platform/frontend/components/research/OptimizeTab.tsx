@@ -582,6 +582,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       </Card>
 
       {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
+        currentPineRevision={detail.run.pine?.scriptId
+          ? pineScripts.find((x) => x.id === detail.run.pine!.scriptId)?.revision ?? null : null}
         strategyName={detail.run.pine ? `Pine: ${detail.run.pine.name ?? "script"}`
           : strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
@@ -590,9 +592,11 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   );
 }
 
-function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }: {
+function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, currentPineRevision = null }: {
   detail: OptimizationDetail; strategyName: string; onCancel: () => void; onReplay: (inputs: OptimizationInputs) => void;
   admin: boolean; busy: boolean;
+  /** The Pine script's revision as saved now, when this account's script list has it. */
+  currentPineRevision?: string | null;
 }) {
   const { run, progress, rows, caution, inputs, dataset, engine, applied, holdout } = detail;
   const metric = run.objective?.metric ?? "score";
@@ -728,9 +732,18 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy }:
             {run.seed !== null ? ` · sample seed ${run.seed}` : ""}.
           </p>
         )}
-        {inputs && !active && run.status !== "running" && (
+        {inputs && !active && run.status !== "running" && (pine ? (<>
+          {/* REVIEW-PINEOPT-01 L1: a Pine re-run reads the script as saved now, not the frozen copy. */}
+          {pine.revision && currentPineRevision && currentPineRevision !== pine.revision && (
+            <Notice tone="warn"><span data-optimize-pine-edited>
+              {pine.name ?? "This script"} was edited after this search, so running it again uses the edited script
+              and its numbers can differ from these.
+            </span></Notice>
+          )}
+          <Button disabled={busy} onClick={() => onReplay(inputs)}>Run again on the script as saved now</Button>
+        </>) : (
           <Button disabled={busy} onClick={() => onReplay(inputs)}>Run again with recorded inputs</Button>
-        )}
+        ))}
       </div>
     </Card>
   );

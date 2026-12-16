@@ -95,7 +95,8 @@ test("Optimize opens on the script, proposes its inputs, and its results apply b
     feedBarsPerRun: 1700, feedBarsTotal: 15300, feeds: [], objectiveText: "Overall score = …", commissionPct: 0.6,
     dataSource: { venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot", providerLabel: "Coinbase", providerSymbol: "BTC-USD" },
     pine }));
-  const run = { id: RUN, strategyId: null, pine, symbol: COINBASE, timeframe: "1h", startTime: "2026-09-01T00:00:00Z",
+  // Recorded at revision 3; the script is saved at revision 4 now (review L1).
+  const run = { id: RUN, strategyId: null, pine: { ...pine, revision: "3" }, symbol: COINBASE, timeframe: "1h", startTime: "2026-09-01T00:00:00Z",
     endTime: "2026-10-01T00:00:00Z", varied: [{ key: "fastLen", values: [1, 2] }, { key: "slowLen", values: [2, 3, 4] }],
     objectiveText: "Overall score = …", budget: 50, gridSize: 6, total: 6, sampled: false, seed: null, holdoutFraction: 0.2,
     initialCapital: 10000, commissionPct: 0.6, slippageTicks: 2, status: "done", error: null, createdAt: "", finishedAt: "" };
@@ -145,6 +146,11 @@ test("Optimize opens on the script, proposes its inputs, and its results apply b
   assert.deepEqual(link, { scriptId: ID, symbol: COINBASE, interval: "1h", params: { mode: "Both", fastLen: 1, slowLen: 3 }, run: false });
   const backtest = screen.getByRole("link", { name: "Backtest Fast length 1, Slow length 3 on the chart" });
   assert.equal(parsePineApplyLink(new URL(backtest.getAttribute("href")!, "http://x").search)?.run, true);
+  // A re-run reads the script as saved now; it says so, and warns that the script changed.
+  assert.equal(screen.queryByRole("button", { name: "Run again with recorded inputs" }), null);
+  screen.getByRole("button", { name: "Run again on the script as saved now" });
+  assert.match(document.querySelector("[data-optimize-pine-edited]")?.textContent?.replace(/\s+/g, " ") ?? "",
+    /^MA cross was edited after this search, so running it again uses the edited script and its numbers can differ from these\.$/);
 });
 
 test("'Apply to script' opens the chart's Pine editor on the search's market with that row's values", async () => {
