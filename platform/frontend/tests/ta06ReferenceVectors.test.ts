@@ -213,23 +213,32 @@ test("TA-06 — Chop Zone draws a unit column coloured by TradingView's nine ang
 });
 
 test("TA-06 — hand-worked edge cases the fixture does not reach", () => {
-  // RCI with a tie: newest-first [3,2,2,1]; price ranks 1, 2.5, 2.5, 4; Σd² = 0.5;
-  // RCI = (1 − 6·0.5 / (4·15))·100 = 95.
+  // RCI with a tie is the CORRELATION of price ranks with bar order (TradingView Help,
+  // RCI), not the 1 − 6Σd²/(n(n²−1)) shortcut, which is only equal without ties.
+  // Oldest-first [1,2,2,3]: time ranks 1..4 (Σdx² = 5), price ranks 1, 2.5, 2.5, 4
+  // (Σdy² = 4.5, Σdxdy = 4.5) → 100·4.5/√(5·4.5) = 94.868…; the shortcut gave 95.
   const r = rankCorrelationIndex([1, 2, 2, 3], 4);
   assert.ok(Number.isNaN(r[2]!));
-  assert.ok(Math.abs(r[3]! - 95) < 1e-12, `RCI tie case: ${r[3]}`);
+  assert.ok(Math.abs(r[3]! - 100 * 4.5 / Math.sqrt(22.5)) < 1e-12, `RCI tie case: ${r[3]}`);
+  // Nine equal closes then a higher one: ranks 5×9, 10 → Σdy² = 22.5, Σdxdy = 22.5,
+  // Σdx² = 82.5 → 52.22 (the shortcut gave 63.64).
+  const r9 = rankCorrelationIndex([5, 5, 5, 5, 5, 5, 5, 5, 5, 6], 10)[9]!;
+  assert.ok(Math.abs(r9 - 100 * 22.5 / Math.sqrt(82.5 * 22.5)) < 1e-12, `RCI 5×9,6: ${r9}`);
+  // A flat window has no rank order at all: na, not +50.
+  assert.ok(Number.isNaN(rankCorrelationIndex([5, 5, 5, 5, 5, 5, 5, 5, 5, 5], 10)[9]!));
   // A steady fall reads −100, a steady rise +100.
   assert.equal(rankCorrelationIndex([5, 4, 3, 2, 1], 5)[4], -100);
   assert.equal(rankCorrelationIndex([1, 2, 3, 4, 5], 5)[4], 100);
   // Trend Strength: a straight line correlates perfectly with time; flat data has no correlation.
   assert.ok(Math.abs(trendStrengthIndex([10, 12, 14, 16, 18], 5)[4]! - 1) < 1e-12);
   assert.ok(Number.isNaN(trendStrengthIndex([7, 7, 7, 7, 7], 5)[4]!));
-  // NVI: close 100→110 on falling volume adds 10 %, 110→99 on rising volume is ignored,
+  // NVI starts at 1000 ("This indicator uses 1000" — TradingView Help, NVI and PVI):
+  // close 100→110 on falling volume adds 10 %, 110→99 on rising volume is ignored,
   // 99→99 on falling volume adds 0. PVI is the mirror image.
   const close = [100, 110, 99, 99];
   const volume = [50, 40, 60, 10];
-  assert.deepEqual(volumeIndex(close, volume, "negative"), [0, 10, 10, 10]);
-  assert.deepEqual(volumeIndex(close, volume, "positive"), [0, 0, -10, -10]);
+  assert.deepEqual(volumeIndex(close, volume, "negative"), [1000, 1010, 1010, 1010]);
+  assert.deepEqual(volumeIndex(close, volume, "positive"), [1000, 1000, 990, 990]);
   // Klinger: an unchanged typical price counts as UP (`>= 0`). Fast 1, slow 2 makes
   // kvo = sv − EMA2(sv). Bars hlc3 10, 10 (unchanged → +5), 9 (→ −7): EMA2 seeds at
   // bar 2 with (5 − 7)/2 = −1, so kvo[2] = −7 − (−1) = −6. Treating "unchanged" as
@@ -295,13 +304,10 @@ test("TA-06 — TradingView's titles for studies we already had find them first"
  */
 const DEFINITION_TO_CONFIRM: Record<string, string> = {
   klinger: "TradingView's simplified form: volume signed by change(hlc3) >= 0, EMA34 − EMA55, EMA13 signal (the Help article describes Klinger's dm/cm volume force)",
-  nvi: "running sum of ROC(close,1) on falling-volume bars, starting at 0 (a scale/base convention)",
-  pvi: "as NVI on rising-volume bars",
   net_volume: "bar 0 is na (TradingView prints 0 there)",
   relative_volatility: "EMA inputs are na until stdev(10) exists, so the first value is at bar 22",
   median: "inputs hl2 / 3 / ATR 14 / ×2 and an EMA(length) of the median",
   woodies_cci: "source close, and the published colour fallback (cci14 < 0 → the up colour)",
-  rci: "average ranks for ties",
 };
 
 test("TA-06 — the conventions awaiting a TradingView read-out are pinned", () => {

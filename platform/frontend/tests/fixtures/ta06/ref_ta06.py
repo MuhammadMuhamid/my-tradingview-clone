@@ -67,8 +67,9 @@ def net_volume(c, v):
 
 def volume_index(c, v, negative, ema_len=255):
     # TradingView built-in NVI / PVI: nRes := cond ? nz(nRes[1]) + roc(close,1) : nz(nRes[1]),
-    # cond = volume < volume[1] (NVI) or volume > volume[1] (PVI); starts at 0.
-    out, acc = [], 0.0
+    # cond = volume < volume[1] (NVI) or volume > volume[1] (PVI).
+    # Initial value 1000: Help Center NVI/PVI, "This indicator uses 1000."
+    out, acc = [], 1000.0
     for i in range(len(c)):
         if i > 0:
             cond = v[i] < v[i - 1] if negative else v[i] > v[i - 1]
@@ -133,9 +134,9 @@ def pmo(c, first=35, second=20, sig=10):
     return {"pmo": out, "signal": ema(out, sig)}
 
 
-def avg_ranks_desc(values):
-    # rank 1 = largest; ties share the average of their positions
-    order = sorted(range(len(values)), key=lambda j: -values[j])
+def avg_ranks_asc(values):
+    # rank 1 = smallest; ties share the average of their positions (sorted tie groups)
+    order = sorted(range(len(values)), key=lambda j: values[j])
     ranks = [0.0] * len(values)
     pos = 0
     while pos < len(order):
@@ -149,14 +150,28 @@ def avg_ranks_desc(values):
     return ranks
 
 
+def pearson(x, y):
+    # two-pass, from first principles; None when either side has no variance
+    n = len(x)
+    mx, my = sum(x) / n, sum(y) / n
+    sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    sxx = sum((a - mx) ** 2 for a in x)
+    syy = sum((b - my) ** 2 for b in y)
+    if sxx == 0 or syy == 0:
+        return None
+    return sxy / math.sqrt(sxx * syy)
+
+
 def rci(c, n=10):
-    # Spearman: time rank 1 = newest bar, price rank 1 = highest value.
+    # TradingView Help (RCI): rank prices (ties averaged), then the CORRELATION COEFFICIENT
+    # of the price ranks with the bar indices, x100. Computed here oldest-first with
+    # ascending ranks (the TS uses newest-first, descending ranks: same coefficient).
+    # A flat window has no rank variance: na.
     out = [NAN] * len(c)
     for i in range(n - 1, len(c)):
-        newest_first = [c[i - k] for k in range(n)]
-        pr = avg_ranks_desc(newest_first)
-        d2 = sum((k + 1 - pr[k]) ** 2 for k in range(n))
-        out[i] = (1 - 6 * d2 / (n * (n * n - 1))) * 100
+        oldest_first = c[i - n + 1:i + 1]
+        r = pearson(list(range(1, n + 1)), avg_ranks_asc(oldest_first))
+        out[i] = NAN if r is None else r * 100
     return out
 
 
@@ -273,6 +288,10 @@ def main():
     }
     worst = max(abs(a - b) / max(1, abs(b)) for a, b in tv.values())
     assert worst < 1e-9, tv
+    # RCI tie cases worked by hand (Pearson on average ranks), and a flat window.
+    assert abs(rci([1, 2, 2, 3], 4)[3] - 100 * 4.5 / math.sqrt(5 * 4.5)) < 1e-12
+    assert abs(rci([5] * 9 + [6], 10)[9] - 100 * 22.5 / math.sqrt(82.5 * 22.5)) < 1e-12  # 52.22
+    assert isnan(rci([5] * 10, 10)[9])
 
     N = 300
     meta = {"path": "platform/frontend/tests/fixtures/binance-btcusdt-4h.json",
@@ -289,7 +308,7 @@ def main():
     add("net_volume", "Net Volume", [TVH + "Net Volume"], {}, net_volume(c, v),
         "nv = change(close) > 0 ? volume : change(close) < 0 ? -volume : 0; bar 0 na (no prior close).")
     add("nvi", "Negative Volume Index", [TVH + "Negative Volume Index (NVI)", "Fosback, Stock Market Logic (1976)"],
-        {"emaLength": 255}, volume_index(c, v, True), "Running sum of ROC(close,1) on bars with volume < volume[1]; starts at 0; EMA 255.")
+        {"emaLength": 255}, volume_index(c, v, True), "Running sum of ROC(close,1) on bars with volume < volume[1]; starts at 1000 (Help Center: \"This indicator uses 1000\"); EMA 255.")
     add("pvi", "Positive Volume Index", [TVH + "Positive Volume Index (PVI)"],
         {"emaLength": 255}, volume_index(c, v, False), "As NVI with volume > volume[1].")
     add("klinger", "Klinger Oscillator", [TVH + "Klinger Oscillator (built-in uses signed volume by change(hlc3) >= 0)"],
@@ -310,7 +329,7 @@ def main():
         {"firstLength": 35, "secondLength": 20, "signal": 10, "source": "close"}, pmo(c),
         "Custom smoothing alpha 2/len seeded at 0 (part of the definition); signal = EMA10.")
     add("rci", "Rank Correlation Index", [TVH + "Rank Correlation Index (RCI)", "Pine ta.rci"],
-        {"length": 10, "source": "close"}, {"rci": rci(c, 10)}, "Spearman with average ranks for ties; newest bar time rank 1; highest price rank 1.")
+        {"length": 10, "source": "close"}, {"rci": rci(c, 10)}, "Pearson correlation of average price ranks (ties averaged) with bar order, x100; flat window na.")
     add("rci_ribbon", "RCI Ribbon", [TVH + "RCI Ribbon"], {"shortLength": 10, "middleLength": 30, "longLength": 50, "source": "close"},
         {"short": rci(c, 10), "middle": rci(c, 30), "long": rci(c, 50)})
     erg = smi_ergodic(c)

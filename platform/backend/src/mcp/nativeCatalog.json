@@ -1120,7 +1120,7 @@
     ],
     "category": "volume",
     "overlay": false,
-    "description": "Running sum of the close's percent change on bars where volume fell — the quiet days."
+    "description": "Starts at 1000 and adds the close's percent change on bars where volume fell — the quiet days."
   },
   {
     "id": "pvi",
@@ -1131,7 +1131,7 @@
     ],
     "category": "volume",
     "overlay": false,
-    "description": "Running sum of the close's percent change on bars where volume rose — the busy days."
+    "description": "Starts at 1000 and adds the close's percent change on bars where volume rose — the busy days."
   },
   {
     "id": "klinger",

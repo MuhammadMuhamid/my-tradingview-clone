@@ -48,13 +48,17 @@ export function netVolume(close: number[], volume: number[]): number[] {
  * Negative / Positive Volume Index, as TradingView's built-in scripts define
  * them: a running sum of the one-bar percent change of the close, taken only
  * on bars whose volume fell (NVI) or rose (PVI) against the previous bar.
- * Starts at 0 on bar 0. A bar with a missing close or volume emits NaN and
+ * Starts at 1000 on bar 0 ("This indicator uses 1000" — TradingView Help
+ * Center, NVI and PVI). A bar with a missing close or volume emits NaN and
  * leaves the running sum where it was.
  */
+/** TradingView's built-in NVI/PVI initial value. */
+export const VOLUME_INDEX_BASE = 1000;
+
 export function volumeIndex(close: number[], volume: number[], kind: "negative" | "positive"): number[] {
   const n = close.length;
   const out = new Array<number>(n).fill(NaN);
-  let acc = 0;
+  let acc = VOLUME_INDEX_BASE;
   let started = false;
   for (let i = 0; i < n; i++) {
     const c = close[i]!;
@@ -178,23 +182,27 @@ export function priceMomentumOscillator(
 
 /**
  * Rank Correlation Index: Spearman's rank correlation between the source and
- * time over `len` bars, ×100. The newest bar has time rank 1 and the highest
- * value has price rank 1, so a steady rise reads +100. Tied values share the
- * average of their ranks. Needs len ≥ 2.
+ * time over `len` bars, ×100 — as TradingView defines it, the CORRELATION
+ * COEFFICIENT of the price ranks with the bar order (Pearson on ranks). Tied
+ * values share the average of their ranks; with ties the 1 − 6Σd²/(n(n²−1))
+ * shortcut is not that correlation, so it is not used. The newest bar has time
+ * rank 1 and the highest value price rank 1, so a steady rise reads +100. A
+ * window whose values are all equal has no rank variance and is na. Needs
+ * len ≥ 2.
  */
 export function rankCorrelationIndex(src: number[], len = 10): number[] {
   const n = src.length;
   const out = new Array<number>(n).fill(NaN);
   if (len < 2) return out;
-  const denom = len * (len * len - 1);
   const win = new Array<number>(len);
+  const ranks = new Array<number>(len);
+  const meanRank = (len + 1) / 2;
   outer: for (let i = len - 1; i < n; i++) {
     for (let k = 0; k < len; k++) {
       const v = src[i - k]!;
       if (Number.isNaN(v)) continue outer;
       win[k] = v; // k = 0 is the newest bar
     }
-    let d2 = 0;
     for (let k = 0; k < len; k++) {
       const p = win[k]!;
       let greater = 0;
@@ -203,11 +211,21 @@ export function rankCorrelationIndex(src: number[], len = 10): number[] {
         if (win[j]! > p) greater++;
         else if (win[j]! === p) equal++;
       }
-      const priceRank = greater + (equal + 1) / 2;
-      const d = k + 1 - priceRank;
-      d2 += d * d;
+      ranks[k] = greater + (equal + 1) / 2;
     }
-    out[i] = (1 - (6 * d2) / denom) * 100;
+    // Both rank sequences have mean (len+1)/2; time ranks are k+1 with no ties.
+    let sxy = 0;
+    let sxx = 0;
+    let syy = 0;
+    for (let k = 0; k < len; k++) {
+      const dx = k + 1 - meanRank;
+      const dy = ranks[k]! - meanRank;
+      sxy += dx * dy;
+      sxx += dx * dx;
+      syy += dy * dy;
+    }
+    if (syy === 0) continue;
+    out[i] = (sxy / Math.sqrt(sxx * syy)) * 100;
   }
   return out;
 }

@@ -9,7 +9,7 @@
 "length": 10,
 "source": "close"
 },
-"notes": "Spearman with average ranks for ties; newest bar time rank 1; highest price rank 1.",
+"notes": "Pearson correlation of average price ranks (ties averaged) with bar order, x100; flat window na.",
 "fixture": {
 "path": "platform/frontend/tests/fixtures/binance-btcusdt-4h.json",
 "sha256": "14b5762c7d93050f8aff223093bf17e93d6a8e8231d33c7e0357c5a11d685737",
@@ -24,7 +24,7 @@
 "rci": 9
 },
 "at_parity_bar": {
-"rci": -43.03030303030304
+"rci": -43.03030303030303
 },
 "tolerance": "1e-9 relative; null = na",
 "plots": {

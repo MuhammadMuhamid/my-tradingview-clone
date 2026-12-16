@@ -78,8 +78,8 @@ const volumeIndexStudy = (kind: "negative" | "positive"): NativeStudyDef => {
     category: "volume",
     overlay: false,
     description: neg
-      ? "Running sum of the close's percent change on bars where volume fell — the quiet days."
-      : "Running sum of the close's percent change on bars where volume rose — the busy days.",
+      ? "Starts at 1000 and adds the close's percent change on bars where volume fell — the quiet days."
+      : "Starts at 1000 and adds the close's percent change on bars where volume rose — the busy days.",
     inputs: [int("emaLength", "EMA length", 255)],
     plots: [
       { id: "index", title: neg ? "NVI" : "PVI", style: "line", color: neg ? DOWN : UP, width: 2 },
