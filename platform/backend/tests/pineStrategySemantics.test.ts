@@ -194,3 +194,21 @@ plot(strategy.initial_capital, "cap")`;
   assert.throws(() => run(`//@version=5
 strategy("t", calc_on_order_fills = true)`, [FLAT]), /calc_on_order_fills/);
 });
+
+test("a strategy whose order calls run on every bar compiles (declaration pass) and runs without a broker", () => {
+  const src = `//@version=5
+strategy("t")
+strategy.entry("L", strategy.long, limit = close * 0.99)
+strategy.exit("X", "L", profit = 100, loss = 100)
+strategy.cancel_all()
+plot(strategy.position_size, "pos")`;
+  assert.deepEqual(PineInterpreter.compile(src).errors, []);
+  const b = bars([FLAT, FLAT, FLAT]);
+  const out = new PineInterpreter(src).run({ bars: b, startIdx: 0, endIdx: 2 });
+  assert.deepEqual(out.plots[0]!.data, [0, 0, 0]);
+  assert.equal(out.strategy, undefined);
+  // An indicator still may not place orders.
+  assert.match(PineInterpreter.compile(`//@version=5
+indicator("i")
+strategy.entry("L", strategy.long)`).errors[0]?.message ?? "", /require a strategy\(\) script/);
+});

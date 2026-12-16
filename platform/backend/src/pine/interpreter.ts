@@ -452,6 +452,8 @@ export class PineInterpreter {
   private strat: PineStrategy | undefined;
   private stratOverrides: Partial<StrategySettings> = {};
   private stratDeclared = false;
+  /** Orders of a strategy evaluated with no broker land here and are never filled. */
+  private inertStrat: PineStrategy | undefined;
   /** Running max drawdown of close-marked equity (strategy.max_drawdown). */
   private maxDrawdown = 0;
   /** Line of the statement being executed, for internal-error diagnostics. */
@@ -2989,6 +2991,16 @@ export class PineInterpreter {
   }
 
   private requireStrategy(line: number): PineStrategy {
+    if (!this.strat && this.meta.kind === "strategy") {
+      // A strategy evaluated without a broker — the declaration pass, or an
+      // indicator-style run: its orders go nowhere and it stays flat. Only
+      // the run's emulator (this.strat) ever fills anything.
+      this.inertStrat ??= new PineStrategy({
+        initialCapital: 1_000_000, pyramiding: 1, qtyType: "fixed", qtyValue: 1, commissionType: "percent",
+        commissionValue: 0, slippageTicks: 0, tickSize: 0.01, processOrdersOnClose: false, fillLimitsAssumption: 0,
+      });
+      return this.inertStrat;
+    }
     if (!this.strat) {
       throw new PineRuntimeError(
         "strategy.* calls require a strategy() script — declare strategy(\"…\") at the top", line
