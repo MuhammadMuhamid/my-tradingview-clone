@@ -34,7 +34,7 @@ import {
   equityDayBucketOpen,
 } from "../../market/alpacaStream";
 import {
-  createOandaPricingUpstream, createOandaV20Http, fxDayBucketOpen, fxSession, OANDA_FEED_LABEL,
+  createOandaPricingUpstream, createOandaV20Http, fxDayBucketOpen, oandaSession, OANDA_FEED_LABEL,
   OANDA_NEEDS_CONNECTION, OANDA_PROVIDER_ID, OANDA_RELAY_MAX_INSTRUMENTS, oandaPracticeCredentials,
 } from "../../market/oandaV20";
 import {
@@ -298,7 +298,7 @@ function alpacaBinding(registry: ProviderRegistry): LiveProviderBinding {
 
 function oandaBinding(): LiveProviderBinding {
   const credentials = oandaPracticeCredentials();
-  const binding = { providerId: OANDA_PROVIDER_ID, venueIds: ["OANDA"], instrumentTypes: ["fx_pair"],
+  const binding = { providerId: OANDA_PROVIDER_ID, venueIds: ["OANDA"], instrumentTypes: ["fx_pair", "commodity"],
     feed: OANDA_FEED_LABEL, missingReason: OANDA_NEEDS_CONNECTION };
   if (!credentials) return { ...binding, relay: null };
   const http = createOandaV20Http(credentials);
@@ -306,7 +306,7 @@ function oandaBinding(): LiveProviderBinding {
     providerId: OANDA_PROVIDER_ID, feed: OANDA_FEED_LABEL, maxSymbols: OANDA_RELAY_MAX_INSTRUMENTS,
     upstream: createOandaPricingUpstream(credentials),
     fetchMinutes: (symbol, startMs, endMs) => http.candles(symbol, "1m", startMs, endMs, { basis: "mid" }),
-    session: (_symbol, now, context) => fxSession(now, context.tradeable),
+    session: (symbol, now, context) => oandaSession(symbol, now, context.tradeable),
     dayBucketOpen: fxDayBucketOpen,
     // OANDA sends a HEARTBEAT every 5 s on the pricing stream.
     staleAfterMs: 15_000,
