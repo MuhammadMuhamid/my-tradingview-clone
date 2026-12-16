@@ -32,7 +32,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { query } from "../db/pool";
 import * as backtestRepo from "../repositories/backtests";
 import type { BacktestRow } from "../types/backtest";
-import { executeBacktest, nativeEngineFingerprint } from "./backtester";
+import { executeBacktest, nativeEngineFingerprint, type ExecuteOptions } from "./backtester";
 import { executePineCombination } from "../pine/searchCombination";
 import { pineEngineFingerprint } from "../pine/strategyRun";
 
@@ -192,7 +192,9 @@ type Execute = (
  * a Pine revision instead) runs on the Pine worker pool; every other row on
  * the native engine, as before.
  */
-export const executeQueuedRow: Execute = (job, log, options) => job.strategyId === null
+export const executeQueuedRow = (
+  job: BacktestRow, log: (msg: string) => void, options?: ExecuteOptions,
+): ReturnType<typeof executeBacktest> => job.strategyId === null
   ? executePineCombination(job, log, options)
   : executeBacktest(job, log, options);
 

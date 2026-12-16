@@ -225,7 +225,7 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
 
   await t.test("each combination equals a direct run with the same inputs; two are checked by hand", async () => {
     const detail = (await get(`/api/optimizer/runs/${runId}`, ALICE)).json();
-    const { rows } = await query<{ params: Record<string, number | string | boolean>; metrics: Record<string, number> }>(
+    const { rows } = await query<{ params: Record<string, number | string | boolean>; metrics: { totalTrades: number; netProfit: number; netProfitPct: number; maxDrawdownPct: number } }>(
       "SELECT params, metrics FROM backtests WHERE optimization_run_id = $1 ORDER BY optimization_ordinal", [runId]);
     for (const row of rows) {
       // The ORIGINAL source: the script now holds the edit.
