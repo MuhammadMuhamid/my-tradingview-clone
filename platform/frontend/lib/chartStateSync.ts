@@ -111,11 +111,106 @@ export function resetImportLog(): void {
   try { window.localStorage.removeItem(IMPORTED_KEY); } catch { /* nothing to do */ }
 }
 
+// ── what each pane half last agreed with the server (MCPFIX-01 F2) ─────────
+
+/*
+ * Drawings know whether this device holds unsent work (page.tsx tracks it in
+ * memory). The pane halves did not, so `decideSync` could not tell "the
+ * server emptied this half" from "I removed everything, then added a study and
+ * reloaded before it was sent" — and adopted the empty list over the user's
+ * newest edit. So for each half this browser records, beside the local list,
+ * the server version it last agreed with and a fingerprint of the list it
+ * agreed on. On load: local differs from that fingerprint = dirty; the server
+ * version is compared with the recorded one. `decideSync` already has the rule
+ * (`push` when dirty on an unmoved server; otherwise the server wins).
+ *
+ * Under a `tv.` key, so it is account-scoped like every other chart key (X-04).
+ */
+const PANE_SEEN_KEY = "tv.chartState.paneSeen.v1";
+type PaneHalf = "native" | "pine";
+interface PaneSeen { v: number; h: string }
+
+/** A short fingerprint of a list (FNV-1a over its JSON, plus its length). */
+function fingerprint(list: readonly unknown[]): string {
+  const text = JSON.stringify(list);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${text.length}:${h.toString(36)}`;
+}
+
+function readPaneSeen(): Record<string, PaneSeen> {
+  if (typeof window === "undefined") return {};
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PANE_SEEN_KEY) ?? "{}") as Record<string, PaneSeen>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Record that this half of `scope` held `list` at server `version`. */
+function notePaneSeen(scope: string, half: PaneHalf, version: number, list: readonly unknown[]): void {
+  if (typeof window === "undefined") return;
+  const all = readPaneSeen();
+  all[`${half}:${scope}`] = { v: version, h: fingerprint(list) };
+  try { window.localStorage.setItem(PANE_SEEN_KEY, JSON.stringify(all)); } catch { /* quota: legacy rule applies */ }
+}
+
+/*
+ * ── Which version the LOCAL list was derived from (review R-A) ────────────
+ *
+ * The local list and the seen-record are shared by every tab of the browser.
+ * A stale tab (still showing a study an MCP client has since undone) could
+ * write its list locally AFTER a newer tab had agreed with the server; on the
+ * next load that list looked like an unsent edit on an unmoved server and was
+ * pushed over the undo. So whoever writes the local list also writes the
+ * server version that list was based on, and only a list based on exactly
+ * the version this browser last agreed on — which is also the server's
+ * current one — counts as unsent work. Anything else: the server wins.
+ */
+const PANE_LOCAL_BASE_KEY = "tv.chartState.paneLocalBase.v1";
+
+function readLocalBases(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PANE_LOCAL_BASE_KEY) ?? "{}") as Record<string, number>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Call beside every write of a pane half's LOCAL list: the version it was based on. */
+export function notePaneLocalBase(scope: string, half: PaneHalf, base: number): void {
+  if (typeof window === "undefined") return;
+  const all = readLocalBases();
+  all[`${half}:${scope}`] = base;
+  try { window.localStorage.setItem(PANE_LOCAL_BASE_KEY, JSON.stringify(all)); } catch { /* quota: server wins */ }
+}
+
+/** What `decideSync` needs to know about this device's copy of one half. */
+function paneLocalState(
+  scope: string, half: PaneHalf, local: readonly unknown[], serverVersion: number,
+): { localDirty?: boolean; lastSeenVersion?: number } {
+  const seen = readPaneSeen()[`${half}:${scope}`];
+  if (!seen || !Number.isFinite(seen.v)) return {};
+  const base = readLocalBases()[`${half}:${scope}`];
+  const unsent = fingerprint(local) !== seen.h
+    && base === seen.v && seen.v === serverVersion;
+  return { localDirty: unsent, lastSeenVersion: seen.v };
+}
+
 // ── the decision, as a pure function ───────────────────────────────────────
 
 export type SyncDecision =
-  /** The server has content; adopt it and leave local state alone. */
-  | { action: "adopt"; reason: "server-has-state" }
+  /**
+   * The server's list replaces this device's: it has content, or (MCPFIX-01)
+   * it was written EMPTY — another device or an AI client removed everything.
+   */
+  | { action: "adopt"; reason: "server-has-state" | "server-emptied" }
   /** Nothing on the server and nothing worth sending. */
   | { action: "nothing"; reason: "both-empty" | "already-imported" }
   /** Local state has never been imported and the server is empty; send it. */
@@ -197,7 +292,17 @@ export function decideSync(input: {
    * are the same statement.
    */
   const everWritten = input.serverEverWritten ?? input.serverVersion > 0;
-  if (input.alreadyImported || everWritten) {
+  /*
+   * MCPFIX-01: and this device adopts that deletion. Answering "nothing" left
+   * the caller holding its local list on the server's NEW version, so its next
+   * save — any edit, or simply the restored list being saved back on load —
+   * carried that list over the deletion without a conflict: an MCP
+   * `change_undo`, or a removal on another device, silently reverted by the
+   * next reload. A device with unsent work on a server that has not moved was
+   * answered above (`push`).
+   */
+  if (everWritten) return { action: "adopt", reason: "server-emptied" };
+  if (input.alreadyImported) {
     return { action: "nothing", reason: "already-imported" };
   }
   return { action: "import", reason: "first-sync" };
@@ -338,6 +443,18 @@ interface PaneRowState {
   version: number;
   native: string | null;
   pine: string | null;
+  /*
+   * MCPFIX-01: the earliest version this browser heard each half holding what
+   * it holds now (Infinity: never heard). A write based on version `b` may be
+   * re-based onto `version` only when its half has not changed since `b` —
+   * `<half>Since <= b`. Comparing with the half "as last heard" was not enough:
+   * the OTHER half's response is heard too, so a Pine change another client
+   * made (an MCP `change_undo`) became "what this browser last saw" the moment
+   * a built-in edit landed, and the Pine hook's stale list was then re-based
+   * over it.
+   */
+  nativeSince: number;
+  pineSince: number;
   tail: Promise<unknown>;
 }
 const paneRows = new Map<string, PaneRowState>();
@@ -345,7 +462,11 @@ const paneRows = new Map<string, PaneRowState>();
 function paneRow(scope: string): PaneRowState {
   let row = paneRows.get(scope);
   if (!row) {
-    row = { version: 0, native: null, pine: null, tail: Promise.resolve() };
+    row = {
+      version: 0, native: null, pine: null,
+      nativeSince: Number.POSITIVE_INFINITY, pineSince: Number.POSITIVE_INFINITY,
+      tail: Promise.resolve(),
+    };
     paneRows.set(scope, row);
   }
   return row;
@@ -354,12 +475,43 @@ function paneRow(scope: string): PaneRowState {
 /** Record what the server just said about a row. */
 function heardPaneRow(
   scope: string, said: { version: number; native?: unknown[]; pine?: unknown[] },
+  /**
+   * The half this browser itself just wrote, when `said` is that write's
+   * acknowledgement. Its change is this tab's own (review F1): a later write
+   * of the same half from the same hook carries the newer list and supersedes
+   * it, so it must stay re-basable — only a change made ELSEWHERE moves `since`.
+   */
+  own?: PaneHalf,
 ): void {
   const row = paneRow(scope);
   if (said.version < row.version) return;
   row.version = said.version;
-  if (said.native !== undefined) row.native = JSON.stringify(said.native);
-  if (said.pine !== undefined) row.pine = JSON.stringify(said.pine);
+  if (said.native !== undefined) {
+    const native = JSON.stringify(said.native);
+    if (native !== row.native && !(own === "native" && row.nativeSince !== Number.POSITIVE_INFINITY)) {
+      row.nativeSince = said.version;
+    }
+    row.native = native;
+  }
+  if (said.pine !== undefined) {
+    const pine = JSON.stringify(said.pine);
+    if (pine !== row.pine && !(own === "pine" && row.pineSince !== Number.POSITIVE_INFINITY)) {
+      row.pineSince = said.version;
+    }
+    row.pine = pine;
+  }
+}
+
+/**
+ * The version a write of one half, based on `base`, may go out on.
+ *
+ * The newest version this browser heard (B-20) only when that half has not
+ * changed since `base`; otherwise `base` itself, so the server refuses the
+ * write and the conflict rule (adopt) applies.
+ */
+function rebasedFor(row: PaneRowState, half: "native" | "pine", base: number): number {
+  const since = half === "native" ? row.nativeSince : row.pineSince;
+  return since <= base ? Math.max(base, row.version) : base;
 }
 
 /** Run one write to a row after the one before it has settled. */
@@ -428,7 +580,18 @@ export async function syncPaneStudies(
     serverEverWritten: server.nativeWritten,
     localCount: localNative.length,
     alreadyImported: hasImported("panes", scope),
+    ...paneLocalState(scope, "native", localNative, server.version),
   });
+
+  if (decision.action === "push") {
+    // An edit this device made and never sent, on a server that has not moved
+    // since it last agreed with it (review F2): it goes up, as for drawings.
+    const pushed = await pushPaneStudies(scope, localNative, server.version);
+    return {
+      native: pushed.native, pine: server.pine, version: pushed.version, offline: pushed.offline,
+      decision: pushed.adopted ? { action: "adopt", reason: "server-has-state" } : decision,
+    };
+  }
 
   if (decision.action === "adopt") {
     const native = server.native as StoredNativeStudy[];
@@ -438,7 +601,9 @@ export async function syncPaneStudies(
     // an empty one, and this build is never the thing that deletes a study it
     // simply did not recognise.
     saveStoredNative(native, scope);
+    notePaneLocalBase(scope, "native", server.version);
     noteImported("panes", scope);
+    notePaneSeen(scope, "native", server.version, native);
     return { native, pine: server.pine, version: server.version, decision, offline: false };
   }
 
@@ -455,10 +620,12 @@ export async function syncPaneStudies(
       if (!ownsAccountStorage(owner)) {
         return { native: localNative, pine: localPine, version: 0, offline: true, decision: STALE };
       }
-      heardPaneRow(scope, saved);
+      heardPaneRow(scope, saved, saved.conflicted ? undefined : "native");
       noteImported("panes", scope);
       const native = saved.native as StoredNativeStudy[];
       saveStoredNative(native, scope);
+      notePaneLocalBase(scope, "native", saved.version);
+      notePaneSeen(scope, "native", saved.version, native);
       return { native, pine: saved.pine, version: saved.version, decision, offline: false };
     } catch {
       return { native: localNative, pine: localPine, version: server.version, decision, offline: true };
@@ -501,6 +668,7 @@ export async function pushPaneStudies(
   offline: boolean;
 }> {
   saveStoredNative(native, scope);
+  notePaneLocalBase(scope, "native", baseVersion);
   const owner = settledAccountOwner() ?? await accountStorageOwner();
   if (!ownsAccountStorage(owner)) return { native, version: baseVersion, conflicted: false, adopted: false, offline: true };
   try {
@@ -515,15 +683,16 @@ export async function pushPaneStudies(
     return await queuePaneWrite(scope, async (row) => {
       if (!ownsAccountStorage(owner)) throw new Error("account changed");
       let saved = await api.putChartPaneStudies(scope, {
-        native: payload, baseVersion: Math.max(baseVersion, row.version),
+        native: payload, baseVersion: rebasedFor(row, "native", baseVersion),
       });
-      // B-20: refused, but this half is exactly what this browser last saw —
-      // the version moved for some other reason. Re-based once, then the rules
-      // below apply as they always have.
-      if (saved.conflicted && saved.nativeWritten && row.native !== null
-        && JSON.stringify(saved.native) === row.native) {
+      // B-20: refused, but this half has not changed since the version this
+      // write was based on — the version moved for some other reason. Re-based
+      // once, then the rules below apply as they always have.
+      if (saved.conflicted && saved.nativeWritten) {
         heardPaneRow(scope, saved);
-        saved = await api.putChartPaneStudies(scope, { native: payload, baseVersion: saved.version });
+        if (rebasedFor(row, "native", baseVersion) === saved.version) {
+          saved = await api.putChartPaneStudies(scope, { native: payload, baseVersion: saved.version });
+        }
       }
       /*
        * ── A conflict that is not this half's conflict ────────────────────────
@@ -565,8 +734,13 @@ export async function pushPaneStudies(
        */
       const adopted = conflicted && saved.nativeWritten;
       const next = conflicted && !adopted ? native : (saved.native as StoredNativeStudy[]);
-      if (adopted) saveStoredNative(next, scope);
-      heardPaneRow(scope, saved);
+      if (adopted) {
+        saveStoredNative(next, scope);
+        notePaneLocalBase(scope, "native", saved.version);
+      }
+      heardPaneRow(scope, saved, conflicted ? undefined : "native");
+      if (!conflicted) notePaneSeen(scope, "native", saved.version, native);
+      else if (adopted) notePaneSeen(scope, "native", saved.version, next);
       return { native: next, version: saved.version, conflicted, adopted, offline: false };
     });
   } catch {
@@ -610,10 +784,21 @@ export async function syncPanePine(
     serverEverWritten: server.pineWritten,
     localCount: localPine.length,
     alreadyImported: hasImported("pine", scope),
+    ...paneLocalState(scope, "pine", localPine, server.version),
   });
+
+  if (decision.action === "push") {
+    // Review F2: this device's unsent edit on an unmoved server goes up.
+    const pushed = await pushPanePine(scope, [...localPine], server.version);
+    return {
+      pine: pushed.pine as StoredPineStudy[], version: pushed.version, offline: pushed.offline,
+      decision: pushed.adopted ? { action: "adopt", reason: "server-has-state" } : decision,
+    };
+  }
 
   if (decision.action === "adopt") {
     noteImported("pine", scope);
+    notePaneSeen(scope, "pine", server.version, server.pine);
     return {
       pine: server.pine as StoredPineStudy[], version: server.version,
       decision, offline: false,
@@ -653,13 +838,14 @@ export async function pushPanePine(
     return await queuePaneWrite(scope, async (row) => {
       if (!ownsAccountStorage(owner)) throw new Error("account changed");
       let saved = await api.putChartPaneStudies(scope, {
-        pine, baseVersion: Math.max(baseVersion, row.version),
+        pine, baseVersion: rebasedFor(row, "pine", baseVersion),
       });
       // B-20: the same once-only re-base as `pushPaneStudies`, for this half.
-      if (saved.conflicted && saved.pineWritten && row.pine !== null
-        && JSON.stringify(saved.pine) === row.pine) {
+      if (saved.conflicted && saved.pineWritten) {
         heardPaneRow(scope, saved);
-        saved = await api.putChartPaneStudies(scope, { pine, baseVersion: saved.version });
+        if (rebasedFor(row, "pine", baseVersion) === saved.version) {
+          saved = await api.putChartPaneStudies(scope, { pine, baseVersion: saved.version });
+        }
       }
       // The mirror of `pushPaneStudies`: a write refused because the BUILT-IN
       // half created the row is not a conflict about Pine studies, so it is
@@ -674,7 +860,9 @@ export async function pushPanePine(
       if (!ownsAccountStorage(owner)) throw new Error("account changed");
       const { conflicted } = saved;
       const adopted = conflicted && saved.pineWritten;
-      heardPaneRow(scope, saved);
+      heardPaneRow(scope, saved, conflicted ? undefined : "pine");
+      if (!conflicted) notePaneSeen(scope, "pine", saved.version, pine);
+      else if (adopted) notePaneSeen(scope, "pine", saved.version, saved.pine);
       return {
         pine: conflicted && !adopted ? pine : saved.pine,
         version: saved.version, conflicted, adopted, offline: false,

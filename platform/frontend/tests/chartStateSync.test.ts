@@ -107,7 +107,9 @@ test("one half's studies are never evidence about the other half", () => {
       serverVersion: 4, serverCount: 0, serverEverWritten: true,
       localCount: 2, alreadyImported: false,
     }),
-    { action: "nothing", reason: "already-imported" },
+    // MCPFIX-01: adopted, not merely "not re-imported" — a device that keeps
+    // its list on the server's new version writes it back with its next save.
+    { action: "adopt", reason: "server-emptied" },
     "a deletion the server recorded must not be undone by a device that missed it");
 });
 
@@ -145,8 +147,19 @@ test("an EMPTY server row is a deliberate deletion, not an invitation to re-impo
   // nothing in it means a device deleted everything and saved. Treating that
   // as "the server has nothing, send mine" would undo the deletion on the next
   // reload of whichever device still had the drawings locally.
-  assert.deepEqual(decide(2, 0, 7), { action: "nothing", reason: "already-imported" });
-  assert.deepEqual(decide(1, 0, 1), { action: "nothing", reason: "already-imported" });
+  //
+  // MCPFIX-01: and the device ADOPTS the deletion. "nothing" left it holding
+  // its own list on the server's new version, so its next save (the restored
+  // list being saved back on load is enough) carried the list over the
+  // deletion without a conflict — an MCP `change_undo` reverted by a reload.
+  assert.deepEqual(decide(2, 0, 7), { action: "adopt", reason: "server-emptied" });
+  assert.deepEqual(decide(1, 0, 1), { action: "adopt", reason: "server-emptied" });
+  assert.deepEqual(decide(2, 0, 7, true), { action: "adopt", reason: "server-emptied" });
+  // A device with unsent work on a server that has not moved still sends it.
+  assert.deepEqual(
+    decideSync({ serverVersion: 2, serverCount: 0, localCount: 7, alreadyImported: true,
+      localDirty: true, lastSeenVersion: 2 }),
+    { action: "push", reason: "local-edit" });
 });
 
 test("nothing anywhere is nothing to do", () => {

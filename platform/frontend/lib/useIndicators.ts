@@ -19,9 +19,9 @@ import {
   NO_DRAWINGS, PINE_RUN_LOADING, PRIMARY_INDICATOR_SCOPE, hydrate, invalidateReplayOutput,
   applyPlotStyles, loadStored, newKey, pineRunStatus, runIndicator, saveStored, storable,
   type PlotLook,
-  type AppliedIndicator, type PineParams,
+  type AppliedIndicator, type PineParams, type StoredIndicator,
 } from "@/lib/indicators";
-import { pushPanePine, syncPanePine } from "@/lib/chartStateSync";
+import { notePaneLocalBase, pushPanePine, syncPanePine } from "@/lib/chartStateSync";
 import { isAbortError } from "@/lib/requestGuard";
 
 export interface IndicatorContext {
@@ -69,6 +69,7 @@ export function useIndicators(ctx: IndicatorContext) {
    */
   useEffect(() => {
     const local = loadStored(scope);
+    lastStored.current = JSON.stringify(local);
     if (local.length > 0) {
       const restored = local.map(hydrate);
       setList(restored);
@@ -101,10 +102,21 @@ export function useIndicators(ctx: IndicatorContext) {
   // Skip the first pass: on mount `list` is still empty while the restore
   // effect is landing, and saving there would wipe the stored studies.
   const restored = useRef(false);
+  /** The local list as this tab last read or wrote it (JSON). */
+  const lastStored = useRef<string | null>(null);
   useEffect(() => {
     if (!restored.current) { restored.current = true; return; }
     // Local storage immediately — the pane must survive a reload even offline.
-    saveStored(list, scope);
+    // Only when the list really changed (review R-A): local storage is shared
+    // by every tab, and a stale tab re-running its studies must not write its
+    // old list over one a newer tab stored. With it, the version the list was
+    // based on, so a stale list can never pass for unsent work on reload.
+    const stored = JSON.stringify(storable(list));
+    if (stored !== lastStored.current) {
+      saveStored(list, scope);
+      notePaneLocalBase(scope, "pine", version.current);
+      lastStored.current = stored;
+    }
     /*
      * The server after a pause, and only this pane's PINE half: the built-in
      * half belongs to `useNativeStudies`, and a writer that sends a list it
@@ -115,6 +127,20 @@ export function useIndicators(ctx: IndicatorContext) {
       void (async () => {
         const result = await pushPanePine(scope, storable(list), version.current);
         version.current = result.version;
+        /*
+         * MCPFIX-01: refused because another client changed this pane's Pine
+         * studies (an MCP `change_undo`, another tab): the server's list is the
+         * truth now — the mirror of `useNativeStudies`. Keeping this tab's list
+         * while taking the server's version meant the very next save (the next
+         * run settling is enough) wrote the stale list over the change.
+         */
+        if (result.adopted) {
+          const adopted = (result.pine as StoredIndicator[]).filter(
+            (row) => row && typeof (row as { source?: unknown }).source === "string");
+          const hydrated = adopted.map(hydrate);
+          setList(hydrated);
+          setDirtyKeys(hydrated.map((i) => i.key));
+        }
       })();
     }, 1_200);
   }, [list, scope]);
