@@ -8,6 +8,8 @@ import {
   Select, StatusBadge, TextInput,
 } from "@/components/ui";
 import { StressBenchmarkChart } from "@/components/StressBenchmarkChart";
+import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { CancelStressButton } from "@/components/research/jobState";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { api } from "@/lib/api";
@@ -15,7 +17,7 @@ import type {
   Backtest, Interval, StressBenchmarkPath, StressDiscovery, StressMethod, StressRun,
   StressRunDetail, StressWindow, SymbolInfo,
 } from "@/lib/types";
-import { displaySymbol, displayTicker } from "@/lib/instrument";
+import { displayTicker } from "@/lib/instrument";
 import { fmtNum, fmtPct, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
   benchmarkSource, discoveryCompleteness, exposureNote, integritySummary, qualifiedBy, shortRunId,
@@ -430,6 +432,18 @@ function StressWorkspace() {
   const [topN, setTopN] = useState(3);
   const [capital, setCapital] = useState(DEFAULT_CAPITAL);
   const [sourceState, setSourceState] = useState<SourceState | null>(null);
+  /*
+   * RESBT-02: Stress runs on any market a backtest does. On a server Binance
+   * refuses, the untouched Binance defaults move to the market the other forms
+   * start on; a run opened from a result keeps its own market.
+   */
+  const markets = useResearchMarkets();
+  const fallback = markets?.defaultMarket?.symbol ?? null;
+  useEffect(() => {
+    if (!fallback) return;
+    setBenchmarkSymbol((current) => (current === "BTCUSDT" ? fallback : current));
+    if (!fromId) setSymbol((current) => (current === "SOLUSDT" ? fallback : current));
+  }, [fallback, fromId]);
 
   const [preview, setPreview] = useState<
     { windows: StressWindow[]; discovery: StressDiscovery; path: StressBenchmarkPath | null } | null
@@ -521,7 +535,7 @@ function StressWorkspace() {
     if (backtestId === null) {
       // Back to what an unconfigured page offers, so nothing of the run lingers.
       setStrategyKey("mtf_lean");
-      setSymbol("SOLUSDT");
+      setSymbol(fallback ?? "SOLUSDT");
       setTimeframe("1h");
       setCapital(DEFAULT_CAPITAL);
     }
@@ -627,12 +641,9 @@ function StressWorkspace() {
         <CardHeader title="Define the stress" />
         <div className="space-y-4 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <Field label="Benchmark" help="whose bad periods define the windows">
-              <Select value={benchmarkSymbol} onChange={(e) => setBenchmarkSymbol(e.target.value)}>
-                {symbols.map((s) => (
-                  <option key={s.symbol} value={s.symbol}>{displaySymbol(s.symbol)}</option>
-                ))}
-              </Select>
+            <Field label="Benchmark" help={marketRefusal(benchmarkSymbol) ?? "whose bad periods define the windows"}>
+              <MarketPicker ariaLabel="Benchmark" value={benchmarkSymbol} onChange={setBenchmarkSymbol}
+                symbols={symbols} markets={markets} />
             </Field>
             <Field label="Benchmark interval">
               <Select value={benchmarkInterval}
@@ -785,12 +796,9 @@ function StressWorkspace() {
                 {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
             </Field>
-            <Field label="Traded symbol">
-              <Select value={symbol} disabled={settingsLocked} onChange={(e) => setSymbol(e.target.value)}>
-                {symbols.map((s) => (
-                  <option key={s.symbol} value={s.symbol}>{displaySymbol(s.symbol)}</option>
-                ))}
-              </Select>
+            <Field label="Traded symbol" help={marketRefusal(symbol) ?? marketNote(symbol) ?? undefined}>
+              <MarketPicker ariaLabel="Traded symbol" value={symbol} disabled={settingsLocked} onChange={setSymbol}
+                symbols={symbols} markets={markets} />
             </Field>
             <Field label="Traded interval">
               <Select value={timeframe} disabled={settingsLocked}

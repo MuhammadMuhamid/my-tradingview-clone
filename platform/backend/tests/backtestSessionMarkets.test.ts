@@ -124,6 +124,11 @@ test("a stock backtest runs on regular-session bars: nights, weekends, a holiday
   assert.ok(out.executionTruth.barsProcessed > 100);
   // Holiday: no 1h bar on 2026-01-19, and the run did not refuse it.
   assert.ok(out.executionTruth.covered!.startMs >= Date.parse("2026-01-05T14:30:00Z"));
+  // Holdout: the three half-open windows split the simulated range in order, none overlapping the next.
+  assert.equal(out.segments.available, true);
+  const split = (out.segments as { split: { inSample: { startMs: number; endMs: number }; outOfSample: { startMs: number; endMs: number };
+    holdout: { startMs: number; endMs: number } } }).split;
+  assert.ok(split.inSample.endMs <= split.outOfSample.startMs && split.outOfSample.endMs <= split.holdout.startMs, JSON.stringify(split));
 });
 
 test("a 15m bar missing inside a stock's session is refused; so is a whole missing hour", async (t) => {
