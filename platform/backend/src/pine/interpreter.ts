@@ -3146,7 +3146,16 @@ export class PineInterpreter {
     // `input.source(high, …)` names a series. Evaluating the default would
     // reduce `high` to the current bar's number and lose the name the input is
     // actually selecting, so take it from the AST instead.
-    const isSource = path === "input.source";
+    // Generic `input(close, …)` (and v4 `input(…, type = input.source)`) is a
+    // source input too: it names a series, so the editor offers sources and
+    // an override selects one, instead of freezing the series into a number.
+    const v4Type = named.get("type");
+    const v4Kind = path === "input" && v4Type?.k === "member" ? memberPath(v4Type)?.replace(/^input\./, "") : undefined;
+    const genericSource = path === "input" && defvalE !== undefined && (
+      v4Kind === "source" ||
+      (v4Kind === undefined && ((defvalE.k === "ident" && this.lookup(defvalE.name) === undefined &&
+        BUILTIN_SOURCES.has(defvalE.name)) || false)));
+    const isSource = path === "input.source" || genericSource;
     // An expression default (`input.source(ta.ema(close, 9))`) is evaluated
     // exactly once per bar: a stateful call evaluated twice would advance twice.
     const sourceExpr = isSource && defvalE && defvalE.k !== "ident" && defvalE.k !== "member";
@@ -3158,7 +3167,12 @@ export class PineInterpreter {
       : "";
     const raw = isSource ? sourceName : this.argVal(defvalE, NaN);
     // input.price / input.symbol / input.session all carry plain string values.
-    const suffix = path === "input" ? inferKind(raw) : path.split(".")[1]!;
+    const v4Suffix: Record<string, string> = {
+      integer: "int", float: "float", bool: "bool", string: "string", resolution: "timeframe",
+      session: "session", symbol: "symbol", color: "color", time: "time", price: "price",
+    };
+    const suffix = isSource ? "source"
+      : path === "input" ? (v4Kind && v4Suffix[v4Kind] ? v4Suffix[v4Kind]! : inferKind(raw)) : path.split(".")[1]!;
     const kind: PineInputDef["type"] =
       suffix === "price" || suffix === "symbol" || suffix === "session"
         ? "string"
@@ -3170,21 +3184,37 @@ export class PineInterpreter {
 
     if (!this.inputsSeen.has(key)) {
       this.inputsSeen.add(key);
-      const optionsExpr = named.get("options");
+      /*
+       * Positional parameters follow each function's signature:
+       * input.int/float(defval, title, minval, maxval, step, tooltip, …) or
+       * (defval, title, options, tooltip, …); input.string/timeframe/session
+       * (defval, title, options, tooltip, …).
+       */
+      const positional = e.args.filter((a) => !a.name).map((a) => a.value);
+      const third = positional[2];
+      const numeric = kind === "int" || kind === "float";
+      const optionsExpr = named.get("options") ??
+        (third?.k === "tuple" && (numeric || kind === "string" || kind === "timeframe" || suffix === "session") ? third : undefined);
       const def: PineInputDef = {
         key,
         title: title || key,
         type: kind,
         defval: raw as number | string | boolean,
       };
-      const min = named.get("minval");
-      const max = named.get("maxval");
-      const step = named.get("step");
+      const byPos = numeric && third?.k !== "tuple";
+      const min = named.get("minval") ?? (byPos ? positional[2] : undefined);
+      const max = named.get("maxval") ?? (byPos ? positional[3] : undefined);
+      const step = named.get("step") ?? (byPos ? positional[4] : undefined);
       const group = named.get("group");
       const tooltip = named.get("tooltip");
       if (min) def.minval = this.num(this.evalExpr(min), line);
       if (max) def.maxval = this.num(this.evalExpr(max), line);
       if (step) def.step = this.num(this.evalExpr(step), line);
+      // input.int steps by 1 unless told otherwise (Pine reference).
+      if (kind === "int" && def.step === undefined) def.step = 1;
+      for (const k of ["minval", "maxval", "step"] as const) {
+        if (def[k] !== undefined && !Number.isFinite(def[k])) delete def[k];
+      }
       if (group) def.group = toStr(this.evalExpr(group));
       if (tooltip) def.tooltip = toStr(this.evalExpr(tooltip));
       if (optionsExpr && optionsExpr.k === "tuple") {
@@ -3194,6 +3224,7 @@ export class PineInterpreter {
     }
 
     const override = this.params[key];
+    if (override !== undefined) this.checkOverride(key, override, line);
     const value = override !== undefined ? override : raw;
     // input.source names a built-in series; resolve it to that series' value.
     if (kind === "source") {
@@ -3210,10 +3241,36 @@ export class PineInterpreter {
       const v = named;
       return v === undefined ? NaN : v;
     }
-    if (kind === "int") return Math.trunc(this.num(value, line));
-    if (kind === "float") return this.num(value, line);
-    if (kind === "bool") return this.truthy(value);
+    // Overrides may arrive as strings from a query/form ("14", "false").
+    const n = typeof value === "string" && (kind === "int" || kind === "float") ? Number(value) : value;
+    if (kind === "int") return Math.trunc(this.num(n, line));
+    if (kind === "float") return this.num(n, line);
+    if (kind === "bool") return value === "false" ? false : value === "true" ? true : this.truthy(value);
     return value as PineValue;
+  }
+
+  /**
+   * A user/optimizer override must be a value the input could take in
+   * TradingView's settings dialog; anything else is refused by name rather
+   * than silently truncated or used out of range.
+   */
+  private checkOverride(key: string, v: number | string | boolean, line: number): void {
+    const def = this.meta.inputs.find((d) => d.key === key);
+    if (!def) return;
+    const bad = (why: string): never => {
+      throw new PineRuntimeError(`input '${def.title}' (${key}) = ${JSON.stringify(v)}: ${why}`, line);
+    };
+    if (def.type === "int" || def.type === "float") {
+      const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+      if (!Number.isFinite(n)) bad(`expected a number`);
+      if (def.type === "int" && !Number.isInteger(n)) bad("expected a whole number");
+      if (def.minval !== undefined && n < def.minval) bad(`below its minimum ${def.minval}`);
+      if (def.maxval !== undefined && n > def.maxval) bad(`above its maximum ${def.maxval}`);
+    }
+    if (def.type === "bool" && typeof v !== "boolean" && v !== "true" && v !== "false") bad("expected true or false");
+    if (def.options && def.options.length > 0 && !def.options.some((o) => String(o) === String(v))) {
+      bad(`not one of its options ${JSON.stringify(def.options)}`);
+    }
   }
 
   // ── plots ────────────────────────────────────────────────────────────────
@@ -3812,6 +3869,9 @@ function defaultFieldValue(type: string): PineValue {
     default: return null;
   }
 }
+
+/** Built-in series a generic `input(x)` may name as a source. */
+const BUILTIN_SOURCES = new Set(["open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4", "hlcc4"]);
 
 function inferKind(v: PineValue): PineInputDef["type"] {
   if (typeof v === "boolean") return "bool";

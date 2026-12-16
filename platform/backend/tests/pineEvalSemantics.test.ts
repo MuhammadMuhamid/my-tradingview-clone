@@ -89,3 +89,53 @@ plot(Box2.new(2).twice(), "obj")`);
   assert.ok(Math.abs((out.f!.at(-1) as number) - B.close.at(-1)! * 2) < 1e-9);
   assert.equal(out.obj!.at(-1), 6);
 });
+
+test("input metadata: positional bounds/step/options, generic source inputs, v4 type=, int step 1", () => {
+  const { meta, errors } = PineInterpreter.compile(`//@version=5
+strategy("x")
+len = input.int(14, "Length", 1, 100)
+mult = input.float(2.0, "Mult", 0.5, 5.0, 0.25)
+mode = input.string("A", "Mode", ["A", "B"])
+k = input.int(3, "K", [1, 3, 5])
+src = input(close, "Source")
+n = input(10, "N")
+v4 = input(title = "V4", type = input.integer, minval = 2, defval = 11)
+plot(src)`);
+  assert.deepEqual(errors, []);
+  const by = Object.fromEntries(meta.inputs.map((i) => [i.key, i]));
+  assert.deepEqual([by.len!.type, by.len!.minval, by.len!.maxval, by.len!.step], ["int", 1, 100, 1]);
+  assert.deepEqual([by.mult!.minval, by.mult!.maxval, by.mult!.step], [0.5, 5, 0.25]);
+  assert.deepEqual(by.mode!.options, ["A", "B"]);
+  assert.deepEqual([by.k!.options, by.k!.minval], [[1, 3, 5], undefined]);
+  assert.deepEqual([by.src!.type, by.src!.defval], ["source", "close"]);
+  assert.deepEqual([by.n!.type, by.n!.step], ["int", 1]);
+  assert.deepEqual([by.v4!.type, by.v4!.defval, by.v4!.minval], ["int", 11, 2]);
+  // The generic source input follows an override to another series.
+  const out = new PineInterpreter(`//@version=5
+indicator("x")
+src = input(close, "Source")
+plot(src, "p")`).run({ bars: B, startIdx: 0, endIdx: B.length - 1, params: { src: "high" } });
+  assert.equal(out.plots[0]!.data.at(-1), B.high.at(-1));
+});
+
+test("input overrides outside what the input accepts are refused by name, never truncated", () => {
+  const src = `//@version=5
+indicator("x")
+len = input.int(14, "Length", minval = 2, maxval = 50)
+mode = input.string("A", "Mode", options = ["A", "B"])
+on = input.bool(true, "On")
+plot(on ? ta.sma(close, len) : na)`;
+  for (const [params, why] of [
+    [{ len: 51 }, /Length.*above its maximum 50/],
+    [{ len: 1 }, /below its minimum 2/],
+    [{ len: 14.5 }, /whole number/],
+    [{ mode: "C" }, /not one of its options/],
+  ] as const) {
+    const r = PineInterpreter.compile(src, params);
+    assert.match(r.errors[0]?.message ?? "", why);
+    assert.equal(r.errors[0]?.line, why.source.includes("options") ? 4 : 3);
+  }
+  // Strings from a form are accepted when they are valid values.
+  const out = new PineInterpreter(src).run({ bars: B, startIdx: 0, endIdx: B.length - 1, params: { len: "20", on: "false" } });
+  assert.equal(out.plots[0]!.data.at(-1), null);
+});
