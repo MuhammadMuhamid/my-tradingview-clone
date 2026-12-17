@@ -760,3 +760,18 @@ test("a market chosen by hand does not wait for the server's answer", async () =
   assert.match(screen.getAllByRole("button", { name: /Finding a market this server can read/ })[0]!.textContent ?? "", /Finding/,
     "Run still waits: the traded symbol is the untouched default");
 });
+
+test("REVIEW L1: a ?from= run that cannot be loaded does not supply a market — the default waits and moves", async () => {
+  let answer: (v: unknown) => void = () => {};
+  server.routes.set("GET /api/optimizer/runs/markets", () => new Promise((resolve) => { answer = resolve; }));
+  serveSource(null);
+  await mountFrom();
+  const runButton = screen.getAllByRole("button", { name: /Finding a market this server can read/ }).at(-1) as HTMLButtonElement;
+  assert.equal(runButton.disabled, true, "Run waits: the failed source supplied no market");
+  answer(refusedHere);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Run the strategy through them/ }));
+  await settle();
+  const [body] = runBodies();
+  assert.equal(body?.symbol, COINBASE_BTC, "the run moved off the Binance default like any unconfigured page");
+});

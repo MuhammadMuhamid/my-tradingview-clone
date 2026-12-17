@@ -444,13 +444,19 @@ function StressWorkspace() {
    */
   const { markets, failed: marketsFailed } = useResearchMarketsRead();
   const fallback = markets?.defaultMarket?.symbol ?? null;
+  /*
+   * Only a LOADED run supplies the traded market (REVIEW-OWNER17-P1 stress L1):
+   * a ?from= run that could not be loaded falls back to the defaults, so its
+   * untouched SOLUSDT default waits and moves like any other.
+   */
+  const sourceReady = sourceState?.status === "ready";
   const [benchmarkChosen, setBenchmarkChosen] = useState(false);
   const [symbolChosen, setSymbolChosen] = useState(false);
   useEffect(() => {
     if (!fallback) return;
     if (!benchmarkChosen) setBenchmarkSymbol((current) => (current === "BTCUSDT" ? fallback : current));
-    if (!fromId && !symbolChosen) setSymbol((current) => (current === "SOLUSDT" ? fallback : current));
-  }, [fallback, fromId, benchmarkChosen, symbolChosen]);
+    if (!sourceReady && !symbolChosen) setSymbol((current) => (current === "SOLUSDT" ? fallback : current));
+  }, [fallback, sourceReady, benchmarkChosen, symbolChosen]);
   /*
    * OWNER17:BT-04 (same race as the Backtest form, REVIEW-FIXBTDEFAULT-01):
    * until the server has said which market it can read, an untouched field
@@ -461,7 +467,7 @@ function StressWorkspace() {
    */
   const marketsPending = markets === null && !marketsFailed;
   const benchmarkPending = marketsPending && !benchmarkChosen;
-  const runPending = benchmarkPending || (marketsPending && !fromId && !symbolChosen);
+  const runPending = benchmarkPending || (marketsPending && !sourceReady && !symbolChosen);
   const chooseBenchmark = (next: string): void => { setBenchmarkChosen(true); setBenchmarkSymbol(next); };
   const chooseSymbol = (next: string): void => { setSymbolChosen(true); setSymbol(next); };
 
