@@ -1,6 +1,6 @@
 import type { Candle, Interval } from "../types/market";
 import {
-  MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber,
+  MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber, providerName,
   supported, unsupported, unknownNumber, type CanonicalInstrument, type PrecisionRules,
 } from "./model";
 import type {
@@ -99,7 +99,9 @@ function instrument(providerId: string, row: NormalizedAlpacaAsset): CanonicalIn
   return {
     contractVersion: MARKET_CONTRACT_VERSION, identity,
     listing: { providerId, providerSymbol: row.symbol.toUpperCase(),
-      status: row.status === "active" && row.tradable ? "active" : "halted" },
+      status: row.status === "active" && row.tradable ? "active" : "halted",
+      // UX-01: `/v2/assets` already names the security ("Apple Inc. Common Stock").
+      ...(providerName(row.name, row.symbol) ? { name: providerName(row.name, row.symbol) } : {}) },
     currency: "USD", precision: precision(row), derivative: { kind: "none" },
     sessions: { kind: "calendar", timezone: "America/New_York", calendarId: "US_EQUITIES",
       supports24x7: false, weeklySessions: [{ days: [1, 2, 3, 4, 5], open: "09:30", close: "16:00" }] },

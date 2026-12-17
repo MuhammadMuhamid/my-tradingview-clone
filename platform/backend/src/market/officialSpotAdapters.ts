@@ -1,6 +1,6 @@
 import { INTERVAL_MS, type Candle, type Interval } from "../types/market";
 import {
-  MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber,
+  MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber, providerName,
   supported, unsupported, unknownNumber, type CanonicalInstrument, type PrecisionRules,
 } from "./model";
 import type {
@@ -18,6 +18,8 @@ export interface NormalizedSpotListing {
   quantityLot?: number;
   minimumQuantity?: number;
   minimumNotional?: number;
+  /** The catalogue's own name for the base asset, where its response has one (Gate.io `base_name`). */
+  name?: string;
 }
 
 export interface NormalizedSpotTicker {
@@ -46,6 +48,8 @@ export interface OfficialSpotDefinition {
   tickerStream: StreamContract;
   candleStream: StreamContract;
   rateLimit: MarketDataProviderAdapter["rateLimits"];
+  /** The catalogue read names base assets (Coinbase `/currencies`, Gate.io `base_name`). */
+  namesAssets?: true;
 }
 
 const priceCapabilities = {
@@ -95,7 +99,8 @@ function canonical(definition: OfficialSpotDefinition, row: NormalizedSpotListin
   identity.canonicalId = canonicalInstrumentId(identity);
   return {
     contractVersion: MARKET_CONTRACT_VERSION, identity,
-    listing: { providerId: definition.id, providerSymbol: row.symbol, status: row.active ? "active" : "halted" },
+    listing: { providerId: definition.id, providerSymbol: row.symbol, status: row.active ? "active" : "halted",
+      ...(row.name ? { name: row.name } : {}) },
     currency: identity.quoteAsset, precision: precision(row), derivative: { kind: "none" },
     sessions: { kind: "continuous", timezone: "UTC", calendarId: "24x7", supports24x7: true },
     prices: priceCapabilities,
@@ -151,6 +156,7 @@ export function createOfficialSpotAdapter(definition: OfficialSpotDefinition,
     catalog: {
       availability: canRead ? supported() : unavailable,
       list: canonicalRows,
+      ...(definition.namesAssets ? { namesAssets: true as const } : {}),
       metadata: async (symbols) => {
         const wanted = new Set(symbols.map((item) => item.toUpperCase()));
         return (await listings()).filter((row) => wanted.has(row.symbol.toUpperCase()))
@@ -206,8 +212,8 @@ const retry = {
 
 function source(title: string, url: string,
   covers: ProviderDocumentationSource["covers"], limits: readonly string[],
-  access: ProviderDocumentationSource["access"] = "public"): ProviderDocumentationSource {
-  return { title, url, accessedOn: "2026-09-09", covers, limits, access };
+  access: ProviderDocumentationSource["access"] = "public", accessedOn = "2026-09-09"): ProviderDocumentationSource {
+  return { title, url, accessedOn, covers, limits, access };
 }
 
 const stream = (origin: string, protocol: StreamContract["protocol"], topic: string): StreamContract => ({
@@ -232,10 +238,14 @@ export const BINANCE_US_LABEL = "Binance.US (not available in all US states)";
 export const OFFICIAL_SPOT_DEFINITIONS: readonly OfficialSpotDefinition[] = Object.freeze([
   definition({
     id: "coinbase-spot", label: "Coinbase Exchange Spot", venueId: "COINBASE",
-    access: { mode: "public", proof: "official_contract" },
+    access: { mode: "public", proof: "official_contract" }, namesAssets: true,
     documentation: [
       source("Coinbase Exchange REST market data", "https://docs.cdp.coinbase.com/exchange/reference/exchangerestapi_getproducts",
         ["catalog", "metadata", "ticker", "candles"], ["Historic rates return at most 300 candles and may be incomplete"]),
+      // OWNER17 UX-01: asset names ("SOL" → "Solana"), read with the catalogue.
+      source("Coinbase Exchange REST currencies", "https://docs.cdp.coinbase.com/exchange/reference/exchangerestapi_getcurrencies",
+        ["catalog"], ["Names only; read with /products on the same 5-minute catalogue refresh, never per search"],
+        "public", "2026-12-17"),
       source("Coinbase Exchange WebSocket channels", "https://docs.cdp.coinbase.com/exchange/websocket-feed/channels",
         ["ticker_stream", "candle_stream"], ["Candles channel groups updates into five-minute buckets"]),
     ],
@@ -310,7 +320,7 @@ export const OFFICIAL_SPOT_DEFINITIONS: readonly OfficialSpotDefinition[] = Obje
   }),
   definition({
     id: "gateio-spot", label: "Gate.io Spot", venueId: "GATEIO",
-    access: { mode: "public", proof: "official_contract" },
+    access: { mode: "public", proof: "official_contract" }, namesAssets: true,
     documentation: [
       source("Gate API v4 Spot", "https://www.gate.com/docs/developers/apiv4/en/#spot", ["catalog", "metadata", "ticker", "candles"],
         ["Candlestick pages contain at most 1000 points"]),
@@ -507,10 +517,22 @@ export function officialSpotProductionDependencies(id: string): OfficialSpotDepe
   if (id === "binanceus-spot") return binanceCompatibleSpotDependencies("https://api.binance.us");
   if (id === "robinhood-crypto") return unavailableDeps("Robinhood Crypto market data requires unavailable authentication");
   if (id === "coinbase-spot") {
-    const list = async (signal?: AbortSignal): Promise<NormalizedSpotListing[]> => objectRows(await json("https://api.exchange.coinbase.com/products", {}, signal))
-      .map((r) => ({ symbol: String(r.id), base: String(r.base_currency), quote: String(r.quote_currency),
-        active: r.status === "online", priceTick: number(r.quote_increment), quantityLot: number(r.base_increment),
-        minimumQuantity: number(r.base_min_size) }));
+    const list = async (signal?: AbortSignal): Promise<NormalizedSpotListing[]> => {
+      // UX-01: the asset names, read alongside the products (one bounded
+      // request per catalogue refresh). Without them the catalogue is
+      // unchanged — a names failure never fails the catalogue.
+      const [products, currencies] = await Promise.all([
+        json("https://api.exchange.coinbase.com/products", {}, signal),
+        json("https://api.exchange.coinbase.com/currencies", {}, signal).catch(() => []),
+      ]);
+      const names = new Map(objectRows(currencies).map((c) => [String(c.id).toUpperCase(), providerName(c.name, c.id)]));
+      return objectRows(products).map((r) => {
+        const name = names.get(String(r.base_currency).toUpperCase());
+        return { symbol: String(r.id), base: String(r.base_currency), quote: String(r.quote_currency),
+          active: r.status === "online", priceTick: number(r.quote_increment), quantityLot: number(r.base_increment),
+          minimumQuantity: number(r.base_min_size), ...(name ? { name } : {}) };
+      });
+    };
     return { list,
       candles: (symbol, interval, startMs, endMs, signal) => pageByTime({ symbol, interval, startMs, endMs, pageSize: 300, signal,
         fetchPage: async (from, to) => rows(await json(`https://api.exchange.coinbase.com/products/${encodeURIComponent(symbol)}/candles?granularity=${intervalCode("coinbase", interval)}&start=${new Date(from).toISOString()}&end=${new Date(to + INTERVAL_MS[interval]).toISOString()}`, {}, signal))
@@ -618,6 +640,8 @@ export function officialSpotProductionDependencies(id: string): OfficialSpotDepe
   if (id === "gateio-spot") {
     const list = async (signal?: AbortSignal) => objectRows(await json("https://api.gateio.ws/api/v4/spot/currency_pairs", {}, signal))
       .map((x) => ({ symbol: String(x.id), base: String(x.base), quote: String(x.quote), active: x.trade_status === "tradable",
+        // UX-01: the same response names the base asset ("SOL" → "Solana").
+        ...(providerName(x.base_name, x.base) ? { name: providerName(x.base_name, x.base) } : {}),
         priceTick: number(x.precision) >= 0 ? 10 ** -number(x.precision) : undefined,
         quantityLot: number(x.amount_precision) >= 0 ? 10 ** -number(x.amount_precision) : undefined,
         minimumQuantity: number(x.min_base_amount), minimumNotional: number(x.min_quote_amount) }));

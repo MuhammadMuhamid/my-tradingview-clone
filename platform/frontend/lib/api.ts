@@ -57,6 +57,12 @@ export interface OptimizerBest {
 
 export interface SymbolSearchResult {
   symbol: string;
+  /**
+   * OWNER17 UX-01: the provider's plain name for what the row trades
+   * ("Apple Inc. Common Stock", "Solana"), where a catalogue gives one.
+   * Secondary text only — the ticker stays the row's primary label.
+   */
+  name?: string;
   canonicalId?: string;
   providerId?: string;
   providerSymbol?: string;
@@ -139,6 +145,9 @@ export interface TraditionalInstrumentResponse {
 
 export interface SymbolSearchResponse {
   total: number;
+  /** UX-02: where this page starts, and where the next one does (null: no more). Absent from older servers. */
+  offset?: number;
+  nextOffset?: number | null;
   quotes: string[];
   results: SymbolSearchResult[];
   venues?: { id: string; label: string }[];
@@ -1886,12 +1895,15 @@ export const api = {
      * because "Crypto" is not a `type=` — it spans spot, perpetual and dated
      * crypto futures — and `identity.assetClass` is what names that set.
      */
-    assetClass: "" | "crypto" | "equity" | "fx" | "commodity" | "index" = "") =>
+    assetClass: "" | "crypto" | "equity" | "fx" | "commodity" | "index" = "",
+    /** UX-02: the next page of the same answer; omitted for the first page. */
+    offset = 0) =>
     req<SymbolSearchResponse>(
       `/api/market/v1/search?q=${encodeURIComponent(q)}&quote=${encodeURIComponent(quote)}` +
       `&venue=${encodeURIComponent(venue)}&type=${type}&expiry=${expiry}` +
       `&underlying=${encodeURIComponent(underlying)}&limit=${limit}` +
-      (assetClass ? `&assetClass=${assetClass}` : "")
+      (assetClass ? `&assetClass=${assetClass}` : "") +
+      (offset > 0 ? `&offset=${offset}` : "")
     ),
   equityInstrument: (instrument: string, signal?: AbortSignal) => req<EquityInstrumentResponse>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),

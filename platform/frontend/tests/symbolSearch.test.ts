@@ -197,7 +197,9 @@ test("the box opens on the chart's TICKER and the chart's instrument leads the l
   // E7: the rows are the server's answer, or the recent list for an empty
   // box — and whichever they are, the chart's own instrument leads them.
   // C-05: the answer is ranked first — primary venue and spot win a tie.
-  assert.match(source, /if \(!shown\) show\(rankSearchResults\(res\.results, term\), null\);/);
+  // OWNER17 UX-02: the answer also carries where its next page starts, and
+  // the empty-box A–Z browse keeps the alphabet (covered in the DOM suite).
+  assert.match(source, /if \(!shown\) show\(rankSearchResults\(res\.results, term\), null, res\.nextOffset \?\? null\);/);
   assert.match(source, /currentFirst\(answered, currentRef\.current\)/);
   assert.match(source, /const row = ordered\[0\];/,
     "an armed Enter must select from the ORDERED rows, or it re-introduces the defect");
@@ -693,4 +695,35 @@ test("E7 — an empty box lists recent picks, newest first, once each, never the
   assert.equal(isInstrument(btc, "BTCUSDT"), true);
   assert.equal(isInstrument(btc, "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot"), true);
   assert.equal(isInstrument({ ...btc, symbol: "ETHUSDT", canonicalId: "x" }, "BTCUSDT"), false);
+});
+
+test("OWNER17 UX-01 a catalogue name is the row's description and ranks a name search", async () => {
+  const { nameRelevance, rankSearchResults: rank, rowDescription: describe } = await import("../lib/symbolSearch");
+  const aapl = row({ symbol: "AAPL", baseAsset: "AAPL", quoteAsset: "USD", instrumentType: "stock", venueId: "NASDAQ",
+    canonicalId: "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", name: "Apple Inc. Common Stock" });
+  const token = row({ symbol: "AAPLX_USDT", baseAsset: "AAPLX", quoteAsset: "USDT", instrumentType: "spot", venueId: "GATEIO",
+    canonicalId: "instrument:v1:GATEIO:spot:AAPLX:USDT:USDT:spot", name: "Apple xStock" });
+  const reit = row({ symbol: "APLE", baseAsset: "APLE", quoteAsset: "USD", instrumentType: "stock", venueId: "NYSE",
+    canonicalId: "instrument:v1:NYSE:stock:APLE:USD:USD:cash", name: "Apple Hospitality REIT" });
+  assert.equal(describe(aapl), "Apple Inc. Common Stock", "a stock is its company, not `AAPL / U.S. dollar`");
+  assert.equal(describe(token), "Apple xStock / Tether", "an unknown crypto base takes the catalogue's name");
+  assert.equal(describe(row({ name: "Something else" })), "Solana / Tether", "the curated table still leads");
+  assert.equal(describe(row({ baseAsset: "QQQX", name: undefined })), "QQQX / Tether", "no name: the code");
+  assert.equal(nameRelevance("Apple Inc. Common Stock", "apple inc"), 1);
+  assert.equal(nameRelevance("Apple", "a"), null);
+  // The stock leads "apple" although Gate's token has the preferred quote; a
+  // listed company whose name starts "Apple" (the REIT) is a whole-name match
+  // too (review F1), so it precedes the token whose name only begins so.
+  assert.deepEqual(rank([reit, token, aapl], "Apple").map((r) => r.baseAsset), ["AAPL", "APLE", "AAPLX"]);
+  // Review F1: Gate.io's AAPLG / TSLAG are named just "Apple" / "Tesla"; the company still leads.
+  const aaplg = row({ symbol: "AAPLG_USDT", baseAsset: "AAPLG", quoteAsset: "USDT", instrumentType: "spot", venueId: "GATEIO",
+    canonicalId: "instrument:v1:GATEIO:spot:AAPLG:USDT:USDT:spot", name: "Apple" });
+  const tsla = row({ symbol: "TSLA", baseAsset: "TSLA", quoteAsset: "USD", instrumentType: "stock", venueId: "NASDAQ",
+    canonicalId: "instrument:v1:NASDAQ:stock:TSLA:USD:USD:cash", name: "Tesla, Inc. Common Stock" });
+  const tslag = row({ symbol: "TSLAG_USDT", baseAsset: "TSLAG", quoteAsset: "USDT", instrumentType: "spot", venueId: "GATEIO",
+    canonicalId: "instrument:v1:GATEIO:spot:TSLAG:USDT:USDT:spot", name: "Tesla" });
+  assert.deepEqual(rank([aaplg, token, aapl], "Apple").map((r) => r.baseAsset), ["AAPL", "AAPLG", "AAPLX"]);
+  assert.deepEqual(rank([tslag, tsla], "tesla").map((r) => r.baseAsset), ["TSLA", "TSLAG"]);
+  assert.equal(nameRelevance("Apple Inc. Common Stock", "apple", true), 0);
+  assert.deepEqual(rank([token, aapl], "AAPL").map((r) => r.baseAsset), ["AAPL", "AAPLX"]);
 });

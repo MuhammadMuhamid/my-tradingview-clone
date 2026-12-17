@@ -144,6 +144,11 @@ export interface MarketDataProviderAdapter {
     availability: Support;
     list(): Promise<CanonicalInstrument[]>;
     metadata(providerSymbols: readonly string[]): Promise<CanonicalInstrument[]>;
+    /**
+     * OWNER17 UX-01: this catalogue names its crypto base assets
+     * (`listing.name`), so search reads it as a naming source. Optional.
+     */
+    namesAssets?: true;
   };
   readonly candles: {
     availability: Support;

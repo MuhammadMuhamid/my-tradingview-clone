@@ -38,6 +38,25 @@ export interface ProviderListing {
   providerId: string;
   providerSymbol: string;
   status: "active" | "halted" | "delisted" | "unknown";
+  /**
+   * OWNER17 UX-01: the provider's own plain name for what this listing trades,
+   * when the catalogue response it already reads carries one (Alpaca
+   * `/v2/assets` `name` "Apple Inc. Common Stock"; Gate.io currency pair
+   * `base_name` "Solana"). Optional and additive to market.v1: display and
+   * search only, never identity — absent wherever the provider gives none.
+   */
+  name?: string;
+}
+
+/**
+ * A provider's name field as a display name, or undefined when it says nothing
+ * beyond the code itself. Bounded and single-line: it is provider data shown
+ * as text, never markup or identity.
+ */
+export function providerName(value: unknown, code: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.replace(/\s+/g, " ").trim().slice(0, 120);
+  return name && name.toUpperCase() !== String(code ?? "").trim().toUpperCase() ? name : undefined;
 }
 
 export interface PrecisionRules {
