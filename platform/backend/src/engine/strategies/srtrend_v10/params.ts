@@ -99,7 +99,7 @@ export function requiredFeeds(p: SrTrendParams, chartTf: Interval): FeedNeed[] {
   const map = new Map(base.map((x) => [`${x.symbol ?? ""}|${x.interval}`, x]));
   const add = (tf: string, bars: number) => {
     const interval = pineTfToInterval(tf, chartTf); const key = `|${interval}`;
-    const old = map.get(key); if (!old || old.warmupBars < bars) map.set(key, { symbol: null, interval, warmupBars: bars });
+    const old = map.get(key); if (!old || old.warmupBars < bars) map.set(key, { symbol: null, interval, warmupBars: bars, uses: old?.uses });
   };
   if (p.tf5_en) add("5", p.pivLen5 * 12 + 40);
   if (p.tf15_en) add("15", p.pivLen15 * 12 + 40);
