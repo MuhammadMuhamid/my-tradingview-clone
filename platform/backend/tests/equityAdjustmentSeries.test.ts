@@ -51,7 +51,7 @@ function rawClose(date: string, index: number): number {
 /** A synthetic cash dividend after the split (review M1). */
 const DIVIDEND_DATE = "2020-09-21";
 
-function deps(options: { reportsSplit: boolean; reportsDividend?: boolean }): AlpacaEquityDependencies {
+function deps(options: { reportsSplit: boolean; reportsDividend?: boolean; ignoresDateFilter?: boolean }): AlpacaEquityDependencies {
   const days = calendar();
   const assets: NormalizedAlpacaAsset[] = [{ symbol: "AAPL", name: "Apple", exchange: "NASDAQ",
     securityType: "stock", classificationSource: "fixture", status: "active", tradable: true, fractionable: true }];
@@ -64,8 +64,8 @@ function deps(options: { reportsSplit: boolean; reportsDividend?: boolean }): Al
   return {
     list: async () => assets,
     calendar: async (startDate, endDate) => days.filter((d) => d.date >= startDate && d.date <= endDate),
-    corporateActions: async (_symbol, _id, startDate, endDate) =>
-      actions.filter((a) => a.exDate >= startDate && a.exDate <= endDate),
+    corporateActions: async (_symbol, _id, startDate, endDate) => options.ignoresDateFilter ? actions
+      : actions.filter((a) => a.exDate >= startDate && a.exDate <= endDate),
     tickers: async () => [],
     bars: async (symbol, interval, startMs, endMs) => {
       assert.equal(interval, "1d", "this fixture serves daily bars only");
@@ -81,7 +81,7 @@ function deps(options: { reportsSplit: boolean; reportsDividend?: boolean }): Al
   };
 }
 
-function registry(options: { reportsSplit: boolean; reportsDividend?: boolean } = { reportsSplit: true }): ProviderRegistry {
+function registry(options: { reportsSplit: boolean; reportsDividend?: boolean; ignoresDateFilter?: boolean } = { reportsSplit: true }): ProviderRegistry {
   const value = new ProviderRegistry();
   value.register(createAlpacaUsEquityAdapter(deps(options), {
     id: "alpaca-us-equities-fixture", access: { mode: "public", proof: "official_contract" },
@@ -208,6 +208,22 @@ test("a dividend-adjusted read that ends before a later dividend is refused in w
   // A result page reads the run's own window, which never sees a later dividend: served.
   const backtest = await candles(registry(BOTH), `from=${FROM}&to=${early}&adjustment=all&purpose=backtest`);
   assert.equal(backtest.statusCode, 200, backtest.body);
+});
+
+test("recheck R2: an action whose ex-date is after the read's anchor is never applied, whatever the provider's date filter returns", async () => {
+  const early = Date.parse("2020-09-10T00:00:00Z");
+  const leaky = { reportsSplit: true, reportsDividend: true, ignoresDateFilter: true };
+  // A backtest-anchored read ends before the dividend: served, and identical to a provider that filters by ex-date.
+  const strict = await candles(registry(BOTH), `from=${FROM}&to=${early}&adjustment=all&purpose=backtest`);
+  const loose = await candles(registry(leaky), `from=${FROM}&to=${early}&adjustment=all&purpose=backtest`);
+  assert.equal(loose.statusCode, 200, loose.body);
+  assert.deepEqual(loose.json().data, strict.json().data);
+  // A window ending before the split, anchored at its own end, is not split-adjusted by a later split.
+  const preSplit = Date.parse("2020-08-20T00:00:00Z");
+  const raw = await candles(registry(leaky), `from=${FROM}&to=${preSplit}&adjustment=raw&purpose=backtest`);
+  const split = await candles(registry(leaky), `from=${FROM}&to=${preSplit}&adjustment=split&purpose=backtest`);
+  assert.equal(split.statusCode, 200, split.body);
+  assert.deepEqual(split.json().data, raw.json().data);
 });
 
 test("a refusal is not counted against the provider's health", async () => {

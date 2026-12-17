@@ -132,7 +132,7 @@ import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
 import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { useBookQuote } from "@/lib/useBookQuote";
 import { alertCapability } from "@/lib/workstation";
-import { paneEquityAdjustment, requestAdjustment, type EquityAdjustment } from "@/lib/equityAdjustment";
+import { paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
 import type { ChartSettings } from "@/lib/chartSettings";
 import {
   DEFAULT_COMPARE_LENGTH,
@@ -2042,8 +2042,10 @@ export default function TvWorkspace() {
       updateReplayDrawings(next, gesture);
       return;
     }
-    drawingStore.set(symbol, next, gesture);
-  }, [replayActive, updateReplayDrawings, symbol]);
+    // Recheck R1: a Settings-dialog coordinate edit is placed on this pane's series too.
+    const stamped = activeAdjustment ? stampDrawingSeries(drawingStore.get(symbol), next, activeAdjustment) : next;
+    drawingStore.set(symbol, stamped, gesture);
+  }, [replayActive, updateReplayDrawings, symbol, activeAdjustment]);
 
   /** D-03: one real model shared by the Objects and Data window tabs. */
   const objectStudies = [

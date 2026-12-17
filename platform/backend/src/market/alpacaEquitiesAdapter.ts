@@ -169,7 +169,10 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
       const daily = isDailyOrAbove(interval);
       // OWNER17 CH-01: an adjusted chart reads its actions through `adjustThrough` (today), never fewer than the window's.
       const actionsThrough = adjustThrough !== undefined && adjustThrough > endDate ? adjustThrough : endDate;
-      const corporateActions = adjustment === "raw" ? [] : await actions(item, startDate, actionsThrough, signal);
+      // Recheck R2: an action announced for a later ex-date has not taken effect by the anchor, whatever the
+      // provider's date filter keys on — never apply (or refuse on) one before its ex-date.
+      const corporateActions = adjustment === "raw" ? []
+        : (await actions(item, startDate, actionsThrough, signal)).filter((action) => action.exDate <= actionsThrough);
       /*
        * Review M1: a dividend after this window cannot be priced from this
        * window's bars (its reference is the close before its ex-date). It is
