@@ -89,6 +89,13 @@ export async function upsertMapping(
         "UPDATE shariah_records SET lifecycle = 'STALE', updated_at = now() WHERE asset_id = $1 AND lifecycle = 'SCREENED'",
         [row.asset_id]
       );
+      // OWNER17 SH-01 B1: the reappearance is a venue fact, so every account's
+      // own decision for this identity goes STALE too (fail closed, no account
+      // chooses it for another).
+      await db.query(
+        "UPDATE shariah_account_records SET lifecycle = 'STALE', updated_at = now() WHERE asset_id = $1 AND lifecycle = 'SCREENED'",
+        [row.asset_id]
+      );
     }
     return { created: false, reactivated: wasInactive };
   }

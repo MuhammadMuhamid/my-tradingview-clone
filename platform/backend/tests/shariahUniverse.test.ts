@@ -64,6 +64,9 @@ class FakeShariahDb implements ShariahDbClient {
       }
       return one(deactivated);
     }
+    // OWNER17 SH-01 B1: the same venue fact stales every account's own record;
+    // this fake holds only the legacy records, so there is nothing to change.
+    if (sql.startsWith("UPDATE shariah_account_records SET lifecycle = 'STALE'")) return one([]);
     if (sql.startsWith("UPDATE shariah_records SET lifecycle = 'STALE'")) {
       const [assetId] = values as [string];
       const record = this.records.get(assetId);

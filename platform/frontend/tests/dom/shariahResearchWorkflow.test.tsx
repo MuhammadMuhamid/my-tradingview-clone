@@ -589,3 +589,22 @@ test("OWNER17 SH-01 review F4: a long venue list renders a bounded first page; s
   await settle();
   assert.match(document.body.textContent ?? "", /450 assets selected/);
 });
+
+test("OWNER17 SH-01 B1: the decision history names the exact listing (venue, pair, quote), not the ticker alone", async () => {
+  seed(true);
+  // LABELLED FIXTURE decisions: a Coinbase SOL/USD listing (quote not covered) and Binance SOL/USDT.
+  const row = (decisionId: string, listing: Record<string, unknown>, classification: string) => ({
+    decisionId, batchId: BATCH, fileId: `${BATCH}-F1`, assetId: decisionId, baseAsset: "SOL", decision: "approved",
+    classification, decidedBy: "owner@preview.test", decidedAt: "2026-12-15T10:00:00.000Z", revision: "c".repeat(64),
+    resultSha256: "e".repeat(64), publicationId: `9${decisionId}`, note: null, listing });
+  server.routes.set("GET /api/shariah/research-decisions", () => ({ decisions: [
+    row("1", { venue: "Coinbase", pair: "SOL/USD", quoteAsset: "USD", quoteCovered: false }, "ELIGIBLE"),
+    row("2", { venue: "Binance", pair: "SOL/USDT", quoteAsset: "USDT", quoteCovered: true }, "ELIGIBLE"),
+  ] }));
+  await mount();
+  const history = screen.getByRole("region", { name: "Recorded decisions" });
+  const rows = [...history.querySelectorAll("tbody tr")].map((r) => r.textContent ?? "");
+  assert.match(rows[0]!, /SOL\/USD\s*Coinbase\s*USD quote not covered by the policy: buying stays refused/);
+  assert.match(rows[1]!, /SOL\/USDT\s*Binance/);
+  assert.doesNotMatch(rows[1]!, /not covered/);
+});

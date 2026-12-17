@@ -207,13 +207,14 @@ test("Turn on asks first, naming how many assets are ELIGIBLE, and Cancel change
     "one click switched enforcement on");
   const ask = screen.getByRole("alert");
   assert.match(ask.textContent ?? "",
-    /0 ELIGIBLE assets right now; every other BUY on this\s+Platform will be refused until you publish ELIGIBLE decisions\. SELL is never blocked\.\s+Nothing you hold is sold\./);
+    // OWNER17 SH-01 B1: the Mode and the decisions are this account's.
+    /0 ELIGIBLE assets decided by your account right now; every\s+other BUY from your account will be refused until you publish \(or adopt\) ELIGIBLE\s+decisions\. Other accounts keep their own Mode\. SELL is never blocked\. Nothing you hold is sold\./);
 
   fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
   await settle();
-  assertAbsent(screen.queryByText(/every other BUY on this/), "the confirmation after Cancel");
+  assertAbsent(screen.queryByText(/other BUY from your account/), "the confirmation after Cancel");
   assert.equal(server.calls.filter((c) => c.method === "PUT").length, 0);
-  assert.match(screen.getByText(/^Platform mode:/).textContent ?? "", /OFF/);
+  assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /OFF/);
 });
 
 test("confirming turns enforcement on, the Bot floor sentence still follows, and Turn off is one click", async () => {
@@ -225,14 +226,14 @@ test("confirming turns enforcement on, the Bot floor sentence still follows, and
 
   const puts = server.calls.filter((c) => c.method === "PUT" && c.path === "/api/shariah/mode");
   assert.equal(puts.length, 1);
-  assert.match(screen.getByText(/^Platform mode:/).textContent ?? "", /ON/);
+  assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /ON/);
   assert.ok(screen.getByText(/Bot floor: not armed/), "the not-armed sentence after the switch");
 
   fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
   await settle(3);
   assert.equal(server.calls.filter((c) => c.method === "PUT" && c.path === "/api/shariah/mode").length, 2,
     "turning enforcement off must stay one click");
-  assert.match(screen.getByText(/^Platform mode:/).textContent ?? "", /OFF/);
+  assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /OFF/);
 });
 
 // ── A5: the legend and the empty state use the same words ──────────────────
@@ -333,7 +334,7 @@ test("on load with Mode ON and no Bot control channel, the Bot floor reads NOT A
     mode: "enforce", policyVersion: "TS_SHARIAH_V1", botControlChannel: false, botMode: null, inSync: null,
   }));
   await mount();
-  assert.match(screen.getByText(/^Platform mode:/).textContent ?? "", /ON/);
+  assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /ON/);
   assert.ok(screen.getByText(/Bot floor: not armed/), "no channel configured is 'not armed' on a fresh load");
   assertAbsent(screen.queryByText(/could not be reached/), "'unreachable' for an installation with no Bot");
 });

@@ -43,7 +43,7 @@ import {
   previewShariahReviewResults, requiresUncertaintyAcknowledgement,
 } from "../../shariah/reviewImport";
 import {
-  getShariahMode, isShariahMode, setShariahMode, type ShariahMode,
+  anotherAccountEnforces, getShariahMode, isShariahMode, setShariahMode, type ShariahMode,
 } from "../../shariah/mode";
 import { evaluateShariahGate, type ShariahGateDeps } from "../../shariah/gate";
 import {
@@ -58,7 +58,8 @@ import {
 } from "../../shariah/botEnforcement";
 import { isManualControlChannelConfigured } from "../../manualTrading/client";
 import { refuseOlderThanRejections, researchSelectedSymbols } from "../../shariah/researchBatch";
-import { isAdmin } from "../../security/requestUser";
+import { isAdmin, userIdOf } from "../../security/requestUser";
+import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
 import { pool, query } from "../../db/pool";
 import { shariahResearchRoutes } from "./shariahResearch";
 import type { SpotResearchVenue } from "../../shariah/catalog";
@@ -119,7 +120,12 @@ export async function shariahRoutes(
     shariah?: ShariahGateDeps;
     botEnforcement?: BotEnforcementDeps;
     /** The stored mode, injectable so the arm-then-store ORDER can be tested. */
-    mode?: { get?: () => Promise<ShariahMode>; set?: (mode: ShariahMode) => Promise<ShariahMode> };
+    mode?: {
+      get?: (userId: string) => Promise<ShariahMode>;
+      set?: (mode: ShariahMode, userId: string) => Promise<ShariahMode>;
+      /** Whether another account still enforces (keeps the Bot floor armed). */
+      othersEnforcing?: (userId: string) => Promise<boolean>;
+    };
     /**
      * The audit write, injectable for the same reason the mode is.
      *
@@ -156,7 +162,39 @@ export async function shariahRoutes(
   const gateDeps = dependencies.shariah ?? {};
   const botEnforcementDeps = dependencies.botEnforcement ?? {};
   const readMode = dependencies.mode?.get ?? getShariahMode;
-  const writeMode = dependencies.mode?.set ?? setShariahMode;
+  const writeMode = dependencies.mode?.set ?? ((mode: ShariahMode, userId: string) => setShariahMode(userId, mode));
+  // A harness that fakes the stored Mode has no other accounts unless it says so.
+  const othersEnforcing = dependencies.mode?.othersEnforcing
+    ?? (dependencies.mode ? async () => false : anotherAccountEnforces);
+  /*
+   * Review #6: one installation-wide lock (a session advisory lock on its own
+   * connection) around every Mode change, across processes. A harness that
+   * fakes the stored Mode has no database and no concurrency to serialize.
+   */
+  const serializeFloorChange = dependencies.mode
+    ? <T>(fn: () => Promise<T>): Promise<T> => fn()
+    : async <T>(fn: () => Promise<T>): Promise<T> => {
+      const lock = await connect();
+      try {
+        await lock.query("SELECT pg_advisory_lock(hashtext('shariah_mode_floor'))");
+        return await fn();
+      } finally {
+        /*
+         * A session lock lives as long as its connection. If the unlock fails,
+         * the connection is destroyed rather than returned to the pool still
+         * holding it (which would block every later Mode change).
+         */
+        let unlocked = false;
+        try {
+          await lock.query("SELECT pg_advisory_unlock(hashtext('shariah_mode_floor'))");
+          unlocked = true;
+        } catch {
+          // Destroying the connection below ends the lock with it.
+        } finally {
+          lock.release(!unlocked);
+        }
+      }
+    };
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
   const lookupOperator: OperatorLookup = dependencies.operatorAccount ?? users.getUser;
   const operatorOf = (req: FastifyRequest) => resolveOperator(req, lookupOperator);
@@ -168,9 +206,10 @@ export async function shariahRoutes(
   };
 
   /** The whole registry, including delisted assets (`binanceAvailable: false`). */
-  app.get("/api/shariah/universe", async () => {
+  app.get("/api/shariah/universe", async (req) => {
+    // OWNER17 SH-01 B1: THIS account's statuses; `legacyReference` beside each.
     const [assets, reviewPolicy] = await Promise.all([
-      shariah.listAllAssets(), getShariahReviewPolicy(),
+      shariah.listAllAssets(userIdOf(req)), getShariahReviewPolicy(),
     ]);
     const now = Date.now();
     /*
@@ -204,6 +243,8 @@ export async function shariahRoutes(
         excluded: active.filter((a) => a.effectiveStatus === "EXCLUDED").length,
         /** Settled, and older than the advisory policy. Never demoted by it. */
         dueForReReview: active.filter((a) => a.dueForReReview).length,
+        /** Legacy (installation-wide) decisions this account could still adopt deliberately. */
+        legacyAdoptable: decorated.filter((a) => a.legacyReference?.adoptable && a.currentPublicationId === null).length,
       },
       assets: decorated,
     };
@@ -211,7 +252,7 @@ export async function shariahRoutes(
 
   /** Every Shariah Mode change, newest first. Append-only; nothing edits it. */
   app.get("/api/shariah/mode/history", async (req) => {
-    const changes = await shariah.listShariahModeChanges();
+    const changes = await shariah.listShariahModeChanges(userIdOf(req));
     return { changes: isAdmin(req) ? changes : changes.map((c) => ({ ...c, changedBy: ADMINISTRATOR })) };
   });
 
@@ -347,7 +388,7 @@ export async function shariahRoutes(
     readExchangeSymbols,
     operatorOf,
     syncRegistry,
-    listAllAssets: packReads.listAllAssets,
+    listAllAssets: (userId) => packReads.listAllAssets(userId),
     getReviewPolicy: packReads.getReviewPolicy,
     trackedSymbols: async () => (await symbolRepo.listSymbols()).map((s) => s.symbol),
     loadContext: packReads.loadReviewPackContext,
@@ -360,11 +401,12 @@ export async function shariahRoutes(
   app.get("/api/shariah/assets/:assetId", async (req, reply) => {
     const { assetId } = req.params as { assetId: string };
     if (!isDigits(assetId)) return reply.code(400).send({ error: "assetId must be numeric" });
-    const asset = await shariah.getAssetById(assetId);
+    const userId = userIdOf(req);
+    const asset = await shariah.getAssetById(assetId, userId);
     if (!asset) return reply.code(404).send({ error: "asset not found" });
     const [evidence, publications] = await Promise.all([
-      shariah.listEvidence(assetId),
-      shariah.listPublications(assetId),
+      shariah.listEvidence(assetId, userId),
+      shariah.listPublications(assetId, userId),
     ]);
     return {
       asset, evidence,
@@ -379,7 +421,7 @@ export async function shariahRoutes(
   app.post("/api/shariah/assets/:assetId/evidence", async (req, reply) => {
     const { assetId } = req.params as { assetId: string };
     if (!isDigits(assetId)) return reply.code(400).send({ error: "assetId must be numeric" });
-    if (!(await shariah.getAssetById(assetId))) {
+    if (!(await shariah.getAssetById(assetId, userIdOf(req)))) {
       return reply.code(404).send({ error: "asset not found" });
     }
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -389,6 +431,7 @@ export async function shariahRoutes(
     };
     const record = await shariah.addEvidence({
       assetId,
+      createdByUser: userIdOf(req),
       url: text(b.url),
       title: text(b.title),
       publisher: text(b.publisher),
@@ -423,6 +466,8 @@ export async function shariahRoutes(
       evidenceIds: asStringArray(b.evidenceIds),
       reviewedAt: typeof b.reviewedAt === "string" ? b.reviewedAt : "",
       publishedBy,
+      // OWNER17 SH-01 B1: the publishing account's own decision — never another's.
+      ownerUserId: userIdOf(req),
     };
     // Refuse an incomplete review before taking a pooled connection. The
     // service asserts the same gate again — this is the cheap first pass, not
@@ -449,14 +494,48 @@ export async function shariahRoutes(
     }
   });
 
-  /** Freezes current authoritative state into a new immutable snapshot. */
+  /**
+   * OWNER17 SH-01 B1: deliberately adopt legacy (installation-wide, pre-B1)
+   * decisions as THIS account's own — `{ assetIds: [...] }` or `{ all: true }`.
+   * Each adoption is a new publication owned by this account that names the
+   * legacy row it came from; the legacy row is untouched. An asset this
+   * account already decided, a STALE legacy decision and an asset with none
+   * are refused per asset, with the reason. Same write permission as
+   * publishing.
+   */
+  app.post("/api/shariah/legacy/adopt", async (req, reply) => {
+    const operator = await operatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const b = (req.body ?? {}) as { assetIds?: unknown; all?: unknown };
+    const assetIds = b.all === true && b.assetIds === undefined ? "all" as const
+      : Array.isArray(b.assetIds) && b.assetIds.length > 0 && b.assetIds.length <= 5000
+        && b.assetIds.every((v) => /^[0-9]+$/.test(String(v))) ? b.assetIds.map(String) : null;
+    if (assetIds === null) {
+      return reply.code(400).send({ error: "Choose the assets to adopt (assetIds), or all: true for every adoptable legacy decision." });
+    }
+    const client = await connect();
+    try {
+      await client.query("BEGIN");
+      const result = await adoptLegacyDecisionsWithin(client, { userId: userIdOf(req), adoptedBy: operator.identity, assetIds });
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  /** Freezes THIS account's current decisions into a new immutable snapshot. */
   app.post("/api/shariah/snapshots", async (req, reply) => {
     const operator = await operatorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const createdBy = operator.identity;
     const client = await connect();
     try {
-      const snapshot = await createShariahUniverseSnapshot(client, { createdBy });
+      const snapshot = await createShariahUniverseSnapshot(client, { createdBy, ownerUserId: userIdOf(req) });
       return reply.code(201).send(snapshot);
     } finally {
       client.release();
@@ -495,8 +574,9 @@ export async function shariahRoutes(
       }
       explicitIds = selection.ids;
     }
+    const viewerId = userIdOf(req);
     const [assets, reviewPolicy] = await Promise.all([
-      packReads.listAllAssets(), packReads.getReviewPolicy(),
+      packReads.listAllAssets(viewerId), packReads.getReviewPolicy(),
     ]);
     if (explicitIds) {
       const unknown = unknownAssetIds(assets, explicitIds);
@@ -525,7 +605,7 @@ export async function shariahRoutes(
       assetIds: explicitIds,
     });
 
-    const { publications, evidence } = await packReads.loadReviewPackContext(batch.map((a) => a.assetId));
+    const { publications, evidence } = await packReads.loadReviewPackContext(batch.map((a) => a.assetId), viewerId);
     return buildReviewPack(
       batch.map((asset) => ({
         ...asset,
@@ -552,9 +632,9 @@ export async function shariahRoutes(
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const client = await connect();
     try {
-      const { parsed, counts } = await previewShariahReviewResults(client, req.body);
+      const { parsed, counts } = await previewShariahReviewResults(client, req.body, userIdOf(req));
       // Older research cannot replace a newer batch rejection (checked again, under lock, on import).
-      await refuseOlderThanRejections(client, parsed);
+      await refuseOlderThanRejections(client, parsed, userIdOf(req));
       return {
         reviewReceipt: issueReviewReceipt(req.user?.id ?? operator.identity, req.body),
         policyVersion: parsed.policyVersion,
@@ -620,7 +700,7 @@ export async function shariahRoutes(
     const client = await connect();
     try {
       const summary = await importShariahReviewResults(client, {
-        document: req.body, publishedBy, acknowledgedAssetIds,
+        document: req.body, publishedBy, acknowledgedAssetIds, ownerUserId: userIdOf(req),
         // A receipt publishes once: anything published for these assets after
         // the check (this same import replayed, or a newer decision) refuses it.
         checkReviewedRegistry: async (registry, parsed) => {
@@ -631,7 +711,7 @@ export async function shariahRoutes(
               "Nothing was published. Check the file again to see the current decisions before publishing.");
           }
           // Under the mapping locks a batch rejection also takes, in the publishing transaction.
-          await refuseOlderThanRejections(client, parsed);
+          await refuseOlderThanRejections(client, parsed, userIdOf(req));
         },
       });
       return reply.code(201).send(summary);
@@ -660,8 +740,16 @@ export async function shariahRoutes(
    * read only when someone asks. `botMode: null` means unreachable, which is
    * "unknown", not "off".
    */
-  app.get("/api/shariah/mode", async () => {
-    const [mode, bot] = await Promise.all([readMode(), readBotShariahMode(botEnforcementDeps)]);
+  app.get("/api/shariah/mode", async (req) => {
+    const userId = userIdOf(req);
+    const [mode, bot, others] = await Promise.all([
+      readMode(userId), readBotShariahMode(botEnforcementDeps), othersEnforcing(userId)]);
+    /*
+     * OWNER17 SH-01 B1: `mode` is THIS account's. The Bot's installation floor
+     * (which only guards BUYs that carry no account's decision) is armed while
+     * ANY account enforces, so agreement is judged against that expected floor.
+     */
+    const expectedFloor: ShariahMode = mode === "enforce" || others ? "enforce" : "off";
     /*
      * Whether a Bot control channel is configured at all is stated on every
      * read. Without it the console could only tell "no channel" from "Bot
@@ -674,7 +762,9 @@ export async function shariahRoutes(
       policyVersion: TS_SHARIAH_V1,
       botControlChannel: botEnforcementDeps.controlChannelConfigured ?? isManualControlChannelConfigured(),
       botMode: bot?.mode ?? null,
-      inSync: bot === null ? null : bot.mode === mode,
+      botFloorExpected: expectedFloor,
+      botFloorHeldByAnotherAccount: mode !== "enforce" && others,
+      inSync: bot === null ? null : bot.mode === expectedFloor,
     };
   });
 
@@ -688,90 +778,107 @@ export async function shariahRoutes(
     if (!isShariahMode(mode)) {
       return reply.code(400).send({ error: 'mode must be "off" or "enforce"' });
     }
-    const previousMode = await readMode();
     const resolved = await operatorOf(req);
     if (!("identity" in resolved)) return reply.code(resolved.status).send({ error: resolved.error });
     const operator = resolved.identity;
-    /*
-     * The audit row is written after the change has actually landed, and never
-     * blocks it: `app_settings` held this switch as one mutable key/value row
-     * with a single `updated_at`, so "someone turned it off at some point" was
-     * the only recoverable fact about the one control that governs religious
-     * compliance for the whole installation. Every publication here is
-     * append-only and attributed; the switch deciding whether publications are
-     * enforced at all was not. A failure to record is logged and swallowed —
-     * a mode change must never fail because its own audit row did.
-     */
-    const audit = async (pushed: boolean): Promise<void> => {
-      if (previousMode === mode) return;
-      try {
-        await recordModeChange({
-          fromMode: previousMode, toMode: mode,
-          changedBy: operator,
-          botFloorPushed: pushed, policyVersion: TS_SHARIAH_V1,
-        });
-      } catch (error) {
-        req.log.warn({ error }, "Shariah mode changed but the audit row could not be written");
-      }
-    };
-    /*
-     * The mode is not only Platform state. The execution Bot accepts signals
-     * this Platform never sees — a direct TradingView webhook, authenticated by
-     * a per-bot secret — and it can only refuse those if it has been TOLD this
-     * installation enforces. Nothing else can tell it: the Bot remembers
-     * enforcement per sender scope, and no Platform-originated request ever
-     * lands on the webhook sender's scope.
-     *
-     * So the push is part of the change, not a side effect of it, and the order
-     * is chosen so every intermediate state is the stricter one:
-     *
-     *   enforce — arm the Bot first; persist only if it agreed. A failure
-     *             reports 502 and leaves the stored mode alone, so the operator
-     *             is never shown "enforcing" over an executing side that isn't.
-     *   off     — persist first, disarm after.
-     */
-    try {
-      if (mode === "enforce") {
-        /*
-         * `pushed` is reported, never assumed. It is true only when the Bot
-         * answered with the floor it was actually asked for; it is false only
-         * when this installation has no Bot control channel configured at all,
-         * which is a real deployment and not a success to be claimed. Anything
-         * in between raises, below. Callers therefore never have to guess
-         * whether "200" meant the executing side is armed.
-         */
-        const { pushed } = await pushShariahModeToBot("enforce", botEnforcementDeps);
+    // OWNER17 SH-01 B1: this account's Mode, and only this account's.
+    const userId = userIdOf(req);
+    // Review #6: store, "does anyone else enforce" and the floor push run as one
+    // critical section, so two accounts changing at once cannot leave the floor
+    // off while one of them enforces.
+    return serializeFloorChange(async () => {
+      const previousMode = await readMode(userId);
+      /*
+       * The audit row is written after the change has actually landed, and never
+       * blocks it: `app_settings` held this switch as one mutable key/value row
+       * with a single `updated_at`, so "someone turned it off at some point" was
+       * the only recoverable fact about the one control that governs religious
+       * compliance for the whole installation. Every publication here is
+       * append-only and attributed; the switch deciding whether publications are
+       * enforced at all was not. A failure to record is logged and swallowed —
+       * a mode change must never fail because its own audit row did.
+       */
+      const audit = async (pushed: boolean): Promise<void> => {
+        if (previousMode === mode) return;
         try {
-          const stored = await writeMode(mode);
-          await audit(pushed);
-          return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
-        } catch (storeError) {
-          /*
-           * The bot is now armed and this Platform is not. That is the SAFE
-           * direction — the webhook path the push exists to protect is closed,
-           * and every Platform-originated path keeps the behaviour it had — but
-           * the operator asked for a change that only half happened, and a
-           * generic 500 would not tell them that. Naming both sides is what
-           * makes it fixable.
-           */
-          throw new ShariahModeDriftError("enforce", await readMode(),
-            storeError instanceof Error ? storeError.message : String(storeError));
+          await recordModeChange({
+            userId, fromMode: previousMode, toMode: mode,
+            changedBy: operator,
+            botFloorPushed: pushed, policyVersion: TS_SHARIAH_V1,
+          });
+        } catch (error) {
+          req.log.warn({ error }, "Shariah mode changed but the audit row could not be written");
         }
+      };
+      /*
+       * The mode is not only Platform state. The execution Bot accepts signals
+       * this Platform never sees — a direct TradingView webhook, authenticated by
+       * a per-bot secret — and it can only refuse those if it has been TOLD this
+       * installation enforces. Nothing else can tell it: the Bot remembers
+       * enforcement per sender scope, and no Platform-originated request ever
+       * lands on the webhook sender's scope.
+       *
+       * So the push is part of the change, not a side effect of it, and the order
+       * is chosen so every intermediate state is the stricter one:
+       *
+       *   enforce — arm the Bot first; persist only if it agreed. A failure
+       *             reports 502 and leaves the stored mode alone, so the operator
+       *             is never shown "enforcing" over an executing side that isn't.
+       *   off     — persist first, disarm after.
+       */
+      try {
+        if (mode === "enforce") {
+          /*
+           * `pushed` is reported, never assumed. It is true only when the Bot
+           * answered with the floor it was actually asked for; it is false only
+           * when this installation has no Bot control channel configured at all,
+           * which is a real deployment and not a success to be claimed. Anything
+           * in between raises, below. Callers therefore never have to guess
+           * whether "200" meant the executing side is armed.
+           */
+          const { pushed } = await pushShariahModeToBot("enforce", botEnforcementDeps);
+          try {
+            const stored = await writeMode(mode, userId);
+            await audit(pushed);
+            return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
+          } catch (storeError) {
+            /*
+             * The bot is now armed and this Platform is not. That is the SAFE
+             * direction — the webhook path the push exists to protect is closed,
+             * and every Platform-originated path keeps the behaviour it had — but
+             * the operator asked for a change that only half happened, and a
+             * generic 500 would not tell them that. Naming both sides is what
+             * makes it fixable.
+             */
+            throw new ShariahModeDriftError("enforce", await readMode(userId),
+              storeError instanceof Error ? storeError.message : String(storeError));
+          }
+        }
+        const stored = await writeMode(mode, userId);
+        /*
+         * OWNER17 SH-01 B1: the floor guards direct webhook BUYs that carry no
+         * account's decision. While another account still enforces, lowering it
+         * would remove protection that account relies on, so it is left armed
+         * and reported as such — this account's own Mode is off either way.
+         */
+        if (await othersEnforcing(userId)) {
+          await audit(false);
+          return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: false, botFloorHeldByAnotherAccount: true };
+        }
+        const { pushed } = await pushShariahModeToBot("off", botEnforcementDeps);
+        await audit(pushed);
+        return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
+      } catch (error) {
+        if (error instanceof ShariahBotSyncError) {
+          return reply.code(error.status).send({ error: error.message, mode: await readMode(userId) });
+        }
+        if (error instanceof ShariahModeDriftError) {
+          return reply.code(error.status).send({
+            error: error.message, mode: error.storedMode, botMode: error.botMode, inSync: false });
+        }
+        throw error;
       }
-      const stored = await writeMode(mode);
-      const { pushed } = await pushShariahModeToBot("off", botEnforcementDeps);
-      await audit(pushed);
-      return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
-    } catch (error) {
-      if (error instanceof ShariahBotSyncError) {
-        return reply.code(error.status).send({ error: error.message, mode: await readMode() });
-      }
-      if (error instanceof ShariahModeDriftError) {
-        return reply.code(error.status).send({
-          error: error.message, mode: error.storedMode, botMode: error.botMode, inSync: false });
-      }
-      throw error;
-    }
+    });
   });
 
   /**
@@ -788,7 +895,7 @@ export async function shariahRoutes(
     if (typeof symbol !== "string" || symbol.trim().length === 0) {
       return reply.code(400).send({ error: "symbol is required" });
     }
-    const decision = await evaluateShariahGate({ symbol, side: "BUY" }, gateDeps);
+    const decision = await evaluateShariahGate({ symbol, side: "BUY", userId: userIdOf(req) }, gateDeps);
     return {
       symbol: symbol.trim().toUpperCase(),
       mode: decision.context.mode,
@@ -803,20 +910,20 @@ export async function shariahRoutes(
 
   app.get("/api/shariah/snapshots", async (req) => {
     const { limit } = req.query as { limit?: string };
-    const snapshots = await shariah.listSnapshots(Number(limit) || 50);
+    const snapshots = await shariah.listSnapshots(userIdOf(req), Number(limit) || 50);
     return { policyVersion: TS_SHARIAH_V1, snapshots };
   });
 
-  app.get("/api/shariah/snapshots/latest", async (_req, reply) => {
-    const meta = await shariah.getLatestSnapshotMeta();
+  app.get("/api/shariah/snapshots/latest", async (req, reply) => {
+    const meta = await shariah.getLatestSnapshotMeta(userIdOf(req));
     if (!meta) return reply.code(404).send({ error: "no snapshot has been created yet" });
-    return shariah.getSnapshot(meta.snapshotId);
+    return shariah.getSnapshot(meta.snapshotId, userIdOf(req));
   });
 
   app.get("/api/shariah/snapshots/:snapshotId", async (req, reply) => {
     const { snapshotId } = req.params as { snapshotId: string };
     if (!isDigits(snapshotId)) return reply.code(400).send({ error: "snapshotId must be numeric" });
-    const snapshot = await shariah.getSnapshot(snapshotId);
+    const snapshot = await shariah.getSnapshot(snapshotId, userIdOf(req));
     if (!snapshot) return reply.code(404).send({ error: "snapshot not found" });
     return snapshot;
   });

@@ -2229,6 +2229,9 @@ export const api = {
   // deployments + alerts
   listDeployments: () => req<Deployment[]>("/api/deployments"),
   getDeployment: (id: string) => req<Deployment>(`/api/deployments/${id}`),
+  /** OWNER17 SH-01 B1: the installation owner takes an ownerless (pre-account) automation as theirs. */
+  claimDeployment: (id: string) => req<Deployment>(`/api/deployments/${id}/claim`, { method: "POST" }),
+  claimLegacyDeployments: () => req<{ claimed: string[] }>("/api/deployments/claim-legacy", { method: "POST" }),
   createDeployment: (body: {
     strategyKey: string; configId?: string; symbol: string; timeframe: Interval;
     params?: StrategyParams; delivery: DeliveryMode; webhookUrl?: string;

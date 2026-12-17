@@ -60,6 +60,11 @@ test("plain status words, with the code kept as secondary text", () => {
   assert.deepEqual(researchStatusLabel({ lifecycle: "STALE", effectiveStatus: "REVIEW" }), { label: "Needs fresh research (relisted)", code: "STALE" });
   assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "REVIEW" }), { label: "Needs review", code: "REVIEW" });
   assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "ELIGIBLE" }), { label: "Eligible", code: "ELIGIBLE" });
+  // OWNER17 SH-01 B1 (review residual b): an uncovered quote never hides EXCLUDED.
+  assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "EXCLUDED", quoteCovered: false, quoteAsset: "USD" }),
+    { label: "Excluded", code: "EXCLUDED · USD quote not covered" });
+  assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "REVIEW", quoteCovered: false, quoteAsset: "USD" }),
+    { label: "Researched; buying refused", code: "USD quote not covered" });
 });
 
 test("chosen files: non-JSON and two copies of one file are caught before upload", () => {

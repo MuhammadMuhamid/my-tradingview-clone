@@ -9,6 +9,8 @@ import { EditAlertModal } from "@/components/tv/EditAlertModal";
 import { StaleNotice } from "@/components/StaleNotice";
 import { TradeOrderTimeline } from "@/components/TradeOrderTimeline";
 import { api, type PaperResult } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { ORIGINAL_ADMIN_ID } from "@/lib/accountStorage";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { freshAt, type Freshness } from "@/lib/freshness";
 import { deliversLiveOrders } from "@/lib/types";
@@ -66,6 +68,31 @@ function AutomationsView() {
    * while Operations said nothing was evaluated.
    */
   const runner = useStrategyRunner();
+  /*
+   * OWNER17 SH-01 B1: automations created before accounts owned their Shariah
+   * decisions have no owner. Only the installation owner (whose they were) can
+   * claim them; until then they read no account's decisions and do not buy
+   * while anyone on this installation enforces Shariah Mode.
+   */
+  const session = useSession();
+  const isInstallationOwner = session?.user?.owner === true || session?.user?.id === ORIGINAL_ADMIN_ID;
+  const ownerless = deps.filter((d) => !d.ownerUserId);
+  const claim = (d: Deployment) => void act(d, "claim", () => api.claimDeployment(d.id));
+  const claimAll = async () => {
+    if (!await ask.confirm({
+      title: `Claim ${ownerless.length} automation${ownerless.length === 1 ? "" : "s"} as yours?`,
+      body: "They were created before each account owned its Shariah decisions. Once yours, they trade under "
+        + "your Shariah Mode and your decisions. Each claim is recorded in the audit log.",
+      confirmLabel: "Claim all",
+    })) return;
+    setActionError(null);
+    try {
+      await api.claimLegacyDeployments();
+    } catch (e) {
+      setActionError(describeAction(e, "claim the automations"));
+    }
+    await refresh();
+  };
 
   const refresh = useCallback(async () => {
     try {
@@ -183,6 +210,22 @@ function AutomationsView() {
         <Notice tone="error" role="alert" onDismiss={() => setActionError(null)}>
           <span title={actionError.detail}>{actionError.headline}</span>
         </Notice>
+      )}
+
+      {ownerless.length > 0 && (
+        <div data-ownerless-automations>
+          <Notice tone="warn" role="status">
+            {ownerless.length === 1 ? "1 automation has" : `${ownerless.length} automations have`} no owning account
+            because {ownerless.length === 1 ? "it was" : "they were"} created before each account owned its Shariah
+            decisions. Without an owner no account&apos;s decisions apply, so while anyone here has Shariah Mode on,
+            {ownerless.length === 1 ? " it does" : " they do"} not buy (selling is never blocked).
+            {isInstallationOwner ? " Claim them as yours to trade under your own Mode and decisions."
+              : " Only the installation owner can claim them."}
+            {isInstallationOwner && (
+              <span className="ml-2 inline-flex"><Button onClick={() => void claimAll()} disabled={busy !== null}>Claim all</Button></span>
+            )}
+          </Notice>
+        </div>
       )}
 
       {showForm && <DeploymentForm symbols={symbols} onCreated={() => { setShowForm(false); void refresh(); }} />}
@@ -340,6 +383,9 @@ function AutomationsView() {
                       <span className="text-ink-faint">last bar {fmtAgo(d.lastBarTime)}</span>
                     )}
                     <RunnerOffRowNote status={d.status} runner={runner} />
+                    {!d.ownerUserId && (
+                      <span className="text-warn" data-ownerless>No owning account: does not buy under Shariah Mode</span>
+                    )}
                   </div>
                   </div>
                   <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
@@ -351,6 +397,9 @@ function AutomationsView() {
                     <Button onClick={() => void openPaper(d.id)} disabled={busy !== null}>
                       Paper results
                     </Button>
+                  )}
+                  {!d.ownerUserId && isInstallationOwner && (
+                    <Button onClick={() => claim(d)} disabled={busy !== null}>Claim as mine</Button>
                   )}
                   <Button onClick={() => setEditing(d)} disabled={busy !== null}>Edit</Button>
                   <Button

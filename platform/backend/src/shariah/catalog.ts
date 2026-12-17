@@ -375,6 +375,10 @@ export async function refreshVenueCatalog(
       await db.query(
         "UPDATE shariah_records SET lifecycle = 'STALE', updated_at = now() WHERE asset_id = ANY($1::bigint[]) AND lifecycle = 'SCREENED'",
         [back.rows.map((r) => r.asset_id)]);
+      // OWNER17 SH-01 B1: and every account's own decision for those listings.
+      await db.query(
+        "UPDATE shariah_account_records SET lifecycle = 'STALE', updated_at = now() WHERE asset_id = ANY($1::bigint[]) AND lifecycle = 'SCREENED'",
+        [back.rows.map((r) => r.asset_id)]);
     }
     await db.query(
       `UPDATE shariah_asset_listing_mappings SET last_seen_at = now()

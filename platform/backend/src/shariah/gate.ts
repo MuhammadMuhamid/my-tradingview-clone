@@ -25,6 +25,12 @@
  *   module never re-derives that mapping.
  * - NO CACHE. Mode and classification are read per intent (mode.ts explains
  *   why), so an asset re-screened a second ago is already in force.
+ * - ONE ACCOUNT (OWNER17 SH-01 B1). Every intent names the account it acts
+ *   for (`userId`): the session's account on a request, the deployment's
+ *   owner on the runner. Mode and decisions are THAT account's, so another
+ *   account's publication or Mode can never allow or refuse this BUY. There is
+ *   no global fallback for decisions: `userId: null` (an automation with no
+ *   owning account) reads no decisions at all, so it is REVIEW everywhere.
  */
 import {
   TS_SHARIAH_V1, quoteScopedStatus, uncoveredQuoteNote, policyCoversQuote, type Classification, type PolicyVersion,
@@ -85,7 +91,7 @@ export function baseAssetOfSymbol(symbol: string): string | null {
   return screenedBinanceBase(canonicalizeLegacySpotSymbol(symbol));
 }
 
-type ShariahSpotIntent = { symbol: string; side: SpotSide } & (
+type ShariahSpotIntent = { symbol: string; side: SpotSide; userId: string | null } & (
   { canonicalInstrumentId?: never; venue?: never } |
   { canonicalInstrumentId: string; venue: string }
 );
@@ -176,8 +182,10 @@ function refusalReason(context: ShariahRequestContext, symbol: string, uncovered
 
 /** Injectable for tests; production binds to the settings store and the read boundary. */
 export interface ShariahGateDeps {
-  readMode?: () => Promise<ShariahMode>;
-  lookupBaseAsset?: (baseAsset: string) => Promise<{
+  /** The ACTING ACCOUNT's Mode (OWNER17 SH-01 B1). */
+  readMode?: (userId: string | null) => Promise<ShariahMode>;
+  /** The acting account's decision for a Binance base asset. */
+  lookupBaseAsset?: (baseAsset: string, userId: string | null) => Promise<{
     assetId: string; baseAsset: string;
     effectiveStatus: Classification; currentPublicationId: string | null;
   } | null>;
@@ -187,14 +195,14 @@ export interface ShariahGateDeps {
    * injected registry is the whole registry and knows no listings (fail
    * closed); production reads `shariah_asset_listing_mappings`.
    */
-  lookupListing?: (instrumentId: string) => Promise<{
+  lookupListing?: (instrumentId: string, userId: string | null) => Promise<{
     assetId: string; baseAsset: string; symbol: string;
     effectiveStatus: Classification; currentPublicationId: string | null;
   } | null>;
 }
 
-async function defaultListingLookup(instrumentId: string) {
-  const asset = await shariahRepo.getActiveListingAssetByInstrumentId(instrumentId);
+async function defaultListingLookup(instrumentId: string, userId: string | null) {
+  const asset = await shariahRepo.getActiveListingAssetByInstrumentId(instrumentId, userId);
   return asset && asset.listing ? {
     assetId: asset.assetId, baseAsset: asset.baseAsset, symbol: asset.listing.symbol,
     effectiveStatus: asset.effectiveStatus, currentPublicationId: asset.currentPublicationId,
@@ -213,18 +221,19 @@ export async function evaluateShariahGate(
 ): Promise<ShariahGateDecision> {
   const readMode = deps.readMode ?? getShariahMode;
   const lookup = deps.lookupBaseAsset
-    ?? (async (base: string) => shariahRepo.getActiveBinanceAssetByBaseSymbol(base));
+    ?? (async (base: string, userId: string | null) => shariahRepo.getActiveBinanceAssetByBaseSymbol(base, userId));
 
   const lookupListing = deps.lookupListing
     ?? (deps.lookupBaseAsset ? async () => null : defaultListingLookup);
 
-  const mode = await readMode();
+  const userId = intent.userId;
+  const mode = await readMode(userId);
   const baseAsset = screenedBaseOfIntent(intent);
-  let asset: Awaited<ReturnType<typeof lookup>> = baseAsset ? await lookup(baseAsset) : null;
+  let asset: Awaited<ReturnType<typeof lookup>> = baseAsset ? await lookup(baseAsset, userId) : null;
   let uncoveredQuote: string | null = null;
   if (!baseAsset) {
     const listing = listingOfIntent(intent);
-    const found = listing ? await lookupListing(listing.instrumentId) : null;
+    const found = listing ? await lookupListing(listing.instrumentId, userId) : null;
     // The routed venue symbol must be this listing's own; a mismatch is unclassified.
     asset = found && (listing!.venueSymbol === null || compactSymbol(listing!.venueSymbol) === compactSymbol(found.symbol))
       ? { assetId: found.assetId, baseAsset: found.baseAsset,
@@ -250,7 +259,13 @@ export async function evaluateShariahGate(
   const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus: context.effectiveStatus });
   return {
     allowed: decision.allowed,
-    reason: decision.allowed ? null : refusalReason(context, String(intent.symbol).toUpperCase(), uncoveredQuote),
+    reason: decision.allowed ? null
+      : userId === null
+        ? `Shariah Mode is on and this automation has no owning account, so no account's Shariah decision ` +
+          `applies to ${String(intent.symbol).toUpperCase()} (decisions belong to one account; there is no ` +
+          "installation-wide answer). New exposure is blocked until an administrator assigns the automation " +
+          "to their account. Selling or reducing an existing position is still allowed."
+        : refusalReason(context, String(intent.symbol).toUpperCase(), uncoveredQuote),
     context,
   };
 }
@@ -315,14 +330,14 @@ export function policyCoversScope(scope: ExposureScope): boolean {
  * is the correct second line for a class this policy cannot speak to.
  */
 export async function assertShariahScopeAllowed(
-  intent: { scope: ExposureScope; side: SpotSide },
+  intent: { scope: ExposureScope; side: SpotSide; userId: string | null },
   deps: ShariahGateDeps = {}
 ): Promise<null> {
   // SELL is never gated, here as everywhere — and it must not be handed a
   // decision either, because a decision is what makes the far side validate one.
   if (intent.side === "SELL") return null;
   if (policyCoversScope(intent.scope)) return null;
-  const mode = await (deps.readMode ?? getShariahMode)();
+  const mode = await (deps.readMode ?? getShariahMode)(intent.userId);
   if (mode !== "enforce") return null;
   const context: ShariahRequestContext = {
     mode,

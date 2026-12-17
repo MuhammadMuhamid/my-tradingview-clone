@@ -24,6 +24,9 @@ import { refuseOlderThanRejections } from "../src/shariah/researchBatch";
 import type { BinanceSpotSymbolMeta } from "../src/shariah/sync";
 import type { RequestUser } from "../src/security/requestUser";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 const ADMIN = "00000000-0000-4000-8000-000000000001";
 const ADMIN2 = "44444444-4444-4444-8444-444444444444";
 const USER = "22222222-2222-4222-8222-222222222222";
@@ -124,7 +127,7 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
   const as = (who: string) => ({ "x-test-user": who });
   const enforcing = { readMode: async () => "enforce" as const };
   const buyAllowed = async (base: string) =>
-    (await evaluateShariahGate({ symbol: `${base}USDT`, side: "BUY" }, enforcing)).allowed;
+    (await evaluateShariahGate({ symbol: `${base}USDT`, side: "BUY", userId: GATE_ACCOUNT }, enforcing)).allowed;
 
   directory = LISTED.slice(0, 12).map((b) => meta(b));
   const refreshed = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as("admin") });
@@ -335,7 +338,8 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
       payload: { revision: (await draftOf(id)).revision, assetIds: [assetId], note } });
     assert.equal(res.statusCode, 200, res.body);
   };
-  const approveAll = async (id: string, who = "admin2") => app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/approve`,
+  // OWNER17 SH-01 B1: the batch's own account approves (another administrator cannot reach it).
+  const approveAll = async (id: string, who = "admin") => app.inject({ method: "POST", url: `/api/shariah/research-batches/${id}/approve`,
     headers: as(who), payload: { revision: (await draftOf(id)).revision, acknowledgedAssetIds: [] } });
 
   await t.test("F1: an older batch's result cannot be uploaded or approved over a newer rejection in another batch", async () => {
@@ -388,8 +392,8 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
       `SELECT d.decided_by, d.decided_by_user, p.published_by FROM shariah_research_decisions d
          JOIN shariah_publications p ON p.publication_id = d.publication_id WHERE d.batch_id = $1`, [d.id]);
     assert.equal(row.rows[0]!.decided_by, row.rows[0]!.published_by);
-    assert.equal(row.rows[0]!.decided_by, "second@example.test");
-    assert.equal(row.rows[0]!.decided_by_user, ADMIN2);
+    assert.equal(row.rows[0]!.decided_by, "owner@example.test");
+    assert.equal(row.rows[0]!.decided_by_user, ADMIN);
   });
 
   // ── review R2: the legacy single-file import obeys the same rule ──
@@ -442,7 +446,7 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
       "SELECT asset_id FROM shariah_asset_binance_mappings WHERE base_asset = $1", [synx])).rows[0]!.asset_id);
     await assert.rejects(
       refuseOlderThanRejections(pool, { packGeneratedAt: null, researchCompletedAt: "",
-        results: [{ assetId, baseAsset: synx }] as never }),
+        results: [{ assetId, baseAsset: synx }] as never }, GATE_ACCOUNT),
       /This file's research is undated, so it counts as older/);
   });
 

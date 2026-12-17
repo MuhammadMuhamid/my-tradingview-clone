@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { userIdOf } from "../../security/requestUser";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import { canonicalJson, derivativeBotRequest, ManualBotError, type ManualBotRequestInput } from "../../manualTrading/client";
@@ -135,7 +136,7 @@ export async function derivativeExecutionRoutes(app: FastifyInstance, dependenci
      * while enforcing. Reducing or closing is never blocked.
      */
     await assertShariahScopeAllowed(
-      { scope: "derivative", side: reducing ? "SELL" : "BUY" }, shariahDeps);
+      { scope: "derivative", side: reducing ? "SELL" : "BUY", userId: userIdOf(req) }, shariahDeps);
     /*
      * No `shariah` block travels for a scope this policy does not rule on.
      *

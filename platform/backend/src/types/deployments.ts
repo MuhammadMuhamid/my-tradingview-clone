@@ -88,6 +88,13 @@ export interface DeploymentRow {
   botUuid: string | null;
   /** The Bot bot whose webhook secret was copied into `secret` (link-bot), if any. Not a secret. */
   botId?: string | null;
+  /**
+   * OWNER17 SH-01 B1: the account whose Shariah Mode and decisions this
+   * automation trades under (migration 074). Null on a deployment created
+   * before accounts owned decisions: it reads no account's decisions until an
+   * administrator claims it.
+   */
+  ownerUserId?: string | null;
   buyQuoteQty: number | null;
   runtimeState: RuntimeState;
   lastBarTime: string | null;

@@ -1,4 +1,5 @@
 import { query } from "../db/pool";
+import type { PoolClient } from "pg";
 import type { Interval } from "../types/market";
 import type { StrategyParams } from "../types/strategy";
 import {
@@ -26,6 +27,7 @@ interface DbDeployment {
   secret: string | null;
   bot_uuid: string | null;
   bot_id?: string | null;
+  owner_user_id?: string | null;
   buy_quote_qty: number | null;
   runtime_state: RuntimeState;
   last_bar_time: Date | null;
@@ -48,6 +50,7 @@ function toRow(r: DbDeployment): VersionedDeployment {
     secret: decryptSecret(r.secret),
     botUuid: decryptSecret(r.bot_uuid),
     botId: r.bot_id ?? null,
+    ownerUserId: r.owner_user_id ?? null,
     buyQuoteQty: r.buy_quote_qty,
     runtimeState: { ...initialRuntimeState(), ...(r.runtime_state ?? {}) },
     lastBarTime: r.last_bar_time ? r.last_bar_time.toISOString() : null,
@@ -67,22 +70,35 @@ export async function createDeployment(input: {
   secret?: string;
   botUuid?: string;
   buyQuoteQty?: number;
+  /** OWNER17 SH-01 B1: the creating account; its Shariah decisions govern this automation. */
+  ownerUserId?: string | null;
 }): Promise<VersionedDeployment> {
   const { rows } = await query<DbDeployment>(
     `INSERT INTO deployments
        (strategy_id, config_id, symbol, timeframe, params, delivery,
-        webhook_url, secret, bot_uuid, buy_quote_qty, runtime_state, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'paused')
+        webhook_url, secret, bot_uuid, buy_quote_qty, runtime_state, status, owner_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'paused',$12)
      RETURNING *, ${REVISION} AS revision`,
     [
       input.strategyId, input.configId ?? null, input.symbol, input.timeframe,
       JSON.stringify(input.params), input.delivery,
       input.webhookUrl ?? null, input.secret ? encryptSecret(input.secret) : null,
       input.botUuid ? encryptSecret(input.botUuid) : null,
-      input.buyQuoteQty ?? null, JSON.stringify(initialRuntimeState()),
+      input.buyQuoteQty ?? null, JSON.stringify(initialRuntimeState()), input.ownerUserId ?? null,
     ]
   );
   return toRow(rows[0]!);
+}
+
+/**
+ * OWNER17 SH-01 B1: an administrator deliberately takes an ownerless (pre-074)
+ * deployment as their account's. Only an ownerless one: an owned deployment is
+ * never re-assigned here. True when this call set the owner.
+ */
+export async function claimDeployment(id: string, userId: string, client?: PoolClient): Promise<boolean> {
+  const sql = "UPDATE deployments SET owner_user_id = $2, updated_at = now() WHERE id = $1 AND owner_user_id IS NULL";
+  const { rowCount } = client ? await client.query(sql, [id, userId]) : await query(sql, [id, userId]);
+  return (rowCount ?? 0) > 0;
 }
 
 export async function listDeployments(status?: DeploymentStatus): Promise<VersionedDeployment[]> {

@@ -47,6 +47,22 @@ export interface ShariahAssetState {
    * `listing.available` is its own venue's listing state.
    */
   listing?: ShariahListingIdentity;
+  /**
+   * OWNER17 SH-01 B1: the installation-wide decision this asset had before
+   * accounts owned their decisions (`shariah_records`, frozen). A REFERENCE an
+   * account may deliberately adopt — never this account's status, never read by
+   * the gate. Null when there is no legacy publication.
+   */
+  legacyReference: ShariahLegacyReference | null;
+}
+
+export interface ShariahLegacyReference {
+  classification: Classification;
+  lifecycle: Lifecycle;
+  publicationId: string;
+  publishedAt: string | null;
+  /** SCREENED legacy decisions can be adopted; STALE ones describe what may be another project. */
+  adoptable: boolean;
 }
 
 /** One exact spot listing on a venue other than Binance: its own asset, never another venue's. */
@@ -74,23 +90,58 @@ interface AssetStateRow {
   published_at: string | null;
   updated_at: string | Date | null;
   current_publication_id: string | number | null;
+  legacy_classification?: Classification | null;
+  legacy_lifecycle?: Lifecycle | null;
+  legacy_publication_id?: string | number | null;
+  legacy_published_at?: string | Date | null;
 }
 
-const SELECT_ASSET_STATE = `
-  SELECT m.asset_id, m.base_asset, a.project_name, m.binance_available,
+/*
+ * OWNER17 SH-01 B1: the state is THIS ACCOUNT's (`shariah_account_records`,
+ * joined on the account parameter). An account with no row — including a
+ * background path with no owning account, which binds NULL and so matches
+ * nothing — reads UNSCREENED, i.e. REVIEW. The frozen installation-wide
+ * `shariah_records` row is selected beside it only as the legacy reference.
+ */
+const STATE_COLUMNS = `
          r.classification, r.lifecycle, r.policy_version, r.reason,
          r.prohibited_categories, r.reviewed_at, r.published_at,
-         r.updated_at, r.current_publication_id
+         r.updated_at, r.current_publication_id,
+         g.classification AS legacy_classification, g.lifecycle AS legacy_lifecycle,
+         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at`;
+
+const accountJoins = (alias: "m" | "l", accountParam: string): string => `
+    LEFT JOIN shariah_account_records r ON r.asset_id = ${alias}.asset_id AND r.user_id = ${accountParam}::uuid
+    LEFT JOIN shariah_records g ON g.asset_id = ${alias}.asset_id`;
+
+const selectAssetState = (accountParam: string): string => `
+  SELECT m.asset_id, m.base_asset, a.project_name, m.binance_available,${STATE_COLUMNS}
     FROM shariah_asset_binance_mappings m
-    JOIN shariah_assets a ON a.asset_id = m.asset_id
-    LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
+    JOIN shariah_assets a ON a.asset_id = m.asset_id${accountJoins("m", accountParam)}
 `;
+
+function toLegacyReference(row: AssetStateRow): ShariahLegacyReference | null {
+  if (row.legacy_publication_id === null || row.legacy_publication_id === undefined) return null;
+  const lifecycle = row.legacy_lifecycle ?? "UNSCREENED";
+  return {
+    classification: row.legacy_classification ?? "REVIEW",
+    lifecycle,
+    publicationId: String(row.legacy_publication_id),
+    publishedAt: row.legacy_published_at instanceof Date ? row.legacy_published_at.toISOString()
+      : row.legacy_published_at ?? null,
+    adoptable: lifecycle === "SCREENED",
+  };
+}
 
 function toAssetState(row: AssetStateRow): ShariahAssetState {
   const classification = row.classification ?? "REVIEW";
   const lifecycle = row.lifecycle ?? "UNSCREENED";
   return {
-    assetId: row.asset_id,
+    // pool.ts parses int8 as a JS number; the identity is TEXT everywhere it is
+    // used — and the Bot's contract refuses a non-string `assetId` in the signed
+    // block, so a numeric one made every enforced BUY fail at the Bot (found by
+    // the OWNER17 SH-01 B1 propagation test).
+    assetId: String(row.asset_id),
     baseAsset: row.base_asset,
     projectName: row.project_name,
     binanceAvailable: row.binance_available,
@@ -105,6 +156,7 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString()
       : row.updated_at === null ? null : String(row.updated_at),
     currentPublicationId: row.current_publication_id === null ? null : String(row.current_publication_id),
+    legacyReference: toLegacyReference(row),
   };
 }
 
@@ -112,15 +164,11 @@ interface ListingStateRow extends AssetStateRow {
   venue: string; quote_asset: string; symbol: string; instrument_id: string; available: boolean;
 }
 
-const SELECT_LISTING_STATE = `
-  SELECT l.asset_id, l.base_asset, a.project_name, false AS binance_available,
-         r.classification, r.lifecycle, r.policy_version, r.reason,
-         r.prohibited_categories, r.reviewed_at, r.published_at,
-         r.updated_at, r.current_publication_id,
+const selectListingState = (accountParam: string): string => `
+  SELECT l.asset_id, l.base_asset, a.project_name, false AS binance_available,${STATE_COLUMNS},
          l.venue, l.quote_asset, l.symbol, l.instrument_id, l.available
     FROM shariah_asset_listing_mappings l
-    JOIN shariah_assets a ON a.asset_id = l.asset_id
-    LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
+    JOIN shariah_assets a ON a.asset_id = l.asset_id${accountJoins("l", accountParam)}
 `;
 
 function toListingState(row: ListingStateRow): ShariahAssetState {
@@ -142,74 +190,80 @@ function toListingState(row: ListingStateRow): ShariahAssetState {
  * ticker, quote or venue is ever substituted, so another venue's decision for
  * the same coin can never answer here.
  */
-export async function getActiveListingAssetByInstrumentId(instrumentId: string): Promise<ShariahAssetState | null> {
+export async function getActiveListingAssetByInstrumentId(
+  instrumentId: string, userId: string | null,
+): Promise<ShariahAssetState | null> {
   const { rows } = await query<ListingStateRow>(
-    `${SELECT_LISTING_STATE} WHERE l.instrument_id = $1 AND l.available`, [instrumentId]);
+    `${selectListingState("$2")} WHERE l.instrument_id = $1 AND l.available`, [instrumentId, userId]);
   return rows[0] ? toListingState(rows[0]) : null;
 }
 
 /** Every registry identity of one non-Binance venue's spot listings, available or not. */
-export async function listListingAssets(venueId: string): Promise<ShariahAssetState[]> {
+export async function listListingAssets(venueId: string, userId: string | null): Promise<ShariahAssetState[]> {
   const { rows } = await query<ListingStateRow>(
-    `${SELECT_LISTING_STATE} WHERE l.venue = $1 ORDER BY l.base_asset, l.quote_asset`, [venueId]);
+    `${selectListingState("$2")} WHERE l.venue = $1 ORDER BY l.base_asset, l.quote_asset`, [venueId, userId]);
   return rows.map(toListingState);
 }
 
 /** Resolve by current Binance base symbol, e.g. "BTC" for BTCUSDT. */
-export async function getAssetByBaseSymbol(baseAsset: string): Promise<ShariahAssetState | null> {
+export async function getAssetByBaseSymbol(baseAsset: string, userId: string | null): Promise<ShariahAssetState | null> {
   const { rows } = await query<AssetStateRow>(
-    `${SELECT_ASSET_STATE} WHERE m.base_asset = $1`,
-    [baseAsset.toUpperCase()]
+    `${selectAssetState("$2")} WHERE m.base_asset = $1`,
+    [baseAsset.toUpperCase(), userId]
   );
   return rows[0] ? toAssetState(rows[0]) : null;
 }
 
 /** Enforcement never inherits a classification from a delisted Binance alias. */
-export async function getActiveBinanceAssetByBaseSymbol(baseAsset: string): Promise<ShariahAssetState | null> {
+export async function getActiveBinanceAssetByBaseSymbol(
+  baseAsset: string, userId: string | null,
+): Promise<ShariahAssetState | null> {
   const { rows } = await query<AssetStateRow>(
-    `${SELECT_ASSET_STATE} WHERE m.base_asset = $1 AND m.binance_available`, [baseAsset]);
+    `${selectAssetState("$2")} WHERE m.base_asset = $1 AND m.binance_available`, [baseAsset, userId]);
   return rows[0] ? toAssetState(rows[0]) : null;
 }
 
 /** Resolve by stable identity — the form every mutation path uses, since ticker text is not identity. */
-export async function getAssetById(assetId: string): Promise<ShariahAssetState | null> {
+export async function getAssetById(assetId: string, userId: string | null): Promise<ShariahAssetState | null> {
   const { rows } = await query<AssetStateRow>(
-    `${SELECT_ASSET_STATE} WHERE m.asset_id = $1`,
-    [assetId]
+    `${selectAssetState("$2")} WHERE m.asset_id = $1`,
+    [assetId, userId]
   );
   if (rows[0]) return toAssetState(rows[0]);
-  const listing = await query<ListingStateRow>(`${SELECT_LISTING_STATE} WHERE l.asset_id = $1`, [assetId]);
+  const listing = await query<ListingStateRow>(`${selectListingState("$2")} WHERE l.asset_id = $1`, [assetId, userId]);
   return listing.rows[0] ? toListingState(listing.rows[0]) : null;
 }
 
 /** Every base asset currently qualifying as active Binance Spot USDT + Trading Scene supported. */
-export async function listActiveUniverse(): Promise<ShariahAssetState[]> {
+export async function listActiveUniverse(userId: string | null): Promise<ShariahAssetState[]> {
   const { rows } = await query<AssetStateRow>(
-    `${SELECT_ASSET_STATE} WHERE m.binance_available ORDER BY m.base_asset`
+    `${selectAssetState("$1")} WHERE m.binance_available ORDER BY m.base_asset`, [userId]
   );
   return rows.map(toAssetState);
 }
 
 /** Every known base asset, including delisted ones (history is never deleted). */
-export async function listAllAssets(): Promise<ShariahAssetState[]> {
-  const { rows } = await query<AssetStateRow>(`${SELECT_ASSET_STATE} ORDER BY m.base_asset`);
+export async function listAllAssets(userId: string | null): Promise<ShariahAssetState[]> {
+  const { rows } = await query<AssetStateRow>(`${selectAssetState("$1")} ORDER BY m.base_asset`, [userId]);
   return rows.map(toAssetState);
 }
 
 /** Active assets whose effective status is the given public classification. */
-export async function listActiveByEffectiveStatus(status: Classification): Promise<ShariahAssetState[]> {
-  const all = await listActiveUniverse();
+export async function listActiveByEffectiveStatus(status: Classification, userId: string | null): Promise<ShariahAssetState[]> {
+  const all = await listActiveUniverse(userId);
   return all.filter((a) => a.effectiveStatus === status);
 }
 
 /** Active assets needing screening attention: never screened, or screened but stale. */
-export async function listMaintenanceCandidates(): Promise<ShariahAssetState[]> {
-  const all = await listActiveUniverse();
+export async function listMaintenanceCandidates(userId: string | null): Promise<ShariahAssetState[]> {
+  const all = await listActiveUniverse(userId);
   return all.filter((a) => a.lifecycle === "UNSCREENED" || a.lifecycle === "STALE");
 }
 
 export interface ShariahEvidenceInput {
   assetId: string;
+  /** OWNER17 SH-01 B1: the account that recorded it. Absent only on legacy rows. */
+  createdByUser?: string | null;
   url?: string | null;
   title?: string | null;
   publisher?: string | null;
@@ -249,19 +303,22 @@ function toEvidence(row: EvidenceRow): ShariahEvidenceRecord {
 /** Records a factual evidence note. No AI collection/review happens here — the caller supplies the content. */
 export async function addEvidence(input: ShariahEvidenceInput): Promise<ShariahEvidenceRecord> {
   const { rows } = await query<EvidenceRow>(
-    `INSERT INTO shariah_evidence (asset_id, url, title, publisher, retrieved_at, excerpt)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO shariah_evidence (asset_id, url, title, publisher, retrieved_at, excerpt, created_by_user)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
     [input.assetId, input.url ?? null, input.title ?? null, input.publisher ?? null,
-      input.retrievedAt ?? null, input.excerpt ?? null]
+      input.retrievedAt ?? null, input.excerpt ?? null, input.createdByUser ?? null]
   );
   return toEvidence(rows[0]!);
 }
 
-export async function listEvidence(assetId: string): Promise<ShariahEvidenceRecord[]> {
+/** This account's evidence for the asset, plus legacy (installation-wide) rows. Never another account's. */
+export async function listEvidence(assetId: string, userId: string | null): Promise<ShariahEvidenceRecord[]> {
   const { rows } = await query<EvidenceRow>(
-    "SELECT * FROM shariah_evidence WHERE asset_id = $1 ORDER BY created_at",
-    [assetId]
+    `SELECT * FROM shariah_evidence
+      WHERE asset_id = $1 AND (created_by_user IS NULL OR created_by_user = $2::uuid)
+      ORDER BY created_at`,
+    [assetId, userId]
   );
   return rows.map(toEvidence);
 }
@@ -293,13 +350,21 @@ export interface ShariahPublicationRecord {
    * research pack?" — still could not be asked from the product.
    */
   source: PublicationSource | null;
+  /**
+   * OWNER17 SH-01 B1: `account` — this account's own decision (typed, imported
+   * or adopted); `legacy` — the installation-wide history from before accounts
+   * owned decisions, shown as a reference only.
+   */
+  scope: "account" | "legacy";
+  /** For an adoption: the legacy publication it adopted (the original source). */
+  adoptedFromPublicationId: string | null;
 }
 
-export type PublicationSource = "manual" | "review_import";
+export type PublicationSource = "manual" | "review_import" | "legacy_adoption";
 
-/** Anything but the two values the CHECK constraint admits reads as unknown. */
+/** Anything but the values the CHECK constraint admits reads as unknown. */
 function toPublicationSource(value: unknown): PublicationSource | null {
-  return value === "manual" || value === "review_import" ? value : null;
+  return value === "manual" || value === "review_import" || value === "legacy_adoption" ? value : null;
 }
 
 export interface PublicationRow {
@@ -316,6 +381,8 @@ export interface PublicationRow {
   published_by: string;
   source: string | null;
   evidence_ids: (string | number)[] | null;
+  owner_user_id?: string | null;
+  adopted_from_publication_id?: string | number | null;
 }
 
 /** Exported so the row mapping — `source` included — is provable without PostgreSQL. */
@@ -335,6 +402,8 @@ export function toPublication(row: PublicationRow): ShariahPublicationRecord {
     publishedBy: row.published_by,
     evidenceIds: (row.evidence_ids ?? []).map(String),
     source: toPublicationSource(row.source),
+    scope: row.owner_user_id ? "account" : "legacy",
+    adoptedFromPublicationId: row.adopted_from_publication_id == null ? null : String(row.adopted_from_publication_id),
   };
 }
 
@@ -349,11 +418,16 @@ const SELECT_PUBLICATION = `
     FROM shariah_publications p
 `;
 
-/** Full immutable decision history for one asset, newest first. */
-export async function listPublications(assetId: string): Promise<ShariahPublicationRecord[]> {
+/**
+ * The immutable decision history for one asset, newest first: this account's
+ * own publications and the legacy installation-wide ones (`scope: "legacy"`).
+ * Another account's decisions are never listed.
+ */
+export async function listPublications(assetId: string, userId: string | null): Promise<ShariahPublicationRecord[]> {
   const { rows } = await query<PublicationRow>(
-    `${SELECT_PUBLICATION} WHERE p.asset_id = $1 ORDER BY p.published_at DESC, p.publication_id DESC`,
-    [assetId]
+    `${SELECT_PUBLICATION} WHERE p.asset_id = $1 AND (p.owner_user_id IS NULL OR p.owner_user_id = $2::uuid)
+      ORDER BY p.published_at DESC, p.publication_id DESC`,
+    [assetId, userId]
   );
   return rows.map(toPublication);
 }
@@ -367,6 +441,7 @@ interface SnapshotRow {
   entry_count: number;
   created_at: string;
   created_by: string | null;
+  owner_user_id?: string | null;
 }
 
 interface SnapshotEntryRow {
@@ -388,22 +463,32 @@ function toSnapshotMeta(row: SnapshotRow): ShariahSnapshotMeta {
     entryCount: row.entry_count,
     createdAt: row.created_at,
     createdBy: row.created_by,
+    scope: row.owner_user_id ? "account" : "legacy",
   };
 }
 
-export async function listSnapshots(limit = 50): Promise<ShariahSnapshotMeta[]> {
+/**
+ * OWNER17 SH-01 B1: this account's snapshots (its own decisions, frozen) and
+ * the legacy installation-wide ones, labelled. Never another account's.
+ */
+export async function listSnapshots(userId: string | null, limit = 50): Promise<ShariahSnapshotMeta[]> {
   const { rows } = await query<SnapshotRow>(
     `SELECT * FROM shariah_universe_snapshots
+      WHERE owner_user_id IS NULL OR owner_user_id = $2::uuid
       ORDER BY created_at DESC, snapshot_id DESC
       LIMIT $1`,
-    [Math.max(1, Math.min(500, Math.trunc(limit)))]
+    [Math.max(1, Math.min(500, Math.trunc(limit))), userId]
   );
   return rows.map(toSnapshotMeta);
 }
 
-export async function getLatestSnapshotMeta(): Promise<ShariahSnapshotMeta | null> {
-  const [first] = await listSnapshots(1);
-  return first ?? null;
+/** This account's newest OWN snapshot; a legacy one is never "the latest" for an account. */
+export async function getLatestSnapshotMeta(userId: string | null): Promise<ShariahSnapshotMeta | null> {
+  if (userId === null) return null;
+  const { rows } = await query<SnapshotRow>(
+    `SELECT * FROM shariah_universe_snapshots WHERE owner_user_id = $1::uuid
+      ORDER BY created_at DESC, snapshot_id DESC LIMIT 1`, [userId]);
+  return rows[0] ? toSnapshotMeta(rows[0]) : null;
 }
 
 /**
@@ -413,10 +498,11 @@ export async function getLatestSnapshotMeta(): Promise<ShariahSnapshotMeta | nul
  * makes an old snapshot mean the same thing after a later rename, delisting or
  * re-screening.
  */
-export async function getSnapshot(snapshotId: string): Promise<ShariahSnapshot | null> {
+export async function getSnapshot(snapshotId: string, userId: string | null): Promise<ShariahSnapshot | null> {
   const meta = await query<SnapshotRow>(
-    "SELECT * FROM shariah_universe_snapshots WHERE snapshot_id = $1",
-    [snapshotId]
+    `SELECT * FROM shariah_universe_snapshots
+      WHERE snapshot_id = $1 AND (owner_user_id IS NULL OR owner_user_id = $2::uuid)`,
+    [snapshotId, userId]
   );
   if (!meta.rows[0]) return null;
 
@@ -453,7 +539,7 @@ export async function getSnapshot(snapshotId: string): Promise<ShariahSnapshot |
  * reviewImport.ts has no field that can cite either of them, and a STALE asset
  * additionally requires evidence retrieved after it went stale.
  */
-export async function loadReviewPackContext(assetIds: readonly string[]): Promise<{
+export async function loadReviewPackContext(assetIds: readonly string[], userId: string | null): Promise<{
   publications: Map<string, ReviewPackPriorPublication>;
   evidence: Map<string, ReviewPackPriorEvidence[]>;
 }> {
@@ -463,13 +549,15 @@ export async function loadReviewPackContext(assetIds: readonly string[]): Promis
   if (ids.length === 0) return { publications, evidence };
 
   // DISTINCT ON keeps only the newest publication per asset — the pack shows
-  // what Trading Scene last said, not the whole history.
+  // what Trading Scene last said, not the whole history. OWNER17 SH-01 B1:
+  // this account's own newest decision, else the legacy one; never another
+  // account's.
   const latest = await query<PublicationRow>(
     `SELECT DISTINCT ON (p.asset_id) p.*, '{}'::bigint[] AS evidence_ids
        FROM shariah_publications p
-      WHERE p.asset_id = ANY($1::bigint[])
-      ORDER BY p.asset_id, p.published_at DESC, p.publication_id DESC`,
-    [ids]
+      WHERE p.asset_id = ANY($1::bigint[]) AND (p.owner_user_id IS NULL OR p.owner_user_id = $2::uuid)
+      ORDER BY p.asset_id, (p.owner_user_id IS NULL), p.published_at DESC, p.publication_id DESC`,
+    [ids, userId]
   );
   for (const row of latest.rows) {
     publications.set(String(row.asset_id), {
@@ -485,9 +573,9 @@ export async function loadReviewPackContext(assetIds: readonly string[]): Promis
 
   const cited = await query<EvidenceRow>(
     `SELECT * FROM shariah_evidence
-      WHERE asset_id = ANY($1::bigint[])
+      WHERE asset_id = ANY($1::bigint[]) AND (created_by_user IS NULL OR created_by_user = $2::uuid)
       ORDER BY asset_id, created_at, id`,
-    [ids]
+    [ids, userId]
   );
   for (const row of cited.rows) {
     const list = evidence.get(String(row.asset_id)) ?? [];
@@ -517,6 +605,8 @@ export async function loadReviewPackContext(assetIds: readonly string[]): Promis
  * which `app_settings`, a single mutable row with one `updated_at`, could not.
  */
 export async function recordShariahModeChange(input: {
+  /** OWNER17 SH-01 B1: whose Mode changed. */
+  userId: string;
   fromMode: string;
   toMode: string;
   changedBy: string;
@@ -525,9 +615,9 @@ export async function recordShariahModeChange(input: {
 }): Promise<void> {
   await query(
     `INSERT INTO shariah_mode_changes
-       (from_mode, to_mode, changed_by, bot_floor_pushed, policy_version)
-     VALUES ($1,$2,$3,$4,$5)`,
-    [input.fromMode, input.toMode, input.changedBy, input.botFloorPushed, input.policyVersion],
+       (from_mode, to_mode, changed_by, bot_floor_pushed, policy_version, user_id)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [input.fromMode, input.toMode, input.changedBy, input.botFloorPushed, input.policyVersion, input.userId],
   );
 }
 
@@ -539,15 +629,19 @@ export interface ShariahModeChange {
   botFloorPushed: boolean;
   policyVersion: string;
   changedAt: string;
+  /** `legacy`: an installation-wide change from before accounts owned their Mode. */
+  scope: "account" | "legacy";
 }
 
-export async function listShariahModeChanges(limit = 50): Promise<ShariahModeChange[]> {
+/** This account's Mode changes plus the legacy installation-wide ones. Never another account's. */
+export async function listShariahModeChanges(userId: string | null, limit = 50): Promise<ShariahModeChange[]> {
   const { rows } = await query<{
     id: string; from_mode: string; to_mode: string; changed_by: string;
-    bot_floor_pushed: boolean; policy_version: string; changed_at: Date;
+    bot_floor_pushed: boolean; policy_version: string; changed_at: Date; user_id: string | null;
   }>(
-    "SELECT * FROM shariah_mode_changes ORDER BY changed_at DESC, id DESC LIMIT $1",
-    [Math.min(Math.max(limit, 1), 200)],
+    `SELECT * FROM shariah_mode_changes WHERE user_id IS NULL OR user_id = $2::uuid
+      ORDER BY changed_at DESC, id DESC LIMIT $1`,
+    [Math.min(Math.max(limit, 1), 200), userId],
   );
   return rows.map((r) => ({
     id: String(r.id),
@@ -557,5 +651,6 @@ export async function listShariahModeChanges(limit = 50): Promise<ShariahModeCha
     botFloorPushed: r.bot_floor_pushed,
     policyVersion: r.policy_version,
     changedAt: r.changed_at.toISOString(),
+    scope: r.user_id ? "account" : "legacy",
   }));
 }

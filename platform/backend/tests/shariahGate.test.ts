@@ -28,6 +28,9 @@ import {
 import { coerceShariahMode, DEFAULT_SHARIAH_MODE, type ShariahMode } from "../src/shariah/mode";
 import { defaultExecutionTarget, type ExecutionTarget } from "../src/market/execution";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 const SRC = path.join(__dirname, "..", "src");
 const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), "utf8");
 
@@ -53,30 +56,30 @@ test("Shariah Mode is off by default", () => {
 
 test("with the mode off, every status may still be bought — behaviour is unchanged", async () => {
   for (const status of CLASSIFICATIONS) {
-    const decision = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY" }, deps("off", status));
+    const decision = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY", userId: GATE_ACCOUNT }, deps("off", status));
     assert.equal(decision.allowed, true, `mode off blocked a BUY into ${status}`);
     assert.equal(decision.reason, null);
     assert.equal(decision.context.mode, "off");
     assert.equal(decision.context.policyVersion, null);
   }
   // Even a symbol with no registry identity at all.
-  const unknown = await evaluateShariahGate({ symbol: "WIFSOL", side: "BUY" }, deps("off", "REVIEW"));
+  const unknown = await evaluateShariahGate({ symbol: "WIFSOL", side: "BUY", userId: GATE_ACCOUNT }, deps("off", "REVIEW"));
   assert.equal(unknown.allowed, true);
 });
 
 // ── 11-14: mode ON gates new exposure to ELIGIBLE ──────────────────────────
 
 test("with the mode on, a BUY is allowed only for ELIGIBLE", async () => {
-  const eligible = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY" }, deps("enforce", "ELIGIBLE"));
+  const eligible = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY", userId: GATE_ACCOUNT }, deps("enforce", "ELIGIBLE"));
   assert.equal(eligible.allowed, true);
   assert.equal(eligible.reason, null);
 
-  const review = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY" }, deps("enforce", "REVIEW"));
+  const review = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY", userId: GATE_ACCOUNT }, deps("enforce", "REVIEW"));
   assert.equal(review.allowed, false);
   assert.match(review.reason!, /not ELIGIBLE/);
   assert.match(review.reason!, /Selling or reducing an existing position is still allowed/);
 
-  const excluded = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY" }, deps("enforce", "EXCLUDED"));
+  const excluded = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY", userId: GATE_ACCOUNT }, deps("enforce", "EXCLUDED"));
   assert.equal(excluded.allowed, false);
   assert.match(excluded.reason!, /is EXCLUDED under TS_SHARIAH_V1/);
 });
@@ -89,7 +92,7 @@ test("UNSCREENED and STALE reach the gate as REVIEW, and are blocked as REVIEW",
 
   for (const lifecycle of ["UNSCREENED", "STALE"] as const) {
     const status = effectiveShariahStatus({ classification: "ELIGIBLE", lifecycle });
-    const decision = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY" }, deps("enforce", status));
+    const decision = await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY", userId: GATE_ACCOUNT }, deps("enforce", status));
     assert.equal(decision.allowed, false, `a ${lifecycle} asset was buyable`);
     assert.equal(decision.context.effectiveStatus, "REVIEW");
   }
@@ -97,7 +100,7 @@ test("UNSCREENED and STALE reach the gate as REVIEW, and are blocked as REVIEW",
 
 test("an asset with no registry identity fails closed, never open", async () => {
   for (const symbol of ["ETHBTC", "", "USDT", "NOTLISTEDUSDT"]) {
-    const decision = await evaluateShariahGate({ symbol, side: "BUY" }, deps("enforce", "ELIGIBLE"));
+    const decision = await evaluateShariahGate({ symbol, side: "BUY", userId: GATE_ACCOUNT }, deps("enforce", "ELIGIBLE"));
     assert.equal(decision.allowed, false, `${JSON.stringify(symbol)} was buyable with no registry identity`);
     assert.equal(decision.context.effectiveStatus, "REVIEW");
     assert.equal(decision.context.assetId, null);
@@ -118,11 +121,11 @@ test("a Binance BTC verdict is never inherited by another venue, quote or market
     "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual",
   ]) {
     assert.equal(baseAssetOfSymbol(symbol), null, `${symbol} resolved to Binance's BTC`);
-    const buy = await evaluateShariahGate({ symbol, side: "BUY" }, deps("enforce", "ELIGIBLE"));
+    const buy = await evaluateShariahGate({ symbol, side: "BUY", userId: GATE_ACCOUNT }, deps("enforce", "ELIGIBLE"));
     assert.equal(buy.allowed, false, `${symbol} inherited Binance's ELIGIBLE verdict`);
     assert.equal(buy.context.assetId, null);
-    assert.equal((await evaluateShariahGate({ symbol, side: "SELL" }, deps("enforce", "ELIGIBLE"))).allowed, true);
-    assert.equal((await evaluateShariahGate({ symbol, side: "BUY" }, deps("off", "ELIGIBLE"))).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol, side: "SELL", userId: GATE_ACCOUNT }, deps("enforce", "ELIGIBLE"))).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol, side: "BUY", userId: GATE_ACCOUNT }, deps("off", "ELIGIBLE"))).allowed, true);
   }
 });
 
@@ -139,8 +142,8 @@ test("OWNER17 SH-01: an exact listing's decision answers only for that listing �
     },
   };
   const buy = (symbol: string, canonicalInstrumentId?: string, venue?: string) =>
-    evaluateShariahGate(canonicalInstrumentId === undefined ? { symbol, side: "BUY" }
-      : { symbol, canonicalInstrumentId, venue: venue!, side: "BUY" }, registry);
+    evaluateShariahGate(canonicalInstrumentId === undefined ? { symbol, side: "BUY", userId: GATE_ACCOUNT }
+      : { symbol, canonicalInstrumentId, venue: venue!, side: "BUY", userId: GATE_ACCOUNT }, registry);
   const ok = await buy("SOL-USDT", SOL_CB, "coinbase");
   assert.equal(ok.allowed, true);
   assert.deepEqual([ok.context.assetId, ok.context.baseAsset, ok.context.publicationId], ["900", "SOL", "77"]);
@@ -158,12 +161,12 @@ test("OWNER17 SH-01: an exact listing's decision answers only for that listing �
     assert.equal(refused.allowed, false, `${id} via ${venue}/${symbol} inherited Coinbase SOL-USDT`);
     assert.equal(refused.context.assetId, null);
     assert.equal(refused.context.effectiveStatus, "REVIEW");
-    assert.equal((await evaluateShariahGate({ symbol, canonicalInstrumentId: id, venue, side: "SELL" }, registry)).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol, canonicalInstrumentId: id, venue, side: "SELL", userId: GATE_ACCOUNT }, registry)).allowed, true);
   }
   assert.equal((await buy("SOLUSDT")).allowed, false, "Binance SOLUSDT never reads a listing decision");
   assert.ok(!asked.includes("instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot"), "Binance ids never reach the listing lookup");
   // A registry double without a listing reader knows no listings: fail closed, no database read.
-  const binanceOnly = await evaluateShariahGate({ symbol: "SOL-USDT", canonicalInstrumentId: SOL_CB, venue: "coinbase", side: "BUY" },
+  const binanceOnly = await evaluateShariahGate({ symbol: "SOL-USDT", canonicalInstrumentId: SOL_CB, venue: "coinbase", side: "BUY", userId: GATE_ACCOUNT },
     deps("enforce", "ELIGIBLE"));
   assert.equal(binanceOnly.allowed, false);
 });
@@ -178,18 +181,18 @@ test("OWNER17 SH-01 review F1: a published ELIGIBLE on a quote TS_SHARIAH_V1 doe
   });
   for (const quote of ["USD", "USDC"]) {
     const id = `instrument:v1:COINBASE:spot:SOL:${quote}:${quote}:spot`;
-    const buy = await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY" }, registry("enforce"));
+    const buy = await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY", userId: GATE_ACCOUNT }, registry("enforce"));
     assert.equal(buy.allowed, false, `${quote} cleared a BUY`);
     assert.equal(buy.context.effectiveStatus, "REVIEW");
     assert.deepEqual([buy.context.assetId, buy.context.publicationId], ["901", "78"], "provenance is kept");
     assert.match(buy.reason ?? "", new RegExp(`does not yet cover ${quote}-quoted pairs, so buying is refused while Shariah Mode is on\\. Selling is never blocked`));
-    assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "SELL" },
+    assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "SELL", userId: GATE_ACCOUNT },
       registry("enforce"))).allowed, true);
-    assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY" },
+    assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY", userId: GATE_ACCOUNT },
       registry("off"))).allowed, true);
   }
   const usdt = await evaluateShariahGate({ symbol: "SOL-USDT", canonicalInstrumentId: "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot",
-    venue: "coinbase", side: "BUY" }, registry("enforce"));
+    venue: "coinbase", side: "BUY", userId: GATE_ACCOUNT }, registry("enforce"));
   assert.equal(usdt.allowed, true);
 });
 
@@ -198,13 +201,13 @@ test("OWNER17 SH-01 review F1: a published ELIGIBLE on a quote TS_SHARIAH_V1 doe
 test("SELL succeeds in every status, in every mode", async () => {
   for (const mode of ["off", "enforce"] as const) {
     for (const status of CLASSIFICATIONS) {
-      const decision = await evaluateShariahGate({ symbol: "BTCUSDT", side: "SELL" }, deps(mode, status));
+      const decision = await evaluateShariahGate({ symbol: "BTCUSDT", side: "SELL", userId: GATE_ACCOUNT }, deps(mode, status));
       assert.equal(decision.allowed, true, `SELL was blocked in mode=${mode} status=${status}`);
       assert.equal(decision.reason, null);
     }
     // Including a symbol the registry cannot resolve at all: an exit must
     // never depend on identity resolution succeeding.
-    const orphan = await evaluateShariahGate({ symbol: "DELISTEDUSDT", side: "SELL" }, deps(mode, "EXCLUDED"));
+    const orphan = await evaluateShariahGate({ symbol: "DELISTEDUSDT", side: "SELL", userId: GATE_ACCOUNT }, deps(mode, "EXCLUDED"));
     assert.equal(orphan.allowed, true);
   }
 });
@@ -304,7 +307,7 @@ test("a scope the policy does not rule on is refused, not cleared by a spot verd
   for (const scope of ["derivative", "equity", "traditional"] as const) {
     assert.equal(policyCoversScope(scope), false, `${scope} is outside this policy version`);
     await assert.rejects(
-      () => assertShariahScopeAllowed({ scope, side: "BUY" }, enforcing),
+      () => assertShariahScopeAllowed({ scope, side: "BUY", userId: GATE_ACCOUNT }, enforcing),
       (error: unknown) => error instanceof ShariahExposureBlockedError
         && /makes\s*no finding about/.test((error as Error).message),
       `opening ${scope} exposure while enforcing must be refused`,
@@ -316,16 +319,16 @@ test("a scope the policy does not rule on is refused, not cleared by a spot verd
      * block before its own entry/exit branch and refused the close. See
      * `tests/shariahScopeContract.test.ts`.
      */
-    assert.equal(await assertShariahScopeAllowed({ scope, side: "SELL" }, enforcing), null);
+    assert.equal(await assertShariahScopeAllowed({ scope, side: "SELL", userId: GATE_ACCOUNT }, enforcing), null);
   }
   // Spot is the one scope this policy DOES rule on; the asset gate handles it.
   assert.equal(policyCoversScope("spot"), true);
-  assert.equal(await assertShariahScopeAllowed({ scope: "spot", side: "BUY" }, enforcing), null);
+  assert.equal(await assertShariahScopeAllowed({ scope: "spot", side: "BUY", userId: GATE_ACCOUNT }, enforcing), null);
 
   // And with the mode off nothing is refused at all.
   const off = { readMode: async () => "off" as const };
   for (const scope of ["derivative", "equity", "traditional"] as const) {
-    assert.equal(await assertShariahScopeAllowed({ scope, side: "BUY" }, off), null);
+    assert.equal(await assertShariahScopeAllowed({ scope, side: "BUY", userId: GATE_ACCOUNT }, off), null);
   }
 });
 

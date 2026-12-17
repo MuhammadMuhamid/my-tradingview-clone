@@ -995,7 +995,16 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                         <td className={`py-1 pr-2 font-medium ${d.decision === "approved" ? "text-up" : "text-warn"}`}>
                           {d.decision === "approved" ? "Approved" : "Rejected"}
                         </td>
-                        <td className="py-1 pr-2 font-medium text-ink">{d.baseAsset}</td>
+                        <td className="py-1 pr-2 text-ink">
+                          {/* The exact listing (venue, pair, quote), never the ticker alone. */}
+                          <span className="font-medium">{d.listing?.pair ?? d.baseAsset}</span>
+                          {d.listing && <span className="block text-[11px] text-ink-faint">{d.listing.venue}</span>}
+                          {d.listing && !d.listing.quoteCovered && (
+                            <span className="block text-[11px] text-warn">
+                              {d.listing.quoteAsset} quote not covered by the policy: buying stays refused
+                            </span>
+                          )}
+                        </td>
                         <td className="py-1 pr-2 text-ink-muted">{d.classification}</td>
                         <td className="py-1 pr-2 text-ink-muted">{d.fileId}</td>
                         <td className="py-1 pr-2 tabular text-[11px] text-ink-faint" title={d.revision}>{shortRevision(d.revision)}</td>

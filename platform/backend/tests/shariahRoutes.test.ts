@@ -354,7 +354,7 @@ function registryAsset(over: Partial<ShariahAssetState> & { assetId: string; bas
     projectName: null, binanceAvailable: true, classification: "REVIEW", lifecycle: "UNSCREENED",
     effectiveStatus: "REVIEW", policyVersion: TS_SHARIAH_V1, reason: null, prohibitedCategories: [],
     reviewedAt: null, publishedAt: null, updatedAt: "2026-08-01T00:00:00.000Z",
-    currentPublicationId: null, ...over,
+    currentPublicationId: null, legacyReference: null, ...over,
   };
 }
 

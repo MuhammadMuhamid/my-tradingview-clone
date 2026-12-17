@@ -22,6 +22,9 @@ import {
   canonicalSnapshotEntries, snapshotContentHash, type ShariahSnapshotSource,
 } from "../src/shariah/snapshot";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 const SRC = path.join(__dirname, "..", "src");
 const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), "utf8");
 
@@ -34,7 +37,7 @@ function decision(over: Partial<PublishShariahDecisionInput> = {}): PublishShari
     prohibitedCategories: [],
     evidenceIds: ["10"],
     reviewedAt: "2026-09-01T00:00:00.000Z",
-    publishedBy: "test-operator",
+    publishedBy: "test-operator", ownerUserId: GATE_ACCOUNT,
     ...over,
   };
 }
@@ -86,7 +89,7 @@ test("a complete ELIGIBLE review is accepted", () => {
  * demands is a field a real review had to produce.
  */
 test("a bare classification toggle is refused for ELIGIBLE and EXCLUDED alike", () => {
-  const bare = { assetId: "1", policyVersion: TS_SHARIAH_V1, publishedBy: "test-operator",
+  const bare = { assetId: "1", policyVersion: TS_SHARIAH_V1, publishedBy: "test-operator", ownerUserId: GATE_ACCOUNT,
     reason: "", reviewedAt: "", evidenceIds: [] as string[] };
   refuses({ ...bare, classification: "ELIGIBLE" }, /requires a reason/);
   refuses({ ...bare, classification: "EXCLUDED" }, /requires a reason/);
@@ -261,8 +264,14 @@ test("the publication authority never reads the prior classification or lifecycl
   const statements = publication.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   assert.doesNotMatch(statements, /FROM shariah_records/i);
   assert.doesNotMatch(statements, /r\.classification|records\.classification/i);
-  // The one write to shariah_records sets SCREENED from the submitted input.
-  assert.match(statements, /INSERT INTO shariah_records/);
+  // OWNER17 SH-01 B1: the one current-record write is the publishing ACCOUNT's
+  // (`shariah_account_records`), SCREENED from the submitted input. The
+  // installation-wide `shariah_records` is the frozen legacy reference, so a
+  // publication neither inserts nor updates it any more (this assertion used
+  // to require the global write; per-account ownership replaces it).
+  assert.match(statements, /INSERT INTO shariah_account_records/);
+  assert.doesNotMatch(statements, /INSERT INTO shariah_records|UPDATE shariah_records/i);
+  assert.doesNotMatch(statements, /FROM shariah_account_records/i);
   assert.match(statements, /lifecycle = 'SCREENED'/);
 });
 

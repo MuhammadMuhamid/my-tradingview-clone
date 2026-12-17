@@ -29,6 +29,9 @@ import {
   ANSWER_KEYS,
 } from "../src/shariah/reviewImport";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 // ── fixtures ────────────────────────────────────────────────────────────────
 
 const STALE_SINCE = "2026-06-01T00:00:00.000Z";
@@ -413,7 +416,7 @@ const matching = (client: RecordingClient, re: RegExp): string[] =>
 test("a valid import publishes through the publication authority, with evidence and history", async () => {
   const client = new RecordingClient();
   const summary = await importShariahReviewResults(client, {
-    document: document(), publishedBy: "owner",
+    document: document(), publishedBy: "owner", ownerUserId: GATE_ACCOUNT,
   });
 
   assert.equal(summary.importedCount, 1);
@@ -428,7 +431,9 @@ test("a valid import publishes through the publication authority, with evidence 
   assert.equal(matching(client, /^INSERT INTO shariah_evidence/).length, 1);
   assert.equal(matching(client, /^INSERT INTO shariah_publications/).length, 1);
   assert.equal(matching(client, /^INSERT INTO shariah_publication_evidence/).length, 1);
-  assert.equal(matching(client, /^INSERT INTO shariah_records/).length, 1);
+  // OWNER17 SH-01 B1: decisions are per account; read the publishing account's current record (the global row is the frozen legacy reference).
+  assert.equal(matching(client, /^INSERT INTO shariah_account_records/).length, 1);
+  assert.equal(matching(client, /shariah_records/).length, 0);
   assert.equal(matching(client, /^BEGIN$/).length, 1);
   assert.equal(matching(client, /^COMMIT$/).length, 1);
   assert.equal(matching(client, /^ROLLBACK$/).length, 0);
@@ -436,8 +441,8 @@ test("a valid import publishes through the publication authority, with evidence 
   // Append-only is preserved: nothing rewrites a published decision.
   assert.equal(matching(client, /UPDATE shariah_publications|DELETE FROM shariah_publications/).length, 0);
   // The current record is upserted, never the history.
-  assert.match(client.statements.find((s) => s.startsWith("INSERT INTO shariah_records"))!,
-    /ON CONFLICT \(asset_id\) DO UPDATE/);
+  assert.match(client.statements.find((s) => s.startsWith("INSERT INTO shariah_account_records"))!,
+    /ON CONFLICT \(user_id, asset_id\) DO UPDATE/);
 });
 
 test("an asset made STALE after preview cannot be republished with pre-staleness research", async () => {
@@ -458,7 +463,7 @@ test("an asset made STALE after preview cannot be republished with pre-staleness
   }
   const client = new ReactivatedClient();
   await assert.rejects(() => importShariahReviewResults(client, {
-    document: document(), publishedBy: "owner",
+    document: document(), publishedBy: "owner", ownerUserId: GATE_ACCOUNT,
   }), /FULL fresh screening/);
   assert.equal(matching(client, /^INSERT INTO shariah_evidence/).length, 0);
   assert.equal(matching(client, /^INSERT INTO shariah_publications/).length, 0);
@@ -477,7 +482,7 @@ test("one invalid entry publishes nothing at all — the batch is all-or-nothing
         result(),
         result({ assetId: "2", baseAsset: "BBB", classification: "EXCLUDED", prohibitedCategories: [] }),
       ] }),
-      publishedBy: "owner",
+      publishedBy: "owner", ownerUserId: GATE_ACCOUNT,
     }),
     ShariahReviewImportError
   );
@@ -488,7 +493,7 @@ test("one invalid entry publishes nothing at all — the batch is all-or-nothing
 test("an import requires the approving operator identity", async () => {
   const client = new RecordingClient();
   await assert.rejects(
-    () => importShariahReviewResults(client, { document: document(), publishedBy: "  " }),
+    () => importShariahReviewResults(client, { document: document(), publishedBy: "  ", ownerUserId: GATE_ACCOUNT }),
     /approving operator identity/
   );
   assert.deepEqual(client.statements, []);
@@ -522,7 +527,7 @@ test("an ELIGIBLE with unresolved uncertainties is refused without an acknowledg
   const client = new RecordingClient();
   let caught: unknown;
   try {
-    await importShariahReviewResults(client, { document: uncertainEligible(), publishedBy: "owner" });
+    await importShariahReviewResults(client, { document: uncertainEligible(), publishedBy: "owner", ownerUserId: GATE_ACCOUNT });
   } catch (error) { caught = error; }
   assert.ok(caught instanceof ShariahReviewImportError, `expected a refusal, got ${caught}`);
   const issue = caught.issues.find((i) => i.field === "unresolvedUncertainties");
@@ -537,7 +542,7 @@ test("an ELIGIBLE with unresolved uncertainties is refused without an acknowledg
 test("an acknowledged ELIGIBLE publishes, and the acknowledgement is in the immutable reason", async () => {
   const client = new RecordingClient();
   const summary = await importShariahReviewResults(client, {
-    document: uncertainEligible(), publishedBy: "owner", acknowledgedAssetIds: ["1"],
+    document: uncertainEligible(), publishedBy: "owner", ownerUserId: GATE_ACCOUNT, acknowledgedAssetIds: ["1"],
   });
   assert.equal(summary.importedCount, 1);
   assert.equal(matching(client, /^INSERT INTO shariah_publications/).length, 1);

@@ -40,7 +40,8 @@ export interface ShariahResearchDeps {
   /** The registry sync the old "Sync universe" ran, given the same exchange answer. */
   syncRegistry: (exchangeSymbols: readonly BinanceSpotSymbolMeta[]) =>
     Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; status: number; body: Record<string, unknown> }>;
-  listAllAssets: () => Promise<ShariahAssetState[]>;
+  /** THIS account's view of the registry (OWNER17 SH-01 B1). */
+  listAllAssets: (userId: string) => Promise<ShariahAssetState[]>;
   getReviewPolicy: () => Promise<ShariahReviewPolicy>;
   trackedSymbols: () => Promise<string[]>;
   loadContext: ReviewPackContextLoader;
@@ -51,7 +52,7 @@ export interface ShariahResearchDeps {
    */
   readVenueInstruments: (venue: SpotResearchVenue) => Promise<readonly CanonicalInstrument[]>;
   /** The registry identities of one venue's listings (`repositories/shariah.listListingAssets`). */
-  listListingAssets: (venueId: string) => Promise<ShariahAssetState[]>;
+  listListingAssets: (venueId: string, userId: string) => Promise<ShariahAssetState[]>;
 }
 
 const viewerOf = (req: FastifyRequest): BatchViewer => ({ userId: userIdOf(req), isAdmin: isAdmin(req) });
@@ -136,7 +137,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
       [await listCatalog(client), await openAssignments(client, viewer)] as const);
     const [registry, reviewPolicy, tracked] = await Promise.all([
-      deps.listAllAssets(), deps.getReviewPolicy(), deps.trackedSymbols(),
+      deps.listAllAssets(viewer.userId), deps.getReviewPolicy(), deps.trackedSymbols(),
     ]);
     const trackedSet = new Set(tracked);
     const byBase = new Map(registry.map((a) => [a.baseAsset, a]));
@@ -189,7 +190,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   async function venueCatalog(viewer: BatchViewer, venue: SpotResearchVenue) {
     const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
       [await listVenueCatalog(client, venue), await openAssignments(client, viewer)] as const);
-    const [registry, reviewPolicy] = await Promise.all([deps.listListingAssets(venue.venueId), deps.getReviewPolicy()]);
+    const [registry, reviewPolicy] = await Promise.all([deps.listListingAssets(venue.venueId, viewer.userId), deps.getReviewPolicy()]);
     const byId = new Map(registry.map((a) => [String(a.assetId), a]));
     const now = Date.now();
     const assets = listings
