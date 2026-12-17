@@ -99,6 +99,35 @@ export function effectiveShariahStatus(record: ShariahRecordState | null): Class
   return record.classification;
 }
 
+/**
+ * OWNER17 SH-01 review F1: the quote assets TS_SHARIAH_V1's own text names as
+ * permissible ("USDT is permissible", header above). Nothing else is named, so
+ * nothing else is covered. This restates the policy's scope; it adds no
+ * criterion and changes no policy text. A listing quoted in anything else
+ * (USD, EUR, USDC, BTC, ...) can be researched and its base-asset decision
+ * published, but it is never ELIGIBLE for new exposure under this version.
+ */
+export const TS_SHARIAH_V1_QUOTE_ASSETS = ["USDT"] as const;
+
+export function policyCoversQuote(quoteAsset: string): boolean {
+  return (TS_SHARIAH_V1_QUOTE_ASSETS as readonly string[]).includes(String(quoteAsset).toUpperCase());
+}
+
+/**
+ * The effective status of a listing whose quote the policy does not cover: a
+ * published ELIGIBLE reads REVIEW (buying refused while enforcing); REVIEW
+ * and EXCLUDED already refuse and are kept as they are.
+ */
+export function quoteScopedStatus(status: Classification, quoteAsset: string): Classification {
+  return status === "ELIGIBLE" && !policyCoversQuote(quoteAsset) ? "REVIEW" : status;
+}
+
+/** The plain sentence for a listing whose quote the policy does not cover (status, catalog, gate). */
+export function uncoveredQuoteNote(quoteAsset: string, researched: boolean): string {
+  return `${researched ? "Researched; the" : "The"} screening policy ${TS_SHARIAH_V1} does not yet cover ` +
+    `${String(quoteAsset).toUpperCase()}-quoted pairs, so buying is refused while Shariah Mode is on. Selling is never blocked.`;
+}
+
 /** Guard used at the write boundary — the CHECK constraints in 022_shariah_universe.sql are the durable enforcement. */
 export function assertValidShariahRecordInput(input: {
   classification: string;

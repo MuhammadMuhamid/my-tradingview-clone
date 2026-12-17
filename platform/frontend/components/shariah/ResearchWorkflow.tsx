@@ -17,7 +17,8 @@ import { Button, Card, CardHeader, Checkbox, Empty, Notice, Select, TextInput } 
 import { PreviewRow } from "@/components/shariah/PreviewRow";
 import { fmtUtcStamp } from "@/lib/format";
 import {
-  MAX_ASSETS_PER_FILE, SHARIAH_QUICK_FILTERS, ShariahBatchError, countLabel, matchesQuickFilter,
+  BINANCE_RESEARCH_VENUE_ID, MAX_ASSETS_PER_FILE, SHARIAH_QUICK_FILTERS, ShariahBatchError, catalogKeyOf, countLabel,
+  matchesQuickFilter,
   MAX_RESULT_FILE_BYTES, previewSplit, readChosenResultFiles, researchStatusLabel, shariahResearchApi, splitLabel,
   type ShariahApproveResult, type ShariahBatchDetail, type ShariahBatchDraft, type ShariahBatchFileState,
   type ShariahBatchSummary, type ShariahCatalog, type ShariahCatalogRefresh, type ShariahImportedFile,
@@ -32,7 +33,8 @@ function readable(e: unknown): string {
   if (e instanceof ShariahBatchError) {
     if (e.status === 401) return "Your session has ended — sign in again.";
     if (e.status === 403) return "Only an administrator can do this.";
-    if (e.status >= 500 && !/Binance/.test(e.message)) return `The service did not answer. Try again shortly. (${e.message})`;
+    // A refresh failure names its market and says the list was not changed: keep that sentence.
+    if (e.status >= 500 && !/Binance|list was not changed/.test(e.message)) return `The service did not answer. Try again shortly. (${e.message})`;
     return e.message;
   }
   return `The service did not answer. Try again shortly. (${message(e)})`;
@@ -46,7 +48,10 @@ const FILE_STATE: Record<ShariahBatchFileState, { label: string; tone: string }>
   rejected: { label: "Rejected — nothing published", tone: "text-ink-muted" },
 };
 
-const SUPPORTED_VENUE: ShariahResearchVenue = { id: "binance-spot-usdt", label: "Binance — Spot, USDT pairs", supported: true, reason: null };
+const SUPPORTED_VENUE: ShariahResearchVenue = { id: BINANCE_RESEARCH_VENUE_ID, label: "Binance — Spot, USDT pairs", supported: true, reason: null };
+
+/** The plain market name a list is loaded from ("Binance", "Coinbase — Spot"). */
+const sourceName = (venue: ShariahResearchVenue): string => (venue.id === BINANCE_RESEARCH_VENUE_ID ? "Binance" : venue.label);
 
 /** Markets grouped by kind of instrument, in the server's order. */
 function venueGroups(venues: readonly ShariahResearchVenue[]): Array<[string, ShariahResearchVenue[]]> {
@@ -60,8 +65,11 @@ function venueGroups(venues: readonly ShariahResearchVenue[]): Array<[string, Sh
 
 const shortRevision = (r: string): string => r.slice(0, 12);
 
-function refreshSummary(r: ShariahCatalogRefresh): string {
-  const parts = [`Loaded ${countLabel(r.catalog.listed, "listed asset", "listed assets")} from Binance`];
+/** Review F4: rows rendered at once; a long venue list (Kraken: ~1340 pairs) grows by "Show more". */
+const ROW_PAGE = 200;
+
+function refreshSummary(r: ShariahCatalogRefresh, from: string): string {
+  const parts = [`Loaded ${countLabel(r.catalog.listed, "listed asset", "listed assets")} from ${from}`];
   if (r.catalog.added.length > 0) parts.push(`${r.catalog.added.length} new`);
   if (r.catalog.noLongerListed.length > 0) parts.push(`${r.catalog.noLongerListed.length} no longer listed`);
   return `${parts.join(", ")}. Nothing was classified; statuses are unchanged.`;
@@ -82,6 +90,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [venueId, setVenueId] = useState(SUPPORTED_VENUE.id);
   const [fields, setFields] = useState<ReadonlySet<string>>(() => new Set());
+  const [rowLimit, setRowLimit] = useState(ROW_PAGE);
 
   const [splitBy, setSplitBy] = useState<"files" | "max">("files");
   const [fileCount, setFileCount] = useState("4");
@@ -119,9 +128,10 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const [historyAll, setHistoryAll] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
-  const loadCatalog = useCallback(async () => {
+  // OWNER17 SH-01: the list is one market's; switching market loads that market's list.
+  const loadCatalog = useCallback(async (forVenue: string = BINANCE_RESEARCH_VENUE_ID) => {
     try {
-      setCatalog(await shariahResearchApi.catalog());
+      setCatalog(await shariahResearchApi.catalog(forVenue));
       setCatalogError(null);
     } catch (e) {
       setCatalogError(readable(e));
@@ -170,26 +180,41 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
 
   // ── ① choose ────────────────────────────────────────────────────────────
 
-  const assets = useMemo(() => catalog?.assets ?? [], [catalog]);
+  const venues = catalog?.venues ?? [SUPPORTED_VENUE];
+  const venue = venues.find((v) => v.id === venueId) ?? venues[0] ?? SUPPORTED_VENUE;
+  // Rows belong to the market they were read for; an older server names no market (Binance).
+  const catalogVenueId = catalog?.venue?.id ?? BINANCE_RESEARCH_VENUE_ID;
+  const catalogIsShown = catalog !== null && catalogVenueId === venue.id;
+  const assets = useMemo(() => (catalogIsShown ? catalog?.assets ?? [] : []), [catalog, catalogIsShown]);
+  const listingMarket = venue.id !== BINANCE_RESEARCH_VENUE_ID;
+  useEffect(() => {
+    if (venue.supported && catalog !== null && catalogVenueId !== venue.id) void loadCatalog(venue.id);
+  }, [venue.id, venue.supported, catalog, catalogVenueId, loadCatalog]);
   const counts = useMemo(() => Object.fromEntries(SHARIAH_QUICK_FILTERS.map((f) =>
     [f.value, assets.filter((a) => matchesQuickFilter(a, f.value)).length])) as Record<ShariahQuickFilter, number>, [assets]);
   const shown = useMemo(() => {
     const q = search.trim().toUpperCase();
-    return assets.filter((a) => matchesQuickFilter(a, filter) && (q === "" || a.baseAsset.includes(q)));
+    const compact = q.replace(/[^A-Z0-9]/g, "");
+    return assets.filter((a) => matchesQuickFilter(a, filter) && (q === "" || a.baseAsset.includes(q)
+      || (a.pair !== undefined && a.pair.replace(/[^A-Z0-9]/g, "").includes(compact))));
   }, [assets, filter, search]);
+  useEffect(() => { setRowLimit(ROW_PAGE); }, [venueId, filter, search]);
+  const rendered = shown.slice(0, rowLimit);
+  const uncoveredQuotes = [...new Set(assets.filter((a) => a.quoteCovered === false).map((a) => a.quoteAsset ?? ""))]
+    .filter(Boolean).sort();
   const toggle = (base: string, on: boolean) => setSelected((prev) => {
     const next = new Set(prev);
     if (on) next.add(base); else next.delete(base);
     return next;
   });
-  const allShownSelected = shown.length > 0 && shown.every((a) => selected.has(a.baseAsset));
+  const allShownSelected = shown.length > 0 && shown.every((a) => selected.has(catalogKeyOf(a)));
 
   const refresh = async () => {
     setRefreshing(true); setRefreshResult(null);
     try {
-      const r = await shariahResearchApi.refreshCatalog();
-      setRefreshResult({ ok: true, text: refreshSummary(r) });
-      await loadCatalog();
+      const r = await shariahResearchApi.refreshCatalog(venue.id);
+      setRefreshResult({ ok: true, text: refreshSummary(r, sourceName(venue)) });
+      await loadCatalog(venue.id);
       await onRegistryChanged();
     } catch (e) {
       setRefreshResult({ ok: false, text: `The list was not refreshed. ${readable(e)}` });
@@ -200,7 +225,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
 
   // ── ② export ────────────────────────────────────────────────────────────
 
-  const selectedAssets = assets.filter((a) => selected.has(a.baseAsset));
+  const selectedAssets = assets.filter((a) => selected.has(catalogKeyOf(a)));
   const split = previewSplit(selected.size, splitBy === "files"
     ? { fileCount: Number(fileCount) } : { maxPerFile: Number(maxPerFile) });
   const alreadyOut = selectedAssets.filter((a) => a.openBatch !== null);
@@ -211,14 +236,15 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
     setExporting(true); setExportError(null);
     try {
       const created = await shariahResearchApi.createBatch({
-        baseAssets: [...selected], includeAlreadyOut,
+        ...(listingMarket ? { venue: venue.id, instrumentIds: [...selected] } : { baseAssets: [...selected] }),
+        includeAlreadyOut,
         ...(fields.size > 0 ? { researchFields: [...fields] } : {}),
         ...(splitBy === "files" ? { fileCount: Number(fileCount) } : { maxPerFile: Number(maxPerFile) }),
       });
       setSelected(new Set());
       setIncludeAlreadyOut(false);
       setFields(new Set());
-      await Promise.all([loadCatalog(), loadBatches(created.batchId), onRegistryChanged()]);
+      await Promise.all([loadCatalog(venue.id), loadBatches(created.batchId), onRegistryChanged()]);
       setActiveBatchId(created.batchId);
     } catch (e) {
       setExportError(readable(e));
@@ -330,8 +356,6 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
     ["1", "Choose market and assets"], ["2", "Set up and export research files"], ["3", "Import and check results"],
     ...(canManage ? [["4", "Review: approve or reject"]] : []), ["5", "Decision history"],
   ] as const;
-  const venues = catalog?.venues ?? [SUPPORTED_VENUE];
-  const venue = venues.find((v) => v.id === venueId) ?? venues[0] ?? SUPPORTED_VENUE;
   const optionalFields = catalog?.researchFields?.optional ?? [];
   const requiredFields = catalog?.researchFields?.required ?? [];
 
@@ -361,7 +385,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               {/* UX-02: capped at the card's width — the longest option ("… — not available") made it 522px on a 390px phone. */}
               <span className="min-w-0 max-w-full" data-help="The market whose listings are researched, grouped by kind of instrument. Choosing one that is not available shows why. Choosing a market is not a methodology choice.">
                 <Select id="shariah-exchange" aria-label="Exchange or market" className="max-w-full" value={venue.id}
-                  onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); }}>
+                  onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); setRefreshResult(null); setSearch(""); }}>
                   {venueGroups(venues).map(([group, list]) => (
                     <optgroup key={group} label={group}>
                       {list.map((v) => (
@@ -374,10 +398,12 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                 </Select>
               </span>
               <span className="text-xs text-ink-faint">
-                Last refreshed: {catalog?.lastRefreshedAt ? fmtUtcStamp(catalog.lastRefreshedAt) : catalog ? "never" : "…"}
+                Last refreshed: {catalogIsShown && catalog?.lastRefreshedAt ? fmtUtcStamp(catalog.lastRefreshedAt) : catalogIsShown ? "never" : "…"}
               </span>
-              {canManage && (
-                <span data-help="Reads every trading Binance Spot USDT pair from Binance and stores the list. Nothing is classified and no status changes.">
+              {canManage && venue.supported && (
+                <span data-help={listingMarket
+                  ? `Reads every trading spot pair from ${venue.label} and stores the list. Other markets are not touched. Nothing is classified and no status changes.`
+                  : "Reads every trading Binance Spot USDT pair from Binance and stores the list. Nothing is classified and no status changes."}>
                   <Button onClick={() => void refresh()} disabled={refreshing}>
                     {refreshing ? "Refreshing…" : "Refresh available assets"}
                   </Button>
@@ -387,15 +413,18 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             {venue.supported ? (
               <p className="text-xs text-ink-muted">
                 {venue.classLabel ?? "Crypto assets (spot)"}: each asset is researched as one exact listing (for example
-                BTC/USDT on Binance Spot), identified by its asset number, never by its ticker alone. Other markets in the
-                list explain why they are not available yet. The screening policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"}.
+                {listingMarket ? ` SOL/USD on ${venue.label}` : " BTC/USDT on Binance Spot"}), identified by its asset number, never by its ticker alone.
+                {listingMarket ? " A decision here never applies to the same coin on another market or another pair." : ""} Other
+                markets in the list explain why they are not available yet. The screening policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"}.
               </p>
             ) : (
               <Notice tone="info" role="status">
                 <span className="block font-medium text-ink">{venue.label}{venue.classLabel ? ` · ${venue.classLabel}` : ""}</span>
                 <span className="block">{venue.reason}</span>
                 <span className="mt-1 block">
-                  Nothing on this page changes for that market. Choose <b>{SUPPORTED_VENUE.label}</b> to research assets.
+                  Nothing on this page changes for that market. Choose a market that is not marked &ldquo;not available&rdquo;
+                  {venues.some((v) => v.supported && v.id !== BINANCE_RESEARCH_VENUE_ID)
+                    ? <> (for example <b>{venues.find((v) => v.supported && v.id !== BINANCE_RESEARCH_VENUE_ID)!.label}</b>)</> : null} to research assets.
                 </span>
               </Notice>
             )}
@@ -406,13 +435,27 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             )}
             {catalogError && <Notice tone="error" role="alert">The asset list could not be read. {catalogError}</Notice>}
 
-            {venue.supported && catalog && assets.length === 0 && (
+            {venue.supported && catalogIsShown && assets.length === 0 && (<>
               <Empty>{canManage
-                ? "No assets yet. Select Refresh available assets to load the list from Binance."
-                : "No assets yet. An administrator loads the list from Binance with Refresh available assets."}</Empty>
-            )}
+                ? `No assets yet. Select Refresh available assets to load the list from ${sourceName(venue)}.`
+                : `No assets yet. An administrator loads the list from ${sourceName(venue)} with Refresh available assets.`}</Empty>
+              {!listingMarket && venues.some((v) => v.supported && v.id !== BINANCE_RESEARCH_VENUE_ID) && (
+                <p className="text-xs text-ink-muted">
+                  If Binance refuses this server&rsquo;s location, choose another spot market above (for example{" "}
+                  {venues.filter((v) => v.supported && v.id !== BINANCE_RESEARCH_VENUE_ID).slice(0, 2).map((v) => v.label).join(" or ")});
+                  its list is refreshed on its own.
+                </p>
+              )}
+            </>)}
 
             {venue.supported && assets.length > 0 && (<>
+              {uncoveredQuotes.length > 0 && (
+                <Notice tone="info" role="status">
+                  Every pair here can be researched. The screening policy {catalog?.policyVersion ?? "TS_SHARIAH_V1"} does not yet
+                  cover pairs quoted in {uncoveredQuotes.length > 6 ? `${uncoveredQuotes.slice(0, 6).join(", ")} and others` : uncoveredQuotes.join(", ")},
+                  so buying them is refused while Shariah Mode is on, whatever the research finds. Selling is never blocked.
+                </Notice>
+              )}
               <div role="group" aria-label="Quick selectors" className="flex flex-wrap gap-1">
                 {SHARIAH_QUICK_FILTERS.map((f) => (
                   <span key={f.value} data-help={f.help}>
@@ -428,10 +471,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   <TextInput className="w-full" aria-label="Search ticker" placeholder="Search ticker" value={search}
                     onChange={(e) => setSearch(e.target.value)} />
                 </span>
-                <span className="text-xs text-ink-faint">{countLabel(shown.length, "asset shown", "assets shown")}</span>
+                <span className="text-xs text-ink-faint">
+                  {countLabel(shown.length, "asset shown", "assets shown")}
+                  {shown.length > rendered.length ? ` · listing the first ${rendered.length}` : ""}
+                </span>
                 {canManage && (
                   <Button className="h-7 px-2 text-xs" disabled={shown.length === 0 || allShownSelected}
-                    onClick={() => setSelected((prev) => new Set([...prev, ...shown.map((a) => a.baseAsset)]))}>
+                    onClick={() => setSelected((prev) => new Set([...prev, ...shown.map(catalogKeyOf)]))}>
                     Select all shown ({shown.length})
                   </Button>
                 )}
@@ -442,29 +488,31 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   <thead className="sticky top-0 bg-surface text-xs text-ink-faint">
                     <tr>
                       {canManage && <th scope="col" className="w-16 px-2 py-1.5 font-medium">Select</th>}
-                      <th scope="col" className="px-2 py-1.5 font-medium">Ticker</th>
+                      <th scope="col" className="px-2 py-1.5 font-medium">{listingMarket ? "Pair" : "Ticker"}</th>
                       <th scope="col" className="px-2 py-1.5 font-medium">Status</th>
                       <th scope="col" className="px-2 py-1.5 font-medium">Last researched</th>
                       <th scope="col" className="px-2 py-1.5 font-medium">Research files</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {shown.map((a) => {
+                    {rendered.map((a) => {
                       const status = researchStatusLabel(a);
+                      const key = catalogKeyOf(a);
+                      const name = listingMarket && a.pair ? a.pair : a.baseAsset;
                       return (
-                        <tr key={a.baseAsset} className="border-t border-border">
+                        <tr key={key} className="border-t border-border">
                           {canManage && (
                             <td className="px-2 py-1">
-                              <Checkbox checked={selected.has(a.baseAsset)} onChange={(on) => toggle(a.baseAsset, on)}
-                                label={`Select ${a.baseAsset}`} />
+                              <Checkbox checked={selected.has(key)} onChange={(on) => toggle(key, on)}
+                                label={`Select ${name}`} />
                             </td>
                           )}
                           <td className="px-2 py-1 font-medium text-ink">
-                            {a.baseAsset}
+                            {name}
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
                             {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
                           </td>
-                          <td className="px-2 py-1">
+                          <td className="px-2 py-1" {...(a.note ? { "data-help": a.note } : {})}>
                             <span className="text-ink">{status.label}</span>
                             <span className="ml-1 text-[11px] text-ink-faint">{status.code}</span>
                             {a.dueForReReview && <span className="ml-1 text-[11px] text-warn">due for re-review</span>}
@@ -479,6 +527,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   </tbody>
                 </table>
                 {shown.length === 0 && <Empty>No asset matches this selector and search.</Empty>}
+                {shown.length > rendered.length && (
+                  <div className="border-t border-border px-2 py-1.5">
+                    <Button className="h-7 px-2 text-xs" onClick={() => setRowLimit((n) => n + ROW_PAGE)}>
+                      Show more ({shown.length - rendered.length} more)
+                    </Button>
+                  </div>
+                )}
               </div>
             </>)}
           </div>
@@ -563,7 +618,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                     {alreadyOutBatches.join(", ")} (not returned yet).
                   </span>
                   <span className="mt-1 flex flex-wrap gap-2">
-                    <Button onClick={() => { setSelected((prev) => new Set([...prev].filter((b) => !alreadyOut.some((a) => a.baseAsset === b)))); setIncludeAlreadyOut(false); }}>
+                    <Button onClick={() => { setSelected((prev) => new Set([...prev].filter((b) => !alreadyOut.some((a) => catalogKeyOf(a) === b)))); setIncludeAlreadyOut(false); }}>
                       Leave them out
                     </Button>
                     <Button pressed={includeAlreadyOut} onClick={() => setIncludeAlreadyOut(true)}>Include anyway</Button>

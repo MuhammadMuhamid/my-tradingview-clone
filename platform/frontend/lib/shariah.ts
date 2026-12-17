@@ -886,13 +886,35 @@ export interface ShariahResearchVenue {
   /** Crypto spot, crypto derivatives, securities or other instruments. Optional for older servers. */
   instrumentClass?: ShariahInstrumentClass;
   classLabel?: string;
+  /** OWNER17 SH-01: the market-data venue (COINBASE, KRAKEN) of a researchable spot market other than Binance. */
+  venueId?: string;
 }
+
+/** The Binance Spot USDT market: its legacy catalog, selected by base ticker. */
+export const BINANCE_RESEARCH_VENUE_ID = "binance-spot-usdt";
 
 /** An optional research field the operator may ask for (the policy's required answers are always asked). */
 export interface ShariahResearchFieldOption { key: string; label: string }
 
 /** One row of the selection list: a listed Binance Spot USDT asset, or a registry asset. */
 export interface ShariahCatalogAsset {
+  /**
+   * OWNER17 SH-01: what selecting this row sends — the base ticker on Binance
+   * Spot USDT, the exact listing's instrument id on any other market. Absent
+   * on older servers (then the base ticker).
+   */
+  key?: string;
+  /** The listing's pair, e.g. SOL/USD; each pair on a venue is its own asset. */
+  pair?: string;
+  quoteAsset?: string;
+  instrumentId?: string;
+  /**
+   * OWNER17 SH-01 review F1: false when TS_SHARIAH_V1 does not name this
+   * listing's quote (it names USDT only). Such a listing can be researched,
+   * but buying it is refused while Shariah Mode is on; `note` says so.
+   */
+  quoteCovered?: boolean;
+  note?: string | null;
   baseAsset: string;
   symbol: string;
   /** Binance currently lists it as a trading USDT pair. */
@@ -921,7 +943,8 @@ export interface ShariahCatalog {
 }
 
 export interface ShariahCatalogRefresh {
-  catalog: { listed: number; added: string[]; noLongerListed: string[]; refreshedAt: string };
+  venue?: { id: string; label: string };
+  catalog: { listed: number; added: string[]; noLongerListed: string[]; refreshedAt: string; relisted?: string[] };
   registry: ShariahUniverseSyncResult | { skipped: true; reason: string | null };
 }
 
@@ -935,6 +958,9 @@ export const SHARIAH_QUICK_FILTERS: ReadonlyArray<{ value: ShariahQuickFilter; l
   { value: "tracked", label: "Only assets I track", help: "Pairs this installation already follows on the chart." },
 ];
 
+/** The selection key of a catalog row (see `ShariahCatalogAsset.key`). */
+export const catalogKeyOf = (asset: Pick<ShariahCatalogAsset, "key" | "baseAsset">): string => asset.key ?? asset.baseAsset;
+
 export function matchesQuickFilter(asset: ShariahCatalogAsset, filter: ShariahQuickFilter): boolean {
   switch (filter) {
     case "all": return true;
@@ -946,8 +972,13 @@ export function matchesQuickFilter(asset: ShariahCatalogAsset, filter: ShariahQu
 }
 
 /** Plain-language status first; the code stays as secondary text (Fable §6.6 vocabulary). */
-export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">):
+export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">
+  & Partial<Pick<ShariahCatalogAsset, "quoteCovered" | "quoteAsset">>):
   { label: string; code: string } {
+  // Review F1: a researched listing whose quote the policy does not cover is never shown as "needs review".
+  if (asset.quoteCovered === false && asset.lifecycle === "SCREENED") {
+    return { label: "Researched; buying refused", code: `${asset.quoteAsset ?? "this"} quote not covered` };
+  }
   if (asset.lifecycle === null) return { label: "Not researched", code: "not in registry" };
   if (asset.lifecycle === "UNSCREENED") return { label: "Not researched", code: "UNSCREENED" };
   if (asset.lifecycle === "STALE") return { label: "Needs fresh research (relisted)", code: "STALE" };
@@ -1135,10 +1166,15 @@ async function downloadFrom(path: string, filename: string): Promise<boolean> {
 const batchPath = (batchId: string) => `/api/shariah/research-batches/${encodeURIComponent(batchId)}`;
 
 export const shariahResearchApi = {
-  catalog: () => batchReq<ShariahCatalog>("/api/shariah/catalog"),
-  refreshCatalog: () => batchReq<ShariahCatalogRefresh>("/api/shariah/catalog/refresh", { method: "POST" }),
+  /** One market's selection list; Binance Spot USDT (the default) asks exactly as before. */
+  catalog: (venueId: string = BINANCE_RESEARCH_VENUE_ID) => batchReq<ShariahCatalog>(venueId === BINANCE_RESEARCH_VENUE_ID
+    ? "/api/shariah/catalog" : `/api/shariah/catalog?venue=${encodeURIComponent(venueId)}`),
+  /** Refreshes ONE market's list; another market failing (Binance's location refusal) does not touch it. */
+  refreshCatalog: (venueId: string = BINANCE_RESEARCH_VENUE_ID) => batchReq<ShariahCatalogRefresh>("/api/shariah/catalog/refresh",
+    venueId === BINANCE_RESEARCH_VENUE_ID ? { method: "POST" } : { method: "POST", body: JSON.stringify({ venue: venueId }) }),
   batches: () => batchReq<{ batches: ShariahBatchSummary[] }>("/api/shariah/research-batches"),
-  createBatch: (body: { baseAssets: string[]; includeAlreadyOut: boolean; researchFields?: string[] } & ShariahSplitRequest) =>
+  createBatch: (body: ({ baseAssets: string[] } | { venue: string; instrumentIds: string[] })
+    & { includeAlreadyOut: boolean; researchFields?: string[] } & ShariahSplitRequest) =>
     batchReq<ShariahCreatedBatch>("/api/shariah/research-batches", { method: "POST", body: JSON.stringify(body) }),
   batch: (batchId: string) => batchReq<ShariahBatchDetail>(batchPath(batchId)),
   draft: (batchId: string) => batchReq<ShariahBatchDraft>(`${batchPath(batchId)}/draft`),

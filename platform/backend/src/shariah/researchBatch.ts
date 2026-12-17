@@ -27,7 +27,7 @@
  * no batch id is still accepted here and matched to a file by its assets.
  */
 import { createHash } from "node:crypto";
-import { TS_SHARIAH_V1 } from "./policy";
+import { TS_SHARIAH_V1, policyCoversQuote } from "./policy";
 import {
   REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT, buildReviewPack, needsReview,
   type ReviewPackPriorEvidence, type ReviewPackPriorPublication, type ReviewPackSource,
@@ -39,8 +39,11 @@ import {
 } from "./reviewImport";
 import { ShariahPublicationError } from "./publication";
 import { allocateFiles, splitBySizes, type AllocationRequest } from "./allocation";
-import { CATALOG_QUOTE, CATALOG_VENUE, RESEARCH_VENUE } from "./catalog";
-import { upsertMapping, type ShariahDbClient } from "./sync";
+import {
+  CATALOG_QUOTE, CATALOG_VENUE, RESEARCH_VENUE, spotResearchVenues, type SpotResearchVenue,
+} from "./catalog";
+import { upsertListingMapping, upsertMapping, type ShariahDbClient } from "./sync";
+import { venueRegistry } from "../market/venues";
 import { buildZip } from "./zip";
 import {
   REQUIRED_RESEARCH_FIELDS, parseResearchFieldSelection, researchFieldOf, stripAdditionalFields,
@@ -101,6 +104,48 @@ const batchInstructions = (batchId: string, fileId: string, fileNo: number, file
 export interface BatchFileAsset extends ReviewPackSource {
   priorPublication: ReviewPackPriorPublication | null;
   priorEvidence: ReviewPackPriorEvidence[];
+  /**
+   * OWNER17 SH-01: the exact non-Binance spot listing this asset IS. Absent on
+   * a Binance Spot USDT asset, whose file is byte-identical to before. When
+   * present, `binanceAvailable` carries this listing's own venue state and the
+   * file says `listedOnVenue` instead (it is not the Binance listing).
+   */
+  venueListing?: { venueId: string; quoteAsset: string; symbol: string; instrumentId: string };
+}
+
+/** What a batch file names as its market. */
+export interface BatchVenue { id: string; label: string }
+
+/** The plain venue name for a registry venue id (COINBASE → Coinbase). */
+export const venueName = (venueId: string): string => venueRegistry.get(venueId)?.label ?? venueId;
+
+/** The market a stored batch was exported from: Binance Spot USDT, or one registry spot venue. */
+export function batchVenueOf(id: string): BatchVenue {
+  const spot = spotResearchVenues().find((v) => v.id === id);
+  return spot ? { id: spot.id, label: spot.label } : { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label };
+}
+
+const listingBatchInstructions = (venue: BatchVenue, uncoveredQuotes: readonly string[]): string[] => [
+  `Every asset in this file is a listing on ${venue.label}, not on Binance. Each one is the base asset of that exact listing ` +
+    "(`listing.pair`, `listing.instrumentId`); research the project behind it. A decision recorded from your answer applies to that listing only.",
+  // Review F2: the premises are the policy's own text, kept unchanged; say what they mean for this file.
+  "`policy.premises` describe the policy's original scope (Binance Spot, USDT as the quote asset). They do not change your task: " +
+    "answer `policy.questions` about each listing's base asset, apply the rest of `policy` exactly as written, and do not judge the venue or the quote asset.",
+  ...(uncoveredQuotes.length === 0 ? [] : [
+    `${TS_SHARIAH_V1} names only USDT as the quote asset. Listings here quoted in ${uncoveredQuotes.join(", ")} ` +
+      "(`listing.quoteCoveredByPolicy: false`) are researched the same way, but whatever the finding, buying them stays refused " +
+      "while Shariah Mode is on until a policy version covers that quote. Do not change your classification because of this.",
+  ]),
+];
+
+function listingReviewReason(asset: BatchFileAsset, venue: string, pair: string, fallback: string): string {
+  if (asset.lifecycle === "STALE") {
+    return `STALE — this listing (${pair} on ${venue}) reappeared after being unavailable, so the previous published ` +
+      "decision may describe a DIFFERENT project reusing the ticker. The prior decision is void. A FULL FRESH SCREENING " +
+      "is required; do not reconfirm or copy the previous classification.";
+  }
+  if (asset.lifecycle === "UNSCREENED") return `UNSCREENED — this exact listing (${pair} on ${venue}) has never been screened.`;
+  return fallback;
 }
 
 /** One file of a batch, as the document handed out. Pure. */
@@ -109,7 +154,11 @@ export function buildBatchFile(input: {
   needsReviewTotal: number; assets: readonly BatchFileAsset[];
   /** Optional research fields chosen at export (researchFields.ts). Empty: none. */
   researchFields?: readonly string[];
+  /** OWNER17 SH-01: the registry spot venue of a listing batch. Absent: Binance Spot USDT, unchanged. */
+  venue?: BatchVenue;
 }) {
+  const venue = input.venue ?? { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label };
+  const listingBatch = input.assets.some((a) => a.venueListing !== undefined);
   const fileId = fileIdOf(input.batchId, input.fileNo);
   const base = buildReviewPack(input.assets, {
     generatedAt: input.generatedAt, batchSize: input.assets.length, needsReviewTotal: input.needsReviewTotal,
@@ -140,14 +189,17 @@ export function buildBatchFile(input: {
     fileId,
     fileNo: input.fileNo,
     fileCount: input.fileCount,
-    venue: { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label },
+    venue: { id: venue.id, label: venue.label },
     ...fieldsPart,
     generatedAt: base.generatedAt,
     batchSize: base.batchSize,
     assetCount: base.assetCount,
     needsReviewTotal: base.needsReviewTotal,
     policy: base.policy,
-    instructions: [...base.instructions, ...batchInstructions(input.batchId, fileId, input.fileNo, input.fileCount), ...fieldInstructions],
+    instructions: [...base.instructions, ...batchInstructions(input.batchId, fileId, input.fileNo, input.fileCount),
+      ...(listingBatch ? listingBatchInstructions(venue, [...new Set(input.assets
+        .map((a) => a.venueListing?.quoteAsset).filter((q): q is string => q !== undefined && !policyCoversQuote(q)))].sort()) : []),
+      ...fieldInstructions],
     resultContract: {
       ...base.resultContract,
       required: [
@@ -161,7 +213,33 @@ export function buildBatchFile(input: {
       example: { batchId: input.batchId, fileId, ...exampleWithFields },
     },
     // The exact listing researched, so a ticker reused elsewhere cannot be confused with it.
-    assets: base.assets.map((a) => ({ ...a, listing: listingIdentity(a.baseAsset) })),
+    assets: base.assets.map((a) => {
+      const source = input.assets.find((s) => String(s.assetId) === a.assetId);
+      const listing = source?.venueListing;
+      if (!listing) return { ...a, listing: listingIdentity(a.baseAsset) };
+      const { binanceAvailable, ...rest } = a;
+      const pair = `${a.baseAsset}/${listing.quoteAsset}`;
+      return {
+        ...rest,
+        listedOnVenue: binanceAvailable,
+        reviewReason: listingReviewReason(source!, venueName(listing.venueId), pair, a.reviewReason),
+        listing: venueListingIdentity(listing.venueId, a.baseAsset, listing.quoteAsset, listing.symbol, listing.instrumentId),
+      };
+    }),
+  };
+}
+
+/** OWNER17 SH-01: one exact spot listing on a registry venue, in the same form as `listingIdentity`. */
+export function venueListingIdentity(venueId: string, baseAsset: string, quoteAsset: string, symbol: string, instrumentId: string) {
+  return {
+    venue: venueName(venueId),
+    market: "Spot",
+    instrumentClass: "crypto asset (spot)",
+    pair: `${baseAsset}/${quoteAsset}`,
+    symbol,
+    instrumentId,
+    /** Review F1: TS_SHARIAH_V1 names this quote; false means never ELIGIBLE for BUY under this version. */
+    quoteCoveredByPolicy: policyCoversQuote(quoteAsset),
   };
 }
 
@@ -212,7 +290,15 @@ export interface ReviewPackContextLoader {
 export interface CreateBatchInput {
   viewer: BatchViewer;
   createdBy: string;
+  /** Binance Spot USDT: base tickers. Ignored for a listing batch. */
   baseAssets: readonly string[];
+  /**
+   * OWNER17 SH-01: a batch of exact listings on one registry spot venue
+   * (`catalog.ts spotResearchVenue`). Absent: the Binance Spot USDT batch, unchanged.
+   */
+  listingVenue?: SpotResearchVenue;
+  /** The canonical instrument ids chosen on `listingVenue` (`parseInstrumentSelection`). */
+  instrumentIds?: readonly string[];
   split: AllocationRequest;
   /** Include assets already out in another open batch. Off unless the operator says so. */
   includeAlreadyOut: boolean;
@@ -248,9 +334,196 @@ export function parseBaseAssetSelection(raw: unknown): string[] {
   return out;
 }
 
+const SPOT_TOKEN = "[A-Z0-9][A-Z0-9._-]{0,31}";
+
+/**
+ * OWNER17 SH-01: the exact listings chosen on one registry spot venue, by
+ * canonical instrument id. An id of another venue, another instrument type or
+ * a malformed one is refused — never reinterpreted as a ticker.
+ */
+export function parseInstrumentSelection(raw: unknown, venue: SpotResearchVenue): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new ResearchBatchError("Select at least one asset before exporting research files.", 400);
+  }
+  const pattern = new RegExp(`^instrument:v1:${venue.venueId}:spot:(${SPOT_TOKEN}):(${SPOT_TOKEN}):(${SPOT_TOKEN}):spot$`);
+  const out: string[] = [];
+  for (const v of raw) {
+    const id = typeof v === "string" ? v.trim() : "";
+    const m = pattern.exec(id);
+    if (!m || m[2] !== m[3]) {
+      throw new ResearchBatchError(`${JSON.stringify(v)} is not a ${venue.label} listing.`, 400);
+    }
+    if (out.includes(id)) throw new ResearchBatchError(`${m[1]}/${m[2]} is selected more than once.`, 400);
+    out.push(id);
+  }
+  if (out.length > 2000) throw new ResearchBatchError("Select at most 2000 assets in one batch.", 400);
+  return out;
+}
+
+interface ResolvedSelection {
+  sources: BatchFileAsset[] | ReviewPackSource[];
+  addedToRegistry: string[];
+  needsReviewTotal: number;
+  venue: BatchVenue;
+}
+
+/** The export time, read from the database clock AFTER the locks (see the Binance path). */
+async function exportClock(db: ShariahDbClient, input: CreateBatchInput): Promise<Date> {
+  return input.now ?? (await db.query<{ at: Date }>(
+    "SELECT date_trunc('milliseconds', clock_timestamp()) AS at")).rows[0]!.at;
+}
+
+/** Binance Spot USDT, exactly as SHARIAH-01 resolved it. Runs inside the creating transaction. */
+async function resolveBinanceSelection(db: ShariahDbClient, input: CreateBatchInput, bases: string[]):
+  Promise<ResolvedSelection & { now: Date }> {
+  // Same lock order as the sync and the import (mapping identities, by id).
+  await db.query("SELECT m.asset_id FROM shariah_asset_binance_mappings m ORDER BY m.asset_id FOR UPDATE");
+  // The export time is read from the database clock AFTER the lock, so every
+  // relisting or publication ordered after this export (reactivated_at and
+  // published_at are clock_timestamp() under the same row locks) is later
+  // than it. Truncated to the millisecond JS compares at; see changedSinceExport.
+  const now = await exportClock(db, input);
+  const mapped = await db.query<{ base_asset: string; asset_id: string }>(
+    "SELECT base_asset, asset_id FROM shariah_asset_binance_mappings WHERE base_asset = ANY($1::text[])", [bases]);
+  const known = new Map(mapped.rows.map((r) => [r.base_asset, String(r.asset_id)]));
+  const missing = bases.filter((b) => !known.has(b));
+  const listed = missing.length === 0 ? new Set<string>() : new Set((await db.query<{ base_asset: string }>(
+    `SELECT base_asset FROM shariah_venue_listings
+      WHERE venue = $1 AND quote_asset = $2 AND status = 'TRADING' AND base_asset = ANY($3::text[])`,
+    [CATALOG_VENUE, CATALOG_QUOTE, missing])).rows.map((r) => r.base_asset));
+  const unknown = missing.filter((b) => !listed.has(b));
+  if (unknown.length > 0) {
+    throw new ResearchBatchError(
+      `Not in the Binance Spot USDT list: ${unknown.join(", ")}. Select Refresh available assets and try again.`,
+      400, { unknown });
+  }
+
+  // Already out for research in an open batch, and not yet approved? Matched
+  // by the Binance asset id, never the ticker: a Coinbase SOL-USD batch is not
+  // the Binance SOL asset being out (OWNER17 SH-01). A base not yet in the
+  // registry has no asset id and cannot be out.
+  const out = await db.query<{ base_asset: string; batch_id: string; created_by_user: string }>(
+    `SELECT ba.base_asset, ba.batch_id, b.created_by_user FROM shariah_research_batch_assets ba
+       JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
+      WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND ba.asset_id = ANY($1::bigint[])
+      ORDER BY ba.base_asset, ba.batch_id`, [[...known.values()]]);
+  assertNotAlreadyOut(out.rows, input.includeAlreadyOut, input.viewer);
+
+  // Selecting an asset for research is what brings it into the registry —
+  // through the same function a sync uses, so it arrives UNSCREENED (REVIEW).
+  const addedToRegistry: string[] = [];
+  for (const base of missing) {
+    const result = await upsertMapping(db, base);
+    if (result.created) addedToRegistry.push(base);
+  }
+
+  const states = await db.query<StateRow>(
+    `SELECT m.asset_id, m.base_asset, a.project_name, m.binance_available,
+            r.classification, r.lifecycle, r.policy_version, r.updated_at
+       FROM shariah_asset_binance_mappings m
+       JOIN shariah_assets a ON a.asset_id = m.asset_id
+       LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
+      WHERE m.base_asset = ANY($1::text[])`, [bases]);
+  const sources = orderForBatch(states.rows.map(toSource));
+  if (sources.length !== bases.length) throw new Error("registry rows do not match the selection");
+  const totals = await db.query<StateRow>(
+    `SELECT m.asset_id, m.base_asset, NULL AS project_name, m.binance_available,
+            r.classification, r.lifecycle, r.policy_version, r.updated_at
+       FROM shariah_asset_binance_mappings m LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
+      WHERE m.binance_available`);
+  const needsReviewTotal = totals.rows.map(toSource).filter(needsReview).length;
+  return { now, sources, addedToRegistry, needsReviewTotal, venue: { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label } };
+}
+
+/**
+ * Refuses an export of assets already out, unless the operator includes them.
+ * Review F6: a batch is visible only to its creator and administrators, so
+ * another account's batch is named only as "another account's batch".
+ */
+function assertNotAlreadyOut(rows: ReadonlyArray<{ base_asset: string; batch_id: string; created_by_user: string }>,
+  includeAlreadyOut: boolean, viewer: BatchViewer): void {
+  if (rows.length === 0 || includeAlreadyOut) return;
+  const visible = (r: { created_by_user: string }) => viewer.isAdmin || r.created_by_user === viewer.userId;
+  const named = [...new Set(rows.filter(visible).map((r) => r.batch_id))];
+  const where = [...named, ...(rows.some((r) => !visible(r)) ? ["another account's batch"] : [])].join(", ");
+  throw new ResearchBatchError(
+    `${rows.length} of these ${rows.length === 1 ? "is" : "are"} already out for research in ${where} (not returned yet). Leave them out, or include them anyway.`,
+    409, { alreadyOut: rows.map((r) => ({ baseAsset: r.base_asset, batchId: visible(r) ? r.batch_id : null })) });
+}
+
+interface ListingStateRow extends StateRow { quote_asset: string; symbol: string; instrument_id: string; venue: string }
+
+/**
+ * OWNER17 SH-01: exact listings on one registry spot venue. Each listing
+ * resolves to ITS OWN identity (`shariah_asset_listing_mappings`), created
+ * UNSCREENED when first selected; nothing is looked up by ticker. Runs inside
+ * the creating transaction.
+ */
+async function resolveListingSelection(db: ShariahDbClient, input: CreateBatchInput, venue: SpotResearchVenue,
+  ids: string[]): Promise<ResolvedSelection & { now: Date }> {
+  // New identities are inserted below; serialize per venue so two exports of a
+  // never-seen listing cannot both try to create it (row locks cover only existing rows).
+  await db.query("SELECT pg_advisory_xact_lock(hashtext('shariah_listing_identity:' || $1))", [venue.venueId]);
+  await db.query("SELECT asset_id FROM shariah_asset_listing_mappings WHERE venue = $1 ORDER BY asset_id FOR UPDATE",
+    [venue.venueId]);
+  const now = await exportClock(db, input);
+  const listed = new Map((await db.query<{ base_asset: string; quote_asset: string; symbol: string }>(
+    "SELECT base_asset, quote_asset, symbol FROM shariah_venue_listings WHERE venue = $1 AND status = 'TRADING'",
+    [venue.id])).rows.map((r) => [`instrument:v1:${venue.venueId}:spot:${r.base_asset}:${r.quote_asset}:${r.quote_asset}:spot`, r]));
+  const mapped = new Map((await db.query<{ instrument_id: string; asset_id: string; available: boolean }>(
+    "SELECT instrument_id, asset_id, available FROM shariah_asset_listing_mappings WHERE instrument_id = ANY($1::text[])",
+    [ids])).rows.map((r) => [r.instrument_id, r]));
+  // A listing must be listed now (a researched one the venue dropped is not exported again until it returns).
+  const unknown = ids.filter((id) => !listed.has(id) || mapped.get(id)?.available === false);
+  if (unknown.length > 0) {
+    const pairs = unknown.map((id) => id.split(":").slice(4, 6).join("/"));
+    throw new ResearchBatchError(
+      `Not in the ${venue.label} list: ${pairs.join(", ")}. Select Refresh available assets and try again.`,
+      400, { unknown: pairs });
+  }
+  const out = await db.query<{ base_asset: string; batch_id: string; created_by_user: string }>(
+    `SELECT ba.base_asset || '/' || l.quote_asset AS base_asset, ba.batch_id, b.created_by_user FROM shariah_research_batch_assets ba
+       JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
+       JOIN shariah_asset_listing_mappings l ON l.asset_id = ba.asset_id
+      WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND l.instrument_id = ANY($1::text[])
+      ORDER BY 1, ba.batch_id`, [ids]);
+  assertNotAlreadyOut(out.rows, input.includeAlreadyOut, input.viewer);
+
+  const addedToRegistry: string[] = [];
+  for (const id of ids) {
+    if (mapped.has(id)) continue;
+    const l = listed.get(id)!;
+    const result = await upsertListingMapping(db, { venueId: venue.venueId, baseAsset: l.base_asset,
+      quoteAsset: l.quote_asset, symbol: l.symbol, instrumentId: id });
+    if (result.created) addedToRegistry.push(`${l.base_asset}/${l.quote_asset}`);
+  }
+
+  const states = await db.query<ListingStateRow>(
+    `SELECT l.asset_id, l.base_asset, a.project_name, l.available AS binance_available,
+            r.classification, r.lifecycle, r.policy_version, r.updated_at,
+            l.quote_asset, l.symbol, l.instrument_id, l.venue
+       FROM shariah_asset_listing_mappings l
+       JOIN shariah_assets a ON a.asset_id = l.asset_id
+       LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
+      WHERE l.instrument_id = ANY($1::text[])`, [ids]);
+  const sources = orderForBatch(states.rows.map((row): BatchFileAsset => ({
+    ...toSource(row), priorPublication: null, priorEvidence: [],
+    venueListing: { venueId: row.venue, quoteAsset: row.quote_asset, symbol: row.symbol, instrumentId: row.instrument_id },
+  })));
+  if (sources.length !== ids.length) throw new Error("registry rows do not match the selection");
+  const totals = await db.query<StateRow>(
+    `SELECT l.asset_id, l.base_asset, NULL AS project_name, l.available AS binance_available,
+            r.classification, r.lifecycle, r.policy_version, r.updated_at
+       FROM shariah_asset_listing_mappings l LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
+      WHERE l.venue = $1 AND l.available`, [venue.venueId]);
+  const needsReviewTotal = totals.rows.map(toSource).filter(needsReview).length;
+  return { now, sources, addedToRegistry, needsReviewTotal, venue: { id: venue.id, label: venue.label } };
+}
+
 /** `db` must be a dedicated connection: this runs one transaction. */
 export async function createResearchBatch(db: ShariahDbClient, input: CreateBatchInput): Promise<CreatedBatch> {
-  const bases = [...input.baseAssets];
+  const listingVenue = input.listingVenue ?? null;
+  const keys = listingVenue ? [...(input.instrumentIds ?? [])] : [...input.baseAssets];
   let researchFields: string[];
   try {
     researchFields = parseResearchFieldSelection(input.researchFields ?? []);
@@ -258,81 +531,26 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
     throw new ResearchBatchError((error as Error).message, 400);
   }
   // The split is checked before anything is written or locked.
-  const allocation = allocateFiles(bases.length, input.split);
+  const allocation = allocateFiles(keys.length, input.split);
   if (!allocation.ok) throw new ResearchBatchError(allocation.error, 400);
 
   await db.query("BEGIN");
   try {
-    // Same lock order as the sync and the import (mapping identities, by id).
-    await db.query("SELECT m.asset_id FROM shariah_asset_binance_mappings m ORDER BY m.asset_id FOR UPDATE");
-    // The export time is read from the database clock AFTER the lock, so every
-    // relisting or publication ordered after this export (reactivated_at and
-    // published_at are clock_timestamp() under the same row locks) is later
-    // than it. Truncated to the millisecond JS compares at; see changedSinceExport.
-    const now = input.now ?? (await db.query<{ at: Date }>(
-      "SELECT date_trunc('milliseconds', clock_timestamp()) AS at")).rows[0]!.at;
-    const mapped = await db.query<{ base_asset: string; asset_id: string }>(
-      "SELECT base_asset, asset_id FROM shariah_asset_binance_mappings WHERE base_asset = ANY($1::text[])", [bases]);
-    const known = new Map(mapped.rows.map((r) => [r.base_asset, String(r.asset_id)]));
-    const missing = bases.filter((b) => !known.has(b));
-    const listed = missing.length === 0 ? new Set<string>() : new Set((await db.query<{ base_asset: string }>(
-      `SELECT base_asset FROM shariah_venue_listings
-        WHERE venue = $1 AND quote_asset = $2 AND status = 'TRADING' AND base_asset = ANY($3::text[])`,
-      [CATALOG_VENUE, CATALOG_QUOTE, missing])).rows.map((r) => r.base_asset));
-    const unknown = missing.filter((b) => !listed.has(b));
-    if (unknown.length > 0) {
-      throw new ResearchBatchError(
-        `Not in the Binance Spot USDT list: ${unknown.join(", ")}. Select Refresh available assets and try again.`,
-        400, { unknown });
-    }
-
-    // Already out for research in an open batch, and not yet approved?
-    const out = await db.query<{ base_asset: string; batch_id: string }>(
-      `SELECT ba.base_asset, ba.batch_id FROM shariah_research_batch_assets ba
-         JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
-        WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND ba.base_asset = ANY($1::text[])
-        ORDER BY ba.base_asset, ba.batch_id`, [bases]);
-    if (out.rows.length > 0 && !input.includeAlreadyOut) {
-      const batches = [...new Set(out.rows.map((r) => r.batch_id))];
-      throw new ResearchBatchError(
-        `${out.rows.length} of these ${out.rows.length === 1 ? "is" : "are"} already out for research in ${batches.join(", ")} (not returned yet). Leave them out, or include them anyway.`,
-        409, { alreadyOut: out.rows.map((r) => ({ baseAsset: r.base_asset, batchId: r.batch_id })) });
-    }
-
-    // Selecting an asset for research is what brings it into the registry —
-    // through the same function a sync uses, so it arrives UNSCREENED (REVIEW).
-    const addedToRegistry: string[] = [];
-    for (const base of missing) {
-      const result = await upsertMapping(db, base);
-      if (result.created) addedToRegistry.push(base);
-    }
-
-    const states = await db.query<StateRow>(
-      `SELECT m.asset_id, m.base_asset, a.project_name, m.binance_available,
-              r.classification, r.lifecycle, r.policy_version, r.updated_at
-         FROM shariah_asset_binance_mappings m
-         JOIN shariah_assets a ON a.asset_id = m.asset_id
-         LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
-        WHERE m.base_asset = ANY($1::text[])`, [bases]);
-    const sources = orderForBatch(states.rows.map(toSource));
-    if (sources.length !== bases.length) throw new Error("registry rows do not match the selection");
-    const totals = await db.query<StateRow>(
-      `SELECT m.asset_id, m.base_asset, NULL AS project_name, m.binance_available,
-              r.classification, r.lifecycle, r.policy_version, r.updated_at
-         FROM shariah_asset_binance_mappings m LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
-        WHERE m.binance_available`);
-    const needsReviewTotal = totals.rows.map(toSource).filter(needsReview).length;
+    const resolved = listingVenue
+      ? await resolveListingSelection(db, input, listingVenue, keys)
+      : await resolveBinanceSelection(db, input, keys);
+    const { now, sources, addedToRegistry, needsReviewTotal, venue } = resolved;
 
     const context = await input.loadContext(sources.map((s) => s.assetId));
     const batchId = await nextBatchId(db, now);
     const generatedAt = now.toISOString();
-    const chunks = splitBySizes(sources, allocation.sizes);
+    const chunks = splitBySizes(sources as BatchFileAsset[], allocation.sizes);
 
     await db.query(
       `INSERT INTO shariah_research_batches
          (batch_id, created_by_user, created_by, created_at, venue, policy_version, asset_count, file_count, research_fields)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [batchId, input.viewer.userId, input.createdBy, generatedAt, RESEARCH_VENUE.id, TS_SHARIAH_V1,
+      [batchId, input.viewer.userId, input.createdBy, generatedAt, venue.id, TS_SHARIAH_V1,
         sources.length, chunks.length, researchFields]);
     const files: CreatedBatch["files"] = [];
     for (let i = 0; i < chunks.length; i += 1) {
@@ -344,6 +562,7 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
       }));
       const text = serializeFile(buildBatchFile({
         batchId, fileNo, fileCount: chunks.length, generatedAt, needsReviewTotal, assets, researchFields,
+        ...(listingVenue ? { venue } : {}),
       }));
       const hash = sha256(text);
       await db.query(
@@ -450,7 +669,7 @@ export async function getBatchDetail(db: ShariahDbClient, batchId: string, viewe
     createdAt: iso(batch.created_at),
     createdBy: viewer.isAdmin ? batch.created_by : "You",
     status: batch.status,
-    venue: RESEARCH_VENUE,
+    venue: batchVenueOf(batch.venue),
     policyVersion: batch.policy_version,
     assetCount: Number(batch.asset_count),
     fileCount: Number(batch.file_count),
@@ -485,12 +704,15 @@ export async function getBatchFileText(
 
 // ── the ZIP: every file plus the three documents ───────────────────────────
 
-export function readMeFirst(batchId: string, files: ReadonlyArray<{ name: string; assetCount: number; sha256: string }>): string {
+export function readMeFirst(batchId: string, files: ReadonlyArray<{ name: string; assetCount: number; sha256: string }>,
+  venue?: BatchVenue): string {
+  const what = venue && venue.id !== RESEARCH_VENUE.id
+    ? `exact ${venue.label} listings (each pair is its own asset)` : "Binance Spot USDT base assets";
   return [
     `Trading Scene — Shariah research batch ${batchId}`,
     "",
     "WHAT THIS IS",
-    `${files.length} research file(s) listing ${files.reduce((a, f) => a + f.assetCount, 0)} Binance Spot USDT base assets to research under screening policy ${TS_SHARIAH_V1}.`,
+    `${files.length} research file(s) listing ${files.reduce((a, f) => a + f.assetCount, 0)} ${what} to research under screening policy ${TS_SHARIAH_V1}.`,
     "Trading Scene does not issue religious rulings. Nothing in these files is a classification.",
     "",
     "WHAT TO DO",
@@ -571,7 +793,7 @@ export async function buildBatchZip(db: ShariahDbClient, batchId: string, viewer
     name: fileNameOf(batchId, Number(r.file_no)), text: r.pack_text, sha256: r.pack_sha256, assetCount: Number(r.asset_count),
   }));
   const zip = buildZip([
-    { name: "READ_ME_FIRST.txt", data: readMeFirst(batchId, files) },
+    { name: "READ_ME_FIRST.txt", data: readMeFirst(batchId, files, batchVenueOf(batch.venue)) },
     { name: "AI_RESEARCH_INSTRUCTIONS.md", data: aiResearchInstructions(batchId) },
     { name: "RETURN_TEMPLATE.json", data: returnTemplate(batchId, fieldsOf(batch)) },
     ...files.map((f) => ({ name: f.name, data: f.text })),
@@ -709,7 +931,7 @@ function changedSinceExport(
     if (!asset) continue; // reported by validateAgainstRegistry
     if (after(asset.reactivatedAt) || (asset.lifecycle === "STALE" && after(asset.staleSince))) {
       issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
-        message: `${r.baseAsset} was relisted on Binance after this file was exported, so it may now be a different project. Export it again in a new batch.` });
+        message: `${r.baseAsset} was relisted on ${asset.listingVenue ? venueName(asset.listingVenue) : "Binance"} after this file was exported, so it may now be a different project. Export it again in a new batch.` });
     } else if (after(asset.lastPublishedAt)) {
       issues.push({ assetId: r.assetId, baseAsset: r.baseAsset,
         message: `A newer decision for ${r.baseAsset} was published on ${plainTime(asset.lastPublishedAt!)}, after this file was exported. ` +
@@ -1313,12 +1535,16 @@ export async function closeBatch(db: ShariahDbClient, batchId: string, viewer: B
 
 // ── the selection list ─────────────────────────────────────────────────────
 
-/** Every (open-batch) assignment the viewer may see, by base asset. */
+/**
+ * Every (open-batch) assignment the viewer may see, by registry asset id —
+ * never by ticker (OWNER17 SH-01): a Coinbase SOL-USD batch is not the
+ * Binance SOL asset being out.
+ */
 export async function openAssignments(db: ShariahDbClient, viewer: BatchViewer):
   Promise<Map<string, { batchId: string; fileNo: number; state: string }>> {
   const where = viewer.isAdmin ? "" : "AND b.created_by_user = $1";
   const { rows } = await db.query<{ base_asset: string; batch_id: string; file_no: number; state: string }>(
-    `SELECT ba.base_asset, ba.batch_id, ba.file_no, ba.state
+    `SELECT ba.asset_id::text AS base_asset, ba.batch_id, ba.file_no, ba.state
        FROM shariah_research_batch_assets ba JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
       WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') ${where}
       ORDER BY b.created_at DESC`, viewer.isAdmin ? [] : [viewer.userId]);

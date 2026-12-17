@@ -126,6 +126,73 @@ test("a Binance BTC verdict is never inherited by another venue, quote or market
   }
 });
 
+test("OWNER17 SH-01: an exact listing's decision answers only for that listing — whole id, routed venue and venue symbol", async () => {
+  const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
+  const asked: string[] = [];
+  // LABELLED FIXTURE registry: Coinbase SOL-USDT is ELIGIBLE; nothing else is known, Binance included.
+  const registry: ShariahGateDeps = {
+    readMode: async () => "enforce",
+    lookupBaseAsset: async () => null,
+    lookupListing: async (id) => {
+      asked.push(id);
+      return id === SOL_CB ? { assetId: "900", baseAsset: "SOL", symbol: "SOL-USDT", effectiveStatus: "ELIGIBLE", currentPublicationId: "77" } : null;
+    },
+  };
+  const buy = (symbol: string, canonicalInstrumentId?: string, venue?: string) =>
+    evaluateShariahGate(canonicalInstrumentId === undefined ? { symbol, side: "BUY" }
+      : { symbol, canonicalInstrumentId, venue: venue!, side: "BUY" }, registry);
+  const ok = await buy("SOL-USDT", SOL_CB, "coinbase");
+  assert.equal(ok.allowed, true);
+  assert.deepEqual([ok.context.assetId, ok.context.baseAsset, ok.context.publicationId], ["900", "SOL", "77"]);
+  assert.equal((await buy("SOLUSDT", SOL_CB, "coinbase")).allowed, true, "separators are spelling, not identity");
+  assert.equal((await buy(SOL_CB)).allowed, true, "a bare canonical id names its venue itself");
+  for (const [symbol, id, venue] of [
+    ["SOL/USDT", "instrument:v1:KRAKEN:spot:SOL:USDT:USDT:spot", "kraken"],
+    ["SOL-USDC", "instrument:v1:COINBASE:spot:SOL:USDC:USDC:spot", "coinbase"],
+    ["SOL-USDT", SOL_CB, "kraken"],
+    ["ADA-USDT", SOL_CB, "coinbase"],
+    ["SOLUSDT", "instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot", "binance"],
+    ["SOL-USDT", "instrument:v1:COINBASE:perpetual:SOL:USDT:USDT:perpetual", "coinbase"],
+  ] as const) {
+    const refused = await buy(symbol, id, venue);
+    assert.equal(refused.allowed, false, `${id} via ${venue}/${symbol} inherited Coinbase SOL-USDT`);
+    assert.equal(refused.context.assetId, null);
+    assert.equal(refused.context.effectiveStatus, "REVIEW");
+    assert.equal((await evaluateShariahGate({ symbol, canonicalInstrumentId: id, venue, side: "SELL" }, registry)).allowed, true);
+  }
+  assert.equal((await buy("SOLUSDT")).allowed, false, "Binance SOLUSDT never reads a listing decision");
+  assert.ok(!asked.includes("instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot"), "Binance ids never reach the listing lookup");
+  // A registry double without a listing reader knows no listings: fail closed, no database read.
+  const binanceOnly = await evaluateShariahGate({ symbol: "SOL-USDT", canonicalInstrumentId: SOL_CB, venue: "coinbase", side: "BUY" },
+    deps("enforce", "ELIGIBLE"));
+  assert.equal(binanceOnly.allowed, false);
+});
+
+test("OWNER17 SH-01 review F1: a published ELIGIBLE on a quote TS_SHARIAH_V1 does not name (USD, USDC) never clears a BUY", async () => {
+  // LABELLED FIXTURE: the lookup claims ELIGIBLE for every listing, as a published decision would.
+  const registry = (mode: "enforce" | "off"): ShariahGateDeps => ({
+    readMode: async () => mode,
+    lookupBaseAsset: async () => null,
+    lookupListing: async (id) => ({ assetId: "901", baseAsset: "SOL", symbol: `SOL-${id.split(":")[5]}`,
+      effectiveStatus: "ELIGIBLE", currentPublicationId: "78" }),
+  });
+  for (const quote of ["USD", "USDC"]) {
+    const id = `instrument:v1:COINBASE:spot:SOL:${quote}:${quote}:spot`;
+    const buy = await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY" }, registry("enforce"));
+    assert.equal(buy.allowed, false, `${quote} cleared a BUY`);
+    assert.equal(buy.context.effectiveStatus, "REVIEW");
+    assert.deepEqual([buy.context.assetId, buy.context.publicationId], ["901", "78"], "provenance is kept");
+    assert.match(buy.reason ?? "", new RegExp(`does not yet cover ${quote}-quoted pairs, so buying is refused while Shariah Mode is on\\. Selling is never blocked`));
+    assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "SELL" },
+      registry("enforce"))).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY" },
+      registry("off"))).allowed, true);
+  }
+  const usdt = await evaluateShariahGate({ symbol: "SOL-USDT", canonicalInstrumentId: "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot",
+    venue: "coinbase", side: "BUY" }, registry("enforce"));
+  assert.equal(usdt.allowed, true);
+});
+
 // ── 15-16: exits are never blocked, and nothing ever liquidates ────────────
 
 test("SELL succeeds in every status, in every mode", async () => {

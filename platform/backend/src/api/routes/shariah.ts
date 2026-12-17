@@ -61,6 +61,9 @@ import { refuseOlderThanRejections, researchSelectedSymbols } from "../../sharia
 import { isAdmin } from "../../security/requestUser";
 import { pool, query } from "../../db/pool";
 import { shariahResearchRoutes } from "./shariahResearch";
+import type { SpotResearchVenue } from "../../shariah/catalog";
+import type { CanonicalInstrument } from "../../market/model";
+import { providerRegistry } from "../../market/providers";
 import type { PoolClient } from "pg";
 
 /**
@@ -130,6 +133,12 @@ export async function shariahRoutes(
     operatorAccount?: OperatorLookup;
     /** Binance SPOT metadata, injectable so the sync is provable without a network call. */
     exchangeSymbols?: () => Promise<readonly BinanceSpotSymbolMeta[]>;
+    /**
+     * OWNER17 SH-01: one registry spot venue's catalogue (Coinbase, Kraken, …),
+     * injectable so a venue refresh is provable without a network call.
+     * Production reads the market-data registry's shared catalogue.
+     */
+    venueInstruments?: (venue: SpotResearchVenue) => Promise<readonly CanonicalInstrument[]>;
     /**
      * The registry reads the review-pack route makes, injectable so its
      * selection rules (explicit ids, unknown ids refused, deterministic
@@ -342,6 +351,9 @@ export async function shariahRoutes(
     getReviewPolicy: packReads.getReviewPolicy,
     trackedSymbols: async () => (await symbolRepo.listSymbols()).map((s) => s.symbol),
     loadContext: packReads.loadReviewPackContext,
+    readVenueInstruments: dependencies.venueInstruments
+      ?? ((venue) => providerRegistry.catalog(venue.providerId)),
+    listListingAssets: shariah.listListingAssets,
   });
 
   /** One asset with the facts a reviewer needs: evidence, and the full immutable decision history. */
