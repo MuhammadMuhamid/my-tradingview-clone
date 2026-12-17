@@ -17,7 +17,7 @@ import { Worker } from "node:worker_threads";
 import type { BrokerOptions } from "../engine/broker";
 import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
-import type { PineError, PineMeta } from "./interpreter";
+import type { PineError, PineMeta, SecurityFeed } from "./interpreter";
 import type { PineCompileWorkerRequest, PineWorkerRequest, PineWorkerResponse } from "./runner.worker";
 
 /** Simultaneous Pine runs. Two keeps a spare core for the API itself. */
@@ -55,6 +55,8 @@ export interface PineRunRequest {
   timeBudgetMs: number;
   /** Extra feeds for cross-timeframe `request.security`, keyed by timeframe. */
   htf?: Record<string, Bars>;
+  /** PINEXS-01: other symbols' feeds for `request.security`, keyed by `securityFeedKey`. */
+  symbolFeeds?: Record<string, SecurityFeed>;
   /** The symbol's price tick, for `syminfo.mintick` / `format.mintick` (RunOptions.tickSize). */
   tickSize?: number;
   /** The exchange's IANA timezone (RunOptions.timezone); UTC when absent. */

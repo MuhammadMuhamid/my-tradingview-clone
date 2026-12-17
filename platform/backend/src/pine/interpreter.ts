@@ -162,6 +162,21 @@ export interface PineShapeMark {
   size?: string;
 }
 
+/** One `request.security(symbol, timeframe, …)` that names a symbol. */
+export interface SecuritySymbolRequest { symbol: string; timeframe: string; line?: number }
+
+/** A feed of another symbol for `request.security`, with that symbol's own tick and exchange timezone. */
+export type SecurityFeed = Bars & { tickSize?: number; timezone?: string };
+
+/**
+ * PINEXS-01: the key a caller loads another symbol's feed under. The symbol is
+ * compared case-insensitively; the timeframe exactly as the script spells it
+ * (the empty string is the chart's timeframe).
+ */
+export function securityFeedKey(symbol: string, timeframe: string): string {
+  return `${symbol.trim().toUpperCase()}|${timeframe.trim()}`;
+}
+
 export interface PineMeta {
   kind: "indicator" | "strategy";
   title: string;
@@ -179,6 +194,14 @@ export interface PineMeta {
    * deterministic and never fetches data.
    */
   securityTimeframes: string[];
+  /**
+   * PINEXS-01: every `request.security` that names a symbol, as the script
+   * spells it (trimmed) with the timeframe it asks for. The caller resolves
+   * each to an exact platform market — the chart's own instrument needs no
+   * extra feed — and loads the others as `RunOptions.symbolFeeds`, keyed by
+   * `securityFeedKey(symbol, timeframe)`.
+   */
+  securitySymbols?: SecuritySymbolRequest[];
   /**
    * strategy() properties the script declares (initial_capital,
    * default_qty_type, commission_*, pyramiding, …), as TradingView's
@@ -382,6 +405,14 @@ export interface RunOptions {
    */
   htf?: Record<string, Bars>;
   /**
+   * PINEXS-01: other symbols' feeds for `request.security`, keyed by
+   * `securityFeedKey(symbol as the script spells it, timeframe)`. Load the
+   * ones `meta.securitySymbols` names that are not the chart's own instrument.
+   * A request for another symbol that is absent errors, by name: the engine
+   * never answers another instrument's request with the chart's bars.
+   */
+  symbolFeeds?: Record<string, SecurityFeed>;
+  /**
    * The chart symbol's minimum price increment (exchange PRICE_FILTER tick or
    * the canonical instrument's `precision.priceTick`). `syminfo.mintick` and
    * `str.tostring(x, format.mintick)` use it. A strategy's broker tick, from
@@ -464,6 +495,16 @@ export class PineInterpreter {
   private source: string;
   /** Higher-timeframe feeds supplied by the caller, keyed by timeframe string. */
   private htf: Record<string, Bars> = {};
+  /** RunOptions.symbolFeeds: other symbols, keyed by `securityFeedKey`. */
+  private symbolFeeds: Record<string, SecurityFeed> = {};
+  /**
+   * The chart's own symbol. A capture pass over another symbol's bars keeps
+   * the chart's here, so "is this request another symbol?" has one answer in
+   * every pass.
+   */
+  private chartSymbol = "";
+  /** The chart's own resolution, kept by capture passes too (see `chartSymbol`). */
+  private chartInterval = "";
   /**
    * `request.security` results for a higher timeframe, keyed by its stable AST
    * call id, active user-function call chain and resolved timeframe, then
@@ -482,6 +523,7 @@ export class PineInterpreter {
   private declaring = false;
   /** Timeframes seen during declaration. */
   private needTf = new Set<string>();
+  private needSym = new Map<string, SecuritySymbolRequest>();
   private broker: Broker | undefined;
   /** Pine order emulator for a strategy run (see ./strategy.ts). */
   private strat: PineStrategy | undefined;
@@ -668,6 +710,7 @@ export class PineInterpreter {
     this.execBar();
     this.declaring = false;
     this.meta.securityTimeframes = [...this.needTf];
+    this.meta.securitySymbols = [...this.needSym.values()];
     return this.meta;
   }
 
@@ -717,6 +760,9 @@ export class PineInterpreter {
     if (opts.timezone) this.exchangeTz = opts.timezone;
     this.params = opts.params ?? {};
     this.htf = opts.htf ?? {};
+    this.symbolFeeds = opts.symbolFeeds ?? {};
+    this.chartSymbol = this.bars.symbol;
+    this.chartInterval = this.bars.interval;
     const { startIdx, endIdx } = opts;
 
     const equityCurve: EquityPoint[] = [];
@@ -730,7 +776,7 @@ export class PineInterpreter {
     this.loopBudget = LIMITS.loopIterations;
 
     // Higher-timeframe values must exist before the first chart bar reads one.
-    if (Object.keys(this.htf).length > 0) this.captureHtf();
+    if (Object.keys(this.htf).length > 0 || Object.keys(this.symbolFeeds).length > 0) this.captureHtf();
 
     for (let i = 0; i <= endIdx && i < this.bars.length; i++) {
       // Cheap enough to check every bar; loops check it internally too.
@@ -1165,13 +1211,26 @@ export class PineInterpreter {
    * the user actually asked for.
    */
   private captureHtf(): void {
-    for (const [tf, bars] of Object.entries(this.htf)) {
+    /*
+     * PINEXS-01: another symbol's feed is captured the same way, over ITS
+     * bars, under its feed key (which holds a "|" and so never equals a
+     * timeframe). The expression is evaluated in that symbol's context —
+     * `close` is its close, `syminfo.mintick` its tick — as TradingView does.
+     */
+    const passes: [string, SecurityFeed][] = [
+      ...Object.entries(this.htf),
+      ...Object.entries(this.symbolFeeds),
+    ];
+    for (const [tf, bars] of passes) {
       if (!bars || bars.length === 0) continue;
+      const other = tf.includes("|");
       const sub = new PineInterpreter(this.source);
       sub.bars = bars;
       sub.params = this.params;
-      sub.tickSize = this.tickSize;
-      sub.exchangeTz = this.exchangeTz;
+      sub.tickSize = other ? (bars.tickSize !== undefined && bars.tickSize > 0 ? bars.tickSize : NaN) : this.tickSize;
+      sub.exchangeTz = other ? bars.timezone ?? this.exchangeTz : this.exchangeTz;
+      sub.chartSymbol = this.chartSymbol;
+      sub.chartInterval = this.chartInterval;
       sub.captureTf = tf;
       sub.captureInto = new Map();
       sub.historyHints = this.historyHints;
@@ -2599,22 +2658,14 @@ export class PineInterpreter {
           ["symbol", "timeframe", "expression", "gaps", "lookahead"]
         );
         /*
-         * X-20: the symbol is not ignored. Every feed this engine is handed is
-         * the chart's own instrument, so a request for ANOTHER symbol used to
-         * be evaluated on the chart's bars and returned plausible, wrong
-         * numbers. Until other symbols can be loaded, it is a script error.
-         * The declaration pass has no symbol to compare against (and must
-         * still compile the script), so it is checked when bars are real.
+         * X-20 / PINEXS-01: the symbol is never ignored. A request for ANOTHER
+         * instrument reads that instrument's own bars, which the caller loads
+         * (`RunOptions.symbolFeeds`) after resolving the symbol to an exact
+         * platform market. It is never answered from the chart's bars: that
+         * would be plausible, wrong numbers. Without its feed it is a script
+         * error, by name.
          */
-        if (!this.declaring && this.bars.symbol !== "") {
-          const asked = S(sym, "").trim();
-          if (!sameSymbol(asked, this.bars.symbol)) {
-            throw new PineRuntimeError(
-              `This script asks for data from another symbol (${asked}), which is not supported yet.`,
-              line
-            );
-          }
-        }
+        const asked = sym === undefined ? "" : S(sym, "").trim();
         const want = S(tf, "").trim();
         const own = this.bars.interval;
         /*
@@ -2651,6 +2702,58 @@ export class PineInterpreter {
             }
           }
         }
+        const fn = `request.${path.slice(8)}`;
+        const one = (x: PineValue): PineValue => {
+          if (path === "request.security") return x;
+          const wrapOne = (y: PineValue): PineValue => new PineArray("float", [y]);
+          return Array.isArray(x) ? x.map(wrapOne) : wrapOne(x);
+        };
+        /*
+         * Another symbol at the chart's own timeframe is keyed "" however it is
+         * spelled: the declaration pass runs on a synthetic 1m bar, so
+         * `timeframe.period` there reads "1m" while the chart may be on 1h.
+         */
+        const chartItv = this.chartInterval || own;
+        let chartWant: string | null = null;
+        try { chartWant = pineTfToInterval(want, chartItv); } catch { chartWant = null; }
+        const symTf = want === "" || want === chartItv || want.toLowerCase() === "chart" || chartWant === chartItv
+          ? "" : want;
+        if (this.declaring && asked !== "") {
+          // The caller decides which of these is the chart's own instrument.
+          this.needSym.set(securityFeedKey(asked, symTf), { symbol: asked, timeframe: symTf, line });
+        }
+        if (!this.declaring && asked !== "" && this.chartSymbol !== "" && !sameSymbol(asked, this.chartSymbol)) {
+          const key = securityFeedKey(asked, symTf);
+          // This pass runs over that symbol's bars: record what the expression gives on each.
+          if (this.captureTf === key) {
+            const v = expr ? this.evalExpr(expr) : NaN;
+            if (this.captureInto) {
+              const sk = this.securityKey(e, key);
+              let arr = this.captureInto.get(sk);
+              if (!arr) { arr = []; this.captureInto.set(sk, arr); }
+              arr[this.i] = v;
+            }
+            return one(v);
+          }
+          // Another pass (another feed) is not collecting this request.
+          if (this.captureTf !== null) return one(NaN);
+          const feed = this.symbolFeeds[key];
+          if (!feed) {
+            let lower = false;
+            try { lower = wantItv !== null && resolutionMs(wantItv as Resolution) < resolutionMs(own); } catch { lower = false; }
+            throw new PineRuntimeError(
+              lower
+                ? `${fn}(${asked}, '${want}') asks for a lower timeframe than the chart's '${own}'. This engine reads ` +
+                  "other symbols only at the chart's timeframe or higher"
+                : `${fn} asks for ${asked}${want === "" ? "" : ` on '${want}'`}, another instrument than the chart's ` +
+                  `(${this.chartSymbol}), and its bars were not loaded for this run, so the script cannot run here`,
+              line
+            );
+          }
+          // Loaded, but the expression never ran on its bars (inside a branch never taken there): na.
+          const series = this.htfValues.get(this.securityKey(e, key));
+          return one(series ? this.alignHtf(series, feed) : NaN);
+        }
         /**
          * During a capture pass this instance IS the requested timeframe, even
          * though the two are spelled differently: Pine says "60", the platform
@@ -2673,7 +2776,6 @@ export class PineInterpreter {
           }
           const series = this.htfValues.get(this.securityKey(e, want));
           if (!series) {
-            const fn = `request.${path.slice(8)}`;
             let lower = false;
             try { lower = wantItv !== null && resolutionMs(wantItv as Resolution) < resolutionMs(own); } catch { lower = false; }
             if (lower || path === "request.security_lower_tf") {

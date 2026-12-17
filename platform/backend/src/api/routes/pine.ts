@@ -35,7 +35,8 @@ import type { CanonicalInstrument } from "../../market/model";
 import { providerRegistry } from "../../market/providers";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
-import type { PineMeta } from "../../pine/interpreter";
+import type { PineError, PineMeta, SecurityFeed } from "../../pine/interpreter";
+import { loadSecurityFeeds, SecuritySymbolError } from "../../pine/securitySymbols";
 import {
   canonicalCandleSource, providerResolutionPlan, readCanonicalBars, resolveCanonical,
   type ProviderResolutionPlan, type ResolvedCanonical,
@@ -418,6 +419,27 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
         if (rows.length > 0) htf[raw] = toBars(rows);
       }
 
+      // PINEXS-01: other symbols, Binance pairs from this same store, other venues through the catalog.
+      let symbolFeeds: Record<string, SecurityFeed>;
+      try {
+        symbolFeeds = await loadSecurityFeeds(registry, compiled.meta.securitySymbols, {
+          chartSymbol: bars.symbol, chartVenue: "BINANCE", chartInterval: interval, fromMs: warmupFrom, startMs, endMs,
+          mode: compiled.meta.kind === "strategy" ? "strategy" : "indicator",
+          store: {
+            has: async (ticker) => Boolean(await symbolRepo.getSymbol(ticker)),
+            read: async (ticker, tf, fromMs, toMs) => {
+              await ensureCandles(ticker, tf, fromMs, toMs, () => {});
+              return candleRepo.getCandles(ticker, tf, { from: fromMs, to: toMs });
+            },
+          },
+          ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
+        });
+      } catch (err) {
+        const refusal = securityRefusal(compiled.meta, err);
+        if (refusal) return refusal;
+        throw err;
+      }
+
       const isStrategy = compiled.meta.kind === "strategy";
       let brokerOptions: BrokerOptions | null = null;
       // PINE-03: the symbol's tick for format.mintick / syminfo.mintick in an
@@ -452,7 +474,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       }
 
       return await executeRun(reply, compiled.meta, {
-        source, bars, startIdx, params: body.params, broker: brokerOptions, htf, tickSize, timezone: "Etc/UTC",
+        source, bars, startIdx, params: body.params, broker: brokerOptions, htf, symbolFeeds, tickSize, timezone: "Etc/UTC",
         // PINEOPT-01: what the user sent wins over the script's strategy() declaration.
         ...(isStrategy ? { strategyOverrides: pineStrategyOverrides(strategySettingsOf(body)) } : {}),
       });
@@ -470,6 +492,8 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
 async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
   source: string; bars: Bars; startIdx: number; params?: Record<string, number | string | boolean>;
   broker: BrokerOptions | null; htf: Record<string, Bars>;
+  /** PINEXS-01: other symbols' feeds for `request.security`. */
+  symbolFeeds?: Record<string, SecurityFeed>;
   /** The symbol's price tick and exchange timezone (PINE-03: format.mintick, timestamp, …). */
   tickSize?: number; timezone?: string;
   /** Strategy properties the user set; they win over the script's declaration. */
@@ -500,6 +524,7 @@ async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
       params: run.params,
       broker: run.broker,
       htf,
+      ...(run.symbolFeeds && Object.keys(run.symbolFeeds).length > 0 ? { symbolFeeds: run.symbolFeeds } : {}),
       tickSize: run.tickSize,
       timezone: run.timezone,
       ...(run.strategyOverrides ? { strategyOverrides: run.strategyOverrides } : {}),
@@ -541,6 +566,15 @@ async function executeRun(reply: FastifyReply, meta: PineMeta, run: {
     meta,
     errors: [{ line: 1, col: 1, message: outcome.message }],
   };
+}
+
+/**
+ * PINEXS-01: another symbol the script asks for that cannot be read, said as a
+ * script error at the request's line (the editor lists it like any other).
+ */
+function securityRefusal(meta: PineMeta, err: unknown): { ok: false; meta: PineMeta; errors: PineError[] } | null {
+  if (!(err instanceof SecuritySymbolError)) return null;
+  return { ok: false, meta, errors: [{ line: err.line, col: 1, message: err.message }] };
 }
 
 /** A market that cannot be read here, said as the registry says it (X-08), never as a 5xx fault. */
@@ -656,9 +690,22 @@ async function runOnCanonical(
       if (rows.length > 0) htf[raw] = { ...toBars(rows), symbol };
     }
 
+    let symbolFeeds: Record<string, SecurityFeed>;
+    try {
+      symbolFeeds = await loadSecurityFeeds(registry, compiled.meta.securitySymbols, {
+        chartSymbol: symbol, chartVenue: found.instrument.identity.venueId, chartInterval: plan.id,
+        fromMs: warmupFrom, startMs, endMs, mode: "indicator",
+        ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
+      });
+    } catch (err) {
+      const refusal = securityRefusal(compiled.meta, err);
+      if (refusal) return refusal;
+      throw err;
+    }
+
     const tick = found.instrument.precision.priceTick;
     return await executeRun(reply, compiled.meta, {
-      source, bars, startIdx, params: run.params, broker: null, htf,
+      source, bars, startIdx, params: run.params, broker: null, htf, symbolFeeds,
       tickSize: tick.state === "known" && tick.value > 0 ? tick.value : undefined,
       timezone: found.instrument.sessions.kind === "calendar" ? found.instrument.sessions.timezone : "Etc/UTC",
     });
@@ -754,14 +801,17 @@ async function runStrategyOnCanonical(
     try {
       loaded = await loadPineStrategyMarket(registry, market, {
         interval, startMs, endMs, securityTimeframes: meta.securityTimeframes, settings, commissionPct,
+        securitySymbols: meta.securitySymbols, ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
       });
     } catch (err) {
+      const refusal = securityRefusal(meta, err);
+      if (refusal) return refusal;
       if (err instanceof BacktestMarketError) return reply.code(err.statusCode).send({ code: "pine_strategy_market", error: err.message });
       return marketDataFailure(reply, err);
     }
     const { bars, startIdx, htf, broker, tickSize, spread, chartSource } = loaded;
     const result = await executeRun(reply, meta, {
-      source, bars, startIdx, params: run.params, broker, htf, tickSize, timezone: loaded.timezone,
+      source, bars, startIdx, params: run.params, broker, htf, symbolFeeds: loaded.symbolFeeds, tickSize, timezone: loaded.timezone,
       strategyOverrides: loaded.strategyOverrides,
     });
     // What this test ran on, so the tester can say it (RESBT-02).

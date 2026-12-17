@@ -193,7 +193,7 @@ test("request.security on the chart's own instrument reads a higher timeframe fr
   }
 });
 
-test("request.security for another symbol is still refused on a canonical chart", async (t) => {
+test("PINEXS-01: request.security for a symbol this server cannot find is refused in words, never substituted", async (t) => {
   forbidDatabase(t);
   const app = await server(t, fixtureDeps([]));
   for (const other of ["BINANCE:BTCUSD", "ETHUSD", "COINBASE:ETHUSD"]) {
@@ -203,7 +203,79 @@ test("request.security for another symbol is still refused on a canonical chart"
       startTime: new Date(BASE + 2000 * H).toISOString(), endTime: new Date(BASE + 2100 * H).toISOString() }));
     const body = res.json() as RunBody;
     assert.equal(body.ok, false, `${other}: ${res.body}`);
-    assert.match(body.errors[0]!.message, /another symbol/, other);
+    assert.match(body.errors[0]!.message, new RegExp(`request\\.security asks for ${other}, which is not a market this platform reads`), other);
+    assert.match(body.errors[0]!.message, /does not substitute another venue's or another type's instrument/, other);
+    assert.equal((body.errors[0] as { line?: number }).line, 3, other);
+  }
+});
+
+/** Coinbase lists BTC-USD and ETH-USD; ETH closes at 1000 + hours since BASE, BTC at 100 + hours/2. */
+function twoListingDeps(fetches: (Fetch & { symbol: string })[]): OfficialSpotDependencies {
+  const eth = { ...listing, symbol: "ETH-USD", base: "ETH" };
+  return {
+    list: async () => [listing, eth],
+    candles: async (symbol, interval, startMs, endMs) => {
+      fetches.push({ symbol, interval, startMs, endMs });
+      const step = INTERVAL_MS[interval];
+      const rows: Candle[] = [];
+      for (let t = Math.max(BASE, Math.ceil(startMs / step) * step); t <= endMs; t += step) {
+        if (symbol !== "ETH-USD") { rows.push(recorded(interval, t)); continue; }
+        // The bar's close is the close of its LAST hour, as a real fold would give.
+        const close = 1000 + (t + step - H - BASE) / H;
+        rows.push({ symbol, interval, openTime: t, closeTime: t + step - 1, open: close, high: close + 1, low: close - 1,
+          close, volume: 5 });
+      }
+      return rows;
+    },
+    tickers: async () => [],
+  };
+}
+
+test("PINEXS-01: an indicator on a Coinbase BTC chart reads Coinbase ETH-USD through the canonical reader, without lookahead", async (t) => {
+  forbidDatabase(t);
+  const fetches: (Fetch & { symbol: string })[] = [];
+  const app = await server(t, twoListingDeps(fetches));
+  const start = BASE + 2000 * H;
+  const res = await app.inject(run({
+    source: '//@version=5\nindicator("x")\nplot(request.security("ETHUSD", "", close), "same")\n'
+      + 'plot(request.security("COINBASE:ETHUSD", "240", close), "h4")\nplot(close, "c")',
+    symbol: COINBASE, timeframe: "1h", startTime: new Date(start).toISOString(), endTime: new Date(BASE + 2100 * H).toISOString() }));
+  const body = res.json() as RunBody;
+  assert.equal(body.ok, true, res.body);
+  assert.ok(fetches.some((f) => f.symbol === "ETH-USD" && f.interval === "1h"), "ETH 1h read from Coinbase");
+  const same = body.plots.find((p) => p.title === "same")!.data;
+  const h4 = body.plots.find((p) => p.title === "h4")!.data;
+  body.times.forEach((time, i) => {
+    const hour = (time * 1000 - BASE) / H;
+    // Same timeframe: the ETH bar with the same open time.
+    assert.equal(same[i], 1000 + hour, `bar ${i}`);
+    // 4h: the last 4h ETH bar CLOSED by this hour's close — the one ending at floor((hour+1)/4)*4.
+    const closedBy = Math.floor((hour + 1) / 4) * 4;
+    assert.equal(h4[i], 1000 + closedBy - 1, `bar ${i} (hour ${hour})`);
+  });
+});
+
+test("PINEXS-01: a strategy on a Coinbase BTC chart trades on Coinbase ETH-USD's close", async (t) => {
+  forbidDatabase(t);
+  const app = await server(t, twoListingDeps([]));
+  const start = BASE + 2000 * H;
+  // Enter when ETH's hour index (close − 1000) is a multiple of 10, exit 3 bars later.
+  const source = '//@version=5\nstrategy("x", process_orders_on_close=true)\n'
+    + 'e = request.security("COINBASE:ETHUSD", timeframe.period, close)\n'
+    + 'if (e - 1000) % 10 == 0\n    strategy.entry("L", strategy.long)\n'
+    + 'if (e - 1000) % 10 == 3\n    strategy.close("L")';
+  const res = await app.inject(run({ source, symbol: COINBASE, timeframe: "1h", commissionPct: 0, slippageTicks: 0,
+    startTime: new Date(start).toISOString(), endTime: new Date(BASE + 2040 * H).toISOString() }));
+  const body = res.json() as RunBody & { trades: { entryTime: number; exitTime: number; entryPrice: number; exitPrice: number }[] };
+  assert.equal(body.ok, true, res.body);
+  assert.ok(body.trades.length >= 3, res.body.slice(0, 400));
+  for (const trade of body.trades) {
+    const hour = (trade.entryTime - BASE) / H;
+    assert.equal(hour % 10, 0, `entry on an ETH multiple of 10 (hour ${hour})`);
+    assert.equal((trade.exitTime - BASE) / H, hour + 3);
+    // Fills are the CHART's (BTC) closes: 100 + hour/2.
+    assert.equal(trade.entryPrice, 100 + hour * 0.5);
+    assert.equal(trade.exitPrice, 100 + (hour + 3) * 0.5);
   }
 });
 
