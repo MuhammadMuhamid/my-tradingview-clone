@@ -415,9 +415,19 @@ export async function readCanonicalInChunks(registry: ProviderRegistry,
   for (let from = input.startMs; from <= input.endMs; from += span) {
     const to = Math.min(input.endMs, from + span - 1);
     const part = await readCanonicalBars(registry, { ...input, startMs: from, requestedStartMs: Math.max(from, input.requestedStartMs), endMs: to });
-    rows.push(...part.rows.filter((row) => row.openTime >= from && row.openTime <= to));
+    appendRows(rows, part.rows.filter((row) => row.openTime >= from && row.openTime <= to));
   }
   return rows;
+}
+
+/**
+ * Append in a loop. `target.push(...source)` passes every row as an argument:
+ * a chunk is up to CHUNK_PAGES × the page size (400 × 300 = 120,000 Coinbase
+ * 1m candles), at V8's limit, and a 120-day admin backtest failed with
+ * "Maximum call stack size exceeded" in the long-running server (lkg-12 J-RESEARCH).
+ */
+export function appendRows<T>(target: T[], source: readonly T[]): void {
+  for (const row of source) target.push(row);
 }
 
 /**
