@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
 import { type Resolution } from "@/lib/resolution";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
@@ -66,8 +67,16 @@ export function StrategyTester({
   const [run, setRun] = useState<Backtest | null>(null);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [err, setErr] = useState<FailureCopy | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoRanNonce = useRef<number>(0);
+  /*
+   * OWNER17:BT-03: which run this tester is attached to. Bumped by a market /
+   * interval / strategy change and by every launch, so a response that
+   * belongs to an earlier one (a slow history read for the previous symbol,
+   * a poll of the previous run) is dropped rather than shown here.
+   */
+  const attachSeq = useRef(0);
+  const requestedRangeRef = useRef(requestedRange);
+  requestedRangeRef.current = requestedRange;
 
   useEffect(() => {
     if (!requestedRange) return;
@@ -75,22 +84,26 @@ export function StrategyTester({
     setEnd(requestedRange.end);
   }, [requestedRange]);
 
-  // Poll while a run is queued/running.
+  // Poll while a run is queued/running. Unmounting stops the polling only:
+  // the run is the server's, and coming back reattaches it (below).
   useEffect(() => {
     if (!run || (run.status !== "queued" && run.status !== "running")) return;
-    pollRef.current = setInterval(async () => {
+    const token = attachSeq.current;
+    const timer = setInterval(async () => {
       try {
         const fresh = await api.getBacktest(run.id);
+        if (attachSeq.current !== token) return;
         setRun(fresh);
         if (fresh.status === "done") {
           const t = await api.getBacktestTrades(fresh.id);
+          if (attachSeq.current !== token) return;
           setTrades(t);
           onTrades(t);
           onOpenTrade?.(fresh.metrics?.openTrade ?? null);
         }
       } catch { /* transient */ }
     }, 2500);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    return () => clearInterval(timer);
   }, [run, onTrades, onOpenTrade]);
 
   /*
@@ -116,8 +129,58 @@ export function StrategyTester({
     ? `${marketRefused ?? "The backtester cannot address this instrument."} Chart studies remain available.`
     : nativeOnlyNotice(timeframe, "the backtester");
 
+  /*
+   * OWNER17:BT-03: the run lives on the server, not in this component. On
+   * mount, and whenever the market, the stored interval or the strategy
+   * changes, show the newest run of THIS account for exactly that market,
+   * interval and strategy (the shared history `/research` lists) — a queued
+   * or running one resumes polling, a finished one brings its trades back to
+   * the chart. Another market's run is never shown here.
+   */
+  const attachKey = strategy && backtestSymbol !== null && backtestTimeframe !== null
+    ? `${backtestSymbol}|${backtestTimeframe}|${strategy.id}` : null;
+  const attachedOnce = useRef(false);
+  useEffect(() => {
+    const token = ++attachSeq.current;
+    setRun(null);
+    setTrades([]);
+    setErr(null);
+    // A change, not the mount: the chart's markers are the previous run's.
+    if (attachedOnce.current) { onTrades([]); onOpenTrade?.(null); }
+    attachedOnce.current = true;
+    if (!strategy || backtestSymbol === null || backtestTimeframe === null) return;
+    const strategyId = strategy.id;
+    void (async () => {
+      try {
+        const rows = await api.listBacktests(backtestSymbol);
+        if (attachSeq.current !== token) return;
+        const found = rows.find((r) => r.symbol === backtestSymbol
+          && r.timeframe === backtestTimeframe && r.strategyId === strategyId);
+        if (!found) return;
+        const from = found.startTime.slice(0, 10);
+        const to = found.endTime.slice(0, 10);
+        // A range applied upstream (layout, optimizer) wins: its dates stay,
+        // and a run over other dates is not passed off as its result.
+        const asked = requestedRangeRef.current;
+        if (asked && (asked.start !== from || asked.end !== to)) return;
+        setRun(found);
+        setStart(from);
+        setEnd(to);
+        if (found.status === "done") {
+          const t = await api.getBacktestTrades(found.id);
+          if (attachSeq.current !== token) return;
+          setTrades(t);
+          onTrades(t);
+          onOpenTrade?.(found.metrics?.openTrade ?? null);
+        }
+      } catch { /* no history read: the tester starts empty, as before */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachKey]);
+
   const launch = async (startDate = start, endDate = end) => {
     if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
+    const token = ++attachSeq.current;
     setErr(null);
     setTrades([]);
     onTrades([]);
@@ -145,10 +208,11 @@ export function StrategyTester({
           ? { commissionPct: properties.commissionPct } : {}),
         slippageTicks: properties.slippageTicks,
       });
+      if (attachSeq.current !== token) return;
       setRun(bt);
       setTab("overview");
     } catch (e) {
-      setErr(describeAction(e, "run the backtest"));
+      if (attachSeq.current === token) setErr(describeAction(e, "run the backtest"));
     }
   };
 
@@ -225,6 +289,12 @@ export function StrategyTester({
           <span role="status" className="text-xs text-warn">{backtestNotice}</span>
         )}
         {run && <StatusBadge status={run.status} />}
+        {run && (
+          <Link href={`/research/${run.id}`} title={`Open run ${run.id} in Research`}
+            className="text-xs tabular text-accent underline-offset-2 hover:underline">
+            Run {run.id.slice(0, 8)}
+          </Link>
+        )}
         {err && <span className="text-xs text-down" title={err.detail || undefined}>{err.headline}</span>}
         <div className="ml-auto flex gap-1" role="tablist" aria-label="Strategy tester results">
           {(["overview", "trades"] as const).map((t) => (
