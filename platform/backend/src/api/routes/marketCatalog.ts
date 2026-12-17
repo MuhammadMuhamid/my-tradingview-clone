@@ -306,41 +306,65 @@ export function aliasReaches(alias: NameAlias, item: { identity: { baseAsset: st
  * never for a contract that tracks a traditional underlying. Identity is
  * untouched: a row found by name keeps its own venue, code and type.
  */
+/** Review F5: the quotes a reader means first (the dialog's own order, `rankSearchResults`). */
+const MAINSTREAM_QUOTES = ["USDT", "USDC", "FDUSD", "USD", "EUR", "BTC", "ETH", "BNB"];
+const quoteRank = (quote: string): number => {
+  const at = MAINSTREAM_QUOTES.indexOf(quote.toUpperCase());
+  return at < 0 ? MAINSTREAM_QUOTES.length : at;
+};
+
 export function normalizedName(text: string): string {
   return text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-/** 0 the whole name, 1 its first word(s), 2 a prefix of it, 3 a later word's prefix; null no match. */
-export function nameMatch(name: string | undefined, term: string): number | null {
+/**
+ * 0 the whole name, 1 its first word(s), 2 a prefix of it, 3 a later word's
+ * prefix; null no match. Review F1: a stock or fund's legal suffix is not part
+ * of what a reader types — "Apple" IS "Apple Inc. Common Stock" — so for a
+ * `security` its first words count as the whole name, and Apple the company
+ * leads Gate.io's AAPLG token named just "Apple" (ties go to code A–Z).
+ */
+export function nameMatch(name: string | undefined, term: string, security = false): number | null {
   if (!name || term.length < 2) return null;
   const words = normalizedName(name);
   if (words === term) return 0;
-  if (words.startsWith(`${term} `)) return 1;
+  if (words.startsWith(`${term} `)) return security ? 0 : 1;
   if (words.startsWith(term)) return 2;
   return words.includes(` ${term}`) ? 3 : null;
 }
 
 type NamedRow = Pick<CanonicalInstrument, "identity" | "listing" | "underlyingReference">;
+const isSecurity = (item: NamedRow): boolean =>
+  item.identity.instrumentType === "stock" || item.identity.instrumentType === "etf";
 const cryptoNameKey = (item: NamedRow): string | null =>
   item.identity.assetClass === "crypto" && !item.underlyingReference
     ? (item.identity.baseAsset.toUpperCase() === "XBT" ? "BTC" : item.identity.baseAsset.toUpperCase()) : null;
 
 /**
- * The name each crypto base code may borrow: only codes whose every naming
- * crypto SPOT catalogue agrees. A disagreement (two different tokens behind
- * one code) leaves the code unnamed rather than picking one.
+ * The name a crypto base code may lend to a venue whose catalogue names
+ * nothing (Kraken, Binance, OKX…). Review F2: one catalogue never lends — Gate.io's
+ * `AI` is "Sleepless AI" while Coinbase's `AI` is Gensyn — so a code is lent
+ * only when at least TWO independent catalogues (distinct venues) name it,
+ * and every one of them agrees once spacing and case are set aside
+ * ("BitcoinCash" = "Bitcoin Cash"). Anything else leaves the code unnamed.
  */
+export const MIN_NAMING_SOURCES = 2;
 export function sharedCryptoNames(rows: readonly NamedRow[]): Map<string, string> {
-  const seen = new Map<string, { name: string; ambiguous: boolean }>();
+  const squash = (name: string) => normalizedName(name).replace(/ /g, "");
+  const seen = new Map<string, { name: string; venues: Set<string>; ambiguous: boolean }>();
   for (const item of rows) {
     const key = cryptoNameKey(item);
     if (!key || item.identity.instrumentType !== "spot" || !item.listing.name) continue;
     const before = seen.get(key);
-    if (!before) seen.set(key, { name: item.listing.name, ambiguous: false });
-    else if (normalizedName(before.name) !== normalizedName(item.listing.name)) before.ambiguous = true;
+    if (!before) seen.set(key, { name: item.listing.name, venues: new Set([item.identity.venueId]), ambiguous: false });
+    else {
+      before.venues.add(item.identity.venueId);
+      if (squash(before.name) !== squash(item.listing.name)) before.ambiguous = true;
+    }
   }
-  return new Map([...seen].filter(([, value]) => !value.ambiguous).map(([key, value]) => [key, value.name]));
+  return new Map([...seen].filter(([, value]) => !value.ambiguous && value.venues.size >= MIN_NAMING_SOURCES)
+    .map(([key, value]) => [key, value.name]));
 }
 
 /** The row's own name, or the shared crypto name its base code may borrow. */
@@ -455,11 +479,14 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     const compactPair = (item: { identity: { baseAsset: string; quoteAsset: string } }) =>
       `${searchBase(item)}${item.identity.quoteAsset}`.toUpperCase();
     const nameTerm = normalizedName(query.q ?? "");
-    // Names are shared across venues, so a venue-filtered search still reads
-    // the other catalogues (the same cached reads an unfiltered search makes)
-    // for names only; their rows and failures are not this answer's.
+    // A row's name comes from its own catalogue; a crypto row whose venue
+    // names nothing may borrow one the naming catalogues agree on. So a
+    // venue-filtered search reads that venue plus the naming catalogues
+    // (`namesAssets`: Coinbase, Gate.io) — never the unrelated providers —
+    // and their rows and failures are not this answer's.
     const candidates = new Set((venue ? registry.forVenue(venue) : registry.all()).map((provider) => provider.id));
-    const everything = await Promise.all(registry.all().map(async (provider) => {
+    const reads = registry.all().filter((provider) => candidates.has(provider.id) || provider.catalog.namesAssets === true);
+    const everything = await Promise.all(reads.map(async (provider) => {
       if (provider.catalog.availability.support !== "supported") {
         return { providerId: provider.id, instruments: [] as never[], unavailable: provider.catalog.availability.reason };
       }
@@ -471,7 +498,9 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       }
     }));
     const settled = everything.filter((group) => candidates.has(group.providerId));
-    const shared = sharedCryptoNames(everything.flatMap((group) => group.instruments));
+    const shared = sharedCryptoNames(everything
+      .filter((group) => registry.get(group.providerId)?.catalog.namesAssets === true)
+      .flatMap((group) => group.instruments));
     const names = new Map<CanonicalInstrument, string | undefined>();
     const nameOf = (item: CanonicalInstrument): string | undefined => {
       if (!names.has(item)) names.set(item, rowName(item, shared));
@@ -493,7 +522,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (quote && item.identity.quoteAsset !== quote) return false;
       if (!term) return true;
       if (alias && aliasReaches(alias, item)) return true;
-      if (nameMatch(nameOf(item), nameTerm) !== null) return true;
+      if (nameMatch(nameOf(item), nameTerm, isSecurity(item)) !== null) return true;
       return item.listing.providerSymbol.toUpperCase().includes(term) ||
         item.identity.baseAsset.includes(term) || item.identity.quoteAsset.includes(term) ||
         (compactTerm.length >= 2 && (compactPair(item).includes(compactTerm)
@@ -505,9 +534,11 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       //
       // UX-01: then the code — exact ticker, base, ticker prefix — before the
       // name: the whole name, its first word(s), a prefix, a later word.
-      // UX-02: ties (and an empty query, where every row ties) read ticker
-      // A–Z — base, then quote — then venue, then the listing itself, so a
-      // page boundary is the same on every request.
+      // UX-02: an empty query reads ticker A–Z — base, then quote — then
+      // venue. Review F5: a typed query's ties go base, then the mainstream
+      // quotes, then venue, so the first page of a broad code (BTC) keeps the
+      // USDT/USD rows. The listing itself breaks the last tie, so a page
+      // boundary is the same on every request.
       const score = (item: typeof a) => {
         if (!term) return 0;
         if (item.identity.instrumentType === "commodity" &&
@@ -516,10 +547,11 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         if (item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm
           || (alias !== null && aliasReaches(alias, item))) return 1;
         if (item.listing.providerSymbol.toUpperCase().startsWith(term)) return 2;
-        const named = nameMatch(nameOf(item), nameTerm);
+        const named = nameMatch(nameOf(item), nameTerm, isSecurity(item));
         return named === null ? 7 : 3 + named;
       };
       return score(a) - score(b) || a.identity.baseAsset.localeCompare(b.identity.baseAsset) ||
+        (term ? quoteRank(a.identity.quoteAsset) - quoteRank(b.identity.quoteAsset) : 0) ||
         a.identity.quoteAsset.localeCompare(b.identity.quoteAsset) ||
         a.identity.venueId.localeCompare(b.identity.venueId) ||
         a.listing.providerSymbol.localeCompare(b.listing.providerSymbol) ||

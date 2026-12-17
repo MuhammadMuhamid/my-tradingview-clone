@@ -711,7 +711,19 @@ test("OWNER17 UX-01 a catalogue name is the row's description and ranks a name s
   assert.equal(describe(row({ baseAsset: "QQQX", name: undefined })), "QQQX / Tether", "no name: the code");
   assert.equal(nameRelevance("Apple Inc. Common Stock", "apple inc"), 1);
   assert.equal(nameRelevance("Apple", "a"), null);
-  // The stock leads "apple" although Gate's token has the preferred quote.
-  assert.deepEqual(rank([reit, token, aapl], "Apple").map((r) => r.baseAsset), ["AAPL", "AAPLX", "APLE"]);
+  // The stock leads "apple" although Gate's token has the preferred quote; a
+  // listed company whose name starts "Apple" (the REIT) is a whole-name match
+  // too (review F1), so it precedes the token whose name only begins so.
+  assert.deepEqual(rank([reit, token, aapl], "Apple").map((r) => r.baseAsset), ["AAPL", "APLE", "AAPLX"]);
+  // Review F1: Gate.io's AAPLG / TSLAG are named just "Apple" / "Tesla"; the company still leads.
+  const aaplg = row({ symbol: "AAPLG_USDT", baseAsset: "AAPLG", quoteAsset: "USDT", instrumentType: "spot", venueId: "GATEIO",
+    canonicalId: "instrument:v1:GATEIO:spot:AAPLG:USDT:USDT:spot", name: "Apple" });
+  const tsla = row({ symbol: "TSLA", baseAsset: "TSLA", quoteAsset: "USD", instrumentType: "stock", venueId: "NASDAQ",
+    canonicalId: "instrument:v1:NASDAQ:stock:TSLA:USD:USD:cash", name: "Tesla, Inc. Common Stock" });
+  const tslag = row({ symbol: "TSLAG_USDT", baseAsset: "TSLAG", quoteAsset: "USDT", instrumentType: "spot", venueId: "GATEIO",
+    canonicalId: "instrument:v1:GATEIO:spot:TSLAG:USDT:USDT:spot", name: "Tesla" });
+  assert.deepEqual(rank([aaplg, token, aapl], "Apple").map((r) => r.baseAsset), ["AAPL", "AAPLG", "AAPLX"]);
+  assert.deepEqual(rank([tslag, tsla], "tesla").map((r) => r.baseAsset), ["TSLA", "TSLAG"]);
+  assert.equal(nameRelevance("Apple Inc. Common Stock", "apple", true), 0);
   assert.deepEqual(rank([token, aapl], "AAPL").map((r) => r.baseAsset), ["AAPL", "AAPLX"]);
 });

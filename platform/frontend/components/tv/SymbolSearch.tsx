@@ -331,6 +331,9 @@ export function SymbolSearch({
     intent.current = queryChanged(intent.current);
     const id = ++reqId.current;
     setBusy(true);
+    // Review F4: the next page belongs to the previous query; Load more must
+    // not append it under this one before this answer lands.
+    setNextOffset(null);
     let timer: ReturnType<typeof setTimeout> | null = null;
     // E7 (narrowed by OWNER17 UX-02 below): an empty box with no venue or quote narrowing lists what the user
     // has picked before — or, with no history yet, this installation's own

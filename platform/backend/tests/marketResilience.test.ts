@@ -312,9 +312,13 @@ test("provider status names a declared unavailability at once and forgets it aft
   assert.equal(health.state, "unavailable", "one 451 is the state, not one failure of three");
   assert.deepEqual(health.unavailable, { kind: "restricted_location", reason: "Binance is not available from this location" });
   refuse = false;
-  await registry.catalog(adapter.id, 2_000);
-  assert.equal(registry.health(adapter.id, 2_000).state, "healthy");
-  assert.equal(registry.health(adapter.id, 2_000).unavailable, undefined);
+  // OWNER17 UX-01 review F3: a failed catalogue read is remembered for
+  // CATALOG_FAILURE_TTL_MS, so the next real read is the first one after it.
+  const later = 1_000 + ProviderRegistry.CATALOG_FAILURE_TTL_MS + 1;
+  await assert.rejects(registry.catalog(adapter.id, 2_000), ProviderUnavailableError);
+  await registry.catalog(adapter.id, later);
+  assert.equal(registry.health(adapter.id, later).state, "healthy");
+  assert.equal(registry.health(adapter.id, later).unavailable, undefined);
 });
 
 test("a chart of a refused or unconnected source is a typed 422 with the reason, not a 502", async () => {

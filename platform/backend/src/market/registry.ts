@@ -21,6 +21,13 @@ export class ProviderRegistry {
   private readonly healthByProvider = new Map<string, MutableHealth>();
   private readonly catalogCache = new Map<string, { expiresAt: number; value: readonly CanonicalInstrument[] }>();
   private readonly catalogInflight = new Map<string, Promise<readonly CanonicalInstrument[]>>();
+  /**
+   * OWNER17 UX-01 review F3: a failed catalogue read is remembered briefly
+   * too, so a burst of searches does not re-ask (and re-count against) a
+   * provider that has just failed.
+   */
+  private readonly catalogFailures = new Map<string, { expiresAt: number; error: unknown }>();
+  static readonly CATALOG_FAILURE_TTL_MS = 5_000;
   /** Closed provider bars held between chart requests; one per registry. */
   readonly candleCache: ProviderCandleCache;
 
@@ -87,6 +94,8 @@ export class ProviderRegistry {
     const id = providerId.toLowerCase();
     const cached = this.catalogCache.get(id);
     if (cached && cached.expiresAt > now) return cached.value;
+    const failed = this.catalogFailures.get(id);
+    if (failed && failed.expiresAt > now) throw failed.error;
     const active = this.catalogInflight.get(id);
     if (active) return active;
     const request = this.call(providerId, async (provider) => {
@@ -96,7 +105,11 @@ export class ProviderRegistry {
       return provider.catalog.list();
     }, now).then((value) => {
       this.catalogCache.set(id, { expiresAt: now + Math.max(0, ttlMs), value });
+      this.catalogFailures.delete(id);
       return value;
+    }, (error: unknown) => {
+      this.catalogFailures.set(id, { expiresAt: now + ProviderRegistry.CATALOG_FAILURE_TTL_MS, error });
+      throw error;
     }).finally(() => this.catalogInflight.delete(id));
     this.catalogInflight.set(id, request);
     return request;
@@ -131,8 +144,13 @@ export class ProviderRegistry {
   }
 
   clearCatalog(providerId?: string): void {
-    if (providerId) this.catalogCache.delete(providerId.toLowerCase());
-    else this.catalogCache.clear();
+    if (providerId) {
+      this.catalogCache.delete(providerId.toLowerCase());
+      this.catalogFailures.delete(providerId.toLowerCase());
+    } else {
+      this.catalogCache.clear();
+      this.catalogFailures.clear();
+    }
   }
 
   health(providerId: string, now = Date.now()): ProviderHealthSnapshot {

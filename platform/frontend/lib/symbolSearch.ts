@@ -816,12 +816,15 @@ const nameWords = (text: string): string =>
  * word(s), 2 a prefix of it, 3 a later word's prefix; null when the name does
  * not answer the term (or the term is one letter).
  */
-export function nameRelevance(name: string | undefined, term: string): number | null {
+export function nameRelevance(name: string | undefined, term: string, security = false): number | null {
   const q = nameWords(term);
   if (!name || q.length < 2) return null;
   const words = nameWords(name);
   if (words === q) return 0;
-  if (words.startsWith(`${q} `)) return 1;
+  // Review F1: a stock's legal suffix is not what a reader types — "Apple"
+  // IS "Apple Inc. Common Stock", level with Gate.io's AAPLG token named
+  // "Apple", and code order then puts AAPL first.
+  if (words.startsWith(`${q} `)) return security ? 0 : 1;
   if (words.startsWith(q)) return 2;
   return words.includes(` ${q}`) ? 3 : null;
 }
@@ -838,7 +841,7 @@ function textRelevance(row: SymbolSearchResult, term: string, typed: string): nu
   if (row.baseAsset.toUpperCase() === term) return 2;
   if (ticker.startsWith(term)) return 3;
   // UX-01: then the instrument's name — "Apple" finds AAPL.
-  const named = nameRelevance(row.name, typed);
+  const named = nameRelevance(row.name, typed, row.instrumentType === "stock" || row.instrumentType === "etf");
   return named === null ? 8 : 4 + named;
 }
 

@@ -699,3 +699,29 @@ test("UX-02 an empty box browses the catalogue A–Z with Load more, and recents
   assert.deepEqual(rowsOf(dialog).map((row) => /ETHUSDT/.test(row.textContent ?? "")), [true]);
   assert.equal(dialog.querySelector("[data-load-more]"), null, "recents are a list, not a page of the catalogue");
 });
+
+test("review F4: typing clears Load more, so a page of the last query is never appended to the next", async () => {
+  server.routes.set("/api/market/v1/search", (_body, url: URL) => {
+    answered += 1;
+    asked.push(url);
+    const paged = new URL(url);
+    paged.searchParams.set("limit", "5");
+    return new Response(JSON.stringify(searchResponse(paged)), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const { dialog } = await openDialog();
+  fireEvent.click(chip(dialog, "All"));
+  await typeInto(dialog, "");
+  assert.ok(dialog.querySelector("[data-load-more]"), "precondition: the browse has a next page");
+  const release = server.hold("/api/market/v1/search");
+  const box = dialog.querySelector<HTMLInputElement>("input")!;
+  try {
+    fireEvent.change(box, { target: { value: "B" } });
+    await settle();
+    assert.equal(dialog.querySelector("[data-load-more]"), null,
+      "Load more stayed armed with the A–Z offset while the new query was pending");
+  } finally {
+    release();
+    await advance(220);
+    await settle();
+  }
+});
