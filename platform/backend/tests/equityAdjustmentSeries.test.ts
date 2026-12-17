@@ -48,13 +48,19 @@ function rawClose(date: string, index: number): number {
   return date < SPLIT_DATE ? 500 * drift : 125 * drift;
 }
 
-function deps(options: { reportsSplit: boolean }): AlpacaEquityDependencies {
+/** A synthetic cash dividend after the split (review M1). */
+const DIVIDEND_DATE = "2020-09-21";
+
+function deps(options: { reportsSplit: boolean; reportsDividend?: boolean }): AlpacaEquityDependencies {
   const days = calendar();
   const assets: NormalizedAlpacaAsset[] = [{ symbol: "AAPL", name: "Apple", exchange: "NASDAQ",
     securityType: "stock", classificationSource: "fixture", status: "active", tradable: true, fractionable: true }];
   const actions: EquityCorporateAction[] = options.reportsSplit ? [{ id: "fixture-split-2020-08-31",
     canonicalInstrumentId: AAPL, providerSymbol: "AAPL", type: "split", exDate: SPLIT_DATE,
     processDate: SPLIT_DATE, dataQuality: "complete", splitRatio: 4 }] : [];
+  if (options.reportsDividend) actions.push({ id: "fixture-dividend-2020-09-21", canonicalInstrumentId: AAPL,
+    providerSymbol: "AAPL", type: "dividend", exDate: DIVIDEND_DATE, processDate: DIVIDEND_DATE,
+    dataQuality: "complete", cashAmount: 0.5, currency: "USD" });
   return {
     list: async () => assets,
     calendar: async (startDate, endDate) => days.filter((d) => d.date >= startDate && d.date <= endDate),
@@ -75,7 +81,7 @@ function deps(options: { reportsSplit: boolean }): AlpacaEquityDependencies {
   };
 }
 
-function registry(options = { reportsSplit: true }): ProviderRegistry {
+function registry(options: { reportsSplit: boolean; reportsDividend?: boolean } = { reportsSplit: true }): ProviderRegistry {
   const value = new ProviderRegistry();
   value.register(createAlpacaUsEquityAdapter(deps(options), {
     id: "alpaca-us-equities-fixture", access: { mode: "public", proof: "official_contract" },
@@ -154,16 +160,77 @@ test("execution and alert purposes still refuse adjusted prices", async () => {
   assert.match(res.body, /execution prices must be raw/);
 });
 
+// ── Review M1: one scale across windows, in every mode that is served ──────
+
+const BOTH = { reportsSplit: true, reportsDividend: true };
+
+test("the same bar has the same value in two overlapping windows, in every adjustment mode", async () => {
+  const a = `from=${FROM}&to=${TO}`;
+  const b = `from=${Date.parse("2020-08-17T00:00:00Z")}&to=${Date.parse("2020-10-15T00:00:00Z")}`;
+  for (const mode of ["raw", "split", "dividend", "all"] as const) {
+    const first = await candles(registry(BOTH), `${a}&adjustment=${mode}`);
+    const second = await candles(registry(BOTH), `${b}&adjustment=${mode}`);
+    assert.equal(first.statusCode, 200, `${mode}: ${first.body}`);
+    assert.equal(second.statusCode, 200, `${mode}: ${second.body}`);
+    const byOpen = new Map((second.json().bars as number[][]).map((bar) => [bar[0], bar]));
+    let shared = 0;
+    for (const bar of first.json().bars as number[][]) {
+      const other = byOpen.get(bar[0]);
+      if (!other) continue;
+      shared += 1;
+      assert.deepEqual(bar.slice(1, 5), other.slice(1, 5), `${mode}: ${new Date(bar[0]!).toISOString()}`);
+    }
+    assert.ok(shared > 20, `${mode}: the windows overlap`);
+  }
+});
+
+test("the dividend is priced from the close before its ex-date", async () => {
+  const res = await candles(registry(BOTH), `from=${FROM}&to=${TO}&adjustment=dividend`);
+  const raw = await candles(registry(BOTH), `from=${FROM}&to=${TO}&adjustment=raw`);
+  const exMs = newYorkInstant(DIVIDEND_DATE, 0);
+  const rawBefore = (raw.json().bars as number[][]).filter((bar) => bar[0]! < exMs).at(-1)!;
+  const adjBefore = (res.json().bars as number[][]).filter((bar) => bar[0]! < exMs).at(-1)!;
+  assert.ok(Math.abs(adjBefore[4]! - rawBefore[4]! * (rawBefore[4]! - 0.5) / rawBefore[4]!) < 1e-9);
+  assert.deepEqual(res.json().marketData.corporateActionIds, ["fixture-dividend-2020-09-21"],
+    "dividend mode applies dividends only");
+});
+
+test("a dividend-adjusted read that ends before a later dividend is refused in words; split-adjusted is still served", async () => {
+  const early = Date.parse("2020-09-10T00:00:00Z");
+  for (const mode of ["dividend", "all"] as const) {
+    const res = await candles(registry(BOTH), `from=${FROM}&to=${early}&adjustment=${mode}`);
+    assert.equal(res.statusCode, 422, `${mode}: ${res.body}`);
+    assert.match(res.json().error, /need the close before the 2020-09-21 dividend, which is after this range/);
+    assert.match(res.json().error, /Choose Raw or Split-adjusted/);
+  }
+  const split = await candles(registry(BOTH), `from=${FROM}&to=${early}&adjustment=split`);
+  assert.equal(split.statusCode, 200, split.body);
+  // A result page reads the run's own window, which never sees a later dividend: served.
+  const backtest = await candles(registry(BOTH), `from=${FROM}&to=${early}&adjustment=all&purpose=backtest`);
+  assert.equal(backtest.statusCode, 200, backtest.body);
+});
+
+test("a refusal is not counted against the provider's health", async () => {
+  const reg = registry(BOTH);
+  for (let i = 0; i < 4; i += 1) {
+    await candles(reg, `from=${FROM}&to=${Date.parse("2020-09-10T00:00:00Z")}&adjustment=dividend`);
+  }
+  const ok = await candles(reg, `from=${FROM}&to=${TO}&adjustment=raw`);
+  assert.equal(ok.statusCode, 200, "the provider is still healthy after four refusals");
+  assert.equal(reg.health("alpaca-us-equities-fixture").consecutiveFailures, 0);
+});
+
 // ── Pine indicators compute on the series the chart draws ──────────────────
 
-async function pine(t: import("node:test").TestContext, payload: Record<string, unknown>) {
+async function pine(t: import("node:test").TestContext, input: Record<string, unknown>) {
+  const { reg, ...payload } = input as Record<string, unknown> & { reg?: ProviderRegistry };
   t.mock.method(pool, "query", async () => { throw new Error("reached the Binance store"); });
   const previous = config.authEnabled;
   config.authEnabled = true;
   const app = Fastify({ logger: false });
   app.decorateRequest("user", null);
   app.addHook("onRequest", async (req) => { req.user = { id: ADMIN_USER_ID, role: "admin", sessionVersion: 1 }; });
-  await app.register(pineRoutesFor(registry()));
+  await app.register(pineRoutesFor(reg ?? registry()));
   t.after(async () => { config.authEnabled = previous; await app.close(); t.mock.restoreAll(); });
   return app.inject({ method: "POST", url: "/api/pine/run", payload: {
     source: '//@version=5\nindicator("c")\nplot(close, "c")', symbol: AAPL, timeframe: "1d",
@@ -194,6 +261,13 @@ test("a Pine indicator without an adjustment stays on raw bars, as before, and s
   assert.equal(body.series.adjustment, "raw");
   const { before, after } = plotted(body);
   assert.ok(before / after > 3.5);
+});
+
+test("a Pine indicator on dividend-adjusted bars it cannot price is refused in words, not a 502", async (t) => {
+  const res = await pine(t, { adjustment: "dividend", reg: registry(BOTH) });
+  assert.equal(res.statusCode, 422, res.body);
+  assert.equal(res.json().code, "market_semantics");
+  assert.match(res.json().error, /need the close before the 2020-09-21 dividend/);
 });
 
 test("an unknown adjustment is refused before any read", async (t) => {

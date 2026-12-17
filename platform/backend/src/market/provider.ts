@@ -243,10 +243,12 @@ export interface EquityBarSet {
   };
   corporateActionIds: readonly string[];
   /**
-   * OWNER17 CH-01: the New York date the adjustment is anchored at — the last
-   * date whose corporate actions were read. Absent on raw bars. Bars before an
-   * action's ex-date are scaled to the prices on and after it, so two reads
-   * anchored at the same date agree wherever their windows overlap.
+   * OWNER17 CH-01: the date (UTC, never earlier than New York's) the
+   * adjustment is anchored at — the last date whose corporate actions were
+   * read. Absent on raw bars. Bars before an action's ex-date are scaled to the
+   * prices on and after it, so two reads anchored at the same date agree
+   * wherever their windows overlap; a read that could not honour that
+   * (`unpricedDividend`) is refused instead.
    */
   adjustedThrough?: string;
   /**
@@ -257,6 +259,12 @@ export interface EquityBarSet {
   sessionFilter?: "not_applied_to_daily_bars";
   /** The provider calendar days the bars were filtered against (regular-session bucket anchors). */
   sessionDays?: readonly MarketCalendarDay[];
+  /**
+   * OWNER17 CH-01 review M1: a dividend after the window's end date that an
+   * anchored read would apply with the wrong reference close. `bars` are not
+   * usable; a reader must refuse (`dividendOutsideWindowMessage`).
+   */
+  unpricedDividend?: { action: EquityCorporateAction; windowEndDate: string };
   /** Splits the provider marks incomplete, NOT applied to `bars` (review H2): a reader must refuse prices before them. */
   incompleteSplits?: readonly EquityCorporateAction[];
 }

@@ -8,8 +8,8 @@ import type {
   MarketDataProviderAdapter, ProviderDocumentationSource, TickerObservation,
 } from "./provider";
 import {
-  equityCalendarDate, expectedEquityBars, filterEquitySessionBars, isDailyOrAbove, replayCorporateActions,
-  validateMarketCalendar,
+  dividendOutsideWindow, equityCalendarDate, expectedEquityBars, filterEquitySessionBars, isDailyOrAbove,
+  replayCorporateActions, validateMarketCalendar,
 } from "./usEquities";
 import { config } from "../config";
 import { createAlpacaHttpDependencies, loadAlpacaEquityClassifications } from "./alpacaEquitiesHttp";
@@ -170,6 +170,14 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
       // OWNER17 CH-01: an adjusted chart reads its actions through `adjustThrough` (today), never fewer than the window's.
       const actionsThrough = adjustThrough !== undefined && adjustThrough > endDate ? adjustThrough : endDate;
       const corporateActions = adjustment === "raw" ? [] : await actions(item, startDate, actionsThrough, signal);
+      /*
+       * Review M1: a dividend after this window cannot be priced from this
+       * window's bars (its reference is the close before its ex-date). It is
+       * reported, not thrown here — a refusal is not a provider failure — and
+       * `readCanonicalBars` refuses it in words. Only an anchored read
+       * (`adjustThrough` past the window) can see one; a backtest never does.
+       */
+      const unpriced = selected.length > 0 ? dividendOutsideWindow(corporateActions, adjustment, endDate) : null;
       const replay = replayCorporateActions(selected, corporateActions, adjustment);
       const expectedBars = expectedEquityBars(days, interval, startMs, endMs, session);
       const presentBars = new Set(replay.bars.map((bar) => bar.openTime)).size;
@@ -184,6 +192,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
         corporateActionIds: replay.actionIds, sessionDays: days,
         ...(adjustment === "raw" ? {} : { adjustedThrough: actionsThrough }),
         ...(replay.incompleteSplits.length > 0 ? { incompleteSplits: replay.incompleteSplits } : {}),
+        ...(unpriced ? { unpricedDividend: { action: unpriced, windowEndDate: endDate } } : {}),
         ...(daily ? { sessionFilter: "not_applied_to_daily_bars" as const } : {}) };
     },
   };

@@ -33,7 +33,7 @@ import { isAdmin, userIdOf } from "../../security/requestUser";
 import { authorizeMutation } from "../../security/aiTokens";
 import type { CanonicalInstrument } from "../../market/model";
 import { EQUITY_ADJUSTMENT_MODES, type EquityAdjustmentMode } from "../../market/provider";
-import { chartAdjustmentAnchor } from "../../market/usEquities";
+import { chartAdjustmentAnchor, EquitySemanticError } from "../../market/usEquities";
 import { providerRegistry } from "../../market/providers";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
@@ -595,6 +595,8 @@ function securityRefusal(meta: PineMeta, err: unknown): { ok: false; meta: PineM
 
 /** A market that cannot be read here, said as the registry says it (X-08), never as a 5xx fault. */
 function marketDataFailure(reply: FastifyReply, err: unknown): FastifyReply {
+  // A stock read that cannot be built as asked (an incomplete split, review M1's dividend) says why.
+  if (err instanceof EquitySemanticError) return reply.code(err.status).send({ code: "market_semantics", error: err.message });
   if (err instanceof ProviderUnavailableError) {
     return reply.code(422).send({ code: "market_unavailable", error: err.reason,
       unavailable: { kind: err.kind, reason: err.reason } });
@@ -608,7 +610,8 @@ function marketDataFailure(reply: FastifyReply, err: unknown): FastifyReply {
  *
  * Bars come from `readCanonicalBars` — the function behind
  * `GET /api/market/v1/candles/:canonicalId` — at the chart's resolution, with
- * the chart's semantics (regular session, raw prices for stocks), so the study
+ * the chart's semantics (regular session and, for stocks, the chart's own
+ * adjustment — raw unless the request names one; OWNER17 CH-01), so the study
  * is computed from the bars under it. The Binance path's rules hold here too:
  * warm-up before the start, completed bars only up to the end (no lookahead),
  * the account's source-bar ceiling and the shared history admission.

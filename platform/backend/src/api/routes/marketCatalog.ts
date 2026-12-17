@@ -14,7 +14,7 @@ import {
 } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
 import {
-  assertEquityPricePurpose, chartAdjustmentAnchor, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, incompleteSplitMessage, needsSessionAnchoredBuckets,
+  assertEquityPricePurpose, chartAdjustmentAnchor, dividendOutsideWindowMessage, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, incompleteSplitMessage, needsSessionAnchoredBuckets,
 } from "../../market/usEquities";
 import type { EquityAdjustmentMode, EquityBarSet, EquitySessionMode, MarketDataProviderAdapter } from "../../market/provider";
 import {
@@ -239,6 +239,10 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
     }));
     const incomplete = dataset.incompleteSplits?.[0];
     if (incomplete && !equity.deferIncompleteSplits) throw new EquitySemanticError(incompleteSplitMessage(incomplete));
+    // Review M1: an anchored dividend read whose reference close is outside the window.
+    if (dataset.unpricedDividend) {
+      throw new EquitySemanticError(dividendOutsideWindowMessage(dataset.unpricedDividend.action, dataset.unpricedDividend.windowEndDate));
+    }
     const days = sessionFold ? dataset.sessionDays ?? await registry.call(provider.id, (registered) =>
       registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
     const folded = sessionFold
