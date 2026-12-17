@@ -35,6 +35,7 @@ import {
   BacktestMarketError, classifyBacktestMarket, entryUnitOf, EQUITY_BACKTEST_ADJUSTMENT, feeBasis, readHalfSpreads, readSpotFeed, resolveSpotMarket, usEquityTick,
   type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "./marketSource";
+import { ProviderNetworkError, isTransientNetworkError } from "../market/retry";
 
 /*
  * BE-19: `mtf_lean` was absent from this registry, so the strategy actually
@@ -82,6 +83,35 @@ export function feedBarCosts(
     interval: need.interval,
     bars: Math.floor((endMs - startMs + module.warmupMs(need)) / INTERVAL_MS[need.interval]) + 1,
   }));
+}
+
+/**
+ * OWNER17:BT-01: a market refusal on a feed the strategy's settings read says
+ * which settings read it, and how far before the start, so the reader can
+ * change the setting rather than guess at another date range. Only refusals
+ * (BacktestMarketError) are annotated; the refusal itself is unchanged.
+ */
+export function withFeedUses(e: unknown, need: { interval: Interval; warmupBars: number; uses?: string[] },
+  chartTimeframe: Interval): unknown {
+  if (!(e instanceof BacktestMarketError)) return e;
+  const said = feedUsesSentence(need, chartTimeframe);
+  return said === "" ? e : new BacktestMarketError(`${e.message}${said}`, e.statusCode);
+}
+
+/** " These 1h bars are the strategy's input for MA 3, with 415 bars of warm-up before the start. …" or "". */
+export function feedUsesSentence(need: { interval: Interval; warmupBars: number; uses?: string[] },
+  chartTimeframe: Interval): string {
+  if (!need.uses || need.uses.length === 0) return "";
+  const settings = need.uses.filter((u) => u !== "the chart");
+  // The chart's own bars are read whatever the settings say; only a feed no
+  // more than settings read can be avoided by changing them (review LOW).
+  const chartToo = need.uses.includes("the chart") || need.interval === chartTimeframe;
+  const readers = [chartToo ? "the chart itself" : "", settings.length > 0 ? settings.join(", ") : ""]
+    .filter(Boolean).join(" and ");
+  const hint = chartToo || settings.length === 0 ? ""
+    : ` Changing the timeframe of ${settings.length === 1 ? "that setting" : "those settings"}, or turning ${settings.length === 1 ? "it" : "them"} off, avoids this read.`;
+  return ` These ${need.interval} bars are read for ${readers}, `
+    + `with ${need.warmupBars.toLocaleString("en-US")} bars of warm-up before the start.${hint}`;
 }
 
 /**
@@ -444,6 +474,15 @@ export async function executeBacktest(
         warmupFloorMs: options.warmupFloorMs?.[need.interval],
         // Review H1: stocks and FX count the warm-up in bars, not calendar time.
         warmupBars: need.warmupBars,
+      }).catch((e: unknown) => {
+        // OWNER17:BT-02: a provider that stopped answering is said in words,
+        // not as undici's bare "fetch failed"; nothing about the settings is wrong.
+        if (!options.signal?.aborted && (e instanceof ProviderNetworkError || isTransientNetworkError(e))) {
+          throw new Error(`${spot.providerLabel} stopped answering while this run read ${spot.providerSymbol} `
+            + `${need.interval} history (${e instanceof ProviderNetworkError ? e.message : "network error"}). `
+            + `Nothing was wrong with the settings; run it again.${feedUsesSentence(need, row.timeframe)}`);
+        }
+        throw withFeedUses(e, need, row.timeframe);
       });
       candles = read.candles;
       feedSources.push(read.source);

@@ -4,6 +4,30 @@ export class ProviderHttpError extends Error {
   }
 }
 
+/**
+ * OWNER17:BT-02: a network failure that a later attempt may not repeat —
+ * undici's `TypeError: fetch failed` (reset, refused, DNS, socket closed) or
+ * the `TimeoutError` of a request's own `AbortSignal.timeout`. Never an
+ * `AbortError`: that is the caller cancelling, and it must stop at once.
+ */
+export function isTransientNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError") return true;
+  return error instanceof TypeError && error.message === "fetch failed";
+}
+
+/**
+ * A provider that kept failing at the network level after every bounded
+ * attempt. `message` is one plain sentence a run may store as its reason;
+ * the low-level cause is kept on `cause` for logs only.
+ */
+export class ProviderNetworkError extends Error {
+  override readonly name = "ProviderNetworkError";
+  constructor(message: string, readonly attempts: number, options?: { cause?: unknown }) {
+    super(message, options);
+  }
+}
+
 export async function withProviderRetry<T>(
   operation: (attempt: number) => Promise<T>,
   policy: { maxAttempts: number; baseDelayMs: number; maximumDelayMs: number; retryableStatuses: readonly number[] },
@@ -15,7 +39,9 @@ export async function withProviderRetry<T>(
     catch (error) {
       last = error;
       const status = error instanceof ProviderHttpError ? error.status : null;
-      const retryable = status !== null && policy.retryableStatuses.includes(status);
+      // OWNER17:BT-02: a dropped connection or one request's own timeout is as
+      // transient as a 503. A caller's abort (cancel) and a refusal are not.
+      const retryable = (status !== null && policy.retryableStatuses.includes(status)) || isTransientNetworkError(error);
       if (!retryable || attempt === policy.maxAttempts) throw error;
       const exponential = Math.min(policy.maximumDelayMs, policy.baseDelayMs * 2 ** (attempt - 1));
       const retryAfter = error instanceof ProviderHttpError ? error.retryAfterMs : null;

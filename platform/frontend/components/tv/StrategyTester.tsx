@@ -1,17 +1,18 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
-import { type Resolution } from "@/lib/resolution";
+import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { EquityCurve } from "@/components/EquityCurve";
 import { TradeList } from "@/components/TradeList";
 import { Separator, StatusBadge } from "@/components/ui";
-import { api } from "@/lib/api";
-import type { Backtest, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
+import { api, researchApi } from "@/lib/api";
+import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
-import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
+import { fmtNum, fmtPct, fmtPrice, fmtUtcStamp, signClass } from "@/lib/format";
 import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
-import { marketRefusal } from "@/lib/researchMarkets";
+import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 
 function isoDaysAgo(days: number): string {
@@ -24,6 +25,23 @@ function isoDaysAgo(days: number): string {
  * Changed from 2025-11-01 to 2025-07-01 on 2026-07-30.
  */
 const DEFAULT_START = "2025-07-01";
+
+/*
+ * The last applied range (layout / optimizer deep link) that auto-ran, kept
+ * for the page's lifetime rather than the component's. The chart page holds
+ * its `requestedRange` while the tester is unmounted (bottom-panel tab
+ * switch, Replay), and a per-mount ref launched a second server run on every
+ * remount (OWNER17:BT-03). Nonces are timestamps, unique per application.
+ */
+let autoRanNonce = 0;
+
+/** Two runs' parameters, as stored (JSON: no undefined keys, any key order). */
+function sameParams(a: StrategyParams, b: StrategyParams): boolean {
+  const x = JSON.parse(JSON.stringify(a)) as StrategyParams;
+  const y = JSON.parse(JSON.stringify(b)) as StrategyParams;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => k in y && x[k] === y[k]);
+}
 
 function Stat({ label, value, valueClass = "text-ink", sub }: {
   label: string; value: string; valueClass?: string; sub?: string;
@@ -66,8 +84,15 @@ export function StrategyTester({
   const [run, setRun] = useState<Backtest | null>(null);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [err, setErr] = useState<FailureCopy | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const autoRanNonce = useRef<number>(0);
+  /*
+   * OWNER17:BT-03: which run this tester is attached to. Bumped by a market /
+   * interval / strategy change and by every launch, so a response that
+   * belongs to an earlier one (a slow history read for the previous symbol,
+   * a poll of the previous run) is dropped rather than shown here.
+   */
+  const attachSeq = useRef(0);
+  const requestedRangeRef = useRef(requestedRange);
+  requestedRangeRef.current = requestedRange;
 
   useEffect(() => {
     if (!requestedRange) return;
@@ -75,22 +100,26 @@ export function StrategyTester({
     setEnd(requestedRange.end);
   }, [requestedRange]);
 
-  // Poll while a run is queued/running.
+  // Poll while a run is queued/running. Unmounting stops the polling only:
+  // the run is the server's, and coming back reattaches it (below).
   useEffect(() => {
     if (!run || (run.status !== "queued" && run.status !== "running")) return;
-    pollRef.current = setInterval(async () => {
+    const token = attachSeq.current;
+    const timer = setInterval(async () => {
       try {
         const fresh = await api.getBacktest(run.id);
+        if (attachSeq.current !== token) return;
         setRun(fresh);
         if (fresh.status === "done") {
           const t = await api.getBacktestTrades(fresh.id);
+          if (attachSeq.current !== token) return;
           setTrades(t);
           onTrades(t);
           onOpenTrade?.(fresh.metrics?.openTrade ?? null);
         }
       } catch { /* transient */ }
     }, 2500);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    return () => clearInterval(timer);
   }, [run, onTrades, onOpenTrade]);
 
   /*
@@ -116,40 +145,159 @@ export function StrategyTester({
     ? `${marketRefused ?? "The backtester cannot address this instrument."} Chart studies remain available.`
     : nativeOnlyNotice(timeframe, "the backtester");
 
+  /*
+   * OWNER17:BT-03: the run lives on the server, not in this component. On
+   * mount, and whenever the market, the stored interval or the strategy
+   * changes, show the newest run of THIS account for exactly that market,
+   * interval and strategy (the shared history `/research` lists) — a queued
+   * or running one resumes polling, a finished one brings its trades back to
+   * the chart. Another market's run is never shown here.
+   */
+  const attachKey = strategy && backtestSymbol !== null && backtestTimeframe !== null
+    ? `${backtestSymbol}|${backtestTimeframe}|${strategy.id}` : null;
+  const attachedOnce = useRef(false);
+  // Unmounted: nothing still in flight (history read, poll) reaches the chart.
+  useEffect(() => () => { attachSeq.current += 1; }, []);
+
+  /**
+   * The newest run of this market, stored interval and strategy. A Stress
+   * window is an ordinary row over the same market and strategy, but it is a
+   * hindsight-chosen slice of another run, never the chart's own run.
+   */
+  const newestFor = (rows: Backtest[], strategyId: number) => rows.find((r) => r.symbol === backtestSymbol
+    && r.timeframe === backtestTimeframe && r.strategyId === strategyId && !r.stressRunId) ?? null;
+
+  /** Show a server run: its dates, and once finished its trades on the chart. */
+  const show = async (found: Backtest, token: number) => {
+    setRun(found);
+    setStart(found.startTime.slice(0, 10));
+    setEnd(found.endTime.slice(0, 10));
+    if (found.status !== "done") return;
+    const t = await api.getBacktestTrades(found.id);
+    if (attachSeq.current !== token) return;
+    setTrades(t);
+    onTrades(t);
+    onOpenTrade?.(found.metrics?.openTrade ?? null);
+  };
+
+  useEffect(() => {
+    const token = ++attachSeq.current;
+    setRun(null);
+    setTrades([]);
+    setErr(null);
+    // A change, not the mount: the chart's markers are the previous run's.
+    if (attachedOnce.current) { onTrades([]); onOpenTrade?.(null); }
+    attachedOnce.current = true;
+    if (!strategy || backtestSymbol === null || backtestTimeframe === null) return;
+    const strategyId = strategy.id;
+    void (async () => {
+      try {
+        const rows = await api.listBacktests(backtestSymbol);
+        if (attachSeq.current !== token) return;
+        const found = newestFor(rows, strategyId);
+        if (!found) return;
+        // A range applied upstream (layout, optimizer) wins: its dates stay,
+        // and a run over other dates is not passed off as its result.
+        const asked = requestedRangeRef.current;
+        if (asked && (asked.start !== found.startTime.slice(0, 10) || asked.end !== found.endTime.slice(0, 10))) return;
+        await show(found, token);
+      } catch { /* no history read: the tester starts empty, as before */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachKey]);
+
+  /** What a run of this chart's settings over these dates asks the server for. */
+  const requestFor = (strategyKey: string, symbol: string, interval: Interval, startDate: string, endDate: string) => ({
+    strategyKey,
+    symbol,
+    timeframe: interval,
+    startTime: new Date(startDate).toISOString(),
+    endTime: new Date(endDate + "T23:59:59Z").toISOString(),
+    params: {
+      ...params,
+      qty_cash: properties.qtyType === "cash"
+        ? (properties.qtyValue ?? properties.qtyCash)
+        : properties.qtyCash,
+      qty_pct_equity: properties.qtyType === "percent_of_equity"
+        ? (properties.qtyValue ?? 100)
+        : 0,
+    },
+    initialCapital: properties.initialCapital,
+    // The default commission is Binance's; another venue is charged its
+    // own default by the server unless the reader set a figure (review F4).
+    ...(legacyTicker !== null || properties.commissionPct !== DEFAULT_PROPERTIES.commissionPct
+      ? { commissionPct: properties.commissionPct } : {}),
+    slippageTicks: properties.slippageTicks,
+  });
+
   const launch = async (startDate = start, endDate = end) => {
     if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
+    const token = ++attachSeq.current;
     setErr(null);
     setTrades([]);
     onTrades([]);
     onOpenTrade?.(null);
     try {
-      const bt = await api.createBacktest({
-        strategyKey: strategy.key,
-        symbol: backtestSymbol,
-        timeframe: backtestTimeframe,
-        startTime: new Date(startDate).toISOString(),
-        endTime: new Date(endDate + "T23:59:59Z").toISOString(),
-        params: {
-          ...params,
-          qty_cash: properties.qtyType === "cash"
-            ? (properties.qtyValue ?? properties.qtyCash)
-            : properties.qtyCash,
-          qty_pct_equity: properties.qtyType === "percent_of_equity"
-            ? (properties.qtyValue ?? 100)
-            : 0,
-        },
-        initialCapital: properties.initialCapital,
-        // The default commission is Binance's; another venue is charged its
-        // own default by the server unless the reader set a figure (review F4).
-        ...(legacyTicker !== null || properties.commissionPct !== DEFAULT_PROPERTIES.commissionPct
-          ? { commissionPct: properties.commissionPct } : {}),
-        slippageTicks: properties.slippageTicks,
-      });
+      const bt = await api.createBacktest(
+        requestFor(strategy.key, backtestSymbol, backtestTimeframe, startDate, endDate));
+      if (attachSeq.current !== token) return;
       setRun(bt);
       setTab("overview");
     } catch (e) {
-      setErr(describeAction(e, "run the backtest"));
+      if (attachSeq.current === token) setErr(describeAction(e, "run the backtest"));
     }
+  };
+
+  /*
+   * An auto-run (layout opened on page load, optimizer deep link) reuses the
+   * newest run of this market, interval and strategy when it is exactly the
+   * run it would queue — same dates, parameters, capital, commission and
+   * slippage — and is queued, running or finished. Every chart load with a
+   * current layout queued a new identical run (OWNER17:BT-03 review M2).
+   * Anything different queues as before; the Run button always queues.
+   */
+  /*
+   * A finished run is reused only while no bar of its interval has closed
+   * since it was computed, so a reload hours later on a 1h chart is not
+   * answered with a result missing those bars. The epoch-UTC grid is the bar
+   * grid of a 24/7 crypto market; a stock's or FX pair's sessions are not on
+   * it, so their finished runs are not reused (queue when unsure).
+   */
+  const noBarClosedSince = (finishedAt: string | null | undefined, interval: Interval) => {
+    const at = finishedAt ? Date.parse(finishedAt) : NaN;
+    if (!Number.isFinite(at)) return false;
+    if (legacyTicker === null && canonicalDisplayParts(symbol)?.type !== "spot") return false;
+    return at >= bucketOpenTime(Date.now(), resolutionMs(interval));
+  };
+
+  const autoRun = async (startDate: string, endDate: string) => {
+    if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
+    const token = ++attachSeq.current;
+    const wanted = requestFor(strategy.key, backtestSymbol, backtestTimeframe, startDate, endDate);
+    let reuse: Backtest | null = null;
+    try {
+      const candidate = newestFor(await api.listBacktests(backtestSymbol), strategy.id);
+      if (candidate && (candidate.status === "queued" || candidate.status === "running" || candidate.status === "done")
+        && candidate.configId == null && candidate.holdoutFraction == null
+        // Not a result the server would now refuse, or one from an older engine.
+        && candidate.engineCurrency?.current !== false && !candidate.refusedSettings
+        && (candidate.status !== "done" || noBarClosedSince(candidate.finishedAt, backtestTimeframe))
+        && Date.parse(candidate.startTime) === Date.parse(wanted.startTime)
+        && Date.parse(candidate.endTime) === Date.parse(wanted.endTime)
+        && candidate.initialCapital === wanted.initialCapital
+        && candidate.slippageTicks === wanted.slippageTicks
+        && sameParams(candidate.params, wanted.params)) {
+        // Not sent means the venue's default, which the server states.
+        const fee = "commissionPct" in wanted ? wanted.commissionPct
+          : venueFee(backtestSymbol, await researchApi.researchMarkets())?.takerPct;
+        if (fee !== undefined && candidate.commissionPct === fee) reuse = candidate;
+      }
+    } catch { /* no history read: queue, as before */ }
+    if (attachSeq.current !== token) return;
+    if (!reuse) return void launch(startDate, endDate);
+    setErr(null);
+    setTab("overview");
+    await show(reuse, token).catch(() => { /* the run is shown; its trades load on the next visit */ });
   };
 
   // Auto-run when a layout (or optimizer deep link) was just applied upstream;
@@ -157,9 +305,9 @@ export function StrategyTester({
   // strategy dependency waits until the strategy list has loaded.
   useEffect(() => {
     if (!requestedRange?.run || !strategy) return;
-    if (autoRanNonce.current === requestedRange.nonce) return;
-    autoRanNonce.current = requestedRange.nonce;
-    void launch(requestedRange.start, requestedRange.end);
+    if (autoRanNonce === requestedRange.nonce) return;
+    autoRanNonce = requestedRange.nonce;
+    void autoRun(requestedRange.start, requestedRange.end);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedRange, strategy]);
 
@@ -225,6 +373,22 @@ export function StrategyTester({
           <span role="status" className="text-xs text-warn">{backtestNotice}</span>
         )}
         {run && <StatusBadge status={run.status} />}
+        {run && (
+          <Link href={`/research/${run.id}`} title={`Open run ${run.id} in Research`}
+            className="text-xs tabular text-accent underline-offset-2 hover:underline">
+            Run {run.id.slice(0, 8)}
+          </Link>
+        )}
+        {run?.finishedAt && (() => {
+          // When this result was computed: a run reattached later may predate bars on the chart.
+          const stamp = fmtUtcStamp(run.finishedAt);
+          const today = stamp.startsWith(new Date().toISOString().slice(0, 10));
+          return (
+            <span className="text-xs tabular text-ink-faint" title={`Result computed ${stamp}`}>
+              computed {today ? stamp.slice(11) : stamp}
+            </span>
+          );
+        })()}
         {err && <span className="text-xs text-down" title={err.detail || undefined}>{err.headline}</span>}
         <div className="ml-auto flex gap-1" role="tablist" aria-label="Strategy tester results">
           {(["overview", "trades"] as const).map((t) => (

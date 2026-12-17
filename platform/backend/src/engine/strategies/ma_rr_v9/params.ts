@@ -271,21 +271,48 @@ interface FeedNeed {
   interval: Interval;
   /** minimum warmup bars on that interval for indicators to settle */
   warmupBars: number;
+  /** The settings that read this feed, in words ("MA 3", "exit MA", "the chart"). */
+  uses?: string[];
 }
 
 /**
  * Every (symbol, interval) feed the strategy needs for the given params —
  * the local equivalent of the script's request.security call graph — with a
- * conservative warmup estimate (recursive MAs get 3× their length).
+ * conservative warmup estimate (recursive MAs get 3× their length; finite
+ * windows their length — `maWarmupBars`).
  */
+/**
+ * OWNER17:BT-01 — bars an MA needs before its first exact value.
+ *
+ * SMA, WMA and VWMA are finite windows: after `len` bars the value is exact
+ * and no earlier bar changes it. HMA is WMA(2·WMA(len/2) − WMA(len), ⌊√len⌋),
+ * so it is exact after len + ⌊√len⌋ − 1 bars. EMA and RMA are recursive and
+ * keep the 3× convergence allowance they always had. The 3× used to apply to
+ * every type, so a 400-bar 1h SMA on a U.S. stock read ~1,215 session hours
+ * (about eight months) before the start — into a real Alpaca IEX hole
+ * (2024-12-23) that no bar of the run depends on, and the run was refused.
+ */
+export function maWarmupBars(type: string, len: number): number {
+  switch (type) {
+    case "SMA": case "WMA": case "VWMA": return len;
+    case "HMA": return len + Math.floor(Math.sqrt(len));
+    default: return len * 3;
+  }
+}
+
 export function requiredFeeds(p: MaRrParams, chartTf: Interval): FeedNeed[] {
   const needs = new Map<string, FeedNeed>();
-  const add = (symbol: string | null, pineTf: string, warmupBars: number): void => {
+  const add = (symbol: string | null, pineTf: string, warmupBars: number, use: string): void => {
     const interval = pineTfToInterval(String(pineTf), chartTf);
     const key = `${symbol ?? ""}|${interval}`;
     const prev = needs.get(key);
+    // OWNER17:BT-01: which settings read this feed, so a refusal on it can say what to change.
+    const had = prev?.uses ?? [];
+    const uses = had.includes(use) ? had : [...had, use];
     if (!prev || prev.warmupBars < warmupBars) {
-      needs.set(key, { symbol, interval, warmupBars });
+      needs.set(key, { symbol, interval, warmupBars, uses });
+    } else {
+      prev.uses = uses;
     }
   };
 
@@ -301,48 +328,58 @@ export function requiredFeeds(p: MaRrParams, chartTf: Interval): FeedNeed[] {
     p.sigLen * 3,
     60
   );
-  add(null, "", chartWarmup + 60);
+  add(null, "", chartWarmup + 60, "the chart");
 
+  /*
+   * REVIEW-OWNER17-P1 H1: the MA-slope look-back (signals.ts slopeOk) is
+   * `lb` CHART bars, read on the MA merged onto the chart. An MA finer than
+   * the chart must therefore be defined lb·(chart ÷ MA bar) of its own bars
+   * before the first simulated bar; an MA as coarse or coarser needs lb.
+   */
+  const chartSlope = (pineTf: string, lb: number): number => {
+    const maMs = INTERVAL_MS[pineTfToInterval(String(pineTf), chartTf)];
+    return lb * Math.max(1, Math.ceil(INTERVAL_MS[chartTf] / maMs));
+  };
   // MTF MAs: ma1 also feeds the "close below TF1 MA" exit.
   if (p.useMaTrend || p.useExitBelowMa1) {
-    if (p.ma1_en) add(null, p.ma1_tf, p.ma1_len * 3 + p.ma1_slopeLb + 10);
+    if (p.ma1_en) add(null, p.ma1_tf, maWarmupBars(p.ma1_type, p.ma1_len) + chartSlope(p.ma1_tf, p.ma1_slopeLb) + 10, "MA 1");
   }
   if (p.useMaTrend) {
-    if (p.ma2_en) add(null, p.ma2_tf, p.ma2_len * 3 + p.ma2_slopeLb + 10);
-    if (p.ma3_en) add(null, p.ma3_tf, p.ma3_len * 3 + p.ma3_slopeLb + 10);
-    if (p.ma4_en) add(null, p.ma4_tf, p.ma4_len * 3 + p.ma4_slopeLb + 10);
+    if (p.ma2_en) add(null, p.ma2_tf, maWarmupBars(p.ma2_type, p.ma2_len) + chartSlope(p.ma2_tf, p.ma2_slopeLb) + 10, "MA 2");
+    if (p.ma3_en) add(null, p.ma3_tf, maWarmupBars(p.ma3_type, p.ma3_len) + chartSlope(p.ma3_tf, p.ma3_slopeLb) + 10, "MA 3");
+    if (p.ma4_en) add(null, p.ma4_tf, maWarmupBars(p.ma4_type, p.ma4_len) + chartSlope(p.ma4_tf, p.ma4_slopeLb) + 10, "MA 4");
   }
   // SuperTrend feeds both the entry filter and the "close below ST" exit.
   // NOTE: ST/AT/UT/HACOLT have ratcheting recursions — their state depends on
   // the series start point far beyond the indicator length, so give them a
   // deep warmup to converge to TV (which computes over all loaded bars).
-  if (p.useSuperTrend || p.useExitBelowSt) add(null, p.stTf, Math.max(p.stAtrLen * 8 + 30, 1500));
-  if (p.useLinReg) add(null, p.lrTf, p.lrLen + 20);
-  if (p.useVwmaTrend) add(null, p.vwmaTf, p.vwmaLen + 10);
-  if (p.useLocalTrend) add(null, p.localTrendTf, p.localEmaSlow * 3 + 10);
-  if (p.useVolumeFilter) add(null, p.volTf, p.volMaLen + 10);
-  if (p.useHhStructure) add(null, p.hhTf, p.hhPivotLen * 12 + 30);
-  if (p.useExitLongMa) add(null, p.exitMaTf, p.exitMaLen * 3 + 10);
-  if (p.useHlBreakExit) add(null, p.hlBreakTf, p.hlBreakPivLen * 12 + 30);
-  if (p.useRsiFilter || p.useRsiExit) add(null, p.rsiTf, p.rsiLengthInput * 8 + 20);
-  if (p.rf_en) add(null, p.rf_tf, p.rf_per * 4 + 30);
-  if (p.rf_useExit) add(null, p.rf_exitTf === "" ? p.rf_tf : p.rf_exitTf, p.rf_per * 4 + 30);
-  if (p.at_en) add(null, p.at_tf, Math.max(p.at_ap * 6 + 30, 1500));
-  if (p.at_useExit) add(null, p.at_exitTf === "" ? p.at_tf : p.at_exitTf, Math.max(p.at_ap * 6 + 30, 1500));
-  if (p.hac_en) add(null, p.hac_tf, Math.max((p.hac_length * 9 + p.hac_emaLen * 3) + 30, 1500));
-  if (p.hac_useExit) add(null, p.hac_exitTf === "" ? p.hac_tf : p.hac_exitTf, Math.max((p.hac_length * 9 + p.hac_emaLen * 3) + 30, 1500));
-  if (p.ut_en) add(null, p.ut_tf, Math.max(p.ut_atrP * 8 + 30, 1500));
-  if (p.ut_useExit) add(null, p.ut_exitTf === "" ? p.ut_tf : p.ut_exitTf, Math.max(p.ut_atrP * 8 + 30, 1500));
+  if (p.useSuperTrend || p.useExitBelowSt) add(null, p.stTf, Math.max(p.stAtrLen * 8 + 30, 1500), "SuperTrend");
+  if (p.useLinReg) add(null, p.lrTf, p.lrLen + 20, "linear regression");
+  if (p.useVwmaTrend) add(null, p.vwmaTf, p.vwmaLen + 10, "VWMA trend");
+  if (p.useLocalTrend) add(null, p.localTrendTf, p.localEmaSlow * 3 + 10, "local trend");
+  if (p.useVolumeFilter) add(null, p.volTf, p.volMaLen + 10, "volume filter");
+  if (p.useHhStructure) add(null, p.hhTf, p.hhPivotLen * 12 + 30, "higher-high structure");
+  if (p.useExitLongMa) add(null, p.exitMaTf, maWarmupBars(p.exitMaType, p.exitMaLen) + 10, "exit MA");
+  if (p.useHlBreakExit) add(null, p.hlBreakTf, p.hlBreakPivLen * 12 + 30, "higher-low break exit");
+  if (p.useRsiFilter || p.useRsiExit) add(null, p.rsiTf, p.rsiLengthInput * 8 + 20, "RSI");
+  if (p.rf_en) add(null, p.rf_tf, p.rf_per * 4 + 30, "range filter");
+  if (p.rf_useExit) add(null, p.rf_exitTf === "" ? p.rf_tf : p.rf_exitTf, p.rf_per * 4 + 30, "range filter exit");
+  if (p.at_en) add(null, p.at_tf, Math.max(p.at_ap * 6 + 30, 1500), "AlphaTrend");
+  if (p.at_useExit) add(null, p.at_exitTf === "" ? p.at_tf : p.at_exitTf, Math.max(p.at_ap * 6 + 30, 1500), "AlphaTrend exit");
+  if (p.hac_en) add(null, p.hac_tf, Math.max((p.hac_length * 9 + p.hac_emaLen * 3) + 30, 1500), "HACOLT");
+  if (p.hac_useExit) add(null, p.hac_exitTf === "" ? p.hac_tf : p.hac_exitTf, Math.max((p.hac_length * 9 + p.hac_emaLen * 3) + 30, 1500), "HACOLT exit");
+  if (p.ut_en) add(null, p.ut_tf, Math.max(p.ut_atrP * 8 + 30, 1500), "UT Bot");
+  if (p.ut_useExit) add(null, p.ut_exitTf === "" ? p.ut_tf : p.ut_exitTf, Math.max(p.ut_atrP * 8 + 30, 1500), "UT Bot exit");
 
   if (p.btcEnable) {
     if (p.useBtcMa) {
-      if (p.btcMa1_en) add(p.btcSym, p.btcMa1_tf, p.btcMa1_len * 3 + p.btcMa1_slopeLb + 10);
-      if (p.btcMa2_en) add(p.btcSym, p.btcMa2_tf, p.btcMa2_len * 3 + p.btcMa2_slopeLb + 10);
-      if (p.btcMa3_en) add(p.btcSym, p.btcMa3_tf, p.btcMa3_len * 3 + p.btcMa3_slopeLb + 10);
+      if (p.btcMa1_en) add(p.btcSym, p.btcMa1_tf, maWarmupBars(p.btcMa1_type, p.btcMa1_len) + p.btcMa1_slopeLb + 10, "BTC MA 1");
+      if (p.btcMa2_en) add(p.btcSym, p.btcMa2_tf, maWarmupBars(p.btcMa2_type, p.btcMa2_len) + p.btcMa2_slopeLb + 10, "BTC MA 2");
+      if (p.btcMa3_en) add(p.btcSym, p.btcMa3_tf, maWarmupBars(p.btcMa3_type, p.btcMa3_len) + p.btcMa3_slopeLb + 10, "BTC MA 3");
     }
-    if (p.useBtcSt) add(p.btcSym, p.btcStTf, p.btcStAtrLen * 8 + 30);
-    if (p.useBtcHh) add(p.btcSym, p.btcHhTf, p.btcHhPivLen * 12 + 30);
-    if (p.useBtcAt) add(p.btcSym, p.btcAtTf, p.btcAtAp * 6 + 30);
+    if (p.useBtcSt) add(p.btcSym, p.btcStTf, p.btcStAtrLen * 8 + 30, "BTC SuperTrend");
+    if (p.useBtcHh) add(p.btcSym, p.btcHhTf, p.btcHhPivLen * 12 + 30, "BTC higher-high structure");
+    if (p.useBtcAt) add(p.btcSym, p.btcAtTf, p.btcAtAp * 6 + 30, "BTC AlphaTrend");
   }
 
   return [...needs.values()].map((n) => ({
