@@ -23,7 +23,9 @@ import {
 } from "@/lib/alertManagement";
 import { editsInPriceDialog, leavesFilteredView } from "@/lib/alertEditing";
 import { parseScannerAlertTarget } from "@/lib/spotScene";
-import { alertGroupHeader } from "@/lib/alerts";
+import { alertFeedBadge, alertGroupHeader, alertMarketName } from "@/lib/alerts";
+import { useResearchMarketsRead } from "@/components/research/MarketPicker";
+import { displayTicker } from "@/lib/instrument";
 import {
   ALERT_EVALUATOR_OFF_NOTICE, alertInventoryTitle, alertsPageDescription, alertStateLabel,
 } from "@/lib/evaluationState";
@@ -54,6 +56,23 @@ export default function AlertsPage() {
    */
   const [priceOpen, setPriceOpen] = useState(false);
   const [newSymbol, setNewSymbol] = useState("SOLUSDT");
+  /*
+   * OWNER17 AL-01: SOLUSDT is a Binance pair. On a server Binance refuses, the
+   * field starts on the reachable market the Backtest form starts on, labelled
+   * as this server's default — once, and never over a market the reader (or a
+   * Screener link) chose.
+   */
+  const { markets } = useResearchMarketsRead();
+  const [symbolChosen, setSymbolChosen] = useState(false);
+  useEffect(() => {
+    if (symbolChosen || !markets?.defaultMarket) return;
+    setNewSymbol(markets.defaultMarket.symbol);
+    setSymbolChosen(true);
+  }, [markets, symbolChosen]);
+  /** What a new alert is armed on: a ticker upper-cased, a canonical id exactly as the server named it. */
+  const newAlertSymbol = /^instrument:v1:/i.test(newSymbol.trim()) ? newSymbol.trim() : newSymbol.trim().toUpperCase();
+  const onboardingDefault = markets?.defaultMarket && markets.defaultMarket.symbol === newSymbol
+    ? markets.defaultMarket : null;
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>("all");
   const [typeFilter, setTypeFilter] = useState<AlertTypeFilter>("all");
@@ -92,6 +111,7 @@ export default function AlertsPage() {
   useEffect(() => {
     const target = parseScannerAlertTarget(window.location.search);
     if (!target) return;
+    setSymbolChosen(true);
     setNewSymbol(target.symbol);
     setLevelOpen(true);
   }, []);
@@ -284,12 +304,20 @@ export default function AlertsPage() {
             // phone the whole block drops under the title (CardHeader wraps).
             <div className="flex shrink-0 items-center gap-2">
               <input
-                value={newSymbol}
-                onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
+                // The control shows a ticker, never a canonical id (UI contract).
+                value={onboardingDefault ? displayTicker(onboardingDefault.symbol) : newSymbol}
+                onChange={(e) => { setSymbolChosen(true); setNewSymbol(e.target.value.toUpperCase()); }}
                 placeholder="SYMBOL"
                 aria-label="Symbol for a new alert"
+                title={onboardingDefault ? `${onboardingDefault.label} — ${onboardingDefault.reason}` : undefined}
                 className="w-[110px] rounded-md border border-border bg-surface-2 px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
               />
+              {onboardingDefault && (
+                <span className="max-w-[160px] truncate text-[11px] text-ink-faint" data-alert-default-market
+                  title={onboardingDefault.reason}>
+                  {onboardingDefault.label} · this server&apos;s default
+                </span>
+              )}
               <Button variant="primary" onClick={() => setPriceOpen(true)} disabled={!newSymbol.trim()}
                 className="shrink-0 whitespace-nowrap"
                 help="Notify me when this symbol's price crosses a level you type.">
@@ -476,7 +504,7 @@ export default function AlertsPage() {
                       className="shrink-0 accent-accent"
                       checked={selected.has(a.id)}
                       onChange={() => toggleSelected(a.id)}
-                      aria-label={`Select ${a.symbol} ${alertLineLabel(a)}`}
+                      aria-label={`Select ${alertMarketName(a)} ${alertLineLabel(a)}`}
                     />
                     {/*
                       The description is the edit affordance. Making the whole
@@ -487,7 +515,7 @@ export default function AlertsPage() {
                     <button
                       type="button"
                       onClick={() => setEditing(a)}
-                      aria-label={`Edit alert — ${a.symbol} ${alertLineLabel(a)}, ${describeAlert(a)}`}
+                      aria-label={`Edit alert — ${alertMarketName(a)} ${alertLineLabel(a)}, ${describeAlert(a)}`}
                       className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 py-2 pl-2 pr-4 text-left"
                     >
                       <span className="inline-block h-[3px] w-4 shrink-0 rounded-full"
@@ -516,12 +544,33 @@ export default function AlertsPage() {
                         {a.frequency === DEFAULT_ALERT_FREQUENCY && `cooldown ${a.cooldownMin}m`}
                         {a.lastFiredAt && `${a.frequency === DEFAULT_ALERT_FREQUENCY ? " · " : ""}last fired ${fmtAgo(a.lastFiredAt)}`}
                       </span>
+                      {(() => {
+                        // AL-01: off Binance, what the runner last found on this market.
+                        const badge = alertFeedBadge(a, evaluatorOff);
+                        if (!badge) return null;
+                        const tone = badge.tone === "ok" ? "bg-up/15 text-up"
+                          : badge.tone === "warn" ? "bg-warn/15 text-warn"
+                            : badge.tone === "down" ? "bg-down/15 text-down" : "bg-surface-2 text-ink-muted";
+                        return (
+                          <>
+                            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${tone}`} title={badge.title}
+                              data-alert-feed-state={a.feedStatus?.state ?? "pending"}>
+                              {badge.label}
+                            </span>
+                            {badge.tone !== "ok" && (
+                              <span className="basis-full text-[11px] text-ink-faint" data-alert-feed-message>
+                                {badge.message}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </button>
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setEditing(a)}
-                        aria-label={`Edit ${a.symbol} ${alertLineLabel(a)}`}
+                        aria-label={`Edit ${alertMarketName(a)} ${alertLineLabel(a)}`}
                         className="rounded px-2 py-1 text-[11px] text-ink-faint opacity-0 transition-opacity hover:bg-state-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
                       >
                         Edit
@@ -533,8 +582,8 @@ export default function AlertsPage() {
                         // not merely as a label.
                         onClick={() => void act(a.id,
                           () => api.updateMaAlert(a.id, { enabled: !a.enabled }),
-                          `${a.symbol} ${alertLineLabel(a)} ${a.enabled ? "paused" : "re-armed"}`)}
-                        aria-label={`${isAlertActive(a) ? "Pause" : "Re-arm"} ${a.symbol} ${alertLineLabel(a)}`}
+                          `${alertMarketName(a)} ${alertLineLabel(a)} ${a.enabled ? "paused" : "re-armed"}`)}
+                        aria-label={`${isAlertActive(a) ? "Pause" : "Re-arm"} ${alertMarketName(a)} ${alertLineLabel(a)}`}
                         className={`rounded px-2 py-1 text-[11px] transition-colors disabled:opacity-40 ${
                           isAlertActive(a)
                             ? evaluatorOff
@@ -551,8 +600,8 @@ export default function AlertsPage() {
                         disabled={busy !== null}
                         onClick={() => void act(a.id,
                           () => api.deleteMaAlert(a.id),
-                          `Deleted ${a.symbol} ${alertLineLabel(a)}`)}
-                        aria-label={`Delete ${a.symbol} ${alertLineLabel(a)}`}
+                          `Deleted ${alertMarketName(a)} ${alertLineLabel(a)}`)}
+                        aria-label={`Delete ${alertMarketName(a)} ${alertLineLabel(a)}`}
                         className="flex h-6 w-6 items-center justify-center rounded text-ink-faint hover:bg-down/15 hover:text-down disabled:opacity-40"
                       >
                         <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
@@ -626,19 +675,19 @@ export default function AlertsPage() {
         open={priceOpen}
         onClose={() => setPriceOpen(false)}
         editing={null}
-        symbol={newSymbol.trim().toUpperCase()}
+        symbol={newAlertSymbol}
         chartTimeframe="1h"
         initialPrice={null}
         lastPrice={null}
         onChart={false}
-        existing={(alerts ?? []).filter((a) => a.symbol === newSymbol.trim().toUpperCase())}
+        existing={(alerts ?? []).filter((a) => a.symbol.toUpperCase() === newAlertSymbol.toUpperCase())}
         onSaved={(message) => { setToast(message); void refresh(); }}
       />
 
       <LevelAlertModal
         open={levelOpen}
         onClose={() => setLevelOpen(false)}
-        symbol={newSymbol.trim().toUpperCase()}
+        symbol={newAlertSymbol}
         defaultTimeframe="1h"
         onSaved={(m) => { setToast(m); void refresh(); }}
       />

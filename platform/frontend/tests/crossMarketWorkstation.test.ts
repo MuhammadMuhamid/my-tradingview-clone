@@ -29,9 +29,11 @@ test("legacy browser identity and stored workspace panes migrate canonically", (
 });
 
 test("alert and research semantics are capability-driven", () => {
-  assert.equal(alertCapability(BTC).supported, true);
-  assert.equal(alertCapability(PERP).supported, false);
-  assert.match(alertCapability(FX).reason ?? "", /Binance Spot last-price/);
+  // OWNER17 AL-01: the client no longer refuses by venue; the server admits or refuses in words.
+  for (const instrument of [BTC, "BTCUSDT", FX, "instrument:v1:COINBASE:spot:BTC:USD:USD:spot"]) {
+    assert.deepEqual(alertCapability(instrument), { supported: true, reason: null });
+  }
+  assert.equal(alertCapability(PERP).supported, true, "the server refuses a perpetual in its own words");
   assert.equal(categoryForInstrument(PERP), "crypto_derivatives");
   assert.equal(categoryForInstrument(FX), "fx");
   assert.ok(researchAssumptions(PERP).some((item) => /historical funding required/.test(item)));

@@ -28,13 +28,23 @@ export function categoryForInstrument(instrument: string): WorkstationCategory {
   return parts ? categoryForType(parts.type) : "crypto_spot";
 }
 
-/** Existing price/indicator/pattern evaluator is valid only on Binance Spot. */
-export function alertCapability(instrument: string): { supported: boolean; reason: string | null;
-  providerId: string; priceBasis: "last" } {
-  const parts = canonicalDisplayParts(instrument);
-  const supported = !parts || (parts.venue === "BINANCE" && parts.type === "spot");
-  return { supported, providerId: "binance-spot", priceBasis: "last",
-    reason: supported ? null : "Alerts are unavailable: this server evaluator currently supports Binance Spot last-price bars only." };
+/**
+ * Whether the chart may open an alert dialog for `instrument`.
+ *
+ * OWNER17 AL-01: the server's alert engine evaluates Binance Spot (live) and,
+ * through the shared market layer, other crypto spot venues, U.S. stocks and
+ * ETFs and OANDA FX and metals at each bar close. Whether a particular alert
+ * can be evaluated — the venue reachable from this server, the timeframe
+ * buildable there, the cadence, enough history — is the server's answer when
+ * the dialog arms it with the chart's exact instrument id, and a refusal comes
+ * back in words in the dialog. The client no longer guesses by venue: its old
+ * guess ("Binance Spot last-price bars only") was the toast that blocked every
+ * other market.
+ * The shape (and the chart's gate calls) stay so a future client-side refusal
+ * has one place to go.
+ */
+export function alertCapability(_instrument: string): { supported: boolean; reason: string | null } {
+  return { supported: true, reason: null };
 }
 
 export function researchAssumptions(instrument: string): string[] {

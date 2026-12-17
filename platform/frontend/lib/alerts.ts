@@ -433,6 +433,39 @@ const PRICE_BASIS_WORDS: Record<string, string> = {
  * tooltip, where the contract puts technical detail. It printed
  * `BINANCE:BTC/USDT · SPOT` over `binance-spot · last`.
  */
+/**
+ * OWNER17 AL-01: an alert's market as page copy — the ticker, and the venue
+ * when it is not Binance Spot ("BTCUSD · Coinbase"). Never the stored symbol,
+ * which off Binance is the upper-cased canonical id.
+ */
+export function alertMarketName(a: Pick<MaAlert, "symbol" | "canonicalInstrumentId">): string {
+  const identity = a.canonicalInstrumentId ?? a.symbol;
+  const ticker = displayTicker(identity);
+  if (!/^instrument:v1:/i.test(a.symbol)) return ticker;
+  const venue = displayVenue(identity);
+  return venue ? `${ticker} · ${venue}` : ticker;
+}
+
+/**
+ * OWNER17 AL-01: the row badge for an alert read through the shared market
+ * layer: whether its market is being evaluated, and why not. Null for Binance
+ * Spot rows (the live stream has no per-row state) and for a paused alert.
+ */
+export function alertFeedBadge(a: Pick<MaAlert, "symbol" | "enabled" | "completedAt" | "feedStatus">,
+  evaluatorOff: boolean): { label: string; tone: "ok" | "warn" | "down" | "muted"; message: string; title: string } | null {
+  if (!/^instrument:v1:/i.test(a.symbol) || !a.enabled || a.completedAt || evaluatorOff) return null;
+  const status = a.feedStatus;
+  if (!status) {
+    return { label: "Waiting for first check", tone: "muted",
+      message: "Checked when each bar closes; the first check has not run yet.",
+      title: "Alerts on this market are evaluated when each bar closes." };
+  }
+  const title = status.detail ? `${status.message}\n${status.detail}` : status.message;
+  if (status.state === "evaluating") return { label: "Evaluating at bar close", tone: "ok", message: status.message, title };
+  if (status.state === "paused") return { label: "Waiting for a new bar", tone: "warn", message: status.message, title };
+  return { label: "Market unavailable", tone: "down", message: status.message, title };
+}
+
 export function alertGroupHeader(identity: string, providerId: string | null | undefined,
   priceBasis: string | null | undefined): { ticker: string; sub: string; title: string } {
   const venue = displayVenue(identity);

@@ -97,9 +97,9 @@ test("search and watchlists carry stock and ETF category without collapsing cano
   assert.match(watchlist, /canonicalDisplayParts\(s\)/);
 });
 
-test("equity alert controls explain the calendar-aware boundary instead of arming a crypto runner", () => {
+test("equity alert controls open the dialog; the server answers whether the alert can be evaluated (OWNER17 AL-01)", () => {
   const page = read("app/chart/page.tsx");
   assert.match(page, /alertCapability\(symbol\)/);
-  assert.match(read("lib/workstation.ts"), /Binance Spot last-price bars only/);
+  assert.doesNotMatch(read("lib/workstation.ts"), /reason: supported \? null : "Alerts are unavailable/);
   assert.match(page, /onOpenAutomation=\{openAutomation\}/);
 });
