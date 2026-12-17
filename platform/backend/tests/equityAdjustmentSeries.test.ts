@@ -217,13 +217,16 @@ test("recheck R2: an action whose ex-date is after the read's anchor is never ap
   const strict = await candles(registry(BOTH), `from=${FROM}&to=${early}&adjustment=all&purpose=backtest`);
   const loose = await candles(registry(leaky), `from=${FROM}&to=${early}&adjustment=all&purpose=backtest`);
   assert.equal(loose.statusCode, 200, loose.body);
-  assert.deepEqual(loose.json().data, strict.json().data);
+  assert.ok((strict.json().bars as number[][]).length > 20, "the window has bars");
+  assert.deepEqual(loose.json().bars, strict.json().bars);
   // A window ending before the split, anchored at its own end, is not split-adjusted by a later split.
   const preSplit = Date.parse("2020-08-20T00:00:00Z");
   const raw = await candles(registry(leaky), `from=${FROM}&to=${preSplit}&adjustment=raw&purpose=backtest`);
   const split = await candles(registry(leaky), `from=${FROM}&to=${preSplit}&adjustment=split&purpose=backtest`);
   assert.equal(split.statusCode, 200, split.body);
-  assert.deepEqual(split.json().data, raw.json().data);
+  assert.ok((raw.json().bars as number[][]).length > 5, "the window has bars");
+  assert.ok((split.json().bars as number[][]).at(-1)![4]! > 400, "pre-split prices are not divided by a later split");
+  assert.deepEqual(split.json().bars, raw.json().bars);
 });
 
 test("a refusal is not counted against the provider's health", async () => {
