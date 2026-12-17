@@ -41,11 +41,13 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * One backtest is one setting of a search, so it gets exactly a search
  * setting's bounds (`MAX_BARS_PER_RUN` chart bars, `MAX_FEED_BARS_PER_RUN`
  * candles over every feed, warm-up included). The worker claims ordinary
- * backtests BEFORE search combinations (`repositories/backtests.claimNextQueued`),
- * so the number waiting is capped too: per account, a full several-markets
- * batch (the form's `MAX_BATCH_MARKETS`, 20); across every standard account,
- * three such batches — the administrator's own run never waits behind more.
- * Over either cap is a 429 with the sentence; nothing is queued.
+ * backtests BEFORE search combinations, and a standard account's after the
+ * administrator's and unowned ones (`repositories/backtests.claimNextQueued`):
+ * the administrator's own backtest or Stress window never waits behind a
+ * standard run; their search combinations can wait behind the runs below.
+ * So the number waiting is capped: per account, a full several-markets batch
+ * (the form's `MAX_BATCH_MARKETS`, 20); across every standard account, three
+ * such batches. Over either cap is a 429 with the sentence; nothing is queued.
  */
 export const USER_MAX_ACTIVE_BACKTESTS = 20;
 export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 60;
@@ -239,6 +241,8 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
      * transaction: the worker cannot claim it before its owner is written, and
      * two requests at once cannot both slip under a cap.
      */
+    // Review L1: a run left `running` by a dead worker must not hold a place under the caps.
+    if (!admin) await sweepStaleRuns();
     const client = await pool.connect();
     const runQuery: typeof query = (text, values) => client.query(text, values);
     try {

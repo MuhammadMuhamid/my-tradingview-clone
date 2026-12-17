@@ -204,6 +204,40 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal(admin.statusCode, 201, "the administrator is not held by the standard accounts' cap");
   });
 
+  await t.test("review F1: the administrator's run (and an unowned one) is claimed before standard runs, which keep FIFO", async () => {
+    // State left by the cap test: 60 standard runs queued, then one admin run queued after them.
+    const order = async () => (await pool.query<{ id: string; owner_user_id: string | null }>(
+      "SELECT id, owner_user_id FROM backtests WHERE status = 'queued' ORDER BY created_at, id")).rows;
+    const queuedBefore = await order();
+    const adminRun = queuedBefore.at(-1)!;
+    assert.equal(adminRun.owner_user_id, "00000000-0000-4000-8000-000000000001", "the last queued run is the administrator's");
+    assert.ok(queuedBefore.length > 60, `${queuedBefore.length} runs waiting`);
+    // An unowned (Stress-window-like) row queued after everything.
+    const unowned = (await pool.query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital,
+         commission_pct, slippage_ticks, status)
+       SELECT strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
+              slippage_ticks, 'queued' FROM backtests WHERE id = $1 RETURNING id`, [adminRun.id])).rows[0]!.id;
+    const claimed: string[] = [];
+    const record = async (job: { id: string }) => { claimed.push(job.id); return fake(); };
+    for (let i = 0; i < 4; i += 1) await worker.processNextBacktest(QUIET, record as never);
+    assert.deepEqual(claimed.slice(0, 2), [adminRun.id, unowned], "admin and unowned first, in their own order");
+    const standard = queuedBefore.filter((r) => r.owner_user_id !== null && r.id !== adminRun.id).map((r) => r.id);
+    assert.deepEqual(claimed.slice(2), standard.slice(0, 2), "then standard runs, oldest first");
+  });
+
+  await t.test("review L1: a run left running by a dead worker does not hold a place under the cap", async () => {
+    const carol = await newUser("Carol");
+    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+    await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running') AND owner_user_id <> $1", [carol]);
+    for (let i = 0; i < cap; i += 1) assert.equal((await call("POST", "/api/backtests", carol, body())).statusCode, 201);
+    // One of them was claimed by a worker that then died long ago.
+    await pool.query(`UPDATE backtests SET status = 'running', started_at = now() - interval '2 hours', heartbeat_at = now() - interval '2 hours'
+                       WHERE id = (SELECT id FROM backtests WHERE owner_user_id = $1 LIMIT 1)`, [carol]);
+    const r = await call("POST", "/api/backtests", carol, body());
+    assert.equal(r.statusCode, 201, `the stale run is swept before counting: ${r.body}`);
+  });
+
   await t.test("deleting the account deletes its runs", async () => {
     await pool.query("DELETE FROM users WHERE id = $1", [alice]);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests WHERE id = $1", [aliceRun])).rows[0].n, 0);
