@@ -136,6 +136,9 @@ const asStringArray = (v: unknown): string[] =>
 
 const isDigits = (v: string): boolean => /^[0-9]+$/.test(v);
 
+/** OWNER17 SH-01C: the most listings one bulk status read answers (a Screener page). */
+export const MAX_STATUS_SYMBOLS = 100;
+
 export async function shariahRoutes(
   app: FastifyInstance,
   dependencies: {
@@ -1007,19 +1010,43 @@ export async function shariahRoutes(
    * so no surface has to infer it.
    */
   app.get("/api/shariah/status", async (req, reply) => {
-    const symbol = (req.query as { symbol?: unknown }).symbol;
-    if (typeof symbol !== "string" || symbol.trim().length === 0) {
-      return reply.code(400).send({ error: "symbol is required" });
-    }
-    const decision = await evaluateShariahGate({ symbol, side: "BUY", userId: userIdOf(req) }, gateDeps);
-    return {
-      symbol: symbol.trim().toUpperCase(),
+    const { symbol, symbols } = req.query as { symbol?: unknown; symbols?: unknown };
+    const userId = userIdOf(req);
+    const answer = (shown: string, decision: Awaited<ReturnType<typeof evaluateShariahGate>>) => ({
+      symbol: shown,
       mode: decision.context.mode,
       shariah: decision.context,
       buyAllowed: decision.allowed,
       buyBlockedReason: decision.reason,
       sellAllowed: true,
-    };
+      // OWNER17 SH-01C: an exact listing whose quote TS_SHARIAH_V1 does not cover (display only).
+      uncoveredQuote: decision.uncoveredQuote,
+    });
+    /*
+     * OWNER17 SH-01C: many listings in one read (the Screener's rows), each
+     * answered by the same gate as a single symbol — a compact Binance pair or
+     * an exact canonical instrument id, never a ticker match across venues.
+     * The account's Mode is read once so every answer in the list agrees.
+     */
+    if (typeof symbols === "string") {
+      const list = [...new Set(symbols.split(",").map((s) => s.trim()).filter((s) => s.length > 0))];
+      if (list.length === 0) return reply.code(400).send({ error: "symbols is required" });
+      if (list.length > MAX_STATUS_SYMBOLS) {
+        return reply.code(400).send({ error: `at most ${MAX_STATUS_SYMBOLS} symbols per request` });
+      }
+      const mode = await (gateDeps.readMode ?? getShariahMode)(userId);
+      const deps: ShariahGateDeps = { ...gateDeps, readMode: async () => mode };
+      const statuses = [];
+      for (const requested of list) {
+        // Echoed exactly as asked, so the caller can key each answer by its own identity.
+        statuses.push(answer(requested, await evaluateShariahGate({ symbol: requested, side: "BUY", userId }, deps)));
+      }
+      return { mode, policyVersion: TS_SHARIAH_V1, statuses };
+    }
+    if (typeof symbol !== "string" || symbol.trim().length === 0) {
+      return reply.code(400).send({ error: "symbol is required" });
+    }
+    return answer(symbol.trim().toUpperCase(), await evaluateShariahGate({ symbol, side: "BUY", userId }, gateDeps));
   });
 
   // ── Research-facing read contract ─────────────────────────────────────────
