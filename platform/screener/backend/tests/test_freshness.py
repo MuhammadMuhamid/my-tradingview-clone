@@ -42,8 +42,9 @@ class ClockFeed:
 
     id = "clockex"
 
-    def __init__(self, clock: list[int]) -> None:
+    def __init__(self, clock: list[int], omits_empty_bars: bool = False) -> None:
         self.clock = clock
+        self.omits_empty_bars = omits_empty_bars
         self.requests = 0
         self.calls: list[tuple[str, str, int, int | None]] = []
         self.missing: set[int] = set()       # open times the venue publishes no bar for
@@ -192,13 +193,16 @@ def test_a_failure_is_kept_per_series_with_its_reason_until_a_read_succeeds(stor
     assert cache.status(*bad).to_json()["failure"] is None
 
 
-def test_failures_for_series_no_longer_required_are_dropped(store, clock):
+def test_failures_are_dropped_only_against_the_full_required_set(store, clock):
     feed = ClockFeed(clock)
     cache = CandleCache(feed, store, fetch_bars=50)
     feed.fail[("AAA/USD", "1h")] = RateLimitExceeded("429")
     _run(cache.refresh([("AAA/USD", "1h")]))
     assert cache.failures
+    # A refresh of a subset (adding one symbol) keeps every other record.
     _run(cache.refresh([("BBB/USD", "1h")]))
+    assert ("AAA/USD", "1h") in cache.failures
+    cache.retain_failures({("BBB/USD", "1h")})
     assert ("AAA/USD", "1h") not in cache.failures
 
 
@@ -206,7 +210,7 @@ def test_failures_for_series_no_longer_required_are_dropped(store, clock):
 
 
 def test_an_empty_interval_is_not_repolled_once_the_exchange_answered_after_settling(store, clock):
-    feed = ClockFeed(clock)
+    feed = ClockFeed(clock, omits_empty_bars=True)
     cache = CandleCache(feed, store, fetch_bars=50)
     pair = ("AAA/USD", "1h")
     _run(cache.refresh([pair]))
@@ -345,3 +349,191 @@ def test_page_header_and_operations_read_the_same_failing_series_record(service)
     # The open health route never carries raw exception text.
     assert "429" not in str(health) and "RateLimitExceeded" not in str(health)
     assert {r["symbol"]: r["freshness"]["state"] for r in strategy["rows"]}["ETH/USDT"] == "failed"
+
+
+# --- review fixes (REVIEW-O17-SCR01) -------------------------------------------
+
+STEP5 = duration_ms("5m")
+
+
+class WindowClient:
+    """Coinbase-like ccxt client: a since/limit window of bar slots; intervals without trades omitted."""
+
+    options: dict = {}
+    timeframes = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "6h": 1, "1d": 1}
+
+    def __init__(self, bar_ts, windowed: bool = True) -> None:
+        self.bar_ts = sorted(bar_ts)
+        self.windowed = windowed
+        self.calls: list[tuple[int | None, int]] = []
+
+    async def fetch_ohlcv(self, symbol, timeframe, since=None, limit=300):
+        self.calls.append((since, limit))
+        if self.windowed:      # Coinbase: start..start+limit slots
+            end = since + (limit - 1) * STEP5
+            picked = [t for t in self.bar_ts if since <= t <= end]
+        else:                  # Binance/Kraken: the next `limit` bars that exist
+            picked = [t for t in self.bar_ts if t >= since][:limit]
+        return [[t, 1.0, 1.0, 1.0, 1.0, 1.0] for t in picked]
+
+    async def close(self) -> None:
+        return None
+
+
+def _ccxt_feed(client, exchange_id="coinbaseexchange"):
+    from app.exchange import CcxtFeed
+
+    feed = object.__new__(CcxtFeed)
+    feed.id = exchange_id
+    feed._client = client
+    feed._markets = None
+    feed.requests = 0
+    return feed
+
+
+def test_ccxtfeed_reads_past_a_quiet_window_longer_than_one_page():
+    """A pair quiet for 500 bars (> one 300-bar Coinbase page) then trading again."""
+    import time
+
+    forming = (int(time.time() * 1000) // STEP5) * STEP5
+    last = forming - 500 * STEP5
+    newer = [forming - k * STEP5 for k in range(1, 50)]
+    client = WindowClient([last - STEP5, last] + newer)
+    feed = _ccxt_feed(client)
+    gap = (forming - last) // STEP5
+    rows = _run(feed.fetch_ohlcv("X/USD", "5m", gap + 3, since=last - STEP5))
+    assert int(rows[-1][0]) == forming - STEP5, "the bars after trading resumed are reached"
+    assert {int(r[0]) for r in rows} == {last - STEP5, last, *newer}
+    assert feed.requests <= 3, f"bounded: {client.calls}"
+
+
+def test_ccxtfeed_steady_state_is_still_one_request():
+    import time
+
+    forming = (int(time.time() * 1000) // STEP5) * STEP5
+    last = forming - STEP5
+    client = WindowClient([last - STEP5, last])
+    feed = _ccxt_feed(client)
+    _run(feed.fetch_ohlcv("X/USD", "5m", 4, since=last - STEP5))
+    assert feed.requests == 1
+
+
+def test_ccxtfeed_halted_pair_costs_a_bounded_number_of_requests():
+    import time
+
+    forming = (int(time.time() * 1000) // STEP5) * STEP5
+    last = forming - 900 * STEP5
+    for windowed, venue in ((True, "coinbaseexchange"), (False, "binance")):
+        client = WindowClient([last - STEP5, last], windowed=windowed)
+        feed = _ccxt_feed(client, venue)
+        rows = _run(feed.fetch_ohlcv("X/USD", "5m", 903, since=last - STEP5))
+        assert [int(r[0]) for r in rows] == [last - STEP5, last]
+        assert feed.requests <= 5, (venue, client.calls)
+
+
+def test_only_coinbase_is_flagged_as_omitting_empty_bars():
+    from app.exchange import SPOT_EXCHANGES
+
+    assert {k for k, v in SPOT_EXCHANGES.items() if v["omits_empty_bars"]} == {"coinbaseexchange"}
+
+
+def test_a_quiet_pair_stays_current_within_the_cap_then_goes_stale_no_trades_since(store, clock):
+    from app.cache import quiet_extension_ms
+    from app.service import series_reason
+
+    feed = ClockFeed(clock, omits_empty_bars=True)
+    cache = CandleCache(feed, store, fetch_bars=50)
+    pair = ("AAA/USD", "5m")
+    _run(cache.refresh([pair]))
+    last_close = cache.status(*pair).last_close_ts
+    # Trading stops: the venue answers every read with no newer bar.
+    feed.missing.update(last_close + k * STEP5 for k in range(0, 400))
+    assert quiet_extension_ms("5m") == 12 * STEP5
+
+    clock[0] = last_close + 40 * 60_000 + 10_000
+    _run(cache.refresh([pair], force=True))
+    inside = cache.status(*pair)
+    assert inside.stale is False, "inside the cap the venue's silence is believed"
+    assert inside.data_through == clock[0]
+
+    clock[0] = last_close + 12 * STEP5 + 2 * STEP5 + 60_000
+    _run(cache.refresh([pair], force=True))
+    beyond = cache.status(*pair)
+    assert beyond.failure is None and beyond.stale is True
+    assert beyond.data_through == last_close + 12 * STEP5
+    info = beyond.to_json()
+    assert info["quiet_since"] == last_close
+    reason = series_reason("5m", info, clock[0])
+    assert reason.startswith("no trades since ") and "with no newer bar" in reason
+
+
+def test_a_venue_that_publishes_every_interval_is_never_extended(store, clock):
+    from app.service import series_reason
+
+    feed = ClockFeed(clock, omits_empty_bars=False)
+    cache = CandleCache(feed, store, fetch_bars=50)
+    pair = ("AAA/USD", "5m")
+    _run(cache.refresh([pair]))
+    last_close = cache.status(*pair).last_close_ts
+    feed.missing.update(last_close + k * STEP5 for k in range(0, 400))   # halted / delisted
+    clock[0] = last_close + 2 * STEP5 + 60_000
+    _run(cache.refresh([pair], force=True))
+    status = cache.status(*pair)
+    assert status.data_through == last_close, "a successful empty answer does not extend freshness"
+    assert status.stale is True and status.to_json()["quiet_since"] is None
+    assert series_reason("5m", status.to_json(), clock[0]).startswith(
+        "no new bar after ") and "the exchange answered at" in series_reason("5m", status.to_json(), clock[0])
+
+
+def test_adding_a_symbol_keeps_every_other_failure_record(tmp_path, monkeypatch, isolated_config):
+    monkeypatch.setattr(svcmod, "PRESETS_PATH", tmp_path / "presets.json")
+    cfg = isolated_config
+    cfg.update({"data": {"fetch_bars": 700}, "symbols": SYMBOLS})
+    svc = ScreenerService(config=cfg, feed=FakeFeed(SYMBOLS + ["ADA/USDT"]),
+                          store=OhlcvStore(tmp_path / "ohlcv.sqlite"))
+    _run(svc.startup())
+    _run(svc.refresh())
+    _fail(svc, "ETH/USDT", "1h")
+    _fail(svc, "SOL/USDT", "5m")
+    _run(svc.add_symbol("ADA/USDT"))
+    assert {p for p in svc.cache.failures} == {("ETH/USDT", "1h"), ("SOL/USDT", "5m")}
+    assert svc.series_summary()["failing"] == 2
+    assert svc.cache.failure("ETH/USDT", "1h").attempts == 2, "backoff not reset"
+    # A removed symbol's records go at the next full refresh.
+    svc.remove_symbol("SOL/USDT")
+    _run(svc.refresh())
+    assert ("SOL/USDT", "5m") not in svc.cache.failures
+
+
+def test_serve_time_freshness_reads_the_live_read_record(service):
+    snap_row = next(r for r in service.snapshot()["rows"] if r["symbol"] == "BTC/USDT")
+    info = snap_row["series"]["5m"]
+    service.cache.omits_empty_bars = True
+    later = info["last_close_ts"] + 3 * STEP5
+    # A later successful read, no newer bar (rebuild not triggered: nothing advanced).
+    service.store.set_meta(service.cache.exchange_id, "BTC/USDT", "5m",
+                           fetched_at=later, last_bar_ts=info["last_bar_ts"])
+    served = next(r for r in service.serve_snapshot()["rows"] if r["symbol"] == "BTC/USDT")
+    assert served["series"]["5m"]["fetched_at"] == later
+    assert served["series"]["5m"]["data_through"] == later
+
+    # The store holds a newer bar than the snapshot's values: no extension.
+    service.store.set_meta(service.cache.exchange_id, "BTC/USDT", "5m",
+                           fetched_at=later, last_bar_ts=info["last_bar_ts"] + STEP5)
+    served = next(r for r in service.serve_snapshot()["rows"] if r["symbol"] == "BTC/USDT")
+    assert served["series"]["5m"]["data_through"] == info["last_close_ts"]
+
+
+def test_no_data_conditions_on_a_current_but_short_series_say_why(service):
+    exchange = service.cache.exchange_id
+    keep_from = int(service.store.load(exchange, "SOL/USDT", "1h")["ts"].iloc[-100])
+    service.store._conn.execute(
+        "DELETE FROM ohlcv WHERE exchange=? AND symbol=? AND timeframe=? AND ts<?",
+        (exchange, "SOL/USDT", "1h", keep_from))
+    service.store._conn.commit()
+    service.snapshot(force=True)
+    row = next(r for r in service.serve_snapshot()["rows"] if r["symbol"] == "SOL/USDT")
+    slot = row["strategy"]["series"]["1h"]
+    assert slot["stale"] is False and slot["failure"] is None
+    assert "too few closed bars (needs " in slot["reason"] and "has 100)" in slot["reason"]
+    assert row["strategy"]["series"]["5m"]["reason"] is None

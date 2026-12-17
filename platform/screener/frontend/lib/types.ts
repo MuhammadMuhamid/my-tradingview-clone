@@ -166,6 +166,15 @@ export interface ScreenerRow {
   /** Fibonacci pivot sets by anchor period: pivots["4H" | "Daily" | "Weekly"]. */
   pivots: Record<string, IndicatorResult>;
   note: string | null;
+  /** OWNER17:SCR-01, evaluated when served; absent from older services. */
+  freshness?: { state: "current" | "stale" | "failed"; as_of: number | null; reason: string | null };
+}
+
+/** Not current: the service says stale/failed, or (older services) a series is stale. */
+export function rowNotCurrent(row: ScreenerRow): boolean {
+  if (row.state === "unresolved") return false;
+  if (row.freshness) return row.freshness.state !== "current";
+  return Object.values(row.series ?? {}).some((series) => series.stale);
 }
 
 export interface IndicatorSpec {

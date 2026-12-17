@@ -68,9 +68,13 @@ class OhlcvStore:
             # depth": its next fetch is a full one, then incremental.
             columns = {row[1] for row in conn.execute("PRAGMA table_info(series_meta)")}
             if "backfill_target" not in columns:
-                conn.execute(
-                    "ALTER TABLE series_meta ADD COLUMN backfill_target INTEGER NOT NULL DEFAULT 0"
-                )
+                try:
+                    conn.execute(
+                        "ALTER TABLE series_meta ADD COLUMN backfill_target INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as exc:  # another process added it first
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
     def _conn_for_setup(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)

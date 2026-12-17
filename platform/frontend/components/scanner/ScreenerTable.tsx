@@ -13,7 +13,7 @@ import { Fragment, useMemo, useState } from "react";
 
 import { COLUMNS, GROUPS, GROUP_INDICATOR, type GroupName } from "@/lib/scanner/columns";
 import { TIMEFRAMES } from "@/lib/scanner/types";
-import type { IndicatorKey, ScreenerRow, Snapshot } from "@/lib/scanner/types";
+import type { IndicatorKey, RowFreshness, ScreenerRow, Snapshot } from "@/lib/scanner/types";
 import { currentFirst, freshnessOf } from "@/lib/scanner/freshness";
 import { fmtTime } from "@/lib/scanner/format";
 import { Cell } from "./Cell";
@@ -36,6 +36,13 @@ interface Props {
    * instead of repeating the full sentence 36 times.
    */
   causeShownAbove?: boolean;
+}
+
+/** The full freshness sentence a not-current row's marker carries. */
+function freshnessWords(freshness: RowFreshness): string {
+  const head = freshness.state === "failed" ? "Latest read failed" : "Stale";
+  const asOf = freshness.as_of ? ` as of ${fmtTime(freshness.as_of)}` : "";
+  return `${head} — last valid data${asOf}. ${freshness.reason ?? ""}`.trim();
 }
 
 /** Group open/closed state, so the header carries a name rather than a verb. */
@@ -263,7 +270,7 @@ export function ScreenerTable({
                 <td colSpan={colCount} className="border-t border-warn/40 bg-warn/5 text-[11px] text-warn">
                   Not current — {ordered.notCurrent.length} row{ordered.notCurrent.length === 1 ? "" : "s"} below
                   show{ordered.notCurrent.length === 1 ? "s" : ""} the last valid values and {ordered.notCurrent.length === 1 ? "is" : "are"} not
-                  ranked with current rows. Hover a row&apos;s marker for the reason.
+                  ranked with current rows. Hover or focus a row&apos;s marker for the reason.
                 </td>
               </tr>
             ) : null;
@@ -323,9 +330,11 @@ export function ScreenerTable({
                           </span>
                           {data.symbol.replace("/USDT", "")}
                           {notCurrent && (
-                            <span data-row-freshness-marker={freshness!.state}
+                            /* Visible short state; the reason on the shared help bubble
+                               (hover, long press or keyboard focus) and to screen readers. */
+                            <span data-row-freshness-marker={freshness!.state} tabIndex={0}
                               className="ml-1 rounded border border-warn/50 px-1 text-[10px] font-normal uppercase text-warn"
-                              title={`${freshness!.state === "failed" ? "Latest read failed" : "Stale"} — last valid data${freshness!.as_of ? ` as of ${fmtTime(freshness!.as_of)}` : ""}. ${freshness!.reason ?? ""}`.trim()}>
+                              data-help={freshnessWords(freshness!)} aria-label={freshnessWords(freshness!)}>
                               {freshness!.state}
                             </span>
                           )}

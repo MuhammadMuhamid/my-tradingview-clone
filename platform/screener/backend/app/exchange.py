@@ -35,10 +35,18 @@ DEFAULT_SPOT_EXCHANGE = COINBASE_SPOT
 #: `history_cap`: the deepest history the venue serves at all. Kraken's public
 #: OHLC endpoint returns only the most recent 720 bars of any interval; older
 #: pages do not exist, so the series is 720 bars and says so (never padded).
+#: `omits_empty_bars`: the venue publishes no candle for an interval without
+#: trades (Coinbase), so "the exchange answered and had no newer bar" can mean
+#: "no trades", not "no data". Only for such a venue may a successful read
+#: extend a series' freshness past its newest bar, and only for a bounded time
+#: (cache.QUIET_EXTENSION). Binance and Kraken publish every interval.
 SPOT_EXCHANGES: dict[str, dict] = {
-    BINANCE_SPOT: {"venue": "BINANCE", "label": "Binance", "page_cap": 1000, "history_cap": None},
-    COINBASE_SPOT: {"venue": "COINBASE", "label": "Coinbase", "page_cap": 300, "history_cap": None},
-    KRAKEN_SPOT: {"venue": "KRAKEN", "label": "Kraken", "page_cap": 720, "history_cap": 720},
+    BINANCE_SPOT: {"venue": "BINANCE", "label": "Binance", "page_cap": 1000, "history_cap": None,
+                   "omits_empty_bars": False},
+    COINBASE_SPOT: {"venue": "COINBASE", "label": "Coinbase", "page_cap": 300, "history_cap": None,
+                    "omits_empty_bars": True},
+    KRAKEN_SPOT: {"venue": "KRAKEN", "label": "Kraken", "page_cap": 720, "history_cap": 720,
+                  "omits_empty_bars": False},
 }
 _PAGE_CAPS = {key: spec["page_cap"] for key, spec in SPOT_EXCHANGES.items()}
 
@@ -165,6 +173,10 @@ class CcxtFeed:
         self._client = getattr(ccxt_async, exchange_id)(config)
         self._markets: dict[str, dict] | None = None
 
+    @property
+    def omits_empty_bars(self) -> bool:
+        return bool(SPOT_EXCHANGES.get(self.id, {}).get("omits_empty_bars"))
+
     async def load_markets(self) -> dict[str, dict]:
         if self._markets is None:
             self._markets = await self._client.load_markets()
@@ -216,21 +228,38 @@ class CcxtFeed:
                 await asyncio.sleep((2.0 if kind == "rate_limited" else 0.5) * attempt)
 
     async def _fetch_forward(self, symbol: str, timeframe: str, since: int, limit: int) -> list[list[float]]:
-        """Bars from `since` onward, paging forward; at most `limit` bars and ceil(limit/page) calls."""
+        """Bars from `since` onward, paging forward; at most `limit` bars.
+
+        A page answers a window of `want` bar slots from its cursor. An empty
+        page, or a page whose bars stop early, is a window without trades on a
+        venue that omits empty intervals: the cursor moves past the whole
+        window and reading goes on (it used to stop there, so a pair quiet for
+        more than one page — 25 h on Coinbase 5m — never reached the bars
+        after trading resumed). Bounded: one page per `page_cap` slots between
+        `since` and now, plus one.
+        """
         page_cap = self._page_cap()
         step = timeframe_ms(timeframe)
         bars: dict[int, list[float]] = {}
         cursor = int(since)
         now = int(time.time() * 1000)
-        for _ in range(max(1, -(-limit // page_cap))):
+        windowed = self.omits_empty_bars
+        slots = max(limit, (now - cursor) // step + 1)
+        for _ in range(max(1, -(-slots // page_cap)) + 1):
             want = min(page_cap, max(1, limit - len(bars)))
             page = await self._page(symbol, timeframe, want, since=cursor)
             fresh = [r for r in page if int(r[0]) >= cursor]
             for row in fresh:
                 bars[int(row[0])] = row
-            if not fresh or len(bars) >= limit:
+            if len(bars) >= limit:
                 break
-            cursor = int(fresh[-1][0]) + step
+            window_end = cursor + want * step
+            if not fresh:
+                cursor = window_end
+            elif windowed:
+                cursor = max(int(fresh[-1][0]) + step, window_end)
+            else:
+                cursor = int(fresh[-1][0]) + step
             if cursor > now:
                 break
         return [bars[ts] for ts in sorted(bars)][:limit]

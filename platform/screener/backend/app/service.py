@@ -19,7 +19,7 @@ from typing import Any
 import pandas as pd
 
 from . import calibration as calib
-from .cache import CandleCache, SeriesStatus, data_through, now_ms, series_is_stale
+from .cache import CandleCache, SeriesStatus, data_through, now_ms, quiet_since, series_is_stale
 from .config import CONFIG_DIR, ConfigStore
 from .exchange import (
     SPOT_EXCHANGES, CcxtFeed, MarketFeed, SymbolResolution, history_cap_for, resolve_symbols, venue_for,
@@ -53,6 +53,8 @@ class RowSeries:
     data_through: int | None = None
     #: The latest failed read, when the latest read failed: kind, reason, at, attempts.
     failure: dict | None = None
+    #: Venue omits empty intervals and has answered with nothing newer: the newest bar's close.
+    quiet_since: int | None = None
 
     def to_json(self) -> dict:
         return {
@@ -65,6 +67,7 @@ class RowSeries:
             "data_through": self.data_through,
             "error": self.failure["reason"] if self.failure else None,
             "failure": self.failure,
+            "quiet_since": self.quiet_since,
         }
 
 
@@ -82,8 +85,24 @@ def series_reason(tf: str, info: dict, at_ms: int) -> str | None:
     if point is None or not info.get("bars", 1):
         return "no closed bars held yet"
     if series_is_stale(tf, point, False, at_ms):
+        fetched = info.get("fetched_at")
+        if info.get("quiet_since") is not None:
+            return (f"no trades since {_clock(info['quiet_since'])}"
+                    f" (the exchange answered at {_clock(fetched)} with no newer bar)")
+        if fetched is not None and fetched - point > duration_ms(tf):
+            return f"no new bar after {_clock(point)}; the exchange answered at {_clock(fetched)}"
         return f"no data after {_clock(point)}"
     return None
+
+
+def unavailable_reason(unavailable: dict[str, str] | None) -> str | None:
+    """Why some checklist conditions on a current series read "No data": the indicators that could not compute."""
+    if not unavailable:
+        return None
+    by_reason: dict[str, list[str]] = {}
+    for name, reason in sorted(unavailable.items()):
+        by_reason.setdefault(reason, []).append(name)
+    return "; ".join(f"{', '.join(names)}: {reason}" for reason, names in by_reason.items())
 
 
 def row_freshness(series: dict[str, dict], at_ms: int) -> dict:
@@ -243,6 +262,9 @@ class ScreenerService:
         """Bring every required series up to date. Serialised — one at a time."""
         async with self._refresh_lock:
             pairs = self.required_pairs()
+            # Only here, against every required pair: a subset refresh
+            # (add_symbol) must not erase the other series' failure records.
+            self.cache.retain_failures(set(pairs))
             report = await self.cache.refresh(pairs, force=force)
             if report.advanced or force:
                 # New bars: the snapshot is out of date. It is NOT discarded — the
@@ -320,12 +342,22 @@ class ScreenerService:
             series = {}
             for tf, info in (row.get("series") or {}).items():
                 failure = self.cache.failure(row["symbol"], tf)
-                through = info.get("data_through")
-                if through is None:
-                    through = data_through(tf, info.get("last_close_ts"), info.get("fetched_at"))
+                # The live read record, not the snapshot's copy: reads keep
+                # succeeding between rebuilds. Its read time counts only while
+                # the store holds no newer bar than the values shown were
+                # computed from (a rebuild pending means the values are older).
+                meta = self.store.get_meta(self.cache.exchange_id, row["symbol"], tf)
+                fetched = info.get("fetched_at")
+                if meta is not None and meta[1] == info.get("last_bar_ts"):
+                    fetched = meta[0]
+                elif meta is not None:
+                    fetched = None
+                omits = self.cache.omits_empty_bars
                 entry = {
                     **info,
-                    "data_through": through,
+                    "fetched_at": fetched,
+                    "data_through": data_through(tf, info.get("last_close_ts"), fetched, omits),
+                    "quiet_since": quiet_since(tf, info.get("last_close_ts"), fetched, omits),
                     "failure": failure.to_json() if failure else None,
                     "error": failure.reason if failure else None,
                 }
@@ -342,11 +374,14 @@ class ScreenerService:
                 for slot, info in strategy["series"].items():
                     live = series.get(info.get("timeframe"))
                     merged = {**info, **({k: live[k] for k in
-                                          ("stale", "failure", "error", "data_through")}
+                                          ("stale", "failure", "error", "data_through",
+                                           "fetched_at", "quiet_since")}
                                          if live else {})}
                     # Why this slot's conditions may read "No data"/stale: the
-                    # same words as the row's freshness, from the same series.
-                    merged["reason"] = series_reason(info.get("timeframe") or slot, merged, at)
+                    # same words as the row's freshness, from the same series;
+                    # on a current series, the indicators that could not compute.
+                    merged["reason"] = (series_reason(info.get("timeframe") or slot, merged, at)
+                                        or unavailable_reason(info.get("unavailable")))
                     slots[slot] = merged
                 strategy = {**strategy, "series": slots}
             rows.append({**row, "series": series, "strategy": strategy, "freshness": freshness})
@@ -473,6 +508,7 @@ class ScreenerService:
                 fetched_at=status.fetched_at,
                 data_through=status.data_through,
                 failure=status.failure.to_json() if status.failure else None,
+                quiet_since=status.to_json()["quiet_since"],
             )
 
         if all(len(df) == 0 for df in frames.values()):
@@ -640,7 +676,7 @@ class ScreenerService:
 
     # --- strategy ------------------------------------------------------
 
-    def strategy_context(self, symbol: str, timeframe: str) -> dict[str, Any]:
+    def strategy_context(self, symbol: str, timeframe: str, unavailable: dict[str, str] | None = None) -> dict[str, Any]:
         """Every indicator the rule engine needs, on one timeframe.
 
         The strategy uses its own parameters, not the table's: it wants RSI(50)
@@ -662,11 +698,15 @@ class ScreenerService:
                     ctx[name] = module.compute(df, params.get(name), timeframe=timeframe)
                 else:
                     ctx[name] = module.compute(df, params.get(name))
-            except InsufficientData:
+            except InsufficientData as exc:
                 ctx[name] = None
+                if unavailable is not None:
+                    unavailable[name] = f"too few closed bars (needs {exc.needed}, has {exc.got})"
             except Exception:
                 log.exception("strategy indicator %s failed on %s %s", name, symbol, timeframe)
                 ctx[name] = None
+                if unavailable is not None:
+                    unavailable[name] = "calculation failed"
         return ctx
 
     #: Fields dropped from the per-timeframe payload. They are lists, they are
@@ -717,11 +757,13 @@ class ScreenerService:
         if not slots:
             return None, {}
 
-        contexts = {slot: self.strategy_context(symbol, tf) for slot, tf in slots.items()}
+        unavailable: dict[str, dict[str, str]] = {slot: {} for slot in slots}
+        contexts = {slot: self.strategy_context(symbol, tf, unavailable[slot]) for slot, tf in slots.items()}
         result = strat.evaluate(contexts, self.config.doc.get("strategy"))
         result["timeframes_used"] = slots
         result["series"] = {
-            slot: self.cache.status(symbol, tf).to_json() for slot, tf in slots.items()
+            slot: {**self.cache.status(symbol, tf).to_json(), "unavailable": unavailable[slot]}
+            for slot, tf in slots.items()
         }
         return result, self._slim(contexts)
 

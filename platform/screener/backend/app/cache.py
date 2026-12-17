@@ -91,15 +91,43 @@ class SeriesFailure:
         return out
 
 
-def data_through(timeframe: str, last_close_ts: int | None, fetched_at: int | None) -> int | None:
+#: How long a successful read with no newer bar may carry a series past its
+#: newest bar, on a venue that omits intervals without trades: 12 bars, at
+#: most 24 h (5m: 1 h, 15m: 3 h, 1h: 12 h, 4h: 24 h). Beyond it the series is
+#: stale, "no trades since …" — a halted or delisted pair answers successfully
+#: with no bars forever, and must not stay current. Venues that publish every
+#: interval get no extension at all.
+QUIET_EXTENSION_BARS = 12
+QUIET_EXTENSION_CAP_MS = 24 * 3_600_000
+
+
+def quiet_extension_ms(timeframe: str) -> int:
+    return min(QUIET_EXTENSION_BARS * duration_ms(timeframe), QUIET_EXTENSION_CAP_MS)
+
+
+def data_through(
+    timeframe: str, last_close_ts: int | None, fetched_at: int | None, omits_empty_bars: bool = False,
+) -> int | None:
     """Until when the held series is known complete.
 
-    The newest bar's close, or — when the exchange was read later and had no
-    newer bar (Coinbase omits intervals without trades) — the time of that
-    successful read, whichever is later.
+    The newest bar's close. On a venue that omits intervals without trades
+    (Coinbase), a later successful read with no newer bar extends that to the
+    read's time — by at most `quiet_extension_ms`.
     """
-    known = [t for t in (last_close_ts, fetched_at) if t is not None]
-    return max(known) if known else None
+    if last_close_ts is None:
+        return None
+    if not omits_empty_bars or fetched_at is None or fetched_at <= last_close_ts:
+        return last_close_ts
+    return min(fetched_at, last_close_ts + quiet_extension_ms(timeframe))
+
+
+def quiet_since(
+    timeframe: str, last_close_ts: int | None, fetched_at: int | None, omits_empty_bars: bool,
+) -> int | None:
+    """The newest bar's close when the exchange has since answered with nothing newer for over a bar."""
+    if not omits_empty_bars or last_close_ts is None or fetched_at is None:
+        return None
+    return last_close_ts if fetched_at - last_close_ts > duration_ms(timeframe) else None
 
 
 def series_is_stale(timeframe: str, through: int | None, failing: bool, at_ms: int | None = None) -> bool:
@@ -122,10 +150,11 @@ class SeriesStatus:
     fetched_at: int | None       # the last SUCCESSFUL read from the exchange
     error: str | None = None
     failure: SeriesFailure | None = None
+    omits_empty_bars: bool = False   # the venue publishes no bar for an interval without trades
 
     @property
     def data_through(self) -> int | None:
-        return data_through(self.timeframe, self.last_close_ts, self.fetched_at)
+        return data_through(self.timeframe, self.last_close_ts, self.fetched_at, self.omits_empty_bars)
 
     @property
     def stale(self) -> bool:
@@ -141,6 +170,8 @@ class SeriesStatus:
             "last_close_ts": self.last_close_ts,
             "fetched_at": self.fetched_at,
             "data_through": self.data_through,
+            "quiet_since": quiet_since(self.timeframe, self.last_close_ts, self.fetched_at,
+                                       self.omits_empty_bars),
             "stale": self.stale,
             "error": self.error or (self.failure.reason if self.failure else None),
             "failure": self.failure.to_json() if self.failure else None,
@@ -217,6 +248,8 @@ class CandleCache:
         self.failures: dict[tuple[str, str], SeriesFailure] = {}
         #: Pairs whose last read used the incremental path, for the report.
         self._incremental: set[tuple[str, str]] = set()
+        #: See exchange.SPOT_EXCHANGES["omits_empty_bars"]; feeds that do not say publish every interval.
+        self.omits_empty_bars = bool(getattr(feed, "omits_empty_bars", False))
 
     @property
     def exchange_id(self) -> str:
@@ -258,6 +291,16 @@ class CandleCache:
     def failure(self, symbol: str, timeframe: str) -> SeriesFailure | None:
         return self.failures.get((symbol, timeframe))
 
+    def retain_failures(self, required: set[tuple[str, str]]) -> None:
+        """Drop failure records of series no longer required (symbol removed, timeframe changed).
+
+        Called by the service against the full required set only: a refresh
+        of a subset (adding one symbol) must not erase every other record.
+        """
+        for pair in [p for p in self.failures if p not in required]:
+            self.failures.pop(pair, None)
+        self._incremental &= required
+
     # --- refresh -------------------------------------------------------
 
     async def refresh(
@@ -268,12 +311,6 @@ class CandleCache:
         started = now_ms()
         report = RefreshReport(requested=len(unique), started_at=started)
         requests_before = getattr(self.feed, "requests", None)
-
-        # Failures for pairs no longer required (symbol removed, timeframe
-        # changed) describe nothing on screen; drop them.
-        wanted = set(unique)
-        for pair in [p for p in self.failures if p not in wanted]:
-            self.failures.pop(pair, None)
 
         stale_pairs = [p for p in unique if force or not self.is_fresh(*p)]
         due = [
@@ -411,4 +448,5 @@ class CandleCache:
             fetched_at=meta[0] if meta else None,
             error=error,
             failure=self.failures.get((symbol, timeframe)),
+            omits_empty_bars=self.omits_empty_bars,
         )

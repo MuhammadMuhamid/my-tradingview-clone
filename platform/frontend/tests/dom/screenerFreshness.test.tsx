@@ -88,8 +88,11 @@ test("stale and failed rows are marked with their reason and listed after every 
 
   const marker = document.querySelector('[data-row-freshness-marker="failed"]')!;
   assert.equal(marker.textContent, "failed");
-  assert.match(marker.getAttribute("title") ?? "", /^Latest read failed — last valid data as of .*1h: latest read failed — rate-limited by the exchange/);
-  assert.match(document.querySelector('[data-row-freshness-marker="stale"]')!.getAttribute("title") ?? "", /5m: no data after 09:34 UTC/);
+  // The reason reaches keyboard and screen readers, not only a mouse's title.
+  assert.match(marker.getAttribute("data-help") ?? "", /^Latest read failed — last valid data as of .*1h: latest read failed — rate-limited by the exchange/);
+  assert.equal(marker.getAttribute("aria-label"), marker.getAttribute("data-help"));
+  assert.equal(marker.getAttribute("tabindex"), "0");
+  assert.match(document.querySelector('[data-row-freshness-marker="stale"]')!.getAttribute("data-help") ?? "", /5m: no data after 09:34 UTC/);
   assert.equal(document.querySelectorAll('[data-row-freshness-marker]').length, 2, "current rows carry no marker");
   assert.match(screen.getByRole("row", { name: /^BAD\/USD, ok, failed: / }).getAttribute("aria-label") ?? "", /rate-limited by the exchange/);
 
@@ -108,7 +111,9 @@ test("the header counts not-current rows and quotes the service's failing-series
   assert.equal(document.querySelector("[data-screener-stale-rows]")?.textContent, "Stale rows 1");
   const failing = document.querySelector("[data-screener-failing-series]")!;
   assert.equal(failing.textContent, "Failing series 17 of 120");
-  assert.equal(failing.getAttribute("title"), "rate-limited by the exchange ×17");
+  assert.equal(failing.getAttribute("data-help"), "rate-limited by the exchange ×17");
+  assert.equal(failing.getAttribute("aria-label"), "Failing series 17 of 120: rate-limited by the exchange ×17");
+  assert.equal(failing.getAttribute("tabindex"), "0");
   // "refreshed" is the live refresh time the service served, not the 36-minute-old build time.
   assert.match(document.body.textContent ?? "", /2 symbols · refreshed \d+s ago/);
 });
