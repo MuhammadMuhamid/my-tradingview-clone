@@ -394,6 +394,13 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
     ...(body.fillOnBarClose !== undefined ? { fillOnBarClose: body.fillOnBarClose as boolean } : {}),
   };
   const effective = effectivePineSettings(meta.strategy, settings, market.commissionPct);
+  // Review MED-2 / LOW-3: a cash fee does not scale with the account, so a percent-of-equity run's parts cannot be scored.
+  if (effective.qtyType === "percent_of_equity" && effective.commissionType !== "percent" && effective.commissionValue !== 0) {
+    return bad(`${script.name} sizes each order as a percentage of equity and pays a cash commission `
+      + `(${effective.commissionType === "cash_per_order" ? "per order" : "per contract"}), which does not scale with the account, `
+      + "so the parts of the period cannot be scored as if each started with the starting balance. "
+      + "Send a percent commission or a cash order size for the search.");
+  }
 
   const shape = searchShape(body);
   if ("error" in shape) return bad(shape.error);

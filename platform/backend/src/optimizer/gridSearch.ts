@@ -238,7 +238,7 @@ function part(m: BacktestMetrics | undefined): Part {
 export function rankResults(children: readonly ChildResult[], varied: readonly VariedParam[], objective: Objective): RankedRow[] {
   const rows: RankedRow[] = children.map((c) => {
     const settings = Object.fromEntries(varied.map((v) => [v.key, c.params[v.key] as ParamValue]));
-    const seg = c.segments as { available?: boolean; inSample?: BacktestMetrics; outOfSample?: BacktestMetrics; holdout?: BacktestMetrics } | null;
+    const seg = c.segments as { available?: boolean; reason?: string; inSample?: BacktestMetrics; outOfSample?: BacktestMetrics; holdout?: BacktestMetrics } | null;
     const base = {
       rank: null, backtestId: c.backtestId, settings,
       inSample: part(undefined), outOfSample: { netPct: null, trades: null }, holdout: { netPct: null, trades: null },
@@ -256,7 +256,8 @@ export function rankResults(children: readonly ChildResult[], varied: readonly V
       return { ...base, unscored: why };
     }
     if (!seg?.available || !seg.inSample) {
-      return { ...base, unscored: "No in-sample part could be measured for this run." };
+      // PINEXS-01: a run that says why its parts were not scored says so here.
+      return { ...base, unscored: seg && !seg.available && seg.reason ? seg.reason : "No in-sample part could be measured for this run." };
     }
     const is = part(seg.inSample);
     const window = (m: BacktestMetrics | undefined) => ({ netPct: m?.netProfitPct ?? null, trades: trades(m) });

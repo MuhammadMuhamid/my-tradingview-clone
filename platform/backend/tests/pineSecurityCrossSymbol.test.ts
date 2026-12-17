@@ -251,3 +251,11 @@ test("loading: a pair missing from the store, or more than the symbol limit, is 
     new RegExp(`reads 6 other symbols .* at most ${MAX_SECURITY_SYMBOLS}`));
   assert.deepEqual(reads, []);
 });
+
+test("review LOW-4: another symbol's shortened warm-up is reported as a run warning at the request's line", () => {
+  const note = "Coinbase ETHUSD 15m: Coinbase keeps only its most recent 300 15m bars, so this symbol's warm-up before the start is shorter than the chart's.";
+  const out = new PineInterpreter(indicator('request.security("ETHUSDT", "", close)')).run({
+    bars: BTC15, startIdx: 0, endIdx: BTC15.length - 1,
+    symbolFeeds: { [securityFeedKey("ETHUSDT", "")]: { ...ETH15, warmupNote: note } } });
+  assert.deepEqual(out.meta.warnings.filter((w) => w.message === note), [{ line: 3, message: note }]);
+});

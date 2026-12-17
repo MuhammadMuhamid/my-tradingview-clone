@@ -194,6 +194,12 @@ export class PineStrategy {
   /** Counters reported as warnings at the end of a run. */
   reducedEntries = 0;
   skippedEntries = 0;
+  /**
+   * PINEXS-01 review MED-2: buys that filled with a size the script stated
+   * (`qty=`), not the default percent of equity. A search scores a run's
+   * windows proportionally only when this stays 0.
+   */
+  fixedSizedFills = 0;
   /** Buys skipped because they floored to less than one `entryQtyStep`. */
   stepSkippedEntries = 0;
   /**
@@ -590,6 +596,7 @@ export class PineStrategy {
       }
     }
     const comm = this.commission(px, qty);
+    if (!o.pctSized) this.fixedSizedFills++;
     this.commissionPaid += comm;
     this.spreadPaid += half * qty;
     this.open.push({

@@ -122,6 +122,7 @@ export async function executePineCombination(
     settings, commissionPct: row.commissionPct, warmupFloorMs: options.warmupFloorMs, signal, nowMs: options.nowMs,
   });
   if (loaded.chartSource.warmupShortened) log(loaded.chartSource.warmupShortened.reason);
+  for (const feed of new Set(Object.values(loaded.symbolFeeds))) if (feed.warmupNote) log(feed.warmupNote);
   log(`running the Pine strategy on ${row.symbol} ${row.timeframe}`);
   const outcome = await whenPineWorkerFree(() => runPineInWorker({
     source, bars: loaded.bars, startIdx: loaded.startIdx, endIdx: loaded.bars.length - 1, params,

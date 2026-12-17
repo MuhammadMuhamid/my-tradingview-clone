@@ -166,7 +166,11 @@ export interface PineShapeMark {
 export interface SecuritySymbolRequest { symbol: string; timeframe: string; line?: number }
 
 /** A feed of another symbol for `request.security`, with that symbol's own tick and exchange timezone. */
-export type SecurityFeed = Bars & { tickSize?: number; timezone?: string };
+export type SecurityFeed = Bars & {
+  tickSize?: number; timezone?: string;
+  /** Review LOW-4: why this feed's warm-up is shorter than the chart's; reported as a run warning. */
+  warmupNote?: string;
+};
 
 /**
  * PINEXS-01: the key a caller loads another symbol's feed under. The symbol is
@@ -452,6 +456,8 @@ export interface RunOutput {
     netProfit: number;
     positionSize: number;
     avgPrice: number;
+    /** Buys filled with a stated qty=, not the default size (PINEXS-01 review MED-2). */
+    fixedSizedFills: number;
     /** UNITSKIP-01: entries skipped below one whole step, and the first of them. */
     belowOneUnit?: { count: number; time: number; price: number; qty: number; unitCost: number; cashFree: number };
   };
@@ -845,6 +851,7 @@ export class PineInterpreter {
       strategy = {
         settings: st.settings, closed: st.closed, commissionPaid: st.commissionPaid,
         netProfit: st.netProfit, positionSize: st.positionSize, avgPrice: st.avgPrice,
+        fixedSizedFills: st.fixedSizedFills,
         ...(st.firstStepSkip ? { belowOneUnit: { count: st.stepSkippedEntries, ...st.firstStepSkip } } : {}),
       };
     }
@@ -2723,12 +2730,20 @@ export class PineInterpreter {
           this.needSym.set(securityFeedKey(asked, symTf), { symbol: asked, timeframe: symTf, line });
         }
         if (!this.declaring && asked !== "" && this.chartSymbol !== "" && !sameSymbol(asked, this.chartSymbol)) {
-          const key = securityFeedKey(asked, symTf);
+          /*
+           * Review MED-1: the declaration pass runs on a synthetic 1m bar, so
+           * "60" on a 1h chart (or "D" on 1d) is declared — and loaded — under
+           * its own spelling, while here it resolves to the chart's timeframe
+           * (""). Both keys name the same bars: accept either, in the run and
+           * in the capture pass alike.
+           */
+          const keys = symTf === want ? [securityFeedKey(asked, want)]
+            : [securityFeedKey(asked, symTf), securityFeedKey(asked, want)];
           // This pass runs over that symbol's bars: record what the expression gives on each.
-          if (this.captureTf === key) {
+          if (this.captureTf !== null && keys.includes(this.captureTf)) {
             const v = expr ? this.evalExpr(expr) : NaN;
             if (this.captureInto) {
-              const sk = this.securityKey(e, key);
+              const sk = this.securityKey(e, this.captureTf);
               let arr = this.captureInto.get(sk);
               if (!arr) { arr = []; this.captureInto.set(sk, arr); }
               arr[this.i] = v;
@@ -2737,7 +2752,9 @@ export class PineInterpreter {
           }
           // Another pass (another feed) is not collecting this request.
           if (this.captureTf !== null) return one(NaN);
+          const key = keys.find((k) => this.symbolFeeds[k] !== undefined) ?? keys[0]!;
           const feed = this.symbolFeeds[key];
+          if (feed?.warmupNote && this.captureTf === null) this.compatibilityWarning(line, feed.warmupNote);
           if (!feed) {
             let lower = false;
             try { lower = wantItv !== null && resolutionMs(wantItv as Resolution) < resolutionMs(own); } catch { lower = false; }

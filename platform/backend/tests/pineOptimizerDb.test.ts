@@ -201,6 +201,11 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     const pctSent = await post("/api/optimizer/runs/preview", request({ qtyPctEquity: 10 }), ALICE);
     assert.equal(pctSent.statusCode, 200, pctSent.body);
     assert.deepEqual([pctSent.json().pine.effective.qtyType, pctSent.json().pine.effective.qtyValue], ["percent_of_equity", 10]);
+    // Review MED-2 / LOW-3: percent sizing with a cash fee cannot be scored per part; refused in words.
+    const cashFee = await save("MA cross pct cash fee", PERCENT.replace("commission_type=strategy.commission.percent, commission_value=0.2",
+      "commission_type=strategy.commission.cash_per_order, commission_value=1.5"), ALICE);
+    r = await refused({ pineScriptId: cashFee.id, commissionPct: undefined });
+    assert.match(r.error, /^MA cross pct cash fee sizes each order as a percentage of equity and pays a cash commission \(per order\)/);
     r = await refused({ qtyPctEquity: 10, qtyCash: 500 });
     assert.equal(r.error, "Choose one order size: cash or a percentage of equity, not both.");
     r = await refused({ qtyPctEquity: 150 });

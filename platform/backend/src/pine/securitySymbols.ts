@@ -235,7 +235,7 @@ export async function loadSecurityFeeds(registry: ProviderRegistry,
         + `${ctx.maxBarsPerFeed.toLocaleString("en-US")} per feed. Shorten the range or choose a coarser timeframe.`, line);
     }
     let candles: Candle[];
-    let extra: { tickSize?: number; timezone?: string } = {};
+    let extra: { tickSize?: number; timezone?: string; warmupNote?: string } = {};
     try {
       ({ candles, extra } = await readMarket(registry, market, interval, ctx));
     } catch (error) {
@@ -257,7 +257,7 @@ export async function loadSecurityFeeds(registry: ProviderRegistry,
 }
 
 async function readMarket(registry: ProviderRegistry, market: SecurityMarket, interval: Interval,
-  ctx: SecurityContext): Promise<{ candles: Candle[]; extra: { tickSize?: number; timezone?: string } }> {
+  ctx: SecurityContext): Promise<{ candles: Candle[]; extra: { tickSize?: number; timezone?: string; warmupNote?: string } }> {
   if (market.kind === "store") {
     return { candles: await ctx.store!.read(market.ticker, interval, ctx.fromMs, ctx.endMs), extra: { timezone: "Etc/UTC" } };
   }
@@ -265,7 +265,7 @@ async function readMarket(registry: ProviderRegistry, market: SecurityMarket, in
     // The backtest market rules: split-adjusted regular-session stocks, OANDA mid, completed bars only.
     const spot = await resolveSpotMarket(registry, market.canonicalId);
     const crypto = spot.kind === "crypto";
-    const { candles } = await readSpotFeed(registry, spot, {
+    const { candles, source } = await readSpotFeed(registry, spot, {
       interval, fromMs: ctx.fromMs, startMs: crypto ? ctx.startMs : ctx.fromMs, endMs: ctx.endMs,
       warmupBars: crypto ? Math.max(0, Math.floor((ctx.startMs - ctx.fromMs) / INTERVAL_MS[interval])) : 0,
       signal: ctx.signal, nowMs: ctx.nowMs,
@@ -274,6 +274,7 @@ async function readMarket(registry: ProviderRegistry, market: SecurityMarket, in
     const sessions = spot.instrument.sessions;
     return { candles, extra: {
       ...(spot.kind !== "equity" && spot.tickSize > 0 ? { tickSize: spot.tickSize } : {}),
+      ...(source.warmupShortened ? { warmupNote: `${market.label} ${interval}: ${source.warmupShortened.reason}` } : {}),
       timezone: sessions.kind === "calendar" ? sessions.timezone : "Etc/UTC",
     } };
   }
@@ -298,5 +299,7 @@ async function readMarket(registry: ProviderRegistry, market: SecurityMarket, in
   return { candles: rows, extra: {
     ...(tick.state === "known" && tick.value > 0 ? { tickSize: tick.value } : {}),
     timezone: sessions.kind === "calendar" ? sessions.timezone : "Etc/UTC",
+    ...(from > ctx.fromMs ? { warmupNote: `${market.label} ${interval}: ${provider.label} keeps only its most recent `
+      + `${maximumBars} ${source} bars, so this symbol's warm-up before the start is shorter than the chart's.` } : {}),
   } };
 }

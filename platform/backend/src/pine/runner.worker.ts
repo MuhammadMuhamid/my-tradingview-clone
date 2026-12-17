@@ -142,7 +142,7 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
 function searchFigures(
   opts: NonNullable<PineWorkerRequest["segments"]>,
   equityCurve: { t: number; equity: number; drawdownPct: number }[],
-  strategy: { settings: StrategySettings; closed: Parameters<typeof computeSegments>[1] },
+  strategy: { settings: StrategySettings; closed: Parameters<typeof computeSegments>[1]; fixedSizedFills: number },
 ): Record<string, unknown> {
   const covered = equityCurve.length > 0
     ? { startMs: equityCurve[0]!.t, endMs: equityCurve[equityCurve.length - 1]!.t } : null;
@@ -152,10 +152,33 @@ function searchFigures(
    * the same percentage of the equity at its fill, so a window scaled that
    * way is the window started fresh with the starting capital.
    */
-  const pct = strategy.settings.qtyType === "percent_of_equity" ? strategy.settings.qtyValue : 0;
+  const s = strategy.settings;
+  const pct = s.qtyType === "percent_of_equity" ? s.qtyValue : 0;
+  /*
+   * Review MED-2 / LOW-3: that equivalence holds only when every amount scales
+   * with equity — every buy sized by the default percentage (none with an
+   * explicit qty=) and a commission that is a percentage (or nothing). A cash
+   * fee per order or per contract, or a stated quantity, does not scale, so
+   * such a run's windows are not scored (as before this change), in words.
+   */
+  if (pct > 0) {
+    const cashFee = s.commissionType !== "percent" && s.commissionValue !== 0;
+    if (strategy.fixedSizedFills > 0 || cashFee) {
+      return {
+        covered, barsProcessed: equityCurve.length,
+        segments: { available: false, reason: "This run sizes by a percentage of equity, but "
+          + (strategy.fixedSizedFills > 0
+            ? `${strategy.fixedSizedFills} of its buys stated their own quantity (qty=)`
+            : `it pays a cash commission (${s.commissionType === "cash_per_order" ? "per order" : "per contract"})`)
+          + ", which does not scale with the account. Its in-sample, out-of-sample and holdout parts cannot be "
+          + "scored as if each started with the starting balance, so they are not scored. Use a percent commission "
+          + "and the default order size, or a fixed cash order size, to score them." },
+      };
+    }
+  }
   return {
     covered, barsProcessed: equityCurve.length,
-    segments: computeSegments(covered, strategy.closed, equityCurve, strategy.settings.initialCapital, pct,
+    segments: computeSegments(covered, strategy.closed, equityCurve, s.initialCapital, pct,
       opts.holdoutFraction, opts.minHoldoutBars, "proportional"),
   };
 }
