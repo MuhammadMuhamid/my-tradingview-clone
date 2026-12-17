@@ -57,7 +57,9 @@ test("a Pine strategy runs on a stock chart: regular-session split-adjusted bars
   assert.equal(body.market.fee.appliedPct, 0);
   assert.equal(body.market.accountCurrency, "USD");
   // Review H2: split-adjusted like a native backtest, and it says so.
-  assert.match(body.market.prices, /regular session, split-adjusted: before a split they differ from the raw prices the chart draws/);
+  // OWNER17 CH-01: the chart's adjustment is the reader's choice now, so the result names what the
+  // STRATEGY read and the tester compares it with the chart (frontend `pineMarketNotes`).
+  assert.match(body.market.prices, /regular session, split-adjusted: a strategy test always reads split-adjusted bars, whatever the chart draws/);
   assert.equal(body.market.adjustment, "split");
   // Every entry inside regular hours (09:30–16:00 New York = 14:30–21:00Z in January).
   for (const trade of body.trades) {

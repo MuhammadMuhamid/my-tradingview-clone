@@ -14,7 +14,7 @@ import {
 } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
 import {
-  assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, incompleteSplitMessage, needsSessionAnchoredBuckets,
+  assertEquityPricePurpose, chartAdjustmentAnchor, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, incompleteSplitMessage, needsSessionAnchoredBuckets,
 } from "../../market/usEquities";
 import type { EquityAdjustmentMode, EquityBarSet, EquitySessionMode, MarketDataProviderAdapter } from "../../market/provider";
 import {
@@ -207,7 +207,9 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
    * `dataset.incompleteSplits` instead of refusing (the engine refuses it only
    * when it falls inside the bars it keeps).
    */
-  equity?: { adjustment: EquityAdjustmentMode; session: EquitySessionMode; feed: string; deferIncompleteSplits?: boolean };
+  equity?: { adjustment: EquityAdjustmentMode; session: EquitySessionMode; feed: string; deferIncompleteSplits?: boolean;
+    /** OWNER17 CH-01: anchor an adjusted read at this date (`chartAdjustmentAnchor`); absent = the window's end. */
+    adjustThrough?: string };
   signal?: AbortSignal;
 }): Promise<{ rows: Candle[]; dataset?: EquityBarSet; cacheOutcome?: string }> {
   const { canonicalId, mapping, plan, sessionFold, source, startMs, requestedStartMs, endMs, signal } = input;
@@ -232,7 +234,8 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
     if (!provider.equities || !equity) throw new Error("equity semantics are unavailable");
     const dataset = await registry.call(provider.id, (registered) => registered.equities!.fetchCandles({
       instrument: mapping.instrument, interval: source, startMs, endMs, adjustment: equity.adjustment,
-      session: equity.session, feed: equity.feed, signal,
+      session: equity.session, feed: equity.feed,
+      ...(equity.adjustThrough !== undefined ? { adjustThrough: equity.adjustThrough } : {}), signal,
     }));
     const incomplete = dataset.incompleteSplits?.[0];
     if (incomplete && !equity.deferIncompleteSplits) throw new EquitySemanticError(incompleteSplitMessage(incomplete));
@@ -797,7 +800,15 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         if (!provider.equities.adjustmentModes.includes(adjustment) || !provider.equities.sessionModes.includes(session)) {
           return reply.code(400).send({ error: "invalid equity adjustment/session mode" });
         }
-        if (purpose === "backtest") return reply.code(422).send({ error: "equity backtest route is not enabled in X5" });
+        /*
+         * OWNER17 CH-01: a chart, study, alert or execution read anchors an
+         * adjusted series at today, so every window of one chart is on one
+         * scale. A `backtest` read (a result page drawing a run's own bars)
+         * keeps the window's anchor, which is what the engine reads
+         * (`readSessionWindow`); it was refused outright before, which left an
+         * equity backtest's result page without its chart.
+         */
+        const adjustThrough = purpose === "backtest" ? undefined : chartAdjustmentAnchor();
         try { assertEquityPricePurpose(adjustment, purpose, session); }
         catch (error) {
           if (error instanceof EquitySemanticError) return reply.code(error.status).send({ error: error.message });
@@ -806,7 +817,8 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         let read;
         try {
           read = await readCanonicalBars(registry, { canonicalId, mapping, plan, sessionFold, source,
-            startMs, requestedStartMs, endMs, equity: { adjustment, session, feed: query.feed ?? "iex" },
+            startMs, requestedStartMs, endMs, equity: { adjustment, session, feed: query.feed ?? "iex",
+              ...(adjustThrough !== undefined ? { adjustThrough } : {}) },
             signal: controller.signal });
         } catch (error) {
           // An adjusted chart across a split the provider marks incomplete (review H2).
@@ -819,6 +831,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
           phasesIncluded: dataset.phasesIncluded, feed: dataset.feed,
           executionCompatible: dataset.executionCompatible, studies: dataset.studies,
           corporateActionIds: dataset.corporateActionIds,
+          ...(dataset.adjustedThrough ? { adjustedThrough: dataset.adjustedThrough } : {}),
           completeness: dataset.completeness,
           ...(historyLimit ? { historyLimit: { truncated: true, note: historyLimit } } : {}) };
         return query.format === "compact"

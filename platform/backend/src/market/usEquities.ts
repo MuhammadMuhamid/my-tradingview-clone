@@ -269,6 +269,17 @@ export function replayCorporateActions(rawBars: readonly Candle[], actions: read
   return { bars, actionIds: used, incompleteSplits };
 }
 
+/**
+ * OWNER17 CH-01: the date a CHART's adjusted bars are anchored at — today
+ * (UTC, never earlier than New York's date). Every chart, study and Pine
+ * indicator read of the same instrument then scales history to the same
+ * latest prices, whatever window it asked for. A backtest does not use this:
+ * it keeps its own window's anchor (`readSessionWindow`), as before.
+ */
+export function chartAdjustmentAnchor(nowMs: number = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
 /** The refusal for a split the provider marks incomplete (review H2). */
 export function incompleteSplitMessage(action: Pick<EquityCorporateAction, "providerSymbol" | "exDate">): string {
   return `${action.providerSymbol} has a split on ${action.exDate} that the provider marks as incomplete, so `
@@ -281,7 +292,7 @@ export class EquitySemanticError extends Error {
 }
 
 export function assertEquityPricePurpose(adjustment: EquityAdjustmentMode,
-  purpose: "chart" | "study" | "alert" | "execution", session: EquitySessionMode): void {
+  purpose: "chart" | "study" | "backtest" | "alert" | "execution", session: EquitySessionMode): void {
   if ((purpose === "execution" || purpose === "alert") && adjustment !== "raw") {
     throw new EquitySemanticError(`${purpose} prices must be raw; adjusted bars cannot silently substitute for ${purpose} evaluation`);
   }

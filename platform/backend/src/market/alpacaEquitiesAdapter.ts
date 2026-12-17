@@ -152,7 +152,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
     calendar: { timezone: "America/New_York", source: "Alpaca /v2/calendar",
       days: async (startDate, endDate) => validateMarketCalendar(await deps.calendar(startDate, endDate)) },
     corporateActions: ({ instrument: item, startDate, endDate, signal }) => actions(item, startDate, endDate, signal),
-    fetchCandles: async ({ instrument: item, interval, startMs, endMs, adjustment, session, feed, signal }) => {
+    fetchCandles: async ({ instrument: item, interval, startMs, endMs, adjustment, session, feed, adjustThrough, signal }) => {
       if (feed !== "iex") throw new Error("only the explicitly modeled Alpaca Basic IEX entitlement is enabled");
       if (!(ALPACA_EQUITY_RESOLUTIONS as readonly Interval[]).includes(interval)) {
         throw new Error(`Alpaca equities do not support ${interval}`);
@@ -167,7 +167,9 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
       const raw = await deps.bars(item.listing.providerSymbol, interval, startMs, endMs, feed, signal);
       const selected = filterEquitySessionBars(raw, session, days, interval);
       const daily = isDailyOrAbove(interval);
-      const corporateActions = adjustment === "raw" ? [] : await actions(item, startDate, endDate, signal);
+      // OWNER17 CH-01: an adjusted chart reads its actions through `adjustThrough` (today), never fewer than the window's.
+      const actionsThrough = adjustThrough !== undefined && adjustThrough > endDate ? adjustThrough : endDate;
+      const corporateActions = adjustment === "raw" ? [] : await actions(item, startDate, actionsThrough, signal);
       const replay = replayCorporateActions(selected, corporateActions, adjustment);
       const expectedBars = expectedEquityBars(days, interval, startMs, endMs, session);
       const presentBars = new Set(replay.bars.map((bar) => bar.openTime)).size;
@@ -180,6 +182,7 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
         completeness: { complete: presentBars >= expectedBars, expectedBars, presentBars,
           missingBars: Math.max(0, expectedBars - presentBars), closedSessionGapsIgnored: true },
         corporateActionIds: replay.actionIds, sessionDays: days,
+        ...(adjustment === "raw" ? {} : { adjustedThrough: actionsThrough }),
         ...(replay.incompleteSplits.length > 0 ? { incompleteSplits: replay.incompleteSplits } : {}),
         ...(daily ? { sessionFilter: "not_applied_to_daily_bars" as const } : {}) };
     },

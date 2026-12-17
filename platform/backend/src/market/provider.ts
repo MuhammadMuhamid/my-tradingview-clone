@@ -189,6 +189,8 @@ export interface MarketDataProviderAdapter {
 }
 
 export type EquityAdjustmentMode = "raw" | "split" | "dividend" | "all";
+/** Every adjustment mode, for validating a request (OWNER17 CH-01). */
+export const EQUITY_ADJUSTMENT_MODES: readonly EquityAdjustmentMode[] = ["raw", "split", "dividend", "all"];
 export type EquitySessionMode = "regular" | "extended" | "all";
 export type EquitySessionPhase = "pre" | "regular" | "after" | "closed";
 
@@ -241,6 +243,13 @@ export interface EquityBarSet {
   };
   corporateActionIds: readonly string[];
   /**
+   * OWNER17 CH-01: the New York date the adjustment is anchored at — the last
+   * date whose corporate actions were read. Absent on raw bars. Bars before an
+   * action's ex-date are scaled to the prices on and after it, so two reads
+   * anchored at the same date agree wherever their windows overlap.
+   */
+  adjustedThrough?: string;
+  /**
    * Set on daily-and-above bars: each is the provider's own aggregate for a
    * trading date, so the intraday session filter did not apply and
    * `phasesIncluded` describes the request, not the bar's composition.
@@ -271,6 +280,14 @@ export interface EquityMarketData {
     adjustment: EquityAdjustmentMode;
     session: EquitySessionMode;
     feed: string;
+    /**
+     * OWNER17 CH-01: read the corporate actions through this New York date
+     * (YYYY-MM-DD) rather than through the window's end. A chart anchors every
+     * adjusted read at today, so a window that ends before a later split is on
+     * the same scale as the window that includes it. Absent: the window's end
+     * (a backtest's own range, unchanged). Ignored for raw bars.
+     */
+    adjustThrough?: string;
     signal?: AbortSignal;
   }): Promise<EquityBarSet>;
   corporateActions(input: {

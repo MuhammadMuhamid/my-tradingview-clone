@@ -32,6 +32,8 @@ import { paramsProblem, runSettingsProblem } from "../backtestRequest";
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import { authorizeMutation } from "../../security/aiTokens";
 import type { CanonicalInstrument } from "../../market/model";
+import { EQUITY_ADJUSTMENT_MODES, type EquityAdjustmentMode } from "../../market/provider";
+import { chartAdjustmentAnchor } from "../../market/usEquities";
 import { providerRegistry } from "../../market/providers";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
@@ -274,6 +276,12 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       qtyCash?: number;
       qtyPctEquity?: number;
       fillOnBarClose?: boolean;
+      /**
+       * OWNER17 CH-01: a stock/ETF chart's price adjustment, so an indicator
+       * is computed on the bars the chart draws. Absent: raw, as before. A
+       * strategy ignores it and reads split-adjusted bars (`runStrategyOnCanonical`).
+       */
+      adjustment?: string;
     };
 
     let source = body.source;
@@ -331,9 +339,13 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
           `exceeds the ${MAX_RUN_BARS.toLocaleString()} limit for one run`,
       });
     }
+    if (body.adjustment !== undefined && !(EQUITY_ADJUSTMENT_MODES as readonly unknown[]).includes(body.adjustment)) {
+      return reply.code(400).send({ error: "adjustment must be raw, split, dividend or all" });
+    }
     if (canonicalId !== null) {
       return runOnCanonical(req, reply, registry, { source, canonicalId, plan, startMs, endMs, params: body.params,
-        broker: strategySettingsOf(body) });
+        broker: strategySettingsOf(body),
+        ...(body.adjustment !== undefined ? { equityAdjustment: body.adjustment as EquityAdjustmentMode } : {}) });
     }
 
     /*
@@ -608,7 +620,9 @@ async function runOnCanonical(
   run: { source: string; canonicalId: string; plan: ResolutionPlan; startMs: number; endMs: number;
     params?: Record<string, number | string | boolean>;
     /** The request's strategy settings (capital, costs, order size). */
-    broker?: StrategySettings },
+    broker?: StrategySettings;
+    /** OWNER17 CH-01: the chart's stock/ETF adjustment (an indicator only); raw when absent. */
+    equityAdjustment?: EquityAdjustmentMode },
 ): Promise<unknown> {
   const { source, canonicalId, plan, startMs, endMs } = run;
   const stepMs = plan.ms;
@@ -635,9 +649,17 @@ async function runOnCanonical(
   if (!chartPlan) {
     return reply.code(422).send({ error: `${provider.label} cannot serve ${plan.id} bars exactly` });
   }
-  // The chart's own equity semantics (`lib/api.ts` asks for session=regular&adjustment=raw).
+  /*
+   * The chart's own equity semantics: the regular session, IEX, and the
+   * adjustment the chart is drawing (OWNER17 CH-01; raw when the request does
+   * not say), anchored at today exactly as the chart's candle read is.
+   */
+  const adjustment = run.equityAdjustment ?? "raw";
+  if (found.instrument.equity && !provider.equities?.adjustmentModes.includes(adjustment)) {
+    return reply.code(400).send({ error: `${provider.label} does not serve ${adjustment} prices` });
+  }
   const equity = found.instrument.equity
-    ? { adjustment: "raw" as const, session: "regular" as const, feed: "iex" } : undefined;
+    ? { adjustment, session: "regular" as const, feed: "iex", adjustThrough: chartAdjustmentAnchor() } : undefined;
   const warmupFrom = startMs - WARMUP_BARS * stepMs;
   const maximumBars = provider.candles.pagination.maximumBars;
   /** One feed's read: its source bars, from the warm-up or the provider's own oldest bar. */
@@ -698,7 +720,7 @@ async function runOnCanonical(
     try {
       symbolFeeds = await loadSecurityFeeds(registry, compiled.meta.securitySymbols, {
         chartSymbol: symbol, chartVenue: found.instrument.identity.venueId, chartInterval: plan.id,
-        fromMs: warmupFrom, startMs, endMs, mode: "indicator",
+        fromMs: warmupFrom, startMs, endMs, mode: "indicator", ...(equity ? { equityAdjustment: adjustment } : {}),
         ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
       });
     } catch (err) {
@@ -708,11 +730,16 @@ async function runOnCanonical(
     }
 
     const tick = found.instrument.precision.priceTick;
-    return await executeRun(reply, compiled.meta, {
+    const result = await executeRun(reply, compiled.meta, {
       source, bars, startIdx, params: run.params, broker: null, htf, symbolFeeds,
       tickSize: tick.state === "known" && tick.value > 0 ? tick.value : undefined,
       timezone: found.instrument.sessions.kind === "calendar" ? found.instrument.sessions.timezone : "Etc/UTC",
     });
+    // OWNER17 CH-01: a stock/ETF indicator says which series it was computed on.
+    if (equity && result && typeof result === "object" && "ok" in result && (result as { ok: unknown }).ok === true) {
+      return { ...(result as object), series: { adjustment: equity.adjustment, session: equity.session, feed: equity.feed } };
+    }
+    return result;
   } finally {
     admitted.release();
   }
@@ -826,8 +853,13 @@ async function runStrategyOnCanonical(
         fee: pineFeeBasis(market.venueId, commissionPct, settings.commissionPct !== undefined, meta,
           (result as { strategySettings?: PineStrategyProperties }).strategySettings),
         ...(spread ? { spread: spread.summary } : {}),
+        /*
+         * OWNER17 CH-01: what the strategy read, not what the chart draws —
+         * the chart's adjustment is now the reader's choice, and the tester
+         * compares the two (`pineMarketNotes`).
+         */
         prices: market.kind === "equity"
-          ? "regular session, split-adjusted: before a split they differ from the raw prices the chart draws"
+          ? "regular session, split-adjusted: a strategy test always reads split-adjusted bars, whatever the chart draws"
           : market.kind === "fx" ? "OANDA mid; buys at the ask, sells at the bid" : "venue trades",
         ...(chartSource.adjustment ? { adjustment: chartSource.adjustment } : {}),
         ...(chartSource.warmupShortened ? { warmupShortened: chartSource.warmupShortened } : {}),
