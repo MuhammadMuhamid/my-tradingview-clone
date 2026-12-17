@@ -15,13 +15,24 @@ import { PRODUCT_NAME } from "@/lib/navigation";
 import { accountFailure, failedResponse } from "@/lib/accountCopy";
 import type { FailureCopy } from "@/lib/errorCopy";
 import { ErrorDetails } from "@/components/ErrorDetails";
+import { researchApi } from "@/lib/api";
 
-/** Liquid Binance spot pairs a new watchlist commonly starts from. */
+/** Liquid coins a new watchlist commonly starts from (Binance USDT pairs). */
 const POPULAR = [
-  "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "AVAXUSDT",
-  "LINKUSDT", "DOTUSDT", "NEARUSDT", "LTCUSDT", "TRXUSDT", "ATOMUSDT", "APTUSDT", "SUIUSDT",
+  "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX",
+  "LINK", "DOT", "NEAR", "LTC", "TRX", "ATOM", "APT", "SUI",
 ];
-const DEFAULT_PICKS = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
+/**
+ * When Binance does not answer this server (HTTP 451 from a restricted
+ * location), a watchlist of Binance pairs would show no prices at all. The
+ * same coins are then offered on Coinbase (USD pairs), named as Coinbase —
+ * never a silent swap. A coin Coinbase does not list (TRX) is not offered.
+ */
+const COINBASE_LISTED = new Set(["BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "DOT", "NEAR", "LTC", "ATOM", "APT", "SUI"]);
+const DEFAULT_PICKS = new Set(["BTC", "ETH", "SOL"]);
+type Venue = "binance" | "coinbase";
+const onboardingSymbol = (coin: string, venue: Venue): string => venue === "coinbase"
+  ? `instrument:v1:COINBASE:spot:${coin}:USD:USD:spot` : `${coin}USDT`;
 
 function Onboarding() {
   const params = useSearchParams();
@@ -32,6 +43,18 @@ function Onboarding() {
   const [picks, setPicks] = useState<Set<string>>(new Set(DEFAULT_PICKS));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<FailureCopy | null>(null);
+  // Same reach check the chart uses for its first market (lib/openingSymbol.ts):
+  // unknown reach keeps Binance rather than guess.
+  const [venue, setVenue] = useState<Venue>("binance");
+  useEffect(() => {
+    let live = true;
+    researchApi.marketDataSource().then((r) => {
+      if (live && (r.state === "refused_here" || r.state === "unreachable")) setVenue("coinbase");
+    }).catch(() => { /* keep Binance */ });
+    return () => { live = false; };
+  }, []);
+  const offered = venue === "coinbase" ? POPULAR.filter((c) => COINBASE_LISTED.has(c)) : POPULAR;
+  const chosen = [...picks].filter((c) => offered.includes(c));
 
   useEffect(() => {
     if (session?.user && !name) setName(session.user.displayName);
@@ -54,7 +77,7 @@ function Onboarding() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ...(name.trim() ? { displayName: name.trim() } : {}),
-          ...(withList ? { symbols: [...picks], watchlistName: "My watchlist" } : {}),
+          ...(withList ? { symbols: chosen.map((c) => onboardingSymbol(c, venue)), watchlistName: "My watchlist" } : {}),
         }),
       });
       if (!res.ok) throw await failedResponse(res);
@@ -102,20 +125,25 @@ function Onboarding() {
           <p className="mt-1.5 text-[14px] text-ink-muted">
             Pick the coins you follow. You can change this any time from the chart.
           </p>
+          <p className="mt-1 text-[12px] text-ink-faint">
+            {venue === "coinbase"
+              ? "Prices from Coinbase (USD pairs): Binance does not answer this server."
+              : "Prices from Binance (USDT pairs)."}
+          </p>
           <div className="mt-5 grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {POPULAR.map((s) => {
+            {offered.map((s) => {
               const on = picks.has(s);
               return (
                 <button key={s} type="button" aria-pressed={on} onClick={() => toggle(s)}
                   className={`h-[34px] rounded-md border text-[13px] font-medium transition-colors ${
                     on ? "border-ink-muted bg-state-active text-ink" : "border-control-border text-ink-muted hover:bg-state-hover"
                   }`}>
-                  {s.replace(/USDT$/, "")}
+                  {s}
                 </button>
               );
             })}
           </div>
-          {picks.size === 0 && (
+          {chosen.length === 0 && (
             <p className="mt-4 text-[13px] text-ink-muted">Pick at least one coin, or choose Skip for now.</p>
           )}
           {err && (
@@ -124,9 +152,9 @@ function Onboarding() {
               <ErrorDetails detail={err.detail} shown={err.headline} />
             </div>
           )}
-          <Button variant="primary" disabled={busy || picks.size === 0} onClick={() => void finish(true)}
+          <Button variant="primary" disabled={busy || chosen.length === 0} onClick={() => void finish(true)}
             className="mt-6 w-full">
-            {busy ? "Setting up…" : `Create watchlist with ${picks.size} coin${picks.size === 1 ? "" : "s"}`}
+            {busy ? "Setting up…" : `Create watchlist with ${chosen.length} coin${chosen.length === 1 ? "" : "s"}`}
           </Button>
           <div className="mt-4 flex items-center justify-between text-[13px]">
             <button type="button" onClick={() => setStep(1)} className="text-ink-muted hover:text-ink">Back</button>
