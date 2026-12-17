@@ -168,7 +168,7 @@ function searchFigures(
         covered, barsProcessed: equityCurve.length,
         segments: { available: false, reason: "This run sizes by a percentage of equity, but "
           + (strategy.fixedSizedFills > 0
-            ? `${strategy.fixedSizedFills} of its buys stated their own quantity (qty=)`
+            ? `${strategy.fixedSizedFills} of its orders stated their own quantity (qty=)`
             : `it pays a cash commission (${s.commissionType === "cash_per_order" ? "per order" : "per contract"})`)
           + ", which does not scale with the account. Its in-sample, out-of-sample and holdout parts cannot be "
           + "scored as if each started with the starting balance, so they are not scored. Use a percent commission "

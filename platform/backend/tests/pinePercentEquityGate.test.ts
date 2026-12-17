@@ -76,11 +76,38 @@ test("cash_per_order 1.5 (the built-in Supertrend example's fee) — not scaled:
 test("percent_of_equity default but entries with explicit qty=5 — not scaled: the parts are not scored, in words", () => {
   const r = run(src("commission_value=0", ", qty = 5"), 0, N - 1);
   assert.equal(r.segments.available, false);
-  assert.match(r.segments.reason, /\d+ of its buys stated their own quantity \(qty=\)/);
+  assert.match(r.segments.reason, /\d+ of its orders stated their own quantity \(qty=\)/);
 });
 
 test("a zero cash commission scales (nothing to pay): proportional, and exact", () => {
   const c = compare(src("commission_type=strategy.commission.cash_per_order, commission_value=0"));
   assert.equal(c.rebase, "proportional");
   assert.ok(near(c.window, c.fresh), `${c.window} vs ${c.fresh}`);
+});
+
+// Review LOW-7: percent-sized entries partly closed by a FIXED quantity do not scale either.
+const partial = (sell: string) => `//@version=5
+strategy("pct partial", initial_capital=1000, default_qty_type=strategy.percent_of_equity, default_qty_value=50, slippage=0, commission_value=0)
+m = math.round(time / 3600000) % 30
+if m == 5
+    strategy.entry("L", strategy.long)
+if m == 10
+    ${sell}
+if m == 15
+    strategy.close("L")
+`;
+for (const sell of ['strategy.close("L", qty = 1)', 'strategy.exit("X", "L", qty = 1, limit = close * 0.5, stop = close * 0.5)',
+  'strategy.order("S", strategy.short, qty = 1)']) {
+  test(`percent entries partly closed by a fixed qty (${sell.split("(")[0]}) — not scaled: the parts are not scored, in words`, () => {
+    const r = run(partial(sell), 0, N - 1);
+    assert.ok(r.trades.some((t: { qty: number }) => Math.abs(t.qty - 1) < 1e-9), "a 1-unit partial close happened");
+    assert.equal(r.segments.available, false);
+    assert.match(r.segments.reason, /\d+ of its orders stated their own quantity \(qty=\)/);
+  });
+}
+
+test("a fixed qty that closes the WHOLE percent-sized position still scales: proportional", () => {
+  const r = run(partial('strategy.close("L", qty = 1e9)'), 0, N - 1);
+  assert.equal(r.segments.available, true, r.segments.reason);
+  assert.equal(r.segments.rebase, "proportional");
 });
