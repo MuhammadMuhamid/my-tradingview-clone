@@ -719,3 +719,59 @@ test("the discovery preview marks a window across a gap before anything is run",
   assert.deepEqual(badges, ["Not comparable", "Complete"]);
   assert.match(flat(document.querySelector("[data-stress-integrity-detail]")), /24 d elapsed, not the 21 d/);
 });
+
+// ── OWNER17:BT-04: no quick click on the built-in Binance defaults ──────────
+
+const COINBASE_BTC = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+const refusedHere = {
+  binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+    sentence: "Binance refuses market-data requests from this server's location.", detail: null, checkedAt: "" },
+  suggestions: [{ symbol: COINBASE_BTC, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot" }],
+  defaultMarket: { symbol: COINBASE_BTC, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot",
+    reason: "Binance refuses market-data requests from this server's location, so Coinbase BTC/USD is chosen instead." },
+  fees: {},
+};
+
+test("Find windows and Run wait until the server has said which market it can read, then use that market", async () => {
+  let answer: (v: unknown) => void = () => {};
+  server.routes.set("GET /api/optimizer/runs/markets", () => new Promise((resolve) => { answer = resolve; }));
+  await mountStress();
+  const waiting = screen.getAllByRole("button", { name: /Finding a market this server can read/ }) as HTMLButtonElement[];
+  assert.equal(waiting.length, 2, "both Find the windows and Run wait");
+  for (const b of waiting) { assert.equal(b.disabled, true); fireEvent.click(b); }
+  await settle();
+  assert.equal(server.callsTo("/api/stress/runs").filter((c) => c.method === "POST").length, 0, "nothing run on the unknown default");
+  assert.equal(server.callsTo("/api/stress/windows").length, 0, "nothing searched on the unknown default");
+  answer(refusedHere);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Run the strategy through them/ }));
+  await settle();
+  const body = server.callsTo("/api/stress/runs").filter((c) => c.method === "POST")[0]?.body as Record<string, unknown>;
+  assert.equal(body?.benchmarkSymbol, COINBASE_BTC);
+  assert.equal(body?.symbol, COINBASE_BTC);
+});
+
+test("a market chosen by hand does not wait for the server's answer", async () => {
+  server.routes.set("GET /api/optimizer/runs/markets", () => new Promise(() => {}));
+  await mountStress();
+  fireEvent.change(screen.getByLabelText("Benchmark"), { target: { value: "ETHUSDT" } });
+  await settle();
+  assert.equal((screen.getByRole("button", { name: /Find the windows/ }) as HTMLButtonElement).disabled, false);
+  assert.match(screen.getAllByRole("button", { name: /Finding a market this server can read/ })[0]!.textContent ?? "", /Finding/,
+    "Run still waits: the traded symbol is the untouched default");
+});
+
+test("REVIEW L1: a ?from= run that cannot be loaded does not supply a market — the default waits and moves", async () => {
+  let answer: (v: unknown) => void = () => {};
+  server.routes.set("GET /api/optimizer/runs/markets", () => new Promise((resolve) => { answer = resolve; }));
+  serveSource(null);
+  await mountFrom();
+  const runButton = screen.getAllByRole("button", { name: /Finding a market this server can read/ }).at(-1) as HTMLButtonElement;
+  assert.equal(runButton.disabled, true, "Run waits: the failed source supplied no market");
+  answer(refusedHere);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Run the strategy through them/ }));
+  await settle();
+  const [body] = runBodies();
+  assert.equal(body?.symbol, COINBASE_BTC, "the run moved off the Binance default like any unconfigured page");
+});
