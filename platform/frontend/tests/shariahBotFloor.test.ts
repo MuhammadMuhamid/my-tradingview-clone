@@ -37,7 +37,7 @@ const PAGE = "app/shariah/page.tsx";
 
 const state = (over: Partial<ShariahModeState> = {}): ShariahModeState => ({
   mode: "enforce", policyVersion: "TS_SHARIAH_V1",
-  botMode: "enforce", inSync: true, botFloorPushed: true, botControlChannel: true, ...over,
+  botMode: "enforce", inSync: true, botFloorPushed: true, botControlChannel: true, botFloorHeldByAnotherAccount: null, ...over,
 });
 
 // ── the four states ────────────────────────────────────────────────────────
@@ -173,6 +173,7 @@ test("a malformed or unknown mode is not read as enforcing", () => {
 test("normalising nothing is total and safe", () => {
   assert.deepEqual(normalizeShariahMode(null), {
     mode: "off", policyVersion: null, botMode: null, inSync: null, botFloorPushed: null, botControlChannel: null,
+    botFloorHeldByAnotherAccount: null,
   });
   const previous = state();
   assert.deepEqual(normalizeShariahMode(undefined, previous), previous);
@@ -184,8 +185,10 @@ test("the console renders the Bot floor, and the mode badge no longer claims to 
   const source = read(PAGE);
   assert.match(source, /<BotFloorPanel state=\{modeState\} unreadable=\{loaded\} \/>/);
   assert.match(source, /describeShariahSync\(state\)/);
-  assert.match(source, /Platform mode: \{mode !== null/,
-    "the badge is about this Platform's stored setting and must say so");
+  // OWNER17 SH-01 B1: the stored setting is now this ACCOUNT's, and the badge says so
+  // (still not the whole answer: the Bot floor panel carries the other half).
+  assert.match(source, /Your Shariah Mode: \{mode !== null/,
+    "the badge is about this account's stored setting and must say so");
   // …and after a failed read it says "unknown" rather than sitting on an
   // ellipsis that promises an answer which is not coming.
   assert.match(source, /loaded \? "unknown" : "…"/);

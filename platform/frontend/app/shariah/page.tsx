@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ResultsFileError, ShariahImportError, UNIVERSE_FILTERS,
   UNIVERSE_FILTER_EMPTY, describeShariahSync, downloadSnapshot, filterUniverse, normalizeShariahMode, parseResultsFile,
-  countLabel, evidenceCitedLabel, publicationSourceLabel, shariahApi,
+  canAdoptLegacy, countLabel, evidenceCitedLabel, publicationSourceLabel, shariahApi,
   SHARIAH_SIGN_IN_HREF, assetsNeedingAttention, identityRefusal, sessionEnded,
   type ShariahAssetDetail, type ShariahAssetState, type ShariahClassification, type ShariahImportIssue,
   type ShariahImportPreview, type ShariahImportPreviewResult, type ShariahMode, type ShariahModeChange, type ShariahModeState, type ShariahSnapshotMeta, type ShariahSyncLevel, type ShariahUniverse, type ShariahUniverseFilter,
@@ -392,10 +392,11 @@ export default function ShariahPage() {
     try {
       const saved = normalizeShariahMode(await shariahApi.setMode(next));
       setModeState(saved);
+      // OWNER17 SH-01 B1: the Mode is this account's; another account's trades are unaffected.
       setNotice(saved.mode === "enforce"
-        ? "Shariah Mode is ON. New exposure (BUY) is allowed only for ELIGIBLE assets. "
-          + "Selling or reducing a position is always allowed, and no position was changed."
-        : "Shariah Mode is OFF. Trading behaviour is unchanged.");
+        ? "Your Shariah Mode is ON. Your new exposure (BUY) is allowed only for assets your account has "
+          + "decided ELIGIBLE. Selling or reducing a position is always allowed, and no position was changed."
+        : "Your Shariah Mode is OFF. Your trades are not screened; other accounts keep their own Mode.");
       // The PUT does not report the Bot's own floor, so ask for it once.
       await rereadMode(saved);
     } catch (e) {
@@ -492,7 +493,7 @@ export default function ShariahPage() {
               question one installation cannot answer alone — the Bot floor
               panel below carries the other half.
             */}
-            Platform mode: {mode !== null ? (mode === "enforce" ? "ON" : "OFF")
+            Your Shariah Mode: {mode !== null ? (mode === "enforce" ? "ON" : "OFF")
               : loaded ? "unknown" : "…"}
           </span>
           </span>
@@ -511,9 +512,9 @@ export default function ShariahPage() {
             <span className="block font-semibold">Turn on Shariah enforcement?</span>
             <span className="block">
               {universe ? countLabel(universe.counts.eligible, "ELIGIBLE asset", "ELIGIBLE assets")
-                : "An unknown number of ELIGIBLE assets"} right now; every other BUY on this
-              Platform will be refused until you publish ELIGIBLE decisions. SELL is never blocked.
-              Nothing you hold is sold.
+                : "An unknown number of ELIGIBLE assets"} decided by your account right now; every
+              other BUY from your account will be refused until you publish (or adopt) ELIGIBLE
+              decisions. Other accounts keep their own Mode. SELL is never blocked. Nothing you hold is sold.
             </span>
             <span className="mt-2 flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => void toggleMode()} disabled={busy}>
@@ -558,6 +559,9 @@ export default function ShariahPage() {
                   {change.toMode === "enforce" ? "ON" : "OFF"}
                 </span>
                 <span>by {change.changedBy}</span>
+                {change.scope === "legacy" && (
+                  <span className="text-ink-faint">installation-wide, before each account had its own Mode</span>
+                )}
                 <span className={change.botFloorPushed ? "text-ink-faint" : "text-warn"}>
                   {change.botFloorPushed
                     ? "Bot floor moved"
@@ -640,6 +644,11 @@ export default function ShariahPage() {
                 + "can populate it."
               )}
             </div>
+          )}
+          {universe && (universe.counts.legacyAdoptable ?? 0) > 0 && (
+            <LegacyAdoptionNotice count={universe.counts.legacyAdoptable ?? 0} canManage={canManage}
+              onAdopted={async (message) => { setNotice(message); await loadUniverse(); }}
+              onError={(e) => setError(failed("The legacy decisions were not adopted.", e))} />
           )}
           {universe && universe.counts.dueForReReview > 0 && (
             <div className="border-b border-border px-4 py-2 text-xs leading-5 text-ink-muted">
@@ -1160,6 +1169,42 @@ function BatchReviewCard({
   );
 }
 
+/**
+ * OWNER17 SH-01 B1: decisions from before each account owned its own are a
+ * reference, never this account's status. Adopting them is deliberate, and
+ * each adoption is recorded as this account's decision naming its source.
+ */
+function LegacyAdoptionNotice({ count, canManage, onAdopted, onError }: {
+  count: number;
+  canManage: boolean;
+  onAdopted: (message: string) => Promise<void>;
+  onError: (error: unknown) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const adoptAll = async () => {
+    setBusy(true);
+    try {
+      const result = await shariahApi.adoptLegacy({ all: true });
+      await onAdopted(`Adopted ${countLabel(result.adopted.length, "legacy decision", "legacy decisions")} as your own`
+        + (result.skipped.length > 0 ? `; ${result.skipped.length} kept as they were (your own decision or out of date).` : "."));
+    } catch (e) {
+      onError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-xs leading-5 text-ink-muted" data-legacy-adoption>
+      <span>
+        {countLabel(count, "legacy installation decision", "legacy installation decisions")} from before each account
+        owned its decisions {count === 1 ? "is" : "are"} shown as a reference. {count === 1 ? "It does" : "They do"} not
+        apply to your account until you adopt {count === 1 ? "it" : "them"}; your own decisions are never replaced.
+      </span>
+      {canManage && <Button disabled={busy} onClick={() => void adoptAll()}>Adopt all as my decisions</Button>}
+    </div>
+  );
+}
+
 function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, onNotice }: {
   detail: ShariahAssetDetail;
   categories: string[];
@@ -1214,6 +1259,23 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
     }
   };
 
+  /** OWNER17 SH-01 B1: adopt this asset's legacy decision deliberately, as this account's own. */
+  const adoptLegacy = async () => {
+    setBusy(true); onError(null); onNotice(null);
+    try {
+      const result = await shariahApi.adoptLegacy({ assetIds: [asset.assetId] });
+      onNotice(result.adopted.length > 0
+        ? `Adopted the legacy decision for ${asset.baseAsset} as your own (decision #${result.adopted[0]!.publicationId}, `
+          + `from legacy #${result.adopted[0]!.adoptedFromPublicationId}).`
+        : result.skipped[0]?.reason ?? "Nothing was adopted.");
+      await onChanged();
+    } catch (e) {
+      onError(failed("The legacy decision was not adopted.", e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const publish = async () => {
     if (!classification) return;
     setBusy(true); onError(null); onNotice(null); setPublishResult(null);
@@ -1252,7 +1314,25 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
         />
         <div className="px-4 py-3 text-xs text-ink-muted">
           <p><span className="font-medium text-ink">{asset.lifecycle}</span> — {LIFECYCLE_NOTE[asset.lifecycle]}</p>
-          <p className="mt-1 text-ink" data-buy-permission>{buyPermissionLine(mode, asset.baseAsset, asset.effectiveStatus, detail.publications.length > 0)}</p>
+          <p className="mt-1 text-ink" data-buy-permission>{buyPermissionLine(mode, asset.baseAsset, asset.effectiveStatus,
+            detail.publications.some((p) => p.scope !== "legacy"))}</p>
+          {asset.legacyReference && (
+            <div className="mt-2 rounded-md border border-border bg-surface-2 px-3 py-2" data-legacy-reference>
+              <p>
+                Legacy installation decision (from before each account owned its decisions):{" "}
+                <span className="font-medium text-ink">{asset.legacyReference.classification}</span>
+                {asset.legacyReference.lifecycle !== "SCREENED" && <> · {asset.legacyReference.lifecycle}</>}
+                {" "}· decision #{asset.legacyReference.publicationId}. It is a reference only: it does not
+                apply to your account&apos;s trades unless you adopt it.
+              </p>
+              {canManage && canAdoptLegacy(asset) && (
+                <Button className="mt-2" disabled={busy} onClick={() => void adoptLegacy()}>Adopt as my decision</Button>
+              )}
+              {!asset.legacyReference.adoptable && (
+                <p className="mt-1 text-ink-faint">It is out of date (the listing changed since), so it cannot be adopted.</p>
+              )}
+            </div>
+          )}
           {!canManage && detail.publications.length === 0 && (
             <p className="mt-1">No decision yet — evidence recorded by the administrator is shown for transparency.</p>
           )}
@@ -1389,7 +1469,13 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
               */}
               <span className="inline-flex items-center rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">
                 {publicationSourceLabel(p.source)}
+                {p.adoptedFromPublicationId ? ` #${p.adoptedFromPublicationId}` : ""}
               </span>
+              {p.scope === "legacy" && (
+                <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-ink-faint" data-legacy-publication>
+                  Legacy, installation-wide: reference only
+                </span>
+              )}
               {p.baseAssetAtPublication && p.baseAssetAtPublication !== asset.baseAsset && (
                 <span className="text-warn">ticker then: {p.baseAssetAtPublication}</span>
               )}

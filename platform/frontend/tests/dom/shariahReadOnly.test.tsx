@@ -105,7 +105,7 @@ test("a user reads the screen and is offered no control the server refuses", asy
   assertAbsent(screen.queryByLabelText(/Days after which a settled decision is surfaced as due for re-review/),
     "the re-review horizon selector");
   assert.ok(screen.getByText("365 days"), "the horizon is stated");
-  assert.ok(screen.getByText(/Platform mode: ON/));
+  assert.ok(screen.getByText(/Your Shariah Mode: ON/));
   assert.ok(screen.getByText(/^Bot floor:/), "the Bot floor panel");
   assert.ok(screen.getByText(/Enforcement history — 1 change/));
   assert.ok(screen.getByText("Universe at a glance"));
@@ -187,7 +187,7 @@ function assertNeutral(): void {
   assert.ok(screen.getByText(/Screening decisions are published deliberately; nothing here is decided automatically\./),
     "the role-free header while the role is unknown");
   assertAbsent(screen.queryByText(/administrator only/), "a refusal for a question still being answered");
-  assert.ok(screen.getByText(/Platform mode: ON/), "the screen itself is read meanwhile");
+  assert.ok(screen.getByText(/Your Shariah Mode: ON/), "the screen itself is read meanwhile");
 }
 
 test("an unknown session shows the neutral read-only screen, then the administrator's controls appear", async () => {

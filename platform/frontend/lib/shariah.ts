@@ -26,7 +26,34 @@ export interface ShariahAssetState {
   decisionAgeDays?: number | null;
   /** Settled, and older than the advisory policy. Never demoted by it. */
   dueForReReview?: boolean;
+  /** This account's current publication, when it has decided this asset itself. */
+  currentPublicationId?: string | null;
+  /**
+   * OWNER17 SH-01 B1: the installation-wide decision from before each account
+   * owned its decisions. A REFERENCE only — never this account's status, never
+   * read by enforcement — that the account may adopt deliberately.
+   */
+  legacyReference?: ShariahLegacyReference | null;
 }
+
+export interface ShariahLegacyReference {
+  classification: ShariahClassification;
+  lifecycle: ShariahLifecycle;
+  publicationId: string;
+  publishedAt: string | null;
+  /** STALE legacy decisions are not adoptable (the listing changed since). */
+  adoptable: boolean;
+}
+
+/** What one adoption request did, asset by asset. */
+export interface ShariahLegacyAdoption {
+  adopted: { assetId: string; publicationId: string; adoptedFromPublicationId: string; classification: ShariahClassification }[];
+  skipped: { assetId: string; reason: string }[];
+}
+
+/** An asset whose legacy decision this account could adopt (it has none of its own). */
+export const canAdoptLegacy = (asset: Pick<ShariahAssetState, "legacyReference" | "currentPublicationId">): boolean =>
+  asset.legacyReference?.adoptable === true && !asset.currentPublicationId;
 
 export interface ShariahUniverse {
   policyVersion: string;
@@ -43,6 +70,8 @@ export interface ShariahUniverse {
      * Nothing in the exposure gate reads this.
      */
     dueForReReview: number;
+    /** Legacy decisions this account has not decided itself and could adopt. */
+    legacyAdoptable?: number;
   };
   assets: ShariahAssetState[];
 }
@@ -61,6 +90,8 @@ export interface ShariahModeChange {
   botFloorPushed: boolean;
   policyVersion: string;
   changedAt: string;
+  /** `legacy`: an installation-wide change from before each account owned its Mode. */
+  scope?: "account" | "legacy";
 }
 
 export interface ShariahEvidence {
@@ -93,9 +124,13 @@ export interface ShariahPublication {
    * backend that omits the field reads the same way.
    */
   source?: ShariahPublicationSource | null;
+  /** `legacy`: the installation-wide history from before accounts owned decisions (reference only). */
+  scope?: "account" | "legacy";
+  /** For an adoption: the legacy decision it adopted (the original source). */
+  adoptedFromPublicationId?: string | null;
 }
 
-export type ShariahPublicationSource = "manual" | "review_import";
+export type ShariahPublicationSource = "manual" | "review_import" | "legacy_adoption";
 
 /**
  * The history chip's words. The operator's name is on both kinds of decision,
@@ -103,6 +138,7 @@ export type ShariahPublicationSource = "manual" | "review_import";
  */
 export function publicationSourceLabel(source: ShariahPublicationSource | null | undefined): string {
   if (source === "review_import") return "Imported from review pack";
+  if (source === "legacy_adoption") return "Adopted from the legacy installation decision";
   if (source === "manual") return "Entered by hand";
   return "Source not recorded";
 }
@@ -510,6 +546,12 @@ export interface ShariahModeResponse {
    * must never be rendered as confirmed enforcement.
    */
   botFloorPushed?: boolean;
+  /**
+   * OWNER17 SH-01 B1: `mode` is THIS account's. The Bot's floor (for signals
+   * that carry no account's decision) stays armed while another account
+   * enforces, and this says so.
+   */
+  botFloorHeldByAnotherAccount?: boolean;
 }
 
 /** The same answer with every field present, so readers never branch on undefined. */
@@ -520,6 +562,7 @@ export interface ShariahModeState {
   inSync: boolean | null;
   botFloorPushed: boolean | null;
   botControlChannel: boolean | null;
+  botFloorHeldByAnotherAccount: boolean | null;
 }
 
 /**
@@ -533,7 +576,8 @@ export function normalizeShariahMode(
   response: ShariahModeResponse | null | undefined,
   previous: ShariahModeState | null = null
 ): ShariahModeState {
-  if (!response) return previous ?? { mode: "off", policyVersion: null, botMode: null, inSync: null, botFloorPushed: null, botControlChannel: null };
+  if (!response) return previous ?? { mode: "off", policyVersion: null, botMode: null, inSync: null, botFloorPushed: null,
+    botControlChannel: null, botFloorHeldByAnotherAccount: null };
   const mode: ShariahMode = response.mode === "enforce" ? "enforce" : "off";
   const botMode = response.botMode === "enforce" || response.botMode === "off"
     ? response.botMode : null;
@@ -545,6 +589,8 @@ export function normalizeShariahMode(
     botFloorPushed: typeof response.botFloorPushed === "boolean" ? response.botFloorPushed : null,
     botControlChannel: typeof response.botControlChannel === "boolean" ? response.botControlChannel
       : previous?.botControlChannel ?? null,
+    botFloorHeldByAnotherAccount: typeof response.botFloorHeldByAnotherAccount === "boolean"
+      ? response.botFloorHeldByAnotherAccount : null,
   };
 }
 
@@ -596,8 +642,12 @@ export function describeShariahSync(state: ShariahModeState | null): ShariahSync
     return {
       level: "off",
       label: "Bot floor: not required",
-      detail: "Shariah Mode is OFF on this Platform, so no Bot enforcement floor is claimed. "
-        + "Trading behaviour is unchanged.",
+      detail: "Your account's Shariah Mode is OFF, so your trades are not screened and no Bot "
+        + "enforcement floor is claimed for you."
+        + (state.botFloorHeldByAnotherAccount === true
+          ? " Another account on this installation enforces, so the Bot's floor for signals that "
+            + "carry no account's decision stays on; your own orders carry your Mode."
+          : " Trading behaviour is unchanged."),
       botEnforcing: false,
     };
   }
@@ -775,6 +825,9 @@ export const shariahApi = {
   snapshot: (snapshotId: string) =>
     req<ShariahSnapshot>(`/api/shariah/snapshots/${encodeURIComponent(snapshotId)}`),
   createSnapshot: () => req<ShariahSnapshotMeta>("/api/shariah/snapshots", { method: "POST" }),
+  /** OWNER17 SH-01 B1: adopt legacy decisions as this account's own — chosen ones, or every adoptable one. */
+  adoptLegacy: (body: { assetIds: string[] } | { all: true }) =>
+    req<ShariahLegacyAdoption>("/api/shariah/legacy/adopt", { method: "POST", body: JSON.stringify(body) }),
 
   /** The next batch to research (20 by default, server-side), or exactly the assets chosen. */
   reviewPack: (request: ShariahReviewPackRequest = {}) =>
@@ -976,6 +1029,10 @@ export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle"
   & Partial<Pick<ShariahCatalogAsset, "quoteCovered" | "quoteAsset">>):
   { label: string; code: string } {
   // Review F1: a researched listing whose quote the policy does not cover is never shown as "needs review".
+  // OWNER17 SH-01 B1 (review residual b): an EXCLUDED decision is still shown as Excluded.
+  if (asset.quoteCovered === false && asset.lifecycle === "SCREENED" && asset.effectiveStatus === "EXCLUDED") {
+    return { label: "Excluded", code: `EXCLUDED · ${asset.quoteAsset ?? "this"} quote not covered` };
+  }
   if (asset.quoteCovered === false && asset.lifecycle === "SCREENED") {
     return { label: "Researched; buying refused", code: `${asset.quoteAsset ?? "this"} quote not covered` };
   }
@@ -1104,6 +1161,11 @@ export interface ShariahResearchDecision {
   resultSha256: string;
   publicationId: string | null;
   note: string | null;
+  /**
+   * OWNER17 SH-01 B1 (review residual a): the exact listing decided. Optional
+   * so an older backend that omits it reads as the base ticker alone.
+   */
+  listing?: { venue: string; pair: string; quoteAsset: string; quoteCovered: boolean };
 }
 
 export interface ShariahRejectResult {
