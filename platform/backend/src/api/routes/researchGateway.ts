@@ -173,6 +173,16 @@ export function noRecipeMessage(name: string): string {
     + "Find better settings above works for every strategy, and you can still backtest it.";
 }
 
+/**
+ * RESFIN-01: an exact Platform market id a recipe may run on — the Research
+ * service's own pattern (research `backtester/platform_market.py` MARKET_ID),
+ * not a Binance one (a Binance pair is named by its ticker).
+ */
+function recipeMarketId(s: string): boolean {
+  return /^instrument:v1:[A-Z][A-Z0-9_]{1,23}:[a-z_]+(?::[A-Za-z0-9._-]{1,40}){4}$/.test(s)
+    && !/^instrument:v1:BINANCE:/.test(s);
+}
+
 export async function researchGatewayRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Every Platform strategy, each with the search recipes that exist for it.
@@ -220,9 +230,17 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     if (typeof body.effort !== "string" || !(body.effort in EFFORT)) {
       return reply.code(400).send({ error: "Effort must be Quick, Standard or Thorough." });
     }
+    /*
+     * RESFIN-01: a search recipe also runs on an exact Platform market id off
+     * Binance (Coinbase, Kraken, U.S. stocks/ETFs, OANDA FX): RESPY-01 made the
+     * Research service read those through the Platform's own market data, and
+     * it checks each id itself. A Binance pair is listed by its ticker, from
+     * the recipe's list, as before.
+     */
     if (!Array.isArray(body.symbols) || body.symbols.length === 0
-      || !body.symbols.every((s) => typeof s === "string" && /^[A-Z0-9]{2,30}$/.test(s))) {
-      return reply.code(400).send({ error: "Choose at least one symbol from the recipe's list." });
+      || body.symbols.filter((s) => typeof s === "string" && recipeMarketId(s)).length > 20
+      || !body.symbols.every((s) => typeof s === "string" && (/^[A-Z0-9]{2,30}$/.test(s) || recipeMarketId(s)))) {
+      return reply.code(400).send({ error: "Choose at least one symbol from the recipe's list, or a market off Binance." });
     }
     const symbols = [...new Set(body.symbols as string[])];
     const evaluationBudget = EFFORT[body.effort as Effort];
@@ -232,7 +250,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       if (!tree || tree.kind !== "search") {
         return reply.code(422).send({ error: "That recipe cannot be run from here: only search recipes can." });
       }
-      const outside = symbols.filter((s) => !(tree.universe ?? []).includes(s));
+      const outside = symbols.filter((s) => !recipeMarketId(s) && !(tree.universe ?? []).includes(s));
       if (outside.length > 0) {
         return reply.code(422).send({ error: `Not in this recipe's symbol list: ${outside.join(", ")}.` });
       }

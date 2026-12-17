@@ -815,7 +815,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         strategyName={detail.run.pine ? `Pine: ${detail.run.pine.name ?? "script"}`
           : strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
-      {admin && !pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe} />}
+      {admin && !pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe}
+        otherMarket={canonicalDisplayParts(symbol) && canonicalDisplayParts(symbol)!.venue !== "BINANCE" ? symbol : null} />}
     </div>
   );
 }
@@ -988,8 +989,14 @@ function minutesSince(iso: string | null): number | null {
   return iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : null;
 }
 
-export function RecipeSection({ strategyKey, onUse }: {
+export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   strategyKey: string;
+  /**
+   * RESFIN-01: the market chosen in the form above when it is not a Binance
+   * pair. A search recipe can run on it too: the Research service reads it
+   * through the Platform's own market data (RESPY-01) and checks it itself.
+   */
+  otherMarket?: string | null;
   /** Fill the "Find better settings" form from this recipe (a preset; nothing runs). */
   onUse?: (recipe: ResearchRecipe, picked: readonly string[]) => void;
 }) {
@@ -1088,17 +1095,17 @@ export function RecipeSection({ strategyKey, onUse }: {
                 <fieldset>
                   <legend className="mb-1 text-xs text-ink-muted">Symbols (this recipe&rsquo;s list)</legend>
                   <div className="flex flex-wrap gap-3">
-                    {recipe.symbols.map((s) => (
+                    {[...recipe.symbols, ...(otherMarket && !recipe.symbols.includes(otherMarket) ? [otherMarket] : [])].map((s) => (
                       <label key={s} className="flex items-center gap-1 text-xs">
                         <input type="checkbox" checked={picked.includes(s)}
                           onChange={(e) => setPicked((p) => e.target.checked ? [...p, s] : p.filter((x) => x !== s))} />
-                        {displayTicker(s)}
+                        {s === otherMarket ? `${marketLabel(s)} (the market chosen above)` : displayTicker(s)}
                       </label>
                     ))}
                   </div>
                 </fieldset>
                 <p data-recipe-review className="rounded-md border border-border px-3 py-2">
-                  {recipe.effort[effort]} settings per symbol will be tested on {picked.map(displayTicker).join(", ") || "no symbol"},{" "}
+                  {recipe.effort[effort]} settings per symbol will be tested on {picked.map((s) => (s === otherMarket ? marketLabel(s) : displayTicker(s))).join(", ") || "no symbol"},{" "}
                   {recipe.timeframe}, on this recipe&rsquo;s fixed dates ({dateText(recipe)}).
                   Earlier runs of this recipe are included in the ranking
                   {recipe.earlierSettings !== null ? ` (${recipe.earlierSettings.toLocaleString("en-US")} earlier settings)` : ""}.

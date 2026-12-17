@@ -10,6 +10,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type OptimizerLeaderboard, type OptimizerTree } from "@/lib/api";
 import { Card, CardHeader, Empty, ErrorNotice, Loading, Select, PageShell, PageHeader } from "@/components/ui";
+import { isCanonicalInstrumentId } from "@/lib/instrument";
+import { marketLabel } from "@/lib/researchMarkets";
 
 type Metric = "score" | "net" | "dd" | "wr" | "pf" | "trades"
   | "oos" | "oosdd" | "ooswr" | "oostrades" | "held" | "sl" | "oossl";
@@ -363,7 +365,10 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null }: {
                 {rows.map((row, i) => (
                   <tr key={row.symbol} className="border-b border-border/50">
                     <td className="px-4 py-2 text-ink-faint">{i + 1}</td>
-                    <td className="px-4 py-2 font-medium">{row.symbol}</td>
+                    {/* RESFIN-01: a market off Binance (RESPY-01) is named by its ticker and venue, never its id. */}
+                    <td className="px-4 py-2 font-medium" title={isCanonicalInstrumentId(row.symbol) ? row.symbol : undefined}>
+                      {isCanonicalInstrumentId(row.symbol) ? marketLabel(row.symbol) : row.symbol}
+                    </td>
                     <td className={`px-4 py-2 text-right ${(row.metrics.net_pct ?? 0) >= 0 ? "text-up" : "text-down"}`}>
                       {row.metrics.net_pct === null || row.metrics.net_pct === undefined ? "—" : `${row.metrics.net_pct >= 0 ? "+" : ""}${n(row.metrics.net_pct)}%`}
                     </td>

@@ -577,6 +577,49 @@ test("replay submits recorded settings, costs and exact dates", async () => {
     startTime: "2026-01-01T00:00:00.000Z", endTime: "2026-04-01T00:00:00.000Z" });
 });
 
+test("RESFIN-01: a search recipe can also run on the market chosen above when it is not a Binance pair", async () => {
+  serve();
+  const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  server.routes.set("GET /api/research/optimize/recipes", () => ({ controller: "http://127.0.0.1:8765", strategies: [
+    { key: "ma_rr_v9", name: "MA + R:R v9", recipes: [{
+      treeId: "ma_rr_v9_1h", strategy: "ma_rr_v9", timeframe: "1h", label: "MA 1h lean", status: "current", note: null,
+      symbols: ["BTCUSDT", "SOLUSDT"], dates: { start: "2024-01-01", split: "2024-07-01", end: "now" },
+      costs: { initialCapital: 5000, commissionPct: 0.075, slippageTicks: 1 },
+      effort: { quick: 50, standard: 200, thorough: 1000 }, budgetUnit: "settings tested per symbol", earlierSettings: null,
+    }] },
+  ] }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: { symbols: string[] } | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as { symbols: string[] };
+    return { run: { id: "r-1", treeId: "ma_rr_v9_1h", state: "running", startedAt: null, createdAt: null }, queued: false, evaluationBudget: 50, symbols: sent.symbols };
+  });
+  // Binance refuses this server, so the form chooses Coinbase BTC/USD.
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+      sentence: "Binance refuses market-data requests from this server's location.", detail: null, checkedAt: "" },
+    suggestions: [{ symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot" }],
+    defaultMarket: { symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase",
+      providerId: "coinbase-spot", reason: "Binance refuses this server, so Coinbase BTC/USD is chosen instead." },
+    fees: {},
+  }));
+  window.history.replaceState(null, "", "/research?tab=optimize");
+  await mount();
+  await settle(6);
+  const details = screen.getByText("Advanced research recipes").closest("details")!;
+  details.open = true;
+  fireEvent(details, new window.Event("toggle"));
+  await settle(6);
+  const other = screen.getByRole("checkbox", { name: /\(the market chosen above\)$/ });
+  assert.match(other.closest("label")?.textContent ?? "", /^BTCUSD · Coinbase/, "named by ticker and venue, never the id");
+  fireEvent.click(other);
+  await settle(2);
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "", /BTCUSDT, BTCUSD · Coinbase/);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual((sent as { symbols: string[] } | null)?.symbols, ["BTCUSDT", COINBASE], "the exact id is sent");
+});
+
 test("recipes are presets: Use in the form fills market, timeframe, dates and costs; nothing starts", async () => {
   serve();
   server.routes.set("GET /api/research/optimize/recipes", () => ({ controller: "http://127.0.0.1:8765", strategies: [

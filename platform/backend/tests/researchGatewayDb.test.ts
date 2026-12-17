@@ -223,6 +223,21 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.equal(effort.statusCode, 400);
   });
 
+  await t.test("RESFIN-01: a search recipe runs on an exact market id off Binance; a Binance id, a near miss or a replay is refused", async () => {
+    fake.calls.length = 0;
+    const coinbase = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+    const res = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "optimizer1y15m", symbols: ["SOLUSDT", coinbase], effort: "quick" });
+    assert.equal(res.statusCode, 201, res.body);
+    const create = fake.calls.find((c) => c.method === "POST" && c.path === "/api/runs")!;
+    assert.deepEqual((create.body as { symbols: string[] }).symbols, ["SOLUSDT", coinbase], "the id is passed exactly; the service checks it");
+    for (const bad of ["instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot", "instrument:v1:COINBASE:spot:BTC:USD", "instrument:v1:COINBASE:spot:BTC:USD:USD:spot/x"]) {
+      const r = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "optimizer1y15m", symbols: [bad], effort: "quick" });
+      assert.equal(r.statusCode, 400, bad);
+    }
+    const replay = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "lean3y15m", symbols: [coinbase], effort: "quick" });
+    assert.equal(replay.statusCode, 422, "replay/holdout recipes stay on their Binance candidates");
+  });
+
   await t.test("Stop uses the controller's stop; a queued run leaves the queue", async () => {
     fake.setState("running");
     const res = await as(admin, "POST", `/api/research/optimize/runs/${RUN}/stop`);
