@@ -1,21 +1,24 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import * as backtests from "../../repositories/backtests";
-import { query } from "../../db/pool";
+import { pool, query } from "../../db/pool";
 import * as strategies from "../../repositories/strategies";
-import { isInterval } from "../../types/market";
+import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
+import type { BacktestRequest } from "../../types/backtest";
 import * as deploymentRepo from "../../repositories/deployments";
 import * as alertRepo from "../../repositories/alerts";
 import { compareParity, type ParitySignal } from "../../engine/parityReport";
 import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem } from "../backtestRequest";
-import { engineDefaultParams, feedNeeds } from "../../engine/backtester";
+import { engineDefaultParams, feedBarCosts, feedNeeds } from "../../engine/backtester";
 import type { ProviderRegistry } from "../../market/registry";
 import { providerRegistry } from "../../market/providers";
 import { checkBacktestMarket } from "../backtestMarket";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
-import { backtestVisibleTo } from "../optimizationOwnership";
+import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
+import { isAdmin, userIdOf } from "../../security/requestUser";
+import { MAX_BARS_PER_RUN, MAX_FEED_BARS_PER_RUN } from "../../optimizer/gridSearch";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -32,21 +35,71 @@ export const DEFAULT_SLIPPAGE_TICKS = 2;
 export const DEFAULT_INITIAL_CAPITAL = 1000;
 
 /**
+ * RESFIN-01: what a standard account's own backtests may cost. The
+ * administrator is not limited (as for history reads, `api/historyAdmission.ts`).
+ *
+ * One backtest is one setting of a search, so it gets exactly a search
+ * setting's bounds (`MAX_BARS_PER_RUN` chart bars, `MAX_FEED_BARS_PER_RUN`
+ * candles over every feed, warm-up included). The worker claims ordinary
+ * backtests BEFORE search combinations (`repositories/backtests.claimNextQueued`),
+ * so the number waiting is capped too: per account, a full several-markets
+ * batch (the form's `MAX_BATCH_MARKETS`, 20); across every standard account,
+ * three such batches — the administrator's own run never waits behind more.
+ * Over either cap is a 429 with the sentence; nothing is queued.
+ */
+export const USER_MAX_ACTIVE_BACKTESTS = 20;
+export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 60;
+
+/**
  * The Backtest list: every run except the combinations of an optimization.
  *
  * RES-01: a search of 200 settings queues 200 ordinary backtest rows, and
  * listing them here would bury every run the reader started by hand. They are
  * read through their search (`/api/optimizer/runs/:id`), which ranks them.
  * Stress windows stay listed, marked, as before.
+ *
+ * RESFIN-01: only the reader's own runs (a row from before ownership, or a
+ * Stress window, is the administrator's) — the same rule as searches.
  */
-async function listOrdinaryBacktests(symbol?: string, limit = 50) {
-  const params: unknown[] = [];
-  let where = "WHERE optimization_run_id IS NULL";
+async function listOrdinaryBacktests(req: FastifyRequest, symbol?: string, limit = 50) {
+  const own = ownedBy(req, 1);
+  const params: unknown[] = [...own.params];
+  let where = `WHERE optimization_run_id IS NULL AND ${own.sql}`;
   if (symbol) { params.push(symbol); where += ` AND symbol = $${params.length}`; }
   params.push(limit);
   const { rows } = await query<backtests.DbBacktest>(
     `SELECT * FROM backtests ${where} ORDER BY created_at DESC LIMIT $${params.length}`, params);
   return rows.map(backtests.toBacktestRow);
+}
+
+/**
+ * RESFIN-01: a standard account's run over a search setting's bounds, as the
+ * sentence that refuses it, or null. The same arithmetic as the search's own
+ * check (`optimizerRuns.ts` validate): chart bars over the window, and every
+ * feed the engine will load with its warm-up (`feedBarCosts`).
+ */
+function userRunCostProblem(
+  strategyKey: string, params: StrategyParams, symbol: string, timeframe: Interval,
+  startMs: number, endMs: number,
+): string | null {
+  const n = (v: number) => v.toLocaleString("en-US");
+  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
+  if (bars > MAX_BARS_PER_RUN) {
+    return `This period is ${n(bars)} ${timeframe} bars; a backtest from your account allows at most `
+      + `${n(MAX_BARS_PER_RUN)}. Shorten the period or use a longer timeframe.`;
+  }
+  let feeds: ReturnType<typeof feedBarCosts>;
+  try { feeds = feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs); } catch {
+    return "These settings cannot be used by this strategy. Check the values on the form.";
+  }
+  const loaded = (feeds ?? []).reduce((sum, f) => sum + f.bars, 0);
+  if (!Number.isFinite(loaded)) return "These settings require an invalid amount of price history.";
+  if (loaded > MAX_FEED_BARS_PER_RUN) {
+    return `This run would load ${n(loaded)} candles across the timeframes this strategy reads, warm-up included; `
+      + `a backtest from your account allows at most ${n(MAX_FEED_BARS_PER_RUN)}. `
+      + "Choose a shorter period or settings that use coarser timeframes.";
+  }
+  return null;
 }
 
 /** Bar times only; an empty list must not collapse the window to NaN. */
@@ -87,6 +140,12 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
 
     if (!body?.strategyKey) {
       return reply.code(400).send({ error: "strategyKey is required" });
+    }
+    const owner = userIdOf(req);
+    const admin = isAdmin(req);
+    // Saved strategy configs are the administrator's (`/api/configs` is admin-only).
+    if (body.configId && !admin) {
+      return reply.code(403).send({ error: "Saved strategy configs are the administrator's. Choose the strategy and its settings on the form." });
     }
     /*
      * The numbers and the dates first, before any lookup: they need no
@@ -157,8 +216,12 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     if (mergedProblem) return reply.code(400).send({ error: mergedProblem });
     const mergedSizing = sizingProblem(params, initialCapital, defaults);
     if (mergedSizing) return reply.code(400).send({ error: mergedSizing });
+    if (!admin) {
+      const costProblem = userRunCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime);
+      if (costProblem) return reply.code(400).send({ error: costProblem });
+    }
 
-    const created = await backtests.createBacktest({
+    const request: BacktestRequest = {
       strategyId: strategy.id,
       configId: body.configId,
       symbol,
@@ -170,8 +233,44 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       commissionPct: market.commissionPct,
       slippageTicks: body.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS,
       holdoutFraction: body.holdoutFraction,
-    });
-    return reply.code(201).send(created);
+    };
+    /*
+     * The row, its owner and (for a standard account) the queue caps in one
+     * transaction: the worker cannot claim it before its owner is written, and
+     * two requests at once cannot both slip under a cap.
+     */
+    const client = await pool.connect();
+    const runQuery: typeof query = (text, values) => client.query(text, values);
+    try {
+      await client.query("BEGIN");
+      if (!admin) {
+        await runQuery("SELECT pg_advisory_xact_lock(hashtext('user_backtests_queue'))");
+        const { rows: [active] } = await runQuery<{ mine: number; all: number }>(
+          `SELECT count(*) FILTER (WHERE b.owner_user_id = $1)::int AS mine, count(*)::int AS all
+             FROM backtests b JOIN users u ON u.id = b.owner_user_id
+            WHERE b.optimization_run_id IS NULL AND b.status IN ('queued', 'running') AND u.role <> 'admin'`,
+          [owner]);
+        const busy = (active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS
+          ? `This account already has ${active!.mine} backtests waiting or running (at most `
+            + `${USER_MAX_ACTIVE_BACKTESTS}). Wait for one to finish, or cancel one, and try again.`
+          : (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
+            ? "The server is busy with other accounts' backtests. Try again shortly."
+            : null;
+        if (busy) {
+          await client.query("ROLLBACK");
+          return reply.code(429).header("retry-after", "30").send({ error: busy });
+        }
+      }
+      const created = await backtests.createBacktest(request, runQuery);
+      await runQuery("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [created.id, owner]);
+      await client.query("COMMIT");
+      return reply.code(201).send(created);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   });
 
   /*
@@ -185,7 +284,7 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     // X-11: a dead worker cannot sweep its own runs, so every read does.
     await sweepStaleRuns();
     const [rows, registered] = await Promise.all([
-      listOrdinaryBacktests(q.symbol && /^instrument:v1:/i.test(q.symbol) ? q.symbol : q.symbol?.toUpperCase(), q.limit !== undefined ? Number(q.limit) : undefined),
+      listOrdinaryBacktests(req, q.symbol && /^instrument:v1:/i.test(q.symbol) ? q.symbol : q.symbol?.toUpperCase(), q.limit !== undefined ? Number(q.limit) : undefined),
       strategies.listStrategies(),
     ]);
     const keyOf = new Map(registered.map((s) => [s.id, s.key]));
@@ -244,6 +343,8 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
   app.delete("/api/backtests/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isBacktestId(id)) return reply.code(404).send({ error: "backtest not found" });
+    // RESFIN-01: another account's run reads as "not found", here as on every read.
+    if (!(await backtestVisibleTo(req, id))) return reply.code(404).send({ error: "backtest not found" });
     const deleted = await backtests.deleteBacktest(id);
     if (deleted !== null) return reply.code(204).send();
     const refusal = deleteRefusal(await backtests.getBacktest(id));

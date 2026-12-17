@@ -801,7 +801,10 @@ async function failureError(res: Response): Promise<ApiError> {
 const ADMIN_ONLY_API = [
   // RES-01: `/api/optimizer/runs` (an account's own settings searches) is the
   // one optimizer path an ordinary account reaches (backend `USER_ROUTES`).
-  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|backtests|optimizer(?!\/runs(\/|\?|$))|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  // RESFIN-01: `/api/backtests` (an account's own single backtests) is reachable
+  // too, except backtest-versus-live parity, which reads the bot's deployments.
+  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|optimizer(?!\/runs(\/|\?|$))|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  /^\/api\/backtests\/[^/?]+\/parity/,
   /^\/api\/layouts\/sync-deployments/,
 ];
 
@@ -2525,6 +2528,13 @@ export const researchApi = {
   /** The strategies a search can run; reachable by an ordinary account (unlike `/api/strategies`). */
   optimizerStrategies: () =>
     req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies"),
+  /**
+   * RESFIN-01: the same list as `Strategy` rows, for an ordinary account's
+   * Backtest form and result page (which used the admin-only `/api/strategies`).
+   */
+  runnableStrategies: (): Promise<Strategy[]> =>
+    req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies")
+      .then((r) => r.strategies.map((s) => ({ ...s, description: null, pineSource: null }) as Strategy)),
   previewOptimization: (body: OptimizationRequest) =>
     req<OptimizationPreview>("/api/optimizer/runs/preview", { method: "POST", body: JSON.stringify(body) }),
   createOptimization: (body: OptimizationRequest) =>

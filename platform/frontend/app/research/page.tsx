@@ -21,7 +21,7 @@ import {
 } from "@/lib/backtestFigures";
 import type { JobFields } from "@/lib/api";
 import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
-import { ResearchTabs, TAB_PURPOSE, useResearchTab } from "@/components/research/ResearchTabs";
+import { ResearchTabs, TAB_PURPOSE, useResearchTab, type ResearchTab } from "@/components/research/ResearchTabs";
 import { researchApi } from "@/lib/api";
 import { useSessionRole } from "@/lib/session";
 import { OptimizeTab } from "@/components/research/OptimizeTab";
@@ -35,7 +35,16 @@ const COMPARE_MAX = 2;
 
 const STATUSES = ["done", "error", "running", "queued"] as const;
 
-function BacktestsView() {
+/** RESFIN-01: a standard account's tabs. Stress and the recipes stay the administrator's. */
+const STANDARD_TABS: readonly ResearchTab[] = ["backtest", "optimize"];
+
+/**
+ * Research. `standard`: an ordinary account (RESFIN-01) — its own backtests
+ * and its own settings searches, nothing of the administrator's. It lands on
+ * Optimize, as it did before it had Backtest; the strategy list comes from the
+ * search route (`/api/strategies` is the administrator's).
+ */
+function BacktestsView({ standard = false }: { standard?: boolean }) {
   const router = useRouter();
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -66,7 +75,11 @@ function BacktestsView() {
   const [deleteErr, setDeleteErr] = useState<FailureCopy | null>(null);
   const ask = useAsk();
   /* RES-01: one Research entry with four task tabs; `?tab=` keeps the open one. */
-  const [tab, chooseTab] = useResearchTab();
+  const [tab, chooseTab] = useResearchTab(standard ? "optimize" : "backtest", standard ? STANDARD_TABS : undefined);
+  /** UX-03: "could not read" is not "there are none" — an empty Strategy list said nothing. */
+  const [strategiesFailed, setStrategiesFailed] = useState<FailureCopy | null>(null);
+  /** Bumped when a search starts, so the list below re-reads and shows it (JOURNEYS-A). */
+  const [listVersion, setListVersion] = useState(0);
   /** A search to open in Optimize (`?run=` in a link, or a row under Results). */
   const [openSearch, setOpenSearch] = useState<string | null>(null);
   /** A recipe leaderboard to preselect (`?tree=` from Optimize's recipe section). */
@@ -109,7 +122,12 @@ function BacktestsView() {
 
   useEffect(() => {
     api.listSymbols().then(setSymbols).catch(() => {});
-    api.listStrategies().then(setStrategies).catch(() => {});
+    if (standard) {
+      researchApi.runnableStrategies().then(setStrategies)
+        .catch((e) => setStrategiesFailed(describeAction(e, "load the strategies a search can run")));
+    } else {
+      api.listStrategies().then(setStrategies).catch(() => {});
+    }
     refresh();
     const query = new URLSearchParams(window.location.search);
     setOpenSearch(query.get("run"));
@@ -323,9 +341,17 @@ function BacktestsView() {
     <PageShell>
       <PageHeader
         title="Research"
-        description="Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order."
+        description={standard
+          ? "Test strategies on past prices and find better settings. Nothing here places an order."
+          : "Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order."}
       />
-      <ResearchTabs value={tab} onChange={chooseTab} />
+      {standard && <p data-user-optimize-note className="text-sm text-ink-muted">{USER_OPTIMIZE_NOTE}</p>}
+      {strategiesFailed && (
+        <Notice tone="error" role="alert">
+          <span data-strategies-failed>{strategiesFailed.headline} A search cannot start until they load; reload the page to try again.</span>
+        </Notice>
+      )}
+      <ResearchTabs value={tab} onChange={chooseTab} tabs={standard ? STANDARD_TABS : undefined} />
 
       {tab === "backtest" && (<>
       <p data-backtest-defaults className="text-sm text-ink-muted">
@@ -344,12 +370,12 @@ function BacktestsView() {
         had just started among the others; the result page waits for a queued
         run itself, and the list is one Back away.
       */}
-      <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+      {!standard && <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
             Backtest tests one set of settings; Optimize tries many. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Advanced research</a> (fixed recipes, walk-forward, Compute Helper) opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
             <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
               <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
             </details>
-          </section>
+          </section>}
       <div id="new-backtest" />
           <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
         symbols={symbols} strategies={strategies} preset={preset}
@@ -365,13 +391,18 @@ function BacktestsView() {
       {compare}
       </>)}
 
-      {tab === "optimize" && (
+      {tab === "optimize" && !standard && (
         <OptimizeTab key={openSearch ?? "new"} strategies={strategies} symbols={symbols} initialRunId={openSearch} />
       )}
+      {tab === "optimize" && standard && (<>
+        <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch}
+          onStarted={() => setListVersion((v) => v + 1)} />
+        <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
+      </>)}
 
-      {tab === "stress" && <StressPanel strategies={strategies} />}
+      {tab === "stress" && !standard && <StressPanel strategies={strategies} />}
 
-      {tab === "results" && (<>
+      {tab === "results" && !standard && (<>
         <SearchesList strategies={strategies} onOpen={(id) => { setOpenSearch(id); chooseTab("optimize"); }} />
         {runsCard}
         {compare}
@@ -382,52 +413,15 @@ function BacktestsView() {
 }
 
 /**
- * RES-01: an ordinary account gets Research → Optimize — its own settings
- * searches, nothing else. Backtest, Stress, the recipes and the per-run
- * backtest pages act on the administrator's research and stay theirs. The
- * strategy list comes from the search route itself (`/api/strategies` is
- * admin-only); markets from the chart's own symbol list.
+ * RES-01 / RESFIN-01: what an ordinary account is told about its Research.
  */
 const USER_OPTIMIZE_NOTE =
-  "Your account can search for better settings here. Your searches are private to you. "
-  + "Backtest, Stress and the research recipes are the administrator's.";
-
-function UserOptimizeView() {
-  const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
-  const [strategies, setStrategies] = useState<Strategy[]>([]);
-  const [openSearch, setOpenSearch] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
-  /** UX-03: "could not read" is not "there are none" — an empty Strategy list said nothing. */
-  const [strategiesFailed, setStrategiesFailed] = useState<FailureCopy | null>(null);
-  /** Bumped when a search starts, so the list below re-reads and shows it (JOURNEYS-A). */
-  const [listVersion, setListVersion] = useState(0);
-  useEffect(() => {
-    api.listSymbols().then(setSymbols).catch(() => {});
-    researchApi.optimizerStrategies()
-      .then((r) => setStrategies(r.strategies.map((s) => ({ ...s, description: null, pineSource: null }) as Strategy)))
-      .catch((e) => setStrategiesFailed(describeAction(e, "load the strategies a search can run")));
-    setOpenSearch(new URLSearchParams(window.location.search).get("run"));
-    setReady(true);
-  }, []);
-  return (
-    <PageShell>
-      <PageHeader title="Research" description={TAB_PURPOSE.optimize} />
-      <p data-user-optimize-note className="text-sm text-ink-muted">{USER_OPTIMIZE_NOTE}</p>
-      {strategiesFailed && (
-        <Notice tone="error" role="alert">
-          <span data-strategies-failed>{strategiesFailed.headline} A search cannot start until they load; reload the page to try again.</span>
-        </Notice>
-      )}
-      {ready && <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch}
-        onStarted={() => setListVersion((v) => v + 1)} />}
-      <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
-    </PageShell>
-  );
-}
+  "Your account can run backtests and search for better settings here. Your searches are private to you, "
+  + "and so are your backtests. Stress and the research recipes are the administrator's.";
 
 export default function BacktestsPage() {
   const role = useSessionRole();
-  if (role === "user") return <UserOptimizeView />;
+  if (role === "user") return <BacktestsView standard />;
   // The administrator gets every tab; "checking" and "could not check" are AdminOnlyPage's.
   return <AdminOnlyPage title="Research"><BacktestsView /></AdminOnlyPage>;
 }

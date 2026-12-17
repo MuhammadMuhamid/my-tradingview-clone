@@ -453,7 +453,7 @@ test("ten Standard users each see and control only their own data", async (t) =>
       ["GET", "/api/manual-trading/state"], ["POST", "/api/manual-trading/orders"],
       ["GET", "/api/bot/summary"], ["GET", "/api/bot/bots"], ["GET", "/api/bot/trades"],
       ["GET", "/api/ops/status"], ["POST", "/api/ops/halt"], ["GET", "/api/journal"],
-      ["GET", "/api/trading-overlays"], ["POST", "/api/backtests"], ["GET", "/api/optimizer/leaderboard"],
+      ["GET", "/api/trading-overlays"], ["GET", "/api/backtests/x/parity"], ["GET", "/api/optimizer/leaderboard"],
       ["POST", "/api/stress/runs"], ["GET", "/api/strategies"], ["PATCH", "/api/scanner/config"],
       ["POST", "/api/scanner/refresh"], ["PUT", "/api/shariah/mode"], ["POST", "/api/shariah/universe/sync"],
       ["POST", "/api/spot-execution/v1/orders"], ["POST", "/api/derivative-execution/v1/orders"],

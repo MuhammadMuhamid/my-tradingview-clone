@@ -278,7 +278,7 @@ test("Rank by and a worst-drop limit reach the server; results name the objectiv
   assert.match(text(), /1 interrupted/);
 });
 
-test("an ordinary account gets Optimize only: its own searches, no admin tabs, links or recipes", async () => {
+test("an ordinary account lands on Optimize: its own searches, Backtest beside it, no admin tabs, links or recipes", async () => {
   serve();
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: true, authEnabled: true,
@@ -292,17 +292,55 @@ test("an ordinary account gets Optimize only: its own searches, no admin tabs, l
   window.history.replaceState(null, "", `/research?run=${RUN_ID}`);
   await mount();
   await settle(6);
-  assert.equal(screen.queryAllByRole("tab").length, 0, "no Backtest / Stress / Results tabs");
+  // RESFIN-01: Backtest is theirs too (own runs); Stress and Results (recipes) stay the administrator's.
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize"]);
+  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
   assert.match(document.querySelector("[data-user-optimize-note]")?.textContent ?? "", /Your searches are private to you/);
   assert.equal(screen.getByRole("combobox", { name: "Strategy to optimize" }).textContent, "MA + R:R v9",
     "strategies come from the search route, not the admin-only /api/strategies");
   assert.equal(server.callsTo("/api/strategies").length, 0);
-  assert.equal(server.callsTo("/api/backtests").length, 0);
   assert.equal(screen.queryByText("Advanced research recipes"), null);
   assertPresent(screen.queryByRole("table", { name: "Tested settings, ranked" }), "the run opens");
   assert.equal(screen.queryByRole("link", { name: "Open" }), null, "no link into the administrator's backtest pages");
   assert.equal(screen.queryByRole("link", { name: /^Backtest settings/ }), null);
   assertPresent(screen.queryByText("Searches (Find better settings)"), "the account's own searches are listed");
+});
+
+test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queues a run", async () => {
+  serve([row({ id: "11111111-2222-4333-8444-555555555555", symbol: "ETHUSDT" })]);
+  asOrdinaryUser();
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/backtests", (body) => {
+    sent = body as Record<string, unknown>;
+    return row({ id: "99999999-2222-4333-8444-555555555555", status: "queued" });
+  });
+  const pushed: string[] = [];
+  const push = ROUTER.push;
+  ROUTER.push = ((href: string) => { pushed.push(href); }) as never;
+  try {
+    window.history.replaceState(null, "", "/research?tab=backtest");
+    await mount();
+    await settle(6);
+    assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
+    assert.match(text(), /Test one set of settings/);
+    assert.equal(screen.queryByRole("link", { name: "Advanced research" }), null, "the admin's Research app link is not offered");
+    assertPresent(screen.queryByRole("link", { name: "ETHUSDT" }), "the account's own run is listed");
+    assert.equal(server.callsTo("/api/strategies").length, 0, "strategies come from the search route");
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest|Queue backtest/ }));
+    await settle(6);
+    assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1, "the run was queued");
+    assert.equal((sent as Record<string, unknown> | null)?.strategyKey, "ma_rr_v9");
+    assert.deepEqual(pushed, ["/research/99999999-2222-4333-8444-555555555555"], "the run opens its own page");
+    // Choosing Optimize and back keeps the tab in the address for a reload.
+    fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+    await settle(2);
+    assert.doesNotMatch(window.location.search, /tab=/, "Optimize is this account's landing tab");
+    fireEvent.click(screen.getByRole("tab", { name: "Backtest" }));
+    await settle(2);
+    assert.match(window.location.search, /tab=backtest/);
+  } finally {
+    ROUTER.push = push;
+  }
 });
 
 test("UX-03: an ordinary account whose strategy list could not be read is told so, not shown an empty choice", async () => {

@@ -12,7 +12,8 @@ import { EquityCurve, type EquityView } from "@/components/EquityCurve";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
-import { api } from "@/lib/api";
+import { api, researchApi } from "@/lib/api";
+import { useSessionRole } from "@/lib/session";
 import { olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
@@ -21,6 +22,7 @@ import { CancelRunButton, jobEnding, jobStatusLabel, waitingNote } from "@/compo
 import type { JobFields } from "@/lib/api";
 
 function BacktestDetailView() {
+  const role = useSessionRole();
   const id = useParams<{ id: string }>().id;
   const router = useRouter();
   const [bt, setBt] = useState<(Backtest & JobFields) | null>(null);
@@ -86,8 +88,9 @@ function BacktestDetailView() {
   // The strategy's NAME, for the settings card. Not fatal: without it the card
   // says "Strategy #3" and re-running is disabled rather than guessed.
   useEffect(() => {
-    api.listStrategies().then(setStrategies).catch(() => {});
-  }, []);
+    // RESFIN-01: an ordinary account's own run; `/api/strategies` is the administrator's.
+    (role === "user" ? researchApi.runnableStrategies() : api.listStrategies()).then(setStrategies).catch(() => {});
+  }, [role]);
 
   /*
    * The address bar already holds this, but a button says it can be shared
@@ -369,7 +372,12 @@ function FailedRun({ raw, id, ending = null }: {
   );
 }
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
+/**
+ * RESFIN-01: an ordinary account opens its own runs here (the server answers
+ * 404 for anyone else's). "Checking" and "could not check" stay AdminOnlyPage's.
+ */
 export default function BacktestDetail() {
+  const role = useSessionRole();
+  if (role === "user") return <BacktestDetailView />;
   return <AdminOnlyPage title="Backtest"><BacktestDetailView /></AdminOnlyPage>;
 }

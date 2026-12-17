@@ -136,11 +136,14 @@ test("research gateway: admin only, honest when Research is down, relays recipes
       ["GET", "/api/research/optimize/recipes"], ["GET", "/api/research/optimize/runs"],
       ["POST", "/api/research/optimize/runs"], ["POST", `/api/research/optimize/runs/${RUN}/stop`],
       ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/leaderboard"],
-      ["POST", "/api/backtests/00000000-0000-4000-8000-000000000001/cancel"],
+      ["GET", "/api/backtests/00000000-0000-4000-8000-000000000001/parity"],
     ] as const) {
       const res = await as(standard, method, url, method === "POST" ? {} : undefined);
       assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
     }
+    // RESFIN-01: the Backtest routes are reachable now, but only for the account's own runs.
+    const cancel = await as(standard, "POST", "/api/backtests/00000000-0000-4000-8000-000000000001/cancel", {});
+    assert.equal(cancel.statusCode, 404, cancel.body);
   });
 
   await t.test("RES-01: a standard account reaches its OWN settings searches through the real gate", async () => {
