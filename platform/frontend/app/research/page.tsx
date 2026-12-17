@@ -392,6 +392,7 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
         run itself, and the list is one Back away.
       */}
       {!standard && <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+            {/* accent-is-meaning: a link's colour; the section is shown to the administrator, nothing is "selected". */}
             Backtest tests one set of settings; Optimize tries many. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Advanced research</a> (fixed recipes, walk-forward, Compute Helper) opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
             <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
               <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
