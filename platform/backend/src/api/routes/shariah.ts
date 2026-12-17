@@ -60,6 +60,10 @@ import { isManualControlChannelConfigured } from "../../manualTrading/client";
 import { refuseOlderThanRejections, researchSelectedSymbols } from "../../shariah/researchBatch";
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
+import {
+  MAX_EXCHANGE_BYTES, ShariahExchangeError, STANDARD_ADOPT_REFUSAL, adoptDecisionImport, buildDecisionExport,
+  listExportableDecisions, parseAdoptRequest, previewDecisionImport,
+} from "../../shariah/decisionExchange";
 import { pool, query } from "../../db/pool";
 import { shariahResearchRoutes } from "./shariahResearch";
 import type { SpotResearchVenue } from "../../shariah/catalog";
@@ -96,6 +100,25 @@ async function resolveOperator(req: FastifyRequest, lookup: OperatorLookup): Pro
   }
   // The account's sign-in email, as `/api/auth/me` names it; the built-in
   // admin (no email) is the configured admin name.
+  const account = await lookup(user.id);
+  if (account?.email) return { identity: account.email };
+  if (user.id === users.ADMIN_USER_ID) return { identity: config.adminUsername };
+  return { identity: `account:${user.id}` };
+}
+
+/**
+ * OWNER17 SH-01 B2: who is exporting or previewing shared decisions for
+ * THEIR OWN account.
+ *
+ * Unlike `resolveOperator`, any signed-in account qualifies, standard
+ * accounts included (mission §8.1 "same core tools"). Adopting, like
+ * publishing, evidence, research batches and Mode, stays administrator-only
+ * (`resolveOperator`, review F1) until standard accounts may author decisions.
+ */
+async function resolveAccountActor(req: FastifyRequest, lookup: OperatorLookup): Promise<Operator> {
+  if (!config.authEnabled) return { identity: "local-operator" };
+  const user = req.user;
+  if (!user) return { status: 401, error: "not authenticated" };
   const account = await lookup(user.id);
   if (account?.email) return { identity: account.email };
   if (user.id === users.ADMIN_USER_ID) return { identity: config.adminUsername };
@@ -198,6 +221,7 @@ export async function shariahRoutes(
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
   const lookupOperator: OperatorLookup = dependencies.operatorAccount ?? users.getUser;
   const operatorOf = (req: FastifyRequest) => resolveOperator(req, lookupOperator);
+  const accountActorOf = (req: FastifyRequest) => resolveAccountActor(req, lookupOperator);
   const packReads = {
     listAllAssets: dependencies.reviewPackReads?.listAllAssets ?? shariah.listAllAssets,
     loadReviewPackContext:
@@ -410,7 +434,9 @@ export async function shariahRoutes(
     ]);
     return {
       asset, evidence,
-      publications: isAdmin(req) ? publications : publications.map((p) => ({ ...p, publishedBy: ADMINISTRATOR })),
+      // OWNER17 SH-01 B2: a standard account's own adoptions are its own; only legacy rows are the administrator's.
+      publications: isAdmin(req) ? publications
+        : publications.map((p) => (p.scope === "legacy" ? { ...p, publishedBy: ADMINISTRATOR } : p)),
     };
   });
 
@@ -521,6 +547,96 @@ export async function shariahRoutes(
       return result;
     } catch (error) {
       await client.query("ROLLBACK");
+      if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  /*
+   * OWNER17 SH-01 B2: share completed decisions between accounts.
+   *
+   * Export reads only this account's own completed decisions. Preview
+   * validates and classifies a file and writes nothing. Adopt re-validates the
+   * file and records the chosen items as this account's own decisions, each
+   * naming its source; conflicts only when chosen one by one.
+   *
+   * Review F1 (lead decision, fail closed): every signed-in account may export
+   * and PREVIEW (`resolveAccountActor`), but ADOPTING is administrator-only,
+   * the same rule as publishing — otherwise a standard account could author
+   * any decision for itself through a hand-made file, skipping the
+   * administrator-only evidence and publication steps. Both open together.
+   */
+  app.get("/api/shariah/exchange/decisions", async (req) => {
+    const client = await connect();
+    try {
+      return { decisions: await listExportableDecisions(client, userIdOf(req)) };
+    } finally {
+      client.release();
+    }
+  });
+
+  app.get("/api/shariah/exchange/export", async (req, reply) => {
+    const q = req.query as { all?: string; assetIds?: string | string[]; label?: string };
+    let assetIds: string[] | "all";
+    if (q.all === "true" && q.assetIds === undefined) assetIds = "all";
+    else if (q.assetIds !== undefined && q.all === undefined) {
+      assetIds = (Array.isArray(q.assetIds) ? q.assetIds : [q.assetIds]).flatMap((v) => String(v).split(",")).map((v) => v.trim());
+    } else {
+      return reply.code(400).send({ error: "Choose the decisions to export (assetIds), or all=true for every completed decision." });
+    }
+    const client = await connect();
+    try {
+      const doc = await buildDecisionExport(client, { userId: userIdOf(req), assetIds, label: q.label });
+      if (doc.itemCount === 0) return reply.code(400).send({ error: "You have no completed decisions to export yet." });
+      reply.header("content-disposition", `attachment; filename="shariah-decisions-${doc.exportedAt.replace(/[:.]/g, "-")}.json"`);
+      return doc;
+    } catch (error) {
+      if (error instanceof ShariahExchangeError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/api/shariah/exchange/preview", { bodyLimit: MAX_EXCHANGE_BYTES }, async (req, reply) => {
+    const actor = await accountActorOf(req);
+    if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
+    const client = await connect();
+    try {
+      return await previewDecisionImport(client, req.body, userIdOf(req));
+    } catch (error) {
+      if (error instanceof ShariahExchangeError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/api/shariah/exchange/adopt", { bodyLimit: MAX_EXCHANGE_BYTES }, async (req, reply) => {
+    const actor = await operatorOf(req);
+    if (!("identity" in actor)) {
+      return reply.code(actor.status).send({ error: actor.status === 403 ? STANDARD_ADOPT_REFUSAL : actor.error });
+    }
+    let parsed: ReturnType<typeof parseAdoptRequest>;
+    try {
+      parsed = parseAdoptRequest(req.body);
+    } catch (error) {
+      if (error instanceof ShariahExchangeError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    }
+    const client = await connect();
+    try {
+      // Chunked: one transaction per ADOPT_CHUNK items (review F4); the function owns them.
+      return await adoptDecisionImport(client, {
+        document: parsed.document, userId: userIdOf(req), adoptedBy: actor.identity, request: parsed.request });
+    } catch (error) {
+      if (error instanceof ShariahExchangeError) {
+        // Recheck R1: a part-way stop carries the underlying failure for the log, never for the page.
+        if (error.cause) req.log.error({ err: error.cause }, "shariah adopt stopped part-way");
+        return reply.code(error.status).send({ error: error.message });
+      }
       if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
       throw error;
     } finally {

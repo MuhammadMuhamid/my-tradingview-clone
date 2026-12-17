@@ -16,6 +16,7 @@ import {
 import { fmtUtcStamp } from "@/lib/format";
 import { PreviewRow, StatusPill } from "@/components/shariah/PreviewRow";
 import { ResearchWorkflow } from "@/components/shariah/ResearchWorkflow";
+import { DecisionExchange } from "@/components/shariah/DecisionExchange";
 import { failureReason, ownRefusal } from "@/lib/errorCopy";
 import { refreshSession, useSessionRole } from "@/lib/session";
 
@@ -188,6 +189,9 @@ function nowIso(): string {
  * do and everything about our plumbing.
  */
 function shortReason(raw: string): string {
+  // SH-01 B2 recheck R1: the server's own adopt sentences (they carry counts, e.g. "512 decisions were adopted
+  // before this", which must not read as a 401/403/404/5xx) are shown as written.
+  if (/^(Adopting stopped part-way|Some chosen items are not in this file)/.test(raw)) return raw;
   if (/\b401\b|not authenticated|unauthor/i.test(raw)) {
     return "Your session has ended — sign in again (you will return here).";
   }
@@ -724,6 +728,16 @@ export default function ShariahPage() {
           </div></Card>
         );
       })()}
+      {/*
+        OWNER17 SH-01 B2: every signed-in account exports and previews; adopting
+        is the administrator's for now (review F1); the server enforces the same.
+      */}
+      {view === "status" && !roleUnknown && (
+        <DecisionExchange canAdopt={canManage}
+          onDone={async (message) => { setNotice(message); await loadUniverse(); }}
+          onChanged={loadUniverse}
+          onError={(headline, e) => setError(failed(headline, e))} />
+      )}
       {/* Every step of the batch review ends in a write: the admin's workflow only. */}
       {screeningView && canManage && (
       <BatchReviewCard
@@ -1493,6 +1507,7 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
               <span className="inline-flex items-center rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">
                 {publicationSourceLabel(p.source)}
                 {p.adoptedFromPublicationId ? ` #${p.adoptedFromPublicationId}` : ""}
+                {p.importedFrom?.sourceLabel ? ` (${p.importedFrom.sourceLabel})` : ""}
               </span>
               {p.scope === "legacy" && (
                 <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-ink-faint" data-legacy-publication>

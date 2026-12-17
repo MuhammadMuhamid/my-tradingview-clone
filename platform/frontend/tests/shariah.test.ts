@@ -110,6 +110,7 @@ test("a preview is compared with the last pack, and says when it cannot be", () 
 test("a decision's source reads as what is known, and unknown is never 'manual'", () => {
   assert.equal(publicationSourceLabel("review_import"), "Imported from review pack");
   assert.equal(publicationSourceLabel("manual"), "Entered by hand");
+  assert.equal(publicationSourceLabel("account_import"), "Adopted from a shared decisions file");
   assert.equal(publicationSourceLabel(null), "Source not recorded");
   assert.equal(publicationSourceLabel(undefined), "Source not recorded");
 });

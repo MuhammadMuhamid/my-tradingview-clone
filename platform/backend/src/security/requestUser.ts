@@ -128,6 +128,11 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["POST", /^\/api\/scanner\/(patterns|classical-patterns)\/analyze$/],
   // The Shariah screen, read-only.
   ["GET", /^\/api\/shariah\//],
+  // OWNER17 SH-01 B2: PREVIEW a shared Shariah decisions file (writes
+  // nothing; routes/shariah.ts `resolveAccountActor`). Adopting, like
+  // publishing, evidence, research batches and Mode, stays the
+  // administrator's until standard accounts may author decisions (review F1).
+  ["POST", /^\/api\/shariah\/exchange\/preview$/],
   // Packages: browse, ask to join, and see only their own holdings.
   ["GET", /^\/api\/packages$/],
   ["POST", /^\/api\/packages\/cohorts\/[0-9a-f-]{36}\/join$/],
