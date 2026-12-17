@@ -798,6 +798,10 @@ export function formatUniverseSync(r: ShariahUniverseSyncResult): string {
 
 // ── OWNER17 SH-01 B2: sharing decisions between accounts ─────────────────────
 
+/** Review F1: the server's own refusal sentence, shown instead of the adopt controls to a standard account. */
+export const STANDARD_ADOPT_REFUSAL =
+  "Adopting decisions into a standard account opens together with publishing for standard accounts.";
+
 export interface ShariahExchangeListing { canonicalId: string; venue: string; base: string; quote: string }
 
 /** One of this account's completed decisions, as offered for export. */
@@ -820,7 +824,15 @@ export interface ShariahExchangePreviewItem {
   reviewedAt: string | null;
   publishedAt: string | null;
   evidenceCount: number;
-  provenance: { decidedBy: string; origin: string; originalSource: { label: string } | null } | null;
+  /** Review F2: the source's grounds. */
+  reason: string | null;
+  policyVersion: string | null;
+  prohibitedCategories: string[];
+  evidence: { url: string | null; title: string | null; publisher: string | null; retrievedAt: string | null; note: string | null }[];
+  provenance: {
+    decidedBy: string; origin: string;
+    originalSource: { label: string; exportId: string | null; origin: string; publishedAt: string | null } | null;
+  } | null;
   mine: { classification: ShariahClassification; reviewedAt: string | null } | null;
   assetId: string | null;
 }

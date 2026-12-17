@@ -30,9 +30,7 @@ ALTER TABLE shariah_publications DROP CONSTRAINT IF EXISTS shariah_publications_
 ALTER TABLE shariah_publications ADD CONSTRAINT shariah_publications_source_check
   CHECK (source IN ('manual', 'review_import', 'legacy_adoption', 'account_import'));
 
--- An account import always carries its whole source, and only an account
--- import does. (A NULL source — rows from before migration 043 — passes, as
--- it does every source CHECK.)
+-- An account import always carries its whole source.
 ALTER TABLE shariah_publications DROP CONSTRAINT IF EXISTS shariah_publications_account_import_shape_ck;
 ALTER TABLE shariah_publications ADD CONSTRAINT shariah_publications_account_import_shape_ck
   CHECK ((source = 'account_import') = (
@@ -40,6 +38,14 @@ ALTER TABLE shariah_publications ADD CONSTRAINT shariah_publications_account_imp
     AND import_item_digest IS NOT NULL AND import_item_digest ~ '^[0-9a-f]{64}$'
     AND import_source IS NOT NULL AND jsonb_typeof(import_source) = 'object'
   ));
+
+-- Review F5: and no other row may carry ANY of the three — a manual, review
+-- import, legacy adoption or NULL-source (pre-043) row has all three NULL.
+-- Every existing row passes: the columns are new, so they are NULL on it.
+ALTER TABLE shariah_publications DROP CONSTRAINT IF EXISTS shariah_publications_import_columns_only_ck;
+ALTER TABLE shariah_publications ADD CONSTRAINT shariah_publications_import_columns_only_ck
+  CHECK ((source IS NOT NULL AND source = 'account_import')
+    OR (import_export_id IS NULL AND import_item_digest IS NULL AND import_source IS NULL));
 
 CREATE INDEX IF NOT EXISTS shariah_publications_import_idx
   ON shariah_publications (owner_user_id, import_export_id, import_item_digest)

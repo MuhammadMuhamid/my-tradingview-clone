@@ -1,7 +1,9 @@
 /**
  * OWNER17 SH-01 slice B2 against real PostgreSQL: account A (administrator)
- * exports its completed Shariah decisions; account B (a STANDARD account)
- * imports, previews and deliberately adopts them into its own account.
+ * exports its completed Shariah decisions; account B (a second administrator)
+ * imports, previews and deliberately adopts them into its own account; C, a
+ * STANDARD account, may preview but not adopt (review F1, lead decision:
+ * adopting opens together with publishing for standard accounts).
  *
  * The contract proven here:
  *   - The export carries exact listing identity, policy, evidence, reason,
@@ -33,16 +35,18 @@ import { evaluateShariahGate } from "../src/shariah/gate";
 import { getShariahMode, setShariahMode } from "../src/shariah/mode";
 import { publishShariahDecision } from "../src/shariah/publication";
 import { upsertListingMapping, upsertMapping } from "../src/shariah/sync";
-import { exchangeItemDigest, listingCanonicalId } from "../src/shariah/decisionExchange";
+import { ADOPT_CHUNK, exchangeItemDigest, listingCanonicalId } from "../src/shariah/decisionExchange";
 import type { RequestUser } from "../src/security/requestUser";
 
 const A = "00000000-0000-4000-8000-000000000001";   // the built-in administrator (exporter)
-const B = "77777777-7777-4777-8777-777777777777";   // a standard account (recipient)
+const B = "77777777-7777-4777-8777-777777777777";   // a second administrator (recipient)
+const C = "88888888-8888-4888-8888-888888888888";   // a standard account
 const USERS: Record<string, RequestUser> = {
   a: { id: A, role: "admin", sessionVersion: 1 },
-  b: { id: B, role: "user", sessionVersion: 1 },
+  b: { id: B, role: "admin", sessionVersion: 1 },
+  c: { id: C, role: "user", sessionVersion: 1 },
 };
-const EMAILS: Record<string, string> = { [A]: "a@example.test", [B]: "b@example.test" };
+const EMAILS: Record<string, string> = { [A]: "a@example.test", [B]: "b@example.test", [C]: "c@example.test" };
 const as = (who: keyof typeof USERS) => ({ "x-test-user": who });
 const FIXTURE_AT = "2026-12-10T10:00:00.000Z";
 const OLD_AT = "2026-01-05T10:00:00.000Z";
@@ -123,14 +127,15 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
   config.authEnabled = true;
   config.adminUsername = "owner";
   t.after(async () => { Object.assign(config, previous); await closePool(); });
-  await query("INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, '', 'user')", [B, EMAILS[B]]);
+  await query("INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, '', 'admin'), ($3, $4, '', 'user')",
+    [B, EMAILS[B], C, EMAILS[C]]);
 
   // Registry: Binance BTC, ETH, XRP; Coinbase SOL-USDT and ADA-USD (exact listings, their own assets).
   const ids: Record<string, string> = {};
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    for (const base of ["BTC", "ETH", "XRP", "LTC"]) {
+    for (const base of ["BTC", "ETH", "XRP", "LTC", "DOGE", "AVAX", "UNI"]) {
       await upsertMapping(client, base);
       ids[base] = String((await client.query("SELECT asset_id FROM shariah_asset_binance_mappings WHERE base_asset = $1", [base])).rows[0]!.asset_id);
     }
@@ -175,7 +180,19 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     await assert.rejects(query(`INSERT INTO shariah_publications (asset_id, policy_version, classification, reason, reviewed_at,
       published_by, source, import_export_id, import_item_digest, import_source)
       VALUES ($1, 'TS_SHARIAH_V1', 'REVIEW', 'x', now(), 'x', 'manual', gen_random_uuid(), $2, '{}')`, [ids.BTC, "a".repeat(64)]),
-    /account_import_shape/);
+    /account_import_shape|import_columns_only/);
+    // Review F5: a non-import row carries none of the three, not even one (NULL source included).
+    await assert.rejects(query(`INSERT INTO shariah_publications (asset_id, policy_version, classification, reason, reviewed_at,
+      published_by, source, import_source) VALUES ($1, 'TS_SHARIAH_V1', 'REVIEW', 'x', now(), 'x', 'manual', '{}')`, [ids.BTC]),
+    /import_columns_only/);
+    await assert.rejects(query(`INSERT INTO shariah_publications (asset_id, policy_version, classification, reason, reviewed_at,
+      published_by, source, import_export_id, import_item_digest, import_source)
+      VALUES ($1, 'TS_SHARIAH_V1', 'REVIEW', 'x', now(), 'x', NULL, gen_random_uuid(), $2, '{}')`, [ids.BTC, "a".repeat(64)]),
+    /import_columns_only/);
+    // Existing rows (manual and NULL-source, as before 043) pass the re-applied checks.
+    await query(`INSERT INTO shariah_publications (asset_id, policy_version, classification, reason, reviewed_at, published_by, source)
+      VALUES ($1, 'TS_SHARIAH_V1', 'REVIEW', 'LABELLED TEST FIXTURE — legacy NULL source', now(), 'owner', NULL)`, [ids.LTC]);
+    await query(sql);
   });
 
   let doc: Record<string, unknown> & { items: Record<string, unknown>[]; exportId: string } = { items: [], exportId: "" };
@@ -225,7 +242,7 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
   let preview: { counts: Record<string, number>; items: PreviewItem[] } = { counts: {}, items: [] };
   const byBase = (base: string) => preview.items.find((i) => i.listing?.base === base)!;
 
-  await t.test("B (a standard account) previews: every category, with reasons; nothing is written", async () => {
+  await t.test("B previews: every category, with reasons and the source's grounds; nothing is written", async () => {
     const pubs = await bPublications();
     const res = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"), payload: fileFor() });
     assert.equal(res.statusCode, 200, res.body);
@@ -244,6 +261,25 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.deepEqual([byBase("ETC").category], ["invalid"]);
     assert.match(byBase("ETC").reasons.join(" "), /policy "TS_SHARIAH_V2"/);
     assert.deepEqual(preview.counts, { addition: 1, duplicate: 1, conflict: 1, stale: 1, incompatible: 2, invalid: 2 });
+    // Review F2: the recipient reads the source's grounds before adopting.
+    const btc = res.json().items.find((i: PreviewItem) => i.listing?.base === "BTC");
+    assert.equal(btc.reason, "LABELLED TEST FIXTURE — ELIGIBLE, not research.");
+    assert.equal(btc.policyVersion, "TS_SHARIAH_V1");
+    assert.deepEqual(btc.evidence, [{ url: "https://example.invalid/fixture", title: "Synthetic fixture", publisher: "Test fixture",
+      retrievedAt: FIXTURE_AT, note: "LABELLED TEST FIXTURE" }]);
+    assert.deepEqual(btc.provenance, { decidedBy: "Alice research", origin: "manual", originalSource: null });
+    assert.equal(res.json().exportId, doc.exportId);
+  });
+
+  await t.test("a standard account may preview (200) but not adopt (403, in words)", async () => {
+    const pubs = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1", [C])).rows[0]!.n;
+    const look = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("c"), payload: fileFor() });
+    assert.equal(look.statusCode, 200, look.body);
+    const take = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("c"),
+      payload: { document: fileFor(), select: "all" } });
+    assert.equal(take.statusCode, 403);
+    assert.equal(take.json().error, "Adopting decisions into a standard account opens together with publishing for standard accounts.");
+    assert.equal((await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1", [C])).rows[0]!.n, pubs);
   });
 
   await t.test("a file that is too big, foreign or under another policy is refused whole", async () => {
@@ -259,6 +295,27 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.match(policy.json().error, /this installation applies TS_SHARIAH_V1/);
     const anon = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", payload: doc });
     assert.equal(anon.statusCode, 401);
+    // Review F3: a deeply nested value is a plain 400, never a stack overflow.
+    const deep = `${"[".repeat(100_000)}1${"]".repeat(100_000)}`;
+    const nested = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview",
+      payload: JSON.stringify({ ...doc, items: [{ ...doc.items[0], junk: "DEEP" }] }).replace('"DEEP"', deep),
+      headers: { ...as("b"), "content-type": "application/json" } });
+    assert.equal(nested.statusCode, 400, nested.body);
+    assert.match(nested.json().error, /nested deeper than a Shariah decisions file can be/);
+    // Review F4: limits per file, per decision and in all, in words.
+    const many = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"),
+      payload: { ...doc, items: Array.from({ length: 1001 }, () => doc.items[0]) } });
+    assert.equal(many.statusCode, 400);
+    assert.match(many.json().error, /more than the 1000 one import can take/);
+    const ev = (doc.items[0]!.evidence as unknown[])[0];
+    const heavy = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"),
+      payload: { ...doc, items: [{ ...doc.items[0], evidence: Array.from({ length: 21 }, () => ev) }] } });
+    assert.equal(heavy.statusCode, 400);
+    assert.match(heavy.json().error, /Decision 1 cites 21 evidence entries, more than the 20/);
+    const total = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"),
+      payload: { ...doc, items: Array.from({ length: 251 }, () => ({ ...doc.items[0], evidence: Array.from({ length: 20 }, () => ev) })) } });
+    assert.equal(total.statusCode, 400);
+    assert.match(total.json().error, /cites 5020 evidence entries, more than the 5000/);
   });
 
   await t.test("B adopts all: additions, stale and REVIEW-only items; never a conflict; source and adoption recorded apart", async () => {
@@ -324,7 +381,7 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.deepEqual([reBtc.category, reBtc.reasons], ["duplicate", ["Already adopted from this file."]]);
   });
 
-  await t.test("B can share onward: its export names the first source, and B still cannot publish", async () => {
+  await t.test("B can share onward: its export names the first source; a standard account still cannot publish", async () => {
     const res = await app.inject({ url: `/api/shariah/exchange/export?assetIds=${ids.BTC}&label=Bob`, headers: as("b") });
     assert.equal(res.statusCode, 200, res.body);
     const item = res.json().items[0];
@@ -332,11 +389,84 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
       originalSource: { label: "Alice research", exportId: doc.exportId, origin: "manual", publishedAt: (doc.items.find(
         (i) => (i.listing as { base: string }).base === "BTC")!.publishedAt) } });
     assert.ok(!res.body.includes(EMAILS[B]!) && !res.body.includes(B));
-    const publish = await app.inject({ method: "POST", url: `/api/shariah/assets/${ids.LTC}/publications`, headers: as("b"),
+    const publish = await app.inject({ method: "POST", url: `/api/shariah/assets/${ids.LTC}/publications`, headers: as("c"),
       payload: { classification: "REVIEW", reason: "x", reviewedAt: FIXTURE_AT } });
     assert.equal(publish.statusCode, 403, "publishing stays the administrator's");
     const detail = (await app.inject({ url: `/api/shariah/assets/${ids.BTC}`, headers: as("b") })).json();
     const own = detail.publications.find((p: { source: string }) => p.source === "account_import");
     assert.equal(own.importedFrom.sourceLabel, "Alice research");
+  });
+
+  await t.test("review F6: unsafe links refused; delisted and relisted listings only as REVIEW; concurrent adopts never duplicate", async () => {
+    const fileOf = (items: unknown[]) => ({ ...doc, exportId: crypto.randomUUID(), itemCount: items.length, items });
+    const bad = (link: string) => [{ url: link, title: "Synthetic", publisher: "Fixture", retrievedAt: FIXTURE_AT, note: null }];
+    const links = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"), payload: fileOf([
+      handMadeItem({ venue: "BINANCE", base: "UNI", quote: "USDT" }, { evidence: bad("javascript:alert(1)") }),
+      handMadeItem({ venue: "BINANCE", base: "LTC", quote: "USDT" }, { evidence: bad("data:text/html,<b>x</b>") }),
+    ]) });
+    assert.equal(links.statusCode, 200, links.body);
+    for (const item of links.json().items as PreviewItem[]) {
+      assert.equal(item.category, "invalid");
+      assert.match(item.reasons.join(" "), /evidence 1 link must be an http\(s\) link/);
+    }
+
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = false WHERE base_asset = 'DOGE'");
+    await query("UPDATE shariah_asset_binance_mappings SET reactivated_at = now() WHERE base_asset = 'AVAX'");
+    const listings = fileOf([handMadeItem({ venue: "BINANCE", base: "DOGE", quote: "USDT" }),
+      handMadeItem({ venue: "BINANCE", base: "AVAX", quote: "USDT" })]);
+    const seen = (await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"), payload: listings })).json();
+    const of = (base: string) => (seen.items as PreviewItem[]).find((i) => i.listing?.base === base)!;
+    assert.deepEqual([of("DOGE").category, of("DOGE").adoptAs], ["incompatible", "REVIEW"]);
+    assert.match(of("DOGE").reasons.join(" "), /BINANCE no longer lists DOGE\/USDT/);
+    assert.deepEqual([of("AVAX").category, of("AVAX").adoptAs], ["stale", "REVIEW"]);
+    assert.match(of("AVAX").reasons.join(" "), /relisted after this research was done/);
+    const took = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("b"), payload: { document: listings, select: "all" } });
+    assert.deepEqual(took.json().adopted.map((a: { classification: string }) => a.classification), ["REVIEW", "REVIEW"]);
+    assert.equal((await evaluateShariahGate({ symbol: "AVAXUSDT", side: "BUY", userId: B })).allowed, false, "relisted: REVIEW, no BUY");
+
+    const once = fileOf([handMadeItem({ venue: "BINANCE", base: "UNI", quote: "USDT" })]);
+    const both = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("b"),
+      payload: { document: once, select: "all" } })));
+    for (const r of both) assert.equal(r.statusCode, 200, r.body);
+    assert.equal(both.reduce((n, r) => n + r.json().adopted.length, 0), 1, "exactly one of two concurrent adopts adopts");
+    const rows = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1 AND import_export_id = $2",
+      [B, once.exportId])).rows[0]!.n;
+    assert.equal(rows, 1, "no duplicate publication");
+  });
+
+  await t.test("review F4: a file larger than one adopt chunk adopts every chosen item exactly once, across chunks", async () => {
+    // 2 × ADOPT_CHUNK + 5 fixture listings, so the adopt walks three transactions.
+    const bases = Array.from({ length: 2 * ADOPT_CHUNK + 5 }, (_, i) => `FXCHUNK${String(i).padStart(2, "0")}`);
+    const seed = await pool.connect();
+    try {
+      await seed.query("BEGIN");
+      for (const base of bases) await upsertMapping(seed, base);
+      await seed.query("COMMIT");
+    } finally { seed.release(); }
+    const file = { ...doc, exportId: crypto.randomUUID(), itemCount: bases.length,
+      items: bases.map((base) => handMadeItem({ venue: "BINANCE", base, quote: "USDT" })) };
+    const adopt = async (select: unknown) => {
+      const r = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("b"), payload: { document: file, select } });
+      assert.equal(r.statusCode, 200, r.body);
+      return r.json() as { adopted: { index: number }[]; skipped: { index: number; category: string }[] };
+    };
+    const imported = async () => (await query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1 AND import_export_id = $2", [B, file.exportId])).rows[0]!.n;
+
+    // Two chosen items in different chunks: only those, with their own indices.
+    const picked = [3, ADOPT_CHUNK + 7];
+    const first = await adopt(picked.map((i) => (file.items[i] as { digest: string }).digest));
+    assert.deepEqual(first.adopted.map((a) => a.index), picked);
+    assert.equal(await imported(), 2);
+
+    // Then "all": every remaining item across the three chunks; the two above are duplicates.
+    const rest = await adopt("all");
+    assert.equal(rest.adopted.length, bases.length - 2);
+    assert.deepEqual(rest.skipped.map((s) => [s.index, s.category]), picked.map((i) => [i, "duplicate"]));
+    assert.equal(await imported(), bases.length);
+
+    // Once more: nothing.
+    assert.equal((await adopt("all")).adopted.length, 0);
+    assert.equal(await imported(), bases.length, "no duplicate publication across chunks");
   });
 });

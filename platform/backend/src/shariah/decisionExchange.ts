@@ -43,14 +43,25 @@ import { lockImportMappings } from "./reviewImport";
 import { decisionAgeDays } from "./freshness";
 
 export const DECISIONS_EXPORT_FORMAT = "TS_SHARIAH_DECISIONS_EXPORT_V1" as const;
-/** A whole completed catalogue fits; a pasted multi-megabyte file does not become one long transaction. */
-export const MAX_EXCHANGE_ITEMS = 2000;
+/*
+ * Review F4 — the limits of one file, each refused in words (400):
+ *   at most 1000 decisions, at most 20 evidence entries per decision, and at
+ *   most 5000 evidence entries in the whole file. An export that would exceed
+ *   them is refused too ("export in smaller selections"), so this product
+ *   never writes a file it would not read back.
+ */
+export const MAX_EXCHANGE_ITEMS = 1000;
+export const MAX_EVIDENCE_PER_ITEM = 20;
+export const MAX_EVIDENCE_PER_FILE = 5000;
+/** Review F3: the deepest a valid file nests (document → items → item → provenance → originalSource → value). */
+const MAX_DEPTH = 6;
+/** Every value in the file, counted before anything walks it recursively. */
+const MAX_NODES = 400_000;
 /** The route body limit for preview and adopt. */
 export const MAX_EXCHANGE_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT = 4000;
 /** A review-pack decision's reason carries its six answers, so it is longer than one field. */
 const MAX_REASON = 32_000;
-const MAX_EVIDENCE = 50;
 const MAX_LABEL = 60;
 export const DEFAULT_SOURCE_LABEL = "A Trading Scene account";
 const LEGACY_SOURCE_LABEL = "Legacy installation decision";
@@ -245,11 +256,16 @@ export async function buildDecisionExport(db: ShariahDbClient, input: {
         ORDER BY pe.publication_id, e.id`, [pubIds, input.userId]);
     for (const e of cited.rows) {
       const list = evidence.get(String(e.publication_id)) ?? [];
-      if (list.length < MAX_EVIDENCE) {
-        list.push({ url: e.url, title: e.title, publisher: e.publisher, retrievedAt: iso(e.retrieved_at), note: e.excerpt });
-      }
+      list.push({ url: e.url, title: e.title, publisher: e.publisher, retrievedAt: iso(e.retrieved_at), note: e.excerpt });
       evidence.set(String(e.publication_id), list);
     }
+  }
+  const tooMany = [...evidence.values()].some((l) => l.length > MAX_EVIDENCE_PER_ITEM);
+  const total = [...evidence.values()].reduce((n, l) => n + l.length, 0);
+  if (rows.length > MAX_EXCHANGE_ITEMS || tooMany || total > MAX_EVIDENCE_PER_FILE) {
+    throw new ShariahExchangeError(`A file can carry at most ${MAX_EXCHANGE_ITEMS} decisions, ${MAX_EVIDENCE_PER_ITEM} evidence entries `
+      + `per decision and ${MAX_EVIDENCE_PER_FILE} in all. Export in smaller selections`
+      + (tooMany ? "; a decision citing more evidence than that cannot be shared in this format yet." : "."));
   }
   const items: ExchangeItem[] = [];
   for (const row of rows) {
@@ -313,7 +329,28 @@ export interface ParsedExchangeItem {
 }
 
 function unknown(raw: Record<string, unknown>, allowed: ReadonlySet<string>, label: string, problems: string[]): void {
-  for (const key of Object.keys(raw)) if (!allowed.has(key)) problems.push(`${label} has an unrecognised field ${JSON.stringify(key)}`);
+  // Review F3: echoed names are bounded — the file is untrusted text.
+  const extra = Object.keys(raw).filter((k) => !allowed.has(k));
+  for (const key of extra.slice(0, 5)) problems.push(`${label} has an unrecognised field ${JSON.stringify(key.slice(0, 40))}`);
+  if (extra.length > 5) problems.push(`${label} has ${extra.length - 5} more unrecognised fields`);
+}
+
+/**
+ * Review F3: walks the document ITERATIVELY once, before anything recursive
+ * (the digest, String(), JSON.stringify) touches it, so a deeply nested value
+ * is a plain 400 instead of a stack overflow.
+ */
+function assertBoundedShape(raw: unknown): void {
+  const stack: [unknown, number][] = [[raw, 1]];
+  let nodes = 0;
+  while (stack.length > 0) {
+    const [value, depth] = stack.pop()!;
+    nodes += 1;
+    if (nodes > MAX_NODES) throw new ShariahExchangeError("This file holds more values than a Shariah decisions file can; it was not made by Trading Scene's export.");
+    if (value === null || typeof value !== "object") continue;
+    if (depth > MAX_DEPTH) throw new ShariahExchangeError("This file is nested deeper than a Shariah decisions file can be; it was not made by Trading Scene's export.");
+    for (const child of Array.isArray(value) ? value : Object.values(value as Record<string, unknown>)) stack.push([child, depth + 1]);
+  }
 }
 
 function optText(v: unknown, field: string, problems: string[], max = MAX_TEXT): string | null {
@@ -387,7 +424,8 @@ function parseItem(raw: unknown, index: number): ParsedExchangeItem {
 
   const policyVersion = typeof raw.policyVersion === "string" ? raw.policyVersion : "";
   if (policyVersion !== TS_SHARIAH_V1) {
-    problems.push(`it was decided under policy ${JSON.stringify(raw.policyVersion ?? null)}, which this installation does not apply (${TS_SHARIAH_V1})`);
+    problems.push(`it was decided under policy ${typeof raw.policyVersion === "string" ? JSON.stringify(raw.policyVersion.slice(0, 40)) : "(none)"}, `
+      + `which this installation does not apply (${TS_SHARIAH_V1})`);
   }
   const classification = typeof raw.classification === "string" && isClassification(raw.classification)
     ? raw.classification as Classification : null;
@@ -404,7 +442,6 @@ function parseItem(raw: unknown, index: number): ParsedExchangeItem {
 
   const evidence: ExchangeEvidence[] = [];
   if (!Array.isArray(raw.evidence)) problems.push("evidence must be a list");
-  else if (raw.evidence.length > MAX_EVIDENCE) problems.push(`more than ${MAX_EVIDENCE} evidence entries`);
   else raw.evidence.forEach((e, i) => {
     const label = `evidence ${i + 1}`;
     if (!isRecord(e)) { problems.push(`${label} is not an object`); return; }
@@ -441,24 +478,43 @@ function parseItem(raw: unknown, index: number): ParsedExchangeItem {
 /** Whole-file checks (refused with 400), then each item on its own (an invalid item is reported, not fatal). */
 export function parseDecisionExport(raw: unknown): ParsedExchangeDocument {
   if (!isRecord(raw)) throw new ShariahExchangeError("This is not a Shariah decisions file.");
+  assertBoundedShape(raw);
   if (raw.format !== DECISIONS_EXPORT_FORMAT) {
     throw new ShariahExchangeError(`This is not a Shariah decisions file (expected format ${DECISIONS_EXPORT_FORMAT}).`);
   }
   const extra = Object.keys(raw).filter((k) => !DOC_KEYS.has(k));
-  if (extra.length > 0) throw new ShariahExchangeError(`The file has unrecognised fields: ${extra.join(", ")}.`);
+  if (extra.length > 0) {
+    throw new ShariahExchangeError(`The file has unrecognised fields: ${extra.slice(0, 5).map((k) => k.slice(0, 40)).join(", ")}.`);
+  }
   if (raw.policyVersion !== TS_SHARIAH_V1) {
-    throw new ShariahExchangeError(`The file was made under policy ${JSON.stringify(raw.policyVersion ?? null)}; this installation applies ${TS_SHARIAH_V1}.`);
+    const named = typeof raw.policyVersion === "string" ? JSON.stringify(raw.policyVersion.slice(0, 40)) : "an unnamed policy";
+    throw new ShariahExchangeError(`The file was made under policy ${named}; this installation applies ${TS_SHARIAH_V1}.`);
   }
   if (typeof raw.exportId !== "string" || !UUID.test(raw.exportId)) throw new ShariahExchangeError("The file has no valid export id.");
   const exportedAt = typeof raw.exportedAt === "string" && Number.isFinite(Date.parse(raw.exportedAt)) ? new Date(raw.exportedAt).toISOString() : null;
   if (!exportedAt) throw new ShariahExchangeError("The file has no valid export date.");
-  if (!isRecord(raw.source)) throw new ShariahExchangeError("The file does not say where it came from (source).");
+  if (!isRecord(raw.source) || (raw.source.label !== undefined && typeof raw.source.label !== "string")) {
+    throw new ShariahExchangeError("The file does not say where it came from (source).");
+  }
   let sourceLabel: string;
   try { sourceLabel = parseSourceLabel(raw.source.label); } catch { throw new ShariahExchangeError("The file's source name is not valid."); }
   if (!Array.isArray(raw.items)) throw new ShariahExchangeError("The file has no list of decisions.");
   if (raw.items.length === 0) throw new ShariahExchangeError("The file has no decisions in it.");
   if (raw.items.length > MAX_EXCHANGE_ITEMS) {
-    throw new ShariahExchangeError(`The file has ${raw.items.length} decisions, more than the ${MAX_EXCHANGE_ITEMS} one import can take.`);
+    throw new ShariahExchangeError(`The file has ${raw.items.length} decisions, more than the ${MAX_EXCHANGE_ITEMS} one import can take. `
+      + "Ask for it in smaller selections.");
+  }
+  let evidenceTotal = 0;
+  raw.items.forEach((item, i) => {
+    const n = isRecord(item) && Array.isArray(item.evidence) ? item.evidence.length : 0;
+    if (n > MAX_EVIDENCE_PER_ITEM) {
+      throw new ShariahExchangeError(`Decision ${i + 1} cites ${n} evidence entries, more than the ${MAX_EVIDENCE_PER_ITEM} one decision may carry.`);
+    }
+    evidenceTotal += n;
+  });
+  if (evidenceTotal > MAX_EVIDENCE_PER_FILE) {
+    throw new ShariahExchangeError(`The file cites ${evidenceTotal} evidence entries, more than the ${MAX_EVIDENCE_PER_FILE} one import can take. `
+      + "Ask for it in smaller selections.");
   }
   const items = raw.items.map(parseItem);
   const seen = new Set<string>();
@@ -491,6 +547,11 @@ export interface ExchangePreviewItem {
   reviewedAt: string | null;
   publishedAt: string | null;
   evidenceCount: number;
+  /** Review F2: the source's grounds, so the recipient reads WHY before adopting. Text only; links are http(s). */
+  reason: string | null;
+  policyVersion: string | null;
+  prohibitedCategories: string[];
+  evidence: ExchangeEvidence[];
   provenance: ExchangeProvenance | null;
   /** This account's current decision for the same listing. */
   mine: { classification: Classification; reviewedAt: string | null } | null;
@@ -568,7 +629,9 @@ export async function classifyDecisionImport(db: ShariahDbClient, parsed: Parsed
       index: p.index, digest: p.digest, category: "invalid", reasons: [], listing: p.listing,
       projectName: p.item?.projectName ?? null, classification: p.item?.classification ?? null, adoptAs: null, inBulk: false,
       reviewedAt: p.item?.reviewedAt ?? null, publishedAt: p.item?.publishedAt ?? null,
-      evidenceCount: p.item?.evidence.length ?? 0, provenance: p.item?.provenance ?? null, mine: null, assetId: null,
+      evidenceCount: p.item?.evidence.length ?? 0, reason: p.item?.reason ?? null, policyVersion: p.item?.policyVersion ?? null,
+      prohibitedCategories: p.item?.prohibitedCategories ?? [], evidence: p.item?.evidence ?? [],
+      provenance: p.item?.provenance ?? null, mine: null, assetId: null,
     };
     const done = (category: ExchangeCategory, reasons: string[], adoptAs: Classification | null): ExchangePreviewItem => {
       counts[category] += 1;
@@ -658,14 +721,27 @@ export function parseAdoptRequest(raw: unknown): { document: unknown; request: E
   return { document: raw.document, request: { select, replace } };
 }
 
+/** Review F1: the plain refusal a standard account gets from adopt (and the page shows instead of the adopt controls). */
+export const STANDARD_ADOPT_REFUSAL =
+  "Adopting decisions into a standard account opens together with publishing for standard accounts.";
+
+/** Review F4: items adopted per transaction, so one adopt never holds every listing's lock at once. */
+export const ADOPT_CHUNK = 25;
+
 /**
- * Adopts the chosen items as THIS account's decisions, inside the caller's
- * transaction. The file is re-validated and re-classified after the listing
+ * Adopts the chosen items as THIS account's decisions. `db` must be a
+ * dedicated connection; this function owns its transactions: the file is
+ * worked in chunks of `ADOPT_CHUNK` items, each its own transaction holding
+ * only that chunk's listing locks (review F4). If a chunk fails it is rolled
+ * back and the error names how many were already adopted; adopting the same
+ * file again continues with the rest (already-adopted items are duplicates).
+ *
+ * Within a chunk The file is re-validated and re-classified after the listing
  * locks, so a preview is never what is adopted. Conflicts are adopted only
  * when named in `replace`; duplicates, invalid items and listings this
  * registry does not hold never are. Re-adopting the same file adopts nothing.
  */
-export async function adoptDecisionImportWithin(db: ShariahDbClient, input: {
+export async function adoptDecisionImport(db: ShariahDbClient, input: {
   document: unknown; userId: string; adoptedBy: string; request: ExchangeAdoptRequest;
 }): Promise<ExchangeAdoptResult> {
   if (typeof input.adoptedBy !== "string" || input.adoptedBy.trim().length === 0) {
@@ -677,14 +753,43 @@ export async function adoptDecisionImportWithin(db: ShariahDbClient, input: {
   const strangers = asked.filter((d) => !known.has(d));
   if (strangers.length > 0) throw new ShariahExchangeError("Some chosen items are not in this file. Preview the file again.");
 
+  const selected = input.request.select === "all" ? null : new Set(input.request.select);
+  const replace = new Set(input.request.replace);
+  const result: ExchangeAdoptResult = { exportId: parsed.exportId, adopted: [], skipped: [] };
+  for (let start = 0; start < parsed.items.length; start += ADOPT_CHUNK) {
+    const chunk: ParsedExchangeDocument = { ...parsed, items: parsed.items.slice(start, start + ADOPT_CHUNK) };
+    await db.query("BEGIN");
+    try {
+      await adoptChunkWithin(db, chunk, input, selected, replace, result);
+      await db.query("COMMIT");
+    } catch (error) {
+      await db.query("ROLLBACK");
+      if (result.adopted.length > 0 && error instanceof ShariahExchangeError) {
+        throw new ShariahExchangeError(`${error.message} ${countAdopted(result.adopted.length)} adopted before this; `
+          + "adopting the file again continues with the rest.", error.status);
+      }
+      throw error;
+    }
+  }
+  return result;
+}
+
+const countAdopted = (n: number): string => `${n} ${n === 1 ? "decision was" : "decisions were"}`;
+
+/**
+ * One chunk, inside the caller's transaction: lock this chunk's listings (in
+ * asset-id order, the publication lock order), classify again under the
+ * locks — so a concurrent adopt of the same file sees this one's commit and
+ * finds duplicates — then adopt what was chosen.
+ */
+async function adoptChunkWithin(db: ShariahDbClient, parsed: ParsedExchangeDocument,
+  input: { userId: string; adoptedBy: string },
+  selected: ReadonlySet<string> | null, replace: ReadonlySet<string>, result: ExchangeAdoptResult): Promise<void> {
   const pre = await resolveListings(db, parsed.items.flatMap((i) => i.listing && i.problems.length === 0 ? [i.listing] : []));
   const lockIds = [...new Set([...pre.values()].map((r) => r.assetId))].sort((a, b) => Number(a) - Number(b));
   await lockImportMappings(db, lockIds);
   const preview = await classifyDecisionImport(db, parsed, input.userId);
-
-  const selected = input.request.select === "all" ? null : new Set(input.request.select);
-  const replace = new Set(input.request.replace);
-  const result: ExchangeAdoptResult = { exportId: parsed.exportId, adopted: [], skipped: [] };
+  const byIndex = new Map(parsed.items.map((i) => [i.index, i]));
   for (const p of preview.items) {
     const chosen = p.category === "conflict" ? replace.has(p.digest) : selected === null ? p.inBulk : selected.has(p.digest);
     if (!chosen) {
@@ -698,7 +803,7 @@ export async function adoptDecisionImportWithin(db: ShariahDbClient, input: {
       result.skipped.push({ index: p.index, digest: p.digest, category: p.category, reason: p.reasons[0] ?? "Not adoptable." });
       continue;
     }
-    const item = parsed.items[p.index]!.item!;
+    const item = byIndex.get(p.index)!.item!;
     const evidenceIds: string[] = [];
     for (const e of item.evidence) {
       const inserted = await db.query<{ id: string }>(
@@ -738,5 +843,4 @@ export async function adoptDecisionImportWithin(db: ShariahDbClient, input: {
     result.adopted.push({ index: p.index, digest: p.digest, assetId: p.assetId, classification: p.adoptAs,
       publicationId: published.publicationId, category: p.category });
   }
-  return result;
 }

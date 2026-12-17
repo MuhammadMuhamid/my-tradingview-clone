@@ -61,7 +61,7 @@ import { refuseOlderThanRejections, researchSelectedSymbols } from "../../sharia
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
 import {
-  MAX_EXCHANGE_BYTES, ShariahExchangeError, adoptDecisionImportWithin, buildDecisionExport,
+  MAX_EXCHANGE_BYTES, ShariahExchangeError, STANDARD_ADOPT_REFUSAL, adoptDecisionImport, buildDecisionExport,
   listExportableDecisions, parseAdoptRequest, previewDecisionImport,
 } from "../../shariah/decisionExchange";
 import { pool, query } from "../../db/pool";
@@ -561,8 +561,13 @@ export async function shariahRoutes(
    * Export reads only this account's own completed decisions. Preview
    * validates and classifies a file and writes nothing. Adopt re-validates the
    * file and records the chosen items as this account's own decisions, each
-   * naming its source; conflicts only when chosen one by one. Every signed-in
-   * account may use them for its own account (`resolveAccountActor`).
+   * naming its source; conflicts only when chosen one by one.
+   *
+   * Review F1 (lead decision, fail closed): every signed-in account may export
+   * and PREVIEW (`resolveAccountActor`), but ADOPTING is administrator-only,
+   * the same rule as publishing — otherwise a standard account could author
+   * any decision for itself through a hand-made file, skipping the
+   * administrator-only evidence and publication steps. Both open together.
    */
   app.get("/api/shariah/exchange/decisions", async (req) => {
     const client = await connect();
@@ -611,8 +616,10 @@ export async function shariahRoutes(
   });
 
   app.post("/api/shariah/exchange/adopt", { bodyLimit: MAX_EXCHANGE_BYTES }, async (req, reply) => {
-    const actor = await accountActorOf(req);
-    if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
+    const actor = await operatorOf(req);
+    if (!("identity" in actor)) {
+      return reply.code(actor.status).send({ error: actor.status === 403 ? STANDARD_ADOPT_REFUSAL : actor.error });
+    }
     let parsed: ReturnType<typeof parseAdoptRequest>;
     try {
       parsed = parseAdoptRequest(req.body);
@@ -622,13 +629,10 @@ export async function shariahRoutes(
     }
     const client = await connect();
     try {
-      await client.query("BEGIN");
-      const result = await adoptDecisionImportWithin(client, {
+      // Chunked: one transaction per ADOPT_CHUNK items (review F4); the function owns them.
+      return await adoptDecisionImport(client, {
         document: parsed.document, userId: userIdOf(req), adoptedBy: actor.identity, request: parsed.request });
-      await client.query("COMMIT");
-      return result;
     } catch (error) {
-      await client.query("ROLLBACK");
       if (error instanceof ShariahExchangeError) return reply.code(error.status).send({ error: error.message });
       if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
       throw error;

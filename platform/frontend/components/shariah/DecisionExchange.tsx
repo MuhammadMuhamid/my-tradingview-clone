@@ -2,7 +2,8 @@
 
 /**
  * OWNER17 SH-01 slice B2: share completed Shariah decisions with another
- * account, and adopt decisions another account shared.
+ * account, and adopt decisions another account shared. Every account exports
+ * and previews; adopting is the administrator's for now (review F1).
  *
  * Export writes a file of this account's completed decisions (with their
  * evidence and where they came from). Import only PREVIEWS: every item is
@@ -14,7 +15,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import {
-  EXCHANGE_CATEGORY_LABEL, countLabel, downloadJsonFile, shariahApi,
+  EXCHANGE_CATEGORY_LABEL, STANDARD_ADOPT_REFUSAL, countLabel, downloadJsonFile, shariahApi,
   type ShariahExchangeCategory, type ShariahExchangePreview, type ShariahExchangePreviewItem,
   type ShariahExportableDecision,
 } from "@/lib/shariah";
@@ -28,7 +29,64 @@ const CATEGORY_ORDER: ShariahExchangeCategory[] = ["addition", "stale", "incompa
 const listingName = (i: ShariahExchangePreviewItem): string =>
   i.listing ? `${i.listing.venue} ${i.listing.base}/${i.listing.quote}` : `Item ${i.index + 1}`;
 
-export function DecisionExchange({ onDone, onError }: {
+const ORIGIN_LABEL: Record<string, string> = {
+  manual: "entered by hand", review_import: "imported from a review pack",
+  legacy_adoption: "adopted from the legacy installation decision", account_import: "adopted from another shared file",
+  unknown: "not recorded",
+};
+
+/** Only an http(s) link becomes an anchor; anything else is shown as text (the server already refuses it). */
+function EvidenceLink({ url }: { url: string | null }) {
+  if (!url) return null;
+  return /^https?:\/\//i.test(url)
+    ? <> · <a className="break-all text-accent underline" href={url} target="_blank" rel="noopener noreferrer nofollow">{url}</a></>
+    : <> · <span className="break-all">{url} (not opened: not an http(s) link)</span></>;
+}
+
+/**
+ * Review F2: the source's grounds — reason, policy, categories, every
+ * evidence entry and the provenance — so the recipient reads WHY before
+ * adopting. Plain text throughout.
+ */
+function SourceGrounds({ item, exportId }: { item: ShariahExchangePreviewItem; exportId: string }) {
+  if (!item.reason && item.evidence.length === 0) return null;
+  const p = item.provenance;
+  return (
+    <details className="mt-1" data-exchange-grounds>
+      <summary className="cursor-pointer text-ink">The source&apos;s grounds</summary>
+      <div className="mt-1 space-y-1">
+        {item.reason && <p className="whitespace-pre-wrap text-ink">{item.reason}</p>}
+        <p>Policy {item.policyVersion ?? "not stated"}
+          {item.prohibitedCategories.length > 0 && <> · prohibited categories: {item.prohibitedCategories.join(", ")}</>}</p>
+        <ul aria-label={`Evidence for ${listingName(item)}`} className="space-y-0.5">
+          {item.evidence.map((e, n) => (
+            <li key={n}>
+              {e.title ?? "Untitled"} · {e.publisher ?? "publisher not recorded"} · retrieved {e.retrievedAt ? fmtUtcStamp(e.retrievedAt) : "date not recorded"}
+              <EvidenceLink url={e.url} />
+              {e.note && <span className="block text-ink-faint">{e.note}</span>}
+            </li>
+          ))}
+          {item.evidence.length === 0 && <li>No evidence cited.</li>}
+        </ul>
+        {p && (
+          <p>
+            Decided by &ldquo;{p.decidedBy}&rdquo; ({ORIGIN_LABEL[p.origin] ?? p.origin})
+            {item.publishedAt && <>, published {fmtUtcStamp(item.publishedAt)}</>}
+            {item.reviewedAt && <>, researched {fmtUtcStamp(item.reviewedAt)}</>}.
+            {p.originalSource && <> First source: &ldquo;{p.originalSource.label}&rdquo;
+              {p.originalSource.exportId && <> (export {p.originalSource.exportId})</>}
+              {p.originalSource.publishedAt && <>, published {fmtUtcStamp(p.originalSource.publishedAt)}</>}.</>}
+            {" "}File export {exportId}.
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+export function DecisionExchange({ canAdopt, onDone, onError }: {
+  /** Review F1: adopting is the administrator's for now; a standard account previews only. */
+  canAdopt: boolean;
   onDone: (message: string) => Promise<void>;
   onError: (message: string, error: unknown) => void;
 }) {
@@ -170,6 +228,9 @@ export function DecisionExchange({ onDone, onError }: {
             Import a file another account shared. You see each decision first; nothing becomes yours until you adopt it.
             A file&apos;s ELIGIBLE is the other account&apos;s decision, not a ruling: adopting makes it your own decision.
           </p>
+          {!canAdopt && <p className="text-ink" data-exchange-preview-only>
+            You can preview a file here. {STANDARD_ADOPT_REFUSAL}
+          </p>}
           <input ref={fileInput} type="file" accept="application/json,.json" aria-label="Choose a shared decisions file"
             disabled={busy} onChange={(e) => void chooseFile(e.target.files)} />
           {fileProblem && <p role="alert" className="text-down">{fileProblem}</p>}
@@ -191,7 +252,7 @@ export function DecisionExchange({ onDone, onError }: {
                     <th scope="col" className="py-1 font-medium">Yours</th>
                     <th scope="col" className="py-1 font-medium">Result</th>
                     <th scope="col" className="py-1 font-medium">Why</th>
-                    <th scope="col" className="py-1 font-medium">Your choice</th>
+                    {canAdopt && <th scope="col" className="py-1 font-medium">Your choice</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -205,8 +266,8 @@ export function DecisionExchange({ onDone, onError }: {
                       </td>
                       <td className="py-1.5 pr-2">{i.mine?.classification ?? "—"}</td>
                       <td className="py-1.5 pr-2">{EXCHANGE_CATEGORY_LABEL[i.category]}</td>
-                      <td className="py-1.5 pr-2">{i.reasons.join(" ")}</td>
-                      <td className="py-1.5">
+                      <td className="py-1.5 pr-2">{i.reasons.join(" ")}<SourceGrounds item={i} exportId={preview.exportId} /></td>
+                      {canAdopt && <td className="py-1.5">
                         {i.category === "conflict" ? (
                           <Select aria-label={`Choice for ${listingName(i)}`} value={replace.has(i.digest) ? "replace" : "keep"}
                             onChange={(e) => setReplace((s) => toggle(s, i.digest, e.target.value === "replace"))}>
@@ -220,22 +281,24 @@ export function DecisionExchange({ onDone, onError }: {
                             Adopt
                           </label>
                         ) : "—"}
-                      </td>
+                      </td>}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy || chosenCount === 0} onClick={() => void adopt([...selected])}>
-                Adopt selected ({chosenCount})
-              </Button>
-              <Button disabled={busy || bulk.length + replace.size === 0} onClick={() => setConfirmingAll(true)}>
-                Adopt all ({bulk.length + replace.size})
-              </Button>
+              {canAdopt && <>
+                <Button disabled={busy || chosenCount === 0} onClick={() => void adopt([...selected])}>
+                  Adopt selected ({chosenCount})
+                </Button>
+                <Button disabled={busy || bulk.length + replace.size === 0} onClick={() => setConfirmingAll(true)}>
+                  Adopt all ({bulk.length + replace.size})
+                </Button>
+              </>}
               <Button disabled={busy} onClick={reset}>Discard this file</Button>
             </div>
-            {confirmingAll && (
+            {canAdopt && confirmingAll && (
               <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2" role="alert" data-exchange-confirm>
                 <p className="text-ink">
                   Adopt {countLabel(bulk.length + replace.size, "decision", "decisions")} as your own

@@ -3,7 +3,8 @@
  * Shariah page — export, import → preview with categories and reasons, then
  * a deliberate adoption (selected, or all after a confirmation with counts;
  * a decision that differs from yours only by its own choice). A STANDARD
- * account has the same tools for its own account.
+ * account exports and previews, but adopting is the administrator's for now
+ * (review F1), and the page says so instead of offering the controls.
  *
  * FIXTURE ONLY: every classification below is a labelled test fixture.
  */
@@ -37,7 +38,11 @@ const row = (base: string, venue: string, quote: string, category: ShariahExchan
   listing: { canonicalId: `instrument:v1:${venue}:spot:${base}:${quote}:${quote}:spot`, venue, base, quote },
   projectName: null, classification, adoptAs: adoptAs as never, inBulk: adoptAs !== null && category !== "conflict",
   reviewedAt: "2026-12-10T10:00:00.000Z", publishedAt: "2026-12-10T10:00:00.000Z", evidenceCount: 1,
-  provenance: { decidedBy: "Alice research", origin: "manual", originalSource: null },
+  reason: `LABELLED TEST FIXTURE — ${base} grounds.`, policyVersion: "TS_SHARIAH_V1", prohibitedCategories: [],
+  evidence: [{ url: "https://example.invalid/doc", title: `${base} whitepaper`, publisher: "Fixture", retrievedAt: "2026-12-01T00:00:00.000Z", note: "n" },
+    { url: "javascript:alert(1)", title: "Hostile", publisher: null, retrievedAt: null, note: null }],
+  provenance: { decidedBy: "Alice research", origin: "account_import",
+    originalSource: { label: "Carol desk", exportId: "1b4c3a8e-1111-4222-8333-444455556666", origin: "manual", publishedAt: "2026-11-01T00:00:00.000Z" } },
   mine: mine ? { classification: mine as never, reviewedAt: null } : null, assetId: "1",
 });
 
@@ -128,7 +133,7 @@ test("a standard account exports its completed decisions, naming a source, never
 });
 
 test("importing previews every item with its category and reason, and adopts nothing by itself", async () => {
-  me("user");
+  me("admin");
   await mount();
   await chooseFile();
   assert.equal(previews.length, 1);
@@ -147,7 +152,7 @@ test("importing previews every item with its category and reason, and adopts not
 });
 
 test("Adopt all asks first with counts, never takes a conflict unless chosen, and Cancel adopts nothing", async () => {
-  me("user");
+  me("admin");
   await mount();
   await chooseFile();
   fireEvent.click(button("Adopt all (2)")!);
@@ -186,4 +191,39 @@ test("adopting one item sends exactly that item", async () => {
   await settle(8);
   assert.deepEqual((adopts[0] as { select: unknown; replace: unknown }), { document: { format: "TS_SHARIAH_DECISIONS_EXPORT_V1", items: [1] },
     select: [d("a")], replace: [] });
+});
+
+test("a standard account previews with the grounds, but sees the plain reason instead of adopt controls", async () => {
+  me("user");
+  await mount();
+  await chooseFile();
+  assert.equal(previews.length, 1, "previewing is open to a standard account");
+  assert.equal(document.querySelectorAll("[data-exchange-row]").length, 6);
+  assert.match(document.querySelector("[data-exchange-preview-only]")?.textContent ?? "",
+    /You can preview a file here\. Adopting decisions into a standard account opens together with publishing for standard accounts\./);
+  assertAbsent(button(/^Adopt selected/), "no Adopt selected");
+  assertAbsent(button(/^Adopt all/), "no Adopt all");
+  assertAbsent(screen.queryByRole("checkbox", { name: "Adopt BINANCE BTC/USDT" }), "no per-item adopt");
+  assertAbsent(screen.queryByLabelText("Choice for BINANCE ETH/USDT"), "no conflict choice");
+  assert.ok(button("Discard this file"));
+});
+
+test("review F2: each item shows the source's reason, policy, evidence and provenance; only http(s) links are anchors", async () => {
+  me("admin");
+  await mount();
+  await chooseFile();
+  const btc = screen.getByText("BINANCE BTC/USDT").closest("tr")!;
+  const grounds = btc.querySelector("[data-exchange-grounds]")!;
+  assert.ok(grounds, "the grounds are in the row");
+  const text = grounds.textContent ?? "";
+  assert.match(text, /LABELLED TEST FIXTURE — BTC grounds\./);
+  assert.match(text, /Policy TS_SHARIAH_V1/);
+  assert.match(text, /BTC whitepaper · Fixture · retrieved /);
+  assert.match(text, /Decided by “Alice research” \(adopted from another shared file\), published .*, researched .*\./);
+  assert.match(text, /First source: “Carol desk” \(export 1b4c3a8e-1111-4222-8333-444455556666\), published /);
+  assert.match(text, /File export 0b4c3a8e-1111-4222-8333-444455556666\./);
+  const anchors = [...grounds.querySelectorAll("a")];
+  assert.deepEqual(anchors.map((a) => a.getAttribute("href")), ["https://example.invalid/doc"]);
+  assert.equal(anchors[0]!.getAttribute("rel"), "noopener noreferrer nofollow");
+  assert.match(text, /javascript:alert\(1\) \(not opened: not an http\(s\) link\)/, "a non-http link is text, never an anchor");
 });

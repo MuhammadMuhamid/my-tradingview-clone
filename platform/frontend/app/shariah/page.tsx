@@ -726,11 +726,11 @@ export default function ShariahPage() {
         );
       })()}
       {/*
-        OWNER17 SH-01 B2: every signed-in account shares and adopts decisions for
-        its own account (administrator or not); the server enforces the same.
+        OWNER17 SH-01 B2: every signed-in account exports and previews; adopting
+        is the administrator's for now (review F1); the server enforces the same.
       */}
       {view === "status" && !roleUnknown && (
-        <DecisionExchange
+        <DecisionExchange canAdopt={canManage}
           onDone={async (message) => { setNotice(message); await loadUniverse(); }}
           onError={(headline, e) => setError(failed(headline, e))} />
       )}
