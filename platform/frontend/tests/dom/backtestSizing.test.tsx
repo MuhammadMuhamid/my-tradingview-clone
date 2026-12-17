@@ -14,6 +14,8 @@ test("fixed cash and equity sizing send canonical request inputs and all native 
   let payload: Record<string, unknown> | null = null;
   server.routes.set("POST /api/backtests", (body) => { payload = body as Record<string, unknown>; return {id: "run-1"}; });
   render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} />);
+  // Run waits for the server's market answer (here: none, so the form proceeds on its own default).
+  await settle();
   const timeframe = screen.getByLabelText("Timeframe");
   assert.deepEqual(within(timeframe).getAllByRole("option").map(o => (o as HTMLOptionElement).value), [...INTERVAL_VALUES]);
   fireEvent.change(screen.getByLabelText("Initial capital"), {target: {value: "500"}});
@@ -92,6 +94,24 @@ test("on a 451 host the form starts on Coinbase at Coinbase's fee and sends its 
   assert.equal((payload as Record<string, unknown> | null)?.symbol, COINBASE);
   // Not sent: the server charges the venue's own default (review F4).
   assert.equal("commissionPct" in (payload as unknown as Record<string, unknown>), false);
+});
+
+test("Run waits until the server has said which market it can read (no quick click on the built-in Binance default)", async () => {
+  let answer: (v: unknown) => void = () => {};
+  let posted = 0;
+  server.routes.set("GET /api/optimizer/runs/markets", () => new Promise((resolve) => { answer = resolve; }));
+  server.routes.set("POST /api/backtests", () => { posted += 1; return {id: "run-3"}; });
+  render(<BacktestForm symbols={symbols} strategies={strategies} onQueued={() => {}} />);
+  await settle();
+  const run = screen.getByRole("button", {name: /Finding a market this server can read/}) as HTMLButtonElement;
+  assert.equal(run.disabled, true);
+  fireEvent.click(run);
+  await settle();
+  assert.equal(posted, 0, "nothing queued while the default is unknown");
+  answer(markets("refused_here"));
+  await settle();
+  assert.equal((screen.getByLabelText(/^Symbol/) as HTMLSelectElement).value, COINBASE);
+  assert.equal((screen.getByRole("button", {name: /^Run backtest$/}) as HTMLButtonElement).disabled, false);
 });
 
 test("changing the market sets that venue's fee, and a typed fee is said to be the reader's", async () => {

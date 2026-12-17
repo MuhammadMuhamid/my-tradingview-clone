@@ -11,7 +11,7 @@ import {
 import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type StrategyParams, type SymbolInfo } from "@/lib/types";
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
-import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { MarketList } from "@/components/research/MarketList";
 import { amountCurrency, chargedFee, marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { mixedCurrencyNote, refusalText, stopsBatch, type BacktestBatchRow } from "@/lib/marketBatch";
@@ -91,8 +91,15 @@ export function BacktestForm({
    * the reader typed one, so the server applies the venue's own fee even when
    * this list never answers), and the field says what will be charged.
    */
-  const markets = useResearchMarkets();
+  const { markets, failed: marketsFailed } = useResearchMarketsRead();
   const [marketChosen, setMarketChosen] = useState(Boolean(preset));
+  /*
+   * Until the server has said which market it can read, the form still holds
+   * its built-in default (a Binance pair). Run waits for that answer, or for
+   * the question to fail: a quick click queued SOLUSDT on a server Binance
+   * refuses, and the run ended "Binance 451" (J-RESEARCH, lkg-12 candidate).
+   */
+  const marketPending = !marketChosen && markets === null && !marketsFailed;
   const chooseMarket = (next: string) => {
     setMarketChosen(true);
     setSymbol(next);
@@ -358,8 +365,8 @@ export function BacktestForm({
         </div>}
 
         <div className="flex items-center gap-3">
-          <Button variant="primary" onClick={submit} disabled={busy}>
-            {busy ? "Queuing…" : several ? `Run backtest on ${batch.length} market${batch.length === 1 ? "" : "s"}` : "Run backtest"}
+          <Button variant="primary" onClick={submit} disabled={busy || (!several && marketPending)}>
+            {busy ? "Queuing…" : !several && marketPending ? "Finding a market this server can read…" : several ? `Run backtest on ${batch.length} market${batch.length === 1 ? "" : "s"}` : "Run backtest"}
           </Button>
           <span className="text-xs text-ink-faint">
             Provider data is fetched through the instrument contract when supported; a new range may take a moment.
