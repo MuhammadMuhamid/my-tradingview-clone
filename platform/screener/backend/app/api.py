@@ -8,6 +8,7 @@ be persisted.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
@@ -156,13 +157,17 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.get("/api/screener")
     async def screener() -> dict:
-        """The whole table. Reads the cache only — never triggers a fetch."""
-        return svc.snapshot()
+        """The whole table. Reads the cache only — never triggers a fetch.
+
+        A build (after a symbol change, or the very first) runs in a worker
+        thread so the event loop keeps answering other requests.
+        """
+        return await asyncio.to_thread(svc.snapshot)
 
     @app.get("/api/strategy")
     async def strategy_view() -> dict:
         """The MTF checklist alone, without the eight indicator columns."""
-        snap = svc.snapshot()
+        snap = await asyncio.to_thread(svc.snapshot)
         return {
             "generated_at": snap["generated_at"],
             "market": snap["market"],

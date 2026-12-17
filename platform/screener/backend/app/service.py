@@ -176,7 +176,15 @@ class ScreenerService:
         async with self._refresh_lock:
             pairs = self.required_pairs()
             report = await self.cache.refresh(pairs, force=force)
-            self._snapshot = None
+            # Rebuild the snapshot in a worker thread and swap it in. Readers keep
+            # the previous one meanwhile; rebuilding it inline on the next poll was
+            # seconds of arithmetic on the event loop that froze every request
+            # (health included) and made the Platform answer 503.
+            try:
+                await asyncio.to_thread(self.snapshot, True)
+            except Exception:  # a bad build must not fail the refresh; the next read retries
+                log.exception("snapshot rebuild after refresh failed")
+                self._snapshot = None
             self.last_refresh_ms = now_ms()
             self.last_refresh_error = (
                 f"{len(report.failed)} series failed" if report.failed else None
@@ -362,11 +370,15 @@ class ScreenerService:
         for every symbol — seconds of arithmetic. The UI polls; recomputing that
         on every poll wasted the work and made the page feel slow for no reason.
         """
+        current = self._snapshot
+        if not force and current is not None:
+            return current  # never wait behind a rebuild in progress
         with self._snapshot_lock:
             if not force and self._snapshot is not None:
                 return self._snapshot
-            self._snapshot = self._build_snapshot()
-            return self._snapshot
+            built = self._build_snapshot()
+            self._snapshot = built
+            return built
 
     def _build_snapshot(self) -> dict:
         started = time.perf_counter()
