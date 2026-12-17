@@ -208,9 +208,13 @@ test("a slow history read for the previous symbol does not overwrite the current
 });
 
 test("a range applied upstream still wins: it auto-runs, and a late reattach does not replace the new run", async () => {
+  // The tester's reattach read is held; the auto-run's own read answers.
   let releaseList: () => void = () => {};
-  server.routes.set("GET /api/backtests", () =>
-    new Promise((resolve) => { releaseList = () => resolve([row({ id: "old-run", metrics: metrics as never })]); }));
+  let listCalls = 0;
+  const old = [row({ id: "old-run", metrics: metrics as never })];
+  server.routes.set("GET /api/backtests", () => (listCalls++ === 0
+    ? new Promise((resolve) => { releaseList = () => resolve(old); })
+    : old));
   let posted: Record<string, unknown> | null = null;
   server.routes.set("POST /api/backtests", (body) => {
     posted = body as Record<string, unknown>;
@@ -263,4 +267,96 @@ test("remounting the tester with the same applied range does not start a second 
   render(ui(SOL, spies(), { requestedRange: { ...range, nonce: 4243 } }));
   await settle();
   assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 2);
+});
+
+test("a Stress window over the same market and strategy is never attached as the chart's run", async () => {
+  history([
+    row({ id: "stress-window-1", stressRunId: "sr-1",
+      startTime: "2026-03-01T00:00:00.000Z", endTime: "2026-03-22T23:59:59.000Z" }),
+    row({ id: "chart-run" }),
+  ]);
+  const s = spies();
+  render(ui(SOL, s));
+  await settle();
+  assert.equal(runLink()?.getAttribute("href"), "/research/chart-run");
+  assert.deepEqual(dates(), ["2026-11-01", "2026-12-17"]);
+  assert.equal(server.callsTo("stress-window-1").length, 0, "the window's trades were never drawn");
+});
+
+test("a tester unmounted while its history read is in flight sends nothing to the chart", async () => {
+  let release: () => void = () => {};
+  server.routes.set("GET /api/backtests", () =>
+    new Promise((resolve) => { release = () => resolve([row({ id: "late-done", metrics: metrics as never })]); }));
+  server.routes.set("GET /api/backtests/late-done/trades", () => [trade]);
+  const s = spies();
+  const view = render(ui(SOL, s));
+  await settle();
+  view.unmount();
+  release();
+  await settle();
+  assert.equal(s.trades.length, 0, "an unmounted tester pushed trades to the chart");
+  assert.equal(s.open.length, 0);
+});
+
+/** The run the server stores for a request, as `POST /api/backtests` does (venue fee when none is sent). */
+function storingServer(rows: Backtest[]) {
+  history(rows);
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    fees: { COINBASE: { venueId: "COINBASE", takerPct: 0.6, basis: "published", source: "coinbase", checked: "2026-12-01" } },
+  }));
+  server.routes.set("POST /api/backtests", (body) => {
+    const b = body as Record<string, unknown>;
+    const created = row({ id: `stored-${rows.length + 1}`, status: "queued", symbol: b.symbol as string,
+      timeframe: b.timeframe as never, startTime: b.startTime as string, endTime: b.endTime as string,
+      params: b.params as never, initialCapital: b.initialCapital as number,
+      commissionPct: (b.commissionPct as number | undefined) ?? 0.6, slippageTicks: b.slippageTicks as number });
+    rows.unshift(created);
+    history(rows);
+    return created;
+  });
+}
+const posts = () => server.calls.filter((c) => c.method === "POST" && c.path === "/api/backtests").length;
+
+test("a page load with an identical layout reuses its run; a changed setting queues a new one", async () => {
+  const rows: Backtest[] = [];
+  storingServer(rows);
+  const params = { ma1_len: 200, rr: 2 };
+  const at = (nonce: number, p = params) => (
+    <StrategyTester symbol={SOL} timeframe={"1d" as never} strategies={[strategy]} strategy={strategy}
+      onStrategyChange={() => {}} onOpenSettings={() => {}} properties={DEFAULT_PROPERTIES} params={p}
+      requestedRange={{ start: "2025-11-01", end: "2026-12-17", nonce, run: true }}
+      onTrades={() => {}} onOpenTrade={() => {}} />
+  );
+  const first = render(at(9001));
+  await settle();
+  assert.equal(posts(), 1, "the first load queues the layout's run");
+  first.unmount();
+
+  // Reload: the page applies the same layout again, with a new nonce.
+  rows[0] = { ...rows[0]!, status: "done", metrics: metrics as never };
+  const again = render(at(9002));
+  await settle();
+  assert.equal(posts(), 1, "an identical reload queued a duplicate run");
+  assert.equal(runLink()?.getAttribute("href"), "/research/stored-1");
+  assert.equal(screen.getByText("Total P&L") !== null, true);
+  again.unmount();
+
+  render(at(9003, { ...params, rr: 3 }));
+  await settle();
+  assert.equal(posts(), 2, "a changed parameter queues its own run");
+  assert.equal(runLink()?.getAttribute("href"), "/research/stored-2");
+});
+
+test("the Run button always queues, even when an identical run exists", async () => {
+  const rows: Backtest[] = [];
+  storingServer(rows);
+  render(ui(SOL, spies()));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
+  await settle();
+  rows[0] = { ...rows[0]!, status: "done" };
+  await advance(2600);
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
+  await settle();
+  assert.equal(posts(), 2);
 });
