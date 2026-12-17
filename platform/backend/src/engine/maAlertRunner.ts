@@ -131,6 +131,12 @@ interface CanonicalFeed {
   symbol: string;
   canonicalId: string;
   interval: Interval;
+  /**
+   * Feeds of one provider are read one at a time; providers are read side by
+   * side, so one slow or hung venue cannot starve another's feeds past their
+   * freshness window (AL-01 review F2). The stored `providerId`, else the venue.
+   */
+  group: string;
   /** Open time of the newest bar evaluated (or deliberately skipped as stale). */
   lastEvaluatedOpen: number | null;
   nextPollAt: number;
@@ -186,6 +192,40 @@ const DEFAULT_DEPENDENCIES: MaAlertRunnerDependencies = {
   }),
 };
 
+/**
+ * One anchor period with when it ran (OWNER17 AL-01 review F1). The runner
+ * keeps the last few per `symbol|anchor` and, for each evaluated bar, uses the
+ * newest one that had CLOSED by the time that bar OPENED — never the period
+ * that contains the bar, whose high, low and close include the bar itself.
+ * A replay frame's periods carry no times and are taken as given.
+ */
+export interface AnchorPeriod extends Period { openTime: number; closeTime: number }
+
+/** Whole anchor periods kept per `symbol|anchor`. */
+const ANCHOR_PERIODS_KEPT = 4;
+
+/**
+ * The anchor period whose levels apply to a bar that opened at `barOpen`:
+ * the newest one closed by then. On a 24/7 market (`continuous`) it must also
+ * be the period that ended exactly where the bar's own period began — an
+ * older one (a refresh that has not caught up) would be yesterday's
+ * yesterday, so the alert stays shut instead.
+ */
+export function anchorPeriodFor(periods: readonly AnchorPeriod[] | undefined, barOpen: number,
+  anchorMs: number, continuous: boolean): Period | undefined {
+  if (!periods) return undefined;
+  let chosen: AnchorPeriod | undefined;
+  for (const p of periods) if (p.closeTime < barOpen && (!chosen || p.openTime > chosen.openTime)) chosen = p;
+  if (!chosen) return undefined;
+  if (continuous && Number.isFinite(chosen.closeTime)
+      && chosen.closeTime + 1 !== Math.floor(barOpen / anchorMs) * anchorMs) return undefined;
+  return chosen;
+}
+
+const toAnchorPeriod = (c: Candle): AnchorPeriod => ({
+  open: c.open, high: c.high, low: c.low, close: c.close, openTime: c.openTime, closeTime: c.closeTime,
+});
+
 /** A deterministic local frame that enters the same evaluator as live bars. */
 export interface AlertReplayFrame {
   symbol: string;
@@ -233,7 +273,8 @@ export class MaAlertRunner {
   /** OWNER17 AL-01: feeds read through the shared market layer, by `feedKey`. */
   private canonicalFeeds = new Map<string, CanonicalFeed>();
   private canonicalTimer: ReturnType<typeof setInterval> | undefined;
-  private polling = false;
+  /** Provider groups with a poll in flight. */
+  private pollingGroups = new Set<string>();
   /**
    * The last COMPLETED period per `symbol|anchor`, for pivot alerts.
    *
@@ -242,7 +283,7 @@ export class MaAlertRunner {
    * no 5m feed carries. Refreshed on the same timer as the alert list, which is
    * far more often than a daily period can change.
    */
-  private anchorPeriods = new Map<string, Period>();
+  private anchorPeriods = new Map<string, AnchorPeriod[]>();
   private log: FastifyBaseLogger;
   private dependencies: MaAlertRunnerDependencies;
 
@@ -307,8 +348,10 @@ export class MaAlertRunner {
       // shared market layer at each bar close — never streamed from Binance.
       const canonicalId = canonicalAlertId(symbol);
       if (canonicalId) {
+        const providerId = alerts.find((a) => feedKey(a.symbol, a.timeframe) === key)?.providerId;
         this.canonicalFeeds.set(key, {
-          key, symbol, canonicalId, interval, lastEvaluatedOpen: null, nextPollAt: 0, failures: 0,
+          key, symbol, canonicalId, interval, group: providerId ?? canonicalId.split(":")[2]!,
+          lastEvaluatedOpen: null, nextPollAt: 0, failures: 0,
         });
         continue;
       }
@@ -340,17 +383,27 @@ export class MaAlertRunner {
    * Public so a test can drive it with an injected clock and market layer.
    */
   async pollCanonicalFeeds(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
-    try {
-      for (const feed of [...this.canonicalFeeds.values()]) {
-        if (this.dependencies.now() < feed.nextPollAt) continue;
-        if (!this.canonicalFeeds.has(feed.key)) continue;
-        await this.pollCanonicalFeed(feed);
-      }
-    } finally {
-      this.polling = false;
+    const groups = new Map<string, CanonicalFeed[]>();
+    for (const feed of this.canonicalFeeds.values()) {
+      if (this.dependencies.now() < feed.nextPollAt) continue;
+      const list = groups.get(feed.group) ?? [];
+      list.push(feed);
+      groups.set(feed.group, list);
     }
+    await Promise.all([...groups].map(async ([group, feeds]) => {
+      // A provider still answering an earlier round is left to finish it.
+      if (this.pollingGroups.has(group)) return;
+      this.pollingGroups.add(group);
+      try {
+        for (const feed of feeds) {
+          if (this.canonicalFeeds.get(feed.key) !== feed) continue;
+          if (this.dependencies.now() < feed.nextPollAt) continue;
+          await this.pollCanonicalFeed(feed);
+        }
+      } finally {
+        this.pollingGroups.delete(group);
+      }
+    }));
   }
 
   /**
@@ -366,6 +419,10 @@ export class MaAlertRunner {
    *   - Each bar is evaluated once by this process. Across a restart the
    *     planner's own bar memory and the delivery claim keep a bar from
    *     notifying twice.
+   *   - A skipped stale bar does not update the alert's side (`lastSide`), so
+   *     the first fresh bar after an outage can fire a cross that happened
+   *     during it — the price is beyond the level on fresh data, as after the
+   *     Binance websocket reconnects (review F8a).
    */
   private async pollCanonicalFeed(feed: CanonicalFeed): Promise<void> {
     if (this.processing.has(feed.key)) return;
@@ -385,6 +442,8 @@ export class MaAlertRunner {
         read = await this.dependencies.readAlertFeed(this.marketRegistry(), feed.canonicalId, feed.interval,
           { endMs: now, nowMs: now });
       } catch (err) {
+        // Removed or stopped while the read was in flight: leave no status behind (review F5).
+        if (this.canonicalFeeds.get(feed.key) !== feed) return;
         feed.failures += 1;
         feed.nextPollAt = now + Math.min(CANONICAL_MAX_BACKOFF_MS, pollEvery * 2 ** Math.min(feed.failures - 1, 6));
         status("unavailable", `${label} cannot be read from this server just now, so alerts on it are not being `
@@ -393,6 +452,7 @@ export class MaAlertRunner {
         this.log.warn({ key: feed.key, err: (err as Error).message }, "canonical alert feed unavailable");
         return;
       }
+      if (this.canonicalFeeds.get(feed.key) !== feed) return;
       feed.failures = 0;
       const { embargoMs, market } = read;
       // The reader serves closed bars only; a bar still forming is dropped here
@@ -426,6 +486,7 @@ export class MaAlertRunner {
         return;
       }
       await this.evaluate(feed.symbol, feed.interval, bars, newest, true, now);
+      if (this.canonicalFeeds.get(feed.key) !== feed) return;
       status("evaluating", `Evaluated the ${feed.interval} bar that closed at ${utcWhen(newest.closeTime + 1, now)}.`,
         null, newest.openTime);
       // The next bar can be served once it has closed, been published and settled.
@@ -466,23 +527,18 @@ export class MaAlertRunner {
       const anchor = rawAnchor;
       const canonicalId = canonicalAlertId(symbol);
       if (canonicalId) {
-        // OWNER17 AL-01: the last CLOSED anchor period from the shared market
-        // layer (it returns closed bars only, so the newest one is complete).
-        // On a 24/7 market it must be the period that has just ended; an
-        // older one would put yesterday's-yesterday's levels on today's chart.
+        // OWNER17 AL-01: the last few CLOSED anchor periods from the shared
+        // market layer (closed bars only), with their times. Which one applies
+        // is decided per evaluated bar (`anchorPeriodFor`), never here: by the
+        // time a bar is evaluated (after the venue's settle or Alpaca's
+        // 15-minute embargo) this refresh may already hold the period that
+        // contains it.
         try {
           const now = this.dependencies.now();
-          const { bars, market } = await this.dependencies.readAlertFeed(this.marketRegistry(), canonicalId, anchor,
-            { endMs: now, nowMs: now, bars: 3 });
-          const completed = bars.at(-1);
-          const ms = INTERVAL_MS[anchor];
-          if (!completed || (market.kind === "crypto" && completed.openTime !== Math.floor(now / ms) * ms - ms)) {
-            this.anchorPeriods.delete(key);
-            continue;
-          }
-          this.anchorPeriods.set(key, {
-            open: completed.open, high: completed.high, low: completed.low, close: completed.close,
-          });
+          const { bars } = await this.dependencies.readAlertFeed(this.marketRegistry(), canonicalId, anchor,
+            { endMs: now, nowMs: now, bars: ANCHOR_PERIODS_KEPT });
+          if (bars.length === 0) { this.anchorPeriods.delete(key); continue; }
+          this.anchorPeriods.set(key, bars.slice(-ANCHOR_PERIODS_KEPT).map(toAnchorPeriod));
         } catch (err) {
           this.anchorPeriods.delete(key);
           this.log.warn({ symbol, anchor, err: (err as Error).message }, "pivot anchor period unavailable");
@@ -493,15 +549,14 @@ export class MaAlertRunner {
         const endMs = Date.now();
         const startMs = endMs - INTERVAL_MS[anchor] * 5;
         await ensureCandles(symbol, anchor, startMs, endMs);
-        const rows = await candleRepo.getCandles(symbol, anchor, { limit: 3 });
-        // The last row is the period currently forming; the one before it is
-        // the most recent completed period.
-        const completed = rows.length >= 2 ? rows[rows.length - 2] : undefined;
-        if (!completed) continue;
-        this.anchorPeriods.set(key, {
-          open: completed.open, high: completed.high,
-          low: completed.low, close: completed.close,
-        });
+        const rows = await candleRepo.getCandles(symbol, anchor, { limit: ANCHOR_PERIODS_KEPT + 1 });
+        // The newest row is normally the period still forming. Kept with
+        // their times; `anchorPeriodFor` picks, per evaluated bar, the newest
+        // period closed when that bar opened (AL-01 review F1: taking "the
+        // row before the last" here could be the period containing the bar
+        // when the refresh ran just after a period boundary).
+        if (rows.length === 0) continue;
+        this.anchorPeriods.set(key, rows.map(toAnchorPeriod));
       } catch (err) {
         this.log.warn(
           { symbol, anchor, err: (err as Error).message },
@@ -576,7 +631,10 @@ export class MaAlertRunner {
    */
   async replay(frame: AlertReplayFrame): Promise<void> {
     for (const [anchor, period] of Object.entries(frame.anchorPeriods ?? {})) {
-      if (period) this.anchorPeriods.set(`${frame.symbol}|${anchor}`, period);
+      if (period) {
+        this.anchorPeriods.set(`${frame.symbol}|${anchor}`,
+          [{ ...period, openTime: Number.NEGATIVE_INFINITY, closeTime: Number.NEGATIVE_INFINITY }]);
+      }
     }
     await this.evaluate(
       frame.symbol, frame.interval, frame.bars, frame.sampleBar,
@@ -794,7 +852,13 @@ export class MaAlertRunner {
     const pivotFor = (
       type: PivotType, anchor: string, levelName: string
     ): { price: number; label: string } | undefined => {
-      const period = this.anchorPeriods.get(`${symbol}|${anchor}`);
+      if (!isInterval(anchor)) return undefined;
+      // A 24/7 market (any crypto spot, Binance included) has exactly one
+      // applicable period; a session market uses the last one that closed.
+      const canonical = canonicalAlertId(symbol);
+      const continuous = !canonical || canonical.split(":")[3] === "spot";
+      const period = anchorPeriodFor(this.anchorPeriods.get(`${symbol}|${anchor}`), sampleBar.openTime,
+        INTERVAL_MS[anchor], continuous);
       if (!period) return undefined;
       const levels = pivotLevels(period, type);
       if (levels.length === 0) return undefined;

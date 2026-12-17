@@ -448,13 +448,17 @@ export function alertMarketName(a: Pick<MaAlert, "symbol" | "canonicalInstrument
 
 /**
  * OWNER17 AL-01: the row badge for an alert read through the shared market
- * layer: whether its market is being evaluated, and why not. Null for Binance
- * Spot rows (the live stream has no per-row state) and for a paused alert.
+ * layer: whether its market is being evaluated, and why not. Null for a
+ * paused alert, and for Binance Spot rows unless the server says Binance
+ * refuses this host.
  */
 export function alertFeedBadge(a: Pick<MaAlert, "symbol" | "enabled" | "completedAt" | "feedStatus">,
   evaluatorOff: boolean): { label: string; tone: "ok" | "warn" | "down" | "muted"; message: string; title: string } | null {
-  if (!/^instrument:v1:/i.test(a.symbol) || !a.enabled || a.completedAt || evaluatorOff) return null;
+  if (!a.enabled || a.completedAt || evaluatorOff) return null;
   const status = a.feedStatus;
+  // A Binance Spot row carries a status only when the server knows Binance
+  // refuses it (review F6); otherwise the live stream has no per-row state.
+  if (!/^instrument:v1:/i.test(a.symbol) && !status) return null;
   if (!status) {
     return { label: "Waiting for first check", tone: "muted",
       message: "Checked when each bar closes; the first check has not run yet.",

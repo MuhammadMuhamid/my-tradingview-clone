@@ -11,7 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyBaseLogger } from "fastify";
-import { MaAlertRunner } from "../src/engine/maAlertRunner";
+import { MaAlertRunner, anchorPeriodFor } from "../src/engine/maAlertRunner";
 import { ProviderRegistry } from "../src/market/registry";
 import { alertFeedStatus, forgetAlertFeedStatuses, pollEveryMs, type ReadAlertFeed } from "../src/alerts/alertFeeds";
 import { INTERVAL_MS, type Candle, type Interval } from "../src/types/market";
@@ -70,19 +70,30 @@ const market = { kind: "crypto", venueLabel: "Coinbase", canonicalId: COINBASE }
 
 interface Read { canonicalId: string; interval: Interval; endMs: number; nowMs: number }
 
-function harness(rows: MaAlertRow[], answer: (read: Read) => Candle[] | Error) {
-  forgetAlertFeedStatuses();
-  let now = T + 10_000;
-  const pushes: PushMessage[] = [];
+interface HarnessOptions {
+  /** Shared across two runner instances to simulate a restart over the same database. */
+  claims?: Set<string>;
+  pushes?: PushMessage[];
+  now?: number;
+  embargoMs?: number;
+  market?: ResolvedSpotMarket;
+  keepStatuses?: boolean;
+}
+
+function harness(rows: MaAlertRow[], answer: (read: Read) => Candle[] | Error | Promise<Candle[]>,
+  options: HarnessOptions = {}) {
+  if (!options.keepStatuses) forgetAlertFeedStatuses();
+  let now = options.now ?? T + 10_000;
+  const pushes: PushMessage[] = options.pushes ?? [];
   const reads: Read[] = [];
   const subscribed: string[] = [];
-  const claims = new Set<string>();
-  const readAlertFeed: ReadAlertFeed = async (_registry, canonicalId, interval, options) => {
-    const read = { canonicalId, interval, endMs: options.endMs, nowMs: options.nowMs };
+  const claims = options.claims ?? new Set<string>();
+  const readAlertFeed: ReadAlertFeed = async (_registry, canonicalId, interval, opts) => {
+    const read = { canonicalId, interval, endMs: opts.endMs, nowMs: opts.nowMs };
     reads.push(read);
-    const result = answer(read);
+    const result = await answer(read);
     if (result instanceof Error) throw result;
-    return { bars: result, market, embargoMs: 0 };
+    return { bars: result, market: options.market ?? market, embargoMs: options.embargoMs ?? 0 };
   };
   const runner = new MaAlertRunner(log, {
     listAlerts: async (opts) => rows.filter((r) => (!opts.symbol || r.symbol === opts.symbol.toUpperCase())
@@ -242,4 +253,140 @@ test("a Binance Spot alert still takes the websocket path", async () => {
   await h.runner.pollCanonicalFeeds();
   assert.equal(h.reads.length, 0, "the shared-layer reader is not used for Binance Spot");
   h.runner.stop();
+});
+
+// ── review fixes (REVIEW-O17-AL01) ──────────────────────────────────────────
+
+/** Closed anchor bars by the reader's horizon, as `readSpotFeed` serves them. */
+const closedBy = (bars: Candle[], read: Read) => bars.filter((b) => b.closeTime + 1 <= Math.min(read.endMs, read.nowMs));
+function period(openTime: number, interval: Interval, high: number, low: number, close: number): Candle {
+  return { symbol: "X", interval, openTime, closeTime: openTime + INTERVAL_MS[interval] - 1,
+    open: close, high, low, close, volume: 1 };
+}
+/** A Traditional-P pivot alert: P = (H + L + C) / 3, touched when the bar's range spans it. */
+const pivotRow = (anchor: Interval, over: Partial<MaAlertRow> = {}) => row({
+  id: `pivot-${anchor}`, conditionKind: "pivot_level", pivotType: "Traditional", pivotLevelName: "P",
+  pivotAnchor: anchor, mode: "touch", targetPrice: null, priceDirection: null, lastSide: null, ...over,
+});
+
+test("F1 stock: a 1h bar is judged against the previous 4h bucket, never the one that contains it", async () => {
+  const AAPL = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
+  const H4 = INTERVAL_MS["4h"];
+  const T0 = Date.UTC(2026, 11, 16, 9, 0, 0);
+  // Previous bucket: P = 100. The bucket that contains the evaluated bar: P = 120.
+  const anchors = [period(T0 - H4, "4h", 101, 99, 100), period(T0, "4h", 110, 90, 100), period(T0 + H4, "4h", 130, 110, 120)];
+  const barClose = T0 + 2 * H4; // the evaluated 1h bar is the last hour of the third bucket (P = 120)
+  for (const [lastClose, fires] of [[120, false], [100, true]] as const) {
+    const h = harness([pivotRow("4h", { symbol: AAPL.toUpperCase(), canonicalInstrumentId: AAPL, providerId: "alpaca-us-equities" })],
+      (read) => read.interval === "4h" ? closedBy(anchors, read) : series(barClose, lastClose),
+      { now: barClose + 15 * 60_000 + 10_000, embargoMs: 900_000,
+        market: { kind: "equity", venueLabel: "Nasdaq", canonicalId: AAPL } as unknown as ResolvedSpotMarket });
+    await h.runner.syncFeeds();
+    await h.runner.pollCanonicalFeeds();
+    assert.equal(h.pushes.length, fires ? 1 : 0,
+      fires ? "the previous bucket's P (100) is touched" : "the containing bucket's P (120) must not be used");
+    h.runner.stop();
+  }
+});
+
+test("F1 crypto: the 23:00 bar is judged against the previous day, even when the refresh already holds its own day", async () => {
+  const D = INTERVAL_MS["1d"];
+  const day = Date.UTC(2026, 11, 16);
+  const anchors = [period(day - 2 * D, "1d", 101, 99, 100), period(day - D, "1d", 101, 99, 100), period(day, "1d", 130, 110, 120)];
+  const barClose = day + D; // 23:00–24:00 bar of `day`
+  for (const [lastClose, fires] of [[120, false], [100, true]] as const) {
+    const h = harness([pivotRow("1d")],
+      (read) => read.interval === "1d" ? closedBy(anchors, read) : series(barClose, lastClose),
+      { now: barClose + 10_000 });
+    await h.runner.syncFeeds(); // at 00:00:10 the refresh holds `day` itself
+    await h.runner.pollCanonicalFeeds();
+    assert.equal(h.pushes.length, fires ? 1 : 0);
+    h.runner.stop();
+  }
+});
+
+test("F1 crypto: when the refresh lags and holds only older days, a 24/7 pivot alert stays shut", async () => {
+  const D = INTERVAL_MS["1d"];
+  const day = Date.UTC(2026, 11, 16);
+  const anchors = [period(day - 3 * D, "1d", 101, 99, 100), period(day - 2 * D, "1d", 101, 99, 100)];
+  const barClose = day + D;
+  const h = harness([pivotRow("1d")], (read) => read.interval === "1d" ? anchors : series(barClose, 100),
+    { now: barClose + 10_000 });
+  await h.runner.syncFeeds();
+  await h.runner.pollCanonicalFeeds();
+  assert.equal(h.pushes.length, 0, "yesterday's yesterday is not today's pivot");
+  h.runner.stop();
+});
+
+test("F2: a hung provider does not hold back another provider's feeds", async () => {
+  const KRAKEN = "instrument:v1:KRAKEN:spot:XBT:USD:USD:spot";
+  let release: (bars: Candle[]) => void = () => {};
+  const hung = new Promise<Candle[]>((resolve) => { release = resolve; });
+  const h = harness([
+    row({ id: "k", symbol: KRAKEN.toUpperCase(), canonicalInstrumentId: KRAKEN, providerId: "kraken-spot" }),
+    row({ id: "c" }),
+  ], (read) => read.canonicalId === KRAKEN ? hung : series(T, 200));
+  await h.runner.syncFeeds();
+  const round = h.runner.pollCanonicalFeeds();
+  for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(h.pushes.length, 1, "Coinbase fired while Kraken was still answering");
+  // A later tick does not start a second Kraken read while the first is in flight.
+  h.at(h.now + pollEveryMs("1h"));
+  await h.runner.pollCanonicalFeeds();
+  assert.equal(h.reads.filter((r) => r.canonicalId === KRAKEN).length, 1);
+  release(series(T, 200));
+  await round;
+  assert.equal(h.pushes.length, 2);
+  h.runner.stop();
+});
+
+test("F3: a restart just after a bar closed does not notify twice", async () => {
+  const rows = [row()];
+  const claims = new Set<string>();
+  const pushes: PushMessage[] = [];
+  const first = harness(rows, () => series(T, 200), { claims, pushes, now: T + 10_000 });
+  await first.runner.syncFeeds();
+  await first.runner.pollCanonicalFeeds();
+  assert.equal(pushes.length, 1);
+  first.runner.stop();
+  // A new process over the same rows and delivery claims, 20 s later: the bar is still fresh.
+  const second = harness(rows, () => series(T, 200), { claims, pushes, now: T + 30_000 });
+  await second.runner.syncFeeds();
+  await second.runner.pollCanonicalFeeds();
+  assert.equal(second.reads.length >= 1, true, "the restarted runner did read the bar");
+  assert.equal(pushes.length, 1, "no second notification for the same bar");
+  second.runner.stop();
+});
+
+test("F5: a feed stopped while its read is in flight leaves no status behind", async () => {
+  let release: (bars: Candle[]) => void = () => {};
+  const pending = new Promise<Candle[]>((resolve) => { release = resolve; });
+  const h = harness([row()], () => pending);
+  await h.runner.syncFeeds();
+  const round = h.runner.pollCanonicalFeeds();
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  h.runner.stop();
+  release(series(T, 200));
+  await round;
+  assert.equal(alertFeedStatus(SYMBOL, "1h"), null);
+  assert.equal(h.pushes.length, 0);
+});
+
+test("F1 rule, Binance path too: the newest period closed when the bar opened; a forming row is never it", () => {
+  const D = INTERVAL_MS["1d"];
+  const day = Date.UTC(2026, 11, 16);
+  const p = (openTime: number, close: number) => ({ open: close, high: close, low: close, close, openTime, closeTime: openTime + D - 1 });
+  // Binance's candle store just after midnight: day-1, day (just closed), day+1 (forming).
+  const rows = [p(day - D, 1), p(day, 2), p(day + D, 3)];
+  // The 23:00 bar of `day`, evaluated a second after midnight: day-1, not `day` ("the row before the last").
+  assert.equal(anchorPeriodFor(rows, day + D - 3_600_000, D, true)?.close, 1);
+  // The 00:00 bar of day+1: `day`.
+  assert.equal(anchorPeriodFor(rows, day + D, D, true)?.close, 2);
+  // A session market takes the last one that closed, however long ago (Friday's for Monday).
+  assert.equal(anchorPeriodFor([p(day - 3 * D, 7)], day + 9 * 3_600_000, D, false)?.close, 7);
+  assert.equal(anchorPeriodFor([p(day - 3 * D, 7)], day + 9 * 3_600_000, D, true), undefined);
+  // A replay period without times is taken as given.
+  const given = [{ open: 1, high: 1, low: 1, close: 5, openTime: -Infinity, closeTime: -Infinity }];
+  assert.equal(anchorPeriodFor(given, day, D, true)?.close, 5);
+  assert.equal(anchorPeriodFor(undefined, day, D, true), undefined);
 });

@@ -50,9 +50,10 @@ import type { SessionModel } from "../market/model";
  * `broker.ts`'s `EntryUnit`, restated rather than imported (OWNER17 AL-01):
  * the notification alert runner reads markets through this module, and
  * `tests/alertIsolation.test.ts` refuses any import path — type-only included —
- * from the runner to the broker. The two unions are the same three words; a
- * change to the broker's that this one does not follow fails `tsc` where
- * `entryUnitOf`'s result is handed to the broker.
+ * from the runner to the broker. The two unions are the same three words and
+ * must be kept in step by hand: if the broker's union NARROWS, `tsc` fails
+ * where `entryUnitOf`'s result is handed to the broker; if it WIDENS, nothing
+ * fails, and this one simply never produces the new word.
  */
 type EntryUnit = "share" | "ounce" | "unit";
 

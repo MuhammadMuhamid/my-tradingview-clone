@@ -41,6 +41,7 @@ import {
   admitCanonicalAlert, canonicalAlertId, classifyAlertMarket, type AlertPriceBasis,
 } from "../../alerts/alertMarket";
 import { alertFeedStatus } from "../../alerts/alertFeeds";
+import { knownMarketDataReach, type MarketDataReach } from "../../data/marketDataReach";
 import type { AlertCondition } from "../../alerts/alertConditions";
 import type { AlertFrequency } from "../../alerts/alertFrequency";
 import { userIdOf } from "../../security/requestUser";
@@ -317,7 +318,8 @@ export async function planAlertPatch(
     if (row.conditionKind === "candlestick_pattern" && (
       merged !== null ||
       (patch.timeframe !== undefined && patch.timeframe !== row.timeframe) ||
-      b.enabled === true
+      // Whatever re-arms the row (`Boolean(b.enabled)` above), not only a literal true.
+      patch.enabled === true
     )) {
       const patternId = (columns?.patternId ?? row.patternId) as string | null;
       if (!patternId) {
@@ -341,7 +343,7 @@ export async function planAlertPatch(
     const afterSymbol = patch.symbol ?? row.symbol;
     const canonicalId = canonicalAlertId(afterSymbol);
     if (canonicalId && (patch.symbol !== undefined || patch.timeframe !== undefined || patch.frequency !== undefined
-        || merged !== null || b.enabled === true)) {
+        || merged !== null || patch.enabled === true)) {
       const admit = deps.admitCanonical ?? canonicalAdmitter(providerRegistry);
       const conditionColumns = columns ?? (row as unknown as Record<string, unknown>);
       const admission = await admit(canonicalId, {
@@ -618,9 +620,25 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
  * the runner has looked, and for Binance rows). Additive: every existing
  * field is unchanged.
  */
-function withFeedStatus(row: MaAlertRow): MaAlertRow & { feedStatus: ReturnType<typeof alertFeedStatus> } {
-  return { ...row, feedStatus: canonicalAlertId(row.symbol) ? alertFeedStatus(row.symbol, row.timeframe) : null };
+function withFeedStatus(row: MaAlertRow, binance: MarketDataReach | null): MaAlertRow & {
+  feedStatus: ReturnType<typeof alertFeedStatus>;
+} {
+  if (canonicalAlertId(row.symbol)) return { ...row, feedStatus: alertFeedStatus(row.symbol, row.timeframe) };
+  // Review F6: a Binance Spot alert on a host Binance refuses can never fire.
+  // Say so on the row; never move it to another venue.
+  if (binance?.state === "refused_here") {
+    return { ...row, feedStatus: {
+      state: "unavailable", message: BINANCE_REFUSED_ALERT, detail: binance.detail,
+      checkedAt: binance.checkedAt, lastBarTime: null,
+    } };
+  }
+  return { ...row, feedStatus: null };
 }
+
+/** The row sentence for a Binance Spot alert on a server Binance refuses. */
+export const BINANCE_REFUSED_ALERT = "Binance refuses market data from this server's location, so this Binance Spot "
+  + "alert is not evaluated and will not fire here. Arm it on a market this server can read (search the chart's "
+  + "markets for another venue's listing).";
 
 async function registerMaAlertRoutes(app: FastifyInstance, deps: MaAlertRouteDeps): Promise<void> {
   /**
@@ -664,7 +682,8 @@ async function registerMaAlertRoutes(app: FastifyInstance, deps: MaAlertRouteDep
       timeframe: q.timeframe && isInterval(q.timeframe) ? q.timeframe : undefined,
       activeOnly: q.enabled === "true",
     });
-    return rows.map(withFeedStatus);
+    const binance = rows.some((row) => !canonicalAlertId(row.symbol)) ? knownMarketDataReach() : null;
+    return rows.map((row) => withFeedStatus(row, binance));
   });
 
   app.get("/api/ma-alerts/events", async (req) => {

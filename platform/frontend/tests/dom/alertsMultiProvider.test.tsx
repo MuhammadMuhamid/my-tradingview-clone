@@ -157,3 +157,18 @@ test("badge and name rules", () => {
   assert.equal(paused?.tone, "warn");
   assert.equal(alertFeedBadge({ symbol: "BTCUSDT", enabled: true, completedAt: null, feedStatus: null }, false), null);
 });
+
+test("review F6: a Binance Spot row on a host Binance refuses says it will not fire", async () => {
+  const message = "Binance refuses market data from this server's location, so this Binance Spot alert is not evaluated and will not fire here.";
+  alertsServer([row("b", { symbol: "BTCUSDT", canonicalInstrumentId: "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot",
+    providerId: "binance-spot", feedStatus: { state: "unavailable", message,
+      detail: "api.binance.com answered HTTP 451 (restricted location).", checkedAt: "", lastBarTime: null } })]);
+  server.routes.set("GET /api/optimizer/runs/markets", () => markets("refused_here"));
+  render(<AlertsPage />);
+  await settle(8);
+  assert.equal(document.querySelector("[data-alert-feed-state]")?.getAttribute("data-alert-feed-state"), "unavailable");
+  const text = document.body.textContent ?? "";
+  assert.match(text, /Market unavailable/);
+  assert.match(text, /will not fire here/);
+  assert.doesNotMatch(text, /HTTP 451/, "the provider's answer is the tooltip only");
+});

@@ -149,6 +149,15 @@ test("alert routes admit, store and refuse non-Binance markets by their exact id
   assert.equal(moved.json().canonicalInstrumentId, KRAKEN);
   assert.equal(moved.json().providerId, "kraken-spot");
 
+  // Review F4: any re-enable re-admits, however `enabled` is spelled.
+  const beforeRearm = asked.length;
+  const paused = await patch(kr.json().id, { enabled: false });
+  assert.equal(paused.statusCode, 200, paused.body);
+  assert.equal(asked.length, beforeRearm, "pausing asks nothing");
+  const rearmed = await patch(kr.json().id, { enabled: 1 });
+  assert.equal(rearmed.statusCode, 200, rearmed.body);
+  assert.equal(asked.length, beforeRearm + 1, "a truthy re-enable is re-admitted");
+
   // Ownership is unchanged: bob sees none of alice's alerts and cannot edit them.
   const bobList = await app.inject({ method: "GET", url: "/api/ma-alerts", headers: { "x-as": "bob" } });
   assert.deepEqual(bobList.json(), []);
@@ -159,4 +168,25 @@ test("alert routes admit, store and refuse non-Binance markets by their exact id
   assert.equal(bobs.statusCode, 201, bobs.body);
   assert.notEqual(bobs.json().id, kr.json().id);
   assert.equal(bobs.json().userId, bob.id);
+
+  // Review F6: on a host Binance refuses, a Binance Spot row says it will not fire — and stays Binance.
+  const { setKnownMarketDataReach } = await import("../src/data/marketDataReach");
+  const { BINANCE_REFUSED_ALERT } = await import("../src/api/routes/maAlerts");
+  t.after(() => setKnownMarketDataReach(null));
+  setKnownMarketDataReach({ provider: "binance-spot", label: "Binance Spot", host: "api.binance.com",
+    state: "refused_here", sentence: "x", detail: "api.binance.com answered HTTP 451 (restricted location).",
+    checkedAt: "2026-12-17T19:00:00.000Z" });
+  const refusedList = (await app.inject({ method: "GET", url: "/api/ma-alerts", headers: { "x-as": "alice" } }))
+    .json() as Array<{ id: string; symbol: string; providerId: string; feedStatus: { state: string; message: string; detail: string } | null }>;
+  const binanceRow = refusedList.find((r) => r.id === binance.json().id)!;
+  assert.equal(binanceRow.symbol, "BTCUSDT");
+  assert.equal(binanceRow.providerId, "binance-spot", "never moved to another venue");
+  assert.equal(binanceRow.feedStatus?.state, "unavailable");
+  assert.equal(binanceRow.feedStatus?.message, BINANCE_REFUSED_ALERT);
+  assert.match(binanceRow.feedStatus!.detail, /451/);
+  assert.equal(refusedList.find((r) => r.id === kr.json().id)?.feedStatus, null, "a canonical row keeps the runner's own status");
+  setKnownMarketDataReach(null);
+  const quiet = (await app.inject({ method: "GET", url: "/api/ma-alerts", headers: { "x-as": "alice" } })).json() as
+    Array<{ id: string; feedStatus: unknown }>;
+  assert.equal(quiet.find((r) => r.id === binance.json().id)?.feedStatus, null, "nothing said while the state is unknown");
 });
