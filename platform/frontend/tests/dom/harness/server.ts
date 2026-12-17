@@ -29,7 +29,7 @@
  */
 
 import {
-  foldBars, parseResolution, sourceBarsNeeded, type FoldableBar,
+  foldBars, parseResolution, sourceBarsNeeded, UTC_CALENDAR, type FoldableBar,
 } from "@/lib/resolution";
 import type { ServerLayout, ServerWatchlist } from "@/lib/api";
 import type { SymbolInfo } from "@/lib/types";
@@ -376,6 +376,7 @@ export class FixtureServer {
     if (source.length > sourceLimit) source = source.slice(-sourceLimit);
 
     let bars: CompactBar[];
+    let calendarCloses: number[] | null = null;
     if (plan.factor === 1) {
       bars = source;
     } else {
@@ -384,18 +385,25 @@ export class FixtureServer {
         close: c, volume: v,
         closeTime: t + (plan.ms / plan.factor) - 1,
       }));
-      const folded = foldBars(asBars, plan);
+      // A calendar id (`1W`, `1M`) folds by the UTC calendar, as the backend
+      // does for a 24/7 market; its period closes travel as `closeTimes`.
+      const folded = foldBars(asBars, plan, plan.calendar ? { calendar: UTC_CALENDAR } : {});
       // The oldest bucket is dropped when the read began inside it, exactly as
       // `readResolvedCandles` does — a bar built from a fraction of its span
       // must not be drawn at full width beside whole ones.
       if (folded.length > 0 && asBars.length > 0
         && asBars[0]!.openTime !== folded[0]!.openTime) folded.shift();
+      if (plan.calendar) calendarCloses = folded.map((b) => b.closeTime);
       bars = folded.map((b): CompactBar => [b.openTime, b.open, b.high, b.low, b.close, b.volume]);
     }
-    if (Number.isFinite(limit) && bars.length > limit) bars = bars.slice(-limit);
+    if (Number.isFinite(limit) && bars.length > limit) {
+      bars = bars.slice(-limit);
+      if (calendarCloses) calendarCloses = calendarCloses.slice(-limit);
+    }
     if (url.searchParams.get("format") === "compact") {
       return json(200, {
         format: "compact-v1", symbol, interval, stepMs, count: bars.length, bars,
+        ...(calendarCloses ? { closeTimes: calendarCloses } : {}),
       });
     }
     return json(200, bars.map(([openTime, open, high, low, close, volume]) => ({

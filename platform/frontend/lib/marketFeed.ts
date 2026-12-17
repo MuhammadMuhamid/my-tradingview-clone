@@ -196,6 +196,13 @@ export class MarketFeedRegistry {
   subscribe(symbol: string, interval: Resolution, listener: FeedListener): () => void {
     const plan = parseResolution(interval);
     if (plan === null) throw new Error(`not a resolution: ${String(interval)}`);
+    /*
+     * A calendar bar (`1W`, `1M`…) has no kline stream and cannot be owned from
+     * a mid-period subscription: its open and its volume began days ago. The
+     * chart refreshes it from the server's calendar fold instead
+     * (`useCandleHistory`), and a price-only consumer listens to `1d`.
+     */
+    if (plan.calendar) throw new Error(`${plan.id} is a calendar resolution with no live kline stream`);
     const key = feedKey(symbol, interval);
     /*
      * The SOCKET is keyed by the source, the fold by the resolution.

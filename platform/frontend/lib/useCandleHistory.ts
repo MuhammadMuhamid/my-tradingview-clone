@@ -25,7 +25,7 @@ import { marketFeed } from "./marketFeed";
 import { datasetKey } from "./liveDataset";
 import { CancellableRequest, isAbortError, LatestRequest } from "./requestGuard";
 import type { Candle } from "./types";
-import { resolutionMs, type Resolution } from "./resolution";
+import { isCalendarResolution, resolutionMs, type Resolution } from "./resolution";
 import { describeFailure, type FailureCopy } from "./errorCopy";
 import { canonicalDisplayParts, isCanonicalInstrumentId, isSessionMarketId, isTraditionalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
@@ -219,6 +219,8 @@ export const RELAY_STREAM_INTERVALS: readonly Resolution[] = ["1m", "3m", "5m", 
 
 /** Avoid asking for a stream the provider contract says cannot exist. */
 export function canonicalCandleStreamSupported(symbol: string, interval: Resolution): boolean {
+  // A calendar bar (`1W`, `1M`…) has no provider stream: see the calendar poll.
+  if (isCalendarResolution(interval)) return false;
   const parts = canonicalDisplayParts(symbol);
   // Keyed providers (Alpaca stocks/ETFs, OANDA FX) stream through this app's server.
   if (parts && (["stock", "etf", "fx_pair"].includes(parts.type) || (parts.type === "commodity" && parts.venue === "OANDA"))) {
@@ -467,7 +469,8 @@ export function useCandleHistory(
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
   useEffect(() => {
-    if (!live || typeof window === "undefined" || isCanonicalInstrumentId(symbol)) return;
+    if (!live || typeof window === "undefined" || isCanonicalInstrumentId(symbol) ||
+      isCalendarResolution(interval)) return;
     let seenFirst = false;
     let wasLive = false;
     return marketFeed.subscribe(symbol, interval, {
@@ -564,6 +567,37 @@ export function useCandleHistory(
     const timer = window.setInterval(() => { void refresh(); }, 15_000);
     return () => { stopped = true; controller.abort(); release?.(); window.clearInterval(timer); };
   }, [live, symbol, interval, canonicalStreamReady, mergeLiveBars]);
+
+  /*
+   * Calendar bars (`1W`, `1M`, `3M`, `12M`; owner decision 2026-12-17) have no
+   * kline or relay stream, and a mid-period subscription could not know the
+   * period's open or volume. The forming period is re-read instead from the
+   * server's calendar fold of the daily bars, on the same 15 s timer as the
+   * canonical fallback above — for every market, Binance pairs included.
+   */
+  const calendarChart = isCalendarResolution(interval);
+  useEffect(() => {
+    if (!live || !calendarChart || !canonicalStreamReady || typeof window === "undefined") return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      const now = Date.now();
+      try {
+        const tail = await api.candlesRange(symbol, interval,
+          now - resolutionMs(interval) * 2, now, 3, controller.signal);
+        if (controller.signal.aborted || tail.length === 0) return;
+        mergeLiveBars(tail.length > 1 ? tail[tail.length - 2]! : null, tail[tail.length - 1]!);
+      } catch (cause) {
+        if (!isAbortError(cause)) {
+          setStreamWarning({
+            message: "The latest bars could not be refreshed.",
+            detail: (cause as Error).message,
+          });
+        }
+      }
+    };
+    const timer = window.setInterval(() => { void refresh(); }, 15_000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [live, calendarChart, symbol, interval, canonicalStreamReady, mergeLiveBars]);
 
   return useMemo(
     () => ({

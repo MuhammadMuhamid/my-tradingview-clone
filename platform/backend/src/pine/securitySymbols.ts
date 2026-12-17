@@ -177,6 +177,12 @@ function feedInterval(request: SecuritySymbolRequest, chartInterval: string): In
     if (tf !== null && isInterval(chartInterval) && INTERVAL_MS[tf] < INTERVAL_MS[chartInterval]) return null;
     if (tf !== null && isInterval(chartInterval) && INTERVAL_MS[tf] === INTERVAL_MS[chartInterval]) tf = chartInterval;
   }
+  if (tf === null && PINE_CALENDAR_TF.test(raw)) {
+    // Review F5: "1M" is one MONTH in Pine, never one minute.
+    throw new SecuritySymbolError(`request.security(${request.symbol}, '${raw}') asks for ${raw.endsWith("W")
+      ? "weekly" : "monthly"} bars of another symbol; other symbols are read only on standard timeframes `
+      + "(1m, 5m, 15m, 30m, 1h, 4h, 1d…), not on weeks or months.", request.line ?? 1);
+  }
   if (tf === null) {
     throw new SecuritySymbolError(`request.security(${request.symbol}, '${raw}') asks for ${raw === "" || own
       ? `the chart's ${chartInterval}` : `'${raw}'`} bars of another symbol, and other symbols are read only on `
@@ -184,6 +190,9 @@ function feedInterval(request: SecuritySymbolRequest, chartInterval: string): In
   }
   return tf;
 }
+
+/** Pine's weekly / monthly timeframe strings: "W", "2W", "M", "1M", "3M", "12M". */
+const PINE_CALENDAR_TF = /^\d*[WM]$/;
 
 /** Pine timeframe strings ("60", "240", "D", "1D", "4h") to a platform interval, or null. */
 function timeframeInterval(raw: string): Interval | null {
@@ -196,6 +205,9 @@ function timeframeInterval(raw: string): Interval | null {
     return byMinutes[Number(t)] ?? null;
   }
   if (/^1?D$/i.test(t)) return "1d";
+  // Pine's "M" is a month and "W" a week (case-sensitive): never lower-cased
+  // into "1m" minutes. Calendar periods are not read for other symbols.
+  if (PINE_CALENDAR_TF.test(t)) return null;
   return isInterval(t) ? t : isInterval(t.toLowerCase()) ? (t.toLowerCase() as Interval) : null;
 }
 

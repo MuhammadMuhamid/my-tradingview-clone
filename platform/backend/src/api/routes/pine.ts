@@ -24,7 +24,7 @@ import {
   DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
 } from "./backtests";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
-import { parseResolution, type ResolutionPlan } from "../../data/resolution";
+import { calendarRefusal, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { ensureResolvedCoverage, readResolvedCandles, sourceInterval } from "../../data/resolvedCandles";
 import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
 import { completedAtOrBefore } from "../../pine/horizon";
@@ -360,6 +360,10 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       return { ok: false, errors: compiled.errors, meta: compiled.meta };
     }
     if (compiled.meta.kind === "strategy") {
+      // Review F5: a strategy on calendar bars is refused here as on every
+      // other market — its fills would sit on bars no backtest can reproduce.
+      const calendar = calendarRefusal(plan.id, "strategy tests");
+      if (calendar) return reply.code(422).send({ code: "pine_strategy_timeframe", error: calendar });
       const problem = runSettingsProblem({ ...body, startTime: startMs, endTime: endMs }, Date.now())
         ?? paramsProblem({
           ...(body.qtyCash === undefined ? {} : { qty_cash: body.qtyCash }),

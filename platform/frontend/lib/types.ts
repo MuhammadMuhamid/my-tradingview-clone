@@ -101,6 +101,12 @@ export interface Candle {
   close: number;
   volume: number;
   closeTime: number;
+  /**
+   * Calendar bars only (review F1): how many daily bars this bar was built
+   * from and how many trading days its period has, when fewer were found.
+   */
+  sourceBarCount?: number;
+  expectedSourceBarCount?: number;
 }
 
 export interface Strategy {

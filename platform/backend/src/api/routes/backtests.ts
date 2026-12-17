@@ -3,6 +3,7 @@ import * as backtests from "../../repositories/backtests";
 import { pool, query } from "../../db/pool";
 import * as strategies from "../../repositories/strategies";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
+import { calendarRefusal } from "../../data/resolution";
 import type { StrategyParams } from "../../types/strategy";
 import type { BacktestRequest } from "../../types/backtest";
 import * as deploymentRepo from "../../repositories/deployments";
@@ -190,7 +191,7 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
 
     if (!symbol) return reply.code(400).send({ error: "symbol is required" });
     if (!timeframe || !isInterval(timeframe)) {
-      return reply.code(400).send({ error: `invalid timeframe: ${timeframe}` });
+      return reply.code(400).send({ error: calendarRefusal(timeframe, "backtests") ?? `invalid timeframe: ${timeframe}` });
     }
 
     // The holdout fraction and the dates were checked above, with the costs.

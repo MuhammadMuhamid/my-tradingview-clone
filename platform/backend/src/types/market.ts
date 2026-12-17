@@ -14,9 +14,16 @@ import type { AssetClass } from "./instrument";
  * klines, `1s` back to 2017. They were absent because the list was written once
  * and never revisited, not because the data was unavailable.
  *
- * `3d`, `1w` and `1M` remain absent deliberately. Their length or their anchor
- * is a calendar fact rather than arithmetic, and this table's whole contract is
- * that `INTERVAL_MS` is exact.
+ * `3d`, `1w` and `1M` remain absent deliberately: this table's whole contract
+ * is that `INTERVAL_MS` is exact, and the backtest engine, Optimize, the alert
+ * runner and the stored-candle consumers depend on it.
+ *
+ * Owner decision 2026-12-17 (supersedes "the day is the ceiling"): the CHART
+ * offers calendar resolutions — `1W` `2W` `1M` `2M` `3M` `4M` `6M` `12M` —
+ * folded from real `1d` bars by the market's own calendar in
+ * `data/resolution.ts` (`calendarPeriod`, `foldBars`). They are a chart /
+ * display family, NOT members of `Interval`: a consumer that runs on stored
+ * intervals refuses them in words rather than treating a week as 7 x 1d.
  */
 export const INTERVALS = [
   "1s", "1m", "3m", "5m", "15m", "30m",

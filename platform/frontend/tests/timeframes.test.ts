@@ -67,7 +67,8 @@ test("every interval the store holds is still reachable", () => {
 
 test("the groups are ordered coarse-within-unit and unit-ascending", () => {
   const order = RESOLUTION_CATALOGUE.map((g) => g.label);
-  assert.deepEqual(order, ["Seconds", "Minutes", "Hours", "Days"]);
+  // Weeks and Months: owner decision 2026-12-17 (calendar resolutions).
+  assert.deepEqual(order, ["Seconds", "Minutes", "Hours", "Days", "Weeks", "Months"]);
   for (const group of RESOLUTION_CATALOGUE) {
     const durations = group.items.map((i) => parseResolution(i)!.ms);
     assert.deepEqual([...durations].sort((a, b) => a - b), durations,
@@ -145,7 +146,7 @@ test("a custom entry is accepted, or refused with a reason a person can act on",
   assert.match((parseCustomEntry("0", "m") as { error: string }).error, /greater than zero/);
   assert.match((parseCustomEntry("60", "m") as { error: string }).error, /That is 1h/);
   assert.match((parseCustomEntry("60", "s") as { error: string }).error, /That is 1m/);
-  assert.match((parseCustomEntry("9999", "h") as { error: string }).error, /longest resolution/);
+  assert.match((parseCustomEntry("9999", "h") as { error: string }).error, /past one day, use weeks or months/);
 });
 
 test("custom entries are newest-first, capped, and never duplicate the catalogue", () => {

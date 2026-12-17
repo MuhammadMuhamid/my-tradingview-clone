@@ -38,11 +38,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { fmtPrice } from "@/lib/format";
 import { LegendTimeframe, type ResolutionPreferences } from "@/components/tv/TimeframePicker";
-import type { Resolution } from "@/lib/resolution";
+import { marketDateOf, type Resolution } from "@/lib/resolution";
 import type { PaneCompare } from "@/lib/workspace";
 import {
   displayDescription, displayName, displaySymbol, displayTicker, displayVenue,
-  legacyBinanceSpotTicker,
+  legacyBinanceSpotTicker, marketCalendarFor,
 } from "@/lib/instrument";
 import {
   FLAG_COLOURS, FLAGS_CHANGED_EVENT, flagHex, readFlags, setFlag, type FlagColour,
@@ -66,6 +66,12 @@ export interface PaneLegendProps {
   loading: boolean;
   /** How many bars this pane holds — a readout, not a trading fact. */
   bars: number;
+  /**
+   * CH-02: the oldest bar held, so the history the data actually covers is
+   * stated apart from the timeframe (a weekly chart of five years of daily
+   * bars says "from 2020-07-27", not just "1W").
+   */
+  historyFrom?: number | null;
   compare: PaneCompare | null;
   /**
    * Below this the legend drops the price and shows only the identity: a pane
@@ -233,7 +239,10 @@ export function PaneLegend(props: PaneLegendProps) {
         <button
           {...{ className: `${HIT} tvc-control -mx-1 flex h-6 shrink-0 items-center rounded-md px-1 !text-[16px] leading-6 text-ink` }}
           onClick={() => props.onOpenSymbolSearch(paneId)}
-          title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded`}
+          title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded${
+            props.historyFrom != null && Number.isFinite(props.historyFrom)
+              ? `, loaded window starts ${marketDateOf(props.historyFrom, marketCalendarFor(symbol))
+              } (the oldest bar on this chart, not the provider's full history)` : ""}`}
           aria-label={`Change symbol for the ${symbolLabel} pane`}
         >
           {titleLabel}
@@ -267,6 +276,7 @@ export function PaneLegend(props: PaneLegendProps) {
             [&>button]:!px-0 [&>button]:text-ink [&>button>svg]:hidden`}
           scope={paneId}
           interval={interval}
+          symbol={props.symbol}
           onInterval={pickInterval}
           preferences={props.resolutions}
         />

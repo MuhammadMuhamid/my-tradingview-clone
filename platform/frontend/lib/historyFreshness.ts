@@ -41,16 +41,46 @@
  * what makes the exact-boundary case quiet rather than noisy.
  */
 import type { Candle } from "./types";
-import { resolutionMs, type Resolution } from "./resolution";
+import {
+  calendarPeriod, calendarPeriodIndex, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
+} from "./resolution";
 
-/** The open time of the slot that is forming at `now`. */
+/**
+ * Whole slots from `earlier` to `later`. A calendar resolution counts periods
+ * (F4): a 3-month quarter is 90–92 days, and dividing by the nominal 31-day
+ * step miscounted M/Q/Y. Calendar bars are stamped at their first date's
+ * midnight in the market's zone (New York or UTC), which is that same date
+ * on the UTC calendar used here.
+ */
+function slotsBetween(earlier: number, later: number, interval: Resolution): number {
+  const plan = parseResolution(interval);
+  if (plan?.calendar) {
+    return calendarPeriodIndex(later, plan, UTC_CALENDAR) - calendarPeriodIndex(earlier, plan, UTC_CALENDAR);
+  }
+  return (later - earlier) / resolutionMs(interval);
+}
+
+/**
+ * The open time of the slot that is forming at `now`.
+ *
+ * A calendar resolution (`1W`, `1M`…) is a calendar period, not a grid slot;
+ * measured on UTC days, which lie within hours of every market's own period
+ * open (New York dates, OANDA's 17:00 New York day), so the whole-period
+ * count `barsBehind` takes is unaffected.
+ */
 export function formingOpenTime(now: number, interval: Resolution): number {
+  const plan = parseResolution(interval);
+  if (plan?.calendar) return calendarPeriod(now, plan, UTC_CALENDAR).openTime;
   const step = resolutionMs(interval);
   return Math.floor(now / step) * step;
 }
 
 /** The open time of the newest slot that has fully closed at `now`. */
 export function lastClosedOpenTime(now: number, interval: Resolution): number {
+  const plan = parseResolution(interval);
+  if (plan?.calendar) {
+    return calendarPeriod(formingOpenTime(now, interval) - 1, plan, UTC_CALENDAR).openTime;
+  }
   return formingOpenTime(now, interval) - resolutionMs(interval);
 }
 
@@ -65,7 +95,7 @@ export function barsBehind(
   lastOpenTime: number | null, interval: Resolution, now: number
 ): number {
   if (lastOpenTime === null || !Number.isFinite(lastOpenTime)) return Number.POSITIVE_INFINITY;
-  const behind = (lastClosedOpenTime(now, interval) - lastOpenTime) / resolutionMs(interval);
+  const behind = slotsBetween(lastOpenTime, lastClosedOpenTime(now, interval), interval);
   return behind <= 0 ? 0 : Math.floor(behind);
 }
 
@@ -111,7 +141,7 @@ export function tailGapBars(candles: readonly Candle[], interval: Resolution): n
   if (candles.length < 2) return 0;
   const last = candles[candles.length - 1]!.openTime;
   const previous = candles[candles.length - 2]!.openTime;
-  const missing = (last - previous) / resolutionMs(interval) - 1;
+  const missing = slotsBetween(previous, last, interval) - 1;
   return Number.isFinite(missing) && missing > 0 ? Math.floor(missing) : 0;
 }
 

@@ -1087,6 +1087,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
         <div {...ctl("timeframe")} className="flex shrink-0 items-center">
           <TimeframePicker
             interval={interval}
+            symbol={symbol}
             onInterval={props.onInterval}
             preferences={props.resolutions}
           />

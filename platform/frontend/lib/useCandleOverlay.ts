@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api as scannerApi } from "@/lib/scanner/api";
 import type { Candle } from "@/lib/types";
-import type { Resolution } from "@/lib/resolution";
+import { calendarRefusal, type Resolution } from "@/lib/resolution";
 import {
   CANDLE_OVERLAY_KEY, type PatternAnalysis, type PatternCatalog, type PatternDirection,
 } from "@/lib/candleOverlay";
@@ -137,6 +137,12 @@ export function usePatternAnalysis(input: {
   useEffect(() => {
     if (!input.enabled || key === "empty") {
       setState({ analysis: null, loading: false, error: null });
+      return;
+    }
+    // Review F6: calendar bars are refused in words, before any request.
+    const calendar = calendarRefusal(input.timeframe, "candlestick pattern analysis");
+    if (calendar) {
+      setState({ analysis: null, loading: false, error: calendar });
       return;
     }
     const controller = new AbortController();

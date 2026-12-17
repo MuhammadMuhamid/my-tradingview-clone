@@ -514,8 +514,13 @@ export interface CompactCandles {
   interval: Resolution;
   stepMs: number;
   count: number;
-  completeness?: { complete: boolean; missingBars: number; truncated: boolean; limitation?: string; note?: string };
+  completeness?: { complete: boolean; missingBars: number; truncated: boolean; limitation?: string; note?: string;
+    partialBars?: number };
   bars: CompactBar[];
+  /** Per-bar close times, sent only for a calendar resolution (`1W`, `1M`…). */
+  closeTimes?: number[];
+  /** Calendar bars built from fewer daily bars than trading days: [openTime, present, expected]. */
+  partialDays?: [number, number, number][];
 }
 
 /**
@@ -526,8 +531,10 @@ export interface CompactCandles {
  * meaningful share of the payload.
  */
 export function expandCompact(payload: CompactCandles): Candle[] {
+  const partial = new Map((payload.partialDays ?? []).map(([openTime, present, expected]) =>
+    [openTime, { sourceBarCount: present, expectedSourceBarCount: expected }]));
   const { symbol, interval, stepMs } = payload;
-  return payload.bars.map(([openTime, open, high, low, close, volume]) => ({
+  return payload.bars.map(([openTime, open, high, low, close, volume], index) => ({
     symbol,
     interval,
     openTime,
@@ -536,7 +543,9 @@ export function expandCompact(payload: CompactCandles): Candle[] {
     low,
     close,
     volume,
-    closeTime: openTime + stepMs - 1,
+    // A calendar period's length varies; its close comes from the server.
+    closeTime: payload.closeTimes?.[index] ?? openTime + stepMs - 1,
+    ...partial.get(openTime),
   }));
 }
 
@@ -1868,7 +1877,9 @@ export interface MarketProviderHealth {
    * What the provider declares it can serve. A provider whose access needs
    * credentials declares candles/catalog "supported" only once they are set up.
    */
-  capabilities?: { catalog?: { support?: string }; candles?: { support?: string } };
+  capabilities?: { catalog?: { support?: string };
+    /** `resolutions`: the provider's native intervals (what the chart folds from). */
+    candles?: { support?: string; resolutions?: string[] } };
 }
 
 export const api = {
@@ -1905,6 +1916,12 @@ export const api = {
       (assetClass ? `&assetClass=${assetClass}` : "") +
       (offset > 0 ? `&offset=${offset}` : "")
     ),
+  /** Which provider serves a canonical instrument (any market type). */
+  /** Open or closed now (CH-03b): `open` null when the calendar is not known yet. */
+  marketSession: (instrument: string, signal?: AbortSignal) => req<{ open: boolean | null; reason?: string; at: number }>(
+    `/api/market/v1/session/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  instrumentProvider: (instrument: string, signal?: AbortSignal) => req<{ providerId?: string }>(
+    `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   equityInstrument: (instrument: string, signal?: AbortSignal) => req<EquityInstrumentResponse>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   traditionalInstrument: (instrument: string, signal?: AbortSignal) => req<TraditionalInstrumentResponse>(

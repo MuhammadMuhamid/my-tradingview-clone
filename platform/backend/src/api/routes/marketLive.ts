@@ -54,6 +54,13 @@ export interface LiveProviderBinding {
   /** null: credentials are absent; the reason is `missingReason`. */
   relay: LiveRelay | null;
   missingReason: string;
+  /**
+   * Whether the market is open at `now`, from the same calendar the relay
+   * uses, without a stream (CH-03b / review F2: a 2m, 45m or 1W chart has no
+   * relay stream, yet its countdown must still say "Market closed"). Absent
+   * when no session calendar can be read (Alpaca without credentials).
+   */
+  session?: (providerSymbol: string, now: number) => Promise<{ open: boolean | null; reason?: string }>;
 }
 
 function canonicalParts(canonicalId: string): { venue: string; type: string } | null {
@@ -134,6 +141,8 @@ export interface MarketLiveRouteOptions {
   maxStreamOpensPerUser?: number;
   /** A viewer this far behind (bytes buffered, unsent) is cut off; its browser resumes with Last-Event-ID. */
   maxBufferedBytes?: number;
+  /** The clock the session route answers for; tests pin it. */
+  now?: () => number;
 }
 
 /** A browser tab opens at most 4 (lib/marketStream MAX_RELAY_STREAMS); this allows a few tabs. */
@@ -167,6 +176,27 @@ async function registerMarketLiveRoutes(app: FastifyInstance, options: MarketLiv
   /** Open streams per account id. Bounded by the session gate: only signed-in accounts get here. */
   const open = new Map<string, number>();
   let openTotal = 0;
+
+  /*
+   * Open or closed now, for any interval: `{ open: true | false | null, reason }`.
+   * null means the calendar could not be read yet — the chart then keeps its
+   * countdown rather than guessing. Reads no market data and opens no stream.
+   */
+  app.get("/api/market/v1/session/:canonicalId", async (req, reply) => {
+    const user = signedIn(req, authEnabled);
+    if (!user) return reply.code(401).send({ error: "not authenticated" });
+    const { canonicalId } = req.params as { canonicalId: string };
+    const binding = bindingFor(bindings(), canonicalId);
+    if (!binding) return reply.code(404).send({ error: "this instrument has no trading-session calendar here" });
+    if (!binding.session) return reply.code(409).send({ error: binding.missingReason });
+    let providerSymbol: string | null;
+    try { providerSymbol = await providerSymbolFor(registry, binding.providerId, canonicalId); }
+    catch (error) { return reply.code(502).send({ error: safeError(error) }); }
+    if (!providerSymbol) return reply.code(404).send({ error: "canonical instrument is not available" });
+    const at = (options.now ?? Date.now)();
+    const state = await binding.session(providerSymbol, at);
+    return { canonicalId, open: state.open, ...(state.reason ? { reason: state.reason } : {}), at };
+  });
 
   app.get("/api/market/v1/live/:canonicalId", async (req, reply) => {
     const user = signedIn(req, authEnabled);
@@ -277,7 +307,11 @@ function alpacaBinding(registry: ProviderRegistry): LiveProviderBinding {
   if (!ready) return { ...binding, relay: null };
   const calendar = createEquitySessionClock((startDate, endDate) =>
     registry.call(ALPACA_PROVIDER_ID, (provider) => provider.equities!.calendar.days(startDate, endDate)));
-  return { ...binding, relay: new LiveRelay({
+  return { ...binding, session: async (_symbol, now) => {
+    // A failed calendar load is reported by `session` as unknown (open: null).
+    await calendar.prepare().catch(() => undefined);
+    return calendar.session(now);
+  }, relay: new LiveRelay({
     providerId: ALPACA_PROVIDER_ID, feed: ALPACA_IEX_FEED_LABEL, maxSymbols: ALPACA_BASIC_MAX_SYMBOLS,
     symbolLimitReason: `Alpaca's free plan streams at most ${ALPACA_BASIC_MAX_SYMBOLS} symbols at once; close a stock chart to free one.`,
     upstream: createAlpacaIexUpstream({ key: config.alpacaPaperApiKey, secret: config.alpacaPaperApiSecret }),
@@ -299,7 +333,9 @@ function alpacaBinding(registry: ProviderRegistry): LiveProviderBinding {
 function oandaBinding(): LiveProviderBinding {
   const credentials = oandaPracticeCredentials();
   const binding = { providerId: OANDA_PROVIDER_ID, venueIds: ["OANDA"], instrumentTypes: ["fx_pair", "commodity"],
-    feed: OANDA_FEED_LABEL, missingReason: OANDA_NEEDS_CONNECTION };
+    feed: OANDA_FEED_LABEL, missingReason: OANDA_NEEDS_CONNECTION,
+    // OANDA's published FX / metals week; needs no credentials.
+    session: async (symbol: string, now: number) => oandaSession(symbol, now, null) };
   if (!credentials) return { ...binding, relay: null };
   const http = createOandaV20Http(credentials);
   return { ...binding, relay: new LiveRelay({

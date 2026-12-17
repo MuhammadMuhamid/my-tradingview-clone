@@ -8,7 +8,10 @@ import { INTERVAL_MS, type Candle, type Interval } from "../../types/market";
 import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
-import { foldBars, parseResolution, type ResolutionPlan } from "../../data/resolution";
+import {
+  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, parseResolution, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
+  type CalendarConvention, type ResolutionPlan, type TradingDays,
+} from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
 import {
   assertEquityPricePurpose, equityCalendarDate, EquitySemanticError, foldRegularSessionBars, incompleteSplitMessage, needsSessionAnchoredBuckets,
@@ -66,6 +69,8 @@ function compact(rows: readonly Candle[], symbol: string, interval: string, comp
   return { format: "compact-v1", symbol, interval,
     stepMs: resolutionMs(interval), count: rows.length,
     ...(completeness ? { completeness } : {}),
+    // A calendar period's length varies, so its close is sent, not derived.
+    ...(parseResolution(interval)?.calendar ? calendarWireFields(rows) : {}),
     bars: rows.map((row) => [row.openTime, row.open, row.high, row.low, row.close, row.volume]) };
 }
 
@@ -77,6 +82,8 @@ export interface ProviderResolutionPlan extends ResolutionPlan { source: Interva
 const SESSION_FOLD_SOURCE: Interval = "15m";
 interface CandleCompleteness {
   complete: boolean; missingBars: number; truncated: boolean; limitation?: string;
+  /** Calendar resolutions: finished bars built from fewer daily bars than trading days. */
+  partialBars?: number;
   /** Set when the account history bound (not the provider) truncated the window. */
   note?: string;
 }
@@ -87,10 +94,15 @@ function resolutionMs(raw: string): number {
   return plan.ms;
 }
 
-/** Choose only a provider-native interval that tiles the requested UTC bucket exactly. */
+/**
+ * Choose only a provider-native interval that tiles the requested UTC bucket
+ * exactly. A calendar resolution (`1W`, `1M`, `3M`, `12M`; owner decision
+ * 2026-12-17) is built from the provider's own `1d` bars, so it needs `1d`.
+ */
 export function providerResolutionPlan(raw: string, resolutions: readonly Interval[]): ProviderResolutionPlan | null {
   const requested = parseResolution(raw);
   if (!requested) return null;
+  if (requested.calendar) return resolutions.includes("1d") ? { ...requested, source: "1d" } : null;
   let source: Interval | null = null;
   for (const candidate of resolutions) {
     const step = INTERVAL_MS[candidate];
@@ -100,6 +112,62 @@ export function providerResolutionPlan(raw: string, resolutions: readonly Interv
   if (!source) return null;
   return { ...requested, source, factor: requested.ms / INTERVAL_MS[source],
     native: requested.ms === INTERVAL_MS[source] };
+}
+
+/**
+ * The calendar a market's daily bars belong to, for calendar resolutions.
+ *
+ * Found, not invented: U.S. equities trade on New York exchange dates (the
+ * adapter's daily bars open at New York midnight; holidays have no bar);
+ * OANDA FX and metals use OANDA's own `D` alignment, 17:00 New York the
+ * evening before (`oandaV20.fxDayBucketOpen`); a 24/7 market uses UTC days.
+ * Any other session calendar (CME Globex, reference indices) has no daily-bar
+ * convention declared here, so its calendar bars are refused with a reason.
+ */
+export function calendarConventionFor(instrument: CanonicalInstrument): CalendarConvention | null {
+  const sessions = instrument.sessions;
+  if (sessions.kind === "continuous") return UTC_CALENDAR;
+  if (instrument.equity) return { timeZone: sessions.timezone, dayStartMinutes: 0 };
+  if (sessions.calendarId === "OANDA_FX_WEEK" || sessions.calendarId === "OANDA_METALS_WEEK") {
+    // OANDA's `D` bar for a date opens at 17:00 New York the evening before.
+    return { timeZone: "America/New_York", dayStartMinutes: -7 * 60 };
+  }
+  return null;
+}
+
+/**
+ * The trading days a market's calendar bar is expected to hold (review F1), so
+ * a finished period the provider returned too few daily bars for is flagged
+ * (`complete:false`, "built from 3 of 5 trading days") instead of passing as
+ * whole. Holidays and closures are not expected days:
+ *   24/7      every UTC calendar day;
+ *   equities  the exchange's session dates from the official calendar the
+ *             adapter already read (`dataset.sessionDays`; unknown → no flag);
+ *   OANDA     Monday–Friday less 25 December and 1 January, the two days the
+ *             FX/metals market does not trade (OANDA publishes no calendar).
+ */
+export function calendarTradingDays(instrument: CanonicalInstrument,
+  sessionDays?: readonly { date: string }[]): TradingDays | undefined {
+  if (instrument.sessions.kind === "continuous") return EVERY_DAY;
+  if (instrument.equity) return sessionDays ? tradingDaysFromDates(sessionDays.map((day) => day.date)) : undefined;
+  if (instrument.sessions.calendarId === "OANDA_FX_WEEK" || instrument.sessions.calendarId === "OANDA_METALS_WEEK") {
+    return OANDA_TRADING_DAYS;
+  }
+  return undefined;
+}
+const OANDA_TRADING_DAYS = weekdayTradingDays([[12, 25], [1, 1]]);
+
+/** Why a market with no declared daily-bar calendar cannot draw calendar bars. */
+export const CALENDAR_UNSUPPORTED = "Weekly, monthly, quarterly and yearly bars are not available for this market: "
+  + "its daily-bar calendar is not defined here, and building them on another market's calendar would misplace days.";
+
+/**
+ * A calendar read starts where the content of the period containing `startMs`
+ * starts (17:00 New York the evening before, for OANDA), so the first bar is
+ * made of its whole period rather than its last few days.
+ */
+export function calendarReadStart(plan: ResolutionPlan, startMs: number, calendar: CalendarConvention): number {
+  return plan.calendar ? calendarPeriod(startMs, plan, calendar).startTime : startMs;
 }
 
 /**
@@ -147,6 +215,18 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   if (!provider) throw new Error(`provider is not registered: ${mapping.providerId}`);
   const inWindow = (row: { openTime: number }) => row.openTime >= requestedStartMs && row.openTime <= endMs;
   const named = (rows: readonly Candle[]) => rows.filter(inWindow).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
+  const calendar = plan.calendar ? calendarConventionFor(mapping.instrument) : null;
+  if (plan.calendar && !calendar) throw new Error(CALENDAR_UNSUPPORTED);
+  const fold = (rows: readonly Candle[], sessionDays?: readonly { date: string }[]): Candle[] => {
+    const folded = foldBars(rows, plan, calendar
+      ? { calendar, tradingDays: calendarTradingDays(mapping.instrument, sessionDays) } : {}) as Candle[];
+    // A read that began after its first period's content started (a
+    // provider's page bound) would make that bar from its last few days: drop it.
+    if (calendar && folded.length > 0 && calendarPeriod(folded[0]!.openTime, plan, calendar).startTime < startMs) {
+      folded.shift();
+    }
+    return folded;
+  };
   if (mapping.instrument.equity) {
     const equity = input.equity;
     if (!provider.equities || !equity) throw new Error("equity semantics are unavailable");
@@ -160,7 +240,7 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
       registered.equities!.calendar.days(equityCalendarDate(startMs), new Date(endMs).toISOString().slice(0, 10))) : [];
     const folded = sessionFold
       ? foldRegularSessionBars(dataset.bars, plan.id as Interval, plan.ms, INTERVAL_MS[source], days)
-      : foldBars(dataset.bars, plan);
+      : fold(dataset.bars, dataset.sessionDays);
     return { rows: named(folded as Candle[]), dataset };
   }
   // Through the candle cache (B-08): a warm switch is served from held
@@ -168,7 +248,7 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   // fetches the window's pages together. See `market/candleCache.ts`.
   const cached = await registry.candles(provider.id, canonicalVenue(canonicalId) ?? provider.id,
     mapping.providerSymbol, plan.source, startMs, endMs, signal);
-  return { rows: named(foldBars(cached.rows, plan) as Candle[]), cacheOutcome: cached.outcome };
+  return { rows: named(fold(cached.rows)), cacheOutcome: cached.outcome };
 }
 
 /**
@@ -222,6 +302,37 @@ export function candleCompleteness(rows: readonly Candle[], startMs: number, end
   return { complete: missingBars === 0, missingBars, truncated,
     ...(said ? { limitation: said } : {}) };
 }
+
+/**
+ * Missing calendar bars: closed periods of the window with no daily bar at
+ * all. A closed period built from fewer daily bars than it has trading days
+ * (review F1: `expectedSourceBarCount`) is drawn but counted as partial and
+ * said in words. Holidays and closures are not trading days, so a holiday
+ * week is whole.
+ */
+export function calendarCompleteness(rows: readonly Candle[], startMs: number, endMs: number,
+  plan: ResolutionPlan, calendar: CalendarConvention, truncated: boolean, limitation?: string,
+  now: number = Date.now()): CandleCompleteness {
+  const byOpen = new Map(rows.map((row) => [row.openTime, row as Candle & FoldCounts]));
+  const closedEnd = Math.min(endMs, now);
+  let missingBars = 0;
+  let partialBars = 0;
+  let period = calendarPeriod(startMs, plan, calendar);
+  if (period.startTime < startMs) period = calendarPeriod(period.closeTime + 1, plan, calendar);
+  while (period.closeTime < closedEnd) {
+    const bar = byOpen.get(period.openTime);
+    if (!bar) missingBars += 1;
+    else if (bar.expectedSourceBarCount !== undefined && (bar.sourceBarCount ?? 0) < bar.expectedSourceBarCount) partialBars += 1;
+    period = calendarPeriod(period.closeTime + 1, plan, calendar);
+  }
+  const partialNote = partialBars > 0
+    ? `${partialBars} finished ${partialBars === 1 ? "bar is" : "bars are"} built from fewer daily bars than ` +
+      "the period has trading days; each is marked on the chart." : undefined;
+  const said = [limitation, partialNote].filter(Boolean).join(" ");
+  return { complete: missingBars === 0 && partialBars === 0, missingBars, truncated,
+    ...(partialBars > 0 ? { partialBars } : {}), ...(said ? { limitation: said } : {}) };
+}
+type FoldCounts = { sourceBarCount?: number; expectedSourceBarCount?: number };
 
 /** Why a weekly-session market's missing-bar count may include a market holiday. */
 export const HOLIDAY_LIMITATION = "Counted against the weekly trading hours, which list no holidays: "
@@ -618,11 +729,20 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     }
     const plan = providerResolutionPlan(requestedInterval, provider.candles.resolutions);
     if (!plan) {
-      return reply.code(422).send({ error: `${provider.label} cannot serve ${requestedInterval} exactly`,
-        supported: provider.candles.resolutions });
+      return reply.code(422).send({ error: parseResolution(requestedInterval)?.calendar
+        ? `${provider.label} publishes no daily bars, so ${requestedInterval} bars cannot be built from them`
+        : `${provider.label} cannot serve ${requestedInterval} exactly`,
+      supported: provider.candles.resolutions });
     }
+    // Calendar bars (owner decision 2026-12-17) need the market's own calendar.
+    const calendar = plan.calendar ? calendarConventionFor(mapping.instrument) : null;
+    if (plan.calendar && !calendar) return reply.code(422).send({ error: CALENDAR_UNSUPPORTED });
     const endMs = Number(query.to ?? Date.now());
-    const requestedStartMs = Number(query.from ?? endMs - (limit - 1) * plan.ms);
+    let requestedStartMs = Number(query.from ?? endMs - (limit - 1) * plan.ms);
+    // A calendar window opens with the whole period `from` falls in.
+    if (calendar && Number.isFinite(requestedStartMs) && Math.abs(requestedStartMs) <= MAX_EPOCH_MS) {
+      requestedStartMs = calendarReadStart(plan, requestedStartMs, calendar);
+    }
     let startMs = requestedStartMs;
     // Finite is not enough: past the Date range (|t| > 8.64e15) `from += step`
     // stops advancing in float arithmetic and a provider's page loop
@@ -714,8 +834,11 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       // bars of the requested resolution ending at `to`. A from=0&limit=5
       // request is not "199,995 bars missing" — those bars were never asked for.
       const windowStartMs = Math.max(requestedStartMs, startMs, endMs - (limit - 1) * plan.ms);
-      const completeness = { ...candleCompleteness(named, windowStartMs, endMs, plan.ms,
-        truncated, provider.candles.pagination.limitation, mapping.instrument.sessions), ...(historyLimit ? { note: historyLimit } : {}) };
+      const completeness = { ...(calendar
+        ? calendarCompleteness(named, windowStartMs, endMs, plan, calendar, truncated, provider.candles.pagination.limitation)
+        : candleCompleteness(named, windowStartMs, endMs, plan.ms,
+          truncated, provider.candles.pagination.limitation, mapping.instrument.sessions)),
+      ...(historyLimit ? { note: historyLimit } : {}) };
       const traditional = mapping.instrument.fx ? { priceBasis: query.priceBasis, marketStructure: "otc_provider_quote",
         spreadIncluded: query.priceBasis === "bid" || query.priceBasis === "ask", providerHours: mapping.instrument.sessions,
         rollover: mapping.instrument.fx.rollover }

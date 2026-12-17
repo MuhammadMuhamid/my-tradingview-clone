@@ -111,7 +111,8 @@ test("a source always divides its resolution exactly, and is the coarsest that d
 
 test("a resolution that cannot be built out of whole venue bars is REFUSED", () => {
   for (const bad of [
-    "1w", "2w", "1M", "3M",          // calendar objects, not multiples
+    "1w", "2w", "1q", "1y",          // calendar ids are uppercase W/M only
+    "3W", "5M", "13M", "01M", "1Y",  // and only the offered counts, one spelling
     "2d", "3d", "7d", "365d",        // beyond the day ceiling
     "24h", "48h",                    // 24h IS 1d; two spellings would be two identities
     "60s", "120s", "60m", "1440m",   // ditto, in the other direction
@@ -139,9 +140,12 @@ test("one resolution has one spelling, which is what makes one identity", () => 
 
   assert.equal(parseResolution("60m"), null);
   // `1M` is a MONTH everywhere a user has seen an interval written, so an
-  // uppercase unit is refused rather than lowercased into a one-minute chart.
+  // uppercase unit is never lowercased into a one-minute chart. Since the
+  // owner decision of 2026-12-17 it IS a month (a calendar resolution).
   assert.equal(parseResolution("1H"), null);
-  assert.equal(parseResolution("1M"), null);
+  assert.equal(parseResolution("1M")?.unit, "M");
+  assert.equal(parseResolution("1M")?.calendar, true);
+  assert.equal(parseResolution("1m")?.calendar, undefined);
   assert.equal(parseResolution("1D"), null);
 });
 

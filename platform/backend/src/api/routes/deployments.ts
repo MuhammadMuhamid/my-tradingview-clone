@@ -4,6 +4,7 @@ import * as alertRepo from "../../repositories/alerts";
 import * as strategyRepo from "../../repositories/strategies";
 import * as symbolRepo from "../../repositories/symbols";
 import { isInterval } from "../../types/market";
+import { calendarRefusal } from "../../data/resolution";
 import { deliversLiveOrders, type DeliveryMode, type DeploymentRow } from "../../types/deployments";
 import type { StrategyParams } from "../../types/strategy";
 import {
@@ -113,7 +114,7 @@ export function deploymentRoutes(
         return reply.code(404).send({ error: `unknown symbol: ${symbol}` });
       }
       if (!timeframe || !isInterval(timeframe)) {
-        return reply.code(400).send({ error: `invalid timeframe: ${timeframe}` });
+        return reply.code(400).send({ error: calendarRefusal(timeframe, "automations") ?? `invalid timeframe: ${timeframe}` });
       }
       const delivery = (body.delivery ?? "custom") as DeliveryMode;
       if (!DELIVERY_MODES.includes(delivery)) {
