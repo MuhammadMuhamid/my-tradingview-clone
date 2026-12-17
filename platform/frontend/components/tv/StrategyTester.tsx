@@ -374,6 +374,7 @@ export function StrategyTester({
         )}
         {run && <StatusBadge status={run.status} />}
         {run && (
+          /* accent-is-meaning: a link to this run in Research, not a selection state */
           <Link href={`/research/${run.id}`} title={`Open run ${run.id} in Research`}
             className="text-xs tabular text-accent underline-offset-2 hover:underline">
             Run {run.id.slice(0, 8)}
