@@ -175,6 +175,8 @@ test("Trading Scene MCP server", async (t) => {
     for (const name of ["study_apply", "study_search"]) {
       assert.match(tools.find((x) => x.name === name)!.description!,
         /Pine indicators run on any instrument the chart can show; strategy\(\) scripts run on crypto spot markets, U\.S\. stocks and ETFs, and OANDA FX/, name);
+      // PINEXS-01: cross-symbol request.security, and its limits.
+      assert.match(tools.find((x) => x.name === name)!.description!, /up to 5 other symbols .*never substituted/, name);
     }
   });
 
