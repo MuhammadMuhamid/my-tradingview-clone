@@ -103,10 +103,14 @@ export function feedUsesSentence(need: { interval: Interval; warmupBars: number;
   chartTimeframe: Interval): string {
   if (!need.uses || need.uses.length === 0) return "";
   const settings = need.uses.filter((u) => u !== "the chart");
-  const own = need.interval === chartTimeframe ? "the chart's own" : "the strategy's";
-  const hint = settings.length === 0 ? ""
+  // The chart's own bars are read whatever the settings say; only a feed no
+  // more than settings read can be avoided by changing them (review LOW).
+  const chartToo = need.uses.includes("the chart") || need.interval === chartTimeframe;
+  const readers = [chartToo ? "the chart itself" : "", settings.length > 0 ? settings.join(", ") : ""]
+    .filter(Boolean).join(" and ");
+  const hint = chartToo || settings.length === 0 ? ""
     : ` Changing the timeframe of ${settings.length === 1 ? "that setting" : "those settings"}, or turning ${settings.length === 1 ? "it" : "them"} off, avoids this read.`;
-  return ` These ${need.interval} bars are ${own} input for ${need.uses.join(", ")}, `
+  return ` These ${need.interval} bars are read for ${readers}, `
     + `with ${need.warmupBars.toLocaleString("en-US")} bars of warm-up before the start.${hint}`;
 }
 

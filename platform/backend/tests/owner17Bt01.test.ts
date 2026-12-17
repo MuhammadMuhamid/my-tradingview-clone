@@ -27,10 +27,11 @@ test("finite-window MAs warm up for their length; recursive ones keep 3×", () =
 /** The owner's chart-tester settings of runs 62a00ffa (AAPL) and c92a7e64 (SOL-USDT) — identical. */
 const OWNER_PARAMS = {"stTf":"5","useRR":true,"ma1_en":true,"ma1_tf":"1","ma3_en":true,"ma3_tf":"60","stMult":2.5,"long_en":true,"ma1_len":200,"ma3_len":400,"rrRatio":2,"exitMaTf":"240","ma1_type":"SMA","ma3_type":"SMA","qty_cash":930,"rrBufAtr":0.1,"rrTp1Pct":2,"rrTp2Pct":4,"stAtrLen":15,"useBtcMa":true,"btcEnable":false,"btcMa1_tf":"60","exitMaLen":100,"hlBreakTf":"15","maPrimary":true,"rrSwingLb":10,"rrTp1Size":40,"rrTp2Size":30,"atrLenExit":7,"btcMa1_len":200,"rrTrailPct":3,"rsiLongMax":70,"rsiLongMin":45,"useMaTrend":true,"minSlDistAtr":0.25,"rrUseTrailSl":false,"useRsiFilter":false,"hlBreakPivLen":9,"maxConsecLoss":2,"rrTrailActPct":0,"useExitLongMa":true,"useSuperTrend":false,"qty_pct_equity":100,"requireMaSlope":false,"rrUsePartialTp":false,"useExitBelowSt":true,"useHlBreakExit":true,"choppyPauseBars":20,"useChoppyFilter":true,"useExitBelowMa1":true,"cooldownBarsAfterExit":0};
 
-test("the owner's settings on a 1d chart: the 1h SMA asks for 415 bars (was 1,215), named MA 3; an EMA keeps 3×", () => {
+test("the owner's settings on a 1d chart: the 1h SMA asks for 530 bars (was 1,215), named MA 3; an EMA keeps 3×", () => {
   const needs = requiredFeeds(resolveParams(OWNER_PARAMS), "1d");
   const h1 = needs.find((n) => n.symbol === null && n.interval === "1h")!;
-  assert.equal(h1.warmupBars, 400 + 5 + 10);
+  // 400 for the SMA + its slope look-back of 5 daily chart bars = 120 hourly bars + 10.
+  assert.equal(h1.warmupBars, 400 + 5 * 24 + 10);
   assert.deepEqual(h1.uses, ["MA 3"]);
   const exit = needs.find((n) => n.interval === "4h")!;
   assert.equal(exit.warmupBars, 100 + 10);
@@ -38,8 +39,21 @@ test("the owner's settings on a 1d chart: the 1h SMA asks for 415 bars (was 1,21
   assert.deepEqual(needs.find((n) => n.interval === "1m")!.uses, ["MA 1"]);
   const ema = requiredFeeds(resolveParams({ ...OWNER_PARAMS, ma3_type: "EMA" }), "1d")
     .find((n) => n.interval === "1h")!;
-  assert.equal(ema.warmupBars, 400 * 3 + 5 + 10);
+  assert.equal(ema.warmupBars, 400 * 3 + 5 * 24 + 10);
   void MA_RR_V9_DEFAULTS;
+});
+
+test("REVIEW H1: an MA finer than the chart warms up for its slope look-back in CHART bars", () => {
+  // MA 1 on 1m, slope look-back 5 chart bars. On a 5m chart that is 25 one-minute bars.
+  const on5m = requiredFeeds(resolveParams({ ...OWNER_PARAMS, requireMaSlope: true }), "5m").find((n) => n.interval === "1m")!;
+  assert.equal(on5m.warmupBars, 200 + 5 * 5 + 10);
+  // The 1h SMA (MA 3) on a 15m chart is coarser than the chart: lb of its own bars.
+  const h1 = requiredFeeds(resolveParams({ ...OWNER_PARAMS, requireMaSlope: true }), "15m").find((n) => n.interval === "1h")!;
+  assert.equal(h1.warmupBars, 400 + 5 + 10);
+  // On the 1d chart the exact need (200 + 5·1440 + 10) exceeds the per-feed cap of 5,000 bars that
+  // applied before this change too (it then asked 615): the cap is kept and now binds.
+  const on1d = requiredFeeds(resolveParams(OWNER_PARAMS), "1d").find((n) => n.interval === "1m")!;
+  assert.equal(on1d.warmupBars, 5000);
 });
 
 test("each finite-window MA is the same value with exactly its warm-up as with all history", () => {
@@ -72,11 +86,14 @@ test("a feed refusal names the settings that read it and how far back; other err
   const out = withFeedUses(new BacktestMarketError("Nasdaq AAPL 15m: there is no bar …", 422), need, "1d") as BacktestMarketError;
   assert.ok(out instanceof BacktestMarketError);
   assert.equal(out.statusCode, 422);
-  assert.match(out.message, /there is no bar … These 1h bars are the strategy's input for MA 3, with 415 bars of warm-up before the start\. Changing the timeframe of that setting, or turning it off, avoids this read\.$/);
+  assert.match(out.message, /there is no bar … These 1h bars are read for MA 3, with 415 bars of warm-up before the start\. Changing the timeframe of that setting, or turning it off, avoids this read\.$/);
   const plain = new Error("boom");
   assert.equal(withFeedUses(plain, need, "1d"), plain);
   assert.equal(feedUsesSentence({ interval: "1d", warmupBars: 120, uses: ["the chart"] }, "1d"),
-    " These 1d bars are the chart's own input for the chart, with 120 bars of warm-up before the start.");
+    " These 1d bars are read for the chart itself, with 120 bars of warm-up before the start.");
+  // The chart's own feed cannot be avoided by changing a setting that also reads it.
+  assert.equal(feedUsesSentence({ interval: "1h", warmupBars: 415, uses: ["the chart", "MA 3"] }, "1h"),
+    " These 1h bars are read for the chart itself and MA 3, with 415 bars of warm-up before the start.");
 });
 
 const policy = { maxAttempts: 4, baseDelayMs: 1, maximumDelayMs: 1, retryableStatuses: [503] };

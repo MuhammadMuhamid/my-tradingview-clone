@@ -330,14 +330,24 @@ export function requiredFeeds(p: MaRrParams, chartTf: Interval): FeedNeed[] {
   );
   add(null, "", chartWarmup + 60, "the chart");
 
+  /*
+   * REVIEW-OWNER17-P1 H1: the MA-slope look-back (signals.ts slopeOk) is
+   * `lb` CHART bars, read on the MA merged onto the chart. An MA finer than
+   * the chart must therefore be defined lb·(chart ÷ MA bar) of its own bars
+   * before the first simulated bar; an MA as coarse or coarser needs lb.
+   */
+  const chartSlope = (pineTf: string, lb: number): number => {
+    const maMs = INTERVAL_MS[pineTfToInterval(String(pineTf), chartTf)];
+    return lb * Math.max(1, Math.ceil(INTERVAL_MS[chartTf] / maMs));
+  };
   // MTF MAs: ma1 also feeds the "close below TF1 MA" exit.
   if (p.useMaTrend || p.useExitBelowMa1) {
-    if (p.ma1_en) add(null, p.ma1_tf, maWarmupBars(p.ma1_type, p.ma1_len) + p.ma1_slopeLb + 10, "MA 1");
+    if (p.ma1_en) add(null, p.ma1_tf, maWarmupBars(p.ma1_type, p.ma1_len) + chartSlope(p.ma1_tf, p.ma1_slopeLb) + 10, "MA 1");
   }
   if (p.useMaTrend) {
-    if (p.ma2_en) add(null, p.ma2_tf, maWarmupBars(p.ma2_type, p.ma2_len) + p.ma2_slopeLb + 10, "MA 2");
-    if (p.ma3_en) add(null, p.ma3_tf, maWarmupBars(p.ma3_type, p.ma3_len) + p.ma3_slopeLb + 10, "MA 3");
-    if (p.ma4_en) add(null, p.ma4_tf, maWarmupBars(p.ma4_type, p.ma4_len) + p.ma4_slopeLb + 10, "MA 4");
+    if (p.ma2_en) add(null, p.ma2_tf, maWarmupBars(p.ma2_type, p.ma2_len) + chartSlope(p.ma2_tf, p.ma2_slopeLb) + 10, "MA 2");
+    if (p.ma3_en) add(null, p.ma3_tf, maWarmupBars(p.ma3_type, p.ma3_len) + chartSlope(p.ma3_tf, p.ma3_slopeLb) + 10, "MA 3");
+    if (p.ma4_en) add(null, p.ma4_tf, maWarmupBars(p.ma4_type, p.ma4_len) + chartSlope(p.ma4_tf, p.ma4_slopeLb) + 10, "MA 4");
   }
   // SuperTrend feeds both the entry filter and the "close below ST" exit.
   // NOTE: ST/AT/UT/HACOLT have ratcheting recursions — their state depends on

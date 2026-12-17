@@ -399,8 +399,8 @@ async function json(url: string, init: RequestInit = {}, signal?: AbortSignal): 
     if (!isTransientNetworkError(error)) throw error;
     let host = "The provider";
     try { host = new URL(url).hostname; } catch { /* keep the generic name */ }
-    throw new ProviderNetworkError(`${host} did not answer after ${retry.maxAttempts} attempts `
-      + `(${(error as Error).name === "TimeoutError" ? "each timed out" : "the connection failed"}).`, retry.maxAttempts, { cause: error });
+    throw new ProviderNetworkError(`${host} did not answer after ${retry.maxAttempts} attempts: `
+      + `${(error as Error).name === "TimeoutError" ? "each attempt timed out" : "the connection failed"}`, retry.maxAttempts, { cause: error });
   });
 }
 
