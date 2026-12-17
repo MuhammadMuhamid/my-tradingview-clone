@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  calcHistoryStats, capability, capabilityNote, closeBlockReason, fmtDuration, formatPair, pairsPreview,
+  calcHistoryStats, capability, capabilityNote, closeBlockReason, enrollmentNote, enrollmentState, fmtDuration, formatPair, pairsPreview,
   partialPreview, startSummary, tradesCap,
 } from "../components/bot/botLogic";
 import { startPolling } from "../components/bot/polling";
@@ -99,6 +99,34 @@ test("capabilities: yes / no (older Bot) / unknown (status unreadable)", () => {
   assert.equal(capability(null, "bots.v1"), "unknown");
   assert.equal(capabilityNote("yes", "X"), null);
   assert.match(capabilityNote("no", "X") ?? "", /needs a newer Bot/);
+  assert.doesNotMatch(capabilityNote("no", "X") ?? "", /own dashboard/, "the Classic dashboard is retired");
+});
+
+test("BOTUNIFY-01: enrollment switched off in this installation is not 'a newer Bot'", () => {
+  const panel = (facts: Record<string, unknown> | null, enrollmentOrigin?: boolean) =>
+    ({ facts, ...(enrollmentOrigin === undefined ? {} : { enrollmentOrigin }) }) as unknown as BotControlPanel;
+  // The Bot has enrollment but ENROLLMENT_ENABLED=false.
+  const off = panel({ capabilities: ["bots.v1"], capabilitiesOff: ["enroll.v1"] }, true);
+  assert.equal(capability(off, "enroll.v1"), "off");
+  assert.equal(enrollmentState(off), "off");
+  const offNote = enrollmentNote("off", "Adding an account") ?? "";
+  assert.match(offNote, /switched off in this installation/);
+  for (const name of ["ENROLLMENT_ENABLED", "PUBLIC_URL", "PLATFORM_RETURN_URL", "BOT_PUBLIC_ORIGIN"]) assert.ok(offNote.includes(name), name);
+  assert.doesNotMatch(offNote, /newer Bot/);
+  // The Bot offers it but this Platform has no BOT_PUBLIC_ORIGIN.
+  const platformOff = panel({ capabilities: ["enroll.v1"] }, false);
+  assert.equal(enrollmentState(platformOff), "platform_off");
+  assert.match(enrollmentNote("platform_off", "X") ?? "", /switched off in this installation: Trading Scene has no BOT_PUBLIC_ORIGIN/);
+  // Fully on.
+  assert.equal(enrollmentState(panel({ capabilities: ["enroll.v1"] }, true)), "yes");
+  assert.equal(enrollmentNote("yes", "X"), null);
+  // An older Bot: neither list names it.
+  const old = panel({ capabilities: ["bots.v1"] }, true);
+  assert.equal(enrollmentState(old), "no");
+  assert.match(enrollmentNote("no", "X") ?? "", /needs a newer Bot/);
+  assert.equal(enrollmentState(panel(null)), "unknown");
+  // capabilitiesOff never turns a feature on.
+  assert.equal(capability(panel({ capabilitiesOff: ["enroll.v1", "bots.v1"] }), "bots.v1"), "off");
 });
 
 test("Close gating: only an older Bot refuses stopped, delisted and twin trades", () => {

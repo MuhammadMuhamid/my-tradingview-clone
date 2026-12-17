@@ -311,7 +311,7 @@ test("classic appearance: off by default, remembered, and scoped to this page's 
   assert.ok(wrapper !== document.documentElement);
   assert.ok(wrapper !== document.body);
   assert.equal(document.documentElement.getAttribute("data-bot-appearance"), null);
-  assert.ok(wrapper.contains(screen.getByRole("heading", { level: 1, name: "Bot" })));
+  assert.ok(wrapper.contains(screen.getByRole("heading", { level: 1, name: "Execution Bot" })));
   assert.equal(window.localStorage.getItem(BOT_APPEARANCE_KEY), "classic");
 
   cleanup();

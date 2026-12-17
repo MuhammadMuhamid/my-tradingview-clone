@@ -605,7 +605,9 @@ export async function botControlRoutes(app: FastifyInstance): Promise<void> {
     const deployments = await deploymentRepo.listDeployments();
     const [{ panel }, halt, entries] = await Promise.all([
       readBotOperations(deployments), platformHalt(), platformEntries()]);
-    return { ...panel, platformHalt: halt, platformEntries: entries };
+    // BOTUNIFY-01: whether THIS Platform can open the Bot-origin enrollment page (BOT_PUBLIC_ORIGIN set),
+    // so /bot can name the missing setting instead of guessing. The origin itself is not sent.
+    return { ...panel, platformHalt: halt, platformEntries: entries, enrollmentOrigin: config.botPublicOrigin !== "" };
   });
 
   /** C3. */

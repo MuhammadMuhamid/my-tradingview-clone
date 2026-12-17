@@ -150,24 +150,51 @@ export function tradesCap(bot: Pick<BotViewBot, "activeTrades" | "maxActiveSmart
 
 // ── capabilities (B-CAP) ────────────────────────────────────────────────────
 
-export type CapabilityState = "yes" | "no" | "unknown";
+export type CapabilityState = "yes" | "no" | "off" | "unknown";
 
 /**
  * Whether the Bot advertises a capability. `unknown` while its status cannot
- * be read; `no` for a Bot that reads but does not list it (an older Bot).
+ * be read; `off` when the Bot has it but its own settings switch it off
+ * (C0 `capabilitiesOff`, BOTUNIFY-01); `no` for a Bot that reads but does not
+ * list it at all (an older Bot).
  */
 export function capability(panel: BotControlPanel | null, name: string): CapabilityState {
   const facts = panel?.facts;
   if (!facts) return "unknown";
-  return Array.isArray(facts.capabilities) && facts.capabilities.includes(name) ? "yes" : "no";
+  if (Array.isArray(facts.capabilities) && facts.capabilities.includes(name)) return "yes";
+  return Array.isArray(facts.capabilitiesOff) && facts.capabilitiesOff.includes(name) ? "off" : "no";
 }
 
 /** The sentence a disabled feature shows when its capability is missing. */
 export function capabilityNote(state: CapabilityState, feature: string): string | null {
   if (state === "yes") return null;
-  return state === "unknown"
-    ? `${feature} is unavailable while the Bot's status cannot be read.`
-    : `${feature} needs a newer Bot: this Bot does not support it yet. Use the Bot's own dashboard meanwhile.`;
+  if (state === "unknown") return `${feature} is unavailable while the Bot's status cannot be read.`;
+  if (state === "off") return `${feature} is switched off in this installation's Bot settings.`;
+  return `${feature} needs a newer Bot: the connected Bot does not offer it. Update the Bot.`;
+}
+
+/** Where key enrollment / the one-time reveal stands: the Bot's capability and this Platform's BOT_PUBLIC_ORIGIN. */
+export function enrollmentState(panel: BotControlPanel | null): CapabilityState | "platform_off" {
+  const state = capability(panel, "enroll.v1");
+  return state === "yes" && panel?.enrollmentOrigin === false ? "platform_off" : state;
+}
+
+/**
+ * BOTUNIFY-01: why the Bot-origin page (exchange keys, one-time secret reveal)
+ * cannot be opened, naming the settings when it is switched off here rather
+ * than calling a correctly configured-off Bot "too old".
+ */
+export function enrollmentNote(state: CapabilityState | "platform_off", feature: string): string | null {
+  if (state === "platform_off") {
+    return `${feature} is switched off in this installation: Trading Scene has no BOT_PUBLIC_ORIGIN `
+      + "(the Bot's public address). Set it and restart Trading Scene's backend.";
+  }
+  if (state === "off") {
+    return `${feature} is switched off in this installation: the Bot runs with ENROLLMENT_ENABLED=false. `
+      + "Turn it on with ENROLLMENT_ENABLED=true, PUBLIC_URL and PLATFORM_RETURN_URL (this site's /bot/accounts) "
+      + "on the Bot, and BOT_PUBLIC_ORIGIN on Trading Scene.";
+  }
+  return capabilityNote(state, feature);
 }
 
 // ── closing a strategy trade ────────────────────────────────────────────────
@@ -187,6 +214,6 @@ export function closeBlockReason(trade: BotViewTrade, bots: BotViewBot[] | null,
   if (bot && bot.status !== "active") return "This bot is stopped. This Bot version closes a trade only while its bot runs: start the bot first.";
   if (bot && !bot.pairs.includes(trade.pair)) return "This pair is no longer in the bot's list. This Bot version will not close it from here.";
   const twins = rows.filter((r) => r.status === "active" && r.botId === trade.botId && r.pair === trade.pair);
-  if (twins.length > 1) return "The bot has more than one open trade on this pair. This Bot version cannot tell them apart; use the Bot's dashboard.";
+  if (twins.length > 1) return "The bot has more than one open trade on this pair. This Bot version cannot tell them apart; update the Bot to close a trade by its id.";
   return null;
 }

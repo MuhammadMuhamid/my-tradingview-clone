@@ -41,7 +41,7 @@ test("the administrator sees the mode, the bots, open trades and an order id", a
   botFixtures();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  assert.ok(screen.getByRole("heading", { level: 1, name: "Bot" }));
+  assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
   // Dry run is the Bot's own simulation, never the Platform's PAPER.
   assert.ok(screen.getAllByText("Dry run (simulated)").length >= 1);
   assert.equal(body().includes("Paper simulation"), false);
@@ -113,7 +113,7 @@ test("the Bot being down says so, never a blank page, and Refresh recovers", asy
   const alerts = screen.getAllByRole("alert");
   assert.equal(alerts.length, 1, "one outage is one notice");
   assert.match(alerts[0].textContent ?? "", /Bot unreachable/);
-  assert.ok(screen.getByRole("heading", { level: 1, name: "Bot" }));
+  assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
 
   botFixtures();
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -217,5 +217,19 @@ test("the page links to the Journal and Operations, and states the recovery path
   await settle(6);
   assert.equal(screen.getByRole("link", { name: "Journal" }).getAttribute("href"), "/journal");
   assert.ok(screen.getAllByRole("link", { name: "Operations" }).every((a) => a.getAttribute("href") === "/operations"));
-  assert.ok(body().includes("The standalone Bot dashboard remains available to the Bot operator for recovery."));
+  assert.ok(body().includes("If Trading Scene cannot reach the Bot, the Bot operator recovers it on the Bot's own server"));
+});
+
+test("BOTUNIFY-01: Execution Bot tabs Overview · Bots · Exchange accounts; no Classic dashboard link", async () => {
+  account("admin");
+  botFixtures();
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  const nav = screen.getByRole("navigation", { name: "Execution Bot" });
+  const tabs = Array.from(nav.querySelectorAll("a[aria-pressed]")).map((a) =>
+    [a.textContent, a.getAttribute("href"), a.getAttribute("aria-pressed")]);
+  assert.deepEqual(tabs, [["Overview", "/bot", "true"], ["Bots", "/bot#bots", "false"], ["Exchange accounts", "/bot/accounts", "false"]]);
+  assert.equal(nav.querySelector('a[aria-current="page"]')?.textContent, "Overview");
+  assert.ok(document.getElementById("bots")?.textContent?.includes("Trend bot"), "the Bots tab lands on the bot list");
+  assert.ok(!/classic dashboard|own dashboard|5180/i.test(body()), "no way into a second dashboard");
 });

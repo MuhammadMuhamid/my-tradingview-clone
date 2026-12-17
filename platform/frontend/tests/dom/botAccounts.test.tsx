@@ -30,8 +30,10 @@ const ACCOUNTS = [
     createdAt: "2026-11-02T00:00:00.000Z", keyHint: null, botsUsing: 0, openTrades: 0 },
 ];
 
-function fixtures(capabilities: string[] = ALL) {
-  server.routes.set("GET /api/bot/control/status", () => ({ ...panel(), facts: { ...facts(), capabilities } }));
+function fixtures(capabilities: string[] = ALL, extra: { capabilitiesOff?: string[]; enrollmentOrigin?: boolean } = {}) {
+  const { capabilitiesOff, enrollmentOrigin } = extra;
+  server.routes.set("GET /api/bot/control/status", () => ({ ...panel(), facts: { ...facts(), capabilities,
+    ...(capabilitiesOff ? { capabilitiesOff } : {}) }, ...(enrollmentOrigin === undefined ? {} : { enrollmentOrigin }) }));
   server.routes.set("GET /api/bot/manage/accounts", () => ({ accounts: ACCOUNTS }));
   server.routes.set(`GET /api/bot/manage/accounts/${TESTNET_ID}/balance`, () => ({ usdtFree: 812.5, totalUsdt: 1234.56,
     breakdown: [], cachedAt: "2026-11-09T12:00:00.000Z" }));
@@ -50,9 +52,9 @@ after(closeBrowser);
 
 const body = () => document.body.textContent ?? "";
 
-async function open(opts: { capabilities?: string[]; query?: string } = {}) {
+async function open(opts: { capabilities?: string[]; query?: string; capabilitiesOff?: string[]; enrollmentOrigin?: boolean } = {}) {
   account("admin");
-  fixtures(opts.capabilities);
+  fixtures(opts.capabilities, opts);
   render(<AppRoute path="/bot/accounts" query={opts.query ?? ""}><AccountsPage /></AppRoute>);
   await settle(10);
 }
@@ -188,4 +190,22 @@ test("without accounts.v1 / enroll.v1 the actions are off and say why", async ()
   assert.ok(body().includes("Adding an account through the Bot's page needs a newer Bot"));
   assert.equal((screen.getByRole("button", { name: "Continue on the Bot…" }) as HTMLButtonElement).disabled, true);
   assert.equal(server.calls.filter((c) => c.path === "/api/bot/manage/accounts").length, 0, "no read the Bot cannot answer");
+});
+
+test("BOTUNIFY-01: enrollment switched off on the Bot names the settings, not 'a newer Bot'", async () => {
+  await open({ capabilities: ["entries.v1", "bots.v1", "accounts.v1"], capabilitiesOff: ["enroll.v1"], enrollmentOrigin: true });
+  const text = body();
+  assert.ok(text.includes("Adding an account through the Bot's page is switched off in this installation: the Bot runs with ENROLLMENT_ENABLED=false."));
+  for (const name of ["PUBLIC_URL", "PLATFORM_RETURN_URL", "BOT_PUBLIC_ORIGIN"]) assert.ok(text.includes(name), name);
+  assert.ok(!text.includes("needs a newer Bot"));
+  assert.ok(!text.includes("own dashboard"), "no pointer to the retired Classic dashboard");
+  assert.equal((screen.getByRole("button", { name: "Continue on the Bot…" }) as HTMLButtonElement).disabled, true);
+  assert.equal((screen.getByRole("button", { name: "Replace keys for Testnet account" }) as HTMLButtonElement).disabled, true);
+});
+
+test("BOTUNIFY-01: a Bot that offers enrollment but no BOT_PUBLIC_ORIGIN here says so, and nothing is minted", async () => {
+  await open({ enrollmentOrigin: false });
+  assert.ok(body().includes("is switched off in this installation: Trading Scene has no BOT_PUBLIC_ORIGIN"));
+  assert.equal((screen.getByRole("button", { name: "Continue on the Bot…" }) as HTMLButtonElement).disabled, true);
+  assert.equal(server.calls.filter((c) => c.path === "/api/bot/manage/enrollments").length, 0);
 });

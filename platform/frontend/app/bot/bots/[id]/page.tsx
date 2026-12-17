@@ -27,7 +27,7 @@ import { StepUpDialog } from "@/components/bot/StepUpDialog";
 import { TwoFactorBanner } from "@/components/bot/TwoFactorBanner";
 import { useBotCommands } from "@/components/bot/commandRunner";
 import { openBotPage } from "@/components/bot/navigate";
-import { capability, capabilityNote } from "@/components/bot/botLogic";
+import { capability, capabilityNote, enrollmentNote, enrollmentState } from "@/components/bot/botLogic";
 import {
   changedFieldNames, changedFields, formFromBot, validateBotForm, weakensProtection, type BotFormState,
 } from "@/components/bot/botForm";
@@ -73,7 +73,7 @@ function BotDetailView() {
 
   const commands = useBotCommands(useCallback(() => { void load(); }, [load]));
   const bots = capability(panel, "bots.v1");
-  const enroll = capability(panel, "enroll.v1");
+  const enroll = enrollmentState(panel);
   const accountsCap = capability(panel, "accounts.v1");
   const [accounts] = useExchangeAccounts(accountsCap === "yes");
   const balance = useAccountBalance(form?.exchangeAccountId ?? "", accountsCap === "yes");
@@ -110,7 +110,7 @@ function BotDetailView() {
   const secret = detail.platform.secret;
   return (
     <BotShell section="bot" title={bot.name}
-      leading={<Link href="/bot" aria-label="Back to the Bot overview" className="text-sm text-ink-muted underline hover:text-ink">← Bot</Link>}
+      leading={<Link href="/bot" aria-label="Back to the Execution Bot overview" className="text-sm text-ink-muted underline hover:text-ink">← Execution Bot</Link>}
       description={<span className="inline-flex flex-wrap items-center gap-2">
         <StatusBadge status={bot.status === "active" ? "active" : "stopped"} />
         <span>{bot.activeTrades} open trade{bot.activeTrades === 1 ? "" : "s"} · {bot.unresolvedIntents} unresolved order{bot.unresolvedIntents === 1 ? "" : "s"}</span>
@@ -155,7 +155,7 @@ function BotDetailView() {
         <div className="space-y-2 px-4 py-3 text-sm text-ink">
           <p>For a TradingView alert that sends exits straight to the Bot, the alert needs the secret. It is shown once, on the Bot&apos;s
             own page, never in Trading Scene. Opening it leaves this page.</p>
-          {enroll !== "yes" && <Notice tone="warn">{capabilityNote(enroll, "Showing the exit alert on the Bot's page")}</Notice>}
+          {enroll !== "yes" && <Notice tone="warn">{enrollmentNote(enroll, "Showing the exit alert on the Bot's page")}</Notice>}
           <Button disabled={!canCommand || enroll !== "yes"} onClick={() => setDialog("reveal")}>Show on the Bot…</Button>
         </div>
       </Card>

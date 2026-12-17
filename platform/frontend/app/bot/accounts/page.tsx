@@ -28,7 +28,7 @@ import { StepUpDialog } from "@/components/bot/StepUpDialog";
 import { TwoFactorBanner } from "@/components/bot/TwoFactorBanner";
 import { useBotCommands } from "@/components/bot/commandRunner";
 import { openBotPage } from "@/components/bot/navigate";
-import { capability, capabilityNote } from "@/components/bot/botLogic";
+import { capability, capabilityNote, enrollmentNote, enrollmentState } from "@/components/bot/botLogic";
 import { useAccountBalance, useExchangeAccounts } from "@/components/bot/useAccounts";
 import { SECURITY_NOTICE, enrollmentResult } from "@/components/bot/accountsCopy";
 
@@ -68,7 +68,7 @@ function AccountsView() {
     botControlApi.status().then((p) => { setPanel(p); setPanelError(false); }, () => setPanelError(true));
   }, []);
   const accountsCap = capability(panel, "accounts.v1");
-  const enroll = capability(panel, "enroll.v1");
+  const enroll = enrollmentState(panel);
   const [accounts, reload] = useExchangeAccounts(accountsCap === "yes");
   const commands = useBotCommands(useCallback(() => { void reload(); }, [reload]));
 
@@ -139,7 +139,7 @@ function AccountsView() {
               </div>
               <div className="text-right text-sm"><BalanceCell accountId={a.id} enabled={accountsCap === "yes"} /></div>
               <div className="flex basis-full flex-wrap gap-2 sm:basis-auto">
-                <Button disabled={!canEnroll} title={!canEnroll ? blocked ?? capabilityNote(enroll, "Replacing keys") ?? undefined : undefined}
+                <Button disabled={!canEnroll} title={!canEnroll ? blocked ?? enrollmentNote(enroll, "Replacing keys") ?? undefined : undefined}
                   label={`Replace keys for ${a.name}`} onClick={() => { setMainnetTyped(""); setDialog({ type: "replace", account: a }); }}>Replace keys…</Button>
                 <Button variant="danger" disabled={!canRemove} label={`Remove ${a.name}`}
                   onClick={() => setDialog({ type: "remove", account: a })}>Remove…</Button>
@@ -152,7 +152,7 @@ function AccountsView() {
       <Card>
         <CardHeader title="Add an account" />
         <div className="space-y-3 px-4 py-3">
-          {enroll !== "yes" && panel && <Notice tone="warn">{capabilityNote(enroll, "Adding an account through the Bot's page")}</Notice>}
+          {enroll !== "yes" && panel && <Notice tone="warn">{enrollmentNote(enroll, "Adding an account through the Bot's page")}</Notice>}
           <Field label="Account name">
             <TextInput value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="My Binance" className="w-64" />
           </Field>

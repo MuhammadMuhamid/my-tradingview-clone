@@ -175,6 +175,12 @@ export interface BotControlStatus {
   };
   /** What this Bot supports (B-CAP), e.g. "entries.v1", "manualPositionFull.v1". Absent = an older Bot. */
   capabilities?: string[];
+  /**
+   * BOTUNIFY-01: capabilities this Bot has but its own settings switch off
+   * (e.g. "enroll.v1" while ENROLLMENT_ENABLED=false). Wording only: a feature
+   * is still offered only when `capabilities` lists it. Absent = an older Bot.
+   */
+  capabilitiesOff?: string[];
 }
 
 /** Whether a C0 reading advertises a capability. An unread or older Bot advertises nothing. */
@@ -210,13 +216,14 @@ export function isBotControlStatus(value: unknown): value is BotControlStatus {
     || !nullableString(shariahFloor.policyVersion)) return false;
   if (!isRecord(manual) || typeof manual.enabled !== "boolean" || typeof manual.mainnetEnabled !== "boolean") return false;
   // Optional (OD-3, B-CAP): absent from an older Bot, checked whenever present.
-  const { entries, capabilities } = value;
+  const { entries, capabilities, capabilitiesOff } = value;
   const optionalCount = (n: unknown) => n === undefined || (finiteNumber(n) && (n as number) >= 0);
   if (entries !== undefined && (!isRecord(entries) || typeof entries.paused !== "boolean"
     || !nullableString(entries.pausedAt) || !nullableString(entries.pausedBy) || !nullableString(entries.reason)
     || !optionalCount(entries.workingEntryLimits) || !optionalCount(entries.unresolvedBuyIntents))) return false;
-  if (capabilities !== undefined && (!Array.isArray(capabilities) || capabilities.length > 64
-    || !capabilities.every((c) => typeof c === "string" && c.length > 0 && c.length <= 64))) return false;
+  const capabilityList = (list: unknown) => list === undefined || (Array.isArray(list) && list.length <= 64
+    && list.every((c) => typeof c === "string" && c.length > 0 && c.length <= 64));
+  if (!capabilityList(capabilities) || !capabilityList(capabilitiesOff)) return false;
   return nullableString(value.version) && typeof value.time === "string";
 }
 
