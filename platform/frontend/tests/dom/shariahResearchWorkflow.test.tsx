@@ -450,3 +450,91 @@ test("an older rejection of the same asset in another batch is shown to the appr
   assert.doesNotMatch(newer.textContent ?? "", /does not block/);
   assert.ok(screen.getByText(/does not include decisions published another way \(the single-file import or a decision typed by an\s+administrator\)/));
 });
+
+// ── OWNER17 SH-01: Coinbase/Kraken listings while Binance refuses this server ──
+
+test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed on its own, and exact listings are batched", async () => {
+  const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
+  const SOLC_CB = "instrument:v1:COINBASE:spot:SOL:USDC:USDC:spot";
+  const venues = [
+    VENUES[0],
+    { id: "coinbase-spot", label: "Coinbase — Spot", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT, venueId: "COINBASE" },
+    { id: "kraken-spot", label: "Kraken — Spot", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT, venueId: "KRAKEN" },
+    VENUES[3],
+  ];
+  const listing = (key: string, base: string, quote: string, over: Partial<ShariahCatalogAsset> = {}): ShariahCatalogAsset =>
+    ({ ...row(base), key, pair: `${base}/${quote}`, quoteAsset: quote, instrumentId: key, symbol: `${base}-${quote}`, ...over });
+  const coinbase = [listing("instrument:v1:COINBASE:spot:ADA:USD:USD:spot", "ADA", "USD"), listing(SOL_CB, "SOL", "USD"),
+    listing(SOLC_CB, "SOL", "USDC")];
+  const asked: string[] = [];
+  server.routes.set("GET /api/shariah/catalog", (_body, url) => {
+    const venue = url.searchParams.get("venue");
+    asked.push(venue ?? "binance");
+    const chosen = venues.find((v) => v.id === venue) ?? venues[0]!;
+    return { policyVersion: "TS_SHARIAH_V1", venue: { id: chosen.id, label: chosen.label }, venues, researchFields: RESEARCH_FIELDS,
+      lastRefreshedAt: venue === "coinbase-spot" ? "2026-12-17T08:00:00.000Z" : null,
+      assets: venue === "coinbase-spot" ? coinbase : [] };
+  });
+  const refreshes: unknown[] = [];
+  server.routes.set("POST /api/shariah/catalog/refresh", (body) => {
+    refreshes.push(body ?? null);
+    if (!body || !(body as { venue?: string }).venue) {
+      return new Response(JSON.stringify({ error: "Binance refuses requests from this server's location (it answers \"restricted location\"), so the list was not changed. Trying again from this server will not help. The assets already listed can still be researched." }), { status: 502 });
+    }
+    if ((body as { venue: string }).venue === "kraken-spot") {
+      return new Response(JSON.stringify({ error: "Kraken — Spot could not be read, so its list was not changed (getaddrinfo ENOTFOUND). Other markets are not affected. Check the server's internet connection, then select Refresh available assets again." }), { status: 502 });
+    }
+    return { venue: { id: "coinbase-spot", label: "Coinbase — Spot" }, catalog: { listed: 3, added: [], noLongerListed: [], refreshedAt: "2026-12-17T09:00:00.000Z" }, registry: { skipped: true, reason: null } };
+  });
+  const sent: { body: Record<string, unknown> | null } = { body: null };
+  server.routes.set("POST /api/shariah/research-batches", (body) => {
+    sent.body = body as Record<string, unknown>;
+    return { batchId: BATCH, assetCount: 1, fileCount: 1, files: [], addedToRegistry: ["SOL/USD"] };
+  });
+  await mount();
+
+  // Binance: empty, refused by location, and the page points at the markets that work.
+  const select = screen.getByRole("combobox", { name: "Exchange or market" }) as HTMLSelectElement;
+  assert.equal(select.value, "binance-spot-usdt");
+  assert.deepEqual([...select.options].map((o) => o.textContent),
+    ["Binance — Spot, USDT pairs", "Coinbase — Spot", "Kraken — Spot", "Nasdaq — not available"]);
+  assert.ok(screen.getByText("No assets yet. Select Refresh available assets to load the list from Binance."));
+  assert.match(document.body.textContent ?? "", /If Binance refuses this server’s location, choose another spot market above \(for example Coinbase — Spot or Kraken — Spot\)/);
+  fireEvent.click(button("Refresh available assets")!);
+  await settle(4);
+  const refused = screen.getAllByRole("alert").find((a) => /not refreshed/.test(a.textContent ?? ""));
+  assert.match(refused?.textContent ?? "", /Binance refuses requests from this server's location/);
+
+  // Coinbase: its own list, each pair its own row, selectable.
+  fireEvent.change(select, { target: { value: "coinbase-spot" } });
+  await settle(4);
+  assert.deepEqual(asked, ["binance", "coinbase-spot"]);
+  assertAbsent(screen.queryAllByRole("alert").find((a) => /Binance refuses/.test(a.textContent ?? "")) ?? null,
+    "Binance's refusal carried over to Coinbase");
+  const region = screen.getByRole("region", { name: "Available assets" });
+  assert.ok(within(region).getByRole("columnheader", { name: "Pair" }));
+  assert.deepEqual(within(region).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")),
+    ["Select ADA/USD", "Select SOL/USD", "Select SOL/USDC"]);
+  assert.ok(screen.getByText(/A decision here never applies to the same coin on another market or another pair/));
+  fireEvent.click(button("Refresh available assets")!);
+  await settle(4);
+  assert.deepEqual(refreshes.at(-1), { venue: "coinbase-spot" });
+  assert.ok(screen.getByText(/Loaded 3 listed assets from Coinbase — Spot/));
+
+  // Choose SOL/USD only and export one file: the exact listing id is sent, never a ticker.
+  fireEvent.click(within(region).getByRole("checkbox", { name: "Select SOL/USD" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Number of files" }), { target: { value: "1" } });
+  await settle();
+  fireEvent.click(button("Create research files")!);
+  await settle(6);
+  assert.deepEqual(sent.body, { venue: "coinbase-spot", instrumentIds: [SOL_CB], includeAlreadyOut: false, fileCount: 1 });
+
+  // Kraken failing says so for Kraken only.
+  fireEvent.change(select, { target: { value: "kraken-spot" } });
+  await settle(4);
+  assert.ok(screen.getByText("No assets yet. Select Refresh available assets to load the list from Kraken — Spot."));
+  fireEvent.click(button("Refresh available assets")!);
+  await settle(4);
+  const kraken = screen.getAllByRole("alert").find((a) => /not refreshed/.test(a.textContent ?? ""));
+  assert.match(kraken?.textContent ?? "", /The list was not refreshed\. Kraken — Spot could not be read, so its list was not changed .*Other markets are not affected/);
+});
