@@ -1,6 +1,6 @@
 import { INTERVAL_MS, type Candle, type Interval } from "../types/market";
 import {
-  MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber,
+  MARKET_CONTRACT_VERSION, UNKNOWN_COMPLIANCE, canonicalInstrumentId, knownNumber, providerName,
   supported, unsupported, unknownNumber, type CanonicalInstrument, type PrecisionRules,
 } from "./model";
 import type {
@@ -18,6 +18,8 @@ export interface NormalizedSpotListing {
   quantityLot?: number;
   minimumQuantity?: number;
   minimumNotional?: number;
+  /** The catalogue's own name for the base asset, where its response has one (Gate.io `base_name`). */
+  name?: string;
 }
 
 export interface NormalizedSpotTicker {
@@ -95,7 +97,8 @@ function canonical(definition: OfficialSpotDefinition, row: NormalizedSpotListin
   identity.canonicalId = canonicalInstrumentId(identity);
   return {
     contractVersion: MARKET_CONTRACT_VERSION, identity,
-    listing: { providerId: definition.id, providerSymbol: row.symbol, status: row.active ? "active" : "halted" },
+    listing: { providerId: definition.id, providerSymbol: row.symbol, status: row.active ? "active" : "halted",
+      ...(row.name ? { name: row.name } : {}) },
     currency: identity.quoteAsset, precision: precision(row), derivative: { kind: "none" },
     sessions: { kind: "continuous", timezone: "UTC", calendarId: "24x7", supports24x7: true },
     prices: priceCapabilities,
@@ -612,6 +615,8 @@ export function officialSpotProductionDependencies(id: string): OfficialSpotDepe
   if (id === "gateio-spot") {
     const list = async (signal?: AbortSignal) => objectRows(await json("https://api.gateio.ws/api/v4/spot/currency_pairs", {}, signal))
       .map((x) => ({ symbol: String(x.id), base: String(x.base), quote: String(x.quote), active: x.trade_status === "tradable",
+        // UX-01: the same response names the base asset ("SOL" → "Solana").
+        ...(providerName(x.base_name, x.base) ? { name: providerName(x.base_name, x.base) } : {}),
         priceTick: number(x.precision) >= 0 ? 10 ** -number(x.precision) : undefined,
         quantityLot: number(x.amount_precision) >= 0 ? 10 ** -number(x.amount_precision) : undefined,
         minimumQuantity: number(x.min_base_amount), minimumNotional: number(x.min_quote_amount) }));

@@ -293,6 +293,63 @@ export function aliasReaches(alias: NameAlias, item: { identity: { baseAsset: st
   return !(item.identity.assetClass === "crypto" && item.identity.instrumentType === "spot");
 }
 
+/*
+ * OWNER17 UX-01: a market's NAME finds it. "Apple" and "Solana" found nothing
+ * while AAPL and SOL did, because rows carried no name: the adapters dropped
+ * the names their catalogue responses already hold (`listing.name`).
+ *
+ * Matching is by word prefix, case-insensitive: "apple", "Apple Inc", "sol".
+ * A crypto venue whose catalogue names nothing (Kraken, Coinbase, Binance)
+ * borrows the name of the SAME crypto base code only when every crypto spot
+ * catalogue that names that code agrees on it. Never across asset classes
+ * (Gate.io's `SI` token is not silver), never for a stock from another venue,
+ * never for a contract that tracks a traditional underlying. Identity is
+ * untouched: a row found by name keeps its own venue, code and type.
+ */
+export function normalizedName(text: string): string {
+  return text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** 0 the whole name, 1 its first word(s), 2 a prefix of it, 3 a later word's prefix; null no match. */
+export function nameMatch(name: string | undefined, term: string): number | null {
+  if (!name || term.length < 2) return null;
+  const words = normalizedName(name);
+  if (words === term) return 0;
+  if (words.startsWith(`${term} `)) return 1;
+  if (words.startsWith(term)) return 2;
+  return words.includes(` ${term}`) ? 3 : null;
+}
+
+type NamedRow = Pick<CanonicalInstrument, "identity" | "listing" | "underlyingReference">;
+const cryptoNameKey = (item: NamedRow): string | null =>
+  item.identity.assetClass === "crypto" && !item.underlyingReference
+    ? (item.identity.baseAsset.toUpperCase() === "XBT" ? "BTC" : item.identity.baseAsset.toUpperCase()) : null;
+
+/**
+ * The name each crypto base code may borrow: only codes whose every naming
+ * crypto SPOT catalogue agrees. A disagreement (two different tokens behind
+ * one code) leaves the code unnamed rather than picking one.
+ */
+export function sharedCryptoNames(rows: readonly NamedRow[]): Map<string, string> {
+  const seen = new Map<string, { name: string; ambiguous: boolean }>();
+  for (const item of rows) {
+    const key = cryptoNameKey(item);
+    if (!key || item.identity.instrumentType !== "spot" || !item.listing.name) continue;
+    const before = seen.get(key);
+    if (!before) seen.set(key, { name: item.listing.name, ambiguous: false });
+    else if (normalizedName(before.name) !== normalizedName(item.listing.name)) before.ambiguous = true;
+  }
+  return new Map([...seen].filter(([, value]) => !value.ambiguous).map(([key, value]) => [key, value.name]));
+}
+
+/** The row's own name, or the shared crypto name its base code may borrow. */
+export function rowName(item: NamedRow, shared: ReadonlyMap<string, string>): string | undefined {
+  if (item.listing.name) return item.listing.name;
+  const key = cryptoNameKey(item);
+  return key ? shared.get(key) : undefined;
+}
+
 async function registerMarketCatalogRoutes(app: FastifyInstance, registry: ProviderRegistry, clock: () => number = Date.now): Promise<void> {
   app.get("/api/market/v1/providers", async () => ({
     contractVersion: MARKET_CONTRACT_VERSION,
@@ -351,7 +408,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
 
   app.get("/api/market/v1/search", async (req) => {
     const query = req.query as { q?: string; venue?: string; quote?: string; type?: string;
-      expiry?: string; underlying?: string; limit?: string; assetClass?: string };
+      expiry?: string; underlying?: string; limit?: string; assetClass?: string; offset?: string };
     const term = (query.q ?? "").trim().toUpperCase();
     const venue = (query.venue ?? "").trim().toUpperCase();
     const quote = (query.quote ?? "").trim().toUpperCase();
@@ -379,6 +436,11 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     }
     const limit = Math.min(Math.max(Number(query.limit ?? 60) || 60, 1), 200);
     /*
+     * UX-02: the dialog browses the whole catalogue a page at a time. Additive:
+     * absent, the answer starts at the first row exactly as before.
+     */
+    const offset = Math.max(Math.floor(Number(query.offset ?? 0)) || 0, 0);
+    /*
      * JOURNEYS-A: the dialog shows every pair as a ticker with no separator
      * (BTCUSD, EURUSD), but providers spell them BTC-USD, EUR_USD or EUR/USD,
      * so typing the ticker the dialog itself prints missed Coinbase and OANDA
@@ -392,8 +454,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       (item.identity.baseAsset.toUpperCase() === "XBT" ? "BTC" : item.identity.baseAsset.toUpperCase());
     const compactPair = (item: { identity: { baseAsset: string; quoteAsset: string } }) =>
       `${searchBase(item)}${item.identity.quoteAsset}`.toUpperCase();
-    const candidates = venue ? registry.forVenue(venue) : registry.all();
-    const settled = await Promise.all(candidates.map(async (provider) => {
+    const nameTerm = normalizedName(query.q ?? "");
+    // Names are shared across venues, so a venue-filtered search still reads
+    // the other catalogues (the same cached reads an unfiltered search makes)
+    // for names only; their rows and failures are not this answer's.
+    const candidates = new Set((venue ? registry.forVenue(venue) : registry.all()).map((provider) => provider.id));
+    const everything = await Promise.all(registry.all().map(async (provider) => {
       if (provider.catalog.availability.support !== "supported") {
         return { providerId: provider.id, instruments: [] as never[], unavailable: provider.catalog.availability.reason };
       }
@@ -404,6 +470,13 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         return { providerId: provider.id, instruments: [] as never[], unavailable: safeError(error) };
       }
     }));
+    const settled = everything.filter((group) => candidates.has(group.providerId));
+    const shared = sharedCryptoNames(everything.flatMap((group) => group.instruments));
+    const names = new Map<CanonicalInstrument, string | undefined>();
+    const nameOf = (item: CanonicalInstrument): string | undefined => {
+      if (!names.has(item)) names.set(item, rowName(item, shared));
+      return names.get(item);
+    };
     const now = clock();
     const results = settled.flatMap((group) => group.instruments).filter((item) => {
       const status = effectiveListingStatus(item, now);
@@ -420,6 +493,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (quote && item.identity.quoteAsset !== quote) return false;
       if (!term) return true;
       if (alias && aliasReaches(alias, item)) return true;
+      if (nameMatch(nameOf(item), nameTerm) !== null) return true;
       return item.listing.providerSymbol.toUpperCase().includes(term) ||
         item.identity.baseAsset.includes(term) || item.identity.quoteAsset.includes(term) ||
         (compactTerm.length >= 2 && (compactPair(item).includes(compactTerm)
@@ -428,22 +502,39 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       // DATA-06: a market's own cash price (OANDA XAU/USD for "gold", "XAU",
       // "XAUUSD") leads; GOLD the Barrick stock and the XAU perpetuals stay
       // listed after it, each with its own type.
-      const score = (item: typeof a) => item.identity.instrumentType === "commodity" &&
-        ((alias !== null && aliasReaches(alias, item)) || item.identity.baseAsset === term || compactPair(item) === compactTerm) ? -1
-        : item.listing.providerSymbol.toUpperCase() === term ? 0
-        : item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm
-          || (alias !== null && aliasReaches(alias, item)) ? 1
-          : item.listing.providerSymbol.toUpperCase().startsWith(term) ? 2 : 3;
+      //
+      // UX-01: then the code — exact ticker, base, ticker prefix — before the
+      // name: the whole name, its first word(s), a prefix, a later word.
+      // UX-02: ties (and an empty query, where every row ties) read ticker
+      // A–Z — base, then quote — then venue, then the listing itself, so a
+      // page boundary is the same on every request.
+      const score = (item: typeof a) => {
+        if (!term) return 0;
+        if (item.identity.instrumentType === "commodity" &&
+          ((alias !== null && aliasReaches(alias, item)) || item.identity.baseAsset === term || compactPair(item) === compactTerm)) return -1;
+        if (item.listing.providerSymbol.toUpperCase() === term) return 0;
+        if (item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm
+          || (alias !== null && aliasReaches(alias, item))) return 1;
+        if (item.listing.providerSymbol.toUpperCase().startsWith(term)) return 2;
+        const named = nameMatch(nameOf(item), nameTerm);
+        return named === null ? 7 : 3 + named;
+      };
       return score(a) - score(b) || a.identity.baseAsset.localeCompare(b.identity.baseAsset) ||
-        a.identity.venueId.localeCompare(b.identity.venueId);
+        a.identity.quoteAsset.localeCompare(b.identity.quoteAsset) ||
+        a.identity.venueId.localeCompare(b.identity.venueId) ||
+        a.listing.providerSymbol.localeCompare(b.listing.providerSymbol) ||
+        a.identity.canonicalId.localeCompare(b.identity.canonicalId);
     });
     return {
       contractVersion: MARKET_CONTRACT_VERSION,
       total: results.length,
+      offset,
+      nextOffset: offset + limit < results.length ? offset + limit : null,
       venues: venueRegistry.all().map(({ id, label }) => ({ id, label })),
       quotes: [...new Set(results.map((item) => item.identity.quoteAsset))].sort(),
-      results: results.slice(0, limit).map((item) => ({
+      results: results.slice(offset, offset + limit).map((item) => ({
         symbol: item.listing.providerSymbol,
+        ...(nameOf(item) ? { name: nameOf(item) } : {}),
         canonicalId: item.identity.canonicalId, providerId: item.listing.providerId,
         providerSymbol: item.listing.providerSymbol, venueId: item.identity.venueId,
         baseAsset: item.identity.baseAsset, quoteAsset: item.identity.quoteAsset,
