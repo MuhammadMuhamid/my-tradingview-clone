@@ -125,3 +125,120 @@ def test_event_loop_answers_health_during_a_slow_build(tmp_path, monkeypatch, is
     health_s, screener_s = asyncio.run(run())
     assert screener_s >= 2.0
     assert health_s < 0.7, f"/api/health answered only after {health_s:.2f}s (behind the build)"
+
+
+# --- SCR-01B: the snapshot follows the store, not the last viewer -------------
+
+H = 3_600_000
+#: A fixed clock on the 4h grid plus 10 minutes, so one hour later every
+#: timeframe up to 1h has a newer closed bar.
+T0 = 1_765_000_800_000 - (1_765_000_800_000 % (4 * H)) + 10 * 60_000
+
+
+def _clocked_service(tmp_path, monkeypatch, isolated_config) -> tuple[ScreenerService, list[int]]:
+    from app import cache as cachemod
+    from app import service as svcmod
+    from tests import fakes
+
+    now = [T0]
+    for mod in (cachemod, svcmod, fakes):
+        monkeypatch.setattr(mod, "now_ms", lambda: now[0])
+    return _service(tmp_path, monkeypatch, isolated_config), now
+
+
+def _advance(svc: ScreenerService, now: list[int], ms: int) -> None:
+    now[0] += ms
+    svc.feed._series_cache.clear()  # FakeFeed memoises per (symbol, tf, limit), not per clock
+
+
+def _counting(svc: ScreenerService, monkeypatch, *, sleep: float = 0.0, fail: bool = False) -> list[int]:
+    real = svc._build_snapshot
+    builds: list[int] = []
+
+    def build() -> dict:
+        builds.append(1)
+        if fail:
+            raise RuntimeError("build blew up")
+        snap = real()
+        time.sleep(sleep)
+        return snap
+
+    monkeypatch.setattr(svc, "_build_snapshot", build)
+    return builds
+
+
+async def _settled(svc: ScreenerService, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while svc._rebuilding or svc._snapshot_stale:
+        assert time.monotonic() < deadline, "snapshot rebuild never settled"
+        await asyncio.sleep(0.05)
+
+
+def _holds_the_store_newest_bars(svc: ScreenerService, snap: dict) -> None:
+    for row in snap["rows"]:
+        for tf, info in row["series"].items():
+            meta = svc.store.get_meta(svc.cache.exchange_id, row["symbol"], tf)
+            assert info["last_bar_ts"] == meta[1], (row["symbol"], tf, info["last_bar_ts"], meta)
+
+
+def test_an_advancing_scheduled_refresh_rebuilds_with_no_read(tmp_path, monkeypatch, isolated_config):
+    """DIAG-O17-SCR01-STALE D1: after an idle spell the first viewer got a snapshot as old as the spell."""
+    svc, now = _clocked_service(tmp_path, monkeypatch, isolated_config)
+
+    async def run() -> tuple[dict, dict]:
+        await svc.startup()
+        before = await asyncio.to_thread(svc.snapshot)
+        _advance(svc, now, H)
+        result = await svc.scheduled_refresh()  # the scheduler tick; no GET /api/screener after it
+        assert result["report"]["advanced"] > 0
+        await _settled(svc)
+        assert svc._snapshot is not before, "no rebuild started without a read"
+        return before, await asyncio.to_thread(svc.serve_snapshot)
+
+    before, served = asyncio.run(run())
+    old_5m = before["rows"][0]["series"]["5m"]["last_bar_ts"]
+    assert served["rows"][0]["series"]["5m"]["last_bar_ts"] == old_5m + H
+    _holds_the_store_newest_bars(svc, served)
+    states = {r["symbol"]: r["freshness"]["state"] for r in served["rows"]}
+    assert set(states.values()) == {"current"}, states
+
+
+def test_a_refresh_landing_during_a_slow_build_chains_one_more(tmp_path, monkeypatch, isolated_config):
+    svc, now = _clocked_service(tmp_path, monkeypatch, isolated_config)
+
+    async def run() -> dict:
+        await svc.startup()
+        await asyncio.to_thread(svc.snapshot)
+        builds = _counting(svc, monkeypatch, sleep=1.0)
+        _advance(svc, now, H)
+        await svc.scheduled_refresh()               # starts build 1
+        await asyncio.sleep(0.2)
+        assert svc._rebuilding
+        _advance(svc, now, H)
+        await svc.scheduled_refresh()               # lands mid-build: must not be lost
+        await _settled(svc)
+        await asyncio.sleep(0.3)                    # nothing further may start
+        assert len(builds) == 2, f"expected exactly one chained rebuild, got {len(builds)} builds"
+        return svc._snapshot
+
+    _holds_the_store_newest_bars(svc, asyncio.run(run()))
+
+
+def test_a_failing_rebuild_does_not_loop(tmp_path, monkeypatch, isolated_config):
+    svc, now = _clocked_service(tmp_path, monkeypatch, isolated_config)
+
+    async def run() -> None:
+        await svc.startup()
+        before = await asyncio.to_thread(svc.snapshot)
+        builds = _counting(svc, monkeypatch, fail=True)
+        _advance(svc, now, H)
+        await svc.scheduled_refresh()
+        await asyncio.sleep(0.5)
+        assert len(builds) == 1, f"a failed build re-ran {len(builds) - 1} time(s) on its own"
+        assert not svc._rebuilding and svc._snapshot_stale  # the next read still retries
+        assert svc._snapshot is before                      # readers keep the last good table
+        await svc.scheduled_refresh()                       # a tick with no new bars
+        await asyncio.sleep(0.3)
+        assert len(builds) == 1, "a tick without new bars re-ran the failing build"
+
+    asyncio.run(run())

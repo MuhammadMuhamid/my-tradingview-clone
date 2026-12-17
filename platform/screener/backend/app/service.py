@@ -110,14 +110,18 @@ def row_freshness(series: dict[str, dict], at_ms: int) -> dict:
 
     `state`: current (every series current), stale (some series' data stops
     more than two of its bars ago), failed (the latest read of some series
-    failed). `as_of` is the oldest `data_through` among them: the row's values
-    are last-valid data as of that time. A stale or failed row is never ranked
-    as current (the page sorts it after the current rows).
+    failed). `as_of` is the oldest `data_through` among the stale and failed
+    series: the row's values are last-valid data as of that time. A current 4h
+    series reads hours back by design, so it must not drag a stale row's time
+    back with it. With no stale or failed series holding data, it is the oldest
+    `data_through` of all. A stale or failed row is never ranked as current
+    (the page sorts it after the current rows).
     """
     stale_tfs: list[str] = []
     failed_tfs: list[str] = []
     reasons: list[str] = []
     through: list[int] = []
+    behind: list[int] = []  # data_through of the stale / failed series
     for tf, info in series.items():
         point = info.get("data_through")
         if point is not None:
@@ -125,6 +129,8 @@ def row_freshness(series: dict[str, dict], at_ms: int) -> dict:
         reason = series_reason(tf, info, at_ms)
         if reason is None:
             continue
+        if point is not None:
+            behind.append(int(point))
         (failed_tfs if info.get("failure") else stale_tfs).append(tf)
         reasons.append(f"{tf}: {reason}")
     state = "failed" if failed_tfs else "stale" if stale_tfs else "current"
@@ -133,7 +139,7 @@ def row_freshness(series: dict[str, dict], at_ms: int) -> dict:
         reasons.append("no series held for this row")
     return {
         "state": state,
-        "as_of": min(through) if through else None,
+        "as_of": min(behind or through) if through else None,
         "stale_timeframes": stale_tfs,
         "failed_timeframes": failed_tfs,
         "reason": "; ".join(reasons) or None,
@@ -237,7 +243,7 @@ class ScreenerService:
             while True:
                 try:
                     await asyncio.sleep(interval_seconds)
-                    await self.refresh()
+                    await self.scheduled_refresh()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # a scheduler must not die on one bad tick
@@ -258,6 +264,22 @@ class ScreenerService:
 
     # --- refresh -------------------------------------------------------
 
+    async def scheduled_refresh(self) -> dict:
+        """One scheduler tick: refresh, and if bars advanced start the snapshot rebuild now.
+
+        Waiting for the next read to start it served every viewer who opened the
+        page after an idle spell a snapshot as old as that spell, every row
+        "Stale", for one whole build. The rebuild runs in a worker thread
+        (_rebuild_in_background); it is called via to_thread because it takes
+        _snapshot_lock, which a forced build may hold for seconds. Only the
+        scheduler does this: POST /api/refresh builds the table itself, and a
+        config or symbol edit has already dropped the snapshot.
+        """
+        result = await self.refresh()
+        if result["report"].get("advanced") and self._snapshot is not None:
+            await asyncio.to_thread(self._rebuild_in_background)
+        return result
+
     async def refresh(self, force: bool = False) -> dict:
         """Bring every required series up to date. Serialised — one at a time."""
         async with self._refresh_lock:
@@ -267,9 +289,10 @@ class ScreenerService:
             self.cache.retain_failures(set(pairs))
             report = await self.cache.refresh(pairs, force=force)
             if report.advanced or force:
-                # New bars: the snapshot is out of date. It is NOT discarded — the
-                # next read gets it at once and starts a rebuild in a worker thread
-                # (see snapshot()). Discarding it made the next poll rebuild it
+                # New bars: the snapshot is out of date. It is NOT discarded —
+                # readers keep getting it while a worker thread rebuilds it
+                # (started by scheduled_refresh, or by the next read; see
+                # snapshot()). Discarding it made the next poll rebuild it
                 # inline on the event loop: seconds of arithmetic that froze every
                 # request, /api/health included, and the Platform answered 503.
                 self._snapshot_stale = True
@@ -614,17 +637,23 @@ class ScreenerService:
             gen = self._snapshot_gen
 
         def work() -> None:
+            built_ok = False
             try:
                 built = self._build_snapshot()
                 with self._snapshot_lock:
                     # A symbol edit meanwhile made this build wrong: drop it.
                     if self._snapshot_gen == gen and self._snapshot is not None:
                         self._snapshot = built
-            except Exception:  # the next stale read retries
+                built_ok = True
+            except Exception:  # the next stale read or advancing refresh retries
                 log.exception("background snapshot rebuild failed")
                 self._snapshot_stale = True
             finally:
                 self._rebuilding = False
+            # Bars advanced while this built (the refresh found _rebuilding set):
+            # build once more. Never after a failure — that would spin.
+            if built_ok and self._snapshot_stale and self._snapshot is not None:
+                self._rebuild_in_background()
 
         threading.Thread(target=work, name="screener-snapshot", daemon=True).start()
 
