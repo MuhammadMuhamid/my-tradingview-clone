@@ -24,3 +24,12 @@ revert a decision in it because older code did it differently — in particular:
 - provider/fixture error strings are never primary page copy;
 - unique pages (Research, Shariah, Screener, Optimizer) use the same shared
   primitives in `components/ui.tsx` as the chart workstation.
+
+## Controlling mission and working rules (OWNER17 · mission v2.0 · 2026-12-17)
+
+- **Authority.** The owner's controlling mission v2.0 (2026-12-17) is kept in the private campaign records, not in this repo; ask the owner/integrator for it. Order: latest explicit owner decisions → earlier compatible decisions → verified implementation/evidence → historical plans and audits (reference only). Older contradictory instructions in this repo are historical.
+- **Capability propagation.** Before changing a capability, find its existing consumers. Reuse existing identity, catalogue, adapters, engines, persistence and components; prove each affected consumer, or record why it is incompatible and what the user sees. Expose → connect → fix → simplify → extend. A new layer, engine, queue or service needs a demonstrated reason, and owner approval if material.
+- **Never weaken** numerical/financial correctness (no lookahead, no invented bars, honest refusals), account isolation and ownership, auth/MFA/step-up, trading protections, Shariah enforcement or provider rights. Remove a validator only with a regression proving the new contract; never skip or delete tests to get green.
+- **Safety.** No push, deploy, production access, production/shared-DB migrations, real/paper/testnet orders, paid services or credential changes without explicit owner authorization. Never read or print secrets, `.env` values, keychains or private DB rows. Work on a branch with local commits; financial, auth/isolation, execution, Shariah, worker-security and cross-repo contract changes get an independent review before integration.
+- **Evidence.** A unit test, queued job or green badge is not acceptance of a user journey. Label fixture vs real provider vs browser vs human evidence.
+- **Portable development.** No hard-coded personal machine paths in shared runtime/build/test defaults (Windows/WSL developers use the same repos).
