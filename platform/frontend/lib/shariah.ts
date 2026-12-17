@@ -128,9 +128,11 @@ export interface ShariahPublication {
   scope?: "account" | "legacy";
   /** For an adoption: the legacy decision it adopted (the original source). */
   adoptedFromPublicationId?: string | null;
+  /** OWNER17 SH-01 B2: for a decision adopted from another account's file, its source as the file stated it. */
+  importedFrom?: { sourceLabel?: string; classification?: string } | null;
 }
 
-export type ShariahPublicationSource = "manual" | "review_import" | "legacy_adoption";
+export type ShariahPublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import";
 
 /**
  * The history chip's words. The operator's name is on both kinds of decision,
@@ -139,6 +141,7 @@ export type ShariahPublicationSource = "manual" | "review_import" | "legacy_adop
 export function publicationSourceLabel(source: ShariahPublicationSource | null | undefined): string {
   if (source === "review_import") return "Imported from review pack";
   if (source === "legacy_adoption") return "Adopted from the legacy installation decision";
+  if (source === "account_import") return "Adopted from a shared decisions file";
   if (source === "manual") return "Entered by hand";
   return "Source not recorded";
 }
@@ -793,6 +796,69 @@ export function formatUniverseSync(r: ShariahUniverseSyncResult): string {
     + "here has been classified, and nothing new can be bought until you publish a decision.";
 }
 
+// ── OWNER17 SH-01 B2: sharing decisions between accounts ─────────────────────
+
+export interface ShariahExchangeListing { canonicalId: string; venue: string; base: string; quote: string }
+
+/** One of this account's completed decisions, as offered for export. */
+export interface ShariahExportableDecision {
+  assetId: string; listing: ShariahExchangeListing; classification: ShariahClassification; reviewedAt: string | null;
+}
+
+export type ShariahExchangeCategory = "addition" | "duplicate" | "conflict" | "stale" | "incompatible" | "invalid";
+
+export interface ShariahExchangePreviewItem {
+  index: number;
+  digest: string;
+  category: ShariahExchangeCategory;
+  reasons: string[];
+  listing: ShariahExchangeListing | null;
+  projectName: string | null;
+  classification: ShariahClassification | null;
+  adoptAs: ShariahClassification | null;
+  inBulk: boolean;
+  reviewedAt: string | null;
+  publishedAt: string | null;
+  evidenceCount: number;
+  provenance: { decidedBy: string; origin: string; originalSource: { label: string } | null } | null;
+  mine: { classification: ShariahClassification; reviewedAt: string | null } | null;
+  assetId: string | null;
+}
+
+export interface ShariahExchangePreview {
+  format: string;
+  exportId: string;
+  exportedAt: string;
+  sourceLabel: string;
+  itemCount: number;
+  counts: Record<ShariahExchangeCategory, number>;
+  items: ShariahExchangePreviewItem[];
+}
+
+export interface ShariahExchangeAdoptResult {
+  exportId: string;
+  adopted: { index: number; digest: string; assetId: string; classification: ShariahClassification; publicationId: string }[];
+  skipped: { index: number; digest: string; category: ShariahExchangeCategory; reason: string }[];
+}
+
+/** The preview table's word for each category: plain, and the same in the counts line. */
+export const EXCHANGE_CATEGORY_LABEL: Record<ShariahExchangeCategory, string> = {
+  addition: "New for you",
+  duplicate: "Same as yours",
+  conflict: "Differs from yours",
+  stale: "Out of date",
+  incompatible: "Listing not covered",
+  invalid: "Not valid",
+};
+
+/** The export file, as the server wrote it, saved byte-for-byte (its digests depend on it). */
+export function exportDecisionsPath(selection: { all: true } | { assetIds: readonly string[] }, label: string): string {
+  const q = new URLSearchParams();
+  if ("all" in selection) q.set("all", "true"); else q.set("assetIds", selection.assetIds.join(","));
+  if (label.trim()) q.set("label", label.trim());
+  return `/api/shariah/exchange/export?${q.toString()}`;
+}
+
 export const shariahApi = {
   universe: () => req<ShariahUniverse>("/api/shariah/universe"),
 
@@ -828,6 +894,17 @@ export const shariahApi = {
   /** OWNER17 SH-01 B1: adopt legacy decisions as this account's own — chosen ones, or every adoptable one. */
   adoptLegacy: (body: { assetIds: string[] } | { all: true }) =>
     req<ShariahLegacyAdoption>("/api/shariah/legacy/adopt", { method: "POST", body: JSON.stringify(body) }),
+
+  /** OWNER17 SH-01 B2: this account's completed decisions, the export, a file's preview, and a deliberate adoption. */
+  exportableDecisions: () => req<{ decisions: ShariahExportableDecision[] }>("/api/shariah/exchange/decisions"),
+  exportDecisions: (selection: { all: true } | { assetIds: readonly string[] }, label: string) =>
+    req<unknown & { exportedAt: string; itemCount: number }>(exportDecisionsPath(selection, label)),
+  previewExchange: (document: unknown) =>
+    req<ShariahExchangePreview>("/api/shariah/exchange/preview", { method: "POST", body: JSON.stringify(document) }),
+  adoptExchange: (document: unknown, select: "all" | readonly string[], replace: readonly string[]) =>
+    req<ShariahExchangeAdoptResult>("/api/shariah/exchange/adopt", {
+      method: "POST", body: JSON.stringify({ document, select, replace }),
+    }),
 
   /** The next batch to research (20 by default, server-side), or exactly the assets chosen. */
   reviewPack: (request: ShariahReviewPackRequest = {}) =>

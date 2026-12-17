@@ -1,0 +1,189 @@
+/*
+ * OWNER17 SH-01 slice B2: sharing Shariah decisions between accounts on the
+ * Shariah page — export, import → preview with categories and reasons, then
+ * a deliberate adoption (selected, or all after a confirmation with counts;
+ * a decision that differs from yours only by its own choice). A STANDARD
+ * account has the same tools for its own account.
+ *
+ * FIXTURE ONLY: every classification below is a labelled test fixture.
+ */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { fireEvent, screen } from "@testing-library/react";
+import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
+import { AppRoute } from "./harness/routing";
+import ShariahPage from "@/app/shariah/page";
+import { resetSessionForTests } from "@/lib/session";
+import type { ShariahExchangePreviewItem } from "@/lib/shariah";
+
+const ACCOUNT = {
+  id: "77777777-7777-4777-8777-777777777777", email: "b@example.test", displayName: "B",
+  avatarUrl: null, onboarded: true, hasPassword: true, passwordManagedByServer: false,
+  googleLinked: false, createdAt: "2026-10-16T00:00:00.000Z",
+};
+
+function me(role: "admin" | "user"): void {
+  server.routes.set("GET /api/auth/me", () => ({
+    authenticated: true, authEnabled: true, user: { ...ACCOUNT, role },
+    providers: { google: false, signups: true },
+  }));
+}
+
+const d = (c: string) => c.repeat(64);
+const row = (base: string, venue: string, quote: string, category: ShariahExchangePreviewItem["category"],
+  classification: "ELIGIBLE" | "EXCLUDED" | "REVIEW", adoptAs: string | null, reasons: string[], mine: string | null = null,
+  index = 0): ShariahExchangePreviewItem => ({
+  index, digest: d(base[0]!.toLowerCase()), category, reasons,
+  listing: { canonicalId: `instrument:v1:${venue}:spot:${base}:${quote}:${quote}:spot`, venue, base, quote },
+  projectName: null, classification, adoptAs: adoptAs as never, inBulk: adoptAs !== null && category !== "conflict",
+  reviewedAt: "2026-12-10T10:00:00.000Z", publishedAt: "2026-12-10T10:00:00.000Z", evidenceCount: 1,
+  provenance: { decidedBy: "Alice research", origin: "manual", originalSource: null },
+  mine: mine ? { classification: mine as never, reviewedAt: null } : null, assetId: "1",
+});
+
+const PREVIEW = {
+  format: "TS_SHARIAH_DECISIONS_EXPORT_V1", exportId: "0b4c3a8e-1111-4222-8333-444455556666",
+  exportedAt: "2026-12-16T00:00:00.000Z", sourceLabel: "Alice research", itemCount: 6,
+  counts: { addition: 1, duplicate: 1, conflict: 1, stale: 0, incompatible: 2, invalid: 1 },
+  items: [
+    row("BTC", "BINANCE", "USDT", "addition", "ELIGIBLE", "ELIGIBLE", ["New for you: ELIGIBLE."], null, 0),
+    row("SOL", "COINBASE", "USDT", "duplicate", "ELIGIBLE", null, ["Your decision is already ELIGIBLE."], "ELIGIBLE", 1),
+    row("ETH", "BINANCE", "USDT", "conflict", "EXCLUDED", "EXCLUDED",
+      ["Your decision is REVIEW; this file says EXCLUDED. Choose to keep yours or replace it."], "REVIEW", 2),
+    row("ADA", "COINBASE", "USD", "incompatible", "ELIGIBLE", "REVIEW",
+      ["TS_SHARIAH_V1 does not cover USD-quoted pairs, so it can be kept only as REVIEW (research evidence), never for buying."], null, 3),
+    row("DOT", "KRAKEN", "USDT", "incompatible", "ELIGIBLE", null,
+      ["This installation does not list KRAKEN DOT/USDT, so there is nothing to attach it to."], null, 4),
+    row("LTC", "BINANCE", "USDT", "invalid", "ELIGIBLE", null, ["the item was changed after it was exported (its digest does not match)"], null, 5),
+  ],
+};
+
+let adopts: unknown[] = [];
+let previews: unknown[] = [];
+let exports: string[] = [];
+
+function seed(): void {
+  adopts = []; previews = []; exports = [];
+  server.routes.set("GET /api/shariah/universe", () => ({
+    policyVersion: "TS_SHARIAH_V1", prohibitedCategories: [], reviewPolicy: { reviewMaxAgeDays: 365 },
+    counts: { total: 0, active: 0, eligible: 0, review: 0, excluded: 0, dueForReReview: 0, legacyAdoptable: 0 },
+    assets: [],
+  }));
+  server.routes.set("GET /api/shariah/snapshots", () => ({ snapshots: [] }));
+  server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1",
+    botControlChannel: false, botMode: null, botFloorExpected: "enforce", botFloorHeldByAnotherAccount: false, inSync: null }));
+  server.routes.set("GET /api/shariah/mode/history", () => ({ changes: [] }));
+  server.routes.set("GET /api/shariah/exchange/decisions", () => ({ decisions: [
+    { assetId: "9", listing: { canonicalId: "instrument:v1:BINANCE:spot:XRP:USDT:USDT:spot", venue: "BINANCE", base: "XRP", quote: "USDT" },
+      classification: "ELIGIBLE", reviewedAt: "2026-12-01T00:00:00.000Z" },
+  ] }));
+  server.routes.set("GET /api/shariah/exchange/export", (_body, url) => {
+    exports.push(url.search);
+    return { format: "TS_SHARIAH_DECISIONS_EXPORT_V1", exportedAt: "2026-12-17T00:00:00.000Z", itemCount: 1, items: [] };
+  });
+  server.routes.set("POST /api/shariah/exchange/preview", (body) => { previews.push(body); return PREVIEW; });
+  server.routes.set("POST /api/shariah/exchange/adopt", (body) => {
+    adopts.push(body);
+    return { exportId: PREVIEW.exportId, adopted: [{ index: 0, digest: d("b"), assetId: "1", classification: "ELIGIBLE", publicationId: "50" }],
+      skipped: [{ index: 1, digest: d("s"), category: "duplicate", reason: "Your decision is already ELIGIBLE." }] };
+  });
+}
+
+beforeEach(() => { resetBrowser(); resetSessionForTests(); seed(); });
+after(closeBrowser);
+
+async function mount(): Promise<void> {
+  render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
+  await settle();
+  fireEvent.click(screen.getByRole("tab", { name: "Status" }));
+  await settle();
+}
+
+const button = (name: string | RegExp) => screen.queryByRole("button", { name });
+
+async function chooseFile(): Promise<void> {
+  const input = screen.getByLabelText("Choose a shared decisions file") as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [new File([JSON.stringify({ format: "TS_SHARIAH_DECISIONS_EXPORT_V1", items: [1] })],
+    "shared.json", { type: "application/json" })] } });
+  await settle(8);
+}
+
+test("a standard account exports its completed decisions, naming a source, never its email", async () => {
+  me("user");
+  await mount();
+  const card = document.querySelector("[data-decision-exchange]");
+  assert.ok(card, "the sharing tools are offered to a standard account");
+  assert.match(card!.textContent ?? "", /never your email or account/);
+  fireEvent.change(screen.getByLabelText("Source name in the file"), { target: { value: "Bob" } });
+  fireEvent.click(button("Export all completed (1)")!);
+  await settle(6);
+  assert.deepEqual(exports, ["?all=true&label=Bob"]);
+  assert.ok(screen.getByText(/Exported 1 decision to a file\. It carries no email or account id\./));
+  fireEvent.click(button("Choose decisions…")!);
+  await settle();
+  fireEvent.click(screen.getByRole("checkbox", { name: /BINANCE XRP\/USDT · ELIGIBLE/ }));
+  fireEvent.click(button("Export selected (1)")!);
+  await settle(6);
+  assert.equal(exports[1], "?assetIds=9&label=Bob");
+});
+
+test("importing previews every item with its category and reason, and adopts nothing by itself", async () => {
+  me("user");
+  await mount();
+  await chooseFile();
+  assert.equal(previews.length, 1);
+  assert.deepEqual(adopts, [], "a preview adopts nothing");
+  assert.match(document.querySelector("[data-exchange-counts]")?.textContent ?? "",
+    /From “Alice research”, exported .*: 1 new for you, 2 listing not covered, 1 differs from yours, 1 same as yours, 1 not valid\./);
+  const rows = [...document.querySelectorAll("[data-exchange-row]")].map((r) => r.getAttribute("data-exchange-row"));
+  assert.deepEqual(rows, ["addition", "duplicate", "conflict", "incompatible", "incompatible", "invalid"]);
+  assert.match(screen.getByText("COINBASE ADA/USD").closest("tr")!.textContent ?? "", /ELIGIBLE \(kept as REVIEW\).*does not cover USD-quoted pairs/);
+  assert.match(screen.getByText("BINANCE LTC/USDT").closest("tr")!.textContent ?? "", /Not valid.*changed after it was exported/);
+  // Only adoptable items get a checkbox; the conflict gets its own choice, defaulting to keep.
+  assert.ok(screen.getByRole("checkbox", { name: "Adopt BINANCE BTC/USDT" }));
+  assertAbsent(screen.queryByRole("checkbox", { name: "Adopt KRAKEN DOT/USDT" }), "an unknown listing cannot be adopted");
+  assertAbsent(screen.queryByRole("checkbox", { name: "Adopt COINBASE SOL/USDT" }), "the same as yours: nothing to adopt");
+  assert.equal((screen.getByLabelText("Choice for BINANCE ETH/USDT") as HTMLSelectElement).value, "keep");
+});
+
+test("Adopt all asks first with counts, never takes a conflict unless chosen, and Cancel adopts nothing", async () => {
+  me("user");
+  await mount();
+  await chooseFile();
+  fireEvent.click(button("Adopt all (2)")!);
+  await settle();
+  assert.deepEqual(adopts, [], "the first click only asks");
+  assert.match(document.querySelector("[data-exchange-confirm]")?.textContent ?? "",
+    /Adopt 2 decisions as your own \(1 new for you, 1 listing not covered\)\? 1 decision that differs from yours is kept as yours\./);
+  fireEvent.click(button("Cancel")!);
+  await settle();
+  assertAbsent(document.querySelector("[data-exchange-confirm]"), "Cancel adopts nothing");
+  assert.deepEqual(adopts, []);
+  // The conflict is resolved one by one.
+  fireEvent.change(screen.getByLabelText("Choice for BINANCE ETH/USDT"), { target: { value: "replace" } });
+  await settle();
+  fireEvent.click(button("Adopt all (3)")!);
+  await settle();
+  assert.match(document.querySelector("[data-exchange-confirm]")?.textContent ?? "", /1 replacing yours as you chose/);
+  fireEvent.click(button("Adopt 3")!);
+  await settle(8);
+  assert.equal(adopts.length, 1);
+  const sent = adopts[0] as { select: unknown; replace: unknown; document: unknown };
+  assert.equal(sent.select, "all");
+  assert.deepEqual(sent.replace, [d("e")]);
+  assert.deepEqual(sent.document, { format: "TS_SHARIAH_DECISIONS_EXPORT_V1", items: [1] }, "the file goes back for the server to check again");
+  assert.ok(screen.getByText(/Adopted 1 decision as your own; 1 left as they were\./));
+  assertAbsent(document.querySelector("[data-exchange-row]"), "the preview is cleared after adopting");
+});
+
+test("adopting one item sends exactly that item", async () => {
+  me("admin");
+  await mount();
+  await chooseFile();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Adopt COINBASE ADA/USD" }));
+  await settle();
+  fireEvent.click(button("Adopt selected (1)")!);
+  await settle(8);
+  assert.deepEqual((adopts[0] as { select: unknown; replace: unknown }), { document: { format: "TS_SHARIAH_DECISIONS_EXPORT_V1", items: [1] },
+    select: [d("a")], replace: [] });
+});
