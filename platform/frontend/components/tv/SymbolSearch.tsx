@@ -216,6 +216,16 @@ export function SymbolSearch({
   modeRef.current = mode;
   /** What the rows on screen are when they answer no query (E7). */
   const [startList, setStartList] = useState<null | "recent" | "tracked">(null);
+  /*
+   * OWNER17 UX-02: what an EMPTY box opens on. The owner browses the whole
+   * catalogue A–Z (the route's defined order: ticker, then venue) a page at a
+   * time; recent symbols are one click away on their own tab rather than
+   * being the only thing an empty box can show.
+   */
+  const [startTab, setStartTab] = useState<"all" | "recent">("all");
+  /** Where the next page of the rows on screen starts; null when there is none (UX-02). */
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   /** The rows and their kind as of the last render, for the search effect (UX-02). */
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -262,6 +272,7 @@ export function SymbolSearch({
     setVenue(ALL_VENUES);
     setType(chipTypeDefault(chart));
     setExpiry(LIVE_EXPIRIES);
+    setStartTab("all");
     setCursor(0);
     setErr(null);
     setMenu(null);
@@ -321,11 +332,14 @@ export function SymbolSearch({
     const id = ++reqId.current;
     setBusy(true);
     let timer: ReturnType<typeof setTimeout> | null = null;
-    // E7: an empty box with no venue or quote narrowing lists what the user
+    // E7 (narrowed by OWNER17 UX-02 below): an empty box with no venue or quote narrowing lists what the user
     // has picked before — or, with no history yet, this installation's own
     // instruments — never the whole catalogue in alphabetical order. The
     // search still runs: it is what fills the venue and quote filters.
-    const starting = term.trim().length === 0 && quote === ALL_QUOTES && venue === ALL_VENUES;
+    //
+    // OWNER17 UX-02: that list is now the Recent tab. The empty box opens on
+    // the catalogue itself, A–Z, which the route answers in that order.
+    const starting = startTab === "recent" && term.trim().length === 0 && quote === ALL_QUOTES && venue === ALL_VENUES;
     /*
      * UX-02: a typed query never shows rows that do not answer it. Until the
      * answer lands, a starting list is taken off the screen and an earlier
@@ -340,17 +354,25 @@ export function SymbolSearch({
         setCursor(kept.length > 0 ? 0 : -1);
       }
       if (startListRef.current !== null) setStartList(null);
+    } else if (!starting && startListRef.current !== null) {
+      // Back on "All markets A–Z": the recent rows are not the catalogue.
+      setRows([]);
+      setCursor(-1);
+      setStartList(null);
     }
     const run = () => {
       timer = null;
       /** Put `answered` on screen, and settle an Enter that was waiting for it. */
       let shown = false;
-      const show = (answered: SymbolSearchResult[], list: null | "recent" | "tracked"): void => {
+      const show = (answered: SymbolSearchResult[], list: null | "recent" | "tracked", more: number | null = null): void => {
         shown = true;
         setStartList(list);
+        setNextOffset(more);
         // The chart's own instrument leads the list, so the keyboard cursor
         // opens on it and "open, Enter" is the no-op it looks like.
-        const ordered = currentFirst(answered, currentRef.current);
+        // UX-02: except in the A–Z browse, whose order is the alphabet.
+        const browsing = list === null && term.trim().length === 0;
+        const ordered = browsing ? [...answered] : currentFirst(answered, currentRef.current);
         setRows(ordered);
         setCursor(ordered.length > 0 ? 0 : -1);
         setErr(null);
@@ -389,7 +411,7 @@ export function SymbolSearch({
           setErrors(res.errors ?? []);
           // An empty box with nothing to start from falls back to the answer.
           // C-05: equal relevance goes to the primary venue and to spot.
-          if (!shown) show(rankSearchResults(res.results, term), null);
+          if (!shown) show(rankSearchResults(res.results, term), null, res.nextOffset ?? null);
         })
         .catch((e) => {
           if (reqId.current !== id) return;
@@ -419,7 +441,30 @@ export function SymbolSearch({
       if (timer !== null) clearTimeout(timer);
       flushSearch.current = null;
     };
-  }, [open, term, quote, venue, type, expiry, chip, bumpIntent]);
+  }, [open, term, quote, venue, type, expiry, chip, startTab, bumpIntent]);
+
+  /**
+   * UX-02: the next page of the same answer, appended. The route's order is
+   * stable, so pages join without gaps or repeats; the merged rows are ranked
+   * as one answer, exactly as a single larger page would have been.
+   */
+  const loadMore = useCallback(() => {
+    if (nextOffset === null || loadingMore) return;
+    const id = reqId.current;
+    setLoadingMore(true);
+    api.searchMarket(term, quote === ALL_QUOTES ? "" : quote, venue === ALL_VENUES ? "" : venue, 60, type,
+      expiry, "", chipById(chip).query.assetClass ?? "", nextOffset)
+      .then((res) => {
+        if (reqId.current !== id) return;
+        const seen = new Set(rowsRef.current.map((row) => row.canonicalId ?? `${row.venueId ?? ""}:${row.symbol}`));
+        const added = res.results.filter((row) => !seen.has(row.canonicalId ?? `${row.venueId ?? ""}:${row.symbol}`));
+        const merged = rankSearchResults([...rowsRef.current, ...added], term);
+        setRows(term.trim().length === 0 ? merged : currentFirst(merged, currentRef.current));
+        setNextOffset(res.nextOffset ?? null);
+      })
+      .catch((e) => { if (reqId.current === id) setErr((e as Error).message); })
+      .finally(() => setLoadingMore(false));
+  }, [nextOffset, loadingMore, term, quote, venue, type, expiry, chip]);
 
   const choose = useCallback(async (row: SymbolSearchResult) => {
     try {
@@ -851,6 +896,22 @@ export function SymbolSearch({
 
         {/* results */}
         <div ref={listRef} aria-busy={busy && searching ? "true" : undefined} className="mt-[10px] min-h-0 flex-1 overflow-y-auto">
+          {!searching && !err && (
+            /*
+              OWNER17 UX-02: the empty box's two lists. Neutral text tabs —
+              selection is never accent — above the rows they switch.
+            */
+            <div role="tablist" aria-label="Browse" data-start-tabs className="flex gap-4 px-5 pb-1 pt-2">
+              {([["all", "All markets A–Z"], ["recent", "Recent"]] as const).map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={startTab === id}
+                  onClick={() => setStartTab(id)}
+                  className={`text-[11px] font-medium uppercase tracking-wide ${startTab === id
+                    ? "text-ink" : "text-ink-faint hover:text-ink"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {err && (
             <div role="alert" className="px-5 py-6 text-center">
               <p className="text-sm text-ink">Symbol search is unavailable.</p>
@@ -859,6 +920,11 @@ export function SymbolSearch({
               <p className="mt-1 text-[13px] text-ink-muted">
                 The chart keeps its current symbol. Nothing was changed.
               </p>
+            </div>
+          )}
+          {!err && rows.length === 0 && busy && !searching && (
+            <div role="status" data-browse-progress className="px-5 pt-12 text-center text-sm text-ink-muted">
+              Loading markets…
             </div>
           )}
           {!err && rows.length === 0 && busy && searching && (
@@ -957,6 +1023,14 @@ export function SymbolSearch({
               </button>
             );
           })}
+          {startList === null && nextOffset !== null && rows.length > 0 && !err && (
+            <div className="flex justify-center py-2">
+              <button type="button" data-load-more onClick={loadMore} disabled={loadingMore}
+                className="h-7 rounded-full bg-state-hover px-3 text-[13px] text-ink hover:bg-state-active disabled:text-ink-faint">
+                {loadingMore ? "Loading…" : "Load more"}
+              </button>
+            </div>
+          )}
         </div>
 
         {/*

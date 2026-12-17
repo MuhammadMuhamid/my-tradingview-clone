@@ -711,6 +711,12 @@ Reference: `measurements/tv-symbol-search-20260914.md` and
   frontend table of the bases and quotes the running catalogue returns; an
   unknown asset falls back to its code. When the typed term matches the code
   rather than the name, the mark moves to the ticker.
+- OWNER17 UX-01/02: where the catalogue itself names a market (`name` on a
+  search row: Alpaca's company name, Gate.io's asset name) that name is the
+  middle column for stocks/funds and the fallback for crypto bases the table
+  does not know, and typing it ("Apple", "Solana") finds the rows — the ticker
+  stays the primary label. An EMPTY box opens on "All markets A–Z" (ticker,
+  then venue, with the same filters and a Load more); "Recent" is its own tab.
 - **Compare is the same dialog in compare mode**: title `Compare symbol`,
   same bands, same rows; a row ADDS an overlay and never moves the pane's own
   instrument. It never prints a canonical `instrument:v1:…` id — the old form

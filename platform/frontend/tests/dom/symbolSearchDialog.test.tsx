@@ -554,7 +554,11 @@ test("UX-02 a typed query never shows the starting list while it is being answer
 
   fireEvent.change(box, { target: { value: "" } });
   await advance(220);
-  assert.match(dialog.textContent ?? "", /Recent symbols/, "the empty box lists the recent symbols");
+  // OWNER17 UX-02: the empty box opens on the A–Z catalogue; the recent
+  // symbols are their own tab, one click away.
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Recent" }));
+  await advance(220);
+  assert.match(dialog.textContent ?? "", /Recent symbols/, "the Recent tab lists the recent symbols");
   assert.ok(rowsOf(dialog).some((row) => /ETH/.test(row.textContent ?? "")));
 
   // The catalogue is cold: the answer to "BTC" has not landed yet.
@@ -644,4 +648,54 @@ test("SEARCH-01 a letter typed on the chart opens the dialog on All", async () =
   const dialog = view.baseElement.querySelector<HTMLElement>('[role="dialog"][aria-label="Symbol search"]')!;
   assert.equal(chip(dialog, "All").getAttribute("aria-pressed"), "true");
   assert.equal(asked.at(-1)!.searchParams.get("assetClass"), null);
+});
+
+/* ── OWNER17 UX-01 / UX-02: names find markets; an empty box browses A–Z ── */
+
+test("UX-01 typing a company name lists the stock, ticker first and its name beside it", async () => {
+  const { dialog } = await openDialog();
+  await typeInto(dialog, "Apple");
+  assert.equal(asked.at(-1)!.searchParams.get("q"), "Apple");
+  const first = rowsOf(dialog)[0]!;
+  const ticker = first.querySelector("span.text-accent")!;
+  assert.equal(ticker.textContent, "AAPL", "the ticker stays the row's primary label");
+  assert.match((first.textContent ?? "").replace(/\s+/g, " "), /AAPL.*Apple Inc\..*stock.*Nasdaq/,
+    "the company's name is the secondary text, then type and venue");
+  assert.doesNotMatch(first.textContent ?? "", /instrument:v1:/, "never a canonical id");
+});
+
+test("UX-02 an empty box browses the catalogue A–Z with Load more, and recents stay a tab away", async () => {
+  rememberRecentSymbol(searchResult(CATALOGUE.find((i) => i.base === "ETH" && i.type === "spot")!));
+  // Five rows a page, so paging is exercised on the fixture's small catalogue.
+  server.routes.set("/api/market/v1/search", (_body, url: URL) => {
+    answered += 1;
+    asked.push(url);
+    const paged = new URL(url);
+    if (!paged.searchParams.get("q")) paged.searchParams.set("limit", "5");
+    return new Response(JSON.stringify(searchResponse(paged)), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const { dialog } = await openDialog();
+  fireEvent.click(chip(dialog, "All"));
+  await typeInto(dialog, "");
+  assert.equal(within(dialog).getByRole("tab", { name: "All markets A–Z" }).getAttribute("aria-selected"), "true",
+    "the empty box opens on the catalogue, not only on recents");
+  const tickers = () => rowsOf(dialog).map((row) => row.querySelector("span.text-accent")!.textContent ?? "");
+  assert.deepEqual(tickers(), ["AAPL", "ADAUSDT", "BNBUSDT", "BTCUSD.P", "BTCUSD"],
+    "A–Z by ticker then venue, not the chart's own symbol first");
+  const more = dialog.querySelector<HTMLButtonElement>("[data-load-more]");
+  assert.ok(more, "there is no Load more for the rest of the catalogue");
+  fireEvent.click(more);
+  await advance(50);
+  await settle();
+  assert.equal(asked.at(-1)!.searchParams.get("offset"), "5");
+  assert.equal(rowsOf(dialog).length, 10);
+  assert.deepEqual(tickers().slice(0, 5), ["AAPL", "ADAUSDT", "BNBUSDT", "BTCUSD.P", "BTCUSD"]);
+  assert.equal(tickers()[5], "BTCUSDT", "the next page continues where the first stopped");
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Recent" }));
+  await advance(220);
+  await settle();
+  assert.match(dialog.textContent ?? "", /Recent symbols/);
+  assert.deepEqual(rowsOf(dialog).map((row) => /ETHUSDT/.test(row.textContent ?? "")), [true]);
+  assert.equal(dialog.querySelector("[data-load-more]"), null, "recents are a list, not a page of the catalogue");
 });

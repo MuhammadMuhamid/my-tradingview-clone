@@ -640,7 +640,9 @@ function baseName(row: SymbolSearchResult): string {
   const code = String(row.baseAsset ?? "").trim().toUpperCase();
   if (FUTURES_ROOT_CODES.has(code) && !row.futures) return String(row.baseAsset ?? "");
   if (METAL_CODES.has(code) && rowTypeWords(row) === "spot crypto") return String(row.baseAsset ?? "");
-  return assetName(row.baseAsset);
+  // OWNER17 UX-01: a name the catalogue itself gave (Gate.io's "Solana")
+  // covers the bases this table does not know.
+  return ASSET_NAMES[code] ?? row.name ?? String(row.baseAsset ?? "");
 }
 
 /** The instrument an asset code names, or the code when nothing is known. */
@@ -658,6 +660,9 @@ export function assetName(code: string): string {
 export function rowDescription(row: SymbolSearchResult): string {
   const tracked = underlyingOf(row);
   if (tracked) return tracked.label;
+  // UX-01: a stock or fund is its company's name ("Apple Inc. Common Stock"),
+  // not "AAPL / U.S. dollar".
+  if ((row.instrumentType === "stock" || row.instrumentType === "etf") && row.name) return row.name;
   const pair = `${baseName(row)} / ${assetName(row.quoteAsset)}`;
   if (row.instrumentType === "perpetual") return `${pair} perpetual`;
   if (row.series?.kind === "dated") return `${pair} ${contractMonth(row.series.expiry)}`;
@@ -796,13 +801,32 @@ export const PRIMARY_EXECUTION_VENUE = "BINANCE";
 
 const PREFERRED_QUOTES = ["USDT", "USDC", "FDUSD", "USD", "EUR", "BTC", "ETH", "BNB"];
 
-/** Lower is better. 0 exact ticker, 1 exact pair, 2 base asset, 3 ticker prefix, 4 anything else. */
+/** Lower is better. 0 exact ticker, 1 exact pair, 2 base asset, 3 ticker prefix, 4–7 the name, 8 anything else. */
 /** Typed market names that mean a cash metal (the backend's NAME_ALIASES). */
 const METAL_NAMES: Readonly<Record<string, string>> = Object.freeze({
   GOLD: "XAU", SILVER: "XAG", PLATINUM: "XPT", PALLADIUM: "XPD",
 });
 
-function textRelevance(row: SymbolSearchResult, term: string): number {
+/** A name as lowercase words, so "Apple Inc." and "apple inc" compare equal. */
+const nameWords = (text: string): string =>
+  text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * OWNER17 UX-01, as the search route ranks it: 0 the whole name, 1 its first
+ * word(s), 2 a prefix of it, 3 a later word's prefix; null when the name does
+ * not answer the term (or the term is one letter).
+ */
+export function nameRelevance(name: string | undefined, term: string): number | null {
+  const q = nameWords(term);
+  if (!name || q.length < 2) return null;
+  const words = nameWords(name);
+  if (words === q) return 0;
+  if (words.startsWith(`${q} `)) return 1;
+  if (words.startsWith(q)) return 2;
+  return words.includes(` ${q}`) ? 3 : null;
+}
+
+function textRelevance(row: SymbolSearchResult, term: string, typed: string): number {
   const ticker = rowTicker(row).toUpperCase();
   const pair = `${row.baseAsset}${row.quoteAsset}`.toUpperCase();
   // DATA-06: "gold" means the gold price itself (OANDA XAU/USD), ahead of
@@ -813,7 +837,9 @@ function textRelevance(row: SymbolSearchResult, term: string): number {
   if (pair === term && (row.instrumentType ?? "spot") === "spot") return 1;
   if (row.baseAsset.toUpperCase() === term) return 2;
   if (ticker.startsWith(term)) return 3;
-  return 4;
+  // UX-01: then the instrument's name — "Apple" finds AAPL.
+  const named = nameRelevance(row.name, typed);
+  return named === null ? 8 : 4 + named;
 }
 
 function venueRank(row: SymbolSearchResult): number {
@@ -852,10 +878,13 @@ export function rankSearchResults(
       .map((entry) => entry.row);
   }
   return rows
-    .map((row, index) => ({ row, index, text: textRelevance(row, q) }))
+    .map((row, index) => ({ row, index, text: textRelevance(row, q, term) }))
     .sort((a, b) =>
       availabilityRank(a.row) - availabilityRank(b.row)
       || a.text - b.text
+      // A name shared by several codes ("Apple": AAPL, then Gate's AAPLX)
+      // reads in code order before venue or quote preferences split it.
+      || (a.text >= 4 && a.text < 8 ? a.row.baseAsset.localeCompare(b.row.baseAsset) : 0)
       || venueRank(a.row) - venueRank(b.row)
       || productRank(a.row) - productRank(b.row)
       || quoteRank(a.row) - quoteRank(b.row)

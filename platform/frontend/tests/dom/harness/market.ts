@@ -138,6 +138,9 @@ export function symbolInfo(i: FixtureInstrument): SymbolInfo {
 export function searchResult(i: FixtureInstrument): SymbolSearchResult {
   return {
     symbol: providerSymbol(i),
+    // OWNER17 UX-01: the route carries a stock's own catalogue name (Alpaca
+    // `/v2/assets`); the fixture's pair names are descriptions, not provider data.
+    ...(i.type === "stock" ? { name: i.name } : {}),
     canonicalId: canonicalId(i),
     providerId: `${i.venue.toLowerCase()}-${i.type === "perpetual" ? "derivatives" : "spot"}`,
     providerSymbol: providerSymbol(i),
@@ -185,7 +188,9 @@ export function searchResponse(url: URL, legacyOnly = false): SymbolSearchRespon
   // nothing and the answer is the one this fixture has always given.
   const assetClass = (url.searchParams.get("assetClass") ?? "").trim().toLowerCase();
   const limit = Number(url.searchParams.get("limit") ?? 60);
-  const matches = CATALOGUE.filter((i) => {
+  const offset = Math.max(Number(url.searchParams.get("offset") ?? 0) || 0, 0);
+  const page = Number.isFinite(limit) ? limit : CATALOGUE.length;
+  const filtered = CATALOGUE.filter((i) => {
     if (legacyOnly && i.type !== "spot") return false;
     const ticker = providerSymbol(i);
     if (q && !ticker.includes(q) && !i.name.toUpperCase().includes(q) && !i.base.includes(q)) return false;
@@ -195,11 +200,16 @@ export function searchResponse(url: URL, legacyOnly = false): SymbolSearchRespon
     if (assetClass && assetClassOf(i) !== assetClass) return false;
     return true;
   });
+  // UX-02: as the route orders an empty query — ticker A–Z (base, quote), then venue.
+  const matches = q ? filtered : [...filtered].sort((a, b) =>
+    a.base.localeCompare(b.base) || a.quote.localeCompare(b.quote) || a.venue.localeCompare(b.venue));
   return {
     total: matches.length,
     quotes: [...new Set(CATALOGUE.map((i) => i.quote))].sort(),
     venues: [...new Set(CATALOGUE.map((i) => i.venue))].sort().map((id) => ({ id, label: venueLabel(id) })),
-    results: matches.slice(0, Number.isFinite(limit) ? limit : matches.length).map(searchResult),
+    offset,
+    nextOffset: offset + page < matches.length ? offset + page : null,
+    results: matches.slice(offset, offset + page).map(searchResult),
     errors: [],
   };
 }
