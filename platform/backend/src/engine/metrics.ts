@@ -117,6 +117,20 @@ export function computeSegmentMetrics(
      * checked while `qty_pct_equity` remained a searchable live parameter.
      */
     qtyPctEquity?: number;
+    /**
+     * PINEXS-01: score a percent-of-equity run by PROPORTIONAL rebasing
+     * instead of the additive one. Every point and leg of the window is
+     * multiplied by `initialCapital / priorEquity`, where `priorEquity` is the
+     * account's equity just before the window opens (the previous window's
+     * last point, or `initialCapital` for the first). When each entry is sized
+     * as a fixed percentage of the equity at that moment, the run from that
+     * point on is the same run started with `priorEquity` scaled up or down,
+     * so this gives exactly the window as if it began with `initialCapital`
+     * (up to whole-unit rounding and minimum-order rules). Only a caller that
+     * knows the run sized by percent of equity passes it; with it, the
+     * fixed-cash precondition above does not apply.
+     */
+    proportional?: { priorEquity: number };
   } = {}
 ): BacktestMetrics {
   const corrections = opts.corrections ?? ACTIVE_CORRECTIONS;
@@ -130,7 +144,11 @@ export function computeSegmentMetrics(
    * option — a silently meaningless OOS figure is what selection then optimises
    * against.
    */
-  if (corrections.assertSegmentValidity && (opts.qtyPctEquity ?? 0) > 0) {
+  const proportional = opts.proportional;
+  if (proportional !== undefined && !(proportional.priorEquity > 0)) {
+    throw new Error(`computeSegmentMetrics: proportional rebasing needs a positive prior equity, got ${proportional.priorEquity}`);
+  }
+  if (proportional === undefined && corrections.assertSegmentValidity && (opts.qtyPctEquity ?? 0) > 0) {
     throw new Error(
       `computeSegmentMetrics is valid only under fixed-cash sizing, but this run ` +
       `used qty_pct_equity=${opts.qtyPctEquity}. Segment (IS/OOS) metrics from a ` +
@@ -147,7 +165,8 @@ export function computeSegmentMetrics(
    * thing the split exists to hold back, contributed to the in-sample score.
    * Attributing by exit puts the trade in the window whose data decided it.
    */
-  const legs = corrections.assertSegmentValidity
+  const scale = proportional === undefined ? 1 : initialCapital / proportional.priorEquity;
+  const picked = corrections.assertSegmentValidity
     ? closed.filter((t) => {
         // A leg with no exit time is still open, so it belongs to no closed
         // segment. Falling back to the entry time would put it in the earlier
@@ -156,13 +175,17 @@ export function computeSegmentMetrics(
         return exit !== null && exit !== undefined && exit >= fromMs && within(exit);
       })
     : closed.filter((t) => t.entryTime >= fromMs && within(t.entryTime));
+  // Proportional: money amounts scale with the account; prices and percentages do not.
+  const legs = proportional === undefined ? picked : picked.map((t) => ({
+    ...t, qty: t.qty * scale, pnl: t.pnl === null ? null : t.pnl * scale, commission: (t.commission ?? 0) * scale,
+  }));
   const pts = equityCurve.filter((p) => p.t >= fromMs && within(p.t));
   const base = pts.length > 0 ? pts[0]!.equity : initialCapital;
   let peak = initialCapital;
   const seg: EquityPoint[] = [];
   for (const p of pts) {
-    const equity = initialCapital + (p.equity - base);
-    const low = initialCapital + ((p.low ?? p.equity) - base);
+    const equity = proportional === undefined ? initialCapital + (p.equity - base) : p.equity * scale;
+    const low = proportional === undefined ? initialCapital + ((p.low ?? p.equity) - base) : (p.low ?? p.equity) * scale;
     if (equity > peak) peak = equity;
     seg.push({
       t: p.t,

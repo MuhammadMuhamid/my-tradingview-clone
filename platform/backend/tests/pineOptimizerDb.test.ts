@@ -187,12 +187,21 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     assert.equal(r.error, 'Mode (mode) has no option "Short". Its options: "Both", "Long".');
     r = await refused({ baseParams: { slowLen: 500 } });
     assert.equal(r.error, "Slow length (slowLen): 500 is above its maximum 100.");
-    r = await refused({ pineScriptId: percent.id });
-    assert.match(r.error, /sizes each order as a percentage of equity/);
-    assert.equal((await post("/api/optimizer/runs/preview", request({ pineScriptId: percent.id, qtyCash: 500 }), ALICE)).statusCode, 200,
-      "a cash order size set for the search makes it scoreable");
-    r = await refused({ qtyPctEquity: 10 });
-    assert.match(r.error, /fixed cash amount per trade/);
+    // PINEXS-01: percent-of-equity sizing is searchable (its windows are scaled, not shifted).
+    const pctPreview = await post("/api/optimizer/runs/preview", request({ pineScriptId: percent.id }), ALICE);
+    assert.equal(pctPreview.statusCode, 200, pctPreview.body);
+    assert.equal(pctPreview.json().pine.effective.qtyType, "percent_of_equity", "the script's strategy() default_qty_type");
+    assert.equal(pctPreview.json().pine.effective.qtyValue, 10);
+    const cashOver = await post("/api/optimizer/runs/preview", request({ pineScriptId: percent.id, qtyCash: 500 }), ALICE);
+    assert.equal(cashOver.statusCode, 200, cashOver.body);
+    assert.equal(cashOver.json().pine.effective.qtyType, "cash", "a cash order size sent for the search wins");
+    const pctSent = await post("/api/optimizer/runs/preview", request({ qtyPctEquity: 10 }), ALICE);
+    assert.equal(pctSent.statusCode, 200, pctSent.body);
+    assert.deepEqual([pctSent.json().pine.effective.qtyType, pctSent.json().pine.effective.qtyValue], ["percent_of_equity", 10]);
+    r = await refused({ qtyPctEquity: 10, qtyCash: 500 });
+    assert.equal(r.error, "Choose one order size: cash or a percentage of equity, not both.");
+    r = await refused({ qtyPctEquity: 150 });
+    assert.match(r.error, /Order size as % of equity/);
     r = await refused({ pineScriptId: bobs.id });
     assert.deepEqual(r, { code: 404, error: "script not found" }, "another account's script is not found");
     r = await refused({ strategyKey: "ma_rr_v9" });
@@ -294,6 +303,46 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
   await t.test("another account cannot read or cancel the search", async () => {
     assert.equal((await get(`/api/optimizer/runs/${runId}`, BOB)).statusCode, 404);
     assert.equal((await post(`/api/optimizer/runs/${runId}/cancel`, {}, BOB)).statusCode, 404);
+  });
+
+  await t.test("a percent-of-equity script searches: compounding by hand, windows scaled to the capital (PINEXS-01)", async () => {
+    const created = await post("/api/optimizer/runs", request({ pineScriptId: percent.id, varied: [{ key: "slowLen", values: [3, 5] }] }), ALICE);
+    assert.equal(created.statusCode, 201, created.body);
+    const id = created.json().run.id;
+    assert.equal(await drain(), 2);
+    const { rows } = await query<{ status: string; error: string | null; params: Record<string, number>;
+      metrics: { totalTrades: number; netProfit: number };
+      segments: { available: boolean; rebase?: string; reason?: string;
+        inSample: { netProfit: number; totalTrades: number }; outOfSample: { netProfit: number }; holdout: { netProfit: number } };
+      execution_truth: { sizing: { mode: string; value: number } } | null }>(
+      "SELECT status, error, params, metrics, segments, execution_truth FROM backtests WHERE optimization_run_id = $1", [id]);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.status, "done", row.error ?? "");
+      assert.equal(row.segments.available, true, row.segments.reason);
+      assert.equal(row.segments.rebase, "proportional");
+      if (row.execution_truth) assert.deepEqual(row.execution_truth.sizing, { mode: "percent_of_equity", value: 10 });
+      // Each combination equals a direct run of the same script.
+      const direct = await post("/api/pine/run", { source: PERCENT, symbol: COINBASE, timeframe: "1h",
+        startTime: window.startTime, endTime: window.endTime, params: row.params, commissionPct: 0, slippageTicks: 0 }, ALICE);
+      const d = direct.json();
+      assert.equal(d.ok, true, JSON.stringify(d.errors));
+      assert.equal(row.metrics.totalTrades, d.metrics.totalTrades);
+      assert.ok(Math.abs(row.metrics.netProfit - d.metrics.netProfit) < 1e-9);
+    }
+    // By hand: 10 % of equity at each entry; k = 3 buys at 101 and sells at 109, ten times.
+    const k3 = rows.find((r) => r.params.slowLen === 3)!;
+    assert.equal(k3.metrics.totalTrades, 10);
+    assert.ok(Math.abs(k3.metrics.netProfit - 10000 * ((1 + 0.1 * 8 / 101) ** 10 - 1)) < 1e-6, `k=3 net ${k3.metrics.netProfit}`);
+    const k5 = rows.find((r) => r.params.slowLen === 5)!;
+    assert.ok(Math.abs(k5.metrics.netProfit - 10000 * ((1 + 0.1 * 6 / 102) ** 10 - 1)) < 1e-6, `k=5 net ${k5.metrics.netProfit}`);
+    // The in-sample window opens flat with the capital, so its n trades compound from 10 000.
+    const is = k3.segments.inSample;
+    assert.ok(is.totalTrades > 0 && is.totalTrades < 10);
+    assert.ok(Math.abs(is.netProfit - 10000 * ((1 + 0.1 * 8 / 101) ** is.totalTrades - 1)) < 1e-6, `in-sample net ${is.netProfit}`);
+    const detail = (await get(`/api/optimizer/runs/${id}`, ALICE)).json();
+    assert.equal(detail.run.status, "done");
+    assert.ok(detail.rows.every((r: { rank: number | null }) => r.rank !== null), "both settings are ranked");
   });
 
   await t.test("a cancel ends every queued combination; nothing runs after it", async () => {

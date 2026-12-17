@@ -16,7 +16,7 @@ import { Broker, type BrokerOptions } from "../engine/broker";
 import { assertCorrectedEngine } from "../engine/corrections";
 import { computeMetrics, downsampleEquity, toTradeRecords } from "../engine/metrics";
 import { computeSegments } from "../engine/segments";
-import { PineInterpreter, PineRuntimeError, type PineError, type PineMeta } from "./interpreter";
+import { PineInterpreter, PineRuntimeError, type PineError, type PineMeta, type SecurityFeed } from "./interpreter";
 import { PineSyntaxError } from "./lexer";
 import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
@@ -31,6 +31,8 @@ export interface PineWorkerRequest {
   timeBudgetMs: number;
   /** Extra feeds for cross-timeframe `request.security`, keyed by timeframe. */
   htf?: Record<string, Bars>;
+  /** PINEXS-01: other symbols' feeds for `request.security`, keyed by `securityFeedKey`. */
+  symbolFeeds?: Record<string, SecurityFeed>;
   /** The symbol's price tick, for `syminfo.mintick` / `format.mintick` (RunOptions.tickSize). */
   tickSize?: number;
   /** The exchange's IANA timezone (RunOptions.timezone); UTC when absent. */
@@ -94,6 +96,7 @@ export function executePine(req: PineWorkerRequest): PineWorkerResponse {
       broker,
       timeBudgetMs: req.timeBudgetMs,
       htf: req.htf,
+      symbolFeeds: req.symbolFeeds,
       tickSize: req.tickSize,
       timezone: req.timezone,
       strategyOverrides: req.strategyOverrides,
@@ -143,12 +146,17 @@ function searchFigures(
 ): Record<string, unknown> {
   const covered = equityCurve.length > 0
     ? { startMs: equityCurve[0]!.t, endMs: equityCurve[equityCurve.length - 1]!.t } : null;
-  // A compounding order size cannot be split honestly; computeSegments says so.
+  /*
+   * PINEXS-01: a percent-of-equity order size compounds, so each window is
+   * scaled to the starting capital rather than shifted to it. Every entry is
+   * the same percentage of the equity at its fill, so a window scaled that
+   * way is the window started fresh with the starting capital.
+   */
   const pct = strategy.settings.qtyType === "percent_of_equity" ? strategy.settings.qtyValue : 0;
   return {
     covered, barsProcessed: equityCurve.length,
     segments: computeSegments(covered, strategy.closed, equityCurve, strategy.settings.initialCapital, pct,
-      opts.holdoutFraction, opts.minHoldoutBars),
+      opts.holdoutFraction, opts.minHoldoutBars, "proportional"),
   };
 }
 

@@ -178,6 +178,13 @@ export type BacktestSegments =
        * much smaller than its share of the dates.
        */
       bars?: { inSample: number; outOfSample: number; holdout: number };
+      /**
+       * PINEXS-01: "proportional" when a percent-of-equity run's windows were
+       * each scaled to the starting capital (every amount × capital ÷ the
+       * equity the window opened with). Absent: the windows were rebased by
+       * subtraction, which is right for a fixed cash order size.
+       */
+      rebase?: "proportional";
     }
   | { available: false; reason: string };
 

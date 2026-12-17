@@ -287,11 +287,15 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
   if (typeof body.pineScriptId !== "string" || !UUID_RE.test(body.pineScriptId) || owner === null) return bad("script not found", 404);
   const settingsProblem = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
   if (settingsProblem) return bad(settingsProblem);
-  if (body.qtyPctEquity !== undefined && body.qtyPctEquity !== 0) {
-    return bad("A search needs a fixed cash amount per trade, so each part of the period can be scored on its own. "
-      + "Set the order size to cash.");
-  }
-  const sizeProblem = body.qtyCash === undefined ? null : paramsProblem({ qty_cash: body.qtyCash });
+  /*
+   * PINEXS-01: a percent-of-equity order size is searchable. Its windows are
+   * scored scaled to the starting capital (`computeSegments` "proportional"),
+   * which is exact for an order that is a fixed share of the equity.
+   */
+  const pctSent = body.qtyPctEquity !== undefined && body.qtyPctEquity !== 0;
+  if (pctSent && body.qtyCash !== undefined) return bad("Choose one order size: cash or a percentage of equity, not both.");
+  const sizeProblem = pctSent ? paramsProblem({ qty_pct_equity: body.qtyPctEquity })
+    : body.qtyCash === undefined ? null : paramsProblem({ qty_cash: body.qtyCash });
   if (sizeProblem) return bad(sizeProblem);
   if (body.fillOnBarClose !== undefined && typeof body.fillOnBarClose !== "boolean") return bad("Fill on bar close takes true or false.");
   // Another account's script is "not found", the same answer as an id that does not exist.
@@ -365,13 +369,10 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
     ...(body.commissionPct !== undefined ? { commissionPct: body.commissionPct as number } : {}),
     ...(body.slippageTicks !== undefined ? { slippageTicks: body.slippageTicks as number } : {}),
     ...(body.qtyCash !== undefined ? { qtyCash: body.qtyCash as number } : {}),
+    ...(pctSent ? { qtyPctEquity: body.qtyPctEquity as number } : {}),
     ...(body.fillOnBarClose !== undefined ? { fillOnBarClose: body.fillOnBarClose as boolean } : {}),
   };
   const effective = effectivePineSettings(meta.strategy, settings, market.commissionPct);
-  if (effective.qtyType === "percent_of_equity") {
-    return bad(`${script.name} sizes each order as a percentage of equity (its strategy() default_qty_type), so its results `
-      + "compound and the parts of the period cannot be scored on their own. Set a cash order size for the search.");
-  }
 
   const shape = searchShape(body);
   if ("error" in shape) return bad(shape.error);
