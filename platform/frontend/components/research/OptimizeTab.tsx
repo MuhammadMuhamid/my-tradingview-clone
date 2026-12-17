@@ -38,8 +38,10 @@ import { isInterval } from "@/lib/types";
 import { MarketList } from "@/components/research/MarketList";
 import { SearchBatchResults } from "@/components/research/BatchResults";
 import {
-  mixedCurrencyNote, refusalText, searchEnded, stopsBatch, type SearchBatchRow,
+  SEARCH_BATCH_KEY, mixedCurrencyNote, parseSavedSearchBatch, refusalText, restoredSearchRows, searchBatchToSave,
+  searchEnded, stopsBatch, type SearchBatchRow,
 } from "@/lib/marketBatch";
+import { forget, recallJson, rememberJson } from "@/lib/browserStorage";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -213,6 +215,47 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const batchRunId = useRef<string | null>(null);
+  /*
+   * RESFIN-01: the last batch table comes back after a reload (or after this
+   * tab is remounted). Only the grouping is stored; each search is read again
+   * by id below, so what the rows show is the server's.
+   */
+  const keepBatchRows = (rows: SearchBatchRow[]) => {
+    setBatchRows(rows);
+    rememberJson(SEARCH_BATCH_KEY, searchBatchToSave(rows));
+  };
+  useEffect(() => {
+    const saved = parseSavedSearchBatch(recallJson<unknown>(SEARCH_BATCH_KEY, null));
+    if (saved) setBatchRows((now) => now ?? restoredSearchRows(saved));
+  }, []);
+  /* A restored search still running is followed here until it ends; a batch this page is running follows its own. */
+  const [followTick, setFollowTick] = useState(0);
+  const followed = batchRows?.filter((r) => r.state === "running" && r.runId !== null && r.detail === null) ?? [];
+  const followKey = batchRunning ? "" : (batchRows ?? []).filter((r) => r.state === "running" && r.runId)
+    .map((r) => `${r.runId}:${r.detail ? `${r.detail.progress.done}/${r.detail.run.status}` : "new"}`).join(",");
+  useEffect(() => {
+    if (followKey === "") return;
+    let live = true;
+    const t = setTimeout(() => {
+      void (async () => {
+        const current = batchRows ?? [];
+        const next = await Promise.all(current.map(async (r): Promise<SearchBatchRow> => {
+          if (r.state !== "running" || !r.runId) return r;
+          try {
+            const d = await researchApi.getOptimization(r.runId);
+            return { ...r, detail: d, state: searchEnded(d) ? "ended" : "running" };
+          } catch (e) {
+            return e instanceof ApiError && e.status === 404
+              ? { ...r, state: "unread", note: "This search no longer exists." }
+              : r;
+          }
+        }));
+        if (live && mounted.current) { keepBatchRows(next); setFollowTick((n) => n + 1); }
+      })();
+    }, followed.length > 0 ? 0 : POLL_MS);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followKey, followTick]);
   const previewMarket = several ? batch.find((s) => marketRefusal(s) === null) ?? null : null;
   useEffect(() => {
     if (previewMarket && previewMarket !== symbol) { setSymbol(previewMarket); setMarketChosen(true); }
@@ -449,12 +492,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     let rows: SearchBatchRow[] = list.map((s) => ({ symbol: s, state: "waiting", runId: null, detail: null, note: null }));
     const put = (i: number, patch: Partial<SearchBatchRow>) => {
       rows = rows.map((r, j) => (j === i ? { ...r, ...patch } : r));
-      setBatchRows(rows);
+      keepBatchRows(rows);
     };
     const leaveRest = (from: number, note: string) => {
       for (let j = from; j < rows.length; j += 1) put(j, { state: "not_started", note });
     };
-    setBatchRows(rows);
+    keepBatchRows(rows);
     setBatchRunning(true);
     try {
       for (let i = 0; i < list.length; i += 1) {
@@ -764,7 +807,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       </Card>
 
       {batchRows && <SearchBatchResults rows={batchRows} running={batchRunning} onStop={stopTheBatch}
-        onOpen={(id) => { setDetail(null); setRunId(id); }} onClear={() => setBatchRows(null)} />}
+        onOpen={(id) => { setDetail(null); setRunId(id); }} onClear={() => { setBatchRows(null); forget(SEARCH_BATCH_KEY); }} />}
 
       {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
         currentPineRevision={detail.run.pine?.scriptId

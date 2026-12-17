@@ -28,7 +28,10 @@ import { OptimizeTab } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
 import { BacktestBatchResults } from "@/components/research/BatchResults";
-import type { BacktestBatchRow } from "@/lib/marketBatch";
+import {
+  BACKTEST_BATCH_KEY, backtestBatchToSave, parseSavedBacktestBatch, type BacktestBatchRow,
+} from "@/lib/marketBatch";
+import { forget, recallJson, rememberJson } from "@/lib/browserStorage";
 
 /** At most this many runs are compared at once — a side-by-side, not a table. */
 const COMPARE_MAX = 2;
@@ -136,6 +139,24 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
     // An unreadable source run leaves the form on its defaults, which is what
     // the reader would have had without the link.
     if (from) api.getBacktest(from).then(setPreset).catch(() => {});
+    /*
+     * RESFIN-01: the last several-markets table comes back after a reload.
+     * Only the grouping was kept; each market's run is read again here, so
+     * its status and figures are the server's, as on its own page.
+     */
+    const saved = parseSavedBacktestBatch(recallJson<unknown>(BACKTEST_BATCH_KEY, null));
+    if (saved) {
+      void Promise.all(saved.rows.map(async (r): Promise<BacktestBatchRow> => {
+        if (!r.runId) return { symbol: r.symbol, run: null, refusal: r.refusal };
+        try {
+          return { symbol: r.symbol, run: await api.getBacktest(r.runId), refusal: null };
+        } catch (e) {
+          return { symbol: r.symbol, run: null, refusal: null, unreadable: e instanceof ApiError && e.status === 404
+            ? "This run no longer exists (it was deleted)."
+            : `${describeAction(e, "read this market's run").headline} Reload the page to try again.` };
+        }
+      })).then((rows) => setBatch((now) => now ?? { rows, title: saved.title }));
+    }
   }, []);
 
   // Poll while any run is queued/running.
@@ -382,11 +403,12 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
         onQueued={(id) => router.push(`/research/${id}`)}
         onQueuedBatch={(rows, summary) => {
           setBatch({ rows, title: `Several markets · ${summary}` });
+          rememberJson(BACKTEST_BATCH_KEY, backtestBatchToSave(`Several markets · ${summary}`, rows));
           void refresh();
           document.getElementById("batch-results")?.scrollIntoView?.({ block: "start" });
         }} />
       <div id="batch-results" />
-      {batch && <BacktestBatchResults rows={batch.rows} title={batch.title} onClear={() => setBatch(null)} />}
+      {batch && <BacktestBatchResults rows={batch.rows} title={batch.title} onClear={() => { setBatch(null); forget(BACKTEST_BATCH_KEY); }} />}
       {runsCard}
       {compare}
       </>)}
