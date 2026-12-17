@@ -66,8 +66,8 @@ const spot = (venueId: string, base: string, quote: string, symbol: string, stat
 /** What each venue's catalogue answers; a function so a test can make one venue fail. */
 const catalogues: Record<string, () => readonly CanonicalInstrument[]> = {
   COINBASE: () => [spot("COINBASE", "SOL", "USD", "SOL-USD"), spot("COINBASE", "SOL", "USDC", "SOL-USDC"),
-    spot("COINBASE", "ADA", "USD", "ADA-USD")],
-  KRAKEN: () => [spot("KRAKEN", "SOL", "USD", "SOL/USD"), spot("KRAKEN", "ADA", "USD", "ADA/USD")],
+    spot("COINBASE", "SOL", "USDT", "SOL-USDT"), spot("COINBASE", "ADA", "USD", "ADA-USD")],
+  KRAKEN: () => [spot("KRAKEN", "SOL", "USDT", "SOL/USDT"), spot("KRAKEN", "SOL", "USD", "SOL/USD"), spot("KRAKEN", "ADA", "USD", "ADA/USD")],
 };
 const venueReads: string[] = [];
 let binanceReads = 0;
@@ -97,10 +97,13 @@ async function appFor(): Promise<FastifyInstance> {
   return app;
 }
 
-const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
+/** USDT-quoted: the quote TS_SHARIAH_V1 names, so a published ELIGIBLE can clear a BUY (review F1). */
+const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
+/** USD-quoted: researchable and publishable, never ELIGIBLE for BUY under TS_SHARIAH_V1. */
+const SOLD_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
 const SOLC_CB = "instrument:v1:COINBASE:spot:SOL:USDC:USDC:spot";
 const ADA_CB = "instrument:v1:COINBASE:spot:ADA:USD:USD:spot";
-const SOL_KR = "instrument:v1:KRAKEN:spot:SOL:USD:USD:spot";
+const SOL_KR = "instrument:v1:KRAKEN:spot:SOL:USDT:USDT:spot";
 const SOL_BN = "instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot";
 
 type PackAsset = { assetId: string; baseAsset: string; listing: Record<string, unknown>; listedOnVenue?: boolean; binanceAvailable?: boolean };
@@ -176,7 +179,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
 
     const cb = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "coinbase-spot" } });
     assert.equal(cb.statusCode, 200, cb.body);
-    assert.deepEqual(cb.json().catalog.added, ["ADA/USD", "SOL/USD", "SOL/USDC"]);
+    assert.deepEqual(cb.json().catalog.added, ["ADA/USD", "SOL/USD", "SOL/USDC", "SOL/USDT"]);
     assert.equal(binanceReads, 1, "a venue refresh never reads Binance");
     assert.deepEqual(venueReads, ["COINBASE"]);
 
@@ -185,7 +188,8 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     catalogues.KRAKEN = () => { throw new Error("getaddrinfo ENOTFOUND api.kraken.com"); };
     const failed = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "kraken-spot" } });
     assert.equal(failed.statusCode, 502);
-    assert.match(failed.json().error, /^Kraken — Spot could not be read, so its list was not changed .*Other markets are not affected/);
+    assert.equal(failed.json().error, "Kraken — Spot could not be reached, so its list was not changed. " +
+      "Other markets are not affected. Check the server's internet connection, then select Refresh available assets again.");
     catalogues.KRAKEN = krakenFixture;
     const kr = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "kraken-spot" } });
     assert.equal(kr.statusCode, 200, kr.body);
@@ -203,12 +207,16 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(res.statusCode, 200, res.body);
     const body = res.json();
     assert.deepEqual(body.venue, { id: "coinbase-spot", label: "Coinbase — Spot" });
-    assert.deepEqual(body.assets.map((a: { key: string; pair: string; symbol: string; assetId: unknown; lifecycle: unknown }) =>
-      [a.key, a.pair, a.symbol, a.assetId, a.lifecycle]), [
-      [ADA_CB, "ADA/USD", "ADA-USD", null, null],
-      [SOL_CB, "SOL/USD", "SOL-USD", null, null],
-      [SOLC_CB, "SOL/USDC", "SOL-USDC", null, null],
+    assert.deepEqual(body.assets.map((a: { key: string; pair: string; symbol: string; assetId: unknown; lifecycle: unknown; quoteCovered: boolean }) =>
+      [a.key, a.pair, a.symbol, a.assetId, a.lifecycle, a.quoteCovered]), [
+      [ADA_CB, "ADA/USD", "ADA-USD", null, null, false],
+      [SOLD_CB, "SOL/USD", "SOL-USD", null, null, false],
+      [SOLC_CB, "SOL/USDC", "SOL-USDC", null, null, false],
+      [SOL_CB, "SOL/USDT", "SOL-USDT", null, null, true],
     ]);
+    assert.equal(body.assets[1].note, "The screening policy TS_SHARIAH_V1 does not yet cover USD-quoted pairs, so buying is " +
+      "refused while Shariah Mode is on. Selling is never blocked.");
+    assert.equal(body.assets[3].note, null);
     assert.ok(body.lastRefreshedAt);
     // The Binance list is untouched by the Coinbase refresh (still empty: Binance refused).
     const binance = (await app.inject({ url: "/api/shariah/catalog", headers: as })).json();
@@ -222,12 +230,13 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
 
   await t.test("② export: a Coinbase batch carries each exact listing; the policy text is unchanged", async () => {
     const created = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as,
-      payload: { venue: "coinbase-spot", instrumentIds: [SOL_CB, ADA_CB], fileCount: 1 } });
+      payload: { venue: "coinbase-spot", instrumentIds: [SOL_CB, SOLD_CB, ADA_CB], fileCount: 1 } });
     assert.equal(created.statusCode, 201, created.body);
     cbBatch = created.json().batchId;
-    assert.deepEqual(created.json().addedToRegistry.sort(), ["ADA/USD", "SOL/USD"]);
+    assert.deepEqual(created.json().addedToRegistry.sort(), ["ADA/USD", "SOL/USD", "SOL/USDT"]);
     const solId = await idOf(SOL_CB);
-    assert.ok(solId);
+    const soldId = await idOf(SOLD_CB);
+    assert.ok(solId && soldId && solId !== soldId);
     // Its own asset, UNSCREENED (REVIEW); nothing on Binance or Kraken moved.
     assert.deepEqual((await query("SELECT classification, lifecycle FROM shariah_records WHERE asset_id = $1", [solId])).rows,
       [{ classification: "REVIEW", lifecycle: "UNSCREENED" }]);
@@ -237,7 +246,11 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.deepEqual(cbFile.venue, { id: "coinbase-spot", label: "Coinbase — Spot" });
     const sol = cbFile.assets.find((a) => a.assetId === solId)!;
     assert.deepEqual(sol.listing, { venue: "Coinbase", market: "Spot", instrumentClass: "crypto asset (spot)",
-      pair: "SOL/USD", symbol: "SOL-USD", instrumentId: SOL_CB });
+      pair: "SOL/USDT", symbol: "SOL-USDT", instrumentId: SOL_CB, quoteCoveredByPolicy: true });
+    assert.equal(cbFile.assets.find((a) => a.assetId === soldId)!.listing.quoteCoveredByPolicy, false);
+    // Review F2: the unchanged premises are explained, not contradicted; the uncovered quote is said once.
+    assert.ok(cbFile.instructions.some((i) => /^`policy\.premises` describe the policy's original scope \(Binance Spot, USDT as the quote asset\)\. They do not change your task/.test(i)));
+    assert.ok(cbFile.instructions.some((i) => /^TS_SHARIAH_V1 names only USDT as the quote asset\. Listings here quoted in USD .*buying them stays refused while Shariah Mode is on/.test(i)));
     assert.equal(sol.listedOnVenue, true);
     assert.equal(sol.binanceAvailable, undefined, "a Coinbase listing is not described by a Binance flag");
     assert.ok(cbFile.instructions.some((i) => /listing on Coinbase — Spot, not on Binance/.test(i)));
@@ -247,7 +260,23 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     const again = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as,
       payload: { venue: "coinbase-spot", instrumentIds: [SOL_CB], fileCount: 1 } });
     assert.equal(again.statusCode, 409);
-    assert.deepEqual(again.json().alreadyOut, [{ baseAsset: "SOL/USD", batchId: cbBatch }]);
+    assert.deepEqual(again.json().alreadyOut, [{ baseAsset: "SOL/USDT", batchId: cbBatch }]);
+    // Review F6: an account that cannot see the batch is told it is in another account's batch, never its id.
+    await query("UPDATE shariah_research_batches SET created_by_user = '33333333-3333-4333-8333-333333333333' WHERE batch_id = $1", [cbBatch]);
+    const { createResearchBatch } = await import("../src/shariah/researchBatch");
+    const client = await pool.connect();
+    try {
+      await assert.rejects(createResearchBatch(client, { viewer: { userId: ADMIN, isAdmin: false }, createdBy: "fixture",
+        baseAssets: [], listingVenue: (await import("../src/shariah/catalog")).spotResearchVenue("coinbase-spot")!,
+        instrumentIds: [SOL_CB], split: { fileCount: 1 }, includeAlreadyOut: false,
+        loadContext: async () => ({ publications: new Map(), evidence: new Map() }) }), (error: Error & { details?: unknown }) => {
+        assert.match(error.message, /already out for research in another account's batch/);
+        assert.doesNotMatch(error.message, /SB-/);
+        assert.deepEqual(error.details, { alreadyOut: [{ baseAsset: "SOL/USDT", batchId: null }] });
+        return true;
+      });
+    } finally { client.release(); }
+    await query("UPDATE shariah_research_batches SET created_by_user = $2 WHERE batch_id = $1", [cbBatch, ADMIN]);
     // A Kraken id is not a Coinbase listing, and a ticker is not an id.
     for (const instrumentIds of [[SOL_KR], ["SOL"], [SOL_BN]]) {
       const wrong = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as,
@@ -260,7 +289,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.match(zip.rawPayload.toString("utf8"), /exact Coinbase — Spot listings/);
   });
 
-  await t.test("Kraken SOL/USD is selected into its own batch and stays its own unresearched asset", async () => {
+  await t.test("Kraken SOL/USDT is selected into its own batch and stays its own unresearched asset", async () => {
     const created = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as,
       payload: { venue: "kraken-spot", instrumentIds: [SOL_KR], fileCount: 1 } });
     assert.equal(created.statusCode, 201, created.body);
@@ -268,10 +297,12 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.ok(kr && kr !== await idOf(SOL_CB));
   });
 
-  await t.test("③ import ④ approve ⑤ history: the existing path publishes a FIXTURE decision for Coinbase SOL-USD only", async () => {
+  await t.test("③ import ④ approve ⑤ history: the existing path publishes FIXTURE decisions for the Coinbase listings only", async () => {
     const solId = await idOf(SOL_CB);
+    const soldId = await idOf(SOLD_CB);
+    // Research and publication of the base asset are allowed on every listing, USD-quoted included.
     const up = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${cbBatch}/results`, headers: as,
-      payload: { document: resultsFor(cbFile, [solId]) } });
+      payload: { document: resultsFor(cbFile, [solId, soldId]) } });
     assert.equal(up.statusCode, 200, up.body);
     assert.equal(up.json().status, "ready", up.body);
     const draft = (await app.inject({ url: `/api/shariah/research-batches/${cbBatch}/draft`, headers: as })).json();
@@ -284,9 +315,15 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     const pubs = await query<{ asset_id: string; classification: string; base_asset_at_publication: string; source: string }>(
       "SELECT asset_id::text, classification, base_asset_at_publication, source FROM shariah_publications ORDER BY publication_id");
     assert.deepEqual(pubs.rows.map((r) => [r.asset_id, r.classification, r.base_asset_at_publication]).sort(),
-      [[adaId, "REVIEW", "ADA"], [solId, "ELIGIBLE", "SOL"]].sort());
+      [[adaId, "REVIEW", "ADA"], [solId, "ELIGIBLE", "SOL"], [soldId, "ELIGIBLE", "SOL"]].sort());
     const history = (await app.inject({ url: `/api/shariah/research-decisions?batchId=${cbBatch}`, headers: as })).json();
-    assert.equal(history.decisions.length, 2);
+    assert.equal(history.decisions.length, 3);
+    // Review F1: the USD listing's published ELIGIBLE is kept as research, but reads REVIEW.
+    const usd = (await app.inject({ url: `/api/shariah/assets/${soldId}`, headers: as })).json();
+    assert.equal(usd.asset.classification, "ELIGIBLE");
+    assert.equal(usd.asset.effectiveStatus, "REVIEW");
+    assert.equal(usd.asset.listing.quoteCovered, false);
+    assert.equal(usd.publications.length, 1);
     // The asset page reads the listing.
     const detail = (await app.inject({ url: `/api/shariah/assets/${solId}`, headers: as })).json();
     assert.equal(detail.asset.effectiveStatus, "ELIGIBLE");
@@ -295,13 +332,17 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     // The Coinbase catalog shows its status; the Kraken one shows Kraken's own (unscreened).
     const cb = (await app.inject({ url: "/api/shariah/catalog?venue=coinbase-spot", headers: as })).json();
     assert.equal(cb.assets.find((a: { key: string }) => a.key === SOL_CB).effectiveStatus, "ELIGIBLE");
+    const usdRow = cb.assets.find((a: { key: string }) => a.key === SOLD_CB);
+    assert.equal(usdRow.effectiveStatus, "REVIEW");
+    assert.equal(usdRow.note, "Researched; the screening policy TS_SHARIAH_V1 does not yet cover USD-quoted pairs, so buying " +
+      "is refused while Shariah Mode is on. Selling is never blocked.");
     assert.equal(cb.assets.find((a: { key: string }) => a.key === SOLC_CB).assetId, null);
     const kr = (await app.inject({ url: "/api/shariah/catalog?venue=kraken-spot", headers: as })).json();
     assert.equal(kr.assets.find((a: { key: string }) => a.key === SOL_KR).lifecycle, "UNSCREENED");
   });
 
-  await t.test("enforcement, Mode ON: the Coinbase fixture decision unlocks Coinbase SOL-USD and nothing else", async () => {
-    // A published ELIGIBLE fixture on Binance SOL too: it must not unlock Coinbase SOL-USDC or Kraken SOL/USD.
+  await t.test("enforcement, Mode ON: the Coinbase fixture decision unlocks Coinbase SOL-USDT and nothing else", async () => {
+    // A published ELIGIBLE fixture on Binance SOL too: it must not unlock Coinbase SOL-USDC or Kraken SOL/USDT.
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -319,24 +360,33 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     const allowed = async (intent: Parameters<typeof evaluateShariahGate>[0], deps: ShariahGateDeps = enforcing) =>
       (await evaluateShariahGate(intent, deps)).allowed;
     // The researched listing itself: BUY allowed, signed context names its own asset.
-    const cb = await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USD"), enforcing);
+    const cb = await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USDT"), enforcing);
     assert.equal(cb.allowed, true);
     assert.equal(String(cb.context.assetId), await idOf(SOL_CB));
     assert.equal(cb.context.publicationId !== null, true);
     assert.equal(await allowed({ symbol: SOL_CB, side: "BUY" }), true, "the status read by canonical id agrees");
+    // Review F1: SOL-USD carries a published ELIGIBLE fixture, but TS_SHARIAH_V1 does not name USD: refused, SELL allowed.
+    const usd = await evaluateShariahGate(routed(SOLD_CB, "coinbase", "SOL-USD"), enforcing);
+    assert.equal(usd.allowed, false, "a USD-quoted listing cleared a BUY under TS_SHARIAH_V1");
+    assert.equal(usd.context.effectiveStatus, "REVIEW");
+    assert.equal(String(usd.context.assetId), await idOf(SOLD_CB));
+    assert.ok(usd.context.publicationId !== null, "provenance is kept");
+    assert.match(usd.reason ?? "", /does not yet cover USD-quoted pairs, so buying is refused while Shariah Mode is on\. Selling is never blocked/);
+    assert.equal(await allowed({ symbol: SOLD_CB, side: "BUY" }), false, "the status read agrees");
     // Same coin elsewhere: refused (fail closed), never inherited.
-    assert.equal(await allowed(routed(SOL_KR, "kraken", "SOL/USD")), false, "Kraken SOL/USD inherited Coinbase");
-    assert.equal(await allowed(routed(SOLC_CB, "coinbase", "SOL-USDC")), false, "another quote inherited SOL-USD");
-    assert.equal(await allowed(routed(SOL_CB, "kraken", "SOL-USD")), false, "a listing routed to another venue");
+    assert.equal(await allowed(routed(SOL_KR, "kraken", "SOL/USDT")), false, "Kraken SOL/USDT inherited Coinbase");
+    assert.equal(await allowed(routed(SOLC_CB, "coinbase", "SOL-USDC")), false, "another quote inherited SOL-USDT");
+    assert.equal(await allowed(routed(SOL_CB, "kraken", "SOL-USDT")), false, "a listing routed to another venue");
     assert.equal(await allowed(routed(SOL_CB, "coinbase", "ADA-USD")), false, "a mismatched venue symbol");
     assert.equal(await allowed(routed(ADA_CB, "coinbase", "ADA-USD")), false, "ADA-USD is REVIEW");
     // Binance SOLUSDT has its own (fixture ELIGIBLE) decision; it does not unlock Kraken or Coinbase USDC.
     assert.equal(await allowed({ symbol: "SOLUSDT", side: "BUY" }), true);
-    const kr = await evaluateShariahGate(routed(SOL_KR, "kraken", "SOL/USD"), enforcing);
+    const kr = await evaluateShariahGate(routed(SOL_KR, "kraken", "SOL/USDT"), enforcing);
     assert.equal(kr.context.effectiveStatus, "REVIEW");
     assert.notEqual(String(kr.context.assetId), await idOf(SOL_CB));
     // SELL / exit always allowed; Mode off allows; nothing here places or closes anything.
-    for (const id of [[SOL_CB, "coinbase", "SOL-USD"], [SOL_KR, "kraken", "SOL/USD"], [SOLC_CB, "coinbase", "SOL-USDC"]] as const) {
+    for (const id of [[SOL_CB, "coinbase", "SOL-USDT"], [SOLD_CB, "coinbase", "SOL-USD"], [SOL_KR, "kraken", "SOL/USDT"],
+      [SOLC_CB, "coinbase", "SOL-USDC"]] as const) {
       assert.equal(await allowed(routed(id[0], id[1], id[2], "SELL")), true);
       assert.equal(await allowed(routed(id[0], id[1], id[2]), off), true);
     }
@@ -353,19 +403,20 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     } finally { client.release(); }
   });
 
-  await t.test("a venue that stops listing SOL-USD: BUY refused, SELL allowed; relisted, the decision goes STALE", async () => {
+  await t.test("a venue that stops listing SOL-USDT: BUY refused, SELL allowed; relisted, the decision goes STALE", async () => {
+    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USDT"), enforcing)).allowed, true);
     const full = catalogues.COINBASE!;
-    catalogues.COINBASE = () => full().filter((i) => i.listing.providerSymbol !== "SOL-USD");
+    catalogues.COINBASE = () => full().filter((i) => i.listing.providerSymbol !== "SOL-USDT");
     const dropped = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "coinbase-spot" } });
-    assert.deepEqual(dropped.json().catalog.noLongerListed, ["SOL/USD"]);
-    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USD"), enforcing)).allowed, false);
-    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USD", "SELL"), enforcing)).allowed, true);
+    assert.deepEqual(dropped.json().catalog.noLongerListed, ["SOL/USDT"]);
+    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USDT"), enforcing)).allowed, false);
+    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USDT", "SELL"), enforcing)).allowed, true);
     catalogues.COINBASE = full;
     const back = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "coinbase-spot" } });
-    assert.deepEqual(back.json().catalog.relisted, ["SOL/USD"]);
+    assert.deepEqual(back.json().catalog.relisted, ["SOL/USDT"]);
     assert.deepEqual((await query("SELECT lifecycle FROM shariah_records WHERE asset_id = $1", [await idOf(SOL_CB)])).rows,
       [{ lifecycle: "STALE" }]);
-    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USD"), enforcing)).allowed, false);
+    assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USDT"), enforcing)).allowed, false);
     // Kraken's identities were not touched by Coinbase's refreshes.
     assert.deepEqual((await query("SELECT available, reactivated_at FROM shariah_asset_listing_mappings WHERE instrument_id = $1", [SOL_KR])).rows,
       [{ available: true, reactivated_at: null }]);

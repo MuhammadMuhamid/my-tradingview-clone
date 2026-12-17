@@ -65,6 +65,9 @@ function venueGroups(venues: readonly ShariahResearchVenue[]): Array<[string, Sh
 
 const shortRevision = (r: string): string => r.slice(0, 12);
 
+/** Review F4: rows rendered at once; a long venue list (Kraken: ~1340 pairs) grows by "Show more". */
+const ROW_PAGE = 200;
+
 function refreshSummary(r: ShariahCatalogRefresh, from: string): string {
   const parts = [`Loaded ${countLabel(r.catalog.listed, "listed asset", "listed assets")} from ${from}`];
   if (r.catalog.added.length > 0) parts.push(`${r.catalog.added.length} new`);
@@ -87,6 +90,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [venueId, setVenueId] = useState(SUPPORTED_VENUE.id);
   const [fields, setFields] = useState<ReadonlySet<string>>(() => new Set());
+  const [rowLimit, setRowLimit] = useState(ROW_PAGE);
 
   const [splitBy, setSplitBy] = useState<"files" | "max">("files");
   const [fileCount, setFileCount] = useState("4");
@@ -194,6 +198,10 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
     return assets.filter((a) => matchesQuickFilter(a, filter) && (q === "" || a.baseAsset.includes(q)
       || (a.pair !== undefined && a.pair.replace(/[^A-Z0-9]/g, "").includes(compact))));
   }, [assets, filter, search]);
+  useEffect(() => { setRowLimit(ROW_PAGE); }, [venueId, filter, search]);
+  const rendered = shown.slice(0, rowLimit);
+  const uncoveredQuotes = [...new Set(assets.filter((a) => a.quoteCovered === false).map((a) => a.quoteAsset ?? ""))]
+    .filter(Boolean).sort();
   const toggle = (base: string, on: boolean) => setSelected((prev) => {
     const next = new Set(prev);
     if (on) next.add(base); else next.delete(base);
@@ -441,6 +449,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             </>)}
 
             {venue.supported && assets.length > 0 && (<>
+              {uncoveredQuotes.length > 0 && (
+                <Notice tone="info" role="status">
+                  Every pair here can be researched. The screening policy {catalog?.policyVersion ?? "TS_SHARIAH_V1"} does not yet
+                  cover pairs quoted in {uncoveredQuotes.length > 6 ? `${uncoveredQuotes.slice(0, 6).join(", ")} and others` : uncoveredQuotes.join(", ")},
+                  so buying them is refused while Shariah Mode is on, whatever the research finds. Selling is never blocked.
+                </Notice>
+              )}
               <div role="group" aria-label="Quick selectors" className="flex flex-wrap gap-1">
                 {SHARIAH_QUICK_FILTERS.map((f) => (
                   <span key={f.value} data-help={f.help}>
@@ -456,7 +471,10 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   <TextInput className="w-full" aria-label="Search ticker" placeholder="Search ticker" value={search}
                     onChange={(e) => setSearch(e.target.value)} />
                 </span>
-                <span className="text-xs text-ink-faint">{countLabel(shown.length, "asset shown", "assets shown")}</span>
+                <span className="text-xs text-ink-faint">
+                  {countLabel(shown.length, "asset shown", "assets shown")}
+                  {shown.length > rendered.length ? ` · listing the first ${rendered.length}` : ""}
+                </span>
                 {canManage && (
                   <Button className="h-7 px-2 text-xs" disabled={shown.length === 0 || allShownSelected}
                     onClick={() => setSelected((prev) => new Set([...prev, ...shown.map(catalogKeyOf)]))}>
@@ -477,7 +495,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                     </tr>
                   </thead>
                   <tbody>
-                    {shown.map((a) => {
+                    {rendered.map((a) => {
                       const status = researchStatusLabel(a);
                       const key = catalogKeyOf(a);
                       const name = listingMarket && a.pair ? a.pair : a.baseAsset;
@@ -494,7 +512,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
                             {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
                           </td>
-                          <td className="px-2 py-1">
+                          <td className="px-2 py-1" {...(a.note ? { "data-help": a.note } : {})}>
                             <span className="text-ink">{status.label}</span>
                             <span className="ml-1 text-[11px] text-ink-faint">{status.code}</span>
                             {a.dueForReReview && <span className="ml-1 text-[11px] text-warn">due for re-review</span>}
@@ -509,6 +527,13 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                   </tbody>
                 </table>
                 {shown.length === 0 && <Empty>No asset matches this selector and search.</Empty>}
+                {shown.length > rendered.length && (
+                  <div className="border-t border-border px-2 py-1.5">
+                    <Button className="h-7 px-2 text-xs" onClick={() => setRowLimit((n) => n + ROW_PAGE)}>
+                      Show more ({shown.length - rendered.length} more)
+                    </Button>
+                  </div>
+                )}
               </div>
             </>)}
           </div>

@@ -24,11 +24,13 @@ import { refreshFailure, venueRefreshFailure } from "../src/api/routes/shariahRe
 import type { CanonicalInstrument } from "../src/market/model";
 import {
   INSTRUMENT_CLASS_LABEL, INSTRUMENT_CLASS_REASON, RESEARCH_VENUE, researchVenueOptions, tradingUsdtListings,
-  spotResearchVenue, venueSpotListings,
+  spotResearchVenue, spotResearchVenues, venueSpotListings,
 } from "../src/shariah/catalog";
 import { REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT } from "../src/shariah/reviewPack";
 import { parseReviewResults } from "../src/shariah/reviewImport";
-import { TS_SHARIAH_V1 } from "../src/shariah/policy";
+import {
+  TS_SHARIAH_V1, TS_SHARIAH_V1_QUOTE_ASSETS, policyCoversQuote, quoteScopedStatus, uncoveredQuoteNote,
+} from "../src/shariah/policy";
 
 // ── allocation ──────────────────────────────────────────────────────────────
 
@@ -288,13 +290,51 @@ test("OWNER17 SH-01: a venue refresh keeps each active spot pair of THAT venue a
   ]);
 });
 
-test("OWNER17 SH-01: a venue refresh failure names that venue, never Binance, and says the others are unaffected", () => {
+test("OWNER17 SH-01: a venue refresh failure names that venue, never Binance, says the others are unaffected, and shows no provider text", () => {
   const kraken = spotResearchVenue("kraken-spot")!;
-  assert.match(venueRefreshFailure(kraken, "getaddrinfo ENOTFOUND api.kraken.com"),
-    /^Kraken — Spot could not be read, so its list was not changed \(getaddrinfo ENOTFOUND api\.kraken\.com\)\. Other markets are not affected\./);
+  assert.equal(venueRefreshFailure(kraken, "getaddrinfo ENOTFOUND api.kraken.com"),
+    "Kraken — Spot could not be reached, so its list was not changed. Other markets are not affected. " +
+    "Check the server's internet connection, then select Refresh available assets again.");
   const located = venueRefreshFailure(kraken, 'HTTP 451 {"msg":"restricted location"}');
-  assert.match(located, /refuses requests from this server's location/);
+  assert.match(located, /^Kraken — Spot refuses requests from this server's location/);
   assert.doesNotMatch(located, /\{|451|Binance/);
+  // Review F3: plain classes only; a raw provider body never reaches the page.
+  for (const [cause, plain] of [
+    ['HTTP 403 {"error":["EGeneral:Permission denied"]}', "refused the request"],
+    ["HTTP 429 Too Many Requests", "is limiting requests right now"],
+    ["The operation was aborted due to timeout", "did not answer in time"],
+    ["HTTP 503 Service Unavailable", "reported a server error"],
+    ["Unexpected token < in JSON at position 0", "answered in a way Trading Scene could not read"],
+    ["HTTP 502: missing Location header", "reported a server error"],
+  ] as const) {
+    const text = venueRefreshFailure(kraken, cause);
+    assert.ok(text.startsWith(`Kraken — Spot ${plain}, so its list was not changed. Other markets are not affected.`), text);
+    assert.doesNotMatch(text, /EGeneral|\{|JSON|\b4\d\d\b|\b5\d\d\b|Location header/);
+  }
+});
+
+test("OWNER17 SH-01 review F5: a registry adapter for BINANCE can never reuse the legacy Binance catalog key", () => {
+  const access = { mode: "public", proof: "official_contract" } as const;
+  const venues = spotResearchVenues([
+    { id: "binance-spot-registry", label: "Binance Spot", venueId: "BINANCE", access },
+    { id: "coinbase-spot", label: "Coinbase Exchange Spot", venueId: "COINBASE", access },
+  ]);
+  assert.deepEqual(venues.map((v) => v.id), ["coinbase-spot"]);
+  assert.ok(spotResearchVenues().every((v) => v.id !== "binance-spot" && v.id !== RESEARCH_VENUE.id && v.venueId !== "BINANCE"));
+});
+
+test("OWNER17 SH-01 review F1: TS_SHARIAH_V1 covers the USDT quote only; another quote is never ELIGIBLE", () => {
+  assert.deepEqual([...TS_SHARIAH_V1_QUOTE_ASSETS], ["USDT"]);
+  assert.equal(policyCoversQuote("usdt"), true);
+  for (const quote of ["USD", "USDC", "EUR", "BTC"]) {
+    assert.equal(policyCoversQuote(quote), false, quote);
+    assert.equal(quoteScopedStatus("ELIGIBLE", quote), "REVIEW");
+    assert.equal(quoteScopedStatus("EXCLUDED", quote), "EXCLUDED");
+    assert.equal(quoteScopedStatus("REVIEW", quote), "REVIEW");
+  }
+  assert.equal(quoteScopedStatus("ELIGIBLE", "USDT"), "ELIGIBLE");
+  assert.equal(uncoveredQuoteNote("usd", true),
+    "Researched; the screening policy TS_SHARIAH_V1 does not yet cover USD-quoted pairs, so buying is refused while Shariah Mode is on. Selling is never blocked.");
 });
 
 // ── the gate in front of every new write ────────────────────────────────────
@@ -334,6 +374,12 @@ test("a refresh Binance refuses by location is explained plainly, without Binanc
   assert.match(text, /Binance refuses requests from this server's location/);
   assert.match(text, /Trying again from this server will not help/);
   assert.doesNotMatch(text, /\{|"code"|https:\/\/|451/);
-  // Any other failure keeps the short cause and the retry advice.
-  assert.match(refreshFailure("getaddrinfo ENOTFOUND api.binance.com"), /Binance could not be reached, so the list was not changed \(getaddrinfo ENOTFOUND api\.binance\.com\)\. Check the server's internet connection/);
+  // Any other failure is a plain cause with the retry advice; the raw cause is logged, never shown (review F3).
+  const network = refreshFailure("getaddrinfo ENOTFOUND api.binance.com");
+  assert.equal(network, "Binance could not be reached, so the list was not changed. " +
+    "Check the server's internet connection, then select Refresh available assets again.");
+  assert.doesNotMatch(network, /ENOTFOUND|api\.binance/);
+  // Only a 451 / "restricted location" is a location refusal — not any text containing "location".
+  assert.doesNotMatch(refreshFailure("HTTP 502: missing Location header"), /location/i);
+  assert.match(refreshFailure("HTTP 502: missing Location header"), /^Binance reported a server error, so the list was not changed\./);
 });

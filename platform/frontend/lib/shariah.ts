@@ -908,6 +908,13 @@ export interface ShariahCatalogAsset {
   pair?: string;
   quoteAsset?: string;
   instrumentId?: string;
+  /**
+   * OWNER17 SH-01 review F1: false when TS_SHARIAH_V1 does not name this
+   * listing's quote (it names USDT only). Such a listing can be researched,
+   * but buying it is refused while Shariah Mode is on; `note` says so.
+   */
+  quoteCovered?: boolean;
+  note?: string | null;
   baseAsset: string;
   symbol: string;
   /** Binance currently lists it as a trading USDT pair. */
@@ -965,8 +972,13 @@ export function matchesQuickFilter(asset: ShariahCatalogAsset, filter: ShariahQu
 }
 
 /** Plain-language status first; the code stays as secondary text (Fable §6.6 vocabulary). */
-export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">):
+export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">
+  & Partial<Pick<ShariahCatalogAsset, "quoteCovered" | "quoteAsset">>):
   { label: string; code: string } {
+  // Review F1: a researched listing whose quote the policy does not cover is never shown as "needs review".
+  if (asset.quoteCovered === false && asset.lifecycle === "SCREENED") {
+    return { label: "Researched; buying refused", code: `${asset.quoteAsset ?? "this"} quote not covered` };
+  }
   if (asset.lifecycle === null) return { label: "Not researched", code: "not in registry" };
   if (asset.lifecycle === "UNSCREENED") return { label: "Not researched", code: "UNSCREENED" };
   if (asset.lifecycle === "STALE") return { label: "Needs fresh research (relisted)", code: "STALE" };

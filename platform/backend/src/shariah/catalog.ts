@@ -30,7 +30,7 @@
  * instruments stay unavailable for research with their plain reasons.
  */
 import { venueRegistry } from "../market/venues";
-import { OFFICIAL_SPOT_DEFINITIONS } from "../market/officialSpotAdapters";
+import { OFFICIAL_SPOT_DEFINITIONS, type OfficialSpotDefinition } from "../market/officialSpotAdapters";
 import { canonicalInstrumentId, type CanonicalInstrument } from "../market/model";
 import type { BinanceSpotSymbolMeta, ShariahDbClient } from "./sync";
 
@@ -130,8 +130,11 @@ export interface SpotResearchVenue {
 
 const SPOT_FIRST = ["COINBASE", "KRAKEN"];
 
-export function spotResearchVenues(): SpotResearchVenue[] {
-  const out = OFFICIAL_SPOT_DEFINITIONS.map((d): SpotResearchVenue => {
+export function spotResearchVenues(definitions: readonly Pick<OfficialSpotDefinition, "id" | "label" | "venueId" | "access">[]
+  = OFFICIAL_SPOT_DEFINITIONS): SpotResearchVenue[] {
+  // Review F5: Binance Spot USDT is its own legacy catalog (`binance-spot`); a
+  // registry adapter for BINANCE must never become a second path to it.
+  const out = definitions.filter((d) => d.venueId !== "BINANCE").map((d): SpotResearchVenue => {
     const venueLabel = venueRegistry.get(d.venueId)?.label ?? d.label;
     return {
       id: `${d.venueId.toLowerCase().replace(/_/g, "")}-spot`,
@@ -143,8 +146,10 @@ export function spotResearchVenues(): SpotResearchVenue[] {
         : "reason" in d.access && typeof d.access.reason === "string" ? d.access.reason : "not readable from this server",
     };
   });
+  // And no generated key may ever equal the legacy Binance catalog key.
+  const safe = out.filter((v) => v.id !== CATALOG_VENUE && v.id !== RESEARCH_VENUE.id);
   const rank = (v: SpotResearchVenue) => (SPOT_FIRST.includes(v.venueId) ? SPOT_FIRST.indexOf(v.venueId) : SPOT_FIRST.length);
-  return out.map((v, i) => ({ v, i })).sort((a, b) => rank(a.v) - rank(b.v) || a.i - b.i).map(({ v }) => v);
+  return safe.map((v, i) => ({ v, i })).sort((a, b) => rank(a.v) - rank(b.v) || a.i - b.i).map(({ v }) => v);
 }
 
 /** The researchable spot venue an option id names, or null (Binance Spot USDT and every other market). */

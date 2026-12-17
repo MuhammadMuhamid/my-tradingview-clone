@@ -13,7 +13,7 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
-import { TS_SHARIAH_V1 } from "../../shariah/policy";
+import { TS_SHARIAH_V1, policyCoversQuote, uncoveredQuoteNote } from "../../shariah/policy";
 import {
   RESEARCH_VENUE, listCatalog, listVenueCatalog, refreshCatalog, refreshVenueCatalog, researchVenueOptions,
   spotResearchVenue, tradingUsdtListings, venueSpotListings, type SpotResearchVenue,
@@ -73,34 +73,45 @@ function parseSplit(body: Record<string, unknown>): AllocationRequest | string {
 }
 
 /**
- * A refresh failure in plain words. Binance's own refusal body (JSON, a legal
- * link) is never primary copy; a location refusal gets its own sentence,
- * because retrying cannot fix it.
+ * Review F3: a provider's refusal by LOCATION (HTTP 451, "restricted
+ * location") — nothing else. Retrying from this server cannot fix it.
  */
-export function refreshFailure(cause: string): string {
-  if (/\b451\b|restricted location/i.test(cause)) {
-    return "Binance refuses requests from this server's location (it answers \"restricted location\"), so the list was "
-      + "not changed. Trying again from this server will not help. The assets already listed can still be researched.";
-  }
-  const short = cause.replace(/\s+/g, " ").slice(0, 120);
-  return `Binance could not be reached, so the list was not changed (${short}). `
-    + "Check the server's internet connection, then select Refresh available assets again.";
+export function isLocationRefusal(cause: string): boolean {
+  return /\b451\b|restricted location/i.test(cause);
 }
 
 /**
- * OWNER17 SH-01: a venue catalogue read failure in plain words. A location
- * refusal gets its own sentence (retrying cannot fix it); other causes keep a
- * short, single-line cause and the retry advice. The other venues are never
- * affected by one venue failing.
+ * A refresh failure as one of a few plain causes. The provider's own text
+ * (JSON bodies, error codes, hostnames) is never shown; the route logs it.
+ */
+function plainFailure(name: string, cause: string, list: string, others: string): string {
+  if (isLocationRefusal(cause)) {
+    return `${name} refuses requests from this server's location, so ${list} was not changed. Trying again from this server will not help.${others}`;
+  }
+  const network = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|fetch failed|network|socket/i.test(cause);
+  const what = /\b429\b|rate.?limit|too many requests/i.test(cause) ? "is limiting requests right now"
+    : /timed? ?out|ETIMEDOUT|AbortError|aborted/i.test(cause) ? "did not answer in time"
+    : network ? "could not be reached"
+    : /\b5\d\d\b/.test(cause) ? "reported a server error"
+    : /\b40[13]\b/.test(cause) ? "refused the request"
+    : "answered in a way Trading Scene could not read";
+  const advice = network ? "Check the server's internet connection, then select Refresh available assets again."
+    : "Select Refresh available assets again later.";
+  return `${name} ${what}, so ${list} was not changed.${others} ${advice}`;
+}
+
+/** A Binance refresh failure in plain words (its refusal body, a legal link, is never primary copy). */
+export function refreshFailure(cause: string): string {
+  const text = plainFailure("Binance", cause, "the list", "");
+  return isLocationRefusal(cause) ? `${text} The assets already listed can still be researched.` : text;
+}
+
+/**
+ * OWNER17 SH-01: a venue catalogue read failure in plain words, naming that
+ * venue. The other venues are never affected by one venue failing.
  */
 export function venueRefreshFailure(venue: SpotResearchVenue, cause: string): string {
-  if (/\b451\b|restricted location|\blocation\b/i.test(cause)) {
-    return `${venue.label} refuses requests from this server's location, so its list was not changed. Trying again from `
-      + "this server will not help. Other markets are not affected.";
-  }
-  const short = cause.replace(/\s+/g, " ").replace(/[{}"]/g, "").slice(0, 120);
-  return `${venue.label} could not be read, so its list was not changed (${short}). Other markets are not affected. `
-    + "Check the server's internet connection, then select Refresh available assets again.";
+  return plainFailure(venue.label, cause, "its list", " Other markets are not affected.");
 }
 
 export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahResearchDeps): Promise<void> {
@@ -185,7 +196,11 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       .filter((l) => l.status === "TRADING" || l.assetId !== null)
       .map((l) => {
         const asset = l.assetId ? byId.get(l.assetId) ?? null : null;
+        const quoteCovered = policyCoversQuote(l.quoteAsset);
         return {
+          // Review F1: research is allowed on every listing; BUY eligibility only where the policy names the quote.
+          quoteCovered,
+          note: quoteCovered ? null : uncoveredQuoteNote(l.quoteAsset, asset?.lifecycle === "SCREENED"),
           key: l.instrumentId,
           baseAsset: l.baseAsset,
           quoteAsset: l.quoteAsset,
@@ -237,7 +252,8 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       try {
         instruments = await deps.readVenueInstruments(venue);
       } catch (error) {
-        return reply.code(502).send({ error: venueRefreshFailure(venue, (error as Error).message ?? String(error)), venue: venue.id });
+        req.log.warn({ err: error, venue: venue.id }, "Shariah catalog refresh: venue catalogue read failed");
+        return reply.code(502).send({ error: venueRefreshFailure(venue, String((error as Error)?.message ?? error)), venue: venue.id });
       }
       const listings = venueSpotListings(venue, instruments);
       if (listings.length === 0) {
@@ -253,7 +269,8 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     try {
       exchangeSymbols = await deps.readExchangeSymbols();
     } catch (error) {
-      return reply.code(502).send({ error: refreshFailure((error as Error).message) });
+      req.log.warn({ err: error }, "Shariah catalog refresh: Binance exchangeInfo read failed");
+      return reply.code(502).send({ error: refreshFailure(String((error as Error)?.message ?? error)) });
     }
     const listings = tradingUsdtListings(exchangeSymbols);
     if (listings.length === 0) {

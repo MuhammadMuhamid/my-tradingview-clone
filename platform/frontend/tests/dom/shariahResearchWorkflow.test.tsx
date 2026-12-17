@@ -454,8 +454,10 @@ test("an older rejection of the same asset in another batch is shown to the appr
 // ── OWNER17 SH-01: Coinbase/Kraken listings while Binance refuses this server ──
 
 test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed on its own, and exact listings are batched", async () => {
-  const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
-  const SOLC_CB = "instrument:v1:COINBASE:spot:SOL:USDC:USDC:spot";
+  const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
+  const SOLD_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
+  const NOTE = (researched: boolean) => `${researched ? "Researched; the" : "The"} screening policy TS_SHARIAH_V1 does not yet cover ` +
+    "USD-quoted pairs, so buying is refused while Shariah Mode is on. Selling is never blocked.";
   const venues = [
     VENUES[0],
     { id: "coinbase-spot", label: "Coinbase — Spot", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT, venueId: "COINBASE" },
@@ -464,8 +466,13 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   ];
   const listing = (key: string, base: string, quote: string, over: Partial<ShariahCatalogAsset> = {}): ShariahCatalogAsset =>
     ({ ...row(base), key, pair: `${base}/${quote}`, quoteAsset: quote, instrumentId: key, symbol: `${base}-${quote}`, ...over });
-  const coinbase = [listing("instrument:v1:COINBASE:spot:ADA:USD:USD:spot", "ADA", "USD"), listing(SOL_CB, "SOL", "USD"),
-    listing(SOLC_CB, "SOL", "USDC")];
+  const coinbase = [
+    listing("instrument:v1:COINBASE:spot:ADA:USD:USD:spot", "ADA", "USD", { quoteCovered: false, note: NOTE(false) }),
+    // A researched USD pair (labelled fixture): the published decision stands, buying is refused (review F1).
+    listing(SOLD_CB, "SOL", "USD", { assetId: "50", lifecycle: "SCREENED", effectiveStatus: "REVIEW", quoteCovered: false, note: NOTE(true),
+      lastResearchedAt: "2026-12-17T10:00:00.000Z" }),
+    listing(SOL_CB, "SOL", "USDT", { quoteCovered: true, note: null }),
+  ];
   const asked: string[] = [];
   server.routes.set("GET /api/shariah/catalog", (_body, url) => {
     const venue = url.searchParams.get("venue");
@@ -514,15 +521,20 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   const region = screen.getByRole("region", { name: "Available assets" });
   assert.ok(within(region).getByRole("columnheader", { name: "Pair" }));
   assert.deepEqual(within(region).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")),
-    ["Select ADA/USD", "Select SOL/USD", "Select SOL/USDC"]);
+    ["Select ADA/USD", "Select SOL/USD", "Select SOL/USDT"]);
+  // Review F1: the USD pair reads "Researched; buying refused", never "Needs review", and says why.
+  const usdRow = within(region).getByRole("checkbox", { name: "Select SOL/USD" }).closest("tr")!;
+  assert.match(usdRow.textContent ?? "", /Researched; buying refused.*USD quote not covered/);
+  assert.equal(usdRow.querySelector("[data-help]")?.getAttribute("data-help"), NOTE(true));
+  assert.match(document.body.textContent ?? "", /does not yet\s+cover pairs quoted in USD,\s+so buying them is refused while Shariah Mode is on, whatever the research finds\. Selling is never blocked\./);
   assert.ok(screen.getByText(/A decision here never applies to the same coin on another market or another pair/));
   fireEvent.click(button("Refresh available assets")!);
   await settle(4);
   assert.deepEqual(refreshes.at(-1), { venue: "coinbase-spot" });
   assert.ok(screen.getByText(/Loaded 3 listed assets from Coinbase — Spot/));
 
-  // Choose SOL/USD only and export one file: the exact listing id is sent, never a ticker.
-  fireEvent.click(within(region).getByRole("checkbox", { name: "Select SOL/USD" }));
+  // Choose SOL/USDT only and export one file: the exact listing id is sent, never a ticker.
+  fireEvent.click(within(region).getByRole("checkbox", { name: "Select SOL/USDT" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Number of files" }), { target: { value: "1" } });
   await settle();
   fireEvent.click(button("Create research files")!);
@@ -537,4 +549,43 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   await settle(4);
   const kraken = screen.getAllByRole("alert").find((a) => /not refreshed/.test(a.textContent ?? ""));
   assert.match(kraken?.textContent ?? "", /The list was not refreshed\. Kraken — Spot could not be read, so its list was not changed .*Other markets are not affected/);
+});
+
+test("OWNER17 SH-01 review F4: a long venue list renders a bounded first page; search and Show more reach the rest", async () => {
+  const venues = [VENUES[0], { id: "kraken-spot", label: "Kraken — Spot", supported: true, reason: null, instrumentClass: "crypto_spot",
+    classLabel: SPOT, venueId: "KRAKEN" }];
+  const rows: ShariahCatalogAsset[] = Array.from({ length: 450 }, (_, i) => {
+    const base = `K${String(i).padStart(3, "0")}`;
+    const key = `instrument:v1:KRAKEN:spot:${base}:USDT:USDT:spot`;
+    return { ...row(base), key, pair: `${base}/USDT`, quoteAsset: "USDT", instrumentId: key, quoteCovered: true, note: null };
+  });
+  server.routes.set("GET /api/shariah/catalog", (_body, url) => {
+    const kraken = url.searchParams.get("venue") === "kraken-spot";
+    return { policyVersion: "TS_SHARIAH_V1", venue: kraken ? { id: "kraken-spot", label: "Kraken — Spot" } : { id: VENUES[0]!.id, label: VENUES[0]!.label },
+      venues, researchFields: RESEARCH_FIELDS, lastRefreshedAt: null, assets: kraken ? rows : [] };
+  });
+  await mount();
+  fireEvent.change(screen.getByRole("combobox", { name: "Exchange or market" }), { target: { value: "kraken-spot" } });
+  await settle(4);
+  const region = screen.getByRole("region", { name: "Available assets" });
+  assert.equal(within(region).getAllByRole("checkbox").length, 200, "only the first page is rendered");
+  assert.match(document.body.textContent ?? "", /450 assets shown · listing the first 200/);
+  fireEvent.click(button("Show more (250 more)")!);
+  await settle();
+  assert.equal(within(region).getAllByRole("checkbox").length, 400);
+  fireEvent.click(button("Show more (50 more)")!);
+  await settle();
+  assert.equal(within(region).getAllByRole("checkbox").length, 450);
+  assertAbsent(button(/^Show more/), "a Show more button with nothing left");
+  // Search reaches a row beyond the first page and resets the page.
+  fireEvent.change(screen.getByRole("textbox", { name: "Search ticker" }), { target: { value: "K449" } });
+  await settle();
+  assert.deepEqual(within(region).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")), ["Select K449/USDT"]);
+  // "Select all shown" still means every matching row, rendered or not.
+  fireEvent.change(screen.getByRole("textbox", { name: "Search ticker" }), { target: { value: "" } });
+  await settle();
+  assert.equal(within(region).getAllByRole("checkbox").length, 200);
+  fireEvent.click(button(/^Select all shown \(450\)$/)!);
+  await settle();
+  assert.match(document.body.textContent ?? "", /450 assets selected/);
 });
