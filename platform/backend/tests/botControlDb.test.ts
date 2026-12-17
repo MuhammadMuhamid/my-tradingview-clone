@@ -671,6 +671,18 @@ test("bot control", async (t) => {
     assert.equal(panel.facts.halt.halted, true);
     assert.equal(panel.facts.dryRun, true);
     assert.deepEqual(panel.platformHalt, { halted: false, haltedBy: null, haltedReason: null });
+    // BOTUNIFY-01: whether BOT_PUBLIC_ORIGIN is set, never the origin itself.
+    const previousOrigin = config.botPublicOrigin;
+    try {
+      config.botPublicOrigin = "";
+      assert.equal((await call(admin, "GET", "/api/bot/control/status")).json().enrollmentOrigin, false);
+      config.botPublicOrigin = "http://localhost:5180";
+      const withOrigin = await call(admin, "GET", "/api/bot/control/status");
+      assert.equal(withOrigin.json().enrollmentOrigin, true);
+      assert.ok(!withOrigin.body.includes("localhost:5180"), "the origin is not echoed");
+    } finally {
+      config.botPublicOrigin = previousOrigin;
+    }
     const ops = await call(admin, "GET", "/api/ops/status");
     assert.equal(ops.statusCode, 200, ops.body);
     assert.equal(ops.json().bot.state, "CONNECTED", "Operations no longer says NOT CONFIGURED");

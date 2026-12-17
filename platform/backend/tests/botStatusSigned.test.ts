@@ -119,3 +119,12 @@ test("the C0 guard rejects drift in any field the Platform shows", () => {
   assert.equal(isBotControlStatus({ ...good, risk: { ...good.risk, latched: undefined } }), false);
   assert.equal(isBotControlStatus({ ...good, operational: { service: {} } }), false);
 });
+
+test("BOTUNIFY-01: capabilitiesOff is optional and checked like capabilities whenever present", () => {
+  const good = controlStatus();
+  assert.equal(isBotControlStatus({ ...good, capabilitiesOff: ["enroll.v1"] }), true);
+  assert.equal(isBotControlStatus({ ...good, capabilitiesOff: [] }), true);
+  for (const bad of ["enroll.v1", [1], [""], ["x".repeat(65)], Array.from({ length: 65 }, (_, i) => `c${i}`), null]) {
+    assert.equal(isBotControlStatus({ ...good, capabilitiesOff: bad }), false, JSON.stringify(bad).slice(0, 40));
+  }
+});
