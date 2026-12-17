@@ -37,6 +37,10 @@ const ERRORS: Record<string, string> = {
   github_in_use: "That GitHub account is already linked to another account.",
   github_link_admin: "Sign in with the administrator's username and password, then link GitHub from your profile.",
   github_link_unverified: "Your email isn't verified, and that GitHub account uses a different address. Verify your email first, or link a GitHub account that uses the same address as your account.",
+  google_already_linked: "Your account is already linked to a different Google account, so this one wasn't linked.",
+  github_already_linked: "Your account is already linked to a different GitHub account, so this one wasn't linked.",
+  google_reauth_required: "Your account has no password, so first sign in again with the provider already linked to it, then link Google within 10 minutes.",
+  github_reauth_required: "Your account has no password, so first sign in again with the provider already linked to it, then link GitHub within 10 minutes.",
   signups_closed: "New accounts are not being accepted right now.",
   signin_required: "Sign in to continue.",
 };

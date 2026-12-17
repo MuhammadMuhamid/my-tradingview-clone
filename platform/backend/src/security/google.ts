@@ -223,19 +223,28 @@ export class JwksCache implements GoogleKeySource {
   private now(): number { return (this.opts.now ?? Date.now)(); }
 
   async key(kid: string): Promise<KeyObject | null> {
+    // A fetch already under way (a cold start, say): wait for it rather than answer without keys.
+    if (this.inFlight) await this.inFlight.catch(() => undefined);
     const now = this.now();
-    const stale = now >= this.freshUntil;
-    const unknown = !this.keys.has(kid);
-    if (stale || (unknown && now - this.lastFetchAt >= (this.opts.minRefetchMs ?? 60_000))) {
+    // Stale or unknown: fetch, but never more than once per `minRefetchMs`,
+    // even while Google is unreachable (REVIEW-AUTHX-01 L3).
+    const due = now - this.lastFetchAt >= (this.opts.minRefetchMs ?? 60_000);
+    if (due && (now >= this.freshUntil || !this.keys.has(kid))) {
       try {
         await this.refresh();
       } catch (err) {
-        // Google unreachable: a key we already hold is still Google's key.
-        if (!this.keys.has(kid)) throw err;
+        // Google unreachable: a key we already hold is still Google's key, until the hard expiry below.
+        if (!this.keys.has(kid) || !this.usable(now)) throw err;
       }
+    }
+    if (this.keys.size > 0 && !this.usable(now)) {
+      throw new Error("Google's signing keys are out of date and could not be refreshed");
     }
     return this.keys.get(kid) ?? null;
   }
+
+  /** Stale keys are used for at most one more ceiling (24 h) past freshness. */
+  private usable(now: number): boolean { return now < this.freshUntil + MAX_KEYS_TTL_MS; }
 
   private refresh(): Promise<void> {
     this.inFlight ??= this.fetchKeys().finally(() => { this.inFlight = null; });

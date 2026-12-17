@@ -17,7 +17,7 @@ import {
 import * as accountSecurity from "../../repositories/accountSecurity";
 import * as users from "../../repositories/users";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
-import { checkPassword, noteSignIn, publicUser, setSessionCookies } from "./auth";
+import { REAUTH_REQUIRED, checkPassword, noteSignIn, publicUser, setSessionCookies } from "./auth";
 import { appendAdminAudit } from "../../repositories/adminAudit";
 import { clearStepUpCookie, revokeAllGrants, revokeThisGrant, stepUpStatus } from "../../security/stepUp";
 
@@ -212,8 +212,7 @@ export async function accountSecurityRoutes(app: FastifyInstance): Promise<void>
     if (!users.usesServerPassword(account) && !account.hasPassword && !openProviderReauth(
       readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
       return reply.code(403).send({
-        code: "provider_reauth_required",
-        error: "Confirm it's you first: sign in again with Google or GitHub, then set up two-factor within 10 minutes.",
+        ...REAUTH_REQUIRED("set up two-factor"),
         providers: { google: account.googleLinked, github: account.githubLinked },
       });
     }

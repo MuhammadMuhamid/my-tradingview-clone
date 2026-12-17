@@ -47,7 +47,7 @@ test("X-05 reproduced: without TRUST_PROXY, every client behind the proxy shares
   // A different person, another address, another account: refused by alice's typos.
   const bob = await attempt("198.51.100.2", "bob-name");
   assert.equal(bob.statusCode, 429, "one shared bucket: the proxy's address");
-  assert.deepEqual(proxyWarnings(), ["forwarded_headers_without_trust_proxy"], "the misconfiguration is reported");
+  assert.deepEqual(proxyWarnings(), ["forwarded_headers_without_trust_proxy"], "the misconfiguration is logged");
 });
 
 test("X-05: with TRUST_PROXY, each client behind the proxy has its own bucket and no warning is raised", async (t) => {
@@ -64,11 +64,11 @@ test("X-05: wrong passwords are limited per account whatever address they claim,
   reset("owner");
   const { attempt } = await withServer(true, t);
   // Rotating forged X-Forwarded-For values: a fresh address bucket every time.
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 30; i++) {
     const res = await attempt(`192.0.2.${i + 10}`, i % 2 ? "OWNER" : " owner ");
     assert.equal(res.statusCode, 401, `attempt ${i + 1}`);
   }
-  const locked = await attempt("192.0.2.200", "owner", "the right one");
+  const locked = await attempt("192.0.2.250", "owner", "the right one");
   assert.equal(locked.statusCode, 429, "the account's bucket is full: even the right password waits");
   assert.ok(Number(locked.headers["retry-after"]) > 0);
   // Another account is unaffected.
@@ -77,7 +77,7 @@ test("X-05: wrong passwords are limited per account whatever address they claim,
   reset("owner", "someone-else");
 });
 
-test("X-05: /readyz carries the proxy warning without becoming unready", async (t) => {
+test("X-05: the proxy warning is logged once, and is NOT in the public /readyz body (review L4)", async (t) => {
   resetProxyWarningForTests();
   const app = Fastify({ logger: false });
   t.after(() => app.close());
@@ -85,7 +85,6 @@ test("X-05: /readyz carries the proxy warning without becoming unready", async (
     query: async (sql: string) => ({ rows: sql.includes("schema_migrations") ? [{ filename: "001.sql" }] : [] }),
     requiredMigrations: () => ["001.sql"],
   } as never);
-  assert.equal((await app.inject({ method: "GET", url: "/readyz" })).json().warnings, undefined);
   const { noteForwardedHeaders } = await import("../src/security/rateLimit");
   const logged: string[] = [];
   const log = { warn: (_o: object, msg: string) => { logged.push(msg); } };
@@ -96,8 +95,9 @@ test("X-05: /readyz carries the proxy warning without becoming unready", async (
   noteForwardedHeaders({ "x-forwarded-for": "203.0.113.1" }, false, log);
   noteForwardedHeaders({ "x-forwarded-for": "203.0.113.2" }, false, log);
   assert.equal(logged.length, 1, "logged once per process");
+  assert.match(logged[0]!, /TRUST_PROXY/);
   const ready = await app.inject({ method: "GET", url: "/readyz" });
   assert.equal(ready.statusCode, 200);
-  assert.deepEqual(ready.json().warnings, ["forwarded_headers_without_trust_proxy"]);
+  assert.equal(ready.json().warnings, undefined, "public readiness says nothing about the sign-in limit");
   resetProxyWarningForTests();
 });

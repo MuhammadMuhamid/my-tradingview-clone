@@ -141,8 +141,14 @@ export function clearPendingCookie(secure: boolean): string {
  * a "Link" round trip for the provider ALREADY linked to it) seals this marker
  * for that account and session version, and two-factor setup accepts it for
  * ten minutes. A provider newly linked by the session itself does not count.
+ *
+ * REVIEW-AUTHX-01 H1: the same marker also guards the two ways around that
+ * gate on a password-less account — setting its FIRST password, and linking
+ * another provider — and a linked provider is never silently replaced.
  */
 export const PROVIDER_REAUTH_COOKIE = "srtrend_reauth";
+/** /api/auth: 2FA setup, setting a first password and the provider link callbacks all read it. */
+const PROVIDER_REAUTH_PATH = "/api/auth";
 export const PROVIDER_REAUTH_TTL_MS = 10 * 60 * 1000;
 
 export interface ProviderReauth {
@@ -177,7 +183,7 @@ export function openProviderReauth(
 }
 
 export function providerReauthCookie(value: string, secure: boolean): string {
-  const attrs = [`${PROVIDER_REAUTH_COOKIE}=${value}`, `Path=${PENDING_PATH}`, "HttpOnly", "SameSite=Lax",
+  const attrs = [`${PROVIDER_REAUTH_COOKIE}=${value}`, `Path=${PROVIDER_REAUTH_PATH}`, "HttpOnly", "SameSite=Lax",
     `Max-Age=${Math.floor(PROVIDER_REAUTH_TTL_MS / 1000)}`];
   if (secure) attrs.push("Secure");
   return attrs.join("; ");

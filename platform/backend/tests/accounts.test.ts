@@ -173,6 +173,17 @@ test("X-22(b): with sign-in off, money and role changes that need a confirmed ac
   assert.equal((deposit.json() as { code: string }).code, "auth_disabled");
 });
 
+test("REVIEW L2: LEGACY_ADMIN_SESSION accepts only accept/reject; anything else stops the process", async () => {
+  const { parseLegacyAdminSession } = await import("../src/config");
+  assert.equal(parseLegacyAdminSession(undefined), true);
+  assert.equal(parseLegacyAdminSession(""), true);
+  assert.equal(parseLegacyAdminSession("accept"), true);
+  assert.equal(parseLegacyAdminSession("reject"), false);
+  for (const bad of ["REJECT", "false", "true", "no", "rejected"]) {
+    assert.throws(() => parseLegacyAdminSession(bad), /LEGACY_ADMIN_SESSION must be "accept" or "reject"/, bad);
+  }
+});
+
 function idToken(claims: Record<string, unknown>): string {
   const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   return `${enc({ alg: "RS256" })}.${enc(claims)}.sig`;

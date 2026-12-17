@@ -54,8 +54,8 @@ import {
   GithubSignInError, exchangeGithubCode, githubAuthorizeUrl, type GithubIdentity,
 } from "../../security/github";
 import {
-  clearPendingCookie, pendingCookie, providerReauthCookie, sealPendingSignIn, sealProviderReauth,
-  type SignInMethod,
+  PROVIDER_REAUTH_COOKIE, clearPendingCookie, openProviderReauth, pendingCookie, providerReauthCookie,
+  sealPendingSignIn, sealProviderReauth, type SignInMethod,
 } from "../../security/twoFactor";
 import * as accountSecurity from "../../repositories/accountSecurity";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
@@ -398,6 +398,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const sessionVersion = req.user?.sessionVersion;
     if (sessionVersion === undefined) return reply.code(401).send({ error: "not authenticated" });
     const current = await users.getPasswordHash(id);
+    // REVIEW-AUTHX-01 H1: a FIRST password on a provider-only account is a new
+    // way in, and would also open the two-factor gate (X-06(b)); it takes the
+    // same recent sign-in with the account's own provider.
+    if (!current && !openProviderReauth(readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
+      return reply.code(403).send(REAUTH_REQUIRED("set a password"));
+    }
     if (current) {
       if (typeof body.currentPassword !== "string") {
         return reply.code(400).send({ error: "Enter your current password." });
@@ -654,6 +660,16 @@ async function finishProviderSignIn(
         config.sessionSecret), config.cookieSecure)]
       : [];
     if (!current) {
+      // REVIEW-AUTHX-01 H1: on an account with no password, a NEW provider is a
+      // new way in; it takes a recent sign-in with the provider already linked
+      // (a marker this very link cannot have minted). A different identity of
+      // the same kind is never replaced (`linkProviderForSession`: occupied).
+      const account = await users.getUser(state.linkUserId);
+      if (!account) return fail("signin_required");
+      if (!users.usesServerPassword(account) && !account.hasPassword && !openProviderReauth(
+        readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
+        return fail(`${kind}_reauth_required`);
+      }
       let linked;
       try {
         linked = await users.linkProviderForSession(state.linkUserId, {
@@ -666,6 +682,7 @@ async function finishProviderSignIn(
       }
       if (linked.status === "stale") return fail("signin_required");
       if (linked.status === "unverified") return fail(`${kind}_link_unverified`);
+      if (linked.status === "occupied") return fail(`${kind}_already_linked`);
     }
     // Not a sign-in: the session that asked carries on (the gate has already
     // renewed it on this reply), and no new one is issued.
@@ -730,6 +747,12 @@ async function finishProviderSignIn(
   ]);
   return reply.redirect(fresh.onboardedAt ? state.next : `/onboarding?next=${encodeURIComponent(state.next)}`);
 }
+
+/** The refusal a password-less account gets before a sensitive change, with what it can confirm with. */
+export const REAUTH_REQUIRED = (what: string) => ({
+  code: "provider_reauth_required",
+  error: `Confirm it's you first: sign in again with Google or GitHub, then ${what} within 10 minutes.`,
+});
 
 /** For tests: the shape `/api/auth/me` returns for an account. */
 export const publicUserForTest = publicUser;

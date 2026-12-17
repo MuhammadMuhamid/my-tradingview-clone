@@ -129,6 +129,42 @@ test("JWKS: max-age is clamped, an unreachable Google keeps known keys, bad keys
   await assert.rejects(cache.key("never-seen"), /network down/, "an unknown key with Google down is an outage, not a pass");
 });
 
+test("REVIEW L3: while Google is down, stale keys refetch at most once a minute, and stop at the hard expiry", async () => {
+  let clock = NOW;
+  let up = true;
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls++;
+    if (!up) throw new Error("network down");
+    return new Response(JSON.stringify({ keys: [google.jwk()] }), { headers: { "cache-control": "max-age=3600" } });
+  }) as unknown as typeof fetch;
+  const cache = new JwksCache({ fetchImpl, now: () => clock });
+  assert.ok(await cache.key("google-kid"));
+  assert.equal(calls, 1);
+  up = false;
+  clock += 2 * 3600_000; // stale (fresh for 1 h)
+  assert.ok(await cache.key("google-kid"), "stale but known: still verifies");
+  assert.equal(calls, 2);
+  for (let i = 0; i < 10; i++) assert.ok(await cache.key("google-kid"));
+  assert.equal(calls, 2, "no refetch storm while Google is down");
+  clock += 61_000;
+  assert.ok(await cache.key("google-kid"));
+  assert.equal(calls, 3, "one retry a minute");
+  clock = NOW + 3600_000 + 24 * 3600_000 + 1; // past freshness + 24 h
+  await assert.rejects(cache.key("google-kid"), /network down|out of date/, "too old to trust without Google");
+  up = true;
+  clock += 61_000;
+  assert.ok(await cache.key("google-kid"), "recovers once Google answers");
+});
+
+test("a cold start: concurrent lookups share the first fetch and all get the key", async () => {
+  const endpoint = jwksFetch(() => [google.jwk()]);
+  const cache = new JwksCache({ fetchImpl: endpoint.fetchImpl, now: () => NOW });
+  const keys = await Promise.all(Array.from({ length: 5 }, () => cache.key("google-kid")));
+  assert.ok(keys.every(Boolean));
+  assert.equal(endpoint.calls(), 1);
+});
+
 test("exchangeCode verifies the signature of what the token endpoint returns", async () => {
   const forger = googleTokenSigner("google-kid");
   const endpoint = (token: string) => (async () => Response.json({ id_token: token })) as unknown as typeof fetch;

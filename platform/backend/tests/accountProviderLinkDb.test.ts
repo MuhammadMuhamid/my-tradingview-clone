@@ -505,10 +505,16 @@ test("provider links and the unverified-account reclaim", async (t) => {
       assert.equal((await setup(`${cookie}; ${bad}`)).statusCode, 403, why);
     }
 
-    // A GitHub link the session makes itself is not a re-authentication.
+    // REVIEW-AUTHX-01 H1: a password-less account links another provider only
+    // with the recent sign-in; and that new link is not itself a re-authentication.
     github = { id: 806, email: "x06b-gh@example.com" };
-    const linked = await oauth("github", cookie, "link");
+    const refusedLink = await oauth("github", cookie, "link");
+    assert.equal(String(refusedLink.headers.location), "/login?error=github_reauth_required");
+    assert.equal((await row(id)).github_id, null);
+    const started = await begin("github", cookie, "link");
+    const linked = await finish("github", started, `${cookie}; ${marker}`);
     assert.doesNotMatch(String(linked.headers.location), /error=/);
+    assert.equal((await row(id)).github_id, "806");
     assert.equal(reauthOf(linked), null, "a newly linked provider proves nothing about the account");
 
     // The recent sign-in works; so does re-confirming the already-linked Google from the profile.
@@ -525,6 +531,57 @@ test("provider links and the unverified-account reclaim", async (t) => {
     twoFactorLimiter.reset(p.id);
     assert.equal((await setup(p.cookie, "wrong")).statusCode, 400);
     assert.equal((await setup(p.cookie, "correct horse battery")).statusCode, 200);
+  });
+
+  // ── 8c. REVIEW-AUTHX-01 H1 regressions (were the reviewer's BYPASS repros) ──
+
+  await t.test("H1: a stolen session cannot set a FIRST password to get around the 2FA gate", async () => {
+    google = { sub: "google-sub-bypass1", email: "bypass1@example.com" };
+    const signedIn = await oauth("google", null);
+    const stolen = session(signedIn)!; // the thief holds only the session cookie, no srtrend_reauth
+    const id = claims(stolen)!.id;
+    assert.equal((await row(id)).password_hash, null, "a Google-only account");
+    twoFactorLimiter.reset(id);
+    assert.equal((await call(stolen, "POST", "/api/auth/2fa/setup", { password: "x" })).statusCode, 403);
+    const pw = await call(stolen, "POST", "/api/auth/password", { newPassword: "thief password 123" });
+    assert.equal(pw.statusCode, 403, pw.body);
+    assert.equal((pw.json() as { code: string }).code, "provider_reauth_required");
+    assert.equal((await row(id)).password_hash, null, "no password was set");
+    const owner = await oauth("google", null);
+    assert.doesNotMatch(String(owner.headers.location), /step=2fa/, "the owner still signs straight in");
+  });
+
+  await t.test("H1: a stolen session cannot replace the linked Google with the thief's, nor mint a marker with it", async () => {
+    google = { sub: "google-sub-owner2", email: "bypass2@example.com" };
+    const stolen = session(await oauth("google", null))!;
+    const id = claims(stolen)!.id;
+    google = { sub: "google-sub-THIEF", email: "thief@evil.test" };
+    const first = await oauth("google", stolen, "link");
+    assert.match(String(first.headers.location), /error=google_reauth_required/);
+    assert.equal((await row(id)).google_sub, "google-sub-owner2", "the owner's Google is kept");
+    assert.equal(cookiesOf(first).some((c) => c.startsWith("srtrend_reauth=")), false);
+    twoFactorLimiter.reset(id);
+    assert.equal((await call(stolen, "POST", "/api/auth/2fa/setup", {})).statusCode, 403);
+  });
+
+  await t.test("H1: even with a valid marker, a linked identity is never replaced by another of the same kind", async () => {
+    google = { sub: "google-sub-owner3", email: "replace3@example.com" };
+    const signedIn = await oauth("google", null);
+    const cookie = session(signedIn)!;
+    const id = claims(cookie)!.id;
+    const marker = cookiesOf(signedIn).map((c) => /^(srtrend_reauth=[^;]+)/.exec(c)?.[1]).find(Boolean)!;
+    google = { sub: "google-sub-other3", email: "other3@example.com" };
+    const started = await begin("google", cookie, "link");
+    const res = await finish("google", started, `${cookie}; ${marker}`);
+    assert.equal(String(res.headers.location), "/login?error=google_already_linked");
+    assert.equal((await row(id)).google_sub, "google-sub-owner3");
+    // A password account is refused the replacement the same way (no silent swap).
+    const p = await verifiedUser("replace3-pw@example.com");
+    github = { id: 3301, email: "replace3-gh1@example.com" };
+    assert.doesNotMatch(String((await oauth("github", p.cookie, "link")).headers.location), /error=/);
+    github = { id: 3302, email: "replace3-gh2@example.com" };
+    assert.equal(String((await oauth("github", p.cookie, "link")).headers.location), "/login?error=github_already_linked");
+    assert.equal((await row(p.id)).github_id, "3301");
   });
 
   // ── 9. Atomic reclaim ──────────────────────────────────────────────────────
@@ -579,10 +636,14 @@ test("provider links and the unverified-account reclaim", async (t) => {
     const squatter = await signUp("victim11@example.com");
     await query("UPDATE users SET github_id = '1100' WHERE id = $1", [squatter.id]);
     google = { sub: "google-sub-victim11", email: "victim11@example.com" };
-    const owner = session(await oauth("google", null))!;
+    const signedIn = await oauth("google", null);
+    const owner = session(signedIn)!;
     assert.ok(owner);
     assert.equal((await call(owner, "GET", "/api/watchlists")).statusCode, 200);
-    const pw = await call(owner, "POST", "/api/auth/password", { newPassword: "owner's own password" });
+    // REVIEW-AUTHX-01 H1: a first password needs the recent Google sign-in, which the owner just did.
+    const marker = cookiesOf(signedIn).map((c) => /^(srtrend_reauth=[^;]+)/.exec(c)?.[1]).find(Boolean)!;
+    assert.ok(marker);
+    const pw = await call(`${owner}; ${marker}`, "POST", "/api/auth/password", { newPassword: "owner's own password" });
     assert.equal(pw.statusCode, 200, pw.body);
     const afterPw = session(pw)!;
     assert.equal((await me(afterPw)).user?.hasPassword, true);

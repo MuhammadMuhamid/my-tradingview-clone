@@ -114,11 +114,19 @@ export const loginLimiter = new FixedWindowLimiter(5, 60_000);
  * to a client-sent X-Forwarded-For each forged value is a fresh bucket. This
  * one holds in both cases. Only failures count, and a correct password clears
  * it; while it is full even a correct password is refused (otherwise it would
- * be no limit). Ten per 15 minutes: someone can keep a known account's
- * PASSWORD sign-in locked by guessing wrong ten times every 15 minutes — the
- * trade recorded in the AUTHX-01 report; provider sign-in is not affected.
+ * be no limit).
+ *
+ * OWNER CHOICE (REVIEW-AUTHX-01 M1), engineering default: a hard per-account
+ * limit set high, 30 per 15 minutes, so it bites only distributed guessing.
+ * The trade: anyone who knows an account's sign-in name (the administrator's
+ * included) can keep its PASSWORD sign-in refused by sending 30 wrong
+ * passwords every 15 minutes (from 6+ addresses, or 1 behind an untrusted
+ * proxy). Google/GitHub sign-in and AI connection tokens are not affected; a
+ * backend restart clears it. Alternatives: per-(account, client) buckets (no
+ * lockout, weaker against address rotation), or a delay instead of a refusal.
+ * See docs/SECURITY-POSTURE.md check 4.
  */
-export const accountLoginLimiter = new FixedWindowLimiter(10, 15 * 60_000);
+export const accountLoginLimiter = new FixedWindowLimiter(30, 15 * 60_000);
 
 /** The bucket key for an identifier typed into the sign-in form. */
 export const accountLoginKey = (identifier: string): string => identifier.trim().toLowerCase();
@@ -143,7 +151,7 @@ export function noteForwardedHeaders(
     + "sign-in rate-limit bucket. Set TRUST_PROXY=true only if that proxy overwrites X-Forwarded-For.");
 }
 
-/** What /readyz reports about proxy configuration (no secrets, no addresses). */
+/** Whether the warning has fired in this process (tests and diagnostics). */
 export function proxyWarnings(): string[] {
   return forwardedWithoutTrust ? ["forwarded_headers_without_trust_proxy"] : [];
 }
