@@ -358,13 +358,20 @@ export interface ShariahPublicationRecord {
   scope: "account" | "legacy";
   /** For an adoption: the legacy publication it adopted (the original source). */
   adoptedFromPublicationId: string | null;
+  /**
+   * OWNER17 SH-01 B2: for an account import, where the decision came from as
+   * the imported file stated it (source label, export id, origin, dates) —
+   * recorded beside this account's adoption, never a ruling.
+   */
+  importedFrom: Record<string, unknown> | null;
 }
 
-export type PublicationSource = "manual" | "review_import" | "legacy_adoption";
+export type PublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import";
 
 /** Anything but the values the CHECK constraint admits reads as unknown. */
 function toPublicationSource(value: unknown): PublicationSource | null {
-  return value === "manual" || value === "review_import" || value === "legacy_adoption" ? value : null;
+  return value === "manual" || value === "review_import" || value === "legacy_adoption" || value === "account_import"
+    ? value : null;
 }
 
 export interface PublicationRow {
@@ -383,6 +390,7 @@ export interface PublicationRow {
   evidence_ids: (string | number)[] | null;
   owner_user_id?: string | null;
   adopted_from_publication_id?: string | number | null;
+  import_source?: Record<string, unknown> | null;
 }
 
 /** Exported so the row mapping — `source` included — is provable without PostgreSQL. */
@@ -404,6 +412,7 @@ export function toPublication(row: PublicationRow): ShariahPublicationRecord {
     source: toPublicationSource(row.source),
     scope: row.owner_user_id ? "account" : "legacy",
     adoptedFromPublicationId: row.adopted_from_publication_id == null ? null : String(row.adopted_from_publication_id),
+    importedFrom: row.import_source ?? null,
   };
 }
 

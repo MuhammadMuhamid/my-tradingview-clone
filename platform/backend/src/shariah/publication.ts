@@ -69,7 +69,13 @@ export interface PublishShariahDecisionInput {
    * and stay NULL, because back-filling provenance by guessing is the one
    * thing this system exists not to do.
    */
-  source?: "manual" | "review_import";
+  source?: "manual" | "review_import" | "account_import";
+  /**
+   * OWNER17 SH-01 B2: for `source = "account_import"` only (and required
+   * there) — where the decision came from, as the imported file stated it.
+   * Recorded beside the adoption, never trusted as a ruling.
+   */
+  importProvenance?: { exportId: string; itemDigest: string; source: Record<string, unknown> };
 }
 
 export interface PublishedShariahDecision {
@@ -111,6 +117,9 @@ export function assertPublishableDecision(input: PublishShariahDecisionInput): v
   }
   if (typeof input.ownerUserId !== "string" || input.ownerUserId.trim().length === 0) {
     throw new ShariahPublicationError("a publication requires the account it belongs to");
+  }
+  if ((input.source === "account_import") !== (input.importProvenance !== undefined)) {
+    throw new ShariahPublicationError("an account import, and only an account import, records the source it came from");
   }
   const reviewedAtMs = Date.parse(input.reviewedAt ?? "");
   if (!Number.isFinite(reviewedAtMs)) {
@@ -258,12 +267,15 @@ export async function publishShariahDecisionWithin(
     `INSERT INTO shariah_publications (
        asset_id, policy_version, classification, lifecycle, reason,
        prohibited_categories, base_asset_at_publication, project_name_at_publication,
-       reviewed_at, published_by, source, published_at, owner_user_id)
-     VALUES ($1, $2, $3, 'SCREENED', $4, $5, $6, $7, $8, $9, $10, clock_timestamp(), $11)
+       reviewed_at, published_by, source, published_at, owner_user_id,
+       import_export_id, import_item_digest, import_source)
+     VALUES ($1, $2, $3, 'SCREENED', $4, $5, $6, $7, $8, $9, $10, clock_timestamp(), $11, $12, $13, $14)
      RETURNING publication_id, published_at, reviewed_at`,
     [assetId, input.policyVersion, input.classification, input.reason.trim(),
       categories.length > 0 ? categories : null, asset.base_asset, asset.project_name,
-      input.reviewedAt, input.publishedBy.trim(), input.source ?? "manual", input.ownerUserId]
+      input.reviewedAt, input.publishedBy.trim(), input.source ?? "manual", input.ownerUserId,
+      input.importProvenance?.exportId ?? null, input.importProvenance?.itemDigest ?? null,
+      input.importProvenance ? JSON.stringify(input.importProvenance.source) : null]
   );
   const publication = inserted.rows[0]!;
   const publicationId = String(publication.publication_id);
