@@ -8,7 +8,7 @@ import {
   Select, StatusBadge, TextInput,
 } from "@/components/ui";
 import { StressBenchmarkChart } from "@/components/StressBenchmarkChart";
-import { MarketPicker, useResearchMarkets } from "@/components/research/MarketPicker";
+import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { CancelStressButton } from "@/components/research/jobState";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
@@ -442,13 +442,28 @@ function StressWorkspace() {
    * refuses, the untouched Binance defaults move to the market the other forms
    * start on; a run opened from a result keeps its own market.
    */
-  const markets = useResearchMarkets();
+  const { markets, failed: marketsFailed } = useResearchMarketsRead();
   const fallback = markets?.defaultMarket?.symbol ?? null;
+  const [benchmarkChosen, setBenchmarkChosen] = useState(false);
+  const [symbolChosen, setSymbolChosen] = useState(false);
   useEffect(() => {
     if (!fallback) return;
-    setBenchmarkSymbol((current) => (current === "BTCUSDT" ? fallback : current));
-    if (!fromId) setSymbol((current) => (current === "SOLUSDT" ? fallback : current));
-  }, [fallback, fromId]);
+    if (!benchmarkChosen) setBenchmarkSymbol((current) => (current === "BTCUSDT" ? fallback : current));
+    if (!fromId && !symbolChosen) setSymbol((current) => (current === "SOLUSDT" ? fallback : current));
+  }, [fallback, fromId, benchmarkChosen, symbolChosen]);
+  /*
+   * OWNER17:BT-04 (same race as the Backtest form, REVIEW-FIXBTDEFAULT-01):
+   * until the server has said which market it can read, an untouched field
+   * still holds its built-in Binance default. Find windows and Run wait for
+   * that answer, or for the question to fail; a quick click used to search or
+   * run BTCUSDT/SOLUSDT on a server Binance refuses. A market chosen by hand,
+   * or a run's own market (?from=), does not wait.
+   */
+  const marketsPending = markets === null && !marketsFailed;
+  const benchmarkPending = marketsPending && !benchmarkChosen;
+  const runPending = benchmarkPending || (marketsPending && !fromId && !symbolChosen);
+  const chooseBenchmark = (next: string): void => { setBenchmarkChosen(true); setBenchmarkSymbol(next); };
+  const chooseSymbol = (next: string): void => { setSymbolChosen(true); setSymbol(next); };
 
   const [preview, setPreview] = useState<
     { windows: StressWindow[]; discovery: StressDiscovery; path: StressBenchmarkPath | null } | null
@@ -540,6 +555,7 @@ function StressWorkspace() {
     if (backtestId === null) {
       // Back to what an unconfigured page offers, so nothing of the run lingers.
       setStrategyKey("mtf_lean");
+      setSymbolChosen(false);
       setSymbol(fallback ?? "SOLUSDT");
       setTimeframe("1h");
       setCapital(DEFAULT_CAPITAL);
@@ -647,7 +663,7 @@ function StressWorkspace() {
         <div className="space-y-4 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Benchmark" help={marketRefusal(benchmarkSymbol) ?? "whose bad periods define the windows"}>
-              <MarketPicker ariaLabel="Benchmark" value={benchmarkSymbol} onChange={setBenchmarkSymbol}
+              <MarketPicker ariaLabel="Benchmark" value={benchmarkSymbol} onChange={chooseBenchmark}
                 symbols={symbols} markets={markets} />
             </Field>
             <Field label="Benchmark interval">
@@ -689,8 +705,8 @@ function StressWorkspace() {
             believable rather than merely asserted.
           */}
           <div className="flex flex-wrap items-end gap-3">
-            <Button variant="ghost" onClick={() => void findWindows()} disabled={busy}>
-              {busy ? "Working…" : "Find the windows"}
+            <Button variant="ghost" onClick={() => void findWindows()} disabled={busy || benchmarkPending}>
+              {busy ? "Working…" : benchmarkPending ? "Finding a market this server can read…" : "Find the windows"}
             </Button>
           </div>
 
@@ -802,7 +818,7 @@ function StressWorkspace() {
               </Select>
             </Field>
             <Field label="Traded symbol" help={marketRefusal(symbol) ?? marketNote(symbol) ?? undefined}>
-              <MarketPicker ariaLabel="Traded symbol" value={symbol} disabled={settingsLocked} onChange={setSymbol}
+              <MarketPicker ariaLabel="Traded symbol" value={symbol} disabled={settingsLocked} onChange={chooseSymbol}
                 symbols={symbols} markets={markets} />
             </Field>
             <Field label="Traded interval">
@@ -820,8 +836,8 @@ function StressWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-end gap-3">
-            <Button onClick={() => void run()} disabled={busy || sourceState?.status === "loading"}>
-              Run the strategy through them
+            <Button onClick={() => void run()} disabled={busy || runPending || sourceState?.status === "loading"}>
+              {runPending ? "Finding a market this server can read…" : "Run the strategy through them"}
             </Button>
           </div>
         </div>
