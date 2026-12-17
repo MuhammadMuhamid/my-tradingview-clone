@@ -38,6 +38,7 @@ const ORIGIN_LABEL: Record<string, string> = {
 /** Only an http(s) link becomes an anchor; anything else is shown as text (the server already refuses it). */
 function EvidenceLink({ url }: { url: string | null }) {
   if (!url) return null;
+  // accent-is-meaning: a source citation is a navigable link (as on the Shariah page's evidence list).
   return /^https?:\/\//i.test(url)
     ? <> · <a className="break-all text-accent underline" href={url} target="_blank" rel="noopener noreferrer nofollow">{url}</a></>
     : <> · <span className="break-all">{url} (not opened: not an http(s) link)</span></>;
