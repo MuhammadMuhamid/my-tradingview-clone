@@ -126,6 +126,9 @@ class ScreenerService:
         self._calibrating: set[str] = set()
         self._snapshot: dict | None = None
         self._snapshot_lock = threading.RLock()
+        self._snapshot_stale = False
+        self._rebuilding = False
+        self._snapshot_gen = 0
 
     # --- lifecycle -----------------------------------------------------
 
@@ -176,15 +179,13 @@ class ScreenerService:
         async with self._refresh_lock:
             pairs = self.required_pairs()
             report = await self.cache.refresh(pairs, force=force)
-            # Rebuild the snapshot in a worker thread and swap it in. Readers keep
-            # the previous one meanwhile; rebuilding it inline on the next poll was
-            # seconds of arithmetic on the event loop that froze every request
-            # (health included) and made the Platform answer 503.
-            try:
-                await asyncio.to_thread(self.snapshot, True)
-            except Exception:  # a bad build must not fail the refresh; the next read retries
-                log.exception("snapshot rebuild after refresh failed")
-                self._snapshot = None
+            if report.fetched or force:
+                # New bars: the snapshot is out of date. It is NOT discarded — the
+                # next read gets it at once and starts a rebuild in a worker thread
+                # (see snapshot()). Discarding it made the next poll rebuild it
+                # inline on the event loop: seconds of arithmetic that froze every
+                # request, /api/health included, and the Platform answered 503.
+                self._snapshot_stale = True
             self.last_refresh_ms = now_ms()
             self.last_refresh_error = (
                 f"{len(report.failed)} series failed" if report.failed else None
@@ -372,13 +373,52 @@ class ScreenerService:
         """
         current = self._snapshot
         if not force and current is not None:
-            return current  # never wait behind a rebuild in progress
+            if self._snapshot_stale:
+                self._rebuild_in_background()
+            return current  # never wait behind a rebuild
         with self._snapshot_lock:
             if not force and self._snapshot is not None:
                 return self._snapshot
+            self._snapshot_stale = False
+            gen = self._snapshot_gen
             built = self._build_snapshot()
-            self._snapshot = built
+            if gen == self._snapshot_gen:  # not invalidated while building
+                self._snapshot = built
             return built
+
+    def _invalidate_snapshot(self) -> None:
+        """The symbol set, config or calibration changed: the snapshot is wrong, not just old.
+
+        Runs on the event loop, so it must not take _snapshot_lock (a build in a
+        worker thread holds it for seconds). Plain attribute writes are atomic;
+        builds compare the generation before storing.
+        """
+        self._snapshot_gen += 1
+        self._snapshot = None
+
+    def _rebuild_in_background(self) -> None:
+        """One rebuild at a time, in a daemon thread; readers keep the current snapshot."""
+        with self._snapshot_lock:
+            if self._rebuilding or not self._snapshot_stale:
+                return
+            self._rebuilding = True
+            self._snapshot_stale = False
+            gen = self._snapshot_gen
+
+        def work() -> None:
+            try:
+                built = self._build_snapshot()
+                with self._snapshot_lock:
+                    # A symbol edit meanwhile made this build wrong: drop it.
+                    if self._snapshot_gen == gen and self._snapshot is not None:
+                        self._snapshot = built
+            except Exception:  # the next stale read retries
+                log.exception("background snapshot rebuild failed")
+                self._snapshot_stale = True
+            finally:
+                self._rebuilding = False
+
+        threading.Thread(target=work, name="screener-snapshot", daemon=True).start()
 
     def _build_snapshot(self) -> dict:
         started = time.perf_counter()
@@ -582,8 +622,8 @@ class ScreenerService:
             self._calibrating.discard(symbol)
 
         payload["generated_at"] = now_ms()
-        self._snapshot = None
         self.store.save_calibration(self.cache.exchange_id, symbol, tf, payload)
+        self._invalidate_snapshot()
         return self._assess_calibration(payload)
 
     def calibration(self, symbol: str) -> dict | None:
@@ -611,10 +651,10 @@ class ScreenerService:
         if symbol not in probe.native:
             raise ValueError(probe.unresolved.get(symbol, "could not be resolved"))
 
-        self._snapshot = None
         self.config.update({"symbols": self.config.doc["symbols"] + [symbol]})
         self.resolution.native[symbol] = probe.native[symbol]
         self.cache.symbol_map = dict(self.resolution.native)
+        self._invalidate_snapshot()
 
         # Backfill every timeframe currently in use, so the row is not empty.
         await self.cache.refresh([(symbol, tf) for tf in self.config.active_timeframes()])
@@ -624,11 +664,11 @@ class ScreenerService:
         symbols = self.config.doc["symbols"]
         if symbol not in symbols:
             raise ValueError(f"{symbol} is not in the watchlist")
-        self._snapshot = None
         self.config.update({"symbols": [s for s in symbols if s != symbol]})
         self.resolution.native.pop(symbol, None)
         self.resolution.unresolved.pop(symbol, None)
         self.cache.symbol_map = dict(self.resolution.native)
+        self._invalidate_snapshot()
         return {"symbol": symbol, "removed": True}
 
     # --- presets -------------------------------------------------------
@@ -655,6 +695,7 @@ class ScreenerService:
         if name not in all_presets:
             raise ValueError(f"no preset named {name!r}")
         self.config.update({"indicators": all_presets[name]["indicators"]})
+        self._invalidate_snapshot()
         # Timeframes may have changed; fetch only the newly-required pairs.
         await self.refresh()
         return {"name": name, "loaded": True, "timeframes": self.config.active_timeframes()}

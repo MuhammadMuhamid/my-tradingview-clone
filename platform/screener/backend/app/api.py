@@ -312,6 +312,7 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             doc = svc.config.update(patch)
         except ConfigError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        svc._invalidate_snapshot()  # indicators/scoring/strategy changed: the table is wrong
         # A changed timeframe needs only the newly-required pairs; the cache TTL
         # keeps everything already held from being re-fetched. The refresh also
         # drops the cached snapshot, so the next read reflects the new config.
@@ -320,7 +321,11 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.post("/api/refresh")
     async def refresh(force: bool = False) -> dict:
-        return await svc.refresh(force=force)
+        report = await svc.refresh(force=force)
+        # An explicit refresh answers with the table up to date (built off the loop).
+        if svc._snapshot_stale and svc._snapshot is not None:
+            await asyncio.to_thread(svc.snapshot, True)
+        return report
 
     @app.post("/api/symbols")
     async def add_symbol(payload: dict = Body(...)) -> dict:
