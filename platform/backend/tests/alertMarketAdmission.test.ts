@@ -133,10 +133,16 @@ test("admission refuses intrabar cadences and candlestick patterns off Binance",
 
 test("admission: Kraken's 720-bar window refuses a warm-up it cannot hold, per timeframe", async () => {
   const reg = registry();
-  const tooLong = await admitCanonicalAlert(reg, KRAKEN, check({ conditionKind: "ma", columns: { maLength: 721 } }));
+  // 720 bars include the one still forming: 719 closed bars, so an MA 720 could never have a value.
+  const tooLong = await admitCanonicalAlert(reg, KRAKEN, check({ conditionKind: "ma", columns: { maLength: 720 } }));
   assert.ok(!tooLong.ok);
-  assert.match(tooLong.error, /keeps only its most recent 720 1h bars/);
-  assert.match(tooLong.error, /needs 721 to warm up/);
+  assert.match(tooLong.error, /keeps only its most recent 720 1h bars \(719 closed 1h bars\)/);
+  assert.match(tooLong.error, /needs 720 to warm up/);
+  assert.ok((await admitCanonicalAlert(reg, KRAKEN, check({ conditionKind: "ma", columns: { maLength: 719 } }))).ok);
+  // 2h is folded from Kraken's 1h: 360 2h bars, 359 closed.
+  const folded = await admitCanonicalAlert(reg, KRAKEN, check({ timeframe: "2h", conditionKind: "ma", columns: { maLength: 360 } }));
+  assert.ok(!folded.ok);
+  assert.match(folded.error, /359 closed 2h bars/);
   // Coinbase pages back; the same length is fine there.
   assert.ok((await admitCanonicalAlert(reg, COINBASE, check({ conditionKind: "ma", columns: { maLength: 721 } }))).ok);
   // Stacked lengths count: RSI 500 + its MA 300 = 800 > 720.

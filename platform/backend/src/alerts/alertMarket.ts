@@ -200,10 +200,12 @@ export async function admitCanonicalAlert(registry: ProviderRegistry, canonicalI
     const window = provider.candles.pagination.maximumBars;
     const need = historyNeed(check.columns);
     if (window !== undefined && need > 0) {
-      const available = Math.floor((window * INTERVAL_MS[plan.source]) / plan.ms);
+      // The window counts the bar still forming, which an alert never reads
+      // (live probe 2026-12-17: Kraken 1h served 719 closed bars).
+      const available = Math.floor((window * INTERVAL_MS[plan.source]) / plan.ms) - 1;
       if (need > available) {
         return refuse(`${market.providerLabel} keeps only its most recent ${window.toLocaleString("en-US")} ${plan.source} bars `
-          + `(${available.toLocaleString("en-US")} ${check.timeframe} bars), and this alert needs ${need.toLocaleString("en-US")} `
+          + `(${available.toLocaleString("en-US")} closed ${check.timeframe} bars), and this alert needs ${need.toLocaleString("en-US")} `
           + "to warm up. Choose a shorter length or a longer timeframe.");
       }
     }
