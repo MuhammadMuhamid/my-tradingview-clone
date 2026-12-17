@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { userIdOf } from "../../security/requestUser";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import { canonicalJson, equityBotRequest, ManualBotError, type ManualBotRequestInput } from "../../manualTrading/client";
@@ -171,7 +172,7 @@ export async function equityExecutionRoutes(app: FastifyInstance, dependencies: 
     // policy cannot speak to produces a refusal or silence, never a half
     // decision the far side will validate as a whole one.
     await assertShariahScopeAllowed(
-      { scope: "equity", side: opening ? "BUY" : "SELL" }, shariahDeps);
+      { scope: "equity", side: opening ? "BUY" : "SELL", userId: userIdOf(req) }, shariahDeps);
     const command: Record<string, unknown> = { environment: "paper", canonicalInstrumentId,
       providerSymbol: instrument.listing.providerSymbol,
       instrumentType: instrument.identity.instrumentType === "stock" ? "STOCK" : "ETF",

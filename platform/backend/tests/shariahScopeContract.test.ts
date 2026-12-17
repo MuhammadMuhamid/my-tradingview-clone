@@ -30,6 +30,9 @@ import {
 } from "../src/shariah/gate";
 import { traditionalExecutionRoutes } from "../src/api/routes/traditionalExecution";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 const ROUTES = path.join(__dirname, "..", "src", "api", "routes");
 const enforcing = { readMode: async () => "enforce" as const };
 const off = { readMode: async () => "off" as const };
@@ -39,15 +42,15 @@ test("an allowed scope call conveys NOTHING — there is no decision to convey",
     // SELL, on every scope: never gated, and never handed a decision either,
     // because a decision is what makes the far side validate one.
     for (const scope of ["derivative", "equity", "traditional", "spot"] as const) {
-      assert.equal(await assertShariahScopeAllowed({ scope, side: "SELL" }, deps), null,
+      assert.equal(await assertShariahScopeAllowed({ scope, side: "SELL", userId: GATE_ACCOUNT }, deps), null,
         `${scope} SELL must convey nothing`);
     }
     // Spot is the asset gate's business, not this one's.
-    assert.equal(await assertShariahScopeAllowed({ scope: "spot", side: "BUY" }, deps), null);
+    assert.equal(await assertShariahScopeAllowed({ scope: "spot", side: "BUY", userId: GATE_ACCOUNT }, deps), null);
   }
   // And with the mode off, opening is allowed and still says nothing.
   for (const scope of ["derivative", "equity", "traditional"] as const) {
-    assert.equal(await assertShariahScopeAllowed({ scope, side: "BUY" }, off), null);
+    assert.equal(await assertShariahScopeAllowed({ scope, side: "BUY", userId: GATE_ACCOUNT }, off), null);
   }
 });
 
@@ -55,7 +58,7 @@ test("a refusal still carries the policy that refused, for the operator", async 
   // The refusal is read by a person, not by the Bot — it never leaves as a
   // signed block — so it may and should name the mode and the policy version.
   await assert.rejects(
-    () => assertShariahScopeAllowed({ scope: "derivative", side: "BUY" }, enforcing),
+    () => assertShariahScopeAllowed({ scope: "derivative", side: "BUY", userId: GATE_ACCOUNT }, enforcing),
     (error: unknown) => {
       assert.ok(error instanceof ShariahExposureBlockedError);
       assert.equal(error.context.mode, "enforce");

@@ -25,6 +25,9 @@ import { upsertMapping, type BinanceSpotSymbolMeta } from "../src/shariah/sync";
 import { publishShariahDecisionWithin } from "../src/shariah/publication";
 import type { RequestUser } from "../src/security/requestUser";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 const ADMIN = "00000000-0000-4000-8000-000000000001";
 const ADMIN2 = "44444444-4444-4444-8444-444444444444";
 const USER = "22222222-2222-4222-8222-222222222222";
@@ -264,9 +267,16 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     const upload = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/results`, headers: as("user"),
       payload: { document: resultsFor(files[0]!) } });
     assert.equal(upload.statusCode, 403);
-    // A second administrator does see it (approval is a team act).
+    // OWNER17 SH-01 B1: research belongs to the account that made it. This used
+    // to assert that a second administrator sees the batch ("approval is a team
+    // act"); under per-account ownership another administrator's approval would
+    // publish this account's research as THEIR decision, so the batch is theirs
+    // to neither see nor approve.
     const second = await app.inject({ method: "GET", url: `/api/shariah/research-batches/${batchId}`, headers: as("admin2") });
-    assert.equal(second.statusCode, 200);
+    assert.equal(second.statusCode, 404);
+    const secondApprove = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`,
+      headers: as("admin2"), payload: { revision: "0".repeat(64) } });
+    assert.equal(secondApprove.statusCode, 404);
   });
 
   const upload = (doc: unknown, fileName = "x.json") => app.inject({
@@ -405,11 +415,12 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     // Race two administrators with the same reviewed bytes; exactly one wins.
     const attempts = await Promise.all([
       approval({ revision, acknowledgedAssetIds: [eligibleId] }),
-      approval({ revision, acknowledgedAssetIds: [eligibleId] }, "admin2"),
+      // OWNER17 SH-01 B1: the race is the batch owner's two tabs (another administrator cannot reach it).
+      approval({ revision, acknowledgedAssetIds: [eligibleId] }),
     ]);
     assert.deepEqual(attempts.map((r) => r.statusCode).sort(), [200, 409]);
     const approved = attempts.find((r) => r.statusCode === 200)!;
-    publisher = approved === attempts[0] ? EMAILS[ADMIN]! : EMAILS[ADMIN2]!;
+    publisher = EMAILS[ADMIN]!;
     assert.equal(approved.statusCode, 200, approved.body);
     assert.deepEqual(approved.json().outcomes.map((o: { ok: boolean }) => o.ok), [true, true, true, true]);
     assert.equal(approved.json().status, "closed");
@@ -418,7 +429,8 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
       "SELECT source, published_by, count(*)::int AS n FROM shariah_publications GROUP BY source, published_by");
     assert.deepEqual(pubs.rows, [{ source: "review_import", published_by: publisher, n: 100 }]);
     const eligible = await query<{ classification: string; lifecycle: string }>(
-      "SELECT classification, lifecycle FROM shariah_records WHERE asset_id = $1", [eligibleId]);
+      // OWNER17 SH-01 B1: decisions are per account; read the publishing account's current record (the global row is the frozen legacy reference).
+      "SELECT classification, lifecycle FROM shariah_account_records WHERE asset_id = $1 AND user_id = $2", [eligibleId, GATE_ACCOUNT]);
     assert.deepEqual(eligible.rows[0], { classification: "ELIGIBLE", lifecycle: "SCREENED" });
     const reason = await query<{ reason: string }>("SELECT reason FROM shariah_publications WHERE asset_id = $1", [eligibleId]);
     assert.match(reason.rows[0]!.reason, /explicitly acknowledged/);
@@ -436,21 +448,21 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     const eligible = files[3]!.assets[0]!.baseAsset;
     // Gate: REVIEW refuses a BUY while enforcing; SELL always passes; mode off passes.
     const enforcing = { readMode: async () => "enforce" as const };
-    assert.equal((await evaluateShariahGate({ symbol: `${untracked}USDT`, side: "BUY" }, enforcing)).allowed, false);
-    assert.equal((await evaluateShariahGate({ symbol: `${untracked}USDT`, side: "SELL" }, enforcing)).allowed, true);
-    assert.equal((await evaluateShariahGate({ symbol: `${eligible}USDT`, side: "BUY" }, enforcing)).allowed, true);
-    assert.equal((await evaluateShariahGate({ symbol: `${untracked}USDT`, side: "BUY" }, { readMode: async () => "off" as const })).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `${untracked}USDT`, side: "BUY", userId: GATE_ACCOUNT }, enforcing)).allowed, false);
+    assert.equal((await evaluateShariahGate({ symbol: `${untracked}USDT`, side: "SELL", userId: GATE_ACCOUNT }, enforcing)).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `${eligible}USDT`, side: "BUY", userId: GATE_ACCOUNT }, enforcing)).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `${untracked}USDT`, side: "BUY", userId: GATE_ACCOUNT }, { readMode: async () => "off" as const })).allowed, true);
     // A never-selected listing has no registry identity: BUY refused while enforcing, exactly as before.
-    assert.equal((await evaluateShariahGate({ symbol: `${LISTED[105]}USDT`, side: "BUY" }, enforcing)).allowed, false);
-    assert.equal((await evaluateShariahGate({ symbol: `${LISTED[105]}USDT`, side: "SELL" }, enforcing)).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `${LISTED[105]}USDT`, side: "BUY", userId: GATE_ACCOUNT }, enforcing)).allowed, false);
+    assert.equal((await evaluateShariahGate({ symbol: `${LISTED[105]}USDT`, side: "SELL", userId: GATE_ACCOUNT }, enforcing)).allowed, true);
 
     const canonical = `instrument:v1:BINANCE:spot:${eligible}:USDT:USDT:spot`;
-    const decision = await evaluateShariahGate({ symbol: canonical, side: "BUY" }, enforcing);
+    const decision = await evaluateShariahGate({ symbol: canonical, side: "BUY", userId: GATE_ACCOUNT }, enforcing);
     assert.equal(decision.allowed, true);
     assert.equal(String(decision.context.assetId), files[3]!.assets[0]!.assetId);
-    assert.equal((await evaluateShariahGate({ symbol: canonical.replace("BINANCE", "COINBASE"), side: "BUY" }, enforcing)).allowed, false);
+    assert.equal((await evaluateShariahGate({ symbol: canonical.replace("BINANCE", "COINBASE"), side: "BUY", userId: GATE_ACCOUNT }, enforcing)).allowed, false);
     await query("UPDATE shariah_asset_binance_mappings SET binance_available = false WHERE base_asset = $1", [eligible]);
-    const delisted = await evaluateShariahGate({ symbol: canonical, side: "BUY" }, enforcing);
+    const delisted = await evaluateShariahGate({ symbol: canonical, side: "BUY", userId: GATE_ACCOUNT }, enforcing);
     assert.equal(delisted.context.effectiveStatus, "REVIEW");
     assert.equal(delisted.allowed, false);
     await query("UPDATE shariah_asset_binance_mappings SET binance_available = true WHERE base_asset = $1", [eligible]);
@@ -458,7 +470,7 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     // Snapshots: research-added assets appear as REVIEW (or their approved status); never-selected ones do not.
     const client = await pool.connect();
     try {
-      const snap = await createShariahUniverseSnapshot(client, { createdBy: "test" });
+      const snap = await createShariahUniverseSnapshot(client, { ownerUserId: GATE_ACCOUNT, createdBy: "test" });
       const entries = new Map(snap.entries.map((e) => [e.baseAsset, e.effectiveStatus]));
       assert.equal(entries.get(untracked), "REVIEW");
       assert.equal(entries.get(eligible), "ELIGIBLE");
@@ -471,16 +483,27 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.deepEqual(synced.json().deactivated, []);
     const stillScreened = await query<{ lifecycle: string; binance_available: boolean }>(
       `SELECT r.lifecycle, m.binance_available FROM shariah_asset_binance_mappings m
-         JOIN shariah_records r ON r.asset_id = m.asset_id WHERE m.base_asset = $1`, [eligible]);
+         JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $2 WHERE m.base_asset = $1`, [eligible, GATE_ACCOUNT]);
     assert.deepEqual(stillScreened.rows[0], { lifecycle: "SCREENED", binance_available: true });
   });
 
   await t.test("X-14: a standard account sees 'Administrator' in Shariah history", async () => {
     const eligibleId = files[3]!.assets[0]!.assetId;
+    // OWNER17 SH-01 B1: the administrator's publication is THEIR decision, so a
+    // standard account no longer sees it at all (it used to, masked). The X-14
+    // masking still applies to what it does see: the legacy installation-wide
+    // history, appended here as a pre-074 row would have been.
+    const notTheirs = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("user") })).json();
+    assert.deepEqual(notTheirs.publications, []);
+    assert.equal(notTheirs.asset.effectiveStatus, "REVIEW", "another account's ELIGIBLE is not this account's status");
+    await query(
+      `INSERT INTO shariah_publications (asset_id, policy_version, classification, reason, reviewed_at, published_by)
+       VALUES ($1, 'TS_SHARIAH_V1', 'REVIEW', 'Synthetic legacy fixture.', now(), 'owner@example.test')`, [eligibleId]);
     const asUser = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("user") })).json();
-    assert.deepEqual(asUser.publications.map((p: { publishedBy: string }) => p.publishedBy), ["Administrator"]);
+    assert.deepEqual(asUser.publications.map((p: { publishedBy: string; scope: string }) => [p.publishedBy, p.scope]),
+      [["Administrator", "legacy"]]);
     const asAdmin = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("admin") })).json();
-    assert.deepEqual(asAdmin.publications.map((p: { publishedBy: string }) => p.publishedBy), [publisher]);
+    assert.deepEqual(asAdmin.publications.map((p: { publishedBy: string }) => p.publishedBy), ["owner@example.test", publisher]);
     await query(
       `INSERT INTO shariah_mode_changes (from_mode, to_mode, changed_by, bot_floor_pushed, policy_version)
        VALUES ('off', 'enforce', 'owner@example.test', false, 'TS_SHARIAH_V1')`);
@@ -504,7 +527,7 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
   // ── F1: research older than what the registry now knows is never published ──
   const enforcing = { readMode: async () => "enforce" as const };
   const buyAllowed = async (base: string) =>
-    (await evaluateShariahGate({ symbol: `${base}USDT`, side: "BUY" }, enforcing)).allowed;
+    (await evaluateShariahGate({ symbol: `${base}USDT`, side: "BUY", userId: GATE_ACCOUNT }, enforcing)).allowed;
   const evidence = (retrievedAt: string) => [{ url: "https://example.invalid/synthetic", title: "Synthetic fixture",
     publisher: "Test fixture", retrievedAt, note: "Fixture only." }];
   /** `file` returned with every asset REVIEW except `base`, answered as `classification`. */
@@ -547,8 +570,11 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.deepEqual(approved.json().outcomes.map((o: { ok: boolean }) => o.ok), [true], approved.body);
   };
   const classificationOf = async (base: string) => (await query<{ classification: string; lifecycle: string }>(
-    `SELECT r.classification, r.lifecycle FROM shariah_records r
-       JOIN shariah_asset_binance_mappings m ON m.asset_id = r.asset_id WHERE m.base_asset = $1`, [base])).rows[0];
+    // OWNER17 SH-01 B1: decisions are per account; read the publishing account's current record (the global row is the frozen legacy reference).
+    `SELECT COALESCE(r.classification, 'REVIEW') AS classification, COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle
+       FROM shariah_asset_binance_mappings m
+       LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $2 WHERE m.base_asset = $1`,
+    [base, GATE_ACCOUNT])).rows[0];
   const messages = (body: { issues?: Array<{ message: string }> }) => (body.issues ?? []).map((i) => i.message).join("|");
 
   await t.test("F1-A: an asset exported while UNSCREENED and relisted afterwards cannot be approved with that research", async () => {
@@ -613,7 +639,7 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.deepEqual(await classificationOf(base), { classification: "EXCLUDED", lifecycle: "SCREENED" });
     assert.equal(await buyAllowed(base), false);
     // A SELL (exit) is never blocked.
-    assert.equal((await evaluateShariahGate({ symbol: `${base}USDT`, side: "SELL" }, enforcing)).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `${base}USDT`, side: "SELL", userId: GATE_ACCOUNT }, enforcing)).allowed, true);
   });
 
   await t.test("F2: removing a published asset from the chart does not mark it delisted; a real delisting still does", async () => {
@@ -646,7 +672,7 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     directory = saved;
     assert.ok(delisted.json().deactivated.includes(base), delisted.body);
     assert.equal(await buyAllowed(base), false);
-    assert.equal((await evaluateShariahGate({ symbol: `${base}USDT`, side: "SELL" }, enforcing)).allowed, true);
+    assert.equal((await evaluateShariahGate({ symbol: `${base}USDT`, side: "SELL", userId: GATE_ACCOUNT }, enforcing)).allowed, true);
   });
 
   await t.test("F4: a legacy preview receipt publishes once; replaying it is refused", async () => {
@@ -694,7 +720,7 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
       await typed.query("BEGIN");
       await publishShariahDecisionWithin(typed, { assetId: await assetIdOf(base), policyVersion: TS_SHARIAH_V1,
         classification: "REVIEW", reason: "Typed while the batch was being approved.",
-        reviewedAt: new Date().toISOString(), publishedBy: "owner@example.test" });
+        reviewedAt: new Date().toISOString(), publishedBy: "owner@example.test", ownerUserId: GATE_ACCOUNT });
       const approving = approval({ revision, fileNos: [fileNo] });
       await someoneWaitsOnALock();
       await typed.query("COMMIT");

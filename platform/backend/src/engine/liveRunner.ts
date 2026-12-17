@@ -697,7 +697,9 @@ export class LiveRunner {
     let shariah: ShariahGateDecision | undefined;
     try {
       shariah = await evaluateShariahGate(
-        { symbol: dep.symbol, side: decision.action === "buy" ? "BUY" : "SELL" },
+        // OWNER17 SH-01 B1: the deployment's OWNING account; an ownerless
+        // (pre-074) deployment reads no account's decisions — never a global one.
+        { symbol: dep.symbol, side: decision.action === "buy" ? "BUY" : "SELL", userId: dep.ownerUserId ?? null },
         this.shariahDeps
       );
     } catch (error) {

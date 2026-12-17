@@ -37,6 +37,9 @@ import {
 } from "../src/shariah/sync";
 import { importShariahReviewResults } from "../src/shariah/reviewImport";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 /** Synthetic only. Nothing here names a real project or a real Binance asset. */
 const SYNTH = { A: "SYNTHAA", B: "SYNTHBB", C: "SYNTHCC", D: "SYNTHDD", E: "SYNTHEE" };
 const REVIEWED_AT = "2026-09-01T09:00:00.000Z";
@@ -79,7 +82,7 @@ async function evidence(assetId: string, note: string): Promise<string> {
 }
 
 const assetIdOf = async (baseAsset: string): Promise<string> =>
-  String((await shariah.getAssetByBaseSymbol(baseAsset))!.assetId);
+  String((await shariah.getAssetByBaseSymbol(baseAsset, GATE_ACCOUNT))!.assetId);
 
 /** Binance spot metadata as `listExchangeSymbols` returns it, synthetic only. */
 const spotMeta = (baseAsset: string, over: Partial<BinanceSpotSymbolMeta> = {}): BinanceSpotSymbolMeta =>
@@ -237,7 +240,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
   await syncShariahUniverse(client, Object.values(SYNTH).sort());
 
   await t.test("N: no universe sync path auto-publishes a classification", async () => {
-    const assets = await shariah.listAllAssets();
+    const assets = await shariah.listAllAssets(GATE_ACCOUNT);
     assert.equal(assets.length, 5);
     for (const asset of assets) {
       assert.equal(asset.lifecycle, "UNSCREENED", asset.baseAsset);
@@ -260,7 +263,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     await assert.rejects(
       publishShariahDecision(client, {
         assetId: idA, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
-        reason: "", evidenceIds: [], reviewedAt: "", publishedBy: OPERATOR,
+        reason: "", evidenceIds: [], reviewedAt: "", publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
       }),
       ShariahPublicationError
     );
@@ -268,11 +271,11 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
       publishShariahDecision(client, {
         assetId: idA, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
         reason: "Nothing found against it.", evidenceIds: [],
-        reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+        reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
       }),
       /absence of evidence is not proof of eligibility/
     );
-    const after = await shariah.getAssetById(idA);
+    const after = await shariah.getAssetById(idA, GATE_ACCOUNT);
     assert.equal(after!.lifecycle, "UNSCREENED");
     assert.equal(after!.effectiveStatus, "REVIEW");
   });
@@ -285,17 +288,17 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     const decision = await publishShariahDecision(client, {
       assetId: idA, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
       reason: "Synthetic fixture A's own core activity is not a prohibited activity.",
-      evidenceIds: [evidenceA1], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+      evidenceIds: [evidenceA1], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     });
     assert.equal(decision.classification, "ELIGIBLE");
     assert.equal(decision.lifecycle, "SCREENED");
     assert.equal(decision.baseAssetAtPublication, SYNTH.A);
 
-    const state = await shariah.getAssetById(idA);
+    const state = await shariah.getAssetById(idA, GATE_ACCOUNT);
     assert.equal(state!.lifecycle, "SCREENED");
     assert.equal(state!.effectiveStatus, "ELIGIBLE");
 
-    const history = await shariah.listPublications(idA);
+    const history = await shariah.listPublications(idA, GATE_ACCOUNT);
     assert.equal(history.length, 1);
     assert.deepEqual(history[0]!.evidenceIds, [evidenceA1]);
     assert.equal(history[0]!.publishedBy, OPERATOR);
@@ -303,7 +306,8 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
 
     // The mutable current record points at the immutable decision behind it.
     const link = await query<{ current_publication_id: string }>(
-      "SELECT current_publication_id FROM shariah_records WHERE asset_id = $1", [idA]);
+      // OWNER17 SH-01 B1: decisions are per account; read the publishing account's current record (the global row is the frozen legacy reference).
+      "SELECT current_publication_id FROM shariah_account_records WHERE asset_id = $1 AND user_id = $2", [idA, GATE_ACCOUNT]);
     assert.equal(String(link.rows[0]!.current_publication_id), decision.publicationId);
   });
 
@@ -313,24 +317,24 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     await assert.rejects(publishShariahDecision(client, {
       assetId: idB, policyVersion: TS_SHARIAH_V1, classification: "EXCLUDED",
       reason: "Its own product is prohibited.", prohibitedCategories: [],
-      evidenceIds: [evidenceB], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+      evidenceIds: [evidenceB], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     }), /at least one prohibited category/);
 
     await assert.rejects(publishShariahDecision(client, {
       assetId: idB, policyVersion: TS_SHARIAH_V1, classification: "EXCLUDED",
       reason: "Its own product is prohibited.",
       prohibitedCategories: ["GAMBLING_BETTING_CASINO"], evidenceIds: [],
-      reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+      reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     }), /at least one supporting evidence/);
 
     const decision = await publishShariahDecision(client, {
       assetId: idB, policyVersion: TS_SHARIAH_V1, classification: "EXCLUDED",
       reason: "Synthetic fixture B's own core product is a betting market.",
       prohibitedCategories: ["GAMBLING_BETTING_CASINO"], evidenceIds: [evidenceB],
-      reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+      reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     });
     assert.deepEqual(decision.prohibitedCategories, ["GAMBLING_BETTING_CASINO"]);
-    assert.equal((await shariah.getAssetById(idB))!.effectiveStatus, "EXCLUDED");
+    assert.equal((await shariah.getAssetById(idB, GATE_ACCOUNT))!.effectiveStatus, "EXCLUDED");
 
     // The database refuses the same shape even when application code is bypassed.
     await assert.rejects(query(
@@ -344,14 +348,14 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     const decision = await publishShariahDecision(client, {
       assetId: idC, policyVersion: TS_SHARIAH_V1, classification: "REVIEW",
       reason: "Sources conflict on whether synthetic fixture C's token finances the parent's lending desk.",
-      evidenceIds: [], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+      evidenceIds: [], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     });
     assert.equal(decision.lifecycle, "SCREENED");
-    const state = await shariah.getAssetById(idC);
+    const state = await shariah.getAssetById(idC, GATE_ACCOUNT);
     assert.equal(state!.lifecycle, "SCREENED");
     assert.equal(state!.effectiveStatus, "REVIEW");
     // Distinguishable from never-screened: it has a published reason and history.
-    assert.equal((await shariah.listPublications(idC)).length, 1);
+    assert.equal((await shariah.listPublications(idC, GATE_ACCOUNT)).length, 1);
 
     // A publication with a blank reason is refused by the database too.
     await assert.rejects(query(
@@ -365,7 +369,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
   await publishShariahDecision(client, {
     assetId: idE, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
     reason: "Synthetic fixture E's own activity is not prohibited.",
-    evidenceIds: [evidenceE1], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+    evidenceIds: [evidenceE1], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
   });
 
   // Delist A and E, then relist them: SH-1 demotes SCREENED -> STALE.
@@ -374,7 +378,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
 
   // ── B: STALE cannot regain ELIGIBLE through a shallow reconfirmation ─────
   await t.test("B: a STALE asset cannot regain ELIGIBLE by reconfirming its old status", async () => {
-    const stale = await shariah.getAssetById(idA);
+    const stale = await shariah.getAssetById(idA, GATE_ACCOUNT);
     assert.equal(stale!.lifecycle, "STALE");
     assert.equal(stale!.classification, "ELIGIBLE", "the stored classification is still the old one");
     assert.equal(stale!.effectiveStatus, "REVIEW", "but the effective answer is not");
@@ -382,17 +386,17 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     // The shape a "reconfirm" shortcut would take: classification only.
     await assert.rejects(publishShariahDecision(client, {
       assetId: idA, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
-      reason: "", evidenceIds: [], reviewedAt: "", publishedBy: OPERATOR,
+      reason: "", evidenceIds: [], reviewedAt: "", publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     }), ShariahPublicationError);
 
     // And a reason without a fresh evidence package is still not a review.
     await assert.rejects(publishShariahDecision(client, {
       assetId: idA, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
       reason: "Same project as before; reconfirming the previous ELIGIBLE.",
-      evidenceIds: [], reviewedAt: new Date().toISOString(), publishedBy: OPERATOR,
+      evidenceIds: [], reviewedAt: new Date().toISOString(), publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     }), /absence of evidence is not proof of eligibility/);
 
-    const unchanged = await shariah.getAssetById(idA);
+    const unchanged = await shariah.getAssetById(idA, GATE_ACCOUNT);
     assert.equal(unchanged!.lifecycle, "STALE");
     assert.equal(unchanged!.effectiveStatus, "REVIEW");
   });
@@ -405,20 +409,20 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
       assetId: idA, policyVersion: TS_SHARIAH_V1, classification: "EXCLUDED",
       reason: "Re-screened after the ticker was reused: the current project's own product is prohibited.",
       prohibitedCategories: ["GAMBLING_BETTING_CASINO"], evidenceIds: [evidenceA2],
-      reviewedAt: new Date().toISOString(), publishedBy: OPERATOR,
+      reviewedAt: new Date().toISOString(), publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     });
     assert.equal(decision.classification, "EXCLUDED");
 
-    const state = await shariah.getAssetById(idA);
+    const state = await shariah.getAssetById(idA, GATE_ACCOUNT);
     assert.equal(state!.lifecycle, "SCREENED");
     assert.equal(state!.effectiveStatus, "EXCLUDED",
       "nothing copied the old ELIGIBLE forward");
-    assert.equal((await shariah.listPublications(idA)).length, 2);
+    assert.equal((await shariah.listPublications(idA, GATE_ACCOUNT)).length, 2);
   });
 
   // ── G: earlier publications are untouched by later ones ─────────────────
   await t.test("G: publication history is unchanged after a later decision", async () => {
-    const history = await shariah.listPublications(idA);
+    const history = await shariah.listPublications(idA, GATE_ACCOUNT);
     const original = history.find((p) => p.publicationId === firstPublicationA.publicationId);
     assert.deepEqual(original, firstPublicationA);
     assert.equal(original!.classification, "ELIGIBLE");
@@ -439,7 +443,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
   });
 
   // ── H/I: the snapshot is the complete, deterministic current universe ────
-  const snapshotOne = await createShariahUniverseSnapshot(client, { createdBy: OPERATOR });
+  const snapshotOne = await createShariahUniverseSnapshot(client, { createdBy: OPERATOR, ownerUserId: GATE_ACCOUNT });
 
   await t.test("H: a snapshot freezes the complete current universe deterministically", async () => {
     assert.equal(snapshotOne.entryCount, 5);
@@ -483,8 +487,8 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
         `SELECT m.asset_id, m.base_asset, m.binance_available,
                 r.classification, r.lifecycle, r.policy_version, r.current_publication_id
            FROM shariah_asset_binance_mappings m
-           LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
-          ORDER BY random()`);
+           LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $1
+          ORDER BY random()`, [GATE_ACCOUNT]); // OWNER17 SH-01 B1: decisions are per account; read the publishing account's current record (the global row is the frozen legacy reference).
       assert.equal(
         snapshotContentHash(TS_SHARIAH_V1, canonicalSnapshotEntries(rows)),
         snapshotOne.contentHash);
@@ -492,14 +496,14 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
   });
 
   await t.test("re-snapshotting unchanged state appends a new snapshot with the same content hash", async () => {
-    const again = await createShariahUniverseSnapshot(client, { createdBy: OPERATOR });
+    const again = await createShariahUniverseSnapshot(client, { createdBy: OPERATOR, ownerUserId: GATE_ACCOUNT });
     assert.notEqual(again.snapshotId, snapshotOne.snapshotId);
     assert.equal(again.contentHash, snapshotOne.contentHash);
   });
 
   // ── J/M: later publications and ticker changes do not rewrite a snapshot ─
   await t.test("J/M: a later publication and a later ticker change leave the old snapshot untouched", async () => {
-    const before = await shariah.getSnapshot(snapshotOne.snapshotId);
+    const before = await shariah.getSnapshot(snapshotOne.snapshotId, GATE_ACCOUNT);
 
     // A later publication on an asset that was UNSCREENED in the snapshot.
     const idD = await assetIdOf(SYNTH.D);
@@ -507,9 +511,9 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     await publishShariahDecision(client, {
       assetId: idD, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
       reason: "Reviewed after snapshot one was taken.",
-      evidenceIds: [evidenceD], reviewedAt: new Date().toISOString(), publishedBy: OPERATOR,
+      evidenceIds: [evidenceD], reviewedAt: new Date().toISOString(), publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     });
-    assert.equal((await shariah.getAssetById(idD))!.effectiveStatus, "ELIGIBLE");
+    assert.equal((await shariah.getAssetById(idD, GATE_ACCOUNT))!.effectiveStatus, "ELIGIBLE");
 
     // A later ticker change on an asset that was EXCLUDED in the snapshot.
     await query("UPDATE shariah_asset_binance_mappings SET base_asset = $1 WHERE asset_id = $2",
@@ -517,7 +521,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     // And a later delisting.
     await syncShariahUniverse(client, [SYNTH.A, SYNTH.C, SYNTH.D, SYNTH.E]);
 
-    const after = await shariah.getSnapshot(snapshotOne.snapshotId);
+    const after = await shariah.getSnapshot(snapshotOne.snapshotId, GATE_ACCOUNT);
     assert.deepEqual(after, before, "snapshot one changed after later registry writes");
     assert.equal(after!.contentHash, snapshotOne.contentHash);
     assert.deepEqual(after!.entries, snapshotOne.entries);
@@ -546,7 +550,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
 
   // ── L: the read contract returns exactly what was stored ────────────────
   await t.test("L: the snapshot read contract returns the stored policy, status and content identity", async () => {
-    const read = await shariah.getSnapshot(snapshotOne.snapshotId);
+    const read = await shariah.getSnapshot(snapshotOne.snapshotId, GATE_ACCOUNT);
     assert.ok(read);
     assert.equal(read.snapshotId, snapshotOne.snapshotId);
     assert.equal(read.policyVersion, TS_SHARIAH_V1);
@@ -558,9 +562,9 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     // was handed reproduces the stored content hash.
     assert.equal(snapshotContentHash(read.policyVersion, read.entries), read.contentHash);
 
-    const listed = await shariah.listSnapshots(10);
+    const listed = await shariah.listSnapshots(GATE_ACCOUNT, 10);
     assert.ok(listed.some((s) => s.snapshotId === read.snapshotId && s.contentHash === read.contentHash));
-    assert.equal((await shariah.getSnapshot("999999999")), null);
+    assert.equal((await shariah.getSnapshot("999999999", GATE_ACCOUNT)), null);
   });
 
   // ── Evidence provenance ─────────────────────────────────────────────────
@@ -568,9 +572,9 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
     await assert.rejects(publishShariahDecision(client, {
       assetId: idC, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
       reason: "Citing evidence that belongs to a different asset.",
-      evidenceIds: [evidenceA1], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR,
+      evidenceIds: [evidenceA1], reviewedAt: REVIEWED_AT, publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
     }), /evidence not found for this asset/);
-    assert.equal((await shariah.getAssetById(idC))!.effectiveStatus, "REVIEW");
+    assert.equal((await shariah.getAssetById(idC, GATE_ACCOUNT))!.effectiveStatus, "REVIEW");
   });
 
   await t.test("cited evidence cannot be deleted out from under its decision", async () => {
@@ -626,7 +630,7 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
           return importingClient.query(sql, values);
         },
       }, {
-        publishedBy: OPERATOR,
+        publishedBy: OPERATOR, ownerUserId: GATE_ACCOUNT,
         document: { format: "TS_SHARIAH_REVIEW_RESULTS_V1", policyVersion: TS_SHARIAH_V1,
           researchCompletedAt: REVIEWED_AT, results: [{ assetId: idD, baseAsset: SYNTH.D,
             policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE", reason: "Old synthetic research",
@@ -643,8 +647,8 @@ test("SH-2 publication, history and snapshot behaviour on real PostgreSQL", asyn
       continueSync();
       assert.equal((await syncing).statusCode, 200);
       await refused;
-      assert.equal((await shariah.getAssetById(idD))!.lifecycle, "STALE");
-      assert.equal((await shariah.getAssetById(idD))!.effectiveStatus, "REVIEW");
+      assert.equal((await shariah.getAssetById(idD, GATE_ACCOUNT))!.lifecycle, "STALE");
+      assert.equal((await shariah.getAssetById(idD, GATE_ACCOUNT))!.effectiveStatus, "REVIEW");
     } finally {
       continueSync();
       await syncing;

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { userIdOf } from "../../security/requestUser";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import { ManualBotError, spotBotRequest, canonicalJson,
@@ -88,7 +89,9 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
     let shariah: ShariahRequestContext | undefined;
     try {
       shariah = await assertShariahExposureAllowed(
-        { symbol: command.venueSymbol, canonicalInstrumentId: command.canonicalInstrumentId, venue, side: command.side },
+        // OWNER17 SH-01 B1: the signed-in account's own Mode and decisions.
+        { symbol: command.venueSymbol, canonicalInstrumentId: command.canonicalInstrumentId, venue, side: command.side,
+          userId: userIdOf(req) },
         shariahDeps,
       );
     } catch (error) {

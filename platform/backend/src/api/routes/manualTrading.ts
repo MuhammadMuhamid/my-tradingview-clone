@@ -252,7 +252,9 @@ export async function manualTradingRoutes(
     try {
       context = await assertShariahExposureAllowed(
         { symbol: target.venueId === "BINANCE" && target.instrumentType === "spot" ? String(command.symbol ?? "") : "",
-          side: gatedSide(command) },
+          side: gatedSide(command),
+          // OWNER17 SH-01 B1: the signed-in account's own Mode and decisions.
+          userId: userIdOf(req) },
         shariahDeps
       );
     } catch (error) {

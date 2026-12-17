@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { userIdOf } from "../../security/requestUser";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import { canonicalJson, ManualBotError, traditionalBotRequest, type ManualBotRequestInput } from "../../manualTrading/client";
@@ -141,7 +142,7 @@ export async function traditionalExecutionRoutes(app: FastifyInstance, dependenc
      * `derivativeExecution.ts` both have — it needs the Bot's schema to accept
      * the field too, so it is recorded for the owner rather than done here.
      */
-    await assertShariahScopeAllowed({ scope: "traditional", side }, shariahDeps);
+    await assertShariahScopeAllowed({ scope: "traditional", side, userId: userIdOf(req) }, shariahDeps);
     const claim = await claimIntent({ deploymentId, dedupeKey, action: side === "BUY" ? "buy" : "sell", barTime });
     if (!claim.claimed) return reply.code(409).send({ error: "this Platform X5 intent was already attempted; no retry was sent" });
     const platformIntent = { id: `x5_platform_intent_${claim.intent.id}`, dedupeKey,

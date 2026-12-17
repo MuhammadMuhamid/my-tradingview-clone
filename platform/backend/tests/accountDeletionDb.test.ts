@@ -66,6 +66,13 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "step_up_grants.user_id": "c",
   "totp_recovery_codes.user_id": "c",
   "watchlists.user_id": "c",
+  // OWNER17 SH-01 B1: an account's current Shariah decisions and its own Mode
+  // go with it; the append-only publication / Mode-change history keeps the
+  // account id without a foreign key, like research batches. An automation
+  // outlives its owner as ownerless — and so reads no account's decisions.
+  "shariah_account_records.user_id": "c",
+  "shariah_account_modes.user_id": "c",
+  "deployments.owner_user_id": "n",
 };
 
 test("account deletion", async (t) => {
@@ -211,6 +218,10 @@ test("account deletion", async (t) => {
                  SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), (SELECT symbol FROM symbols ORDER BY symbol LIMIT 1),
                    '1h', now() - interval '30 days', now(), '{}', 1000, 0.1, 0, 'done', $1`, [full.id]);
     // An audit row and a ledger row naming this account as actor/recorder (as if it had acted).
+    // OWNER17 SH-01 B1: the account's own Shariah record and Mode.
+    await query(`WITH a AS (INSERT INTO shariah_assets DEFAULT VALUES RETURNING asset_id)
+                 INSERT INTO shariah_account_records (user_id, asset_id) SELECT $1, asset_id FROM a`, [full.id]);
+    await query("INSERT INTO shariah_account_modes (user_id, mode) VALUES ($1, 'enforce')", [full.id]);
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.
     const membership = await packages.addMember(full.id, settledCohort, ADMIN_USER_ID);

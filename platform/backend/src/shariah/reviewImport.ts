@@ -562,22 +562,26 @@ export interface ReviewImportSummary {
   outcomes: ReviewImportOutcome[];
 }
 
+// OWNER17 SH-01 B1: lifecycle and "last published" are THIS account's ($2):
+// another account's newer decision neither refuses nor stales this one's import.
 const REGISTRY_SQL = `
   SELECT m.asset_id, m.base_asset, m.binance_available, m.reactivated_at,
          COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle, r.updated_at,
-         (SELECT max(p.published_at) FROM shariah_publications p WHERE p.asset_id = m.asset_id) AS last_published_at,
+         (SELECT max(p.published_at) FROM shariah_publications p
+           WHERE p.asset_id = m.asset_id AND p.owner_user_id = $2::uuid) AS last_published_at,
          NULL::text AS listing_venue
     FROM shariah_asset_binance_mappings m
-    LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
+    LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $2::uuid
    WHERE m.asset_id = ANY($1::bigint[])
   UNION ALL
   -- OWNER17 SH-01: an exact non-Binance spot listing is its own asset (migration 073).
   SELECT l.asset_id, l.base_asset, false AS binance_available, l.reactivated_at,
          COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle, r.updated_at,
-         (SELECT max(p.published_at) FROM shariah_publications p WHERE p.asset_id = l.asset_id) AS last_published_at,
+         (SELECT max(p.published_at) FROM shariah_publications p
+           WHERE p.asset_id = l.asset_id AND p.owner_user_id = $2::uuid) AS last_published_at,
          l.venue AS listing_venue
     FROM shariah_asset_listing_mappings l
-    LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
+    LEFT JOIN shariah_account_records r ON r.asset_id = l.asset_id AND r.user_id = $2::uuid
    WHERE l.asset_id = ANY($1::bigint[])
 `;
 
@@ -597,12 +601,13 @@ const isoOrNull = (v: string | Date | null | undefined): string | null =>
 
 export async function loadImportRegistry(
   db: ShariahDbClient,
-  assetIds: readonly string[]
+  assetIds: readonly string[],
+  userId: string,
 ): Promise<Map<string, ImportRegistryAsset>> {
   const registry = new Map<string, ImportRegistryAsset>();
   const ids = [...new Set(assetIds.filter((id) => /^[0-9]+$/.test(id)))];
   if (ids.length === 0) return registry;
-  const { rows } = await db.query<RegistryRow>(REGISTRY_SQL, [ids]);
+  const { rows } = await db.query<RegistryRow>(REGISTRY_SQL, [ids, userId]);
   for (const row of rows) {
     const updatedAt = isoOrNull(row.updated_at);
     registry.set(String(row.asset_id), {
@@ -622,10 +627,11 @@ export async function loadImportRegistry(
 /** Preview only: validates the file against the registry and reports what WOULD be published. */
 export async function previewShariahReviewResults(
   db: ShariahDbClient,
-  raw: unknown
+  raw: unknown,
+  userId: string,
 ): Promise<{ parsed: ParsedReviewResults; counts: Record<Classification, number> }> {
   const parsed = parseReviewResults(raw);
-  const registry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
+  const registry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId), userId);
   validateAgainstRegistry(parsed, registry);
   return { parsed, counts: countByClassification(parsed.results) };
 }
@@ -641,6 +647,8 @@ export function countByClassification(
 interface ReviewImportOptions {
   document: unknown;
   publishedBy: string;
+  /** OWNER17 SH-01 B1: the account the published decisions belong to (the session's). */
+  ownerUserId: string;
   /** Explicit per-asset sign-off from the operator, not the uploaded document. */
   acknowledgedAssetIds?: readonly string[];
   /** Runs after the mapping locks, inside the publishing transaction. */
@@ -662,7 +670,7 @@ export async function importShariahReviewResults(
 ): Promise<ReviewImportSummary> {
   // Preserve cheap validation before opening the transaction on the direct path.
   assertPublishedBy(options.publishedBy);
-  const { parsed } = await previewShariahReviewResults(db, options.document);
+  const { parsed } = await previewShariahReviewResults(db, options.document, options.ownerUserId);
   assertUncertaintiesAcknowledged(parsed, options.acknowledgedAssetIds ?? []);
   await db.query("BEGIN");
   try {
@@ -702,16 +710,16 @@ export async function importShariahReviewResultsWithin(
 
   const outcomes: ReviewImportOutcome[] = [];
   await lockImportMappings(db, parsed.results.map((r) => r.assetId));
-  const currentRegistry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
+  const currentRegistry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId), options.ownerUserId);
   validateAgainstRegistry(parsed, currentRegistry);
   await options.checkReviewedRegistry?.(currentRegistry, parsed);
   for (const result of parsed.results) {
     const evidenceIds: string[] = [];
     for (const entry of result.evidence) {
       const inserted = await db.query<{ id: string }>(
-        `INSERT INTO shariah_evidence (asset_id, url, title, publisher, retrieved_at, excerpt)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [result.assetId, entry.url, entry.title, entry.publisher, entry.retrievedAt, entry.note]
+        `INSERT INTO shariah_evidence (asset_id, url, title, publisher, retrieved_at, excerpt, created_by_user)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [result.assetId, entry.url, entry.title, entry.publisher, entry.retrievedAt, entry.note, options.ownerUserId]
       );
       evidenceIds.push(String(inserted.rows[0]!.id));
     }
@@ -736,6 +744,7 @@ export async function importShariahReviewResultsWithin(
       evidenceIds,
       reviewedAt: parsed.researchCompletedAt,
       publishedBy,
+      ownerUserId: options.ownerUserId,
       source: "review_import",
     });
     outcomes.push({

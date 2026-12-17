@@ -281,7 +281,8 @@ function toSource(row: StateRow): ReviewPackSource {
 }
 
 export interface ReviewPackContextLoader {
-  (assetIds: readonly string[]): Promise<{
+  /** OWNER17 SH-01 B1: prior context of THIS account (its own decisions, else legacy), never another's. */
+  (assetIds: readonly string[], userId: string): Promise<{
     publications: Map<string, ReviewPackPriorPublication>;
     evidence: Map<string, ReviewPackPriorEvidence[]>;
   }>;
@@ -406,7 +407,8 @@ async function resolveBinanceSelection(db: ShariahDbClient, input: CreateBatchIn
     `SELECT ba.base_asset, ba.batch_id, b.created_by_user FROM shariah_research_batch_assets ba
        JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
       WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND ba.asset_id = ANY($1::bigint[])
-      ORDER BY ba.base_asset, ba.batch_id`, [[...known.values()]]);
+        AND b.created_by_user = $2
+      ORDER BY ba.base_asset, ba.batch_id`, [[...known.values()], input.viewer.userId]);
   assertNotAlreadyOut(out.rows, input.includeAlreadyOut, input.viewer);
 
   // Selecting an asset for research is what brings it into the registry —
@@ -422,28 +424,31 @@ async function resolveBinanceSelection(db: ShariahDbClient, input: CreateBatchIn
             r.classification, r.lifecycle, r.policy_version, r.updated_at
        FROM shariah_asset_binance_mappings m
        JOIN shariah_assets a ON a.asset_id = m.asset_id
-       LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
-      WHERE m.base_asset = ANY($1::text[])`, [bases]);
+       LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $2::uuid
+      WHERE m.base_asset = ANY($1::text[])`, [bases, input.viewer.userId]);
   const sources = orderForBatch(states.rows.map(toSource));
   if (sources.length !== bases.length) throw new Error("registry rows do not match the selection");
   const totals = await db.query<StateRow>(
     `SELECT m.asset_id, m.base_asset, NULL AS project_name, m.binance_available,
             r.classification, r.lifecycle, r.policy_version, r.updated_at
-       FROM shariah_asset_binance_mappings m LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
-      WHERE m.binance_available`);
+       FROM shariah_asset_binance_mappings m
+       LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $1::uuid
+      WHERE m.binance_available`, [input.viewer.userId]);
   const needsReviewTotal = totals.rows.map(toSource).filter(needsReview).length;
   return { now, sources, addedToRegistry, needsReviewTotal, venue: { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label } };
 }
 
 /**
  * Refuses an export of assets already out, unless the operator includes them.
- * Review F6: a batch is visible only to its creator and administrators, so
- * another account's batch is named only as "another account's batch".
+ * OWNER17 SH-01 B1: research is per account, so only THIS account's open
+ * batches count (the queries above filter by creator); another account's
+ * research never blocks or reveals anything here. The "another account's
+ * batch" wording (review F6) remains as a defensive fallback only.
  */
 function assertNotAlreadyOut(rows: ReadonlyArray<{ base_asset: string; batch_id: string; created_by_user: string }>,
   includeAlreadyOut: boolean, viewer: BatchViewer): void {
   if (rows.length === 0 || includeAlreadyOut) return;
-  const visible = (r: { created_by_user: string }) => viewer.isAdmin || r.created_by_user === viewer.userId;
+  const visible = (r: { created_by_user: string }) => r.created_by_user === viewer.userId;
   const named = [...new Set(rows.filter(visible).map((r) => r.batch_id))];
   const where = [...named, ...(rows.some((r) => !visible(r)) ? ["another account's batch"] : [])].join(", ");
   throw new ResearchBatchError(
@@ -486,7 +491,8 @@ async function resolveListingSelection(db: ShariahDbClient, input: CreateBatchIn
        JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
        JOIN shariah_asset_listing_mappings l ON l.asset_id = ba.asset_id
       WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND l.instrument_id = ANY($1::text[])
-      ORDER BY 1, ba.batch_id`, [ids]);
+        AND b.created_by_user = $2
+      ORDER BY 1, ba.batch_id`, [ids, input.viewer.userId]);
   assertNotAlreadyOut(out.rows, input.includeAlreadyOut, input.viewer);
 
   const addedToRegistry: string[] = [];
@@ -504,8 +510,8 @@ async function resolveListingSelection(db: ShariahDbClient, input: CreateBatchIn
             l.quote_asset, l.symbol, l.instrument_id, l.venue
        FROM shariah_asset_listing_mappings l
        JOIN shariah_assets a ON a.asset_id = l.asset_id
-       LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
-      WHERE l.instrument_id = ANY($1::text[])`, [ids]);
+       LEFT JOIN shariah_account_records r ON r.asset_id = l.asset_id AND r.user_id = $2::uuid
+      WHERE l.instrument_id = ANY($1::text[])`, [ids, input.viewer.userId]);
   const sources = orderForBatch(states.rows.map((row): BatchFileAsset => ({
     ...toSource(row), priorPublication: null, priorEvidence: [],
     venueListing: { venueId: row.venue, quoteAsset: row.quote_asset, symbol: row.symbol, instrumentId: row.instrument_id },
@@ -514,8 +520,9 @@ async function resolveListingSelection(db: ShariahDbClient, input: CreateBatchIn
   const totals = await db.query<StateRow>(
     `SELECT l.asset_id, l.base_asset, NULL AS project_name, l.available AS binance_available,
             r.classification, r.lifecycle, r.policy_version, r.updated_at
-       FROM shariah_asset_listing_mappings l LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
-      WHERE l.venue = $1 AND l.available`, [venue.venueId]);
+       FROM shariah_asset_listing_mappings l
+       LEFT JOIN shariah_account_records r ON r.asset_id = l.asset_id AND r.user_id = $2::uuid
+      WHERE l.venue = $1 AND l.available`, [venue.venueId, input.viewer.userId]);
   const needsReviewTotal = totals.rows.map(toSource).filter(needsReview).length;
   return { now, sources, addedToRegistry, needsReviewTotal, venue: { id: venue.id, label: venue.label } };
 }
@@ -541,7 +548,7 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
       : await resolveBinanceSelection(db, input, keys);
     const { now, sources, addedToRegistry, needsReviewTotal, venue } = resolved;
 
-    const context = await input.loadContext(sources.map((s) => s.assetId));
+    const context = await input.loadContext(sources.map((s) => s.assetId), input.viewer.userId);
     const batchId = await nextBatchId(db, now);
     const generatedAt = now.toISOString();
     const chunks = splitBySizes(sources as BatchFileAsset[], allocation.sizes);
@@ -612,8 +619,11 @@ async function loadVisibleBatch(db: ShariahDbClient, batchId: string, viewer: Ba
   const { rows } = await db.query<BatchRow>(
     `SELECT * FROM shariah_research_batches WHERE batch_id = $1${lock ? " FOR UPDATE" : ""}`, [batchId]);
   const batch = rows[0];
-  // Someone else's batch is reported exactly like a missing one.
-  if (!batch || (!viewer.isAdmin && batch.created_by_user !== viewer.userId)) {
+  // Someone else's batch is reported exactly like a missing one. OWNER17 SH-01
+  // B1: for every role — research is the account's own, and an administrator
+  // approving another account's batch would publish that research as the
+  // administrator's decision and consume the other account's batch.
+  if (!batch || batch.created_by_user !== viewer.userId) {
     throw new ResearchBatchError("Batch not found.", 404);
   }
   return batch;
@@ -632,7 +642,7 @@ function fileState(f: FileRow, allRejected = false): FileState {
 }
 
 const visibleWhere = (viewer: BatchViewer): { sql: string; params: unknown[] } =>
-  viewer.isAdmin ? { sql: "", params: [] } : { sql: "WHERE b.created_by_user = $1", params: [viewer.userId] };
+  ({ sql: "WHERE b.created_by_user = $1", params: [viewer.userId] });
 
 export async function listBatches(db: ShariahDbClient, viewer: BatchViewer) {
   const where = visibleWhere(viewer);
@@ -957,15 +967,16 @@ export interface OtherRejection { batchId: string; decidedAt: string; decidedBy:
  * mapping locks are held (a rejection takes the same locks), so a rejection
  * committed before this point is always seen.
  */
-async function rejectionsElsewhere(db: ShariahDbClient, assetIds: readonly string[], batchId: string | null):
-  Promise<Map<string, OtherRejection[]>> {
+async function rejectionsElsewhere(db: ShariahDbClient, assetIds: readonly string[], batchId: string | null,
+  userId: string): Promise<Map<string, OtherRejection[]>> {
   const out = new Map<string, OtherRejection[]>();
   const ids = [...new Set(assetIds.filter((id) => /^[0-9]+$/.test(id)))];
   if (ids.length === 0) return out;
   const { rows } = await db.query<{ asset_id: string; batch_id: string; decided_at: unknown; decided_by: string; note: string | null }>(
     `SELECT asset_id, batch_id, decided_at, decided_by, note FROM shariah_research_decisions
       WHERE decision = 'rejected' AND batch_id IS DISTINCT FROM $2::text AND asset_id = ANY($1::bigint[])
-      ORDER BY decided_at DESC, decision_id DESC`, [ids, batchId]);
+        AND decided_by_user = $3
+      ORDER BY decided_at DESC, decision_id DESC`, [ids, batchId, userId]);
   for (const r of rows) {
     const key = String(r.asset_id);
     out.set(key, [...(out.get(key) ?? []), { batchId: r.batch_id, decidedAt: iso(r.decided_at), decidedBy: r.decided_by, note: r.note ?? "" }]);
@@ -985,10 +996,12 @@ async function rejectionsElsewhere(db: ShariahDbClient, assetIds: readonly strin
 export async function refuseOlderThanRejections(
   db: ShariahDbClient,
   parsed: Pick<ParsedReviewResults, "results" | "researchCompletedAt" | "packGeneratedAt">,
+  /** OWNER17 SH-01 B1: only this account's own rejections count. */
+  userId: string,
 ): Promise<void> {
   const fileDateRaw = parsed.packGeneratedAt ?? parsed.researchCompletedAt ?? null;
   const fileDate = fileDateRaw ? Date.parse(fileDateRaw) : Number.NaN;
-  const rejections = await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), null);
+  const rejections = await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), null, userId);
   const issues: ReviewImportIssue[] = [];
   parsed.results.forEach((r, index) => {
     const newer = (rejections.get(r.assetId) ?? [])
@@ -1130,7 +1143,7 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
   }
 
   // The registry checks the existing import applies (identity, STALE evidence) …
-  const registry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId));
+  const registry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId), input.viewer.userId);
   try {
     validateAgainstRegistry(parsed, registry);
   } catch (error) {
@@ -1142,7 +1155,7 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
   // by definition; it is answered below ("Already approved").
   if (!file.approved_at) {
     issues.push(...changedSinceExport(parsed.results, registry, batch.created_at,
-      await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), batch.batch_id)));
+      await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), batch.batch_id, batch.created_by_user)));
   }
 
   if (issues.length > 0) {
@@ -1232,7 +1245,8 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
   const rows = batch.status === "open" ? await readyDrafts(db, batch.batch_id) : [];
   const rejected = await rejectedAssetIds(db, batch.batch_id);
   const docs = rows.map((f) => ({ f, d: draftDocument(f.result_text!, fieldsOf(batch)) }));
-  const elsewhere = await rejectionsElsewhere(db, docs.flatMap(({ d }) => d.parsed.results.map((r) => r.assetId)), batch.batch_id);
+  const elsewhere = await rejectionsElsewhere(db, docs.flatMap(({ d }) => d.parsed.results.map((r) => r.assetId)), batch.batch_id,
+    batch.created_by_user);
   return {
     batchId: batch.batch_id,
     policyVersion: batch.policy_version,
@@ -1348,7 +1362,8 @@ export async function approveBatch(db: ShariahDbClient, input: {
 
     await lockImportMappings(db, docs.flatMap((d) => d.results.map((r) => r.assetId)));
     // Under the mapping locks a rejection also takes, so none can slip in between.
-    const rejections = await rejectionsElsewhere(db, docs.flatMap((d) => d.results.map((r) => r.assetId)), batch.batch_id);
+    const rejections = await rejectionsElsewhere(db, docs.flatMap((d) => d.results.map((r) => r.assetId)), batch.batch_id,
+      input.viewer.userId);
     const outcomes: ApprovedFileOutcome[] = [];
     for (const { file, results, document } of docs) {
       const fileNo = Number(file.file_no);
@@ -1361,6 +1376,7 @@ export async function approveBatch(db: ShariahDbClient, input: {
         const summary = await importShariahReviewResultsWithin(db, {
           document,
           publishedBy: input.publishedBy,
+          ownerUserId: input.viewer.userId,
           acknowledgedAssetIds: acks,
           checkReviewedRegistry: (registry) => {
             // Re-checked under the mapping locks: a relisting, another
@@ -1483,6 +1499,13 @@ export interface ResearchDecision {
   resultSha256: string;
   publicationId: string | null;
   note: string | null;
+  /**
+   * OWNER17 SH-01 B1 (slice A residual): the EXACT listing decided — venue,
+   * pair and quote — so a Coinbase SOL-USD decision never reads as "SOL".
+   * `quoteCovered: false` means TS_SHARIAH_V1 does not name this quote, so the
+   * decision cannot make the listing ELIGIBLE for BUY whatever it says.
+   */
+  listing: { venue: string; pair: string; quoteAsset: string; quoteCovered: boolean };
 }
 
 /**
@@ -1497,7 +1520,8 @@ export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, op
   Promise<ResearchDecision[]> {
   const where: string[] = [];
   const params: unknown[] = [];
-  if (!viewer.isAdmin) { params.push(viewer.userId); where.push(`b.created_by_user = $${params.length}`); }
+  // OWNER17 SH-01 B1: this account's own batches only, for every role.
+  params.push(viewer.userId); where.push(`b.created_by_user = $${params.length}`);
   if (options.batchId) {
     if (!BATCH_ID_PATTERN.test(options.batchId)) return [];
     params.push(options.batchId); where.push(`d.batch_id = $${params.length}`);
@@ -1506,8 +1530,11 @@ export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, op
     decision_id: string; batch_id: string; file_no: number; asset_id: string; base_asset: string;
     decision: "approved" | "rejected"; classification: Classification; decided_by: string; decided_at: unknown;
     draft_revision: string; result_sha256: string; publication_id: string | null; note: string | null;
+    listing_venue: string | null; listing_quote: string | null;
   }>(
-    `SELECT d.* FROM shariah_research_decisions d JOIN shariah_research_batches b ON b.batch_id = d.batch_id
+    `SELECT d.*, l.venue AS listing_venue, l.quote_asset AS listing_quote
+       FROM shariah_research_decisions d JOIN shariah_research_batches b ON b.batch_id = d.batch_id
+       LEFT JOIN shariah_asset_listing_mappings l ON l.asset_id = d.asset_id
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY d.decided_at DESC, d.decision_id DESC LIMIT 500`, params);
   return rows.map((r) => ({
@@ -1524,6 +1551,11 @@ export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, op
     resultSha256: r.result_sha256,
     publicationId: r.publication_id === null ? null : String(r.publication_id),
     note: r.note,
+    listing: r.listing_venue
+      ? { venue: venueName(r.listing_venue), pair: `${r.base_asset}/${r.listing_quote}`, quoteAsset: r.listing_quote!,
+        quoteCovered: policyCoversQuote(r.listing_quote!) }
+      : { venue: venueName("BINANCE"), pair: `${r.base_asset}/${CATALOG_QUOTE}`, quoteAsset: CATALOG_QUOTE,
+        quoteCovered: policyCoversQuote(CATALOG_QUOTE) },
   }));
 }
 
@@ -1542,12 +1574,12 @@ export async function closeBatch(db: ShariahDbClient, batchId: string, viewer: B
  */
 export async function openAssignments(db: ShariahDbClient, viewer: BatchViewer):
   Promise<Map<string, { batchId: string; fileNo: number; state: string }>> {
-  const where = viewer.isAdmin ? "" : "AND b.created_by_user = $1";
+  // OWNER17 SH-01 B1: this account's own open batches only, for every role.
   const { rows } = await db.query<{ base_asset: string; batch_id: string; file_no: number; state: string }>(
     `SELECT ba.asset_id::text AS base_asset, ba.batch_id, ba.file_no, ba.state
        FROM shariah_research_batch_assets ba JOIN shariah_research_batches b ON b.batch_id = ba.batch_id
-      WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') ${where}
-      ORDER BY b.created_at DESC`, viewer.isAdmin ? [] : [viewer.userId]);
+      WHERE b.status = 'open' AND ba.state NOT IN ('approved', 'rejected') AND b.created_by_user = $1
+      ORDER BY b.created_at DESC`, [viewer.userId]);
   const out = new Map<string, { batchId: string; fileNo: number; state: string }>();
   for (const r of rows) if (!out.has(r.base_asset)) out.set(r.base_asset, { batchId: r.batch_id, fileNo: Number(r.file_no), state: r.state });
   return out;

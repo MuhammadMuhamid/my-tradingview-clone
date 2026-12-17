@@ -62,6 +62,8 @@ export interface ShariahSnapshotMeta {
   entryCount: number;
   createdAt: string;
   createdBy: string | null;
+  /** OWNER17 SH-01 B1: `account` — one account's decisions; `legacy` — installation-wide, before accounts owned them. */
+  scope: "account" | "legacy";
 }
 
 export interface ShariahSnapshot extends ShariahSnapshotMeta {
@@ -141,11 +143,13 @@ export function snapshotContentHash(
  * flag, and a consumer auditing "what did we say about asset X then" still
  * finds X. Filtering here would have thrown that away permanently.
  */
+// OWNER17 SH-01 B1: the OWNING account's decisions ($1). An asset that account
+// has not decided reads UNSCREENED/REVIEW, never another account's or legacy.
 const SELECT_SNAPSHOT_SOURCE = `
   SELECT m.asset_id, m.base_asset, m.binance_available,
          r.classification, r.lifecycle, r.policy_version, r.current_publication_id
     FROM shariah_asset_binance_mappings m
-    LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
+    LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $1::uuid
 `;
 
 /**
@@ -158,21 +162,21 @@ const SELECT_SNAPSHOT_SOURCE = `
  */
 export async function createShariahUniverseSnapshot(
   db: ShariahDbClient,
-  options: { policyVersion?: PolicyVersion; createdBy?: string | null } = {}
+  options: { ownerUserId: string; policyVersion?: PolicyVersion; createdBy?: string | null }
 ): Promise<ShariahSnapshot> {
   const policyVersion = options.policyVersion ?? TS_SHARIAH_V1;
 
   await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
   try {
-    const { rows } = await db.query<ShariahSnapshotSource>(SELECT_SNAPSHOT_SOURCE);
+    const { rows } = await db.query<ShariahSnapshotSource>(SELECT_SNAPSHOT_SOURCE, [options.ownerUserId]);
     const entries = canonicalSnapshotEntries(rows);
     const contentHash = snapshotContentHash(policyVersion, entries);
 
     const created = await db.query<{ snapshot_id: string; created_at: string }>(
-      `INSERT INTO shariah_universe_snapshots (policy_version, content_hash, entry_count, created_by)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO shariah_universe_snapshots (policy_version, content_hash, entry_count, created_by, owner_user_id)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING snapshot_id, created_at`,
-      [policyVersion, contentHash, entries.length, options.createdBy ?? null]
+      [policyVersion, contentHash, entries.length, options.createdBy ?? null, options.ownerUserId]
     );
     const snapshotId = String(created.rows[0]!.snapshot_id);
 
@@ -196,6 +200,7 @@ export async function createShariahUniverseSnapshot(
       entryCount: entries.length,
       createdAt: iso(created.rows[0]!.created_at),
       createdBy: options.createdBy ?? null,
+      scope: "account",
       entries,
     };
   } catch (error) {

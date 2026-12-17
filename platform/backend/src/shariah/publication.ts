@@ -21,6 +21,11 @@
  *   that supported it, and only then updates the mutable current record.
  * - Nothing here classifies anything. The caller supplies the decision; this
  *   module refuses the incomplete ones.
+ * - OWNER17 SH-01 B1: a publication is ONE ACCOUNT's decision. It is recorded
+ *   with its owner and becomes that account's current record
+ *   (`shariah_account_records`) only. It never touches another account's
+ *   record, and it no longer writes the installation-wide `shariah_records`,
+ *   which is frozen as the legacy reference.
  */
 import type { ShariahDbClient } from "./sync";
 import {
@@ -50,6 +55,8 @@ export interface PublishShariahDecisionInput {
   reviewedAt: string;
   /** Operator identity from the current session (see api/routes/shariah.ts). */
   publishedBy: string;
+  /** OWNER17 SH-01 B1: the account whose decision this is — the session's account, never the body. */
+  ownerUserId: string;
   /**
    * How this decision reached the product.
    *
@@ -101,6 +108,9 @@ export function assertPublishableDecision(input: PublishShariahDecisionInput): v
   }
   if (typeof input.publishedBy !== "string" || input.publishedBy.trim().length === 0) {
     throw new ShariahPublicationError("a publication requires the publishing operator identity");
+  }
+  if (typeof input.ownerUserId !== "string" || input.ownerUserId.trim().length === 0) {
+    throw new ShariahPublicationError("a publication requires the account it belongs to");
   }
   const reviewedAtMs = Date.parse(input.reviewedAt ?? "");
   if (!Number.isFinite(reviewedAtMs)) {
@@ -224,11 +234,14 @@ export async function publishShariahDecisionWithin(
   if (!asset) throw new ShariahPublicationError(`unknown asset_id: ${assetId}`);
 
   // Evidence must belong to the asset being published. Citing another asset's
-  // evidence would make the decision history unfalsifiable.
+  // evidence would make the decision history unfalsifiable. OWNER17 SH-01 B1:
+  // and to this account (or be legacy, installation-wide) — never another
+  // account's research.
   if (evidenceIds.length > 0) {
     const owned = await db.query<{ id: string }>(
-      "SELECT id FROM shariah_evidence WHERE asset_id = $1 AND id = ANY($2::bigint[])",
-      [assetId, evidenceIds]
+      `SELECT id FROM shariah_evidence WHERE asset_id = $1 AND id = ANY($2::bigint[])
+          AND (created_by_user IS NULL OR created_by_user = $3::uuid)`,
+      [assetId, evidenceIds, input.ownerUserId]
     );
     const found = new Set(owned.rows.map((r) => String(r.id)));
     const missing = evidenceIds.filter((id) => !found.has(id));
@@ -245,12 +258,12 @@ export async function publishShariahDecisionWithin(
     `INSERT INTO shariah_publications (
        asset_id, policy_version, classification, lifecycle, reason,
        prohibited_categories, base_asset_at_publication, project_name_at_publication,
-       reviewed_at, published_by, source, published_at)
-     VALUES ($1, $2, $3, 'SCREENED', $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
+       reviewed_at, published_by, source, published_at, owner_user_id)
+     VALUES ($1, $2, $3, 'SCREENED', $4, $5, $6, $7, $8, $9, $10, clock_timestamp(), $11)
      RETURNING publication_id, published_at, reviewed_at`,
     [assetId, input.policyVersion, input.classification, input.reason.trim(),
       categories.length > 0 ? categories : null, asset.base_asset, asset.project_name,
-      input.reviewedAt, input.publishedBy.trim(), input.source ?? "manual"]
+      input.reviewedAt, input.publishedBy.trim(), input.source ?? "manual", input.ownerUserId]
   );
   const publication = inserted.rows[0]!;
   const publicationId = String(publication.publication_id);
@@ -262,27 +275,14 @@ export async function publishShariahDecisionWithin(
     );
   }
 
-  // The mutable current record now mirrors the immutable row just appended.
-  // It is a cache of the latest publication, never an independent decision.
-  await db.query(
-    `INSERT INTO shariah_records (
-       asset_id, classification, lifecycle, policy_version, reason,
-       prohibited_categories, reviewed_at, published_at, updated_at, current_publication_id)
-     VALUES ($1, $2, 'SCREENED', $3, $4, $5, $6, $7, now(), $8)
-     ON CONFLICT (asset_id) DO UPDATE SET
-       classification = EXCLUDED.classification,
-       lifecycle = 'SCREENED',
-       policy_version = EXCLUDED.policy_version,
-       reason = EXCLUDED.reason,
-       prohibited_categories = EXCLUDED.prohibited_categories,
-       reviewed_at = EXCLUDED.reviewed_at,
-       published_at = EXCLUDED.published_at,
-       updated_at = now(),
-       current_publication_id = EXCLUDED.current_publication_id`,
-    [assetId, input.classification, input.policyVersion, input.reason.trim(),
-      categories.length > 0 ? categories : null, input.reviewedAt,
-      publication.published_at, publicationId]
-  );
+  // The account's mutable current record now mirrors the immutable row just
+  // appended. It is a cache of the latest publication, never an independent
+  // decision.
+  await writeAccountRecord(db, {
+    userId: input.ownerUserId, assetId, classification: input.classification,
+    policyVersion: input.policyVersion, reason: input.reason.trim(), categories,
+    reviewedAt: input.reviewedAt, publishedAt: publication.published_at, publicationId,
+  });
 
   return {
     publicationId,
@@ -298,4 +298,30 @@ export async function publishShariahDecisionWithin(
     publishedAt: iso(publication.published_at),
     publishedBy: input.publishedBy.trim(),
   };
+}
+
+/** The account's current record mirrors its newest publication (shared with `legacyAdoption.ts`). */
+export async function writeAccountRecord(db: ShariahDbClient, d: {
+  userId: string; assetId: string; classification: Classification; policyVersion: PolicyVersion;
+  reason: string; categories: readonly string[]; reviewedAt: unknown; publishedAt: unknown; publicationId: string;
+}): Promise<void> {
+  await db.query(
+    `INSERT INTO shariah_account_records (
+       user_id, asset_id, classification, lifecycle, policy_version, reason,
+       prohibited_categories, reviewed_at, published_at, updated_at, current_publication_id)
+     VALUES ($9, $1, $2, 'SCREENED', $3, $4, $5, $6, $7, now(), $8)
+     ON CONFLICT (user_id, asset_id) DO UPDATE SET
+       classification = EXCLUDED.classification,
+       lifecycle = 'SCREENED',
+       policy_version = EXCLUDED.policy_version,
+       reason = EXCLUDED.reason,
+       prohibited_categories = EXCLUDED.prohibited_categories,
+       reviewed_at = EXCLUDED.reviewed_at,
+       published_at = EXCLUDED.published_at,
+       updated_at = now(),
+       current_publication_id = EXCLUDED.current_publication_id`,
+    [d.assetId, d.classification, d.policyVersion, d.reason,
+      d.categories.length > 0 ? d.categories : null, d.reviewedAt,
+      d.publishedAt, d.publicationId, d.userId]
+  );
 }

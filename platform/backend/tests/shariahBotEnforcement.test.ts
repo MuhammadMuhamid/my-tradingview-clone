@@ -334,7 +334,9 @@ test("the mode reading reports the bot's own floor, so drift is visible", async 
   const inSync = JSON.parse(
     (await agreed.app.inject({ method: "GET", url: "/api/shariah/mode" })).body);
   assert.deepEqual(inSync,
-    { mode: "enforce", policyVersion: SHARIAH_POLICY_VERSION, botControlChannel: true, botMode: "enforce", inSync: true });
+    // OWNER17 SH-01 B1: the reading also states the floor it expects (armed while any account enforces).
+    { mode: "enforce", policyVersion: SHARIAH_POLICY_VERSION, botControlChannel: true, botMode: "enforce",
+      botFloorExpected: "enforce", botFloorHeldByAnotherAccount: false, inSync: true });
 
   const drifted = await modeApp({ stored: "enforce", botReports: "off" });
   t.after(() => drifted.app.close());
@@ -560,7 +562,8 @@ test("the mode route cannot store enforce without having pushed it", () => {
   const put = src.slice(src.indexOf('app.put("/api/shariah/mode"'));
   const body = put.slice(0, put.indexOf("\n  });"));
   const push = body.indexOf('pushShariahModeToBot("enforce"');
-  const store = body.indexOf("writeMode(mode)");
+  // OWNER17 SH-01 B1: the store is this account's (`writeMode(mode, userId)`).
+  const store = body.indexOf("writeMode(mode, userId)");
   assert.ok(push > -1 && store > -1);
   assert.ok(push < store, "the bot must be armed before the mode is stored");
 });

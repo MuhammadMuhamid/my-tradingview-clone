@@ -34,6 +34,9 @@ import type { SpotResearchVenue } from "../src/shariah/catalog";
 import type { CanonicalInstrument } from "../src/market/model";
 import type { RequestUser } from "../src/security/requestUser";
 
+/** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
+const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
 const ADMIN = "00000000-0000-4000-8000-000000000001";
 const USERS: Record<string, RequestUser> = { admin: { id: ADMIN, role: "admin", sessionVersion: 1 } };
 
@@ -148,7 +151,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
   const off = { readMode: async () => "off" as const };
   /** The spot-execution route's intent shape: canonical id + routed venue + venue symbol. */
   const routed = (canonicalInstrumentId: string, venue: string, symbol: string, side: "BUY" | "SELL" = "BUY") =>
-    ({ symbol, canonicalInstrumentId, venue, side });
+    ({ symbol, canonicalInstrumentId, venue, side, userId: GATE_ACCOUNT });
 
   await t.test("migration 073 is additive and idempotent; re-applying it rewrites no existing row", async () => {
     await upsertMapping({ query: (text, values) => query(text, values) }, "ZZZ");
@@ -261,20 +264,22 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
       payload: { venue: "coinbase-spot", instrumentIds: [SOL_CB], fileCount: 1 } });
     assert.equal(again.statusCode, 409);
     assert.deepEqual(again.json().alreadyOut, [{ baseAsset: "SOL/USDT", batchId: cbBatch }]);
-    // Review F6: an account that cannot see the batch is told it is in another account's batch, never its id.
-    await query("UPDATE shariah_research_batches SET created_by_user = '33333333-3333-4333-8333-333333333333' WHERE batch_id = $1", [cbBatch]);
+    // Review F6, OWNER17 SH-01 B1: research is per account, so another account's
+    // open batch neither blocks this account's export nor reveals anything (F6
+    // used to assert a refusal naming "another account's batch"; that refusal
+    // let one account's research hold another's back).
+    const OTHER = "33333333-3333-4333-8333-333333333333";
+    await query("UPDATE shariah_research_batches SET created_by_user = $2 WHERE batch_id = $1", [cbBatch, OTHER]);
     const { createResearchBatch } = await import("../src/shariah/researchBatch");
     const client = await pool.connect();
     try {
-      await assert.rejects(createResearchBatch(client, { viewer: { userId: ADMIN, isAdmin: false }, createdBy: "fixture",
+      const mine = await createResearchBatch(client, { viewer: { userId: ADMIN, isAdmin: false }, createdBy: "fixture",
         baseAssets: [], listingVenue: (await import("../src/shariah/catalog")).spotResearchVenue("coinbase-spot")!,
         instrumentIds: [SOL_CB], split: { fileCount: 1 }, includeAlreadyOut: false,
-        loadContext: async () => ({ publications: new Map(), evidence: new Map() }) }), (error: Error & { details?: unknown }) => {
-        assert.match(error.message, /already out for research in another account's batch/);
-        assert.doesNotMatch(error.message, /SB-/);
-        assert.deepEqual(error.details, { alreadyOut: [{ baseAsset: "SOL/USDT", batchId: null }] });
-        return true;
-      });
+        loadContext: async () => ({ publications: new Map(), evidence: new Map() }) });
+      assert.notEqual(mine.batchId, cbBatch);
+      // Set the extra batch aside (closed, and not this account's) so the rest of the walk is unchanged.
+      await query("UPDATE shariah_research_batches SET status = 'closed', created_by_user = $2 WHERE batch_id = $1", [mine.batchId, OTHER]);
     } finally { client.release(); }
     await query("UPDATE shariah_research_batches SET created_by_user = $2 WHERE batch_id = $1", [cbBatch, ADMIN]);
     // A Kraken id is not a Coinbase listing, and a ticker is not an id.
@@ -353,7 +358,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
         "VALUES ($1, 'https://example.invalid/fixture', 'Synthetic fixture', 'Test fixture', $2) RETURNING id", [binanceSol, FIXTURE_AT]);
       await publishShariahDecisionWithin(client, { assetId: binanceSol, policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE",
         reason: "LABELLED TEST FIXTURE — not research.", evidenceIds: [String(ev.rows[0]!.id)],
-        reviewedAt: FIXTURE_AT, publishedBy: "fixture" });
+        reviewedAt: FIXTURE_AT, publishedBy: "fixture", ownerUserId: GATE_ACCOUNT });
       await client.query("COMMIT");
     } finally { client.release(); }
 
@@ -364,7 +369,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(cb.allowed, true);
     assert.equal(String(cb.context.assetId), await idOf(SOL_CB));
     assert.equal(cb.context.publicationId !== null, true);
-    assert.equal(await allowed({ symbol: SOL_CB, side: "BUY" }), true, "the status read by canonical id agrees");
+    assert.equal(await allowed({ symbol: SOL_CB, side: "BUY", userId: GATE_ACCOUNT }), true, "the status read by canonical id agrees");
     // Review F1: SOL-USD carries a published ELIGIBLE fixture, but TS_SHARIAH_V1 does not name USD: refused, SELL allowed.
     const usd = await evaluateShariahGate(routed(SOLD_CB, "coinbase", "SOL-USD"), enforcing);
     assert.equal(usd.allowed, false, "a USD-quoted listing cleared a BUY under TS_SHARIAH_V1");
@@ -372,7 +377,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(String(usd.context.assetId), await idOf(SOLD_CB));
     assert.ok(usd.context.publicationId !== null, "provenance is kept");
     assert.match(usd.reason ?? "", /does not yet cover USD-quoted pairs, so buying is refused while Shariah Mode is on\. Selling is never blocked/);
-    assert.equal(await allowed({ symbol: SOLD_CB, side: "BUY" }), false, "the status read agrees");
+    assert.equal(await allowed({ symbol: SOLD_CB, side: "BUY", userId: GATE_ACCOUNT }), false, "the status read agrees");
     // Same coin elsewhere: refused (fail closed), never inherited.
     assert.equal(await allowed(routed(SOL_KR, "kraken", "SOL/USDT")), false, "Kraken SOL/USDT inherited Coinbase");
     assert.equal(await allowed(routed(SOLC_CB, "coinbase", "SOL-USDC")), false, "another quote inherited SOL-USDT");
@@ -380,7 +385,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(await allowed(routed(SOL_CB, "coinbase", "ADA-USD")), false, "a mismatched venue symbol");
     assert.equal(await allowed(routed(ADA_CB, "coinbase", "ADA-USD")), false, "ADA-USD is REVIEW");
     // Binance SOLUSDT has its own (fixture ELIGIBLE) decision; it does not unlock Kraken or Coinbase USDC.
-    assert.equal(await allowed({ symbol: "SOLUSDT", side: "BUY" }), true);
+    assert.equal(await allowed({ symbol: "SOLUSDT", side: "BUY", userId: GATE_ACCOUNT }), true);
     const kr = await evaluateShariahGate(routed(SOL_KR, "kraken", "SOL/USDT"), enforcing);
     assert.equal(kr.context.effectiveStatus, "REVIEW");
     assert.notEqual(String(kr.context.assetId), await idOf(SOL_CB));
@@ -395,7 +400,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
   await t.test("the Binance snapshot and Bot floor stay Binance-only: no listing identity enters them", async () => {
     const client = await pool.connect();
     try {
-      const snapshot = await createShariahUniverseSnapshot(client);
+      const snapshot = await createShariahUniverseSnapshot(client, { ownerUserId: GATE_ACCOUNT });
       const ids = new Set(snapshot.entries.map((e) => String(e.assetId)));
       assert.ok(ids.size > 0, "the snapshot has the Binance assets");
       assert.equal(ids.has(await idOf(SOL_CB)), false);
@@ -414,7 +419,9 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     catalogues.COINBASE = full;
     const back = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "coinbase-spot" } });
     assert.deepEqual(back.json().catalog.relisted, ["SOL/USDT"]);
-    assert.deepEqual((await query("SELECT lifecycle FROM shariah_records WHERE asset_id = $1", [await idOf(SOL_CB)])).rows,
+    // OWNER17 SH-01 B1: decisions are per account; read the publishing account's current record (the global row is the frozen legacy reference).
+    assert.deepEqual((await query("SELECT lifecycle FROM shariah_account_records WHERE asset_id = $1 AND user_id = $2",
+      [await idOf(SOL_CB), GATE_ACCOUNT])).rows,
       [{ lifecycle: "STALE" }]);
     assert.equal((await evaluateShariahGate(routed(SOL_CB, "coinbase", "SOL-USDT"), enforcing)).allowed, false);
     // Kraken's identities were not touched by Coinbase's refreshes.

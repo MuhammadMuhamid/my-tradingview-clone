@@ -156,8 +156,29 @@ export function deploymentRoutes(
         secret: body.secret,
         botUuid: body.botUuid,
         buyQuoteQty: body.buyQuoteQty,
+        ownerUserId: userIdOf(req),
       });
       return reply.code(201).send(publicDeployment(created));
+    });
+
+    /*
+     * OWNER17 SH-01 B1: a deployment created before accounts owned Shariah
+     * decisions has no owner, so it trades under no account's decisions (BUY is
+     * refused whenever the default Mode enforces). Claiming it is deliberate and
+     * only ever takes an ownerless deployment.
+     */
+    app.post("/api/deployments/:id/claim", async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const dep = await deploymentRepo.getDeployment(id);
+      if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (dep.ownerUserId) {
+        return reply.code(409).send({ error: dep.ownerUserId === userIdOf(req)
+          ? "This automation is already yours." : "This automation already belongs to another account." });
+      }
+      if (!(await deploymentRepo.claimDeployment(id, userIdOf(req)))) {
+        return reply.code(409).send({ error: "This automation was claimed a moment ago. Reload to see its owner." });
+      }
+      return publicDeployment((await deploymentRepo.getDeployment(id))!);
     });
 
     app.get("/api/deployments", async () => (await deploymentRepo.listDeployments()).map(publicDeployment));
@@ -336,7 +357,8 @@ export function deploymentRoutes(
       let shariah: ShariahGateDecision | undefined;
       try {
         shariah = await evaluateShariahGate(
-          { symbol: dep.symbol, side: body.action === "buy" ? "BUY" : "SELL" },
+          // OWNER17 SH-01 B1: the automation's OWNING account, never the clicker's or a global answer.
+          { symbol: dep.symbol, side: body.action === "buy" ? "BUY" : "SELL", userId: dep.ownerUserId ?? null },
           deps.shariah ?? {}
         );
       } catch (error) {
