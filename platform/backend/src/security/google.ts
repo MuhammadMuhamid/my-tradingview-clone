@@ -21,13 +21,21 @@
  * UX-03 (X-18): a `nonce` rides along as defence in depth. It is sealed in the
  * same cookie as `state`, sent to Google, and must come back inside the ID
  * token, so an ID token minted for another sign-in attempt is refused even if
- * PKCE and `state` were somehow satisfied. The signature is still not checked
- * against Google's keys, for the §3.1.3.7 reason above.
+ * PKCE and `state` were somehow satisfied.
+ *
+ * AUTHX-01 (X-18): the signature is now checked too, against Google's
+ * published keys (JWKS, RS256 only, looked up by `kid`). TLS alone stays a
+ * valid basis per §3.1.3.7; the signature makes the token stand on its own if
+ * this code is ever reached any other way (a proxy, a mocked endpoint, a
+ * future flow that receives the token from the browser). Keys are cached for
+ * the `max-age` Google sends (clamped to 5 min … 24 h); an unknown `kid`
+ * refetches at most once a minute, so a stream of forged kids cannot turn this
+ * server into a fetch loop against Google.
  *
  * Nothing here holds a Google access token past the callback: the platform
  * needs to know who signed in, not to act on their Google account.
  */
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, createPublicKey, randomBytes, verify as verifySignature, type KeyObject } from "node:crypto";
 import { safeEqual } from "./session";
 
 export const OAUTH_COOKIE = "srtrend_oauth";
@@ -35,6 +43,9 @@ const OAUTH_TTL_MS = 10 * 60 * 1000;
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
+export const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+/** Clock skew tolerated on `iat` (a token "issued" further in the future is refused). */
+const IAT_SKEW_MS = 5 * 60 * 1000;
 
 export interface OAuthState {
   state: string;
@@ -153,6 +164,8 @@ export class GoogleSignInError extends Error {}
 export async function exchangeCode(opts: {
   code: string; verifier: string; nonce: string; clientId: string; clientSecret: string; redirectUri: string;
   fetchImpl?: typeof fetch; now?: number;
+  /** Where Google's signing keys come from; the process-wide cache by default. */
+  keys?: GoogleKeySource;
 }): Promise<GoogleIdentity> {
   const doFetch = opts.fetchImpl ?? fetch;
   const res = await doFetch(TOKEN_URL, {
@@ -171,10 +184,129 @@ export async function exchangeCode(opts: {
   if (!res.ok) throw new GoogleSignInError(`Google refused the sign-in (${res.status})`);
   const body = await res.json() as { id_token?: unknown };
   if (typeof body.id_token !== "string") throw new GoogleSignInError("Google sent no identity");
-  return readIdToken(body.id_token, opts.clientId, opts.now ?? Date.now(), opts.nonce);
+  return verifyIdToken(body.id_token, {
+    clientId: opts.clientId, nonce: opts.nonce, now: opts.now ?? Date.now(), keys: opts.keys ?? googleKeys,
+  });
 }
 
-/** The ID token's claims, checked. Exported for tests. */
+/**
+ * A source of Google's public signing keys, by key id. `null`: no such key,
+ * even after looking again. A thrown error: the keys could not be fetched at
+ * all (Google unreachable), which the callback reports as "unavailable".
+ */
+export interface GoogleKeySource {
+  key(kid: string): Promise<KeyObject | null>;
+}
+
+const MIN_KEYS_TTL_MS = 5 * 60 * 1000;
+const MAX_KEYS_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_KEYS_TTL_MS = 60 * 60 * 1000;
+const MAX_JWKS_BYTES = 64 * 1024;
+const MAX_JWKS_KEYS = 20;
+
+/**
+ * Google's JWKS, cached. Fresh for the response's `max-age` (clamped); an
+ * unknown `kid` within that time refetches once (Google rotated), but no more
+ * often than `minRefetchMs`, and concurrent lookups share one fetch. If a
+ * refetch fails, keys already held keep working until a fetch succeeds.
+ */
+export class JwksCache implements GoogleKeySource {
+  private keys = new Map<string, KeyObject>();
+  private freshUntil = 0;
+  private lastFetchAt = -Infinity;
+  private inFlight: Promise<void> | null = null;
+
+  constructor(private readonly opts: {
+    url?: string; fetchImpl?: typeof fetch; now?: () => number; minRefetchMs?: number;
+  } = {}) {}
+
+  private now(): number { return (this.opts.now ?? Date.now)(); }
+
+  async key(kid: string): Promise<KeyObject | null> {
+    const now = this.now();
+    const stale = now >= this.freshUntil;
+    const unknown = !this.keys.has(kid);
+    if (stale || (unknown && now - this.lastFetchAt >= (this.opts.minRefetchMs ?? 60_000))) {
+      try {
+        await this.refresh();
+      } catch (err) {
+        // Google unreachable: a key we already hold is still Google's key.
+        if (!this.keys.has(kid)) throw err;
+      }
+    }
+    return this.keys.get(kid) ?? null;
+  }
+
+  private refresh(): Promise<void> {
+    this.inFlight ??= this.fetchKeys().finally(() => { this.inFlight = null; });
+    return this.inFlight;
+  }
+
+  private async fetchKeys(): Promise<void> {
+    this.lastFetchAt = this.now();
+    const res = await (this.opts.fetchImpl ?? fetch)(this.opts.url ?? GOOGLE_JWKS_URL, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) throw new Error(`Google's signing keys could not be fetched (${res.status})`);
+    const text = await res.text();
+    if (text.length > MAX_JWKS_BYTES) throw new Error("Google's signing keys response is too large");
+    const parsed = JSON.parse(text) as { keys?: unknown };
+    if (!Array.isArray(parsed.keys)) throw new Error("Google's signing keys response has no keys");
+    const next = new Map<string, KeyObject>();
+    for (const jwk of parsed.keys.slice(0, MAX_JWKS_KEYS) as Array<Record<string, unknown>>) {
+      if (!jwk || jwk.kty !== "RSA" || typeof jwk.kid !== "string" || typeof jwk.n !== "string"
+        || typeof jwk.e !== "string") continue;
+      if (jwk.alg !== undefined && jwk.alg !== "RS256") continue;
+      if (jwk.use !== undefined && jwk.use !== "sig") continue;
+      try {
+        next.set(jwk.kid, createPublicKey({ key: { kty: "RSA", n: jwk.n, e: jwk.e }, format: "jwk" }));
+      } catch { /* a malformed key is skipped, not trusted */ }
+    }
+    if (next.size === 0) throw new Error("Google's signing keys response has no usable key");
+    const maxAge = /(?:^|[,\s])max-age=(\d+)/i.exec(res.headers.get("cache-control") ?? "");
+    const ttl = maxAge ? Number(maxAge[1]) * 1000 : DEFAULT_KEYS_TTL_MS;
+    this.keys = next;
+    this.freshUntil = this.lastFetchAt + Math.min(MAX_KEYS_TTL_MS, Math.max(MIN_KEYS_TTL_MS, ttl));
+  }
+}
+
+/** The process-wide cache the callback uses. */
+export const googleKeys = new JwksCache();
+
+/**
+ * The ID token, signature first, then its claims. Only RS256 under a key
+ * Google publishes is accepted: `none`, HS256 (a token "signed" with the
+ * public key as an HMAC secret) and any other algorithm are refused before a
+ * key is looked up.
+ */
+export async function verifyIdToken(idToken: string, opts: {
+  clientId: string; nonce: string; now: number; keys: GoogleKeySource;
+}): Promise<GoogleIdentity> {
+  const parts = idToken.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw new GoogleSignInError("malformed identity token");
+  }
+  let header: Record<string, unknown>;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as Record<string, unknown>;
+  } catch {
+    throw new GoogleSignInError("malformed identity token");
+  }
+  if (header.alg !== "RS256") throw new GoogleSignInError("identity token is not signed the way Google signs");
+  if (typeof header.kid !== "string" || !header.kid || header.kid.length > 256) {
+    throw new GoogleSignInError("identity token names no signing key");
+  }
+  const key = await opts.keys.key(header.kid);
+  if (!key) throw new GoogleSignInError("identity token signed with a key Google does not publish");
+  const signed = Buffer.from(`${parts[0]}.${parts[1]}`, "utf8");
+  const signature = Buffer.from(parts[2], "base64url");
+  if (!verifySignature("RSA-SHA256", signed, key, signature)) {
+    throw new GoogleSignInError("identity token signature is not Google's");
+  }
+  return readIdToken(idToken, opts.clientId, opts.now, opts.nonce);
+}
+
+/** The ID token's claims, checked (the signature is `verifyIdToken`'s job). Exported for tests. */
 export function readIdToken(idToken: string, clientId: string, now: number, nonce?: string): GoogleIdentity {
   const parts = idToken.split(".");
   if (parts.length !== 3) throw new GoogleSignInError("malformed identity token");
@@ -188,8 +320,15 @@ export function readIdToken(idToken: string, clientId: string, now: number, nonc
   const aud = claims.aud;
   const audOk = aud === clientId || (Array.isArray(aud) && aud.includes(clientId));
   if (!audOk) throw new GoogleSignInError("identity token for another application");
+  // Several audiences: OIDC Core §3.1.3.7 step 4-5, this client must be the authorized party.
+  if (Array.isArray(aud) && aud.length > 1 && claims.azp !== clientId) {
+    throw new GoogleSignInError("identity token for another application");
+  }
   if (!(typeof claims.exp === "number" && claims.exp * 1000 > now)) {
     throw new GoogleSignInError("identity token has expired");
+  }
+  if (!(typeof claims.iat === "number" && claims.iat * 1000 <= now + IAT_SKEW_MS && claims.iat < claims.exp)) {
+    throw new GoogleSignInError("identity token has no valid issue time");
   }
   if (typeof claims.sub !== "string" || !claims.sub) throw new GoogleSignInError("identity token has no subject");
   if (nonce !== undefined && (typeof claims.nonce !== "string" || !safeEqual(claims.nonce, nonce))) {

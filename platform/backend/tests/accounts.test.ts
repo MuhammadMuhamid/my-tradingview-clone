@@ -12,6 +12,7 @@ import {
   openState, readIdToken, safeNext, sealState, newOAuthState, GoogleSignInError, authorizeUrl, exchangeCode,
 } from "../src/security/google";
 import { config } from "../src/config";
+import { googleTokenSigner } from "./support/googleTokens";
 import { buildServer } from "../src/api/server";
 import { ADMIN_USER_ID } from "../src/repositories/users";
 import type { LiveRunner } from "../src/engine/liveRunner";
@@ -138,7 +139,7 @@ function idToken(claims: Record<string, unknown>): string {
 test("Google's identity token is checked for issuer, audience, expiry and a verified email", () => {
   const now = 1_800_000_000_000;
   const good = {
-    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600,
+    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600, iat: now / 1000 - 5,
     sub: "1234567890", email: "Trader@Example.com", email_verified: true,
     name: "A Trader", picture: "https://lh3.googleusercontent.com/a/x",
   };
@@ -152,6 +153,9 @@ test("Google's identity token is checked for issuer, audience, expiry and a veri
     [{ ...good, exp: now / 1000 - 1 }, "expiry"],
     [{ ...good, email_verified: false }, "unverified email"],
     [{ ...good, sub: "" }, "subject"],
+    [{ ...good, iat: undefined }, "no issue time"],
+    [{ ...good, iat: now / 1000 + 3600 }, "issued in the future"],
+    [{ ...good, aud: ["client-1", "client-2"], azp: "client-2" }, "another authorized party"],
   ] as const) {
     assert.throws(() => readIdToken(idToken(bad), "client-1", now), GoogleSignInError, why);
   }
@@ -171,13 +175,14 @@ test("X-18: Google sign-in carries a nonce, and an ID token without this sign-in
   assert.equal(openState(sealState(legacy as typeof state, SECRET), SECRET, now + 1_000), null);
 
   const claims = {
-    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600,
+    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600, iat: now / 1000,
     sub: "1234567890", email: "trader@example.com", email_verified: true, nonce: state.nonce,
   };
-  const google = (c: Record<string, unknown>) => (async () => Response.json({ id_token: idToken(c) })) as unknown as typeof fetch;
+  const signer = googleTokenSigner();
+  const google = (c: Record<string, unknown>) => (async () => Response.json({ id_token: signer.sign(c) })) as unknown as typeof fetch;
   const exchange = (c: Record<string, unknown>) => exchangeCode({
     code: "c", verifier: state.verifier, nonce: state.nonce, clientId: "client-1", clientSecret: "s",
-    redirectUri: "https://x/cb", fetchImpl: google(c), now,
+    redirectUri: "https://x/cb", fetchImpl: google(c), now, keys: signer.keys,
   });
   assert.equal((await exchange(claims)).sub, "1234567890");
   await assert.rejects(exchange({ ...claims, nonce: "another-sign-in" }), GoogleSignInError);
