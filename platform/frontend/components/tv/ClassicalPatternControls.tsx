@@ -1,12 +1,13 @@
 "use client";
 import { useId, useMemo, useRef, useState } from "react";
-import {
-  classicalExportCsv, classicalExportJson, type ClassicalFormation, type ClassicalStatus,
-} from "@/lib/classicalPatterns";
+import { classicalExportCsv, classicalExportJson } from "@/lib/classicalPatterns";
 import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { requestPatternManager } from "@/lib/patternLibrary";
+import { PATTERN_VIEW_LABEL, type PatternTally } from "@/lib/patternPresentation";
+import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
+import { Checkbox } from "@/components/ui";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -20,6 +21,10 @@ export function ClassicalPatternControls(props: {
   result: ClassicalAnalysisState;
   symbol: string;
   timeframe: string;
+  /** CH-04: each pattern's count in the current view, before the per-pattern choice. */
+  tally?: readonly PatternTally[];
+  /** How many the chart is showing after the view and the choices. */
+  shown?: number;
 }) {
   const [query, setQuery] = useState("");
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -30,14 +35,11 @@ export function ClassicalPatternControls(props: {
     return catalog.filter((pattern) =>
       !text || `${pattern.name} ${pattern.family} ${pattern.id}`.toLowerCase().includes(text));
   }, [catalog, query]);
-  const selected = new Set(props.overlay.selectedIds ?? []);
-  const all = props.overlay.selectedIds === null;
   const counts = useMemo(() => {
     const patterns = props.result.analysis?.patterns ?? [];
     return {
       total: patterns.length,
       awaiting: patterns.filter((item) => item.status === "awaiting").length,
-      resolved: patterns.filter((item) => item.status !== "awaiting").length,
     };
   }, [props.result.analysis]);
   const safe = `${props.symbol.replace(/[^A-Za-z0-9]/g, "")}-${props.timeframe}-classical-patterns`;
@@ -49,7 +51,8 @@ export function ClassicalPatternControls(props: {
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-2 py-1.5 font-medium">
         <span>Chart patterns · {counts.total}</span>
         <span className="text-[10px] font-normal text-ink-muted">
-          {props.result.loading ? "scanning…" : `${counts.awaiting} awaiting · ${counts.resolved} resolved`}
+          {props.result.loading ? "scanning…" : `${PATTERN_VIEW_LABEL[props.overlay.view]} · ${
+            props.shown ?? 0} shown · ${counts.awaiting} awaiting`}
         </span>
       </summary>
       <div className="space-y-2 border-t border-border p-2">
@@ -63,60 +66,52 @@ export function ClassicalPatternControls(props: {
           className="min-h-11 text-[11px] text-ink underline underline-offset-2 hover:text-ink-muted sm:min-h-0">
           Manage in Indicators
         </button>
+        <PatternViewChoice kind="chart" value={props.overlay.view} onChange={props.overlay.setView} />
+        {/*
+          Review M2: the lifecycle — awaiting, reached, failed — is the VIEW's
+          (Active = awaiting; Recent and All show every state, coloured by it).
+          This filter keeps only what the view does not cover: formed shapes,
+          forming ones, or both. A view and a filter can no longer exclude
+          each other into an unexplained empty chart.
+        */}
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1">
-            <span className="text-ink-muted">Pattern status</span>
-            <select aria-label="Classical pattern status" value={props.overlay.status}
+            <span className="text-ink-muted">Formation</span>
+            <select aria-label="Classical pattern formation"
+              value={props.overlay.status === "formed" || props.overlay.status === "emerging"
+                ? props.overlay.status : "all"}
               onChange={(event) => props.overlay.setStatus(
-                event.target.value as "all" | ClassicalStatus | ClassicalFormation)}
+                event.target.value as "all" | "formed" | "emerging")}
               className="h-11 w-full rounded border border-border bg-bg px-2">
               <option value="all">All</option>
               <option value="formed">Formed</option>
-              <option value="awaiting">Awaiting target</option>
-              <option value="reached">Target reached</option>
-              <option value="failed">Failed</option>
-              <option value="indefinable">Indefinable</option>
+              <option value="emerging">Forming</option>
             </select>
           </label>
           <div className="space-y-1 text-ink-muted">
             <span>Visibility</span>
-            <label className="flex min-h-11 items-center gap-2 rounded border border-border px-2 text-ink">
-              <input type="checkbox" checked={props.overlay.showTargets}
-                onChange={(event) => props.overlay.setShowTargets(event.target.checked)} />
+            <label className="flex min-h-11 items-center gap-2.5 rounded border border-border px-2 text-ink">
+              <Checkbox label="Measured targets" checked={props.overlay.showTargets}
+                onChange={props.overlay.setShowTargets} />
               Measured targets
             </label>
           </div>
         </div>
-        <label className="flex min-h-11 items-center gap-2">
-          <input type="checkbox" checked={props.overlay.includeDeveloping}
-            onChange={(event) => props.overlay.setIncludeDeveloping(event.target.checked)} />
+        <label className="flex min-h-11 items-center gap-2.5">
+          <Checkbox label="Include emerging anchors (when available)" checked={props.overlay.includeDeveloping}
+            onChange={(checked) => props.overlay.setIncludeDeveloping(checked)} />
           Include emerging anchors (when available)
         </label>
         <label htmlFor={searchId} className="sr-only">Search classical chart patterns</label>
         <input id={searchId} type="search" value={query}
           onChange={(event) => setQuery(event.target.value)} placeholder="Search 16 patterns"
           className="h-11 w-full rounded border border-border bg-bg px-2" />
-        <div className="max-h-44 space-y-1 overflow-auto" role="group"
-          aria-label="Visible classical chart patterns">
-          <label className="flex min-h-11 items-center gap-2 sm:min-h-7">
-            <input type="checkbox" checked={all}
-              onChange={(event) => props.overlay.setSelectedIds(event.target.checked ? null : [])} />
-            All 16 catalog patterns
-          </label>
-          {shown.map((pattern) => (
-            <label key={pattern.id} className="flex min-h-11 items-center gap-2 sm:min-h-7">
-              <input type="checkbox" checked={all || selected.has(pattern.id)}
-                onChange={(event) => {
-                  const base = all ? catalog.map((item) => item.id) : [...selected];
-                  props.overlay.setSelectedIds(event.target.checked
-                    ? [...new Set([...base, pattern.id])]
-                    : base.filter((id) => id !== pattern.id));
-                }} />
-              <span className="min-w-0 flex-1">{pattern.name}</span>
-              <span className="text-[10px] text-ink-faint">{pattern.direction}</span>
-            </label>
-          ))}
-        </div>
+        <PatternChoiceRows kind="chart" catalog={catalog} shown={shown} tally={props.tally ?? []}
+          selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
+          allLabel="All 16 catalog patterns"
+          trailing={(pattern) => <span className="text-[10px] text-ink-faint">{pattern.direction}</span>} />
+        <PatternViewEmpty view={props.overlay.view} shown={props.shown ?? 0} total={counts.total}
+          loading={props.result.loading} />
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}
         {!props.result.loading && !props.result.error && counts.total === 0 && (
           <p role="status" className="text-ink-muted">No qualifying pattern in these completed bars.</p>

@@ -56,6 +56,7 @@
  * is ALREADY on the chart, with each instance's inputs. This dialog is the
  * library; that panel is the chart. They act on the same list.
  */
+import { CHART_VIEW_PHRASE } from "@/lib/patternPresentation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { type Resolution } from "@/lib/resolution";
@@ -1259,7 +1260,10 @@ function PatternsView({ model, candles, classical }: {
                 data-help={"Awaiting: confirmed, its measured target not reached yet. Reached: price "
                   + "touched the target. Failed: price crossed the invalidation level first. "
                   + "Indefinable: both happened in the same bar, so the order is unknown."}>
-                This chart shows {CLASSICAL_STATUS_LABEL[classicalOverlay.status]}
+                {/* CH-04: the view says which lifecycle; the status is the formation filter. */}
+                This chart shows {CHART_VIEW_PHRASE[classicalOverlay.view]}
+                {classicalOverlay.status !== "all"
+                  ? ` (${CLASSICAL_STATUS_LABEL[classicalOverlay.status]} only)` : ""}
                 {classicalOverlay.includeDeveloping ? ", including forming shapes" : ""} — change
                 this in the Chart patterns panel.
               </span>

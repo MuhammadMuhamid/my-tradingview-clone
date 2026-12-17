@@ -244,11 +244,11 @@ test("the docked panel's Manage in Indicators asks for the Patterns tab", async 
   window.addEventListener(OPEN_PATTERN_MANAGER_EVENT, listener);
   const overlay: CandleOverlayState = {
     enabled: true, setEnabled: () => {}, direction: "both", setDirection: () => {},
-    selectedIds: null, setSelectedIds: () => {}, catalog: null,
+    selectedIds: null, setSelectedIds: () => {}, catalog: null, view: "recent", setView: () => {},
   };
   render(<PatternOverlayControls overlay={overlay}
     result={{ analysis: null, loading: false, error: null }} symbol="BTCUSDT" timeframe="1h" />);
-  fireEvent.click(screen.getByText(/Patterns ·/));
+  fireEvent.click(screen.getByText(/Candle patterns ·/));
   fireEvent.click(screen.getByRole("button", { name: "Manage in Indicators" }));
   window.removeEventListener(OPEN_PATTERN_MANAGER_EVENT, listener);
   assert.equal(asked, 1);

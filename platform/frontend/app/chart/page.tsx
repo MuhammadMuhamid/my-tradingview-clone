@@ -1792,16 +1792,23 @@ export default function TvWorkspace() {
     if (target.panel === "manual") setPanel("manual");
     if (target.sell) setManualSellTarget(target.sell);
     if (!link?.patternId || patternBlockReason(target.symbol, replayActive)) return;
+    /*
+     * CH-04 review H1: the link SCOPES the pane for this visit — it never
+     * becomes the pane's saved pattern choice. Without `persist: false` one
+     * followed link left the pane showing a single pattern after every reload,
+     * with no banner saying why.
+     */
+    const transient = { persist: false } as const;
     if (link.kind === "candles") {
       const overlay = candleOverlays[paneId];
-      overlay?.setSelectedIds([link.patternId]);
-      overlay?.setDirection("both");
+      overlay?.setSelectedIds([link.patternId], transient);
+      overlay?.setDirection("both", transient);
       overlay?.setEnabled(true);
     } else if (link.kind === "classical") {
       const overlay = classicalOverlays[paneId];
-      overlay?.setSelectedIds([link.patternId]);
-      overlay?.setStatus("all");
-      if (hasPatternOccurrence(link)) overlay?.setIncludeDeveloping(true);
+      overlay?.setSelectedIds([link.patternId], transient);
+      overlay?.setStatus("all", transient);
+      if (hasPatternOccurrence(link)) overlay?.setIncludeDeveloping(true, transient);
       overlay?.setEnabled(true);
     }
     if (hasPatternOccurrence(link)) setScannerOccurrence({ paneId, symbol: target.symbol, target: link });

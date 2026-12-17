@@ -70,7 +70,12 @@ import { fixedRangeDecorations, fixedRangeOverlays } from "@/lib/volumeProfileDr
 import { compareOverlays, isCompareInstance, useCompareSeries } from "@/lib/compare";
 import { alertEventMarkers, placeAlertEvents } from "@/lib/alertMarkers";
 import { useAlertEvents } from "@/lib/useAlertEvents";
-import { overlayNotice, patternMarkers, placePatterns } from "@/lib/candleOverlay";
+import { overlayNotice, patternMarker, placePatterns } from "@/lib/candleOverlay";
+import {
+  candlePatternsInView, chartPatternEventTime, chartPatternsInView, chartStatusRequest,
+  groupPatternMarks, labelClearsHeader, measuredBarSpacing, patternLegendOverlays,
+  recentFloorTime, tallyPatterns, type PatternLegendState, type PatternMark,
+} from "@/lib/patternPresentation";
 import { usePatternAnalysis, type CandleOverlayState } from "@/lib/useCandleOverlay";
 import { PatternOverlayControls } from "@/components/tv/PatternOverlayControls";
 import {
@@ -88,6 +93,9 @@ import { tradesThroughHorizon } from "@/lib/tradeChartTransforms";
 
 /** Stable empty list, so a pane with no fired alerts does not re-render. */
 const NO_FIRED: ChartMarker[] = [];
+/** The price axis and the time axis, out of the pane's measured box (CH-04 marker spacing). */
+const PRICE_AXIS_ALLOWANCE_PX = 64;
+const TIME_AXIS_ALLOWANCE_PX = 28;
 const NO_CANDLES: Candle[] = [];
 /*
  * The strategy marks a Replay hides, as ONE array.
@@ -1050,7 +1058,11 @@ function ChartPaneImpl(props: ChartPaneProps) {
       && patternTicker !== null && (occurrence?.kind !== "classical" || occurrenceBarsReady),
     symbol: patternTicker ?? "", timeframe: pane.interval, candles: visibleCandles,
     includeDeveloping: props.classicalOverlay?.includeDeveloping ?? false,
-    status: props.classicalOverlay?.status ?? "all",
+    // CH-04 review L2: Active asks the detector for exactly the awaiting set,
+    // so its newest-100 cap can never drop an old awaiting pattern.
+    status: chartStatusRequest(
+      occurrence?.kind === "classical" ? "all" : props.classicalOverlay?.view ?? "active",
+      props.classicalOverlay?.status ?? "all"),
     through: occurrence?.kind === "classical" ? occurrenceThrough : null,
   });
   const canLocateOccurrence = timeAnchoredVisualsTruthful(pane.chartType);
@@ -1095,17 +1107,81 @@ function ChartPaneImpl(props: ChartPaneProps) {
     const ids = props.classicalOverlay?.selectedIds;
     return ids === null || ids === undefined ? null : new Set(ids);
   }, [props.classicalOverlay?.selectedIds]);
+
+  /*
+   * ── CH-04: what each pattern study SHOWS ───────────────────────────────
+   *
+   * The detectors' answers are untouched; this is the presentation of them.
+   * Each kind is cut by its view (Recent / Active / All — see
+   * `lib/patternPresentation`) and then by the per-pattern choices. A
+   * Screener occurrence being located is shown whatever the view: the
+   * analysis is already narrowed to exactly that occurrence, and hiding it
+   * because it is old would make the link look broken.
+   */
+  const candleView = occurrence?.kind === "candles" ? "all" : props.candleOverlay?.view ?? "recent";
+  const chartView = occurrence?.kind === "classical" ? "all" : props.classicalOverlay?.view ?? "active";
+  const candlesInView = useMemo(() => {
+    if (replayActive || !props.candleOverlay?.enabled) return [];
+    return candlePatternsInView(
+      placePatterns(exactCandleAnalysis, visibleCandles), candleView,
+      recentFloorTime(visibleCandles, exactCandleAnalysis?.input_end_open_time));
+  }, [replayActive, props.candleOverlay?.enabled, exactCandleAnalysis, visibleCandles, candleView]);
+  const candlesShown = useMemo(() => (selectedPatternIds
+    ? candlesInView.filter((item) => selectedPatternIds.has(item.pattern.id)) : candlesInView),
+  [candlesInView, selectedPatternIds]);
+  const chartPatternsViewed = useMemo(() => {
+    if (replayActive || !props.classicalOverlay?.enabled || !exactClassicalAnalysis) return [];
+    return chartPatternsInView(exactClassicalAnalysis.patterns, chartView,
+      recentFloorTime(visibleCandles, exactClassicalAnalysis.input_end_open_time));
+  }, [replayActive, props.classicalOverlay?.enabled, exactClassicalAnalysis, chartView, visibleCandles]);
+  const shownClassicalAnalysis = useMemo(() => (exactClassicalAnalysis ? {
+    ...exactClassicalAnalysis,
+    patterns: selectedClassicalIds
+      ? chartPatternsViewed.filter((item) => selectedClassicalIds.has(item.id)) : chartPatternsViewed,
+  } : null), [exactClassicalAnalysis, chartPatternsViewed, selectedClassicalIds]);
+  /** Per-pattern counts in the view, BEFORE the per-pattern choice, for the controls. */
+  const candleTallyInView = useMemo(() => tallyPatterns(candlesInView.map((item) => item.pattern)),
+    [candlesInView]);
+  const chartTallyInView = useMemo(() => tallyPatterns(chartPatternsViewed), [chartPatternsViewed]);
+
   const classicalDrawingOverlays = useMemo(() => {
     if (replayActive || !props.classicalOverlay?.enabled) return [];
     return classicalOverlays(
-      exactClassicalAnalysis, visibleCandles, selectedClassicalIds,
-      props.classicalOverlay.showTargets,
+      shownClassicalAnalysis, visibleCandles, null, props.classicalOverlay.showTargets,
     );
   }, [replayActive, props.classicalOverlay?.enabled, props.classicalOverlay?.showTargets,
-    exactClassicalAnalysis, visibleCandles, selectedClassicalIds]);
+    shownClassicalAnalysis, visibleCandles]);
+  /*
+   * One legend row per kind — `Candle patterns  Doji ×12 · …` and
+   * `Chart patterns  Double Top ×1 · …` — instead of a truncated row for
+   * every boundary, anchor path and target of every chart pattern.
+   */
+  /*
+   * Review L3: "none in view" only about an analysis that ran. Scanning while
+   * it runs; unavailable where it cannot (an error, a calendar interval, an
+   * instrument the detectors do not serve, a located occurrence not found).
+   */
+  const legendState = (request: { loading: boolean; error: string | null },
+    analysis: unknown, located: boolean): PatternLegendState =>
+    analysis ? "ready"
+      : request.loading ? "scanning"
+        : request.error || patternTicker === null || located ? "unavailable" : "scanning";
+  const candleLegendState = legendState(
+    patternAnalysis, exactCandleAnalysis, occurrence?.kind === "candles");
+  const chartLegendState = legendState(
+    classicalAnalysis, exactClassicalAnalysis, occurrence?.kind === "classical");
+  const patternLegend = useMemo(() => [
+    ...(!replayActive && props.candleOverlay?.enabled
+      ? patternLegendOverlays("candle", tallyPatterns(candlesShown.map((item) => item.pattern)), [],
+        candleLegendState) : []),
+    ...(!replayActive && props.classicalOverlay?.enabled
+      ? patternLegendOverlays("chart", tallyPatterns(shownClassicalAnalysis?.patterns ?? []),
+        classicalDrawingOverlays, chartLegendState) : []),
+  ], [replayActive, props.candleOverlay?.enabled, props.classicalOverlay?.enabled, candlesShown,
+    shownClassicalAnalysis, classicalDrawingOverlays, candleLegendState, chartLegendState]);
   const overlays = useMemo(
-    () => [...baseOverlays, ...classicalDrawingOverlays],
-    [baseOverlays, classicalDrawingOverlays]);
+    () => (patternLegend.length > 0 ? [...baseOverlays, ...patternLegend] : baseOverlays),
+    [baseOverlays, patternLegend]);
 
   /*
    * Fired-alert marks.
@@ -1135,16 +1211,60 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * a Bullish Engulfing, the chart does not mark it, and the user has to
    * decide which of their own tools to believe.
    */
+  /*
+   * CH-04: scale-aware. Markers that would overlap at the pane's measured bar
+   * spacing are drawn as one counted marker (per kind, per side), and a name
+   * is printed only where it has room and does not reach the header band.
+   * Zooming in splits the groups and brings the names back.
+   */
+  const barSpacing = useMemo(() => measuredBarSpacing(
+    Math.max(1, size.width - PRICE_AXIS_ALLOWANCE_PX), visibleCandles, visibleRange),
+  [size.width, visibleCandles, visibleRange]);
+  const marginTop = (pane.chartSettings?.marginTopPct ?? 10) / 100;
+  const marginBottom = (pane.chartSettings?.marginBottomPct ?? 8) / 100;
+  /* Review L9: keyed on the visible high/low, so a pan that does not change
+     them does not rebuild the markers. */
+  const visibleExtent = useMemo(() => {
+    let high = -Infinity;
+    let low = Infinity;
+    for (const bar of visibleCandles) {
+      if (visibleRange && (bar.openTime < visibleRange.fromMs || bar.openTime > visibleRange.toMs)) continue;
+      if (bar.high > high) high = bar.high;
+      if (bar.low < low) low = bar.low;
+    }
+    return { high, low };
+  }, [visibleCandles, visibleRange]);
+  const visibleHigh = visibleExtent.high;
+  const visibleLow = visibleExtent.low;
+  const labelAllowed = useMemo(() => {
+    // An estimate (review L8): the pane box includes any indicator sub-panes,
+    // and the scale is taken as linear auto-scale. Names only; a group's count
+    // is always kept.
+    const plotHeight = size.height - TIME_AXIS_ALLOWANCE_PX;
+    return (mark: PatternMark, position: ChartMarker["position"]): boolean => {
+      if (position !== "aboveBar") return true;
+      const bar = visibleCandles[mark.index];
+      return !bar || labelClearsHeader({
+        high: bar.high, visibleHigh, visibleLow, plotHeight, marginTop, marginBottom,
+      });
+    };
+  }, [visibleCandles, visibleHigh, visibleLow, size.height, marginTop, marginBottom]);
   const patternMarks = useMemo(() => {
-    if (replayActive || !props.candleOverlay?.enabled) return NO_FIRED;
-    return patternMarkers(placePatterns(exactCandleAnalysis, visibleCandles, selectedPatternIds));
-  }, [replayActive, props.candleOverlay?.enabled, exactCandleAnalysis,
-    visibleCandles, selectedPatternIds]);
-  const classicalPatternMarks = useMemo(() => {
-    if (replayActive || !props.classicalOverlay?.enabled) return NO_FIRED;
-    return classicalMarkers(exactClassicalAnalysis, selectedClassicalIds);
-  }, [replayActive, props.classicalOverlay?.enabled, exactClassicalAnalysis,
-    selectedClassicalIds]);
+    const marks: PatternMark[] = candlesShown.map((item) => ({
+      kind: "candle", index: item.index, name: item.pattern.name, marker: patternMarker(item),
+    }));
+    if (shownClassicalAnalysis && shownClassicalAnalysis.patterns.length > 0) {
+      const indexOf = new Map(visibleCandles.map((bar, index) => [bar.openTime, index]));
+      const markers = classicalMarkers(shownClassicalAnalysis, null);
+      shownClassicalAnalysis.patterns.forEach((pattern, i) => {
+        const index = indexOf.get(chartPatternEventTime(pattern));
+        if (index !== undefined && markers[i]) {
+          marks.push({ kind: "chart", index, name: pattern.name, marker: markers[i]! });
+        }
+      });
+    }
+    return marks.length === 0 ? NO_FIRED : groupPatternMarks(marks, barSpacing, labelAllowed);
+  }, [candlesShown, shownClassicalAnalysis, visibleCandles, barSpacing, labelAllowed]);
 
   /*
    * Everything drawn ON a bar, in one list.
@@ -1155,10 +1275,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * half here would silently un-draw every marker a script plots.
    */
   const paneMarkers = useMemo(
-    () => (firedMarkers.length > 0 || patternMarks.length > 0 || classicalPatternMarks.length > 0
-      ? [...markers, ...firedMarkers, ...patternMarks, ...classicalPatternMarks]
+    () => (firedMarkers.length > 0 || patternMarks.length > 0
+      ? [...markers, ...firedMarkers, ...patternMarks]
       : markers),
-    [markers, firedMarkers, patternMarks, classicalPatternMarks]);
+    [markers, firedMarkers, patternMarks]);
 
   /*
    * A legend shows less as the pane gets smaller, and stops entirely at tiny.
@@ -1325,6 +1445,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 <PatternOverlayControls overlay={props.candleOverlay}
                   result={occurrence?.kind === "candles"
                     ? { ...patternAnalysis, analysis: exactCandleAnalysis } : patternAnalysis}
+                  tally={candleTallyInView} shown={candlesShown.length}
                   symbol={pane.symbol} timeframe={pane.interval} />
                 <span className="sr-only" role="status" aria-live="polite">
                   {overlayNotice(patternAnalysis.analysis, patternAnalysis.loading,
@@ -1337,6 +1458,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 <ClassicalPatternControls overlay={props.classicalOverlay}
                   result={occurrence?.kind === "classical"
                     ? { ...classicalAnalysis, analysis: exactClassicalAnalysis } : classicalAnalysis}
+                  tally={chartTallyInView} shown={shownClassicalAnalysis?.patterns.length ?? 0}
                   symbol={pane.symbol} timeframe={pane.interval} />
                 <span className="sr-only" role="status" aria-live="polite">
                   {classicalNotice(classicalAnalysis.analysis, classicalAnalysis.loading,
