@@ -140,8 +140,9 @@ export function visibilityRanges(visibleOn: readonly Resolution[] | undefined): 
   }
   for (const resolution of visibleOn) {
     const plan = parseResolution(resolution);
-    if (!plan) continue;
-    const row = ranges[plan.unit];
+    // Calendar ids (`1W`, `1M`) have no row in this dialog's s/m/h/d ranges.
+    if (!plan || plan.calendar) continue;
+    const row = ranges[plan.unit as "s" | "m" | "h" | "d"];
     if (!row.on) { row.on = true; row.from = plan.count; row.to = plan.count; continue; }
     row.from = Math.min(row.from, plan.count);
     row.to = Math.max(row.to, plan.count);

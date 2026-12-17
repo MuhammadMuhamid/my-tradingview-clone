@@ -17,6 +17,7 @@ import * as maAlertRepo from "../../repositories/maAlerts";
 import { AlertConflictError } from "../../repositories/maAlerts";
 import { assertSymbol } from "../../data/binanceRest";
 import { INTERVAL_MS, isAlertInterval, isInterval, type Interval } from "../../types/market";
+import { calendarRefusal } from "../../data/resolution";
 import {
   CONDITION_KINDS, MA_ALERT_MODES, MA_LENGTHS, MA_TYPES, PRICE_DIRECTIONS,
   BULK_ALERT_ACTIONS, isBulkAlertAction, isConditionKind,
@@ -235,7 +236,7 @@ export async function planAlertPatch(
         return reject(400, bad(
           isInterval(tf)
             ? `${tf} is a chart resolution but not an alert resolution — see ALERT_INTERVALS`
-            : "invalid timeframe"));
+            : calendarRefusal(tf, "alerts") ?? "invalid timeframe"));
       }
       patch.timeframe = tf;
     }
@@ -639,7 +640,7 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send(bad(
         isInterval(timeframe)
           ? `${timeframe} is a chart resolution but not an alert resolution`
-          : "timeframe is not a supported interval"));
+          : calendarRefusal(timeframe, "alerts") ?? "timeframe is not a supported interval"));
     }
 
     // No `conditionKind` means a moving-average alert: the shape every client

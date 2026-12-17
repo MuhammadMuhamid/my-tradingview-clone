@@ -2,7 +2,9 @@
 import { AxisTickClearancePrimitive } from "@/lib/axisTickClearance";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { resolutionMs, type Resolution } from "@/lib/resolution";
+import {
+  calendarPeriod, isCalendarResolution, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
+} from "@/lib/resolution";
 import {
   BarCountdownPrimitive, barCloseCountdownMs, countdownText,
 } from "@/lib/barCountdown";
@@ -904,10 +906,17 @@ export function CandleChart({
   hiddenStudies,
   priceScale, onPriceScaleChange, resetSignal, goTo, drawingStyleFocusSignal, onDrawingSettings, paneActive,
   chartSettings,
+  marketClosed = false,
 }: {
   symbol: string;
   interval: Resolution;
   candles: Candle[];
+  /**
+   * CH-03: the instrument's session is closed (the relay's DATA-06
+   * `market_closed`). The bar-close countdown then says `Market closed`
+   * instead of counting down to a bar the market will not trade.
+   */
+  marketClosed?: boolean;
   /**
    * What `candles` actually are, when that can differ from `symbol` and
    * `interval`: a pane keeps the previous window on screen while the next one
@@ -3818,6 +3827,9 @@ export function CandleChart({
     // stream. Opening this legacy Binance-only feed as well can both waste a
     // socket and report/apply Binance data on a different venue's chart.
     if (isCanonicalInstrumentId(symbol)) { setFeedState(IDLE_FEED); return; }
+    // A calendar bar (`1W`, `1M`…) has no kline stream; `useCandleHistory`
+    // refreshes it from the server's calendar fold of the daily bars.
+    if (isCalendarResolution(interval)) { setFeedState(IDLE_FEED); return; }
 
     // One tick handler per pane, attached to a feed that is shared by every
     // pane on this instrument and resolution. The parse, the reconnect ladder
@@ -4507,9 +4519,25 @@ export function CandleChart({
   const countdownIntervalMs = useMemo(() => {
     try { return resolutionMs(heldInterval); } catch { return 0; }
   }, [heldInterval]);
-  const countdownUntilClose = useCallback((closeTime: number): number => (replaying
-    ? closeTime - nowMs : barCloseCountdownMs(closeTime, countdownIntervalMs, nowMs)),
-  [replaying, nowMs, countdownIntervalMs]);
+  const countdownCalendar = useMemo(() => {
+    const plan = parseResolution(heldInterval);
+    return plan?.calendar ? plan : null;
+  }, [heldInterval]);
+  const countdownUntilClose = useCallback((closeTime: number): number => {
+    if (replaying || (countdownCalendar && closeTime > nowMs)) return closeTime - nowMs;
+    // A calendar period's length varies, so a passed close is not rolled by a
+    // fixed step: the period the clock is in now closes where the calendar says.
+    if (countdownCalendar) return calendarPeriod(nowMs, countdownCalendar, UTC_CALENDAR).closeTime - nowMs;
+    return barCloseCountdownMs(closeTime, countdownIntervalMs, nowMs);
+  }, [replaying, nowMs, countdownIntervalMs, countdownCalendar]);
+  /*
+   * CH-03: with the session closed there is no bar to count down to — the
+   * owner saw a countdown running over a closed U.S. stock. The words are the
+   * DATA-06 badge's own ("Market closed"); Replay is history and keeps its count.
+   */
+  const countdownLabel = useCallback((closeTime: number): string =>
+    (marketClosed && !replaying ? "Market closed" : countdownText(countdownUntilClose(closeTime))),
+  [marketClosed, replaying, countdownUntilClose]);
   /*
    * The plate, then E2's tick clearance, attached in ONE effect so their order
    * is stated rather than inherited from where two effects happen to sit.
@@ -4557,7 +4585,7 @@ export function CandleChart({
        * time, so a live tick moves the plate in the frame it is drawn in.
        */
       price: shown ? last.close : null,
-      text: counting ? countdownText(countdownUntilClose(last.closeTime)) : null,
+      text: counting ? countdownLabel(last.closeTime) : null,
       /*
        * A8: the SERIES' colours, from which the primitive picks the last
        * bar's at draw time — up or down for a bar with an open, the line's
@@ -4568,7 +4596,7 @@ export function CandleChart({
       ownsPriceRow: shown && settings.lastValueLabel,
     });
   }, [
-    nowMs, candles, settings.countdownToBarClose, countdownUntilClose,
+    nowMs, candles, settings.countdownToBarClose, countdownLabel,
     settings.lastValueLabel, priceHidden, upColor, downColor,
     // Re-stated after a re-attach: a rebuilt primitive starts empty, and
     // waiting for the next second to fill it is a second with no plate.
@@ -4657,7 +4685,7 @@ export function CandleChart({
       */}
       {settings.countdownToBarClose && candles.length > 0 && !priceHidden && (
         <span data-bar-close-countdown className="sr-only">
-          {countdownText(countdownUntilClose(candles[candles.length - 1]!.closeTime))}
+          {countdownLabel(candles[candles.length - 1]!.closeTime)}
         </span>
       )}
       {barPickX !== null && (

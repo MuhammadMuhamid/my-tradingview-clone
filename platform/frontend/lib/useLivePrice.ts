@@ -27,7 +27,7 @@ import { useEffect, useState } from "react";
 import { marketFeed, type FeedState, type KlineTick } from "./marketFeed";
 import { datasetKey } from "./liveDataset";
 import { isCanonicalInstrumentId } from "./instrument";
-import type { Resolution } from "./resolution";
+import { isCalendarResolution, type Resolution } from "./resolution";
 
 export interface LivePriceState {
   /** Newest live close for this dataset, or null before a valid frame. */
@@ -58,8 +58,11 @@ export function useLivePrice(
     // `useCandleHistory`; passing their full ids to the legacy Binance feed
     // would misroute them to a fabricated Binance kline URL.
     if (!enabled || !symbol || isCanonicalInstrumentId(symbol) || typeof window === "undefined") return;
-    const wanted = datasetKey({ symbol, interval });
-    return marketFeed.subscribe(symbol, interval, {
+    // A calendar chart (`1W`, `1M`…) has no kline stream of its own; its live
+    // PRICE is the daily stream's last trade, which is the same price.
+    const feedInterval = isCalendarResolution(interval) ? "1d" : interval;
+    const wanted = datasetKey({ symbol, interval: feedInterval });
+    return marketFeed.subscribe(symbol, feedInterval, {
       onTick: (tick: KlineTick) => {
         // A frame is only news about the dataset it names.
         if (datasetKey(tick) !== wanted) return;

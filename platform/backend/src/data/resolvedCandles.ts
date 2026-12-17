@@ -20,7 +20,7 @@
 import * as candleRepo from "../repositories/candles";
 import { ensureCandles } from "./binanceRest";
 import {
-  foldBars, sourceBarsNeeded, type FoldableBar, type ResolutionPlan,
+  calendarPeriod, foldBars, sourceBarsNeeded, UTC_CALENDAR, type FoldableBar, type ResolutionPlan,
 } from "./resolution";
 import { isInterval, type Interval } from "../types/market";
 
@@ -73,8 +73,12 @@ export async function readResolvedCandles(
     ? undefined
     : Math.min(sourceBarsNeeded(plan, limit), MAX_SOURCE_ROWS);
 
+  // A calendar bar (`1W`, `1M`…) is built from its WHOLE period of UTC days
+  // (this store holds Binance crypto, a 24/7 UTC market): read from its start.
+  const from = plan.calendar && opts.from !== undefined
+    ? calendarPeriod(opts.from, plan, UTC_CALENDAR).openTime : opts.from;
   const rows = await candleRepo.getCandles(symbol, source, {
-    from: opts.from,
+    from,
     to: opts.to,
     limit: sourceLimit,
   });
@@ -106,7 +110,7 @@ export function resolveWindow(
   if (plan.factor === 1) {
     return rows.map((bar) => ({ ...bar, interval: plan.id }));
   }
-  const folded = foldBars(rows, plan);
+  const folded = foldBars(rows, plan, plan.calendar ? { calendar: UTC_CALENDAR, asOfMs } : {});
   /*
    * The oldest bucket is dropped when the source read began inside it.
    *

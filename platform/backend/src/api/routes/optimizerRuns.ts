@@ -40,6 +40,7 @@ import { buildManifest, datasetAgreement, type InputManifest } from "../../optim
 import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
 import { marketDataReach } from "../../data/marketDataReach";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
+import { calendarRefusal } from "../../data/resolution";
 import type { StrategyParams } from "../../types/strategy";
 import type { BacktestMetrics } from "../../types/backtest";
 import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId } from "../backtestRequest";
@@ -149,7 +150,9 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   const strategy = await strategies.getStrategyByKey(body.strategyKey);
   if (!strategy) return bad("strategy not found", 404);
   if (typeof body.symbol !== "string" || !body.symbol) return bad("Choose a symbol.");
-  if (typeof body.timeframe !== "string" || !isInterval(body.timeframe)) return bad(`invalid timeframe: ${String(body.timeframe)}`);
+  if (typeof body.timeframe !== "string" || !isInterval(body.timeframe)) {
+    return bad(calendarRefusal(body.timeframe, "optimization") ?? `invalid timeframe: ${String(body.timeframe)}`);
+  }
   const timeframe = body.timeframe;
   const startMs = new Date(body.startTime as string).getTime();
   /*
@@ -303,7 +306,9 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
   const script = await pineScripts.getScript(owner, body.pineScriptId);
   if (!script) return bad("script not found", 404);
 
-  if (typeof body.timeframe !== "string" || !isInterval(body.timeframe)) return bad(`invalid timeframe: ${String(body.timeframe)}`);
+  if (typeof body.timeframe !== "string" || !isInterval(body.timeframe)) {
+    return bad(calendarRefusal(body.timeframe, "optimization") ?? `invalid timeframe: ${String(body.timeframe)}`);
+  }
   const timeframe = body.timeframe;
   const startMs = new Date(body.startTime as string).getTime();
   const requestedEndMs = new Date(body.endTime as string).getTime();

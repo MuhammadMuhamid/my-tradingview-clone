@@ -507,6 +507,8 @@ export interface CompactCandles {
   count: number;
   completeness?: { complete: boolean; missingBars: number; truncated: boolean; limitation?: string; note?: string };
   bars: CompactBar[];
+  /** Per-bar close times, sent only for a calendar resolution (`1W`, `1M`…). */
+  closeTimes?: number[];
 }
 
 /**
@@ -518,7 +520,7 @@ export interface CompactCandles {
  */
 export function expandCompact(payload: CompactCandles): Candle[] {
   const { symbol, interval, stepMs } = payload;
-  return payload.bars.map(([openTime, open, high, low, close, volume]) => ({
+  return payload.bars.map(([openTime, open, high, low, close, volume], index) => ({
     symbol,
     interval,
     openTime,
@@ -527,7 +529,8 @@ export function expandCompact(payload: CompactCandles): Candle[] {
     low,
     close,
     volume,
-    closeTime: openTime + stepMs - 1,
+    // A calendar period's length varies; its close comes from the server.
+    closeTime: payload.closeTimes?.[index] ?? openTime + stepMs - 1,
   }));
 }
 
@@ -1859,7 +1862,9 @@ export interface MarketProviderHealth {
    * What the provider declares it can serve. A provider whose access needs
    * credentials declares candles/catalog "supported" only once they are set up.
    */
-  capabilities?: { catalog?: { support?: string }; candles?: { support?: string } };
+  capabilities?: { catalog?: { support?: string };
+    /** `resolutions`: the provider's native intervals (what the chart folds from). */
+    candles?: { support?: string; resolutions?: string[] } };
 }
 
 export const api = {
@@ -1893,6 +1898,9 @@ export const api = {
       `&underlying=${encodeURIComponent(underlying)}&limit=${limit}` +
       (assetClass ? `&assetClass=${assetClass}` : "")
     ),
+  /** Which provider serves a canonical instrument (any market type). */
+  instrumentProvider: (instrument: string, signal?: AbortSignal) => req<{ providerId?: string }>(
+    `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   equityInstrument: (instrument: string, signal?: AbortSignal) => req<EquityInstrumentResponse>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   traditionalInstrument: (instrument: string, signal?: AbortSignal) => req<TraditionalInstrumentResponse>(

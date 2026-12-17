@@ -47,12 +47,44 @@
  *   sub-minute  only ever folded from `1s`, which Binance publishes as a real
  *               kline back to 2017 — never from `1m`.
  *
- * The day is the ceiling. A week, a month and a quarter are not multiples of
- * anything: they are calendar objects whose length varies and whose anchor is a
- * venue policy rather than arithmetic. Folding them here would be guessing, so
- * this module refuses them and says why.
+ * ── Calendar resolutions (owner decision, 2026-12-17) ─────────────────────
+ *
+ * This header used to end "The day is the ceiling": weeks, months and quarters
+ * were refused because their length varies and their anchor is a market
+ * policy rather than arithmetic. The owner's decision of 2026-12-17 supersedes
+ * that: the chart offers weekly, monthly, quarterly and yearly bars, built
+ * from the venue's REAL DAILY BARS by CALENDAR — never as fixed 7×/30×1d
+ * multiples and never from missing days. The contract:
+ *
+ *   ids         `1W` `2W` (ISO weeks, Monday-anchored) and `1M` `2M` `3M`
+ *               `4M` `6M` `12M` (calendar months; 3M is the quarter, 12M the
+ *               year). Uppercase on purpose: `1M` is a month and `1m` is a
+ *               minute, and the parser is case-sensitive so neither can be
+ *               read as the other. Nothing else is a calendar id.
+ *   anchor      a week opens on MONDAY (ISO 8601). A multi-week bar counts
+ *               weeks from Monday 1970-01-05; a multi-month bar from January,
+ *               so 3M is Jan–Mar, Apr–Jun… and 12M is the calendar year.
+ *   calendar    every daily bar is assigned to the date it belongs to in the
+ *               market's own convention (`CalendarConvention`): UTC for
+ *               crypto; America/New_York exchange dates for U.S. equities
+ *               (holidays are simply absent); the 17:00 New York trading day
+ *               OANDA's own `D` bars use for FX and metals. The bar opens at
+ *               the start of its period's first DATE in that convention, from
+ *               the calendar, not from whichever bar happens to be first.
+ *   values      first open, max high, min low, last close; volume is the sum
+ *               of the source volumes that exist (none if the source has none).
+ *               Split adjustment is whatever the daily series carried.
+ *   complete    a period whose end is still ahead of `asOfMs` is INCOMPLETE —
+ *               the forming bar. There is no expected-day count: a holiday
+ *               week is complete with four days in it.
+ *   `ms`        for a calendar plan this is a NOMINAL upper bound (7 days per
+ *               week, 31 per month) used only to size history windows. It is
+ *               never a boundary: periods come from `calendarPeriod`.
+ *
+ * Calendar ids are a CHART family. The backtester, Optimize, the Screener and
+ * Alerts run on fixed stored intervals (`types.INTERVAL_MS`) and refuse them
+ * in words rather than mapping a week onto seven days.
  */
-
 /** A chart resolution: a native interval id, or a truthful multiple of one. */
 export type Resolution = string;
 
@@ -67,8 +99,9 @@ export const DAY_MS = 86_400_000;
  * Every one of these was verified against the configured official market-data
  * host rather than taken from documentation — see
  * `evidence/P1A_CHART_SHELL_INTERVALS.md`. Binance also publishes `3d`, `1w`
- * and `1M`; they are deliberately absent, because they are the calendar objects
- * the header comment refuses.
+ * and `1M`; they are deliberately absent. A calendar bar is folded here from
+ * `1d` by the market's own calendar (see the header), never taken from one
+ * venue's weekly kline, whose anchor is that venue's policy.
  */
 export const NATIVE_RESOLUTIONS: readonly string[] = [
   "1s", "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d",
@@ -103,11 +136,32 @@ export interface ResolutionPlan {
   factor: number;
   /** True when the venue publishes this resolution directly. */
   native: boolean;
-  /** The unit the canonical id is written in. */
-  unit: "s" | "m" | "h" | "d";
+  /** The unit the canonical id is written in. `W` week, `M` month. */
+  unit: "s" | "m" | "h" | "d" | CalendarUnit;
   /** How many of that unit. */
   count: number;
+  /**
+   * Set on a calendar resolution (`1W`, `1M`, `3M`, `12M`…). Its bars are
+   * calendar periods of `1d` bars (`calendarPeriod`, `foldBars`), and `ms` /
+   * `factor` are nominal upper bounds for sizing windows, never boundaries.
+   */
+  calendar?: true;
 }
+
+/** A calendar unit: `W` an ISO (Monday) week, `M` a calendar month. */
+export type CalendarUnit = "W" | "M";
+
+/**
+ * The calendar ids this chart offers, by unit. Months divide the year so every
+ * multi-month bar starts in January's cycle (3M = quarters, 12M = the year).
+ */
+export const CALENDAR_COUNTS: Readonly<Record<CalendarUnit, readonly number[]>> = {
+  W: [1, 2],
+  M: [1, 2, 3, 4, 6, 12],
+};
+
+/** Nominal (upper-bound) days per calendar unit — window sizing only. */
+const CALENDAR_NOMINAL_DAYS: Readonly<Record<CalendarUnit, number>> = { W: 7, M: 31 };
 
 /**
  * The largest count each unit accepts.
@@ -188,6 +242,18 @@ export function parseResolution(raw: unknown): ResolutionPlan | null {
    * resolution never changes identity without being told. So the ambiguity is
    * refused outright rather than resolved by guessing which one was meant.
    */
+  const calendar = /^([0-9]{1,2})([WM])$/.exec(text);
+  if (calendar) {
+    const count = Number(calendar[1]);
+    const unit = calendar[2] as CalendarUnit;
+    // One spelling per period: `01M` and `13M` are refused, not normalised.
+    if (!CALENDAR_COUNTS[unit].includes(count) || `${count}${unit}` !== text) return null;
+    const factor = count * CALENDAR_NOMINAL_DAYS[unit];
+    return {
+      id: text, ms: factor * DAY_MS, source: "1d", factor, native: false,
+      unit, count, calendar: true,
+    };
+  }
   const match = /^([0-9]{1,6})([smhd])$/.exec(text);
   if (!match) return null;
   const count = Number(match[1]);
@@ -230,8 +296,31 @@ export function isNativeResolution(raw: unknown): boolean {
   return plan !== null && plan.native;
 }
 
+/** True for a calendar resolution (`1W`, `1M`, `3M`, `12M`…). */
+export function isCalendarResolution(raw: unknown): boolean {
+  return parseResolution(raw)?.calendar === true;
+}
+
+/**
+ * Why a consumer that runs on fixed stored intervals (backtests, Optimize,
+ * alerts, deployments) refuses a calendar id — in words, never by mapping a
+ * week onto seven days. Null when `raw` is not a calendar id.
+ */
+export function calendarRefusal(raw: unknown, consumer: string): string | null {
+  const plan = parseResolution(raw);
+  if (!plan?.calendar) return null;
+  const subject = consumer.charAt(0).toUpperCase() + consumer.slice(1);
+  return `${subject} cannot run on ${plan.id} (${describeResolution(plan.id)}) bars: calendar bars are a ` +
+    "chart timeframe built from daily bars, and only fixed timeframes up to 1D can be used here — " +
+    "pick 1D or shorter";
+}
+
 /**
  * One bar's duration, for a resolution already known to be valid.
+ *
+ * For a calendar resolution this is the NOMINAL upper bound (see the header):
+ * right for sizing a window or a step, wrong for placing a boundary — use
+ * `resolutionPeriodOpen` / `calendarPeriod` for that.
  *
  * Throws on an unknown id rather than returning a plausible number: every
  * arithmetic caller — the history window, the freshness check, the replay
@@ -249,11 +338,23 @@ export function bucketOpenTime(ms: number, stepMs: number): number {
   return Math.floor(ms / stepMs) * stepMs;
 }
 
+/**
+ * The open time of the bar containing `ms`: the epoch-UTC grid for a fixed
+ * resolution, the calendar period (in `calendar`, UTC by default) otherwise.
+ */
+export function resolutionPeriodOpen(
+  ms: number, plan: ResolutionPlan, calendar: CalendarConvention = UTC_CALENDAR
+): number {
+  return plan.calendar ? calendarPeriod(ms, plan, calendar).openTime : bucketOpenTime(ms, plan.ms);
+}
+
 /** How a resolution is said out loud — for a menu row or an aria-label. */
 export function describeResolution(raw: Resolution): string {
   const plan = parseResolution(raw);
   if (plan === null) return String(raw);
-  const noun = { s: "second", m: "minute", h: "hour", d: "day" }[plan.unit];
+  if (plan.unit === "M" && plan.count === 3) return "3 months (quarter)";
+  if (plan.unit === "M" && plan.count === 12) return "12 months (year)";
+  const noun = { s: "second", m: "minute", h: "hour", d: "day", W: "week", M: "month" }[plan.unit];
   return `${plan.count} ${noun}${plan.count === 1 ? "" : "s"}`;
 }
 
@@ -268,6 +369,17 @@ export function explainResolution(raw: Resolution): string {
   const plan = parseResolution(raw);
   if (plan === null) return `${String(raw)} is not a resolution this venue can serve`;
   if (plan.native) return `${plan.id} bars come from the venue directly`;
+  if (plan.unit === "W") {
+    const period = plan.count === 1 ? "calendar weeks" : `${plan.count}-week periods`;
+    return `${plan.id} bars are ${period} (weeks start Monday, in the market's own time zone) ` +
+      "built from the venue's daily bars; the current one is still forming";
+  }
+  if (plan.unit === "M") {
+    const period = plan.count === 12 ? "calendar years" : plan.count === 3 ? "calendar quarters"
+      : plan.count === 1 ? "calendar months" : `${plan.count}-month periods`;
+    return `${plan.id} bars are ${period} built from the venue's daily bars, in the market's ` +
+      "own time zone; the current one is still forming";
+  }
   return `${plan.id} bars are ${plan.factor} whole ${plan.source} bars, aggregated`;
 }
 
@@ -321,8 +433,15 @@ export interface FoldableBar {
  * the repository orders them and the live gate refuses out-of-order frames.
  */
 export function foldBars<T extends FoldableBar>(
-  source: readonly T[], plan: ResolutionPlan
+  source: readonly T[], plan: ResolutionPlan,
+  options: { calendar?: CalendarConvention; asOfMs?: number } = {}
 ): FoldableBar[] {
+  if (plan.calendar) {
+    // No default convention: folding a New York market's days on the UTC
+    // calendar would move every Monday into the previous week's bar.
+    if (!options.calendar) throw new Error(`${plan.id} needs the market's calendar convention`);
+    return foldCalendarBars(source, plan, options.calendar, options.asOfMs ?? Date.now());
+  }
   if (plan.factor === 1) return source.map((bar) => ({
     ...bar, interval: plan.id, complete: true,
     sourceBarCount: 1, expectedSourceBarCount: 1,
@@ -393,4 +512,135 @@ export function foldBars<T extends FoldableBar>(
  */
 export function sourceBarsNeeded(plan: ResolutionPlan, bars: number): number {
   return plan.factor === 1 ? bars : bars * plan.factor + plan.factor;
+}
+
+/* ── Calendar periods (owner decision 2026-12-17; see the header) ──────────── */
+
+/**
+ * Which calendar date a market's daily bar belongs to.
+ *
+ * `timeZone` is the IANA zone whose dates are the market's trading dates, and
+ * `dayStartMinutes` is when that market's trading day starts relative to local
+ * midnight: 0 for a calendar day, -420 for OANDA's `D` bars, which open at
+ * 17:00 New York on the evening BEFORE the date they trade.
+ */
+export interface CalendarConvention {
+  timeZone: string;
+  dayStartMinutes: number;
+}
+
+/** Crypto, and any 24/7 market: the UTC calendar day. */
+export const UTC_CALENDAR: CalendarConvention = { timeZone: "UTC", dayStartMinutes: 0 };
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** Local wall-clock minus UTC at the instant `utcMs`, in milliseconds. */
+function zoneOffsetMs(utcMs: number, timeZone: string): number {
+  if (timeZone === "UTC") return 0;
+  let format = zoneFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", second: "numeric",
+    });
+    zoneFormats.set(timeZone, format);
+  }
+  const parts: Record<string, number> = {};
+  for (const part of format.formatToParts(new Date(utcMs))) {
+    if (part.type !== "literal") parts[part.type] = Number(part.value);
+  }
+  const wall = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour! % 24,
+    parts.minute!, parts.second!);
+  return wall - Math.floor(utcMs / 1000) * 1000;
+}
+
+/** The UTC instant at which the wall clock in `timeZone` reads `wallMs`. */
+function wallToUtc(wallMs: number, timeZone: string): number {
+  const guess = wallMs - zoneOffsetMs(wallMs, timeZone);
+  return wallMs - zoneOffsetMs(guess, timeZone);
+}
+
+/** The market date (days since 1970-01-01) a bar opening at `utcMs` trades on. */
+function marketDay(utcMs: number, calendar: CalendarConvention): number {
+  const shifted = utcMs - calendar.dayStartMinutes * MINUTE_MS;
+  return Math.floor((shifted + zoneOffsetMs(shifted, calendar.timeZone)) / DAY_MS);
+}
+
+/** When the market's trading day `day` (days since 1970-01-01) starts, in UTC. */
+function marketDayStart(day: number, calendar: CalendarConvention): number {
+  return wallToUtc(day * DAY_MS + calendar.dayStartMinutes * MINUTE_MS, calendar.timeZone);
+}
+
+/** 1970-01-05, the first Monday of the epoch, as a day number. */
+const FIRST_MONDAY_DAY = 4;
+
+/** The first day of the period containing `day`, and of the next one. */
+function periodDays(day: number, unit: CalendarUnit, count: number): { start: number; next: number } {
+  if (unit === "W") {
+    const week = Math.floor((day - FIRST_MONDAY_DAY) / 7);
+    const bucket = Math.floor(week / count) * count;
+    return { start: FIRST_MONDAY_DAY + bucket * 7, next: FIRST_MONDAY_DAY + (bucket + count) * 7 };
+  }
+  const date = new Date(day * DAY_MS);
+  const month = date.getUTCFullYear() * 12 + date.getUTCMonth();
+  const bucket = Math.floor(month / count) * count;
+  const first = (index: number) => Date.UTC(Math.floor(index / 12), index % 12, 1) / DAY_MS;
+  return { start: first(bucket), next: first(bucket + count) };
+}
+
+/**
+ * The calendar period containing `ms`, in the market's convention: it opens at
+ * the start of its first date and closes 1 ms before the next period opens.
+ */
+export function calendarPeriod(
+  ms: number, plan: ResolutionPlan, calendar: CalendarConvention
+): { openTime: number; closeTime: number } {
+  if (!plan.calendar) throw new Error(`${plan.id} is not a calendar resolution`);
+  const { start, next } = periodDays(marketDay(ms, calendar), plan.unit as CalendarUnit, plan.count);
+  return { openTime: marketDayStart(start, calendar), closeTime: marketDayStart(next, calendar) - 1 };
+}
+
+/**
+ * Daily bars in, calendar bars out — see the header for the whole contract.
+ *
+ * Each daily bar goes to the period of the DATE it trades on. Nothing is
+ * filled in: a holiday is a day with no bar, and a period with no daily bar
+ * at all has no bar. `complete` is false while the period is still running at
+ * `asOfMs`.
+ */
+function foldCalendarBars<T extends FoldableBar>(
+  source: readonly T[], plan: ResolutionPlan, calendar: CalendarConvention, asOfMs: number
+): FoldableBar[] {
+  const out: FoldableBar[] = [];
+  let current: FoldableBar | null = null;
+  let previousOpen: number | null = null;
+  for (const bar of source) {
+    if (previousOpen !== null && bar.openTime <= previousOpen) {
+      throw new Error(`duplicate or out-of-order ${plan.source} source bar at ${bar.openTime}`);
+    }
+    previousOpen = bar.openTime;
+    const period = calendarPeriod(bar.openTime, plan, calendar);
+    if (current === null || current.openTime !== period.openTime) {
+      current = {
+        symbol: bar.symbol, interval: plan.id, openTime: period.openTime,
+        open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume,
+        closeTime: period.closeTime, complete: asOfMs > period.closeTime, sourceBarCount: 1,
+      };
+      if (bar.quoteVolume !== undefined) current.quoteVolume = bar.quoteVolume;
+      if (bar.tradeCount !== undefined) current.tradeCount = bar.tradeCount;
+      out.push(current);
+      continue;
+    }
+    if (bar.high > current.high) current.high = bar.high;
+    if (bar.low < current.low) current.low = bar.low;
+    current.close = bar.close;
+    // Only volumes that exist are summed; a source without volume stays without.
+    if (Number.isFinite(bar.volume)) {
+      current.volume = Number.isFinite(current.volume) ? current.volume + bar.volume : bar.volume;
+    }
+    if (bar.quoteVolume !== undefined) current.quoteVolume = (current.quoteVolume ?? 0) + bar.quoteVolume;
+    if (bar.tradeCount !== undefined) current.tradeCount = (current.tradeCount ?? 0) + bar.tradeCount;
+    current.sourceBarCount = (current.sourceBarCount ?? 0) + 1;
+  }
+  return out;
 }

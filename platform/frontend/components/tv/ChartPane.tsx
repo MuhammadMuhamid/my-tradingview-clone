@@ -1393,6 +1393,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 ohlcVisible={pane.chartSettings?.showStatusLine !== false && pane.chartSettings?.statusOhlc !== false}
                 loading={density === "large" && history.loading}
                 bars={visibleCandles.length}
+                historyFrom={visibleCandles[0]?.openTime ?? null}
                 compare={compare}
                 dense={!showIdentityDetail}
                 /* R6 SL-2: the Status-line tab's `Title` dropdown. */
@@ -1417,6 +1418,8 @@ function ChartPaneImpl(props: ChartPaneProps) {
             }
             candles={visibleCandles}
             dataset={history.dataset}
+            /* CH-03: the relay's DATA-06 session state stops the bar countdown. */
+            marketClosed={history.liveStatus?.state === "market_closed"}
             chartType={pane.chartType}
             trades={indicators.trades ?? (replayActive ? NO_TRADES : props.strategyTrades)}
             marketTrades={tradesThroughHorizon(marketTrades.trades, replay?.horizonCloseTime ?? null)}

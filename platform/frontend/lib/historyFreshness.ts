@@ -41,16 +41,31 @@
  * what makes the exact-boundary case quiet rather than noisy.
  */
 import type { Candle } from "./types";
-import { resolutionMs, type Resolution } from "./resolution";
+import {
+  calendarPeriod, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
+} from "./resolution";
 
-/** The open time of the slot that is forming at `now`. */
+/**
+ * The open time of the slot that is forming at `now`.
+ *
+ * A calendar resolution (`1W`, `1M`…) is a calendar period, not a grid slot;
+ * measured on UTC days, which lie within hours of every market's own period
+ * open (New York dates, OANDA's 17:00 New York day), so the whole-period
+ * count `barsBehind` takes is unaffected.
+ */
 export function formingOpenTime(now: number, interval: Resolution): number {
+  const plan = parseResolution(interval);
+  if (plan?.calendar) return calendarPeriod(now, plan, UTC_CALENDAR).openTime;
   const step = resolutionMs(interval);
   return Math.floor(now / step) * step;
 }
 
 /** The open time of the newest slot that has fully closed at `now`. */
 export function lastClosedOpenTime(now: number, interval: Resolution): number {
+  const plan = parseResolution(interval);
+  if (plan?.calendar) {
+    return calendarPeriod(formingOpenTime(now, interval) - 1, plan, UTC_CALENDAR).openTime;
+  }
   return formingOpenTime(now, interval) - resolutionMs(interval);
 }
 

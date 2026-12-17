@@ -561,6 +561,15 @@ recorded below in §7c once finalised, and are not to be "tidied" back.
 - Interval chips print day-and-longer resolutions uppercase (`1D`) and
   sub-day lowercase (`4h`); the chip carries the canonical id in
   `data-resolution`. The favourites strip never clips at ≥ `sm`.
+- **Calendar timeframes** (owner decision 2026-12-17, OWNER17 CH-02): the
+  interval menu has `Weeks` (`1W`, `2W`) and `Months` (`1M`, `3M` quarter,
+  `6M`, `12M` year) groups, built from the market's daily bars by its own
+  calendar; weeks start Monday, said in the menu's help line and in each
+  row's tooltip. Chips print `W`, `2W`, `M`, `3M`, `12M`.
+- **The menu offers only what the instrument's provider serves** (CH-03):
+  rows come from `provider.candles.resolutions`; seconds appear only where a
+  native `1s` exists (never folded from minutes). The chart's current
+  interval always keeps its `Current` row.
 - Toolbar glyphs: 22px optical size, stroke 1.6, round caps
   (`TOOL_ICON_SIZE`, `TOOL_ICON_STROKE`), our own silhouettes.
 - The account entry is a 52×38 cell with a 28px avatar (initial) and a
@@ -615,7 +624,9 @@ recorded below in §7c once finalised, and are not to be "tidied" back.
   template…`, 32px rows with marks, 219 wide; the saved and default templates
   are in the `Open template…` dialog.
 - **The last-price countdown** (F-07) is `mm:ss` under an hour (`49:20`) and
-  `hh:mm:ss` from an hour; the day form is unverified and stays `hh:mm:ss`.
+  `hh:mm:ss` from an hour; the day form is unverified and stays `hh:mm:ss`. With the
+  instrument's session closed (the relay's DATA-06 `market_closed`) it reads
+  `Market closed` instead of counting (CH-03).
 - **The chart menu offers `Remove N drawings`** beside `Remove N indicators`
   (F-08), with no confirmation; the drawing history makes it one Undo step.
 - **Compare** (F-09): the toolbar ＋ always opens the Compare dialog; the mode

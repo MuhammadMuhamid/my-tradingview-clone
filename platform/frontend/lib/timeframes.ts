@@ -34,7 +34,9 @@
  * `localStorage`; it does not decide what a valid list is. That is what lets
  * `tests/timeframes.test.ts` assert the rules without a browser.
  */
-import { parseResolution, type Resolution } from "./resolution";
+import {
+  CALENDAR_COUNTS, calendarRefusal, NATIVE_RESOLUTION_MS, parseResolution, type Resolution,
+} from "./resolution";
 import { ALERT_INTERVAL_VALUES, type Interval } from "./types";
 
 export interface ResolutionGroup {
@@ -60,19 +62,13 @@ export interface ResolutionGroup {
  * and the backend's own copy of that module agrees: `45s` (45 × 1s, the one
  * entry of TradingView's Seconds run this list was missing) and `2m` (2 × 1m).
  *
- * NOT ADDED — `1W`, `1M`, `3M`, `6M`, `12M`. The review asks for them and the
- * market layer cannot serve them, which is a data fact rather than a menu
- * decision: `lib/resolution` caps a resolution at one day (`MAX_RESOLUTION_MS
- * = DAY_MS`, `MAX_COUNT.d = 1`), its parser accepts only `[smhd]`, and the
- * file exists BYTE FOR BYTE as `backend/src/data/resolution.ts` with a test
- * that fails the build if the two copies diverge. A week is 7 exact days and
- * could in principle be folded; a month, a quarter and a year cannot — their
- * length varies and their anchor is a venue policy, not arithmetic — so the
- * module refuses all of them rather than serve three real resolutions and
- * three invented ones under one heading. Offering the rows without the bars
- * behind them is the one thing a parity campaign must not copy. Recorded in
- * the round-4 report for the owner: lifting the ceiling is a market-layer
- * change on both sides of the wire, not a toolbar change.
+ * ADDED by owner decision 2026-12-17 — `1W`, `2W`, `1M`, `3M`, `6M`, `12M`.
+ * This note used to say they could not be offered because `lib/resolution`
+ * stopped at one day. The owner superseded that: they are now calendar
+ * resolutions on both sides of the wire, built from the market's real daily
+ * bars by its own calendar (weeks start Monday), never 7×/30×1d multiples —
+ * see the header of `lib/resolution`. `2M` and `4M` are valid but reached
+ * through a custom entry, as TradingView's list does not carry them.
  *
  * KEPT against the review's default — `6h`, `8h`, `12h`. TradingView's Hours
  * run is 1/2/3/4 and the review's default was to delete the other three. They
@@ -88,6 +84,8 @@ export const RESOLUTION_CATALOGUE: readonly ResolutionGroup[] = [
   { label: "Minutes", items: ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m"] },
   { label: "Hours", items: ["1h", "2h", "3h", "4h", "6h", "8h", "12h"] },
   { label: "Days", items: ["1d"] },
+  { label: "Weeks", items: ["1W", "2W"] },
+  { label: "Months", items: ["1M", "3M", "6M", "12M"] },
 ];
 
 /** Every catalogued resolution, flat, in catalogue order. */
@@ -207,13 +205,15 @@ export function removeCustom(
   return custom.filter((r) => r !== resolution);
 }
 
-/** The unit a custom entry may be written in. */
-export type CustomUnit = "s" | "m" | "h";
+/** The unit a custom entry may be written in. `W`/`M` are calendar units. */
+export type CustomUnit = "s" | "m" | "h" | "W" | "M";
 
 export const CUSTOM_UNITS: readonly { value: CustomUnit; label: string }[] = [
   { value: "s", label: "seconds" },
   { value: "m", label: "minutes" },
   { value: "h", label: "hours" },
+  { value: "W", label: "weeks" },
+  { value: "M", label: "months" },
 ];
 
 /**
@@ -232,6 +232,13 @@ export function parseCustomEntry(
   if (!/^[0-9]{1,6}$/.test(text)) return { error: "Enter a whole number" };
   const n = Number(text);
   if (n <= 0) return { error: "Enter a number greater than zero" };
+  if (unit === "W" || unit === "M") {
+    const calendar = parseResolution(`${n}${unit}`);
+    if (calendar !== null) return { resolution: calendar.id };
+    return { error: unit === "W"
+      ? `Weeks: ${CALENDAR_COUNTS.W.join(" or ")} (weeks start Monday)`
+      : `Months: ${CALENDAR_COUNTS.M.join(", ")} (3 is a quarter, 12 a year)` };
+  }
   const plan = parseResolution(`${n}${unit}`);
   if (plan !== null) return { resolution: plan.id };
   const canonical = parseResolution(
@@ -244,7 +251,7 @@ export function parseCustomEntry(
           : `${n}${unit}`
   );
   if (canonical !== null) return { error: `That is ${canonical.id} — use that instead` };
-  return { error: "Too long: a day is the longest resolution this chart folds" };
+  return { error: "Too long for a fixed interval: past one day, use weeks or months" };
 }
 
 export interface TimeframeStrip {
@@ -282,11 +289,10 @@ export function timeframeStrip(
  * TradingView writes a day and everything longer as `D`, `W`, `M`, and
  * everything shorter as `30s`, `1m`, `4h`. It is not decoration: `1M` and `1m`
  * are a month and a minute, and the only thing separating them on a five-pixel
- * chip is the case of one letter. `w` and `M` are listed although this chart
- * refuses calendar resolutions (see `lib/resolution`'s header) so that the day
- * ceiling is the only thing that has to move if it ever lifts.
+ * chip is the case of one letter. `W` and `M` are the calendar units (owner
+ * decision 2026-12-17, `lib/resolution`).
  */
-const UPPERCASE_UNITS: ReadonlySet<string> = new Set(["d", "w", "M"]);
+const UPPERCASE_UNITS: ReadonlySet<string> = new Set(["d", "W", "M"]);
 
 /**
  * How a resolution is written on a toolbar chip or a pane legend.
@@ -352,6 +358,8 @@ export function nativeOnlyNotice(
 ): string | null {
   const plan = parseResolution(resolution);
   if (plan === null) return `${resolution} is not a resolution this chart can show`;
+  // Never mapped onto 7 x 1d or 30 x 1d: said, and left to the person.
+  if (plan.calendar) return calendarRefusal(plan.id, subsystem);
   if (!plan.native) {
     return `${plan.id} is folded from ${plan.factor} ${plan.source} bars, and ` +
       `${subsystem} runs on stored bars — pick ${plan.source} or another stored ` +
@@ -376,4 +384,60 @@ export function storedFallbackFor(resolution: Resolution): Interval | null {
   if (plan === null) return null;
   const source = plan.native ? plan.id : plan.source;
   return alertIntervalFor(source) ?? storedIntervalFor(source);
+}
+
+/*
+ * ── CH-03: only what the instrument's provider can actually serve ─────────
+ *
+ * The menu offered `1s`–`45s` on a U.S. stock (Alpaca IEX publishes nothing
+ * finer than one minute), and picking one produced an error rather than a
+ * chart. What a market can serve is the provider's own declared native
+ * resolutions (`provider.candles.resolutions`, the list the backend's
+ * `providerResolutionPlan` folds from); this decides the menu from the same
+ * list with the same arithmetic. Seconds therefore appear only where a native
+ * `1s` exists — never folded from minutes.
+ */
+
+/** What an instrument's provider can serve. `sources: null` = not known yet. */
+export interface ResolutionCapability {
+  /** The provider's native intervals, or null while they are being read. */
+  sources: readonly string[] | null;
+  /** True when the market has a daily-bar calendar for `1W`/`1M`… bars. */
+  calendar: boolean;
+}
+
+/** Everything, as for a Binance pair the store holds at every native interval. */
+export const ALL_RESOLUTIONS_CAPABILITY: ResolutionCapability = {
+  sources: Object.keys(NATIVE_RESOLUTION_MS), calendar: true,
+};
+
+/**
+ * Whether the provider can serve `resolution` exactly.
+ *
+ * Not known yet: everything except seconds (no provider but Binance's own
+ * store publishes `1s`, so they wait for the answer rather than flash).
+ */
+export function resolutionOffered(resolution: Resolution, capability: ResolutionCapability): boolean {
+  const plan = parseResolution(resolution);
+  if (plan === null) return false;
+  if (plan.calendar) {
+    return capability.calendar && (capability.sources === null || capability.sources.includes("1d"));
+  }
+  if (capability.sources === null) return plan.unit !== "s";
+  return capability.sources.some((source) => {
+    const step = NATIVE_RESOLUTION_MS[source];
+    return step !== undefined && step <= plan.ms && plan.ms % step === 0;
+  });
+}
+
+/** Why a resolution is not offered here, in words a person can act on. */
+export function unofferedReason(resolution: Resolution, capability: ResolutionCapability): string {
+  const plan = parseResolution(resolution);
+  if (plan === null) return `${resolution} is not a resolution this chart can show`;
+  if (plan.calendar && !capability.calendar) {
+    return "Weekly and monthly bars are not available for this market: its daily-bar calendar is not defined";
+  }
+  if (plan.calendar) return "This market's provider publishes no daily bars to build weeks or months from";
+  if (plan.unit === "s") return "This market's provider publishes no 1-second bars, so seconds are not offered";
+  return `This market's provider cannot serve ${plan.id} bars exactly`;
 }

@@ -37,11 +37,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import {
-  CUSTOM_KEY, CUSTOM_UNITS, DEFAULT_FAVOURITES, FAVOURITES_KEY, MAX_CUSTOM,
-  CATALOGUE_RESOLUTIONS, MAX_FAVOURITES, MAX_RECENTS, RECENTS_KEY, RESOLUTION_CATALOGUE,
+  ALL_RESOLUTIONS_CAPABILITY, CUSTOM_KEY, CUSTOM_UNITS, DEFAULT_FAVOURITES, FAVOURITES_KEY, MAX_CUSTOM,
+  MAX_FAVOURITES, MAX_RECENTS, RECENTS_KEY, RESOLUTION_CATALOGUE,
   addCustom, chipLabel, isFavourite, parseCustomEntry, parseStoredResolutions,
-  recordRecent, removeCustom, timeframeStrip, toggleFavourite, type CustomUnit,
+  recordRecent, removeCustom, resolutionOffered, timeframeStrip, toggleFavourite, unofferedReason,
+  type CustomUnit, type ResolutionCapability,
 } from "@/lib/timeframes";
+import { api } from "@/lib/api";
+import {
+  canonicalDisplayParts, isCanonicalInstrumentId, isSessionMarketId, isTraditionalInstrumentId,
+} from "@/lib/instrument";
 import { describeResolution, explainResolution, type Resolution } from "@/lib/resolution";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { MENU_STAR_BOX, MenuStarGlyph } from "@/components/tv/ContextMenu";
@@ -134,6 +139,72 @@ export function useResolutionPreferences(): ResolutionPreferences {
     favourites, recents, custom,
     toggleFavourite: toggle, addCustom: add, removeCustom: remove, noteUsed,
   };
+}
+
+/*
+ * ── CH-03: what this instrument's provider can serve ───────────────────────
+ *
+ * Read from the provider registry the backend already publishes
+ * (`/api/market/v1/providers` → `capabilities.candles.resolutions`) and the
+ * instrument's own provider (`/api/market/v1/instrument/:id` → `providerId`):
+ * the same list `providerResolutionPlan` folds from on the server. Both are
+ * cached for the tab; a failed read leaves the capability unknown, which still
+ * hides seconds (see `resolutionOffered`).
+ */
+let providerResolutions: Promise<Map<string, readonly string[]>> | null = null;
+const instrumentProviders = new Map<string, Promise<string | null>>();
+
+/** Forget the cached reads — for tests that mount a different registry. */
+export function resetResolutionCapabilityCache(): void {
+  providerResolutions = null;
+  instrumentProviders.clear();
+}
+
+function readProviderResolutions(): Promise<Map<string, readonly string[]>> {
+  providerResolutions ??= api.marketProviders().then((body) => new Map(body.providers.map(
+    (provider) => [provider.id, provider.capabilities?.candles?.resolutions ?? []] as const)));
+  providerResolutions.catch(() => { providerResolutions = null; });
+  return providerResolutions;
+}
+
+function readInstrumentProvider(instrument: string): Promise<string | null> {
+  let found = instrumentProviders.get(instrument);
+  if (!found) {
+    found = api.instrumentProvider(instrument).then((body) => body.providerId ?? null);
+    found.catch(() => { instrumentProviders.delete(instrument); });
+    instrumentProviders.set(instrument, found);
+  }
+  return found;
+}
+
+/**
+ * Whether calendar bars can be built for this market: crypto (UTC days), U.S.
+ * stocks/ETFs (exchange dates) and OANDA FX/metals (OANDA's 17:00 New York
+ * day) — the conventions the backend's `calendarConventionFor` declares.
+ */
+function calendarKnown(symbol: string): boolean {
+  return !isTraditionalInstrumentId(symbol) || isSessionMarketId(symbol);
+}
+
+/** The instrument's capability: everything for a Binance pair, read for a canonical id. */
+export function useResolutionCapability(symbol: string | undefined): ResolutionCapability {
+  const canonical = symbol !== undefined && isCanonicalInstrumentId(symbol) && canonicalDisplayParts(symbol) !== null;
+  const [read, setRead] = useState<{ symbol: string; sources: readonly string[] } | null>(null);
+  useEffect(() => {
+    if (!canonical || symbol === undefined) return;
+    let live = true;
+    void Promise.all([readProviderResolutions(), readInstrumentProvider(symbol)])
+      .then(([resolutions, providerId]) => {
+        const sources = providerId ? resolutions.get(providerId) : undefined;
+        if (live && sources) setRead({ symbol, sources });
+      })
+      .catch(() => { /* unknown: seconds stay hidden, the rest is offered */ });
+    return () => { live = false; };
+  }, [canonical, symbol]);
+  return useMemo(() => {
+    if (symbol === undefined || !canonical) return ALL_RESOLUTIONS_CAPABILITY;
+    return { sources: read?.symbol === symbol ? read.sources : null, calendar: calendarKnown(symbol) };
+  }, [symbol, canonical, read]);
 }
 
 interface RowProps {
@@ -247,6 +318,8 @@ export interface ResolutionMenuProps {
   interval: Resolution;
   onPick: (interval: Resolution) => void;
   preferences: ResolutionPreferences;
+  /** What the instrument's provider can serve (CH-03). Everything when absent. */
+  capability?: ResolutionCapability;
 }
 
 /**
@@ -258,7 +331,10 @@ export interface ResolutionMenuProps {
  * whole module was written to remove; building a second one for the legend
  * would have reintroduced it in a day.
  */
-export function ResolutionMenu({ interval, onPick, preferences }: ResolutionMenuProps) {
+export function ResolutionMenu({
+  interval, onPick, preferences, capability = ALL_RESOLUTIONS_CAPABILITY,
+}: ResolutionMenuProps) {
+  const offered = useCallback((r: Resolution) => resolutionOffered(r, capability), [capability]);
   const [customOpen, setCustomOpen] = useState(false);
   const [customCount, setCustomCount] = useState("");
   const [customUnit, setCustomUnit] = useState<CustomUnit>("m");
@@ -267,11 +343,12 @@ export function ResolutionMenu({ interval, onPick, preferences }: ResolutionMenu
   const submitCustom = useCallback(() => {
     const result = parseCustomEntry(customCount, customUnit);
     if ("error" in result) { setCustomError(result.error); return; }
+    if (!offered(result.resolution)) { setCustomError(unofferedReason(result.resolution, capability)); return; }
     setCustomError(null);
     setCustomCount("");
     preferences.addCustom(result.resolution);
     onPick(result.resolution);
-  }, [customCount, customUnit, preferences, onPick]);
+  }, [customCount, customUnit, preferences, onPick, offered, capability]);
 
   /*
    * The current resolution always has a row.
@@ -280,14 +357,25 @@ export function ResolutionMenu({ interval, onPick, preferences }: ResolutionMenu
    * resolution restored from a saved layout, would otherwise be a chart whose
    * timeframe appears nowhere in its own timeframe menu.
    */
+  /*
+   * CH-03: a row the provider cannot serve is not offered — the seconds run on
+   * a U.S. stock, weeks on a market with no daily-bar calendar. The current
+   * resolution keeps its `Current` row whatever it is (below), so a chart is
+   * never on a timeframe its own menu does not name.
+   */
+  const catalogue = useMemo(() => RESOLUTION_CATALOGUE
+    .map((group) => ({ ...group, items: group.items.filter(offered) }))
+    .filter((group) => group.items.length > 0), [offered]);
+  const customOffered = useMemo(() => preferences.custom.filter(offered), [preferences.custom, offered]);
+  const recentsOffered = useMemo(() => preferences.recents.filter(offered), [preferences.recents, offered]);
   const orphanCurrent = useMemo(() => {
     const known = new Set<Resolution>([
-      ...CATALOGUE_RESOLUTIONS,
-      ...preferences.custom,
-      ...preferences.recents,
+      ...catalogue.flatMap((group) => group.items),
+      ...customOffered,
+      ...recentsOffered,
     ]);
     return known.has(interval) ? null : interval;
-  }, [interval, preferences.custom, preferences.recents]);
+  }, [interval, catalogue, customOffered, recentsOffered]);
 
   const row = (resolution: Resolution, onRemove?: (r: Resolution) => void) => (
     <PickerRow
@@ -368,22 +456,22 @@ export function ResolutionMenu({ interval, onPick, preferences }: ResolutionMenu
         </section>
       )}
 
-      {preferences.custom.length > 0 && (
+      {customOffered.length > 0 && (
         <>
           {orphanCurrent !== null && <Separator />}
           <section aria-label="Custom">
             <SectionTitle>Custom</SectionTitle>
-            {preferences.custom.map((r) => row(r, preferences.removeCustom))}
+            {customOffered.map((r) => row(r, preferences.removeCustom))}
           </section>
         </>
       )}
 
-      {preferences.recents.length > 0 && (
+      {recentsOffered.length > 0 && (
         <>
           <Separator />
           <section aria-label="Recent">
             <SectionTitle>Recent</SectionTitle>
-            {preferences.recents.map((r) => row(r))}
+            {recentsOffered.map((r) => row(r))}
           </section>
         </>
       )}
@@ -397,7 +485,7 @@ export function ResolutionMenu({ interval, onPick, preferences }: ResolutionMenu
         heading would be advertising a resolution class that does not exist.
         See `RESOLUTION_CATALOGUE`.
       */}
-      {RESOLUTION_CATALOGUE.map((group, index) => (
+      {catalogue.map((group, index) => (
         <section key={group.label} aria-label={group.label}>
           {/*
             R1c-08: the FIRST catalogue group draws no rule of its own.
@@ -409,12 +497,18 @@ export function ResolutionMenu({ interval, onPick, preferences }: ResolutionMenu
             moving the rule, because `Current`, `Custom` and `Recent` may or
             may not be rendered above this and each already closes itself.
           */}
-          {(index > 0 || orphanCurrent !== null || preferences.custom.length > 0
-            || preferences.recents.length > 0) && <Separator />}
+          {(index > 0 || orphanCurrent !== null || customOffered.length > 0
+            || recentsOffered.length > 0) && <Separator />}
           <SectionTitle>{group.label}</SectionTitle>
           {group.items.map((r) => row(r))}
         </section>
       ))}
+      {catalogue.some((group) => group.label === "Weeks") && (
+        <p data-calendar-help className="px-[14px] pb-1.5 pt-1 text-[11px] leading-snug text-ink-faint">
+          Weeks start Monday. Weekly and monthly bars are built from this market&apos;s daily bars
+          in its own time zone; the latest one is still forming.
+        </p>
+      )}
     </>
   );
 }
@@ -564,6 +658,8 @@ export interface LegendTimeframeProps {
   onInterval: (interval: Resolution) => void;
   preferences: ResolutionPreferences;
   className?: string;
+  /** The pane's instrument, so its menu offers only what its provider serves. */
+  symbol?: string;
 }
 
 /**
@@ -576,6 +672,7 @@ export interface LegendTimeframeProps {
  */
 export function LegendTimeframe(props: LegendTimeframeProps) {
   const [open, setOpen] = useExclusivePopover(`timeframe:${props.scope}`);
+  const capability = useResolutionCapability(props.symbol);
   const boxRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -612,6 +709,7 @@ export function LegendTimeframe(props: LegendTimeframeProps) {
             interval={props.interval}
             onPick={pick}
             preferences={props.preferences}
+            capability={capability}
           />
         </div>
       )}
@@ -623,6 +721,8 @@ export interface TimeframePickerProps {
   interval: Resolution;
   onInterval: (interval: Resolution) => void;
   preferences: ResolutionPreferences;
+  /** The focused chart's instrument (CH-03: only what its provider serves). */
+  symbol?: string;
   /** Class applied to the strip's own wrapper, so the toolbar owns its layout. */
   className?: string;
 }
@@ -733,7 +833,11 @@ function StripChip(props: {
  */
 export function TimeframePicker(props: TimeframePickerProps) {
   const { interval, preferences } = props;
-  const strip = timeframeStrip(interval, preferences.favourites);
+  const capability = useResolutionCapability(props.symbol);
+  // A starred resolution this market's provider cannot serve leaves the strip
+  // while it is on this market (it stays a favourite for the next one).
+  const strip = timeframeStrip(interval,
+    preferences.favourites.filter((r) => resolutionOffered(r, capability)));
   const [open, setOpen] = useExclusivePopover("timeframe");
   const boxRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -809,7 +913,8 @@ export function TimeframePicker(props: TimeframePickerProps) {
           */
           <div ref={menuRef} role="menu" aria-label="All timeframes" tabIndex={-1}
             className={`${MENU_BOX} left-0 top-0 max-h-[100vh]`}>
-            <ResolutionMenu interval={interval} onPick={pick} preferences={preferences} />
+            <ResolutionMenu interval={interval} onPick={pick} preferences={preferences}
+              capability={capability} />
           </div>
         )}
       </div>
