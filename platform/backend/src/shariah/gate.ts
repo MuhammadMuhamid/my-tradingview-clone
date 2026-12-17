@@ -69,6 +69,13 @@ export interface ShariahGateDecision {
   /** Operator-readable refusal. Null when allowed. */
   reason: string | null;
   context: ShariahRequestContext;
+  /**
+   * OWNER17 SH-01C: the quote of the exact non-Binance listing this intent
+   * names when TS_SHARIAH_V1 does not cover it (it names USDT only), whether or
+   * not the listing has a registry identity yet; null otherwise (and always for
+   * Binance). For status displays only — NOT part of the signed context.
+   */
+  uncoveredQuote: string | null;
 }
 
 /** Raised by `assertShariahExposureAllowed`. Carries the signed context for logging. */
@@ -231,8 +238,10 @@ export async function evaluateShariahGate(
   const baseAsset = screenedBaseOfIntent(intent);
   let asset: Awaited<ReturnType<typeof lookup>> = baseAsset ? await lookup(baseAsset, userId) : null;
   let uncoveredQuote: string | null = null;
+  let listingQuoteNotCovered: string | null = null;
   if (!baseAsset) {
     const listing = listingOfIntent(intent);
+    if (listing && !policyCoversQuote(listing.quote)) listingQuoteNotCovered = listing.quote;
     const found = listing ? await lookupListing(listing.instrumentId, userId) : null;
     // The routed venue symbol must be this listing's own; a mismatch is unclassified.
     asset = found && (listing!.venueSymbol === null || compactSymbol(listing!.venueSymbol) === compactSymbol(found.symbol))
@@ -267,6 +276,7 @@ export async function evaluateShariahGate(
           "to their account. Selling or reducing an existing position is still allowed."
         : refusalReason(context, String(intent.symbol).toUpperCase(), uncoveredQuote),
     context,
+    uncoveredQuote: listingQuoteNotCovered,
   };
 }
 

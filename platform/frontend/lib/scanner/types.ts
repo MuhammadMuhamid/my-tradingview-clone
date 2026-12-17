@@ -235,13 +235,14 @@ export interface ScreenerRow {
   /** Absent from older Screener builds and on unresolved rows. */
   freshness?: RowFreshness;
   /**
-   * Effective Shariah status of the row's base asset, joined in by the page
-   * from the Shariah registry — the scanner service knows nothing about it.
-   * Absent (undefined) means "not joined yet"; "UNKNOWN" means the base asset
-   * is not in the Binance Spot USDT registry at all, which is not the same
-   * thing as permitted.
+   * Effective Shariah status of the row's exact listing for the signed-in
+   * account, joined in by the page from the server gate (OWNER17 SH-01C) —
+   * the scanner service knows nothing about it. Absent (undefined) means "not
+   * joined yet"; "UNKNOWN" means this exact listing has no Shariah registry
+   * identity, which is not the same thing as permitted; "NOT COVERED" means
+   * the policy does not yet cover the pair's quote currency.
    */
-  shariah?: "ELIGIBLE" | "EXCLUDED" | "REVIEW" | "UNKNOWN";
+  shariah?: "ELIGIBLE" | "EXCLUDED" | "REVIEW" | "UNKNOWN" | "NOT COVERED";
 }
 
 export interface IndicatorSpec {

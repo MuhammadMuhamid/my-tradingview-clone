@@ -1,4 +1,5 @@
-import { binanceScreenerPair } from "../lib/shariah";
+import { binanceScreenerPair, screenerShariahIdentity, screenerShariahStatus, type ShariahSymbolStatus } from "../lib/shariah";
+import type { ScreenerRow } from "../lib/scanner/types";
 /**
  * The browser side of the Shariah workflow.
  *
@@ -248,4 +249,36 @@ test("Screener status only joins a verified Binance Spot USDT pair", () => {
   assert.equal(binanceScreenerPair("COINBASE:BTCUSDT", spot), null);
   assert.equal(binanceScreenerPair("BTC/USDC", spot), null);
   assert.equal(binanceScreenerPair("BTCUSDT", undefined), null);
+});
+
+test("SH-01C: a Screener row's Shariah identity is its exact listing, and the gate answer maps to one value", () => {
+  const market = (exchange: string, venue: string, symbol: string | null) => ({ exchange, venue, market_type: "spot" as const,
+    contract_type: null, linear: false, spot: true as const, config_symbol: symbol ?? undefined, native_symbol: symbol });
+  const row = (exchange: string, venue: string, symbol: string, state = "ok") =>
+    ({ symbol, state, market: market(exchange, venue, state === "unresolved" ? null : symbol) }) as unknown as ScreenerRow;
+  const snap = (exchange: string, venue: string) => ({ exchange, market: market(exchange, venue, null) });
+  // Binance: the compact USDT pair, exactly as before (an unresolved row keeps it too).
+  assert.equal(screenerShariahIdentity(row("binance", "BINANCE", "SOL/USDT"), snap("binance", "BINANCE")), "SOLUSDT");
+  assert.equal(screenerShariahIdentity(row("binance", "BINANCE", "SOL/USDT", "unresolved"), snap("binance", "BINANCE")), "SOLUSDT");
+  assert.equal(screenerShariahIdentity(row("binance", "BINANCE", "SOL/USDC"), snap("binance", "BINANCE")), null);
+  // Coinbase: the exact canonical listing, never the Binance pair.
+  const cb = snap("coinbaseexchange", "COINBASE");
+  assert.equal(screenerShariahIdentity(row("coinbaseexchange", "COINBASE", "SOL/USDT"), cb),
+    "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot");
+  assert.equal(screenerShariahIdentity(row("coinbaseexchange", "COINBASE", "SOL/USD"), cb),
+    "instrument:v1:COINBASE:spot:SOL:USD:USD:spot");
+  assert.equal(screenerShariahIdentity(row("coinbaseexchange", "COINBASE", "SOL/USDT", "unresolved"), cb), null);
+  // A row from another venue than the snapshot, and Kraken (own codes), are not named.
+  assert.equal(screenerShariahIdentity(row("binance", "BINANCE", "SOL/USDT"), cb), null);
+  assert.equal(screenerShariahIdentity(row("kraken", "KRAKEN", "SOL/USDT"), snap("kraken", "KRAKEN")), null);
+
+  const answer = (assetId: string | null, effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED", uncoveredQuote: string | null = null) =>
+    ({ shariah: { assetId, effectiveStatus }, uncoveredQuote }) as unknown as ShariahSymbolStatus;
+  assert.equal(screenerShariahStatus(undefined), "UNKNOWN");
+  assert.equal(screenerShariahStatus(answer(null, "REVIEW")), "UNKNOWN");
+  assert.equal(screenerShariahStatus(answer("1", "ELIGIBLE")), "ELIGIBLE");
+  assert.equal(screenerShariahStatus(answer("1", "REVIEW")), "REVIEW");
+  assert.equal(screenerShariahStatus(answer("1", "REVIEW", "USD")), "NOT COVERED");
+  assert.equal(screenerShariahStatus(answer(null, "REVIEW", "USD")), "NOT COVERED");
+  assert.equal(screenerShariahStatus(answer("1", "EXCLUDED", "USD")), "EXCLUDED");
 });

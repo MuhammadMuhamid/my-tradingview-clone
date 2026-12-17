@@ -1,3 +1,6 @@
+import type { MarketIdentity, ScreenerRow } from "@/lib/scanner/types";
+import { platformSpotSymbol } from "@/lib/spotScene";
+
 /**
  * Client for the private Shariah review/publication API.
  *
@@ -502,6 +505,12 @@ export interface ShariahSymbolStatus {
   buyAllowed: boolean;
   buyBlockedReason: string | null;
   sellAllowed: true;
+  /**
+   * OWNER17 SH-01C: set to the quote (USD, USDC, …) when this is an exact
+   * non-Binance listing whose quote TS_SHARIAH_V1 does not yet cover, so
+   * buying it is refused under Shariah Mode. Absent on older servers.
+   */
+  uncoveredQuote?: string | null;
 }
 
 // ── Shariah Mode, and whether the executing side agrees ─────────────────────
@@ -939,7 +948,25 @@ export const shariahApi = {
 
   status: (symbol: string) =>
     req<ShariahSymbolStatus>(`/api/shariah/status?symbol=${encodeURIComponent(symbol)}`),
+  /**
+   * OWNER17 SH-01C: the same gate answer for many exact identities at once (a
+   * Screener page), in requests of at most SHARIAH_STATUS_BATCH. Each answer
+   * echoes the identity it was asked for.
+   */
+  statuses: async (symbols: readonly string[]): Promise<ShariahSymbolStatus[]> => {
+    const answers: ShariahSymbolStatus[] = [];
+    for (let i = 0; i < symbols.length; i += SHARIAH_STATUS_BATCH) {
+      const chunk = symbols.slice(i, i + SHARIAH_STATUS_BATCH);
+      const page = await req<{ statuses: ShariahSymbolStatus[] }>(
+        `/api/shariah/status?symbols=${encodeURIComponent(chunk.join(","))}`);
+      answers.push(...page.statuses);
+    }
+    return answers;
+  },
 };
+
+/** The server's per-request limit for `shariahApi.statuses` (MAX_STATUS_SYMBOLS). */
+export const SHARIAH_STATUS_BATCH = 100;
 
 /**
  * Saves a review pack as a file the operator hands to an external reviewer (ChatGPT or a person).
@@ -1013,6 +1040,44 @@ export function binanceScreenerPair(symbol: string, market: { exchange: string; 
   if (market?.exchange.toLowerCase() !== "binance" || !market.spot || market.market_type !== "spot") return null;
   const match = /^(?:BINANCE:)?([A-Z0-9]{1,20})[/-]?USDT$/i.exec(symbol);
   return match ? `${match[1]!.toUpperCase()}USDT` : null;
+}
+
+/**
+ * OWNER17 SH-01C: the exact identity a Screener row's Shariah status is read
+ * by — the one the row's chart link already names. On Binance, the compact
+ * Spot USDT pair (unchanged); on another venue, the exact canonical spot
+ * listing (Coinbase today). A row that cannot be named exactly (Kraken's own
+ * codes, an unresolved or mismatched symbol) has none and reads UNKNOWN —
+ * never another venue's or a similar ticker's decision.
+ */
+export function screenerShariahIdentity(
+  row: ScreenerRow, snapshot: { exchange: string; market: MarketIdentity },
+): string | null {
+  if (snapshot.exchange.toLowerCase() === "binance") {
+    return binanceScreenerPair(row.symbol, snapshot.market)
+      ? binanceScreenerPair(row.symbol, row.market ?? snapshot.market) : null;
+  }
+  if (row.market?.exchange !== snapshot.exchange) return null;
+  const exact = platformSpotSymbol(row);
+  return exact && exact.startsWith("instrument:v1:") ? exact : null;
+}
+
+/** The Screener's Shariah column value. "NOT COVERED": the policy does not cover this pair's quote yet. */
+export type ScreenerShariahStatus = ShariahClassification | "UNKNOWN" | "NOT COVERED";
+
+/**
+ * The gate's answer as one Screener value. An EXCLUDED decision is shown as
+ * such; otherwise a quote the policy does not cover reads NOT COVERED (buying
+ * refused under Shariah Mode whatever was researched); a listing with no
+ * registry identity reads UNKNOWN; anything else is its effective status
+ * (UNSCREENED and STALE already read REVIEW).
+ */
+export function screenerShariahStatus(status: ShariahSymbolStatus | undefined): ScreenerShariahStatus {
+  if (!status) return "UNKNOWN";
+  const { assetId, effectiveStatus } = status.shariah;
+  if (assetId !== null && effectiveStatus === "EXCLUDED") return "EXCLUDED";
+  if (status.uncoveredQuote) return "NOT COVERED";
+  return assetId === null ? "UNKNOWN" : effectiveStatus;
 }
 
 // ── Research workflow (SHARIAH-01): ① choose ② export ③ import ④ approve ──────

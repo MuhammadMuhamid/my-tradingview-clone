@@ -9,6 +9,7 @@ import { StepUpDialog } from "@/components/bot/StepUpDialog";
 import type { DialogResult } from "@/components/bot/commandRunner";
 import { fmtPrice, fmtPriceDelta, fmtQty } from "@/lib/format";
 import { shariahApi, type ShariahSymbolStatus } from "@/lib/shariah";
+import { ShariahBuyNotice } from "@/components/shariah/ShariahBuyNotice";
 import {
   floorToStep, maximumOrder, preSubmitProblem, quickFillAmount, QUICK_FILL_PERCENTS,
   relativePriceHint, sellDust, spreadOf,
@@ -984,23 +985,7 @@ export function ManualTradingPanel({
           <span className="text-ink-muted">Levels you set are saved but not enforced.</span>
         </p>
       )}
-      {shariah && shariah.mode === "enforce" && (
-        <div className={`rounded-md border px-2.5 py-2 text-[11px] leading-4 ${
-          shariah.buyAllowed
-            ? "border-up/30 bg-up/10 text-up"
-            : "border-warn/30 bg-warn/10 text-warn"}`}>
-          <span className="font-semibold">
-            Shariah {shariah.shariah.effectiveStatus}
-          </span>
-          {shariah.buyBlockedReason
-            ? <span className="block text-ink-muted">{shariah.buyBlockedReason}</span>
-            : <span className="block text-ink-muted">
-                New exposure is allowed under {shariah.shariah.policyVersion}.
-              </span>}
-          {/* accent-is-meaning: the blocked BUY recovery action is a link. */}
-          {!shariah.buyAllowed && <a className="mt-1 block text-accent underline" href={`/shariah?view=screening&symbol=${encodeURIComponent(symbol)}`}>{shariah.shariah.effectiveStatus === "EXCLUDED" ? "View decision and evidence" : shariah.shariah.assetId === null ? "Resolve screening identity / open Shariah status" : "Review asset / start fresh research"}</a>}
-        </div>
-      )}
+      <ShariahBuyNotice status={shariah} href={`/shariah?view=screening&symbol=${encodeURIComponent(symbol)}`} />
       <button
         type="button"
         disabled={!valid || pending}
