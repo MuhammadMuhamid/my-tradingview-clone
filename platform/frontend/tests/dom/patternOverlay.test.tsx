@@ -19,7 +19,7 @@ const catalog = [
 function overlay(over: Partial<CandleOverlayState> = {}): CandleOverlayState {
   return {
     enabled: true, setEnabled: () => {}, direction: "both", setDirection: () => {},
-    selectedIds: null, setSelectedIds: () => {},
+    selectedIds: null, setSelectedIds: () => {}, view: "recent", setView: () => {},
     catalog: { detector_id: "trading-scene-candlesticks", detector_version: "2.0.0",
       catalog_observed_at: "2026-09-08", confirmation: "bar_close", causal: true,
       predictive_claim: false, settings: {}, settings_hash: "hash", patterns: catalog },
@@ -31,7 +31,7 @@ const result: PatternAnalysisState = { analysis: null, loading: false, error: nu
 
 test("pattern controls expose scientific caveat, direction, search, and exports", () => {
   render(<PatternOverlayControls overlay={overlay()} result={result} symbol="BTCUSDT" timeframe="1h" />);
-  fireEvent.click(screen.getByText(/Patterns/));
+  fireEvent.click(screen.getByText(/Candle patterns/));
   assert.match(screen.getByText(/Fit describes geometry/).textContent ?? "", /not expected return/);
   assert.ok(screen.getByRole("combobox", { name: "Candlestick pattern direction" }));
   assert.ok(screen.getByRole("searchbox", { name: "Search candlestick patterns" }));
@@ -45,7 +45,7 @@ test("catalog search and exact selection call the shared overlay state", () => {
   render(<PatternOverlayControls overlay={overlay({
     setSelectedIds: (ids) => selections.push(ids), setDirection: (value) => directions.push(value),
   })} result={result} symbol="BTCUSDT" timeframe="1h" />);
-  fireEvent.click(screen.getByText(/Patterns/));
+  fireEvent.click(screen.getByText(/Candle patterns/));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "hammer" } });
   assertAbsent(screen.queryByText("Doji"), "expected nothing to match");
   assert.ok(screen.getByText("Hammer - Bullish"));
@@ -60,8 +60,8 @@ test("rendered controls report the canonical analysis from reviewed real OHLC", 
   render(<PatternOverlayControls overlay={overlay()} result={{
     analysis, loading: false, error: null,
   }} symbol="BTCUSDT" timeframe="15m" />);
-  assert.match(screen.getByText(/Patterns/).textContent ?? "", /2/);
-  fireEvent.click(screen.getByText(/Patterns/));
+  assert.match(screen.getByText(/Candle patterns/).textContent ?? "", /2/);
+  fireEvent.click(screen.getByText(/Candle patterns/));
   assert.equal(screen.getByRole("button", { name: "Export JSON" }).hasAttribute("disabled"), false);
   assert.equal(screen.getByRole("button", { name: "Export CSV" }).hasAttribute("disabled"), false);
   assert.match(screen.getByText(/Confirmed bar-close formations/).textContent ?? "", /not expected return/);

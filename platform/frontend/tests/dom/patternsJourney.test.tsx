@@ -70,7 +70,7 @@ test("Indicators search, right-click, and both dock managers share the pane’s 
   assert.equal(screen.getByRole("menuitemcheckbox", { name: "Candlestick patterns" }).getAttribute("aria-checked"), "true");
   await chooseMenuItem("Chart patterns");
 
-  for (const name of [/^Patterns ·/, /^Chart patterns ·/]) {
+  for (const name of [/^Candle patterns ·/, /^Chart patterns ·/]) {
     const dock = within(screen.getByText(name).closest("details")!);
     fireEvent.click(dock.getByText(name));
     fireEvent.click(dock.getByRole("button", { name: "Manage in Indicators" }));
@@ -129,7 +129,7 @@ test("a candlestick link locates the exact bar inside the real chart range and h
   link("candles", "hammer_bullish", `&at=${at}&through=${through}`);
   const chart = await mountChart();
   await screen.findByText(/^Screener selection: Hammer - Bullish/);
-  assert.ok(screen.getByText(/^Patterns · 1$/));
+  assert.ok(screen.getByText(/^Candle patterns · 1$/));
   const { from, to } = priceView(chart.container);
   assert.ok(from <= at / 1000 && to >= at / 1000, `selected bar ${at / 1000} is outside ${from}…${to}`);
   assert.ok(to < hours[hours.length - 1]![0] / 1000, "Go to moved away from the latest candle");

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api as scannerApi } from "@/lib/scanner/api";
 import type { Candle } from "@/lib/types";
 import { calendarRefusal, type Resolution } from "@/lib/resolution";
+import { isPatternView, type PatternView } from "@/lib/patternPresentation";
 import type {
   ClassicalAnalysis, ClassicalCatalog, ClassicalFormation, ClassicalStatus,
 } from "@/lib/classicalPatterns";
@@ -21,6 +22,9 @@ export interface ClassicalOverlayState {
   setSelectedIds: (next: readonly string[] | null) => void;
   showTargets: boolean;
   setShowTargets: (next: boolean) => void;
+  /** Recent / Active (awaiting resolution) / All — applied to what the detector returned. */
+  view: PatternView;
+  setView: (next: PatternView) => void;
 }
 
 function remembered(): boolean {
@@ -35,9 +39,12 @@ export function useClassicalOverlay(): ClassicalOverlayState {
   const [includeDeveloping, setIncludeDeveloping] = useState(false);
   // Formed/unbroken structures are honestly awaiting resolution and therefore
   // appear in the restrained default view.
-  const [status, setStatus] = useState<"all" | ClassicalStatus | ClassicalFormation>("awaiting");
+  // CH-04: the restrained default is now the ACTIVE view over every status,
+  // which shows the same awaiting set and lets "All" mean all.
+  const [status, setStatus] = useState<"all" | ClassicalStatus | ClassicalFormation>("all");
   const [selectedIds, setSelectedIds] = useState<readonly string[] | null>(null);
-  const [showTargets, setShowTargets] = useState(true);
+  const [showTargets, setShowTargets] = useState(false);
+  const [view, setView] = useState<PatternView>("active");
   useEffect(() => setEnabledState(remembered()), []);
   useEffect(() => {
     if (!enabled || catalog) return;
@@ -47,7 +54,7 @@ export function useClassicalOverlay(): ClassicalOverlayState {
   }, [enabled, catalog]);
   return {
     enabled, catalog, includeDeveloping, setIncludeDeveloping, status, setStatus,
-    selectedIds, setSelectedIds, showTargets, setShowTargets,
+    selectedIds, setSelectedIds, showTargets, setShowTargets, view, setView,
     setEnabled: (next) => {
       setEnabledState(next);
       try {
@@ -64,14 +71,61 @@ interface PaneClassicalSettings {
   status: "all" | ClassicalStatus | ClassicalFormation;
   selectedIds: readonly string[] | null;
   showTargets: boolean;
+  view: PatternView;
 }
 
+/*
+ * CH-04 defaults.
+ *
+ * - The VIEW is Active: patterns whose target and invalidation are both still
+ *   unresolved at the last completed bar (the detector's own `awaiting`). The
+ *   status filter it replaces as the default was `awaiting`, so the default
+ *   picture is the same set — but the detector is now asked for every status,
+ *   so choosing All shows all, rather than all of the awaiting ones.
+ * - Measured TARGETS are off until asked for. Only `enabled` was ever saved
+ *   before this change, so no saved choice is overridden; a saved
+ *   `showTargets` is honoured from now on.
+ */
 const defaultPaneSettings = (): PaneClassicalSettings => ({
-  enabled: false, includeDeveloping: false, status: "awaiting",
-  selectedIds: null, showTargets: true,
+  enabled: false, includeDeveloping: false, status: "all",
+  selectedIds: null, showTargets: false, view: "active",
 });
 
 const paneKey = (paneId: string): string => `${CLASSICAL_OVERLAY_KEY}:${paneId}`;
+const settingsKey = (paneId: string): string => `${paneKey(paneId)}:settings`;
+
+type SavedClassicalChoices = Omit<PaneClassicalSettings, "enabled">;
+const STATUSES = new Set(["all", "formed", "emerging", "awaiting", "reached", "failed", "indefinable"]);
+
+export function readClassicalChoices(paneId: string): Partial<SavedClassicalChoices> {
+  try {
+    const raw = window.localStorage.getItem(settingsKey(paneId));
+    if (!raw) return {};
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<SavedClassicalChoices> = {};
+    if (typeof value.includeDeveloping === "boolean") out.includeDeveloping = value.includeDeveloping;
+    if (typeof value.status === "string" && STATUSES.has(value.status)) {
+      out.status = value.status as PaneClassicalSettings["status"];
+    }
+    if (value.selectedIds === null
+      || (Array.isArray(value.selectedIds) && value.selectedIds.every((id) => typeof id === "string"))) {
+      out.selectedIds = value.selectedIds as readonly string[] | null;
+    }
+    if (typeof value.showTargets === "boolean") out.showTargets = value.showTargets;
+    if (isPatternView(value.view)) out.view = value.view;
+    return out;
+  } catch { return {}; }
+}
+
+function writeClassicalChoices(paneId: string, value: PaneClassicalSettings): void {
+  try {
+    const saved: SavedClassicalChoices = {
+      includeDeveloping: value.includeDeveloping, status: value.status,
+      selectedIds: value.selectedIds, showTargets: value.showTargets, view: value.view,
+    };
+    window.localStorage.setItem(settingsKey(paneId), JSON.stringify(saved));
+  } catch { /* in-memory state remains authoritative */ }
+}
 
 /** One independent classical-pattern study instance per chart pane. */
 export function usePaneClassicalOverlays(
@@ -88,7 +142,7 @@ export function usePaneClassicalOverlays(
         let enabled = false;
         try { enabled = window.localStorage.getItem(paneKey(paneId)) === "1"; }
         catch { /* use disabled default */ }
-        next[paneId] = { ...defaultPaneSettings(), enabled };
+        next[paneId] = { ...defaultPaneSettings(), ...readClassicalChoices(paneId), enabled };
       }
       return next;
     });
@@ -103,14 +157,16 @@ export function usePaneClassicalOverlays(
   }, [anyEnabled, catalog]);
   return useMemo(() => Object.fromEntries(paneIds.map((paneId) => {
     const value = settings[paneId] ?? defaultPaneSettings();
-    const update = (patch: Partial<PaneClassicalSettings>) =>
-      setSettings((current) => ({
-        ...current, [paneId]: { ...(current[paneId] ?? defaultPaneSettings()), ...patch },
-      }));
+    const update = (patch: Partial<PaneClassicalSettings>, persist = true) =>
+      setSettings((current) => {
+        const merged = { ...(current[paneId] ?? defaultPaneSettings()), ...patch };
+        if (persist) writeClassicalChoices(paneId, merged);
+        return { ...current, [paneId]: merged };
+      });
     return [paneId, {
       ...value, catalog,
       setEnabled: (enabled: boolean) => {
-        update({ enabled });
+        update({ enabled }, false);
         try {
           if (enabled) window.localStorage.setItem(paneKey(paneId), "1");
           else window.localStorage.removeItem(paneKey(paneId));
@@ -120,6 +176,7 @@ export function usePaneClassicalOverlays(
       setStatus: (status: PaneClassicalSettings["status"]) => update({ status }),
       setSelectedIds: (selectedIds: readonly string[] | null) => update({ selectedIds }),
       setShowTargets: (showTargets: boolean) => update({ showTargets }),
+      setView: (view: PatternView) => update({ view }),
     } satisfies ClassicalOverlayState];
   })), [catalog, paneIds, settings]);
 }

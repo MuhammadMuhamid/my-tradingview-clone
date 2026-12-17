@@ -28,7 +28,8 @@ function overlay(overrides: Partial<ClassicalOverlayState> = {}): ClassicalOverl
   return {
     enabled: true, setEnabled: () => {}, catalog, includeDeveloping: false,
     setIncludeDeveloping: () => {}, status: "all", setStatus: () => {}, selectedIds: null,
-    setSelectedIds: () => {}, showTargets: true, setShowTargets: () => {}, ...overrides,
+    setSelectedIds: () => {}, showTargets: true, setShowTargets: () => {},
+    view: "active", setView: () => {}, ...overrides,
   };
 }
 

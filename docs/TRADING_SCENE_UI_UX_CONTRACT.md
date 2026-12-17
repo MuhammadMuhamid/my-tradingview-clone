@@ -640,6 +640,32 @@ recorded below in §7c once finalised, and are not to be "tidied" back.
 - **The chart-type menu** (F-12) is Premium's full-height column from the
   viewport top (273 × 900 at y=0), as the interval menu is.
 
+- **Pattern studies are presented, not re-detected** (OWNER17 CH-04). The
+  candlestick and classical detectors are untouched; the chart only chooses
+  what to show. Candle patterns and chart patterns are separate kinds
+  everywhere: each kind is ONE legend row (`Candle patterns  Doji ×12 ·
+  Hammer - Bullish ×4 · +3 more`) — a chart pattern's anchors, boundaries and
+  targets are plots of that row, never rows of their own, and the row prints
+  no per-plot values. Each kind's dock panel offers a view — chart patterns
+  `Recent` (confirmed in the last 100 completed bars) · `Active` (the
+  detector's own `awaiting`: target and invalidation both unresolved at the
+  last completed bar) · `All`; candle patterns `Recent` · `All`, because a
+  candlestick formation has no target or invalidation and the panel says so —
+  on neutral `aria-pressed` chips, and per-pattern switches (the shared
+  `Checkbox`) ordered by their count in the view. Measured targets are off
+  until asked for. View, per-pattern choices, direction / lifecycle filter and
+  targets persist per pane beside the study's on/off key
+  (`tv.candleOverlay.v2:<pane>:settings`, `tv.classicalPatterns.v1:<pane>:settings`).
+  Markers are scale-aware: those that would overlap at the measured bar
+  spacing (24px) are one counted marker per kind and side (`Doji ×3`, `×5`),
+  on the newest member's bar; a name is printed only where it has room and
+  never in the pane's top 76px header band; zooming in splits groups and the
+  names return. A located Screener occurrence is shown whatever the view.
+- **Drawing handles belong to the selection** (CH-04, verified). A selected
+  drawing shows one 4.5px ring per anchor — a twelve-point polyline shows
+  twelve, by design; Escape, an empty click and a right-click elsewhere each
+  deselect, and the next paint carries no handle.
+
 ### 7c. Left-rail grouping contract (TVP8, measured 2026-09-14)
 
 The rail is 52px wide with 52×38 cells starting at y=48, in exactly this
@@ -986,6 +1012,8 @@ from being lost — §9 has the test:
 | the axis `⊕` sits outside the price axis; the axis chips reveal for the whole axis | `tests/dom/axisPlusButton.test.tsx` |
 | a menu row's mark is an 18px glyph in a 28px box in the row's own ink — chart, Manage layouts, Indicator templates, Manage panes; stars 18 in 24 | `tests/dom/contextMenu.test.tsx`, `tests/dom/premiumFindingsM2.test.tsx`, `qa/premiumLock.mjs` |
 | a right-click on a legend row is the legend's display menu; the study's own menu is its `⋯` | `tests/dom/legendStudyActions.test.tsx` |
+| candle and chart patterns are one legend row per kind with grouped counts, no per-plot/target rows; Recent/Active/All views (no Active for candles); per-pattern choices and targets (off by default) persist per pane; overlapping markers group by measured spacing and labels avoid the header band | `tests/patternPresentation.test.ts`, `tests/dom/patternPresentation.test.tsx`, `tests/dom/panePatternSettings.test.tsx` |
+| a selected drawing paints one handle per anchor; every deselection route leaves none | `tests/dom/drawingHandles.test.tsx` |
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |
 | Classic Bot appearance is opt-in, `/bot`-only and dark-only, and never moves the dark/light token blocks | `tests/botControlUi.test.ts`, `tests/dom/botControls.test.tsx` |

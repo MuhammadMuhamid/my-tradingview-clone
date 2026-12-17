@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api as scannerApi } from "@/lib/scanner/api";
 import type { Candle } from "@/lib/types";
 import { calendarRefusal, type Resolution } from "@/lib/resolution";
+import { isPatternView, type PatternView } from "@/lib/patternPresentation";
 import {
   CANDLE_OVERLAY_KEY, type PatternAnalysis, type PatternCatalog, type PatternDirection,
 } from "@/lib/candleOverlay";
@@ -32,6 +33,9 @@ export interface CandleOverlayState {
   /** Null means the whole catalog; an empty list intentionally means none. */
   selectedIds: readonly string[] | null;
   setSelectedIds: (next: readonly string[] | null) => void;
+  /** Recent (the last 100 completed bars) or All. Candle formations have no Active state. */
+  view: PatternView;
+  setView: (next: PatternView) => void;
 }
 
 export function useCandleOverlay(): CandleOverlayState {
@@ -39,6 +43,7 @@ export function useCandleOverlay(): CandleOverlayState {
   const [catalog, setCatalog] = useState<PatternCatalog | null>(null);
   const [direction, setDirection] = useState<"both" | "bull" | "bear">("both");
   const [selectedIds, setSelectedIds] = useState<readonly string[] | null>(null);
+  const [view, setView] = useState<PatternView>("recent");
   useEffect(() => { setEnabledState(loadCandleOverlayEnabled()); }, []);
   useEffect(() => {
     if (!enabled || catalog) return;
@@ -47,7 +52,7 @@ export function useCandleOverlay(): CandleOverlayState {
     return () => { live = false; };
   }, [enabled, catalog]);
   return {
-    enabled, catalog, direction, setDirection, selectedIds, setSelectedIds,
+    enabled, catalog, direction, setDirection, selectedIds, setSelectedIds, view, setView,
     setEnabled: (next) => { setEnabledState(next); saveCandleOverlayEnabled(next); },
   };
 }
@@ -56,11 +61,50 @@ interface PaneCandleSettings {
   enabled: boolean;
   direction: "both" | "bull" | "bear";
   selectedIds: readonly string[] | null;
+  view: PatternView;
 }
 
+/*
+ * CH-04: the study's choices — direction, which patterns, the view — are kept
+ * beside its on/off switch, under the same per-pane key family, so a pane
+ * reopens showing what it showed. Before this only `enabled` survived a
+ * reload; there is therefore no older saved choice for a default to contradict.
+ */
 const defaultPaneSettings = (): PaneCandleSettings => ({
-  enabled: false, direction: "both", selectedIds: null,
+  enabled: false, direction: "both", selectedIds: null, view: "recent",
 });
+
+const settingsKey = (paneId: string): string => `${paneKey(paneId)}:settings`;
+
+type SavedCandleChoices = Omit<PaneCandleSettings, "enabled">;
+
+export function readCandleChoices(paneId: string): Partial<SavedCandleChoices> {
+  try {
+    const raw = window.localStorage.getItem(settingsKey(paneId));
+    if (!raw) return {};
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<SavedCandleChoices> = {};
+    if (value.direction === "both" || value.direction === "bull" || value.direction === "bear") {
+      out.direction = value.direction;
+    }
+    if (value.selectedIds === null
+      || (Array.isArray(value.selectedIds) && value.selectedIds.every((id) => typeof id === "string"))) {
+      out.selectedIds = value.selectedIds as readonly string[] | null;
+    }
+    // Active is not a candle view (`PATTERN_VIEWS`); anything else is ignored.
+    if (isPatternView(value.view) && value.view !== "active") out.view = value.view;
+    return out;
+  } catch { return {}; }
+}
+
+function writeCandleChoices(paneId: string, value: PaneCandleSettings): void {
+  try {
+    const saved: SavedCandleChoices = {
+      direction: value.direction, selectedIds: value.selectedIds, view: value.view,
+    };
+    window.localStorage.setItem(settingsKey(paneId), JSON.stringify(saved));
+  } catch { /* in-memory state remains authoritative */ }
+}
 
 /** One independent candlestick study instance per chart pane. */
 export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string, CandleOverlayState> {
@@ -75,7 +119,7 @@ export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string
         let enabled = false;
         try { enabled = window.localStorage.getItem(paneKey(paneId)) === "1"; }
         catch { /* use the safe disabled default */ }
-        next[paneId] = { ...defaultPaneSettings(), enabled };
+        next[paneId] = { ...defaultPaneSettings(), ...readCandleChoices(paneId), enabled };
       }
       return next;
     });
@@ -91,14 +135,16 @@ export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string
   }, [anyEnabled, catalog]);
   return useMemo(() => Object.fromEntries(paneIds.map((paneId) => {
     const value = settings[paneId] ?? defaultPaneSettings();
-    const update = (patch: Partial<PaneCandleSettings>) =>
-      setSettings((current) => ({
-        ...current, [paneId]: { ...(current[paneId] ?? defaultPaneSettings()), ...patch },
-      }));
+    const update = (patch: Partial<PaneCandleSettings>, persist = true) =>
+      setSettings((current) => {
+        const merged = { ...(current[paneId] ?? defaultPaneSettings()), ...patch };
+        if (persist) writeCandleChoices(paneId, merged);
+        return { ...current, [paneId]: merged };
+      });
     return [paneId, {
       ...value, catalog,
       setEnabled: (enabled: boolean) => {
-        update({ enabled });
+        update({ enabled }, false);
         try {
           if (enabled) window.localStorage.setItem(paneKey(paneId), "1");
           else window.localStorage.removeItem(paneKey(paneId));
@@ -106,6 +152,7 @@ export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string
       },
       setDirection: (direction: "both" | "bull" | "bear") => update({ direction }),
       setSelectedIds: (selectedIds: readonly string[] | null) => update({ selectedIds }),
+      setView: (view: PatternView) => update({ view: view === "active" ? "recent" : view }),
     } satisfies CandleOverlayState];
   })), [catalog, paneIds, settings]);
 }

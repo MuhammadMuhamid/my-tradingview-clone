@@ -1373,6 +1373,9 @@ export function CandleChart({
       decorations ?? []),
     [overlays, decorations, shownDataset]
   );
+  const legendRowCount = useMemo(
+    () => new Set(groupedOverlays.price.map((overlay) => overlay.instanceId ?? overlay.id)).size,
+    [groupedOverlays.price]);
 
   // ── the price scale ──────────────────────────────────────────────────────
 
@@ -5164,7 +5167,10 @@ export function CandleChart({
           backgroundOpacity={settings.statusLegendBackgroundOpacity}
           overlays={groupedOverlays.price}
           time={indicatorHoverTime}
-          startCollapsed={compact || groupedOverlays.price.length > 6}
+          /* Counted in legend ROWS (instances), not plots: one chart-pattern
+             row carries four plots per pattern and must not collapse the
+             legend on its own (CH-04). */
+          startCollapsed={compact || legendRowCount > 6}
           /* R3-10: no fill. The study rows are type on the plot, like the
              reference's — the `bg-surface/75` box made them a second bar. */
           className="max-w-full"

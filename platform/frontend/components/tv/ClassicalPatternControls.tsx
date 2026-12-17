@@ -7,6 +7,8 @@ import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { requestPatternManager } from "@/lib/patternLibrary";
+import { PATTERN_VIEW_LABEL, type PatternTally } from "@/lib/patternPresentation";
+import { PatternChoiceRows, PatternViewChoice } from "@/components/tv/PatternChoices";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -20,6 +22,10 @@ export function ClassicalPatternControls(props: {
   result: ClassicalAnalysisState;
   symbol: string;
   timeframe: string;
+  /** CH-04: each pattern's count in the current view, before the per-pattern choice. */
+  tally?: readonly PatternTally[];
+  /** How many the chart is showing after the view and the choices. */
+  shown?: number;
 }) {
   const [query, setQuery] = useState("");
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -30,14 +36,11 @@ export function ClassicalPatternControls(props: {
     return catalog.filter((pattern) =>
       !text || `${pattern.name} ${pattern.family} ${pattern.id}`.toLowerCase().includes(text));
   }, [catalog, query]);
-  const selected = new Set(props.overlay.selectedIds ?? []);
-  const all = props.overlay.selectedIds === null;
   const counts = useMemo(() => {
     const patterns = props.result.analysis?.patterns ?? [];
     return {
       total: patterns.length,
       awaiting: patterns.filter((item) => item.status === "awaiting").length,
-      resolved: patterns.filter((item) => item.status !== "awaiting").length,
     };
   }, [props.result.analysis]);
   const safe = `${props.symbol.replace(/[^A-Za-z0-9]/g, "")}-${props.timeframe}-classical-patterns`;
@@ -49,7 +52,8 @@ export function ClassicalPatternControls(props: {
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-2 py-1.5 font-medium">
         <span>Chart patterns · {counts.total}</span>
         <span className="text-[10px] font-normal text-ink-muted">
-          {props.result.loading ? "scanning…" : `${counts.awaiting} awaiting · ${counts.resolved} resolved`}
+          {props.result.loading ? "scanning…" : `${PATTERN_VIEW_LABEL[props.overlay.view]} · ${
+            props.shown ?? 0} shown · ${counts.awaiting} awaiting`}
         </span>
       </summary>
       <div className="space-y-2 border-t border-border p-2">
@@ -63,6 +67,7 @@ export function ClassicalPatternControls(props: {
           className="min-h-11 text-[11px] text-ink underline underline-offset-2 hover:text-ink-muted sm:min-h-0">
           Manage in Indicators
         </button>
+        <PatternViewChoice kind="chart" value={props.overlay.view} onChange={props.overlay.setView} />
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1">
             <span className="text-ink-muted">Pattern status</span>
@@ -96,27 +101,10 @@ export function ClassicalPatternControls(props: {
         <input id={searchId} type="search" value={query}
           onChange={(event) => setQuery(event.target.value)} placeholder="Search 16 patterns"
           className="h-11 w-full rounded border border-border bg-bg px-2" />
-        <div className="max-h-44 space-y-1 overflow-auto" role="group"
-          aria-label="Visible classical chart patterns">
-          <label className="flex min-h-11 items-center gap-2 sm:min-h-7">
-            <input type="checkbox" checked={all}
-              onChange={(event) => props.overlay.setSelectedIds(event.target.checked ? null : [])} />
-            All 16 catalog patterns
-          </label>
-          {shown.map((pattern) => (
-            <label key={pattern.id} className="flex min-h-11 items-center gap-2 sm:min-h-7">
-              <input type="checkbox" checked={all || selected.has(pattern.id)}
-                onChange={(event) => {
-                  const base = all ? catalog.map((item) => item.id) : [...selected];
-                  props.overlay.setSelectedIds(event.target.checked
-                    ? [...new Set([...base, pattern.id])]
-                    : base.filter((id) => id !== pattern.id));
-                }} />
-              <span className="min-w-0 flex-1">{pattern.name}</span>
-              <span className="text-[10px] text-ink-faint">{pattern.direction}</span>
-            </label>
-          ))}
-        </div>
+        <PatternChoiceRows kind="chart" catalog={catalog} shown={shown} tally={props.tally ?? []}
+          selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
+          allLabel="All 16 catalog patterns"
+          trailing={(pattern) => <span className="text-[10px] text-ink-faint">{pattern.direction}</span>} />
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}
         {!props.result.loading && !props.result.error && counts.total === 0 && (
           <p role="status" className="text-ink-muted">No qualifying pattern in these completed bars.</p>

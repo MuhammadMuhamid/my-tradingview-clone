@@ -5,6 +5,8 @@ import { patternExportCsv, patternExportJson } from "@/lib/candleOverlay";
 import { api as platformApi } from "@/lib/api";
 import { isInterval } from "@/lib/types";
 import { requestPatternManager } from "@/lib/patternLibrary";
+import { PATTERN_VIEW_LABEL, viewFor, type PatternTally } from "@/lib/patternPresentation";
+import { PatternChoiceRows, PatternViewChoice } from "@/components/tv/PatternChoices";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -15,6 +17,10 @@ function download(name: string, content: string, type: string): void {
 
 export function PatternOverlayControls(props: {
   overlay: CandleOverlayState; result: PatternAnalysisState; symbol: string; timeframe: string;
+  /** CH-04: each pattern's count in the current view, before the per-pattern choice. */
+  tally?: readonly PatternTally[];
+  /** How many markers the chart is showing after the view and the choices. */
+  shown?: number;
 }) {
   const [query, setQuery] = useState("");
   const [alertStatus, setAlertStatus] = useState<string | null>(null);
@@ -27,15 +33,17 @@ export function PatternOverlayControls(props: {
     const text = query.trim().toLowerCase();
     return catalog.filter((p) => !text || `${p.name} ${p.id}`.toLowerCase().includes(text));
   }, [catalog, query]);
-  const selected = new Set(props.overlay.selectedIds ?? []);
-  const all = props.overlay.selectedIds === null;
+  const view = viewFor("candle", props.overlay.view);
   const safe = `${props.symbol.replace(/[^A-Za-z0-9]/g, "")}-${props.timeframe}-candlestick-patterns`;
   return (
     <details name="chart-pattern-controls"
       className="w-72 max-w-full overflow-auto rounded border border-border bg-surface/95 text-xs text-ink shadow-xl">
-      <summary className="flex min-h-11 cursor-pointer select-none items-center px-2 py-1.5 font-medium">
-        Patterns · {props.result.analysis?.patterns.length ?? 0}
-        {props.result.loading ? " · analyzing" : ""}
+      <summary className="flex min-h-11 cursor-pointer select-none items-center justify-between gap-2 px-2 py-1.5 font-medium">
+        <span>Candle patterns · {props.result.analysis?.patterns.length ?? 0}</span>
+        <span className="text-[10px] font-normal text-ink-muted">
+          {props.result.loading ? "analyzing…"
+            : `${PATTERN_VIEW_LABEL[view]} · ${props.shown ?? 0} shown`}
+        </span>
       </summary>
       <div className="space-y-2 border-t border-border p-2">
         <p className="text-[11px] text-ink-muted">
@@ -46,6 +54,7 @@ export function PatternOverlayControls(props: {
           className="text-[11px] text-ink underline underline-offset-2 hover:text-ink-muted">
           Manage in Indicators
         </button>
+        <PatternViewChoice kind="candle" value={view} onChange={props.overlay.setView} />
         <label className="flex items-center justify-between gap-2">
           Direction
           <select aria-label="Candlestick pattern direction" value={props.overlay.direction}
@@ -57,31 +66,22 @@ export function PatternOverlayControls(props: {
         <label htmlFor={searchId} className="sr-only">Search candlestick patterns</label>
         <input id={searchId} type="search" value={query} onChange={(e) => setQuery(e.target.value)}
           placeholder="Search 44 patterns" className="w-full rounded border border-border bg-bg px-2 py-1" />
-        <div className="max-h-44 space-y-1 overflow-auto" role="group" aria-label="Visible candlestick patterns">
-          <label className="flex gap-2"><input type="checkbox" checked={all}
-            onChange={(event) => props.overlay.setSelectedIds(event.target.checked ? null : [])} />All catalog patterns</label>
-          {shown.map((p) => <label key={p.id} className="flex gap-2">
-            <input type="checkbox" checked={all || selected.has(p.id)} onChange={(event) => {
-              const base = all ? catalog.map((item) => item.id) : [...selected];
-              props.overlay.setSelectedIds(event.target.checked
-                ? [...new Set([...base, p.id])] : base.filter((id) => id !== p.id));
-            }} />
-            <span className="min-w-0 flex-1">{p.name}</span>
-            {isInterval(props.timeframe) && props.timeframe !== "1s" && (
-              <button type="button" className="rounded border border-border px-1 text-[10px]"
-                aria-label={`Arm bar-close alert for ${p.name}`} onClick={(event) => {
-                  event.preventDefault();
-                  setAlertStatus(`Arming ${p.name}…`);
-                  void platformApi.createPatternAlert({
-                    symbol: props.symbol.replace(/^BINANCE:/, ""),
-                    timeframe: props.timeframe as import("@/lib/types").Interval, patternId: p.id,
-                  }).then(() => setAlertStatus(`${p.name} alert armed for bar close.`))
-                    .catch((error: unknown) => setAlertStatus(
-                      error instanceof Error ? error.message : "Could not arm alert"));
-                }}>Alert</button>
-            )}
-          </label>)}
-        </div>
+        <PatternChoiceRows kind="candle" catalog={catalog} shown={shown} tally={props.tally ?? []}
+          selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
+          allLabel="All catalog patterns"
+          trailing={(p) => isInterval(props.timeframe) && props.timeframe !== "1s" && (
+            <button type="button" className="rounded border border-border px-1 text-[10px]"
+              aria-label={`Arm bar-close alert for ${p.name}`} onClick={(event) => {
+                event.preventDefault();
+                setAlertStatus(`Arming ${p.name}…`);
+                void platformApi.createPatternAlert({
+                  symbol: props.symbol.replace(/^BINANCE:/, ""),
+                  timeframe: props.timeframe as import("@/lib/types").Interval, patternId: p.id,
+                }).then(() => setAlertStatus(`${p.name} alert armed for bar close.`))
+                  .catch((error: unknown) => setAlertStatus(
+                    error instanceof Error ? error.message : "Could not arm alert"));
+              }}>Alert</button>
+          )} />
         {alertStatus && <p role="status" aria-live="polite">{alertStatus}</p>}
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}
         {!props.result.loading && !props.result.error && props.result.analysis

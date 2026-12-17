@@ -96,20 +96,31 @@ export function placePatterns(
  */
 export const PATTERN_LABEL_LIMIT = 40;
 
-export function patternMarkers(placed: readonly PlacedPattern[]): ChartMarker[] {
-  const labelled = placed.length <= PATTERN_LABEL_LIMIT;
-  return placed.map(({ pattern, time }) => ({
+/** A direction-neutral formation's colour, and the colour of a mixed group. */
+export const PATTERN_NEUTRAL_COLOR = "#9c9c9c";
+
+/** One occurrence's marker, named — `patternMarkers` decides whether the name is kept. */
+export function patternMarker({ pattern, time }: PlacedPattern): ChartMarker {
+  return {
     category: "event" as const,
     time,
     position: pattern.direction === "bear" ? "aboveBar" : "belowBar",
     color: pattern.direction === "bull" ? "#2ebd85"
-      : pattern.direction === "bear" ? "#f6465d" : "#9c9c9c",
-    // Empty rather than absent: `text` is part of the marker contract, and an
-    // empty one draws the arrow with no label, which is exactly the intent.
-    text: labelled ? `${pattern.name} · ${(pattern.strength * 100).toFixed(0)}% fit` : "",
+      : pattern.direction === "bear" ? "#f6465d" : PATTERN_NEUTRAL_COLOR,
+    text: `${pattern.name} · ${(pattern.strength * 100).toFixed(0)}% fit`,
     shape: pattern.direction === "bull" ? "arrowUp"
       : pattern.direction === "bear" ? "arrowDown" : "circle",
-  }));
+  };
+}
+
+export function patternMarkers(placed: readonly PlacedPattern[]): ChartMarker[] {
+  const labelled = placed.length <= PATTERN_LABEL_LIMIT;
+  // Empty rather than absent: `text` is part of the marker contract, and an
+  // empty one draws the arrow with no label, which is exactly the intent.
+  return placed.map((item) => {
+    const marker = patternMarker(item);
+    return labelled ? marker : { ...marker, text: "" };
+  });
 }
 
 export function overlayNotice(
