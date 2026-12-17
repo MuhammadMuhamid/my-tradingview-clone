@@ -10,9 +10,16 @@ import { ScreenerTable } from "@/components/scanner/ScreenerTable";
 import { COLUMNS } from "@/lib/scanner/columns";
 import { api } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
-import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type Snapshot } from "@/lib/scanner/types";
+import { freshnessOf } from "@/lib/scanner/freshness";
+import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type SeriesSummary, type Snapshot } from "@/lib/scanner/types";
 import { binanceScreenerPair, shariahApi, type ShariahClassification, type ShariahMode } from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
+
+/** "rate-limited by the exchange ×15, network error reaching the exchange ×2" */
+function failingWords(summary: SeriesSummary): string {
+  return Object.entries(summary.failing_by_reason).sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => `${reason} ×${count}`).join(", ");
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -138,7 +145,8 @@ export default function ScannerPage() {
     return {
       partial: rows.filter((row) => row.state === "partial" || row.state === "no_data").length,
       unresolved: rows.filter((row) => row.state === "unresolved").length,
-      stale: rows.filter((row) => Object.values(row.series ?? {}).some((series) => series.stale)).length,
+      // SCR-01: the service's per-row freshness, evaluated when served (stale or failed).
+      stale: rows.filter((row) => { const f = freshnessOf(row); return f !== null && f.state !== "current"; }).length,
       /*
        * Whether ANY row actually resolved against the exchange.
        *
@@ -306,7 +314,16 @@ export default function ScannerPage() {
           </span>
           {state.partial > 0 && <span className="text-warn">Partial/no data {state.partial}</span>}
           {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
-          {state.stale > 0 && <span className="text-warn">Stale rows {state.stale}</span>}
+          {state.stale > 0 && <span className="text-warn" data-screener-stale-rows
+            data-help="Rows whose latest read failed or whose data stops more than two bars ago. They show their last valid values, marked, after the current rows.">Stale rows {state.stale}</span>}
+          {/* The same failing-series record Operations reads from /api/health. */}
+          {(snapshot?.series_summary?.failing ?? 0) > 0 && (
+            <span className="text-warn" data-screener-failing-series tabIndex={0}
+              data-help={failingWords(snapshot!.series_summary!)}
+              aria-label={`Failing series ${snapshot!.series_summary!.failing} of ${snapshot!.series_summary!.total}: ${failingWords(snapshot!.series_summary!)}`}>
+              Failing series {snapshot!.series_summary!.failing} of {snapshot!.series_summary!.total}
+            </span>
+          )}
 
           {admin && (
             <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}

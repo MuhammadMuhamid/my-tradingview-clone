@@ -217,6 +217,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
                   <span className="inline-block w-10">{s.timeframe}</span>
                   {s.bars} bars · last close {fmtTime(s.last_close_ts)}
                   {s.stale ? " · STALE" : ""}
+                  {s.failure ? ` — latest read failed: ${s.failure.reason}` : ""}
                 </li>
               ))}
             </ul>

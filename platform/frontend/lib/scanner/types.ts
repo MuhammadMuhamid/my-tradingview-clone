@@ -27,12 +27,54 @@ export interface MarketIdentity {
   native_symbol?: string | null;
 }
 
+/** The latest failed read of one series, kept until a read succeeds (SCR-01). */
+export interface SeriesFailure {
+  kind: string;
+  /** Fixed reader-facing text, e.g. "rate-limited by the exchange". */
+  reason: string;
+  at: number;
+  attempts: number;
+  retry_at: number;
+  /** Raw exception text: a tooltip/bug-report detail, never primary copy. */
+  detail?: string;
+}
+
 export interface SeriesInfo {
   timeframe: string;
   last_bar_ts: number | null;
   last_close_ts: number | null;
+  /** True when the latest read failed or the data stops more than two bars ago (evaluated when served). */
   stale: boolean;
   bars: number;
+  /** The last successful read. Absent from older Screener builds. */
+  fetched_at?: number | null;
+  /** Until when the values are known complete. */
+  data_through?: number | null;
+  error?: string | null;
+  failure?: SeriesFailure | null;
+  /** Strategy slots only: why this slot's conditions are not current (null when current). */
+  reason?: string | null;
+}
+
+/**
+ * Whether a row's values describe now (SCR-01), computed by the service from
+ * the row's own series when the snapshot is served. A stale or failed row
+ * shows its last valid values and is never ranked with current rows.
+ */
+export interface RowFreshness {
+  state: "current" | "stale" | "failed";
+  /** Oldest `data_through` among the row's series. */
+  as_of: number | null;
+  stale_timeframes: string[];
+  failed_timeframes: string[];
+  reason: string | null;
+}
+
+/** One count of failing series, shared by /api/health (Operations) and the snapshot. */
+export interface SeriesSummary {
+  total: number;
+  failing: number;
+  failing_by_reason: Record<string, number>;
 }
 
 export interface CandlePattern {
@@ -190,6 +232,8 @@ export interface ScreenerRow {
   /** Every indicator at each strategy timeframe: mtf[slot][indicator][field]. */
   mtf: Record<string, Record<string, IndicatorResult | null>>;
   note: string | null;
+  /** Absent from older Screener builds and on unresolved rows. */
+  freshness?: RowFreshness;
   /**
    * Effective Shariah status of the row's base asset, joined in by the page
    * from the Shariah registry — the scanner service knows nothing about it.
@@ -231,4 +275,8 @@ export interface Snapshot {
   unverified_symbols: { raw: string; note: string }[];
   rows: ScreenerRow[];
   compute_ms: number;
+  /** SCR-01, absent from older builds: when this response was served (freshness evaluated then). */
+  served_at?: number;
+  series_summary?: SeriesSummary;
+  freshness?: { current_rows: number; stale_rows: number; snapshot_computed_at: number; rule: string };
 }

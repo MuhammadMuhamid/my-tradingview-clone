@@ -13,7 +13,9 @@ import { Fragment, useMemo, useState } from "react";
 
 import { COLUMNS, GROUPS, GROUP_INDICATOR, type GroupName } from "@/lib/scanner/columns";
 import { TIMEFRAMES } from "@/lib/scanner/types";
-import type { IndicatorKey, ScreenerRow, Snapshot } from "@/lib/scanner/types";
+import type { IndicatorKey, RowFreshness, ScreenerRow, Snapshot } from "@/lib/scanner/types";
+import { currentFirst, freshnessOf } from "@/lib/scanner/freshness";
+import { fmtTime } from "@/lib/scanner/format";
 import { Cell } from "./Cell";
 import { RowDetail } from "./RowDetail";
 import { applyFilters, type Filters } from "./FilterPanel";
@@ -34,6 +36,13 @@ interface Props {
    * instead of repeating the full sentence 36 times.
    */
   causeShownAbove?: boolean;
+}
+
+/** The full freshness sentence a not-current row's marker carries. */
+function freshnessWords(freshness: RowFreshness): string {
+  const head = freshness.state === "failed" ? "Latest read failed" : "Stale";
+  const asOf = freshness.as_of ? ` as of ${fmtTime(freshness.as_of)}` : "";
+  return `${head} — last valid data${asOf}. ${freshness.reason ?? ""}`.trim();
 }
 
 /** Group open/closed state, so the header carries a name rather than a verb. */
@@ -129,6 +138,15 @@ export function ScreenerTable({
 
   const visibleGroups = GROUPS;
   const colCount = specs.length;
+  /*
+   * SCR-01: a stale or failed row is never ranked with current rows. The
+   * sort orders each group; current rows always lead, then rows that show
+   * their last valid values (marked, with the reason), then unresolved rows.
+   */
+  const sortedRows = table.getRowModel().rows;
+  const ordered = currentFirst(sortedRows, (row) => row.original);
+  const displayRows = [...ordered.current, ...ordered.notCurrent, ...ordered.unresolved];
+  const firstNotCurrent = ordered.notCurrent[0]?.original.symbol;
 
   return (
     <div className="relative flex-1 overflow-auto overflow-x-auto">
@@ -242,9 +260,20 @@ export function ScreenerTable({
         </thead>
 
         <tbody>
-          {table.getRowModel().rows.map((row) => {
+          {displayRows.map((row) => {
             const data = row.original;
             const isOpen = expanded === data.symbol;
+            const freshness = freshnessOf(data);
+            const notCurrent = freshness !== null && freshness.state !== "current";
+            const divider = data.symbol === firstNotCurrent ? (
+              <tr key={`${data.symbol}-not-current`} data-screener-not-current>
+                <td colSpan={colCount} className="border-t border-warn/40 bg-warn/5 text-[11px] text-warn">
+                  Not current — {ordered.notCurrent.length} row{ordered.notCurrent.length === 1 ? "" : "s"} below
+                  show{ordered.notCurrent.length === 1 ? "s" : ""} the last valid values and {ordered.notCurrent.length === 1 ? "is" : "are"} not
+                  ranked with current rows. Hover or focus a row&apos;s marker for the reason.
+                </td>
+              </tr>
+            ) : null;
 
             if (data.state === "unresolved") {
               return (
@@ -275,12 +304,14 @@ export function ScreenerTable({
 
             return (
               <Fragment key={data.symbol}>
+                {divider}
                 <tr
                   className="cursor-pointer hover:bg-state-hover"
                   onClick={() => setExpanded(isOpen ? null : data.symbol)}
                   tabIndex={0}
                   aria-expanded={isOpen}
-                  aria-label={`${data.symbol}, ${data.state}. ${isOpen ? "Collapse" : "Expand"} details`}
+                  data-row-freshness={freshness?.state}
+                  aria-label={`${data.symbol}, ${data.state}${notCurrent ? `, ${freshness!.state}: ${freshness!.reason ?? "not current"}` : ""}. ${isOpen ? "Collapse" : "Expand"} details`}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -298,6 +329,15 @@ export function ScreenerTable({
                             {isOpen ? "−" : "+"}
                           </span>
                           {data.symbol.replace("/USDT", "")}
+                          {notCurrent && (
+                            /* Visible short state; the reason on the shared help bubble
+                               (hover, long press or keyboard focus) and to screen readers. */
+                            <span data-row-freshness-marker={freshness!.state} tabIndex={0}
+                              className="ml-1 rounded border border-warn/50 px-1 text-[10px] font-normal uppercase text-warn"
+                              data-help={freshnessWords(freshness!)} aria-label={freshnessWords(freshness!)}>
+                              {freshness!.state}
+                            </span>
+                          )}
                         </td>
                       );
                     }
@@ -316,7 +356,7 @@ export function ScreenerTable({
         </tbody>
       </table>
 
-      {table.getRowModel().rows.length === 0 && (
+      {displayRows.length === 0 && (
         <p className="p-6 text-sm text-ink-muted">
           No rows match the active filters.
         </p>

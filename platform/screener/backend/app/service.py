@@ -19,7 +19,7 @@ from typing import Any
 import pandas as pd
 
 from . import calibration as calib
-from .cache import CandleCache, SeriesStatus, now_ms
+from .cache import CandleCache, SeriesStatus, data_through, now_ms, quiet_since, series_is_stale
 from .config import CONFIG_DIR, ConfigStore
 from .exchange import (
     SPOT_EXCHANGES, CcxtFeed, MarketFeed, SymbolResolution, history_cap_for, resolve_symbols, venue_for,
@@ -47,6 +47,97 @@ class RowSeries:
     last_close_ts: int | None
     stale: bool
     bars: int
+    #: The last SUCCESSFUL read of this series (None: never read).
+    fetched_at: int | None = None
+    #: Until when the values are known complete (see cache.data_through).
+    data_through: int | None = None
+    #: The latest failed read, when the latest read failed: kind, reason, at, attempts.
+    failure: dict | None = None
+    #: Venue omits empty intervals and has answered with nothing newer: the newest bar's close.
+    quiet_since: int | None = None
+
+    def to_json(self) -> dict:
+        return {
+            "timeframe": self.timeframe,
+            "last_bar_ts": self.last_bar_ts,
+            "last_close_ts": self.last_close_ts,
+            "stale": self.stale,
+            "bars": self.bars,
+            "fetched_at": self.fetched_at,
+            "data_through": self.data_through,
+            "error": self.failure["reason"] if self.failure else None,
+            "failure": self.failure,
+            "quiet_since": self.quiet_since,
+        }
+
+
+def _clock(ms: int | None) -> str:
+    return "never" if ms is None else time.strftime("%H:%M UTC", time.gmtime(ms / 1000))
+
+
+def series_reason(tf: str, info: dict, at_ms: int) -> str | None:
+    """Why one series is not current (None when it is): its failure, or where its data stops."""
+    failure = info.get("failure")
+    if failure:
+        return (f"latest read failed — {failure.get('reason')}"
+                f" (attempt {failure.get('attempts')}, {_clock(failure.get('at'))})")
+    point = info.get("data_through")
+    if point is None or not info.get("bars", 1):
+        return "no closed bars held yet"
+    if series_is_stale(tf, point, False, at_ms):
+        fetched = info.get("fetched_at")
+        if info.get("quiet_since") is not None:
+            return (f"no trades since {_clock(info['quiet_since'])}"
+                    f" (the exchange answered at {_clock(fetched)} with no newer bar)")
+        if fetched is not None and fetched - point > duration_ms(tf):
+            return f"no new bar after {_clock(point)}; the exchange answered at {_clock(fetched)}"
+        return f"no data after {_clock(point)}"
+    return None
+
+
+def unavailable_reason(unavailable: dict[str, str] | None) -> str | None:
+    """Why some checklist conditions on a current series read "No data": the indicators that could not compute."""
+    if not unavailable:
+        return None
+    by_reason: dict[str, list[str]] = {}
+    for name, reason in sorted(unavailable.items()):
+        by_reason.setdefault(reason, []).append(name)
+    return "; ".join(f"{', '.join(names)}: {reason}" for reason, names in by_reason.items())
+
+
+def row_freshness(series: dict[str, dict], at_ms: int) -> dict:
+    """Whether a row's values describe now, and if not, why — from its own series.
+
+    `state`: current (every series current), stale (some series' data stops
+    more than two of its bars ago), failed (the latest read of some series
+    failed). `as_of` is the oldest `data_through` among them: the row's values
+    are last-valid data as of that time. A stale or failed row is never ranked
+    as current (the page sorts it after the current rows).
+    """
+    stale_tfs: list[str] = []
+    failed_tfs: list[str] = []
+    reasons: list[str] = []
+    through: list[int] = []
+    for tf, info in series.items():
+        point = info.get("data_through")
+        if point is not None:
+            through.append(int(point))
+        reason = series_reason(tf, info, at_ms)
+        if reason is None:
+            continue
+        (failed_tfs if info.get("failure") else stale_tfs).append(tf)
+        reasons.append(f"{tf}: {reason}")
+    state = "failed" if failed_tfs else "stale" if stale_tfs else "current"
+    if not series:
+        state = "stale"
+        reasons.append("no series held for this row")
+    return {
+        "state": state,
+        "as_of": min(through) if through else None,
+        "stale_timeframes": stale_tfs,
+        "failed_timeframes": failed_tfs,
+        "reason": "; ".join(reasons) or None,
+    }
 
 
 @dataclass
@@ -86,16 +177,7 @@ class ScreenerRow:
             "strategy": self.strategy,
             "mtf": self.mtf,
             "pivots": self.pivots,
-            "series": {
-                tf: {
-                    "timeframe": s.timeframe,
-                    "last_bar_ts": s.last_bar_ts,
-                    "last_close_ts": s.last_close_ts,
-                    "stale": s.stale,
-                    "bars": s.bars,
-                }
-                for tf, s in self.series.items()
-            },
+            "series": {tf: s.to_json() for tf, s in self.series.items()},
             "errors": self.errors,
             "note": self.note,
         }
@@ -121,6 +203,8 @@ class ScreenerService:
         self.resolution = SymbolResolution()
         self.last_refresh_ms: int | None = None
         self.last_refresh_error: str | None = None
+        #: The latest refresh's report (RefreshReport.to_json) — what it cost and found.
+        self.last_report: dict | None = None
         self._refresh_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._calibrating: set[str] = set()
@@ -178,8 +262,11 @@ class ScreenerService:
         """Bring every required series up to date. Serialised — one at a time."""
         async with self._refresh_lock:
             pairs = self.required_pairs()
+            # Only here, against every required pair: a subset refresh
+            # (add_symbol) must not erase the other series' failure records.
+            self.cache.retain_failures(set(pairs))
             report = await self.cache.refresh(pairs, force=force)
-            if report.fetched or force:
+            if report.advanced or force:
                 # New bars: the snapshot is out of date. It is NOT discarded — the
                 # next read gets it at once and starts a rebuild in a worker thread
                 # (see snapshot()). Discarding it made the next poll rebuild it
@@ -187,16 +274,133 @@ class ScreenerService:
                 # request, /api/health included, and the Platform answered 503.
                 self._snapshot_stale = True
             self.last_refresh_ms = now_ms()
-            self.last_refresh_error = (
-                f"{len(report.failed)} series failed" if report.failed else None
-            )
+            self.last_report = report.to_json()
+            self.last_refresh_error = self._failing_text()
             return {
                 "requested": report.requested,
                 "fetched": report.fetched,
                 "served_from_cache": report.served_from_cache,
                 "failed": {f"{s}@{tf}": msg for (s, tf), msg in report.failed.items()},
                 "at": self.last_refresh_ms,
+                "report": self.last_report,
+                "series": self.series_summary(),
             }
+
+    # --- freshness / failures (SCR-01) ----------------------------------
+
+    def failing_series(self, with_detail: bool = False) -> list[dict]:
+        """Every required series whose latest read failed, with its reason."""
+        required = set(self.required_pairs())
+        out = []
+        for (symbol, tf), failure in sorted(self.cache.failures.items()):
+            if (symbol, tf) in required:
+                out.append({"symbol": symbol, "timeframe": tf, **failure.to_json(with_detail)})
+        return out
+
+    def series_summary(self) -> dict:
+        """One count of failing series, shared by /api/health (Operations) and the snapshot (page)."""
+        failing = self.failing_series()
+        kinds: dict[str, int] = {}
+        for item in failing:
+            kinds[item["reason"]] = kinds.get(item["reason"], 0) + 1
+        return {
+            "total": len(self.required_pairs()),
+            "failing": len(failing),
+            "failing_by_reason": kinds,
+        }
+
+    def _failing_text(self) -> str | None:
+        summary = self.series_summary()
+        if not summary["failing"]:
+            return None
+        reasons = ", ".join(
+            f"{reason} ×{count}" for reason, count in
+            sorted(summary["failing_by_reason"].items(), key=lambda kv: -kv[1])
+        )
+        return (f"{summary['failing']} of {summary['total']} series failing on their latest read"
+                f" ({reasons}); their rows show last valid data, marked stale")
+
+    def serve_snapshot(self, force: bool = False) -> dict:
+        """The cached snapshot with freshness evaluated NOW, plus the live refresh state.
+
+        The snapshot is rebuilt only when bars advance and readers are served
+        the previous one while it rebuilds, so the freshness it was built with
+        can be minutes old: a table computed at 10:00 still said "1 stale row"
+        at 10:36. Each serve re-evaluates every row's series against the clock
+        and the current failure record — cheap, no candles are read — and
+        carries the same refresh state /api/health reports, so the page and
+        Operations never quote different refreshes.
+        """
+        snap = self.snapshot(force)
+        at = now_ms()
+        rows = []
+        current = stale = 0
+        for row in snap["rows"]:
+            if row.get("state") == "unresolved":
+                rows.append(row)
+                continue
+            series = {}
+            for tf, info in (row.get("series") or {}).items():
+                failure = self.cache.failure(row["symbol"], tf)
+                # The live read record, not the snapshot's copy: reads keep
+                # succeeding between rebuilds. Its read time counts only while
+                # the store holds no newer bar than the values shown were
+                # computed from (a rebuild pending means the values are older).
+                meta = self.store.get_meta(self.cache.exchange_id, row["symbol"], tf)
+                fetched = info.get("fetched_at")
+                if meta is not None and meta[1] == info.get("last_bar_ts"):
+                    fetched = meta[0]
+                elif meta is not None:
+                    fetched = None
+                omits = self.cache.omits_empty_bars
+                entry = {
+                    **info,
+                    "fetched_at": fetched,
+                    "data_through": data_through(tf, info.get("last_close_ts"), fetched, omits),
+                    "quiet_since": quiet_since(tf, info.get("last_close_ts"), fetched, omits),
+                    "failure": failure.to_json() if failure else None,
+                    "error": failure.reason if failure else None,
+                }
+                entry["stale"] = series_reason(tf, entry, at) is not None
+                series[tf] = entry
+            freshness = row_freshness(series, at)
+            if freshness["state"] == "current":
+                current += 1
+            else:
+                stale += 1
+            strategy = row.get("strategy")
+            if isinstance(strategy, dict) and isinstance(strategy.get("series"), dict):
+                slots = {}
+                for slot, info in strategy["series"].items():
+                    live = series.get(info.get("timeframe"))
+                    merged = {**info, **({k: live[k] for k in
+                                          ("stale", "failure", "error", "data_through",
+                                           "fetched_at", "quiet_since")}
+                                         if live else {})}
+                    # Why this slot's conditions may read "No data"/stale: the
+                    # same words as the row's freshness, from the same series;
+                    # on a current series, the indicators that could not compute.
+                    merged["reason"] = (series_reason(info.get("timeframe") or slot, merged, at)
+                                        or unavailable_reason(info.get("unavailable")))
+                    slots[slot] = merged
+                strategy = {**strategy, "series": slots}
+            rows.append({**row, "series": series, "strategy": strategy, "freshness": freshness})
+        return {
+            **snap,
+            "rows": rows,
+            "served_at": at,
+            "last_refresh_at": self.last_refresh_ms,
+            "last_refresh_error": self.last_refresh_error,
+            "refresh": self.last_report,
+            "series_summary": self.series_summary(),
+            "freshness": {
+                "current_rows": current, "stale_rows": stale,
+                "snapshot_computed_at": snap.get("generated_at"),
+                "rule": ("A series is stale when its latest read failed or its data stops more "
+                         "than two of its bars ago. A row with any stale series shows its last "
+                         "valid values and is not ranked with current rows."),
+            },
+        }
 
     def required_pairs(self) -> list[tuple[str, str]]:
         """Only resolved symbols, crossed with the timeframes actually in use."""
@@ -301,6 +505,10 @@ class ScreenerService:
                 last_close_ts=status.last_close_ts,
                 stale=status.stale,
                 bars=len(df),
+                fetched_at=status.fetched_at,
+                data_through=status.data_through,
+                failure=status.failure.to_json() if status.failure else None,
+                quiet_since=status.to_json()["quiet_since"],
             )
 
         if all(len(df) == 0 for df in frames.values()):
@@ -468,7 +676,7 @@ class ScreenerService:
 
     # --- strategy ------------------------------------------------------
 
-    def strategy_context(self, symbol: str, timeframe: str) -> dict[str, Any]:
+    def strategy_context(self, symbol: str, timeframe: str, unavailable: dict[str, str] | None = None) -> dict[str, Any]:
         """Every indicator the rule engine needs, on one timeframe.
 
         The strategy uses its own parameters, not the table's: it wants RSI(50)
@@ -490,11 +698,15 @@ class ScreenerService:
                     ctx[name] = module.compute(df, params.get(name), timeframe=timeframe)
                 else:
                     ctx[name] = module.compute(df, params.get(name))
-            except InsufficientData:
+            except InsufficientData as exc:
                 ctx[name] = None
+                if unavailable is not None:
+                    unavailable[name] = f"too few closed bars (needs {exc.needed}, has {exc.got})"
             except Exception:
                 log.exception("strategy indicator %s failed on %s %s", name, symbol, timeframe)
                 ctx[name] = None
+                if unavailable is not None:
+                    unavailable[name] = "calculation failed"
         return ctx
 
     #: Fields dropped from the per-timeframe payload. They are lists, they are
@@ -545,11 +757,13 @@ class ScreenerService:
         if not slots:
             return None, {}
 
-        contexts = {slot: self.strategy_context(symbol, tf) for slot, tf in slots.items()}
+        unavailable: dict[str, dict[str, str]] = {slot: {} for slot in slots}
+        contexts = {slot: self.strategy_context(symbol, tf, unavailable[slot]) for slot, tf in slots.items()}
         result = strat.evaluate(contexts, self.config.doc.get("strategy"))
         result["timeframes_used"] = slots
         result["series"] = {
-            slot: self.cache.status(symbol, tf).to_json() for slot, tf in slots.items()
+            slot: {**self.cache.status(symbol, tf).to_json(), "unavailable": unavailable[slot]}
+            for slot, tf in slots.items()
         }
         return result, self._slim(contexts)
 

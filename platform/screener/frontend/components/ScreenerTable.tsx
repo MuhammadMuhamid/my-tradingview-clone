@@ -15,7 +15,7 @@ import {
   type ColumnSpec, type GroupName,
 } from "@/lib/columns";
 import { rankRows, type Criterion, type RankResult } from "@/lib/ranking";
-import { TIMEFRAMES } from "@/lib/types";
+import { TIMEFRAMES, rowNotCurrent } from "@/lib/types";
 import type { IndicatorKey, ScreenerRow, Snapshot } from "@/lib/types";
 import { Cell } from "./Cell";
 import { RowDetail } from "./RowDetail";
@@ -210,6 +210,14 @@ export function ScreenerTable({
 
   const visibleGroups = GROUPS;
   const colCount = specs.length;
+  // OWNER17:SCR-01 — stale/failed rows are never ranked with current ones:
+  // current rows first, then not-current, then unresolved; each in sort order.
+  const sortedRows = table.getRowModel().rows;
+  const displayRows = [
+    ...sortedRows.filter((r) => r.original.state !== "unresolved" && !rowNotCurrent(r.original)),
+    ...sortedRows.filter((r) => rowNotCurrent(r.original)),
+    ...sortedRows.filter((r) => r.original.state === "unresolved"),
+  ];
 
   return (
     <div className="relative flex-1 overflow-auto">
@@ -323,7 +331,7 @@ export function ScreenerTable({
         </thead>
 
         <tbody>
-          {table.getRowModel().rows.map((row) => {
+          {displayRows.map((row) => {
             const data = row.original;
             const isOpen = expanded === data.symbol;
 
@@ -362,6 +370,13 @@ export function ScreenerTable({
                             {isOpen ? "▾" : "▸"}
                           </span>
                           {data.symbol.replace("/USDT", "")}
+                          {rowNotCurrent(data) && (
+                            <span tabIndex={0} className="ml-1 text-[10px] uppercase text-[var(--color-ink-dim)]"
+                              title={data.freshness?.reason ?? "a series is stale"}
+                              aria-label={`${data.freshness?.state ?? "stale"}: ${data.freshness?.reason ?? "a series is stale"}`}>
+                              {data.freshness?.state ?? "stale"}
+                            </span>
+                          )}
                           {/* Stops the row-expand handler: removing a coin and
                               opening its detail panel are not the same click. */}
                           <button

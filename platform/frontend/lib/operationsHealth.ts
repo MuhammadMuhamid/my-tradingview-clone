@@ -30,6 +30,20 @@ export interface ScannerHealthContract {
    */
   data?: "ready" | "partial" | "unavailable";
   reason?: string | null;
+  /**
+   * SCR-01: series whose latest read failed, counted from the same record
+   * the Screener page's header reads. Absent from older Screener builds.
+   */
+  series_summary?: { total: number; failing: number; failing_by_reason: Record<string, number> };
+}
+
+/** "Failing series: 17 of 120 (rate-limited by the exchange ×17)", or null when none fail. */
+export function scannerFailingSeriesFact(value: Partial<ScannerHealthContract>): string | null {
+  const summary = value.series_summary;
+  if (!summary || !(summary.failing > 0)) return null;
+  const reasons = Object.entries(summary.failing_by_reason ?? {})
+    .sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason} ×${count}`).join(", ");
+  return `Failing series: ${summary.failing} of ${summary.total}${reasons ? ` (${reasons})` : ""}`;
 }
 
 export interface ScannerEvidence {
@@ -317,11 +331,12 @@ function scanner(evidence: ScannerEvidence): HealthItem {
       facts: [counts], source: "Screener service /api/health via /api/scanner/health",
     };
   }
+  const failing = scannerFailingSeriesFact(value);
   if (value.data === "partial" && value.reason) {
     return {
       id: "scanner", name: "Screener", status: "Attention", tone: "warning", impact: "attention",
       summary: value.reason,
-      facts: [counts, `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`],
+      facts: [counts, ...(failing ? [failing] : []), `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`],
       source: "Screener service /api/health via /api/scanner/health",
     };
   }
@@ -331,6 +346,7 @@ function scanner(evidence: ScannerEvidence): HealthItem {
       summary: value.last_refresh_error,
       facts: [
         `${value.resolved ?? 0} resolved · ${value.unresolved ?? 0} unresolved symbols`,
+        ...(failing ? [failing] : []),
         `Last refresh: ${formatTimestamp(value.last_refresh_at ?? null)}`,
       ], source: "Screener service /api/health via /api/scanner/health",
     };

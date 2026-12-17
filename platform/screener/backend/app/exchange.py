@@ -11,7 +11,9 @@ computed from — data from one venue is never labelled as another's.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -33,10 +35,18 @@ DEFAULT_SPOT_EXCHANGE = COINBASE_SPOT
 #: `history_cap`: the deepest history the venue serves at all. Kraken's public
 #: OHLC endpoint returns only the most recent 720 bars of any interval; older
 #: pages do not exist, so the series is 720 bars and says so (never padded).
+#: `omits_empty_bars`: the venue publishes no candle for an interval without
+#: trades (Coinbase), so "the exchange answered and had no newer bar" can mean
+#: "no trades", not "no data". Only for such a venue may a successful read
+#: extend a series' freshness past its newest bar, and only for a bounded time
+#: (cache.QUIET_EXTENSION). Binance and Kraken publish every interval.
 SPOT_EXCHANGES: dict[str, dict] = {
-    BINANCE_SPOT: {"venue": "BINANCE", "label": "Binance", "page_cap": 1000, "history_cap": None},
-    COINBASE_SPOT: {"venue": "COINBASE", "label": "Coinbase", "page_cap": 300, "history_cap": None},
-    KRAKEN_SPOT: {"venue": "KRAKEN", "label": "Kraken", "page_cap": 720, "history_cap": 720},
+    BINANCE_SPOT: {"venue": "BINANCE", "label": "Binance", "page_cap": 1000, "history_cap": None,
+                   "omits_empty_bars": False},
+    COINBASE_SPOT: {"venue": "COINBASE", "label": "Coinbase", "page_cap": 300, "history_cap": None,
+                    "omits_empty_bars": True},
+    KRAKEN_SPOT: {"venue": "KRAKEN", "label": "Kraken", "page_cap": 720, "history_cap": 720,
+                  "omits_empty_bars": False},
 }
 _PAGE_CAPS = {key: spec["page_cap"] for key, spec in SPOT_EXCHANGES.items()}
 
@@ -45,6 +55,19 @@ _PAGE_CAPS = {key: spec["page_cap"] for key, spec in SPOT_EXCHANGES.items()}
 #: bounds the native bars read for one derived series (2400 1h bars -> ~600 4h
 #: bars), so a derived column costs a fixed number of requests.
 DERIVED_NATIVE_BAR_CAP = 2400
+
+#: A derived bar (Coinbase 4h from 1h) is taken as closed only this long after
+#: its close. Fetched seconds after the boundary, the venue may not yet publish
+#: the native bar that closes at the same instant, and a 4h bar folded from
+#: three of its four hours would be stored as final. Native bars are re-read
+#: with a one-bar overlap on the next incremental fetch, so they need no wait.
+DERIVED_SETTLE_MS = 60_000
+
+#: Transient request failures are retried on the same page this many times
+#: (with a short backoff) before the series is reported as failed. Without a
+#: retry, one dropped page out of the six a full Coinbase history needs failed
+#: the whole series.
+PAGE_RETRIES = 2
 
 
 def venue_for(exchange_id: str) -> str:
@@ -64,7 +87,9 @@ class MarketFeed(Protocol):
 
     async def load_markets(self) -> dict[str, dict]: ...
 
-    async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[list[float]]: ...
+    async def fetch_ohlcv(
+        self, symbol: str, timeframe: str, limit: int, since: int | None = None,
+    ) -> list[list[float]]: ...
 
     async def close(self) -> None: ...
 
@@ -123,7 +148,13 @@ def _match_market(markets: dict[str, dict], symbol: str) -> tuple[str | None, st
 
 
 class CcxtFeed:
-    """`ccxt.async_support` adapter. Rate limiting is delegated to ccxt itself."""
+    """`ccxt.async_support` adapter. Rate limiting is delegated to ccxt itself.
+
+    `requests` counts every HTTP call made for candles (retries included), so a
+    refresh can report what it actually cost against the venue's budget.
+    """
+
+    requests: int = 0
 
     def __init__(self, exchange_id: str = DEFAULT_SPOT_EXCHANGE, options: dict | None = None) -> None:
         import ccxt.async_support as ccxt_async
@@ -142,20 +173,96 @@ class CcxtFeed:
         self._client = getattr(ccxt_async, exchange_id)(config)
         self._markets: dict[str, dict] | None = None
 
+    @property
+    def omits_empty_bars(self) -> bool:
+        return bool(SPOT_EXCHANGES.get(self.id, {}).get("omits_empty_bars"))
+
     async def load_markets(self) -> dict[str, dict]:
         if self._markets is None:
             self._markets = await self._client.load_markets()
         return self._markets
 
-    async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[list[float]]:
-        """`limit` bars of `timeframe`, derived from a native timeframe when the venue has none."""
+    async def fetch_ohlcv(
+        self, symbol: str, timeframe: str, limit: int, since: int | None = None,
+    ) -> list[list[float]]:
+        """`limit` bars of `timeframe`, derived from a native timeframe when the venue has none.
+
+        With `since` (a bar open time) only the bars from `since` onward are
+        read — the incremental path, one page in the steady state.
+        """
         native = self._native_source(timeframe)
         if native is None:
+            if since is not None:
+                return await self._fetch_forward(symbol, timeframe, since, limit)
             return await self._fetch_native(symbol, timeframe, limit)
         source_tf, factor = native
         want = min(limit * factor + factor, DERIVED_NATIVE_BAR_CAP)
-        rows = await self._fetch_native(symbol, source_tf, want)
+        if since is not None:
+            rows = await self._fetch_forward(symbol, source_tf, since, want)
+        else:
+            rows = await self._fetch_native(symbol, source_tf, want)
         return aggregate_bars(rows, timeframe)
+
+    def settle_ms(self, timeframe: str) -> int:
+        """How long after its close a bar of `timeframe` is accepted as final (see DERIVED_SETTLE_MS)."""
+        try:
+            return DERIVED_SETTLE_MS if self._native_source(timeframe) is not None else 0
+        except ValueError:
+            return 0
+
+    async def _page(self, symbol: str, timeframe: str, limit: int, since: int | None = None) -> list[list[float]]:
+        """One candles request, retried on transient (network / rate-limit) failures only."""
+        attempt = 0
+        while True:
+            self.requests = getattr(self, "requests", 0) + 1
+            try:
+                if since is None:
+                    return await self._client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+                return await self._client.fetch_ohlcv(symbol, timeframe=timeframe, since=since, limit=limit)
+            except Exception as exc:
+                kind = failure_kind(exc)
+                if kind not in TRANSIENT_KINDS or attempt >= PAGE_RETRIES:
+                    raise
+                attempt += 1
+                # A rate-limit answer needs a real pause; a dropped connection does not.
+                await asyncio.sleep((2.0 if kind == "rate_limited" else 0.5) * attempt)
+
+    async def _fetch_forward(self, symbol: str, timeframe: str, since: int, limit: int) -> list[list[float]]:
+        """Bars from `since` onward, paging forward; at most `limit` bars.
+
+        A page answers a window of `want` bar slots from its cursor. An empty
+        page, or a page whose bars stop early, is a window without trades on a
+        venue that omits empty intervals: the cursor moves past the whole
+        window and reading goes on (it used to stop there, so a pair quiet for
+        more than one page — 25 h on Coinbase 5m — never reached the bars
+        after trading resumed). Bounded: one page per `page_cap` slots between
+        `since` and now, plus one.
+        """
+        page_cap = self._page_cap()
+        step = timeframe_ms(timeframe)
+        bars: dict[int, list[float]] = {}
+        cursor = int(since)
+        now = int(time.time() * 1000)
+        windowed = self.omits_empty_bars
+        slots = max(limit, (now - cursor) // step + 1)
+        for _ in range(max(1, -(-slots // page_cap)) + 1):
+            want = min(page_cap, max(1, limit - len(bars)))
+            page = await self._page(symbol, timeframe, want, since=cursor)
+            fresh = [r for r in page if int(r[0]) >= cursor]
+            for row in fresh:
+                bars[int(row[0])] = row
+            if len(bars) >= limit:
+                break
+            window_end = cursor + want * step
+            if not fresh:
+                cursor = window_end
+            elif windowed:
+                cursor = max(int(fresh[-1][0]) + step, window_end)
+            else:
+                cursor = int(fresh[-1][0]) + step
+            if cursor > now:
+                break
+        return [bars[ts] for ts in sorted(bars)][:limit]
 
     def _native_source(self, timeframe: str) -> tuple[str, int] | None:
         """None when `timeframe` is native (or the client does not say); else (source, factor)."""
@@ -191,10 +298,10 @@ class CcxtFeed:
             # spends requests. The series is shorter, and its bar count says so.
             limit = min(limit, history_cap)
         if limit <= page_cap:
-            return await self._client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+            return await self._page(symbol, timeframe, limit)
 
         step = timeframe_ms(timeframe)
-        newest = await self._client.fetch_ohlcv(symbol, timeframe=timeframe, limit=page_cap)
+        newest = await self._page(symbol, timeframe, page_cap)
         if not newest:
             return []
 
@@ -204,9 +311,7 @@ class CcxtFeed:
         while len(bars) < limit:
             want = min(page_cap, limit - len(bars))
             since = oldest_ts - want * step
-            page = await self._client.fetch_ohlcv(
-                symbol, timeframe=timeframe, since=since, limit=want
-            )
+            page = await self._page(symbol, timeframe, want, since=since)
             page = [r for r in page if int(r[0]) < oldest_ts]
             if not page:
                 break  # exchange has no more history
@@ -224,6 +329,48 @@ class CcxtFeed:
 
     async def close(self) -> None:
         await self._client.close()
+
+
+#: Failure kinds a page is retried on, and the series retried on later.
+TRANSIENT_KINDS = frozenset({"rate_limited", "timeout", "network", "exchange_unavailable"})
+
+#: Fixed reader-facing text per failure kind. Raw exception text is kept as
+#: `detail` for the token-gated API only; it is never the primary copy and is
+#: never put on the open /api/health route.
+FAILURE_REASONS: dict[str, str] = {
+    "rate_limited": "rate-limited by the exchange",
+    "timeout": "the exchange did not answer in time",
+    "network": "network error reaching the exchange",
+    "exchange_unavailable": "the exchange reported itself unavailable",
+    "rejected": "the exchange rejected the request",
+    "exchange_error": "the exchange returned an error",
+    "no_bars": "the exchange returned no closed bars",
+    "error": "the fetch failed",
+}
+
+
+def failure_kind(exc: BaseException) -> str:
+    """Classify a fetch failure by its ccxt class (matched by name, so no import is needed)."""
+    names = {klass.__name__ for klass in type(exc).__mro__}
+    if names & {"RateLimitExceeded", "DDoSProtection"}:
+        return "rate_limited"
+    if "RequestTimeout" in names or isinstance(exc, asyncio.TimeoutError):
+        return "timeout"
+    if names & {"ExchangeNotAvailable", "OnMaintenance"}:
+        return "exchange_unavailable"
+    if "NetworkError" in names or isinstance(exc, (ConnectionError, OSError)):
+        return "network"
+    if names & {"BadSymbol", "BadRequest", "PermissionDenied", "AuthenticationError"}:
+        return "rejected"
+    if "ExchangeError" in names:
+        return "exchange_error"
+    if isinstance(exc, NoClosedBars):
+        return "no_bars"
+    return "error"
+
+
+class NoClosedBars(RuntimeError):
+    """A full fetch returned nothing that had finished forming."""
 
 
 def aggregate_bars(rows: list[list[float]], timeframe: str) -> list[list[float]]:

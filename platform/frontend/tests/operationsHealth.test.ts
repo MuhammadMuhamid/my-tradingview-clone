@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import type { OpsStatus } from "../lib/api";
-import { buildOperationsOverview } from "../lib/operationsHealth";
+import { buildOperationsOverview, scannerFailingSeriesFact } from "../lib/operationsHealth";
 
 const NOW = "2026-09-01T12:07:30.000Z";
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -174,6 +174,20 @@ test("a Screener that answers but has no market data shows Unavailable with its 
 
   const ready = item(buildOperationsOverview(status(), { value: { ...scannerHealthy.value, data: "ready", reason: null } }), "scanner");
   assert.equal(ready.status, "Healthy");
+});
+
+test("SCR-01: Operations quotes the failing-series count from the same record the Screener header reads", () => {
+  const summary = { total: 120, failing: 17, failing_by_reason: { "rate-limited by the exchange": 15, "network error reaching the exchange": 2 } };
+  const lastError = "17 of 120 series failing on their latest read (rate-limited by the exchange ×15, network error reaching the exchange ×2); their rows show last valid data, marked stale";
+  const scanner = item(buildOperationsOverview(status(), { value: {
+    ok: true, data: "partial", reason: `last refresh: ${lastError}`, resolved: 30, unresolved: 0,
+    last_refresh_at: Date.parse(NOW), last_refresh_error: lastError, series_summary: summary,
+  } }), "scanner");
+  assert.equal(scanner.status, "Attention");
+  assert.ok(scanner.facts.includes(
+    "Failing series: 17 of 120 (rate-limited by the exchange ×15, network error reaching the exchange ×2)"));
+  assert.equal(scannerFailingSeriesFact({ series_summary: { total: 120, failing: 0, failing_by_reason: {} } }), null);
+  assert.equal(scannerFailingSeriesFact({}), null, "older Screener builds send no summary");
 });
 
 test("loading and API error states are explicit and halt/resume confirmations stay exact", () => {
