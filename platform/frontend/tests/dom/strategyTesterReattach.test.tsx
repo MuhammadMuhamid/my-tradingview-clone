@@ -233,3 +233,34 @@ test("a range applied upstream without a run keeps its dates; a run over other d
   assert.deepEqual(dates(), ["2025-01-01", "2025-06-30"]);
   assert.equal(runLink() === null, true);
 });
+
+test("remounting the tester with the same applied range does not start a second run", async () => {
+  // The chart page keeps its applied range (`bestRange`, `run: true`) while the
+  // tester is unmounted by a tab switch or Replay; coming back must reattach
+  // the run that range started, not queue another one on the server.
+  const rows: Backtest[] = [];
+  history(rows);
+  server.routes.set("POST /api/backtests", () => {
+    const created = row({ id: `auto-${rows.length + 1}`, status: "queued",
+      startTime: "2025-02-01T00:00:00.000Z", endTime: "2025-03-31T23:59:59.000Z" });
+    rows.unshift(created);
+    history(rows);
+    return created;
+  });
+  const range = { start: "2025-02-01", end: "2025-03-31", nonce: 4242, run: true };
+  const first = render(ui(SOL, spies(), { requestedRange: range }));
+  await settle();
+  assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1, "the applied range runs once");
+  first.unmount();
+
+  render(ui(SOL, spies(), { requestedRange: range }));
+  await settle();
+  assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1,
+    "a remount with the same range queued a second server run");
+  assert.equal(runLink()?.getAttribute("href"), "/research/auto-1", "the first run is reattached");
+
+  // A new application (new nonce) still runs, exactly once.
+  render(ui(SOL, spies(), { requestedRange: { ...range, nonce: 4243 } }));
+  await settle();
+  assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 2);
+});

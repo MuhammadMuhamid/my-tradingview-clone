@@ -26,6 +26,15 @@ function isoDaysAgo(days: number): string {
  */
 const DEFAULT_START = "2025-07-01";
 
+/*
+ * The last applied range (layout / optimizer deep link) that auto-ran, kept
+ * for the page's lifetime rather than the component's. The chart page holds
+ * its `requestedRange` while the tester is unmounted (bottom-panel tab
+ * switch, Replay), and a per-mount ref launched a second server run on every
+ * remount (OWNER17:BT-03). Nonces are timestamps, unique per application.
+ */
+let autoRanNonce = 0;
+
 function Stat({ label, value, valueClass = "text-ink", sub }: {
   label: string; value: string; valueClass?: string; sub?: string;
 }) {
@@ -67,7 +76,6 @@ export function StrategyTester({
   const [run, setRun] = useState<Backtest | null>(null);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [err, setErr] = useState<FailureCopy | null>(null);
-  const autoRanNonce = useRef<number>(0);
   /*
    * OWNER17:BT-03: which run this tester is attached to. Bumped by a market /
    * interval / strategy change and by every launch, so a response that
@@ -221,8 +229,8 @@ export function StrategyTester({
   // strategy dependency waits until the strategy list has loaded.
   useEffect(() => {
     if (!requestedRange?.run || !strategy) return;
-    if (autoRanNonce.current === requestedRange.nonce) return;
-    autoRanNonce.current = requestedRange.nonce;
+    if (autoRanNonce === requestedRange.nonce) return;
+    autoRanNonce = requestedRange.nonce;
     void launch(requestedRange.start, requestedRange.end);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedRange, strategy]);
