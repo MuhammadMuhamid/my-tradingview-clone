@@ -1,6 +1,6 @@
 import Fastify, { FastifyError, FastifyInstance } from "fastify";
 import { config } from "../config";
-import { clientKey, loginLimiter } from "../security/rateLimit";
+import { clientKey, loginLimiter, noteForwardedHeaders } from "../security/rateLimit";
 import { healthRoutes } from "./routes/health";
 import { symbolRoutes } from "./routes/symbols";
 import { strategyRoutes } from "./routes/strategies";
@@ -123,6 +123,7 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
    * session would start failing.
    */
   app.addHook("onRequest", async (req, reply) => {
+    noteForwardedHeaders(req.headers, config.trustProxy, req.log);
     if (!LIMITED_AUTH_PATHS.has(req.gatePath) || req.method !== "POST") return;
     const key = clientKey(req.ip, req.headers["x-forwarded-for"], config.trustProxy);
     const decision = loginLimiter.hit(key);

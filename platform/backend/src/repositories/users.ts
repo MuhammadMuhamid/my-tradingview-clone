@@ -246,10 +246,13 @@ export async function joinProviderByEmail(id: string, input: {
  */
 export async function linkProviderForSession(id: string, input: {
   kind: ProviderKind; providerId: string; sessionVersion: number; providerEmail: string; avatarUrl: string | null;
-}): Promise<{ status: "linked"; user: UserRow } | { status: "stale" | "unverified" }> {
+}): Promise<{ status: "linked"; user: UserRow } | { status: "stale" | "unverified" | "occupied" }> {
   return inTransaction(async (client) => {
     const row = await lockUser(client, id);
     if (!row || row.session_version !== input.sessionVersion) return { status: "stale" };
+    // REVIEW-AUTHX-01 H1: a link never silently REPLACES another identity of the same kind.
+    const linked = input.kind === "google" ? row.google_sub : row.github_id;
+    if (linked !== null && linked !== undefined && String(linked) !== input.providerId) return { status: "occupied" };
     const verified = row.role === "admin" || !!row.email_verified_at;
     const provesEmail = row.email !== null && row.email === normaliseEmail(input.providerEmail);
     if (!verified && !provesEmail) return { status: "unverified" };

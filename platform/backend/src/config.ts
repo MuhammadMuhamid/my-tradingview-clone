@@ -25,6 +25,13 @@ export interface AppConfig {
   /** Trust `X-Forwarded-For` when a reverse proxy terminates TLS. */
   trustProxy: boolean;
   /**
+   * X-06(a): still accept the pre-accounts admin cookie (`<name>.<expiry>.<hmac>`),
+   * which no "sign out everywhere" can revoke. Default true (unchanged).
+   * Setting LEGACY_ADMIN_SESSION=reject signs out every browser still holding
+   * one — an owner/operator rollout decision, see docs/SECURITY-POSTURE.md.
+   */
+  acceptLegacyAdminSession: boolean;
+  /**
    * The live runner sends real buy/sell instructions to the execution bot.
    * OPT-IN: it starts only when this is explicitly `true`.
    */
@@ -203,6 +210,18 @@ export function parseBotPublicOrigin(raw: string | null | undefined): string {
   return url.origin;
 }
 
+/**
+ * LEGACY_ADMIN_SESSION: unset or "accept" → accepted (the default), "reject" →
+ * refused. Anything else stops the process (REVIEW-AUTHX-01 L2): a mistyped
+ * "REJECT" or "false" must not silently keep accepting.
+ */
+export function parseLegacyAdminSession(raw: string | undefined): boolean {
+  const v = (raw ?? "").trim();
+  if (v === "" || v === "accept") return true;
+  if (v === "reject") return false;
+  throw new Error(`LEGACY_ADMIN_SESSION must be "accept" or "reject" (got "${v.slice(0, 32)}")`);
+}
+
 export function isPublishedPlaceholder(value: string): boolean {
   const v = value.trim().toLowerCase();
   if (!v) return false;
@@ -227,6 +246,7 @@ export const config: AppConfig = {
   sessionSecret: process.env.SESSION_SECRET ?? "",
   cookieSecure: process.env.COOKIE_SECURE !== "false",
   trustProxy: process.env.TRUST_PROXY === "true",
+  acceptLegacyAdminSession: parseLegacyAdminSession(process.env.LEGACY_ADMIN_SESSION),
   /*
    * X-06: this was `!== "false"`, i.e. opt-OUT — and the launch agent shipped in
    * `platform/backend/launchd/` sets no environment at all, with RunAtLoad and

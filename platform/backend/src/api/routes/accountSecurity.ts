@@ -11,13 +11,13 @@ import { stepUpLimiter, twoFactorLimiter, verificationEmailLimiter } from "../..
 import { forgetUser, userIdOf } from "../../security/requestUser";
 import { readCookie, sessionCookie, signUserSession } from "../../security/session";
 import {
-  PENDING_COOKIE, clearPendingCookie, generateRecoveryCodes, generateTotpSecret, matchTotpStep,
-  openPendingSignIn, totpUrl,
+  PENDING_COOKIE, PROVIDER_REAUTH_COOKIE, clearPendingCookie, generateRecoveryCodes, generateTotpSecret,
+  matchTotpStep, openPendingSignIn, openProviderReauth, totpUrl,
 } from "../../security/twoFactor";
 import * as accountSecurity from "../../repositories/accountSecurity";
 import * as users from "../../repositories/users";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
-import { checkPassword, noteSignIn, publicUser, setSessionCookies } from "./auth";
+import { REAUTH_REQUIRED, checkPassword, noteSignIn, publicUser, setSessionCookies } from "./auth";
 import { appendAdminAudit } from "../../repositories/adminAudit";
 import { clearStepUpCookie, revokeAllGrants, revokeThisGrant, stepUpStatus } from "../../security/stepUp";
 
@@ -78,6 +78,14 @@ export async function confirmIdentity(account: users.UserRow, body: { password?:
  * action stops here with the refusal already sent. Returns the account id.
  */
 export async function confirmedActor(req: FastifyRequest, reply: FastifyReply): Promise<string | null> {
+  // X-22(b) (AUTHX-01): with sign-in off every request is the built-in admin,
+  // whose password check passes when no ADMIN_PASSWORD_HASH is set (allowed in
+  // that mode). Money and role changes then had no confirmation at all; they
+  // are refused instead, as Bot commands already are (`botControl.ts`).
+  if (!config.authEnabled) {
+    reply.code(403).send({ code: "auth_disabled", error: "This needs sign-in to be on (AUTH_ENABLED). Reads still work." });
+    return null;
+  }
   const actor = userIdOf(req);
   const account = await users.getUser(actor);
   if (!account) { reply.code(401).send({ error: "not authenticated" }); return null; }
@@ -198,6 +206,15 @@ export async function accountSecurityRoutes(app: FastifyInstance): Promise<void>
     // Otherwise someone squatting an address could lock its real owner out.
     if (account.role !== "admin" && !account.emailVerified) {
       return reply.code(403).send({ error: "Verify your email address first." });
+    }
+    // X-06(b): no password to ask for, so a recent sign-in with the account's
+    // own Google or GitHub stands in for it (see `openProviderReauth`).
+    if (!users.usesServerPassword(account) && !account.hasPassword && !openProviderReauth(
+      readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
+      return reply.code(403).send({
+        ...REAUTH_REQUIRED("set up two-factor"),
+        providers: { google: account.googleLinked, github: account.githubLinked },
+      });
     }
     const guesses = twoFactorLimiter.hit(account.id);
     if (!guesses.allowed) return tooManyGuesses(reply, guesses.retryAfterSec);

@@ -80,19 +80,23 @@ test("provider links and the unverified-account reclaim", async (t) => {
   let tokenExchanges = 0;
   /** X-18: what Google was asked to bind the ID token to, echoed back as Google does. */
   let googleNonce: string | null = null;
+  // X-18: Google's ID token is signature-checked against its JWKS, so the fake
+  // Google signs with a generated key and publishes that key's public half.
+  const { googleTokenSigner } = await import("./support/googleTokens");
+  const googleSigner = googleTokenSigner("fake-google-kid");
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL) => {
     const u = String(url);
+    if (u === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({ keys: [googleSigner.jwk()] });
     if (u.includes("github.com/login/oauth/access_token")) { tokenExchanges += 1; return Response.json({ access_token: "t" }); }
     if (u.endsWith("api.github.com/user")) return Response.json({ id: github.id, login: "octo", avatar_url: github.avatar });
     if (u.endsWith("api.github.com/user/emails")) return Response.json([{ email: github.email, primary: true, verified: true }]);
     if (u.includes("oauth2.googleapis.com/token")) {
       tokenExchanges += 1;
       const claims = { iss: "https://accounts.google.com", aud: "google-id", exp: Math.floor(Date.now() / 1000) + 600,
-        sub: google.sub, email: google.email, email_verified: true, name: "Owner", picture: google.picture,
+        iat: Math.floor(Date.now() / 1000), sub: google.sub, email: google.email, email_verified: true, name: "Owner", picture: google.picture,
         ...(googleNonce ? { nonce: googleNonce } : {}) };
-      const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-      return Response.json({ id_token: `${b64({ alg: "none" })}.${b64(claims)}.sig` });
+      return Response.json({ id_token: googleSigner.sign(claims) });
     }
     throw new Error(`unexpected fetch ${u}`);
   }) as typeof fetch;
@@ -461,6 +465,125 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.equal(done.statusCode, 200, done.body);
   });
 
+  // ── 8b. X-06(b): a password-less account proves itself to its provider ─────
+
+  await t.test("X-06(b): a provider-only account sets up 2FA only after a recent sign-in with its own provider", async () => {
+    const { sealProviderReauth } = await import("../src/security/twoFactor");
+    const reauthOf = (res: { headers: Record<string, unknown> }) => {
+      const found = cookiesOf(res).map((c) => /^srtrend_reauth=([^;]+)/.exec(c)?.[1]).find(Boolean);
+      return found ? `srtrend_reauth=${found}` : null;
+    };
+    const setup = (cookie: string, password = "anything at all") =>
+      call(cookie, "POST", "/api/auth/2fa/setup", { password });
+
+    google = { sub: "google-sub-x06b", email: "x06b@example.com" };
+    const signedIn = await oauth("google", null);
+    const cookie = session(signedIn)!;
+    const id = claims(cookie)!.id;
+    assert.equal((await row(id)).password_hash, null, "a Google-only account");
+    const marker = reauthOf(signedIn);
+    assert.ok(marker, "a provider sign-in records the re-authentication");
+    twoFactorLimiter.reset(id);
+
+    // The session alone, with any password, no longer turns two-factor on.
+    const bare = await setup(cookie);
+    assert.equal(bare.statusCode, 403, bare.body);
+    assert.equal((bare.json() as { code: string }).code, "provider_reauth_required");
+    assert.deepEqual((bare.json() as { providers: unknown }).providers, { google: true, github: false });
+    assert.equal((await row(id)).totp_secret_enc, null, "nothing was started");
+
+    // Forged, stale, or another account's marker: refused.
+    const seal = (m: { userId: string; version: number; at: number }) =>
+      `srtrend_reauth=${sealProviderReauth({ ...m, method: "google" }, config.sessionSecret)}`;
+    const version = claims(cookie)!.version;
+    for (const [bad, why] of [
+      [seal({ userId: id, version, at: Date.now() - 11 * 60_000 }), "older than ten minutes"],
+      [seal({ userId: "22222222-2222-4222-8222-222222222222", version, at: Date.now() }), "another account"],
+      [seal({ userId: id, version: version + 1, at: Date.now() }), "another session version"],
+      [`srtrend_reauth=${sealProviderReauth({ userId: id, version, at: Date.now(), method: "google" }, "x".repeat(40))}`, "forged"],
+    ] as const) {
+      assert.equal((await setup(`${cookie}; ${bad}`)).statusCode, 403, why);
+    }
+
+    // REVIEW-AUTHX-01 H1: a password-less account links another provider only
+    // with the recent sign-in; and that new link is not itself a re-authentication.
+    github = { id: 806, email: "x06b-gh@example.com" };
+    const refusedLink = await oauth("github", cookie, "link");
+    assert.equal(String(refusedLink.headers.location), "/login?error=github_reauth_required");
+    assert.equal((await row(id)).github_id, null);
+    const started = await begin("github", cookie, "link");
+    const linked = await finish("github", started, `${cookie}; ${marker}`);
+    assert.doesNotMatch(String(linked.headers.location), /error=/);
+    assert.equal((await row(id)).github_id, "806");
+    assert.equal(reauthOf(linked), null, "a newly linked provider proves nothing about the account");
+
+    // The recent sign-in works; so does re-confirming the already-linked Google from the profile.
+    const ok = await setup(`${cookie}; ${marker}`);
+    assert.equal(ok.statusCode, 200, ok.body);
+    const relinked = await oauth("google", cookie, "link");
+    assert.doesNotMatch(String(relinked.headers.location), /error=/);
+    const again = reauthOf(relinked);
+    assert.ok(again, "confirming the linked Google records a re-authentication");
+    assert.equal((await setup(`${cookie}; ${again}`)).statusCode, 200);
+
+    // Accounts with a password are unchanged: the password is what they confirm with.
+    const p = await verifiedUser("x06b-password@example.com");
+    twoFactorLimiter.reset(p.id);
+    assert.equal((await setup(p.cookie, "wrong")).statusCode, 400);
+    assert.equal((await setup(p.cookie, "correct horse battery")).statusCode, 200);
+  });
+
+  // ── 8c. REVIEW-AUTHX-01 H1 regressions (were the reviewer's BYPASS repros) ──
+
+  await t.test("H1: a stolen session cannot set a FIRST password to get around the 2FA gate", async () => {
+    google = { sub: "google-sub-bypass1", email: "bypass1@example.com" };
+    const signedIn = await oauth("google", null);
+    const stolen = session(signedIn)!; // the thief holds only the session cookie, no srtrend_reauth
+    const id = claims(stolen)!.id;
+    assert.equal((await row(id)).password_hash, null, "a Google-only account");
+    twoFactorLimiter.reset(id);
+    assert.equal((await call(stolen, "POST", "/api/auth/2fa/setup", { password: "x" })).statusCode, 403);
+    const pw = await call(stolen, "POST", "/api/auth/password", { newPassword: "thief password 123" });
+    assert.equal(pw.statusCode, 403, pw.body);
+    assert.equal((pw.json() as { code: string }).code, "provider_reauth_required");
+    assert.equal((await row(id)).password_hash, null, "no password was set");
+    const owner = await oauth("google", null);
+    assert.doesNotMatch(String(owner.headers.location), /step=2fa/, "the owner still signs straight in");
+  });
+
+  await t.test("H1: a stolen session cannot replace the linked Google with the thief's, nor mint a marker with it", async () => {
+    google = { sub: "google-sub-owner2", email: "bypass2@example.com" };
+    const stolen = session(await oauth("google", null))!;
+    const id = claims(stolen)!.id;
+    google = { sub: "google-sub-THIEF", email: "thief@evil.test" };
+    const first = await oauth("google", stolen, "link");
+    assert.match(String(first.headers.location), /error=google_reauth_required/);
+    assert.equal((await row(id)).google_sub, "google-sub-owner2", "the owner's Google is kept");
+    assert.equal(cookiesOf(first).some((c) => c.startsWith("srtrend_reauth=")), false);
+    twoFactorLimiter.reset(id);
+    assert.equal((await call(stolen, "POST", "/api/auth/2fa/setup", {})).statusCode, 403);
+  });
+
+  await t.test("H1: even with a valid marker, a linked identity is never replaced by another of the same kind", async () => {
+    google = { sub: "google-sub-owner3", email: "replace3@example.com" };
+    const signedIn = await oauth("google", null);
+    const cookie = session(signedIn)!;
+    const id = claims(cookie)!.id;
+    const marker = cookiesOf(signedIn).map((c) => /^(srtrend_reauth=[^;]+)/.exec(c)?.[1]).find(Boolean)!;
+    google = { sub: "google-sub-other3", email: "other3@example.com" };
+    const started = await begin("google", cookie, "link");
+    const res = await finish("google", started, `${cookie}; ${marker}`);
+    assert.equal(String(res.headers.location), "/login?error=google_already_linked");
+    assert.equal((await row(id)).google_sub, "google-sub-owner3");
+    // A password account is refused the replacement the same way (no silent swap).
+    const p = await verifiedUser("replace3-pw@example.com");
+    github = { id: 3301, email: "replace3-gh1@example.com" };
+    assert.doesNotMatch(String((await oauth("github", p.cookie, "link")).headers.location), /error=/);
+    github = { id: 3302, email: "replace3-gh2@example.com" };
+    assert.equal(String((await oauth("github", p.cookie, "link")).headers.location), "/login?error=github_already_linked");
+    assert.equal((await row(p.id)).github_id, "3301");
+  });
+
   // ── 9. Atomic reclaim ──────────────────────────────────────────────────────
 
   await t.test("a reclaim that hits a unique conflict rolls back completely", async () => {
@@ -513,10 +636,14 @@ test("provider links and the unverified-account reclaim", async (t) => {
     const squatter = await signUp("victim11@example.com");
     await query("UPDATE users SET github_id = '1100' WHERE id = $1", [squatter.id]);
     google = { sub: "google-sub-victim11", email: "victim11@example.com" };
-    const owner = session(await oauth("google", null))!;
+    const signedIn = await oauth("google", null);
+    const owner = session(signedIn)!;
     assert.ok(owner);
     assert.equal((await call(owner, "GET", "/api/watchlists")).statusCode, 200);
-    const pw = await call(owner, "POST", "/api/auth/password", { newPassword: "owner's own password" });
+    // REVIEW-AUTHX-01 H1: a first password needs the recent Google sign-in, which the owner just did.
+    const marker = cookiesOf(signedIn).map((c) => /^(srtrend_reauth=[^;]+)/.exec(c)?.[1]).find(Boolean)!;
+    assert.ok(marker);
+    const pw = await call(`${owner}; ${marker}`, "POST", "/api/auth/password", { newPassword: "owner's own password" });
     assert.equal(pw.statusCode, 200, pw.body);
     const afterPw = session(pw)!;
     assert.equal((await me(afterPw)).user?.hasPassword, true);

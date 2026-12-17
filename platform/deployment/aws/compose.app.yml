@@ -33,6 +33,14 @@ services:
       # Cookie-session sign-in (replaces the Caddy basic_auth that kept
       # signing the user out). COOKIE_SECURE stays on: Caddy terminates TLS.
       AUTH_ENABLED: "true"
+      # X-05: Caddy (and the frontend's /api rewrite) sit in front, so without
+      # this every client shares one sign-in rate-limit bucket. Set true only
+      # after confirming Caddy overwrites a client-sent X-Forwarded-For
+      # (docs/SECURITY-POSTURE.md, X-05). Default unchanged.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      # X-06(a): "reject" stops accepting the pre-accounts admin cookie and signs
+      # out any browser still holding one. Rollout decision; default unchanged.
+      LEGACY_ADMIN_SESSION: ${LEGACY_ADMIN_SESSION:-accept}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
       # The main administrator's email: once that account is an administrator

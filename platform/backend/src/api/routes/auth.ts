@@ -47,12 +47,15 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../../config";
-import { clientKey, loginLimiter, stepUpLimiter, twoFactorLimiter } from "../../security/rateLimit";
+import {
+  accountLoginKey, accountLoginLimiter, clientKey, loginLimiter, stepUpLimiter, twoFactorLimiter,
+} from "../../security/rateLimit";
 import {
   GithubSignInError, exchangeGithubCode, githubAuthorizeUrl, type GithubIdentity,
 } from "../../security/github";
 import {
-  clearPendingCookie, pendingCookie, sealPendingSignIn, type SignInMethod,
+  PROVIDER_REAUTH_COOKIE, clearPendingCookie, openProviderReauth, pendingCookie, providerReauthCookie,
+  sealPendingSignIn, sealProviderReauth, type SignInMethod,
 } from "../../security/twoFactor";
 import * as accountSecurity from "../../repositories/accountSecurity";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
@@ -109,6 +112,8 @@ export async function authenticate(
     return { user, renewed: signUserSession(user.id, user.sessionVersion, config.sessionSecret) };
   }
   // A cookie from before accounts: the admin's, signed for the admin's name.
+  // X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting it (default: accepted).
+  if (!config.acceptLegacyAdminSession) return null;
   const legacy = verifySession(token, config.sessionSecret, { expectedUsername: config.adminUsername });
   if (!legacy) return null;
   const admin = await loadRequestUser(users.ADMIN_USER_ID);
@@ -245,6 +250,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "email and password are required" });
     }
 
+    // X-05: wrong passwords per account, whatever address they come from.
+    const accountKey = accountLoginKey(identifier);
+    const locked = accountLoginLimiter.blocked(accountKey);
+    if (locked) {
+      reply.header("retry-after", String(locked.retryAfterSec));
+      return reply.code(429).send({ error: "Too many sign-in attempts for this account. Try again shortly." });
+    }
+
     let account: users.UserRow | null = null;
     let ok: boolean | "busy";
     if (!users.isEmailShaped(identifier)) {
@@ -265,11 +278,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(429).send({ error: "Sign-in is busy. Try again shortly." });
     }
     if (!account) {
+      accountLoginLimiter.hit(accountKey);
       req.log.warn({ ip: req.ip }, "failed sign-in attempt");
       return reply.code(401).send({ error: "Incorrect email or password" });
     }
     // A user who signs in correctly should not be locked out by earlier typos.
     loginLimiter.reset(clientKey(req.ip, req.headers["x-forwarded-for"], config.trustProxy));
+    accountLoginLimiter.reset(accountKey);
     if (account.twoFactorEnabled) {
       // The password was right, but this isn't a session yet.
       setSessionCookies(reply, pendingCookie(sealPendingSignIn(
@@ -383,6 +398,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const sessionVersion = req.user?.sessionVersion;
     if (sessionVersion === undefined) return reply.code(401).send({ error: "not authenticated" });
     const current = await users.getPasswordHash(id);
+    // REVIEW-AUTHX-01 H1: a FIRST password on a provider-only account is a new
+    // way in, and would also open the two-factor gate (X-06(b)); it takes the
+    // same recent sign-in with the account's own provider.
+    if (!current && !openProviderReauth(readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
+      return reply.code(403).send(REAUTH_REQUIRED("set a password"));
+    }
     if (current) {
       if (typeof body.currentPassword !== "string") {
         return reply.code(400).send({ error: "Enter your current password." });
@@ -630,7 +651,25 @@ async function finishProviderSignIn(
     }
     const current = await holder();
     if (current && current.id !== state.linkUserId) return fail(`${kind}_in_use`);
+    // X-06(b): the provider ALREADY linked to this account just vouched for it,
+    // which is what a password-less account turns two-factor on with. A
+    // provider linked only now, by this session, proves nothing about it.
+    const reauth = current
+      ? [providerReauthCookie(sealProviderReauth(
+        { userId: state.linkUserId, version: state.linkVersion, method: kind, at: Date.now() },
+        config.sessionSecret), config.cookieSecure)]
+      : [];
     if (!current) {
+      // REVIEW-AUTHX-01 H1: on an account with no password, a NEW provider is a
+      // new way in; it takes a recent sign-in with the provider already linked
+      // (a marker this very link cannot have minted). A different identity of
+      // the same kind is never replaced (`linkProviderForSession`: occupied).
+      const account = await users.getUser(state.linkUserId);
+      if (!account) return fail("signin_required");
+      if (!users.usesServerPassword(account) && !account.hasPassword && !openProviderReauth(
+        readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
+        return fail(`${kind}_reauth_required`);
+      }
       let linked;
       try {
         linked = await users.linkProviderForSession(state.linkUserId, {
@@ -643,10 +682,11 @@ async function finishProviderSignIn(
       }
       if (linked.status === "stale") return fail("signin_required");
       if (linked.status === "unverified") return fail(`${kind}_link_unverified`);
+      if (linked.status === "occupied") return fail(`${kind}_already_linked`);
     }
     // Not a sign-in: the session that asked carries on (the gate has already
     // renewed it on this reply), and no new one is issued.
-    reply.header("set-cookie", clearOauthCookie(config.cookieSecure, cookiePath));
+    reply.header("set-cookie", [clearOauthCookie(config.cookieSecure, cookiePath), ...reauth]);
     return reply.redirect(state.next);
   }
 
@@ -701,9 +741,18 @@ async function finishProviderSignIn(
     clearOauthCookie(config.cookieSecure, cookiePath),
     clearPendingCookie(config.cookieSecure),
     sessionCookie(signUserSession(fresh.id, fresh.sessionVersion, config.sessionSecret), config.cookieSecure),
+    providerReauthCookie(sealProviderReauth(
+      { userId: fresh.id, version: fresh.sessionVersion, method: kind, at: Date.now() }, config.sessionSecret,
+    ), config.cookieSecure),
   ]);
   return reply.redirect(fresh.onboardedAt ? state.next : `/onboarding?next=${encodeURIComponent(state.next)}`);
 }
+
+/** The refusal a password-less account gets before a sensitive change, with what it can confirm with. */
+export const REAUTH_REQUIRED = (what: string) => ({
+  code: "provider_reauth_required",
+  error: `Confirm it's you first: sign in again with Google or GitHub, then ${what} within 10 minutes.`,
+});
 
 /** For tests: the shape `/api/auth/me` returns for an account. */
 export const publicUserForTest = publicUser;

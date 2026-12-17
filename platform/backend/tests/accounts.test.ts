@@ -12,6 +12,7 @@ import {
   openState, readIdToken, safeNext, sealState, newOAuthState, GoogleSignInError, authorizeUrl, exchangeCode,
 } from "../src/security/google";
 import { config } from "../src/config";
+import { googleTokenSigner } from "./support/googleTokens";
 import { buildServer } from "../src/api/server";
 import { ADMIN_USER_ID } from "../src/repositories/users";
 import type { LiveRunner } from "../src/engine/liveRunner";
@@ -130,6 +131,59 @@ test("a cookie from before accounts signs in as the admin and is moved to the ne
   assert.equal(other.statusCode, 401);
 });
 
+test("X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting the pre-accounts admin cookie; accounts are unaffected", async (t) => {
+  const previous = {
+    authEnabled: config.authEnabled, sessionSecret: config.sessionSecret, adminUsername: config.adminUsername,
+    acceptLegacyAdminSession: config.acceptLegacyAdminSession,
+  };
+  assert.equal(previous.acceptLegacyAdminSession, true, "default unchanged: the legacy cookie is accepted");
+  config.authEnabled = true;
+  config.sessionSecret = SECRET;
+  config.adminUsername = "owner";
+  t.after(() => Object.assign(config, previous));
+  useUserLoaderForTests(async (id) => id === ADMIN_USER_ID ? { id, role: "admin", sessionVersion: 4 } : null);
+  t.after(() => useUserLoaderForTests(null));
+  const app = buildServer(() => ({} as LiveRunner));
+  t.after(() => app.close());
+  const legacy = { cookie: `${SESSION_COOKIE}=${signSession("owner", SECRET)}` };
+  const current = { cookie: `${SESSION_COOKIE}=${signUserSession(ADMIN_USER_ID, 4, SECRET)}` };
+
+  config.acceptLegacyAdminSession = true;
+  assert.notEqual((await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy })).statusCode, 401);
+
+  config.acceptLegacyAdminSession = false;
+  const refused = await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy });
+  assert.equal(refused.statusCode, 401, "the legacy cookie no longer signs anyone in");
+  assert.equal(/srtrend_session=[^;]+/.test(String(refused.headers["set-cookie"] ?? "")), false, "nor is it renewed");
+  assert.notEqual((await app.inject({ method: "GET", url: "/api/ops/status", headers: current })).statusCode, 401,
+    "an account session still works");
+});
+
+test("X-22(b): with sign-in off, money and role changes that need a confirmed actor are refused", async (t) => {
+  const previous = { authEnabled: config.authEnabled, adminPasswordHash: config.adminPasswordHash };
+  Object.assign(config, { authEnabled: false, adminPasswordHash: "" });
+  t.after(() => Object.assign(config, previous));
+  const app = buildServer(() => ({} as LiveRunner));
+  t.after(() => app.close());
+  const deposit = await app.inject({
+    method: "POST", url: `/api/admin/memberships/${USER}/deposits`,
+    payload: { amount: "100", reference: "bank ref", idempotencyKey: "11111111-1111-4111-8111-111111111111" },
+  });
+  assert.equal(deposit.statusCode, 403, deposit.body);
+  assert.equal((deposit.json() as { code: string }).code, "auth_disabled");
+});
+
+test("REVIEW L2: LEGACY_ADMIN_SESSION accepts only accept/reject; anything else stops the process", async () => {
+  const { parseLegacyAdminSession } = await import("../src/config");
+  assert.equal(parseLegacyAdminSession(undefined), true);
+  assert.equal(parseLegacyAdminSession(""), true);
+  assert.equal(parseLegacyAdminSession("accept"), true);
+  assert.equal(parseLegacyAdminSession("reject"), false);
+  for (const bad of ["REJECT", "false", "true", "no", "rejected"]) {
+    assert.throws(() => parseLegacyAdminSession(bad), /LEGACY_ADMIN_SESSION must be "accept" or "reject"/, bad);
+  }
+});
+
 function idToken(claims: Record<string, unknown>): string {
   const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   return `${enc({ alg: "RS256" })}.${enc(claims)}.sig`;
@@ -138,7 +192,7 @@ function idToken(claims: Record<string, unknown>): string {
 test("Google's identity token is checked for issuer, audience, expiry and a verified email", () => {
   const now = 1_800_000_000_000;
   const good = {
-    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600,
+    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600, iat: now / 1000 - 5,
     sub: "1234567890", email: "Trader@Example.com", email_verified: true,
     name: "A Trader", picture: "https://lh3.googleusercontent.com/a/x",
   };
@@ -152,6 +206,9 @@ test("Google's identity token is checked for issuer, audience, expiry and a veri
     [{ ...good, exp: now / 1000 - 1 }, "expiry"],
     [{ ...good, email_verified: false }, "unverified email"],
     [{ ...good, sub: "" }, "subject"],
+    [{ ...good, iat: undefined }, "no issue time"],
+    [{ ...good, iat: now / 1000 + 3600 }, "issued in the future"],
+    [{ ...good, aud: ["client-1", "client-2"], azp: "client-2" }, "another authorized party"],
   ] as const) {
     assert.throws(() => readIdToken(idToken(bad), "client-1", now), GoogleSignInError, why);
   }
@@ -171,13 +228,14 @@ test("X-18: Google sign-in carries a nonce, and an ID token without this sign-in
   assert.equal(openState(sealState(legacy as typeof state, SECRET), SECRET, now + 1_000), null);
 
   const claims = {
-    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600,
+    iss: "https://accounts.google.com", aud: "client-1", exp: now / 1000 + 600, iat: now / 1000,
     sub: "1234567890", email: "trader@example.com", email_verified: true, nonce: state.nonce,
   };
-  const google = (c: Record<string, unknown>) => (async () => Response.json({ id_token: idToken(c) })) as unknown as typeof fetch;
+  const signer = googleTokenSigner();
+  const google = (c: Record<string, unknown>) => (async () => Response.json({ id_token: signer.sign(c) })) as unknown as typeof fetch;
   const exchange = (c: Record<string, unknown>) => exchangeCode({
     code: "c", verifier: state.verifier, nonce: state.nonce, clientId: "client-1", clientSecret: "s",
-    redirectUri: "https://x/cb", fetchImpl: google(c), now,
+    redirectUri: "https://x/cb", fetchImpl: google(c), now, keys: signer.keys,
   });
   assert.equal((await exchange(claims)).sub, "1234567890");
   await assert.rejects(exchange({ ...claims, nonce: "another-sign-in" }), GoogleSignInError);

@@ -105,6 +105,12 @@ async function main(): Promise<void> {
   if (encrypted > 0) app.log.info({ encrypted }, "legacy deployment credentials encrypted");
 
   await app.listen({ host: config.host, port: config.port });
+  // X-05: the startup half of the proxy warning (the request half is in rateLimit.ts).
+  if (config.isProduction && !config.trustProxy) {
+    app.log.warn({ setting: "TRUST_PROXY" }, "TRUST_PROXY is off: behind a reverse proxy, every client shares one "
+      + "sign-in rate-limit bucket per address (per-account limits still apply). See docs/SECURITY-POSTURE.md (X-05).");
+  }
+  if (!config.acceptLegacyAdminSession) app.log.info("pre-accounts admin cookies are refused (LEGACY_ADMIN_SESSION=reject)");
 
   if (process.env.WORKER_ENABLED !== "false") {
     startBacktestWorker(app.log);

@@ -35,7 +35,8 @@ owner's decisions of 2026-11-05 and 2026-11-07.
 ## How the money works
 
 - **The ledger:** every balance comes from `ledger_entries`, where triggers refuse
-  UPDATE, DELETE and TRUNCATE, so corrections are new `ADJUSTMENT` entries with a note.
+  DELETE and TRUNCATE, and every UPDATE except one: clearing the recorder when that
+  account is deleted (migration 054). Corrections are new `ADJUSTMENT` entries with a note.
 - **No double counting:** each entry has an idempotency key, so recording the same deposit
   or trade result twice counts once, and reusing a key for a different amount is refused.
 - **Exact amounts:** money is NUMERIC(38,8) in PostgreSQL and a bigint of 10^-8 units in code
@@ -44,10 +45,17 @@ owner's decisions of 2026-11-05 and 2026-11-07.
 - **Splitting value:** a member's value is the cohort's value split by capital, with leftover
   units handed out deliberately, so members' values always add up to the cohort's exactly.
 - **No fees** for now. No interest, no projected returns.
-- **Accounts with money:** an account with a membership can't be deleted, because its
-  ledger entries reference it.
+- **Accounts with money:** an account can't be deleted while it holds a seat in a cohort
+  that hasn't finished or value that hasn't been paid out. Otherwise it can (migration 054):
+  memberships with ledger entries are kept, with the account replaced by a
+  `former_member_ref`, so the ledger stays whole.
 
 ## Trades and the carry rule
+
+Not wired yet: the functions below exist (`repositories/packages.ts`: `planBuy`,
+`planSell`, `recordTradeOpen`, `recordTradeClose`) but nothing calls them, so no trade
+is recorded against a cohort today (see *Not built yet*). A cohort that ends with no
+trades settles at its deposits, and members' pages say no trading was recorded.
 
 - **Sizing a BUY:** the deployment's BUY goes to its package's running cohort, sized at
   the package's percentage of equity not already in open trades, rounded down to a cent.
@@ -90,11 +98,15 @@ it at a time. `PACKAGE_SCHEDULER_ENABLED=false` turns it off; the default is on.
 - create packages, attach deployments, and schedule the next cohort;
 - approve or reject requests, or add a member by email;
 - record deposits and withdrawals;
-- read a cohort's members, entries and trades, and the audit log.
+- read a cohort's members, entries and trades, and the audit log;
+- list packages, change a package's status, read a cohort, and advance a cohort by hand
+  (`GET /api/admin/packages`, `POST /api/admin/packages/:id/status`,
+  `GET /api/admin/cohorts/:id`, `POST /api/admin/cohorts/:id/advance`).
 
 Recording money and changing a package's status ask for the administrator's code from
 their authenticator app, or their password if two-factor is off. Guesses count against
-the same per-account limit as sign-in.
+a per-account confirmation limit of their own, separate from sign-in's. With sign-in off
+(`AUTH_ENABLED=false`) these routes are refused.
 
 **Members** can use three routes:
 - `GET /api/packages` lists active packages and the cohort each is taking members for. It
@@ -110,6 +122,6 @@ the same per-account limit as sign-in.
 - Recording trade results from the Bot. Realization events are off by default, and their
   fees are estimated at 0.1%, not read from the exchange, so members' values would be
   estimates until that changes.
-- Reconciliation against the exchange. Until the scheduler exists, the administrator
-  schedules cohorts and presses *Update status* on the Packages page.
+- Reconciliation against the exchange. (The scheduler above advances cohorts; the
+  administrator can still press *Update status* on the Packages page.)
 - Force-closing a settling cohort's trade.
