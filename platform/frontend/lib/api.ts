@@ -1518,6 +1518,8 @@ export interface BotControlStatus {
   };
   /** What this Bot supports (e.g. "entries.v1", "manualPositionFull.v1"). Absent = an older Bot. */
   capabilities?: string[];
+  /** Capabilities the Bot has but its settings switch off (e.g. "enroll.v1"). Wording only; absent = an older Bot. */
+  capabilitiesOff?: string[];
 }
 /** Every Bot fact under its own name. `facts` null means "could not read", never "off". */
 export interface BotControlPanel {
@@ -1531,6 +1533,8 @@ export interface BotControlPanel {
   platformHalt?: { halted: boolean; haltedBy: string | null; haltedReason: string | null } | null;
   /** Only on `/api/bot/control/status`: the Platform half of "pause new entries" (OD-3); null = could not read. */
   platformEntries?: { paused: boolean; pausedAt: string | null; pausedBy: string | null; reason: string | null } | null;
+  /** Only on `/api/bot/control/status`: whether this Platform has BOT_PUBLIC_ORIGIN (the Bot-origin enrollment page). */
+  enrollmentOrigin?: boolean;
 }
 /** `/api/ops/status` carries the panel beside `bot`. */
 export type OpsStatusBotControl = { botControl?: BotControlPanel };

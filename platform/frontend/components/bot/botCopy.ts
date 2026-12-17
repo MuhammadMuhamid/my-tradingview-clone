@@ -13,8 +13,14 @@ export const HALT_SCOPE_TEXT =
   "While the Bot is halted, TP/SL protection is not checked and TradingView exits are refused; "
   + "your own SELL / Close / Partial still work.";
 
+/*
+ * BOTUNIFY-01: the Classic dashboard is retired from normal operation (the Bot
+ * frontend redirects to /bot when it knows this Platform). It returns only in a
+ * Bot build without VITE_PLATFORM_URL, which is the operator's fallback.
+ */
 export const RECOVERY_NOTE =
-  "The standalone Bot dashboard remains available to the Bot operator for recovery.";
+  "If Trading Scene cannot reach the Bot, the Bot operator recovers it on the Bot's own server: a Bot frontend "
+  + "built without VITE_PLATFORM_URL brings back its standalone dashboard.";
 
 export const PLATFORM_HALT_BLOCKS =
   "Stops this Platform's automated signals and new manual BUYs from the Trade panel. It never reaches the Bot.";

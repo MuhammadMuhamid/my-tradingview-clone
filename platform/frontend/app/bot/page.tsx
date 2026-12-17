@@ -201,7 +201,7 @@ function BotView() {
      * Nav keeps the Platform skin, and an account that is not the
      * administrator never mounts it.
      */
-    <BotShell section="overview" classic={classic} title="Bot"
+    <BotShell section="overview" classic={classic} title="Execution Bot"
       description="Operate the execution Bot: its halt, new entries, risk limits, bots and strategy trades. Exchange keys stay on the Bot. Refreshes every 15 seconds while this tab is open."
       actions={<Button onClick={() => void loadAll({ tab, botId, page, showArchived })} disabled={loading}>
         {loading ? "Loading…" : "Refresh"}
@@ -291,9 +291,9 @@ function BotView() {
         </div>
       </Card>}
 
-      {bots && <BotsCard bots={bots} isAdmin={isAdmin} canCommand={canCommand} commandsBlocked={commandsBlocked}
+      {bots && <div id="bots" className="scroll-mt-4"><BotsCard bots={bots} isAdmin={isAdmin} canCommand={canCommand} commandsBlocked={commandsBlocked}
         canManage={manageBots === "yes"} manageNote={capabilityNote(manageBots, "Creating and editing bots from Trading Scene")}
-        onToggle={(bot) => setDialog({ type: "bot", bot, target: bot.status === "active" ? "paused" : "active" })} />}
+        onToggle={(bot) => setDialog({ type: "bot", bot, target: bot.status === "active" ? "paused" : "active" })} /></div>}
 
       {!off && <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">

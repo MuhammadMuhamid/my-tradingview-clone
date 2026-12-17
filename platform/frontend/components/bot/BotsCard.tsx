@@ -71,7 +71,7 @@ export function BotsCard({ bots, isAdmin, canCommand, commandsBlocked, canManage
           <span className="block">No bots yet.</span>
           {canManage
             ? <Link href="/bot/bots/new" className="mt-2 inline-flex h-[34px] items-center rounded-md border border-control-border px-3 text-sm font-medium text-ink tvc-control">Create a signal bot</Link>
-            : <span className="mt-1 block text-xs">{manageNote ?? "Bots are created on the Bot's own dashboard."}</span>}
+            : <span className="mt-1 block text-xs">{manageNote ?? "Creating bots from Trading Scene needs a newer Bot."}</span>}
         </Empty>
       ) : shown.length === 0 ? <Empty>No {filter} bots.</Empty> : (
         <>

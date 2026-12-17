@@ -71,7 +71,7 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
   "/trading": [
     { href: "/trading", label: "Automations", help: "Strategies that watch one market and act on each closed bar. Paper simulates the fills; Live sends real orders." },
     { href: "/journal", label: "Journal", help: "Every order, signal and paper fill that happened, newest first, with the result where the record proves it." },
-    { href: "/bot", label: "Bot", help: "The Execution Bot, which places orders on the exchange: what it is doing, its limits, and how to halt it." },
+    { href: "/bot", label: "Execution Bot", help: "The Execution Bot, which places orders on the exchange: what it is doing, its limits, and how to halt it." },
     { href: "/packages", label: "Packages", help: "Bookkeeping for members in fixed-term cohorts: the money you record in and out. No trades are placed for members." },
   ],
   /*

@@ -970,7 +970,7 @@ export function ManualTradingPanel({
           className="rounded-md border border-down/30 bg-down/10 px-3 py-2 text-xs text-down">
           Platform halted{halted.reason ? `: ${halted.reason}` : ""}. New exposure is refused
           here.{" "}<span className="text-ink-muted">Closing and cancelling still work. The bot&apos;s
-          TP/SL checks continue unless the bot itself is halted (see Trading → Bot).</span>
+          TP/SL checks continue unless the bot itself is halted (see Trading → Execution Bot).</span>
         </p>
       )}
       {/* The BOT's own report that its TP/SL poller is off (the bot is halted,

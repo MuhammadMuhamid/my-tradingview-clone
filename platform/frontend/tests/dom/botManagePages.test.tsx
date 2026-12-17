@@ -301,3 +301,21 @@ test("detail: without enroll.v1 the reveal is off and says why; an unknown bot s
   await settle(8);
   assert.ok(body().includes("The Bot has no bot with this id."));
 });
+
+test("BOTUNIFY-01: on a bot's create and edit pages the 'Bots' tab is current; the reveal names the off switch", async () => {
+  const current = () => screen.getByRole("navigation", { name: "Execution Bot" }).querySelector('a[aria-current="page"]')?.textContent;
+  await openNew();
+  assert.equal(current(), "Bots");
+  resetBrowser(); resetSessionForTests();
+  account("admin");
+  fixtures(["bots.v1", "accounts.v1"]);
+  server.routes.set("GET /api/bot/control/status", () => ({ ...panel(), enrollmentOrigin: true,
+    facts: { ...facts(), capabilities: ["bots.v1", "accounts.v1"], capabilitiesOff: ["enroll.v1"] } }));
+  render(<Route path={`/bot/bots/${BOT_ID}`} params={{ id: BOT_ID }}><BotDetailPage /></Route>);
+  await settle(8);
+  assert.equal(current(), "Bots");
+  assert.ok(screen.getByRole("link", { name: "Back to the Execution Bot overview" }));
+  assert.equal((screen.getByRole("button", { name: "Show on the Bot…" }) as HTMLButtonElement).disabled, true);
+  assert.ok(body().includes("Showing the exit alert on the Bot's page is switched off in this installation: the Bot runs with ENROLLMENT_ENABLED=false."));
+  assert.ok(!body().includes("needs a newer Bot"));
+});
