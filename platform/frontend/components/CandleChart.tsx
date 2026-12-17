@@ -3,7 +3,7 @@ import { AxisTickClearancePrimitive } from "@/lib/axisTickClearance";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  calendarPeriod, isCalendarResolution, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
+  calendarPeriod, isCalendarResolution, partialCalendarBarNote, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
 } from "@/lib/resolution";
 import {
   BarCountdownPrimitive, barCloseCountdownMs, countdownText,
@@ -229,6 +229,11 @@ interface LegendBar {
   chgPct: number;
   /** Present only for `renkoBrick`: what the brick itself is. */
   brick?: { direction: 1 | -1; size: number; sourceOpenTime: number };
+  /**
+   * A finished calendar bar built from fewer daily bars than its period has
+   * trading days ("Built from 3 of 5 trading days"; review F1), or absent.
+   */
+  partial?: string;
 }
 
 /**
@@ -2435,9 +2440,10 @@ export function CandleChart({
         if (!c) return null;
         const prevClose = canonicalIndex > 0 ? list[canonicalIndex - 1]!.close : c.open;
         const chg = c.close - prevClose;
+        const partial = partialCalendarBarNote(c, Date.now());
         return {
           kind, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume,
-          chg, chgPct: prevClose !== 0 ? (chg / prevClose) * 100 : 0,
+          chg, chgPct: prevClose !== 0 ? (chg / prevClose) * 100 : 0, ...(partial ? { partial } : {}),
         };
       }
       const display = displayRef.current;
@@ -2451,9 +2457,10 @@ export function CandleChart({
         // traded volume, which the transform has not touched and must not
         // pretend to have.
         const canonical = list[canonicalIndex];
+        const partial = canonical ? partialCalendarBarNote(canonical, Date.now()) : null;
         return {
           kind, open: bar.open, high: bar.high, low: bar.low, close: bar.close,
-          volume: canonical ? canonical.volume : null, chg, chgPct,
+          volume: canonical ? canonical.volume : null, chg, chgPct, ...(partial ? { partial } : {}),
         };
       }
       if (kind === "pointFigureColumn") {
@@ -5013,6 +5020,13 @@ export function CandleChart({
                 )}
                 {legend.volume !== null && settings.statusVolume && (
                   <span className="hidden xl:inline">Vol <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
+                )}
+                {/* Review F1: a finished calendar bar short of trading days says so. */}
+                {legend.partial && (
+                  <span data-partial-bar className="text-warn"
+                    title={`${legend.partial}: the provider returned no daily bar for the other trading days of this period, so its open, high, low, close and volume cover only the days present.`}>
+                    {legend.partial}
+                  </span>
                 )}
               </>
             )}

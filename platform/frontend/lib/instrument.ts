@@ -1,3 +1,4 @@
+import type { CalendarConvention } from "./resolution";
 /**
  * What names an instrument, in the browser.
  *
@@ -121,6 +122,21 @@ export function isSessionMarketId(raw: string): boolean {
   const parts = canonicalDisplayParts(raw);
   return parts?.type === "stock" || parts?.type === "etf" || parts?.type === "fx_pair" ||
     (parts?.type === "commodity" && parts.venue === "OANDA");
+}
+
+/**
+ * The trading-day convention of a market's daily bars, as the server builds
+ * calendar bars with it (`calendarConventionFor`): U.S. stocks/ETFs on New
+ * York dates, OANDA FX and metals on OANDA's 17:00 New York day, everything
+ * else on UTC days. Used to name a bar's DATE ("loaded from 2026-03-02").
+ */
+export function marketCalendarFor(raw: string): CalendarConvention {
+  const parts = canonicalDisplayParts(raw);
+  if (parts?.type === "stock" || parts?.type === "etf") return { timeZone: "America/New_York", dayStartMinutes: 0 };
+  if (parts?.venue === "OANDA" && (parts.type === "fx_pair" || parts.type === "commodity")) {
+    return { timeZone: "America/New_York", dayStartMinutes: -7 * 60 };
+  }
+  return { timeZone: "UTC", dayStartMinutes: 0 };
 }
 
 export function isTraditionalInstrumentId(raw: string): boolean {

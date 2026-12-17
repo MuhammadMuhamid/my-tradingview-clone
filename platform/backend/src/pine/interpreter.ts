@@ -24,7 +24,7 @@ import * as ta from "../engine/ta";
 import { Broker, oneUnitAdvice, type BrokerOptions } from "../engine/broker";
 import { PineStrategy, type MarketFill, type PineClosedTrade, type StrategySettings, type QtyType, type CommissionType, type OcaType } from "./strategy";
 import { pineTfToInterval, type Bars } from "../engine/mtf";
-import { resolutionMs, type Resolution } from "../data/resolution";
+import { parseResolution, resolutionMs, type Resolution } from "../data/resolution";
 import type { EquityPoint } from "../types/backtest";
 import { parse, type Expr, type Stmt, type TypeField } from "./parser";
 import { PineSyntaxError } from "./lexer";
@@ -1568,9 +1568,17 @@ export class PineInterpreter {
       case "timeframe.isintraday": return resolutionMs(this.bars.interval) < 86_400_000;
       case "timeframe.isdaily": return this.bars.interval === "1d";
       case "timeframe.isdwm": return resolutionMs(this.bars.interval) >= 86_400_000;
+      case "timeframe.isweekly": return parseResolution(this.bars.interval)?.calendar === true
+        && parseResolution(this.bars.interval)?.unit === "W";
+      case "timeframe.ismonthly": return parseResolution(this.bars.interval)?.calendar === true
+        && parseResolution(this.bars.interval)?.unit === "M";
       case "timeframe.multiplier": {
+        // Review F5: a calendar chart's multiplier is its count of weeks or
+        // months (2 on 2W, 3 on 3M), not the nominal 7d/31d step in days.
+        const plan = parseResolution(this.bars.interval);
+        if (plan?.calendar) return plan.count;
         const ms = resolutionMs(this.bars.interval);
-        return ms < 86_400_000 ? ms / 60_000 : 1;
+        return ms < 86_400_000 ? ms / 60_000 : ms / 86_400_000;
       }
       // The chart's own palette, as used by scripts that colour text to
       // contrast with the background. Matches the CandleChart theme.

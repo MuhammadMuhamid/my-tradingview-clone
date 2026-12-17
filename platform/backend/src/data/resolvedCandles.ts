@@ -20,7 +20,7 @@
 import * as candleRepo from "../repositories/candles";
 import { ensureCandles } from "./binanceRest";
 import {
-  calendarPeriod, foldBars, sourceBarsNeeded, UTC_CALENDAR, type FoldableBar, type ResolutionPlan,
+  calendarPeriod, EVERY_DAY, foldBars, sourceBarsNeeded, UTC_CALENDAR, type FoldableBar, type ResolutionPlan,
 } from "./resolution";
 import { isInterval, type Interval } from "../types/market";
 
@@ -76,7 +76,7 @@ export async function readResolvedCandles(
   // A calendar bar (`1W`, `1M`…) is built from its WHOLE period of UTC days
   // (this store holds Binance crypto, a 24/7 UTC market): read from its start.
   const from = plan.calendar && opts.from !== undefined
-    ? calendarPeriod(opts.from, plan, UTC_CALENDAR).openTime : opts.from;
+    ? calendarPeriod(opts.from, plan, UTC_CALENDAR).startTime : opts.from;
   const rows = await candleRepo.getCandles(symbol, source, {
     from,
     to: opts.to,
@@ -110,7 +110,9 @@ export function resolveWindow(
   if (plan.factor === 1) {
     return rows.map((bar) => ({ ...bar, interval: plan.id }));
   }
-  const folded = foldBars(rows, plan, plan.calendar ? { calendar: UTC_CALENDAR, asOfMs } : {});
+  // Every UTC day trades on a 24/7 market, so a finished week or month with
+  // fewer daily bars than days is flagged (review F1).
+  const folded = foldBars(rows, plan, plan.calendar ? { calendar: UTC_CALENDAR, asOfMs, tradingDays: EVERY_DAY } : {});
   /*
    * The oldest bucket is dropped when the source read began inside it.
    *
@@ -125,7 +127,10 @@ export function resolveWindow(
     const first = folded[0]!;
     if (rows[0]!.openTime !== first.openTime) folded.shift();
   }
-  const incompleteClosed = folded.find((bar) => bar.complete === false && bar.closeTime < asOfMs);
+  // A calendar bar short of days is served flagged, not refused: one missing
+  // day must not take a whole weekly chart away (review F1).
+  const incompleteClosed = plan.calendar ? undefined
+    : folded.find((bar) => bar.complete === false && bar.closeTime < asOfMs);
   if (incompleteClosed) throw new IncompleteDerivedCandleError(incompleteClosed);
   return limit !== undefined && folded.length > limit ? folded.slice(-limit) : folded;
 }

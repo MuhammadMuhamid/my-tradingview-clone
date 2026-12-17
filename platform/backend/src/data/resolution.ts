@@ -434,13 +434,13 @@ export interface FoldableBar {
  */
 export function foldBars<T extends FoldableBar>(
   source: readonly T[], plan: ResolutionPlan,
-  options: { calendar?: CalendarConvention; asOfMs?: number } = {}
+  options: { calendar?: CalendarConvention; asOfMs?: number; tradingDays?: TradingDays } = {}
 ): FoldableBar[] {
   if (plan.calendar) {
     // No default convention: folding a New York market's days on the UTC
     // calendar would move every Monday into the previous week's bar.
     if (!options.calendar) throw new Error(`${plan.id} needs the market's calendar convention`);
-    return foldCalendarBars(source, plan, options.calendar, options.asOfMs ?? Date.now());
+    return foldCalendarBars(source, plan, options.calendar, options.asOfMs ?? Date.now(), options.tradingDays);
   }
   if (plan.factor === 1) return source.map((bar) => ({
     ...bar, interval: plan.id, complete: true,
@@ -589,15 +589,71 @@ function periodDays(day: number, unit: CalendarUnit, count: number): { start: nu
 }
 
 /**
- * The calendar period containing `ms`, in the market's convention: it opens at
- * the start of its first date and closes 1 ms before the next period opens.
+ * The calendar period containing `ms`, in the market's convention.
+ *
+ *   startTime  where its CONTENT starts: the start of its first trading date
+ *              (17:00 New York the evening before, for OANDA).
+ *   closeTime  1 ms before the next period's content starts.
+ *   openTime   the bar's STAMP: local midnight of its first date, so a period
+ *              is labelled by its own trading period — OANDA's March bar reads
+ *              1 March, not 28 February 17:00, and a January bar falls in its
+ *              own year for yearly pivots (review F3). For every market whose
+ *              trading day starts at midnight the two are the same instant.
  */
 export function calendarPeriod(
   ms: number, plan: ResolutionPlan, calendar: CalendarConvention
-): { openTime: number; closeTime: number } {
+): { openTime: number; startTime: number; closeTime: number } {
   if (!plan.calendar) throw new Error(`${plan.id} is not a calendar resolution`);
   const { start, next } = periodDays(marketDay(ms, calendar), plan.unit as CalendarUnit, plan.count);
-  return { openTime: marketDayStart(start, calendar), closeTime: marketDayStart(next, calendar) - 1 };
+  return {
+    openTime: wallToUtc(start * DAY_MS, calendar.timeZone),
+    startTime: marketDayStart(start, calendar),
+    closeTime: marketDayStart(next, calendar) - 1,
+  };
+}
+
+/** The market date (`YYYY-MM-DD`) a bar opening at `ms` trades on, in the market's convention. */
+export function marketDateOf(ms: number, calendar: CalendarConvention): string {
+  return new Date(marketDay(ms, calendar) * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * The ordinal of the calendar period containing `ms` (weeks since the first
+ * Monday of 1970, or months since year 0, divided by the multiple), so two
+ * bars are a whole number of PERIODS apart — a month is not 31 days (F4).
+ */
+export function calendarPeriodIndex(ms: number, plan: ResolutionPlan, calendar: CalendarConvention): number {
+  if (!plan.calendar) throw new Error(`${plan.id} is not a calendar resolution`);
+  const day = marketDay(ms, calendar);
+  if (plan.unit === "W") return Math.floor(Math.floor((day - FIRST_MONDAY_DAY) / 7) / plan.count);
+  const date = new Date(day * DAY_MS);
+  return Math.floor((date.getUTCFullYear() * 12 + date.getUTCMonth()) / plan.count);
+}
+
+/**
+ * Which market dates (days since 1970-01-01) are trading days — what a
+ * calendar bar is expected to hold. Review F1: a closed period with fewer
+ * daily bars than trading days is flagged, never served as complete.
+ */
+export type TradingDays = (day: number) => boolean;
+
+/** A 24/7 market: every calendar day trades. */
+export const EVERY_DAY: TradingDays = () => true;
+
+/** Exchange dates from an official calendar (`YYYY-MM-DD`, e.g. Alpaca's). */
+export function tradingDaysFromDates(dates: readonly string[]): TradingDays {
+  const days = new Set(dates.map((date) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY_MS)));
+  return (day) => days.has(day);
+}
+
+/** Monday–Friday trading dates, less fixed closures given as [month 1-12, day]. */
+export function weekdayTradingDays(closures: readonly (readonly [number, number])[] = []): TradingDays {
+  return (day) => {
+    const weekday = (day + 4) % 7; // 1970-01-01 was a Thursday; 0 = Sunday
+    if (weekday === 0 || weekday === 6) return false;
+    const date = new Date(day * DAY_MS);
+    return !closures.some(([month, dom]) => date.getUTCMonth() + 1 === month && date.getUTCDate() === dom);
+  };
 }
 
 /**
@@ -609,10 +665,19 @@ export function calendarPeriod(
  * `asOfMs`.
  */
 function foldCalendarBars<T extends FoldableBar>(
-  source: readonly T[], plan: ResolutionPlan, calendar: CalendarConvention, asOfMs: number
+  source: readonly T[], plan: ResolutionPlan, calendar: CalendarConvention, asOfMs: number,
+  tradingDays?: TradingDays
 ): FoldableBar[] {
   const out: FoldableBar[] = [];
   let current: FoldableBar | null = null;
+  // How many trading days a period holds, when the market's days are known.
+  const expectedIn = (ms: number): number | undefined => {
+    if (!tradingDays) return undefined;
+    const { start, next } = periodDays(marketDay(ms, calendar), plan.unit as CalendarUnit, plan.count);
+    let count = 0;
+    for (let day = start; day < next; day += 1) if (tradingDays(day)) count += 1;
+    return count;
+  };
   let previousOpen: number | null = null;
   for (const bar of source) {
     if (previousOpen !== null && bar.openTime <= previousOpen) {
@@ -626,6 +691,8 @@ function foldCalendarBars<T extends FoldableBar>(
         open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume,
         closeTime: period.closeTime, complete: asOfMs > period.closeTime, sourceBarCount: 1,
       };
+      const expected = expectedIn(bar.openTime);
+      if (expected !== undefined) current.expectedSourceBarCount = expected;
       if (bar.quoteVolume !== undefined) current.quoteVolume = bar.quoteVolume;
       if (bar.tradeCount !== undefined) current.tradeCount = bar.tradeCount;
       out.push(current);
@@ -642,5 +709,38 @@ function foldCalendarBars<T extends FoldableBar>(
     if (bar.tradeCount !== undefined) current.tradeCount = (current.tradeCount ?? 0) + bar.tradeCount;
     current.sourceBarCount = (current.sourceBarCount ?? 0) + 1;
   }
+  // A finished period with fewer daily bars than trading days is drawn (one
+  // hole does not refuse a whole weekly chart) but never called complete.
+  for (const bar of out) {
+    if (bar.expectedSourceBarCount !== undefined && (bar.sourceBarCount ?? 0) < bar.expectedSourceBarCount) {
+      bar.complete = false;
+    }
+  }
   return out;
+}
+
+/**
+ * What a compact candle response adds for a calendar resolution: each bar's
+ * close (periods differ in length) and, for a bar holding fewer daily bars
+ * than its period has trading days, `[openTime, present, expected]` (F1).
+ */
+export function calendarWireFields(rows: readonly FoldableBar[]): {
+  closeTimes: number[]; partialDays?: [number, number, number][];
+} {
+  const partialDays = rows.flatMap((row): [number, number, number][] =>
+    row.expectedSourceBarCount !== undefined && (row.sourceBarCount ?? 0) < row.expectedSourceBarCount
+      ? [[row.openTime, row.sourceBarCount ?? 0, row.expectedSourceBarCount]] : []);
+  return { closeTimes: rows.map((row) => row.closeTime), ...(partialDays.length > 0 ? { partialDays } : {}) };
+}
+
+/**
+ * The plain sentence for a finished calendar bar built from fewer trading days
+ * than its period has ("Built from 3 of 5 trading days"), or null.
+ */
+export function partialCalendarBarNote(
+  bar: { closeTime: number; sourceBarCount?: number; expectedSourceBarCount?: number }, asOfMs: number
+): string | null {
+  const { sourceBarCount: present, expectedSourceBarCount: expected } = bar;
+  if (present === undefined || expected === undefined || present >= expected || asOfMs <= bar.closeTime) return null;
+  return `Built from ${present} of ${expected} trading days`;
 }

@@ -38,11 +38,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { fmtPrice } from "@/lib/format";
 import { LegendTimeframe, type ResolutionPreferences } from "@/components/tv/TimeframePicker";
-import type { Resolution } from "@/lib/resolution";
+import { marketDateOf, type Resolution } from "@/lib/resolution";
 import type { PaneCompare } from "@/lib/workspace";
 import {
   displayDescription, displayName, displaySymbol, displayTicker, displayVenue,
-  legacyBinanceSpotTicker,
+  legacyBinanceSpotTicker, marketCalendarFor,
 } from "@/lib/instrument";
 import {
   FLAG_COLOURS, FLAGS_CHANGED_EVENT, flagHex, readFlags, setFlag, type FlagColour,
@@ -241,7 +241,8 @@ export function PaneLegend(props: PaneLegendProps) {
           onClick={() => props.onOpenSymbolSearch(paneId)}
           title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded${
             props.historyFrom != null && Number.isFinite(props.historyFrom)
-              ? `, history from ${new Date(props.historyFrom).toISOString().slice(0, 10)}` : ""}`}
+              ? `, loaded window starts ${marketDateOf(props.historyFrom, marketCalendarFor(symbol))
+              } (the oldest bar on this chart, not the provider's full history)` : ""}`}
           aria-label={`Change symbol for the ${symbolLabel} pane`}
         >
           {titleLabel}

@@ -11,14 +11,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  calendarPeriod, describeResolution, foldBars, parseResolution, UTC_CALENDAR,
+  calendarPeriod, calendarWireFields, describeResolution, EVERY_DAY, foldBars, marketDateOf, parseResolution,
+  partialCalendarBarNote, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
   type CalendarConvention, type FoldableBar,
 } from "../lib/resolution";
+import { expandCompact } from "../lib/api";
+import { chartMarketClosed } from "../lib/useMarketSession";
+import { marketCalendarFor } from "../lib/instrument";
 import {
   ALL_RESOLUTIONS_CAPABILITY, chipLabel, nativeOnlyNotice, parseCustomEntry, resolutionOffered,
   storedFallbackFor, storedIntervalFor,
 } from "../lib/timeframes";
-import { formingOpenTime, lastClosedOpenTime } from "../lib/historyFreshness";
+import { barsBehind, formingOpenTime, lastClosedOpenTime, tailGapBars } from "../lib/historyFreshness";
 
 const DAY = 86_400_000;
 const NEW_YORK: CalendarConvention = { timeZone: "America/New_York", dayStartMinutes: 0 };
@@ -116,10 +120,15 @@ test("month, quarter and year boundaries: exchange time zone vs UTC crypto vs OA
   assert.equal(iso(calendarPeriod(instant, plan("1M"), NEW_YORK).closeTime), "2026-04-01T03:59:59.999Z",
     "March closes at New York midnight, EDT");
   // OANDA's bar opening 17:00 New York on 31 March trades on 1 April.
+  // Review F3: the CONTENT starts at 17:00 New York the evening before; the
+  // bar is LABELLED by its own trading period (New York midnight of the 1st).
   const oandaApril = Date.parse("2026-03-31T21:00:00Z");
-  assert.equal(iso(calendarPeriod(oandaApril, plan("1M"), OANDA).openTime), "2026-03-31T21:00:00.000Z");
-  assert.equal(iso(calendarPeriod(oandaApril - 1, plan("1M"), OANDA).openTime), "2026-02-28T22:00:00.000Z",
-    "the bar before it is March's, which opened 17:00 New York on 28 February (EST)");
+  assert.equal(iso(calendarPeriod(oandaApril, plan("1M"), OANDA).startTime), "2026-03-31T21:00:00.000Z");
+  assert.equal(iso(calendarPeriod(oandaApril, plan("1M"), OANDA).openTime), "2026-04-01T04:00:00.000Z");
+  assert.equal(iso(calendarPeriod(oandaApril - 1, plan("1M"), OANDA).startTime), "2026-02-28T22:00:00.000Z",
+    "the bar before it is March's, whose content opened 17:00 New York on 28 February (EST)");
+  assert.equal(iso(calendarPeriod(oandaApril - 1, plan("1M"), OANDA).openTime), "2026-03-01T05:00:00.000Z",
+    "and it reads March");
 
   const months = foldBars([
     day("2026-03-30T04:00:00Z", 1, 2, 1, 2), day("2026-03-31T04:00:00Z", 2, 3, 2, 3),
@@ -192,4 +201,89 @@ test("CH-03: the menu offers only what the instrument's provider serves", () => 
     "seconds wait until a native 1s source is confirmed");
   assert.equal(resolutionOffered("1W", { sources: ["1m", "1h"], calendar: true }), false, "no daily bars");
   assert.equal(resolutionOffered("1W", { sources: ["1d"], calendar: false }), false, "no daily-bar calendar");
+});
+
+// ── Review fixes (MERGE-AFTER-FIXES, 2026-12-17) ────────────────────────────
+
+test("F1: a finished period short of trading days is flagged, holidays are not missing", () => {
+  const asOf = Date.parse("2026-12-01T00:00:00Z");
+  // Crypto (UTC, every day trades): the week of 2026-06-01 with 5 of 7 days.
+  const crypto = foldBars(["01", "02", "03", "05", "07"].map((d) => day(`2026-06-${d}T00:00:00Z`, 1, 2, 1, 2)),
+    plan("1W"), { calendar: UTC_CALENDAR, asOfMs: asOf, tradingDays: EVERY_DAY });
+  assert.equal(crypto.length, 1, "drawn, not refused and not padded");
+  assert.deepEqual([crypto[0]!.complete, crypto[0]!.sourceBarCount, crypto[0]!.expectedSourceBarCount], [false, 5, 7]);
+  assert.equal(partialCalendarBarNote(crypto[0]!, asOf), "Built from 5 of 7 trading days");
+  const whole = foldBars(["01", "02", "03", "04", "05", "06", "07"].map((d) => day(`2026-06-${d}T00:00:00Z`, 1, 2, 1, 2)),
+    plan("1W"), { calendar: UTC_CALENDAR, asOfMs: asOf, tradingDays: EVERY_DAY });
+  assert.equal(whole[0]!.complete, true);
+  assert.equal(partialCalendarBarNote(whole[0]!, asOf), null);
+
+  // U.S. equities: the Thanksgiving week 2026 has four session days (Thu 26th closed).
+  const sessions = tradingDaysFromDates(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-27"]);
+  const holidayWeek = foldBars(["23", "24", "25", "27"].map((d) => day(`2026-11-${d}T05:00:00Z`, 1, 2, 1, 2)),
+    plan("1W"), { calendar: NEW_YORK, asOfMs: asOf, tradingDays: sessions });
+  assert.deepEqual([holidayWeek[0]!.complete, holidayWeek[0]!.expectedSourceBarCount], [true, 4],
+    "a holiday is not a missing day");
+  const hole = foldBars(["23", "24", "27"].map((d) => day(`2026-11-${d}T05:00:00Z`, 1, 2, 1, 2)),
+    plan("1W"), { calendar: NEW_YORK, asOfMs: asOf, tradingDays: sessions });
+  assert.equal(partialCalendarBarNote(hole[0]!, asOf), "Built from 3 of 4 trading days");
+
+  // OANDA: Monday-Friday trading dates, 25 December closed; bars open 17:00 New York the day before.
+  const oandaDays = weekdayTradingDays([[12, 25], [1, 1]]);
+  const christmas = foldBars(["2025-12-21T22:00:00Z", "2025-12-22T22:00:00Z", "2025-12-23T22:00:00Z",
+    "2025-12-25T22:00:00Z"].map((t) => day(t, 1, 2, 1, 2)), plan("1W"),
+  { calendar: OANDA, asOfMs: asOf, tradingDays: oandaDays });
+  assert.deepEqual([christmas[0]!.complete, christmas[0]!.expectedSourceBarCount], [true, 4],
+    "Mon-Wed and Fri traded; 25 December is not counted missing");
+  // The forming period is incomplete by time, and carries no "built from" note yet.
+  const forming = foldBars([day("2026-11-30T00:00:00Z", 1, 2, 1, 2)], plan("1W"),
+    { calendar: UTC_CALENDAR, asOfMs: asOf, tradingDays: EVERY_DAY });
+  assert.equal(partialCalendarBarNote(forming[0]!, asOf), null);
+
+  // The wire carries the counts of a short bar, and the chart's candle keeps them.
+  const wire = calendarWireFields(crypto);
+  assert.deepEqual(wire.partialDays, [[crypto[0]!.openTime, 5, 7]]);
+  const [candle] = expandCompact({ format: "compact-v1", symbol: "X", interval: "1W", stepMs: 7 * DAY, count: 1,
+    bars: [[crypto[0]!.openTime, 1, 2, 1, 2, 50]], ...wire });
+  assert.deepEqual([candle!.sourceBarCount, candle!.expectedSourceBarCount], [5, 7]);
+  assert.equal(calendarWireFields(whole).partialDays, undefined, "a whole bar adds nothing to the wire");
+});
+
+test("F3: OANDA calendar bars are labelled by their trading period; content keeps the 17:00 day", () => {
+  const asOf = Date.parse("2027-02-01T00:00:00Z");
+  // OANDA D bars opening 17:00 New York on 28 Feb (= 1 March) and 31 Dec 2025 (= 1 Jan 2026).
+  const march = foldBars([day("2026-02-27T22:00:00Z", 1, 2, 1, 2), day("2026-03-01T22:00:00Z", 3, 4, 3, 4)],
+    plan("1M"), { calendar: OANDA, asOfMs: asOf });
+  assert.deepEqual(march.map((m) => iso(m.openTime)), ["2026-02-01T05:00:00.000Z", "2026-03-01T05:00:00.000Z"],
+    "the bar trading on 2 March (opened 17:00 NY, 1 March) reads March, not February");
+  const years = foldBars([day("2025-12-30T22:00:00Z", 1, 2, 1, 2), day("2025-12-31T22:00:00Z", 3, 4, 3, 4)],
+    plan("12M"), { calendar: OANDA, asOfMs: asOf });
+  assert.deepEqual(years.map((y) => new Date(y.openTime).getUTCFullYear()), [2025, 2026],
+    "2 January's bar (opened 31 December 17:00 NY) falls in 2026, for yearly pivots");
+  assert.equal(iso(years[0]!.closeTime), "2025-12-31T21:59:59.999Z", "the boundary stays 17:00 New York");
+  assert.equal(marketDateOf(Date.parse("2026-02-28T22:00:00Z"), marketCalendarFor("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash")),
+    "2026-03-01", "F7: a dated FX bar names its trading date, not the UTC day before");
+});
+
+test("F4: staleness counts calendar PERIODS, not nominal 31-day steps", () => {
+  const now = Date.parse("2026-08-15T12:00:00Z");
+  // The last closed quarter is Q2 (April); a Q1 bar is one quarter behind.
+  assert.equal(barsBehind(Date.parse("2026-01-01T00:00:00Z"), "3M", now), 1);
+  assert.equal(barsBehind(Date.parse("2026-04-01T00:00:00Z"), "3M", now), 0);
+  // An equity month labelled at New York midnight is the same period.
+  assert.equal(barsBehind(Date.parse("2026-07-01T04:00:00Z"), "1M", now), 0);
+  const month = (isoOpen: string) => ({ ...day(isoOpen, 1, 1, 1, 1), interval: "1M" as const });
+  assert.equal(tailGapBars([month("2026-01-01T00:00:00Z"), month("2026-03-01T00:00:00Z")], "1M"), 1,
+    "February is missing (59 days / 31 would have said none)");
+  assert.equal(tailGapBars([month("2026-02-01T00:00:00Z"), month("2026-03-01T00:00:00Z")], "1M"), 0);
+  assert.equal(barsBehind(Date.parse("2025-01-01T00:00:00Z"), "12M", now), 0, "2025 is the last closed year");
+});
+
+test("F2: the countdown gives way to Market closed by relay state, else the session calendar", () => {
+  assert.equal(chartMarketClosed("market_closed", null), true);
+  assert.equal(chartMarketClosed("live", { open: false }), false, "a live feed is open whatever a minute-old poll says");
+  assert.equal(chartMarketClosed(null, { open: false, reason: "Market closed" }), true, "45m / 1W: no relay, session decides");
+  assert.equal(chartMarketClosed("reconnecting", { open: false }), true);
+  assert.equal(chartMarketClosed(null, { open: null }), false, "unknown is not closed");
+  assert.equal(chartMarketClosed(undefined, null), false);
 });

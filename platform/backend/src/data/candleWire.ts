@@ -31,7 +31,7 @@
  */
 import type { Candle } from "../types/market";
 import type { FoldableBar, Resolution } from "./resolution";
-import { parseResolution, resolutionMs } from "./resolution";
+import { calendarWireFields, parseResolution, resolutionMs } from "./resolution";
 
 /** `[openTime, open, high, low, close, volume]`. */
 export type CompactBar = [number, number, number, number, number, number];
@@ -55,6 +55,8 @@ export interface CompactCandles {
    * whose periods differ in length so `openTime + stepMs - 1` would be wrong.
    */
   closeTimes?: number[];
+  /** Calendar bars built from fewer daily bars than trading days: [openTime, present, expected]. */
+  partialDays?: [number, number, number][];
   /** Present only when the newest derived candle is genuinely still forming. */
   forming?: { openTime: number; sourceBarCount: number; expectedSourceBarCount: number };
 }
@@ -84,7 +86,7 @@ export function toCompact(
       round(c.close),
       round(c.volume),
     ]),
-    ...(parseResolution(interval)?.calendar ? { closeTimes: candles.map((c) => c.closeTime) } : {}),
+    ...(parseResolution(interval)?.calendar ? calendarWireFields(candles) : {}),
     ...(newest?.complete === false ? { forming: {
       openTime: newest.openTime,
       sourceBarCount: newest.sourceBarCount ?? 0,

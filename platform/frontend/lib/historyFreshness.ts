@@ -42,8 +42,23 @@
  */
 import type { Candle } from "./types";
 import {
-  calendarPeriod, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
+  calendarPeriod, calendarPeriodIndex, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
 } from "./resolution";
+
+/**
+ * Whole slots from `earlier` to `later`. A calendar resolution counts periods
+ * (F4): a 3-month quarter is 90–92 days, and dividing by the nominal 31-day
+ * step miscounted M/Q/Y. Calendar bars are stamped at their first date's
+ * midnight in the market's zone (New York or UTC), which is that same date
+ * on the UTC calendar used here.
+ */
+function slotsBetween(earlier: number, later: number, interval: Resolution): number {
+  const plan = parseResolution(interval);
+  if (plan?.calendar) {
+    return calendarPeriodIndex(later, plan, UTC_CALENDAR) - calendarPeriodIndex(earlier, plan, UTC_CALENDAR);
+  }
+  return (later - earlier) / resolutionMs(interval);
+}
 
 /**
  * The open time of the slot that is forming at `now`.
@@ -80,7 +95,7 @@ export function barsBehind(
   lastOpenTime: number | null, interval: Resolution, now: number
 ): number {
   if (lastOpenTime === null || !Number.isFinite(lastOpenTime)) return Number.POSITIVE_INFINITY;
-  const behind = (lastClosedOpenTime(now, interval) - lastOpenTime) / resolutionMs(interval);
+  const behind = slotsBetween(lastOpenTime, lastClosedOpenTime(now, interval), interval);
   return behind <= 0 ? 0 : Math.floor(behind);
 }
 
@@ -126,7 +141,7 @@ export function tailGapBars(candles: readonly Candle[], interval: Resolution): n
   if (candles.length < 2) return 0;
   const last = candles[candles.length - 1]!.openTime;
   const previous = candles[candles.length - 2]!.openTime;
-  const missing = (last - previous) / resolutionMs(interval) - 1;
+  const missing = slotsBetween(previous, last, interval) - 1;
   return Number.isFinite(missing) && missing > 0 ? Math.floor(missing) : 0;
 }
 

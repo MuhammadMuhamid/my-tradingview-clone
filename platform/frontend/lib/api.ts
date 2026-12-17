@@ -505,10 +505,13 @@ export interface CompactCandles {
   interval: Resolution;
   stepMs: number;
   count: number;
-  completeness?: { complete: boolean; missingBars: number; truncated: boolean; limitation?: string; note?: string };
+  completeness?: { complete: boolean; missingBars: number; truncated: boolean; limitation?: string; note?: string;
+    partialBars?: number };
   bars: CompactBar[];
   /** Per-bar close times, sent only for a calendar resolution (`1W`, `1M`…). */
   closeTimes?: number[];
+  /** Calendar bars built from fewer daily bars than trading days: [openTime, present, expected]. */
+  partialDays?: [number, number, number][];
 }
 
 /**
@@ -519,6 +522,8 @@ export interface CompactCandles {
  * meaningful share of the payload.
  */
 export function expandCompact(payload: CompactCandles): Candle[] {
+  const partial = new Map((payload.partialDays ?? []).map(([openTime, present, expected]) =>
+    [openTime, { sourceBarCount: present, expectedSourceBarCount: expected }]));
   const { symbol, interval, stepMs } = payload;
   return payload.bars.map(([openTime, open, high, low, close, volume], index) => ({
     symbol,
@@ -531,6 +536,7 @@ export function expandCompact(payload: CompactCandles): Candle[] {
     volume,
     // A calendar period's length varies; its close comes from the server.
     closeTime: payload.closeTimes?.[index] ?? openTime + stepMs - 1,
+    ...partial.get(openTime),
   }));
 }
 
@@ -1899,6 +1905,9 @@ export const api = {
       (assetClass ? `&assetClass=${assetClass}` : "")
     ),
   /** Which provider serves a canonical instrument (any market type). */
+  /** Open or closed now (CH-03b): `open` null when the calendar is not known yet. */
+  marketSession: (instrument: string, signal?: AbortSignal) => req<{ open: boolean | null; reason?: string; at: number }>(
+    `/api/market/v1/session/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   instrumentProvider: (instrument: string, signal?: AbortSignal) => req<{ providerId?: string }>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   equityInstrument: (instrument: string, signal?: AbortSignal) => req<EquityInstrumentResponse>(

@@ -19,10 +19,12 @@ import {
 } from "@/components/tv/TimeframePicker";
 import { CandleChart } from "@/components/CandleChart";
 import type { Candle } from "@/lib/types";
+import { chartMarketClosed, resetMarketSessionCache, useMarketSession } from "@/lib/useMarketSession";
 
 beforeEach(() => {
   resetBrowser();
   resetResolutionCapabilityCache();
+  resetMarketSessionCache();
 });
 after(closeBrowser);
 
@@ -120,7 +122,9 @@ test("CH-02: the pane states the history it actually holds, apart from the timef
   const chart = await mountChart();
   const title = chart.pane(0).querySelector<HTMLElement>("[data-pane-legend] button[title*='bars loaded']")
     ?.getAttribute("title") ?? "";
-  assert.match(title, new RegExp(`bars loaded, history from ${new Date(bars[0]![0]).toISOString().slice(0, 10)}`));
+  // Review F7: it says what it is — the loaded window, not the provider's coverage.
+  assert.match(title, new RegExp(`bars loaded, loaded window starts ${new Date(bars[0]![0]).toISOString().slice(0, 10)} ` +
+    "\\(the oldest bar on this chart, not the provider's full history\\)"));
 });
 
 test("CH-02: picking 1W asks the server for calendar weeks and the chart keeps working", async () => {
@@ -138,4 +142,52 @@ test("CH-02: picking 1W asks the server for calendar weeks and the chart keeps w
     "the armed chip names 1W");
   assert.equal(chart.container.querySelectorAll("[data-pane-id]").length > 0, true, "the pane is still there");
   assert.equal(/stopped working/i.test(chart.container.textContent ?? ""), false);
+});
+
+/** ChartPane's own wiring: the relay state where the interval has one, else the session calendar. */
+function SessionChart({ symbol, interval, bars }: { symbol: string; interval: "45m" | "1W"; bars: Candle[] }) {
+  const session = useMarketSession(symbol);
+  return <CandleChart symbol={symbol} interval={interval} candles={bars} live={false}
+    marketClosed={chartMarketClosed(null, session)} />;
+}
+
+test("review F2: a 45m or 1W chart of a closed market says Market closed (no relay stream on those)", async () => {
+  server.routes.set(`/api/market/v1/session/${encodeURIComponent(AAPL)}`, () => ({ open: false, reason: "Market closed", at: 1 }));
+  const bars45 = candles(AAPL).map((bar) => ({ ...bar, interval: "45m" as const }));
+  const derived = render(<SessionChart symbol={AAPL} interval="45m" bars={bars45} />);
+  await settle(4);
+  assert.equal(derived.container.querySelector("[data-bar-close-countdown]")?.textContent, "Market closed");
+  derived.unmount();
+  assert.ok(server.callsTo("/api/market/v1/session/").length > 0, "the session calendar was asked");
+
+  resetMarketSessionCache();
+  server.routes.set(`/api/market/v1/session/${encodeURIComponent(AAPL)}`, () => ({ open: true, at: 1 }));
+  const open = render(<SessionChart symbol={AAPL} interval="45m" bars={bars45} />);
+  await settle(4);
+  assert.match(open.container.querySelector("[data-bar-close-countdown]")?.textContent ?? "",
+    /^(\d{2}:)?\d{2}:\d{2}$/, "open: the countdown runs");
+  open.unmount();
+});
+
+test("review F1: a finished weekly bar short of trading days says so in the legend", async () => {
+  const week = 7 * 86_400_000;
+  const firstMonday = Date.UTC(2026, 5, 1);
+  const weeks: Candle[] = Array.from({ length: 20 }, (_, k) => { // the newest closes 2026-10-18
+    const openTime = firstMonday + k * week;
+    return { symbol: "SOLUSDT", interval: "1W", openTime, open: 10 + k, high: 12 + k, low: 9 + k, close: 11 + k,
+      volume: 100, closeTime: openTime + week - 1 };
+  });
+  // The newest bar is a closed week the provider returned 3 of 7 days for.
+  weeks[weeks.length - 1] = { ...weeks[weeks.length - 1]!, sourceBarCount: 3, expectedSourceBarCount: 7 };
+  const view = render(<CandleChart symbol="SOLUSDT" interval="1W" candles={weeks} live={false} />);
+  await settle();
+  const note = view.container.querySelector<HTMLElement>("[data-partial-bar]");
+  assert.ok(note !== null, "no partial-bar note in the legend");
+  assert.equal(note.textContent, "Built from 3 of 7 trading days");
+  assert.match(note.getAttribute("title") ?? "", /no daily bar for the other trading days/);
+  view.unmount();
+  const whole = render(<CandleChart symbol="SOLUSDT" interval="1W" candles={weeks.slice(0, -1)} live={false} />);
+  await settle();
+  assert.equal(whole.container.querySelector("[data-partial-bar]"), null, "a whole week carries no note");
+  whole.unmount();
 });

@@ -57,6 +57,7 @@ const NATIVE_ALERT_KIND: Readonly<Record<string, IndicatorKind>> = {
 import { drawingStore } from "@/lib/drawingStore";
 import { drawingVisibleOnTimeframe, type Drawing, type DrawingTool } from "@/lib/drawings";
 import { useCandleHistory } from "@/lib/useCandleHistory";
+import { chartMarketClosed, useMarketSession } from "@/lib/useMarketSession";
 import { useMarketTrades } from "@/lib/useMarketTrades";
 import { api } from "@/lib/api";
 import { datasetKey } from "@/lib/liveDataset";
@@ -368,6 +369,8 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const history = useCandleHistory({
     symbol: pane.symbol, interval: pane.interval, bars: Math.max(pane.bars, barsForOccurrence),
   });
+  // CH-03b / F2: open or closed for every interval, not only the relay's.
+  const marketSession = useMarketSession(pane.symbol);
   const tradeMode = pane.chartType === "range" || pane.chartType === "footprint";
   const marketTrades = useMarketTrades(
     pane.symbol,
@@ -1418,8 +1421,8 @@ function ChartPaneImpl(props: ChartPaneProps) {
             }
             candles={visibleCandles}
             dataset={history.dataset}
-            /* CH-03: the relay's DATA-06 session state stops the bar countdown. */
-            marketClosed={history.liveStatus?.state === "market_closed"}
+            /* CH-03: the relay's DATA-06 state, else the session calendar, stops the countdown. */
+            marketClosed={chartMarketClosed(history.liveStatus?.state, marketSession)}
             chartType={pane.chartType}
             trades={indicators.trades ?? (replayActive ? NO_TRADES : props.strategyTrades)}
             marketTrades={tradesThroughHorizon(marketTrades.trades, replay?.horizonCloseTime ?? null)}

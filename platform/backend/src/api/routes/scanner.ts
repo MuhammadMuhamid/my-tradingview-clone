@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { ScannerServiceError, scannerRequest } from "../../scanner/client";
-import { parseResolution } from "../../data/resolution";
+import { calendarRefusal, parseResolution } from "../../data/resolution";
 
 const TIMEFRAMES = new Set(["5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w"]);
 const INDICATORS = new Set([
@@ -82,6 +82,8 @@ function preset(value: string): string {
  */
 export const PATTERN_SPOT_VENUES: ReadonlySet<string> = new Set(["BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"]);
 
+const PATTERN_CONSUMER = "candlestick pattern analysis";
+
 /** Strict allowlist for the explicit pattern-analysis service boundary. */
 export function patternAnalysisRequest(value: unknown): Record<string, unknown> {
   const body = record(value, "pattern analysis");
@@ -98,6 +100,9 @@ export function patternAnalysisRequest(value: unknown): Record<string, unknown> 
   if (typeof body.timeframe !== "string" || parseResolution(body.timeframe) === null) {
     throw new ScannerServiceError("invalid chart timeframe", 400);
   }
+  // Review F6: the pattern service reads fixed bar grids only; say so in words.
+  const calendar = calendarRefusal(body.timeframe, PATTERN_CONSUMER);
+  if (calendar) throw new ScannerServiceError(calendar, 422);
   if (!Number.isSafeInteger(body.as_of) || Number(body.as_of) <= 0) {
     throw new ScannerServiceError("as_of must be a positive integer", 400);
   }
