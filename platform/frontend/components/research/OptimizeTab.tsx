@@ -701,7 +701,10 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
             {pineId ? (pineEffective ? <>
               Using the script&rsquo;s strategy() properties unless changed here:{" "}
               {pineEffective.initialCapital.toLocaleString("en-US")} {quote} starting balance ·{" "}
-              {pineEffective.qtyType === "fixed" ? `${pineEffective.qtyValue} units` : `${pineEffective.qtyValue.toLocaleString("en-US")} ${quote}`} per trade ·
+              {pineEffective.qtyType === "fixed" ? `${pineEffective.qtyValue} units per trade`
+                : pineEffective.qtyType === "percent_of_equity"
+                  ? `${pineEffective.qtyValue.toLocaleString("en-US")} % of equity per trade (each part of the dates is scored as if it started with the starting balance)`
+                  : `${pineEffective.qtyValue.toLocaleString("en-US")} ${quote} per trade`} ·
               fees {feeWords}
               {" "}· slippage {pineEffective.slippageTicks} ticks · settings with fewer than {minTrades} trades in the{" "}
             </> : <>Using the script&rsquo;s strategy() properties · settings with fewer than {minTrades} trades in the{" "}</>) : <>

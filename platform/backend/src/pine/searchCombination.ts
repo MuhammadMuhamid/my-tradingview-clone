@@ -118,13 +118,15 @@ export async function executePineCombination(
   log(`reading ${market.venueLabel} ${market.providerSymbol} ${row.timeframe} through the canonical candle service`);
   const loaded = await loadPineStrategyMarket(registry, market, {
     interval: row.timeframe, startMs, endMs, securityTimeframes: compiled.meta.securityTimeframes,
+    securitySymbols: compiled.meta.securitySymbols,
     settings, commissionPct: row.commissionPct, warmupFloorMs: options.warmupFloorMs, signal, nowMs: options.nowMs,
   });
   if (loaded.chartSource.warmupShortened) log(loaded.chartSource.warmupShortened.reason);
+  for (const feed of new Set(Object.values(loaded.symbolFeeds))) if (feed.warmupNote) log(feed.warmupNote);
   log(`running the Pine strategy on ${row.symbol} ${row.timeframe}`);
   const outcome = await whenPineWorkerFree(() => runPineInWorker({
     source, bars: loaded.bars, startIdx: loaded.startIdx, endIdx: loaded.bars.length - 1, params,
-    broker: loaded.broker, htf: loaded.htf, tickSize: loaded.tickSize, timezone: loaded.timezone,
+    broker: loaded.broker, htf: loaded.htf, symbolFeeds: loaded.symbolFeeds, tickSize: loaded.tickSize, timezone: loaded.timezone,
     strategyOverrides: loaded.strategyOverrides, timeBudgetMs: PINE_SEARCH_TIME_BUDGET_MS,
     segments: {
       holdoutFraction: row.holdoutFraction ?? DEFAULT_HOLDOUT_FRACTION,

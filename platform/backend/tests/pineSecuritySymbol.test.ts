@@ -1,6 +1,8 @@
 /**
  * X-20: `request.security` must not answer for another symbol with the
- * chart's own bars.
+ * chart's own bars. PINEXS-01: another symbol now reads its OWN feed
+ * (`RunOptions.symbolFeeds`, tested in pineSecurityCrossSymbol.test.ts); with
+ * no feed loaded for it, it is still a script error naming the symbol.
  *
  * The engine is only ever handed the chart's instrument (and, for another
  * timeframe, the same instrument's coarser bars), so a script asking for
@@ -42,8 +44,8 @@ function run(source: string, htf?: Record<string, Bars>) {
 }
 
 const MESSAGE = (symbol: string): RegExp => new RegExp(
-  `This script asks for data from another symbol \\(${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\), `
-  + "which is not supported yet\\.");
+  `asks for ${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*, another instrument than the chart's \\(BTCUSDT\\), `
+  + "and its bars were not loaded for this run");
 
 for (const other of ['"ETHUSDT"', '"BINANCE:ETHUSDT"', '"COINBASE:BTCUSDT"', '"BTCUSDT.P"']) {
   test(`X-20 — request.security(${other}) on a BTCUSDT chart is a script error naming it`, () => {

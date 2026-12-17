@@ -149,7 +149,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
   if (has("research:run", "scripts:read")) {
     server.registerTool("script_run", {
       title: "Run a script on a market",
-      description: "Run one of my (or a library) Pine scripts, or Pine source, on an instrument and timeframe, and get a short summary: each plot's last values and range, markers, and for strategy() scripts the test metrics. Nothing is saved. Uses the Platform's computing limits (it may answer busy). Pine indicators run on any instrument the chart can show; strategy() scripts run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals, at each venue's own fee (OANDA: the bid/ask spread), with no margin or leverage.",
+      description: "Run one of my (or a library) Pine scripts, or Pine source, on an instrument and timeframe, and get a short summary: each plot's last values and range, markers, and for strategy() scripts the test metrics. Nothing is saved. Uses the Platform's computing limits (it may answer busy). Pine indicators run on any instrument the chart can show; strategy() scripts run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals, at each venue's own fee (OANDA: the bid/ask spread), with no margin or leverage. request.security reads the chart's own symbol at its timeframe or higher, and up to 5 other symbols where the platform has their bars (named VENUE:TICKER, else on the chart's venue; never substituted with another market), using only bars closed by each chart bar.",
       inputSchema: z.object({
         script_id: uuidArg("the script").optional(),
         source: z.string().min(1).max(200_000).optional(),

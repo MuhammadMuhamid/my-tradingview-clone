@@ -25,11 +25,20 @@ export function computeSegments(
   qtyPctEquity: number,
   holdoutFraction: number | null | undefined,
   minHoldoutBars = 0,
+  /**
+   * PINEXS-01: "proportional" scores a percent-of-equity run by scaling each
+   * window to `initialCapital` (see `computeSegmentMetrics`' `proportional`).
+   * Only the Pine search passes it, for a run whose applied order size is a
+   * percentage of equity. The native engine keeps its refusal: its sizing
+   * can also be capped in cash, which proportional scaling would not honour.
+   */
+  rebase: "additive" | "proportional" = "additive",
 ): BacktestSegments {
   if (covered === null) {
     return { available: false, reason: "This run simulated no bars, so it has no window to divide." };
   }
-  if (qtyPctEquity > 0) {
+  const proportional = rebase === "proportional" && qtyPctEquity > 0;
+  if (qtyPctEquity > 0 && !proportional) {
     return {
       available: false,
       reason: "This run sizes each entry as a percentage of equity, so it compounds: "
@@ -45,10 +54,21 @@ export function computeSegments(
   } catch (error) {
     return { available: false, reason: (error as Error).message };
   }
+  /** The account's equity just before `startMs`: the last point before it, else the starting capital. */
+  const priorEquity = (startMs: number): number => {
+    let prior = initialCapital;
+    for (const p of equityCurve) {
+      if (p.t >= startMs) break;
+      prior = p.equity;
+    }
+    return prior;
+  };
   const score = (
     w: { startMs: number; endMs: number }, inclusiveEnd = false,
   ): BacktestMetrics => computeSegmentMetrics(
-    closed, equityCurve, initialCapital, w.startMs, w.endMs, { qtyPctEquity, inclusiveEnd },
+    closed, equityCurve, initialCapital, w.startMs, w.endMs,
+    proportional ? { qtyPctEquity, inclusiveEnd, proportional: { priorEquity: priorEquity(w.startMs) } }
+      : { qtyPctEquity, inclusiveEnd },
   );
   // One equity point per simulated bar.
   const barsIn = (w: { startMs: number; endMs: number }, inclusiveEnd = false) => equityCurve
@@ -73,5 +93,6 @@ export function computeSegments(
     holdout: score(split.holdout, true),
     holdoutFraction: fraction ?? DEFAULT_HOLDOUT_FRACTION,
     bars,
+    ...(proportional ? { rebase: "proportional" as const } : {}),
   };
 }

@@ -45,7 +45,8 @@ import type { BacktestMetrics } from "../../types/backtest";
 import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId } from "../backtestRequest";
 import * as pineScripts from "../../repositories/pineScripts";
 import { PineBusyError, compilePineInWorker } from "../../pine/runInWorker";
-import { WARMUP_BARS, normaliseTimeframe, pineEngineFingerprint, type PineStrategySettings } from "../../pine/strategyRun";
+import { WARMUP_BARS, normaliseTimeframe, pineChartSymbol, pineEngineFingerprint, type PineStrategySettings } from "../../pine/strategyRun";
+import { otherSymbolRequests, resolveSecuritySymbol, SecuritySymbolError } from "../../pine/securitySymbols";
 import { PINE_ONLY_CANONICAL } from "../../pine/searchCombination";
 import {
   OPTIMIZABLE_PINE_TYPES, checkPineParams, effectivePineSettings, pineValueProblem, recordedInputs, unknownInput,
@@ -287,11 +288,15 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
   if (typeof body.pineScriptId !== "string" || !UUID_RE.test(body.pineScriptId) || owner === null) return bad("script not found", 404);
   const settingsProblem = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
   if (settingsProblem) return bad(settingsProblem);
-  if (body.qtyPctEquity !== undefined && body.qtyPctEquity !== 0) {
-    return bad("A search needs a fixed cash amount per trade, so each part of the period can be scored on its own. "
-      + "Set the order size to cash.");
-  }
-  const sizeProblem = body.qtyCash === undefined ? null : paramsProblem({ qty_cash: body.qtyCash });
+  /*
+   * PINEXS-01: a percent-of-equity order size is searchable. Its windows are
+   * scored scaled to the starting capital (`computeSegments` "proportional"),
+   * which is exact for an order that is a fixed share of the equity.
+   */
+  const pctSent = body.qtyPctEquity !== undefined && body.qtyPctEquity !== 0;
+  if (pctSent && body.qtyCash !== undefined) return bad("Choose one order size: cash or a percentage of equity, not both.");
+  const sizeProblem = pctSent ? paramsProblem({ qty_pct_equity: body.qtyPctEquity })
+    : body.qtyCash === undefined ? null : paramsProblem({ qty_cash: body.qtyCash });
   if (sizeProblem) return bad(sizeProblem);
   if (body.fillOnBarClose !== undefined && typeof body.fillOnBarClose !== "boolean") return bad("Fill on bar close takes true or false.");
   // Another account's script is "not found", the same answer as an id that does not exist.
@@ -334,6 +339,26 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
   const endMs = Math.min(requestedEndMs, Math.floor(nowMs / step) * step - 1);
   if (endMs - startMs < 3) return bad("The period has no time to split across closed bars. Choose an earlier start date.");
 
+  /*
+   * PINEXS-01: other symbols the script reads through request.security are
+   * resolved now, so an unknown or ambiguous one is refused before anything
+   * is queued, and their bars count toward the search's feed limits. Each
+   * setting still resolves its own (a symbol can come from an input).
+   */
+  const otherFeeds = new Map<string, Omit<FeedBarCost, "bars">>();
+  try {
+    for (const request of otherSymbolRequests(meta.securitySymbols, pineChartSymbol(spot.instrument))) {
+      const found = await resolveSecuritySymbol(registry, request, { chartVenue: spot.venueId });
+      const interval = request.timeframe === "" ? timeframe : normaliseTimeframe(request.timeframe);
+      if (interval && INTERVAL_MS[interval] >= step) {
+        otherFeeds.set(`${found.pineSymbol}|${interval}`, { symbol: found.pineSymbol, interval });
+      }
+    }
+  } catch (error) {
+    if (error instanceof SecuritySymbolError) return bad(`${script.name}, line ${error.line}: ${error.message}`, 422);
+    throw error;
+  }
+
   // What may be varied: the script's own inputs, checked by name, type and bounds.
   const inputs = meta.inputs;
   if (Array.isArray(body.varied)) {
@@ -365,12 +390,16 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
     ...(body.commissionPct !== undefined ? { commissionPct: body.commissionPct as number } : {}),
     ...(body.slippageTicks !== undefined ? { slippageTicks: body.slippageTicks as number } : {}),
     ...(body.qtyCash !== undefined ? { qtyCash: body.qtyCash as number } : {}),
+    ...(pctSent ? { qtyPctEquity: body.qtyPctEquity as number } : {}),
     ...(body.fillOnBarClose !== undefined ? { fillOnBarClose: body.fillOnBarClose as boolean } : {}),
   };
   const effective = effectivePineSettings(meta.strategy, settings, market.commissionPct);
-  if (effective.qtyType === "percent_of_equity") {
-    return bad(`${script.name} sizes each order as a percentage of equity (its strategy() default_qty_type), so its results `
-      + "compound and the parts of the period cannot be scored on their own. Set a cash order size for the search.");
+  // Review MED-2 / LOW-3: a cash fee does not scale with the account, so a percent-of-equity run's parts cannot be scored.
+  if (effective.qtyType === "percent_of_equity" && effective.commissionType !== "percent" && effective.commissionValue !== 0) {
+    return bad(`${script.name} sizes each order as a percentage of equity and pays a cash commission `
+      + `(${effective.commissionType === "cash_per_order" ? "per order" : "per contract"}), which does not scale with the account, `
+      + "so the parts of the period cannot be scored as if each started with the starting balance. "
+      + "Send a percent commission or a cash order size for the search.");
   }
 
   const shape = searchShape(body);
@@ -389,9 +418,8 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
   }
   // Every feed one run loads, warm-up included: the chart's and each request.security timeframe's.
   const symbol = market.symbol;
-  const feeds: FeedBarCost[] = [timeframe, ...htfIntervals].map((interval) => ({
-    symbol, interval, bars: Math.ceil((endMs - startMs) / INTERVAL_MS[interval]) + WARMUP_BARS,
-  }));
+  const feeds: FeedBarCost[] = [...[timeframe, ...htfIntervals].map((interval) => ({ symbol, interval })), ...otherFeeds.values()]
+    .map((feed) => ({ ...feed, bars: Math.ceil((endMs - startMs) / INTERVAL_MS[feed.interval]) + WARMUP_BARS }));
   const feedBarsPerRun = feeds.reduce((sum, f) => sum + f.bars, 0);
   const feedBarsTotal = feedBarsPerRun * plan.total;
   if (feedBarsPerRun > MAX_FEED_BARS_PER_RUN) {

@@ -95,14 +95,17 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
   const registry = new ProviderRegistry();
   const definition = OFFICIAL_SPOT_DEFINITIONS.find((d) => d.id === "coinbase-spot")!;
   registry.register(createOfficialSpotAdapter(definition, {
-    list: async () => [{ symbol: "BTC-USD", base: "BTC", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 }],
+    // PINEXS-01: ETH-USD is listed too, at BTC's closes + 1000 (an affine copy: same SMA crosses).
+    list: async () => [{ symbol: "BTC-USD", base: "BTC", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 },
+      { symbol: "ETH-USD", base: "ETH", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 }],
     candles: async (providerSymbol, interval, startMs, endMs) => {
       const step = INTERVAL_MS[interval];
       const rows: Candle[] = [];
       for (let ts = Math.max(BASE, Math.ceil(startMs / step) * step); ts <= endMs; ts += step) {
         const i = (ts - BASE) / H;
-        const close = closeAt(i);
-        const open = i === 0 ? close : closeAt(i - 1);
+        const shift = providerSymbol === "ETH-USD" ? 1000 : 0;
+        const close = closeAt(i) + shift;
+        const open = i === 0 ? close : closeAt(i - 1) + shift;
         rows.push({ symbol: providerSymbol, interval, openTime: ts, closeTime: ts + step - 1,
           open, high: Math.max(open, close) + 0.5, low: Math.min(open, close) - 0.5, close, volume: 10 });
       }
@@ -187,12 +190,26 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     assert.equal(r.error, 'Mode (mode) has no option "Short". Its options: "Both", "Long".');
     r = await refused({ baseParams: { slowLen: 500 } });
     assert.equal(r.error, "Slow length (slowLen): 500 is above its maximum 100.");
-    r = await refused({ pineScriptId: percent.id });
-    assert.match(r.error, /sizes each order as a percentage of equity/);
-    assert.equal((await post("/api/optimizer/runs/preview", request({ pineScriptId: percent.id, qtyCash: 500 }), ALICE)).statusCode, 200,
-      "a cash order size set for the search makes it scoreable");
-    r = await refused({ qtyPctEquity: 10 });
-    assert.match(r.error, /fixed cash amount per trade/);
+    // PINEXS-01: percent-of-equity sizing is searchable (its windows are scaled, not shifted).
+    const pctPreview = await post("/api/optimizer/runs/preview", request({ pineScriptId: percent.id }), ALICE);
+    assert.equal(pctPreview.statusCode, 200, pctPreview.body);
+    assert.equal(pctPreview.json().pine.effective.qtyType, "percent_of_equity", "the script's strategy() default_qty_type");
+    assert.equal(pctPreview.json().pine.effective.qtyValue, 10);
+    const cashOver = await post("/api/optimizer/runs/preview", request({ pineScriptId: percent.id, qtyCash: 500 }), ALICE);
+    assert.equal(cashOver.statusCode, 200, cashOver.body);
+    assert.equal(cashOver.json().pine.effective.qtyType, "cash", "a cash order size sent for the search wins");
+    const pctSent = await post("/api/optimizer/runs/preview", request({ qtyPctEquity: 10 }), ALICE);
+    assert.equal(pctSent.statusCode, 200, pctSent.body);
+    assert.deepEqual([pctSent.json().pine.effective.qtyType, pctSent.json().pine.effective.qtyValue], ["percent_of_equity", 10]);
+    // Review MED-2 / LOW-3: percent sizing with a cash fee cannot be scored per part; refused in words.
+    const cashFee = await save("MA cross pct cash fee", PERCENT.replace("commission_type=strategy.commission.percent, commission_value=0.2",
+      "commission_type=strategy.commission.cash_per_order, commission_value=1.5"), ALICE);
+    r = await refused({ pineScriptId: cashFee.id, commissionPct: undefined });
+    assert.match(r.error, /^MA cross pct cash fee sizes each order as a percentage of equity and pays a cash commission \(per order\)/);
+    r = await refused({ qtyPctEquity: 10, qtyCash: 500 });
+    assert.equal(r.error, "Choose one order size: cash or a percentage of equity, not both.");
+    r = await refused({ qtyPctEquity: 150 });
+    assert.match(r.error, /Order size as % of equity/);
     r = await refused({ pineScriptId: bobs.id });
     assert.deepEqual(r, { code: 404, error: "script not found" }, "another account's script is not found");
     r = await refused({ strategyKey: "ma_rr_v9" });
@@ -252,6 +269,33 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     assert.equal("src" in byParams(1, 3).params, false);
   });
 
+  await t.test("PINEXS-01: a search of a strategy that signals on another symbol (Coinbase ETH-USD) and trades BTC-USD", async () => {
+    // Signals from ETH − 1000, which equals BTC's close bar for bar: the hand figures of the MA-cross search hold.
+    const xsym = await save("MA cross on ETH", MA_CROSS.replace('src = input.source(close, "Source")',
+      'src = request.security("ETHUSD", timeframe.period, close) - 1000'), ALICE);
+    const unknown = await save("MA cross on Kraken", MA_CROSS.replace('src = input.source(close, "Source")',
+      'src = request.security("KRAKEN:ETHUSD", "", close)'), ALICE);
+    const refused = await post("/api/optimizer/runs/preview", request({ pineScriptId: unknown.id }), ALICE);
+    assert.equal(refused.statusCode, 422, refused.body);
+    assert.match(refused.json().error, /^MA cross on Kraken, line 5: request\.security asks for KRAKEN:ETHUSD, which is not a market this platform reads on Kraken/);
+    const xRequest = request({ pineScriptId: xsym.id, varied: [{ key: "fastLen", values: [1] }, { key: "slowLen", values: [3, 5] }] });
+    const preview = await post("/api/optimizer/runs/preview", xRequest, ALICE);
+    assert.equal(preview.statusCode, 200, preview.body);
+    const created = await post("/api/optimizer/runs", xRequest, ALICE);
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(await drain(), 2);
+    const { rows } = await query<{ status: string; error: string | null; params: Record<string, number>;
+      metrics: { totalTrades: number; netProfit: number } }>(
+      "SELECT status, error, params, metrics FROM backtests WHERE optimization_run_id = $1", [created.json().run.id]);
+    assert.equal(rows.length, 2);
+    for (const row of rows) assert.equal(row.status, "done", row.error ?? "");
+    const k3 = rows.find((r) => r.params.slowLen === 3)!.metrics;
+    assert.equal(k3.totalTrades, 10);
+    assert.ok(Math.abs(k3.netProfit - 10 * (1000 / 101) * 8) < 1e-6, `k=3 net ${k3.netProfit}`);
+    const k5 = rows.find((r) => r.params.slowLen === 5)!.metrics;
+    assert.ok(Math.abs(k5.netProfit - 10 * (1000 / 102) * 6) < 1e-6, `k=5 net ${k5.netProfit}`);
+  });
+
   await t.test("window drawdowns mark the bar low, as the headline figure does (review M1)", async () => {
     const { rows } = await query<{ params: Record<string, number>; metrics: { maxDrawdownPct: number };
       equity_curve: { equity: number; low?: number }[];
@@ -294,6 +338,46 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
   await t.test("another account cannot read or cancel the search", async () => {
     assert.equal((await get(`/api/optimizer/runs/${runId}`, BOB)).statusCode, 404);
     assert.equal((await post(`/api/optimizer/runs/${runId}/cancel`, {}, BOB)).statusCode, 404);
+  });
+
+  await t.test("a percent-of-equity script searches: compounding by hand, windows scaled to the capital (PINEXS-01)", async () => {
+    const created = await post("/api/optimizer/runs", request({ pineScriptId: percent.id, varied: [{ key: "slowLen", values: [3, 5] }] }), ALICE);
+    assert.equal(created.statusCode, 201, created.body);
+    const id = created.json().run.id;
+    assert.equal(await drain(), 2);
+    const { rows } = await query<{ status: string; error: string | null; params: Record<string, number>;
+      metrics: { totalTrades: number; netProfit: number };
+      segments: { available: boolean; rebase?: string; reason?: string;
+        inSample: { netProfit: number; totalTrades: number }; outOfSample: { netProfit: number }; holdout: { netProfit: number } };
+      execution_truth: { sizing: { mode: string; value: number } } | null }>(
+      "SELECT status, error, params, metrics, segments, execution_truth FROM backtests WHERE optimization_run_id = $1", [id]);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.status, "done", row.error ?? "");
+      assert.equal(row.segments.available, true, row.segments.reason);
+      assert.equal(row.segments.rebase, "proportional");
+      if (row.execution_truth) assert.deepEqual(row.execution_truth.sizing, { mode: "percent_of_equity", value: 10 });
+      // Each combination equals a direct run of the same script.
+      const direct = await post("/api/pine/run", { source: PERCENT, symbol: COINBASE, timeframe: "1h",
+        startTime: window.startTime, endTime: window.endTime, params: row.params, commissionPct: 0, slippageTicks: 0 }, ALICE);
+      const d = direct.json();
+      assert.equal(d.ok, true, JSON.stringify(d.errors));
+      assert.equal(row.metrics.totalTrades, d.metrics.totalTrades);
+      assert.ok(Math.abs(row.metrics.netProfit - d.metrics.netProfit) < 1e-9);
+    }
+    // By hand: 10 % of equity at each entry; k = 3 buys at 101 and sells at 109, ten times.
+    const k3 = rows.find((r) => r.params.slowLen === 3)!;
+    assert.equal(k3.metrics.totalTrades, 10);
+    assert.ok(Math.abs(k3.metrics.netProfit - 10000 * ((1 + 0.1 * 8 / 101) ** 10 - 1)) < 1e-6, `k=3 net ${k3.metrics.netProfit}`);
+    const k5 = rows.find((r) => r.params.slowLen === 5)!;
+    assert.ok(Math.abs(k5.metrics.netProfit - 10000 * ((1 + 0.1 * 6 / 102) ** 10 - 1)) < 1e-6, `k=5 net ${k5.metrics.netProfit}`);
+    // The in-sample window opens flat with the capital, so its n trades compound from 10 000.
+    const is = k3.segments.inSample;
+    assert.ok(is.totalTrades > 0 && is.totalTrades < 10);
+    assert.ok(Math.abs(is.netProfit - 10000 * ((1 + 0.1 * 8 / 101) ** is.totalTrades - 1)) < 1e-6, `in-sample net ${is.netProfit}`);
+    const detail = (await get(`/api/optimizer/runs/${id}`, ALICE)).json();
+    assert.equal(detail.run.status, "done");
+    assert.ok(detail.rows.every((r: { rank: number | null }) => r.rank !== null), "both settings are ranked");
   });
 
   await t.test("a cancel ends every queued combination; nothing runs after it", async () => {

@@ -109,14 +109,16 @@ export function checkPineParams(inputs: readonly PineInputDef[], scriptName: str
 export function effectivePineSettings(declared: Partial<StrategySettings> | undefined, sent: PineStrategySettings,
   venueCommissionPct: number) {
   const d = declared ?? {};
-  const qtyType = sent.qtyCash !== undefined ? "cash" : d.qtyType ?? "cash";
+  // The interpreter's order (`pineStrategyOverrides`): a sent percentage, else sent cash, else the script's.
+  const pct = sent.qtyPctEquity !== undefined && sent.qtyPctEquity > 0 ? sent.qtyPctEquity : undefined;
+  const qtyType = pct !== undefined ? "percent_of_equity" : sent.qtyCash !== undefined ? "cash" : d.qtyType ?? "cash";
   return {
     initialCapital: sent.initialCapital ?? d.initialCapital ?? DEFAULT_PINE_INITIAL_CAPITAL,
     commissionType: sent.commissionPct !== undefined ? "percent" : d.commissionType ?? "percent",
     commissionValue: sent.commissionPct ?? d.commissionValue ?? venueCommissionPct,
     slippageTicks: sent.slippageTicks ?? d.slippageTicks ?? DEFAULT_PINE_SLIPPAGE_TICKS,
     qtyType,
-    qtyValue: sent.qtyCash ?? (d.qtyType !== undefined ? d.qtyValue ?? 1 : DEFAULT_PINE_QTY_CASH),
+    qtyValue: pct ?? sent.qtyCash ?? (d.qtyType !== undefined ? d.qtyValue ?? 1 : DEFAULT_PINE_QTY_CASH),
     processOrdersOnClose: sent.fillOnBarClose ?? d.processOrdersOnClose ?? false,
   };
 }

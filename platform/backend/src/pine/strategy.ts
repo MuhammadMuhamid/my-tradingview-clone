@@ -194,6 +194,14 @@ export class PineStrategy {
   /** Counters reported as warnings at the end of a run. */
   reducedEntries = 0;
   skippedEntries = 0;
+  /**
+   * PINEXS-01 review MED-2 / LOW-7: fills whose size the script stated
+   * (`qty=`) rather than the default percent of equity — a buy, or a sell
+   * (close, exit, order) that takes a fixed quantity off part of the
+   * position. A search scores a run's windows proportionally only when this
+   * stays 0. A stated quantity that closes the whole position still scales.
+   */
+  fixedSizedFills = 0;
   /** Buys skipped because they floored to less than one `entryQtyStep`. */
   stepSkippedEntries = 0;
   /**
@@ -549,6 +557,7 @@ export class PineStrategy {
     if (o.side === -1) {
       // strategy.order sell: reduces the long position, first in first out.
       const qty = o.qty ?? 0;
+      if (!o.pctSized && qty < this.open.reduce((s, t) => s + t.qty, 0) - EPS) this.fixedSizedFills++;
       this.closeQty(this.open.slice(), qty, px, i, o.comment || o.id, o.id);
       this.applyOca(o, qty);
       return;
@@ -590,6 +599,7 @@ export class PineStrategy {
       }
     }
     const comm = this.commission(px, qty);
+    if (!o.pctSized) this.fixedSizedFills++;
     this.commissionPaid += comm;
     this.spreadPaid += half * qty;
     this.open.push({
@@ -616,6 +626,7 @@ export class PineStrategy {
     if (targets.length === 0) return;
     const total = targets.reduce((s, t) => s + t.qty, 0);
     const qty = o.qty !== null ? Math.min(o.qty, total) : total * o.fraction;
+    if (o.qty !== null && qty < total - EPS) this.fixedSizedFills++;
     const slipPx = px - this.slip();
     const label = o.comment || (o.fromEntry === "" ? "Close position order" : `Close entry(s) order ${o.fromEntry}`);
     this.closeQty(targets, qty, slipPx, i, label, o.comment || o.fromEntry || "close");
@@ -627,6 +638,7 @@ export class PineStrategy {
     this.bracketDone.add(key);
     if (!this.open.includes(br.trade)) return;
     const qty = Math.min(br.qty, br.trade.qty);
+    if (Number.isFinite(br.rule.qty) && qty < br.trade.qty - EPS) this.fixedSizedFills++;
     this.closeQty([br.trade], qty, px, i, comment || br.rule.id, br.rule.id);
   }
 

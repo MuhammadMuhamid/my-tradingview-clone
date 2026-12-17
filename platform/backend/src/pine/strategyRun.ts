@@ -29,7 +29,8 @@ import type { CanonicalInstrument } from "../market/model";
 import type { ProviderRegistry } from "../market/registry";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../types/market";
 import type { StrategySettings } from "./strategy";
-import type { PineMeta } from "./interpreter";
+import type { PineMeta, SecurityFeed, SecuritySymbolRequest } from "./interpreter";
+import { loadSecurityFeeds } from "./securitySymbols";
 
 /** Bars of history loaded before the requested start so indicators settle. */
 export const WARMUP_BARS = 1500;
@@ -98,6 +99,8 @@ export function normaliseTimeframe(raw: string): Interval | null {
 
 export interface PineStrategyMarket {
   bars: Bars; startIdx: number; htf: Record<string, Bars>;
+  /** PINEXS-01: other symbols' feeds for `request.security` (`securitySymbols.ts`). */
+  symbolFeeds: Record<string, SecurityFeed>;
   broker: BrokerOptions; strategyOverrides: Partial<StrategySettings>;
   tickSize: number; timezone: string;
   /** The chart feed's closed candles, warm-up included (dataset fingerprints). */
@@ -113,6 +116,10 @@ export interface PineStrategyMarket {
  */
 export async function loadPineStrategyMarket(registry: ProviderRegistry, market: ResolvedSpotMarket, run: {
   interval: Interval; startMs: number; endMs: number; securityTimeframes: readonly string[];
+  /** `meta.securitySymbols`: other symbols are read under the backtest market rules too. */
+  securitySymbols?: readonly SecuritySymbolRequest[];
+  /** An account's per-feed bar ceiling for those symbols (none for an admin or a search). */
+  maxBarsPerFeed?: number;
   /** What the user sent; the commission default is the venue's (`commissionPct`). */
   settings: PineStrategySettings; commissionPct: number;
   /** A search's warm-up start per interval (`searchWarmupFloors`), fixed at creation. */
@@ -174,6 +181,12 @@ export async function loadPineStrategyMarket(registry: ProviderRegistry, market:
       if (run.signal?.aborted) throw err;
     }
   }
+  const symbolFeeds = await loadSecurityFeeds(registry, run.securitySymbols, {
+    chartSymbol: symbol, chartVenue: market.venueId, chartInterval: interval, fromMs: bars.time[0]!, startMs, endMs,
+    mode: "strategy", signal: run.signal, nowMs: run.nowMs,
+    ...(run.warmupFloorMs ? { warmupFloorMs: run.warmupFloorMs } : {}),
+    ...(run.maxBarsPerFeed !== undefined ? { maxBarsPerFeed: run.maxBarsPerFeed } : {}),
+  });
   const spread = market.kind === "fx"
     ? await readHalfSpreads(registry, market, { interval, startMs, endMs, signal: run.signal, nowMs: run.nowMs })
     : null;
@@ -189,7 +202,7 @@ export async function loadPineStrategyMarket(registry: ProviderRegistry, market:
     ...(spread ? { halfSpread: spread.table } : {}),
   };
   return {
-    bars, startIdx, htf, broker, strategyOverrides: pineStrategyOverrides(settings), tickSize,
+    bars, startIdx, htf, symbolFeeds, broker, strategyOverrides: pineStrategyOverrides(settings), tickSize,
     timezone: market.instrument.sessions.kind === "calendar" ? market.instrument.sessions.timezone : "Etc/UTC",
     candles, chartSource: chart.source, spread,
   };
