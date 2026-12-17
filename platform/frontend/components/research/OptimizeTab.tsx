@@ -10,9 +10,10 @@
  * progress, can be cancelled (finished settings are kept), and ranks its own
  * results on the in-sample part of the period only.
  *
- * Below it, collapsed, are the Research service's fixed recipes (the GA trees)
- * for whoever needs them — reached through the Platform's server, not a
- * loopback link.
+ * Below it, collapsed, are the Research service's fixed recipes (the GA trees:
+ * search, walk-forward, holdout and replay presets) for whoever needs them —
+ * reached through the Platform's server, not a loopback link — with the
+ * service's own Low / Balanced / Maximum computer use (OWNER17 CMP-01).
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -23,6 +24,7 @@ import {
   type OptimizationDetail, type OptimizationInputs, type OptimizationMetric, type OptimizationPreview,
   type OptimizationRequest, type OptimizationValue, type OptimizationVaried,
   type ResearchRecipe, type ResearchRecipeRun, type ResearchRecipeStrategy,
+  type ResearchComputerUse, type ResearchHelpers, type ResearchRecipeKind, type ResearchRecipeStart, type ResearchResources,
 } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaField } from "@/lib/paramSchema";
@@ -987,27 +989,53 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, c
 // ── Advanced research recipes (the Research service's fixed GA trees) ──────
 
 const EFFORTS = [["quick", "Quick"], ["standard", "Standard"], ["thorough", "Thorough"]] as const;
+const KIND_LABEL: Record<ResearchRecipeKind, string> = {
+  search: "Search", "walk-forward": "Walk-forward", holdout: "Holdout", replay: "Replay",
+};
+const COMPUTER_USE: readonly (readonly [ResearchComputerUse, string])[] = [
+  ["low", "Low"], ["balanced", "Balanced"], ["maximum", "Maximum"],
+];
+const plural = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
 function minutesSince(iso: string | null): number | null {
   return iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : null;
+}
+
+/** What the Research service measured for a running recipe; nothing is estimated. */
+function measuredProgress(run: ResearchRecipeRun): string {
+  const done = run.progress?.completed ?? null;
+  const total = run.progress?.total ?? null;
+  const parts: string[] = [];
+  if (done !== null) parts.push(total !== null && total > 0 ? `${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} done` : `${done.toLocaleString("en-US")} done`);
+  const at = [run.current?.symbol ? displayTicker(run.current.symbol) : null, run.current?.fold ? `fold ${run.current.fold}` : null].filter(Boolean);
+  if (at.length > 0) parts.push(`now on ${at.join(", ")}`);
+  if (run.workers) parts.push(plural(run.workers, "worker"));
+  return parts.length > 0 ? `${parts.join("; ")}. ` : "";
 }
 
 export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   strategyKey: string;
   /**
    * RESFIN-01: the market chosen in the form above when it is not a Binance
-   * pair. A search recipe can run on it too: the Research service reads it
-   * through the Platform's own market data (RESPY-01) and checks it itself.
+   * pair. A search (or walk-forward) recipe can run on it too: the Research
+   * service reads it through the Platform's own market data (RESPY-01) and
+   * checks it itself. A holdout or replay re-tests settings found on Binance
+   * pairs, so it is not offered there.
    */
   otherMarket?: string | null;
   /** Fill the "Find better settings" form from this recipe (a preset; nothing runs). */
   onUse?: (recipe: ResearchRecipe, picked: readonly string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<{ strategies: ResearchRecipeStrategy[] } | { unavailable: string } | null>(null);
+  const [state, setState] = useState<
+    { strategies: ResearchRecipeStrategy[]; resources: ResearchResources | null; helpers: ResearchHelpers | null } | { unavailable: string } | null
+  >(null);
   const [treeId, setTreeId] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [effort, setEffort] = useState<"quick" | "standard" | "thorough">("quick");
+  const [use, setUse] = useState<ResearchComputerUse | "">("");
+  const [folds, setFolds] = useState<string[]>([]);
+  const [topN, setTopN] = useState("");
   const [runs, setRuns] = useState<ResearchRecipeRun[]>([]);
   const [mine, setMine] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -1017,15 +1045,24 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     if (!open || asked.current) return;
     asked.current = true;
     researchApi.recipes()
-      .then((r) => setState({ strategies: r.strategies }))
+      .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null }))
       .catch((e) => setState({ unavailable: e instanceof ApiError && e.status === 503 ? e.detail : describeAction(e, "reach the Research service").headline }));
     researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {});
   }, [open]);
 
-  const entry = state && "strategies" in state ? state.strategies.find((s) => s.key === strategyKey) ?? null : null;
+  const loaded = state && "strategies" in state ? state : null;
+  const entry = loaded ? loaded.strategies.find((s) => s.key === strategyKey) ?? null : null;
   const recipe: ResearchRecipe | null = entry?.recipes.find((r) => r.treeId === treeId) ?? entry?.recipes[0] ?? null;
+  // Older servers listed searches only and sent no kind.
+  const kind: ResearchRecipeKind = recipe?.kind ?? "search";
+  const takesMarkets = recipe?.takesMarkets ?? kind === "search";
+  const extra = otherMarket && takesMarkets && recipe && !recipe.symbols.includes(otherMarket) ? otherMarket : null;
   useEffect(() => {
-    if (recipe) { setTreeId(recipe.treeId); setPicked((p) => (p.length > 0 && p.every((s) => recipe.symbols.includes(s)) ? p : recipe.symbols.slice(0, 1))); }
+    if (!recipe) return;
+    setTreeId(recipe.treeId);
+    setPicked((p) => (p.length > 0 && p.every((s) => recipe.symbols.includes(s)) ? p : recipe.symbols.slice(0, 1)));
+    setFolds(recipe.folds ?? []);
+    setTopN(recipe.topN ? String(recipe.topN) : "");
   }, [recipe?.treeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const current = runs.find((r) => r.id === mine) ?? null;
@@ -1036,11 +1073,24 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     return () => clearInterval(t);
   }, [live]);
 
+  const topNValue = Number(topN);
+  const topNValid = kind === "search" || kind === "walk-forward"
+    || (Number.isInteger(topNValue) && topNValue >= 1 && (!recipe?.topN || topNValue <= recipe.topN));
+  // Only what is on screen is sent: a market chosen above never rides along to a Binance-only replay.
+  const chosen = recipe ? picked.filter((s) => recipe.symbols.includes(s) || s === extra) : [];
+  const ready = chosen.length > 0 && !live && topNValid
+    && (kind !== "walk-forward" || (recipe?.folds ?? []).length === 0 || folds.length > 0);
+
   const start = async () => {
     if (!recipe) return;
     setErr(null);
+    const body: ResearchRecipeStart = { treeId: recipe.treeId, symbols: chosen };
+    if (kind === "search") body.effort = effort;
+    if (kind === "walk-forward" && (recipe.folds ?? []).some((f) => !folds.includes(f))) body.folds = folds;
+    if ((kind === "holdout" || kind === "replay") && recipe.topN && topNValue !== recipe.topN) body.topN = topNValue;
+    if (use) body.workers = use;
     try {
-      const r = await researchApi.startRecipe({ treeId: recipe.treeId, symbols: picked, effort });
+      const r = await researchApi.startRecipe(body);
       setMine(r.run.id);
       setRuns((await researchApi.recipeRuns()).runs);
     } catch (e) { setErr(e instanceof ApiError ? e.detail : describeAction(e, "start the recipe").headline); }
@@ -1056,13 +1106,26 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     const e = !r.dates.end || r.dates.end === "now" ? "today" : fmtDate(r.dates.end);
     return `${s} → ${e}${r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is kept for the check (out-of-sample)` : ""}`;
   };
+  const names = chosen.map((s) => (s === otherMarket ? marketLabel(s) : displayTicker(s))).join(", ") || "no symbol";
+  const workersText = (() => {
+    const resources = loaded?.resources ?? null;
+    if (use && resources) return `${plural(resources.profiles[use], "worker")} on this computer (${use === "low" ? "Low" : use === "balanced" ? "Balanced" : "Maximum"})`;
+    return recipe?.defaultWorkers ? `the recipe's own ${plural(recipe.defaultWorkers, "worker")}` : "the recipe's own worker count";
+  })();
+  const review = !recipe ? "" : kind === "search"
+    ? `${recipe.effort[effort]} settings per symbol will be tested on ${names}, ${recipe.timeframe}, on this recipe’s fixed dates (${dateText(recipe)}), with ${workersText}. `
+      + `Earlier runs of this recipe are included in the ranking${recipe.earlierSettings !== null ? ` (${recipe.earlierSettings.toLocaleString("en-US")} earlier settings)` : ""}.`
+    : kind === "walk-forward"
+      ? `Walk-forward on ${names}, ${recipe.timeframe}: ${folds.length} of ${(recipe.folds ?? []).length} folds, each trained on earlier data and checked on the data after it, `
+        + `${recipe.ownBudget ? `${recipe.ownBudget.toLocaleString("en-US")} settings per symbol per fold (the recipe’s own budget)` : "the recipe’s own budget"}, with ${workersText}.`
+      : `${KIND_LABEL[kind]} on ${names}, ${recipe.timeframe}: re-tests up to ${topNValid ? topNValue.toLocaleString("en-US") : "?"} saved settings per symbol over this recipe’s fixed dates (${dateText(recipe)}), with ${workersText}.`;
 
   return (
     <Card>
       <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
         <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-ink">
           Advanced research recipes
-          <span className="ml-2 text-xs font-normal text-ink-faint">fixed search recipes run by the Research service</span>
+          <span className="ml-2 text-xs font-normal text-ink-faint">search, walk-forward, holdout and replay recipes run by the Research service</span>
         </summary>
         <div className="space-y-3 border-t border-border p-4 text-sm">
           {!state ? <p role="status" className="text-ink-faint">Asking the Research service…</p>
@@ -1082,23 +1145,59 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                     <Select aria-label="Recipe" value={recipe.treeId} onChange={(e) => setTreeId(e.target.value)}>
                       {entry.recipes.map((r) => (
                         <option key={r.treeId} value={r.treeId}>
-                          {r.timeframe} — {r.label}{r.status !== "current" ? ` (${r.status})` : ""}
+                          {KIND_LABEL[r.kind ?? "search"]} · {r.timeframe} — {r.label}{r.origin === "custom" ? " (custom)" : ""}{r.status !== "current" ? ` (${r.status})` : ""}
                         </option>
                       ))}
                     </Select>
                   </Field>
-                  <Field label="Effort">
-                    <Select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value as typeof effort)}>
-                      {EFFORTS.map(([k, label]) => (
-                        <option key={k} value={k}>{label} ({recipe.effort[k]} settings per symbol)</option>
-                      ))}
-                    </Select>
+                  {kind === "search" && (
+                    <Field label="Effort">
+                      <Select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value as typeof effort)}>
+                        {EFFORTS.map(([k, label]) => (
+                          <option key={k} value={k}>{label} ({recipe.effort[k]} settings per symbol)</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
+                  {(kind === "holdout" || kind === "replay") && (
+                    <Field label="Saved settings to re-test per symbol" help={recipe.topN ? `1 to ${recipe.topN} (the recipe's own)` : undefined}>
+                      <TextInput aria-label="Saved settings to re-test per symbol" type="number" min={1} max={recipe.topN ?? undefined} step={1}
+                        value={topN} onChange={(e) => setTopN(e.target.value)} />
+                    </Field>
+                  )}
+                  <Field label="Computer use">
+                    {loaded?.resources ? (
+                      <Select aria-label="Computer use" value={use} onChange={(e) => setUse(e.target.value as typeof use)}>
+                        <option value="">Recipe default{recipe.defaultWorkers ? ` (${plural(recipe.defaultWorkers, "worker")})` : ""}</option>
+                        {COMPUTER_USE.map(([k, label]) => (
+                          <option key={k} value={k}>{label} ({plural(loaded.resources!.profiles[k], "worker")})</option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <span data-computer-use-fixed className="text-xs text-ink-muted">
+                        The Research service states no computer limits, so the recipe&rsquo;s own worker count is used.
+                      </span>
+                    )}
                   </Field>
                 </div>
+                {kind === "walk-forward" && (recipe.folds ?? []).length > 0 && (
+                  <fieldset>
+                    <legend className="mb-1 text-xs text-ink-muted">Folds (training on earlier data, checked on the data after it)</legend>
+                    <div className="flex flex-wrap gap-3">
+                      {(recipe.folds ?? []).map((f) => (
+                        <label key={f} className="flex items-center gap-1 text-xs">
+                          <input type="checkbox" checked={folds.includes(f)}
+                            onChange={(e) => setFolds((p) => e.target.checked ? [...p, f] : p.filter((x) => x !== f))} />
+                          {f}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
                 <fieldset>
                   <legend className="mb-1 text-xs text-ink-muted">Symbols (this recipe&rsquo;s list)</legend>
                   <div className="flex flex-wrap gap-3">
-                    {[...recipe.symbols, ...(otherMarket && !recipe.symbols.includes(otherMarket) ? [otherMarket] : [])].map((s) => (
+                    {[...recipe.symbols, ...(extra ? [extra] : [])].map((s) => (
                       <label key={s} className="flex items-center gap-1 text-xs">
                         <input type="checkbox" checked={picked.includes(s)}
                           onChange={(e) => setPicked((p) => e.target.checked ? [...p, s] : p.filter((x) => x !== s))} />
@@ -1106,31 +1205,42 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                       </label>
                     ))}
                   </div>
+                  {otherMarket && !takesMarkets && (
+                    <p data-recipe-binance-only className="mt-1 text-xs text-ink-muted">
+                      A {KIND_LABEL[kind].toLowerCase()} re-tests settings found on Binance pairs, so {marketLabel(otherMarket)} is not offered here.
+                    </p>
+                  )}
                 </fieldset>
-                <p data-recipe-review className="rounded-md border border-border px-3 py-2">
-                  {recipe.effort[effort]} settings per symbol will be tested on {picked.map((s) => (s === otherMarket ? marketLabel(s) : displayTicker(s))).join(", ") || "no symbol"},{" "}
-                  {recipe.timeframe}, on this recipe&rsquo;s fixed dates ({dateText(recipe)}).
-                  Earlier runs of this recipe are included in the ranking
-                  {recipe.earlierSettings !== null ? ` (${recipe.earlierSettings.toLocaleString("en-US")} earlier settings)` : ""}.
-                </p>
+                <p data-recipe-review className="rounded-md border border-border px-3 py-2">{review}</p>
+                {loaded?.helpers && (
+                  <p data-recipe-helpers className="text-xs text-ink-muted">
+                    Other computers: {loaded.helpers.paired === 0 ? "none paired" : `${loaded.helpers.paired} paired, ${loaded.helpers.online} online`}.{" "}
+                    {loaded.helpers.reason}
+                  </p>
+                )}
                 {err && <Notice tone="error" role="alert">{err}</Notice>}
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button onClick={() => void start()} disabled={picked.length === 0 || live}>Run recipe</Button>
-                  {onUse && (
-                    <Button variant="ghost" label={`Use the recipe ${recipe.label} in the form above`}
-                      onClick={() => onUse(recipe, picked)}>Use in the form above</Button>
+                  <Button onClick={() => void start()} disabled={!ready}>Run recipe</Button>
+                  {/* Only a search fills the form above and has a leaderboard here. */}
+                  {kind === "search" && (
+                    <>
+                      {onUse && (
+                        <Button variant="ghost" label={`Use the recipe ${recipe.label} in the form above`}
+                          onClick={() => onUse(recipe, picked)}>Use in the form above</Button>
+                      )}
+                      <Link className="text-accent underline-offset-2 hover:underline" href={`/research?tab=results&tree=${encodeURIComponent(recipe.treeId)}`}>
+                        This recipe&rsquo;s leaderboard →
+                      </Link>
+                    </>
                   )}
-                  <Link className="text-accent underline-offset-2 hover:underline" href={`/research?tab=results&tree=${encodeURIComponent(recipe.treeId)}`}>
-                    This recipe&rsquo;s leaderboard →
-                  </Link>
                 </div>
                 {current && (
                   <p role="status" data-recipe-progress className="text-ink">
                     {live
                       ? current.state === "created"
                         ? "Waiting — another research run is using this computer; this one starts after it. "
-                        : `Running — this recipe reports its result when it finishes. Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
-                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. What it wrote is in the leaderboard. `}
+                        : `Running — ${measuredProgress(current)}Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
+                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${kind === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is in the Research app. "}`}
                     {live && <Button variant="ghost" label="Stop this recipe run" onClick={() => void stop()}>Stop</Button>}
                   </p>
                 )}

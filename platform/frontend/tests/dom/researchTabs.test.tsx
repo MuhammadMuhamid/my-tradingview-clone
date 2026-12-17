@@ -656,6 +656,144 @@ test("recipes are presets: Use in the form fills market, timeframe, dates and co
   assert.equal(server.callsTo("/api/research/optimize/runs").filter((c) => c.method === "POST" && c.path === "/api/research/optimize/runs").length, 0);
 });
 
+// ── CMP-01: the Research service's walk-forward / holdout / replay recipes and its computer use ──
+
+const RECIPE_BASE = {
+  strategy: "ma_rr_v9", status: "current", note: null, dates: { start: "2024-01-01", split: null, end: "now" },
+  costs: { initialCapital: 10000, commissionPct: 0.1, slippageTicks: 2 },
+  effort: { quick: 50, standard: 200, thorough: 1000 }, earlierSettings: null,
+};
+const CMP_RECIPES = {
+  controller: "http://127.0.0.1:8765",
+  resources: { cpuCount: 10, profiles: { low: 1, balanced: 5, maximum: 10 } },
+  helpers: {
+    usableHere: false, paired: 1, online: 1, working: 0, workTypes: ["full3y1h-replay-symbol-v1"], readAt: "2026-12-17T12:00:00Z",
+    reason: "Every run started here uses this computer only. Other computers can help only with the Binance-only full3y1h replay at one saved setting per symbol, and starting that from Trading Scene is not available yet.",
+  },
+  strategies: [{ key: "ma_rr_v9", name: "MA + R:R v9", recipes: [
+    { ...RECIPE_BASE, treeId: "optimizer1y15m", timeframe: "15m", label: "MA 15m search", kind: "search", origin: "built-in",
+      symbols: ["SOLUSDT", "BTCUSDT"], budgetUnit: "settings tested per symbol", ownBudget: null, folds: [], topN: null, defaultWorkers: 1, takesMarkets: true },
+    { ...RECIPE_BASE, treeId: "optimizer1y15m_wf", timeframe: "15m", label: "MA 15m walk-forward", kind: "walk-forward", origin: "built-in",
+      symbols: ["SOLUSDT"], budgetUnit: "settings tested per symbol per fold", ownBudget: 25000, folds: ["f1", "f2", "f3"], topN: null, defaultWorkers: 6, takesMarkets: true },
+    { ...RECIPE_BASE, treeId: "full3y1h", timeframe: "1h", label: "full3y1h replay", kind: "replay", origin: "built-in", status: "historical",
+      symbols: ["SOLUSDT", "ETHUSDT"], budgetUnit: "saved settings re-tested per symbol", ownBudget: null, folds: [], topN: 1000, defaultWorkers: 5, takesMarkets: false },
+  ] }],
+};
+
+async function openRecipes(): Promise<void> {
+  window.history.replaceState(null, "", "/research?tab=optimize");
+  await mount();
+  await settle(6);
+  const details = screen.getByText("Advanced research recipes").closest("details")!;
+  details.open = true;
+  fireEvent(details, new window.Event("toggle"));
+  await settle(6);
+}
+
+test("CMP-01: computer use offers the service's own Low / Balanced / Maximum; the default sends nothing", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => CMP_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  const sent: Record<string, unknown>[] = [];
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent.push(body as Record<string, unknown>);
+    return { run: { id: "bt-20261217T120000Z-0123456789ab", state: "running", startedAt: null }, queued: false, evaluationBudget: 50, workers: null };
+  });
+  await openRecipes();
+  const use = screen.getByRole("combobox", { name: "Computer use" }) as HTMLSelectElement;
+  assert.deepEqual([...use.options].map((o) => o.textContent),
+    ["Recipe default (1 worker)", "Low (1 worker)", "Balanced (5 workers)", "Maximum (10 workers)"]);
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "", /with the recipe's own 1 worker\.|with the recipe’s own 1 worker/);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent[0], { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" }, "no choice, no worker count: unchanged");
+  assert.match(document.querySelector("[data-recipe-helpers]")?.textContent ?? "",
+    /^Other computers: 1 paired, 1 online\. Every run started here uses this computer only\..*Binance-only full3y1h replay/);
+  assert.equal(screen.queryByRole("button", { name: /distribute|other computers/i }), null, "helper work is not offered");
+});
+
+test("CMP-01: a walk-forward runs chosen folds with its own budget and the chosen computer use", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => CMP_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as Record<string, unknown>;
+    return { run: { id: "bt-20261217T120000Z-0123456789ab", state: "running", startedAt: null }, queued: false, evaluationBudget: null,
+      workers: { requested: "balanced", effective: 5, clamped: false } };
+  });
+  await openRecipes();
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "optimizer1y15m_wf" } });
+  await settle(3);
+  assert.equal(screen.queryByRole("combobox", { name: "Effort" }), null, "Effort is a search's budget");
+  assert.equal(screen.queryByRole("button", { name: /in the form above/ }), null, "only a search fills the form");
+  fireEvent.click(screen.getByRole("checkbox", { name: "f2" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Computer use" }), { target: { value: "balanced" } });
+  await settle(2);
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "",
+    /^Walk-forward on SOLUSDT, 15m: 2 of 3 folds.*25,000 settings per symbol per fold \(the recipe.s own budget\), with 5 workers on this computer \(Balanced\)\.$/);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent, { treeId: "optimizer1y15m_wf", symbols: ["SOLUSDT"], folds: ["f1", "f3"], workers: "balanced" });
+});
+
+test("CMP-01: a replay re-tests saved settings on Binance pairs only; the market chosen above is not offered", async () => {
+  serve();
+  const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+      sentence: "Binance refuses market-data requests from this server's location.", detail: null, checkedAt: "" },
+    suggestions: [{ symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot" }],
+    defaultMarket: { symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase",
+      providerId: "coinbase-spot", reason: "Binance refuses this server, so Coinbase BTC/USD is chosen instead." },
+    fees: {},
+  }));
+  server.routes.set("GET /api/research/optimize/recipes", () => CMP_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as Record<string, unknown>;
+    return { run: { id: "bt-20261217T120000Z-0123456789ab", state: "running", startedAt: null }, queued: false, evaluationBudget: null, workers: null };
+  });
+  await openRecipes();
+  assert.ok(screen.getByRole("checkbox", { name: /\(the market chosen above\)$/ }), "a search offers it");
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "full3y1h" } });
+  await settle(3);
+  assert.equal(screen.queryByRole("checkbox", { name: /\(the market chosen above\)$/ }), null, "a replay does not");
+  assert.match(document.querySelector("[data-recipe-binance-only]")?.textContent ?? "", /re-tests settings found on Binance pairs, so BTCUSD · Coinbase is not offered here/);
+  const topN = screen.getByRole("spinbutton", { name: "Saved settings to re-test per symbol" }) as HTMLInputElement;
+  assert.equal(topN.value, "1000", "the recipe's own number");
+  fireEvent.change(topN, { target: { value: "1001" } });
+  await settle(2);
+  assert.equal((screen.getByRole("button", { name: "Run recipe" }) as HTMLButtonElement).disabled, true, "never above the recipe's own");
+  fireEvent.change(topN, { target: { value: "1" } });
+  await settle(2);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent, { treeId: "full3y1h", symbols: ["SOLUSDT"], topN: 1 }, "runs here, on this computer; nothing is distributed");
+});
+
+test("CMP-01: a running recipe shows what the Research service measured, not an estimate", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => CMP_RECIPES);
+  const RUN = "bt-20261217T120000Z-0123456789ab";
+  let started = false;
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: started ? [{
+    id: RUN, name: null, treeId: "optimizer1y15m", createdAt: "2026-12-17T12:00:00Z", state: "running", startedAt: new Date().toISOString(),
+    endedAt: null, stopReason: null, symbolCount: 1, kind: "search", workers: 5,
+    progress: { completed: 120, total: 400 }, current: { symbol: "SOLUSDT", fold: null },
+  }] : [] }));
+  server.routes.set("POST /api/research/optimize/runs", () => {
+    started = true;
+    return { run: { id: RUN, state: "running", startedAt: null }, queued: false, evaluationBudget: 50, workers: null };
+  });
+  await openRecipes();
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.match(document.querySelector("[data-recipe-progress]")?.textContent ?? "",
+    /^Running — 120 of 400 done; now on SOLUSDT; 5 workers\. Started 0 min ago\./);
+});
+
 test("market data: a server Binance refuses (HTTP 451) says so on Backtest and Optimize before anything runs", async () => {
   serve();
   const SENTENCE = "Binance refuses market-data requests from this server's location, so Binance prices cannot be downloaded here. "

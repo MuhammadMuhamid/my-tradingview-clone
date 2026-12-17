@@ -364,7 +364,8 @@ test("JOURNEYS-C: Operations has a Research item that says what stops Research h
   assert.equal(limited.name, "Research");
   assert.equal(limited.status, "Limited");
   assert.match(limited.summary, /^Binance refuses market-data requests/);
-  assert.ok(limited.facts.includes("Research service: answering (2 recent search recipe runs)"), limited.facts.join(" | "));
+  // CMP-01 supersedes "recent search recipe runs": the list now holds walk-forward, holdout and replay runs too.
+  assert.ok(limited.facts.includes("Research service: answering (2 recent recipe runs)"), limited.facts.join(" | "));
 
   const down = item(buildOperationsOverview(status(), scannerHealthy, { research: {
     service: { error: "Optimization needs the Research service, which is not running. Backtest and Stress work without it." },
