@@ -31,7 +31,10 @@ test("Market Screener preserves Spot identity while exposing separate categories
   const nav = read("lib/navigation.ts");
   assert.match(page, /Market Screener/);
   assert.match(page, /snapshot\?\.market\.spot/);
-  assert.match(page, /Binance Spot/);
+  // OWNER17 SH-01C supersedes the literal /Binance Spot/ (it matched comments and the sentence
+  // "Shariah decisions exist for Binance Spot listings only", no longer true). The intent — the
+  // market is labelled by its venue AND as Spot — is the label template itself:
+  assert.match(page, /\$\{snapshot\.market\.label \?\? \(snapshot\.market\.exchange === "binance" \? "Binance" : snapshot\.market\.exchange\)\} Spot`/);
   for (const category of ["crypto_spot", "crypto_derivatives", "stocks", "etfs", "fx", "futures", "indices"])
     assert.match(read("lib/workstation.ts"), new RegExp(category));
   assert.match(page, /does not reuse Spot fields/);
