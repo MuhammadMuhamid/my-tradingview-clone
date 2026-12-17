@@ -1,4 +1,5 @@
 import { query } from "../db/pool";
+import type { PoolClient } from "pg";
 import type { Interval } from "../types/market";
 import type { StrategyParams } from "../types/strategy";
 import {
@@ -94,10 +95,9 @@ export async function createDeployment(input: {
  * deployment as their account's. Only an ownerless one: an owned deployment is
  * never re-assigned here. True when this call set the owner.
  */
-export async function claimDeployment(id: string, userId: string): Promise<boolean> {
-  const { rowCount } = await query(
-    "UPDATE deployments SET owner_user_id = $2, updated_at = now() WHERE id = $1 AND owner_user_id IS NULL",
-    [id, userId]);
+export async function claimDeployment(id: string, userId: string, client?: PoolClient): Promise<boolean> {
+  const sql = "UPDATE deployments SET owner_user_id = $2, updated_at = now() WHERE id = $1 AND owner_user_id IS NULL";
+  const { rowCount } = client ? await client.query(sql, [id, userId]) : await query(sql, [id, userId]);
   return (rowCount ?? 0) > 0;
 }
 

@@ -14,6 +14,8 @@ import { Refusal, resolveStepUp, type StepUpProof } from "../../security/stepUp"
 import { userIdOf } from "../../security/requestUser";
 import * as users from "../../repositories/users";
 import { appendAdminAudit } from "../../repositories/adminAudit";
+import { pool } from "../../db/pool";
+import type { PoolClient } from "pg";
 import {
   buildPayload, deliver, validateWebhookUrl, withShariahEvidence, type SignalContext,
 } from "../../alerts/dispatcher";
@@ -193,10 +195,25 @@ export function deploymentRoutes(
      * enforces). Claiming it is deliberate, only ever takes an ownerless
      * deployment, only by the installation owner it belonged to, and is audited.
      */
-    const claimOne = async (req: FastifyRequest, id: string): Promise<boolean> => {
+    /* The ownership change and its audit row commit together, or neither does. */
+    const inTransaction = async <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await fn(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    };
+    const claimOne = async (req: FastifyRequest, id: string, client: PoolClient): Promise<boolean> => {
       const me = userIdOf(req);
-      if (!(await deploymentRepo.claimDeployment(id, me))) return false;
-      await appendAdminAudit(me, "deployment.claim", `deployment:${id}`, { previousOwner: null });
+      if (!(await deploymentRepo.claimDeployment(id, me, client))) return false;
+      await appendAdminAudit(me, "deployment.claim", `deployment:${id}`, { previousOwner: null }, client);
       return true;
     };
     const ONLY_OWNER = "Only the installation owner can claim an automation created before accounts owned their Shariah decisions.";
@@ -210,7 +227,7 @@ export function deploymentRoutes(
           ? "This automation is already yours." : "This automation already belongs to another account." });
       }
       if (!(await isLegacyOwner(userIdOf(req)))) return reply.code(403).send({ error: ONLY_OWNER });
-      if (!(await claimOne(req, id))) {
+      if (!(await inTransaction((client) => claimOne(req, id, client)))) {
         return reply.code(409).send({ error: "This automation was claimed a moment ago. Reload to see its owner." });
       }
       return publicDeployment((await deploymentRepo.getDeployment(id))!);
@@ -219,10 +236,13 @@ export function deploymentRoutes(
     /** Claim every ownerless automation at once (the owner's upgrade step), each one audited. */
     app.post("/api/deployments/claim-legacy", async (req, reply) => {
       if (!(await isLegacyOwner(userIdOf(req)))) return reply.code(403).send({ error: ONLY_OWNER });
-      const claimed: string[] = [];
-      for (const dep of await deploymentRepo.listDeployments()) {
-        if (!dep.ownerUserId && await claimOne(req, dep.id)) claimed.push(dep.id);
-      }
+      const claimed = await inTransaction(async (client) => {
+        const ids: string[] = [];
+        for (const dep of await deploymentRepo.listDeployments()) {
+          if (!dep.ownerUserId && await claimOne(req, dep.id, client)) ids.push(dep.id);
+        }
+        return ids;
+      });
       return { claimed };
     });
 

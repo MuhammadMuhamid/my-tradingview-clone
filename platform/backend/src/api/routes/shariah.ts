@@ -179,7 +179,20 @@ export async function shariahRoutes(
         await lock.query("SELECT pg_advisory_lock(hashtext('shariah_mode_floor'))");
         return await fn();
       } finally {
-        try { await lock.query("SELECT pg_advisory_unlock(hashtext('shariah_mode_floor'))"); } finally { lock.release(); }
+        /*
+         * A session lock lives as long as its connection. If the unlock fails,
+         * the connection is destroyed rather than returned to the pool still
+         * holding it (which would block every later Mode change).
+         */
+        let unlocked = false;
+        try {
+          await lock.query("SELECT pg_advisory_unlock(hashtext('shariah_mode_floor'))");
+          unlocked = true;
+        } catch {
+          // Destroying the connection below ends the lock with it.
+        } finally {
+          lock.release(!unlocked);
+        }
       }
     };
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;

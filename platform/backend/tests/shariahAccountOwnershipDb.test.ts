@@ -460,4 +460,61 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
       assert.equal((await race.inject({ url: "/api/shariah/mode", headers: as("b") })).json().inSync, true);
     } finally { await race.close(); }
   });
+
+  await t.test("a failed unlock destroys the lock's connection instead of pooling it with the lock held", async () => {
+    const releases: unknown[] = [];
+    let failUnlock = true;
+    const flaky = Fastify({ logger: false });
+    withUsers(flaky);
+    await flaky.register(shariahRoutes, {
+      connect: async () => {
+        const client = await pool.connect();
+        const realQuery = client.query.bind(client) as (sql: string) => Promise<unknown>;
+        const realRelease = client.release.bind(client);
+        return Object.assign(client, {
+          query: (async (sql: string, ...rest: unknown[]) => {
+            if (failUnlock && /pg_advisory_unlock/.test(String(sql))) throw new Error("connection reset");
+            return (realQuery as (...a: unknown[]) => Promise<unknown>)(sql, ...rest);
+          }) as never,
+          release: ((destroy?: boolean) => { releases.push(destroy ?? false); return realRelease(destroy); }) as never,
+        });
+      },
+      botEnforcement: { controlChannelConfigured: false },
+      operatorAccount: async (id: string) => ({ email: EMAILS[id] ?? null }),
+    });
+    try {
+      const first = await flaky.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "enforce" } });
+      assert.equal(first.statusCode, 200, first.body);
+      assert.deepEqual(releases, [true], "the connection holding the lock is destroyed, not pooled");
+      failUnlock = false;
+      // The lock died with that connection: the next change is not blocked.
+      const second = await flaky.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "off" } });
+      assert.equal(second.statusCode, 200, second.body);
+      assert.deepEqual(releases, [true, false]);
+    } finally { await flaky.close(); }
+  });
+
+  await t.test("a claim and its audit row commit together: if the audit fails, the claim rolls back", async () => {
+    const strategy = (await query<{ id: number }>("SELECT id FROM strategies ORDER BY id LIMIT 1")).rows[0]!.id;
+    const legacy = await deploymentRepo.createDeployment({ strategyId: strategy, symbol: "BTCUSDT", timeframe: "15m",
+      params: {} as never, delivery: "paper" });
+    const routes = Fastify({ logger: false });
+    withUsers(routes);
+    await routes.register(deploymentRoutes((() => ({})) as unknown as () => LiveRunner));
+    await query("ALTER TABLE admin_audit ADD CONSTRAINT test_refuse_claim_audit CHECK (action <> 'deployment.claim') NOT VALID");
+    try {
+      for (const url of [`/api/deployments/${legacy.id}/claim`, "/api/deployments/claim-legacy"]) {
+        assert.equal((await routes.inject({ method: "POST", url, headers: as("a") })).statusCode, 500, url);
+        assert.equal((await deploymentRepo.getDeployment(legacy.id))!.ownerUserId, null, `${url}: no unaudited claim`);
+      }
+    } finally {
+      await query("ALTER TABLE admin_audit DROP CONSTRAINT test_refuse_claim_audit");
+    }
+    const ok = await routes.inject({ method: "POST", url: "/api/deployments/claim-legacy", headers: as("a") });
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.deepEqual(ok.json().claimed, [legacy.id]);
+    assert.equal((await query("SELECT count(*)::int AS n FROM admin_audit WHERE action = 'deployment.claim' AND target = $1",
+      [`deployment:${legacy.id}`])).rows[0]!.n, 1);
+    await routes.close();
+  });
 });
