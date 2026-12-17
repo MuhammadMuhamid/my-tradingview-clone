@@ -15,6 +15,7 @@ import { fibLabel, liquidityLabel,
 import { formatAlertPrice, formatMaAlertPush } from "./maEvaluator";
 import { INTRABAR_WARNING, isIntrabar, type AlertFrequency } from "./alertFrequency";
 import { maLabel } from "../types/maAlerts";
+import { alertMarketLabel, canonicalAlertId } from "./alertMarket";
 
 export interface PushMessage {
   title: string;
@@ -44,7 +45,16 @@ export function formatAlertPush(
   /** What the runner matched: "S1", "1h support". Names an `any` pivot alert. */
   label?: string
 ): PushMessage {
-  const base = buildBase(alert, condition, bar, reference, distancePct, label);
+  // OWNER17 AL-01: an alert off Binance stores its canonical id as its symbol.
+  // The notification names the market as a reader would ("Coinbase BTC/USD")
+  // and links the chart to that exact instrument, never a bare ticker another
+  // venue could answer to.
+  const canonical = canonicalAlertId(alert.symbol);
+  const shown = canonical ? { ...alert, symbol: alertMarketLabel(alert.symbol) } : alert;
+  const built = buildBase(shown, condition, bar, reference, distancePct, label);
+  const base = canonical
+    ? { ...built, url: `/chart?symbol=${encodeURIComponent(canonical)}&interval=${alert.timeframe}` }
+    : built;
   // Only when this particular notification came from an unfinished candle. The
   // marker is short because the body competes for a phone's two visible lines.
   const withBar = intrabar ? { ...base, body: `${base.body} · bar still forming` } : base;

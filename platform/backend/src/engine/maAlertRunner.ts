@@ -54,6 +54,12 @@ import {
 import { formatAlertPush } from "../alerts/alertMessage";
 import { sendPush, type PushResult } from "../alerts/webPush";
 import { scannerRequest } from "../scanner/client";
+import type { ProviderRegistry } from "../market/registry";
+import { alertMarketLabel, canonicalAlertId } from "../alerts/alertMarket";
+import {
+  SETTLE_MS, clearAlertFeedStatus, maxBarLagMs, newestBarVerdict, pollEveryMs, readAlertFeed,
+  setAlertFeedStatus, utcWhen, type AlertFeedStatus, type ReadAlertFeed,
+} from "../alerts/alertFeeds";
 
 /**
  * The `srTouch` resolver for one feed's bars, answering at the last bar with
@@ -108,6 +114,29 @@ const INTRABAR_MIN_MS = 2_000;
 
 const feedKey = (symbol: string, interval: Interval): string => `${symbol}|${interval}`;
 
+/**
+ * OWNER17 AL-01: how often the runner looks for canonical feeds that are due.
+ * Each feed is read only when its next bar can have closed (or, while it
+ * waits, every `pollEveryMs`), so this tick costs nothing for feeds that are
+ * not due.
+ */
+const CANONICAL_TICK_MS = 5_000;
+/** Longest wait after a failed read before trying the market again. */
+const CANONICAL_MAX_BACKOFF_MS = 5 * 60_000;
+
+/** A non-Binance feed: bars read through the shared market layer at each bar close. */
+interface CanonicalFeed {
+  key: string;
+  /** The stored alert symbol (the upper-cased canonical id). */
+  symbol: string;
+  canonicalId: string;
+  interval: Interval;
+  /** Open time of the newest bar evaluated (or deliberately skipped as stale). */
+  lastEvaluatedOpen: number | null;
+  nextPollAt: number;
+  failures: number;
+}
+
 export interface MaAlertRunnerDependencies {
   listAlerts: typeof maAlertRepo.listAlerts;
   recordEvaluation: typeof maAlertRepo.recordEvaluation;
@@ -116,6 +145,15 @@ export interface MaAlertRunnerDependencies {
   completeDelivery?: typeof maAlertRepo.completeDelivery;
   sendPush: typeof sendPush;
   now: () => number;
+  /**
+   * OWNER17 AL-01: the market layer the non-Binance feeds read through.
+   * Handed in by `index.ts` (the app's `providerRegistry`) rather than
+   * imported here, so the runner's import graph holds no provider adapter
+   * beyond what reading bars needs (`tests/alertIsolation.test.ts`). Without
+   * one, those feeds report themselves unavailable; nothing is evaluated.
+   */
+  registry: ProviderRegistry | null;
+  readAlertFeed: ReadAlertFeed;
   analyzePatterns: (input: {
     symbol: string; interval: Interval; bars: Candle[]; asOf: number;
     settings: Record<string, unknown>;
@@ -133,6 +171,8 @@ const DEFAULT_DEPENDENCIES: MaAlertRunnerDependencies = {
   completeDelivery: maAlertRepo.completeDelivery,
   sendPush,
   now: Date.now,
+  registry: null,
+  readAlertFeed,
   analyzePatterns: ({ symbol, interval, bars, asOf, settings }) => scannerRequest({
     method: "POST", path: "/api/patterns/analyze",
     body: {
@@ -190,6 +230,10 @@ export class MaAlertRunner {
   private history = new Map<string, Candle[]>();
   private lastIntrabarAt = new Map<string, number>();
   private refreshTimer: ReturnType<typeof setInterval> | undefined;
+  /** OWNER17 AL-01: feeds read through the shared market layer, by `feedKey`. */
+  private canonicalFeeds = new Map<string, CanonicalFeed>();
+  private canonicalTimer: ReturnType<typeof setInterval> | undefined;
+  private polling = false;
   /**
    * The last COMPLETED period per `symbol|anchor`, for pivot alerts.
    *
@@ -210,15 +254,26 @@ export class MaAlertRunner {
     this.ws.on("error", (err) => this.log.error({ err: err.message }, "alert ws error"));
   }
 
+  private marketRegistry(): ProviderRegistry {
+    const registry = this.dependencies.registry;
+    if (!registry) throw new Error("the alert runner was started without the market registry");
+    return registry;
+  }
+
   async start(): Promise<void> {
     await this.syncFeeds();
     this.refreshTimer = setInterval(() => void this.syncFeeds(), REFRESH_MS);
-    this.log.info({ feeds: this.feeds.size }, "alert runner started");
+    this.canonicalTimer = setInterval(() => void this.pollCanonicalFeeds(), CANONICAL_TICK_MS);
+    this.log.info({ feeds: this.feeds.size, canonicalFeeds: this.canonicalFeeds.size }, "alert runner started");
   }
 
   stop(): void {
     if (this.refreshTimer) clearInterval(this.refreshTimer);
     this.refreshTimer = undefined;
+    if (this.canonicalTimer) clearInterval(this.canonicalTimer);
+    this.canonicalTimer = undefined;
+    for (const feed of this.canonicalFeeds.values()) clearAlertFeedStatus(feed.symbol, feed.interval);
+    this.canonicalFeeds.clear();
     for (const key of this.feeds) {
       const [symbol, interval] = key.split("|") as [string, Interval];
       this.ws.unsubscribe(symbol, interval);
@@ -246,8 +301,17 @@ export class MaAlertRunner {
     await this.refreshAnchorPeriods(alerts);
 
     for (const key of wanted) {
-      if (this.feeds.has(key)) continue;
+      if (this.feeds.has(key) || this.canonicalFeeds.has(key)) continue;
       const [symbol, interval] = key.split("|") as [string, Interval];
+      // OWNER17 AL-01: a market other than Binance Spot is read through the
+      // shared market layer at each bar close — never streamed from Binance.
+      const canonicalId = canonicalAlertId(symbol);
+      if (canonicalId) {
+        this.canonicalFeeds.set(key, {
+          key, symbol, canonicalId, interval, lastEvaluatedOpen: null, nextPollAt: 0, failures: 0,
+        });
+        continue;
+      }
       try {
         this.ws.subscribe(symbol, interval);
         this.feeds.add(key);
@@ -262,6 +326,116 @@ export class MaAlertRunner {
       this.feeds.delete(key);
       this.history.delete(key);
       this.lastIntrabarAt.delete(key);
+    }
+    for (const [key, feed] of [...this.canonicalFeeds]) {
+      if (wanted.has(key)) continue;
+      this.canonicalFeeds.delete(key);
+      clearAlertFeedStatus(feed.symbol, feed.interval);
+    }
+  }
+
+  /**
+   * OWNER17 AL-01: read every canonical feed that is due, one at a time.
+   *
+   * Public so a test can drive it with an injected clock and market layer.
+   */
+  async pollCanonicalFeeds(): Promise<void> {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      for (const feed of [...this.canonicalFeeds.values()]) {
+        if (this.dependencies.now() < feed.nextPollAt) continue;
+        if (!this.canonicalFeeds.has(feed.key)) continue;
+        await this.pollCanonicalFeed(feed);
+      }
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /**
+   * One canonical feed: read its closed bars and evaluate the newest one if it
+   * has just closed.
+   *
+   *   - Only a FRESH bar is evaluated: one that closed no longer ago than the
+   *     provider's own publication delay plus two polls (`maxBarLagMs`). A bar
+   *     found late is recorded as seen and never evaluated, so nothing fires
+   *     on an old bar after an outage, a restart or a closed market.
+   *   - A read that fails evaluates nothing and is retried with backoff; the
+   *     reason is kept as the feed's status for the Alerts page.
+   *   - Each bar is evaluated once by this process. Across a restart the
+   *     planner's own bar memory and the delivery claim keep a bar from
+   *     notifying twice.
+   */
+  private async pollCanonicalFeed(feed: CanonicalFeed): Promise<void> {
+    if (this.processing.has(feed.key)) return;
+    this.processing.add(feed.key);
+    const now = this.dependencies.now();
+    const intervalMs = INTERVAL_MS[feed.interval];
+    const pollEvery = pollEveryMs(feed.interval);
+    const label = `${alertMarketLabel(feed.symbol)} ${feed.interval}`;
+    const status = (state: AlertFeedStatus["state"], message: string, detail: string | null, lastBar: number | null) =>
+      setAlertFeedStatus(feed.symbol, feed.interval, {
+        state, message, detail, checkedAt: new Date(now).toISOString(),
+        lastBarTime: lastBar === null ? null : new Date(lastBar).toISOString(),
+      });
+    try {
+      let read;
+      try {
+        read = await this.dependencies.readAlertFeed(this.marketRegistry(), feed.canonicalId, feed.interval,
+          { endMs: now, nowMs: now });
+      } catch (err) {
+        feed.failures += 1;
+        feed.nextPollAt = now + Math.min(CANONICAL_MAX_BACKOFF_MS, pollEvery * 2 ** Math.min(feed.failures - 1, 6));
+        status("unavailable", `${label} cannot be read from this server just now, so alerts on it are not being `
+          + "evaluated. Nothing fires on old bars; evaluation resumes when its bars can be read.",
+          (err as Error).message, feed.lastEvaluatedOpen);
+        this.log.warn({ key: feed.key, err: (err as Error).message }, "canonical alert feed unavailable");
+        return;
+      }
+      feed.failures = 0;
+      const { embargoMs, market } = read;
+      // The reader serves closed bars only; a bar still forming is dropped here
+      // too, so no reader can make the bar-close path act on an unfinished bar.
+      const bars = read.bars.filter((bar) => bar.closeTime + 1 <= now);
+      const newest = bars.at(-1);
+      const verdict = newestBarVerdict(bars, feed.lastEvaluatedOpen, now, feed.interval, embargoMs);
+      if (verdict === "none" || !newest) {
+        feed.nextPollAt = now + pollEvery;
+        status("paused", `${label} has no closed bars to evaluate yet.`, null, null);
+        return;
+      }
+      if (verdict === "seen") {
+        feed.nextPollAt = now + pollEvery;
+        if (now - (newest.closeTime + 1) > maxBarLagMs(feed.interval, embargoMs)) {
+          const closes = market.kind === "crypto"
+            ? `${market.venueLabel} has published no newer closed bar; alerts on it wait for the next one.`
+            : "The market is closed or has not traded since; alerts on it resume with the next bar.";
+          status("paused", `No new ${feed.interval} bar for ${alertMarketLabel(feed.symbol)} since `
+            + `${utcWhen(newest.closeTime + 1, now)}. ${closes} Nothing fires on an old bar.`, null, newest.openTime);
+        }
+        return;
+      }
+      // Never evaluate this bar later either: it is either evaluated now or skipped for good.
+      feed.lastEvaluatedOpen = newest.openTime;
+      if (verdict === "stale") {
+        feed.nextPollAt = now + pollEvery;
+        status("paused", `The newest ${feed.interval} bar for ${alertMarketLabel(feed.symbol)} closed at `
+          + `${utcWhen(newest.closeTime + 1, now)}, too long ago to act on, so it was not evaluated. `
+          + "Alerts fire only on a bar that has just closed.", null, newest.openTime);
+        return;
+      }
+      await this.evaluate(feed.symbol, feed.interval, bars, newest, true, now);
+      status("evaluating", `Evaluated the ${feed.interval} bar that closed at ${utcWhen(newest.closeTime + 1, now)}.`,
+        null, newest.openTime);
+      // The next bar can be served once it has closed, been published and settled.
+      const nextReady = newest.closeTime + 1 + intervalMs + embargoMs + SETTLE_MS;
+      feed.nextPollAt = Math.max(now + SETTLE_MS, nextReady > now ? nextReady : now + pollEvery);
+    } catch (err) {
+      feed.nextPollAt = now + pollEvery;
+      this.log.error({ key: feed.key, err: (err as Error).message }, "canonical alert evaluation failed");
+    } finally {
+      this.processing.delete(feed.key);
     }
   }
 
@@ -290,6 +464,31 @@ export class MaAlertRunner {
         continue;
       }
       const anchor = rawAnchor;
+      const canonicalId = canonicalAlertId(symbol);
+      if (canonicalId) {
+        // OWNER17 AL-01: the last CLOSED anchor period from the shared market
+        // layer (it returns closed bars only, so the newest one is complete).
+        // On a 24/7 market it must be the period that has just ended; an
+        // older one would put yesterday's-yesterday's levels on today's chart.
+        try {
+          const now = this.dependencies.now();
+          const { bars, market } = await this.dependencies.readAlertFeed(this.marketRegistry(), canonicalId, anchor,
+            { endMs: now, nowMs: now, bars: 3 });
+          const completed = bars.at(-1);
+          const ms = INTERVAL_MS[anchor];
+          if (!completed || (market.kind === "crypto" && completed.openTime !== Math.floor(now / ms) * ms - ms)) {
+            this.anchorPeriods.delete(key);
+            continue;
+          }
+          this.anchorPeriods.set(key, {
+            open: completed.open, high: completed.high, low: completed.low, close: completed.close,
+          });
+        } catch (err) {
+          this.anchorPeriods.delete(key);
+          this.log.warn({ symbol, anchor, err: (err as Error).message }, "pivot anchor period unavailable");
+        }
+        continue;
+      }
       try {
         const endMs = Date.now();
         const startMs = endMs - INTERVAL_MS[anchor] * 5;
@@ -417,7 +616,9 @@ export class MaAlertRunner {
       `${alert.patternDetectorId ?? ""}\u0000${alert.patternDetectorVersion ?? ""}` +
       `\u0000${alert.patternSettingsHash ?? ""}`;
     const canonicalPatterns = new Map<string, CanonicalProfile>();
-    if (isClosedBar) {
+    // The pattern detector is asked about Binance Spot bars only; an alert of
+    // that kind on another market is refused when it is armed (AL-01).
+    if (isClosedBar && !canonicalAlertId(symbol)) {
       const profiles = new Map<string, MaAlertRow>();
       for (const alert of relevant) {
         if (alert.conditionKind !== "candlestick_pattern") continue;
@@ -786,7 +987,7 @@ export class MaAlertRunner {
       relevant.map((a) => [a.id, conditionFromRow(a)])
     );
     const gateFeeds = await this.gateFeeds(
-      symbol, interval, [...conditions.values()], sampleBar.openTime
+      symbol, interval, [...conditions.values()], sampleBar.openTime, sampleBar.closeTime + 1
     );
     const sampleWithGates: FeedSample =
       Object.keys(gateFeeds).length > 0 ? { ...sample, gateFeeds } : sample;
@@ -958,7 +1159,9 @@ export class MaAlertRunner {
    * no reading as SHUT rather than open.
    */
   private async gateFeeds(
-    symbol: string, own: Interval, conditions: readonly (AlertCondition | null)[], uptoMs: number
+    symbol: string, own: Interval, conditions: readonly (AlertCondition | null)[], uptoMs: number,
+    /** When the evaluated bar closed: a canonical gate reads bars CLOSED by then. */
+    closedByMs: number = uptoMs,
   ): Promise<Record<string, FeedSample | undefined>> {
     const wanted = new Set<Interval>();
     for (const condition of conditions) {
@@ -969,8 +1172,17 @@ export class MaAlertRunner {
     if (wanted.size === 0) return {};
 
     const feeds: Record<string, FeedSample | undefined> = {};
+    const canonicalId = canonicalAlertId(symbol);
     await Promise.all([...wanted].map(async (interval) => {
       try {
+        if (canonicalId) {
+          // OWNER17 AL-01: the same market, read through the shared layer —
+          // only bars that had closed when the evaluated bar closed.
+          const { bars } = await this.dependencies.readAlertFeed(this.marketRegistry(), canonicalId, interval,
+            { endMs: closedByMs, nowMs: this.dependencies.now() });
+          feeds[interval] = this.gateFeed(symbol, interval, bars);
+          return;
+        }
         const span = INTERVAL_MS[interval] * HISTORY_BARS;
         await ensureCandles(symbol, interval, uptoMs - span, uptoMs);
         const bars = await candleRepo.getCandles(symbol, interval, {

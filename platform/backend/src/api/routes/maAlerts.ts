@@ -15,7 +15,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
 import * as maAlertRepo from "../../repositories/maAlerts";
 import { AlertConflictError } from "../../repositories/maAlerts";
-import { assertSymbol } from "../../data/binanceRest";
 import { INTERVAL_MS, isAlertInterval, isInterval, type Interval } from "../../types/market";
 import { calendarRefusal } from "../../data/resolution";
 import {
@@ -32,46 +31,64 @@ import {
   ALERT_FREQUENCIES, DEFAULT_ALERT_FREQUENCY, INTRABAR_WARNING,
   describeFrequency, explainFrequency, isAlertFrequency, isIntrabar,
 } from "../../alerts/alertFrequency";
-import { parseStoredFilters, validateCondition } from "../../alerts/alertConditions";
+import { conditionFromRow, parseStoredFilters, validateCondition } from "../../alerts/alertConditions";
 import { alertEvaluation } from "../../alerts/evaluationGate";
 import { scannerRequest } from "../../scanner/client";
-import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../../market/model";
+import { normalizeCanonicalInstrumentId } from "../../market/model";
+import type { ProviderRegistry } from "../../market/registry";
+import { providerRegistry } from "../../market/providers";
+import {
+  admitCanonicalAlert, canonicalAlertId, classifyAlertMarket, type AlertPriceBasis,
+} from "../../alerts/alertMarket";
+import { alertFeedStatus } from "../../alerts/alertFeeds";
+import type { AlertCondition } from "../../alerts/alertConditions";
+import type { AlertFrequency } from "../../alerts/alertFrequency";
 import { userIdOf } from "../../security/requestUser";
 import { NEEDS_BASE_REVISION, authorizeMutation, baseRevisionOf } from "../../security/aiTokens";
 
 export const MAX_BULK_ALERTS = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export const EQUITY_ALERT_UNAVAILABLE =
-  "U.S. equity alerts are not armed by this Binance 24/7 runner; a future equity runner must persist RAW adjustment and REGULAR session semantics";
-
 export function isCanonicalEquityAlertSymbol(raw: string): boolean {
   const canonical = normalizeCanonicalInstrumentId(raw);
   const type = canonical?.split(":")[3];
   return type === "stock" || type === "etf";
 }
 
-/** Resolve the alert's immutable market identity while retaining the legacy
- * Binance ticker used by the current 24/7 runner. Unsupported market classes
- * fail closed instead of being evaluated against the wrong calendar/feed. */
+/**
+ * The alert's immutable market identity (OWNER17 AL-01, `alerts/alertMarket.ts`).
+ *
+ * Binance Spot keeps its bare ticker and the existing websocket runner. Any
+ * other crypto spot market, a U.S. stock or ETF, or an OANDA FX pair or metal
+ * is stored under its canonical id and read through the shared market layer;
+ * `providerId` for those is filled in by `admitCanonicalAlert`, which asks the
+ * provider registry before anything is stored. A perpetual, a future or an
+ * index is refused in words — never evaluated against another market.
+ */
 export function alertInstrumentIdentity(raw: string): {
   symbol: string; canonicalInstrumentId: string | null; providerId: string | null;
-  priceBasis: "last";
+  priceBasis: AlertPriceBasis;
 } | { error: string; status: number } {
-  const value = String(raw ?? "").trim();
-  const canonical = normalizeCanonicalInstrumentId(value);
-  if (canonical) {
-    const parts = canonical.split(":");
-    const venue = parts[2]; const type = parts[3]; const series = parts[7];
-    if (venue !== "BINANCE" || type !== "spot" || series !== "spot") {
-      return { error: "this alert runner supports Binance Spot only; choose a supported Spot instrument", status: 422 };
-    }
-    const ticker = `${parts[4]}${parts[5]}`;
-    return { symbol: ticker, canonicalInstrumentId: canonical, providerId: "binance-spot", priceBasis: "last" };
+  const market = classifyAlertMarket(raw);
+  if ("error" in market) return market;
+  if (market.path === "binance") {
+    return { symbol: market.symbol, canonicalInstrumentId: market.canonicalInstrumentId, providerId: "binance-spot",
+      priceBasis: "last" };
   }
-  let symbol: string;
-  try { symbol = assertSymbol(value); }
-  catch { return { error: "symbol must be 2-24 uppercase letters or digits", status: 400 }; }
-  return { symbol, canonicalInstrumentId: canonicalizeLegacySpotSymbol(symbol), providerId: "binance-spot", priceBasis: "last" };
+  return { symbol: market.symbol, canonicalInstrumentId: market.canonicalInstrumentId, providerId: null,
+    priceBasis: market.priceBasis };
+}
+
+/** Every other timeframe a condition's gates read. */
+function gateTimeframes(condition: AlertCondition | null): string[] {
+  return (condition?.filters ?? []).map((gate) => gate.timeframe).filter((tf): tf is NonNullable<typeof tf> => !!tf);
+}
+
+/** Admission for a non-Binance market, injectable so the route contract is testable offline. */
+export type AdmitCanonical = (canonicalId: string, check: Parameters<typeof admitCanonicalAlert>[2]) =>
+  ReturnType<typeof admitCanonicalAlert>;
+
+export function canonicalAdmitter(registry: ProviderRegistry): AdmitCanonical {
+  return (canonicalId, check) => admitCanonicalAlert(registry, canonicalId, check);
 }
 
 interface PatternCatalogProfile {
@@ -163,6 +180,8 @@ export interface AlertPatchDeps {
   resolvePatternProfile?: (
     patternId: string, timeframe: Interval
   ) => Promise<PatternProfileSnapshot | null>;
+  /** OWNER17 AL-01: whether a non-Binance market can evaluate the edited alert. */
+  admitCanonical?: AdmitCanonical;
 }
 
 /** Either a patch ready to write, or the refusal that stops it being written. */
@@ -223,8 +242,7 @@ export async function planAlertPatch(
 
     if (b.symbol !== undefined) {
       const identity = alertInstrumentIdentity(String(b.symbol));
-      if ("error" in identity) return { status: identity.status, body: bad(
-        isCanonicalEquityAlertSymbol(String(b.symbol)) ? EQUITY_ALERT_UNAVAILABLE : identity.error) };
+      if ("error" in identity) return { status: identity.status, body: bad(identity.error) };
       patch.symbol = identity.symbol;
       patch.canonicalInstrumentId = identity.canonicalInstrumentId;
       patch.providerId = identity.providerId;
@@ -266,6 +284,7 @@ export async function planAlertPatch(
 
     const merged = mergeConditionRequest(row, b);
     let columns: ReturnType<typeof toColumns> | null = null;
+    let editedCondition: AlertCondition | null = null;
     if (merged) {
       // The runner skips unreadable authoritative lists. Rebuilding a
       // condition from legacy gates (or no gates) would silently re-arm that
@@ -284,6 +303,7 @@ export async function planAlertPatch(
       const invalid = validateCondition(read.condition);
       if (invalid) return reject(400, bad(invalid));
       columns = toColumns(read.condition);
+      editedCondition = read.condition;
       // Everything the condition owns is written together, including the
       // columns the edit did not name — they came out of the row itself, so
       // this restates them rather than resetting them.
@@ -311,6 +331,28 @@ export async function planAlertPatch(
         return reject(400, bad("patternId is not in the canonical catalog"));
       }
       Object.assign(patch, profile);
+    }
+
+    // OWNER17 AL-01: an alert that is (or becomes) one on a non-Binance market
+    // is re-admitted whenever what it reads could change — market, timeframe,
+    // cadence, condition, or a re-arm — so an edit cannot store an alert the
+    // create route would refuse (an intrabar cadence, a 15m stock alert, a
+    // timeframe the venue cannot build).
+    const afterSymbol = patch.symbol ?? row.symbol;
+    const canonicalId = canonicalAlertId(afterSymbol);
+    if (canonicalId && (patch.symbol !== undefined || patch.timeframe !== undefined || patch.frequency !== undefined
+        || merged !== null || b.enabled === true)) {
+      const admit = deps.admitCanonical ?? canonicalAdmitter(providerRegistry);
+      const conditionColumns = columns ?? (row as unknown as Record<string, unknown>);
+      const admission = await admit(canonicalId, {
+        timeframe: (patch.timeframe ?? row.timeframe) as Interval,
+        frequency: (patch.frequency ?? row.frequency) as AlertFrequency,
+        conditionKind: row.conditionKind,
+        columns: conditionColumns,
+        gateTimeframes: gateTimeframes(editedCondition ?? conditionFromRow(row)),
+      });
+      if (!admission.ok) return reject(admission.status, bad(admission.error));
+      patch.providerId = admission.providerId;
     }
 
     // The cross memory is only cleared when the thing it was recorded against
@@ -553,7 +595,34 @@ function readNote(value: unknown): { value: string | null } | { error: string } 
   return { value: note };
 }
 
+/** The routes over an injected provider registry (tests use recorded fixtures). */
+export interface MaAlertRouteDeps {
+  admitCanonical: AdmitCanonical;
+  resolvePatternProfile: typeof patternProfile;
+}
+
+export function maAlertRoutesFor(deps: Partial<MaAlertRouteDeps>): (app: FastifyInstance) => Promise<void> {
+  return (app) => registerMaAlertRoutes(app, {
+    admitCanonical: deps.admitCanonical ?? canonicalAdmitter(providerRegistry),
+    resolvePatternProfile: deps.resolvePatternProfile ?? patternProfile,
+  });
+}
+
 export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
+  return maAlertRoutesFor({})(app);
+}
+
+/**
+ * OWNER17 AL-01: an alert row as listed, with what the runner last found on
+ * its market when that market is read through the shared layer (null until
+ * the runner has looked, and for Binance rows). Additive: every existing
+ * field is unchanged.
+ */
+function withFeedStatus(row: MaAlertRow): MaAlertRow & { feedStatus: ReturnType<typeof alertFeedStatus> } {
+  return { ...row, feedStatus: canonicalAlertId(row.symbol) ? alertFeedStatus(row.symbol, row.timeframe) : null };
+}
+
+async function registerMaAlertRoutes(app: FastifyInstance, deps: MaAlertRouteDeps): Promise<void> {
   /**
    * Vocabulary for the alert dialog, so the UI never hardcodes it — including
    * the intrabar warning, which is served from the same constant the runner's
@@ -587,16 +656,15 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/ma-alerts", async (req) => {
     const q = req.query as { symbol?: string; timeframe?: string; enabled?: string };
-    // Do not imply the Binance websocket runner monitors an equity calendar.
-    if (q.symbol && isCanonicalEquityAlertSymbol(q.symbol)) return [];
     const requested = q.symbol ? alertInstrumentIdentity(q.symbol) : null;
     if (requested && "error" in requested) return [];
-    return maAlertRepo.listAlerts({
+    const rows = await maAlertRepo.listAlerts({
       userId: userIdOf(req),
       symbol: requested && !("error" in requested) ? requested.symbol : undefined,
       timeframe: q.timeframe && isInterval(q.timeframe) ? q.timeframe : undefined,
       activeOnly: q.enabled === "true",
     });
+    return rows.map(withFeedStatus);
   });
 
   app.get("/api/ma-alerts/events", async (req) => {
@@ -624,8 +692,7 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/ma-alerts", async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const identity = alertInstrumentIdentity(String(b?.symbol ?? ""));
-    if ("error" in identity) return reply.code(identity.status).send(bad(
-      isCanonicalEquityAlertSymbol(String(b.symbol ?? "")) ? EQUITY_ALERT_UNAVAILABLE : identity.error));
+    if ("error" in identity) return reply.code(identity.status).send(bad(identity.error));
     const symbol = identity.symbol;
 
     const timeframe = String(b?.timeframe ?? "");
@@ -662,9 +729,23 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
     if ("error" in read) return reply.code(400).send(read);
     const invalid = validateCondition(read.condition);
     if (invalid) return reply.code(400).send(bad(invalid));
+    // OWNER17 AL-01: a market other than Binance Spot is asked of the provider
+    // registry before anything is stored — reachable, the timeframe (and every
+    // gate's and pivot period's) buildable, a bar-close cadence, enough
+    // history to warm up. The refusal is the dialog's sentence.
+    let providerId = identity.providerId;
+    const canonicalId = canonicalAlertId(symbol);
+    if (canonicalId) {
+      const admission = await deps.admitCanonical(canonicalId, {
+        timeframe, frequency, conditionKind: kind, columns: toColumns(read.condition),
+        gateTimeframes: gateTimeframes(read.condition),
+      });
+      if (!admission.ok) return reply.code(admission.status).send(bad(admission.error));
+      providerId = admission.providerId;
+    }
     if (read.condition.kind === "candlestick_pattern") {
       const patternId = read.condition.patternId;
-      const profile = await patternProfile(patternId, timeframe);
+      const profile = await deps.resolvePatternProfile(patternId, timeframe);
       if (!profile) {
         return reply.code(400).send(bad("patternId is not in the canonical catalog"));
       }
@@ -683,7 +764,7 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
       userId: userIdOf(req),
       symbol, timeframe, frequency, cooldownMin,
       canonicalInstrumentId: identity.canonicalInstrumentId,
-      providerId: identity.providerId,
+      providerId,
       priceBasis: identity.priceBasis,
       ...toColumns(read.condition),
       patternDetectorId: b.patternDetectorId as string | undefined,
@@ -714,9 +795,15 @@ export async function maAlertRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/api/ma-alerts/bulk", bulkAlertHandler());
-  app.post("/api/ma-alerts/bulk-edit", bulkEditHandler());
+  app.post("/api/ma-alerts/bulk-edit", bulkEditHandler({
+    getAlert: maAlertRepo.getAlert, updateAlert: maAlertRepo.updateAlert,
+    resolvePatternProfile: deps.resolvePatternProfile, admitCanonical: deps.admitCanonical,
+  }));
 
-  app.patch("/api/ma-alerts/:id", alertPatchHandler());
+  app.patch("/api/ma-alerts/:id", alertPatchHandler({
+    getAlert: maAlertRepo.getAlert, updateAlert: maAlertRepo.updateAlert,
+    resolvePatternProfile: deps.resolvePatternProfile, admitCanonical: deps.admitCanonical,
+  }));
 
   app.delete("/api/ma-alerts/:id", async (req, reply) => {
     const { id } = req.params as { id: string };

@@ -8,6 +8,7 @@ import { buildServer } from "./api/server";
 import { startBacktestWorker } from "./engine/worker";
 import { LiveRunner } from "./engine/liveRunner";
 import { MaAlertRunner } from "./engine/maAlertRunner";
+import { providerRegistry } from "./market/providers";
 import { alertEvaluation } from "./alerts/evaluationGate";
 import * as pushRepo from "./repositories/pushSubscriptions";
 import { encryptLegacySecrets } from "./repositories/deployments";
@@ -130,7 +131,7 @@ async function main(): Promise<void> {
   // when no strategy deployment is active.
   let maAlerts: MaAlertRunner | undefined;
   if (alertEvaluation().enabled) {
-    maAlerts = new MaAlertRunner(app.log);
+    maAlerts = new MaAlertRunner(app.log, { registry: providerRegistry });
     await maAlerts.start();
   }
 
