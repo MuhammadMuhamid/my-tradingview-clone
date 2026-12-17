@@ -93,6 +93,24 @@ test("first-run setup saves the name and the chosen coins as a watchlist", async
   assert.deepEqual([...seen!.symbols!].sort(), ["BTCUSDT", "ETHUSDT", "NEARUSDT", "SOLUSDT"]);
 });
 
+test("first-run watchlist uses Coinbase, named as such, when Binance does not answer this server", async () => {
+  me();
+  let seen: { symbols?: string[] } | null = null;
+  server.routes.set("GET /api/optimizer/runs/data-source", () => ({ provider: "binance-spot", label: "Binance", host: "api.binance.com",
+    state: "refused_here", sentence: null, detail: null, checkedAt: "2026-12-16T00:00:00Z" }));
+  server.routes.set("POST /api/auth/onboarding", (body) => { seen = body as typeof seen; return { ok: true, user: USER }; });
+  render(<AppRoute path="/onboarding"><OnboardingPage /></AppRoute>);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await settle();
+  assert.match(document.body.textContent ?? "", /Prices from Coinbase \(USD pairs\): Binance does not answer this server/);
+  assert.equal(screen.queryByRole("button", { name: "BNB" }), null, "Coinbase does not list BNB");
+  fireEvent.click(screen.getByRole("button", { name: /Create watchlist with 3 coins/ }));
+  await settle();
+  assert.deepEqual([...seen!.symbols!].sort(), [
+    "instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "instrument:v1:COINBASE:spot:ETH:USD:USD:spot", "instrument:v1:COINBASE:spot:SOL:USD:USD:spot"]);
+});
+
 test("the profile asks for the current password before changing it", async () => {
   me({ user: { ...USER, onboarded: true } });
   let seen: unknown = null;
