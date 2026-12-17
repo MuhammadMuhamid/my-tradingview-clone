@@ -256,6 +256,19 @@ def test_row_freshness_states_and_reasons():
     assert stale["as_of"] == T0 - 30 * 60_000
     assert stale["reason"].startswith("5m: no data after ")
 
+    # DIAG-O17-SCR01-STALE D2: a current 4h series reads hours back by design;
+    # the stale row's "last valid data as of" is its stale 5m series' time.
+    four_h = T0 - 3 * H
+    behind = row_freshness({"4h": _series(four_h), "1h": _series(T0),
+                            "5m": _series(T0 - 30 * 60_000)}, now)
+    assert behind["state"] == "stale" and behind["stale_timeframes"] == ["5m"]
+    assert behind["as_of"] == T0 - 30 * 60_000
+    # A current row keeps the oldest of all; a stale series holding no data
+    # yet leaves the as-of to the data the row does hold.
+    assert row_freshness({"4h": _series(four_h), "5m": _series(T0 + 5 * 60_000)}, now)["as_of"] == four_h
+    empty_5m = row_freshness({"4h": _series(four_h), "5m": _series(None, bars=0)}, now)
+    assert empty_5m["state"] == "stale" and empty_5m["as_of"] == four_h
+
     failed = row_freshness({
         "1h": _series(T0, {"reason": "rate-limited by the exchange", "attempts": 3, "at": now}),
         "5m": _series(T0 - 30 * 60_000),
