@@ -30,6 +30,25 @@ import { countsFor, scanRanked, type RankedRecord } from "../../optimizer/result
 import { researchGatewayRoutes } from "./researchGateway";
 import { optimizerRunRoutes } from "./optimizerRuns";
 
+/**
+ * RESFIN-01: an exact Platform market id, as the Research trees name their
+ * result files for a market off Binance (RESPY-01, `research/shared/market-feed.ts`
+ * `MARKET_ID` — the same pattern, so a file the trees wrote is a file this
+ * reads). Only file-name-safe characters and no `/`, so the id is always one
+ * path component under the tree's own directory.
+ */
+const MARKET_ID = /^instrument:v1:[A-Z][A-Z0-9_]{1,23}:[a-z_]+(?::[A-Za-z0-9._-]{1,40}){4}$/;
+
+/** The key a tree's result files are named by: a Binance ticker (as before), or an exact market id. */
+export function optimizerResultKey(raw: string): string | null {
+  if (/^instrument:v1:/i.test(raw)) return MARKET_ID.test(raw) && path.basename(raw) === raw ? raw : null;
+  try {
+    return assertSymbol(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** A dashboard snapshot older than this is reported as stale (`OPT-29`). */
 const SNAPSHOT_STALE_MS = Number(process.env.OPTIMIZER_SNAPSHOT_STALE_MS ?? 24 * 60 * 60 * 1000);
 
@@ -243,13 +262,11 @@ export async function optimizerRoutes(app: FastifyInstance): Promise<void> {
     const { symbol } = req.params as { symbol: string };
     // `.toUpperCase()` alone left `.` and `/` intact, and this value is
     // concatenated into a filesystem path below. `assertSymbol` is the
-    // existing choke point and rejects anything that is not [A-Z0-9]{2,24}.
-    let sym: string;
-    try {
-      sym = assertSymbol(symbol);
-    } catch {
-      return reply.code(400).send({ error: "invalid symbol" });
-    }
+    // existing choke point and rejects anything that is not [A-Z0-9]{2,24};
+    // RESFIN-01: an exact Platform market id (Coinbase, Kraken, Alpaca, OANDA)
+    // is the other accepted key, by the Research trees' own pattern.
+    const sym = optimizerResultKey(symbol);
+    if (sym === null) return reply.code(400).send({ error: "invalid symbol" });
     const q = req.query as {
       rank?: string; tree?: string; strategy?: string; timeframe?: string; system?: string;
     };

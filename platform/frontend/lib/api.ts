@@ -1989,7 +1989,8 @@ export const api = {
 
   // local optimizer winners
   optimizerBest: (symbol: string, rank = 1, strategy = "ma_rr_v9", timeframe: Interval = "15m") =>
-    req<OptimizerBest>(`/api/optimizer/best/${symbol.toUpperCase()}?rank=${rank}&strategy=${strategy}&timeframe=${timeframe}`),
+    // RESFIN-01: an exact market id (Coinbase, Kraken, Alpaca, OANDA) keeps its spelling; a Binance ticker is upper-cased.
+    req<OptimizerBest>(`/api/optimizer/best/${encodeURIComponent(/^instrument:v1:/i.test(symbol) ? symbol : symbol.toUpperCase())}?rank=${rank}&strategy=${strategy}&timeframe=${timeframe}`),
   /** Simulated fills for a `paper` deployment. 409 when it is not one. */
   paperResult: (deploymentId: string) =>
     req<PaperResult>(`/api/deployments/${deploymentId}/paper`),

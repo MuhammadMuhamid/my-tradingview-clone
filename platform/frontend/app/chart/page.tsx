@@ -1354,8 +1354,10 @@ export default function TvWorkspace() {
     setLoadingBest(true);
     setErr(null);
     try {
-      const optimizerSymbol = legacyBinanceSpotTicker(symbol);
-      if (!optimizerSymbol) throw new Error("Optimizer configurations are available for Binance Spot instruments only.");
+      // RESFIN-01: a Binance pair by its ticker (as the trees always stored it); any
+      // other market by its exact id, which is how the Research trees name its results.
+      const optimizerSymbol = legacyBinanceSpotTicker(symbol) ?? (isCanonicalInstrumentId(symbol) ? symbol : null);
+      if (!optimizerSymbol) throw new Error("Optimizer configurations are not available for this market.");
       /*
        * The optimizer's leaderboard is keyed by a STORED interval. A derived
        * chart resolution has no row there, so the request is made without a
