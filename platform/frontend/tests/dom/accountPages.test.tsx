@@ -104,7 +104,7 @@ test("first-run watchlist uses Coinbase, named as such, when Binance does not an
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await settle();
   assert.match(document.body.textContent ?? "", /Prices from Coinbase \(USD pairs\): Binance does not answer this server/);
-  assert.equal(screen.queryByRole("button", { name: "BNB" }), null, "Coinbase does not list BNB");
+  assert.equal(screen.queryByRole("button", { name: "TRX" }), null, "Coinbase does not list TRX");
   fireEvent.click(screen.getByRole("button", { name: /Create watchlist with 3 coins/ }));
   await settle();
   assert.deepEqual([...seen!.symbols!].sort(), [

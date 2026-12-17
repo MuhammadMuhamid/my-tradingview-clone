@@ -26,9 +26,9 @@ const POPULAR = [
  * When Binance does not answer this server (HTTP 451 from a restricted
  * location), a watchlist of Binance pairs would show no prices at all. The
  * same coins are then offered on Coinbase (USD pairs), named as Coinbase —
- * never a silent swap. Coins Coinbase does not list (BNB, TRX) are not offered.
+ * never a silent swap. A coin Coinbase does not list (TRX) is not offered.
  */
-const COINBASE_LISTED = new Set(["BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "AVAX", "LINK", "DOT", "NEAR", "LTC", "ATOM", "APT", "SUI"]);
+const COINBASE_LISTED = new Set(["BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "DOT", "NEAR", "LTC", "ATOM", "APT", "SUI"]);
 const DEFAULT_PICKS = new Set(["BTC", "ETH", "SOL"]);
 type Venue = "binance" | "coinbase";
 const onboardingSymbol = (coin: string, venue: Venue): string => venue === "coinbase"
