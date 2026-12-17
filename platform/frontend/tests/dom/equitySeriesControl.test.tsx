@@ -83,3 +83,26 @@ test("crypto and FX legends have no series control", async () => {
     view.unmount();
   }
 });
+
+test("review M2: drawings placed on another series are said beside the control, with that series one click away", async () => {
+  const chosen: EquityAdjustment[] = [];
+  const view = render(<EquityIdentity symbol={AAPL} dense={false} adjustment="split"
+    onAdjustment={(next) => chosen.push(next)} drawingMismatch={{ series: "raw", count: 3 }} />);
+  await settle();
+  const note = view.container.querySelector<HTMLElement>("[data-drawing-series-note]")!;
+  assert.ok(note, "the note is drawn");
+  assert.match(note.textContent ?? "", /3 drawings were placed on raw prices/);
+  assert.match(note.title, /drawings are not rescaled/);
+  const back = [...note.querySelectorAll("button")].find((b) => b.textContent === "Show Raw")!;
+  fireEvent.click(back);
+  assert.deepEqual(chosen, ["raw"]);
+  // Review L6: the status line holding the control is a group, not a live region.
+  assert.equal(view.container.querySelector('[aria-label="Equity market-data semantics"]')?.getAttribute("role"), "group");
+  assertAbsent(view.container.querySelector('[role="status"] button[aria-label="Price series"]'), "a control inside a live region");
+});
+
+test("review M2: no note when the drawings are on the series the pane draws", async () => {
+  const view = render(<EquityIdentity symbol={AAPL} dense={false} adjustment="raw" onAdjustment={() => {}} drawingMismatch={null} />);
+  await settle();
+  assertAbsent(view.container.querySelector("[data-drawing-series-note]"), "drawing series note");
+});

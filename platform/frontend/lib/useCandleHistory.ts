@@ -194,6 +194,12 @@ export interface CandleHistoryState {
   reload: () => void;
 }
 
+/** Milliseconds from `now` to the next UTC midnight (review L1: the adjustment anchor's boundary). */
+export function msUntilNextUtcDay(now: number): number {
+  const day = 86_400_000;
+  return day - (((now % day) + day) % day);
+}
+
 /** A window's identity, with the adjustment only when it has one (so other markets' keys are unchanged). */
 function windowOf(symbol: string, interval: Resolution, bars: number,
   adjustment: HistoryRequest["adjustment"]): HistoryRequest {
@@ -476,6 +482,23 @@ export function useCandleHistory(
   staleRef.current = held.stale;
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
+  /*
+   * OWNER17 CH-01 review L1: an adjusted stock window is scaled to the day it
+   * was read (the server anchors it at that UTC date). A tab left open across
+   * a split's ex-date would otherwise keep yesterday's scale under today's
+   * post-split live bars. So the window is re-read just after each UTC
+   * midnight — the anchor's own boundary — once per day, never per tick.
+   */
+  useEffect(() => {
+    if (!enabled || !adjustment || adjustment === "raw" || typeof window === "undefined") return;
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => { reloadRef.current(); schedule(); }, msUntilNextUtcDay(Date.now()) + 5_000);
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [enabled, adjustment]);
+
   useEffect(() => {
     if (!live || typeof window === "undefined" || isCanonicalInstrumentId(symbol) ||
       isCalendarResolution(interval)) return;

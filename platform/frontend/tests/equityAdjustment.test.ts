@@ -4,13 +4,15 @@
  * and named on every result that reads it. Crypto and FX are untouched.
  */
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { api } from "../lib/api";
 import { historyKey } from "../lib/candleHistory";
 import {
-  equitySeriesLabel, NEW_PANE_EQUITY_ADJUSTMENT, paneEquityAdjustment, requestAdjustment, strategySeriesNote,
+  drawingSeriesMismatch, stampDrawingSeries, equitySeriesLabel, NEW_PANE_EQUITY_ADJUSTMENT, type EquityAdjustment, paneEquityAdjustment, requestAdjustment, strategySeriesNote,
 } from "../lib/equityAdjustment";
-import { loadCandleWindow } from "../lib/useCandleHistory";
+import { loadCandleWindow, msUntilNextUtcDay } from "../lib/useCandleHistory";
 import { createPane, createWorkspace, parseWorkspace, setPaneEquityAdjustment, setPaneCount } from "../lib/workspace";
 import { pineMarketNotes, runSettings } from "../lib/backtestFigures";
 import { profileRefinementPlan } from "../lib/useVolumeProfileRefinement";
@@ -84,9 +86,11 @@ test("results name the series: the tester says when the chart draws another one"
 
   const same = pineMarketNotes({ adjustment: "split" }, "split");
   assert.deepEqual(same.map((row) => [row.label, row.value]), [["Prices", "Split-adjusted · IEX"]]);
+  assert.equal(same[0]!.plain, true, "review L3: the same series is a fact, not a warning");
   const other = pineMarketNotes({ adjustment: "split" }, "raw");
   assert.deepEqual(other.map((row) => row.label), ["Prices", "Chart"]);
   assert.equal(other[1]!.value, "draws raw prices");
+  assert.ok(!other[0]!.plain && !other[1]!.plain, "a different series is said in the warning tone");
   assert.deepEqual(pineMarketNotes({}, "raw"), [], "a non-stock strategy result is unchanged");
 });
 
@@ -104,4 +108,40 @@ test("a stock backtest result names its price series and source", () => {
   // Before the run: the form's assumptions said "RAW adjustment", which a stock run never read.
   assert.ok(researchAssumptions(AAPL).includes("split-adjusted prices"));
   assert.ok(!researchAssumptions(AAPL).some((item) => /\bRAW\b/.test(item)));
+});
+
+test("review M2: a drawing records the series it was placed or moved on; an untouched one keeps what it had", () => {
+  type D = { id: string; points: { time: number; price: number }[]; priceSeries?: EquityAdjustment };
+  const legacy: D = { id: "a", points: [{ time: 1, price: 400 }] };
+  const kept = { id: "b", points: [{ time: 2, price: 100 }], priceSeries: "split" as const };
+  const moved = { ...kept, points: [{ time: 2, price: 110 }] };
+  const added: D = { id: "c", points: [{ time: 3, price: 120 }] };
+  const out = stampDrawingSeries([legacy, kept], [legacy, moved, added], "split");
+  assert.equal(out[0], legacy, "an untouched legacy drawing is the same object, still raw (absent)");
+  assert.equal(out[0]!.priceSeries, undefined);
+  assert.equal(out[1]!.priceSeries, "split");
+  assert.equal(out[2]!.priceSeries, "split", "a new drawing takes the pane's series");
+  const restyled: D = { ...legacy, points: [{ time: 1, price: 400 }] };
+  assert.equal(stampDrawingSeries([legacy], [restyled], "split")[0]!.priceSeries, undefined,
+    "same anchors (a restyle) is not a placement");
+  // The pane's one drawing write path stamps, and only on a stock pane (`adjustment` is undefined elsewhere).
+  const pane = readFileSync(join(__dirname, "..", "components", "tv", "ChartPane.tsx"), "utf8");
+  assert.match(pane, /const stamped = adjustment \? stampDrawingSeries\(drawingStore\.get\(pane\.symbol\), next, adjustment\) : next;/);
+});
+
+test("review M2: the pane says how many visible drawings were placed on another series", () => {
+  const list = [
+    { points: [] }, { points: [], priceSeries: "raw" as const }, { points: [], priceSeries: "split" as const },
+    { points: [], hidden: true },
+  ];
+  assert.deepEqual(drawingSeriesMismatch(list, "split"), { series: "raw", count: 2 });
+  assert.deepEqual(drawingSeriesMismatch(list, "raw"), { series: "split", count: 1 });
+  assert.equal(drawingSeriesMismatch([{ priceSeries: "split" as const }], "split"), null);
+});
+
+test("review L1: an adjusted window is re-read at the next UTC midnight", () => {
+  assert.equal(msUntilNextUtcDay(Date.UTC(2026, 11, 17, 23, 59, 0)), 60_000);
+  assert.equal(msUntilNextUtcDay(Date.UTC(2026, 11, 18, 0, 0, 0)), 86_400_000);
+  const source = readFileSync(join(__dirname, "..", "lib", "useCandleHistory.ts"), "utf8");
+  assert.match(source, /if \(!enabled \|\| !adjustment \|\| adjustment === "raw"/, "raw and non-stock windows are never re-read for this");
 });

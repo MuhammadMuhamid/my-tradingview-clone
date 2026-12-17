@@ -614,7 +614,7 @@ export function PineEditor({
               {pineMarketNotes(result?.market, chartAdjustment).map((note) => (
                 <div key={note.label} className="flex justify-between gap-2" data-pine-market-note={note.label}>
                   <dt className="text-ink-muted">{note.label}</dt>
-                  <dd className="text-warn" title={note.title}>{note.value}</dd>
+                  <dd className={note.plain ? "text-ink" : "text-warn"} title={note.title}>{note.value}</dd>
                 </div>
               ))}
             </dl>

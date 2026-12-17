@@ -387,8 +387,9 @@ export default function TvWorkspace() {
    * prefill a SOL alert with it. `ChartPane` holds itself to the same rule for
    * the same readout.
    */
-  const holdingRequested =
-    datasetKey(activeHistory.dataset) === datasetKey({ symbol, interval });
+  // Review L5: the series is part of what is held (a stock's raw and adjusted bars are two windows).
+  const holdingRequested = seriesKey(activeHistory.dataset)
+    === seriesKey({ symbol, interval, ...(activeAdjustment ? { adjustment: activeAdjustment } : {}) });
   const lastPrice = useMemo(() => resolveLastPrice({
     replayActive,
     replayClose: replayLast?.close ?? null,
@@ -441,7 +442,8 @@ export default function TvWorkspace() {
   useEffect(() => {
     if (reconciledFrom.current === candles) return;
     reconciledFrom.current = candles;
-    const dataset = datasetKey(activeHistory.dataset);
+    // Review L5: a switch of series is a new window, not a refresh of the same one.
+    const dataset = seriesKey(activeHistory.dataset);
     const sameWindow = reconciledDataset.current === dataset;
     reconciledDataset.current = dataset;
     setReplay((current) => (
@@ -3600,4 +3602,14 @@ export default function TvWorkspace() {
       />
     </div>
   );
+}
+
+/**
+ * OWNER17 CH-01 review L5: a window's identity for the page's own readers —
+ * `datasetKey` (symbol and resolution, which live bars are matched on) plus a
+ * stock pane's adjustment. Live bars stay on `datasetKey`: after the last
+ * split they are the same in every series.
+ */
+function seriesKey(dataset: { symbol: string; interval: string; adjustment?: string }): string {
+  return `${datasetKey(dataset)}|${dataset.adjustment ?? ""}`;
 }

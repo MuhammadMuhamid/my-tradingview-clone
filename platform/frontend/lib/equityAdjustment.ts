@@ -90,3 +90,40 @@ export function strategySeriesNote(read: EquityAdjustment, chart: EquityAdjustme
     + `a strategy test always reads ${EQUITY_ADJUSTMENT_LABEL[read].toLowerCase()} bars, so before a split or dividend `
     + "the entry and exit prices here differ from the chart's bars." };
 }
+
+/**
+ * Review M2: stamp the pane's series on every drawing this write ADDS or
+ * MOVES — that is the series its anchors were placed on. A drawing whose
+ * anchors did not change keeps what it had (absent = raw). Pure; returns the
+ * same objects where nothing changed.
+ */
+export function stampDrawingSeries<T extends { id: string; points: unknown; priceSeries?: EquityAdjustment }>(
+  previous: readonly T[], next: readonly T[], series: EquityAdjustment,
+): T[] {
+  const before = new Map(previous.map((drawing) => [drawing.id, drawing]));
+  return next.map((drawing) => {
+    const old = before.get(drawing.id);
+    const placedHere = !old || (old.points !== drawing.points && JSON.stringify(old.points) !== JSON.stringify(drawing.points));
+    return placedHere && drawing.priceSeries !== series ? { ...drawing, priceSeries: series } : drawing;
+  });
+}
+
+/**
+ * Review M2: the visible drawings on a stock pane that were placed on another
+ * series than the one it draws, as the most common such series and its count.
+ * Anchors are not rescaled, so before a split such a drawing sits off its bars;
+ * the legend says so and offers that series back in one click.
+ */
+export function drawingSeriesMismatch(
+  drawings: readonly { hidden?: boolean; priceSeries?: EquityAdjustment }[], pane: EquityAdjustment,
+): { series: EquityAdjustment; count: number } | null {
+  const counts = new Map<EquityAdjustment, number>();
+  for (const drawing of drawings) {
+    if (drawing.hidden) continue;
+    const placed = drawing.priceSeries ?? LEGACY_PANE_EQUITY_ADJUSTMENT;
+    if (placed !== pane) counts.set(placed, (counts.get(placed) ?? 0) + 1);
+  }
+  let best: { series: EquityAdjustment; count: number } | null = null;
+  for (const [series, count] of counts) if (!best || count > best.count) best = { series, count };
+  return best;
+}

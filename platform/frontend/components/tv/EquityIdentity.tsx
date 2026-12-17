@@ -29,7 +29,7 @@ const ADJUSTMENT_OPTIONS = EQUITY_ADJUSTMENTS.map((mode) => ({
  * history can see which series it is and change it in place. The choice is
  * the pane's (`PaneState.equityAdjustment`), saved with the layout.
  */
-export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment, scope = "pane" }: {
+export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment, scope = "pane", drawingMismatch = null }: {
   symbol: string; dense: boolean;
   /** The pane id, so each pane's series menu is its own popover. */
   scope?: string;
@@ -37,6 +37,12 @@ export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment
   adjustment?: EquityAdjustment;
   /** Absent: the series is stated, not offered (a surface that cannot change it). */
   onAdjustment?: (next: EquityAdjustment) => void;
+  /**
+   * Review M2: this pane's drawings that were placed on another series. Their
+   * anchors are not rescaled, so before a split they sit off these bars; the
+   * note says so and offers that series back in one click.
+   */
+  drawingMismatch?: { series: EquityAdjustment; count: number } | null;
 }) {
   const identity = useMemo(() => canonicalDisplayParts(symbol), [symbol]);
   const [metadata, setMetadata] = useState<EquityInstrumentResponse | null>(null);
@@ -84,7 +90,8 @@ export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment
         title={`${type} listing, session, feed and adjustment details`}>
         {type}
       </button>
-      {!dense && <span role="status" aria-label="Equity market-data semantics"
+      {/* Review L6: a group, not a live region — it holds the series control. */}
+      {!dense && <span role="group" aria-label="Equity market-data semantics"
         className="flex min-w-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium text-ink-muted">
         <span>{identity.venue}</span><span aria-hidden="true">·</span>
         <span title="Regular session only">REG</span><span aria-hidden="true">·</span>
@@ -95,6 +102,21 @@ export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment
       </span>}
       {/* A small pane drops the venue and feed, never the name of the series it draws. */}
       {dense && <span className="flex items-center whitespace-nowrap text-[10px] font-medium text-ink-muted">{series}</span>}
+      {drawingMismatch && (() => {
+        const placed = EQUITY_ADJUSTMENT_LABEL[drawingMismatch.series];
+        const words = `${drawingMismatch.count} drawing${drawingMismatch.count === 1 ? " was" : "s were"} placed on ${placed.toLowerCase()} prices`;
+        return (
+          <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium text-warn"
+            data-drawing-series-note={drawingMismatch.series}
+            title={`${words}. This chart draws ${EQUITY_ADJUSTMENT_LABEL[adjustment].toLowerCase()} prices and drawings are not rescaled, so before a split or dividend they can sit off the bars.`}>
+            <span>{words}</span>
+            {onAdjustment && (
+              <button type="button" onClick={() => onAdjustment(drawingMismatch.series)}
+                className="tvc-control h-5 rounded-md px-1 text-ink">Show {placed}</button>
+            )}
+          </span>
+        );
+      })()}
       {!dense && error && <span className="text-[10px] text-warn" title={error}>metadata unavailable</span>}
       {open && (
         <section aria-label={`${type} market details`}

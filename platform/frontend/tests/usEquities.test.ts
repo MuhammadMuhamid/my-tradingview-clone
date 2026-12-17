@@ -64,7 +64,9 @@ test("workstation identity makes venue, session, feed delay and adjustment legib
     "Extended-hours bars are excluded", "Adjusted history is analysis-only", "never assumed"]) {
     assert.match(identity, new RegExp(semantic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
-  assert.match(identity, /role="status"/);
+  // OWNER17 CH-01 review L6: a group, not a live region, since it now holds the series control.
+  assert.match(identity, /role="group" aria-label="Equity market-data semantics"/);
+  assert.doesNotMatch(identity, /role="status"/);
   assert.match(identity, /aria-label="Equity market-data semantics"/);
   assert.match(identity, /max-sm:fixed max-sm:left-3 max-sm:right-3/);
   assert.match(legend, /<EquityIdentity symbol=\{symbol\}/);

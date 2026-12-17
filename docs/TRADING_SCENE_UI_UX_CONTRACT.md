@@ -376,11 +376,22 @@ replayed onto raw bars, anchored at today). The status line says which, as
 ONE inline `Dropdown` between `REG` and the feed — `NASDAQ · REG ·
 Split-adjusted ▾ · IEX` — and a small pane keeps that name when it drops the
 venue. It is the pane's setting (`PaneState.equityAdjustment`), saved with the
-layout and never synced. A new pane is split-adjusted, the series every stock
-strategy test reads; a pane saved before the control existed stays raw, as it
+layout and never synced. A fresh workspace starts split-adjusted, the series
+every stock strategy test reads; a pane added to a layout copies the pane it
+is cloned from, and a pane saved before the control existed stays raw, as it
 was drawn. Crypto and FX legends have no such control. A strategy result on a
 stock names the series it read and, when the chart draws another, says so in
 words rather than differing silently.
+
+Drawings belong to the instrument, the series to the pane. A drawing records
+the series it was placed or last moved on (`Drawing.priceSeries`; absent =
+raw). Anchors are NOT rescaled between series, so when the pane draws another
+series than its drawings were placed on, the legend says so beside the
+control — `3 drawings were placed on raw prices` — with a one-click `Show Raw`.
+
+Dividend-adjusted series are refused, in words, for a read whose window ends
+before a later dividend (its factor needs the close before that ex-date);
+split-adjusted is served for every window.
 
 ---
 

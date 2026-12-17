@@ -306,6 +306,8 @@ export interface SettingRow {
   value: string;
   /** The technical form, for the tooltip, when the value is a summary of it. */
   title?: string;
+  /** Review L3: a fact, not a warning — drawn in ink where a surface otherwise warns. */
+  plain?: boolean;
 }
 
 const SEMANTICS: Record<NonNullable<Backtest["semanticsStatus"]>, string> = {
@@ -590,7 +592,7 @@ export function pineMarketNotes(market: PineStrategyMarket | undefined,
   const rows: SettingRow[] = [];
   if (isEquityAdjustment(market.adjustment)) {
     const note = strategySeriesNote(market.adjustment, chartAdjustment);
-    rows.push({ label: "Prices", value: note.value, ...(note.differs ? { title: note.differs } : {}) });
+    rows.push({ label: "Prices", value: note.value, ...(note.differs ? { title: note.differs } : { plain: true }) });
     if (note.differs) rows.push({ label: "Chart", value: `draws ${EQUITY_ADJUSTMENT_LABEL[chartAdjustment!].toLowerCase()} prices`, title: note.differs });
   }
   if (typeof market.warmupShortened?.reason === "string") {

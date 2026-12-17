@@ -61,6 +61,8 @@ export interface PaneLegendProps {
   /** OWNER17 CH-01: a stock/ETF pane's series, and the legend's control for it. Unused on other markets. */
   equityAdjustment?: EquityAdjustment;
   onEquityAdjustment?: (paneId: string, next: EquityAdjustment) => void;
+  /** Review M2: this pane's drawings placed on another series, for the note beside the control. */
+  drawingSeriesMismatch?: { series: EquityAdjustment; count: number } | null;
   lastClose: number | null;
   /** The loaded window is behind the market. */
   stale: boolean;
@@ -254,6 +256,7 @@ export function PaneLegend(props: PaneLegendProps) {
 
         <DerivativeIdentity symbol={symbol} dense={dense} />
         <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
+          drawingMismatch={props.drawingSeriesMismatch ?? null}
           onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />
         <TraditionalIdentity symbol={symbol} dense={dense} />
 

@@ -114,7 +114,9 @@ import {
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
-import { paneEquityAdjustment, requestAdjustment, type EquityAdjustment } from "@/lib/equityAdjustment";
+import {
+  drawingSeriesMismatch, paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment,
+} from "@/lib/equityAdjustment";
 
 export interface ChartPaneProps {
   pane: PaneState;
@@ -533,8 +535,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const [drawings, setDrawings] = useState<Drawing[]>(() => drawingStore.get(pane.symbol));
   useEffect(() => drawingStore.subscribe(pane.symbol, setDrawings), [pane.symbol]);
   const updateDrawings = useCallback((next: Drawing[], gesture?: string | null) => {
-    drawingStore.set(pane.symbol, next, gesture ?? null);
-  }, [pane.symbol]);
+    // Review M2: on a stock pane, a drawing placed or moved here records the series it was placed on.
+    const stamped = adjustment ? stampDrawingSeries(drawingStore.get(pane.symbol), next, adjustment) : next;
+    drawingStore.set(pane.symbol, stamped, gesture ?? null);
+  }, [pane.symbol, adjustment]);
+  /** Review M2: drawings on this stock pane that were placed on another series. */
+  const drawingMismatch = useMemo(
+    () => (adjustment ? drawingSeriesMismatch(drawings, adjustment) : null), [drawings, adjustment]);
 
   const maOverlays = useMemo(
     () => buildMaOverlays(visibleCandles, pane.maLines), [visibleCandles, pane.maLines]);
@@ -1412,6 +1419,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 interval={pane.interval}
                 equityAdjustment={paneEquityAdjustment(pane)}
                 onEquityAdjustment={props.onEquityAdjustment}
+                drawingSeriesMismatch={drawingMismatch}
                 lastClose={showReadout && last ? last.close : null}
                 stale={history.stale}
                 ohlcVisible={pane.chartSettings?.showStatusLine !== false && pane.chartSettings?.statusOhlc !== false}

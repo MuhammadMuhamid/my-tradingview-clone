@@ -88,8 +88,10 @@ test("history from another dataset is not a price for this one", () => {
 test("the page gates its history fallback on the dataset it is actually holding", () => {
   const source = fs.readFileSync(
     path.join(__dirname, "..", "app", "chart", "page.tsx"), "utf8");
-  assert.match(source, /datasetKey\(activeHistory\.dataset\) === datasetKey\(\{ symbol, interval \}\)/,
+  // OWNER17 CH-01 review L5: a stock's series is part of what is held, so the key carries it too.
+  assert.match(source, /const holdingRequested = seriesKey\(activeHistory\.dataset\)\s*=== seriesKey\(\{ symbol, interval, \.\.\.\(activeAdjustment \? \{ adjustment: activeAdjustment \} : \{\}\) \}\)/,
     "the page must compare what it holds against what it asked for");
+  assert.match(source, /return `\$\{datasetKey\(dataset\)\}\|\$\{dataset\.adjustment \?\? ""\}`/);
   assert.match(source, /historyClose: holdingRequested \? candles\[candles\.length - 1\]\?\.close \?\? null : null/,
     "and pass nothing rather than the previous instrument's close");
   assert.match(source, /historyStale: holdingRequested && activeHistory\.stale/);
