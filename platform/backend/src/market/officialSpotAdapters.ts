@@ -7,7 +7,7 @@ import type {
   MarketDataProviderAdapter, ProviderAccess, ProviderDocumentationSource, StreamContract,
   TickerObservation,
 } from "./provider";
-import { ProviderHttpError, locationRefusal, withProviderRetry } from "./retry";
+import { ProviderHttpError, ProviderNetworkError, isTransientNetworkError, locationRefusal, withProviderRetry } from "./retry";
 
 export interface NormalizedSpotListing {
   symbol: string;
@@ -395,7 +395,13 @@ async function json(url: string, init: RequestInit = {}, signal?: AbortSignal): 
         Number.isFinite(retryAfter) ? retryAfter * 1000 : null);
     }
     return await response.json() as Json;
-  }, retry);
+  }, retry).catch((error: unknown) => {
+    if (!isTransientNetworkError(error)) throw error;
+    let host = "The provider";
+    try { host = new URL(url).hostname; } catch { /* keep the generic name */ }
+    throw new ProviderNetworkError(`${host} did not answer after ${retry.maxAttempts} attempts `
+      + `(${(error as Error).name === "TimeoutError" ? "each timed out" : "the connection failed"}).`, retry.maxAttempts, { cause: error });
+  });
 }
 
 const number = (value: unknown): number => Number(value);
