@@ -80,19 +80,23 @@ test("provider links and the unverified-account reclaim", async (t) => {
   let tokenExchanges = 0;
   /** X-18: what Google was asked to bind the ID token to, echoed back as Google does. */
   let googleNonce: string | null = null;
+  // X-18: Google's ID token is signature-checked against its JWKS, so the fake
+  // Google signs with a generated key and publishes that key's public half.
+  const { googleTokenSigner } = await import("./support/googleTokens");
+  const googleSigner = googleTokenSigner("fake-google-kid");
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL) => {
     const u = String(url);
+    if (u === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({ keys: [googleSigner.jwk()] });
     if (u.includes("github.com/login/oauth/access_token")) { tokenExchanges += 1; return Response.json({ access_token: "t" }); }
     if (u.endsWith("api.github.com/user")) return Response.json({ id: github.id, login: "octo", avatar_url: github.avatar });
     if (u.endsWith("api.github.com/user/emails")) return Response.json([{ email: github.email, primary: true, verified: true }]);
     if (u.includes("oauth2.googleapis.com/token")) {
       tokenExchanges += 1;
       const claims = { iss: "https://accounts.google.com", aud: "google-id", exp: Math.floor(Date.now() / 1000) + 600,
-        sub: google.sub, email: google.email, email_verified: true, name: "Owner", picture: google.picture,
+        iat: Math.floor(Date.now() / 1000), sub: google.sub, email: google.email, email_verified: true, name: "Owner", picture: google.picture,
         ...(googleNonce ? { nonce: googleNonce } : {}) };
-      const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-      return Response.json({ id_token: `${b64({ alg: "none" })}.${b64(claims)}.sig` });
+      return Response.json({ id_token: googleSigner.sign(claims) });
     }
     throw new Error(`unexpected fetch ${u}`);
   }) as typeof fetch;
@@ -459,6 +463,68 @@ test("provider links and the unverified-account reclaim", async (t) => {
     twoFactorLimiter.reset(f.id);
     const done = await call(pending(byEmail), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
     assert.equal(done.statusCode, 200, done.body);
+  });
+
+  // ── 8b. X-06(b): a password-less account proves itself to its provider ─────
+
+  await t.test("X-06(b): a provider-only account sets up 2FA only after a recent sign-in with its own provider", async () => {
+    const { sealProviderReauth } = await import("../src/security/twoFactor");
+    const reauthOf = (res: { headers: Record<string, unknown> }) => {
+      const found = cookiesOf(res).map((c) => /^srtrend_reauth=([^;]+)/.exec(c)?.[1]).find(Boolean);
+      return found ? `srtrend_reauth=${found}` : null;
+    };
+    const setup = (cookie: string, password = "anything at all") =>
+      call(cookie, "POST", "/api/auth/2fa/setup", { password });
+
+    google = { sub: "google-sub-x06b", email: "x06b@example.com" };
+    const signedIn = await oauth("google", null);
+    const cookie = session(signedIn)!;
+    const id = claims(cookie)!.id;
+    assert.equal((await row(id)).password_hash, null, "a Google-only account");
+    const marker = reauthOf(signedIn);
+    assert.ok(marker, "a provider sign-in records the re-authentication");
+    twoFactorLimiter.reset(id);
+
+    // The session alone, with any password, no longer turns two-factor on.
+    const bare = await setup(cookie);
+    assert.equal(bare.statusCode, 403, bare.body);
+    assert.equal((bare.json() as { code: string }).code, "provider_reauth_required");
+    assert.deepEqual((bare.json() as { providers: unknown }).providers, { google: true, github: false });
+    assert.equal((await row(id)).totp_secret_enc, null, "nothing was started");
+
+    // Forged, stale, or another account's marker: refused.
+    const seal = (m: { userId: string; version: number; at: number }) =>
+      `srtrend_reauth=${sealProviderReauth({ ...m, method: "google" }, config.sessionSecret)}`;
+    const version = claims(cookie)!.version;
+    for (const [bad, why] of [
+      [seal({ userId: id, version, at: Date.now() - 11 * 60_000 }), "older than ten minutes"],
+      [seal({ userId: "22222222-2222-4222-8222-222222222222", version, at: Date.now() }), "another account"],
+      [seal({ userId: id, version: version + 1, at: Date.now() }), "another session version"],
+      [`srtrend_reauth=${sealProviderReauth({ userId: id, version, at: Date.now(), method: "google" }, "x".repeat(40))}`, "forged"],
+    ] as const) {
+      assert.equal((await setup(`${cookie}; ${bad}`)).statusCode, 403, why);
+    }
+
+    // A GitHub link the session makes itself is not a re-authentication.
+    github = { id: 806, email: "x06b-gh@example.com" };
+    const linked = await oauth("github", cookie, "link");
+    assert.doesNotMatch(String(linked.headers.location), /error=/);
+    assert.equal(reauthOf(linked), null, "a newly linked provider proves nothing about the account");
+
+    // The recent sign-in works; so does re-confirming the already-linked Google from the profile.
+    const ok = await setup(`${cookie}; ${marker}`);
+    assert.equal(ok.statusCode, 200, ok.body);
+    const relinked = await oauth("google", cookie, "link");
+    assert.doesNotMatch(String(relinked.headers.location), /error=/);
+    const again = reauthOf(relinked);
+    assert.ok(again, "confirming the linked Google records a re-authentication");
+    assert.equal((await setup(`${cookie}; ${again}`)).statusCode, 200);
+
+    // Accounts with a password are unchanged: the password is what they confirm with.
+    const p = await verifiedUser("x06b-password@example.com");
+    twoFactorLimiter.reset(p.id);
+    assert.equal((await setup(p.cookie, "wrong")).statusCode, 400);
+    assert.equal((await setup(p.cookie, "correct horse battery")).statusCode, 200);
   });
 
   // ── 9. Atomic reclaim ──────────────────────────────────────────────────────

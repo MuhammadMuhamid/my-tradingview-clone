@@ -11,8 +11,8 @@ import { stepUpLimiter, twoFactorLimiter, verificationEmailLimiter } from "../..
 import { forgetUser, userIdOf } from "../../security/requestUser";
 import { readCookie, sessionCookie, signUserSession } from "../../security/session";
 import {
-  PENDING_COOKIE, clearPendingCookie, generateRecoveryCodes, generateTotpSecret, matchTotpStep,
-  openPendingSignIn, totpUrl,
+  PENDING_COOKIE, PROVIDER_REAUTH_COOKIE, clearPendingCookie, generateRecoveryCodes, generateTotpSecret,
+  matchTotpStep, openPendingSignIn, openProviderReauth, totpUrl,
 } from "../../security/twoFactor";
 import * as accountSecurity from "../../repositories/accountSecurity";
 import * as users from "../../repositories/users";
@@ -198,6 +198,16 @@ export async function accountSecurityRoutes(app: FastifyInstance): Promise<void>
     // Otherwise someone squatting an address could lock its real owner out.
     if (account.role !== "admin" && !account.emailVerified) {
       return reply.code(403).send({ error: "Verify your email address first." });
+    }
+    // X-06(b): no password to ask for, so a recent sign-in with the account's
+    // own Google or GitHub stands in for it (see `openProviderReauth`).
+    if (!users.usesServerPassword(account) && !account.hasPassword && !openProviderReauth(
+      readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account)) {
+      return reply.code(403).send({
+        code: "provider_reauth_required",
+        error: "Confirm it's you first: sign in again with Google or GitHub, then set up two-factor within 10 minutes.",
+        providers: { google: account.googleLinked, github: account.githubLinked },
+      });
     }
     const guesses = twoFactorLimiter.hit(account.id);
     if (!guesses.allowed) return tooManyGuesses(reply, guesses.retryAfterSec);

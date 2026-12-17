@@ -194,6 +194,19 @@ test("setting up 2FA: password, QR and key, code, then recovery codes shown once
   assert.equal(text().includes("AAAAA-BBBBB"), false);
 });
 
+test("X-06(b): a password-less account is sent to confirm with its own provider before 2FA setup", async () => {
+  me({ ...USER, hasPassword: false, googleLinked: true });
+  server.routes.set("POST /api/auth/2fa/setup", failing(403, "Confirm it's you first: sign in again with Google or GitHub, then set up two-factor within 10 minutes."));
+  await openSecurity();
+  assert.equal(screen.queryByLabelText("Password"), null, "no password to ask for");
+  const google = screen.getByRole("link", { name: "Google" });
+  assert.equal(google.getAttribute("href"), "/api/auth/google/start?mode=link&next=/profile");
+  assert.equal(screen.queryByRole("link", { name: "GitHub" }), null, "only the providers this account has");
+  click("Set up two-factor sign-in");
+  await settle(4);
+  assert.ok(text().includes("Confirm it's you first"), "the server's refusal is shown");
+});
+
 test("with 2FA on, turning it off asks for both factors", async () => {
   me({ ...USER, twoFactorEnabled: true });
   let sent: unknown = null;

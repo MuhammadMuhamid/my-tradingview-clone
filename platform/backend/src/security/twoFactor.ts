@@ -129,3 +129,56 @@ export function clearPendingCookie(secure: boolean): string {
   if (secure) attrs.push("Secure");
   return attrs.join("; ");
 }
+
+/*
+ * X-06(b) (AUTHX-01): proof of a RECENT provider sign-in, for accounts that
+ * have no password.
+ *
+ * Turning two-factor on asks for the password, so that a stolen session alone
+ * cannot enrol the thief's authenticator. An account that signs in only with
+ * Google or GitHub has no password, so that check passed with anything. Such
+ * an account now proves itself to its provider instead: a provider sign-in (or
+ * a "Link" round trip for the provider ALREADY linked to it) seals this marker
+ * for that account and session version, and two-factor setup accepts it for
+ * ten minutes. A provider newly linked by the session itself does not count.
+ */
+export const PROVIDER_REAUTH_COOKIE = "srtrend_reauth";
+export const PROVIDER_REAUTH_TTL_MS = 10 * 60 * 1000;
+
+export interface ProviderReauth {
+  userId: string;
+  version: number;
+  method: "google" | "github";
+  at: number;
+}
+
+export function sealProviderReauth(input: ProviderReauth, secret: string): string {
+  const body = Buffer.from(JSON.stringify(input), "utf8").toString("base64url");
+  const mac = createHmac("sha256", secret).update(`reauth.${body}`).digest("base64url");
+  return `${body}.${mac}`;
+}
+
+/** The marker, if it is sealed by this server, for this account and version, and recent. */
+export function openProviderReauth(
+  sealed: string | null, secret: string, account: { id: string; sessionVersion: number }, now = Date.now(),
+): ProviderReauth | null {
+  if (!sealed) return null;
+  const [body, mac] = sealed.split(".");
+  if (!body || !mac) return null;
+  if (!safeEqual(mac, createHmac("sha256", secret).update(`reauth.${body}`).digest("base64url"))) return null;
+  try {
+    const m = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as ProviderReauth;
+    if (m.userId !== account.id || m.version !== account.sessionVersion) return null;
+    if (!(typeof m.at === "number" && m.at <= now && now - m.at < PROVIDER_REAUTH_TTL_MS)) return null;
+    return m;
+  } catch {
+    return null;
+  }
+}
+
+export function providerReauthCookie(value: string, secure: boolean): string {
+  const attrs = [`${PROVIDER_REAUTH_COOKIE}=${value}`, `Path=${PENDING_PATH}`, "HttpOnly", "SameSite=Lax",
+    `Max-Age=${Math.floor(PROVIDER_REAUTH_TTL_MS / 1000)}`];
+  if (secure) attrs.push("Secure");
+  return attrs.join("; ");
+}

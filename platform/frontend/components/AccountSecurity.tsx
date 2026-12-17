@@ -312,6 +312,16 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
           package, and to Confirm it&apos;s you before important actions.
         </p>
         {passwordField}
+        {!needsPassword && (user.googleLinked || user.githubLinked) && (
+          // X-06(b): no password to confirm with, so the account's own provider does it.
+          <p className="mb-3 text-[13px] text-ink-muted" data-testid="tf-provider-reauth">
+            Your account has no password, so confirm it&apos;s you with{" "}
+            {user.googleLinked && <a className="underline" href="/api/auth/google/start?mode=link&next=/profile">Google</a>}
+            {user.googleLinked && user.githubLinked && " or "}
+            {user.githubLinked && <a className="underline" href="/api/auth/github/start?mode=link&next=/profile">GitHub</a>}
+            {" "}first, then set it up within 10 minutes.
+          </p>
+        )}
         <Button variant="primary" disabled={busy || (needsPassword && !password)} onClick={() => void start()}>
           {busy ? "Starting…" : "Set up two-factor sign-in"}
         </Button>

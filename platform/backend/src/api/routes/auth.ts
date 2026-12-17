@@ -52,7 +52,8 @@ import {
   GithubSignInError, exchangeGithubCode, githubAuthorizeUrl, type GithubIdentity,
 } from "../../security/github";
 import {
-  clearPendingCookie, pendingCookie, sealPendingSignIn, type SignInMethod,
+  clearPendingCookie, pendingCookie, providerReauthCookie, sealPendingSignIn, sealProviderReauth,
+  type SignInMethod,
 } from "../../security/twoFactor";
 import * as accountSecurity from "../../repositories/accountSecurity";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
@@ -630,6 +631,14 @@ async function finishProviderSignIn(
     }
     const current = await holder();
     if (current && current.id !== state.linkUserId) return fail(`${kind}_in_use`);
+    // X-06(b): the provider ALREADY linked to this account just vouched for it,
+    // which is what a password-less account turns two-factor on with. A
+    // provider linked only now, by this session, proves nothing about it.
+    const reauth = current
+      ? [providerReauthCookie(sealProviderReauth(
+        { userId: state.linkUserId, version: state.linkVersion, method: kind, at: Date.now() },
+        config.sessionSecret), config.cookieSecure)]
+      : [];
     if (!current) {
       let linked;
       try {
@@ -646,7 +655,7 @@ async function finishProviderSignIn(
     }
     // Not a sign-in: the session that asked carries on (the gate has already
     // renewed it on this reply), and no new one is issued.
-    reply.header("set-cookie", clearOauthCookie(config.cookieSecure, cookiePath));
+    reply.header("set-cookie", [clearOauthCookie(config.cookieSecure, cookiePath), ...reauth]);
     return reply.redirect(state.next);
   }
 
@@ -701,6 +710,9 @@ async function finishProviderSignIn(
     clearOauthCookie(config.cookieSecure, cookiePath),
     clearPendingCookie(config.cookieSecure),
     sessionCookie(signUserSession(fresh.id, fresh.sessionVersion, config.sessionSecret), config.cookieSecure),
+    providerReauthCookie(sealProviderReauth(
+      { userId: fresh.id, version: fresh.sessionVersion, method: kind, at: Date.now() }, config.sessionSecret,
+    ), config.cookieSecure),
   ]);
   return reply.redirect(fresh.onboardedAt ? state.next : `/onboarding?next=${encodeURIComponent(state.next)}`);
 }
