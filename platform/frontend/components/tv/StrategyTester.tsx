@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
-import { type Resolution } from "@/lib/resolution";
+import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { EquityCurve } from "@/components/EquityCurve";
 import { TradeList } from "@/components/TradeList";
@@ -10,7 +10,7 @@ import { Separator, StatusBadge } from "@/components/ui";
 import { api, researchApi } from "@/lib/api";
 import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
-import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
+import { fmtNum, fmtPct, fmtPrice, fmtUtcStamp, signClass } from "@/lib/format";
 import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
@@ -256,6 +256,20 @@ export function StrategyTester({
    * current layout queued a new identical run (OWNER17:BT-03 review M2).
    * Anything different queues as before; the Run button always queues.
    */
+  /*
+   * A finished run is reused only while no bar of its interval has closed
+   * since it was computed, so a reload hours later on a 1h chart is not
+   * answered with a result missing those bars. The epoch-UTC grid is the bar
+   * grid of a 24/7 crypto market; a stock's or FX pair's sessions are not on
+   * it, so their finished runs are not reused (queue when unsure).
+   */
+  const noBarClosedSince = (finishedAt: string | null | undefined, interval: Interval) => {
+    const at = finishedAt ? Date.parse(finishedAt) : NaN;
+    if (!Number.isFinite(at)) return false;
+    if (legacyTicker === null && canonicalDisplayParts(symbol)?.type !== "spot") return false;
+    return at >= bucketOpenTime(Date.now(), resolutionMs(interval));
+  };
+
   const autoRun = async (startDate: string, endDate: string) => {
     if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
     const token = ++attachSeq.current;
@@ -265,6 +279,9 @@ export function StrategyTester({
       const candidate = newestFor(await api.listBacktests(backtestSymbol), strategy.id);
       if (candidate && (candidate.status === "queued" || candidate.status === "running" || candidate.status === "done")
         && candidate.configId == null && candidate.holdoutFraction == null
+        // Not a result the server would now refuse, or one from an older engine.
+        && candidate.engineCurrency?.current !== false && !candidate.refusedSettings
+        && (candidate.status !== "done" || noBarClosedSince(candidate.finishedAt, backtestTimeframe))
         && Date.parse(candidate.startTime) === Date.parse(wanted.startTime)
         && Date.parse(candidate.endTime) === Date.parse(wanted.endTime)
         && candidate.initialCapital === wanted.initialCapital
@@ -362,6 +379,16 @@ export function StrategyTester({
             Run {run.id.slice(0, 8)}
           </Link>
         )}
+        {run?.finishedAt && (() => {
+          // When this result was computed: a run reattached later may predate bars on the chart.
+          const stamp = fmtUtcStamp(run.finishedAt);
+          const today = stamp.startsWith(new Date().toISOString().slice(0, 10));
+          return (
+            <span className="text-xs tabular text-ink-faint" title={`Result computed ${stamp}`}>
+              computed {today ? stamp.slice(11) : stamp}
+            </span>
+          );
+        })()}
         {err && <span className="text-xs text-down" title={err.detail || undefined}>{err.headline}</span>}
         <div className="ml-auto flex gap-1" role="tablist" aria-label="Strategy tester results">
           {(["overview", "trades"] as const).map((t) => (

@@ -333,7 +333,7 @@ test("a page load with an identical layout reuses its run; a changed setting que
   first.unmount();
 
   // Reload: the page applies the same layout again, with a new nonce.
-  rows[0] = { ...rows[0]!, status: "done", metrics: metrics as never };
+  rows[0] = { ...rows[0]!, status: "done", metrics: metrics as never, finishedAt: new Date().toISOString() };
   const again = render(at(9002));
   await settle();
   assert.equal(posts(), 1, "an identical reload queued a duplicate run");
@@ -359,4 +359,59 @@ test("the Run button always queues, even when an identical run exists", async ()
   fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
   await settle();
   assert.equal(posts(), 2);
+});
+
+/** Queue a layout's run, let `change` move the stored row, then reload: how many runs were queued in all. */
+async function reloadAfter(change: (r: Backtest) => Backtest, nonce: number): Promise<number> {
+  const rows: Backtest[] = [];
+  storingServer(rows);
+  const at = (n: number) => (
+    <StrategyTester symbol={SOL} timeframe={"1h" as never} strategies={[strategy]} strategy={strategy}
+      onStrategyChange={() => {}} onOpenSettings={() => {}} properties={DEFAULT_PROPERTIES} params={{ rr: 2 }}
+      requestedRange={{ start: "2025-11-01", end: "2026-12-17", nonce: n, run: true }}
+      onTrades={() => {}} onOpenTrade={() => {}} />
+  );
+  const first = render(at(nonce));
+  await settle();
+  assert.equal(posts(), 1, "the layout's first load queues its run");
+  first.unmount();
+  rows[0] = change({ ...rows[0]!, status: "done", metrics: metrics as never });
+  render(at(nonce + 1));
+  await settle();
+  return posts();
+}
+const hourOpen = () => Math.floor(Date.now() / 3_600_000) * 3_600_000;
+
+test("a finished run is reused only while no bar of its interval has closed since it was computed", async () => {
+  assert.equal(await reloadAfter((r) => ({ ...r, finishedAt: new Date().toISOString() }), 9100), 1,
+    "same bar: the run is reused");
+  resetBrowser();
+  assert.equal(await reloadAfter((r) => ({ ...r, finishedAt: new Date(hourOpen() - 1).toISOString() }), 9200), 2,
+    "a 1h bar closed since the run finished: a fresh run is queued");
+  resetBrowser();
+  assert.equal(await reloadAfter((r) => ({ ...r, finishedAt: null }), 9300), 2, "no finish time: queue");
+});
+
+test("a run from an older engine, or one the server would now refuse, is never reused", async () => {
+  const now = new Date().toISOString();
+  assert.equal(await reloadAfter((r) => ({ ...r, finishedAt: now,
+    engineCurrency: { activeFingerprint: "e2", current: false, missing: ["fix-1"], extra: [] } }), 9400), 2);
+  resetBrowser();
+  assert.equal(await reloadAfter((r) => ({ ...r, finishedAt: now,
+    refusedSettings: "This window is longer than an ordinary account may run." }), 9500), 2);
+});
+
+test("an attached run says when its result was computed", async () => {
+  const now = new Date();
+  history([row({ id: "today-run", finishedAt: now.toISOString() })]);
+  const view = render(ui(SOL, spies()));
+  await settle();
+  assert.equal(screen.getByText(`computed ${now.toISOString().slice(11, 16)} UTC`) !== null, true);
+  view.unmount();
+
+  resetBrowser();
+  history([row({ id: "older-run", finishedAt: "2026-11-30T08:15:00.000Z" })]);
+  render(ui(SOL, spies()));
+  await settle();
+  assert.equal(screen.getByText("computed 2026-11-30 08:15 UTC") !== null, true);
 });
