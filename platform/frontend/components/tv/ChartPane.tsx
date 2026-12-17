@@ -114,6 +114,9 @@ import {
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
+import {
+  drawingSeriesMismatch, paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment,
+} from "@/lib/equityAdjustment";
 
 export interface ChartPaneProps {
   pane: PaneState;
@@ -204,6 +207,8 @@ export interface ChartPaneProps {
   onDrawingSettings?: (id: string) => void;
   /** This pane's comparison changed. Never synced to other panes. */
   onCompareChange?: (paneId: string, next: PaneCompare | null) => void;
+  /** OWNER17 CH-01: the legend's series control on a stock/ETF pane. */
+  onEquityAdjustment?: (paneId: string, next: EquityAdjustment) => void;
   /** Which pane the workspace is asking to show its comparison dialog. */
   comparePaneId?: string | null;
   onComparePaneId?: (paneId: string | null) => void;
@@ -366,8 +371,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
     ? Math.min(10_000, Math.ceil((Date.now() - occurrence.at) / resolutionMs(pane.interval))
       + (occurrence.kind === "candles" ? 2_000 : 600))
     : 0, [occurrence, pane.interval]);
+  /*
+   * OWNER17 CH-01: a stock/ETF pane's series (raw or adjusted), carried by
+   * every read of its bars; undefined on any other market, so their requests
+   * and cache keys are what they were.
+   */
+  const adjustment = requestAdjustment(pane.symbol, paneEquityAdjustment(pane));
   const history = useCandleHistory({
     symbol: pane.symbol, interval: pane.interval, bars: Math.max(pane.bars, barsForOccurrence),
+    ...(adjustment ? { adjustment } : {}),
   });
   // CH-03b / F2: open or closed for every interval, not only the relay's.
   const marketSession = useMarketSession(pane.symbol);
@@ -414,7 +426,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * So a held window of a different instrument is not drawn at all; the pane
    * says what it is loading instead, and every derived layer is empty with it.
    */
-  const heldForeign = history.dataset.symbol.toUpperCase() !== pane.symbol.toUpperCase();
+  /*
+   * CH-01: a held window of the other adjustment is another series too. Raw
+   * bars under a "Split-adjusted" legend (or the reverse) would be the same
+   * mislabel B-03 removed for symbols, so it is not drawn either.
+   */
+  const heldForeign = history.dataset.symbol.toUpperCase() !== pane.symbol.toUpperCase()
+    || history.dataset.adjustment !== adjustment;
   const visibleCandles = useMemo(
     () => (heldForeign ? NO_CANDLES : replayCandles(history.candles, replay)),
     [heldForeign, history.candles, replay]);
@@ -466,6 +484,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const nativeStudies = useNativeStudies({
     candles: visibleCandles,
     interval: heldForeign ? pane.interval : history.dataset.interval,
+    adjustment,
     scope: pane.id,
     viewport: studyViewport,
     visibleRange: visibleRange ?? undefined,
@@ -475,6 +494,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
   // ── this pane's own applied studies ──
   const indicators = useIndicators({
     symbol: pane.symbol, timeframe: pane.interval,
+    ...(adjustment ? { adjustment } : {}),
     startTime: props.startTime, endTime: props.endTime,
     replay: replay !== null,
     scope: pane.id,
@@ -515,8 +535,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const [drawings, setDrawings] = useState<Drawing[]>(() => drawingStore.get(pane.symbol));
   useEffect(() => drawingStore.subscribe(pane.symbol, setDrawings), [pane.symbol]);
   const updateDrawings = useCallback((next: Drawing[], gesture?: string | null) => {
-    drawingStore.set(pane.symbol, next, gesture ?? null);
-  }, [pane.symbol]);
+    // Review M2: on a stock pane, a drawing placed or moved here records the series it was placed on.
+    const stamped = adjustment ? stampDrawingSeries(drawingStore.get(pane.symbol), next, adjustment) : next;
+    drawingStore.set(pane.symbol, stamped, gesture ?? null);
+  }, [pane.symbol, adjustment]);
+  /** Review M2: drawings on this stock pane that were placed on another series. */
+  const drawingMismatch = useMemo(
+    () => (adjustment ? drawingSeriesMismatch(drawings, adjustment) : null), [drawings, adjustment]);
 
   const maOverlays = useMemo(
     () => buildMaOverlays(visibleCandles, pane.maLines), [visibleCandles, pane.maLines]);
@@ -564,7 +589,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const [compareSettingsOpen, setCompareSettingsOpen] = useState(false);
   const compareSeries = useCompareSeries(
     visibleCandles, compare?.symbol ?? "", pane.interval, pane.bars,
-    { enabled: compare !== null });
+    { enabled: compare !== null, adjustment: paneEquityAdjustment(pane) });
   /*
    * The comparison this pane OPENED with is not an arrival (B-08).
    *
@@ -642,6 +667,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
     enabled: fixedProfileRange !== null,
     symbol: pane.symbol,
     chartInterval: pane.interval,
+    adjustment,
     fromMs: fixedProfileRange?.fromMs ?? null,
     toMs: fixedProfileRange?.toMs ?? null,
   });
@@ -1391,6 +1417,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 paneId={paneId}
                 symbol={pane.symbol}
                 interval={pane.interval}
+                equityAdjustment={paneEquityAdjustment(pane)}
+                onEquityAdjustment={props.onEquityAdjustment}
+                drawingSeriesMismatch={drawingMismatch}
                 lastClose={showReadout && last ? last.close : null}
                 stale={history.stale}
                 ohlcVisible={pane.chartSettings?.showStatusLine !== false && pane.chartSettings?.statusOhlc !== false}

@@ -367,6 +367,32 @@ the reader, put the cause in the tooltip. See `shortReason` in
 Degraded ≠ broken. A feed that has fallen back to polling is the chart still
 working: amber chip over the plot. A chart you cannot trust costs a row.
 
+### 5a. A stock chart names its price series (OWNER17 CH-01)
+
+A stock/ETF pane draws one of the provider's series: **Raw** (traded prices;
+what orders and alerts use) or **Split-adjusted**, **Dividend-adjusted**,
+**Split + dividend adjusted** (the provider's reported corporate actions
+replayed onto raw bars, anchored at today). The status line says which, as
+ONE inline `Dropdown` between `REG` and the feed — `NASDAQ · REG ·
+Split-adjusted ▾ · IEX` — and a small pane keeps that name when it drops the
+venue. It is the pane's setting (`PaneState.equityAdjustment`), saved with the
+layout and never synced. A fresh workspace starts split-adjusted, the series
+every stock strategy test reads; a pane added to a layout copies the pane it
+is cloned from, and a pane saved before the control existed stays raw, as it
+was drawn. Crypto and FX legends have no such control. A strategy result on a
+stock names the series it read and, when the chart draws another, says so in
+words rather than differing silently.
+
+Drawings belong to the instrument, the series to the pane. A drawing records
+the series it was placed or last moved on (`Drawing.priceSeries`; absent =
+raw). Anchors are NOT rescaled between series, so when the pane draws another
+series than its drawings were placed on, the legend says so beside the
+control — `3 drawings were placed on raw prices` — with a one-click `Show Raw`.
+
+Dividend-adjusted series are refused, in words, for a read whose window ends
+before a later dividend (its factor needs the close before that ex-date);
+split-adjusted is served for every window.
+
 ---
 
 
@@ -989,6 +1015,7 @@ from being lost — §9 has the test:
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |
 | Classic Bot appearance is opt-in, `/bot`-only and dark-only, and never moves the dark/light token blocks | `tests/botControlUi.test.ts`, `tests/dom/botControls.test.tsx` |
+| a stock legend names its series in one control (shared `Dropdown`, neutral selected row); crypto/FX have none; the choice is per pane, saved, and reaches every read of the pane's bars; results name the series they read | `tests/dom/equitySeriesControl.test.tsx`, `tests/equityAdjustment.test.ts`, `backend/tests/equityAdjustmentSeries.test.ts` |
 | a backtest result counts one population (entries) per row and names it; the last window is "Validation", never "frozen"; a failed run leads with the reader's sentence and keeps the engine's words behind a disclosure; a run can be reproduced from its page | `tests/dom/researchResult.test.tsx`, `tests/backtestFigures.test.ts` |
 | a backtest compares and names its engine CORRECTION SET, not just "v2-corrected"; a run from an older correction set is never called "Reproducible" and says what it lacks; a run whose stored settings the server now refuses leads with that sentence, hides its figures behind a disclosure and offers no Re-run or Stress; an unfinished run is "Not finished yet" | `tests/dom/researchResult.test.tsx`, `tests/backtestFigures.test.ts`, `backend/tests/backtestReadTruth.test.ts` |
 

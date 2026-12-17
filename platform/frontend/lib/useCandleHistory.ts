@@ -56,8 +56,8 @@ import type { RelayStatus } from "./marketStream";
 export async function loadCandleWindow(
   request: HistoryRequest, signal: AbortSignal
 ): Promise<Candle[]> {
-  const { symbol, interval, bars } = request;
-  let data = await api.candles(symbol, interval, bars, signal);
+  const { symbol, interval, bars, adjustment } = request;
+  let data = await api.candles(symbol, interval, bars, signal, adjustment);
 
   let backfilled = false;
   if (!isCanonicalInstrumentId(symbol) && data.length < Math.min(bars, 500) * 0.98) {
@@ -72,11 +72,11 @@ export async function loadCandleWindow(
     );
     const haveFrom = data.length > 0 ? data[0]!.openTime : Date.now();
     const missing = await api.candlesRange(
-      symbol, interval, Date.now() - lookbackMs, haveFrom - 1, bars, signal
+      symbol, interval, Date.now() - lookbackMs, haveFrom - 1, bars, signal, "chart", adjustment
     );
     data = missing.length > 0
       ? [...missing, ...data]
-      : await api.candles(symbol, interval, bars, signal);
+      : await api.candles(symbol, interval, bars, signal, adjustment);
   }
 
   /*
@@ -102,7 +102,7 @@ export async function loadCandleWindow(
 export async function repairStaleTail(
   request: HistoryRequest, data: Candle[], signal: AbortSignal
 ): Promise<Candle[]> {
-  const { symbol, interval, bars } = request;
+  const { symbol, interval, bars, adjustment } = request;
   // A stock/ETF night's (or an FX weekend's) empty UTC buckets are a market
   // closure, not a broken 24/7 stream. Server-side session completeness and the
   // relay's status remain the authority (DATA-06).
@@ -121,7 +121,7 @@ export async function repairStaleTail(
       );
     }
     const tail = await api.candlesRange(
-      symbol, interval, range.from, range.to, bars, signal
+      symbol, interval, range.from, range.to, bars, signal, "chart", adjustment
     );
     return spliceTail(data, tail, bars);
   } catch (cause) {
@@ -192,6 +192,18 @@ export interface CandleHistoryState {
   mergeLiveBars: (closed: Candle | null, current: Candle) => void;
   /** Force a reload of this window, bypassing the cache. */
   reload: () => void;
+}
+
+/** Milliseconds from `now` to the next UTC midnight (review L1: the adjustment anchor's boundary). */
+export function msUntilNextUtcDay(now: number): number {
+  const day = 86_400_000;
+  return day - (((now % day) + day) % day);
+}
+
+/** A window's identity, with the adjustment only when it has one (so other markets' keys are unchanged). */
+function windowOf(symbol: string, interval: Resolution, bars: number,
+  adjustment: HistoryRequest["adjustment"]): HistoryRequest {
+  return adjustment ? { symbol, interval, bars, adjustment } : { symbol, interval, bars };
 }
 
 export interface HeldWindow {
@@ -348,10 +360,12 @@ export function useCandleHistory(
   const enabled = options.enabled !== false;
   const live = enabled && options.live !== false;
   const { symbol, interval, bars } = request;
+  // OWNER17 CH-01: a stock/ETF's series; undefined on every other market (`requestAdjustment`).
+  const adjustment = request.adjustment;
   // Candles and their identity change together, in one state, so a render
   // can never see new candles under an old identity or the reverse.
   const [held, setHeld] = useState<HeldWindow>(
-    () => heldWindow(candleHistory.peek(request) ?? [], { symbol, interval, bars }));
+    () => heldWindow(candleHistory.peek(request) ?? [], windowOf(symbol, interval, bars, adjustment)));
   const [loading, setLoading] = useState(false);
   /*
    * REV-UX-01: the headline and the cause are SEPARATE, and always have been
@@ -387,7 +401,7 @@ export function useCandleHistory(
 
   const load = useCallback(async () => {
     if (!enabled) return;
-    const window_ = { symbol, interval, bars };
+    const window_ = windowOf(symbol, interval, bars, adjustment);
     const token = requestSeq.current.next();
     const cached = candleHistory.peek(window_);
     if (cached) {
@@ -418,7 +432,7 @@ export function useCandleHistory(
     }
     // `reloadNonce` is a deliberate trigger, not a value this body reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, interval, bars, enabled, reloadNonce]);
+  }, [symbol, interval, bars, adjustment, enabled, reloadNonce]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -441,14 +455,14 @@ export function useCandleHistory(
   }, []);
 
   const reload = useCallback(() => {
-    const window_ = { symbol, interval, bars };
+    const window_ = windowOf(symbol, interval, bars, adjustment);
     candleHistory.invalidate(window_);
     // A reload is the user (or a recovering feed) saying "try again now", so
     // the repair cooldown is released for this window rather than making the
     // refresh a no-op after one failed attempt.
     releaseTailRepair(historyKey(window_));
     setReloadNonce((n) => n + 1);
-  }, [symbol, interval, bars]);
+  }, [symbol, interval, bars, adjustment]);
 
   /*
    * A feed coming back to life is the moment a window that fell behind can be
@@ -468,6 +482,23 @@ export function useCandleHistory(
   staleRef.current = held.stale;
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
+  /*
+   * OWNER17 CH-01 review L1: an adjusted stock window is scaled to the day it
+   * was read (the server anchors it at that UTC date). A tab left open across
+   * a split's ex-date would otherwise keep yesterday's scale under today's
+   * post-split live bars. So the window is re-read just after each UTC
+   * midnight — the anchor's own boundary — once per day, never per tick.
+   */
+  useEffect(() => {
+    if (!enabled || !adjustment || adjustment === "raw" || typeof window === "undefined") return;
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => { reloadRef.current(); schedule(); }, msUntilNextUtcDay(Date.now()) + 5_000);
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [enabled, adjustment]);
+
   useEffect(() => {
     if (!live || typeof window === "undefined" || isCanonicalInstrumentId(symbol) ||
       isCalendarResolution(interval)) return;
@@ -506,7 +537,7 @@ export function useCandleHistory(
       const now = Date.now();
       try {
         const tail = await api.candlesRange(symbol, interval,
-          now - resolutionMs(interval) * 2, now, 3, controller.signal);
+          now - resolutionMs(interval) * 2, now, 3, controller.signal, "chart", adjustment);
         if (stopped || tail.length === 0) return;
         const current = tail[tail.length - 1]!;
         mergeLiveBars(tail.length > 1 ? tail[tail.length - 2]! : null, current);
@@ -566,7 +597,7 @@ export function useCandleHistory(
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 15_000);
     return () => { stopped = true; controller.abort(); release?.(); window.clearInterval(timer); };
-  }, [live, symbol, interval, canonicalStreamReady, mergeLiveBars]);
+  }, [live, symbol, interval, adjustment, canonicalStreamReady, mergeLiveBars]);
 
   /*
    * Calendar bars (`1W`, `1M`, `3M`, `12M`; owner decision 2026-12-17) have no
@@ -583,7 +614,7 @@ export function useCandleHistory(
       const now = Date.now();
       try {
         const tail = await api.candlesRange(symbol, interval,
-          now - resolutionMs(interval) * 2, now, 3, controller.signal);
+          now - resolutionMs(interval) * 2, now, 3, controller.signal, "chart", adjustment);
         if (controller.signal.aborted || tail.length === 0) return;
         mergeLiveBars(tail.length > 1 ? tail[tail.length - 2]! : null, tail[tail.length - 1]!);
       } catch (cause) {
@@ -597,7 +628,7 @@ export function useCandleHistory(
     };
     const timer = window.setInterval(() => { void refresh(); }, 15_000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [live, calendarChart, symbol, interval, canonicalStreamReady, mergeLiveBars]);
+  }, [live, calendarChart, symbol, interval, adjustment, canonicalStreamReady, mergeLiveBars]);
 
   return useMemo(
     () => ({

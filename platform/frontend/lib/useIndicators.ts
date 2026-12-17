@@ -23,12 +23,18 @@ import {
 } from "@/lib/indicators";
 import { notePaneLocalBase, pushPanePine, syncPanePine } from "@/lib/chartStateSync";
 import { isAbortError } from "@/lib/requestGuard";
+import type { EquityAdjustment } from "@/lib/equityAdjustment";
 
 export interface IndicatorContext {
   symbol: string;
   timeframe: Resolution;
   startTime: string;
   endTime: string;
+  /**
+   * OWNER17 CH-01: a stock/ETF chart's series, sent with every run so a Pine
+   * indicator is computed on the bars the chart draws. Absent elsewhere.
+   */
+  adjustment?: EquityAdjustment;
   replay?: boolean;
   /**
    * Which pane's study list this is. Studies are per pane, so the stored list
@@ -260,7 +266,7 @@ export function useIndicators(ctx: IndicatorContext) {
   useEffect(() => { listRef.current = list; }, [list]);
 
   // Chart context changed: re-run everything under a fresh token.
-  const ctxKey = `${ctx.symbol}|${ctx.timeframe}|${ctx.startTime}|${ctx.endTime}|${ctx.replay ? "replay" : "live"}`;
+  const ctxKey = `${ctx.symbol}|${ctx.timeframe}|${ctx.startTime}|${ctx.endTime}|${ctx.replay ? "replay" : "live"}|${ctx.adjustment ?? ""}`;
   /*
    * ── C8/C9: which context changes must blank the old output ───────────────
    *
@@ -287,7 +293,9 @@ export function useIndicators(ctx: IndicatorContext) {
    * `∅ ∅` a reader saw after an interval change.
    */
   const contextMoved = shownCtxRef.current.symbol !== ctx.symbol
-    || shownCtxRef.current.timeframe !== ctx.timeframe;
+    || shownCtxRef.current.timeframe !== ctx.timeframe
+    // CH-01: another series — the old output is on the other price scale.
+    || shownCtxRef.current.adjustment !== ctx.adjustment;
   useEffect(() => {
     const pending = listRef.current;
     const blank = (ctx.replay && !forwardStep) || leavingReplay || contextMoved;

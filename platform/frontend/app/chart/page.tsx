@@ -132,12 +132,13 @@ import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
 import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { useBookQuote } from "@/lib/useBookQuote";
 import { alertCapability } from "@/lib/workstation";
+import { paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
 import type { ChartSettings } from "@/lib/chartSettings";
 import {
   DEFAULT_COMPARE_LENGTH,
   activePane as focusedPane, applyPaneInterval, applyPaneSymbol, createWorkspace, hasStoredWorkspace, loadWorkspace,
   paneById, removePane, saveWorkspace, setActivePane, setPaneCompare, setPaneCount, setPaneMaVisibility,
-  setPanePriceScale, paneChartSettings, setPaneChartSettings, setPaneStudyLayout, setPaneViewport,
+  setPanePriceScale, setPaneEquityAdjustment, paneChartSettings, setPaneChartSettings, setPaneStudyLayout, setPaneViewport,
   setPreset, setWorkspaceBars, togglePaneMa, setMaLineStyle, togglePaneMaSet, removePaneMaSet, toggleMaximize, updatePane,
   type ChartWorkspace as Workspace, type PaneCompare, type PaneState, type PaneViewport,
 } from "@/lib/workspace";
@@ -257,6 +258,8 @@ export default function TvWorkspace() {
   const symbol = active.symbol;
   const interval = active.interval;
   const bars = active.bars;
+  /** OWNER17 CH-01: the focused stock/ETF pane's series (undefined on other markets). */
+  const activeAdjustment = requestAdjustment(symbol, paneEquityAdjustment(active));
   const paneCount = workspace.panes.length;
 
   /*
@@ -350,7 +353,8 @@ export default function TvWorkspace() {
    * replay picker, the replay quote and the moving-average readout, all of
    * which are questions about the chart the user is looking at.
    */
-  const activeHistory = useCandleHistory({ symbol, interval, bars },
+  // CH-01: the same series the pane draws, so this shares its cache entry and its prices.
+  const activeHistory = useCandleHistory({ symbol, interval, bars, ...(activeAdjustment ? { adjustment: activeAdjustment } : {}) },
     // IO-A2: loaded, not streamed, while a replay is running — the same rule
     // `useLivePrice` below has always followed. Replay outranks live absolutely.
     // UX-03: and nothing at all before the opening symbol is known.
@@ -383,8 +387,9 @@ export default function TvWorkspace() {
    * prefill a SOL alert with it. `ChartPane` holds itself to the same rule for
    * the same readout.
    */
-  const holdingRequested =
-    datasetKey(activeHistory.dataset) === datasetKey({ symbol, interval });
+  // Review L5: the series is part of what is held (a stock's raw and adjusted bars are two windows).
+  const holdingRequested = seriesKey(activeHistory.dataset)
+    === seriesKey({ symbol, interval, ...(activeAdjustment ? { adjustment: activeAdjustment } : {}) });
   const lastPrice = useMemo(() => resolveLastPrice({
     replayActive,
     replayClose: replayLast?.close ?? null,
@@ -437,7 +442,8 @@ export default function TvWorkspace() {
   useEffect(() => {
     if (reconciledFrom.current === candles) return;
     reconciledFrom.current = candles;
-    const dataset = datasetKey(activeHistory.dataset);
+    // Review L5: a switch of series is a new window, not a refresh of the same one.
+    const dataset = seriesKey(activeHistory.dataset);
     const sameWindow = reconciledDataset.current === dataset;
     reconciledDataset.current = dataset;
     setReplay((current) => (
@@ -1502,6 +1508,11 @@ export default function TvWorkspace() {
     setWorkspace((ws) => setPaneCompare(ws, paneId, next));
   }, []);
 
+  /** OWNER17 CH-01: the legend's series control — saved with the pane, like its price scale. */
+  const changePaneAdjustment = useCallback((paneId: string, next: EquityAdjustment) => {
+    setWorkspace((ws) => setPaneEquityAdjustment(ws, paneId, next));
+  }, []);
+
   const changePaneSymbol = useCallback((paneId: string, next: string) => {
     pauseReplayForNavigation();
     setWorkspace((ws) => applyPaneSymbol(ws, paneId, next, sync));
@@ -2031,8 +2042,10 @@ export default function TvWorkspace() {
       updateReplayDrawings(next, gesture);
       return;
     }
-    drawingStore.set(symbol, next, gesture);
-  }, [replayActive, updateReplayDrawings, symbol]);
+    // Recheck R1: a Settings-dialog coordinate edit is placed on this pane's series too.
+    const stamped = activeAdjustment ? stampDrawingSeries(drawingStore.get(symbol), next, activeAdjustment) : next;
+    drawingStore.set(symbol, stamped, gesture);
+  }, [replayActive, updateReplayDrawings, symbol, activeAdjustment]);
 
   /** D-03: one real model shared by the Objects and Data window tabs. */
   const objectStudies = [
@@ -2960,6 +2973,7 @@ export default function TvWorkspace() {
         drawingStyleFocusSignal={paneStyleFocus[pane.id] ?? 0}
         onDrawingSettings={(id) => { noteDrawingSelection(pane.id, id); setDrawingSettingsOpen(true); }}
         onCompareChange={changePaneCompare}
+        onEquityAdjustment={changePaneAdjustment}
         comparePaneId={comparePaneId}
         onComparePaneId={setComparePaneId}
         // The pane fetches its OWN fired events, scoped to its instrument and
@@ -3293,6 +3307,7 @@ export default function TvWorkspace() {
         <ChartBottomPanel
           toggleSignal={bottomToggle}
           symbol={symbol}
+          chartAdjustment={activeAdjustment}
           interval={interval}
           replayActive={replayActive}
           strategies={strategies}
@@ -3589,4 +3604,14 @@ export default function TvWorkspace() {
       />
     </div>
   );
+}
+
+/**
+ * OWNER17 CH-01 review L5: a window's identity for the page's own readers —
+ * `datasetKey` (symbol and resolution, which live bars are matched on) plus a
+ * stock pane's adjustment. Live bars stay on `datasetKey`: after the last
+ * split they are the same in every series.
+ */
+function seriesKey(dataset: { symbol: string; interval: string; adjustment?: string }): string {
+  return `${datasetKey(dataset)}|${dataset.adjustment ?? ""}`;
 }

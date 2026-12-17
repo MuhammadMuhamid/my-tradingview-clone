@@ -276,7 +276,8 @@ test("the drawing store is one authority that panes subscribe to", () => {
   const store = read("lib/drawingStore.ts");
   const pane = read("components/tv/ChartPane.tsx");
   assert.match(pane, /drawingStore\.subscribe\(pane\.symbol, setDrawings\)/);
-  assert.match(pane, /drawingStore\.set\(pane\.symbol, next, gesture \?\? null\)/,
+  // OWNER17 CH-01 review M2: a stock pane stamps the series first (`stamped` is `next` elsewhere).
+  assert.match(pane, /drawingStore\.set\(pane\.symbol, stamped, gesture \?\? null\)/,
     "the pane forwards the canvas's gesture id, so one drag is one undo step " +
     "rather than sixty");
   // Memory is updated synchronously for the canvas; the disk write is

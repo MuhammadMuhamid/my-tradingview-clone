@@ -9,6 +9,7 @@
  * An instance owns its `source` rather than only a script id, so a script
  * applied straight from the editor (never saved) behaves like any other.
  */
+import { EQUITY_ADJUSTMENT_LABEL, type EquityAdjustment } from "./equityAdjustment";
 import { api, type PineDrawings, type PineInputDef, type PineRunResult, type PineShapeMark } from "@/lib/api";
 import type { ChartMarker } from "@/components/CandleChart";
 import {
@@ -520,7 +521,7 @@ function withGlyphs(drawings: PineDrawings, shapes: readonly PineShapeMark[]): P
 /** Run one instance against the current chart context. */
 export async function runIndicator(
   ind: AppliedIndicator,
-  ctx: { symbol: string; timeframe: Resolution; startTime: string; endTime: string },
+  ctx: { symbol: string; timeframe: Resolution; startTime: string; endTime: string; adjustment?: EquityAdjustment },
   /**
    * W2D-01: a run the chart has moved on from is CANCELLED, not left to finish.
    *
@@ -556,6 +557,8 @@ export async function runIndicator(
       timeframe: ctx.timeframe,
       ...pineRunRange(ctx, ctx.timeframe),
       params: ind.params,
+      // OWNER17 CH-01: a stock/ETF chart's series, so the study reads the bars the chart draws.
+      ...(ctx.adjustment ? { adjustment: ctx.adjustment } : {}),
     }, signal);
     if (!r.ok) {
       const e = r.errors[0];
@@ -565,6 +568,20 @@ export async function runIndicator(
         inputs: r.meta?.inputs ?? ind.inputs,
         warnings: r.meta?.warnings ?? [],
         error: e ? `line ${e.line}: ${e.message}` : "compile failed",
+        overlays: [], decorations: [], barColors: [], markers: [], drawings: NO_DRAWINGS, trades: [],
+      };
+    }
+    /*
+     * OWNER17 CH-01 review L7: a stock study must be computed on the series
+     * the chart draws. The server reads the adjustment it was sent; if it ever
+     * answers with another, the numbers are on another price scale and are
+     * not drawn under this chart.
+     */
+    if (ctx.adjustment && r.series && r.series.adjustment !== ctx.adjustment) {
+      return {
+        ...ind, loading: false, inputs: r.meta?.inputs ?? ind.inputs, warnings: r.meta?.warnings ?? [],
+        error: `computed on ${EQUITY_ADJUSTMENT_LABEL[r.series.adjustment].toLowerCase()} prices, not the chart's `
+          + `${EQUITY_ADJUSTMENT_LABEL[ctx.adjustment].toLowerCase()} series`,
         overlays: [], decorations: [], barColors: [], markers: [], drawings: NO_DRAWINGS, trades: [],
       };
     }

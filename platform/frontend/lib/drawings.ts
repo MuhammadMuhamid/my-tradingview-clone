@@ -10,6 +10,7 @@
 
 import { recallJson, rememberJson } from "./browserStorage";
 import { tryStoredSymbol } from "./instrument";
+import type { EquityAdjustment } from "./equityAdjustment";
 import { isResolution, NATIVE_RESOLUTIONS, resolutionMs, type Resolution } from "./resolution";
 
 export type DrawingTool =
@@ -199,6 +200,14 @@ export interface Drawing {
   hidden?: boolean;
   /** Optional timeframe allow-list. Missing/empty means every timeframe. */
   visibleOn?: Resolution[];
+  /**
+   * OWNER17 CH-01 review M2: the stock price series this drawing was placed
+   * (or last moved) on. Absent means raw — every chart was raw before the
+   * series became a choice, and a drawing written by another client says
+   * nothing. Stored inside the drawing's own JSON, so no schema changes.
+   * Anchors are NOT rescaled between series; the pane says when they differ.
+   */
+  priceSeries?: EquityAdjustment;
 }
 
 export function drawingVisibleOnTimeframe(drawing: Drawing, interval: Resolution): boolean {

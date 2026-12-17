@@ -50,6 +50,7 @@ import {
 } from "./chartSettings";
 import { canonicalizeLegacySpotSymbol } from "./instrument";
 import { clampPaneHeight, type SavedPaneLayout } from "./indicatorPaneLayout";
+import { isEquityAdjustment, NEW_PANE_EQUITY_ADJUSTMENT, type EquityAdjustment } from "./equityAdjustment";
 
 /** Stable across layout changes, maximise, and reloads. */
 export type PaneId = string;
@@ -112,6 +113,14 @@ export interface PaneState {
    * interval — another dataset frames itself as usual.
    */
   viewport?: PaneViewport;
+  /**
+   * OWNER17 CH-01: which stock/ETF series this pane draws — raw or adjusted
+   * (`lib/equityAdjustment`). Ignored on every other market. A new pane is
+   * created split-adjusted; a pane stored before the field existed has none
+   * and stays raw, as it was drawn (`paneEquityAdjustment`). Per pane and
+   * never synced, like the price scale: it is how THIS chart is read.
+   */
+  equityAdjustment?: EquityAdjustment;
 }
 
 /**
@@ -216,6 +225,7 @@ export function createPane(id: PaneId, seed: PaneSeed): PaneState {
     chartType: seed.chartType ?? "candles",
     bars: seed.bars ?? DEFAULT_BARS,
     maLines: copyMaLines(seed.maLines ?? defaultMaLines()),
+    equityAdjustment: NEW_PANE_EQUITY_ADJUSTMENT,
   };
 }
 
@@ -532,6 +542,14 @@ export function panePriceScale(ws: ChartWorkspace, id: PaneId): PriceScaleState 
   return ws.panes.find((p) => p.id === id)?.priceScale ?? resetPriceScale();
 }
 
+/** OWNER17 CH-01: the stock/ETF series one pane draws. Never synced. */
+export function setPaneEquityAdjustment(
+  ws: ChartWorkspace, id: PaneId, equityAdjustment: EquityAdjustment
+): ChartWorkspace {
+  if (!ws.panes.some((p) => p.id === id)) return ws;
+  return { ...ws, panes: ws.panes.map((p) => (p.id === id ? { ...p, equityAdjustment } : p)) };
+}
+
 /** Record how one pane's study stack is arranged. Never synced. */
 export function setPaneStudyLayout(
   ws: ChartWorkspace, id: PaneId, studyLayout: SavedPaneLayout
@@ -719,6 +737,8 @@ function validPane(value: unknown): PaneState | null {
     ...(chartSettings && !isDefaultChartSettings(chartSettings) ? { chartSettings } : {}),
     ...(studyLayout ? { studyLayout } : {}),
     ...(viewport ? { viewport } : {}),
+    // CH-01: kept when readable; absent (a pane saved before it existed) stays absent, i.e. raw.
+    ...(isEquityAdjustment(raw.equityAdjustment) ? { equityAdjustment: raw.equityAdjustment } : {}),
   };
 }
 

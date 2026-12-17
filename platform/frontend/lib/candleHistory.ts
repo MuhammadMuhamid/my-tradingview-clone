@@ -29,12 +29,19 @@
 import { isAbortError } from "./requestGuard";
 import type { Candle } from "./types";
 import type { Resolution } from "./resolution";
+import type { EquityAdjustment } from "./equityAdjustment";
 
 export interface HistoryRequest {
   symbol: string;
   interval: Resolution;
   /** History depth. Part of the identity: 2K and 50K are different loads. */
   bars: number;
+  /**
+   * OWNER17 CH-01: a stock/ETF window's price adjustment. Part of the
+   * identity: raw and split-adjusted bars are different series. Absent on
+   * every other market (`requestAdjustment`), so their keys are unchanged.
+   */
+  adjustment?: EquityAdjustment;
 }
 
 export type HistoryLoader = (
@@ -42,7 +49,8 @@ export type HistoryLoader = (
 ) => Promise<Candle[]>;
 
 export function historyKey(request: HistoryRequest): string {
-  return `${request.symbol.toUpperCase()}|${request.interval}|${request.bars}`;
+  const base = `${request.symbol.toUpperCase()}|${request.interval}|${request.bars}`;
+  return request.adjustment ? `${base}|${request.adjustment}` : base;
 }
 
 interface CacheEntry {

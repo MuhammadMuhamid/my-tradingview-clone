@@ -32,6 +32,7 @@
  * exactly like one that has meaning. The UI says how many bars were missing
  * rather than hiding it.
  */
+import { requestAdjustment, type EquityAdjustment } from "./equityAdjustment";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   canonicalizeLegacySpotSymbol, displayTicker, storedSymbol, tryStoredSymbol,
@@ -83,7 +84,15 @@ const EMPTY: CompareSeries = {
  */
 export function useCompareSeries(
   base: readonly Candle[], symbol: string, interval: Resolution, bars: number,
-  options: { enabled?: boolean } = {}
+  options: {
+    enabled?: boolean;
+    /**
+     * OWNER17 CH-01: the BASE pane's stock/ETF series. A compared stock is read
+     * at the same adjustment, so a percent or ratio line is not one adjusted
+     * and one raw series across a split. Ignored for a compared non-equity.
+     */
+    adjustment?: EquityAdjustment;
+  } = {}
 ): CompareSeries {
   const enabled = options.enabled !== false && symbol.trim().length > 0;
   /*
@@ -97,7 +106,7 @@ export function useCompareSeries(
    * fabricated "375 bars missing", rather than an empty one.
    */
   const [raw, setRaw] = useState<
-    { symbol: string; interval: Resolution; bars: number; candles: Candle[] } | null
+    { symbol: string; interval: Resolution; bars: number; adjustment?: EquityAdjustment; candles: Candle[] } | null
   >(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +114,7 @@ export function useCompareSeries(
   const inFlight = useRef(new CancellableRequest());
 
   const ticker = useMemo(() => tryStoredSymbol(symbol) ?? "", [symbol]);
+  const adjustment = requestAdjustment(ticker, options.adjustment);
 
   const load = useCallback(async () => {
     if (!enabled || !ticker) { setRaw(null); setError(null); return; }
@@ -125,14 +135,14 @@ export function useCompareSeries(
        * A stale second series is worse, because a correlation computed against
        * a tail that stopped hours ago looks exactly like one that did not.
        */
-      const request = { symbol: ticker, interval, bars };
+      const request = { symbol: ticker, interval, bars, ...(adjustment ? { adjustment } : {}) };
       const loaded = await loadCandleWindow(request, signal);
       const candles = await repairStaleTail(request, loaded, signal);
       // A response is applied only if it is still the one being waited for —
       // otherwise switching the compared symbol twice quickly leaves the first
       // answer on screen under the second symbol's name.
       if (!seq.current.isCurrent(token)) return;
-      setRaw({ symbol: ticker, interval, bars, candles });
+      setRaw({ symbol: ticker, interval, bars, adjustment, candles });
     } catch (cause) {
       if (isAbortError(cause)) return;
       if (!seq.current.isCurrent(token)) return;
@@ -141,7 +151,7 @@ export function useCompareSeries(
     } finally {
       if (seq.current.isCurrent(token)) setLoading(false);
     }
-  }, [enabled, ticker, interval, bars]);
+  }, [enabled, ticker, interval, bars, adjustment]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -152,7 +162,7 @@ export function useCompareSeries(
 
   return useMemo(() => {
     // Everything the request was made FOR has to match, not only the symbol.
-    if (!raw || raw.symbol !== ticker || raw.interval !== interval || raw.bars !== bars) {
+    if (!raw || raw.symbol !== ticker || raw.interval !== interval || raw.bars !== bars || raw.adjustment !== adjustment) {
       return { ...EMPTY, symbol: ticker, loading, error };
     }
     const closes = alignByOpenTime(
@@ -161,7 +171,7 @@ export function useCompareSeries(
       raw.candles.map((c) => c.close));
     const missing = closes.reduce((n, v) => (Number.isNaN(v) ? n + 1 : n), 0);
     return { symbol: ticker, closes, missing, loading, error };
-  }, [raw, ticker, interval, bars, base, loading, error]);
+  }, [raw, ticker, interval, bars, adjustment, base, loading, error]);
 }
 
 // ── the three comparisons ──────────────────────────────────────────────────

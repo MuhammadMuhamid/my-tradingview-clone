@@ -14,6 +14,7 @@ import {
 } from "./resolution";
 import { isAbortError } from "./requestGuard";
 import type { Candle } from "./types";
+import type { EquityAdjustment } from "./equityAdjustment";
 
 export const MAX_PROFILE_REFINEMENT_BARS = 5_000;
 export const MAX_PROFILE_CACHE_BARS = 20_000;
@@ -25,6 +26,8 @@ export interface ProfileRefinementPlan {
   toMs: number;
   expectedBars: number;
   key: string;
+  /** OWNER17 CH-01: a stock/ETF chart's series; absent elsewhere. */
+  adjustment?: EquityAdjustment;
 }
 
 export interface ProfileRefinementState {
@@ -63,6 +66,7 @@ export function resetVolumeProfileRefinementCache(): void {
 export function profileRefinementPlan(
   symbol: string, chartInterval: Resolution, fromMs: number, toMs: number,
   maxBars = MAX_PROFILE_REFINEMENT_BARS,
+  adjustment?: EquityAdjustment,
 ): ProfileRefinementPlan | null {
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || maxBars < 1) return null;
   const lo = Math.min(fromMs, toMs);
@@ -78,26 +82,29 @@ export function profileRefinementPlan(
       fromMs: lo,
       toMs: hi,
       expectedBars,
-      key: `${symbol.toUpperCase()}|${sourceInterval}|${lo}|${hi}`,
+      key: `${symbol.toUpperCase()}|${sourceInterval}|${lo}|${hi}${adjustment ? `|${adjustment}` : ""}`,
+      ...(adjustment ? { adjustment } : {}),
     };
   }
   return null;
 }
 
 export function useVolumeProfileRefinement({
-  enabled, symbol, chartInterval, fromMs, toMs,
+  enabled, symbol, chartInterval, fromMs, toMs, adjustment,
 }: {
   enabled: boolean;
   symbol: string;
   chartInterval: Resolution;
+  /** OWNER17 CH-01: the chart's stock/ETF series, so the finer bars are on its price scale. */
+  adjustment?: EquityAdjustment;
   fromMs: number | null;
   toMs: number | null;
 }): ProfileRefinementState {
   const plan = useMemo(
     () => enabled && fromMs !== null && toMs !== null
-      ? profileRefinementPlan(symbol, chartInterval, fromMs, toMs)
+      ? profileRefinementPlan(symbol, chartInterval, fromMs, toMs, MAX_PROFILE_REFINEMENT_BARS, adjustment)
       : null,
-    [enabled, symbol, chartInterval, fromMs, toMs],
+    [enabled, symbol, chartInterval, fromMs, toMs, adjustment],
   );
   const [state, setState] = useState<ProfileRefinementState>({
     plan: null, candles: [], loading: false, error: null, dataKey: "chart",
@@ -127,7 +134,7 @@ export function useVolumeProfileRefinement({
         try {
           let bars = await api.candlesRange(
             symbol, plan.sourceInterval, plan.fromMs, plan.toMs,
-            MAX_PROFILE_REFINEMENT_BARS, controller.signal,
+            MAX_PROFILE_REFINEMENT_BARS, controller.signal, "chart", plan.adjustment,
           );
           // A thin local cache gets one bounded public-data repair. Sparse
           // venue series remain valid after that; missing bars are not filled.
@@ -139,7 +146,7 @@ export function useVolumeProfileRefinement({
             );
             bars = await api.candlesRange(
               symbol, plan.sourceInterval, plan.fromMs, plan.toMs,
-              MAX_PROFILE_REFINEMENT_BARS, controller.signal,
+              MAX_PROFILE_REFINEMENT_BARS, controller.signal, "chart", plan.adjustment,
             );
           }
           if (!current) return;

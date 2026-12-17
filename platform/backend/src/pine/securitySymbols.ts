@@ -28,6 +28,8 @@ import type { Candle, Interval } from "../types/market";
 import { INTERVAL_MS, isInterval } from "../types/market";
 import type { ProviderRegistry } from "../market/registry";
 import type { CanonicalInstrument } from "../market/model";
+import type { EquityAdjustmentMode } from "../market/provider";
+import { chartAdjustmentAnchor } from "../market/usEquities";
 import { venueRegistry } from "../market/venues";
 import { ProviderUnavailableError } from "../market/retry";
 import {
@@ -80,8 +82,14 @@ export interface SecurityContext {
   chartInterval: string;
   /** Warm-up start of the chart feed, the run's start and end (completed bars only). */
   fromMs: number; startMs: number; endMs: number;
-  /** "indicator": the chart's raw bars; "strategy": the backtest market rules. */
+  /** "indicator": the chart's bars; "strategy": the backtest market rules. */
   mode: "indicator" | "strategy";
+  /**
+   * OWNER17 CH-01: an indicator on a stock/ETF chart reads another stock at
+   * the chart's own adjustment, anchored at today like the chart. Raw when
+   * absent. Strategy mode ignores it (split-adjusted, the backtest rule).
+   */
+  equityAdjustment?: EquityAdjustmentMode;
   /** The Binance Spot candle store, on a chart that reads from it. */
   store?: {
     has(ticker: string): Promise<boolean>;
@@ -296,8 +304,12 @@ async function readMarket(registry: ProviderRegistry, market: SecurityMarket, in
   const provider = registry.get(mapping.providerId)!;
   const plan = providerResolutionPlan(interval, provider.candles.resolutions);
   if (!plan) throw new SecuritySymbolError(`${provider.label} cannot serve ${interval} bars of ${market.label} exactly.`);
+  const adjustment = ctx.equityAdjustment ?? "raw";
+  if (mapping.instrument.equity && !provider.equities?.adjustmentModes.includes(adjustment)) {
+    throw new SecuritySymbolError(`${provider.label} does not serve ${adjustment} prices for ${market.label}.`);
+  }
   const equity = mapping.instrument.equity
-    ? { adjustment: "raw" as const, session: "regular" as const, feed: "iex" } : undefined;
+    ? { adjustment, session: "regular" as const, feed: "iex", adjustThrough: chartAdjustmentAnchor() } : undefined;
   const { sessionFold, source } = canonicalCandleSource(provider, mapping.instrument, plan, equity?.session);
   const maximumBars = provider.candles.pagination.maximumBars;
   const from = maximumBars === undefined ? ctx.fromMs

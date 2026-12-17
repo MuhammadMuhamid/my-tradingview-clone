@@ -269,6 +269,43 @@ export function replayCorporateActions(rawBars: readonly Candle[], actions: read
   return { bars, actionIds: used, incompleteSplits };
 }
 
+/**
+ * OWNER17 CH-01: the date a CHART's adjusted bars are anchored at — today
+ * (UTC, never earlier than New York's date). Every chart, study and Pine
+ * indicator read of the same instrument then scales history to the same
+ * latest prices, whatever window it asked for. A backtest does not use this:
+ * it keeps its own window's anchor (`readSessionWindow`), as before.
+ */
+export function chartAdjustmentAnchor(nowMs: number = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+/**
+ * OWNER17 CH-01 review M1: a dividend this read would apply whose reference
+ * close is NOT in the read.
+ *
+ * A cash dividend's factor is (close − cash) ÷ close, where `close` is the last
+ * raw close before its ex-date (`replayCorporateActions`). A read anchored at
+ * today (`adjustThrough`) also sees dividends after its own window, and then
+ * the only close it holds is its window's last bar — possibly years earlier —
+ * which scales history by the wrong factor. Splits carry their own ratio and
+ * are unaffected. Returns the first such dividend, for a refusal in words.
+ */
+export function dividendOutsideWindow(actions: readonly EquityCorporateAction[], mode: EquityAdjustmentMode,
+  windowEndDate: string): EquityCorporateAction | null {
+  if (mode !== "dividend" && mode !== "all") return null;
+  return [...actions].sort((a, b) => a.exDate.localeCompare(b.exDate)).find((action) => action.type === "dividend"
+    && action.dataQuality === "complete" && Number.isFinite(action.cashAmount) && action.exDate > windowEndDate) ?? null;
+}
+
+/** The refusal for a dividend whose reference close is after the read's window (review M1). */
+export function dividendOutsideWindowMessage(action: Pick<EquityCorporateAction, "providerSymbol" | "exDate">,
+  windowEndDate: string): string {
+  return `Dividend-adjusted ${action.providerSymbol} prices for a range that ends ${windowEndDate} need the close `
+    + `before the ${action.exDate} dividend, which is after this range, so they cannot be built here. Choose Raw or `
+    + `Split-adjusted, or a range that reaches ${action.exDate}.`;
+}
+
 /** The refusal for a split the provider marks incomplete (review H2). */
 export function incompleteSplitMessage(action: Pick<EquityCorporateAction, "providerSymbol" | "exDate">): string {
   return `${action.providerSymbol} has a split on ${action.exDate} that the provider marks as incomplete, so `
@@ -281,7 +318,7 @@ export class EquitySemanticError extends Error {
 }
 
 export function assertEquityPricePurpose(adjustment: EquityAdjustmentMode,
-  purpose: "chart" | "study" | "alert" | "execution", session: EquitySessionMode): void {
+  purpose: "chart" | "study" | "backtest" | "alert" | "execution", session: EquitySessionMode): void {
   if ((purpose === "execution" || purpose === "alert") && adjustment !== "raw") {
     throw new EquitySemanticError(`${purpose} prices must be raw; adjusted bars cannot silently substitute for ${purpose} evaluation`);
   }
