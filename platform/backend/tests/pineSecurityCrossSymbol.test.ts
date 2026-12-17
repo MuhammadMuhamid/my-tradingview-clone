@@ -151,7 +151,7 @@ test("a strategy trades on another symbol's close: entries and exits by hand", (
     broker: { initialCapital: 10_000, commissionPct: 0, slippageTicks: 0, tickSize: 0.01, qtyCash: 1000, qtyPctEquity: 0 },
     symbolFeeds: { [securityFeedKey("BINANCE:ETHUSDT", "")]: eth } });
   assert.equal(res.kind, "ok", JSON.stringify(res).slice(0, 400));
-  const run = (res as { run: { trades: { entryTime: number; exitTime: number; entryPrice: number; exitPrice: number; qty: number }[] } }).run;
+  const run = (res as unknown as { run: { trades: { entryTime: number; exitTime: number; entryPrice: number; exitPrice: number; qty: number }[] } }).run;
   assert.equal(run.trades.length, 1);
   const [trade] = run.trades;
   // Crossover on k = 11 (2022 > 2020, 2020 not > 2020 at k = 10); filled at the NEXT BTC bar's open: bar 12 = 112.
