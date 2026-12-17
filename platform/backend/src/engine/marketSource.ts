@@ -46,7 +46,16 @@ import { foldBars } from "../data/resolution";
 import type { BidAskBar, EquityAdjustmentMode, MarketCalendarDay } from "../market/provider";
 import { equityCalendarDate, EquitySemanticError, incompleteSplitMessage } from "../market/usEquities";
 import type { SessionModel } from "../market/model";
-import type { EntryUnit } from "./broker";
+/*
+ * `broker.ts`'s `EntryUnit`, restated rather than imported (OWNER17 AL-01):
+ * the notification alert runner reads markets through this module, and
+ * `tests/alertIsolation.test.ts` refuses any import path — type-only included —
+ * from the runner to the broker. The two unions are the same three words and
+ * must be kept in step by hand: if the broker's union NARROWS, `tsc` fails
+ * where `entryUnitOf`'s result is handed to the broker; if it WIDENS, nothing
+ * fails, and this one simply never produces the new word.
+ */
+type EntryUnit = "share" | "ounce" | "unit";
 
 /** A refusal a reader can act on. `statusCode` is what a route answers with it. */
 export class BacktestMarketError extends Error {

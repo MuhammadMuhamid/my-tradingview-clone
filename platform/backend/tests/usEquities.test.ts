@@ -14,7 +14,7 @@ import {
 } from "../src/market/usEquities";
 import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
 import { manualTradingRoutes } from "../src/api/routes/manualTrading";
-import { EQUITY_ALERT_UNAVAILABLE, isCanonicalEquityAlertSymbol } from "../src/api/routes/maAlerts";
+import { alertInstrumentIdentity, isCanonicalEquityAlertSymbol } from "../src/api/routes/maAlerts";
 import { config } from "../src/config";
 import { equityExecutionRoutes } from "../src/api/routes/equityExecution";
 import type { Candle, Interval } from "../src/types/market";
@@ -155,14 +155,18 @@ test("corporate actions replay from raw bars reproducibly and execution refuses 
   assert.throws(() => assertEquityPricePurpose("raw", "alert", "all"), /regular-session-only/);
 });
 
-test("equity alerts fail closed until the runner persists calendar and adjustment semantics", () => {
+test("equity alerts read RAW regular-session bars through the shared market layer (OWNER17 AL-01)", () => {
   assert.equal(isCanonicalEquityAlertSymbol(AAPL), true);
   assert.equal(isCanonicalEquityAlertSymbol(SPY), true);
   assert.equal(isCanonicalEquityAlertSymbol("BTCUSDT"), false);
-  assert.match(EQUITY_ALERT_UNAVAILABLE, /RAW adjustment and REGULAR session/);
-  const routes = fs.readFileSync(path.join(__dirname, "..", "src", "api", "routes", "maAlerts.ts"), "utf8");
-  assert.match(routes, /isCanonicalEquityAlertSymbol\(String\(b\.symbol/);
-  assert.match(routes, /identity\.error/);
+  // The exact canonical id is the alert's identity; the provider is filled in at admission.
+  assert.deepEqual(alertInstrumentIdentity(AAPL), {
+    symbol: AAPL.toUpperCase(), canonicalInstrumentId: AAPL, providerId: null, priceBasis: "last",
+  });
+  // The alert feed reader states the alert contract the equity layer enforces.
+  const feeds = fs.readFileSync(path.join(__dirname, "..", "src", "alerts", "alertFeeds.ts"), "utf8");
+  assert.match(feeds, /assertEquityPricePurpose\("raw", "alert", "regular"\)/);
+  assert.match(feeds, /equityAdjustment: "raw"/);
 });
 
 test("market API makes adjustment/session/feed meaning explicit and protects study boundaries", async () => {

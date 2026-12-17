@@ -470,7 +470,8 @@ test("clicking an armed alert in the rail opens THAT alert", () => {
 test("the Alerts page offers an edit path on every row", () => {
   const page = read("app/alerts/page.tsx");
   assert.match(page, /aria-label=\{`Edit alert —/, "the row itself is not an edit target");
-  assert.match(page, /aria-label=\{`Edit \$\{a\.symbol\}/, "no discrete Edit control on the row");
+  // AL-01: the row names its market as a ticker and venue, never the stored id.
+  assert.match(page, /aria-label=\{`Edit \$\{alertMarketName\(a\)\}/, "no discrete Edit control on the row");
 });
 
 test("the editor refreshes from the server rather than trusting the form", () => {

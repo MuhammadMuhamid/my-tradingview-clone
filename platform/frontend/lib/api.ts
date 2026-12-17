@@ -1126,12 +1126,32 @@ export const INTRABAR_FREQUENCIES: AlertFrequency[] = ["once_per_bar", "once_per
 export const isIntrabarFrequency = (f: AlertFrequency): boolean =>
   INTRABAR_FREQUENCIES.includes(f);
 
+/**
+ * OWNER17 AL-01: what the alert runner last found on a market it reads through
+ * the shared market layer (every market but Binance Spot). Backend
+ * `alerts/alertFeeds.ts`. `message` is our sentence; `detail` is the
+ * provider's or engine's own words, for a tooltip only.
+ */
+export interface AlertFeedStatus {
+  state: "evaluating" | "paused" | "unavailable";
+  message: string;
+  detail: string | null;
+  checkedAt: string;
+  lastBarTime: string | null;
+}
+
 export interface MaAlert {
   id: string;
   symbol: string;
   canonicalInstrumentId?: string | null;
   providerId?: string | null;
   priceBasis?: "last" | "bid" | "ask" | "mid" | "mark" | "index" | null;
+  /**
+   * AL-01: listed rows only, and only for markets other than Binance Spot —
+   * null until the runner has looked (or when this install does not evaluate
+   * alerts). Absent from older servers.
+   */
+  feedStatus?: AlertFeedStatus | null;
   timeframe: Interval;
   conditionKind: ConditionKind;
   patternId?: string | null;

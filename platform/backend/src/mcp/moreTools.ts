@@ -381,9 +381,9 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
 
     server.registerTool("alert_create", {
       title: "Create an alert",
-      description: "Create a chart alert on a Binance Spot pair, checked by the same rules as the alert dialog. condition holds the alert's fields, e.g. a price alert {\"conditionKind\":\"price\",\"priceDirection\":\"cross_up\",\"targetPrice\":70000} or a moving-average alert {\"conditionKind\":\"ma\",\"maType\":\"ema\",\"maLength\":200,\"mode\":\"cross_up\"}. An identical existing alert is a CONFLICT (never re-armed). Alerts that fire notify me.",
+      description: "Create a chart alert on a Binance Spot pair, another crypto spot market, a U.S. stock or ETF, or an OANDA FX pair or metal (off Binance evaluated at each bar close), checked by the same rules as the alert dialog. condition holds the alert's fields, e.g. a price alert {\"conditionKind\":\"price\",\"priceDirection\":\"cross_up\",\"targetPrice\":70000} or a moving-average alert {\"conditionKind\":\"ma\",\"maType\":\"ema\",\"maLength\":200,\"mode\":\"cross_up\"}. An identical existing alert is a CONFLICT (never re-armed). Alerts that fire notify me.",
       inputSchema: z.object({
-        symbol: INSTRUMENT.describe("Binance Spot ticker, e.g. BTCUSDT"),
+        symbol: INSTRUMENT.describe("Binance Spot ticker (BTCUSDT) or an instrument id from market_search"),
         timeframe: z.string().min(2).max(4),
         condition: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,40}$/), FIELD)
           .refine((c) => Object.keys(c).length <= 30, "at most 30 fields"),

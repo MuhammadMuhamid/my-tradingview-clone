@@ -8,6 +8,8 @@ import { buildServer } from "./api/server";
 import { startBacktestWorker } from "./engine/worker";
 import { LiveRunner } from "./engine/liveRunner";
 import { MaAlertRunner } from "./engine/maAlertRunner";
+import { providerRegistry } from "./market/providers";
+import { marketDataReach } from "./data/marketDataReach";
 import { alertEvaluation } from "./alerts/evaluationGate";
 import * as pushRepo from "./repositories/pushSubscriptions";
 import { encryptLegacySecrets } from "./repositories/deployments";
@@ -130,8 +132,12 @@ async function main(): Promise<void> {
   // when no strategy deployment is active.
   let maAlerts: MaAlertRunner | undefined;
   if (alertEvaluation().enabled) {
-    maAlerts = new MaAlertRunner(app.log);
+    maAlerts = new MaAlertRunner(app.log, { registry: providerRegistry });
     await maAlerts.start();
+    // AL-01 review F6: the Alerts page says when Binance refuses this host
+    // (`knownMarketDataReach`); one cached public ping, kept warm here.
+    void marketDataReach().catch(() => undefined);
+    setInterval(() => void marketDataReach().catch(() => undefined), 60_000).unref();
   }
 
   /**

@@ -26,17 +26,20 @@ test("legacy Binance saved state migrates to one canonical spelling", () => {
   assert.equal(canonicalizeLegacySpotSymbol("AAPL"), null, "unknown legacy tokens are not invented as Spot pairs");
 });
 
-test("alert identity accepts only the runner's Binance Spot last-price contract", () => {
+test("alert identity keeps Binance Spot on its ticker, other spot markets on their exact id, and refuses derivatives (OWNER17 AL-01)", () => {
   assert.deepEqual(alertInstrumentIdentity(BTC), {
     symbol: "BTCUSDT", canonicalInstrumentId: BTC, providerId: "binance-spot", priceBasis: "last",
   });
   assert.deepEqual(alertInstrumentIdentity("BTCUSDT"), {
     symbol: "BTCUSDT", canonicalInstrumentId: BTC, providerId: "binance-spot", priceBasis: "last",
   });
-  for (const instrument of [PERP, AAPL, FX]) {
-    const result = alertInstrumentIdentity(instrument);
-    assert.equal("error" in result && result.status, 422);
-  }
+  const perp = alertInstrumentIdentity(PERP);
+  assert.equal("error" in perp && perp.status, 422);
+  assert.match("error" in perp ? perp.error : "", /perpetual futures contract/);
+  const aapl = alertInstrumentIdentity(AAPL);
+  assert.ok(!("error" in aapl) && aapl.canonicalInstrumentId === AAPL && aapl.priceBasis === "last");
+  const fx = alertInstrumentIdentity(FX);
+  assert.ok(!("error" in fx) && fx.canonicalInstrumentId === FX && fx.priceBasis === "mid");
 });
 
 test("Screener field contracts do not leak category-specific semantics", async () => {

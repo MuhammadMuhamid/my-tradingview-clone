@@ -70,6 +70,23 @@ export async function probeMarketData(
 }
 
 let cached: { baseUrl: string; until: number; value: Promise<MarketDataReach> } | null = null;
+/** The last answer that arrived, for readers that must not wait on a probe. */
+let settled: MarketDataReach | null = null;
+
+/**
+ * OWNER17 AL-01 review F6: the last state a probe answered, or null before
+ * any has — never waits and never probes. The alert list reads this so a
+ * Binance-refused host can say why a Binance Spot alert will not fire;
+ * `index.ts` keeps the probe warm while the alert evaluator runs.
+ */
+export function knownMarketDataReach(): MarketDataReach | null {
+  return settled;
+}
+
+/** Test hook: what `knownMarketDataReach` answers (null forgets). */
+export function setKnownMarketDataReach(value: MarketDataReach | null): void {
+  settled = value;
+}
 
 /** The configured origin's state, cached (5 minutes when reachable, 1 minute otherwise). */
 export function marketDataReach(nowMs = Date.now()): Promise<MarketDataReach> {
@@ -78,6 +95,7 @@ export function marketDataReach(nowMs = Date.now()): Promise<MarketDataReach> {
   const value = probeMarketData(baseUrl, undefined, nowMs);
   cached = { baseUrl, until: nowMs + FAIL_TTL_MS, value };
   void value.then((v) => {
+    settled = v;
     if (cached?.value === value && v.state === "reachable") cached.until = nowMs + OK_TTL_MS;
   });
   return value;
