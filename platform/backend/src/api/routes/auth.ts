@@ -47,7 +47,9 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../../config";
-import { clientKey, loginLimiter, stepUpLimiter, twoFactorLimiter } from "../../security/rateLimit";
+import {
+  accountLoginKey, accountLoginLimiter, clientKey, loginLimiter, stepUpLimiter, twoFactorLimiter,
+} from "../../security/rateLimit";
 import {
   GithubSignInError, exchangeGithubCode, githubAuthorizeUrl, type GithubIdentity,
 } from "../../security/github";
@@ -110,6 +112,8 @@ export async function authenticate(
     return { user, renewed: signUserSession(user.id, user.sessionVersion, config.sessionSecret) };
   }
   // A cookie from before accounts: the admin's, signed for the admin's name.
+  // X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting it (default: accepted).
+  if (!config.acceptLegacyAdminSession) return null;
   const legacy = verifySession(token, config.sessionSecret, { expectedUsername: config.adminUsername });
   if (!legacy) return null;
   const admin = await loadRequestUser(users.ADMIN_USER_ID);
@@ -246,6 +250,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "email and password are required" });
     }
 
+    // X-05: wrong passwords per account, whatever address they come from.
+    const accountKey = accountLoginKey(identifier);
+    const locked = accountLoginLimiter.blocked(accountKey);
+    if (locked) {
+      reply.header("retry-after", String(locked.retryAfterSec));
+      return reply.code(429).send({ error: "Too many sign-in attempts for this account. Try again shortly." });
+    }
+
     let account: users.UserRow | null = null;
     let ok: boolean | "busy";
     if (!users.isEmailShaped(identifier)) {
@@ -266,11 +278,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(429).send({ error: "Sign-in is busy. Try again shortly." });
     }
     if (!account) {
+      accountLoginLimiter.hit(accountKey);
       req.log.warn({ ip: req.ip }, "failed sign-in attempt");
       return reply.code(401).send({ error: "Incorrect email or password" });
     }
     // A user who signs in correctly should not be locked out by earlier typos.
     loginLimiter.reset(clientKey(req.ip, req.headers["x-forwarded-for"], config.trustProxy));
+    accountLoginLimiter.reset(accountKey);
     if (account.twoFactorEnabled) {
       // The password was right, but this isn't a session yet.
       setSessionCookies(reply, pendingCookie(sealPendingSignIn(

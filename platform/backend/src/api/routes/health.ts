@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { query } from "../../db/pool";
 import { requiredMigrationFiles } from "../../db/migrate";
+import { proxyWarnings } from "../../security/rateLimit";
 
 interface HealthDependencies {
   query: (sql: string) => Promise<{ rows: Array<{ filename?: string }> }>;
@@ -93,8 +94,11 @@ export async function registerHealthRoutes(
    * does not make the chart/backtest application unready.
    */
   app.get("/readyz", async (_req, reply) => {
-    const status = await readReadiness(deps);
-    return status.ready ? status : reply.code(503).send(status);
+    const readiness = await readReadiness(deps);
+    // X-05: configuration warnings ride along; they never make the process unready.
+    const warnings = proxyWarnings();
+    const status = warnings.length > 0 ? { ...readiness, warnings } : readiness;
+    return readiness.ready ? status : reply.code(503).send(status);
   });
 }
 

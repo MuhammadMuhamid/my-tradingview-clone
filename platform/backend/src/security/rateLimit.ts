@@ -48,6 +48,13 @@ export class FixedWindowLimiter {
     };
   }
 
+  /** Whether `key` is already over the limit, without counting an attempt. */
+  blocked(key: string, now = Date.now()): RateLimitDecision | null {
+    const bucket = this.buckets.get(key);
+    if (!bucket || bucket.resetAt <= now || bucket.count < this.limit) return null;
+    return { allowed: false, remaining: 0, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+
   /** Forget a key — called after a successful sign-in so a real user is not punished. */
   reset(key: string): void {
     this.buckets.delete(key);
@@ -98,6 +105,50 @@ export function clientKey(
  * Five attempts per minute per client address.
  */
 export const loginLimiter = new FixedWindowLimiter(5, 60_000);
+
+/**
+ * X-05 (AUTHX-01): WRONG passwords per account (the identifier typed, lowercased),
+ * whatever address they come from. The per-address limit above is only as good
+ * as the address: behind a reverse proxy without TRUST_PROXY every client
+ * shares the proxy's bucket, and with TRUST_PROXY behind a proxy that appends
+ * to a client-sent X-Forwarded-For each forged value is a fresh bucket. This
+ * one holds in both cases. Only failures count, and a correct password clears
+ * it; while it is full even a correct password is refused (otherwise it would
+ * be no limit). Ten per 15 minutes: someone can keep a known account's
+ * PASSWORD sign-in locked by guessing wrong ten times every 15 minutes — the
+ * trade recorded in the AUTHX-01 report; provider sign-in is not affected.
+ */
+export const accountLoginLimiter = new FixedWindowLimiter(10, 15 * 60_000);
+
+/** The bucket key for an identifier typed into the sign-in form. */
+export const accountLoginKey = (identifier: string): string => identifier.trim().toLowerCase();
+
+/*
+ * X-05: forwarded headers arriving while TRUST_PROXY is off. Behind a reverse
+ * proxy that means every client shares one sign-in bucket (the proxy's
+ * address). Logged once per process and reported by /readyz, so a deployment
+ * that forgot the flag says so. (A client can send the header itself too, so
+ * on a server with no proxy in front the warning can be ignored.)
+ */
+let forwardedWithoutTrust = false;
+
+export function noteForwardedHeaders(
+  headers: Record<string, unknown>, trustProxy: boolean, log: { warn: (o: object, msg: string) => void },
+): void {
+  if (trustProxy || forwardedWithoutTrust) return;
+  if (headers["x-forwarded-for"] === undefined) return;
+  forwardedWithoutTrust = true;
+  log.warn({ setting: "TRUST_PROXY" },
+    "X-Forwarded-For received but TRUST_PROXY is off: if this server is behind a reverse proxy, every client shares one "
+    + "sign-in rate-limit bucket. Set TRUST_PROXY=true only if that proxy overwrites X-Forwarded-For.");
+}
+
+/** What /readyz reports about proxy configuration (no secrets, no addresses). */
+export function proxyWarnings(): string[] {
+  return forwardedWithoutTrust ? ["forwarded_headers_without_trust_proxy"] : [];
+}
+
+export function resetProxyWarningForTests(): void { forwardedWithoutTrust = false; }
 
 /**
  * Second-factor guesses per account, so changing address buys no more of them:

@@ -78,6 +78,14 @@ export async function confirmIdentity(account: users.UserRow, body: { password?:
  * action stops here with the refusal already sent. Returns the account id.
  */
 export async function confirmedActor(req: FastifyRequest, reply: FastifyReply): Promise<string | null> {
+  // X-22(b) (AUTHX-01): with sign-in off every request is the built-in admin,
+  // whose password check passes when no ADMIN_PASSWORD_HASH is set (allowed in
+  // that mode). Money and role changes then had no confirmation at all; they
+  // are refused instead, as Bot commands already are (`botControl.ts`).
+  if (!config.authEnabled) {
+    reply.code(403).send({ code: "auth_disabled", error: "This needs sign-in to be on (AUTH_ENABLED). Reads still work." });
+    return null;
+  }
   const actor = userIdOf(req);
   const account = await users.getUser(actor);
   if (!account) { reply.code(401).send({ error: "not authenticated" }); return null; }

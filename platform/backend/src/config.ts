@@ -25,6 +25,13 @@ export interface AppConfig {
   /** Trust `X-Forwarded-For` when a reverse proxy terminates TLS. */
   trustProxy: boolean;
   /**
+   * X-06(a): still accept the pre-accounts admin cookie (`<name>.<expiry>.<hmac>`),
+   * which no "sign out everywhere" can revoke. Default true (unchanged).
+   * Setting LEGACY_ADMIN_SESSION=reject signs out every browser still holding
+   * one — an owner/operator rollout decision, see docs/SECURITY-POSTURE.md.
+   */
+  acceptLegacyAdminSession: boolean;
+  /**
    * The live runner sends real buy/sell instructions to the execution bot.
    * OPT-IN: it starts only when this is explicitly `true`.
    */
@@ -227,6 +234,7 @@ export const config: AppConfig = {
   sessionSecret: process.env.SESSION_SECRET ?? "",
   cookieSecure: process.env.COOKIE_SECURE !== "false",
   trustProxy: process.env.TRUST_PROXY === "true",
+  acceptLegacyAdminSession: process.env.LEGACY_ADMIN_SESSION !== "reject",
   /*
    * X-06: this was `!== "false"`, i.e. opt-OUT — and the launch agent shipped in
    * `platform/backend/launchd/` sets no environment at all, with RunAtLoad and
