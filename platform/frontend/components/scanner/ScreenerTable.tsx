@@ -14,6 +14,8 @@ import { Fragment, useMemo, useState } from "react";
 import { COLUMNS, GROUPS, GROUP_INDICATOR, type GroupName } from "@/lib/scanner/columns";
 import { TIMEFRAMES } from "@/lib/scanner/types";
 import type { IndicatorKey, ScreenerRow, Snapshot } from "@/lib/scanner/types";
+import { currentFirst, freshnessOf } from "@/lib/scanner/freshness";
+import { fmtTime } from "@/lib/scanner/format";
 import { Cell } from "./Cell";
 import { RowDetail } from "./RowDetail";
 import { applyFilters, type Filters } from "./FilterPanel";
@@ -129,6 +131,15 @@ export function ScreenerTable({
 
   const visibleGroups = GROUPS;
   const colCount = specs.length;
+  /*
+   * SCR-01: a stale or failed row is never ranked with current rows. The
+   * sort orders each group; current rows always lead, then rows that show
+   * their last valid values (marked, with the reason), then unresolved rows.
+   */
+  const sortedRows = table.getRowModel().rows;
+  const ordered = currentFirst(sortedRows, (row) => row.original);
+  const displayRows = [...ordered.current, ...ordered.notCurrent, ...ordered.unresolved];
+  const firstNotCurrent = ordered.notCurrent[0]?.original.symbol;
 
   return (
     <div className="relative flex-1 overflow-auto overflow-x-auto">
@@ -242,9 +253,20 @@ export function ScreenerTable({
         </thead>
 
         <tbody>
-          {table.getRowModel().rows.map((row) => {
+          {displayRows.map((row) => {
             const data = row.original;
             const isOpen = expanded === data.symbol;
+            const freshness = freshnessOf(data);
+            const notCurrent = freshness !== null && freshness.state !== "current";
+            const divider = data.symbol === firstNotCurrent ? (
+              <tr key={`${data.symbol}-not-current`} data-screener-not-current>
+                <td colSpan={colCount} className="border-t border-warn/40 bg-warn/5 text-[11px] text-warn">
+                  Not current — {ordered.notCurrent.length} row{ordered.notCurrent.length === 1 ? "" : "s"} below
+                  show{ordered.notCurrent.length === 1 ? "s" : ""} the last valid values and {ordered.notCurrent.length === 1 ? "is" : "are"} not
+                  ranked with current rows. Hover a row&apos;s marker for the reason.
+                </td>
+              </tr>
+            ) : null;
 
             if (data.state === "unresolved") {
               return (
@@ -275,12 +297,14 @@ export function ScreenerTable({
 
             return (
               <Fragment key={data.symbol}>
+                {divider}
                 <tr
                   className="cursor-pointer hover:bg-state-hover"
                   onClick={() => setExpanded(isOpen ? null : data.symbol)}
                   tabIndex={0}
                   aria-expanded={isOpen}
-                  aria-label={`${data.symbol}, ${data.state}. ${isOpen ? "Collapse" : "Expand"} details`}
+                  data-row-freshness={freshness?.state}
+                  aria-label={`${data.symbol}, ${data.state}${notCurrent ? `, ${freshness!.state}: ${freshness!.reason ?? "not current"}` : ""}. ${isOpen ? "Collapse" : "Expand"} details`}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -298,6 +322,13 @@ export function ScreenerTable({
                             {isOpen ? "−" : "+"}
                           </span>
                           {data.symbol.replace("/USDT", "")}
+                          {notCurrent && (
+                            <span data-row-freshness-marker={freshness!.state}
+                              className="ml-1 rounded border border-warn/50 px-1 text-[10px] font-normal uppercase text-warn"
+                              title={`${freshness!.state === "failed" ? "Latest read failed" : "Stale"} — last valid data${freshness!.as_of ? ` as of ${fmtTime(freshness!.as_of)}` : ""}. ${freshness!.reason ?? ""}`.trim()}>
+                              {freshness!.state}
+                            </span>
+                          )}
                         </td>
                       );
                     }
@@ -316,7 +347,7 @@ export function ScreenerTable({
         </tbody>
       </table>
 
-      {table.getRowModel().rows.length === 0 && (
+      {displayRows.length === 0 && (
         <p className="p-6 text-sm text-ink-muted">
           No rows match the active filters.
         </p>

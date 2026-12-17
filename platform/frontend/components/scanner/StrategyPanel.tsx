@@ -16,9 +16,9 @@ const SLOTS = ["1h", "15m", "5m"] as const;
  * A rule that could not be evaluated renders as "–", never as a pass. The
  * percentages are pass counts, stated as such directly under them.
  */
-function Mark({ value }: { value: boolean | null }) {
+function Mark({ value, reason }: { value: boolean | null; reason?: string | null }) {
   if (value === null) {
-    return <span className="text-ink-muted" title="No data">No data</span>;
+    return <span className="text-ink-muted" title={reason ? `No data — ${reason}` : "No data"}>No data</span>;
   }
   return value ? (
     <span style={{ color: "var(--ts-positive)" }}>Pass</span>
@@ -86,6 +86,10 @@ export function StrategyPanel({ strategy }: { strategy: StrategyResult | null })
                   {series.stale ? "STALE" : fmtTime(series.last_close_ts)}
                 </span>
               )}
+              {/* SCR-01: why this timeframe's conditions are not current, from its own series. */}
+              {series?.reason && (
+                <span className="text-warn" data-strategy-slot-reason={slot}>{series.reason}</span>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -103,8 +107,8 @@ export function StrategyPanel({ strategy }: { strategy: StrategyResult | null })
                   const mirror = ruleOf(bear.rules, rule.id);
                   return (
                     <tr key={rule.id} title={rule.note ?? undefined}>
-                      <td><Mark value={rule.passed} /></td>
-                      <td><Mark value={mirror?.passed ?? null} /></td>
+                      <td><Mark value={rule.passed} reason={series?.reason} /></td>
+                      <td><Mark value={mirror?.passed ?? null} reason={series?.reason} /></td>
                       <td className={rule.required ? "" : "text-ink-muted italic"}>
                         {rule.label}
                         {!rule.required && " (optional)"}

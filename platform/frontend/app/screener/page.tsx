@@ -10,6 +10,7 @@ import { ScreenerTable } from "@/components/scanner/ScreenerTable";
 import { COLUMNS } from "@/lib/scanner/columns";
 import { api } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
+import { freshnessOf } from "@/lib/scanner/freshness";
 import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type Snapshot } from "@/lib/scanner/types";
 import { binanceScreenerPair, shariahApi, type ShariahClassification, type ShariahMode } from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
@@ -138,7 +139,8 @@ export default function ScannerPage() {
     return {
       partial: rows.filter((row) => row.state === "partial" || row.state === "no_data").length,
       unresolved: rows.filter((row) => row.state === "unresolved").length,
-      stale: rows.filter((row) => Object.values(row.series ?? {}).some((series) => series.stale)).length,
+      // SCR-01: the service's per-row freshness, evaluated when served (stale or failed).
+      stale: rows.filter((row) => { const f = freshnessOf(row); return f !== null && f.state !== "current"; }).length,
       /*
        * Whether ANY row actually resolved against the exchange.
        *
@@ -306,7 +308,15 @@ export default function ScannerPage() {
           </span>
           {state.partial > 0 && <span className="text-warn">Partial/no data {state.partial}</span>}
           {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
-          {state.stale > 0 && <span className="text-warn">Stale rows {state.stale}</span>}
+          {state.stale > 0 && <span className="text-warn" data-screener-stale-rows
+            data-help="Rows whose latest read failed or whose data stops more than two bars ago. They show their last valid values, marked, after the current rows.">Stale rows {state.stale}</span>}
+          {/* The same failing-series record Operations reads from /api/health. */}
+          {(snapshot?.series_summary?.failing ?? 0) > 0 && (
+            <span className="text-warn" data-screener-failing-series
+              title={Object.entries(snapshot!.series_summary!.failing_by_reason).map(([reason, count]) => `${reason} ×${count}`).join("\n")}>
+              Failing series {snapshot!.series_summary!.failing} of {snapshot!.series_summary!.total}
+            </span>
+          )}
 
           {admin && (
             <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}

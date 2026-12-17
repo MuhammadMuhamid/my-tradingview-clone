@@ -12,6 +12,7 @@ import {
   fmtTime,
   signStyle,
 } from "@/lib/scanner/format";
+import { seriesStaleWords } from "@/lib/scanner/freshness";
 import type { ScreenerRow, SeriesInfo } from "@/lib/scanner/types";
 
 interface Props {
@@ -91,7 +92,7 @@ export function Cell({ spec, row, series }: Props) {
     typeof raw === "number" ? `raw MACD line ${fmtAdaptive(raw)}` : null,
     series ? `timeframe ${series.timeframe}` : null,
     series ? `source bar closed ${fmtTime(series.last_close_ts)}` : null,
-    stale ? "STALE — source bar is older than 2x its timeframe" : null,
+    stale && series ? seriesStaleWords(series) : null,
   ]
     .filter(Boolean)
     .join("\n");
