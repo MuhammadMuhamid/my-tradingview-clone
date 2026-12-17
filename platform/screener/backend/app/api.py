@@ -153,6 +153,12 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             "timeframes": svc.config.active_timeframes(),
             "last_refresh_at": svc.last_refresh_ms,
             "last_refresh_error": svc.last_refresh_error,
+            # SCR-01: the same failing-series record the Screener page's header
+            # reads (serve_snapshot), so Operations and the page agree. Counts
+            # and fixed reason text only; the raw exception detail stays on
+            # the token-gated /api/screener.
+            "series_summary": svc.series_summary(),
+            "refresh": svc.last_report,
         }
 
     @app.get("/api/screener")
@@ -162,12 +168,15 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
         A build (after a symbol change, or the very first) runs in a worker
         thread so the event loop keeps answering other requests.
         """
-        return await asyncio.to_thread(svc.snapshot)
+        # Freshness is re-evaluated at serve time (svc.serve_snapshot): the
+        # snapshot is rebuilt only when bars advance, so its own copy can be
+        # minutes old.
+        return await asyncio.to_thread(svc.serve_snapshot)
 
     @app.get("/api/strategy")
     async def strategy_view() -> dict:
         """The MTF checklist alone, without the eight indicator columns."""
-        snap = await asyncio.to_thread(svc.snapshot)
+        snap = await asyncio.to_thread(svc.serve_snapshot)
         return {
             "generated_at": snap["generated_at"],
             "market": snap["market"],
@@ -181,6 +190,7 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
                     "score": (r["score"] or {}).get("score"),
                     "empirical": r["empirical"],
                     "strategy": r["strategy"],
+                    "freshness": r.get("freshness"),
                 }
                 for r in snap["rows"]
             ],

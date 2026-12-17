@@ -62,6 +62,15 @@ class OhlcvStore:
         self._local = threading.local()
         with self._conn_for_setup() as conn:
             conn.executescript(_SCHEMA)
+            # OWNER17:SCR-01 — the depth of the last full backfill, so a later
+            # fetch can ask only for bars after the newest one held. 0 (the
+            # value an existing store gets) means "never backfilled to a known
+            # depth": its next fetch is a full one, then incremental.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(series_meta)")}
+            if "backfill_target" not in columns:
+                conn.execute(
+                    "ALTER TABLE series_meta ADD COLUMN backfill_target INTEGER NOT NULL DEFAULT 0"
+                )
 
     def _conn_for_setup(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)
@@ -121,14 +130,35 @@ class OhlcvStore:
             )
         return cur.rowcount
 
-    def set_meta(self, exchange: str, symbol: str, timeframe: str, fetched_at: int, last_bar_ts: int) -> None:
+    def set_meta(
+        self, exchange: str, symbol: str, timeframe: str, fetched_at: int, last_bar_ts: int,
+        backfill_target: int | None = None,
+    ) -> None:
+        """Record a successful read. `backfill_target` is set by a full fetch only; None keeps it."""
         with self._conn as conn:
             conn.execute(
-                "INSERT INTO series_meta (exchange,symbol,timeframe,fetched_at,last_bar_ts) "
-                "VALUES (?,?,?,?,?) ON CONFLICT(exchange,symbol,timeframe) DO UPDATE SET "
-                "fetched_at=excluded.fetched_at, last_bar_ts=excluded.last_bar_ts",
-                (exchange, symbol, timeframe, int(fetched_at), int(last_bar_ts)),
+                "INSERT INTO series_meta (exchange,symbol,timeframe,fetched_at,last_bar_ts,backfill_target) "
+                "VALUES (?,?,?,?,?,?) ON CONFLICT(exchange,symbol,timeframe) DO UPDATE SET "
+                "fetched_at=excluded.fetched_at, last_bar_ts=excluded.last_bar_ts, "
+                "backfill_target=CASE WHEN ? IS NULL THEN series_meta.backfill_target "
+                "ELSE excluded.backfill_target END",
+                (exchange, symbol, timeframe, int(fetched_at), int(last_bar_ts),
+                 int(backfill_target or 0), backfill_target),
             )
+
+    def get_backfill_target(self, exchange: str, symbol: str, timeframe: str) -> int:
+        row = self._conn.execute(
+            "SELECT backfill_target FROM series_meta WHERE exchange=? AND symbol=? AND timeframe=?",
+            (exchange, symbol, timeframe),
+        ).fetchone()
+        return int(row[0]) if row else 0
+
+    def count(self, exchange: str, symbol: str, timeframe: str) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM ohlcv WHERE exchange=? AND symbol=? AND timeframe=?",
+            (exchange, symbol, timeframe),
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def get_meta(self, exchange: str, symbol: str, timeframe: str) -> tuple[int, int] | None:
         row = self._conn.execute(

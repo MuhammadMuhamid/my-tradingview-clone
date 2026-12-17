@@ -21,6 +21,11 @@ class FakeFeed:
         self.max_observed_concurrency = 0
         self._in_flight = 0
         self._series_cache: dict[tuple[str, str, int], list[list[float]]] = {}
+        #: Calls that asked only for bars from `since` onward (incremental reads).
+        self.since_calls: list[tuple[str, str, int, int]] = []
+        self._full_limit: dict[tuple[str, str], int] = {}
+        #: Counted like CcxtFeed.requests: one per fetch call here.
+        self.requests = 0
 
     async def load_markets(self) -> dict[str, dict]:
         self.load_markets_calls += 1
@@ -35,15 +40,24 @@ class FakeFeed:
             for s in self._symbols
         }
 
-    async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[list[float]]:
+    async def fetch_ohlcv(
+        self, symbol: str, timeframe: str, limit: int, since: int | None = None,
+    ) -> list[list[float]]:
         self.calls[(symbol, timeframe)] += 1
+        self.requests += 1
         self._in_flight += 1
         self.max_observed_concurrency = max(self.max_observed_concurrency, self._in_flight)
         try:
             if self.latency:
                 import asyncio
                 await asyncio.sleep(self.latency)
-            return self.series(symbol, timeframe, limit)
+            if since is None:
+                self._full_limit[(symbol, timeframe)] = limit
+                return self.series(symbol, timeframe, limit)
+            # The same synthetic history the full read produced, from `since` on.
+            self.since_calls.append((symbol, timeframe, since, limit))
+            full = self.series(symbol, timeframe, self._full_limit.get((symbol, timeframe), 1800))
+            return [row for row in full if int(row[0]) >= since][:limit]
         finally:
             self._in_flight -= 1
 
