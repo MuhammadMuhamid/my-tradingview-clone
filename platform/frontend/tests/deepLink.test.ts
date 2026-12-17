@@ -171,3 +171,17 @@ test("a non-numeric qtyCash is refused whatever the sizing mode", () => {
     assert.equal(validateOptimizerBest(best), null, qtyType);
   }
 });
+
+test("RESFIN-01: an apply link may name an exact market id (Research trees off Binance), never a near miss", () => {
+  const coinbase = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  const req = parseApplyLink(`?applyStrategy=ma_rr_v9&applySymbol=${encodeURIComponent(coinbase)}&applyTf=15m`)!;
+  assert.equal(req.symbol, coinbase, "kept exactly as the trees name its results");
+  const fx = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
+  assert.equal(parseApplyLink(`?applyStrategy=ma_rr_v9&applySymbol=${encodeURIComponent(fx)}`)!.symbol, fx);
+  const binance = "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot";
+  assert.equal(parseApplyLink(`?applyStrategy=ma_rr_v9&applySymbol=${encodeURIComponent(binance)}`)!.symbol, "BTCUSDT",
+    "a Binance pair is its ticker, as the trees store it");
+  for (const bad of [
+    "instrument:v1:COINBASE:spot:BTC:USD:USD:spot/x", "instrument:v1:COINBASE:spot:BTC:USD", "instrument:v1:COINBASE:spot:BTC:USD:USD:sp ot",
+  ]) assert.equal(parseApplyLink(`?applyStrategy=ma_rr_v9&applySymbol=${encodeURIComponent(bad)}`), null, bad);
+});

@@ -33,26 +33,34 @@ export function isResearchTab(v: string | null | undefined): v is ResearchTab {
  * `window.location` after mount (as the page already does for `?from=`), so no
  * Suspense boundary is needed for one optional value.
  */
-export function useResearchTab(): [ResearchTab, (t: ResearchTab) => void] {
-  const [tab, setTab] = useState<ResearchTab>("backtest");
+export function useResearchTab(
+  /** RESFIN-01: the tab with no `?tab=`, and the tabs this account has. */
+  fallback: ResearchTab = "backtest", offered: readonly ResearchTab[] = RESEARCH_TABS,
+): [ResearchTab, (t: ResearchTab) => void] {
+  const [tab, setTab] = useState<ResearchTab>(fallback);
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (isResearchTab(t)) setTab(t);
+    if (isResearchTab(t) && offered.includes(t)) setTab(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const choose = (t: ResearchTab) => {
     setTab(t);
     const url = new URL(window.location.href);
-    if (t === "backtest") url.searchParams.delete("tab"); else url.searchParams.set("tab", t);
+    if (t === fallback) url.searchParams.delete("tab"); else url.searchParams.set("tab", t);
     window.history.replaceState(window.history.state, "", url.toString());
   };
   return [tab, choose];
 }
 
-export function ResearchTabs({ value, onChange }: { value: ResearchTab; onChange: (t: ResearchTab) => void }) {
+export function ResearchTabs({ value, onChange, tabs = RESEARCH_TABS }: {
+  value: ResearchTab; onChange: (t: ResearchTab) => void;
+  /** RESFIN-01: a standard account has Backtest and Optimize only. */
+  tabs?: readonly ResearchTab[];
+}) {
   return (
     <div>
       <div role="tablist" aria-label="Research tasks" className="flex flex-wrap gap-0.5 border-b border-border">
-        {RESEARCH_TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t} type="button" role="tab" id={`research-tab-${t}`}
             aria-selected={value === t} aria-pressed={value === t} aria-controls={`research-panel-${t}`}
             onClick={() => onChange(t)}

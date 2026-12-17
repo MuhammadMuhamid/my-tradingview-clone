@@ -801,7 +801,10 @@ async function failureError(res: Response): Promise<ApiError> {
 const ADMIN_ONLY_API = [
   // RES-01: `/api/optimizer/runs` (an account's own settings searches) is the
   // one optimizer path an ordinary account reaches (backend `USER_ROUTES`).
-  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|backtests|optimizer(?!\/runs(\/|\?|$))|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  // RESFIN-01: `/api/backtests` (an account's own single backtests) is reachable
+  // too, except backtest-versus-live parity, which reads the bot's deployments.
+  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|optimizer(?!\/runs(\/|\?|$))|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  /^\/api\/backtests\/[^/?]+\/parity/,
   /^\/api\/layouts\/sync-deployments/,
 ];
 
@@ -1990,7 +1993,8 @@ export const api = {
 
   // local optimizer winners
   optimizerBest: (symbol: string, rank = 1, strategy = "ma_rr_v9", timeframe: Interval = "15m") =>
-    req<OptimizerBest>(`/api/optimizer/best/${symbol.toUpperCase()}?rank=${rank}&strategy=${strategy}&timeframe=${timeframe}`),
+    // RESFIN-01: an exact market id (Coinbase, Kraken, Alpaca, OANDA) keeps its spelling; a Binance ticker is upper-cased.
+    req<OptimizerBest>(`/api/optimizer/best/${encodeURIComponent(/^instrument:v1:/i.test(symbol) ? symbol : symbol.toUpperCase())}?rank=${rank}&strategy=${strategy}&timeframe=${timeframe}`),
   /** Simulated fills for a `paper` deployment. 409 when it is not one. */
   paperResult: (deploymentId: string) =>
     req<PaperResult>(`/api/deployments/${deploymentId}/paper`),
@@ -2529,6 +2533,13 @@ export const researchApi = {
   /** The strategies a search can run; reachable by an ordinary account (unlike `/api/strategies`). */
   optimizerStrategies: () =>
     req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies"),
+  /**
+   * RESFIN-01: the same list as `Strategy` rows, for an ordinary account's
+   * Backtest form and result page (which used the admin-only `/api/strategies`).
+   */
+  runnableStrategies: (): Promise<Strategy[]> =>
+    req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies")
+      .then((r) => r.strategies.map((s) => ({ ...s, description: null, pineSource: null }) as Strategy)),
   previewOptimization: (body: OptimizationRequest) =>
     req<OptimizationPreview>("/api/optimizer/runs/preview", { method: "POST", body: JSON.stringify(body) }),
   createOptimization: (body: OptimizationRequest) =>

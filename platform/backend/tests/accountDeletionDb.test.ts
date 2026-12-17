@@ -56,6 +56,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   // RES-01: an account's settings searches (and, through optimization_run_id,
   // their combination backtests) are private research and go with it.
   "optimization_runs.owner_user_id": "c",
+  // RESFIN-01: an account's own single backtests (and their trades) go with it.
+  "backtests.owner_user_id": "c",
   "memberships.decided_by": "n",
   "memberships.user_id": "n",
   "packages.created_by": "n",
@@ -203,6 +205,11 @@ test("account deletion", async (t) => {
                  SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), (SELECT symbol FROM symbols ORDER BY symbol LIMIT 1),
                    '1h', now() - interval '30 days', now(), '{}', '[]', '{}', 1, 1, 1, false, 1000, 0.1, 0, 0.2, 'done', $1`,
                  [full.id]);
+    // RESFIN-01: a finished single backtest this account ran.
+    await query(`INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital,
+                   commission_pct, slippage_ticks, status, owner_user_id)
+                 SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), (SELECT symbol FROM symbols ORDER BY symbol LIMIT 1),
+                   '1h', now() - interval '30 days', now(), '{}', 1000, 0.1, 0, 'done', $1`, [full.id]);
     // An audit row and a ledger row naming this account as actor/recorder (as if it had acted).
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.

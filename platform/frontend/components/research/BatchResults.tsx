@@ -82,7 +82,9 @@ export function BacktestBatchResults({ rows: initial, title, onClear }: {
                 return (
                   <tr key={r.symbol} data-batch-row={r.symbol} className="border-b border-border/50">
                     <td className="px-4 py-2 font-medium">{marketLabel(r.symbol)}</td>
-                    <td colSpan={7} className="px-4 py-2 text-down" data-batch-refusal>Not run. {r.refusal}</td>
+                    <td colSpan={7} className="px-4 py-2 text-down" data-batch-refusal>
+                      {r.unreadable ?? `Not run. ${r.refusal}`}
+                    </td>
                   </tr>
                 );
               }

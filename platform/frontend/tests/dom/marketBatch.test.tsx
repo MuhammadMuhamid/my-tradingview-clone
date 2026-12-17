@@ -10,7 +10,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import type { ReactNode } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
   PathParamsContext, PathnameContext, SearchParamsContext,
@@ -19,7 +19,9 @@ import { advance, closeBrowser, render, resetBrowser, server, settle } from "./h
 import { BacktestForm } from "@/components/BacktestForm";
 import { BacktestBatchResults } from "@/components/research/BatchResults";
 import { OptimizeTab } from "@/components/research/OptimizeTab";
-import type { BacktestBatchRow } from "@/lib/marketBatch";
+import { SEARCH_BATCH_KEY, type BacktestBatchRow } from "@/lib/marketBatch";
+import ResearchPage from "@/app/research/page";
+import { resetSessionForTests } from "@/lib/session";
 import type { Strategy, SymbolInfo } from "@/lib/types";
 
 after(closeBrowser);
@@ -448,4 +450,125 @@ test("J-BATCH: a Pine script that declares its commission is charged it on every
   await settle(2);
   assert.doesNotMatch(text(), /Each market is charged its own venue's default fee/);
   assert.match(text(), /The script's own fee \(its strategy\(\) commission\) is charged on every market in the list\./);
+});
+
+/* ── RESFIN-01: the batch table survives a reload ─────────────────────────── */
+
+const U1 = "11111111-aaaa-4bbb-8ccc-000000000001";
+const U2 = "11111111-aaaa-4bbb-8ccc-000000000002";
+const U3 = "11111111-aaaa-4bbb-8ccc-000000000003";
+const DONE_METRICS = { netProfit: 50, netProfitPct: 5, grossProfit: 80, grossLoss: 30, profitFactor: 2.67, totalTrades: 12,
+  winningTrades: 7, losingTrades: 5, winRatePct: 58.3, maxDrawdownPct: 3.2, avgTradePct: 0.4, avgBarsInTrade: 6,
+  commissionPaid: 2, entries: 12, winningEntries: 7, losingEntries: 5, entryWinRatePct: 58.3, entryProfitFactor: 2.67 };
+const batchRows = () => [...document.querySelectorAll("[data-batch-results] tbody tr")];
+
+test("RESFIN-01: a reload brings back the several-markets backtest table, every figure read again from the server", async () => {
+  resetSessionForTests();
+  window.history.replaceState(null, "", "/research");
+  serveMarkets();
+  server.routes.set("GET /api/strategies", () => strategies);
+  server.routes.set("GET /api/backtests", () => []);
+  server.seedWatchlist([KRAKEN, EURUSD], "Mixed");
+  const ids: Record<string, string> = { [COINBASE]: U1, [EURUSD]: U2 };
+  server.routes.set("POST /api/backtests", (body) => {
+    const b = body as { symbol: string };
+    if (b.symbol === KRAKEN) return json(400, { error: NO_DATA });
+    return json(201, { id: ids[b.symbol], symbol: b.symbol, timeframe: "1h", status: "queued", metrics: null, createdAt: "", startedAt: null });
+  });
+  // On the server, by the time of the reload: Coinbase finished, the EUR/USD run was deleted.
+  server.routes.set(`GET /api/backtests/${U1}`, () => ({ id: U1, symbol: COINBASE, timeframe: "1h", status: "done",
+    metrics: DONE_METRICS, error: null, createdAt: "", startedAt: null, strategyId: 1 }));
+  server.routes.set(`GET /api/backtests/${U2}`, () => json(404, { error: "backtest not found" }));
+
+  render(<Route><ResearchPage /></Route>);
+  await settle(10);
+  fireEvent.change(screen.getByLabelText("Markets"), { target: { value: "several" } });
+  await settle(4);
+  const watchlist = screen.getByLabelText("Add a watchlist") as HTMLSelectElement;
+  const mixed = within(watchlist).getAllByRole("option").find((o) => /Mixed/.test(o.textContent ?? ""))!;
+  fireEvent.change(watchlist, { target: { value: (mixed as HTMLOptionElement).value } });
+  await settle(2);
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest on 3 markets" }));
+  await settle(10);
+  assert.equal(batchRows().length, 3, "the table is shown after the batch");
+
+  // The reload: the page goes away and comes back; storage (this account's) stays.
+  cleanup();
+  const readsBefore = server.callsTo(`/api/backtests/${U1}`).length;
+  render(<Route><ResearchPage /></Route>);
+  await settle(12);
+  const rows = batchRows();
+  assert.equal(rows.length, 3, "the table is back, one row per market in the original order");
+  assert.deepEqual(rows.map((r) => r.getAttribute("data-batch-row")), [COINBASE, KRAKEN, EURUSD]);
+  assert.ok(server.callsTo(`/api/backtests/${U1}`).length > readsBefore, "the run was read again from the server");
+  assert.match(rows[0]!.textContent ?? "", /done.*\+5\.00%.*2\.67.*12/i, "the server's figures, not stored ones");
+  assert.match(rows[1]!.textContent ?? "", /Not run\. No 1h prices for this market in the chosen dates\./);
+  assert.match(rows[2]!.textContent ?? "", /This run no longer exists \(it was deleted\)\./);
+  assert.match(text(), /Several markets · MA \+ R:R/);
+
+  // Close forgets it: the next reload has no table.
+  fireEvent.click(within(document.querySelector("[data-batch-results]")!.closest("section, div.rounded-md, [class*=card]") ?? document.body)
+    .getAllByRole("button", { name: "Close" })[0]!);
+  await settle(2);
+  assert.equal(batchRows().length, 0);
+  cleanup();
+  render(<Route><ResearchPage /></Route>);
+  await settle(10);
+  assert.equal(batchRows().length, 0, "a closed table stays closed");
+});
+
+test("RESFIN-01: a reload brings back the several-markets search table; searches are read again by id", async () => {
+  servePineSearch((symbol) => symbol === KRAKEN ? json(400, { error: NO_DATA })
+    : json(201, { run: { id: symbol === COINBASE ? U1 : U3 }, progress: {}, inputs: null }));
+  for (const [uuid, fixture] of [[U1, "s-1"], [U3, "s-3"]] as const) {
+    const answer = server.routes.get(`GET /api/optimizer/runs/${fixture}`)!;
+    server.routes.set(`GET /api/optimizer/runs/${uuid}`, (...a: unknown[]) => {
+      const d = (answer as (...x: unknown[]) => { run: Record<string, unknown> })(...a);
+      return { ...d, run: { ...d.run, id: uuid } };
+    });
+  }
+  await openSeveral();
+  fireEvent.click(screen.getByRole("button", { name: "Test 1 setting on each of 3 markets" }));
+  await settle(20);
+  assert.equal(batchRows().length, 3);
+
+  cleanup();
+  const reads = server.callsTo(`/api/optimizer/runs/${U1}`).length;
+  render(<Route><OptimizeTab strategies={strategies} symbols={symbols} /></Route>);
+  await settle(12);
+  const rows = batchRows();
+  assert.deepEqual(rows.map((r) => r.getAttribute("data-batch-row")), [COINBASE, KRAKEN, EURUSD]);
+  assert.ok(server.callsTo(`/api/optimizer/runs/${U1}`).length > reads, "the search was read again from the server");
+  assert.match(rows[0]!.textContent ?? "", /\+7\.9 %.*1\.2 %.*40.*1\.80.*\+1\.5 %.*9/);
+  assert.match(rows[1]!.textContent ?? "", /Not run.*No 1h prices/);
+  assert.match(rows[2]!.textContent ?? "", /-2\.5 %/);
+  assert.equal(screen.getAllByRole("button", { name: /^Open the search for/ }).length, 2);
+});
+
+test("RESFIN-01: markets still waiting when the page went away are said not to have started; a started one is followed", async () => {
+  servePineSearch(() => json(500, {}));
+  let finished = false;
+  const answer = server.routes.get("GET /api/optimizer/runs/s-1")!;
+  server.routes.set(`GET /api/optimizer/runs/${U1}`, (...a: unknown[]) => {
+    const d = (answer as (...x: unknown[]) => { run: Record<string, unknown>; progress: Record<string, number> })(...a);
+    return finished ? { ...d, run: { ...d.run, id: U1 } }
+      : { ...d, run: { ...d.run, id: U1, status: "running" }, progress: { ...d.progress, done: 0, running: 1, finished: 0 } };
+  });
+  window.localStorage.setItem(SEARCH_BATCH_KEY, JSON.stringify({ rows: [
+    { symbol: COINBASE, state: "running", runId: U1, note: null },
+    { symbol: EURUSD, state: "waiting", runId: null, note: null },
+  ] }));
+  render(<Route><OptimizeTab strategies={strategies} symbols={symbols} /></Route>);
+  await settle(12);
+  let rows = batchRows();
+  assert.equal(rows.length, 2);
+  assert.match(rows[0]!.textContent ?? "", /Tested 0 of 1 settings/, "the started search, as the server says now");
+  assert.match(rows[1]!.textContent ?? "", /Not started: the page was closed or reloaded before this market's turn\./);
+  assert.equal(server.callsTo("/api/optimizer/runs").filter((c) => c.method === "POST" && c.path.endsWith("/runs")).length, 0,
+    "nothing is started on its own after a reload");
+  finished = true;
+  await advance(2600);
+  await settle(6);
+  rows = batchRows();
+  assert.match(rows[0]!.textContent ?? "", /\+7\.9 %/, "followed until it ended");
 });

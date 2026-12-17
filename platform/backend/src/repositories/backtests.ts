@@ -144,6 +144,10 @@ export async function claimNextQueued(): Promise<BacktestRow | null> {
      WHERE id = (
        SELECT q.id FROM backtests q WHERE q.status = 'queued'
        ORDER BY (q.optimization_run_id IS NOT NULL) ASC,
+                -- RESFIN-01 (review F1): a standard account's own run waits behind the
+                -- administrator's (and unowned: older rows, Stress windows); FIFO among themselves.
+                (q.owner_user_id IS NOT NULL AND EXISTS (
+                   SELECT 1 FROM users u WHERE u.id = q.owner_user_id AND u.role <> 'admin')) ASC,
                 (SELECT max(s.started_at) FROM backtests s
                   WHERE s.optimization_run_id = q.optimization_run_id) ASC NULLS FIRST,
                 q.created_at ASC, q.optimization_ordinal ASC NULLS LAST, q.id ASC

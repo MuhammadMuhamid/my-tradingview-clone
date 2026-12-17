@@ -278,7 +278,7 @@ test("Rank by and a worst-drop limit reach the server; results name the objectiv
   assert.match(text(), /1 interrupted/);
 });
 
-test("an ordinary account gets Optimize only: its own searches, no admin tabs, links or recipes", async () => {
+test("an ordinary account lands on Optimize: its own searches, Backtest beside it, no admin tabs, links or recipes", async () => {
   serve();
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: true, authEnabled: true,
@@ -292,17 +292,55 @@ test("an ordinary account gets Optimize only: its own searches, no admin tabs, l
   window.history.replaceState(null, "", `/research?run=${RUN_ID}`);
   await mount();
   await settle(6);
-  assert.equal(screen.queryAllByRole("tab").length, 0, "no Backtest / Stress / Results tabs");
+  // RESFIN-01: Backtest is theirs too (own runs); Stress and Results (recipes) stay the administrator's.
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize"]);
+  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
   assert.match(document.querySelector("[data-user-optimize-note]")?.textContent ?? "", /Your searches are private to you/);
   assert.equal(screen.getByRole("combobox", { name: "Strategy to optimize" }).textContent, "MA + R:R v9",
     "strategies come from the search route, not the admin-only /api/strategies");
   assert.equal(server.callsTo("/api/strategies").length, 0);
-  assert.equal(server.callsTo("/api/backtests").length, 0);
   assert.equal(screen.queryByText("Advanced research recipes"), null);
   assertPresent(screen.queryByRole("table", { name: "Tested settings, ranked" }), "the run opens");
   assert.equal(screen.queryByRole("link", { name: "Open" }), null, "no link into the administrator's backtest pages");
   assert.equal(screen.queryByRole("link", { name: /^Backtest settings/ }), null);
   assertPresent(screen.queryByText("Searches (Find better settings)"), "the account's own searches are listed");
+});
+
+test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queues a run", async () => {
+  serve([row({ id: "11111111-2222-4333-8444-555555555555", symbol: "ETHUSDT" })]);
+  asOrdinaryUser();
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/backtests", (body) => {
+    sent = body as Record<string, unknown>;
+    return row({ id: "99999999-2222-4333-8444-555555555555", status: "queued" });
+  });
+  const pushed: string[] = [];
+  const push = ROUTER.push;
+  ROUTER.push = ((href: string) => { pushed.push(href); }) as never;
+  try {
+    window.history.replaceState(null, "", "/research?tab=backtest");
+    await mount();
+    await settle(6);
+    assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
+    assert.match(text(), /Test one set of settings/);
+    assert.equal(screen.queryByRole("link", { name: "Advanced research" }), null, "the admin's Research app link is not offered");
+    assertPresent(screen.queryByRole("link", { name: "ETHUSDT" }), "the account's own run is listed");
+    assert.equal(server.callsTo("/api/strategies").length, 0, "strategies come from the search route");
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest|Queue backtest/ }));
+    await settle(6);
+    assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1, "the run was queued");
+    assert.equal((sent as Record<string, unknown> | null)?.strategyKey, "ma_rr_v9");
+    assert.deepEqual(pushed, ["/research/99999999-2222-4333-8444-555555555555"], "the run opens its own page");
+    // Choosing Optimize and back keeps the tab in the address for a reload.
+    fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+    await settle(2);
+    assert.doesNotMatch(window.location.search, /tab=/, "Optimize is this account's landing tab");
+    fireEvent.click(screen.getByRole("tab", { name: "Backtest" }));
+    await settle(2);
+    assert.match(window.location.search, /tab=backtest/);
+  } finally {
+    ROUTER.push = push;
+  }
 });
 
 test("UX-03: an ordinary account whose strategy list could not be read is told so, not shown an empty choice", async () => {
@@ -537,6 +575,49 @@ test("replay submits recorded settings, costs and exact dates", async () => {
   const { seed: _seed, ...config } = base.inputs.config;
   assert.deepEqual(sent, { ...config, symbol: "SOLUSDT", timeframe: "1h", holdoutFraction: 0.2,
     startTime: "2026-01-01T00:00:00.000Z", endTime: "2026-04-01T00:00:00.000Z" });
+});
+
+test("RESFIN-01: a search recipe can also run on the market chosen above when it is not a Binance pair", async () => {
+  serve();
+  const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  server.routes.set("GET /api/research/optimize/recipes", () => ({ controller: "http://127.0.0.1:8765", strategies: [
+    { key: "ma_rr_v9", name: "MA + R:R v9", recipes: [{
+      treeId: "ma_rr_v9_1h", strategy: "ma_rr_v9", timeframe: "1h", label: "MA 1h lean", status: "current", note: null,
+      symbols: ["BTCUSDT", "SOLUSDT"], dates: { start: "2024-01-01", split: "2024-07-01", end: "now" },
+      costs: { initialCapital: 5000, commissionPct: 0.075, slippageTicks: 1 },
+      effort: { quick: 50, standard: 200, thorough: 1000 }, budgetUnit: "settings tested per symbol", earlierSettings: null,
+    }] },
+  ] }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: { symbols: string[] } | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as { symbols: string[] };
+    return { run: { id: "r-1", treeId: "ma_rr_v9_1h", state: "running", startedAt: null, createdAt: null }, queued: false, evaluationBudget: 50, symbols: sent.symbols };
+  });
+  // Binance refuses this server, so the form chooses Coinbase BTC/USD.
+  server.routes.set("GET /api/optimizer/runs/markets", () => ({
+    binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "refused_here",
+      sentence: "Binance refuses market-data requests from this server's location.", detail: null, checkedAt: "" },
+    suggestions: [{ symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase", providerId: "coinbase-spot" }],
+    defaultMarket: { symbol: COINBASE, label: "Coinbase BTC/USD", venueId: "COINBASE", venueLabel: "Coinbase",
+      providerId: "coinbase-spot", reason: "Binance refuses this server, so Coinbase BTC/USD is chosen instead." },
+    fees: {},
+  }));
+  window.history.replaceState(null, "", "/research?tab=optimize");
+  await mount();
+  await settle(6);
+  const details = screen.getByText("Advanced research recipes").closest("details")!;
+  details.open = true;
+  fireEvent(details, new window.Event("toggle"));
+  await settle(6);
+  const other = screen.getByRole("checkbox", { name: /\(the market chosen above\)$/ });
+  assert.match(other.closest("label")?.textContent ?? "", /^BTCUSD · Coinbase/, "named by ticker and venue, never the id");
+  fireEvent.click(other);
+  await settle(2);
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "", /BTCUSDT, BTCUSD · Coinbase/);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual((sent as { symbols: string[] } | null)?.symbols, ["BTCUSDT", COINBASE], "the exact id is sent");
 });
 
 test("recipes are presets: Use in the form fills market, timeframe, dates and costs; nothing starts", async () => {

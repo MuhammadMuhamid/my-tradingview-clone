@@ -38,8 +38,10 @@ import { isInterval } from "@/lib/types";
 import { MarketList } from "@/components/research/MarketList";
 import { SearchBatchResults } from "@/components/research/BatchResults";
 import {
-  mixedCurrencyNote, refusalText, searchEnded, stopsBatch, type SearchBatchRow,
+  SEARCH_BATCH_KEY, mixedCurrencyNote, parseSavedSearchBatch, refusalText, restoredSearchRows, searchBatchToSave,
+  searchEnded, stopsBatch, type SearchBatchRow,
 } from "@/lib/marketBatch";
+import { forget, recallJson, rememberJson } from "@/lib/browserStorage";
 
 export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
@@ -213,6 +215,47 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const batchRunId = useRef<string | null>(null);
+  /*
+   * RESFIN-01: the last batch table comes back after a reload (or after this
+   * tab is remounted). Only the grouping is stored; each search is read again
+   * by id below, so what the rows show is the server's.
+   */
+  const keepBatchRows = (rows: SearchBatchRow[]) => {
+    setBatchRows(rows);
+    rememberJson(SEARCH_BATCH_KEY, searchBatchToSave(rows));
+  };
+  useEffect(() => {
+    const saved = parseSavedSearchBatch(recallJson<unknown>(SEARCH_BATCH_KEY, null));
+    if (saved) setBatchRows((now) => now ?? restoredSearchRows(saved));
+  }, []);
+  /* A restored search still running is followed here until it ends; a batch this page is running follows its own. */
+  const [followTick, setFollowTick] = useState(0);
+  const followed = batchRows?.filter((r) => r.state === "running" && r.runId !== null && r.detail === null) ?? [];
+  const followKey = batchRunning ? "" : (batchRows ?? []).filter((r) => r.state === "running" && r.runId)
+    .map((r) => `${r.runId}:${r.detail ? `${r.detail.progress.done}/${r.detail.run.status}` : "new"}`).join(",");
+  useEffect(() => {
+    if (followKey === "") return;
+    let live = true;
+    const t = setTimeout(() => {
+      void (async () => {
+        const current = batchRows ?? [];
+        const next = await Promise.all(current.map(async (r): Promise<SearchBatchRow> => {
+          if (r.state !== "running" || !r.runId) return r;
+          try {
+            const d = await researchApi.getOptimization(r.runId);
+            return { ...r, detail: d, state: searchEnded(d) ? "ended" : "running" };
+          } catch (e) {
+            return e instanceof ApiError && e.status === 404
+              ? { ...r, state: "unread", note: "This search no longer exists." }
+              : r;
+          }
+        }));
+        if (live && mounted.current) { keepBatchRows(next); setFollowTick((n) => n + 1); }
+      })();
+    }, followed.length > 0 ? 0 : POLL_MS);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followKey, followTick]);
   const previewMarket = several ? batch.find((s) => marketRefusal(s) === null) ?? null : null;
   useEffect(() => {
     if (previewMarket && previewMarket !== symbol) { setSymbol(previewMarket); setMarketChosen(true); }
@@ -449,12 +492,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     let rows: SearchBatchRow[] = list.map((s) => ({ symbol: s, state: "waiting", runId: null, detail: null, note: null }));
     const put = (i: number, patch: Partial<SearchBatchRow>) => {
       rows = rows.map((r, j) => (j === i ? { ...r, ...patch } : r));
-      setBatchRows(rows);
+      keepBatchRows(rows);
     };
     const leaveRest = (from: number, note: string) => {
       for (let j = from; j < rows.length; j += 1) put(j, { state: "not_started", note });
     };
-    setBatchRows(rows);
+    keepBatchRows(rows);
     setBatchRunning(true);
     try {
       for (let i = 0; i < list.length; i += 1) {
@@ -764,7 +807,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       </Card>
 
       {batchRows && <SearchBatchResults rows={batchRows} running={batchRunning} onStop={stopTheBatch}
-        onOpen={(id) => { setDetail(null); setRunId(id); }} onClear={() => setBatchRows(null)} />}
+        onOpen={(id) => { setDetail(null); setRunId(id); }} onClear={() => { setBatchRows(null); forget(SEARCH_BATCH_KEY); }} />}
 
       {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
         currentPineRevision={detail.run.pine?.scriptId
@@ -772,7 +815,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
         strategyName={detail.run.pine ? `Pine: ${detail.run.pine.name ?? "script"}`
           : strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
-      {admin && !pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe} />}
+      {admin && !pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe}
+        otherMarket={canonicalDisplayParts(symbol) && canonicalDisplayParts(symbol)!.venue !== "BINANCE" ? symbol : null} />}
     </div>
   );
 }
@@ -945,8 +989,14 @@ function minutesSince(iso: string | null): number | null {
   return iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : null;
 }
 
-export function RecipeSection({ strategyKey, onUse }: {
+export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   strategyKey: string;
+  /**
+   * RESFIN-01: the market chosen in the form above when it is not a Binance
+   * pair. A search recipe can run on it too: the Research service reads it
+   * through the Platform's own market data (RESPY-01) and checks it itself.
+   */
+  otherMarket?: string | null;
   /** Fill the "Find better settings" form from this recipe (a preset; nothing runs). */
   onUse?: (recipe: ResearchRecipe, picked: readonly string[]) => void;
 }) {
@@ -1045,17 +1095,17 @@ export function RecipeSection({ strategyKey, onUse }: {
                 <fieldset>
                   <legend className="mb-1 text-xs text-ink-muted">Symbols (this recipe&rsquo;s list)</legend>
                   <div className="flex flex-wrap gap-3">
-                    {recipe.symbols.map((s) => (
+                    {[...recipe.symbols, ...(otherMarket && !recipe.symbols.includes(otherMarket) ? [otherMarket] : [])].map((s) => (
                       <label key={s} className="flex items-center gap-1 text-xs">
                         <input type="checkbox" checked={picked.includes(s)}
                           onChange={(e) => setPicked((p) => e.target.checked ? [...p, s] : p.filter((x) => x !== s))} />
-                        {displayTicker(s)}
+                        {s === otherMarket ? `${marketLabel(s)} (the market chosen above)` : displayTicker(s)}
                       </label>
                     ))}
                   </div>
                 </fieldset>
                 <p data-recipe-review className="rounded-md border border-border px-3 py-2">
-                  {recipe.effort[effort]} settings per symbol will be tested on {picked.map(displayTicker).join(", ") || "no symbol"},{" "}
+                  {recipe.effort[effort]} settings per symbol will be tested on {picked.map((s) => (s === otherMarket ? marketLabel(s) : displayTicker(s))).join(", ") || "no symbol"},{" "}
                   {recipe.timeframe}, on this recipe&rsquo;s fixed dates ({dateText(recipe)}).
                   Earlier runs of this recipe are included in the ranking
                   {recipe.earlierSettings !== null ? ` (${recipe.earlierSettings.toLocaleString("en-US")} earlier settings)` : ""}.

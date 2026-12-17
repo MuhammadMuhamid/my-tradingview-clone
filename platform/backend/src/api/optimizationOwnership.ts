@@ -23,14 +23,20 @@ export function ownedBy(req: FastifyRequest, first: number): { sql: string; para
 }
 
 /**
- * Whether this request may read or cancel a backtest row through the Backtest
- * routes. A combination of someone else's search is not this account's to
- * read, even for the administrator: the answer is the same 404 as "no such row".
+ * Whether this request may read, cancel or delete a backtest row through the
+ * Backtest routes. A combination of someone else's search, or (RESFIN-01)
+ * someone else's own backtest, is not this account's to read, even for the
+ * administrator: the answer is the same 404 as "no such row". An ordinary row
+ * is judged by its own `owner_user_id` (migration 072), a combination by its
+ * search's; NULL on either is the administrator's, as before.
  */
 export async function backtestVisibleTo(req: FastifyRequest, backtestId: string): Promise<boolean> {
   const own = ownedBy(req, 2);
   const { rows } = await query<{ visible: boolean }>(
-    `SELECT (b.optimization_run_id IS NULL OR ${own.sql.replace(/owner_user_id/g, "r.owner_user_id")}) AS visible
+    // COALESCE: `owner = $2` is NULL on an unowned row, and NULL OR false is
+    // NULL, which the `?? true` below (for a missing row) would read as visible.
+    `SELECT COALESCE(CASE WHEN b.optimization_run_id IS NULL THEN ${own.sql.replace(/owner_user_id/g, "b.owner_user_id")}
+                  ELSE ${own.sql.replace(/owner_user_id/g, "r.owner_user_id")} END, false) AS visible
        FROM backtests b LEFT JOIN optimization_runs r ON r.id = b.optimization_run_id
       WHERE b.id = $1`,
     [backtestId, ...own.params],

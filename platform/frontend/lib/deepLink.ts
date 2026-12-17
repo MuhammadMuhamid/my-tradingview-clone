@@ -28,7 +28,7 @@
  *      malformed falls back to the ranked lookup, which is a server response.
  */
 import type { OptimizerBest } from "@/lib/api";
-import { tryStoredSymbol } from "./instrument";
+import { legacyBinanceSpotTicker, tryStoredSymbol } from "./instrument";
 import type { Interval } from "@/lib/types";
 
 /** The strategies the chart knows how to apply from a link. */
@@ -59,6 +59,12 @@ const isStrategy = (v: string): v is LinkableStrategy =>
 
 /** Symbols are interpolated into API paths and websocket stream names. */
 const SYMBOL_RE = /^[A-Z0-9]{2,24}$/;
+/**
+ * RESFIN-01: an exact Platform market id, the key the Research trees store a
+ * market off Binance by (RESPY-01). The same pattern as the backend's
+ * `/api/optimizer/best` and research `shared/market-feed.ts`: no `/`, no space.
+ */
+const MARKET_ID_RE = /^instrument:v1:[A-Z][A-Z0-9_]{1,23}:[a-z_]+(?::[A-Za-z0-9._-]{1,40}){4}$/;
 
 /**
  * Describe what a link is asking for. Returns null when the URL carries no
@@ -77,8 +83,10 @@ export function parseApplyLink(search: string): ApplyRequest | null {
    * a venue this build does not implement is rejected rather than silently
    * charted from Binance's tape — see `lib/instrument`.
    */
-  const symbol = tryStoredSymbol(q.get("applySymbol") ?? "") ?? "";
-  if (!SYMBOL_RE.test(symbol)) return null;
+  const stored = tryStoredSymbol(q.get("applySymbol") ?? "") ?? "";
+  // A Binance pair by its ticker, as the trees store it; any other market by its exact id.
+  const symbol = legacyBinanceSpotTicker(stored) ?? stored;
+  if (!SYMBOL_RE.test(symbol) && !MARKET_ID_RE.test(symbol)) return null;
 
   const timeframe: Interval = q.get("applyTf") === "5m" ? "5m" : "15m";
 
