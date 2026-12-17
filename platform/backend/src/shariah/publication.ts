@@ -209,11 +209,14 @@ export async function publishShariahDecisionWithin(
   // checked the registry, and the approval then overwrites it with older
   // research. Re-locking a row this transaction already holds is a no-op.
   await db.query("SELECT 1 FROM shariah_asset_binance_mappings WHERE asset_id = $1 FOR UPDATE", [assetId]);
+  // OWNER17 SH-01: an exact non-Binance spot listing serializes on its own mapping row.
+  await db.query("SELECT 1 FROM shariah_asset_listing_mappings WHERE asset_id = $1 FOR UPDATE", [assetId]);
 
   const identity = await db.query<AssetIdentityRow>(
-    `SELECT a.asset_id, m.base_asset, a.project_name
+    `SELECT a.asset_id, COALESCE(m.base_asset, l.base_asset) AS base_asset, a.project_name
        FROM shariah_assets a
        LEFT JOIN shariah_asset_binance_mappings m ON m.asset_id = a.asset_id
+       LEFT JOIN shariah_asset_listing_mappings l ON l.asset_id = a.asset_id
       WHERE a.asset_id = $1`,
     [assetId]
   );

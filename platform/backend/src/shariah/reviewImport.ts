@@ -138,6 +138,11 @@ export interface ImportRegistryAsset {
   reactivatedAt: string | null;
   /** The newest publication for the asset, from the immutable history. */
   lastPublishedAt: string | null;
+  /**
+   * OWNER17 SH-01: the registry venue of a non-Binance spot listing identity
+   * (COINBASE, KRAKEN, …); absent for a Binance Spot USDT asset.
+   */
+  listingVenue?: string;
 }
 
 // ── primitive readers ───────────────────────────────────────────────────────
@@ -560,10 +565,20 @@ export interface ReviewImportSummary {
 const REGISTRY_SQL = `
   SELECT m.asset_id, m.base_asset, m.binance_available, m.reactivated_at,
          COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle, r.updated_at,
-         (SELECT max(p.published_at) FROM shariah_publications p WHERE p.asset_id = m.asset_id) AS last_published_at
+         (SELECT max(p.published_at) FROM shariah_publications p WHERE p.asset_id = m.asset_id) AS last_published_at,
+         NULL::text AS listing_venue
     FROM shariah_asset_binance_mappings m
     LEFT JOIN shariah_records r ON r.asset_id = m.asset_id
    WHERE m.asset_id = ANY($1::bigint[])
+  UNION ALL
+  -- OWNER17 SH-01: an exact non-Binance spot listing is its own asset (migration 073).
+  SELECT l.asset_id, l.base_asset, false AS binance_available, l.reactivated_at,
+         COALESCE(r.lifecycle, 'UNSCREENED') AS lifecycle, r.updated_at,
+         (SELECT max(p.published_at) FROM shariah_publications p WHERE p.asset_id = l.asset_id) AS last_published_at,
+         l.venue AS listing_venue
+    FROM shariah_asset_listing_mappings l
+    LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
+   WHERE l.asset_id = ANY($1::bigint[])
 `;
 
 interface RegistryRow {
@@ -574,6 +589,7 @@ interface RegistryRow {
   updated_at: string | Date | null;
   reactivated_at: string | Date | null;
   last_published_at: string | Date | null;
+  listing_venue: string | null;
 }
 
 const isoOrNull = (v: string | Date | null | undefined): string | null =>
@@ -597,6 +613,7 @@ export async function loadImportRegistry(
       staleSince: row.lifecycle === "STALE" ? updatedAt : null,
       reactivatedAt: isoOrNull(row.reactivated_at),
       lastPublishedAt: isoOrNull(row.last_published_at),
+      ...(row.listing_venue ? { listingVenue: row.listing_venue } : {}),
     });
   }
   return registry;
@@ -665,6 +682,12 @@ export async function lockImportMappings(db: ShariahDbClient, assetIds: readonly
     `SELECT m.asset_id FROM shariah_asset_binance_mappings m
       WHERE m.asset_id = ANY($1::bigint[])
       ORDER BY m.asset_id FOR UPDATE`, [assetIds]);
+  // OWNER17 SH-01: listing identities after the Binance ones, by id — the order
+  // every path that takes both uses (publication, batch export, venue refresh).
+  await db.query(
+    `SELECT l.asset_id FROM shariah_asset_listing_mappings l
+      WHERE l.asset_id = ANY($1::bigint[])
+      ORDER BY l.asset_id FOR UPDATE`, [assetIds]);
 }
 
 /** Run the publication path inside the caller's transaction (or savepoint). */

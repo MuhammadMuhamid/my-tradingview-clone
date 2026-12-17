@@ -96,6 +96,34 @@ function screenedBaseOfIntent(intent: ShariahSpotIntent): string | null {
   return base && intent.venue === "binance" && intent.symbol.toUpperCase() === `${base}USDT` ? base : null;
 }
 
+/**
+ * OWNER17 SH-01: an exact spot listing on a venue other than Binance, by its
+ * canonical id — its own registry identity (migration 073), resolved by the
+ * WHOLE id and nothing less. No ticker, quote or venue is substituted, so a
+ * decision on Coinbase SOL-USD never answers for Kraken SOL/USD or Binance
+ * SOLUSDT, and theirs never answer for it.
+ */
+function listingInstrumentOf(canonical: string | null): { instrumentId: string; venue: string } | null {
+  const m = /^instrument:v1:([A-Z][A-Z0-9_]{1,23}):spot:([A-Z0-9][A-Z0-9._-]{0,31}):([A-Z0-9][A-Z0-9._-]{0,31}):([A-Z0-9][A-Z0-9._-]{0,31}):spot$/
+    .exec(canonical ?? "");
+  if (!m || m[1] === "BINANCE" || m[3] !== m[4]) return null;
+  return { instrumentId: canonical!, venue: m[1]! };
+}
+
+const compactSymbol = (symbol: string): string => symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+function listingOfIntent(intent: ShariahSpotIntent): { instrumentId: string; venueSymbol: string | null } | null {
+  if (intent.canonicalInstrumentId === undefined) {
+    // A bare canonical id names its venue itself (the status read, a chart row).
+    const listing = listingInstrumentOf(normalizeCanonicalInstrumentId(intent.symbol));
+    return listing ? { instrumentId: listing.instrumentId, venueSymbol: null } : null;
+  }
+  const listing = listingInstrumentOf(normalizeCanonicalInstrumentId(intent.canonicalInstrumentId));
+  // The routed venue must be the listing's own venue; otherwise unclassified.
+  if (!listing || String(intent.venue).toUpperCase() !== listing.venue) return null;
+  return { instrumentId: listing.instrumentId, venueSymbol: String(intent.symbol ?? "") };
+}
+
 /** Normalises the many spellings the call sites use ("buy", "BUY", "Sell"). */
 export function normalizeSpotSide(side: unknown): SpotSide | null {
   const value = String(side ?? "").trim().toUpperCase();
@@ -125,7 +153,8 @@ function refusalReason(context: ShariahRequestContext, symbol: string): string {
   const name = context.baseAsset ?? symbol;
   if (context.assetId === null) {
     return `Shariah Mode is on and ${symbol} has no Shariah registry identity ` +
-      "(Trading Scene screens Binance Spot USDT base assets). New exposure is blocked. " +
+      "(a decision covers one exact listing — venue, pair and type — and none is recorded for this one). " +
+      "New exposure is blocked. " +
       "Selling or reducing an existing position is still allowed.";
   }
   if (context.effectiveStatus === "EXCLUDED") {
@@ -145,6 +174,24 @@ export interface ShariahGateDeps {
     assetId: string; baseAsset: string;
     effectiveStatus: Classification; currentPublicationId: string | null;
   } | null>;
+  /**
+   * OWNER17 SH-01: an exact non-Binance spot listing by canonical id, while its
+   * venue lists it. When a test injects `lookupBaseAsset` without this, the
+   * injected registry is the whole registry and knows no listings (fail
+   * closed); production reads `shariah_asset_listing_mappings`.
+   */
+  lookupListing?: (instrumentId: string) => Promise<{
+    assetId: string; baseAsset: string; symbol: string;
+    effectiveStatus: Classification; currentPublicationId: string | null;
+  } | null>;
+}
+
+async function defaultListingLookup(instrumentId: string) {
+  const asset = await shariahRepo.getActiveListingAssetByInstrumentId(instrumentId);
+  return asset && asset.listing ? {
+    assetId: asset.assetId, baseAsset: asset.baseAsset, symbol: asset.listing.symbol,
+    effectiveStatus: asset.effectiveStatus, currentPublicationId: asset.currentPublicationId,
+  } : null;
 }
 
 /**
@@ -161,9 +208,21 @@ export async function evaluateShariahGate(
   const lookup = deps.lookupBaseAsset
     ?? (async (base: string) => shariahRepo.getActiveBinanceAssetByBaseSymbol(base));
 
+  const lookupListing = deps.lookupListing
+    ?? (deps.lookupBaseAsset ? async () => null : defaultListingLookup);
+
   const mode = await readMode();
   const baseAsset = screenedBaseOfIntent(intent);
-  const asset = baseAsset ? await lookup(baseAsset) : null;
+  let asset: Awaited<ReturnType<typeof lookup>> = baseAsset ? await lookup(baseAsset) : null;
+  if (!baseAsset) {
+    const listing = listingOfIntent(intent);
+    const found = listing ? await lookupListing(listing.instrumentId) : null;
+    // The routed venue symbol must be this listing's own; a mismatch is unclassified.
+    asset = found && (listing!.venueSymbol === null || compactSymbol(listing!.venueSymbol) === compactSymbol(found.symbol))
+      ? { assetId: found.assetId, baseAsset: found.baseAsset, effectiveStatus: found.effectiveStatus,
+        currentPublicationId: found.currentPublicationId }
+      : null;
+  }
 
   const context: ShariahRequestContext = {
     mode,

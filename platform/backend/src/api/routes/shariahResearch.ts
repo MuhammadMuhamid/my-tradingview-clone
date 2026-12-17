@@ -15,12 +15,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { TS_SHARIAH_V1 } from "../../shariah/policy";
 import {
-  RESEARCH_VENUE, listCatalog, refreshCatalog, researchVenueOptions, tradingUsdtListings,
+  RESEARCH_VENUE, listCatalog, listVenueCatalog, refreshCatalog, refreshVenueCatalog, researchVenueOptions,
+  spotResearchVenue, tradingUsdtListings, venueSpotListings, type SpotResearchVenue,
 } from "../../shariah/catalog";
 import {
   ResearchBatchError, approveBatch, buildBatchZip, closeBatch, createResearchBatch, getBatchDetail,
   getBatchDraft, getBatchFileText, importBatchResultFile, listBatches, listDecisions, openAssignments,
-  parseBaseAssetSelection, rejectBatchResults, type BatchViewer, type ReviewPackContextLoader,
+  parseBaseAssetSelection, parseInstrumentSelection, rejectBatchResults, type BatchViewer, type ReviewPackContextLoader,
 } from "../../shariah/researchBatch";
 import { OPTIONAL_RESEARCH_FIELDS, REQUIRED_RESEARCH_FIELDS } from "../../shariah/researchFields";
 import { decisionAgeDays, isDueForReReview, type ShariahReviewPolicy } from "../../shariah/freshness";
@@ -28,6 +29,7 @@ import type { BinanceSpotSymbolMeta } from "../../shariah/sync";
 import type { AllocationRequest } from "../../shariah/allocation";
 import type { ShariahAssetState } from "../../repositories/shariah";
 import { isAdmin, userIdOf } from "../../security/requestUser";
+import type { CanonicalInstrument } from "../../market/model";
 
 type Operator = { identity: string } | { status: 401 | 403; error: string };
 
@@ -42,6 +44,14 @@ export interface ShariahResearchDeps {
   getReviewPolicy: () => Promise<ShariahReviewPolicy>;
   trackedSymbols: () => Promise<string[]>;
   loadContext: ReviewPackContextLoader;
+  /**
+   * OWNER17 SH-01: one registry spot venue's catalogue — production reads the
+   * market-data registry (`providerRegistry.catalog`), the same catalogue
+   * symbol search uses. Never called for Binance.
+   */
+  readVenueInstruments: (venue: SpotResearchVenue) => Promise<readonly CanonicalInstrument[]>;
+  /** The registry identities of one venue's listings (`repositories/shariah.listListingAssets`). */
+  listListingAssets: (venueId: string) => Promise<ShariahAssetState[]>;
 }
 
 const viewerOf = (req: FastifyRequest): BatchViewer => ({ userId: userIdOf(req), isAdmin: isAdmin(req) });
@@ -77,6 +87,22 @@ export function refreshFailure(cause: string): string {
     + "Check the server's internet connection, then select Refresh available assets again.";
 }
 
+/**
+ * OWNER17 SH-01: a venue catalogue read failure in plain words. A location
+ * refusal gets its own sentence (retrying cannot fix it); other causes keep a
+ * short, single-line cause and the retry advice. The other venues are never
+ * affected by one venue failing.
+ */
+export function venueRefreshFailure(venue: SpotResearchVenue, cause: string): string {
+  if (/\b451\b|restricted location|\blocation\b/i.test(cause)) {
+    return `${venue.label} refuses requests from this server's location, so its list was not changed. Trying again from `
+      + "this server will not help. Other markets are not affected.";
+  }
+  const short = cause.replace(/\s+/g, " ").replace(/[{}"]/g, "").slice(0, 120);
+  return `${venue.label} could not be read, so its list was not changed (${short}). Other markets are not affected. `
+    + "Check the server's internet connection, then select Refresh available assets again.";
+}
+
 export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahResearchDeps): Promise<void> {
   const withClient = async <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> => {
     const client = await deps.connect();
@@ -88,8 +114,14 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
    * registry asset (so a delisted, already-researched one stays visible),
    * with its status, last research and whether it is already out.
    */
-  app.get("/api/shariah/catalog", async (req) => {
+  app.get("/api/shariah/catalog", async (req, reply) => {
     const viewer = viewerOf(req);
+    const requested = (req.query as { venue?: unknown } | undefined)?.venue;
+    if (requested !== undefined && requested !== RESEARCH_VENUE.id) {
+      const venue = spotResearchVenue(requested);
+      if (!venue) return reply.code(400).send({ error: "That market cannot be researched here. Choose one from the list." });
+      return venueCatalog(viewer, venue);
+    }
     const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
       [await listCatalog(client), await openAssignments(client, viewer)] as const);
     const [registry, reviewPolicy, tracked] = await Promise.all([
@@ -107,7 +139,11 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       const listing = listingOf.get(base) ?? null;
       const asset = byBase.get(base) ?? null;
       return {
+        key: base,
         baseAsset: base,
+        quoteAsset: "USDT",
+        pair: `${base}/USDT`,
+        instrumentId: `instrument:v1:BINANCE:spot:${base}:USDT:USDT:spot`,
         symbol: listing?.symbol ?? `${base}USDT`,
         listed: listing?.status === "TRADING",
         assetId: asset?.assetId ?? null,
@@ -118,7 +154,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
         decisionAgeDays: asset ? decisionAgeDays(asset, now) : null,
         dueForReReview: asset ? isDueForReReview(asset, reviewPolicy, now) : false,
         tracked: trackedSet.has(`${base}USDT`),
-        openBatch: assignments.get(base) ?? null,
+        openBatch: asset ? assignments.get(String(asset.assetId)) ?? null : null,
       };
     });
     return {
@@ -135,12 +171,84 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   });
 
   /**
+   * OWNER17 SH-01: ① for one registry spot venue — every listing its catalogue
+   * holds, each its own exact identity (venue + base + quote + spot), with that
+   * listing's OWN registry state and nothing borrowed from another venue.
+   */
+  async function venueCatalog(viewer: BatchViewer, venue: SpotResearchVenue) {
+    const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
+      [await listVenueCatalog(client, venue), await openAssignments(client, viewer)] as const);
+    const [registry, reviewPolicy] = await Promise.all([deps.listListingAssets(venue.venueId), deps.getReviewPolicy()]);
+    const byId = new Map(registry.map((a) => [String(a.assetId), a]));
+    const now = Date.now();
+    const assets = listings
+      .filter((l) => l.status === "TRADING" || l.assetId !== null)
+      .map((l) => {
+        const asset = l.assetId ? byId.get(l.assetId) ?? null : null;
+        return {
+          key: l.instrumentId,
+          baseAsset: l.baseAsset,
+          quoteAsset: l.quoteAsset,
+          pair: `${l.baseAsset}/${l.quoteAsset}`,
+          symbol: l.symbol,
+          instrumentId: l.instrumentId,
+          listed: l.status === "TRADING",
+          assetId: asset?.assetId ?? null,
+          lifecycle: asset?.lifecycle ?? null,
+          effectiveStatus: asset?.effectiveStatus ?? null,
+          binanceAvailable: null,
+          lastResearchedAt: asset?.reviewedAt ?? null,
+          decisionAgeDays: asset ? decisionAgeDays(asset, now) : null,
+          dueForReReview: asset ? isDueForReReview(asset, reviewPolicy, now) : false,
+          tracked: false,
+          openBatch: asset ? assignments.get(String(asset.assetId)) ?? null : null,
+        };
+      });
+    return {
+      policyVersion: TS_SHARIAH_V1,
+      venue: { id: venue.id, label: venue.label },
+      venues: researchVenueOptions(),
+      researchFields: {
+        required: REQUIRED_RESEARCH_FIELDS,
+        optional: OPTIONAL_RESEARCH_FIELDS.map((f) => ({ key: f.key, label: f.label })),
+      },
+      lastRefreshedAt,
+      assets,
+    };
+  }
+
+  /**
    * "Refresh available assets": one exchangeInfo read, stored whole in the
    * catalog, then the same registry sync as before on that same answer.
+   *
+   * OWNER17 SH-01: with `{ venue }` naming a registry spot venue, that venue's
+   * catalogue alone is read and stored; a failure there names that venue and
+   * changes nothing anywhere else. Binance is only ever read through its own
+   * path below — never through another venue, mirror or location.
    */
   app.post("/api/shariah/catalog/refresh", async (req, reply) => {
     const operator = await deps.operatorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    const requested = ((req.body ?? {}) as { venue?: unknown }).venue;
+    if (requested !== undefined && requested !== RESEARCH_VENUE.id) {
+      const venue = spotResearchVenue(requested);
+      if (!venue) return reply.code(400).send({ error: "That market cannot be researched here. Choose one from the list." });
+      let instruments: readonly CanonicalInstrument[];
+      try {
+        instruments = await deps.readVenueInstruments(venue);
+      } catch (error) {
+        return reply.code(502).send({ error: venueRefreshFailure(venue, (error as Error).message ?? String(error)), venue: venue.id });
+      }
+      const listings = venueSpotListings(venue, instruments);
+      if (listings.length === 0) {
+        return reply.code(502).send({
+          error: `${venue.label} answered with no trading spot pairs, so its list was not changed. Other markets are not affected. Try again later.`,
+          venue: venue.id,
+        });
+      }
+      const catalog = await withClient((client) => refreshVenueCatalog(client, venue, listings));
+      return { venue: { id: venue.id, label: venue.label }, catalog, registry: { skipped: true, reason: null } };
+    }
     let exchangeSymbols: readonly BinanceSpotSymbolMeta[];
     try {
       exchangeSymbols = await deps.readExchangeSymbols();
@@ -174,11 +282,18 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
-      const baseAssets = parseBaseAssetSelection(body.baseAssets);
+      // OWNER17 SH-01: `{ venue, instrumentIds }` exports exact listings of one registry spot venue.
+      const listingVenue = body.venue !== undefined && body.venue !== RESEARCH_VENUE.id ? spotResearchVenue(body.venue) : null;
+      if (body.venue !== undefined && body.venue !== RESEARCH_VENUE.id && !listingVenue) {
+        return reply.code(400).send({ error: "That market cannot be researched here. Choose one from the list." });
+      }
+      const instrumentIds = listingVenue ? parseInstrumentSelection(body.instrumentIds, listingVenue) : undefined;
+      const baseAssets = listingVenue ? [] : parseBaseAssetSelection(body.baseAssets);
       const split = parseSplit(body);
       if (typeof split === "string") return reply.code(400).send({ error: split });
       const created = await withClient((client) => createResearchBatch(client, {
         viewer: viewerOf(req), createdBy: operator.identity, baseAssets, split,
+        ...(listingVenue ? { listingVenue, instrumentIds } : {}),
         includeAlreadyOut: body.includeAlreadyOut === true, loadContext: deps.loadContext,
         researchFields: Array.isArray(body.researchFields) ? body.researchFields as string[] : undefined,
       }));

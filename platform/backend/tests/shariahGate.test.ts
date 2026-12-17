@@ -126,6 +126,48 @@ test("a Binance BTC verdict is never inherited by another venue, quote or market
   }
 });
 
+test("OWNER17 SH-01: an exact listing's decision answers only for that listing — whole id, routed venue and venue symbol", async () => {
+  const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
+  const asked: string[] = [];
+  // LABELLED FIXTURE registry: Coinbase SOL-USD is ELIGIBLE; nothing else is known, Binance included.
+  const registry: ShariahGateDeps = {
+    readMode: async () => "enforce",
+    lookupBaseAsset: async () => null,
+    lookupListing: async (id) => {
+      asked.push(id);
+      return id === SOL_CB ? { assetId: "900", baseAsset: "SOL", symbol: "SOL-USD", effectiveStatus: "ELIGIBLE", currentPublicationId: "77" } : null;
+    },
+  };
+  const buy = (symbol: string, canonicalInstrumentId?: string, venue?: string) =>
+    evaluateShariahGate(canonicalInstrumentId === undefined ? { symbol, side: "BUY" }
+      : { symbol, canonicalInstrumentId, venue: venue!, side: "BUY" }, registry);
+  const ok = await buy("SOL-USD", SOL_CB, "coinbase");
+  assert.equal(ok.allowed, true);
+  assert.deepEqual([ok.context.assetId, ok.context.baseAsset, ok.context.publicationId], ["900", "SOL", "77"]);
+  assert.equal((await buy("SOLUSD", SOL_CB, "coinbase")).allowed, true, "separators are spelling, not identity");
+  assert.equal((await buy(SOL_CB)).allowed, true, "a bare canonical id names its venue itself");
+  for (const [symbol, id, venue] of [
+    ["SOL/USD", "instrument:v1:KRAKEN:spot:SOL:USD:USD:spot", "kraken"],
+    ["SOL-USDC", "instrument:v1:COINBASE:spot:SOL:USDC:USDC:spot", "coinbase"],
+    ["SOL-USD", SOL_CB, "kraken"],
+    ["ADA-USD", SOL_CB, "coinbase"],
+    ["SOLUSDT", "instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot", "binance"],
+    ["SOL-USD", "instrument:v1:COINBASE:perpetual:SOL:USD:USD:perpetual", "coinbase"],
+  ] as const) {
+    const refused = await buy(symbol, id, venue);
+    assert.equal(refused.allowed, false, `${id} via ${venue}/${symbol} inherited Coinbase SOL-USD`);
+    assert.equal(refused.context.assetId, null);
+    assert.equal(refused.context.effectiveStatus, "REVIEW");
+    assert.equal((await evaluateShariahGate({ symbol, canonicalInstrumentId: id, venue, side: "SELL" }, registry)).allowed, true);
+  }
+  assert.equal((await buy("SOLUSDT")).allowed, false, "Binance SOLUSDT never reads a listing decision");
+  assert.ok(!asked.includes("instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot"), "Binance ids never reach the listing lookup");
+  // A registry double without a listing reader knows no listings: fail closed, no database read.
+  const binanceOnly = await evaluateShariahGate({ symbol: "SOL-USD", canonicalInstrumentId: SOL_CB, venue: "coinbase", side: "BUY" },
+    deps("enforce", "ELIGIBLE"));
+  assert.equal(binanceOnly.allowed, false);
+});
+
 // ── 15-16: exits are never blocked, and nothing ever liquidates ────────────
 
 test("SELL succeeds in every status, in every mode", async () => {

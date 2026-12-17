@@ -41,6 +41,21 @@ export interface ShariahAssetState {
   updatedAt: string | null;
   /** The immutable publication the current state came from, when it came from one. */
   currentPublicationId: string | null;
+  /**
+   * OWNER17 SH-01: set only on a non-Binance spot listing identity (migration
+   * 073). Its `binanceAvailable` is false — it is not the Binance listing — and
+   * `listing.available` is its own venue's listing state.
+   */
+  listing?: ShariahListingIdentity;
+}
+
+/** One exact spot listing on a venue other than Binance: its own asset, never another venue's. */
+export interface ShariahListingIdentity {
+  venue: string;
+  quoteAsset: string;
+  symbol: string;
+  instrumentId: string;
+  available: boolean;
 }
 
 interface AssetStateRow {
@@ -91,6 +106,48 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
   };
 }
 
+interface ListingStateRow extends AssetStateRow {
+  venue: string; quote_asset: string; symbol: string; instrument_id: string; available: boolean;
+}
+
+const SELECT_LISTING_STATE = `
+  SELECT l.asset_id, l.base_asset, a.project_name, false AS binance_available,
+         r.classification, r.lifecycle, r.policy_version, r.reason,
+         r.prohibited_categories, r.reviewed_at, r.published_at,
+         r.updated_at, r.current_publication_id,
+         l.venue, l.quote_asset, l.symbol, l.instrument_id, l.available
+    FROM shariah_asset_listing_mappings l
+    JOIN shariah_assets a ON a.asset_id = l.asset_id
+    LEFT JOIN shariah_records r ON r.asset_id = l.asset_id
+`;
+
+function toListingState(row: ListingStateRow): ShariahAssetState {
+  return {
+    ...toAssetState(row),
+    listing: { venue: row.venue, quoteAsset: row.quote_asset, symbol: row.symbol,
+      instrumentId: row.instrument_id, available: row.available },
+  };
+}
+
+/**
+ * OWNER17 SH-01: the exact non-Binance spot listing a canonical instrument id
+ * names, while its venue still lists it. The id is the whole identity — no
+ * ticker, quote or venue is ever substituted, so another venue's decision for
+ * the same coin can never answer here.
+ */
+export async function getActiveListingAssetByInstrumentId(instrumentId: string): Promise<ShariahAssetState | null> {
+  const { rows } = await query<ListingStateRow>(
+    `${SELECT_LISTING_STATE} WHERE l.instrument_id = $1 AND l.available`, [instrumentId]);
+  return rows[0] ? toListingState(rows[0]) : null;
+}
+
+/** Every registry identity of one non-Binance venue's spot listings, available or not. */
+export async function listListingAssets(venueId: string): Promise<ShariahAssetState[]> {
+  const { rows } = await query<ListingStateRow>(
+    `${SELECT_LISTING_STATE} WHERE l.venue = $1 ORDER BY l.base_asset, l.quote_asset`, [venueId]);
+  return rows.map(toListingState);
+}
+
 /** Resolve by current Binance base symbol, e.g. "BTC" for BTCUSDT. */
 export async function getAssetByBaseSymbol(baseAsset: string): Promise<ShariahAssetState | null> {
   const { rows } = await query<AssetStateRow>(
@@ -113,7 +170,9 @@ export async function getAssetById(assetId: string): Promise<ShariahAssetState |
     `${SELECT_ASSET_STATE} WHERE m.asset_id = $1`,
     [assetId]
   );
-  return rows[0] ? toAssetState(rows[0]) : null;
+  if (rows[0]) return toAssetState(rows[0]);
+  const listing = await query<ListingStateRow>(`${SELECT_LISTING_STATE} WHERE l.asset_id = $1`, [assetId]);
+  return listing.rows[0] ? toListingState(listing.rows[0]) : null;
 }
 
 /** Every base asset currently qualifying as active Binance Spot USDT + Trading Scene supported. */

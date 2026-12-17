@@ -146,3 +146,42 @@ export async function syncShariahUniverse(
 
   return { created, reactivated, deactivated: deactivated.rows.map((r) => r.base_asset) };
 }
+
+/** One exact spot listing on a registry venue other than Binance (catalog.ts `VenueSpotListing`). */
+export interface SpotListingIdentity {
+  venueId: string;
+  baseAsset: string;
+  quoteAsset: string;
+  symbol: string;
+  instrumentId: string;
+}
+
+/**
+ * OWNER17 SH-01: brings one exact non-Binance spot listing into the registry,
+ * by the same rule `upsertMapping` uses for Binance: a new one gets its OWN
+ * stable asset and an UNSCREENED (REVIEW) record. It never looks for, links to
+ * or copies from another listing of the same coin — not on Binance, not on
+ * this venue under another quote. Availability afterwards follows that
+ * venue's own catalogue refresh (catalog.ts `refreshVenueCatalog`).
+ */
+export async function upsertListingMapping(
+  db: ShariahDbClient,
+  listing: SpotListingIdentity
+): Promise<{ assetId: string; created: boolean }> {
+  const existing = await db.query<{ asset_id: string }>(
+    "SELECT asset_id FROM shariah_asset_listing_mappings WHERE instrument_id = $1", [listing.instrumentId]);
+  if (existing.rows[0]) return { assetId: String(existing.rows[0].asset_id), created: false };
+  const asset = await db.query<{ asset_id: string }>("INSERT INTO shariah_assets DEFAULT VALUES RETURNING asset_id");
+  const assetId = String(asset.rows[0]!.asset_id);
+  await db.query(
+    `INSERT INTO shariah_asset_listing_mappings
+       (asset_id, venue, base_asset, quote_asset, symbol, instrument_id, available, last_seen_at)
+     VALUES ($1, $2, $3, $4, $5, $6, true, now())`,
+    [assetId, listing.venueId, listing.baseAsset, listing.quoteAsset, listing.symbol, listing.instrumentId]);
+  await db.query(
+    `INSERT INTO shariah_records (asset_id, classification, lifecycle, policy_version)
+     VALUES ($1, 'REVIEW', 'UNSCREENED', 'TS_SHARIAH_V1')
+     ON CONFLICT (asset_id) DO NOTHING`,
+    [assetId]);
+  return { assetId, created: true };
+}

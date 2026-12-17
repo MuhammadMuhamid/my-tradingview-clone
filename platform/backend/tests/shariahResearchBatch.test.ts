@@ -20,9 +20,11 @@ import {
   aiResearchInstructions, buildBatchFile, orderForBatch, readMeFirst, returnTemplate, splitEnvelope,
   type BatchFileAsset,
 } from "../src/shariah/researchBatch";
-import { refreshFailure } from "../src/api/routes/shariahResearch";
+import { refreshFailure, venueRefreshFailure } from "../src/api/routes/shariahResearch";
+import type { CanonicalInstrument } from "../src/market/model";
 import {
   INSTRUMENT_CLASS_LABEL, INSTRUMENT_CLASS_REASON, RESEARCH_VENUE, researchVenueOptions, tradingUsdtListings,
+  spotResearchVenue, venueSpotListings,
 } from "../src/shariah/catalog";
 import { REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT } from "../src/shariah/reviewPack";
 import { parseReviewResults } from "../src/shariah/reviewImport";
@@ -225,32 +227,74 @@ test("the catalog keeps every trading USDT base asset, once, whatever is tracked
   assert.deepEqual(listings.map((l) => l.baseAsset), ["AAA", "BBB"]);
 });
 
-test("only Binance Spot USDT is selectable; every other market is listed by kind of instrument with its own plain reason", () => {
+test("OWNER17 SH-01: Coinbase and Kraken spot are selectable after Binance, each a market of its own; other kinds stay unavailable with their reasons", () => {
   const venues = researchVenueOptions();
   assert.deepEqual(venues[0], {
     id: RESEARCH_VENUE.id, label: "Binance — Spot, USDT pairs", supported: true, reason: null,
     instrumentClass: "crypto_spot", classLabel: INSTRUMENT_CLASS_LABEL.crypto_spot,
   });
-  const others = venues.slice(1);
+  // Before SH-01 only venues[0] was supported, and Coinbase/Kraken were "not supported yet".
+  assert.deepEqual(venues.slice(1, 3).map((v) => [v.id, v.label, v.supported, v.venueId]), [
+    ["coinbase-spot", "Coinbase — Spot", true, "COINBASE"],
+    ["kraken-spot", "Kraken — Spot", true, "KRAKEN"],
+  ]);
+  const supported = venues.filter((v) => v.supported);
+  assert.ok(supported.every((v) => v.instrumentClass === "crypto_spot" && v.reason === null));
+  assert.ok(supported.some((v) => v.id === "okx-spot") && supported.some((v) => v.id === "bybit-spot"),
+    "the other public spot adapters the registry reads are researchable too");
+  // Robinhood's catalogue needs a credential: listed, not selectable, with the adapter's own reason.
+  const robinhood = venues.find((v) => v.id === "robinhood-spot");
+  assert.equal(robinhood?.supported, false);
+  assert.match(robinhood?.reason ?? "", /API key/);
+  assert.match(robinhood?.reason ?? "", /never a matching ticker/);
+  assert.match(robinhood?.reason ?? "", /selling is never blocked/);
+  // Derivatives, securities and other instruments: unavailable, with their unchanged reasons.
+  const others = venues.filter((v) => v.instrumentClass !== "crypto_spot");
   assert.ok(others.length > 0);
   for (const v of others) {
     assert.equal(v.supported, false);
     assert.equal(v.reason, INSTRUMENT_CLASS_REASON[v.instrumentClass]);
     assert.equal(v.classLabel, INSTRUMENT_CLASS_LABEL[v.instrumentClass]);
   }
-  assert.equal(venues.filter((v) => v.supported).length, 1);
-  // Securities, crypto spot, derivatives and other instruments are told apart.
-  assert.equal(others.find((v) => v.label === "Kraken — Spot")?.instrumentClass, "crypto_spot");
   assert.equal(others.find((v) => v.label === "Nasdaq")?.instrumentClass, "security");
   assert.equal(others.find((v) => v.id === "binance-futures")?.instrumentClass, "crypto_derivative");
   assert.equal(others.find((v) => v.label === "OANDA OTC FX")?.instrumentClass, "other");
-  // The crypto-spot reason says why a matching ticker is not enough.
-  assert.match(INSTRUMENT_CLASS_REASON.crypto_spot, /never a matching ticker/);
-  assert.match(INSTRUMENT_CLASS_REASON.crypto_spot, /selling is never blocked/);
-  // Grouped: spot first, then derivatives, securities, other.
-  const order = others.map((v) => v.instrumentClass);
-  assert.deepEqual(order, [...order].sort((a, b) =>
-    ["crypto_spot", "crypto_derivative", "security", "other"].indexOf(a) - ["crypto_spot", "crypto_derivative", "security", "other"].indexOf(b)));
+  // Each venue appears once: no "kraken" option beside "kraken-spot".
+  assert.equal(venues.filter((v) => /kraken/.test(v.id)).length, 1);
+  // Grouped: supported first, then spot, derivatives, securities, other.
+  const rank = (v: (typeof venues)[number]) => (v.supported ? 0 : 1) * 10
+    + ["crypto_spot", "crypto_derivative", "security", "other"].indexOf(v.instrumentClass);
+  assert.deepEqual(venues.map(rank), [...venues.map(rank)].sort((x, y) => x - y));
+  assert.equal(spotResearchVenue("binance-spot-usdt"), null, "Binance is never read through the registry path");
+  assert.equal(spotResearchVenue("robinhood-spot"), null, "an unreadable catalogue cannot be chosen");
+  assert.equal(spotResearchVenue("coinbase-spot")?.providerId, "coinbase-spot");
+});
+
+test("OWNER17 SH-01: a venue refresh keeps each active spot pair of THAT venue as its own listing, never merged by base", () => {
+  const venue = spotResearchVenue("coinbase-spot")!;
+  const inst = (venueId: string, base: string, quote: string, over: { type?: string; status?: string; symbol?: string } = {}) => ({
+    identity: { canonicalId: "", venueId, assetClass: "crypto", instrumentType: over.type ?? "spot", baseAsset: base,
+      quoteAsset: quote, settlementAsset: quote, series: { kind: "spot" } },
+    listing: { providerId: "coinbase-spot", providerSymbol: over.symbol ?? `${base}-${quote}`, status: over.status ?? "active" },
+  }) as unknown as CanonicalInstrument;
+  const rows = venueSpotListings(venue, [
+    inst("COINBASE", "SOL", "USD"), inst("COINBASE", "SOL", "USDC"), inst("COINBASE", "SOL", "USD"),
+    inst("COINBASE", "ADA", "USD", { status: "halted" }), inst("COINBASE", "BTC", "USD", { type: "perpetual" }),
+    inst("KRAKEN", "SOL", "USD", { symbol: "SOL/USD" }),
+  ]);
+  assert.deepEqual(rows, [
+    { baseAsset: "SOL", quoteAsset: "USD", symbol: "SOL-USD", instrumentId: "instrument:v1:COINBASE:spot:SOL:USD:USD:spot" },
+    { baseAsset: "SOL", quoteAsset: "USDC", symbol: "SOL-USDC", instrumentId: "instrument:v1:COINBASE:spot:SOL:USDC:USDC:spot" },
+  ]);
+});
+
+test("OWNER17 SH-01: a venue refresh failure names that venue, never Binance, and says the others are unaffected", () => {
+  const kraken = spotResearchVenue("kraken-spot")!;
+  assert.match(venueRefreshFailure(kraken, "getaddrinfo ENOTFOUND api.kraken.com"),
+    /^Kraken — Spot could not be read, so its list was not changed \(getaddrinfo ENOTFOUND api\.kraken\.com\)\. Other markets are not affected\./);
+  const located = venueRefreshFailure(kraken, 'HTTP 451 {"msg":"restricted location"}');
+  assert.match(located, /refuses requests from this server's location/);
+  assert.doesNotMatch(located, /\{|451|Binance/);
 });
 
 // ── the gate in front of every new write ────────────────────────────────────
