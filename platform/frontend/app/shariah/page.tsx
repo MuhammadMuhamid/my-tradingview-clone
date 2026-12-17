@@ -647,6 +647,7 @@ export default function ShariahPage() {
           )}
           {universe && (universe.counts.legacyAdoptable ?? 0) > 0 && (
             <LegacyAdoptionNotice count={universe.counts.legacyAdoptable ?? 0} canManage={canManage}
+              adoptable={universe.assets.filter(canAdoptLegacy)}
               onAdopted={async (message) => { setNotice(message); await loadUniverse(); }}
               onError={(e) => setError(failed("The legacy decisions were not adopted.", e))} />
           )}
@@ -1174,14 +1175,22 @@ function BatchReviewCard({
  * reference, never this account's status. Adopting them is deliberate, and
  * each adoption is recorded as this account's decision naming its source.
  */
-function LegacyAdoptionNotice({ count, canManage, onAdopted, onError }: {
+function LegacyAdoptionNotice({ count, canManage, adoptable, onAdopted, onError }: {
   count: number;
   canManage: boolean;
+  /** The adoptable assets this page has (for the confirmation's summary). */
+  adoptable: ShariahAssetState[];
   onAdopted: (message: string) => Promise<void>;
   onError: (error: unknown) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const byClass = (["ELIGIBLE", "REVIEW", "EXCLUDED"] as const)
+    .map((c) => [c, adoptable.filter((a) => a.legacyReference?.classification === c).length] as const)
+    .filter(([, n]) => n > 0);
+  const oldest = adoptable.map((a) => a.legacyReference?.publishedAt).filter((v): v is string => !!v).sort()[0] ?? null;
   const adoptAll = async () => {
+    setConfirming(false);
     setBusy(true);
     try {
       const result = await shariahApi.adoptLegacy({ all: true });
@@ -1200,7 +1209,21 @@ function LegacyAdoptionNotice({ count, canManage, onAdopted, onError }: {
         owned its decisions {count === 1 ? "is" : "are"} shown as a reference. {count === 1 ? "It does" : "They do"} not
         apply to your account until you adopt {count === 1 ? "it" : "them"}; your own decisions are never replaced.
       </span>
-      {canManage && <Button disabled={busy} onClick={() => void adoptAll()}>Adopt all as my decisions</Button>}
+      {canManage && !confirming && <Button disabled={busy} onClick={() => setConfirming(true)}>Adopt all as my decisions</Button>}
+      {canManage && confirming && (
+        <div className="basis-full rounded-md border border-warn/30 bg-warn/10 px-3 py-2" role="alert" data-legacy-adoption-confirm>
+          <p className="text-ink">
+            Adopt {countLabel(count, "legacy decision", "legacy decisions")} as your own
+            {byClass.length > 0 && <> ({byClass.map(([c, n]) => `${n} ${c}`).join(", ")})</>}?
+            {oldest && <> The oldest was published {fmtUtcStamp(oldest)}.</>} Each becomes your decision and takes
+            effect for your BUYs at once when your Shariah Mode is on; the original stays recorded as its source.
+          </p>
+          <span className="mt-2 flex flex-wrap gap-2">
+            <Button variant="primary" disabled={busy} onClick={() => void adoptAll()}>Adopt {count}</Button>
+            <Button disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+          </span>
+        </div>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import {
 import { Refusal, resolveStepUp, type StepUpProof } from "../../security/stepUp";
 import { userIdOf } from "../../security/requestUser";
 import * as users from "../../repositories/users";
+import { appendAdminAudit } from "../../repositories/adminAudit";
 import {
   buildPayload, deliver, validateWebhookUrl, withShariahEvidence, type SignalContext,
 } from "../../alerts/dispatcher";
@@ -38,6 +39,30 @@ const realStepUp: ActivationStepUp = async (req, reply) => {
   if (!account) throw new Refusal(401, "not_authenticated", "not authenticated");
   return resolveStepUp(req, reply, account, { tier: "grant" });
 };
+
+/**
+ * OWNER17 SH-01 B1 (review #2): every deployment created before accounts owned
+ * Shariah decisions belonged to the installation owner — the built-in
+ * administrator that migration 050 assigned all prior rows to, or the
+ * configured owner account. Only that account may claim or act for one.
+ */
+async function isLegacyOwner(userId: string): Promise<boolean> {
+  if (userId === users.ADMIN_USER_ID) return true;
+  const account = await users.getUser(userId);
+  return !!account && users.isOwner(account);
+}
+
+/**
+ * Review #4: only the deployment's owner may change it or fire its test signal
+ * (an ownerless one: only the legacy owner). Another administrator would
+ * otherwise trade under that owner's Shariah decisions.
+ */
+async function mayActFor(req: FastifyRequest, dep: Pick<DeploymentRow, "ownerUserId">): Promise<boolean> {
+  const me = userIdOf(req);
+  return dep.ownerUserId ? dep.ownerUserId === me : isLegacyOwner(me);
+}
+
+const NOT_YOURS = "This automation belongs to another account, so only that account can change it or send its test signal.";
 
 /** X-01: the typed refusal for a strategy the live runner cannot run. */
 const notAutomatable = (reply: FastifyReply, key: string | null) => {
@@ -163,10 +188,19 @@ export function deploymentRoutes(
 
     /*
      * OWNER17 SH-01 B1: a deployment created before accounts owned Shariah
-     * decisions has no owner, so it trades under no account's decisions (BUY is
-     * refused whenever the default Mode enforces). Claiming it is deliberate and
-     * only ever takes an ownerless deployment.
+     * decisions has no owner, so it trades under no account's decisions and
+     * the strictest Mode on the installation (BUY refused whenever anyone
+     * enforces). Claiming it is deliberate, only ever takes an ownerless
+     * deployment, only by the installation owner it belonged to, and is audited.
      */
+    const claimOne = async (req: FastifyRequest, id: string): Promise<boolean> => {
+      const me = userIdOf(req);
+      if (!(await deploymentRepo.claimDeployment(id, me))) return false;
+      await appendAdminAudit(me, "deployment.claim", `deployment:${id}`, { previousOwner: null });
+      return true;
+    };
+    const ONLY_OWNER = "Only the installation owner can claim an automation created before accounts owned their Shariah decisions.";
+
     app.post("/api/deployments/:id/claim", async (req, reply) => {
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
@@ -175,10 +209,21 @@ export function deploymentRoutes(
         return reply.code(409).send({ error: dep.ownerUserId === userIdOf(req)
           ? "This automation is already yours." : "This automation already belongs to another account." });
       }
-      if (!(await deploymentRepo.claimDeployment(id, userIdOf(req)))) {
+      if (!(await isLegacyOwner(userIdOf(req)))) return reply.code(403).send({ error: ONLY_OWNER });
+      if (!(await claimOne(req, id))) {
         return reply.code(409).send({ error: "This automation was claimed a moment ago. Reload to see its owner." });
       }
       return publicDeployment((await deploymentRepo.getDeployment(id))!);
+    });
+
+    /** Claim every ownerless automation at once (the owner's upgrade step), each one audited. */
+    app.post("/api/deployments/claim-legacy", async (req, reply) => {
+      if (!(await isLegacyOwner(userIdOf(req)))) return reply.code(403).send({ error: ONLY_OWNER });
+      const claimed: string[] = [];
+      for (const dep of await deploymentRepo.listDeployments()) {
+        if (!dep.ownerUserId && await claimOne(req, dep.id)) claimed.push(dep.id);
+      }
+      return { claimed };
     });
 
     app.get("/api/deployments", async () => (await deploymentRepo.listDeployments()).map(publicDeployment));
@@ -200,6 +245,7 @@ export function deploymentRoutes(
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
       if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (!(await mayActFor(req, dep))) return reply.code(403).send({ error: NOT_YOURS });
       const input = (req.body ?? {}) as DeploymentPatchInput;
       // X-03: turning a RUNNING simulation into real orders would start live
       // trading without the activation's acknowledgement and step-up. Pause,
@@ -338,6 +384,7 @@ export function deploymentRoutes(
       }
       const dep = await readDeployment(id);
       if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (!(await mayActFor(req, dep))) return reply.code(403).send({ error: NOT_YOURS });
       if (dep.status !== "paused") {
         return reply.code(409).send({ error: "test-signal requires a paused deployment" });
       }

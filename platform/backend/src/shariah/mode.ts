@@ -66,15 +66,21 @@ export async function getLegacyInstallationShariahMode(): Promise<ShariahMode> {
  * account until that account deliberately turns it off for itself. No other
  * account can move it, because no one writes the legacy key.
  *
- * `userId: null` is a background path with no owning account (a legacy
- * deployment): it gets the same starting Mode and, in the gate, no decisions.
+ * `userId: null` is a background path with no owning account (a legacy,
+ * unclaimed deployment). It reads no decisions in the gate, and its Mode is
+ * the STRICTEST on the installation (review REVIEW-O17-SH01B1 #1): enforce
+ * when the legacy Mode was ON or ANY account enforces. Otherwise the owner
+ * turning their own Mode ON would leave every unclaimed automation of theirs
+ * buying unscreened. It stays so until the deployment is claimed.
  */
 export async function getShariahMode(userId: string | null): Promise<ShariahMode> {
-  if (userId !== null) {
-    const { rows } = await query<{ mode: unknown }>(
-      "SELECT mode FROM shariah_account_modes WHERE user_id = $1", [userId]);
-    if (rows[0] && isShariahMode(rows[0].mode)) return rows[0].mode;
+  if (userId === null) {
+    if (await getLegacyInstallationShariahMode() === "enforce") return "enforce";
+    return (await anyAccountEnforces()) ? "enforce" : "off";
   }
+  const { rows } = await query<{ mode: unknown }>(
+    "SELECT mode FROM shariah_account_modes WHERE user_id = $1", [userId]);
+  if (rows[0] && isShariahMode(rows[0].mode)) return rows[0].mode;
   return getLegacyInstallationShariahMode();
 }
 
@@ -96,11 +102,20 @@ export async function setShariahMode(userId: string, mode: ShariahMode): Promise
  * lower protection another account relies on.
  */
 export async function anotherAccountEnforces(userId: string): Promise<boolean> {
+  return accountsEnforce(userId);
+}
+
+/** Whether any account at all currently enforces (its own row, or the legacy starting Mode). */
+export async function anyAccountEnforces(): Promise<boolean> {
+  return accountsEnforce(null);
+}
+
+async function accountsEnforce(excluding: string | null): Promise<boolean> {
   const legacy = await getLegacyInstallationShariahMode();
   const { rows } = await query<{ any: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM users u LEFT JOIN shariah_account_modes m ON m.user_id = u.id
-        WHERE u.id <> $1 AND COALESCE(m.mode, $2) = 'enforce') AS any`,
-    [userId, legacy]);
+        WHERE ($1::uuid IS NULL OR u.id <> $1::uuid) AND COALESCE(m.mode, $2) = 'enforce') AS any`,
+    [excluding, legacy]);
   return rows[0]?.any === true;
 }

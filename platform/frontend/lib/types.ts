@@ -480,6 +480,12 @@ export interface Deployment {
   botUuid: string | null;
   /** The Bot bot whose webhook secret this deployment carries (linked from /bot), if any. */
   botId?: string | null;
+  /**
+   * OWNER17 SH-01 B1: the account whose Shariah Mode and decisions this
+   * automation trades under. Null on one created before accounts owned their
+   * decisions: it reads no decisions, so under Shariah enforcement it does not buy.
+   */
+  ownerUserId?: string | null;
   buyQuoteQty: number | null;
   runtimeState: { position: "flat" | "long"; entryPrice: number | null };
   lastBarTime: string | null;

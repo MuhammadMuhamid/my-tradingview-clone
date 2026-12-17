@@ -351,9 +351,13 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
     const signal = (id: string, who: keyof typeof USERS) => deployments.inject({ method: "POST",
       url: `/api/deployments/${id}/test-signal`, headers: as(who), payload: { action: "buy", confirmation: "LIVE_TEST" } });
     // A owns d-a and has adopted BTC: the gate passes (the stubbed ticker then fails: 502, not 403).
-    assert.equal((await signal("d-a", "b")).statusCode, 502, "the clicker's account is not the automation's");
-    // C owns d-c: C never chose a Mode (legacy start: ON) and decided nothing, whoever presses the button.
-    const refused = await signal("d-c", "a");
+    assert.equal((await signal("d-a", "a")).statusCode, 502);
+    // Review #4: another administrator may not fire A's automation (it would trade under A's decisions).
+    const notYours = await signal("d-a", "b");
+    assert.equal(notYours.statusCode, 403);
+    assert.match(notYours.json().error, /belongs to another account/);
+    // C owns d-c: C never chose a Mode (legacy start: ON) and decided nothing.
+    const refused = await signal("d-c", "c");
     assert.equal(refused.statusCode, 403);
     assert.equal(refused.json().shariah.effectiveStatus, "REVIEW");
     // No owner: no account's decision applies — not A's, not B's, not the legacy one.
@@ -382,6 +386,78 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
       assert.equal((await routes.inject({ method: "POST", url: `/api/deployments/${legacy.id}/claim`, headers: as("b") })).statusCode, 409);
       assert.equal((await routes.inject({ method: "POST", url: `/api/deployments/${mine.id}/claim`, headers: as("a") })).statusCode, 409);
       assert.equal((await deploymentRepo.getDeployment(mine.id))!.ownerUserId, B, "an owned deployment is never re-assigned");
+
+      // Review #2: only the installation owner may claim; a second admin or a standard account is refused.
+      const another = await deploymentRepo.createDeployment({ strategyId: strategy, symbol: "BTCUSDT", timeframe: "15m",
+        params: {} as never, delivery: "paper" });
+      for (const who of ["b", "c"] as const) {
+        const refused = await routes.inject({ method: "POST", url: `/api/deployments/${another.id}/claim`, headers: as(who) });
+        assert.equal(refused.statusCode, 403, who);
+        assert.equal((await routes.inject({ method: "POST", url: "/api/deployments/claim-legacy", headers: as(who) })).statusCode, 403, who);
+      }
+      assert.equal((await deploymentRepo.getDeployment(another.id))!.ownerUserId, null, "a refused claim assigns nothing");
+      // Review #4: an ownerless deployment is the legacy owner's to edit; an owned one only its owner's.
+      assert.equal((await routes.inject({ method: "PATCH", url: `/api/deployments/${another.id}`, headers: as("b"),
+        payload: { buyQuoteQty: 5 } })).statusCode, 403);
+      assert.equal((await routes.inject({ method: "PATCH", url: `/api/deployments/${mine.id}`, headers: as("a"),
+        payload: { buyQuoteQty: 5 } })).statusCode, 403);
+      assert.equal((await routes.inject({ method: "PATCH", url: `/api/deployments/${mine.id}`, headers: as("b"),
+        payload: { buyQuoteQty: 5 } })).statusCode, 200);
+      // The owner claims every remaining ownerless automation at once; each claim is audited.
+      const all = await routes.inject({ method: "POST", url: "/api/deployments/claim-legacy", headers: as("a") });
+      assert.equal(all.statusCode, 200, all.body);
+      assert.deepEqual(all.json().claimed, [another.id]);
+      const audit = (await query<{ actor: string; target: string }>(
+        "SELECT actor, target FROM admin_audit WHERE action = 'deployment.claim' ORDER BY id")).rows;
+      assert.deepEqual(audit.map((r) => [r.actor, r.target]),
+        [[A, `deployment:${legacy.id}`], [A, `deployment:${another.id}`]]);
     } finally { await routes.close(); }
+  });
+
+  await t.test("review #1: with the legacy Mode OFF, an unclaimed automation still fails closed once any account enforces", async () => {
+    // An installation that never enforced before B1 (the shipped default).
+    await query(`UPDATE app_settings SET value = '{"mode":"off"}' WHERE key = 'shariah.mode'`);
+    assert.equal(await getShariahMode(A), "enforce", "A chose ON earlier");
+    const ownerless = await buy(null);
+    assert.equal(ownerless.allowed, false, "the owner turning their Mode ON must cover their unclaimed automations");
+    assert.equal(ownerless.context.mode, "enforce");
+    assert.equal((await evaluateShariahGate({ symbol: "BTCUSDT", side: "SELL", userId: null })).allowed, true);
+    // Nobody enforces: the unclaimed automation behaves as before B1 (Mode off).
+    assert.equal((await app.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "off" } })).statusCode, 200);
+    assert.equal(await getShariahMode(null), "off");
+    assert.equal((await buy(null)).allowed, true);
+  });
+
+  await t.test("review #6: two accounts changing Mode at once cannot leave the Bot floor off while one enforces", async () => {
+    // A enforces, B is off; then A turns off while B turns on, at the same moment.
+    let floor: "off" | "enforce" = "off";
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const race = Fastify({ logger: false });
+    withUsers(race);
+    await race.register(shariahRoutes, {
+      connect: () => pool.connect() as Promise<PoolClient>,
+      operatorAccount: async (id: string) => ({ email: EMAILS[id] ?? null }),
+      botEnforcement: { controlChannelConfigured: true, request: (async (input: { method: string; body?: { mode?: "off" | "enforce" } }) => {
+        if (input.method === "GET") return { mode: floor, policyVersion: floor === "enforce" ? "TS_SHARIAH_V1" : null };
+        const asked = input.body!.mode!;
+        // The disarm is slow and the arm fast: unserialized, A's disarm lands after B armed.
+        await sleep(asked === "off" ? 150 : 30);
+        floor = asked;
+        return { mode: asked, policyVersion: asked === "enforce" ? "TS_SHARIAH_V1" : null };
+      }) as never },
+    });
+    try {
+      assert.equal((await race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "enforce" } })).statusCode, 200);
+      assert.equal(floor, "enforce");
+      const [aOff, bOn] = await Promise.all([
+        race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "off" } }),
+        race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("b"), payload: { mode: "enforce" } }),
+      ]);
+      assert.equal(aOff.statusCode, 200, aOff.body);
+      assert.equal(bOn.statusCode, 200, bOn.body);
+      assert.equal(await getShariahMode(B), "enforce");
+      assert.equal(floor, "enforce", "B enforces, so the floor must be armed");
+      assert.equal((await race.inject({ url: "/api/shariah/mode", headers: as("b") })).json().inSync, true);
+    } finally { await race.close(); }
   });
 });

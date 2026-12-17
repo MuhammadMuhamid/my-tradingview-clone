@@ -101,6 +101,18 @@ test("legacy decisions are a reference; adopting all of them is one deliberate c
   assert.match(notice?.textContent ?? "", /1 legacy installation decision from before each account\s+owned its decisions is shown as a reference\. It does not\s+apply to your account until you adopt it; your own decisions are never replaced\./);
   assert.deepEqual(adoptions, [], "nothing is adopted by opening the page");
   fireEvent.click(button("Adopt all as my decisions")!);
+  await settle();
+  // Review #8: it asks first, saying what would be adopted.
+  assert.deepEqual(adoptions, [], "the first click only asks");
+  assert.match(document.querySelector("[data-legacy-adoption-confirm]")?.textContent ?? "",
+    /Adopt 1 legacy decision as your own \(1 ELIGIBLE\)\? The oldest was published .*the original stays recorded as its source\./);
+  fireEvent.click(button("Cancel")!);
+  await settle();
+  assertAbsent(document.querySelector("[data-legacy-adoption-confirm]"), "Cancel adopts nothing");
+  assert.deepEqual(adoptions, []);
+  fireEvent.click(button("Adopt all as my decisions")!);
+  await settle();
+  fireEvent.click(button("Adopt 1")!);
   await settle(6);
   assert.deepEqual(adoptions, [{ all: true }]);
   assert.ok(screen.getByText(/Adopted 1 legacy decision as your own\./));

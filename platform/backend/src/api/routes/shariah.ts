@@ -166,6 +166,22 @@ export async function shariahRoutes(
   // A harness that fakes the stored Mode has no other accounts unless it says so.
   const othersEnforcing = dependencies.mode?.othersEnforcing
     ?? (dependencies.mode ? async () => false : anotherAccountEnforces);
+  /*
+   * Review #6: one installation-wide lock (a session advisory lock on its own
+   * connection) around every Mode change, across processes. A harness that
+   * fakes the stored Mode has no database and no concurrency to serialize.
+   */
+  const serializeFloorChange = dependencies.mode
+    ? <T>(fn: () => Promise<T>): Promise<T> => fn()
+    : async <T>(fn: () => Promise<T>): Promise<T> => {
+      const lock = await connect();
+      try {
+        await lock.query("SELECT pg_advisory_lock(hashtext('shariah_mode_floor'))");
+        return await fn();
+      } finally {
+        try { await lock.query("SELECT pg_advisory_unlock(hashtext('shariah_mode_floor'))"); } finally { lock.release(); }
+      }
+    };
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
   const lookupOperator: OperatorLookup = dependencies.operatorAccount ?? users.getUser;
   const operatorOf = (req: FastifyRequest) => resolveOperator(req, lookupOperator);
@@ -754,97 +770,102 @@ export async function shariahRoutes(
     const operator = resolved.identity;
     // OWNER17 SH-01 B1: this account's Mode, and only this account's.
     const userId = userIdOf(req);
-    const previousMode = await readMode(userId);
-    /*
-     * The audit row is written after the change has actually landed, and never
-     * blocks it: `app_settings` held this switch as one mutable key/value row
-     * with a single `updated_at`, so "someone turned it off at some point" was
-     * the only recoverable fact about the one control that governs religious
-     * compliance for the whole installation. Every publication here is
-     * append-only and attributed; the switch deciding whether publications are
-     * enforced at all was not. A failure to record is logged and swallowed —
-     * a mode change must never fail because its own audit row did.
-     */
-    const audit = async (pushed: boolean): Promise<void> => {
-      if (previousMode === mode) return;
-      try {
-        await recordModeChange({
-          userId, fromMode: previousMode, toMode: mode,
-          changedBy: operator,
-          botFloorPushed: pushed, policyVersion: TS_SHARIAH_V1,
-        });
-      } catch (error) {
-        req.log.warn({ error }, "Shariah mode changed but the audit row could not be written");
-      }
-    };
-    /*
-     * The mode is not only Platform state. The execution Bot accepts signals
-     * this Platform never sees — a direct TradingView webhook, authenticated by
-     * a per-bot secret — and it can only refuse those if it has been TOLD this
-     * installation enforces. Nothing else can tell it: the Bot remembers
-     * enforcement per sender scope, and no Platform-originated request ever
-     * lands on the webhook sender's scope.
-     *
-     * So the push is part of the change, not a side effect of it, and the order
-     * is chosen so every intermediate state is the stricter one:
-     *
-     *   enforce — arm the Bot first; persist only if it agreed. A failure
-     *             reports 502 and leaves the stored mode alone, so the operator
-     *             is never shown "enforcing" over an executing side that isn't.
-     *   off     — persist first, disarm after.
-     */
-    try {
-      if (mode === "enforce") {
-        /*
-         * `pushed` is reported, never assumed. It is true only when the Bot
-         * answered with the floor it was actually asked for; it is false only
-         * when this installation has no Bot control channel configured at all,
-         * which is a real deployment and not a success to be claimed. Anything
-         * in between raises, below. Callers therefore never have to guess
-         * whether "200" meant the executing side is armed.
-         */
-        const { pushed } = await pushShariahModeToBot("enforce", botEnforcementDeps);
-        try {
-          const stored = await writeMode(mode, userId);
-          await audit(pushed);
-          return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
-        } catch (storeError) {
-          /*
-           * The bot is now armed and this Platform is not. That is the SAFE
-           * direction — the webhook path the push exists to protect is closed,
-           * and every Platform-originated path keeps the behaviour it had — but
-           * the operator asked for a change that only half happened, and a
-           * generic 500 would not tell them that. Naming both sides is what
-           * makes it fixable.
-           */
-          throw new ShariahModeDriftError("enforce", await readMode(userId),
-            storeError instanceof Error ? storeError.message : String(storeError));
-        }
-      }
-      const stored = await writeMode(mode, userId);
+    // Review #6: store, "does anyone else enforce" and the floor push run as one
+    // critical section, so two accounts changing at once cannot leave the floor
+    // off while one of them enforces.
+    return serializeFloorChange(async () => {
+      const previousMode = await readMode(userId);
       /*
-       * OWNER17 SH-01 B1: the floor guards direct webhook BUYs that carry no
-       * account's decision. While another account still enforces, lowering it
-       * would remove protection that account relies on, so it is left armed
-       * and reported as such — this account's own Mode is off either way.
+       * The audit row is written after the change has actually landed, and never
+       * blocks it: `app_settings` held this switch as one mutable key/value row
+       * with a single `updated_at`, so "someone turned it off at some point" was
+       * the only recoverable fact about the one control that governs religious
+       * compliance for the whole installation. Every publication here is
+       * append-only and attributed; the switch deciding whether publications are
+       * enforced at all was not. A failure to record is logged and swallowed —
+       * a mode change must never fail because its own audit row did.
        */
-      if (await othersEnforcing(userId)) {
-        await audit(false);
-        return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: false, botFloorHeldByAnotherAccount: true };
+      const audit = async (pushed: boolean): Promise<void> => {
+        if (previousMode === mode) return;
+        try {
+          await recordModeChange({
+            userId, fromMode: previousMode, toMode: mode,
+            changedBy: operator,
+            botFloorPushed: pushed, policyVersion: TS_SHARIAH_V1,
+          });
+        } catch (error) {
+          req.log.warn({ error }, "Shariah mode changed but the audit row could not be written");
+        }
+      };
+      /*
+       * The mode is not only Platform state. The execution Bot accepts signals
+       * this Platform never sees — a direct TradingView webhook, authenticated by
+       * a per-bot secret — and it can only refuse those if it has been TOLD this
+       * installation enforces. Nothing else can tell it: the Bot remembers
+       * enforcement per sender scope, and no Platform-originated request ever
+       * lands on the webhook sender's scope.
+       *
+       * So the push is part of the change, not a side effect of it, and the order
+       * is chosen so every intermediate state is the stricter one:
+       *
+       *   enforce — arm the Bot first; persist only if it agreed. A failure
+       *             reports 502 and leaves the stored mode alone, so the operator
+       *             is never shown "enforcing" over an executing side that isn't.
+       *   off     — persist first, disarm after.
+       */
+      try {
+        if (mode === "enforce") {
+          /*
+           * `pushed` is reported, never assumed. It is true only when the Bot
+           * answered with the floor it was actually asked for; it is false only
+           * when this installation has no Bot control channel configured at all,
+           * which is a real deployment and not a success to be claimed. Anything
+           * in between raises, below. Callers therefore never have to guess
+           * whether "200" meant the executing side is armed.
+           */
+          const { pushed } = await pushShariahModeToBot("enforce", botEnforcementDeps);
+          try {
+            const stored = await writeMode(mode, userId);
+            await audit(pushed);
+            return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
+          } catch (storeError) {
+            /*
+             * The bot is now armed and this Platform is not. That is the SAFE
+             * direction — the webhook path the push exists to protect is closed,
+             * and every Platform-originated path keeps the behaviour it had — but
+             * the operator asked for a change that only half happened, and a
+             * generic 500 would not tell them that. Naming both sides is what
+             * makes it fixable.
+             */
+            throw new ShariahModeDriftError("enforce", await readMode(userId),
+              storeError instanceof Error ? storeError.message : String(storeError));
+          }
+        }
+        const stored = await writeMode(mode, userId);
+        /*
+         * OWNER17 SH-01 B1: the floor guards direct webhook BUYs that carry no
+         * account's decision. While another account still enforces, lowering it
+         * would remove protection that account relies on, so it is left armed
+         * and reported as such — this account's own Mode is off either way.
+         */
+        if (await othersEnforcing(userId)) {
+          await audit(false);
+          return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: false, botFloorHeldByAnotherAccount: true };
+        }
+        const { pushed } = await pushShariahModeToBot("off", botEnforcementDeps);
+        await audit(pushed);
+        return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
+      } catch (error) {
+        if (error instanceof ShariahBotSyncError) {
+          return reply.code(error.status).send({ error: error.message, mode: await readMode(userId) });
+        }
+        if (error instanceof ShariahModeDriftError) {
+          return reply.code(error.status).send({
+            error: error.message, mode: error.storedMode, botMode: error.botMode, inSync: false });
+        }
+        throw error;
       }
-      const { pushed } = await pushShariahModeToBot("off", botEnforcementDeps);
-      await audit(pushed);
-      return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
-    } catch (error) {
-      if (error instanceof ShariahBotSyncError) {
-        return reply.code(error.status).send({ error: error.message, mode: await readMode(userId) });
-      }
-      if (error instanceof ShariahModeDriftError) {
-        return reply.code(error.status).send({
-          error: error.message, mode: error.storedMode, botMode: error.botMode, inSync: false });
-      }
-      throw error;
-    }
+    });
   });
 
   /**
