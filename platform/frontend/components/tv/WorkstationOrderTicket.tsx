@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { api, type TraditionalInstrumentResponse } from "@/lib/api";
 import { canonicalDisplayParts, instrumentTypeLabel } from "@/lib/instrument";
+import { shariahApi, type ShariahSymbolStatus } from "@/lib/shariah";
+import { ShariahBuyNotice } from "@/components/shariah/ShariahBuyNotice";
 
 /**
  * Capability-aware ticket boundary for canonical markets.  X3-X5 order APIs
@@ -22,6 +24,22 @@ export function WorkstationOrderTicket({ instrument }: { instrument: string }) {
       .catch((cause) => { if (!controller.signal.aborted) setError((cause as Error).message); });
     return () => controller.abort();
   }, [instrument]);
+  /*
+   * OWNER17 SH-01C: a spot listing's Shariah status is the gate's answer for
+   * THIS exact listing and this account — never the Binance pair's or another
+   * venue's. Other instrument types are outside the spot policy and are
+   * refused by the server's scope rule instead.
+   */
+  const spot = identity?.type === "spot";
+  const [shariah, setShariah] = useState<ShariahSymbolStatus | null>(null);
+  useEffect(() => {
+    setShariah(null);
+    if (!spot) return;
+    let current = true;
+    void shariahApi.status(instrument).then((status) => { if (current) setShariah(status); })
+      .catch(() => { if (current) setShariah(null); });
+    return () => { current = false; };
+  }, [instrument, spot]);
   if (!identity) return null;
   const item = metadata?.instrument;
   const continuous = identity.type === "continuous_future";
@@ -44,6 +62,8 @@ export function WorkstationOrderTicket({ instrument }: { instrument: string }) {
       <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-bold text-accent">{environment}</span></div>
     <p className="mt-2 text-xs font-medium text-ink">{identity.venue}:{identity.base}/{identity.quote} · {instrumentTypeLabel(identity.type)}</p>
     <p className="mt-1 break-all text-[10px] text-ink-faint">{instrument}</p>
+    {spot && <div className="mt-3"><ShariahBuyNotice status={shariah}
+      href={shariah?.shariah.assetId ? `/shariah?asset=${encodeURIComponent(shariah.shariah.assetId)}` : "/shariah?view=screening"} /></div>}
     {blocker ? <p role="alert" className="mt-3 rounded border border-warn/40 bg-warn/10 p-2 text-xs leading-5 text-warn">{blocker} No request was sent to Bot.</p>
       : <div className="mt-3 rounded border border-border bg-surface-2/50 p-2 text-xs leading-5 text-ink-muted">
         <p className="font-medium text-ink">Sandbox capability {item ? (sandbox ? "available" : "unavailable") : "loading…"}</p>

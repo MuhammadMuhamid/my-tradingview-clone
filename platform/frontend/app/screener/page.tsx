@@ -12,7 +12,9 @@ import { api } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
 import { freshnessOf } from "@/lib/scanner/freshness";
 import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type SeriesSummary, type Snapshot } from "@/lib/scanner/types";
-import { binanceScreenerPair, shariahApi, type ShariahClassification, type ShariahMode } from "@/lib/shariah";
+import {
+  screenerShariahIdentity, screenerShariahStatus, shariahApi, type ScreenerShariahStatus, type ShariahMode,
+} from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
 
 /** "rate-limited by the exchange ×15, network error reaching the exchange ×2" */
@@ -39,8 +41,8 @@ export default function ScannerPage() {
   const [presets, setPresets] = useState<string[]>([]);
   const [selectedPreset, setSelectedPreset] = useState("");
   const [newSymbol, setNewSymbol] = useState("");
-  /** Active Binance Spot USDT pair -> effective status. */
-  const [shariahStatuses, setShariahStatuses] = useState<Map<string, ShariahClassification> | null>(null);
+  /** Exact listing identity (Binance pair or canonical id) -> this account's status (OWNER17 SH-01C). */
+  const [shariahStatuses, setShariahStatuses] = useState<Map<string, ScreenerShariahStatus> | null>(null);
   const [shariahError, setShariahError] = useState<string | null>(null);
   const [shariahMode, setShariahMode] = useState<ShariahMode | null>(null);
   const [category, setCategory] = useState<WorkstationCategory>("crypto_spot");
@@ -58,17 +60,27 @@ export default function ScannerPage() {
 
   /**
    * The scanner service knows nothing about Shariah, so the status is joined in
-   * here from the registry rather than pushed into that service. Read once per
-   * page load, not per 15-second refresh: classifications change on publication,
-   * not on price ticks.
+   * here rather than pushed into that service. OWNER17 SH-01C: each row is read
+   * by its EXACT listing identity through the server gate — the same answer
+   * enforcement gives this account — so a Coinbase row gets its own listing's
+   * decision and never a Binance one. Read when the set of rows changes, not
+   * per 15-second refresh: classifications change on publication, not on ticks.
    */
-  const loadShariah = useCallback(async () => {
+  const shariahIdentities = useMemo(() => [...new Set((snapshot?.rows ?? [])
+    .map((row) => screenerShariahIdentity(row, snapshot!))
+    .filter((id): id is string => id !== null))].sort().join(","), [snapshot]);
+  const loadShariah = useCallback(async (identities: string, current: () => boolean) => {
     try {
-      const [universe, mode] = await Promise.all([shariahApi.universe(), shariahApi.mode()]);
-      setShariahStatuses(new Map(universe.assets.filter((a) => a.binanceAvailable).map((a) => [`${a.baseAsset}USDT`, a.effectiveStatus])));
+      const ids = identities ? identities.split(",") : [];
+      const [statuses, mode] = await Promise.all([
+        ids.length ? shariahApi.statuses(ids) : Promise.resolve([]), shariahApi.mode()]);
+      // A newer set of rows was asked for meanwhile: its answer wins.
+      if (!current()) return;
+      setShariahStatuses(new Map(statuses.map((status) => [status.symbol, screenerShariahStatus(status)])));
       setShariahMode(mode.mode);
       setShariahError(null);
     } catch (e) {
+      if (!current()) return;
       /*
        * The scanner stays fully usable without it — but it must SAY so.
        *
@@ -91,12 +103,17 @@ export default function ScannerPage() {
   useEffect(() => {
     void load();
     void loadPresets();
-    void loadShariah();
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") void load();
     }, 15_000);
     return () => window.clearInterval(id);
-  }, [load, loadPresets, loadShariah]);
+  }, [load, loadPresets]);
+
+  useEffect(() => {
+    let current = true;
+    void loadShariah(shariahIdentities, () => current);
+    return () => { current = false; };
+  }, [loadShariah, shariahIdentities]);
 
   useEffect(() => {
     let current = true;
@@ -172,29 +189,29 @@ export default function ScannerPage() {
   }, [snapshot]);
   /**
    * The snapshot the table renders, with the Shariah status joined onto each
-   * row. Both the snapshot and the row must describe Binance Spot. An
-   * unmapped listing reads UNKNOWN, never another venue's classification.
+   * row by its exact listing identity. A row with no exact identity, or no
+   * answer, reads UNKNOWN — never another venue's classification.
    */
   const shariahSnapshot = useMemo(() => {
     if (!snapshot || !shariahStatuses) return snapshot;
     return {
       ...snapshot,
       rows: snapshot.rows.map((row) => {
-        const pair = snapshot.exchange.toLowerCase() === "binance"
-          && binanceScreenerPair(row.symbol, snapshot.market)
-          ? binanceScreenerPair(row.symbol, row.market ?? snapshot.market) : null;
-        return { ...row, shariah: (pair && shariahStatuses.get(pair)) || ("UNKNOWN" as const) };
+        const identity = screenerShariahIdentity(row, snapshot);
+        return { ...row, shariah: (identity && shariahStatuses.get(identity)) || ("UNKNOWN" as const) };
       }),
     };
   }, [snapshot, shariahStatuses]);
 
   /*
-   * DATA-06: Shariah decisions are keyed by Binance Spot listing (a ticker on
-   * another venue may be a different project), so rows from any other venue
-   * are unassessed. The "eligible only" toggle would just empty the table
-   * there; it is disabled and says why instead. No ruling is borrowed.
+   * DATA-06 / SH-01C: Shariah decisions belong to one exact listing (a ticker
+   * on another venue may be a different project). When no row on this venue can
+   * be named exactly (Kraken keeps its own codes), every row is UNKNOWN and the
+   * "eligible only" toggle would just empty the table; it is disabled and says
+   * why instead. No ruling is borrowed.
    */
-  const shariahVenueAssessed = !snapshot || snapshot.exchange.toLowerCase() === "binance";
+  const shariahVenueAssessed = !snapshot || snapshot.exchange.toLowerCase() === "binance"
+    || shariahIdentities.length > 0;
   const categoryLabel = WORKSTATION_CATEGORIES.find((item) => item.id === category)?.label ?? category;
   const marketLabel = spotCategory
     ? snapshot?.market.spot
@@ -466,7 +483,7 @@ export default function ScannerPage() {
             </button>
             {!shariahVenueAssessed && (
               <span id="screener-shariah-venue" data-screener-shariah-venue>
-                Shariah decisions exist for Binance Spot listings only; {marketLabel} rows are unassessed (UNKNOWN).
+                Shariah decisions cover exact listings; {marketLabel} rows cannot be matched to one yet, so they are unassessed (UNKNOWN).
               </span>
             )}
           </p>

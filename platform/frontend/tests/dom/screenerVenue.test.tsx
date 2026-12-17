@@ -101,36 +101,105 @@ test("a Kraken row says Kraken and offers no chart it cannot name exactly", asyn
   assert.match(unavailable.getAttribute("title") ?? "", /Kraken Spot/);
 });
 
-function serveShariah(): void {
-  server.routes.set("GET /api/shariah/universe", () => ({
-    policyVersion: "TS_SHARIAH_V1", prohibitedCategories: ["LENDING"], reviewPolicy: { reviewMaxAgeDays: 365 },
-    counts: { total: 1, active: 1, eligible: 1, review: 0, excluded: 0, dueForReReview: 0 },
-    assets: [{ baseAsset: "BTC", binanceAvailable: true, effectiveStatus: "ELIGIBLE" }],
-  }));
+/**
+ * OWNER17 SH-01C: the server gate's answer per EXACT identity, as
+ * `/api/shariah/status?symbols=` returns it (labelled fixture decisions).
+ * Binance SOL is ELIGIBLE; the Coinbase SOL-USDT listing is its own identity,
+ * ELIGIBLE only where the fixture says so. Anything not listed has no
+ * registry identity. Every request's identities are recorded.
+ */
+type Answer = { assetId: string | null; effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED"; uncoveredQuote?: string };
+const asked: string[][] = [];
+function serveShariah(answers: Record<string, Answer>): void {
+  asked.length = 0;
+  server.routes.set("GET /api/shariah/status", (_body, url) => {
+    const symbols = (url.searchParams.get("symbols") ?? "").split(",");
+    asked.push(symbols);
+    return {
+      mode: "enforce", policyVersion: "TS_SHARIAH_V1",
+      statuses: symbols.map((symbol) => {
+        const a = answers[symbol] ?? { assetId: null, effectiveStatus: "REVIEW" };
+        return {
+          symbol, mode: "enforce",
+          shariah: { mode: "enforce", policyVersion: "TS_SHARIAH_V1", assetId: a.assetId, baseAsset: null,
+            effectiveStatus: a.effectiveStatus, publicationId: null },
+          buyAllowed: a.effectiveStatus === "ELIGIBLE" && !a.uncoveredQuote, buyBlockedReason: null, sellAllowed: true,
+          uncoveredQuote: a.uncoveredQuote ?? null,
+        };
+      }),
+    };
+  });
   server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1" }));
 }
 
-test("on Coinbase the Shariah-eligible toggle is disabled and says why, instead of emptying the list", async () => {
-  serve(COINBASE, [row(COINBASE, "BTC/USD", 100_000), row(COINBASE, "ETH/USD", 3_000)]);
-  serveShariah();
+const shariahCells = () => Object.fromEntries(
+  screen.queryAllByRole("row", { name: /, ok\. (Expand|Collapse) details$/ }).map((tr) => [
+    tr.getAttribute("aria-label")!.split(",")[0],
+    // The Shariah column's cell carries the column's own title.
+    tr.querySelector("td[title^='Shariah —']")?.textContent?.trim(),
+  ]));
+
+const CB = (base: string, quote: string) => `instrument:v1:COINBASE:spot:${base}:${quote}:${quote}:spot`;
+
+test("Coinbase rows show their own exact listing's status — never Binance's — and the eligible filter applies", async () => {
+  serve(COINBASE, [row(COINBASE, "SOL/USDT", 150), row(COINBASE, "ETH/USDT", 3_000),
+    row(COINBASE, "BTC/USD", 100_000), row(COINBASE, "ADA/USDT", 1)]);
+  serveShariah({
+    SOLUSDT: { assetId: "1", effectiveStatus: "ELIGIBLE" },          // Binance SOL: must not leak to Coinbase
+    ETHUSDT: { assetId: "2", effectiveStatus: "ELIGIBLE" },          // Binance ETH: must not leak to Coinbase
+    [CB("SOL", "USDT")]: { assetId: "10", effectiveStatus: "ELIGIBLE" },
+    [CB("ETH", "USDT")]: { assetId: "11", effectiveStatus: "REVIEW" },
+    [CB("BTC", "USD")]: { assetId: "12", effectiveStatus: "REVIEW", uncoveredQuote: "USD" },
+  });
   render(<ScannerPage />);
   await settle(8);
+
+  // One bulk read, by exact canonical identities only.
+  assert.deepEqual(asked.flat().sort(), [CB("ADA", "USDT"), CB("BTC", "USD"), CB("ETH", "USDT"), CB("SOL", "USDT")]);
+  assert.deepEqual(shariahCells(), {
+    "SOL/USDT": "ELIGIBLE", "ETH/USDT": "REVIEW", "BTC/USD": "NOT COVERED", "ADA/USDT": "UNKNOWN",
+  });
+  assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
+  const toggle = screen.getByRole("button", { name: "Shariah-eligible only" });
+  assert.equal(toggle.hasAttribute("disabled"), false);
+  fireEvent.click(toggle);
+  await settle(2);
+  assert.deepEqual(symbolRows(), ["SOL/USDT"]);
+});
+
+test("an EXCLUDED decision on an uncovered quote still reads EXCLUDED", async () => {
+  serve(COINBASE, [row(COINBASE, "SOL/USD", 150)]);
+  serveShariah({ [CB("SOL", "USD")]: { assetId: "12", effectiveStatus: "EXCLUDED", uncoveredQuote: "USD" } });
+  render(<ScannerPage />);
+  await settle(8);
+  assert.deepEqual(shariahCells(), { "SOL/USD": "EXCLUDED" });
+});
+
+test("on Kraken no row can be named exactly: UNKNOWN, no status request, and the toggle says why", async () => {
+  serve(KRAKEN, [row(KRAKEN, "BTC/USD", 100_000), row(KRAKEN, "SOL/USDT", 150)]);
+  serveShariah({ SOLUSDT: { assetId: "1", effectiveStatus: "ELIGIBLE" } });
+  render(<ScannerPage />);
+  await settle(8);
+  assert.deepEqual(asked, [], "nothing to ask: no exact identity");
+  assert.deepEqual(shariahCells(), { "BTC/USD": "UNKNOWN", "SOL/USDT": "UNKNOWN" });
   const toggle = screen.getByRole("button", { name: "Shariah-eligible only" });
   assert.equal(toggle.hasAttribute("disabled"), true);
   const reason = document.querySelector("[data-screener-shariah-venue]");
   assert.equal(reason?.textContent,
-    "Shariah decisions exist for Binance Spot listings only; Coinbase Spot rows are unassessed (UNKNOWN).");
+    "Shariah decisions cover exact listings; Kraken Spot rows cannot be matched to one yet, so they are unassessed (UNKNOWN).");
   assert.equal(toggle.getAttribute("aria-describedby"), reason?.id);
   fireEvent.click(toggle);
   await settle(2);
-  assert.deepEqual(symbolRows(), ["BTC/USD", "ETH/USD"], "the rows stay");
+  assert.deepEqual(symbolRows(), ["BTC/USD", "SOL/USDT"], "the rows stay");
 });
 
-test("on Binance the Shariah-eligible toggle still filters by the registry", async () => {
-  serve(BINANCE, [row(BINANCE, "BTC/USDT", 100_000), row(BINANCE, "ETH/USDT", 3_000)]);
-  serveShariah();
+test("on Binance the Shariah-eligible toggle still filters by the account's decisions, by compact pair", async () => {
+  serve(BINANCE, [row(BINANCE, "BTC/USDT", 100_000), row(BINANCE, "ETH/USDT", 3_000), row(BINANCE, "BTC/USDC", 100_000)]);
+  serveShariah({ BTCUSDT: { assetId: "1", effectiveStatus: "ELIGIBLE" } });
   render(<ScannerPage />);
   await settle(8);
+  assert.deepEqual(asked.flat().sort(), ["BTCUSDT", "ETHUSDT"], "Binance rows are read by their Spot USDT pair, as before");
+  assert.deepEqual(shariahCells(), { "BTC/USDT": "ELIGIBLE", "ETH/USDT": "UNKNOWN", "BTC/USDC": "UNKNOWN" });
   assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
   fireEvent.click(screen.getByRole("button", { name: "Shariah-eligible only" }));
   await settle(2);
