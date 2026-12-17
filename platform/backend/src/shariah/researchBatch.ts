@@ -442,6 +442,9 @@ interface ListingStateRow extends StateRow { quote_asset: string; symbol: string
  */
 async function resolveListingSelection(db: ShariahDbClient, input: CreateBatchInput, venue: SpotResearchVenue,
   ids: string[]): Promise<ResolvedSelection & { now: Date }> {
+  // New identities are inserted below; serialize per venue so two exports of a
+  // never-seen listing cannot both try to create it (row locks cover only existing rows).
+  await db.query("SELECT pg_advisory_xact_lock(hashtext('shariah_listing_identity:' || $1))", [venue.venueId]);
   await db.query("SELECT asset_id FROM shariah_asset_listing_mappings WHERE venue = $1 ORDER BY asset_id FOR UPDATE",
     [venue.venueId]);
   const now = await exportClock(db, input);

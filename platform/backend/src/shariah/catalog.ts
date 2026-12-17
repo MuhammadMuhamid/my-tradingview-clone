@@ -337,7 +337,9 @@ export async function refreshVenueCatalog(
   const quotes = listings.map((l) => l.quoteAsset);
   await db.query("BEGIN");
   try {
-    // The same identities an import or a publication locks, in asset-id order.
+    // Serialized with a listing export of the same venue (researchBatch.ts), then
+    // the same identities an import or a publication locks, in asset-id order.
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('shariah_listing_identity:' || $1))", [venue.venueId]);
     await db.query("SELECT asset_id FROM shariah_asset_listing_mappings WHERE venue = $1 ORDER BY asset_id FOR UPDATE",
       [venue.venueId]);
     const inserted = await db.query<{ base_asset: string; quote_asset: string; inserted?: boolean }>(
