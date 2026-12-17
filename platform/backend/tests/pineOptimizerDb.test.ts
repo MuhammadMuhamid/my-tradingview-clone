@@ -95,14 +95,17 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
   const registry = new ProviderRegistry();
   const definition = OFFICIAL_SPOT_DEFINITIONS.find((d) => d.id === "coinbase-spot")!;
   registry.register(createOfficialSpotAdapter(definition, {
-    list: async () => [{ symbol: "BTC-USD", base: "BTC", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 }],
+    // PINEXS-01: ETH-USD is listed too, at BTC's closes + 1000 (an affine copy: same SMA crosses).
+    list: async () => [{ symbol: "BTC-USD", base: "BTC", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 },
+      { symbol: "ETH-USD", base: "ETH", quote: "USD", active: true, priceTick: 0.01, quantityLot: 0.00000001 }],
     candles: async (providerSymbol, interval, startMs, endMs) => {
       const step = INTERVAL_MS[interval];
       const rows: Candle[] = [];
       for (let ts = Math.max(BASE, Math.ceil(startMs / step) * step); ts <= endMs; ts += step) {
         const i = (ts - BASE) / H;
-        const close = closeAt(i);
-        const open = i === 0 ? close : closeAt(i - 1);
+        const shift = providerSymbol === "ETH-USD" ? 1000 : 0;
+        const close = closeAt(i) + shift;
+        const open = i === 0 ? close : closeAt(i - 1) + shift;
         rows.push({ symbol: providerSymbol, interval, openTime: ts, closeTime: ts + step - 1,
           open, high: Math.max(open, close) + 0.5, low: Math.min(open, close) - 0.5, close, volume: 10 });
       }
@@ -259,6 +262,33 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     // The base inputs went in as the script's defaults; source/colour were left to the script.
     assert.equal(byParams(1, 3).params.mode, "Both");
     assert.equal("src" in byParams(1, 3).params, false);
+  });
+
+  await t.test("PINEXS-01: a search of a strategy that signals on another symbol (Coinbase ETH-USD) and trades BTC-USD", async () => {
+    // Signals from ETH − 1000, which equals BTC's close bar for bar: the hand figures of the MA-cross search hold.
+    const xsym = await save("MA cross on ETH", MA_CROSS.replace('src = input.source(close, "Source")',
+      'src = request.security("ETHUSD", timeframe.period, close) - 1000'), ALICE);
+    const unknown = await save("MA cross on Kraken", MA_CROSS.replace('src = input.source(close, "Source")',
+      'src = request.security("KRAKEN:ETHUSD", "", close)'), ALICE);
+    const refused = await post("/api/optimizer/runs/preview", request({ pineScriptId: unknown.id }), ALICE);
+    assert.equal(refused.statusCode, 422, refused.body);
+    assert.match(refused.json().error, /^MA cross on Kraken, line 5: request\.security asks for KRAKEN:ETHUSD, which is not a market this platform reads on Kraken/);
+    const xRequest = request({ pineScriptId: xsym.id, varied: [{ key: "fastLen", values: [1] }, { key: "slowLen", values: [3, 5] }] });
+    const preview = await post("/api/optimizer/runs/preview", xRequest, ALICE);
+    assert.equal(preview.statusCode, 200, preview.body);
+    const created = await post("/api/optimizer/runs", xRequest, ALICE);
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(await drain(), 2);
+    const { rows } = await query<{ status: string; error: string | null; params: Record<string, number>;
+      metrics: { totalTrades: number; netProfit: number } }>(
+      "SELECT status, error, params, metrics FROM backtests WHERE optimization_run_id = $1", [created.json().run.id]);
+    assert.equal(rows.length, 2);
+    for (const row of rows) assert.equal(row.status, "done", row.error ?? "");
+    const k3 = rows.find((r) => r.params.slowLen === 3)!.metrics;
+    assert.equal(k3.totalTrades, 10);
+    assert.ok(Math.abs(k3.netProfit - 10 * (1000 / 101) * 8) < 1e-6, `k=3 net ${k3.netProfit}`);
+    const k5 = rows.find((r) => r.params.slowLen === 5)!.metrics;
+    assert.ok(Math.abs(k5.netProfit - 10 * (1000 / 102) * 6) < 1e-6, `k=5 net ${k5.netProfit}`);
   });
 
   await t.test("window drawdowns mark the bar low, as the headline figure does (review M1)", async () => {
