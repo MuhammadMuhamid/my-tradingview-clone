@@ -107,14 +107,13 @@ async function resolveOperator(req: FastifyRequest, lookup: OperatorLookup): Pro
 }
 
 /**
- * OWNER17 SH-01 B2: who is adopting shared decisions into THEIR OWN account.
+ * OWNER17 SH-01 B2: who is exporting or previewing shared decisions for
+ * THEIR OWN account.
  *
  * Unlike `resolveOperator`, any signed-in account qualifies, standard
- * accounts included (mission §8.1 "same core tools"). The administrator-only
- * rule for publishing, evidence, research batches and Mode is unchanged —
- * those routes still use `resolveOperator`. An adoption writes nothing but
- * the adopting account's own decisions, through the same publication
- * authority, so it cannot change another account's decisions or trades.
+ * accounts included (mission §8.1 "same core tools"). Adopting, like
+ * publishing, evidence, research batches and Mode, stays administrator-only
+ * (`resolveOperator`, review F1) until standard accounts may author decisions.
  */
 async function resolveAccountActor(req: FastifyRequest, lookup: OperatorLookup): Promise<Operator> {
   if (!config.authEnabled) return { identity: "local-operator" };
@@ -633,7 +632,11 @@ export async function shariahRoutes(
       return await adoptDecisionImport(client, {
         document: parsed.document, userId: userIdOf(req), adoptedBy: actor.identity, request: parsed.request });
     } catch (error) {
-      if (error instanceof ShariahExchangeError) return reply.code(error.status).send({ error: error.message });
+      if (error instanceof ShariahExchangeError) {
+        // Recheck R1: a part-way stop carries the underlying failure for the log, never for the page.
+        if (error.cause) req.log.error({ err: error.cause }, "shariah adopt stopped part-way");
+        return reply.code(error.status).send({ error: error.message });
+      }
       if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
       throw error;
     } finally {

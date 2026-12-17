@@ -35,7 +35,7 @@ import { evaluateShariahGate } from "../src/shariah/gate";
 import { getShariahMode, setShariahMode } from "../src/shariah/mode";
 import { publishShariahDecision } from "../src/shariah/publication";
 import { upsertListingMapping, upsertMapping } from "../src/shariah/sync";
-import { ADOPT_CHUNK, exchangeItemDigest, listingCanonicalId } from "../src/shariah/decisionExchange";
+import { ADOPT_CHUNK, ShariahExchangeError, adoptDecisionImport, exchangeItemDigest, listingCanonicalId } from "../src/shariah/decisionExchange";
 import type { RequestUser } from "../src/security/requestUser";
 
 const A = "00000000-0000-4000-8000-000000000001";   // the built-in administrator (exporter)
@@ -468,5 +468,63 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     // Once more: nothing.
     assert.equal((await adopt("all")).adopted.length, 0);
     assert.equal(await imported(), bases.length, "no duplicate publication across chunks");
+  });
+  await t.test("recheck R1: a NUL in one item makes only that item invalid; a part-way stop says what was kept, never a bare 500", async () => {
+    const seedBases = async (prefix: string, n: number) => {
+      const bases = Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(2, "0")}`);
+      const seed = await pool.connect();
+      try {
+        await seed.query("BEGIN");
+        for (const base of bases) await upsertMapping(seed, base);
+        await seed.query("COMMIT");
+      } finally { seed.release(); }
+      return bases;
+    };
+    const fileOf = (items: unknown[]) => ({ ...doc, exportId: crypto.randomUUID(), itemCount: items.length, items });
+    const imported = async (exportId: string) => (await query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1 AND import_export_id = $2", [B, exportId])).rows[0]!.n;
+
+    // (a) A NUL in item 28 (chunk 2): the preview marks it invalid; "all" adopts every other item.
+    const nulBases = await seedBases("FXNUL", ADOPT_CHUNK + 5);
+    const bad = ADOPT_CHUNK + 2;
+    const nulFile = fileOf(nulBases.map((base, i) => handMadeItem({ venue: "BINANCE", base, quote: "USDT" },
+      i === bad ? { reason: "LABELLED TEST FIXTURE \u0000 hidden" } : {})));
+    const seen = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"), payload: nulFile });
+    assert.equal(seen.statusCode, 200, seen.body);
+    const flagged = (seen.json().items as (PreviewItem & { index: number })[]).find((i) => i.index === bad)!;
+    assert.equal(flagged.category, "invalid");
+    assert.match(flagged.reasons.join(" "), /control character \(such as NUL\)/);
+    const took = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("b"), payload: { document: nulFile, select: "all" } });
+    assert.equal(took.statusCode, 200, took.body);
+    assert.equal(took.json().adopted.length, nulBases.length - 1);
+    assert.equal(await imported(nulFile.exportId), nulBases.length - 1);
+    const header = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("b"),
+      payload: { ...nulFile, source: { label: "Alice\u0000" } } });
+    assert.equal(header.statusCode, 400, header.body);
+
+    // (b) Any failure after a committed chunk is a 409 naming what was kept (simulated storage failure in chunk 2).
+    const stopBases = await seedBases("FXSTOP", ADOPT_CHUNK + 5);
+    const stopFile = fileOf(stopBases.map((base) => handMadeItem({ venue: "BINANCE", base, quote: "USDT" })));
+    const client = await pool.connect();
+    let evidenceInserts = 0;
+    const failing = { query: (sql: string, params?: unknown[]) => {
+      if (/INSERT INTO shariah_evidence/.test(sql) && ++evidenceInserts === ADOPT_CHUNK + 2) throw new Error("simulated storage failure");
+      return client.query(sql, params);
+    } } as unknown as PoolClient;
+    try {
+      await assert.rejects(adoptDecisionImport(failing, { document: stopFile, userId: B, adoptedBy: EMAILS[B]!, request: { select: "all", replace: [] } }),
+        (e: unknown) => {
+          assert.ok(e instanceof ShariahExchangeError);
+          assert.equal(e.status, 409);
+          assert.match(e.message, new RegExp(`^Adopting stopped part-way: one of them could not be stored\\. ${ADOPT_CHUNK} decisions were adopted before this and kept`));
+          assert.equal((e.cause as Error).message, "simulated storage failure");
+          return true;
+        });
+    } finally { client.release(); }
+    assert.equal(await imported(stopFile.exportId), ADOPT_CHUNK, "the committed chunk is kept; the failed chunk rolled back whole");
+    const rest = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("b"), payload: { document: stopFile, select: "all" } });
+    assert.equal(rest.statusCode, 200, rest.body);
+    assert.equal(rest.json().adopted.length, stopBases.length - ADOPT_CHUNK, "adopting again takes exactly the rest");
+    assert.equal(await imported(stopFile.exportId), stopBases.length);
   });
 });

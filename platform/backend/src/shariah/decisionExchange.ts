@@ -38,7 +38,7 @@ import {
   TS_SHARIAH_V1, isClassification, isProhibitedCategory, policyCoversQuote,
   type Classification, type PolicyVersion,
 } from "./policy";
-import { publishShariahDecisionWithin } from "./publication";
+import { ShariahPublicationError, publishShariahDecisionWithin } from "./publication";
 import { lockImportMappings } from "./reviewImport";
 import { decisionAgeDays } from "./freshness";
 
@@ -353,6 +353,25 @@ function assertBoundedShape(raw: unknown): void {
   }
 }
 
+/** C0 controls other than tab/newline/CR, and DEL. U+0000 in particular is refused by PostgreSQL text and jsonb. */
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+
+/**
+ * Recheck R1: true when any string (value or key) in `raw` holds a control
+ * character. Iterative; runs after `assertBoundedShape`, so the walk is bounded.
+ */
+function holdsControlCharacter(raw: unknown): boolean {
+  const stack: unknown[] = [raw];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value === "string") { if (CONTROL.test(value)) return true; continue; }
+    if (value === null || typeof value !== "object") continue;
+    if (!Array.isArray(value) && Object.keys(value).some((k) => CONTROL.test(k))) return true;
+    for (const child of Array.isArray(value) ? value : Object.values(value as Record<string, unknown>)) stack.push(child);
+  }
+  return false;
+}
+
 function optText(v: unknown, field: string, problems: string[], max = MAX_TEXT): string | null {
   if (v === null || v === undefined) return null;
   if (typeof v !== "string") { problems.push(`${field} must be text`); return null; }
@@ -416,6 +435,7 @@ function parseItem(raw: unknown, index: number): ParsedExchangeItem {
   const problems: string[] = [];
   if (!isRecord(raw)) return { index, digest: "", problems: ["the item is not an object"], listing: null, item: null };
   unknown(raw, ITEM_KEYS, "the item", problems);
+  if (holdsControlCharacter(raw)) problems.push("it contains a control character (such as NUL) that cannot be stored");
   const listing = parseListing(raw.listing, problems);
   const statedDigest = typeof raw.digest === "string" && /^[0-9a-f]{64}$/.test(raw.digest) ? raw.digest : null;
   const digest = exchangeItemDigest(raw);
@@ -435,7 +455,9 @@ function parseItem(raw: unknown, index: number): ParsedExchangeItem {
   const categories = Array.isArray(raw.prohibitedCategories) ? raw.prohibitedCategories : null;
   if (!categories) problems.push("prohibitedCategories must be a list");
   const cats = [...new Set((categories ?? []).map(String))];
-  for (const c of cats) if (!isProhibitedCategory(c)) problems.push(`unknown prohibited category ${JSON.stringify(c)}`);
+  const strange = cats.filter((c) => !isProhibitedCategory(c));
+  for (const c of strange.slice(0, 5)) problems.push(`unknown prohibited category ${JSON.stringify(c.slice(0, 40))}`);
+  if (strange.length > 5) problems.push(`${strange.length - 5} more unknown prohibited categories`);
   const reviewedAt = stamp(raw.reviewedAt, "reviewedAt", problems, true);
   const publishedAt = stamp(raw.publishedAt, "publishedAt", problems, true);
   const projectName = optText(raw.projectName, "projectName", problems, 200);
@@ -479,6 +501,9 @@ function parseItem(raw: unknown, index: number): ParsedExchangeItem {
 export function parseDecisionExport(raw: unknown): ParsedExchangeDocument {
   if (!isRecord(raw)) throw new ShariahExchangeError("This is not a Shariah decisions file.");
   assertBoundedShape(raw);
+  if (holdsControlCharacter({ ...raw, items: null })) {
+    throw new ShariahExchangeError("The file's header contains a control character (such as NUL); it was not made by Trading Scene's export.");
+  }
   if (raw.format !== DECISIONS_EXPORT_FORMAT) {
     throw new ShariahExchangeError(`This is not a Shariah decisions file (expected format ${DECISIONS_EXPORT_FORMAT}).`);
   }
@@ -736,7 +761,7 @@ export const ADOPT_CHUNK = 25;
  * back and the error names how many were already adopted; adopting the same
  * file again continues with the rest (already-adopted items are duplicates).
  *
- * Within a chunk The file is re-validated and re-classified after the listing
+ * Within a chunk the file is re-validated and re-classified after the listing
  * locks, so a preview is never what is adopted. Conflicts are adopted only
  * when named in `replace`; duplicates, invalid items and listings this
  * registry does not hold never are. Re-adopting the same file adopts nothing.
@@ -758,15 +783,24 @@ export async function adoptDecisionImport(db: ShariahDbClient, input: {
   const result: ExchangeAdoptResult = { exportId: parsed.exportId, adopted: [], skipped: [] };
   for (let start = 0; start < parsed.items.length; start += ADOPT_CHUNK) {
     const chunk: ParsedExchangeDocument = { ...parsed, items: parsed.items.slice(start, start + ADOPT_CHUNK) };
+    const kept = { adopted: result.adopted.length, skipped: result.skipped.length };
     await db.query("BEGIN");
     try {
       await adoptChunkWithin(db, chunk, input, selected, replace, result);
       await db.query("COMMIT");
     } catch (error) {
       await db.query("ROLLBACK");
-      if (result.adopted.length > 0 && error instanceof ShariahExchangeError) {
-        throw new ShariahExchangeError(`${error.message} ${countAdopted(result.adopted.length)} adopted before this; `
-          + "adopting the file again continues with the rest.", error.status);
+      // This chunk's own entries were rolled back with it: count only what is committed.
+      result.adopted.length = kept.adopted;
+      result.skipped.length = kept.skipped;
+      if (result.adopted.length > 0) {
+        // Recheck R1: earlier chunks are committed. Whatever stopped this one,
+        // say so plainly (never a bare 500 after a partial write).
+        const why = error instanceof ShariahExchangeError || error instanceof ShariahPublicationError
+          ? error.message : "one of them could not be stored.";
+        const stopped = new ShariahExchangeError(`Adopting stopped part-way: ${why} ${countAdopted(result.adopted.length)} `
+          + "adopted before this and kept; the rest were not. Preview the file again to see what remains.", 409);
+        throw Object.assign(stopped, { cause: error });
       }
       throw error;
     }

@@ -227,3 +227,28 @@ test("review F2: each item shows the source's reason, policy, evidence and prove
   assert.equal(anchors[0]!.getAttribute("rel"), "noopener noreferrer nofollow");
   assert.match(text, /javascript:alert\(1\) \(not opened: not an http\(s\) link\)/, "a non-http link is text, never an anchor");
 });
+test("recheck R1: an adopt that stopped part-way says so, shows what was kept, and asks for a fresh preview", async () => {
+  me("admin");
+  let universeReads = 0;
+  let decisionReads = 0;
+  const universe = server.routes.get("GET /api/shariah/universe")!;
+  server.routes.set("GET /api/shariah/universe", (body, url) => { universeReads += 1; return universe(body, url); });
+  const decisions = server.routes.get("GET /api/shariah/exchange/decisions")!;
+  server.routes.set("GET /api/shariah/exchange/decisions", (body, url) => { decisionReads += 1; return decisions(body, url); });
+  server.routes.set("POST /api/shariah/exchange/adopt", () => new Response(JSON.stringify({ error:
+    "Adopting stopped part-way: one of them could not be stored. 25 decisions were adopted before this and kept; the rest were not. "
+    + "Preview the file again to see what remains." }), { status: 409, headers: { "content-type": "application/json" } }));
+  await mount();
+  await chooseFile();
+  const [u0, d0] = [universeReads, decisionReads];
+  fireEvent.click(screen.getByRole("checkbox", { name: "Adopt COINBASE ADA/USD" }));
+  await settle();
+  fireEvent.click(button("Adopt selected (1)")!);
+  await settle(8);
+  assert.ok(screen.getByText(/Adopting did not finish\./), "the headline does not claim nothing was adopted");
+  assertAbsent(screen.queryByText(/The decisions were not adopted\./), "no contradicting headline");
+  assert.ok(screen.getByText(/25 decisions were adopted before this and kept/));
+  assertAbsent(document.querySelector("[data-exchange-row]"), "the stale preview is cleared, so nothing is adopted from it again");
+  assert.ok(universeReads > u0, "the page re-reads the account's statuses");
+  assert.ok(decisionReads > d0, "and its exportable decisions");
+});

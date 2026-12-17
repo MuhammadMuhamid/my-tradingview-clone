@@ -84,10 +84,15 @@ function SourceGrounds({ item, exportId }: { item: ShariahExchangePreviewItem; e
   );
 }
 
-export function DecisionExchange({ canAdopt, onDone, onError }: {
+/** Recheck R1: the server's sentence when an adopt stopped after earlier decisions were already kept. */
+const PART_WAY = /Adopting stopped part-way/;
+
+export function DecisionExchange({ canAdopt, onDone, onChanged, onError }: {
   /** Review F1: adopting is the administrator's for now; a standard account previews only. */
   canAdopt: boolean;
   onDone: (message: string) => Promise<void>;
+  /** Re-reads what the page shows after a write that did not finish (recheck R1). */
+  onChanged: () => Promise<void>;
   onError: (message: string, error: unknown) => void;
 }) {
   const [decisions, setDecisions] = useState<ShariahExportableDecision[] | null>(null);
@@ -167,7 +172,14 @@ export function DecisionExchange({ canAdopt, onDone, onError }: {
       await onDone(`Adopted ${countLabel(result.adopted.length, "decision", "decisions")} as your own`
         + (result.skipped.length > 0 ? `; ${result.skipped.length} left as they were.` : "."));
     } catch (e) {
-      onError("The decisions were not adopted.", e);
+      const partWay = e instanceof Error && PART_WAY.test(e.message);
+      onError(partWay ? "Adopting did not finish." : "The decisions were not adopted.", e);
+      if (partWay) {
+        // Some decisions were kept: show them, and make the user preview again before adopting more.
+        reset();
+        await loadDecisions();
+        await onChanged();
+      }
     } finally {
       setBusy(false);
     }
