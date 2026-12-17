@@ -29,11 +29,18 @@ test("canonical stock and ETF identities preserve venue and product collisions",
   assert.equal(isEquityInstrumentId("instrument:v1:NASDAQ:stock:AAPL:USD:USD:spot"), false);
 });
 
-test("equity chart requests are explicitly regular-session raw data", () => {
+test("equity chart requests are explicitly regular-session, with the adjustment always stated (raw by default)", () => {
   const source = read("lib/api.ts");
-  const contract = "session=regular&adjustment=raw${canonicalCandleSemantics";
+  /*
+   * OWNER17 CH-01: the adjustment is the pane's choice now (raw or adjusted),
+   * but it is still always SENT — never left to a server default — and both
+   * depth and range requests still default to raw when a caller says nothing.
+   */
+  const contract = "session=regular&adjustment=${adjustment}${canonicalCandleSemantics";
   assert.equal(source.split(contract).length - 1, 2,
     "both depth and range requests must preserve the same study-safe boundary");
+  assert.equal(source.split('adjustment: EquityAdjustment = "raw"').length - 1, 2,
+    "a caller that names no adjustment still asks for raw");
   assert.equal(canonicalCandleSemantics(aapl), "&purpose=chart");
   assert.equal(canonicalCandleSemantics(aapl, "backtest"), "&purpose=backtest");
   assert.match(source, /equityInstrument:.*EquityInstrumentResponse/s);
@@ -78,7 +85,9 @@ test("search and watchlists carry stock and ETF category without collapsing cano
   assert.match(search, /etf: "ETF"/);
   assert.match(search, /id: "stocks"[\s\S]*?type: "stock"/);
   assert.match(search, /id: "funds"[\s\S]*?type: "etf"/);
-  assert.match(search, /REG · RAW ·/);
+  // OWNER17 CH-01: the session and feed are the instrument's; raw/adjusted is the pane's, said on its legend.
+  assert.match(search, /`REG · \$\{row\.equity\.marketData\.defaultFeed\.toUpperCase\(\)\}`/);
+  assert.doesNotMatch(search, /REG · RAW ·/);
   // X-08: a declared delay is never printed as a measured "0s delay".
   assert.doesNotMatch(search, /feedDelaySeconds\}s delay/);
   assert.doesNotMatch(read("components/tv/EquityIdentity.tsx"), /feedDelaySeconds\}s delay/);

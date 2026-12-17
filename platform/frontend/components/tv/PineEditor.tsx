@@ -1,4 +1,5 @@
 "use client";
+import { equitySeriesLabel, type EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { type Resolution } from "@/lib/resolution";
@@ -29,13 +30,19 @@ export interface PineChartPayload {
  * visual-only constructs are listed as explicit compatibility warnings.
  */
 export function PineEditor({
-  symbol, timeframe, startTime, endTime, onApplyToChart, appliedCount,
+  symbol, timeframe, startTime, endTime, onApplyToChart, appliedCount, chartAdjustment,
   openScript, openParams, openRun = false, openRunWith, onOpenScriptConsumed, editingApplied = false,
 }: {
   symbol: string;
   timeframe: Resolution;
   startTime: string;
   endTime: string;
+  /**
+   * OWNER17 CH-01: the focused stock/ETF pane's series. An indicator runs on
+   * it; a strategy reads split-adjusted bars and its result says when the
+   * chart draws another series.
+   */
+  chartAdjustment?: EquityAdjustment;
   onApplyToChart: (payload: PineChartPayload) => void;
   /** how many studies the chart currently holds, for the toolbar hint */
   appliedCount: number;
@@ -192,6 +199,7 @@ export function PineEditor({
       const r = await api.runPine({
         source, symbol: runSymbol, timeframe, ...range,
         params,
+        ...(chartAdjustment ? { adjustment: chartAdjustment } : {}),
         ...(using?.settings ?? {}),
       });
       if (using?.window) {
@@ -214,7 +222,8 @@ export function PineEditor({
         onApplyToChart({ name: r.meta.title || name, source, params });
         setStatus(`${editingApplied ? "Updated on chart" : "Added to chart"} — ${r.plots?.length ?? 0} plot(s)`);
       } else {
-        setStatus(`Compiled OK — ${r.times?.length ?? 0} bars`);
+        // CH-01: an indicator on a stock says which series it was computed on.
+        setStatus(`Compiled OK — ${r.times?.length ?? 0} bars${r.series ? ` (${equitySeriesLabel(r.series.adjustment, r.series.feed)})` : ""}`);
       }
     } catch (e) {
       /*
@@ -233,7 +242,7 @@ export function PineEditor({
     } finally {
       setBusy(false);
     }
-  }, [source, runSymbol, timeframe, startTime, endTime, params, onApplyToChart, name, editingApplied]);
+  }, [source, runSymbol, timeframe, startTime, endTime, params, chartAdjustment, onApplyToChart, name, editingApplied]);
 
   // "Backtest these": once the opened source and its values are in place, run it (no chart change).
   useEffect(() => {
@@ -602,7 +611,7 @@ export function PineEditor({
                 </div>
               ))}
               {/* RESBT-02: warm-up shortened, bars with no trade, closed days — as the native result page says them. */}
-              {pineMarketNotes(result?.market).map((note) => (
+              {pineMarketNotes(result?.market, chartAdjustment).map((note) => (
                 <div key={note.label} className="flex justify-between gap-2" data-pine-market-note={note.label}>
                   <dt className="text-ink-muted">{note.label}</dt>
                   <dd className="text-warn" title={note.title}>{note.value}</dd>

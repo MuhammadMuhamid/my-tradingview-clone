@@ -13,6 +13,9 @@
  *
  * Every surface now asks this file, so a rule is fixed once.
  */
+import {
+  EQUITY_ADJUSTMENT_LABEL, EQUITY_ADJUSTMENT_MEANING, isEquityAdjustment, strategySeriesNote, type EquityAdjustment,
+} from "./equityAdjustment";
 import type { Backtest, BacktestMetrics, Strategy, StrategyParams, Trade } from "./types";
 import { ENGINE_ORDER_SIZE, groupsFor } from "./paramSchema";
 import { marketLabel } from "./researchMarkets";
@@ -580,9 +583,16 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
  * Recheck: what the native result page says about warm-up, bars with no trade
  * and closed days, for a Pine strategy result on a canonical market (same words).
  */
-export function pineMarketNotes(market: PineStrategyMarket | undefined): SettingRow[] {
+export function pineMarketNotes(market: PineStrategyMarket | undefined,
+  /** OWNER17 CH-01: the series the chart draws, so a strategy that read another says so. */
+  chartAdjustment?: EquityAdjustment): SettingRow[] {
   if (!market) return [];
   const rows: SettingRow[] = [];
+  if (isEquityAdjustment(market.adjustment)) {
+    const note = strategySeriesNote(market.adjustment, chartAdjustment);
+    rows.push({ label: "Prices", value: note.value, ...(note.differs ? { title: note.differs } : {}) });
+    if (note.differs) rows.push({ label: "Chart", value: `draws ${EQUITY_ADJUSTMENT_LABEL[chartAdjustment!].toLowerCase()} prices`, title: note.differs });
+  }
   if (typeof market.warmupShortened?.reason === "string") {
     rows.push({ label: "Warm-up", value: "warm-up shortened", title: market.warmupShortened.reason });
   }
@@ -606,7 +616,7 @@ function amountWords(currency: unknown): string {
 /** RESBT-02: hours, prices, spread, currency and units of a stock or FX run. */
 function marketRows(prov: {
   costs?: { spread?: { paid?: unknown; meanHalfSpread?: unknown; note?: unknown } };
-  dataSource?: { feeds?: { closedDays?: { reason?: unknown }[]; noTradeBars?: { count?: unknown; note?: unknown } }[] };
+  dataSource?: { providerLabel?: unknown; feeds?: { closedDays?: { reason?: unknown }[]; noTradeBars?: { count?: unknown; note?: unknown } }[] };
   accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
 }, noResult: string | null): SettingRow[] {
   if (noResult !== null) return [];
@@ -620,6 +630,12 @@ function marketRows(prov: {
   if (prov.sessionMode === "us_equity_regular") {
     rows.push({ label: "Market hours", value: `Regular session only; ${prov.adjustmentMode === "split" ? "split-adjusted" : "raw"} prices${noTradeWords}`,
       title: ["Nights, weekends and exchange holidays are not gaps. Dividends are not added back.", noTradeNote].filter(Boolean).join(" ") });
+    // OWNER17 CH-01: the series by name, as the chart legend names it.
+    if (isEquityAdjustment(prov.adjustmentMode)) {
+      const source = typeof prov.dataSource?.providerLabel === "string" ? prov.dataSource.providerLabel : "provider bars";
+      rows.push({ label: "Price series", value: `${EQUITY_ADJUSTMENT_LABEL[prov.adjustmentMode]} · ${source}`,
+        title: EQUITY_ADJUSTMENT_MEANING[prov.adjustmentMode] });
+    }
   } else if (prov.sessionMode === "oanda_fx_week" || prov.sessionMode === "oanda_metals_week") {
     const closed = (prov.dataSource?.feeds ?? []).flatMap((f) => f?.closedDays ?? [])
       .map((d) => d?.reason).filter((r): r is string => typeof r === "string");

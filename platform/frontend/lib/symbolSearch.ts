@@ -750,7 +750,8 @@ export function rowTitle(row: SymbolSearchResult, current: string): string {
   if (row.equity) {
     // X-08: no "0s delay" — nothing measured that. The feed and its coverage
     // are declarations; the freshness of a price is shown where it is measured.
-    facts.push(`REG · RAW · ${row.equity.marketData.defaultFeed.toUpperCase()}` +
+    // OWNER17 CH-01: no RAW here — raw or adjusted is the chart pane's choice, said on its legend.
+    facts.push(`REG · ${row.equity.marketData.defaultFeed.toUpperCase()}` +
       (row.equity.marketData.feedCoverage === "single_venue" ? " · single exchange" : ""));
   }
   const availability = rowAvailability(row);

@@ -1,4 +1,5 @@
 "use client";
+import { isEquityAdjustment, strategySeriesNote, type EquityAdjustment } from "@/lib/equityAdjustment";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
@@ -63,9 +64,11 @@ function Stat({ label, value, valueClass = "text-ink", sub }: {
  */
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
-  properties, params, requestedRange, onTrades, onOpenTrade,
+  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment,
 }: {
   symbol: string;
+  /** OWNER17 CH-01: the series the chart draws for a stock/ETF (undefined elsewhere). */
+  chartAdjustment?: EquityAdjustment;
   timeframe: Resolution;
   strategies: Strategy[];
   strategy: Strategy | null;
@@ -312,6 +315,8 @@ export function StrategyTester({
   }, [requestedRange, strategy]);
 
   const m = run?.metrics ?? null;
+  const readAdjustment = (run?.resultProvenance as { adjustmentMode?: unknown } | null | undefined)?.adjustmentMode;
+  const series = isEquityAdjustment(readAdjustment) ? strategySeriesNote(readAdjustment, chartAdjustment) : null;
   const running = run !== null && (run.status === "queued" || run.status === "running");
   /* FC2-M3: `.ts-date` is the design-system date field; see app/globals.css. */
   const inputBox = "ts-date shrink-0";
@@ -435,6 +440,14 @@ export function StrategyTester({
                     sub={`${fmtNum(m.avgBarsInTrade, 0)} bars avg`} />
                   <Stat label="Commission" value={fmtNum(m.commissionPaid)} valueClass="text-ink-muted" />
                 </div>
+                {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
+                {series && (
+                  <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
+                    title={series.differs ?? undefined}>
+                    Prices: <span className="text-ink">{series.value}</span>, regular session
+                    {series.differs && <span className="text-warn"> · {series.differs}</span>}
+                  </p>
+                )}
                 {m.openTrade && (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-xs">
                     <span className="rounded bg-warn/20 px-1.5 py-0.5 font-semibold text-warn">OPEN TRADE</span>

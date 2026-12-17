@@ -48,8 +48,9 @@ export function researchAssumptions(instrument: string): string[] {
   }
   if (parts.type === "perpetual") return ["canonical-multiasset.v1", `${parts.venue} provider feed`, "24×7",
     "last execution / mark valuation", "historical funding required", `settlement ${parts.settlement}`];
+  // OWNER17 CH-01: a stock run reads split-adjusted bars (backend `EQUITY_BACKTEST_ADJUSTMENT`), not raw.
   if (parts.type === "stock" || parts.type === "etf") return ["canonical-multiasset.v1", "regular session",
-    "RAW adjustment", "explicit split/dividend events", "shorts require affirmative borrow evidence"];
+    "split-adjusted prices", "explicit split/dividend events", "shorts require affirmative borrow evidence"];
   if (parts.type === "fx_pair") return ["canonical-multiasset.v1", "OTC provider quote", "MID valuation",
     "buy ask / sell bid", "OANDA New York session/DST", "rollover methodology required"];
   if (parts.type === "continuous_future") return ["canonical-multiasset.v1", "research signal series only",

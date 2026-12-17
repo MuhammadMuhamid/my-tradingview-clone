@@ -19,6 +19,7 @@ export interface StressDiscoveryRequest {
 import type { Resolution } from "./resolution";
 import type { TradingOverlayResponse } from "./tradingOverlays";
 import { canonicalCandleSemantics } from "./instrument";
+import type { EquityAdjustment } from "./equityAdjustment";
 import { loadSession, redirectToSignIn } from "@/lib/session";
 
 export interface OptimizerBest {
@@ -296,11 +297,15 @@ export interface PineRunResult {
   equityCurve?: { t: number; equity: number; drawdownPct: number }[];
   /** RESBT-02: a strategy on a canonical market says what it ran on (backend `runStrategyOnCanonical`). */
   market?: PineStrategyMarket;
+  /** OWNER17 CH-01: an indicator on a stock/ETF says which series it was computed on. */
+  series?: { adjustment: EquityAdjustment; session: string; feed: string };
 }
 
 /** What a Pine strategy on a stock, FX or non-Binance crypto chart ran on; only the fields the result shows. */
 export interface PineStrategyMarket {
   prices?: string;
+  /** Stocks: the adjustment the strategy read (always split; backend `EQUITY_BACKTEST_ADJUSTMENT`). */
+  adjustment?: EquityAdjustment;
   accountCurrency?: string;
   warmupShortened?: { reason?: string };
   noTradeBars?: { count?: number; note?: string };
@@ -1944,10 +1949,12 @@ export const api = {
    * the main thread before anything can be drawn, and it happens again on every
    * symbol and timeframe switch.
    */
-  candles: (symbol: string, interval: Resolution, limit = 1000, signal?: AbortSignal) =>
+  candles: (symbol: string, interval: Resolution, limit = 1000, signal?: AbortSignal,
+    /** OWNER17 CH-01: a stock/ETF's series; raw when absent (and ignored by every other market). */
+    adjustment: EquityAdjustment = "raw") =>
     req<CompactCandles>(
       symbol.toLowerCase().startsWith("instrument:v1:")
-        ? `/api/market/v1/candles/${encodeURIComponent(symbol)}?interval=${interval}&limit=${limit}&format=compact&session=regular&adjustment=raw${canonicalCandleSemantics(symbol)}`
+        ? `/api/market/v1/candles/${encodeURIComponent(symbol)}?interval=${interval}&limit=${limit}&format=compact&session=regular&adjustment=${adjustment}${canonicalCandleSemantics(symbol)}`
         : `/api/symbols/${encodeURIComponent(symbol)}/candles?interval=${interval}&limit=${limit}&format=compact`,
       signal ? { signal } : undefined
     ).then(expandCompact),
@@ -1987,11 +1994,12 @@ export const api = {
   /** Candles covering an explicit window — used to frame a backtest's own range. */
   candlesRange: (
     symbol: string, interval: Resolution, fromMs: number, toMs: number,
-    limit = 200000, signal?: AbortSignal, purpose: "chart" | "backtest" = "chart"
+    limit = 200000, signal?: AbortSignal, purpose: "chart" | "backtest" = "chart",
+    adjustment: EquityAdjustment = "raw",
   ) =>
     req<CompactCandles>(
       symbol.toLowerCase().startsWith("instrument:v1:")
-        ? `/api/market/v1/candles/${encodeURIComponent(symbol)}?interval=${interval}&from=${fromMs}&to=${toMs}&limit=${limit}&format=compact&session=regular&adjustment=raw${canonicalCandleSemantics(symbol, purpose)}`
+        ? `/api/market/v1/candles/${encodeURIComponent(symbol)}?interval=${interval}&from=${fromMs}&to=${toMs}&limit=${limit}&format=compact&session=regular&adjustment=${adjustment}${canonicalCandleSemantics(symbol, purpose)}`
         : `/api/symbols/${encodeURIComponent(symbol)}/candles?interval=${interval}&from=${fromMs}&to=${toMs}&limit=${limit}&format=compact`,
       signal ? { signal } : undefined
     ).then(expandCompact),
@@ -2192,6 +2200,8 @@ export const api = {
     params?: Record<string, number | string | boolean>;
     initialCapital?: number; commissionPct?: number; slippageTicks?: number;
     qtyCash?: number; qtyPctEquity?: number; fillOnBarClose?: boolean;
+    /** OWNER17 CH-01: a stock/ETF chart's series, so an indicator reads the bars the chart draws. */
+    adjustment?: EquityAdjustment;
   }, signal?: AbortSignal) => req<PineRunResult>("/api/pine/run", {
     method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}),
   }),

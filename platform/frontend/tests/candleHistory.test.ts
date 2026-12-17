@@ -222,7 +222,14 @@ test("THE PANES AND THE PAGE SHARE ONE HISTORY PATH", () => {
    * hook rather than loading for itself — which the next loop already enforces
    * — so it pins the call, not its punctuation.
    */
-  assert.match(page, /useCandleHistory\(\{ symbol, interval, bars \}/);
+  /*
+   * OWNER17 CH-01: a stock pane's series is part of the window, so the page's
+   * reader names the same adjustment, derived the same way, as the pane it
+   * reads for — otherwise it would read (and replay) a different series.
+   */
+  assert.match(page, /useCandleHistory\(\{ symbol, interval, bars, \.\.\.\(activeAdjustment \? \{ adjustment: activeAdjustment \} : \{\}\) \}/);
+  assert.match(page, /const activeAdjustment = requestAdjustment\(symbol, paneEquityAdjustment\(active\)\)/);
+  assert.match(pane, /const adjustment = requestAdjustment\(pane\.symbol, paneEquityAdjustment\(pane\)\)/);
   // No component fetches candles for itself any more.
   for (const [name, source] of [["ChartPane", pane], ["the chart page", page]] as const) {
     assert.ok(!/api\.candles\(/.test(source), `${name} still loads its own candles`);

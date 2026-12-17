@@ -679,11 +679,12 @@ export function Checkbox({ checked, onChange, label, disabled = false, id }: {
  * `role="listbox"` / `role="option"`, not `menu`/`menuitem`: it has a VALUE.
  */
 export function Dropdown({
-  value, onChange, options, label, width = 150, disabled = false, id,
+  value, onChange, options, label, width = 150, disabled = false, id, variant = "field", title,
 }: {
   value: string;
   onChange: (next: string) => void;
-  options: readonly { value: string; label: string }[];
+  /** `title`: the option's tooltip, for a choice whose label needs a sentence behind it. */
+  options: readonly { value: string; label: string; title?: string }[];
   /** The accessible name — the row's own label, e.g. "Precision". */
   label: string;
   /** 100 / 150 / 180, per the row's measured width in the reference. */
@@ -696,6 +697,15 @@ export function Dropdown({
    * instances could share a label.
    */
   id?: string;
+  /**
+   * `field` (default): the 34px dialog control. `inline` (OWNER17 CH-01): the
+   * same control set as text inside a status line — the chart legend's
+   * series choice — with the same `.tvc-menu` listbox and keyboard. Not a
+   * second dropdown: one component, two trigger sizes.
+   */
+  variant?: "field" | "inline";
+  /** The trigger's tooltip (the inline variant says what the current value means). */
+  title?: string;
 }) {
   const popoverId = id ?? label;
   const [open, setOpen] = useExclusivePopover(`ui-dropdown:${popoverId}`);
@@ -715,21 +725,25 @@ export function Dropdown({
 
   const current = options.find((o) => o.value === value);
   return (
-    <div ref={boxRef} className="relative">
+    <div ref={boxRef} className={variant === "inline" ? "relative inline-flex" : "relative"}>
       <button
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}
+        title={title}
         onClick={() => setOpen(!open)}
-        style={{ width }}
-        className="tvc-control flex h-[34px] items-center justify-between gap-1.5 rounded-md
+        style={variant === "inline" ? undefined : { width }}
+        className={variant === "inline"
+          ? `tvc-control -mx-0.5 inline-flex h-5 items-center gap-0.5 rounded-md px-0.5 text-[10px]
+            font-medium text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40`
+          : `tvc-control flex h-[34px] items-center justify-between gap-1.5 rounded-md
           border border-control-border bg-transparent px-2.5 text-sm text-ink
-          disabled:cursor-not-allowed disabled:opacity-40"
+          disabled:cursor-not-allowed disabled:opacity-40`}
       >
         <span className="truncate">{current?.label ?? value}</span>
-        <CaretGlyph size={10} />
+        <CaretGlyph size={variant === "inline" ? 7 : 10} />
       </button>
       {open && (
         <div
@@ -751,6 +765,7 @@ export function Dropdown({
               type="button"
               role="option"
               aria-selected={o.value === value}
+              title={o.title}
               onClick={() => { onChange(o.value); close(); }}
               className="tvc-menu-row px-2.5 text-left text-sm text-ink"
             >

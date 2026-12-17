@@ -22,6 +22,7 @@
  * a tester left open on a large screen must not open itself on a phone, where
  * it would take over half the chart.
  */
+import type { EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { recall, remember } from "@/lib/browserStorage";
 import { type Resolution } from "@/lib/resolution";
@@ -91,6 +92,8 @@ export interface ChartBottomPanelProps {
   /** The focused pane's instrument and resolution. */
   symbol: string;
   interval: Resolution;
+  /** OWNER17 CH-01: the focused stock/ETF pane's series (undefined on other markets). */
+  chartAdjustment?: EquityAdjustment;
   replayActive: boolean;
 
   strategies: Strategy[];
@@ -460,6 +463,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
       ) : shown === "tester" ? (
         <StrategyTester
           symbol={props.symbol}
+          chartAdjustment={props.chartAdjustment}
           timeframe={props.interval}
           strategies={props.strategies}
           strategy={props.strategy}
@@ -476,6 +480,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
         <div style={{ height }}>
           <PineEditor
             symbol={props.symbol}
+            chartAdjustment={props.chartAdjustment}
             timeframe={props.interval}
             startTime={props.startTime}
             endTime={props.endTime}

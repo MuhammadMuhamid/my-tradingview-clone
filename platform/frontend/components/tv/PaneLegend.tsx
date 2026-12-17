@@ -50,6 +50,7 @@ import {
 import type { StatusTitleForm } from "@/lib/chartSettings";
 import { DerivativeIdentity } from "@/components/tv/DerivativeIdentity";
 import { EquityIdentity } from "@/components/tv/EquityIdentity";
+import type { EquityAdjustment } from "@/lib/equityAdjustment";
 import { TraditionalIdentity } from "@/components/tv/TraditionalIdentity";
 
 export interface PaneLegendProps {
@@ -57,6 +58,9 @@ export interface PaneLegendProps {
   symbol: string;
   interval: Resolution;
   /** Null until this pane's window has loaded. */
+  /** OWNER17 CH-01: a stock/ETF pane's series, and the legend's control for it. Unused on other markets. */
+  equityAdjustment?: EquityAdjustment;
+  onEquityAdjustment?: (paneId: string, next: EquityAdjustment) => void;
   lastClose: number | null;
   /** The loaded window is behind the market. */
   stale: boolean;
@@ -249,7 +253,8 @@ export function PaneLegend(props: PaneLegendProps) {
         </button>
 
         <DerivativeIdentity symbol={symbol} dense={dense} />
-        <EquityIdentity symbol={symbol} dense={dense} />
+        <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
+          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />
         <TraditionalIdentity symbol={symbol} dense={dense} />
 
         {/*

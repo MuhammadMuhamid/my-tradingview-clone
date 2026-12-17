@@ -1,4 +1,5 @@
 "use client";
+import { isEquityAdjustment, type EquityAdjustment } from "@/lib/equityAdjustment";
 import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -66,8 +67,14 @@ function BacktestDetailView() {
         if (b.status === "done") {
           const [tr, cs] = await Promise.all([
             api.getBacktestTrades(id),
+            /*
+             * OWNER17 CH-01: a stock run's own series (split-adjusted), read
+             * over the run's window as the engine read it, so the trades sit
+             * on the bars they were filled against. Raw for every other market.
+             */
             api.candlesRange(b.symbol, b.timeframe,
-              new Date(b.startTime).getTime(), new Date(b.endTime).getTime(), 200000, undefined, "backtest"),
+              new Date(b.startTime).getTime(), new Date(b.endTime).getTime(), 200000, undefined, "backtest",
+              runAdjustment(b)),
           ]);
           if (!live) return;
           setTrades(tr);
@@ -380,4 +387,10 @@ export default function BacktestDetail() {
   const role = useSessionRole();
   if (role === "user") return <BacktestDetailView />;
   return <AdminOnlyPage title="Backtest"><BacktestDetailView /></AdminOnlyPage>;
+}
+
+/** The adjustment a run's bars were read at (its provenance), raw when it recorded none. */
+function runAdjustment(bt: Backtest): EquityAdjustment {
+  const mode = (bt.resultProvenance as { adjustmentMode?: unknown } | null | undefined)?.adjustmentMode;
+  return isEquityAdjustment(mode) ? mode : "raw";
 }

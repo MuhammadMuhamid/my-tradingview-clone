@@ -26,6 +26,7 @@
  * signature it came from. A crosshair move, a hover, or a sibling pane's
  * update therefore costs no arithmetic at all.
  */
+import type { EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noteRecent, studyById } from "./native/catalog";
 import {
@@ -159,6 +160,8 @@ export interface NativeStudiesContext {
    * that declare `usesVisibleRange` see this, and only they key on it.
    */
   visibleRange?: { fromMs: number; toMs: number };
+  /** OWNER17 CH-01: the stock/ETF series the candles are; a refinement read fetches the same one. */
+  adjustment?: EquityAdjustment;
   scope?: string;
   /**
    * W2D-01: the pane's window is still on its way and there are no bars to
@@ -199,6 +202,7 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
     enabled: wantsVisibleProfile,
     symbol: lastChartBar?.symbol ?? "",
     chartInterval: ctx.interval,
+    adjustment: ctx.adjustment,
     fromMs: profileFrom,
     toMs: profileTo,
   });

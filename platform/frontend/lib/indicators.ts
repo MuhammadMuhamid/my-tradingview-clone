@@ -9,6 +9,7 @@
  * An instance owns its `source` rather than only a script id, so a script
  * applied straight from the editor (never saved) behaves like any other.
  */
+import type { EquityAdjustment } from "./equityAdjustment";
 import { api, type PineDrawings, type PineInputDef, type PineRunResult, type PineShapeMark } from "@/lib/api";
 import type { ChartMarker } from "@/components/CandleChart";
 import {
@@ -520,7 +521,7 @@ function withGlyphs(drawings: PineDrawings, shapes: readonly PineShapeMark[]): P
 /** Run one instance against the current chart context. */
 export async function runIndicator(
   ind: AppliedIndicator,
-  ctx: { symbol: string; timeframe: Resolution; startTime: string; endTime: string },
+  ctx: { symbol: string; timeframe: Resolution; startTime: string; endTime: string; adjustment?: EquityAdjustment },
   /**
    * W2D-01: a run the chart has moved on from is CANCELLED, not left to finish.
    *
@@ -556,6 +557,8 @@ export async function runIndicator(
       timeframe: ctx.timeframe,
       ...pineRunRange(ctx, ctx.timeframe),
       params: ind.params,
+      // OWNER17 CH-01: a stock/ETF chart's series, so the study reads the bars the chart draws.
+      ...(ctx.adjustment ? { adjustment: ctx.adjustment } : {}),
     }, signal);
     if (!r.ok) {
       const e = r.errors[0];
