@@ -98,7 +98,8 @@ function paneTitles(container: HTMLElement): string[] {
 }
 
 /**
- * Past six price-pane plots the legend opens collapsed (names only, no verbs);
+ * Past six price-pane legend ROWS (study instances, not plots — CH-04) the
+ * legend opens collapsed (names only, no verbs);
  * its chevron is how a person brings the rows' controls back.
  */
 async function expandLegends(container: HTMLElement): Promise<void> {

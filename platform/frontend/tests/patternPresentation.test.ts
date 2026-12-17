@@ -11,9 +11,9 @@ import type { ChartMarker } from "../components/CandleChart";
 import { placePatterns, patternMarker, type PatternAnalysis } from "../lib/candleOverlay";
 import { classicalOverlays, type ClassicalOccurrence } from "../lib/classicalPatterns";
 import {
-  candlePatternsInView, chartPatternsInView, groupPatternMarks, labelClearsHeader,
+  candlePatternsInView, chartPatternsInView, chartStatusRequest, groupPatternMarks, labelClearsHeader,
   measuredBarSpacing, MIN_GROUP_PX, PATTERN_VIEWS, patternLegendId, patternLegendOverlays,
-  patternLegendText, RECENT_PATTERN_BARS, tallyPatterns, viewFor, type PatternMark,
+  patternLegendText, RECENT_PATTERN_BARS, recentFloorTime, tallyPatterns, viewFor, type PatternMark,
 } from "../lib/patternPresentation";
 import type { Candle } from "../lib/types";
 
@@ -54,9 +54,13 @@ function chartHit(over: Partial<ClassicalOccurrence> & { at: number }): Classica
 
 test("Recent is the last 100 completed bars; All is everything; candles have no Active", () => {
   const series = bars(400);
-  const placed = placePatterns(candleAnalysis([candleHit(10), candleHit(299), candleHit(300), candleHit(399)]), series);
-  assert.deepEqual(candlePatternsInView(placed, "recent", series.length).map((p) => p.index), [300, 399]);
-  assert.equal(candlePatternsInView(placed, "all", series.length).length, 4);
+  // Bar 399 is forming: the detector's last analysed bar is 398 (review L1).
+  const floor = recentFloorTime(series, 398 * HOUR);
+  assert.equal(floor, 299 * HOUR, "the 100 completed bars are 299…398");
+  const placed = placePatterns(candleAnalysis([candleHit(10), candleHit(298), candleHit(299), candleHit(398)]), series);
+  assert.deepEqual(candlePatternsInView(placed, "recent", floor).map((p) => p.index), [299, 398]);
+  assert.equal(candlePatternsInView(placed, "all", floor).length, 4);
+  assert.deepEqual(candlePatternsInView(placed, "recent", null), [], "no analysed end, no guess");
   assert.deepEqual(PATTERN_VIEWS.candle, ["recent", "all"],
     "a candlestick formation has no target or invalidation, so Active is not offered");
   assert.equal(viewFor("candle", "active"), "recent");
@@ -71,18 +75,26 @@ test("Active is the detector's own unresolved lifecycle, nothing recomputed", ()
     chartHit({ at: 360, status: "failed" }),
     chartHit({ at: 370, status: "indefinable" }),
   ];
-  assert.deepEqual(chartPatternsInView(patterns, "active", series).map((p) => p.status), ["awaiting"],
+  const floor = recentFloorTime(series, 399 * HOUR);
+  assert.deepEqual(chartPatternsInView(patterns, "active", floor).map((p) => p.status), ["awaiting"],
     "an old awaiting pattern is still active; every resolved one is not");
-  assert.deepEqual(chartPatternsInView(patterns, "recent", series).map((p) => p.status),
+  assert.deepEqual(chartPatternsInView(patterns, "recent", floor).map((p) => p.status),
     ["reached", "failed", "indefinable"]);
-  assert.equal(chartPatternsInView(patterns, "all", series).length, 4);
+  assert.equal(chartPatternsInView(patterns, "all", floor).length, 4);
 });
 
 test("Recent places a chart pattern by its breakout bar when it has one", () => {
   const series = bars(400);
   const broke = chartHit({ at: 100, breakout: { index: 390, open_time: 390 * HOUR, confirmed_at: 391 * HOUR,
     price: 1, direction: "bear", first_known_at_index: 390, first_known_at: 391 * HOUR } });
-  assert.equal(chartPatternsInView([broke], "recent", series).length, 1);
+  assert.equal(chartPatternsInView([broke], "recent", recentFloorTime(series, 399 * HOUR)).length, 1);
+});
+
+test("Active asks the detector for the awaiting set, so its newest-100 cap cannot drop one (L2)", () => {
+  assert.equal(chartStatusRequest("active", "all"), "awaiting");
+  assert.equal(chartStatusRequest("recent", "all"), "all");
+  assert.equal(chartStatusRequest("all", "all"), "all");
+  assert.equal(chartStatusRequest("active", "formed"), "formed", "a formation filter is the user's");
 });
 
 // ── the grouped legend ───────────────────────────────────────────────────
@@ -96,6 +108,9 @@ test("the legend is name × count, most frequent first, the rest counted", () =>
     [["Doji", 3], ["Engulfing", 1], ["Hammer", 1], ["Harami", 1]]);
   assert.equal(patternLegendText(tally), "Doji ×3 · Engulfing ×1 · Hammer ×1 · +1 more");
   assert.equal(patternLegendText([]), "none in view");
+  // Review L3: "none" only about an analysis that ran.
+  assert.equal(patternLegendText([], 3, "scanning"), "scanning…");
+  assert.equal(patternLegendText(tally, 3, "unavailable"), "unavailable");
 });
 
 test("chart-pattern geometry folds into ONE legend row per kind, with no per-plot values", () => {
@@ -167,14 +182,63 @@ test("a mixed group is neutral, and kinds and sides never merge", () => {
   assert.equal(mixed.shape, "circle");
 });
 
-test("labels that would collide drop their text, newest first keeps its name", () => {
-  // 30px apart: wide enough for two shapes, far too narrow for two names.
-  const out = groupPatternMarks([mark(1), mark(2)], 30);
+test("single names that would collide drop their text, newest first keeps its name", () => {
+  // 40px apart: wide enough for two shapes, far too narrow for two names.
+  const out = groupPatternMarks([mark(1), mark(2)], 40);
   assert.equal(out.length, 2);
   assert.equal(out[1]!.text, "Doji · 80% fit", "the newest keeps its label");
   assert.equal(out[0]!.text, "", "the older keeps its marker, colour and direction");
   assert.ok(out[0]!.shape && out[0]!.color);
-  assert.ok(MIN_GROUP_PX <= 30);
+  assert.ok(MIN_GROUP_PX <= 40);
+});
+
+/** n per drawn marker: a group says ×n; a single is one. */
+const drawnCount = (m: ChartMarker): number => Number(/×(\d+)$/.exec(m.text)?.[1] ?? 1);
+
+test("H2: every group carries its count at realistic density, and counts add up to the occurrences", () => {
+  // ~65% of 1,500 bars carry a hit, Doji-heavy, as on the owner's 974-pattern pane.
+  let seed = 7;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
+  const marks: PatternMark[] = [];
+  for (let i = 0; i < 1500; i += 1) {
+    if (rand() < 0.65) marks.push(mark(i, {}, rand() < 0.7 ? "Doji" : "Hammer"));
+    if (rand() < 0.15) marks.push(mark(i, { position: "aboveBar", shape: "arrowDown", color: "#f6465d" }, "Star"));
+  }
+  for (const px of [0.5, 2, 6, 14, 30]) {
+    const out = groupPatternMarks(marks, px, (_m, position) => position === "belowBar");
+    const groups = out.filter((m) => /×\d+$/.test(m.text));
+    for (const m of out) {
+      if (m.id?.startsWith("pattern-group:")) assert.match(m.text, /×\d+$/, `${px}px: a group lost its count`);
+    }
+    assert.ok(groups.length > 0 || px === 30);
+    assert.equal(out.reduce((sum, m) => sum + drawnCount(m), 0), marks.length,
+      `${px}px: every occurrence is counted exactly once`);
+  }
+});
+
+test("H2: a group whose named label collides falls back to its bare count", () => {
+  // Two same-pattern groups 40px apart: `Doji ×3` (≈50px) cannot fit twice.
+  const out = groupPatternMarks([mark(0), mark(1), mark(2), mark(10), mark(11), mark(12)], 4);
+  assert.equal(out.length, 2);
+  assert.deepEqual(out.map((m) => m.text), ["×3", "Doji ×3"], "the newest keeps the name; neither loses ×3");
+});
+
+test("M1: drawn markers of one kind and side are never closer than MIN_GROUP_PX", () => {
+  // The reviewer's case: [0,3,4] at 6px drew a group at 3 and a single at 4, 6px apart.
+  const out = groupPatternMarks([mark(0), mark(3), mark(4)], 6);
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.text, "Doji ×3");
+  assert.equal(out[0]!.time, 4 * 3600, "drawn on the newest member");
+  let seed = 3;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
+  const marks = Array.from({ length: 600 }, (_, i) => i).filter(() => rand() < 0.4).map((i) => mark(i));
+  for (const px of [1, 3, 6, 9, 20]) {
+    const drawn = groupPatternMarks(marks, px).map((m) => m.time / 3600);
+    for (let i = 1; i < drawn.length; i += 1) {
+      assert.ok((drawn[i]! - drawn[i - 1]!) * px >= MIN_GROUP_PX,
+        `${px}px: markers at bars ${drawn[i - 1]} and ${drawn[i]} overlap`);
+    }
+  }
 });
 
 test("a label refused by the header band keeps its marker and loses only its text", () => {

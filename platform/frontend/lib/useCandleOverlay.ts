@@ -29,14 +29,22 @@ export interface CandleOverlayState {
   setEnabled: (next: boolean) => void;
   catalog: PatternCatalog | null;
   direction: "both" | Exclude<PatternDirection, "none">;
-  setDirection: (next: "both" | "bull" | "bear") => void;
+  setDirection: (next: "both" | "bull" | "bear", options?: ChoiceOptions) => void;
   /** Null means the whole catalog; an empty list intentionally means none. */
   selectedIds: readonly string[] | null;
-  setSelectedIds: (next: readonly string[] | null) => void;
+  setSelectedIds: (next: readonly string[] | null, options?: ChoiceOptions) => void;
   /** Recent (the last 100 completed bars) or All. Candle formations have no Active state. */
   view: PatternView;
   setView: (next: PatternView) => void;
 }
+
+/**
+ * How a choice is applied. `persist: false` is a SCOPING the product applies
+ * on the user's behalf — a Screener link narrowing the pane to the pattern it
+ * points at — which lasts for the session and is never written over the
+ * user's own saved choices (review H1).
+ */
+export interface ChoiceOptions { persist?: boolean }
 
 export function useCandleOverlay(): CandleOverlayState {
   const [enabled, setEnabledState] = useState(false);
@@ -97,13 +105,13 @@ export function readCandleChoices(paneId: string): Partial<SavedCandleChoices> {
   } catch { return {}; }
 }
 
-function writeCandleChoices(paneId: string, value: PaneCandleSettings): void {
-  try {
-    const saved: SavedCandleChoices = {
-      direction: value.direction, selectedIds: value.selectedIds, view: value.view,
-    };
-    window.localStorage.setItem(settingsKey(paneId), JSON.stringify(saved));
-  } catch { /* in-memory state remains authoritative */ }
+function writeCandleChoices(paneId: string, saved: SavedCandleChoices): void {
+  try { window.localStorage.setItem(settingsKey(paneId), JSON.stringify(saved)); }
+  catch { /* in-memory state remains authoritative */ }
+}
+
+function choicesOf(value: PaneCandleSettings): SavedCandleChoices {
+  return { direction: value.direction, selectedIds: value.selectedIds, view: value.view };
 }
 
 /** One independent candlestick study instance per chart pane. */
@@ -111,18 +119,24 @@ export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string
   const idsKey = paneIds.join("\u0000");
   const [settings, setSettings] = useState<Record<string, PaneCandleSettings>>({});
   const [catalog, setCatalog] = useState<PatternCatalog | null>(null);
+  /**
+   * What is SAVED per pane, kept apart from what is shown: a transient
+   * scoping (`persist: false`) changes the shown state only, so a later
+   * saving change writes the user's choices, never the link's.
+   */
+  const saved = useRef<Record<string, SavedCandleChoices>>({});
   useEffect(() => {
-    setSettings((current) => {
-      const next = { ...current };
-      for (const paneId of paneIds) {
-        if (next[paneId]) continue;
-        let enabled = false;
-        try { enabled = window.localStorage.getItem(paneKey(paneId)) === "1"; }
-        catch { /* use the safe disabled default */ }
-        next[paneId] = { ...defaultPaneSettings(), ...readCandleChoices(paneId), enabled };
-      }
-      return next;
-    });
+    const loaded: Record<string, PaneCandleSettings> = {};
+    for (const paneId of paneIds) {
+      if (saved.current[paneId]) continue;
+      let enabled = false;
+      try { enabled = window.localStorage.getItem(paneKey(paneId)) === "1"; }
+      catch { /* use the safe disabled default */ }
+      loaded[paneId] = { ...defaultPaneSettings(), ...readCandleChoices(paneId), enabled };
+      saved.current[paneId] = choicesOf(loaded[paneId]);
+    }
+    if (Object.keys(loaded).length === 0) return;
+    setSettings((current) => ({ ...loaded, ...current }));
     // `idsKey` is the stable identity; callers naturally allocate a new array.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idsKey]);
@@ -135,12 +149,20 @@ export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string
   }, [anyEnabled, catalog]);
   return useMemo(() => Object.fromEntries(paneIds.map((paneId) => {
     const value = settings[paneId] ?? defaultPaneSettings();
-    const update = (patch: Partial<PaneCandleSettings>, persist = true) =>
-      setSettings((current) => {
-        const merged = { ...(current[paneId] ?? defaultPaneSettings()), ...patch };
-        if (persist) writeCandleChoices(paneId, merged);
-        return { ...current, [paneId]: merged };
-      });
+    const update = (patch: Partial<PaneCandleSettings>, persist = true) => {
+      setSettings((current) => ({
+        ...current, [paneId]: { ...(current[paneId] ?? defaultPaneSettings()), ...patch },
+      }));
+      if (!persist) return;
+      const { enabled: _enabled, ...choices } = patch;
+      void _enabled;
+      if (Object.keys(choices).length === 0) return;
+      const next = {
+        ...(saved.current[paneId] ?? choicesOf(defaultPaneSettings())), ...choices,
+      };
+      saved.current[paneId] = next;
+      writeCandleChoices(paneId, next);
+    };
     return [paneId, {
       ...value, catalog,
       setEnabled: (enabled: boolean) => {
@@ -150,8 +172,10 @@ export function usePaneCandleOverlays(paneIds: readonly string[]): Record<string
           else window.localStorage.removeItem(paneKey(paneId));
         } catch { /* in-memory state remains authoritative */ }
       },
-      setDirection: (direction: "both" | "bull" | "bear") => update({ direction }),
-      setSelectedIds: (selectedIds: readonly string[] | null) => update({ selectedIds }),
+      setDirection: (direction: "both" | "bull" | "bear", options?: ChoiceOptions) =>
+        update({ direction }, options?.persist !== false),
+      setSelectedIds: (selectedIds: readonly string[] | null, options?: ChoiceOptions) =>
+        update({ selectedIds }, options?.persist !== false),
       setView: (view: PatternView) => update({ view: view === "active" ? "recent" : view }),
     } satisfies CandleOverlayState];
   })), [catalog, paneIds, settings]);

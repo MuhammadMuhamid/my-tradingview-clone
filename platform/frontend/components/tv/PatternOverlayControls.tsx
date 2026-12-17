@@ -6,7 +6,7 @@ import { api as platformApi } from "@/lib/api";
 import { isInterval } from "@/lib/types";
 import { requestPatternManager } from "@/lib/patternLibrary";
 import { PATTERN_VIEW_LABEL, viewFor, type PatternTally } from "@/lib/patternPresentation";
-import { PatternChoiceRows, PatternViewChoice } from "@/components/tv/PatternChoices";
+import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -82,6 +82,8 @@ export function PatternOverlayControls(props: {
                     error instanceof Error ? error.message : "Could not arm alert"));
               }}>Alert</button>
           )} />
+        <PatternViewEmpty view={view} shown={props.shown ?? 0}
+          total={props.result.analysis?.patterns.length ?? 0} loading={props.result.loading} />
         {alertStatus && <p role="status" aria-live="polite">{alertStatus}</p>}
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}
         {!props.result.loading && !props.result.error && props.result.analysis

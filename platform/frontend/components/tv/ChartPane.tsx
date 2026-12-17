@@ -72,8 +72,9 @@ import { alertEventMarkers, placeAlertEvents } from "@/lib/alertMarkers";
 import { useAlertEvents } from "@/lib/useAlertEvents";
 import { overlayNotice, patternMarker, placePatterns } from "@/lib/candleOverlay";
 import {
-  candlePatternsInView, chartPatternEventTime, chartPatternsInView, groupPatternMarks,
-  labelClearsHeader, measuredBarSpacing, patternLegendOverlays, tallyPatterns, type PatternMark,
+  candlePatternsInView, chartPatternEventTime, chartPatternsInView, chartStatusRequest,
+  groupPatternMarks, labelClearsHeader, measuredBarSpacing, patternLegendOverlays,
+  recentFloorTime, tallyPatterns, type PatternLegendState, type PatternMark,
 } from "@/lib/patternPresentation";
 import { usePatternAnalysis, type CandleOverlayState } from "@/lib/useCandleOverlay";
 import { PatternOverlayControls } from "@/components/tv/PatternOverlayControls";
@@ -1031,7 +1032,11 @@ function ChartPaneImpl(props: ChartPaneProps) {
       && patternTicker !== null && (occurrence?.kind !== "classical" || occurrenceBarsReady),
     symbol: patternTicker ?? "", timeframe: pane.interval, candles: visibleCandles,
     includeDeveloping: props.classicalOverlay?.includeDeveloping ?? false,
-    status: props.classicalOverlay?.status ?? "all",
+    // CH-04 review L2: Active asks the detector for exactly the awaiting set,
+    // so its newest-100 cap can never drop an old awaiting pattern.
+    status: chartStatusRequest(
+      occurrence?.kind === "classical" ? "all" : props.classicalOverlay?.view ?? "active",
+      props.classicalOverlay?.status ?? "all"),
     through: occurrence?.kind === "classical" ? occurrenceThrough : null,
   });
   const canLocateOccurrence = timeAnchoredVisualsTruthful(pane.chartType);
@@ -1092,14 +1097,16 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const candlesInView = useMemo(() => {
     if (replayActive || !props.candleOverlay?.enabled) return [];
     return candlePatternsInView(
-      placePatterns(exactCandleAnalysis, visibleCandles), candleView, visibleCandles.length);
+      placePatterns(exactCandleAnalysis, visibleCandles), candleView,
+      recentFloorTime(visibleCandles, exactCandleAnalysis?.input_end_open_time));
   }, [replayActive, props.candleOverlay?.enabled, exactCandleAnalysis, visibleCandles, candleView]);
   const candlesShown = useMemo(() => (selectedPatternIds
     ? candlesInView.filter((item) => selectedPatternIds.has(item.pattern.id)) : candlesInView),
   [candlesInView, selectedPatternIds]);
   const chartPatternsViewed = useMemo(() => {
     if (replayActive || !props.classicalOverlay?.enabled || !exactClassicalAnalysis) return [];
-    return chartPatternsInView(exactClassicalAnalysis.patterns, chartView, visibleCandles);
+    return chartPatternsInView(exactClassicalAnalysis.patterns, chartView,
+      recentFloorTime(visibleCandles, exactClassicalAnalysis.input_end_open_time));
   }, [replayActive, props.classicalOverlay?.enabled, exactClassicalAnalysis, chartView, visibleCandles]);
   const shownClassicalAnalysis = useMemo(() => (exactClassicalAnalysis ? {
     ...exactClassicalAnalysis,
@@ -1123,14 +1130,29 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * `Chart patterns  Double Top ×1 · …` — instead of a truncated row for
    * every boundary, anchor path and target of every chart pattern.
    */
+  /*
+   * Review L3: "none in view" only about an analysis that ran. Scanning while
+   * it runs; unavailable where it cannot (an error, a calendar interval, an
+   * instrument the detectors do not serve, a located occurrence not found).
+   */
+  const legendState = (request: { loading: boolean; error: string | null },
+    analysis: unknown, located: boolean): PatternLegendState =>
+    analysis ? "ready"
+      : request.loading ? "scanning"
+        : request.error || patternTicker === null || located ? "unavailable" : "scanning";
+  const candleLegendState = legendState(
+    patternAnalysis, exactCandleAnalysis, occurrence?.kind === "candles");
+  const chartLegendState = legendState(
+    classicalAnalysis, exactClassicalAnalysis, occurrence?.kind === "classical");
   const patternLegend = useMemo(() => [
     ...(!replayActive && props.candleOverlay?.enabled
-      ? patternLegendOverlays("candle", tallyPatterns(candlesShown.map((item) => item.pattern))) : []),
+      ? patternLegendOverlays("candle", tallyPatterns(candlesShown.map((item) => item.pattern)), [],
+        candleLegendState) : []),
     ...(!replayActive && props.classicalOverlay?.enabled
       ? patternLegendOverlays("chart", tallyPatterns(shownClassicalAnalysis?.patterns ?? []),
-        classicalDrawingOverlays) : []),
+        classicalDrawingOverlays, chartLegendState) : []),
   ], [replayActive, props.candleOverlay?.enabled, props.classicalOverlay?.enabled, candlesShown,
-    shownClassicalAnalysis, classicalDrawingOverlays]);
+    shownClassicalAnalysis, classicalDrawingOverlays, candleLegendState, chartLegendState]);
   const overlays = useMemo(
     () => (patternLegend.length > 0 ? [...baseOverlays, ...patternLegend] : baseOverlays),
     [baseOverlays, patternLegend]);
@@ -1174,14 +1196,24 @@ function ChartPaneImpl(props: ChartPaneProps) {
   [size.width, visibleCandles, visibleRange]);
   const marginTop = (pane.chartSettings?.marginTopPct ?? 10) / 100;
   const marginBottom = (pane.chartSettings?.marginBottomPct ?? 8) / 100;
-  const labelAllowed = useMemo(() => {
-    let visibleHigh = -Infinity;
-    let visibleLow = Infinity;
+  /* Review L9: keyed on the visible high/low, so a pan that does not change
+     them does not rebuild the markers. */
+  const visibleExtent = useMemo(() => {
+    let high = -Infinity;
+    let low = Infinity;
     for (const bar of visibleCandles) {
       if (visibleRange && (bar.openTime < visibleRange.fromMs || bar.openTime > visibleRange.toMs)) continue;
-      if (bar.high > visibleHigh) visibleHigh = bar.high;
-      if (bar.low < visibleLow) visibleLow = bar.low;
+      if (bar.high > high) high = bar.high;
+      if (bar.low < low) low = bar.low;
     }
+    return { high, low };
+  }, [visibleCandles, visibleRange]);
+  const visibleHigh = visibleExtent.high;
+  const visibleLow = visibleExtent.low;
+  const labelAllowed = useMemo(() => {
+    // An estimate (review L8): the pane box includes any indicator sub-panes,
+    // and the scale is taken as linear auto-scale. Names only; a group's count
+    // is always kept.
     const plotHeight = size.height - TIME_AXIS_ALLOWANCE_PX;
     return (mark: PatternMark, position: ChartMarker["position"]): boolean => {
       if (position !== "aboveBar") return true;
@@ -1190,7 +1222,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
         high: bar.high, visibleHigh, visibleLow, plotHeight, marginTop, marginBottom,
       });
     };
-  }, [visibleCandles, visibleRange, size.height, marginTop, marginBottom]);
+  }, [visibleCandles, visibleHigh, visibleLow, size.height, marginTop, marginBottom]);
   const patternMarks = useMemo(() => {
     const marks: PatternMark[] = candlesShown.map((item) => ({
       kind: "candle", index: item.index, name: item.pattern.name, marker: patternMarker(item),

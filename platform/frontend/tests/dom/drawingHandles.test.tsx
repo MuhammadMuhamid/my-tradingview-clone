@@ -91,8 +91,11 @@ test("a selected drawing shows its handles; every deselection removes them", asy
   await clickAt(chart.plot, ...FROM);
   assert.equal(await paintedHandles(2), 2);
   await rightClickAt(chart.plot, 900, 120);
-  await press("Escape");
+  // Asserted BEFORE anything closes the menu (review L11): Escape would
+  // deselect on its own and hide whether the right-click did.
+  assert.equal(chart.container.querySelector("[data-drawing-style-bar]"), null);
   assert.equal(await paintedHandles(0), 0, "deselected by a right-click elsewhere: no handles");
+  await press("Escape");
 });
 
 test("a many-point drawing has a handle per anchor while selected, and none once deselected", async () => {

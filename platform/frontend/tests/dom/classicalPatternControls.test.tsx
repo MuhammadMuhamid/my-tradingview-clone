@@ -37,9 +37,14 @@ test("classical controls expose honest lifecycle, targets, catalog and exports",
   render(<ClassicalPatternControls overlay={overlay()}
     result={{ analysis: null, loading: false, error: null }} symbol="BTCUSDT" timeframe="1h" />);
   fireEvent.click(screen.getByText(/Chart patterns/));
-  assert.ok(screen.getByRole("combobox", { name: "Classical pattern status" }));
+  // CH-04 review M2: the lifecycle (awaiting / reached / failed / indefinable)
+  // is the view's; this filter keeps the formation, which the view does not cover.
+  assert.ok(screen.getByRole("combobox", { name: "Classical pattern formation" }));
   assert.ok(screen.getByRole("option", { name: "Formed" }));
-  assert.ok(screen.getByRole("option", { name: "Indefinable" }));
+  assert.ok(screen.getByRole("option", { name: "Forming" }));
+  assertAbsent(screen.queryByRole("option", { name: "Indefinable" }),
+    "a lifecycle option beside the Active view could exclude everything without a word");
+  assert.ok(screen.getByRole("group", { name: "Chart patterns view" }));
   assert.ok(screen.getByRole("checkbox", { name: "Include emerging anchors (when available)" }));
   assert.ok(screen.getByRole("checkbox", { name: "Measured targets" }));
   assert.ok(screen.getByRole("searchbox", { name: "Search classical chart patterns" }));

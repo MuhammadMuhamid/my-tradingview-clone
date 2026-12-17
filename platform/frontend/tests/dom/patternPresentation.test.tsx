@@ -134,3 +134,54 @@ test("CH-04: views and per-pattern choices change what is drawn, and survive a r
   assert.ok(titles.includes("Candle patterns Hammer - Bullish ×100"), JSON.stringify(titles));
   assert.ok(titles.includes("Chart patterns Double Top ×2"), JSON.stringify(titles));
 });
+
+test("CH-04 review L2: the Active view asks the detector for the awaiting set", async () => {
+  const chart = await mountChart();
+  await enableBoth(chart.container, chart.pane);
+  const requests = server.calls.filter((c) => c.path === CLASSICAL_PATH)
+    .map((c) => (c.body as { settings: Record<string, unknown> }).settings);
+  assert.ok(requests.length > 0);
+  assert.equal(requests.at(-1)!.status_filter, "awaiting",
+    "the detector caps at its newest 100 AFTER filtering; Active must not lose old awaiting ones");
+  fireEvent.click(screen.getByText(/^Chart patterns ·/));
+  fireEvent.click(within(screen.getByRole("group", { name: "Chart patterns view" }))
+    .getByRole("button", { name: "All" }));
+  await settle(6);
+  const after = server.calls.filter((c) => c.path === CLASSICAL_PATH)
+    .map((c) => (c.body as { settings: Record<string, unknown> }).settings);
+  assert.equal(after.at(-1)!.status_filter, "all");
+});
+
+test("CH-04 review H1: a Screener link scopes the pane for the visit only — a reload restores the user's choices", async () => {
+  // The user's own study: candle patterns on, every pattern, the All view.
+  const first = await mountChart();
+  await rightClickRegion(first.pane(), "plot");
+  await chooseMenuItem("Candlestick patterns");
+  await settle(6);
+  fireEvent.click(screen.getByText(/^Candle patterns ·/));
+  fireEvent.click(within(screen.getByRole("group", { name: "Candle patterns view" }))
+    .getByRole("button", { name: "All" }));
+  await settle(4);
+  cleanup();
+
+  // A Screener link narrows the pane to Hammer - Bullish for this visit.
+  window.history.replaceState(null, "", "/chart?source=scanner&symbol=SOLUSDT&interval=15m&patterns=candles&pattern=hammer_bullish");
+  const linked = await mountChart();
+  await settle(6);
+  assert.ok(legendRows(linked.container).some((t) => t.startsWith("Candle patterns Hammer - Bullish")),
+    JSON.stringify(legendRows(linked.container)));
+  assert.equal(legendRows(linked.container).some((t) => /Doji/.test(t)), false, "the link scopes the visit");
+  cleanup();
+
+  // Reload without the link: the user's choices, not the link's.
+  window.history.replaceState(null, "", "/chart");
+  const again = await mountChart();
+  await settle(6);
+  const titles = legendRows(again.container);
+  assert.ok(titles.includes("Candle patterns Doji ×299 · Hammer - Bullish ×100"), JSON.stringify(titles));
+  const saved = JSON.parse(window.localStorage.getItem(
+    Object.keys(window.localStorage).find((k) => k.startsWith("tv.candleOverlay.v2:") && k.endsWith(":settings"))
+      ?? "") ?? "{}") as { selectedIds?: unknown; view?: unknown };
+  assert.equal(saved.selectedIds, null, "the link's narrowing never reached the saved choices");
+  assert.equal(saved.view, "all");
+});

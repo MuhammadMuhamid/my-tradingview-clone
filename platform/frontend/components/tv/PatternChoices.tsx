@@ -23,7 +23,7 @@ export function PatternViewChoice({ kind, value, onChange }: {
         {PATTERN_VIEWS[kind].map((view) => (
           <button key={view} type="button" aria-pressed={current === view}
             data-pattern-view={view}
-            className="tvc-control h-[34px] rounded-md px-3 text-ink"
+            className="tvc-control h-[38px] rounded-md px-3 text-ink"
             onClick={() => onChange(view)}>
             {PATTERN_VIEW_LABEL[view]}
           </button>
@@ -65,7 +65,7 @@ export function PatternChoiceRows<T extends CatalogEntry>({
   return (
     <div className="max-h-44 space-y-0.5 overflow-auto" role="group"
       aria-label={kind === "candle" ? "Visible candlestick patterns" : "Visible classical chart patterns"}>
-      <label className="flex min-h-7 items-center gap-2.5">
+      <label className="flex min-h-11 items-center gap-2.5 sm:min-h-7">
         <Checkbox label={allLabel} checked={all}
           onChange={(checked) => onSelect(checked ? null : [])} />
         <span className="min-w-0 flex-1">{allLabel}</span>
@@ -74,7 +74,8 @@ export function PatternChoiceRows<T extends CatalogEntry>({
         const on = all || selected.has(entry.id);
         const n = count.get(entry.id) ?? 0;
         return (
-          <label key={entry.id} className="flex min-h-7 items-center gap-2.5" data-pattern-row={entry.id}>
+          <label key={entry.id} className="flex min-h-11 items-center gap-2.5 sm:min-h-7"
+            data-pattern-row={entry.id}>
             <Checkbox label={entry.name} checked={on} onChange={(checked) => {
               const base = all ? catalog.map((item) => item.id) : [...selected];
               onSelect(checked ? [...new Set([...base, entry.id])] : base.filter((id) => id !== entry.id));
@@ -89,5 +90,22 @@ export function PatternChoiceRows<T extends CatalogEntry>({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Says why the chart is empty when the detector found patterns but the view
+ * or the per-pattern choices show none — instead of a silent blank chart.
+ */
+export function PatternViewEmpty({ view, shown, total, loading }: {
+  view: PatternView; shown: number; total: number; loading: boolean;
+}) {
+  if (loading || shown > 0 || total === 0) return null;
+  return (
+    <p role="status" data-pattern-view-empty="" className="text-[11px] leading-4 text-ink-muted">
+      {view === "all"
+        ? `None of the ${total} found is switched on below.`
+        : `None in the ${PATTERN_VIEW_LABEL[view]} view, or none switched on below — ${total} found in All.`}
+    </p>
   );
 }

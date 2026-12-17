@@ -21,10 +21,11 @@ import {
   alertEventMarkers, markerNotice, placeAlertEvents,
 } from "../lib/alertMarkers";
 import {
-  overlayNotice, PATTERN_LABEL_LIMIT, patternExportCsv, patternExportJson, patternMarkers,
+  overlayNotice, patternExportCsv, patternExportJson, patternMarker,
   placePatterns,
   type PatternAnalysis,
 } from "../lib/candleOverlay";
+import { groupPatternMarks, MIN_GROUP_PX, type PatternMark } from "../lib/patternPresentation";
 import type { MaAlert, MaAlertEvent } from "../lib/api";
 import type { Candle } from "../lib/types";
 import realExactBarFixture from "./fixtures/p2_btcusdt_15m_exact_bar.json";
@@ -219,7 +220,7 @@ test("the overlay module contains no pattern logic at all", () => {
 test("a marker says what it is and how textbook, without pretending to predict", () => {
   const series = candles(10);
   const placed = placePatterns(analysis([pattern(8 * HOUR)]), series);
-  const [marker] = patternMarkers(placed);
+  const marker = patternMarker(placed[0]!);
   assert.match(marker!.text!, /Engulfing - Bullish/);
   assert.match(marker!.text!, /82%/);
   assert.match(marker!.text!, /fit/);
@@ -240,28 +241,38 @@ test("past a density the arrows keep everything except their names", () => {
    * WHICH WAY on every single occurrence, so nothing is hidden and nothing is
    * dropped — only the name waits until the window is narrow enough to read it.
    */
-  const series = candles(PATTERN_LABEL_LIMIT + 60);
-  const many = Array.from({ length: PATTERN_LABEL_LIMIT + 1 },
-    (_, i) => pattern((i + 1) * HOUR));
-  const dense = patternMarkers(placePatterns(analysis(many), series));
+  /*
+   * CH-04: the rule is now the chart's SPACING, not a fixed count of forty
+   * (`groupPatternMarks`, the path the chart draws through). Overlapping
+   * occurrences become one counted marker, so "nothing is hidden" is the
+   * counts adding up; the names come back once the bars are far enough apart.
+   */
+  const LABELLED_SPAN = 60;
+  const series = candles(LABELLED_SPAN + 60);
+  const many = Array.from({ length: LABELLED_SPAN }, (_, i) => pattern((i + 1) * HOUR));
+  const marks: PatternMark[] = placePatterns(analysis(many), series).map((item) => ({
+    kind: "candle", index: item.index, name: item.pattern.name, marker: patternMarker(item),
+  }));
 
-  assert.equal(dense.length, PATTERN_LABEL_LIMIT + 1,
-    "every occurrence must still be drawn; this is a labelling rule, not a filter");
+  // 2px per bar: far too dense to name anything, and nothing is dropped.
+  const dense = groupPatternMarks(marks, 2);
+  assert.ok(dense.length < marks.length, "overlapping occurrences are grouped");
+  const counted = dense.reduce((sum, m) => sum + Number(/×(\d+)$/.exec(m.text)?.[1] ?? 1), 0);
+  assert.equal(counted, marks.length,
+    "every occurrence must still be drawn or counted; this is a labelling rule, not a filter");
   for (const marker of dense) {
-    assert.equal(marker.text, "", "past the limit no marker carries a name");
+    assert.doesNotMatch(marker.text, /fit$/, "at this density no marker carries a full name");
     assert.ok(marker.shape === "arrowUp" || marker.shape === "arrowDown" || marker.shape === "circle",
       "direction survives the density rule");
     assert.ok(marker.color.length > 0, "colour survives the density rule");
     assert.ok(Number.isFinite(marker.time), "position survives the density rule");
   }
 
-  // One fewer, and every name is back. The threshold is a threshold, not a
-  // fade: a reader either gets all the names or none, never an arbitrary half.
-  const atLimit = patternMarkers(placePatterns(
-    analysis(many.slice(0, PATTERN_LABEL_LIMIT)), series));
-  assert.equal(atLimit.length, PATTERN_LABEL_LIMIT);
-  for (const marker of atLimit) {
-    assert.match(marker.text, /fit$/, "at the limit every marker is still named");
+  // Wide enough apart and every name is back.
+  const wide = groupPatternMarks(marks, Math.max(MIN_GROUP_PX, 200));
+  assert.equal(wide.length, marks.length);
+  for (const marker of wide) {
+    assert.match(marker.text, /fit$/, "with room, every marker is named");
   }
 });
 

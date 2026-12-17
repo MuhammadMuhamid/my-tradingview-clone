@@ -1,14 +1,13 @@
 "use client";
 import { useId, useMemo, useRef, useState } from "react";
-import {
-  classicalExportCsv, classicalExportJson, type ClassicalFormation, type ClassicalStatus,
-} from "@/lib/classicalPatterns";
+import { classicalExportCsv, classicalExportJson } from "@/lib/classicalPatterns";
 import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { requestPatternManager } from "@/lib/patternLibrary";
 import { PATTERN_VIEW_LABEL, type PatternTally } from "@/lib/patternPresentation";
-import { PatternChoiceRows, PatternViewChoice } from "@/components/tv/PatternChoices";
+import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
+import { Checkbox } from "@/components/ui";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -68,33 +67,39 @@ export function ClassicalPatternControls(props: {
           Manage in Indicators
         </button>
         <PatternViewChoice kind="chart" value={props.overlay.view} onChange={props.overlay.setView} />
+        {/*
+          Review M2: the lifecycle — awaiting, reached, failed — is the VIEW's
+          (Active = awaiting; Recent and All show every state, coloured by it).
+          This filter keeps only what the view does not cover: formed shapes,
+          forming ones, or both. A view and a filter can no longer exclude
+          each other into an unexplained empty chart.
+        */}
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1">
-            <span className="text-ink-muted">Pattern status</span>
-            <select aria-label="Classical pattern status" value={props.overlay.status}
+            <span className="text-ink-muted">Formation</span>
+            <select aria-label="Classical pattern formation"
+              value={props.overlay.status === "formed" || props.overlay.status === "emerging"
+                ? props.overlay.status : "all"}
               onChange={(event) => props.overlay.setStatus(
-                event.target.value as "all" | ClassicalStatus | ClassicalFormation)}
+                event.target.value as "all" | "formed" | "emerging")}
               className="h-11 w-full rounded border border-border bg-bg px-2">
               <option value="all">All</option>
               <option value="formed">Formed</option>
-              <option value="awaiting">Awaiting target</option>
-              <option value="reached">Target reached</option>
-              <option value="failed">Failed</option>
-              <option value="indefinable">Indefinable</option>
+              <option value="emerging">Forming</option>
             </select>
           </label>
           <div className="space-y-1 text-ink-muted">
             <span>Visibility</span>
-            <label className="flex min-h-11 items-center gap-2 rounded border border-border px-2 text-ink">
-              <input type="checkbox" checked={props.overlay.showTargets}
-                onChange={(event) => props.overlay.setShowTargets(event.target.checked)} />
+            <label className="flex min-h-11 items-center gap-2.5 rounded border border-border px-2 text-ink">
+              <Checkbox label="Measured targets" checked={props.overlay.showTargets}
+                onChange={props.overlay.setShowTargets} />
               Measured targets
             </label>
           </div>
         </div>
-        <label className="flex min-h-11 items-center gap-2">
-          <input type="checkbox" checked={props.overlay.includeDeveloping}
-            onChange={(event) => props.overlay.setIncludeDeveloping(event.target.checked)} />
+        <label className="flex min-h-11 items-center gap-2.5">
+          <Checkbox label="Include emerging anchors (when available)" checked={props.overlay.includeDeveloping}
+            onChange={(checked) => props.overlay.setIncludeDeveloping(checked)} />
           Include emerging anchors (when available)
         </label>
         <label htmlFor={searchId} className="sr-only">Search classical chart patterns</label>
@@ -105,6 +110,8 @@ export function ClassicalPatternControls(props: {
           selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
           allLabel="All 16 catalog patterns"
           trailing={(pattern) => <span className="text-[10px] text-ink-faint">{pattern.direction}</span>} />
+        <PatternViewEmpty view={props.overlay.view} shown={props.shown ?? 0} total={counts.total}
+          loading={props.result.loading} />
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}
         {!props.result.loading && !props.result.error && counts.total === 0 && (
           <p role="status" className="text-ink-muted">No qualifying pattern in these completed bars.</p>

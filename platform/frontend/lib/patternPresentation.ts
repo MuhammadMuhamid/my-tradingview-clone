@@ -64,7 +64,8 @@ export const PATTERN_VIEW_HELP: Record<PatternKind, string> = {
   candle: `Recent is the last ${RECENT_PATTERN_BARS} completed bars. A candlestick formation has no target `
     + "or invalidation to resolve, so there is no Active view for it.",
   chart: `Recent: confirmed in the last ${RECENT_PATTERN_BARS} completed bars. Active: target and `
-    + "invalidation both still unresolved at the last completed bar.",
+    + "invalidation both still unresolved at the last completed bar. All: everything the detector "
+    + "returned (its 100 newest).",
 };
 
 export function isPatternView(value: unknown): value is PatternView {
@@ -76,13 +77,32 @@ export function viewFor(kind: PatternKind, view: PatternView): PatternView {
   return PATTERN_VIEWS[kind].includes(view) ? view : "recent";
 }
 
-/** Candlestick occurrences the view shows. `barCount` is the placed window's length. */
+/**
+ * The open time of the oldest bar in "Recent": the 100th COMPLETED bar back
+ * from `endOpenTime`, the last bar the detector analysed
+ * (`input_end_open_time`). The forming bar is never one of the hundred (L1).
+ * Null when the window cannot say — then Recent shows nothing rather than
+ * guessing.
+ */
+export function recentFloorTime(
+  candles: readonly Candle[], endOpenTime: number | null | undefined,
+): number | null {
+  if (endOpenTime === null || endOpenTime === undefined || candles.length === 0) return null;
+  let end = -1;
+  for (let i = candles.length - 1; i >= 0; i -= 1) {
+    if (candles[i]!.openTime <= endOpenTime) { end = i; break; }
+  }
+  if (end < 0) return null;
+  return candles[Math.max(0, end - RECENT_PATTERN_BARS + 1)]!.openTime;
+}
+
+/** Candlestick occurrences the view shows. */
 export function candlePatternsInView(
-  placed: readonly PlacedPattern[], view: PatternView, barCount: number,
+  placed: readonly PlacedPattern[], view: PatternView, floorTime: number | null,
 ): PlacedPattern[] {
   if (viewFor("candle", view) === "all") return [...placed];
-  const floor = barCount - RECENT_PATTERN_BARS;
-  return placed.filter((item) => item.index >= floor);
+  if (floorTime === null) return [];
+  return placed.filter((item) => item.pattern.open_time >= floorTime);
 }
 
 /** The bar a chart pattern is marked on: its breakout, else where it was detected. */
@@ -92,14 +112,34 @@ export function chartPatternEventTime(pattern: ClassicalOccurrence): number {
 
 /** Chart-pattern occurrences the view shows, from the detector's own lifecycle. */
 export function chartPatternsInView(
-  patterns: readonly ClassicalOccurrence[], view: PatternView, candles: readonly Candle[],
+  patterns: readonly ClassicalOccurrence[], view: PatternView, floorTime: number | null,
 ): ClassicalOccurrence[] {
   if (view === "all") return [...patterns];
   if (view === "active") return patterns.filter((pattern) => pattern.status === "awaiting");
-  if (candles.length === 0) return [];
-  const floor = candles[Math.max(0, candles.length - RECENT_PATTERN_BARS)]!.openTime;
-  return patterns.filter((pattern) => chartPatternEventTime(pattern) >= floor);
+  if (floorTime === null) return [];
+  return patterns.filter((pattern) => chartPatternEventTime(pattern) >= floorTime);
 }
+
+/**
+ * The classical detector's `status_filter` for a view (review L2).
+ *
+ * The detector keeps at most its newest `max_results` (100) AFTER filtering.
+ * Asking for every status and keeping the awaiting ones here could therefore
+ * lose old awaiting patterns on a crowded window, so Active asks the detector
+ * for exactly the awaiting set. Recent and All ask for the formation filter
+ * the user chose; All is then "all the detector returns", capped at its 100
+ * newest, which the view help says.
+ */
+export function chartStatusRequest<S extends string>(view: PatternView, status: S): S | "awaiting" {
+  return view === "active" && status === "all" ? "awaiting" : status;
+}
+
+/** Plain words for what the chart-pattern view shows (Indicators → Patterns). */
+export const CHART_VIEW_PHRASE: Record<PatternView, string> = {
+  recent: `chart patterns from the last ${RECENT_PATTERN_BARS} completed bars`,
+  active: "chart patterns still awaiting their target or invalidation",
+  all: "every chart pattern the detector returned",
+};
 
 /* ── the grouped legend ────────────────────────────────────────────────── */
 
@@ -125,9 +165,20 @@ export const PATTERN_KIND_TITLE: Record<PatternKind, string> = {
  * drawing, after the view and the per-pattern choices.
  *
  * The legend clips rather than wraps (§9), so the most frequent patterns lead
- * and the rest are counted, not listed; the full list is the row's tooltip.
+ * and the rest are counted, not listed. The full list, with every count, is
+ * the kind's panel — its per-pattern rows (review L4).
+ *
+ * `none in view` is said only about an analysis that RAN (review L3): while
+ * it runs the row says `scanning…`, and where it could not run — an error, a
+ * calendar interval, an instrument the detectors cannot serve — `unavailable`.
  */
-export function patternLegendText(tally: readonly PatternTally[], limit = 3): string {
+export type PatternLegendState = "ready" | "scanning" | "unavailable";
+
+export function patternLegendText(
+  tally: readonly PatternTally[], limit = 3, state: PatternLegendState = "ready",
+): string {
+  if (state === "scanning") return "scanning…";
+  if (state === "unavailable") return "unavailable";
   if (tally.length === 0) return "none in view";
   const head = tally.slice(0, limit).map((row) => `${row.name} ×${row.count}`);
   const rest = tally.length - limit;
@@ -154,12 +205,13 @@ export const patternLegendId = (kind: PatternKind): string => `pattern-legend:${
  */
 export function patternLegendOverlays(
   kind: PatternKind, tally: readonly PatternTally[], geometry: readonly ChartOverlay[] = [],
+  state: PatternLegendState = "ready",
 ): ChartOverlay[] {
   const id = patternLegendId(kind);
   // The title is the kind alone: the panel's summary already carries the
   // detector's total, and the row says what is DRAWN, pattern by pattern.
   const title = PATTERN_KIND_TITLE[kind];
-  const params = patternLegendText(tally);
+  const params = patternLegendText(tally, 3, state);
   const member = (overlay: ChartOverlay): ChartOverlay => ({
     ...overlay, instanceId: id, instanceTitle: title, instanceParams: params,
     statusValueVisible: false, priceScaleLabelVisible: false,
@@ -188,10 +240,12 @@ export interface PatternMark {
  */
 export const DEFAULT_BAR_SPACING_PX = 6;
 /**
- * The library draws a marker shape at least 12px wide; 24 keeps two shapes and
- * a short count label (`×12`) apart.
+ * The closest two DRAWN markers of one kind and side may be. The library
+ * draws a shape at least 12px wide; 36 keeps two shapes and two three-digit
+ * counts (`×999`, about 30px with its gap) apart, so a group's count always
+ * has room beside its neighbour's (review H2).
  */
-export const MIN_GROUP_PX = 24;
+export const MIN_GROUP_PX = 36;
 /** Average advance of the library's 12px marker font, for a label's width. */
 const LABEL_CHAR_PX = 6.5;
 const LABEL_GAP_PX = 6;
@@ -203,53 +257,66 @@ const labelWidth = (text: string): number => text.length * LABEL_CHAR_PX + 4;
 interface Cluster {
   kind: PatternKind;
   position: ChartMarker["position"];
+  /** Oldest first; the last is the newest, whose bar the marker is drawn on. */
   members: PatternMark[];
-  /** Centre in plot pixels, from the newest member's bar. */
+  /** Drawn centre in plot pixels: the newest member's bar. */
   x: number;
 }
 
+/**
+ * Clusters anchored where they are DRAWN (review M1).
+ *
+ * Walked newest first: a cluster starts at its newest mark — the bar it is
+ * drawn on — and takes every older mark within `MIN_GROUP_PX` of it. The next
+ * cluster starts at the first mark outside that reach, so consecutive drawn
+ * markers are always at least `MIN_GROUP_PX` apart, and no cluster spans more
+ * than that, however dense the data.
+ */
 function clusterSide(marks: PatternMark[], pxPerBar: number): Cluster[] {
-  const sorted = [...marks].sort((a, b) => a.index - b.index);
+  const sorted = [...marks].sort((a, b) => b.index - a.index);
   const out: Cluster[] = [];
   let current: Cluster | null = null;
-  let start = 0;
+  let anchor = 0;
   for (const mark of sorted) {
-    if (current && (mark.index - start) * pxPerBar < MIN_GROUP_PX) {
-      current.members.push(mark);
-      current.x = mark.index * pxPerBar;
+    if (current && (anchor - mark.index) * pxPerBar < MIN_GROUP_PX) {
+      current.members.unshift(mark);
       continue;
     }
-    start = mark.index;
+    anchor = mark.index;
     current = {
       kind: mark.kind, position: mark.marker.position, members: [mark], x: mark.index * pxPerBar,
     };
     out.push(current);
   }
-  return out;
+  return out.reverse();
 }
 
-function clusterMarker(cluster: Cluster): ChartMarker {
+function clusterMarker(cluster: Cluster): { marker: ChartMarker; count: string | null } {
   const newest = cluster.members[cluster.members.length - 1]!;
-  if (cluster.members.length === 1) return { ...newest.marker };
+  if (cluster.members.length === 1) return { marker: { ...newest.marker }, count: null };
   const same = <T>(pick: (m: PatternMark) => T): T | null => {
     const first = pick(cluster.members[0]!);
     return cluster.members.every((m) => pick(m) === first) ? first : null;
   };
   const name = same((m) => m.name);
+  const count = `×${cluster.members.length}`;
   return {
-    category: "event",
-    id: `pattern-group:${cluster.kind}:${cluster.position}:${newest.marker.time}`,
-    time: newest.marker.time,
-    position: cluster.position,
-    color: same((m) => m.marker.color) ?? GROUP_COLOR,
-    shape: same((m) => m.marker.shape) ?? "circle",
-    text: name ? `${name} ×${cluster.members.length}` : `×${cluster.members.length}`,
+    count,
+    marker: {
+      category: "event",
+      id: `pattern-group:${cluster.kind}:${cluster.position}:${newest.marker.time}`,
+      time: newest.marker.time,
+      position: cluster.position,
+      color: same((m) => m.marker.color) ?? GROUP_COLOR,
+      shape: same((m) => m.marker.shape) ?? "circle",
+      text: name ? `${name} ${count}` : count,
+    },
   };
 }
 
 /**
  * Markers at the current bar spacing: overlapping occurrences become one
- * counted marker, and a label is printed only where it has room.
+ * counted marker, and a name is printed only where it has room.
  *
  * Grouping is per kind and per side, so a counted marker never mixes a
  * candlestick formation with a chart pattern. Markers on the same bar always
@@ -257,10 +324,13 @@ function clusterMarker(cluster: Cluster): ChartMarker {
  * group is drawn on its NEWEST member's bar, so it never appears earlier than
  * the last occurrence it stands for.
  *
- * Labels are placed newest first; one that would overlap a label already
- * placed on the same side, or that `labelAllowed` rejects (the header band),
- * keeps its marker and drops its text. Zooming in widens the spacing, groups
- * split, and the names come back.
+ * A group's COUNT is never dropped (review H2): it is what tells a group of
+ * twelve from one occurrence. Groups are labelled first; a group whose
+ * `Doji ×3` would collide, or reach the header band, falls back to its bare
+ * `×3`, which `MIN_GROUP_PX` leaves room for. Single occurrences are named
+ * afterwards, newest first, only where the name fits and `labelAllowed`
+ * accepts it; one that does not keeps its marker, colour and direction.
+ * Zooming in widens the spacing, groups split, and the names come back.
  */
 export function groupPatternMarks(
   marks: readonly PatternMark[],
@@ -275,20 +345,35 @@ export function groupPatternMarks(
     if (list) list.push(mark); else sides.set(key, [mark]);
   }
   const clusters = [...sides.values()].flatMap((list) => clusterSide(list, spacing));
-  const drawn = clusters.map((cluster) => ({ cluster, marker: clusterMarker(cluster) }));
+  const drawn = clusters.map((cluster) => ({ cluster, ...clusterMarker(cluster) }));
   for (const position of ["aboveBar", "belowBar"] as const) {
     const side = drawn.filter((item) => item.cluster.position === position)
       .sort((a, b) => b.cluster.x - a.cluster.x);
     const placed: Array<{ left: number; right: number }> = [];
-    for (const item of side) {
-      const text = item.marker.text;
-      if (!text) continue;
-      const newest = item.cluster.members[item.cluster.members.length - 1]!;
+    const boxOf = (x: number, text: string) => {
       const half = labelWidth(text) / 2;
-      const box = { left: item.cluster.x - half, right: item.cluster.x + half };
-      const clear = placed.every((other) =>
-        box.right + LABEL_GAP_PX <= other.left || box.left >= other.right + LABEL_GAP_PX);
-      if (clear && labelAllowed(newest, position)) placed.push(box);
+      return { left: x - half, right: x + half };
+    };
+    const clear = (box: { left: number; right: number }) => placed.every((other) =>
+      box.right + LABEL_GAP_PX <= other.left || box.left >= other.right + LABEL_GAP_PX);
+    // Groups first: their count is kept whatever happens.
+    for (const item of side) {
+      if (item.count === null) continue;
+      const newest = item.cluster.members[item.cluster.members.length - 1]!;
+      const full = boxOf(item.cluster.x, item.marker.text);
+      if (item.marker.text !== item.count && clear(full) && labelAllowed(newest, position)) {
+        placed.push(full);
+        continue;
+      }
+      item.marker = { ...item.marker, text: item.count };
+      placed.push(boxOf(item.cluster.x, item.count));
+    }
+    // Then single occurrences' names, where they fit.
+    for (const item of side) {
+      if (item.count !== null || !item.marker.text) continue;
+      const newest = item.cluster.members[0]!;
+      const box = boxOf(item.cluster.x, item.marker.text);
+      if (clear(box) && labelAllowed(newest, position)) placed.push(box);
       else item.marker = { ...item.marker, text: "" };
     }
   }

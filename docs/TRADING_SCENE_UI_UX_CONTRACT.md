@@ -646,21 +646,41 @@ recorded below in §7c once finalised, and are not to be "tidied" back.
   everywhere: each kind is ONE legend row (`Candle patterns  Doji ×12 ·
   Hammer - Bullish ×4 · +3 more`) — a chart pattern's anchors, boundaries and
   targets are plots of that row, never rows of their own, and the row prints
-  no per-plot values. Each kind's dock panel offers a view — chart patterns
-  `Recent` (confirmed in the last 100 completed bars) · `Active` (the
-  detector's own `awaiting`: target and invalidation both unresolved at the
-  last completed bar) · `All`; candle patterns `Recent` · `All`, because a
-  candlestick formation has no target or invalidation and the panel says so —
-  on neutral `aria-pressed` chips, and per-pattern switches (the shared
-  `Checkbox`) ordered by their count in the view. Measured targets are off
-  until asked for. View, per-pattern choices, direction / lifecycle filter and
+  no per-plot values. The row says `none in view` only about an analysis that
+  ran; otherwise `scanning…` or `unavailable`.
+  Each kind's dock panel offers a view — chart patterns `Recent` (confirmed in
+  the last 100 COMPLETED bars; the forming bar is never one of them) ·
+  `Active` (the detector's own `awaiting`: target and invalidation both
+  unresolved at the last completed bar — requested from the detector as
+  `status_filter: awaiting`, so its newest-100 cap cannot drop one) · `All`
+  (what the detector returned, its 100 newest); candle patterns `Recent` ·
+  `All`, because a candlestick formation has no target or invalidation and
+  the panel says so — on neutral 38px `aria-pressed` chips. The chart-pattern
+  `Formation` filter is All / Formed / Forming only: the lifecycle is the
+  view's, so the two can never exclude each other silently, and an empty
+  result says in words that the view or the switches hid what was found.
+  Per-pattern switches (the shared `Checkbox`, 44px rows on a phone, 28px
+  from `sm`) are ordered by their count in the view. Measured targets are
+  off until asked for. View, per-pattern choices, direction, formation and
   targets persist per pane beside the study's on/off key
-  (`tv.candleOverlay.v2:<pane>:settings`, `tv.classicalPatterns.v1:<pane>:settings`).
-  Markers are scale-aware: those that would overlap at the measured bar
-  spacing (24px) are one counted marker per kind and side (`Doji ×3`, `×5`),
-  on the newest member's bar; a name is printed only where it has room and
-  never in the pane's top 76px header band; zooming in splits groups and the
-  names return. A located Screener occurrence is shown whatever the view.
+  (`tv.candleOverlay.v2:<pane>:settings`,
+  `tv.classicalPatterns.v1:<pane>:settings`). **A Screener link's scoping
+  (one pattern, direction both, emerging anchors) is for the visit only**
+  (`persist: false`): it is never written over the user's saved choices, and
+  a reload restores them. A located Screener occurrence is shown whatever
+  the view.
+  Markers are scale-aware: those whose drawn positions would be closer than
+  36px at the measured bar spacing are one counted marker per kind and side,
+  drawn on the newest member's bar, and consecutive drawn markers are never
+  closer than that. **A group's count is never dropped**: `Doji ×3` where it
+  fits, the bare `×3` where it does not (including the header band). A
+  single occurrence's name is printed only where it has room and not in the
+  pane's estimated top 76px header band; zooming in splits groups and the
+  names return.
+- **A legend collapses by ROWS, not plots** (CH-04). It opens collapsed past
+  six price-pane legend rows — study instances — rather than six plots, so a
+  chart pattern's many plots, or one Bollinger study's three, do not collapse
+  everyone else's legend.
 - **Drawing handles belong to the selection** (CH-04, verified). A selected
   drawing shows one 4.5px ring per anchor — a twelve-point polyline shows
   twelve, by design; Escape, an empty click and a right-click elsewhere each
@@ -1012,7 +1032,7 @@ from being lost — §9 has the test:
 | the axis `⊕` sits outside the price axis; the axis chips reveal for the whole axis | `tests/dom/axisPlusButton.test.tsx` |
 | a menu row's mark is an 18px glyph in a 28px box in the row's own ink — chart, Manage layouts, Indicator templates, Manage panes; stars 18 in 24 | `tests/dom/contextMenu.test.tsx`, `tests/dom/premiumFindingsM2.test.tsx`, `qa/premiumLock.mjs` |
 | a right-click on a legend row is the legend's display menu; the study's own menu is its `⋯` | `tests/dom/legendStudyActions.test.tsx` |
-| candle and chart patterns are one legend row per kind with grouped counts, no per-plot/target rows; Recent/Active/All views (no Active for candles); per-pattern choices and targets (off by default) persist per pane; overlapping markers group by measured spacing and labels avoid the header band | `tests/patternPresentation.test.ts`, `tests/dom/patternPresentation.test.tsx`, `tests/dom/panePatternSettings.test.tsx` |
+| candle and chart patterns are one legend row per kind with grouped counts, no per-plot/target rows; Recent (completed bars) / Active (requested as awaiting) / All views (no Active for candles); per-pattern choices and targets (off by default) persist per pane, and a Screener link's scoping never does; overlapping markers group by drawn spacing, every group keeps its count, names avoid the header band | `tests/patternPresentation.test.ts`, `tests/chartAnnotations.test.ts`, `tests/dom/patternPresentation.test.tsx`, `tests/dom/panePatternSettings.test.tsx`, `tests/dom/classicalPatternControls.test.tsx` |
 | a selected drawing paints one handle per anchor; every deselection route leaves none | `tests/dom/drawingHandles.test.tsx` |
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |

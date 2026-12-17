@@ -13,7 +13,13 @@ function Harness() {
   const classical = usePaneClassicalOverlays(["left", "right"]);
   return <>
     <button onClick={() => candles.left!.setDirection("bull")}>Left candles</button>
-    <button onClick={() => classical.left!.setStatus("failed")}>Left classical</button>
+    <button onClick={() => classical.left!.setStatus("formed")}>Left classical</button>
+    <button onClick={() => {
+      candles.left!.setSelectedIds(["hammer_bullish"], { persist: false });
+      candles.left!.setDirection("both", { persist: false });
+      classical.left!.setSelectedIds(["double_top"], { persist: false });
+      classical.left!.setIncludeDeveloping(true, { persist: false });
+    }}>Left link</button>
     <button onClick={() => candles.left!.setView("all")}>Left candle view</button>
     <button onClick={() => classical.left!.setView("recent")}>Left chart view</button>
     <button onClick={() => classical.left!.setShowTargets(true)}>Left targets</button>
@@ -39,7 +45,7 @@ test("two panes keep P2 and P3 settings independent", () => {
   assert.equal(screen.getByLabelText("right settings").textContent, "both:all");
   fireEvent.click(screen.getByRole("button", { name: "Left candles" }));
   fireEvent.click(screen.getByRole("button", { name: "Left classical" }));
-  assert.equal(screen.getByLabelText("left settings").textContent, "bull:failed");
+  assert.equal(screen.getByLabelText("left settings").textContent, "bull:formed");
   assert.equal(screen.getByLabelText("right settings").textContent, "both:all");
 });
 
@@ -58,7 +64,7 @@ test("CH-04: views default to Recent / Active with targets off, and every choice
   // A fresh mount reads the study's own per-pane keys back.
   render(<Harness />);
   assert.equal(screen.getByLabelText("left views").textContent, "all:recent:true:double_top");
-  assert.equal(screen.getByLabelText("left settings").textContent, "both:failed");
+  assert.equal(screen.getByLabelText("left settings").textContent, "both:formed");
   assert.equal(screen.getByLabelText("right views").textContent, "recent:active:false:*");
 });
 
@@ -71,4 +77,30 @@ test("CH-04: a damaged or foreign saved value is ignored, never trusted", () => 
   assert.equal(screen.getByLabelText("left views").textContent, "recent:active:false:*");
   assert.equal(screen.getByLabelText("left settings").textContent, "both:all");
   assert.equal(screen.getByLabelText("right views").textContent, "recent:active:false:*");
+});
+
+test("CH-04 review H1: a link's scoping is shown for the visit and never saved", () => {
+  const first = render(<Harness />);
+  fireEvent.click(screen.getByRole("button", { name: "Left link" }));
+  assert.equal(screen.getByLabelText("left views").textContent, "recent:active:false:double_top",
+    "the pane shows what the link points at");
+  // A choice the USER makes afterwards is saved — and saves only the user's choices.
+  fireEvent.click(screen.getByRole("button", { name: "Left candle view" }));
+  fireEvent.click(screen.getByRole("button", { name: "Left targets" }));
+  first.unmount();
+
+  render(<Harness />);
+  assert.equal(screen.getByLabelText("left views").textContent, "all:active:true:*",
+    "after a reload the user's own choices are back, and every pattern with them");
+  const saved = JSON.parse(window.localStorage.getItem("tv.classicalPatterns.v1:left:settings") ?? "{}");
+  assert.equal(saved.selectedIds, null);
+  assert.equal(saved.includeDeveloping, false, "the link's emerging-anchors switch was not saved");
+  assert.equal(JSON.parse(window.localStorage.getItem("tv.candleOverlay.v2:left:settings") ?? "{}").selectedIds,
+    null);
+});
+
+test("CH-04 review M2: a saved lifecycle status is not restored — the view owns the lifecycle", () => {
+  window.localStorage.setItem("tv.classicalPatterns.v1:left:settings", JSON.stringify({ status: "failed" }));
+  render(<Harness />);
+  assert.equal(screen.getByLabelText("left settings").textContent, "both:all");
 });
