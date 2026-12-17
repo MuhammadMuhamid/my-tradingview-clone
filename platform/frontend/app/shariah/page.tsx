@@ -189,14 +189,14 @@ function nowIso(): string {
  * do and everything about our plumbing.
  */
 function shortReason(raw: string): string {
+  // SH-01 B2 recheck R1: the server's own adopt sentences (they carry counts, e.g. "512 decisions were adopted
+  // before this", which must not read as a 401/403/404/5xx) are shown as written.
+  if (/^(Adopting stopped part-way|Some chosen items are not in this file)/.test(raw)) return raw;
   if (/\b401\b|not authenticated|unauthor/i.test(raw)) {
     return "Your session has ended — sign in again (you will return here).";
   }
   if (/\b403\b|forbidden|administrator only/i.test(raw)) return "Only the administrator can do this.";
   if (/\b(404|no route)/i.test(raw)) return "This environment does not serve it.";
-  // SH-01 B2 recheck R1: the server's own adopt sentences (they carry counts, e.g. "512 decisions were adopted
-  // before this", which must not read as a 5xx) are shown as written.
-  if (/^(Adopting stopped part-way|Some chosen items are not in this file)/.test(raw)) return raw;
   if (/\b(5\d\d|timeout|fetch failed|network)/i.test(raw)) return "The service did not answer. Try again shortly.";
   if (/reason|evidence|classification|categor|reviewed|retrieved|fresh|timestamp|must |required|invalid/i.test(raw) && !/\b(src|stack|SELECT|INSERT|UPDATE)\b/i.test(raw)) return raw;
   return "Open the reported detail or retry after checking the service.";
