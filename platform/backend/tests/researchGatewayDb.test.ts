@@ -48,7 +48,9 @@ const TREES = [
     label: "Lean walk-forward", universe: ["SOLUSDT", "ETHUSDT"], defaultWorkers: 6, defaultEvaluationBudget: 12000,
     algorithmOptions: { folds: ["f1", "f2", "f3"] } },
   { id: "full3y1h", strategy: "ma_rr_v9", timeframe: "1h", kind: "replay", status: "historical", origin: "built-in",
-    label: "full3y1h replay", universe: ["SOLUSDT"], defaultWorkers: 5, algorithmOptions: { topN: 1000 } },
+    label: "full3y1h replay", universe: ["SOLUSDT", "ALLOUSDT"], defaultWorkers: 5, algorithmOptions: { topN: 1000 },
+    // CMP-01b: a replay states its dates this way (research `_date_window`), not as `range`.
+    configuredDateWindow: { holdoutStart: "2023-08-01T00:00:00Z", holdoutEnd: "2026-08-13T23:59:59Z", splitDate: "2025-07-20T00:00:00Z" } },
   { id: "custom-ma-search-v2", strategy: "ma_rr_v9", timeframe: "15m", kind: "search", status: "current", origin: "custom",
     label: "My MA search", universe: ["SOLUSDT"], defaultWorkers: 1 },
   { id: "stress-study", strategy: "ma_rr_v9", timeframe: "15m", kind: "stress", status: "current",
@@ -123,9 +125,23 @@ test("research gateway: admin only, honest when Research is down, relays recipes
   const { buildServer } = await import("../src/api/server");
   const { hashPassword } = await import("../src/security/session");
   const { loginLimiter } = await import("../src/security/rateLimit");
-  const { RESEARCH_UNAVAILABLE, noRecipeMessage } = await import("../src/api/routes/researchGateway");
+  const { RESEARCH_UNAVAILABLE, noRecipeMessage, missingHistoryMessage } = await import("../src/api/routes/researchGateway");
+  const { setKnownMarketDataReach, REFUSED_HERE_SENTENCE } = await import("../src/data/marketDataReach");
+  const { upsertCandles } = await import("../src/repositories/candles");
   after(() => closePool());
   await migrate();
+  // CMP-01b: Binance as this preview measured it (HTTP 451). Set, never probed: no exchange call in tests.
+  const refused = { provider: "binance-spot" as const, label: "Binance Spot", host: "api.binance.com", state: "refused_here" as const,
+    sentence: REFUSED_HERE_SENTENCE, detail: "api.binance.com answered HTTP 451 (restricted location).", checkedAt: "2026-12-17T12:00:00.000Z" };
+  setKnownMarketDataReach(refused);
+  after(() => setKnownMarketDataReach(null));
+  // Saved SOLUSDT 1h prices inside full3y1h's dates (2024-01-01, 48 bars); ALLOUSDT has none.
+  const hour = 3_600_000;
+  const firstBar = Date.parse("2024-01-01T00:00:00Z");
+  await upsertCandles(Array.from({ length: 48 }, (_, i) => ({
+    symbol: "SOLUSDT", interval: "1h" as const, openTime: firstBar + i * hour, closeTime: firstBar + (i + 1) * hour - 1,
+    open: 100, high: 101, low: 99, close: 100, volume: 10,
+  })));
 
   const previous = {
     authEnabled: config.authEnabled, sessionSecret: config.sessionSecret, allowSignups: config.allowSignups,
@@ -371,6 +387,42 @@ test("research gateway: admin only, honest when Research is down, relays recipes
       const r = await as(admin, "POST", "/api/research/optimize/runs", payload);
       assert.equal(r.statusCode, status, `${JSON.stringify(payload)}: ${r.body}`);
     }
+  });
+
+  await t.test("CMP-01b: a replay shows the saved prices it reads per symbol and refuses, in words, a symbol with none", async () => {
+    const res = await as(admin, "GET", "/api/research/optimize/recipes");
+    assert.equal(res.statusCode, 200, res.body);
+    const body = res.json();
+    const ma = (body.strategies as { key: string; recipes: Record<string, unknown>[] }[]).find((s) => s.key === "ma_rr_v9")!;
+    const full = ma.recipes.find((r) => r.treeId === "full3y1h")! as Record<string, any>;
+    // F2: the replay's own dates, not "? → today". Its splitDate is where the settings were CHOSEN (in-sample after it),
+    // so it is never the search `split` the page calls the out-of-sample check (review CMP-01b HIGH).
+    assert.deepEqual(full.dates, { start: "2023-08-01T00:00:00Z", split: null, end: "2026-08-13T23:59:59Z", selectedFrom: "2025-07-20T00:00:00Z" });
+    const search15 = ma.recipes.find((r) => r.treeId === "optimizer1y15m")! as Record<string, any>;
+    assert.equal(search15.dates.split, "2026-03-11T00:00:00Z", "a search's split is unchanged");
+    assert.equal("selectedFrom" in search15.dates, false);
+    assert.match(full.history.source, /saved on this server: saved history, not live, and nothing is downloaded/);
+    // Review CMP-01b MEDIUM: only the recipe's own timeframe is checked, and it says so.
+    assert.match(full.history.source, /Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and a setting that needs one that is not saved fails on its own while the run carries on \(its log counts the failed settings\)\.$/);
+    assert.deepEqual(full.history.window, { start: "2023-08-01T00:00:00Z", end: "2026-08-13T23:59:59Z" });
+    assert.deepEqual(full.history.symbols, [
+      { symbol: "SOLUSDT", bars: 48, first: "2024-01-01T00:00:00.000Z", last: "2024-01-02T23:00:00.000Z" },
+      { symbol: "ALLOUSDT", bars: 0, first: null, last: null },
+    ]);
+    assert.equal(full.history.missing, missingHistoryMessage("replay", "1h", ["ALLOUSDT"], refused));
+    assert.match(full.history.missing, /^This server has no saved Binance 1h prices for ALLOUSDT .*never downloads them; Binance does not serve this computer's location, so those prices cannot be loaded here\.$/);
+    const search = ma.recipes.find((r) => r.treeId === "optimizer1y15m")!;
+    assert.equal("history" in search, false, "a search's dates run to today; only re-tests carry saved-history coverage");
+
+    fake.calls.length = 0;
+    const missing = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT", "ALLOUSDT"], topN: 1 });
+    assert.equal(missing.statusCode, 422, missing.body);
+    assert.equal(missing.json().error, missingHistoryMessage("replay", "1h", ["ALLOUSDT"], refused));
+    assert.ok(!fake.calls.some((c) => c.method === "POST"), "nothing was created or started");
+    const saved = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], topN: 1 });
+    assert.equal(saved.statusCode, 201, "a symbol with saved prices runs");
+    // Binance reachable (or unknown): still refused, without the location clause; a replay never downloads.
+    assert.doesNotMatch(missingHistoryMessage("holdout", "1h", ["ALLOUSDT"], null), /location/);
   });
 
   await t.test("CMP-01: runs list the startable kinds with measured progress, workers and the current unit", async () => {

@@ -1057,10 +1057,19 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   const kind: ResearchRecipeKind = recipe?.kind ?? "search";
   const takesMarkets = recipe?.takesMarkets ?? kind === "search";
   const extra = otherMarket && takesMarkets && recipe && !recipe.symbols.includes(otherMarket) ? otherMarket : null;
+  /**
+   * CMP-01b: a holdout or replay reads saved Binance prices only. A symbol
+   * the server holds none for is not offered (the server says why); an older
+   * server or a failed check leaves every symbol as before.
+   */
+  const saved = recipe?.history ?? null;
+  const savedOf = (s: string) => saved?.symbols.find((h) => h.symbol === s) ?? null;
+  const unsaved = (s: string) => savedOf(s)?.bars === 0;
   useEffect(() => {
     if (!recipe) return;
     setTreeId(recipe.treeId);
-    setPicked((p) => (p.length > 0 && p.every((s) => recipe.symbols.includes(s)) ? p : recipe.symbols.slice(0, 1)));
+    const runnable = recipe.symbols.filter((s) => !(recipe.history?.symbols.find((h) => h.symbol === s)?.bars === 0));
+    setPicked((p) => (p.length > 0 && p.every((s) => runnable.includes(s)) ? p : runnable.slice(0, 1)));
     setFolds(recipe.folds ?? []);
     setTopN(recipe.topN ? String(recipe.topN) : "");
   }, [recipe?.treeId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1077,7 +1086,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   const topNValid = kind === "search" || kind === "walk-forward"
     || (Number.isInteger(topNValue) && topNValue >= 1 && (!recipe?.topN || topNValue <= recipe.topN));
   // Only what is on screen is sent: a market chosen above never rides along to a Binance-only replay.
-  const chosen = recipe ? picked.filter((s) => recipe.symbols.includes(s) || s === extra) : [];
+  const chosen = recipe ? picked.filter((s) => (recipe.symbols.includes(s) && !unsaved(s)) || s === extra) : [];
   const ready = chosen.length > 0 && !live && topNValid
     && (kind !== "walk-forward" || (recipe?.folds ?? []).length === 0 || folds.length > 0);
 
@@ -1101,11 +1110,19 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     catch (e) { setErr(e instanceof ApiError ? e.detail : describeAction(e, "stop the recipe").headline); }
   };
 
+  // CMP-01b F2: dates the recipe does not report are said to be unreported, never guessed.
   const dateText = (r: ResearchRecipe) => {
-    const s = r.dates.start ? fmtDate(r.dates.start) : "?";
-    const e = !r.dates.end || r.dates.end === "now" ? "today" : fmtDate(r.dates.end);
-    return `${s} → ${e}${r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is kept for the check (out-of-sample)` : ""}`;
+    if (!r.dates.start && !r.dates.end) return "set by the recipe; the Research service does not report them";
+    const s = r.dates.start ? fmtDate(r.dates.start) : "a start date set by the recipe and not reported";
+    const e = r.dates.end === "now" ? "today" : r.dates.end ? fmtDate(r.dates.end) : "an end date set by the recipe and not reported";
+    const split = r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is kept for the check (out-of-sample)` : "";
+    // A replay's date is the reverse of a search split: from it on is where the saved settings were chosen.
+    const chosenFrom = r.dates.selectedFrom
+      ? `; only the part before ${fmtDate(r.dates.selectedFrom)} is out-of-sample, from ${fmtDate(r.dates.selectedFrom)} on is the period these settings were chosen on (in-sample)`
+      : "";
+    return `${s} → ${e}${split}${chosenFrom}`;
   };
+  const noneSaved = saved !== null && saved.symbols.length > 0 && saved.symbols.every((h) => h.bars === 0);
   const names = chosen.map((s) => (s === otherMarket ? marketLabel(s) : displayTicker(s))).join(", ") || "no symbol";
   const workersText = (() => {
     const resources = loaded?.resources ?? null;
@@ -1198,10 +1215,11 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                   <legend className="mb-1 text-xs text-ink-muted">Symbols (this recipe&rsquo;s list)</legend>
                   <div className="flex flex-wrap gap-3">
                     {[...recipe.symbols, ...(extra ? [extra] : [])].map((s) => (
-                      <label key={s} className="flex items-center gap-1 text-xs">
-                        <input type="checkbox" checked={picked.includes(s)}
+                      <label key={s} className={`flex items-center gap-1 text-xs${unsaved(s) ? " text-ink-faint" : ""}`}>
+                        <input type="checkbox" checked={picked.includes(s) && !unsaved(s)} disabled={unsaved(s)}
                           onChange={(e) => setPicked((p) => e.target.checked ? [...p, s] : p.filter((x) => x !== s))} />
                         {s === otherMarket ? `${marketLabel(s)} (the market chosen above)` : displayTicker(s)}
+                        {unsaved(s) && " (no saved prices here)"}
                       </label>
                     ))}
                   </div>
@@ -1211,6 +1229,29 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                     </p>
                   )}
                 </fieldset>
+                {(kind === "holdout" || kind === "replay") && (
+                  <div data-recipe-history className="space-y-1 text-xs text-ink-muted">
+                    {saved ? (
+                      <>
+                        <p>
+                          {saved.source}{" "}
+                          {chosen.map((s) => {
+                            const h = savedOf(s);
+                            return h && h.bars > 0
+                              ? `${displayTicker(s)}: saved ${fmtDate(h.first)} → ${fmtDate(h.last)} (${plural(h.bars, `${saved.interval} bar`)}).`
+                              : null;
+                          }).filter(Boolean).join(" ")}
+                        </p>
+                        {saved.missing && <p data-recipe-history-missing role="note">{saved.missing}</p>}
+                      </>
+                    ) : (
+                      <p>
+                        A {KIND_LABEL[kind].toLowerCase()} reads saved Binance prices only and never downloads them; this server could not
+                        say which it holds, so a symbol without them is refused when you run it.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <p data-recipe-review className="rounded-md border border-border px-3 py-2">{review}</p>
                 {loaded?.helpers && (
                   <p data-recipe-helpers className="text-xs text-ink-muted">
@@ -1220,7 +1261,8 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                 )}
                 {err && <Notice tone="error" role="alert">{err}</Notice>}
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button onClick={() => void start()} disabled={!ready}>Run recipe</Button>
+                  {/* CMP-01b: nothing saved for any symbol — the sentence above says why; no Run that fails later. */}
+                  {!noneSaved && <Button onClick={() => void start()} disabled={!ready}>Run recipe</Button>}
                   {/* Only a search fills the form above and has a leaderboard here. */}
                   {kind === "search" && (
                     <>
