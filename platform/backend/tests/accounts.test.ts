@@ -54,6 +54,12 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["GET", "/api/optimizer/runs/strategies"], ["POST", "/api/optimizer/runs/0b4c3a8e-1111-4222-8333-444455556666/cancel"],
     // RESFIN-01: their own single backtests (scoped in routes/backtests.ts).
     ["POST", "/api/backtests"], ["GET", "/api/backtests/x"],
+    // OWNER17:ACCT-A (was admin-only): Stress, recipes, the strategy catalog and their own configs, each scoped
+    // in its route (stressOwnershipDb, researchGatewayDb, tenUserIsolationDb (h)); the owner's leaderboards are
+    // reachable at the gate and refused in the route to every account but the installation owner's.
+    ["POST", "/api/stress/runs"], ["GET", "/api/strategies"], ["PATCH", "/api/configs/x"],
+    ["GET", "/api/optimizer/leaderboard"], ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/best/BTCUSDT"],
+    ["GET", "/api/research/optimize/recipes"], ["POST", "/api/research/optimize/runs"],
   ] as const) {
     assert.ok(userMayReach(method, path), `${method} ${path} should be reachable`);
   }
@@ -63,8 +69,7 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["GET", "/api/bot/summary"], ["GET", "/api/bot/bots"], ["GET", "/api/bot/trades"],
     ["POST", "/api/spot-execution/v1/orders"], ["POST", "/api/derivative-execution/v1/orders"],
     ["POST", "/api/ops/halt"], ["GET", "/api/ops/status"], ["GET", "/api/backtests/x/parity"],
-    ["GET", "/api/optimizer/leaderboard"], ["POST", "/api/stress/runs"], ["GET", "/api/journal"],
-    ["GET", "/api/trading-overlays"], ["GET", "/api/strategies"], ["PATCH", "/api/configs/x"],
+    ["GET", "/api/journal"], ["GET", "/api/trading-overlays"], ["DELETE", "/api/strategies"], ["GET", "/api/configs"],
     ["PATCH", "/api/scanner/config"], ["POST", "/api/scanner/refresh"], ["POST", "/api/scanner/presets"],
     // Installation-wide Shariah actions, and anything not listed, stay out (OWNER17:ACCT-B).
     ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/catalog/refresh"], ["POST", "/api/shariah/exchange/other"],
@@ -72,8 +77,8 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["PUT", "/api/shariah/universe"], ["POST", "/api/shariah/assets/1/publications/2"],
     ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/symbols/x"], ["PATCH", "/api/symbols/BTCUSDT"],
     ["POST", "/api/data/sync-filters"], ["GET", "/api/some-route-added-later"],
-    ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/best/BTCUSDT"], ["GET", "/api/optimizer/runsx"],
-    ["GET", "/api/research/optimize/recipes"], ["POST", "/api/research/optimize/runs"], ["PATCH", "/api/backtests/x"],
+    ["GET", "/api/optimizer/runsx"], ["DELETE", "/api/stress/runs/x"], ["GET", "/api/research/jobs"],
+    ["POST", "/api/optimizer/trees"], ["PATCH", "/api/backtests/x"],
   ] as const) {
     assert.ok(!userMayReach(method, path), `${method} ${path} must be admin-only`);
   }

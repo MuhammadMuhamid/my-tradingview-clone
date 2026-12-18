@@ -13,6 +13,7 @@ import {
 } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { assertPresent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import ResearchPage from "@/app/research/page";
+import OptimizersPage from "@/app/optimizers/page";
 import { resetSessionForTests } from "@/lib/session";
 import type { RunHistoryItem } from "@/lib/api";
 
@@ -156,16 +157,23 @@ test("a reload (or another device) with the address reopens the same search, on 
   assert.ok(screen.getByText(/ · ETHUSDT · Binance 15m — 2 settings$/), "the search's own market and timeframe, from the server");
 });
 
-test("an ordinary account has Results with its own history (and no recipe leaderboards)", async () => {
+// OWNER17:ACCT-A superseded policy: an ordinary account had four tabs and its client never asked for the recipe
+// leaderboards (a role check). New regression: every tab; the server answers "the owner's" and nothing is drawn.
+test("ACCT-A: an ordinary account has Results with its own history; the owner's leaderboards are left out by the server", async () => {
   serve([RUNS[0]!, RUNS[1]!]);
   standardAccount();
+  server.routes.set("GET /api/optimizer/trees", () => new Response(JSON.stringify({ code: "owner_research",
+    error: "Recipe leaderboards are this installation owner's own Research results, so they are not shared with other accounts." }),
+  { status: 404, headers: { "content-type": "application/json" } }));
   await mount();
-  // OWNER17:CMP-08: Computers is every account's too.
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results", "Computers"]);
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
   assert.equal(screen.getByRole("tab", { name: "Results" }).getAttribute("aria-selected"), "true");
   rowOf("search", SEARCH_ID);
   rowOf("backtest", BT_ID);
-  assert.equal(server.callsTo("/api/optimizer/trees").length, 0, "the recipe leaderboards stay the administrator's");
+  await settle(4);
+  assert.ok(server.callsTo("/api/optimizer/trees").length > 0, "the server, not the client's role, decides");
+  assert.equal(screen.queryByText("Recipe leaderboards"), null, "nothing of the owner's leaderboards is drawn");
+  assert.doesNotMatch(document.body.textContent ?? "", /not shared with other accounts/, "inside Results, not even the refusal");
 });
 
 test("older runs load on request; a history that cannot be read says so, not 'no runs'", async () => {
@@ -203,4 +211,16 @@ test("review L5: a row created in the same millisecond as the first page's last 
   await settle(4);
   assert.ok(server.callsTo("/api/runs").filter((c) => !c.path.includes("before")).length >= 2, "the first page was read again");
   rowOf("backtest", tie.id);
+});
+
+test("ACCT-A: /optimizers, opened by another account, says the leaderboards are the owner's, in the server's words", async () => {
+  standardAccount();
+  const SENTENCE = "Recipe leaderboards are this installation owner's own Research results, so they are not shared with other accounts.";
+  server.routes.set("GET /api/optimizer/trees", () => new Response(JSON.stringify({ code: "owner_research", error: SENTENCE }),
+    { status: 404, headers: { "content-type": "application/json" } }));
+  render(<OptimizersPage />);
+  await settle(6);
+  assert.equal(document.querySelector("[data-owner-research]")?.textContent, SENTENCE);
+  assert.equal(server.callsTo("/api/optimizer/leaderboard").length, 0, "no leaderboard is asked for");
+  assert.doesNotMatch(document.body.textContent ?? "", /administrator/);
 });

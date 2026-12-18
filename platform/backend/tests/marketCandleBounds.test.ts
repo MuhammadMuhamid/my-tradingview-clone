@@ -5,8 +5,12 @@
  * only slices the response after the provider fetch, and most adapters declare
  * no `maximumBars`, so `from=0&limit=10` used to make the server page years of
  * 1m bars into memory. The SOURCE span is now clamped to the same
- * `USER_MAX_HISTORY_BARS` as backfill/ensure, and reads too wide for the candle
- * cache hold one of the account's few in-flight slots. The admin is exempt.
+ * `MAX_HISTORY_BARS` as backfill/ensure, and reads too wide for the candle
+ * cache hold one of the account's few in-flight slots.
+ *
+ * OWNER17:ACCT-A superseded policy: "the admin is exempt" (not clamped, not
+ * counted). Rewritten as: the owner account (an administrator) is clamped and
+ * holds slots exactly like every account.
  *
  * Nothing here reaches a network: the provider is a fixture adapter whose
  * fetch records the exact [startMs, endMs] it was asked for.
@@ -15,7 +19,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
-import { USER_MAX_HISTORY_BARS, USER_MAX_HISTORY_IN_FLIGHT } from "../src/api/routes/data";
+import { MAX_HISTORY_BARS, ACCOUNT_MAX_HISTORY_IN_FLIGHT } from "../src/api/routes/data";
 import { createOfficialSpotAdapter, OFFICIAL_SPOT_DEFINITIONS,
   type OfficialSpotDefinition, type OfficialSpotDependencies } from "../src/market/officialSpotAdapters";
 import { ProviderRegistry } from "../src/market/registry";
@@ -90,9 +94,9 @@ test("an ordinary account asking from the epoch gets exactly the newest 200,000 
   const app = await server(t, [coinbase], recordingDeps(fetches));
   const res = await app.inject(get("user", `interval=1m&from=0&to=${T}&limit=10`));
   assert.equal(res.statusCode, 200, res.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (USER_MAX_HISTORY_BARS - 1) * MIN, endMs: T }],
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }],
     "the provider is asked for the bound, not 56 years of 1m bars");
-  assert.equal(barsIn("1m", fetches[0]!), USER_MAX_HISTORY_BARS);
+  assert.equal(barsIn("1m", fetches[0]!), MAX_HISTORY_BARS);
   const body = res.json();
   assert.equal(body.completeness.truncated, true);
   assert.match(body.completeness.note, /at most 200,000 1m bars/);
@@ -106,7 +110,7 @@ test("a derived resolution with no `from` is bounded in SOURCE bars, however lar
   // 1439m folds from 1m: 200,000 bars of it would be 287,800,000 one-minute bars.
   const prime = await app.inject(get("user", `interval=1439m&to=${T}&limit=200000`));
   assert.equal(prime.statusCode, 200, prime.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (USER_MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
   assert.equal(prime.json().completeness.truncated, true);
   assert.match(prime.json().completeness.note, /1439m is built from 1m bars/);
   fetches.length = 0;
@@ -114,20 +118,20 @@ test("a derived resolution with no `from` is bounded in SOURCE bars, however lar
   // 80,000 45m bars span 79,999 * 3 + 1 = 239,998 15m bars: over the bound though the chart bar count is not.
   const derived = await app.inject(get("user", `interval=45m&to=${T}&limit=80000`));
   assert.equal(derived.statusCode, 200, derived.body);
-  assert.deepEqual(fetches, [{ interval: "15m", startMs: T - (USER_MAX_HISTORY_BARS - 1) * INTERVAL_MS["15m"], endMs: T }]);
-  assert.equal(barsIn("15m", fetches[0]!), USER_MAX_HISTORY_BARS);
+  assert.deepEqual(fetches, [{ interval: "15m", startMs: T - (MAX_HISTORY_BARS - 1) * INTERVAL_MS["15m"], endMs: T }]);
+  assert.equal(barsIn("15m", fetches[0]!), MAX_HISTORY_BARS);
   assert.equal(derived.json().completeness.truncated, true);
   assert.match(derived.json().completeness.note, /about 239,998 15m bars/);
 });
 
-test("the admin's oversized request is not clamped by the account bound", async (t) => {
+test("ACCT-A: the owner account's oversized request is clamped by the same account bound", async (t) => {
   const fetches: Fetch[] = [];
   const app = await server(t, [coinbase], recordingDeps(fetches));
   const res = await app.inject(get("admin", `interval=1m&from=0&to=${T}&limit=10`));
   assert.equal(res.statusCode, 200, res.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: 0, endMs: T }]);
-  assert.equal(res.json().completeness.truncated, false);
-  assert.equal(res.json().completeness.note, undefined);
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
+  assert.equal(res.json().completeness.truncated, true);
+  assert.match(res.json().completeness.note, /200,000 1m bars/);
 });
 
 test("ordinary chart loads are untouched: the requested window is fetched and nothing is truncated", async (t) => {
@@ -151,9 +155,9 @@ test("ordinary chart loads are untouched: the requested window is fetched and no
   assert.equal(fetches[0]!.endMs - fetches[0]!.startMs, 999 * INTERVAL_MS["1h"]);
   // An explicit 200,000-bar native range (`candlesRange`) is exactly at the bound.
   fetches.length = 0;
-  const range = await app.inject(get("user", `interval=1m&from=${T - (USER_MAX_HISTORY_BARS - 1) * MIN}&to=${T}&limit=200000&purpose=backtest`));
+  const range = await app.inject(get("user", `interval=1m&from=${T - (MAX_HISTORY_BARS - 1) * MIN}&to=${T}&limit=200000&purpose=backtest`));
   assert.equal(range.statusCode, 200, range.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (USER_MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
   assert.equal(range.json().completeness.truncated, false);
 });
 
@@ -168,7 +172,7 @@ test("a provider's own maximumBars still applies, and the tighter bound wins", a
 
   const user = await app.inject(get("user", query, idFor("DEEP")));
   assert.equal(user.statusCode, 200, user.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (USER_MAX_HISTORY_BARS - 1) * MIN, endMs: T }],
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }],
     "the account bound is tighter than the provider's 300,000");
   assert.equal(user.json().completeness.truncated, true);
   assert.equal(user.json().completeness.limitation, "fixture keeps 300,000 bars");
@@ -176,10 +180,10 @@ test("a provider's own maximumBars still applies, and the tighter bound wins", a
   fetches.length = 0;
 
   const admin = await app.inject(get("admin", query, idFor("DEEP")));
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (300_000 - 1) * MIN, endMs: T }],
-    "the admin is still held to the provider's own limit");
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }],
+    "ACCT-A: the owner account has the same (tighter) account bound");
   assert.equal(admin.json().completeness.truncated, true);
-  assert.equal(admin.json().completeness.note, undefined);
+  assert.match(admin.json().completeness.note, /200,000 1m bars/);
   fetches.length = 0;
 
   const tight = await app.inject(get("user", query, idFor("SHALLOW")));
@@ -196,9 +200,9 @@ test("one account may run only a few cache-bypassing reads at once; chart-sized 
   const app = await server(t, [coinbase], recordingDeps(fetches, (fetch) =>
     wide(fetch) ? new Promise<void>((resolve) => gates.push(resolve)) : Promise.resolve()));
   // Distinct intervals, so the cache's per-series lock does not serialise them.
-  const running = (["1m", "5m", "15m", "1h"] as const).slice(0, USER_MAX_HISTORY_IN_FLIGHT)
+  const running = (["1m", "5m", "15m", "1h"] as const).slice(0, ACCOUNT_MAX_HISTORY_IN_FLIGHT)
     .map((interval) => app.inject(get("user", `interval=${interval}&from=0&to=${T}&limit=10`)));
-  while (gates.length < USER_MAX_HISTORY_IN_FLIGHT) await new Promise((r) => setImmediate(r));
+  while (gates.length < ACCOUNT_MAX_HISTORY_IN_FLIGHT) await new Promise((r) => setImmediate(r));
 
   const fifth = await app.inject(get("user", `interval=6h&from=0&to=${T}&limit=10`));
   assert.equal(fifth.statusCode, 429);
@@ -209,9 +213,9 @@ test("one account may run only a few cache-bypassing reads at once; chart-sized 
   const chart = await app.inject(get("user", `interval=1d&to=${T}&limit=1000`));
   assert.equal(chart.statusCode, 200, chart.body);
 
-  // The admin is not limited by the account's slots.
+  // ACCT-A: another account (here the owner account) has its own slots; it holds one too.
   const admin = app.inject(get("admin", `interval=6h&from=0&to=${T}&limit=10`));
-  while (gates.length < USER_MAX_HISTORY_IN_FLIGHT + 1) await new Promise((r) => setImmediate(r));
+  while (gates.length < ACCOUNT_MAX_HISTORY_IN_FLIGHT + 1) await new Promise((r) => setImmediate(r));
 
   for (const open of gates.splice(0)) open();
   for (const res of await Promise.all([...running, admin])) assert.equal(res.statusCode, 200, res.body);
@@ -225,7 +229,7 @@ test("one account may run only a few cache-bypassing reads at once; chart-sized 
 test("a wide read that fails still frees its slot", async (t) => {
   const deps = recordingDeps([]);
   const app = await server(t, [coinbase], { ...deps, candles: async () => { throw new Error("upstream down"); } });
-  for (let i = 0; i < USER_MAX_HISTORY_IN_FLIGHT + 2; i += 1) {
+  for (let i = 0; i < ACCOUNT_MAX_HISTORY_IN_FLIGHT + 2; i += 1) {
     const res = await app.inject(get("user", `interval=1m&from=0&to=${T}&limit=10`));
     assert.equal(res.statusCode, 502, "every failure is the upstream's, never this account's slots running out");
   }
@@ -269,16 +273,17 @@ test("the equity path is bounded the same way and says so in marketData", async 
 
   const user = await app.inject(get("user", query, AAPL));
   assert.equal(user.statusCode, 200, user.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (USER_MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
-  assert.equal(barsIn("1m", fetches[0]!), USER_MAX_HISTORY_BARS);
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
+  assert.equal(barsIn("1m", fetches[0]!), MAX_HISTORY_BARS);
   assert.equal(user.json().marketData.historyLimit.truncated, true);
   assert.match(user.json().marketData.historyLimit.note, /at most 200,000 1m bars/);
   fetches.length = 0;
 
+  // ACCT-A: the owner account is bounded the same.
   const admin = await app.inject(get("admin", query, AAPL));
   assert.equal(admin.statusCode, 200, admin.body);
-  assert.deepEqual(fetches, [{ interval: "1m", startMs: 0, endMs: T }]);
-  assert.equal(admin.json().marketData.historyLimit, undefined);
+  assert.deepEqual(fetches, [{ interval: "1m", startMs: T - (MAX_HISTORY_BARS - 1) * MIN, endMs: T }]);
+  assert.equal(admin.json().marketData.historyLimit.truncated, true);
 });
 
 test("completeness is judged over the `limit` window, not the whole clamped span", async (t) => {
@@ -290,7 +295,7 @@ test("completeness is judged over the `limit` window, not the whole clamped span
   assert.equal(res.statusCode, 200);
   const body = res.json();
   assert.equal(body.completeness.truncated, true);
-  assert.equal(barsIn("1m", fetches[0]!), USER_MAX_HISTORY_BARS);
+  assert.equal(barsIn("1m", fetches[0]!), MAX_HISTORY_BARS);
   // The fixture answers with the last three bars; two of them had closed by T.
   assert.equal(body.bars.length, 3);
   assert.ok(body.completeness.missingBars < 5,

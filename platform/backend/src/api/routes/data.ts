@@ -1,5 +1,5 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import { backfillRange, fetchAggTrades, fetchKlines } from "../../data/binanceRest";
+import type { FastifyInstance } from "fastify";
+import { fetchAggTrades, fetchKlines } from "../../data/binanceRest";
 import { marketData } from "../../data/marketData";
 import { typedBinanceRefusal } from "../../market/binanceSpotAdapter";
 import * as candleRepo from "../../repositories/candles";
@@ -9,21 +9,17 @@ import { InstrumentIdError, storedSymbol } from "../../types/instrument";
 import {
   InstrumentDirectoryUnavailableError, registerInstrument, UnknownInstrumentError,
 } from "../../data/instrumentRegistration";
-import {
-  inspectCandleIntegrity, type CandleIntegrityIssueCode, type CandleIntegrityReport,
-} from "../../data/candleIntegrity";
+import { inspectCandleIntegrity } from "../../data/candleIntegrity";
 import { INTERVAL_MS, type Interval } from "../../types/market";
-import { isAdmin } from "../../security/requestUser";
-import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
+import { admitHistoryRequest, MAX_HISTORY_BARS } from "../historyAdmission";
 
 // The account bounds live with the admission cap, which the market candles
 // route (`routes/marketCatalog.ts`) applies too.
-export { USER_MAX_HISTORY_BARS, USER_MAX_HISTORY_IN_FLIGHT } from "../historyAdmission";
+export { MAX_HISTORY_BARS, ACCOUNT_MAX_HISTORY_IN_FLIGHT } from "../historyAdmission";
 
 /** Everything these routes reach outside the process; tests inject fakes. */
 export interface DataRouteDeps {
   fetchKlines?: typeof fetchKlines;
-  backfillRange?: typeof backfillRange;
   ensureCoverage?: (symbol: string, interval: Interval, startMs: number, endMs: number) => Promise<void>;
   upsertCandles?: typeof candleRepo.upsertCandles;
   countCandles?: typeof candleRepo.countCandles;
@@ -40,25 +36,24 @@ function historyLimitNote(symbol: string, plan: ResolutionPlan, stored: Interval
   const what = plan.id === stored
     ? `${symbol} ${stored} history request covered about ${n(bars)} bars`
     : `${symbol} ${plan.id} is built from ${stored} bars and this request covered about ${n(bars)} of them`;
-  return `${what}; an account may load at most ${n(USER_MAX_HISTORY_BARS)} ${stored} bars at a time, ` +
-    "so only the most recent were loaded. Ask the administrator to load deeper history.";
+  return `${what}; an account may load at most ${n(MAX_HISTORY_BARS)} ${stored} bars at a time, ` +
+    "so only the most recent were loaded.";
 }
 
 /**
- * The span an ordinary account's request actually covers.
+ * The span a request actually covers (every account alike, OWNER17:ACCT-A).
  *
- * Clamped to the newest `USER_MAX_HISTORY_BARS` source bars rather than
+ * Clamped to the newest `MAX_HISTORY_BARS` source bars rather than
  * refused: the chart offers depth presets up to "All" (200,000 bars, which it
  * backfills ×1.1) and derived resolutions that multiply the source count, and
  * every one of those used to load. The candles GET already serves at most this
- * many source rows, so nothing the chart could draw is lost. The admin is not
- * clamped; their deep backfills stream (see the route).
+ * many source rows, so nothing the chart could draw is lost.
  */
-function clampForAccount(
-  req: FastifyRequest, stored: Interval, startMs: number, endMs: number, bars: number,
+function clampSpan(
+  stored: Interval, startMs: number, endMs: number, bars: number,
 ): { startMs: number; clamped: boolean } {
-  if (isAdmin(req) || bars <= USER_MAX_HISTORY_BARS) return { startMs, clamped: false };
-  return { startMs: endMs - (USER_MAX_HISTORY_BARS - 1) * INTERVAL_MS[stored], clamped: true };
+  if (bars <= MAX_HISTORY_BARS) return { startMs, clamped: false };
+  return { startMs: endMs - (MAX_HISTORY_BARS - 1) * INTERVAL_MS[stored], clamped: true };
 }
 
 // Registered as `app.register(dataRoutes)`; Fastify hands the plugin options in
@@ -70,8 +65,6 @@ export async function dataRoutes(app: FastifyInstance, opts: DataRouteDeps = {})
   // request, its host and its retries are unchanged; no other host is tried.
   const deps = {
     fetchKlines: opts.fetchKlines ?? ((...args: Parameters<typeof fetchKlines>) => typedBinanceRefusal(fetchKlines(...args))),
-    backfillRange: opts.backfillRange ??
-      ((...args: Parameters<typeof backfillRange>) => typedBinanceRefusal(backfillRange(...args))),
     ensureCoverage: opts.ensureCoverage ??
       ((symbol: string, interval: Interval, startMs: number, endMs: number) =>
         typedBinanceRefusal(marketData.ensureCoverage(symbol, interval, startMs, endMs))),
@@ -140,8 +133,8 @@ export async function dataRoutes(app: FastifyInstance, opts: DataRouteDeps = {})
       return reply.code(400).send({ error: "start must be a valid date before end" });
     }
     const requestedBars = sourceBarsIn(stored, requestedStartMs, endMs);
-    const { startMs, clamped } = clampForAccount(req, stored, requestedStartMs, endMs, requestedBars);
-    const bars = clamped ? USER_MAX_HISTORY_BARS : requestedBars;
+    const { startMs, clamped } = clampSpan(stored, requestedStartMs, endMs, requestedBars);
+    const bars = clamped ? MAX_HISTORY_BARS : requestedBars;
     const clampNote = clamped
       ? { clamped: true, coveredFrom: startMs, note: historyLimitNote(symbol, plan, stored, requestedBars) }
       : {};
@@ -156,28 +149,6 @@ export async function dataRoutes(app: FastifyInstance, opts: DataRouteDeps = {})
         if (err instanceof UnknownInstrumentError) return reply.code(404).send({ error: err.message });
         if (err instanceof InstrumentDirectoryUnavailableError) return reply.code(503).send({ error: err.message });
         throw err;
-      }
-      if (bars > USER_MAX_HISTORY_BARS) {
-        /*
-         * Only the admin gets here. `fetchKlines` would hold the whole span in
-         * memory before one upsert; `backfillRange` flushes every 5,000 rows, so
-         * memory stays one buffer however deep the request. It keeps per-chunk
-         * counts rather than example timestamps, so `integrity` is the same
-         * shape with `timestamps: []` and an age it did not measure left null.
-         */
-        const report = await deps.backfillRange(symbol, stored, startMs, endMs, {
-          sink: deps.upsertCandles, log: req.log.info.bind(req.log),
-        });
-        const integrity: CandleIntegrityReport = {
-          state: report.integrity, market: "spot", symbol, interval: stored, checkedAt: Date.now(),
-          latestCompletedBarOpenTime: report.lastOpenTime, latestCompletedBarAgeMs: null,
-          issues: Object.entries(report.issues).map(([code, count]) => ({
-            code: code as CandleIntegrityIssueCode, count, timestamps: [],
-          })),
-        };
-        return {
-          symbol, interval: plan.id, source: stored, fetched: report.rows, integrity, streamed: true,
-        };
       }
       const fetched = await deps.fetchKlines(symbol, stored, startMs, endMs);
       await deps.upsertCandles(fetched);
@@ -213,8 +184,8 @@ export async function dataRoutes(app: FastifyInstance, opts: DataRouteDeps = {})
     const source = sourceInterval(plan);
     // Same ceiling as backfill: coverage reads, and may fetch, the whole span.
     const requestedBars = sourceBarsIn(source, requestedStartMs, endMs);
-    const { startMs, clamped } = clampForAccount(req, source, requestedStartMs, endMs, requestedBars);
-    const admitted = admitHistoryRequest(req, reply, Math.min(requestedBars, USER_MAX_HISTORY_BARS));
+    const { startMs, clamped } = clampSpan(source, requestedStartMs, endMs, requestedBars);
+    const admitted = admitHistoryRequest(req, reply, Math.min(requestedBars, MAX_HISTORY_BARS));
     if (!admitted.ok) return reply;
     try {
       await deps.ensureCoverage(symbol, source, startMs, endMs);

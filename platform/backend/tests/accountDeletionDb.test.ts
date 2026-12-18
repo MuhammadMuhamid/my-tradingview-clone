@@ -60,6 +60,7 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "backtests.owner_user_id": "c",
   // OWNER17:CMP-07: an account's Stress analyses (and, through stress_run_id,
   // their window backtests) go with it, like its backtests and searches.
+  "strategy_configs.owner_user_id": "c", // OWNER17:ACCT-A (083): a saved config goes with its account
   "stress_runs.owner_user_id": "c",
   // OWNER17:CMP-07: a recipe run started here keeps its record with no owner
   // and started_in_platform = true: nobody's, hidden from every account.
@@ -238,6 +239,8 @@ test("account deletion", async (t) => {
               1000, 0.1, 0, 'done', $1 RETURNING id`, [stressRun!.id]);
     await query(`INSERT INTO backtest_trades (backtest_id, trade_no, direction, entry_time, entry_price, qty)
                  VALUES ($1, 1, 'long', now() - interval '2 days', 1, 1)`, [stressWindow!.id]);
+    // OWNER17:ACCT-A: a saved strategy config, through its route (every account's since 083).
+    assert.equal((await call(cookie, "POST", "/api/strategies/ma_rr_v9/configs", { name: "Mine", timeframe: "1h", params: {} })).statusCode, 201);
     const RECIPE = "bt-20261218T080000Z-0123456789ab";
     await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind)
                  VALUES ($1, $2, true, 'optimizer1y15m', 'search')`, [RECIPE, full.id]);

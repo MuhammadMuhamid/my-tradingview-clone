@@ -511,10 +511,11 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal(deviceJobs.claimsPreparing(ada.id), 0, "every slot is given back");
   });
 
-  await t.test("recheck R2: hosted control only — each standard account has its own 20 and no shared cap; the owner stays uncapped", async () => {
+  // OWNER17:ACCT-A superseded policy: "the owner stays uncapped". New regression: the owner account has the same 20.
+  await t.test("recheck R2: hosted control only — each account has its own 20 and no shared cap; the owner account too", async () => {
     await clearQueue();
     const routes = await import("../src/api/routes/backtests");
-    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+    const cap = routes.ACCOUNT_MAX_ACTIVE_BACKTESTS;
     // Three standard accounts with no computer, full: at a local server's shared cap (3 x 20) everyone else would be refused.
     for (let i = 0; i < 3; i += 1) {
       const filler = await signup(`filler${i}@example.com`);
@@ -527,16 +528,16 @@ test("hosted control with the account's own computers", async (t) => {
     }
     const another = await call(bob.cookie, "POST", "/api/backtests", simBacktestBody());
     assert.equal(another.statusCode, 201, `no shared cap on a hosted-control server: ${another.body}`);
-    // The owner (administrator) is uncapped, as at 9ccf338: a 20-market batch while another waits, then another batch.
+    // The owner account (an administrator) is held to the same 20 as every account.
     const owner = await signup("owner@example.com");
     await query("UPDATE users SET role = 'admin' WHERE id = $1", [owner.id]);
-    assert.equal((await call(owner.cookie, "POST", "/api/backtests", simBacktestBody())).statusCode, 201);
-    for (let batch = 0; batch < 2; batch += 1) {
-      for (let k = 0; k < cap; k += 1) {
-        const r = await call(owner.cookie, "POST", "/api/backtests", simBacktestBody());
-        assert.equal(r.statusCode, 201, `owner batch ${batch + 1}, market ${k + 1}: ${r.body}`);
-      }
+    for (let k = 0; k < cap; k += 1) {
+      const r = await call(owner.cookie, "POST", "/api/backtests", simBacktestBody());
+      assert.equal(r.statusCode, 201, `owner market ${k + 1}: ${r.body}`);
     }
+    const ownerOver = await call(owner.cookie, "POST", "/api/backtests", simBacktestBody());
+    assert.equal(ownerOver.statusCode, 429, "the owner account keeps the same 20 as any account");
+    assert.match((ownerOver.json() as { error: string }).error, new RegExp(`already has ${cap} backtests waiting or running`));
     await clearQueue();
   });
 
@@ -550,6 +551,46 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal(await claim(bobMac), null);
     const states = await worker.jobStates([unowned.id]);
     assert.match(states.get(unowned.id)!.computeWaiting ?? "", /no owning account/);
+  });
+
+  // OWNER17:ACCT-A recheck N2: what no computer claim would take is refused at submission, in words.
+  await t.test("hosted control only: a run larger than a computer's claim is refused when it is submitted", async () => {
+    await clearQueue();
+    const before = (await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests")).rows[0]!.n;
+    const end = Date.parse(String(simBacktestBody().endTime));
+    const res = await call(ada.cookie, "POST", "/api/backtests",
+      simBacktestBody({ timeframe: "1m", startTime: new Date(end - 120 * 86_400_000).toISOString() }));
+    assert.equal(res.statusCode, 400, res.body);
+    assert.match((res.json() as { error: string }).error, /a run on your computers may simulate at most 100,000\. Shorten the period/);
+    assert.equal((await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests")).rows[0]!.n, before, "nothing was queued");
+  });
+
+  // OWNER17:ACCT-A review L1: a Stress window now carries its analysis's owner.
+  await t.test("a Stress window is offered only to its owner's computer, and its result is checked like any run", async () => {
+    await clearQueue();
+    const stressRepo = await import("../src/repositories/stress");
+    const source = await queue(ada);
+    const { rows: [src] } = await query<{ strategy_id: number }>("SELECT strategy_id FROM backtests WHERE id = $1", [source]);
+    await clearQueue();
+    const analysis = await stressRepo.createStressRun({
+      strategyId: src!.strategy_id, configId: null, sourceBacktestId: null, symbol: "SIMUSDT", timeframe: "1h", params: {},
+      initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, benchmarkSymbol: "SIMUSDT", benchmarkInterval: "1h",
+      discovery: {} as never, windows: [], ownerUserId: ada.id,
+    });
+    const { rows: [w] } = await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
+         slippage_ticks, status, stress_run_id, owner_user_id)
+       SELECT strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks,
+              'queued', $2, $3 FROM backtests WHERE id = $1 RETURNING id`, [source, analysis.id, ada.id]);
+    assert.equal(await claim(bobMac), null, "Bob's computer is not offered Ada's window");
+    const job = (await claim(adaMac))!;
+    assert.equal(job.id, w!.id, "Ada's computer takes her own window");
+    // The same attempt and input check as every computer result: a wrong input digest is refused.
+    assert.notEqual((await report(adaMac, job, { kind: "ok", result: simulate(job) }, "0".repeat(64))).statusCode, 200);
+    const done = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+    assert.equal(done.statusCode, 200, done.body);
+    assert.equal((await read(ada, w!.id)).status, "done");
+    assert.equal((await call(bob.cookie, "GET", `/api/backtests/${w!.id}`)).statusCode, 404);
   });
 
   await t.test("revocation: the key stops working at once and the computer's run goes back to the queue", async () => {

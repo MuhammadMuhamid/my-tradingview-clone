@@ -1,5 +1,4 @@
 "use client";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -394,13 +393,11 @@ function DiscoveryLine({ discovery }: { discovery: StressDiscovery }) {
 
 export default function StressPage() {
   // useSearchParams needs a Suspense boundary during static prerendering.
-  // An ordinary account is told this page is the administrator's; the page is not mounted.
+  // OWNER17:ACCT-A: every account's; each analysis is its starter's, server-side.
   return (
-    <AdminOnlyPage title="Stress analysis">
-      <Suspense fallback={null}>
-        <StressWorkspace />
-      </Suspense>
-    </AdminOnlyPage>
+    <Suspense fallback={null}>
+      <StressWorkspace />
+    </Suspense>
   );
 }
 

@@ -140,18 +140,12 @@ function initialVaried(strategyKey: string): Record<string, string> {
   }));
 }
 
-export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = true, onStarted }: {
+export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarted }: {
   strategies: Strategy[];
   symbols: SymbolInfo[];
   initialRunId?: string | null;
   /** A search was created: the page's list of searches is now out of date. */
   onStarted?: (runId: string) => void;
-  /**
-   * False for an ordinary account: its searches are its own, but the
-   * per-combination backtest pages, Stress and the Research recipes are the
-   * administrator's, so no link to them is drawn.
-   */
-  admin?: boolean;
 }) {
   const [strategyKey, setStrategyKey] = useState("ma_rr_v9");
   /*
@@ -207,8 +201,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
    */
   const { markets, failed: marketsFailed } = useResearchMarketsRead();
   /*
-   * OWNER17:CMP-04: this account's own limits (the administrator sets each
-   * tier). Until the server answers no number is stated; the server checks
+   * OWNER17:CMP-04 / ACCT-A: the limits set on this server (the same for every
+   * account). Until the server answers no number is stated; the server checks
    * every request against them either way.
    */
   const limits = useSearchLimits();
@@ -849,21 +843,21 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
       {batchRows && <SearchBatchResults rows={batchRows} running={batchRunning} onStop={stopTheBatch}
         onOpen={(id) => { setDetail(null); setRunId(id); }} onClear={() => { setBatchRows(null); forget(SEARCH_BATCH_KEY); }} />}
 
-      {detail && <SearchResult detail={detail} admin={admin} busy={busy} onReplay={replay}
+      {detail && <SearchResult detail={detail} busy={busy} onReplay={replay}
         currentPineRevision={detail.run.pine?.scriptId
           ? pineScripts.find((x) => x.id === detail.run.pine!.scriptId)?.revision ?? null : null}
         strategyName={detail.run.pine ? `Pine: ${detail.run.pine.name ?? "script"}`
           : strategies.find((s) => s.id === detail.run.strategyId)?.name ?? "this strategy"} onCancel={() => void cancel()} />}
 
-      {admin && !pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe}
+      {!pineId && <RecipeSection strategyKey={strategyKey} onUse={applyRecipe}
         otherMarket={canonicalDisplayParts(symbol) && canonicalDisplayParts(symbol)!.venue !== "BINANCE" ? symbol : null} />}
     </div>
   );
 }
 
-function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, currentPineRevision = null }: {
+function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentPineRevision = null }: {
   detail: OptimizationDetail; strategyName: string; onCancel: () => void; onReplay: (inputs: OptimizationInputs) => void;
-  admin: boolean; busy: boolean;
+  busy: boolean;
   /** The Pine script's revision as saved now, when this account's script list has it. */
   currentPineRevision?: string | null;
 }) {
@@ -971,7 +965,7 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, c
                           params: { ...(detail.inputs?.config.baseParams ?? {}), ...r.settings } as Record<string, OptimizationValue> })}
                         aria-label={`Backtest ${settingsText(r, ", ")} on the chart`}>Backtest these</Link>
                     </>)}
-                    {!pine && admin && r.inSample.netPct !== null && (<>
+                    {!pine && r.inSample.netPct !== null && (<>
                       {/* accent-is-meaning: links to this row's run and to the prefilled Backtest form */}
                       <Link className="text-accent underline-offset-2 hover:underline" href={`/research/${r.backtestId}`}>Open</Link>
                       {" · "}
@@ -1083,7 +1077,9 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     asked.current = true;
     researchApi.recipes()
       .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null }))
-      .catch((e) => setState({ unavailable: e instanceof ApiError && e.status === 503 ? e.detail : describeAction(e, "reach the Research service").headline }));
+      // OWNER17:ACCT-A review M1: the server's plain sentence when the recipes are the installation owner's.
+      .catch((e) => setState({ unavailable: e instanceof ApiError && (e.status === 503 || e.code === "owner_research")
+        ? e.detail : describeAction(e, "reach the Research service").headline }));
     researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {});
   }, [open]);
 

@@ -187,40 +187,50 @@ test("run history: owned, every kind, exact market, reopenable; late writes refu
     assert.equal((await as(null, `/api/runs/backtest/${aliceBacktest}`)).statusCode, 404);
   });
 
-  await t.test("Stress analyses are listed to the account that can open them, with the period they searched", async () => {
+  // OWNER17:ACCT-A superseded policy: Stress and recipes were listed only to the administrator, and an ownerless
+  // row was the administrator's. New regressions: every account lists its OWN analyses and recipe runs, never
+  // another's; a row with no owner is nobody's, for every account.
+  await t.test("ACCT-A: Stress analyses are listed to their owner only, with the period they searched", async () => {
     const admin = await history(null);
     const stressRows = admin.runs.filter((r) => r.kind === "stress");
-    assert.deepEqual(stressRows.map((r) => r.id), [legacyStress, adminStress], "its own, and one from before ownership");
-    assert.deepEqual([stressRows[1]!.symbol, stressRows[1]!.timeframe, stressRows[1]!.startTime, stressRows[1]!.state],
+    assert.deepEqual(stressRows.map((r) => r.id), [adminStress], "its own; an ownerless one is nobody's");
+    assert.deepEqual([stressRows[0]!.symbol, stressRows[0]!.timeframe, stressRows[0]!.startTime, stressRows[0]!.state],
       ["SOLUSDT", "1h", "2024-01-01T00:00:00.000Z", "waiting"]);
     assert.equal(admin.recipesNote, null, "no recipe run listed, so nothing to say about the Research service");
+    const aliceStress = (await stress(alice)).id;
+    const aliceRows = (await history(alice)).runs.filter((r) => r.kind === "stress").map((r) => r.id);
+    assert.deepEqual(aliceRows, [aliceStress], "an ordinary account lists its own analysis, and only that");
+    assert.ok(!(await history(bob)).runs.some((r) => r.kind === "stress"), "Bob sees none of Alice's or the owner's");
+    for (const [user, id] of [[alice, adminStress], [bob, aliceStress], [null, aliceStress], [alice, legacyStress], [null, legacyStress]] as const) {
+      assert.equal((await as(user, `/api/runs/stress/${id}`)).statusCode, 404, `${user ?? "owner"} → ${id}`);
+    }
+    assert.equal((await as(alice, `/api/runs/stress/${aliceStress}`)).statusCode, 200);
+    await query("DELETE FROM stress_runs WHERE id = $1", [aliceStress]);
+
     await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, tree_id, kind, symbols)
                  VALUES ('bt-20261218T090000Z-0123456789ab', $1, 'optimizer1y15m', 'search', '["SOLUSDT"]')`, [ADMIN_USER_ID]);
     const withRecipe = await history(null);
     assert.match(withRecipe.recipesNote ?? "", /could not be read/, "the Research service being down is said, not hidden");
     const recipe = withRecipe.runs.find((r) => r.kind === "recipe");
     assert.equal(recipe?.state, "unknown", "listed, with its state unknown rather than guessed");
-    assert.ok(!(await history(alice)).runs.some((r) => r.kind === "recipe"), "the recipe gate is unchanged for an ordinary account");
+    assert.ok(!(await history(alice)).runs.some((r) => r.kind === "recipe"), "another account's recipe run is not listed");
+    assert.equal((await as(alice, "/api/runs/recipe/bt-20261218T090000Z-0123456789ab")).statusCode, 404);
     const { rows: [owner] } = await query<{ owner_user_id: string | null }>("SELECT owner_user_id FROM stress_runs WHERE id = $1", [adminStress]);
     assert.equal(owner?.owner_user_id, ADMIN_USER_ID, "the starter is recorded (migration 078)");
-    // An ordinary account cannot open Stress today, so none is listed to it, not even by reference.
-    assert.ok(!(await history(alice)).runs.some((r) => r.kind === "stress"));
   });
 
-  await t.test("review L7: an ordinary account never sees pre-ownership (ownerless) runs; the administrator's rule is unchanged", async () => {
+  await t.test("ACCT-A (supersedes review L7's administrator rule): a run with no owner is nobody's, for every account", async () => {
     const legacyBacktest = await backtest(null, "XRPUSDT");
     const { rows: [legacySearch] } = await query<{ id: string }>(
       `INSERT INTO optimization_runs (${SEARCH_COLUMNS})
        VALUES ($1, 'XRPUSDT', '1h', '2025-03-01', '2025-04-01', '{}', '[]', '{"metric":"score"}', 1, 1, 1, false, 1000, 0.1, 2, 0.2,
                NULL, 'done', NULL, NULL, NULL, NULL, NULL, NULL) RETURNING id`, [strategy!.id]);
-    for (const user of [alice, bob]) {
+    for (const user of [alice, bob, null]) {
       const ids = (await history(user)).runs.map((r) => r.id);
       assert.ok(!ids.includes(legacyBacktest) && !ids.includes(legacySearch!.id), "not listed");
       assert.equal((await as(user, `/api/runs/backtest/${legacyBacktest}`)).statusCode, 404);
       assert.equal((await as(user, `/api/runs/search/${legacySearch!.id}`)).statusCode, 404);
     }
-    const admin = (await history(null)).runs.map((r) => r.id);
-    assert.ok(admin.includes(legacyBacktest) && admin.includes(legacySearch!.id), "pre-ownership rows stay the administrator's (RES-01)");
     await query("DELETE FROM backtests WHERE id = $1", [legacyBacktest]);
     await query("DELETE FROM optimization_runs WHERE id = $1", [legacySearch!.id]);
   });

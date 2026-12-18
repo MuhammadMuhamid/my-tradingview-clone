@@ -125,11 +125,20 @@ export async function getStressRun(id: string): Promise<StressRunRow | null> {
   return rows[0] ? toRow(rows[0]) : null;
 }
 
-export async function listStressRuns(limit = 50): Promise<StressRunRow[]> {
+/** OWNER17:ACCT-A: one account's analyses, newest first. */
+export async function listStressRuns(ownerUserId: string, limit = 50): Promise<StressRunRow[]> {
   const { rows } = await query<DbStressRun>(
-    "SELECT * FROM stress_runs ORDER BY created_at DESC LIMIT $1", [Math.min(Math.max(limit, 1), 200)],
+    "SELECT * FROM stress_runs WHERE owner_user_id = $1 ORDER BY created_at DESC LIMIT $2",
+    [ownerUserId, Math.min(Math.max(limit, 1), 200)],
   );
   return rows.map(toRow);
+}
+
+/** OWNER17:ACCT-A: the analysis if this account owns it; another account's (or nobody's) reads as missing. */
+export async function getOwnedStressRun(id: string, ownerUserId: string): Promise<StressRunRow | null> {
+  const { rows } = await query<DbStressRun>(
+    "SELECT * FROM stress_runs WHERE id = $1 AND owner_user_id = $2", [id, ownerUserId]);
+  return rows[0] ? toRow(rows[0]) : null;
 }
 
 /** The per-window backtests, in window order. */

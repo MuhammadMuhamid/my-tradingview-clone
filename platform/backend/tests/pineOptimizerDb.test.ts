@@ -21,10 +21,10 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { Pool } from "pg";
 
-// OWNER17:CMP-04 review MEDIUM-2: standard accounts raised to this machine's ceiling, read once at import.
+// OWNER17:CMP-04 review MEDIUM-2: the one limit set (ACCT-A) raised to this machine's ceiling, read once at import.
 // No test below loads anywhere near 300,000 candles, so only the Pine-ceiling check sees it.
-process.env.SEARCH_USER_MAX_CANDLES_PER_SETTING = "1000000000";
-process.env.SEARCH_USER_MAX_BARS_PER_SETTING = "1000000000";
+process.env.SEARCH_MAX_CANDLES_PER_SETTING = "1000000000";
+process.env.SEARCH_MAX_BARS_PER_SETTING = "1000000000";
 
 const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
 const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_pine_optimizer`;
@@ -173,7 +173,7 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
 
   await t.test("review MEDIUM-2: a Pine search is held to the Pine worker's own ceiling, not the native one", async () => {
     const { ceilingsFor, forPine, limitsFor, thisMachine } = await import("../src/optimizer/searchLimits");
-    const tier = limitsFor("user");
+    const tier = limitsFor();
     const ceilings = ceilingsFor(thisMachine());
     assert.equal(tier.candlesPerSetting, ceilings.candlesPerSetting, "the tier is raised to the native ceiling");
     const res = await post("/api/optimizer/runs/preview", request(), ALICE);

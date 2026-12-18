@@ -185,6 +185,9 @@ test("a stress run stores each window's integrity beside the benchmark's searche
   t.mock.method(pool, "connect", async () => ({
     query: async (sql: string, values: unknown[] = []) => {
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
+      // OWNER17:ACCT-A: the windows' cap check and each window's owner, in the same transaction.
+      if (sql.includes("pg_advisory_xact_lock") || sql.startsWith("UPDATE backtests SET owner_user_id")) return { rows: [] };
+      if (sql.includes("count(*) FILTER (WHERE b.owner_user_id = $1)")) return { rows: [{ mine: 0, all: 0 }] };
       if (sql.includes("INSERT INTO stress_runs")) {
         storedDiscovery = JSON.parse(String(values[10]));
         return { rows: [coordinator] };

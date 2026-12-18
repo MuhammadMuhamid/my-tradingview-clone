@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { pineRoutesFor, STRATEGY_BINANCE_SPOT_ONLY, binanceSpotTicker, pineChartSymbol } from "../src/api/routes/pine";
 import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
-import { USER_MAX_HISTORY_BARS } from "../src/api/historyAdmission";
+import { MAX_HISTORY_BARS } from "../src/api/historyAdmission";
 import { createOfficialSpotAdapter, OFFICIAL_SPOT_DEFINITIONS,
   type OfficialSpotDependencies } from "../src/market/officialSpotAdapters";
 import { ProviderRegistry } from "../src/market/registry";
@@ -311,7 +311,7 @@ test("an ordinary account is held to the same source-bar ceiling and run size as
   const wide = await app.inject(run({ source: INDICATOR, symbol: COINBASE, timeframe: "3h",
     startTime: new Date(end - 100_000 * 3 * H).toISOString(), endTime: new Date(end).toISOString() }, "user"));
   assert.equal(wide.statusCode, 400, wide.body);
-  assert.match(wide.json().error, new RegExp(`at most ${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} 1h bars`));
+  assert.match(wide.json().error, new RegExp(`at most ${MAX_HISTORY_BARS.toLocaleString("en-US")} 1h bars`));
   assert.deepEqual(fetches, [], "a refused run reads nothing");
 
   const tooMany = await app.inject(run({ source: INDICATOR, symbol: COINBASE, timeframe: "1h",

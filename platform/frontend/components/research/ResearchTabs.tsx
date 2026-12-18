@@ -36,13 +36,13 @@ export function isResearchTab(v: string | null | undefined): v is ResearchTab {
  * Suspense boundary is needed for one optional value.
  */
 export function useResearchTab(
-  /** RESFIN-01: the tab with no `?tab=`, and the tabs this account has. */
-  fallback: ResearchTab = "backtest", offered: readonly ResearchTab[] = RESEARCH_TABS,
+  /** The tab with no `?tab=` (OWNER17:ACCT-A: every account has every tab). */
+  fallback: ResearchTab = "backtest",
 ): [ResearchTab, (t: ResearchTab) => void] {
   const [tab, setTab] = useState<ResearchTab>(fallback);
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (isResearchTab(t) && offered.includes(t)) setTab(t);
+    if (isResearchTab(t)) setTab(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const choose = (t: ResearchTab) => {
@@ -54,15 +54,11 @@ export function useResearchTab(
   return [tab, choose];
 }
 
-export function ResearchTabs({ value, onChange, tabs = RESEARCH_TABS }: {
-  value: ResearchTab; onChange: (t: ResearchTab) => void;
-  /** RESFIN-01 / OWNER17:CMP-07/08: a standard account has Backtest, Optimize, Results and Computers. */
-  tabs?: readonly ResearchTab[];
-}) {
+export function ResearchTabs({ value, onChange }: { value: ResearchTab; onChange: (t: ResearchTab) => void }) {
   return (
     <div>
       <div role="tablist" aria-label="Research tasks" className="flex flex-wrap gap-0.5 border-b border-border">
-        {tabs.map((t) => (
+        {RESEARCH_TABS.map((t) => (
           <button key={t} type="button" role="tab" id={`research-tab-${t}`}
             aria-selected={value === t} aria-pressed={value === t} aria-controls={`research-panel-${t}`}
             onClick={() => onChange(t)}

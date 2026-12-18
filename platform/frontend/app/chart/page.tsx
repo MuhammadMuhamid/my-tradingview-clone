@@ -1454,14 +1454,13 @@ export default function TvWorkspace() {
   useEffect(() => {
     refreshSymbols();
   }, [refreshSymbols]);
-  // The strategies feed the tester alone, which an ordinary account has not got.
+  // The strategies feed the tester, which every account has (OWNER17:ACCT-A: the catalog is read-only, global).
   useEffect(() => {
-    if (!admin) return;
     api.listStrategies().then((s) => {
       setStrategies(s);
       if (s.length > 0 && !s.some((x) => x.key === "ma_rr_v9")) setStrategyKey(s[0].key);
     }).catch(() => {});
-  }, [admin]);
+  }, []);
 
   /*
    * ── R4b-05: a letter over the chart opens the symbol search ──────────────

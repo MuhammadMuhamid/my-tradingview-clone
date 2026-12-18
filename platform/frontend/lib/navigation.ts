@@ -205,16 +205,13 @@ export const PRODUCT_NAME = "Trading Scene";
  * so a user is never shown a page made only of "administrator only" errors.
  */
 export const ADMIN_ONLY_HREFS: ReadonlySet<string> = new Set([
-  "/trading", "/journal", "/bot", "/stress", "/optimizers", "/operations",
-  // A Standard account's /research IS its Optimize view with its own searches
-  // listed under it; these two rows would be second and third links to it.
-  "/research?tab=optimize", "/research?tab=results",
+  "/trading", "/journal", "/bot", "/operations",
 ]);
 /*
- * `/research` is NOT in that set (JOURNEYS-A). RES-01 gave an ordinary account
- * Research → Optimize (its own settings searches), but the rail still hid the
- * destination, so the page could only be reached by typing its address. Its
- * other section tabs (Optimize, Stress, Results) stay the administrator's.
+ * OWNER17:ACCT-A: Research (every tab), Stress and the /optimizers alias are
+ * every account's — each run is the account's own server-side; the recipe
+ * leaderboards are the installation owner account's and are left out by the
+ * server, not by role.
  */
 
 export const isAdminOnlyPath = (path: string): boolean =>

@@ -226,6 +226,16 @@ test("Stress publishes the coordinator and all child jobs atomically and rolls f
         commands.push(sql);
         return { rows: [] };
       }
+      // OWNER17:ACCT-A: the windows' cap check and each window's owner, inside the same transaction.
+      if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
+      if (sql.includes("count(*) FILTER (WHERE b.owner_user_id = $1)")) {
+        commands.push("caps");
+        return { rows: [{ mine: 0, all: 0 }] };
+      }
+      if (sql.startsWith("UPDATE backtests SET owner_user_id")) {
+        commands.push("owner");
+        return { rows: [] };
+      }
       if (sql.includes("INSERT INTO stress_runs")) {
         commands.push("coordinator");
         return { rows: [coordinator] };
@@ -259,8 +269,8 @@ test("Stress publishes the coordinator and all child jobs atomically and rolls f
       } });
       assert.equal(response.statusCode, mode === "none" ? 201 : 500, response.body);
       assert.deepEqual(commands, mode === "child"
-        ? ["BEGIN", "coordinator", "child", "child", "ROLLBACK"]
-        : ["BEGIN", "coordinator", "child", "child", "attach", mode === "none" ? "COMMIT" : "ROLLBACK"]);
+        ? ["BEGIN", "caps", "coordinator", "child", "owner", "child", "ROLLBACK"]
+        : ["BEGIN", "caps", "coordinator", "child", "owner", "child", "owner", "attach", mode === "none" ? "COMMIT" : "ROLLBACK"]);
       if (mode === "none") assert.equal(response.json().windows.length, 2);
     }
     assert.equal(releases, 3, "every client is released on success and every failure");

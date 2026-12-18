@@ -81,7 +81,7 @@ export const PINE_SEARCH_NOT_ON_DEVICES =
   + "(hosted control only). Run Pine searches from Trading Scene installed on your own computer; built-in "
   + "strategy searches and backtests run here on your connected computers.";
 export const STRESS_NOT_ON_DEVICES =
-  "Stress analyses cannot run on your connected computers yet (a Stress window has no owning account), and this "
+  "Stress analyses cannot run on your connected computers yet, and this "
   + "server does not run research (hosted control only). Run Stress from Trading Scene installed on your own computer.";
 
 /** Thrown by an in-process executor on a hosted-control-only server. Nothing was run. */

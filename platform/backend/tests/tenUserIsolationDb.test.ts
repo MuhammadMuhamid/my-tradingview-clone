@@ -12,7 +12,10 @@
  *  (d) account switch on one client: B's response carries none of A's data;
  *  (e) ten users read and write their own in parallel with no contamination;
  *  (f) admin-only areas → 403 for a Standard user;
- *  (g) the admin's own scope, recorded from what the code does.
+ *  (g) the admin's own scope, recorded from what the code does;
+ *  (h) OWNER17:ACCT-A: Research — backtests, searches, Stress analyses, recipe
+ *      runs and saved strategy configs — is each account's own, the owner
+ *      account included.
  * Plus: every row a user created carries that user's id (checked in the DB),
  * and an alert owned by A delivers only to A's push subscriptions.
  *
@@ -453,8 +456,8 @@ test("ten Standard users each see and control only their own data", async (t) =>
       ["GET", "/api/manual-trading/state"], ["POST", "/api/manual-trading/orders"],
       ["GET", "/api/bot/summary"], ["GET", "/api/bot/bots"], ["GET", "/api/bot/trades"],
       ["GET", "/api/ops/status"], ["POST", "/api/ops/halt"], ["GET", "/api/journal"],
-      ["GET", "/api/trading-overlays"], ["GET", "/api/backtests/x/parity"], ["GET", "/api/optimizer/leaderboard"],
-      ["POST", "/api/stress/runs"], ["GET", "/api/strategies"], ["PATCH", "/api/scanner/config"],
+      // OWNER17:ACCT-A: leaderboards, Stress and the strategy catalog left this list; see (h).
+      ["GET", "/api/trading-overlays"], ["GET", "/api/backtests/x/parity"], ["PATCH", "/api/scanner/config"],
       ["POST", "/api/scanner/refresh"], ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/catalog/refresh"],
       ["POST", "/api/spot-execution/v1/orders"], ["POST", "/api/derivative-execution/v1/orders"],
       ["GET", "/api/admin/packages"], ["POST", "/api/admin/packages"], ["GET", "/api/admin/audit"],
@@ -466,6 +469,96 @@ test("ten Standard users each see and control only their own data", async (t) =>
     for (const [m, p] of adminOnly) {
       assert.equal((await call(victim.cookie, m, p, {})).statusCode, 403, `Standard ${m} ${p} must be 403`);
     }
+  });
+
+  // ── (h) Research is each account's own ─────────────────────────────────────
+  await t.test("(h) backtests, searches, Stress, recipe runs and configs: own only, by every id, the owner account included", async () => {
+    const { rows: [strategy] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");
+    const stressRepo = await import("../src/repositories/stress");
+    const failures: string[] = [];
+    interface Owned { backtest: string; search: string; combo: string; stress: string; window: string; recipe: string; config: string }
+    const owned = new Map<string, Owned>();
+    // Rows as their routes store them (no market data is read in this file): owner from the account.
+    const make = async (ownerId: string, n: number, cookie: string): Promise<Owned> => {
+      const insertBacktest = async (extra: string, values: unknown[]) => (await query<{ id: string }>(
+        `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
+           slippage_ticks, status${extra ? `, ${extra}` : ""})
+         VALUES ($1, 'BTCUSDT', '1h', '2025-01-01', '2025-02-01', '{}', 1000, 0.1, 2, 'queued'${values.map((_, i) => `, $${i + 2}`).join("")})
+         RETURNING id`, [strategy!.id, ...values])).rows[0]!.id;
+      const backtest = await insertBacktest("owner_user_id", [ownerId]);
+      const { rows: [search] } = await query<{ id: string }>(
+        `INSERT INTO optimization_runs (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied, objective,
+           budget, grid_size, total, sampled, initial_capital, commission_pct, slippage_ticks, holdout_fraction, owner_user_id, status)
+         VALUES ($1, 'BTCUSDT', '1h', '2025-01-01', '2025-02-01', '{}', '[]', '{}', 1, 1, 1, false, 1000, 0.1, 2, 0.2, $2, 'done')
+         RETURNING id`, [strategy!.id, ownerId]);
+      const combo = await insertBacktest("optimization_run_id, optimization_ordinal", [search!.id, 0]);
+      const analysis = await stressRepo.createStressRun({
+        strategyId: strategy!.id, configId: null, sourceBacktestId: null, symbol: "BTCUSDT", timeframe: "1h", params: {},
+        initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, benchmarkSymbol: "BTCUSDT", benchmarkInterval: "1d",
+        discovery: { searched: { startMs: 0, endMs: 1 }, benchmark: { symbol: "BTCUSDT", interval: "1d" } } as never,
+        windows: [], ownerUserId: ownerId,
+      });
+      const window = await insertBacktest("stress_run_id, owner_user_id", [analysis.id, ownerId]);
+      const recipe = `bt-20261218T1${String(n).padStart(5, "0")}Z-0123456789ab`;
+      await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind)
+                   VALUES ($1, $2, true, 'optimizer1y15m', 'search')`, [recipe, ownerId]);
+      const cfg = await call(cookie, "POST", "/api/strategies/ma_rr_v9/configs",
+        namesOwner(GUESS_UUID, { name: "My preset", timeframe: "1h", params: { rrRatio: 2 } }));
+      if (cfg.statusCode !== 201) failures.push(`config create for ${ownerId}: ${cfg.statusCode} ${cfg.body.slice(0, 80)}`);
+      return { backtest, search: search!.id, combo, stress: analysis.id, window, recipe, config: cfg.json().id };
+    };
+    const owner = { cookie: adminCookie, id: ADMIN_ID, email: "the owner account" };
+    const accounts = [users[0]!, users[1]!, owner];
+    for (const [i, a] of accounts.entries()) owned.set(a.id, await make(a.id, i, a.cookie));
+
+    for (const victim of accounts) {
+      const mine = owned.get(victim.id)!;
+      // The owner reads its own.
+      for (const url of [`/api/backtests/${mine.backtest}`, `/api/backtests/${mine.combo}`, `/api/backtests/${mine.window}`,
+        `/api/optimizer/runs/${mine.search}`, `/api/stress/runs/${mine.stress}`, `/api/configs/${mine.config}`,
+        `/api/runs/backtest/${mine.backtest}`, `/api/runs/search/${mine.search}`, `/api/runs/stress/${mine.stress}`,
+        `/api/runs/recipe/${mine.recipe}`]) {
+        const res = await call(victim.cookie, "GET", url);
+        if (res.statusCode !== 200) failures.push(`${victim.email} cannot read its own ${url}: ${res.statusCode} ${res.body.slice(0, 80)}`);
+      }
+      for (const attacker of accounts.filter((x) => x.id !== victim.id)) {
+        const probes: [string, string, object?][] = [
+          ["GET", `/api/backtests/${mine.backtest}`], ["GET", `/api/backtests/${mine.backtest}/trades`],
+          ["POST", `/api/backtests/${mine.backtest}/cancel`, {}], ["DELETE", `/api/backtests/${mine.backtest}`],
+          ["GET", `/api/backtests/${mine.combo}`], ["GET", `/api/backtests/${mine.window}`],
+          ["GET", `/api/optimizer/runs/${mine.search}`], ["POST", `/api/optimizer/runs/${mine.search}/cancel`, {}],
+          ["GET", `/api/stress/runs/${mine.stress}`], ["POST", `/api/stress/runs/${mine.stress}/cancel`, {}],
+          ["GET", `/api/stress/runs/${mine.stress}/benchmark`],
+          ["GET", `/api/research/optimize/runs/${mine.recipe}`], ["POST", `/api/research/optimize/runs/${mine.recipe}/stop`, {}],
+          ["GET", `/api/configs/${mine.config}`], ["PATCH", `/api/configs/${mine.config}`, { name: "stolen" }],
+          ["DELETE", `/api/configs/${mine.config}`],
+          ["POST", "/api/backtests", { strategyKey: "ma_rr_v9", configId: mine.config, symbol: "BTCUSDT", timeframe: "1h",
+            startTime: "2025-01-01T00:00:00Z", endTime: "2025-01-10T00:00:00Z" }],
+          ["GET", `/api/runs/backtest/${mine.backtest}`], ["GET", `/api/runs/backtest/${mine.window}`],
+          ["GET", `/api/runs/search/${mine.search}`], ["GET", `/api/runs/stress/${mine.stress}`], ["GET", `/api/runs/recipe/${mine.recipe}`],
+        ];
+        for (const [method, url, payload] of probes) {
+          const res = await call(attacker.cookie, method, url, payload);
+          if (res.statusCode !== 404) failures.push(`${attacker.email} → ${victim.email}'s ${method} ${url}: ${res.statusCode} ${res.body.slice(0, 80)}`);
+        }
+        const lists = JSON.stringify([
+          (await call(attacker.cookie, "GET", "/api/backtests")).json(), (await call(attacker.cookie, "GET", "/api/optimizer/runs")).json(),
+          (await call(attacker.cookie, "GET", "/api/stress/runs")).json(), (await call(attacker.cookie, "GET", "/api/runs?limit=100")).json(),
+          (await call(attacker.cookie, "GET", "/api/strategies/ma_rr_v9/configs")).json(),
+        ]);
+        for (const id of Object.values(mine)) if (lists.includes(id)) failures.push(`${attacker.email}'s lists show ${victim.email}'s ${id}`);
+      }
+    }
+    // Nothing of a victim's changed, and each config is its saver's, whatever the body said (same name, every account).
+    for (const a of accounts) {
+      const mine = owned.get(a.id)!;
+      const { rows: [c] } = await query<{ owner_user_id: string; name: string }>("SELECT owner_user_id, name FROM strategy_configs WHERE id = $1", [mine.config]);
+      if (c?.owner_user_id !== a.id || c?.name !== "My preset") failures.push(`${a.email}'s config is ${JSON.stringify(c)}`);
+      const { rows: [b] } = await query<{ status: string }>("SELECT status FROM backtests WHERE id = $1", [mine.backtest]);
+      if (b?.status !== "queued") failures.push(`${a.email}'s backtest is ${b?.status}`);
+    }
+    assert.deepEqual(failures, [], `Research crossed accounts:\n${failures.join("\n")}`);
+    await query("UPDATE backtests SET status = 'done' WHERE status = 'queued'");
   });
 
   await t.test("a malformed layout id answers 404 like a missing one, never a server error", async () => {

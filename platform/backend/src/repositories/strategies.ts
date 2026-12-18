@@ -73,27 +73,36 @@ export async function getStrategyById(id: number): Promise<StrategyRow | null> {
   return rows[0] ? toStrategy(rows[0]) : null;
 }
 
-export async function listConfigs(
-  strategyId?: number
-): Promise<StrategyConfigRow[]> {
+/*
+ * OWNER17:ACCT-A: a saved config belongs to the account that saved it
+ * (`strategy_configs.owner_user_id`, migration 083). Every read and write is
+ * scoped by that owner; another account's config reads as missing. The
+ * strategy catalog above is installation-wide and read-only.
+ */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function listConfigs(ownerUserId: string, strategyId?: number): Promise<StrategyConfigRow[]> {
   const { rows } = strategyId
     ? await query<DbConfig>(
-        "SELECT * FROM strategy_configs WHERE strategy_id = $1 ORDER BY name",
-        [strategyId]
+        "SELECT * FROM strategy_configs WHERE owner_user_id = $1 AND strategy_id = $2 ORDER BY name",
+        [ownerUserId, strategyId]
       )
-    : await query<DbConfig>("SELECT * FROM strategy_configs ORDER BY name");
+    : await query<DbConfig>("SELECT * FROM strategy_configs WHERE owner_user_id = $1 ORDER BY name", [ownerUserId]);
   return rows.map(toConfig);
 }
 
-export async function getConfig(id: string): Promise<StrategyConfigRow | null> {
+/** The owner's config, or null — for another account's id too. */
+export async function getConfig(id: string, ownerUserId: string): Promise<StrategyConfigRow | null> {
+  if (!UUID.test(id)) return null;
   const { rows } = await query<DbConfig>(
-    "SELECT * FROM strategy_configs WHERE id = $1",
-    [id]
+    "SELECT * FROM strategy_configs WHERE id = $1 AND owner_user_id = $2",
+    [id, ownerUserId]
   );
   return rows[0] ? toConfig(rows[0]) : null;
 }
 
 export async function createConfig(input: {
+  ownerUserId: string;
   strategyId: number;
   name: string;
   symbol?: string;
@@ -102,8 +111,8 @@ export async function createConfig(input: {
   isDefault?: boolean;
 }): Promise<StrategyConfigRow> {
   const { rows } = await query<DbConfig>(
-    `INSERT INTO strategy_configs (strategy_id, name, symbol, timeframe, params, is_default)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO strategy_configs (strategy_id, name, symbol, timeframe, params, is_default, owner_user_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
     [
       input.strategyId,
@@ -112,6 +121,7 @@ export async function createConfig(input: {
       input.timeframe,
       JSON.stringify(input.params),
       input.isDefault ?? false,
+      input.ownerUserId,
     ]
   );
   return toConfig(rows[0]!);
@@ -119,6 +129,7 @@ export async function createConfig(input: {
 
 export async function updateConfig(
   id: string,
+  ownerUserId: string,
   patch: {
     name?: string;
     symbol?: string | null;
@@ -127,8 +138,9 @@ export async function updateConfig(
     isDefault?: boolean;
   }
 ): Promise<StrategyConfigRow | null> {
+  if (!UUID.test(id)) return null;
   const sets: string[] = [];
-  const params: unknown[] = [id];
+  const params: unknown[] = [id, ownerUserId];
   const push = (sql: string, v: unknown) => {
     params.push(v);
     sets.push(`${sql} = $${params.length}`);
@@ -138,17 +150,18 @@ export async function updateConfig(
   if (patch.timeframe !== undefined) push("timeframe", patch.timeframe);
   if (patch.params !== undefined) push("params", JSON.stringify(patch.params));
   if (patch.isDefault !== undefined) push("is_default", patch.isDefault);
-  if (sets.length === 0) return getConfig(id);
+  if (sets.length === 0) return getConfig(id, ownerUserId);
 
   const { rows } = await query<DbConfig>(
     `UPDATE strategy_configs SET ${sets.join(", ")}, updated_at = now()
-     WHERE id = $1 RETURNING *`,
+     WHERE id = $1 AND owner_user_id = $2 RETURNING *`,
     params
   );
   return rows[0] ? toConfig(rows[0]) : null;
 }
 
-export async function deleteConfig(id: string): Promise<boolean> {
-  const res = await query("DELETE FROM strategy_configs WHERE id = $1", [id]);
+export async function deleteConfig(id: string, ownerUserId: string): Promise<boolean> {
+  if (!UUID.test(id)) return false;
+  const res = await query("DELETE FROM strategy_configs WHERE id = $1 AND owner_user_id = $2", [id, ownerUserId]);
   return (res.rowCount ?? 0) > 0;
 }

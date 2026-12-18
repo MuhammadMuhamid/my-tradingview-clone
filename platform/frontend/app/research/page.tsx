@@ -1,5 +1,4 @@
 "use client";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,9 +20,7 @@ import {
 } from "@/lib/backtestFigures";
 import type { JobFields } from "@/lib/api";
 import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
-import { ResearchTabs, TAB_PURPOSE, useResearchTab, type ResearchTab } from "@/components/research/ResearchTabs";
-import { researchApi } from "@/lib/api";
-import { useSessionRole } from "@/lib/session";
+import { ResearchTabs, useResearchTab } from "@/components/research/ResearchTabs";
 import { OptimizeTab } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
@@ -41,20 +38,12 @@ const COMPARE_MAX = 2;
 const STATUSES = ["done", "error", "running", "queued"] as const;
 
 /**
- * RESFIN-01: a standard account's tabs. Stress and the recipes stay the
- * administrator's (existing gate, retired at account unification).
- * OWNER17:CMP-07: Results — the account's own run history — is every account's.
- * OWNER17:CMP-08: so is Computers — the account's own computers that run its research.
+ * Research — the same five tabs for every account (OWNER17:ACCT-A): its own
+ * backtests, searches, Stress analyses, run history and computers, each scoped
+ * to the account by the server. The recipe leaderboards under Results are the
+ * installation owner account's; the server leaves them out for anyone else.
  */
-const STANDARD_TABS: readonly ResearchTab[] = ["backtest", "optimize", "results", "computers"];
-
-/**
- * Research. `standard`: an ordinary account (RESFIN-01) — its own backtests
- * and its own settings searches, nothing of the administrator's. It lands on
- * Optimize, as it did before it had Backtest; the strategy list comes from the
- * search route (`/api/strategies` is the administrator's).
- */
-function BacktestsView({ standard = false }: { standard?: boolean }) {
+function BacktestsView() {
   const router = useRouter();
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -84,8 +73,8 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [deleteErr, setDeleteErr] = useState<FailureCopy | null>(null);
   const ask = useAsk();
-  /* RES-01: one Research entry with four task tabs; `?tab=` keeps the open one. */
-  const [tab, chooseTab] = useResearchTab(standard ? "optimize" : "backtest", standard ? STANDARD_TABS : undefined);
+  /* RES-01: one Research entry with its task tabs; `?tab=` keeps the open one. */
+  const [tab, chooseTab] = useResearchTab("backtest");
   /** UX-03: "could not read" is not "there are none" — an empty Strategy list said nothing. */
   const [strategiesFailed, setStrategiesFailed] = useState<FailureCopy | null>(null);
   /** Bumped when a search starts, so the list below re-reads and shows it (JOURNEYS-A). */
@@ -132,12 +121,8 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
 
   useEffect(() => {
     api.listSymbols().then(setSymbols).catch(() => {});
-    if (standard) {
-      researchApi.runnableStrategies().then(setStrategies)
-        .catch((e) => setStrategiesFailed(describeAction(e, "load the strategies a search can run")));
-    } else {
-      api.listStrategies().then(setStrategies).catch(() => {});
-    }
+    api.listStrategies().then(setStrategies)
+      .catch((e) => setStrategiesFailed(describeAction(e, "load the strategies a search can run")));
     refresh();
     const query = new URLSearchParams(window.location.search);
     setOpenSearch(query.get("run"));
@@ -369,17 +354,15 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
     <PageShell>
       <PageHeader
         title="Research"
-        description={standard
-          ? "Test strategies on past prices and find better settings. Nothing here places an order."
-          : "Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order."}
+        description="Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order."
       />
-      {standard && <p data-user-optimize-note className="text-sm text-ink-muted">{USER_OPTIMIZE_NOTE}</p>}
+      <p data-research-private-note className="text-sm text-ink-muted">{RESEARCH_PRIVATE_NOTE}</p>
       {strategiesFailed && (
         <Notice tone="error" role="alert">
           <span data-strategies-failed>{strategiesFailed.headline} A search cannot start until they load; reload the page to try again.</span>
         </Notice>
       )}
-      <ResearchTabs value={tab} onChange={chooseTab} tabs={standard ? STANDARD_TABS : undefined} />
+      <ResearchTabs value={tab} onChange={chooseTab} />
 
       {tab === "backtest" && (<>
       <p data-backtest-defaults className="text-sm text-ink-muted">
@@ -398,13 +381,13 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
         had just started among the others; the result page waits for a queued
         run itself, and the list is one Back away.
       */}
-      {!standard && <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
-            {/* accent-is-meaning: a link's colour; the section is shown to the administrator, nothing is "selected". */}
+      <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+            {/* accent-is-meaning: a link's colour; nothing is "selected". */}
             Backtest tests one set of settings; Optimize tries many. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Advanced research</a> (fixed recipes, walk-forward, Compute Helper) opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
             <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
               <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
             </details>
-          </section>}
+          </section>
       <div id="new-backtest" />
           <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
         symbols={symbols} strategies={strategies} preset={preset}
@@ -421,28 +404,27 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
       {compare}
       </>)}
 
-      {tab === "optimize" && !standard && (
-        <OptimizeTab key={openSearch ?? "new"} strategies={strategies} symbols={symbols} initialRunId={openSearch} />
-      )}
-      {tab === "optimize" && standard && (<>
-        <OptimizeTab key={openSearch ?? "new"} admin={false} strategies={strategies} symbols={symbols} initialRunId={openSearch}
+      {tab === "optimize" && (<>
+        <OptimizeTab key={openSearch ?? "new"} strategies={strategies} symbols={symbols} initialRunId={openSearch}
           onStarted={() => setListVersion((v) => v + 1)} />
         <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
       </>)}
 
-      {tab === "stress" && !standard && <StressPanel strategies={strategies} />}
+      {tab === "stress" && <StressPanel strategies={strategies} />}
 
       {/*
         OWNER17:CMP-07: every run the account started, of every kind, from the
         server (the same on reload and on another device). The searches list
-        it replaces here stays under Optimize for a standard account.
+        it replaces here stays under Optimize. The recipe leaderboards are the
+        installation owner account's; for any other account the server says so
+        and the component draws nothing.
       */}
       {tab === "results" && (<>
         <RunHistory onOpenSearch={(id) => { setOpenSearch(id); chooseTab("optimize"); window.scrollTo?.({ top: 0 }); }}
-          onOpenRecipe={standard ? undefined : () => chooseTab("optimize")} />
+          onOpenRecipe={() => chooseTab("optimize")} />
         {runsCard}
         {compare}
-        {!standard && <RecipeLeaderboards embedded initialTree={leaderTree} />}
+        <RecipeLeaderboards embedded initialTree={leaderTree} />
       </>)}
 
       {tab === "computers" && <ComputersPanel />}
@@ -450,16 +432,10 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
   );
 }
 
-/**
- * RES-01 / RESFIN-01: what an ordinary account is told about its Research.
- */
-const USER_OPTIMIZE_NOTE =
-  "Your account can run backtests and search for better settings here. Your searches are private to you, "
-  + "and so are your backtests. Stress and the research recipes are the administrator's.";
+/** RES-01 / OWNER17:ACCT-A: what every account is told about its Research. */
+const RESEARCH_PRIVATE_NOTE =
+  "Your backtests, searches, stress analyses and recipe runs are private to your account.";
 
 export default function BacktestsPage() {
-  const role = useSessionRole();
-  if (role === "user") return <BacktestsView standard />;
-  // The administrator gets every tab; "checking" and "could not check" are AdminOnlyPage's.
-  return <AdminOnlyPage title="Research"><BacktestsView /></AdminOnlyPage>;
+  return <BacktestsView />;
 }

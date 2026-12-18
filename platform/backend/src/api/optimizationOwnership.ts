@@ -2,45 +2,38 @@
  * RES-01 — who may see an optimization run and its tested combinations.
  *
  * A run belongs to the account that started it (`optimization_runs.owner_user_id`,
- * from the session, never from a body). A row from before ownership existed
- * (owner NULL) is the administrator's. Kept apart from the route files so the
- * Backtest routes can apply the same rule without importing the Optimize routes.
+ * from the session, never from a body). OWNER17:ACCT-A: there is no exception
+ * for any account. A row from before ownership was given its owner by
+ * migration 083 (the installation owner account, audited in
+ * `owner_assignments`); a row with no owner now is nobody's (a deleted
+ * account's) and every account reads it as "not found". Kept apart from the
+ * route files so the Backtest, Stress and history routes apply the same rule.
  */
 import type { FastifyRequest } from "fastify";
 import { query } from "../db/pool";
-import { isAdmin, userIdOf } from "../security/requestUser";
+import { userIdOf } from "../security/requestUser";
 
-/**
- * The SQL condition for "a run this request may see", with its two parameters.
- * Owned by the requester; a row from before ownership existed (owner NULL) is
- * the administrator's.
- */
-export function ownedBy(req: FastifyRequest, first: number): { sql: string; params: [string, boolean] } {
-  return {
-    sql: `(owner_user_id = $${first} OR (owner_user_id IS NULL AND $${first + 1}::boolean))`,
-    params: [userIdOf(req), isAdmin(req)],
-  };
+/** The SQL condition for "a run this request may see", with its one parameter: the requester owns it. */
+export function ownedBy(req: FastifyRequest, first: number): { sql: string; params: [string] } {
+  return { sql: `owner_user_id = $${first}`, params: [userIdOf(req)] };
 }
 
 /**
  * Whether this request may read, cancel or delete a backtest row through the
  * Backtest routes. A combination of someone else's search, or (RESFIN-01)
- * someone else's own backtest, is not this account's to read, even for the
- * administrator: the answer is the same 404 as "no such row". An ordinary row
- * is judged by its own `owner_user_id` (migration 072), a combination by its
- * search's; NULL on either is the administrator's, as before.
+ * someone else's own backtest or Stress window, is not this account's to
+ * read: the answer is the same 404 as "no such row". An ordinary row (a Stress
+ * window included) is judged by its own `owner_user_id` (072, 083), a
+ * combination by its search's.
  */
 export async function backtestVisibleTo(req: FastifyRequest, backtestId: string): Promise<boolean> {
-  const own = ownedBy(req, 2);
   const { rows } = await query<{ visible: boolean }>(
-    // COALESCE: `owner = $2` is NULL on an unowned row, and NULL OR false is
-    // NULL, which the `?? true` below (for a missing row) would read as visible.
-    `SELECT COALESCE(CASE WHEN b.optimization_run_id IS NULL THEN ${own.sql.replace(/owner_user_id/g, "b.owner_user_id")}
-                  ELSE ${own.sql.replace(/owner_user_id/g, "r.owner_user_id")} END, false) AS visible
+    // COALESCE: `owner = $2` is NULL on an unowned row, which the `?? true` below (for a missing row) would read as visible.
+    `SELECT COALESCE(CASE WHEN b.optimization_run_id IS NULL THEN b.owner_user_id = $2
+                  ELSE r.owner_user_id = $2 END, false) AS visible
        FROM backtests b LEFT JOIN optimization_runs r ON r.id = b.optimization_run_id
       WHERE b.id = $1`,
-    [backtestId, ...own.params],
+    [backtestId, userIdOf(req)],
   );
   return rows[0]?.visible ?? true;
 }
-

@@ -112,7 +112,7 @@ test("Optimize states the exact count and the plan before running, with the caut
   assert.doesNotMatch(text(), /profitable|winning/i);
 });
 
-/* OWNER17:CMP-04: the form states THIS account's limits (the administrator sets each tier), never a fixed 200. */
+/* OWNER17:CMP-04 / ACCT-A: the form states the limits set on this server (one set, every account), never a fixed 200. */
 const RAISED = {
   combinations: 1500, variedSettings: 5, valuesPerSetting: 30, barsPerSetting: 2000, totalBars: 4_000_000,
   candlesPerSetting: 400_000, totalCandles: 50_000_000, batchMarkets: 40,
@@ -120,7 +120,7 @@ const RAISED = {
 
 test("Optimize states this account's own limits: settings, varied settings, candles and markets per batch", async () => {
   serve();
-  server.routes.set("GET /api/optimizer/runs/limits", () => ({ account: "administrator", limits: RAISED }));
+  server.routes.set("GET /api/optimizer/runs/limits", () => ({ limits: RAISED }));
   const preview = server.routes.get("POST /api/optimizer/runs/preview")!;
   server.routes.set("POST /api/optimizer/runs/preview", async (body, url) => ({
     ...(await preview(body, url) as object), maxBudget: 1500, limits: RAISED }));
@@ -326,7 +326,10 @@ test("Rank by and a worst-drop limit reach the server; results name the objectiv
   assert.match(text(), /1 interrupted/);
 });
 
-test("an ordinary account lands on Optimize: its own searches, Backtest beside it, no admin tabs, links or recipes", async () => {
+// OWNER17:ACCT-A superseded policy: an ordinary account had four tabs (no Stress), landed on Optimize, read
+// strategies from the search route, and saw no recipes, no "Open"/"Backtest these" links and an "administrator's"
+// note. New regression: the same five tabs, links and recipes as the owner account, and no tier wording.
+test("ACCT-A: an ordinary account has the same Research as the owner account: five tabs, links, recipes, no tier copy", async () => {
   serve();
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: true, authEnabled: true,
@@ -335,24 +338,20 @@ test("an ordinary account lands on Optimize: its own searches, Backtest beside i
       createdAt: "2026-10-16T00:00:00.000Z" },
     providers: { google: false, signups: true },
   }));
-  server.routes.set("GET /api/optimizer/runs/strategies", () => ({ strategies: [{ id: 1, key: "ma_rr_v9", name: "MA + R:R v9" }] }));
   server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => finishedRun());
-  window.history.replaceState(null, "", `/research?run=${RUN_ID}`);
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
   await mount();
   await settle(6);
-  // RESFIN-01: Backtest is theirs too (own runs); Stress and the recipes stay the administrator's.
-  // OWNER17:CMP-07: Results is the account's own run history, so every account has it.
-  // OWNER17:CMP-08: and Computers, the account's own computers.
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results", "Computers"]);
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
   assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
-  assert.match(document.querySelector("[data-user-optimize-note]")?.textContent ?? "", /Your searches are private to you/);
-  assert.equal(screen.getByRole("combobox", { name: "Strategy to optimize" }).textContent, "MA + R:R v9",
-    "strategies come from the search route, not the admin-only /api/strategies");
-  assert.equal(server.callsTo("/api/strategies").length, 0);
-  assert.equal(screen.queryByText("Advanced research recipes"), null);
+  assert.match(document.querySelector("[data-research-private-note]")?.textContent ?? "", /private to your account/);
+  assert.doesNotMatch(text(), /administrator|standard account/i, "no tier wording anywhere on the page");
+  assert.equal((screen.getByRole("combobox", { name: "Strategy to optimize" }) as HTMLSelectElement).value, "ma_rr_v9",
+    "strategies come from the catalog every account reads");
+  assert.ok(server.callsTo("/api/strategies").length > 0);
+  assertPresent(screen.queryByText("Advanced research recipes"), "the recipes are offered");
   assertPresent(screen.queryByRole("table", { name: "Tested settings, ranked" }), "the run opens");
-  assert.equal(screen.queryByRole("link", { name: "Open" }), null, "no link into the administrator's backtest pages");
-  assert.equal(screen.queryByRole("link", { name: /^Backtest settings/ }), null);
+  assertPresent(screen.queryByRole("link", { name: "Open" }), "a link into the account's own setting's backtest page");
   assertPresent(screen.queryByText("Searches (Find better settings)"), "the account's own searches are listed");
 });
 
@@ -373,9 +372,8 @@ test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queue
     await settle(6);
     assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
     assert.match(text(), /Test one set of settings/);
-    assert.equal(screen.queryByRole("link", { name: "Advanced research" }), null, "the admin's Research app link is not offered");
     assertPresent(screen.queryByRole("link", { name: "ETHUSDT" }), "the account's own run is listed");
-    assert.equal(server.callsTo("/api/strategies").length, 0, "strategies come from the search route");
+    assert.ok(server.callsTo("/api/strategies").length > 0, "ACCT-A: strategies come from the catalog every account reads");
     fireEvent.click(screen.getByRole("button", { name: /Run backtest|Queue backtest/ }));
     await settle(6);
     assert.equal(server.callsTo("/api/backtests").filter((c) => c.method === "POST").length, 1, "the run was queued");
@@ -384,10 +382,10 @@ test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queue
     // Choosing Optimize and back keeps the tab in the address for a reload.
     fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
     await settle(2);
-    assert.doesNotMatch(window.location.search, /tab=/, "Optimize is this account's landing tab");
+    assert.match(window.location.search, /tab=optimize/);
     fireEvent.click(screen.getByRole("tab", { name: "Backtest" }));
     await settle(2);
-    assert.match(window.location.search, /tab=backtest/);
+    assert.doesNotMatch(window.location.search, /tab=/, "ACCT-A: Backtest is every account's landing tab");
   } finally {
     ROUTER.push = push;
   }
@@ -402,7 +400,7 @@ test("UX-03: an ordinary account whose strategy list could not be read is told s
       createdAt: "2026-10-16T00:00:00.000Z" },
     providers: { google: false, signups: true },
   }));
-  server.routes.set("GET /api/optimizer/runs/strategies", () => new Response("down", { status: 503 }));
+  server.routes.set("GET /api/strategies", () => new Response("down", { status: 503 }));
   window.history.replaceState(null, "", "/research");
   await mount();
   await settle(6);
@@ -424,7 +422,7 @@ test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon 
     return { run: run.run, progress: run.progress };
   });
   server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, () => runningRun());
-  window.history.replaceState(null, "", "/research");
+  window.history.replaceState(null, "", "/research?tab=optimize");
   await mount();
   await new Promise((r) => setTimeout(r, 350));
   await settle(4);
@@ -464,7 +462,8 @@ test("isolation: another account's search opens as not found, with none of its c
   serve();
   asOrdinaryUser();
   server.routes.set(`GET /api/optimizer/runs/${RUN_ID}`, notFound);
-  window.history.replaceState(null, "", `/research?run=${RUN_ID}`);
+  // The address Results links a search by (RunHistory): Optimize, with the run.
+  window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
   await mount();
   await settle(6);
   assert.equal(screen.queryByRole("table", { name: "Tested settings, ranked" }), null, "no results table");

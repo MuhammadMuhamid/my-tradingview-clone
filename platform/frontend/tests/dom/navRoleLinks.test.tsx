@@ -57,20 +57,22 @@ test("a Standard account on /research sees no section tabs either", async () => 
   assert.deepEqual(tabHrefs(), []);
 });
 
-test("JOURNEYS-A: a Standard account is offered Research (its own Optimize), not its administrator tabs", async () => {
+// OWNER17:ACCT-A superseded policy: a Standard account's menu had Research alone (no Optimize/Stress/Results rows,
+// no /stress or /optimizers). New regression: the same Research rows as the owner account.
+test("ACCT-A: a Standard account is offered all of Research — Optimize, Stress and Results rows too", async () => {
   account("user");
   render(<AppRoute path="/alerts"><Nav /></AppRoute>);
   await settle(6);
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
   const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
-  assert.ok(row("/research"), "Research is missing from a Standard account's menu");
-  assert.equal(row("/stress"), null);
-  assert.equal(row("/optimizers"), null);
-  // Its /research is the Optimize view with its searches: no second and third row to it.
-  assert.equal(row("/research?tab=optimize"), null);
-  assert.equal(row("/research?tab=results"), null);
-  assert.equal(ADMIN_ONLY_HREFS.has("/research"), false);
+  for (const href of ["/research", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
+    assert.ok(row(href), `${href} is missing from a Standard account's menu`);
+  }
+  for (const href of ["/research", "/stress", "/optimizers", "/research?tab=optimize", "/research?tab=results"]) {
+    assert.equal(ADMIN_ONLY_HREFS.has(href), false, href);
+  }
+  assert.equal(row("/trading"), null, "trading stays the administrator's (account cleanup Lane C)");
 });
 
 test("a session that could not be read draws no admin-only tabs", async () => {
@@ -147,8 +149,8 @@ test("the Manual, for a Standard account, links nothing it would be refused and 
   }
   // The step still reads, with its marker; only the link is gone.
   assert.ok(document.body.textContent?.includes(`Paper first ${ADMINISTRATOR_MARK}`));
-  // Everything this account can use is still a link.
-  for (const href of ["/chart", "/alerts", "/screener", "/shariah"]) {
+  // Everything this account can use is still a link (OWNER17:ACCT-A: Research and Stress too).
+  for (const href of ["/chart", "/alerts", "/screener", "/shariah", "/research", "/stress"]) {
     assert.ok(links().includes(href), `the Manual lost its link to ${href}`);
   }
 });

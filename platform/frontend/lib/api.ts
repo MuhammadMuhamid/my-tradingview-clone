@@ -831,11 +831,10 @@ async function failureError(res: Response): Promise<ApiError> {
  * account the answer is given here, without a request.
  */
 const ADMIN_ONLY_API = [
-  // RES-01: `/api/optimizer/runs` (an account's own settings searches) is the
-  // one optimizer path an ordinary account reaches (backend `USER_ROUTES`).
-  // RESFIN-01: `/api/backtests` (an account's own single backtests) is reachable
-  // too, except backtest-versus-live parity, which reads the bot's deployments.
-  /^\/api\/(admin|ops|manual-trading|bot|strategies|configs|trading-overlays|deployments|alerts|optimizer(?!\/runs(\/|\?|$))|stress|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  // OWNER17:ACCT-A: Research (optimizer, strategies, configs, Stress) is every
+  // account's, scoped server-side; the recipe leaderboards answer "the owner's"
+  // in their route. Backtest-versus-live parity reads the bot's deployments.
+  /^\/api\/(admin|ops|manual-trading|bot|trading-overlays|deployments|alerts|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
   /^\/api\/backtests\/[^/?]+\/parity/,
   /^\/api\/layouts\/sync-deployments/,
 ];
@@ -2435,8 +2434,9 @@ export interface OptimizationObjective {
   metric?: OptimizationMetric; minTrades: number; ddWeight: number; maxDrawdownPct?: number | null;
 }
 /**
- * OWNER17:CMP-04: what one account's searches and backtests may cost — its
- * own tier, set by the administrator (`backend/src/optimizer/searchLimits.ts`).
+ * OWNER17:CMP-04 / ACCT-A: what an account's searches and backtests may cost —
+ * one limit set on this server, the same for every account
+ * (`backend/src/optimizer/searchLimits.ts`).
  */
 export interface SearchLimits {
   combinations: number; variedSettings: number; valuesPerSetting: number;
@@ -2576,8 +2576,8 @@ export const researchApi = {
   marketDataSource: () => req<MarketDataReach>("/api/optimizer/runs/data-source"),
   /** RESBT-01: reachable markets, the default one on this server, and venue fees. */
   researchMarkets: () => req<ResearchMarkets>("/api/optimizer/runs/markets"),
-  /** OWNER17:CMP-04: this account's own search/backtest limits. */
-  searchLimits: () => req<{ account: "administrator" | "standard"; limits: SearchLimits }>("/api/optimizer/runs/limits"),
+  /** OWNER17:CMP-04 / ACCT-A: the search/backtest limits (one set for every account; no tier is named). */
+  searchLimits: () => req<{ limits: SearchLimits }>("/api/optimizer/runs/limits"),
   cancelBacktest: (id: string) =>
     req<Backtest & JobFields>(`/api/backtests/${id}/cancel`, { method: "POST", body: "{}" }),
   cancelStressRun: (id: string) =>
@@ -2586,13 +2586,6 @@ export const researchApi = {
   /** The strategies a search can run; reachable by an ordinary account (unlike `/api/strategies`). */
   optimizerStrategies: () =>
     req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies"),
-  /**
-   * RESFIN-01: the same list as `Strategy` rows, for an ordinary account's
-   * Backtest form and result page (which used the admin-only `/api/strategies`).
-   */
-  runnableStrategies: (): Promise<Strategy[]> =>
-    req<{ strategies: { id: number; key: string; name: string }[] }>("/api/optimizer/runs/strategies")
-      .then((r) => r.strategies.map((s) => ({ ...s, description: null, pineSource: null }) as Strategy)),
   previewOptimization: (body: OptimizationRequest) =>
     req<OptimizationPreview>("/api/optimizer/runs/preview", { method: "POST", body: JSON.stringify(body) }),
   createOptimization: (body: OptimizationRequest) =>

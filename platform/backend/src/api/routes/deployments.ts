@@ -48,11 +48,7 @@ const realStepUp: ActivationStepUp = async (req, reply) => {
  * administrator that migration 050 assigned all prior rows to, or the
  * configured owner account. Only that account may claim or act for one.
  */
-async function isLegacyOwner(userId: string): Promise<boolean> {
-  if (userId === users.ADMIN_USER_ID) return true;
-  const account = await users.getUser(userId);
-  return !!account && users.isOwner(account);
-}
+const isLegacyOwner = (userId: string): Promise<boolean> => users.isInstallationOwner(userId);
 
 /**
  * Review #4: only the deployment's owner may change it or fire its test signal
@@ -130,7 +126,7 @@ export function deploymentRoutes(
       let symbol = body.symbol?.toUpperCase();
       let timeframe = body.timeframe;
       if (body.configId) {
-        const config = await strategyRepo.getConfig(body.configId);
+        const config = await strategyRepo.getConfig(body.configId, userIdOf(req));
         if (!config) return reply.code(404).send({ error: "config not found" });
         baseParams = config.params;
         symbol = symbol ?? config.symbol ?? undefined;

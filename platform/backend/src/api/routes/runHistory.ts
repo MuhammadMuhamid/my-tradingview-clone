@@ -14,12 +14,11 @@
  *             `research_recipe_runs.owner_user_id` (078); its status is read
  *             from the service
  *
- * Every kind is filtered by the one existing ownership rule (`ownedBy`: the
- * account's own, plus pre-ownership rows for the administrator, as every
- * Research route already reads). A Stress analysis or a recipe run is listed
- * only to an account that can already open it (the session gate decides,
- * `userMayReach`; this file adds no account tier). Another account's run, by
- * any reference, is "not found".
+ * Every kind is filtered by the one ownership rule (`ownedBy`: the account's
+ * own, OWNER17:ACCT-A — no exception for any account; pre-ownership rows were
+ * given their owner by migration 083). Every account opens every kind (Stress
+ * and recipes are in every account's reach since ACCT-A). Another account's
+ * run, by any reference, is "not found"; so is a run with no owner.
  *
  *   GET /api/runs?limit=&before=     newest first, paged (`next` is the cursor)
  *   GET /api/runs/:kind/:id          one reference, for a reopened page
@@ -27,7 +26,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { query } from "../../db/pool";
 import { sweepStaleRuns } from "../../engine/worker";
-import { isAdmin, userIdOf, userMayReach } from "../../security/requestUser";
+import { userIdOf } from "../../security/requestUser";
 import { ownedBy } from "../optimizationOwnership";
 import { settleSearch } from "./optimizerRuns";
 import * as stressRepo from "../../repositories/stress";
@@ -47,9 +46,6 @@ export const HISTORY_PAGE_MAX = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CURSOR = /^(\d{1,20})_([A-Za-z0-9:-]{1,80})$/;
 
-/** Whether this account can already open a page this file would link to (the session gate's rule). */
-const reaches = (req: FastifyRequest, method: string, path: string): boolean => isAdmin(req) || userMayReach(method, path);
-
 interface HistoryRow {
   kind: RunKind; id: string; created_us: string; created_at: Date; updated_at: Date;
   strategy_id: number | null; strategy_key: string | null; strategy_name: string | null;
@@ -63,8 +59,8 @@ interface HistoryRow {
 }
 
 /**
- * The union over the four stores, each with the account filter. `$1`/`$2` are
- * the `ownedBy` parameters; `$3`/`$4` whether stress / recipe rows are offered.
+ * The union over the four stores, each with the account filter: `$1` is the
+ * `ownedBy` parameter, the account.
  */
 const UNION = `
   SELECT 'backtest'::text AS kind, b.id::text AS id, b.created_at,
@@ -80,7 +76,7 @@ const UNION = `
          NULL::int AS done, NULL::int AS finished, NULL::int AS active, NULL::int AS total
     FROM backtests b LEFT JOIN ai_tokens d ON d.id = b.compute_device_id
    WHERE b.optimization_run_id IS NULL AND b.stress_run_id IS NULL
-     AND (b.owner_user_id = $1 OR (b.owner_user_id IS NULL AND $2::boolean))
+     AND b.owner_user_id = $1
   UNION ALL
   SELECT 'search', r.id::text, r.created_at,
          GREATEST(r.created_at, r.finished_at, c.last_change),
@@ -103,7 +99,7 @@ const UNION = `
              max(GREATEST(k.started_at, k.heartbeat_at, k.finished_at)) AS last_change
         FROM backtests k LEFT JOIN ai_tokens dn ON dn.id = k.compute_device_id
        WHERE k.optimization_run_id = r.id) c ON true
-   WHERE (r.owner_user_id = $1 OR (r.owner_user_id IS NULL AND $2::boolean))
+   WHERE r.owner_user_id = $1
   UNION ALL
   SELECT 'stress', s.id::text, s.created_at,
          GREATEST(s.created_at, s.finished_at, c.last_change),
@@ -122,7 +118,7 @@ const UNION = `
              count(*) FILTER (WHERE k.status = 'running')::int AS active,
              max(GREATEST(k.started_at, k.heartbeat_at, k.finished_at)) AS last_change
         FROM backtests k WHERE k.stress_run_id = s.id) c ON true
-   WHERE $3::boolean AND (s.owner_user_id = $1 OR (s.owner_user_id IS NULL AND $2::boolean))
+   WHERE s.owner_user_id = $1
   UNION ALL
   SELECT 'recipe', q.run_id, q.created_at, q.created_at,
          NULL, NULL, NULL,
@@ -132,16 +128,14 @@ const UNION = `
          0, 0, NULL,
          NULL, NULL, NULL, NULL
     FROM research_recipe_runs q
-   WHERE $4::boolean
-     AND (q.owner_user_id = $1 OR (q.owner_user_id IS NULL AND NOT q.started_in_platform AND $2::boolean))`;
+   WHERE q.owner_user_id = $1`;
 
 /** The runs of one page, or of one reference. */
 async function readHistory(req: FastifyRequest, opts: {
   limit: number; before?: { us: string; id: string }; ref?: { kind: RunKind; id: string };
-  stress: boolean; recipes: boolean;
 }): Promise<HistoryRow[]> {
   const own = ownedBy(req, 1);
-  const params: unknown[] = [...own.params, opts.stress, opts.recipes];
+  const params: unknown[] = [...own.params];
   const where: string[] = [];
   if (opts.before) {
     params.push(opts.before.us, opts.before.id);
@@ -256,7 +250,7 @@ async function recipeLive(log: FastifyRequest["log"]): Promise<{ live: Map<strin
 }
 
 /** Search and Stress parents settle from their children at read time (as their own routes do). */
-async function settleOpenParents(req: FastifyRequest, stress: boolean): Promise<void> {
+async function settleOpenParents(req: FastifyRequest, stress = true): Promise<void> {
   await sweepStaleRuns();
   const own = ownedBy(req, 1);
   const { rows: searches } = await query<{ id: string }>(
@@ -285,11 +279,9 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
       if (!m) return reply.code(400).send({ error: "This page link is not valid. Reload the history." });
       before = { us: m[1]!, id: m[2]! };
     }
-    const stress = reaches(req, "GET", "/api/stress/runs/x");
-    const recipes = reaches(req, "GET", "/api/research/optimize/runs");
-    await settleOpenParents(req, stress);
-    const read = recipes ? await recipeLive(req.log) : { live: null, note: null };
-    const rows = await readHistory(req, { limit: limit + 1, before, stress, recipes });
+    await settleOpenParents(req);
+    const read = await recipeLive(req.log);
+    const rows = await readHistory(req, { limit: limit + 1, before });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     return {
@@ -306,13 +298,10 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
     const notFound = () => reply.code(404).send({ error: "run not found" });
     if (!isRunKind(kind)) return notFound();
     if (kind === "recipe" ? !isRecipeRunId(id) : !UUID.test(id)) return notFound();
-    const stress = reaches(req, "GET", "/api/stress/runs/x");
-    const recipes = reaches(req, "GET", "/api/research/optimize/runs");
-    if ((kind === "stress" && !stress) || (kind === "recipe" && !recipes)) return notFound();
-    await settleOpenParents(req, stress && kind === "stress");
+    await settleOpenParents(req, kind === "stress");
     // Review L3: the service is read (and an unlisted run recorded) before the reference is looked up.
     const read = kind === "recipe" ? await recipeLive(req.log) : { live: null, note: null };
-    const [row] = await readHistory(req, { limit: 1, ref: { kind, id: kind === "recipe" ? id : id.toLowerCase() }, stress, recipes });
+    const [row] = await readHistory(req, { limit: 1, ref: { kind, id: kind === "recipe" ? id : id.toLowerCase() } });
     if (!row) return notFound();
     return { run: view(row, read.live), recipesNote: read.note };
   });

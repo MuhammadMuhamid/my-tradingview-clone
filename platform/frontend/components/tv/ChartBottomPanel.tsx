@@ -140,9 +140,10 @@ export interface ChartBottomPanelProps {
   tradingSymbol: string;
   onOpenTicket: () => void;
   /**
-   * False for a KNOWN ordinary account. Positions & Orders and the Strategy
-   * Tester are the administrator's — the server refuses anyone else — so they
-   * are not offered, and the panel is the Pine Editor alone.
+   * False for a KNOWN ordinary account. Positions & Orders reads the owner's
+   * trading account and is still the administrator's (account cleanup Lane C),
+   * so it is not offered. OWNER17:ACCT-A: the Strategy Tester is every
+   * account's (its backtests are the account's own, server-side).
    */
   admin: boolean;
 }
@@ -152,12 +153,14 @@ export type BottomTab = "trading" | "tester" | "pine";
 const TABS = [["trading", "Positions & Orders"], ["tester", "Strategy Tester"], ["pine", "Pine Editor"]] as const;
 
 /**
- * The tab actually shown. A stored or defaulted admin-only tab falls back to
- * the editor without being overwritten, so nothing about the stored choice
- * has to be migrated and an ordinary account never lands on a refusal.
+ * The tab actually shown. A stored or defaulted Positions & Orders tab falls
+ * back to the Strategy Tester for an ordinary account (as an install without
+ * manual trading opens on it) without being overwritten, so nothing about the
+ * stored choice has to be migrated and an ordinary account never lands on a
+ * refusal.
  */
 function shownTab(tab: BottomTab, admin: boolean): BottomTab {
-  return admin ? tab : "pine";
+  return !admin && tab === "trading" ? "tester" : tab;
 }
 
 export function ChartBottomPanel(props: ChartBottomPanelProps) {

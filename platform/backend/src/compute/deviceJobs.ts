@@ -17,8 +17,11 @@
  *
  * Ownership: a computer belongs to one account (its token's), and claims only
  * that account's rows — an ordinary run by its `owner_user_id`, a search
- * setting by its search's. A row with no owner (Stress windows, rows from
- * before accounts) is never offered. Another account's row is "not found".
+ * setting by its search's. OWNER17:ACCT-A review L1: a Stress window carries
+ * its analysis's owner, so (on a local server, where Stress runs) that
+ * account's own computer may take it like any of its backtests — same claim,
+ * attempt, engine check and `finishBacktest`. A row with no owner is never
+ * offered. Another account's row is "not found".
  */
 import { createHash } from "node:crypto";
 import { pool, query } from "../db/pool";
@@ -35,7 +38,7 @@ import {
 import { envInt } from "../pine/runInWorker";
 import { limitsFor } from "../optimizer/searchLimits";
 import { isComputeDevice } from "../security/aiTokens";
-import { INTERVAL_MS, isInterval } from "../types/market";
+import { INTERVAL_MS, isInterval, type Interval } from "../types/market";
 import type { BacktestRow } from "../types/backtest";
 import { WireError, decodeWire, encodeNativeInput, encodeWire } from "./wire";
 
@@ -77,7 +80,7 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
  * (provider downloads, folding, hashing, encoding), inside the computer's
  * request. So each claim is bounded, the same for every account:
  *  - before anything is read, by a search setting's per-setting bounds
- *    (`limitsFor("user")`: chart bars and candles over every feed, warm-up
+ *    (`limitsFor()`: chart bars and candles over every feed, warm-up
  *    included — the arithmetic the request checks use, `feedBarCosts`);
  *  - after, by the size of what would be handed over (`MAX_CLAIM_INPUT_BYTES`:
  *    that many candles as 7 Float64 columns in base64, plus room for the rest);
@@ -85,7 +88,7 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
  *    prepared at once (default 2), whatever number of computers or lanes it runs.
  * A run over a bound ends in words; it would never fit.
  */
-export const CLAIM_LIMITS = limitsFor("user");
+export const CLAIM_LIMITS = limitsFor();
 export const MAX_CLAIM_INPUT_BYTES = Math.ceil(CLAIM_LIMITS.candlesPerSetting * 7 * 8 * 4 / 3) + 8 * 1024 * 1024;
 export const CLAIMS_PER_ACCOUNT = envInt("COMPUTE_CLAIMS_PER_ACCOUNT", 2, 1, 16);
 const claimsInFlight = new Map<string, number>();
@@ -98,18 +101,27 @@ const n = (v: number): string => v.toLocaleString("en-US");
 /** Why this claimed run is too large for a computer's claim, or null. Reads only its strategy's key. */
 async function claimCostProblem(job: BacktestRow): Promise<string | null> {
   if (!isInterval(job.timeframe) || job.strategyId === null) return null;
-  const startMs = Date.parse(job.startTime);
-  const endMs = Date.parse(job.endTime);
-  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[job.timeframe]);
-  if (bars > CLAIM_LIMITS.barsPerSetting) {
-    return `This period is ${n(bars)} ${job.timeframe} bars; a run on your computers may simulate at most `
-      + `${n(CLAIM_LIMITS.barsPerSetting)}. Shorten the period or use a longer timeframe.`;
-  }
   const { rows: [strategy] } = await query<{ key: string }>("SELECT key FROM strategies WHERE id = $1", [job.strategyId]);
   if (!strategy) return null; // prepareNativeRun says what is wrong, as before
+  return deviceRunCostProblem(strategy.key, job.params, job.symbol, job.timeframe, Date.parse(job.startTime), Date.parse(job.endTime));
+}
+
+/**
+ * Why a run is too large for a computer's claim, or null — pure, so the
+ * Backtest route refuses it at submission on a hosted-control-only server
+ * (OWNER17:ACCT-A recheck N2) with the same sentence a claim would end it with.
+ */
+export function deviceRunCostProblem(
+  strategyKey: string, params: BacktestRow["params"], symbol: string, timeframe: Interval, startMs: number, endMs: number,
+): string | null {
+  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
+  if (bars > CLAIM_LIMITS.barsPerSetting) {
+    return `This period is ${n(bars)} ${timeframe} bars; a run on your computers may simulate at most `
+      + `${n(CLAIM_LIMITS.barsPerSetting)}. Shorten the period or use a longer timeframe.`;
+  }
   let loaded = 0;
   try {
-    loaded = (feedBarCosts(strategy.key, job.params, job.symbol, job.timeframe, startMs, endMs) ?? [])
+    loaded = (feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs) ?? [])
       .reduce((sum, f) => sum + f.bars, 0);
   } catch { return null; } // settings the strategy refuses: prepareNativeRun says so
   if (!Number.isFinite(loaded) || loaded > CLAIM_LIMITS.candlesPerSetting) {

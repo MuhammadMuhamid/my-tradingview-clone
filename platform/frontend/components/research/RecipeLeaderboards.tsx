@@ -8,7 +8,7 @@
  * ("trees") wrote; it runs nothing. Labels follow Fable §7.6.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type OptimizerLeaderboard, type OptimizerTree } from "@/lib/api";
+import { api, ApiError, type OptimizerLeaderboard, type OptimizerTree } from "@/lib/api";
 import { Card, CardHeader, Empty, ErrorNotice, Loading, Select, PageShell, PageHeader } from "@/components/ui";
 import { isCanonicalInstrumentId } from "@/lib/instrument";
 import { marketLabel } from "@/lib/researchMarkets";
@@ -146,12 +146,22 @@ function Shell({ embedded, children }: { embedded: boolean; children: ReactNode 
   return embedded ? <div className="space-y-4">{children}</div> : <PageShell>{children}</PageShell>;
 }
 
-export function RecipeLeaderboards({ embedded = false, initialTree = null }: {
+export function RecipeLeaderboards({ embedded = false, initialTree = null, explainOwnerOnly = false }: {
   /** Inside the Research page's Results tab: no page shell or page heading of its own. */
   embedded?: boolean;
   /** Preselect this recipe (a `?tree=` link from Optimize). */
   initialTree?: string | null;
+  /** On a page of their own (/optimizers): say why another account sees none, instead of drawing nothing. */
+  explainOwnerOnly?: boolean;
 } = {}) {
+  /*
+   * OWNER17:ACCT-A: the leaderboards are the installation owner account's
+   * Research results (owner decision 2026-12-18). The server answers any other
+   * account with `owner_research`; inside Results that draws nothing — the
+   * account's own runs are listed above — and on /optimizers the server's
+   * sentence. No role is read here.
+   */
+  const [notOwner, setNotOwner] = useState<string | null>(null);
   const [trees, setTrees] = useState<OptimizerTree[] | null>(null);
   const [treesError, setTreesError] = useState("");
   const [selected, setSelected] = useState("");
@@ -172,7 +182,11 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null }: {
           ?? res.trees[0];
         setSelected(first?.id ?? "");
       })
-      .catch((e: Error) => { if (live) setTreesError(e.message); });
+      .catch((e: Error) => {
+        if (!live) return;
+        if (e instanceof ApiError && e.code === "owner_research") setNotOwner(e.detail);
+        else setTreesError(e.message);
+      });
     return () => { live = false; };
   }, [initialTree]);
 
@@ -226,6 +240,15 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null }: {
    * application on the research machine. That is one quiet sentence, not a
    * methodology essay above an empty selector and an empty table.
    */
+  if (notOwner !== null) {
+    return explainOwnerOnly ? (
+      <Shell embedded={embedded}>
+        <PageHeader title="Recipe leaderboards" description="Read-only leaderboards written by the Research service's fixed recipes." />
+        <Card><Empty><span data-owner-research>{notOwner}</span></Empty></Card>
+      </Shell>
+    ) : null;
+  }
+
   if (trees && trees.length === 0) {
     return (
       <Shell embedded={embedded}>

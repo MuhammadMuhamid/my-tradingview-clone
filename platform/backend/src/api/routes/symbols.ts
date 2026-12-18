@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import * as symbols from "../../repositories/symbols";
 import { parseResolution, sourceBarsNeeded } from "../../data/resolution";
-import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
+import { admitHistoryRequest, MAX_HISTORY_BARS } from "../historyAdmission";
 import { IncompleteDerivedCandleError, readResolvedCandles } from "../../data/resolvedCandles";
 import { toCompact } from "../../data/candleWire";
 import {
@@ -263,7 +263,7 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
     }
     // The read holds up to this many source rows in memory, so a deep one takes a slot.
     const admitted = admitHistoryRequest(req, reply,
-      Math.min(sourceBarsNeeded(plan, limit), USER_MAX_HISTORY_BARS));
+      Math.min(sourceBarsNeeded(plan, limit), MAX_HISTORY_BARS));
     if (!admitted.ok) return reply;
     let rows;
     try {
