@@ -28,8 +28,9 @@
  * timeframe for its dates, and a symbol with nothing saved there is refused in
  * words before anything starts (CMP-01b), never read from elsewhere. Only that
  * timeframe is checked: other timeframes its saved settings read (e.g. 1m or
- * 60m feeds) are read when it runs, and the run stops with an error naming any
- * that is not saved. The page says exactly that.
+ * 60m feeds) are read when it runs; a setting that needs one that is not saved
+ * fails on its own (counted in the run log) while the run carries on. The page
+ * says exactly that.
  *
  * Other computers (the Compute Helper) are reported, never offered: the only
  * helper work unit is the Binance-only full3y1h replay, so every run started
@@ -293,7 +294,7 @@ async function savedHistory(
   return {
     source: `A ${t.kind} re-tests on Binance Spot ${t.timeframe} prices already saved on this server: saved history, not live, `
       + `and nothing is downloaded when it runs. Only ${t.timeframe} prices are checked here; other timeframes its saved settings `
-      + "use are read when it runs, and the run stops with an error naming any that is not saved.",
+      + "use are read when it runs, and a setting that needs one that is not saved fails on its own while the run carries on (its log counts the failed settings).",
     interval: t.timeframe,
     window: { start: dates.start, end: dates.end },
     checkedAt: new Date(entry.at).toISOString(),

@@ -784,7 +784,7 @@ function withHistory(symbols: { symbol: string; bars: number; first: string | nu
   const [search, wf, replay] = CMP_RECIPES.strategies[0]!.recipes;
   return { ...CMP_RECIPES, strategies: [{ ...CMP_RECIPES.strategies[0]!, recipes: [search, wf, { ...replay, dates, history: {
     source: "A replay re-tests on Binance Spot 1h prices already saved on this server: saved history, not live, and nothing is downloaded when it runs. "
-      + "Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and the run stops with an error naming any that is not saved.",
+      + "Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and a setting that needs one that is not saved fails on its own while the run carries on (its log counts the failed settings).",
     interval: "1h", window: { start: dates.start, end: dates.end }, checkedAt: "2026-12-17T12:00:00Z", symbols, missing,
   } }] }] };
 }
@@ -807,7 +807,7 @@ test("CMP-01b: a replay names the saved prices it reads and refuses, in the serv
   const history = assertPresent(document.querySelector("[data-recipe-history]"), "provenance next to Run");
   const [from, to] = [fmtDate("2023-08-01T00:00:00Z"), fmtDate("2026-08-13T23:00:00Z")];
   assert.ok((history.textContent ?? "").includes(
-    `Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and the run stops with an error naming any that is not saved. SOLUSDT: saved ${from} → ${to} (26,000 1h bars).`));
+    `Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and a setting that needs one that is not saved fails on its own while the run carries on (its log counts the failed settings). SOLUSDT: saved ${from} → ${to} (26,000 1h bars).`));
   assert.equal(document.querySelector("[data-recipe-history-missing]")?.textContent, MISSING);
   const eth = screen.getByRole("checkbox", { name: /ETHUSDT/ }) as HTMLInputElement;
   assert.equal(eth.disabled, true, "a symbol with nothing saved cannot be chosen");

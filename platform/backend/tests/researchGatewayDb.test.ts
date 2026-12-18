@@ -403,7 +403,7 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.equal("selectedFrom" in search15.dates, false);
     assert.match(full.history.source, /saved on this server: saved history, not live, and nothing is downloaded/);
     // Review CMP-01b MEDIUM: only the recipe's own timeframe is checked, and it says so.
-    assert.match(full.history.source, /Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and the run stops with an error naming any that is not saved\.$/);
+    assert.match(full.history.source, /Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and a setting that needs one that is not saved fails on its own while the run carries on \(its log counts the failed settings\)\.$/);
     assert.deepEqual(full.history.window, { start: "2023-08-01T00:00:00Z", end: "2026-08-13T23:59:59Z" });
     assert.deepEqual(full.history.symbols, [
       { symbol: "SOLUSDT", bars: 48, first: "2024-01-01T00:00:00.000Z", last: "2024-01-02T23:00:00.000Z" },
