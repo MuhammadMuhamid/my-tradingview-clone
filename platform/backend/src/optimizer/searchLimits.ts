@@ -396,3 +396,36 @@ export function searchLimitsSummary(resolved: Resolved = RESOLVED): Resolved & {
 export function limitSource(key: LimitKey): string {
   return `the limit ${envName(key)} set on this server`;
 }
+
+/**
+ * OWNER17:CMP-10 — what one run on one of the account's computers may hold,
+ * from that computer's OWN report (`compute/deviceSample.ts`), not this
+ * server's heap: the computer simulates, so its own worker heap is the bound.
+ *
+ *  - native run / Stress window: half its native worker heap at 56 B a candle
+ *    (the CMP-03 measure this server uses for its own lanes);
+ *  - Pine search setting: half its Pine worker heap at 410 B a bar (review
+ *    MEDIUM-2's measure).
+ * A computer that does not state its heaps (an older runner) is taken to have
+ * the runner's defaults on its stated memory: the native heap is 2,048 MB, at
+ * most half its memory shared by its lanes; the Pine heap 512 MB.
+ *
+ * This is the computer's side only. The data a computer is handed is still
+ * read and packed by THIS server (a computer has no database or provider
+ * access), so the claim also keeps this server's own read bound
+ * (`candlesPerBacktest` for one run, the search limits for a setting).
+ */
+export interface DeviceCapacity { nativeCandles: number; pineBars: number }
+
+export function deviceCapacity(sample: {
+  memTotalMb: number; lanes: number; nativeHeapMb?: number; pineHeapMb?: number;
+} | null): DeviceCapacity | null {
+  if (!sample) return null;
+  const lanes = Math.max(1, Math.floor(sample.lanes));
+  const nativeHeapMb = sample.nativeHeapMb ?? Math.min(2048, Math.max(256, Math.floor(sample.memTotalMb / 2 / lanes)));
+  const pineHeapMb = sample.pineHeapMb ?? 512;
+  return {
+    nativeCandles: Math.floor((nativeHeapMb * 1024 * 1024) / 2 / WORKER_BYTES_PER_CANDLE),
+    pineBars: Math.floor((pineHeapMb * 1024 * 1024) / 2 / PINE_BYTES_PER_BAR),
+  };
+}

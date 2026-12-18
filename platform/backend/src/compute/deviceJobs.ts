@@ -35,12 +35,18 @@ import {
   CANCELLED_RUNNING_MESSAGE, DEVICE_LEASE_MS, ENGINE_CHANGED_MESSAGE, HEARTBEAT_MS, MAX_DEVICE_ATTEMPTS, RELEASE_DEVICE_COLUMNS,
   refuseIfEngineChanged, sweepLostDeviceAttempts,
 } from "../engine/worker";
-import { envInt } from "../pine/runInWorker";
-import { limitsFor } from "../optimizer/searchLimits";
+import { BACKTEST_MAX_CONCURRENT, envInt } from "../pine/runInWorker";
+import { CANDLES_PER_BACKTEST, CANDLES_PER_BACKTEST_ENV, deviceCapacity, limitsFor, type DeviceCapacity } from "../optimizer/searchLimits";
+import { pineEngineFingerprint } from "../pine/pineIdentity";
+import { WARMUP_BARS } from "../pine/strategyRun";
+import { assemblePineOutput, preparePineCombination, type PineEnvelope } from "../pine/searchCombination";
+import { parseSample } from "./deviceSample";
+import { listComputers } from "./telemetry";
+import type { ProviderRegistry } from "../market/registry";
 import { isComputeDevice } from "../security/aiTokens";
 import { INTERVAL_MS, isInterval, type Interval } from "../types/market";
 import type { BacktestRow } from "../types/backtest";
-import { WireError, decodeWire, encodeNativeInput, encodeWire } from "./wire";
+import { WireError, decodeWire, encodeNativeInput, encodePineInput, encodeWire } from "./wire";
 
 /** A computer: its token's id, its account, its name, and the account session version the token is bound to. */
 export interface Device { id: string; userId: string; name: string; sessionVersion: number }
@@ -52,7 +58,11 @@ export const ENGINE_MISMATCH =
   "This computer runs a different version of the Trading Scene engine than the website, so it may not run research "
   + "for it (its results would not be comparable). Update Trading Scene on this computer, then start it again.";
 
-export type EngineIdentity = NativeSimulationInput["engine"];
+/**
+ * The engine a computer states: the native identity, and (OWNER17:CMP-10,
+ * a runner that can run Pine search settings) its Pine engine's identity.
+ */
+export type EngineIdentity = NativeSimulationInput["engine"] & { pine?: string };
 
 export function engineMatches(stated: unknown): boolean {
   const here = nativeEngineIdentity();
@@ -60,10 +70,33 @@ export function engineMatches(stated: unknown): boolean {
   return !!s && s.code === here.code && s.corrections === here.corrections && s.merge === here.merge;
 }
 
+/** OWNER17:CMP-10: the computer runs this server's Pine engine (so it may take Pine search settings). */
+export function pineEngineMatches(stated: unknown): boolean {
+  const s = stated as Partial<EngineIdentity> | null;
+  return engineMatches(stated) && typeof s?.pine === "string" && s.pine === pineEngineFingerprint();
+}
+
+/** What the claiming computer may take besides native runs, and what it can hold (CMP-10). */
+export interface ClaimAbility {
+  /** It stated this server's Pine engine. */
+  pine: boolean;
+  /** From its own report on this claim; null = not stated (only this server's bounds apply). */
+  capacity: DeviceCapacity | null;
+}
+
+/** The claiming computer's ability, from its claim body. */
+export function claimAbility(body: { engine?: unknown; report?: unknown }): ClaimAbility {
+  const sample = parseSample((body.report as { sample?: unknown } | null | undefined)?.sample);
+  return { pine: pineEngineMatches(body.engine), capacity: deviceCapacity(sample) };
+}
+
 export interface ClaimedJob {
   id: string;
   attemptId: string;
-  kind: "native";
+  /** CMP-10: "pine" — a Pine search setting (`runPineInWorker` on the computer); "native" — everything else. */
+  kind: "native" | "pine";
+  /** A Pine setting: the Pine engine the search recorded; the computer refuses it unless it runs that one. */
+  pineEngine?: string;
   symbol: string;
   timeframe: string;
   /** The input as wire text (`compute/wire.ts`), and its sha256 — the result must name it. */
@@ -89,8 +122,37 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
  * A run over a bound ends in words; it would never fit.
  */
 export const CLAIM_LIMITS = limitsFor();
-export const MAX_CLAIM_INPUT_BYTES = Math.ceil(CLAIM_LIMITS.candlesPerSetting * 7 * 8 * 4 / 3) + 8 * 1024 * 1024;
+/*
+ * OWNER17:CMP-10: one run (a backtest or a Stress window) is bounded by the
+ * single-run read limit this server uses for its own reads
+ * (`CANDLES_PER_BACKTEST`: this server still reads and packs the data), the
+ * same as on a server that runs research itself — no longer by a search
+ * setting's 300,000. A search setting keeps the account's search limits.
+ */
+const MAX_CLAIM_CANDLES = Math.max(CLAIM_LIMITS.candlesPerSetting, CANDLES_PER_BACKTEST);
+export const MAX_CLAIM_INPUT_BYTES = Math.ceil(MAX_CLAIM_CANDLES * 7 * 8 * 4 / 3) + 8 * 1024 * 1024;
 export const CLAIMS_PER_ACCOUNT = envInt("COMPUTE_CLAIMS_PER_ACCOUNT", 2, 1, 16);
+/*
+ * OWNER17:CMP-10 review F2: every account's claims together. This server
+ * reads each claim's history into its own heap (about 750 B a candle) before
+ * handing it over, and the heap also hosts LiveRunner. So the candles being
+ * prepared for all claims at once stay within what this server allows its
+ * own runs at once: the single-run bound times its queue lanes, the same
+ * arithmetic as a local install's lanes (`CANDLES_PER_BACKTEST`). A claim
+ * that would go over is handed back (not a lost attempt) and the computer
+ * is told to ask again (429). One claim alone is always allowed.
+ */
+export const PREPARING_CANDLES_CAP = CANDLES_PER_BACKTEST * BACKTEST_MAX_CONCURRENT;
+let preparing = 0;
+/** Reserve room for one claim's history; false when it would go over (and others are in flight). */
+export function reservePreparation(candles: number, cap = PREPARING_CANDLES_CAP): boolean {
+  if (preparing > 0 && preparing + candles > cap) return false;
+  preparing += candles;
+  return true;
+}
+export function releasePreparation(candles: number): void { preparing = Math.max(0, preparing - candles); }
+/** Candles being prepared for claims right now, all accounts (for tests and the log). */
+export const candlesPreparing = (): number => preparing;
 const claimsInFlight = new Map<string, number>();
 
 /** Claims being prepared for this account right now (for tests and the route). */
@@ -98,25 +160,50 @@ export const claimsPreparing = (userId: string): number => claimsInFlight.get(us
 
 const n = (v: number): string => v.toLocaleString("en-US");
 
-/** Why this claimed run is too large for a computer's claim, or null. Reads only its strategy's key. */
-async function claimCostProblem(job: BacktestRow): Promise<string | null> {
-  if (!isInterval(job.timeframe) || job.strategyId === null) return null;
+/**
+ * A claimed run's size and why it is too large for this server to hand over
+ * (null when it fits). Reads only its strategy's key. Size: candles over
+ * every feed for a native run, chart bars plus warm-up for a Pine setting.
+ */
+async function claimCost(job: BacktestRow): Promise<{ cost: number | null; problem: string | null }> {
+  if (!isInterval(job.timeframe)) return { cost: null, problem: null };
+  const startMs = Date.parse(job.startTime);
+  const endMs = Date.parse(job.endTime);
+  if (job.strategyId === null) {
+    // A Pine setting: its search's bounds were checked at the request (`forPine`); here only its size.
+    return { cost: Math.ceil((endMs - startMs) / INTERVAL_MS[job.timeframe]) + WARMUP_BARS, problem: null };
+  }
   const { rows: [strategy] } = await query<{ key: string }>("SELECT key FROM strategies WHERE id = $1", [job.strategyId]);
-  if (!strategy) return null; // prepareNativeRun says what is wrong, as before
-  return deviceRunCostProblem(strategy.key, job.params, job.symbol, job.timeframe, Date.parse(job.startTime), Date.parse(job.endTime));
+  if (!strategy) return { cost: null, problem: null }; // prepareNativeRun says what is wrong, as before
+  let loaded: number | null = null;
+  try {
+    loaded = (feedBarCosts(strategy.key, job.params, job.symbol, job.timeframe, startMs, endMs) ?? [])
+      .reduce((sum, f) => sum + f.bars, 0);
+  } catch { /* settings the strategy refuses: prepareNativeRun says so */ }
+  const problem = job.optimizationRunId
+    ? deviceRunCostProblem(strategy.key, job.params, job.symbol, job.timeframe, startMs, endMs, "setting")
+    : deviceRunCostProblem(strategy.key, job.params, job.symbol, job.timeframe, startMs, endMs);
+  return { cost: loaded !== null && Number.isFinite(loaded) ? loaded : null, problem };
 }
 
 /**
- * Why a run is too large for a computer's claim, or null — pure, so the
- * Backtest route refuses it at submission on a hosted-control-only server
- * (OWNER17:ACCT-A recheck N2) with the same sentence a claim would end it with.
+ * Why a run is too large for this server to hand to a computer, or null —
+ * pure, so the Backtest and Stress routes refuse it at submission on a
+ * hosted-control-only server (OWNER17:ACCT-A recheck N2) with the same
+ * sentence a claim would end it with.
+ *
+ * OWNER17:CMP-10: a single run (a backtest or a Stress window) has the
+ * single-run limit this server uses for its own reads, as on a server that
+ * runs research itself; a search setting keeps the account's search limits
+ * (chart bars and candles per setting).
  */
 export function deviceRunCostProblem(
   strategyKey: string, params: BacktestRow["params"], symbol: string, timeframe: Interval, startMs: number, endMs: number,
+  what: "run" | "setting" = "run",
 ): string | null {
   const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
-  if (bars > CLAIM_LIMITS.barsPerSetting) {
-    return `This period is ${n(bars)} ${timeframe} bars; a run on your computers may simulate at most `
+  if (what === "setting" && bars > CLAIM_LIMITS.barsPerSetting) {
+    return `This period is ${n(bars)} ${timeframe} bars; a search setting run on your computers may simulate at most `
       + `${n(CLAIM_LIMITS.barsPerSetting)}. Shorten the period or use a longer timeframe.`;
   }
   let loaded = 0;
@@ -124,13 +211,48 @@ export function deviceRunCostProblem(
     loaded = (feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs) ?? [])
       .reduce((sum, f) => sum + f.bars, 0);
   } catch { return null; } // settings the strategy refuses: prepareNativeRun says so
-  if (!Number.isFinite(loaded) || loaded > CLAIM_LIMITS.candlesPerSetting) {
+  const cap = what === "setting" ? CLAIM_LIMITS.candlesPerSetting : CANDLES_PER_BACKTEST;
+  if (!Number.isFinite(loaded) || loaded > cap) {
     return `This run would load ${Number.isFinite(loaded) ? n(loaded) : "too many"} candles across the timeframes `
-      + `its strategy reads, warm-up included; a run on your computers may load at most ${n(CLAIM_LIMITS.candlesPerSetting)}. `
+      + `its strategy reads, warm-up included; ${what === "setting" ? "a search setting" : "a run"} on your computers may load at most `
+      + `${n(cap)}${what === "run" ? ` (the limit ${CANDLES_PER_BACKTEST_ENV} set on this server, which reads the data)` : ""}. `
       + "Choose a shorter period or settings that use coarser timeframes.";
   }
   return null;
 }
+
+/**
+ * OWNER17:CMP-10: refused at submission when the account's computers have
+ * said what they can hold and none can hold this run — rather than queued to
+ * wait for a computer that does not exist. A computer that has not reported
+ * yet could be any size, so with none reported the run is queued and waits.
+ */
+export async function noComputerCanHold(
+  userId: string, strategyKey: string, params: BacktestRow["params"], symbol: string, timeframe: Interval,
+  startMs: number, endMs: number,
+): Promise<string | null> {
+  let loaded: number;
+  try {
+    loaded = (feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs) ?? []).reduce((sum, f) => sum + f.bars, 0);
+  } catch { return null; }
+  const caps = (await listComputers(userId)).filter((c) => c.authorized && c.sample)
+    .map((c) => ({ name: c.name, cap: deviceCapacity(c.sample)!.nativeCandles }));
+  if (caps.length === 0 || caps.some((c) => c.cap >= loaded)) return null;
+  const biggest = caps.reduce((a, b) => (b.cap > a.cap ? b : a));
+  return `This run would load ${n(loaded)} candles; the largest run any of your connected computers can hold is about `
+    + `${n(biggest.cap)} ("${biggest.name.slice(0, 60)}"). Choose a shorter period or coarser timeframes, or give a computer `
+    + "more memory for its runs (NATIVE_WORKER_HEAP_MB on that computer).";
+}
+
+/** The most a run of this kind may be on this computer (CMP-10), or Infinity when it did not say. */
+const capFor = (capacity: DeviceCapacity | null, pine: boolean): number =>
+  capacity ? (pine ? capacity.pineBars : capacity.nativeCandles) : Infinity;
+
+/** Why a run waits again after a computer too small for it claimed it (CMP-10). */
+export const tooLargeForNote = (deviceName: string, cost: number, cap: number, pine: boolean): string =>
+  `Your computer "${deviceName.slice(0, 60)}" can hold about ${n(cap)} ${pine ? "bars" : "candles"} in one run and this one `
+  + `needs ${n(cost)}, so it was handed back and waits for one of your computers with more memory for its runs `
+  + `(${pine ? "PINE_WORKER_HEAP_MB" : "NATIVE_WORKER_HEAP_MB"} on that computer).`;
 
 /** End a claimed attempt in words (it is not handed over and will not be retried). */
 async function endClaimed(jobId: string, attemptId: string, message: string): Promise<void> {
@@ -147,25 +269,40 @@ async function endClaimed(jobId: string, attemptId: string, message: string): Pr
  * is nothing to run (or what was claimed ended before it could be handed over,
  * e.g. a market that cannot be read: that row then says why, as before).
  */
-export async function claimForDevice(device: Device, log: Log): Promise<ClaimedJob | null | "busy"> {
+export async function claimForDevice(
+  device: Device, log: Log, ability: ClaimAbility = { pine: false, capacity: null }, registry?: ProviderRegistry,
+): Promise<ClaimedJob | null | "busy" | "server_busy"> {
   const held = claimsPreparing(device.userId);
   if (held >= CLAIMS_PER_ACCOUNT) return "busy";
   claimsInFlight.set(device.userId, held + 1);
   try {
-    return await claimOne(device, log);
+    // A run handed back as too large for this computer is not offered to it again; the next is tried.
+    for (let tries = 0; tries < 5; tries += 1) {
+      const got = await claimOne(device, log, ability, registry);
+      if (got !== "too_large") return got;
+    }
+    return null;
   } finally {
     const left = claimsPreparing(device.userId) - 1;
     if (left > 0) claimsInFlight.set(device.userId, left); else claimsInFlight.delete(device.userId);
   }
 }
 
-async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
+async function claimOne(device: Device, log: Log, ability: ClaimAbility, registry?: ProviderRegistry):
+  Promise<ClaimedJob | null | "too_large" | "server_busy"> {
   // A computer that went quiet loses its run back to the queue before anyone claims.
   await sweepLostDeviceAttempts();
+  const nativeCap = capFor(ability.capacity, false);
+  const pineCap = capFor(ability.capacity, true);
   const { rows } = await query<backtestRepo.DbBacktest & { compute_attempt_id: string }>(
     `WITH pick AS (
        SELECT q.id FROM backtests q LEFT JOIN optimization_runs r ON r.id = q.optimization_run_id
-        WHERE q.status = 'queued' AND q.strategy_id IS NOT NULL
+        WHERE q.status = 'queued'
+          -- CMP-10: a Pine search setting only to a computer that runs this server's Pine engine.
+          AND (q.strategy_id IS NOT NULL OR ($3::boolean AND q.pine_revision IS NOT NULL AND q.optimization_run_id IS NOT NULL))
+          -- CMP-10: a run already measured larger than this computer can hold is left for a bigger one.
+          AND (q.compute_cost IS NULL OR q.compute_cost <= CASE WHEN q.strategy_id IS NULL THEN $5::double precision
+                                                                 ELSE $4::double precision END)
           AND (CASE WHEN q.optimization_run_id IS NULL THEN q.owner_user_id ELSE r.owner_user_id END) = $1
         ORDER BY (q.optimization_run_id IS NOT NULL) ASC,
                  (SELECT max(s.started_at) FROM backtests s
@@ -179,7 +316,7 @@ async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
             compute_stage = 'preparing', compute_envelope = NULL, compute_input_sha256 = NULL
        FROM pick WHERE b.id = pick.id
      RETURNING b.*`,
-    [device.userId, device.id],
+    [device.userId, device.id, ability.pine, nativeCap, pineCap],
   );
   const claimed = rows[0];
   if (!claimed) return null;
@@ -190,12 +327,48 @@ async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
   const search = await refuseIfEngineChanged(job);
   if (search.refused) return null;
 
-  const tooLarge = await claimCostProblem(job);
-  if (tooLarge) {
-    await endClaimed(job.id, attemptId, tooLarge);
+  const pine = job.strategyId === null;
+  const sized = await claimCost(job);
+  if (sized.problem) {
+    await endClaimed(job.id, attemptId, sized.problem);
     log.info({ backtestId: job.id, deviceId: device.id }, "claim refused before its data was read: too large");
     return null;
   }
+  // CMP-10: larger than THIS computer says it can hold — handed back (not a lost attempt) for a bigger one.
+  const cap = capFor(ability.capacity, pine);
+  if (sized.cost !== null && sized.cost > cap) {
+    await query(
+      `UPDATE backtests SET ${RELEASE_DEVICE_COLUMNS}, compute_attempts = GREATEST(compute_attempts - 1, 0),
+              compute_cost = $3, compute_stage = $4
+        WHERE id = $1 AND compute_attempt_id = $2 AND status = 'running'`,
+      [job.id, attemptId, sized.cost, tooLargeForNote(device.name, sized.cost, cap, pine)]);
+    log.info({ backtestId: job.id, deviceId: device.id, cost: sized.cost, cap }, "claim handed back: larger than this computer holds");
+    return "too_large";
+  }
+  if (sized.cost !== null) await query("UPDATE backtests SET compute_cost = $2 WHERE id = $1", [job.id, sized.cost]);
+
+  // Review F2: this server reads every claim's history into its own heap; all claims at once stay within a bound.
+  const weight = sized.cost ?? CANDLES_PER_BACKTEST;
+  if (!reservePreparation(weight)) {
+    await query(
+      `UPDATE backtests SET ${RELEASE_DEVICE_COLUMNS}, compute_attempts = GREATEST(compute_attempts - 1, 0), compute_stage = NULL
+        WHERE id = $1 AND compute_attempt_id = $2 AND status = 'running'`, [job.id, attemptId]);
+    log.info({ backtestId: job.id, deviceId: device.id, weight, preparing: candlesPreparing() },
+      "claim handed back: this server is preparing as much history as it holds at once");
+    return "server_busy";
+  }
+  try {
+    return await handOver(device, log, job, attemptId, pine, search, registry);
+  } finally {
+    releasePreparation(weight);
+  }
+}
+
+/** Read and pack a claimed run's data here, then hand it over (the claim's second half). */
+async function handOver(
+  device: Device, log: Log, job: BacktestRow, attemptId: string, pine: boolean,
+  search: { warmupFloorMs?: Record<string, number> }, registry?: ProviderRegistry,
+): Promise<ClaimedJob | null> {
 
   // While the data is read here, the row beats for the computer; a cancel aborts the reads.
   const reads = new AbortController();
@@ -208,12 +381,22 @@ async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
   const timer = setInterval(() => {
     stillOurs().then((ok) => { if (!ok) reads.abort(); }).catch(() => { /* the next beat retries */ });
   }, HEARTBEAT_MS);
-  let input: NativeSimulationInput;
-  let envelope: NativeEnvelope;
+  let wire: string;
+  let envelope: NativeEnvelope | PineEnvelope;
   try {
-    ({ input, envelope } = await prepareNativeRun(job, (msg) => log.info({ backtestId: job.id }, msg), {
-      signal: reads.signal, ...(search.warmupFloorMs ? { warmupFloorMs: search.warmupFloorMs } : {}),
-    }));
+    const options = { signal: reads.signal, ...(registry ? { registry } : {}),
+      ...(search.warmupFloorMs ? { warmupFloorMs: search.warmupFloorMs } : {}) };
+    const say = (msg: string) => log.info({ backtestId: job.id }, msg);
+    if (pine) {
+      // CMP-10: the database, provider and declaration-pass half here; the strategy run on the computer.
+      const prepared = await preparePineCombination(job, say, options);
+      envelope = prepared.envelope;
+      wire = encodePineInput(prepared.request);
+    } else {
+      const prepared = await prepareNativeRun(job, say, options);
+      envelope = prepared.envelope;
+      wire = encodeNativeInput(prepared.input);
+    }
   } catch (err) {
     if (!reads.signal.aborted) {
       await query(
@@ -227,7 +410,6 @@ async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
   } finally {
     clearInterval(timer);
   }
-  const wire = encodeNativeInput(input);
   if (wire.length > MAX_CLAIM_INPUT_BYTES) {
     await endClaimed(job.id, attemptId, `This run's market data came to ${n(Math.ceil(wire.length / 1048576))} MB; `
       + `a run handed to your computers may carry at most ${n(Math.floor(MAX_CLAIM_INPUT_BYTES / 1048576))} MB. `
@@ -241,7 +423,8 @@ async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
       WHERE id = $1 AND compute_attempt_id = $2 AND status = 'running' RETURNING id`,
     [job.id, attemptId, encodeWire(envelope), inputSha256]);
   if (handed.length === 0) return null; // cancelled while its data was read
-  return { id: job.id, attemptId, kind: "native", symbol: job.symbol, timeframe: job.timeframe, input: wire, inputSha256 };
+  return { id: job.id, attemptId, kind: pine ? "pine" : "native", ...(pine ? { pineEngine: pineEngineFingerprint() } : {}),
+    symbol: job.symbol, timeframe: job.timeframe, input: wire, inputSha256 };
 }
 
 /** Why a computer must stop working on a job, or null when it may go on. */
@@ -249,8 +432,10 @@ export type StopReason = "cancelled" | "replaced" | "finished";
 
 interface AttemptRow {
   status: string; end_reason: string | null; owner: string | null; compute_device_id: string | null;
-  compute_attempt_id: string | null; compute_input_sha256: string | null; compute_envelope: NativeEnvelope | null;
+  compute_attempt_id: string | null; compute_input_sha256: string | null; compute_envelope: NativeEnvelope | PineEnvelope | null;
   optimization_run_id: string | null;
+  /** CMP-10: a Pine search setting (no native strategy). */
+  pine: boolean;
   /** The attempt's lease has not run out: it beat within `DEVICE_LEASE_MS` (review L1). */
   lease_current: boolean;
 }
@@ -284,7 +469,7 @@ export async function beatForDevice(device: Device, jobId: string, attemptId: st
 async function readAttempt(jobId: string, device: Device, sql: typeof query = query, lock = false): Promise<AttemptRow | null> {
   const { rows } = await sql<AttemptRow>(
     `SELECT b.status, b.end_reason, ${OWNER_SQL} AS owner, b.compute_device_id, b.compute_attempt_id::text,
-            b.compute_input_sha256, b.compute_envelope, b.optimization_run_id,
+            b.compute_input_sha256, b.compute_envelope, b.optimization_run_id, (b.strategy_id IS NULL) AS pine,
             COALESCE(b.heartbeat_at > clock_timestamp() - make_interval(secs => $2::double precision / 1000), false)
               AS lease_current
        FROM backtests b LEFT JOIN optimization_runs r ON r.id = b.optimization_run_id
@@ -321,7 +506,8 @@ export function stampComputedOnDevice(output: BacktestOutput, device: Device, en
   if (typeof provenance.nativeEngineFingerprint === "string") provenance.nativeEngineFingerprint = engine.code;
   provenance.computedOn = {
     where: "device", deviceId: device.id, deviceName: device.name,
-    engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge },
+    engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge,
+      ...(typeof engine.pine === "string" ? { pine: engine.pine } : {}) },
     engineCheck: "reported by the computer; accepted because it equals this server's engine — not re-run here",
   };
   return { ...output, engine: engine.corrections, provenance };
@@ -333,10 +519,8 @@ const MAX_POINTS = 2_000_000;
 const num = (v: unknown): boolean => typeof v === "number";
 const numOrNull = (v: unknown): boolean => v === null || typeof v === "number";
 
-/** What is wrong with a simulation result's shape, or null. The figures themselves are the computer's. */
-export function nativeResultProblem(r: unknown): string | null {
-  if (!r || typeof r !== "object" || Array.isArray(r)) return "not a result";
-  const s = r as Partial<Record<keyof NativeSimulationResult, unknown>>;
+/** The metrics, equity curve and trades every result carries, checked for shape (native and Pine alike). */
+function figuresProblem(s: Record<string, unknown>): string | null {
   const m = s.metrics as Record<string, unknown> | undefined;
   if (!m || typeof m !== "object" || !num(m.totalTrades) || !num(m.netProfitPct) || !num(m.netProfit)) return "no metrics";
   if (!Array.isArray(s.equityCurve) || s.equityCurve.length > MAX_POINTS
@@ -350,6 +534,15 @@ export function nativeResultProblem(r: unknown): string | null {
       && numOrNull(x.pnl) && numOrNull(x.pnlPct) && (x.exitReason === null || typeof x.exitReason === "string")
       && numOrNull(x.runUpPct) && numOrNull(x.drawdownPct) && numOrNull(x.cumProfit);
   })) return "malformed trades";
+  return null;
+}
+
+/** What is wrong with a simulation result's shape, or null. The figures themselves are the computer's. */
+export function nativeResultProblem(r: unknown): string | null {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return "not a result";
+  const s = r as Partial<Record<keyof NativeSimulationResult, unknown>>;
+  const common = figuresProblem(s);
+  if (common) return common;
   if (s.openTrade !== null && (typeof s.openTrade !== "object" || Array.isArray(s.openTrade))) return "a malformed open trade";
   if (!Array.isArray(s.rejectedLegs) || !Array.isArray(s.rejectedEntries)) return "malformed refusals";
   if (!s.segments || typeof s.segments !== "object") return "no windows";
@@ -357,6 +550,25 @@ export function nativeResultProblem(r: unknown): string | null {
   if (!truth || typeof truth !== "object" || !num(truth.barsProcessed)) return "no execution record";
   if (!num(s.spreadPaid)) return "no spread figure";
   if (!Array.isArray(s.logs) || s.logs.length > 10_000 || !s.logs.every((l) => typeof l === "string")) return "a malformed log";
+  return null;
+}
+
+/**
+ * OWNER17:CMP-10: what is wrong with a Pine search setting's figures, or null
+ * — the fields `assemblePineOutput` reads (`PINE_SETTING_FIELDS`).
+ */
+export function pineResultProblem(r: unknown): string | null {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return "not a result";
+  const s = r as Record<string, unknown>;
+  const common = figuresProblem(s);
+  if (common) return common;
+  if (!s.strategySettings || typeof s.strategySettings !== "object" || Array.isArray(s.strategySettings)) {
+    return "no strategy properties";
+  }
+  if (!s.segments || typeof s.segments !== "object") return "no windows";
+  if (s.barsProcessed !== undefined && !num(s.barsProcessed)) return "a malformed bar count";
+  if (s.covered !== undefined && s.covered !== null && typeof s.covered !== "object") return "a malformed covered range";
+  if (s.belowOneUnit !== undefined && (typeof s.belowOneUnit !== "object" || s.belowOneUnit === null)) return "a malformed sizing note";
   return null;
 }
 
@@ -375,12 +587,15 @@ export async function submitForDevice(
   device: Device, jobId: string, attemptId: string, inputSha256: string, report: DeviceReport, log: Log,
 ): Promise<ResultOutcome> {
   // Decode and check outside the transaction: a large result does not hold the row lock while it is parsed.
-  let sim: NativeSimulationResult | null = null;
+  // The kind of result is the row's (a Pine setting has no native strategy), read before the lock: it never changes.
+  const { rows: [kindRow] } = await query<{ pine: boolean }>("SELECT strategy_id IS NULL AS pine FROM backtests WHERE id = $1", [jobId]);
+  const pine = kindRow?.pine === true;
+  let sim: unknown = null;
   let invalid: string | null = null;
   if (report.kind === "ok") {
     try {
-      sim = decodeWire(report.result) as NativeSimulationResult;
-      invalid = nativeResultProblem(sim);
+      sim = decodeWire(report.result);
+      invalid = pine ? pineResultProblem(sim) : nativeResultProblem(sim);
     } catch (e) {
       invalid = e instanceof WireError ? `its encoding: ${e.message}` : "its encoding";
     }
@@ -417,7 +632,8 @@ export async function submitForDevice(
         message: "This result names an input other than the one this server sent for the attempt." };
     }
     // Review L2: the engine the computer says it ran must be this server's.
-    const otherEngine = report.kind === "ok" && !engineMatches(report.engine);
+    // CMP-10: a Pine setting also needs this server's Pine engine.
+    const otherEngine = report.kind === "ok" && !(row.pine ? pineEngineMatches(report.engine) : engineMatches(report.engine));
     if (report.kind === "error" || invalid || otherEngine) {
       const engineEnded = otherEngine || (report.kind === "error" && report.engineChanged);
       const message = engineEnded
@@ -436,8 +652,11 @@ export async function submitForDevice(
       return invalid ? { outcome: "refused", reason: "invalid", message } : { outcome: "accepted" };
     }
     // Kept as wire JSON in jsonb (key order aside, exactly what was prepared: -0, NaN, undefined included).
-    const envelope = decodeWire(JSON.stringify(row.compute_envelope)) as NativeEnvelope;
-    const output = stampComputedOnDevice(assembleNativeOutput(envelope, sim!), device, report.engine as EngineIdentity);
+    const stored = decodeWire(JSON.stringify(row.compute_envelope)) as NativeEnvelope | PineEnvelope;
+    const assembled = row.pine
+      ? assemblePineOutput(stored as PineEnvelope, sim as Record<string, unknown>)
+      : assembleNativeOutput(stored as NativeEnvelope, sim as NativeSimulationResult);
+    const output = stampComputedOnDevice(assembled, device, report.engine as EngineIdentity);
     await backtestRepo.finishBacktest(jobId, output, sql);
     await sql("UPDATE backtests SET compute_envelope = NULL, compute_stage = 'done', end_reason = NULL, error = NULL WHERE id = $1",
       [jobId]);

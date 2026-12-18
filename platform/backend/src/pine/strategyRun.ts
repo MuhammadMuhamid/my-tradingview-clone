@@ -14,12 +14,8 @@
  * not send stays a platform default in the broker options, which the script's
  * declaration wins over (TradingView's Properties tab starts from the script).
  */
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
 import type { BrokerOptions } from "../engine/broker";
 import { toBars, type Bars } from "../engine/mtf";
-import { nativeEngineFingerprint } from "../engine/backtester";
 import {
   BacktestMarketError, entryUnitOf, feeBasis, readHalfSpreads, readSpotFeed, usEquityTick,
   type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
@@ -215,25 +211,12 @@ export async function loadPineStrategyMarket(registry: ProviderRegistry, market:
 export const DEFAULT_PINE_INITIAL_CAPITAL = 1000;
 export const DEFAULT_PINE_SLIPPAGE_TICKS = 2;
 
-let pineFingerprint: string | undefined;
-
 /**
- * Identify the Pine engine a search combination runs on: every file of the
- * interpreter, its order emulator and this module, plus the native engine
- * (broker, metrics, segment scoring, market reads). A search refuses to rank
- * combinations computed on two of them (`refuseIfEngineChanged`).
+ * The Pine engine a search combination runs on (OWNER17:CMP-10: moved to
+ * `pineIdentity.ts`, source-based, so a computer running from source and a
+ * built server agree). Re-exported for existing callers.
  */
-export function pineEngineFingerprint(): string {
-  if (pineFingerprint) return pineFingerprint;
-  const hash = createHash("sha256").update(nativeEngineFingerprint()).update("\0");
-  const extension = extname(__filename);
-  for (const name of readdirSync(__dirname).sort((a, b) => a.localeCompare(b, "en"))) {
-    if (extname(name) !== extension || name.endsWith(".d.ts")) continue;
-    hash.update(name).update("\0").update(readFileSync(join(__dirname, name))).update("\0");
-  }
-  pineFingerprint = `pine:${hash.digest("hex")}`;
-  return pineFingerprint;
-}
+export { pineEngineFingerprint } from "./pineIdentity";
 
 /**
  * PINEOPT-01: the commission a strategy run was charged, and whose it is —

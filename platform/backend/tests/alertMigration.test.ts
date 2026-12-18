@@ -124,7 +124,8 @@ test("migration filenames stay ordered and unique — they are applied by sort o
   // unused unless SAFE-01 needs it. MCP's revision migration follows at 066.
   // 067 (RESBT-01) and 068 (SHARIAH-02) are reserved for concurrent lanes; MCP-03 is 069.
   // OWNER17 account cleanup: 081-082 are Lane B's (ACCT-B), on its own branch; ACCT-A is 083.
-  const reservedConcurrent = new Set(["018", "062", "063", "065", "067", "068", "081", "082"]);
+  // OWNER17 addendum: 086 is ACCT-E's (account lifecycle), on its own branch; CMP-10 is 087.
+  const reservedConcurrent = new Set(["018", "062", "063", "065", "067", "068", "081", "082", "086"]);
   const lastNumber = Number(numbers[numbers.length - 1]);
   const throughLast = Array.from(
     { length: lastNumber }, (_, i) => String(i + 1).padStart(3, "0")

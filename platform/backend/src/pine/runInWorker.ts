@@ -150,6 +150,8 @@ export type PineRunOutcome =
 /** A fixed number of worker slots and a bounded queue of callers waiting for one. */
 class WorkerPool {
   private running = 0;
+  /** OWNER17:CMP-10 test seam: slots ever taken (a hosted server's research pools must stay at 0). */
+  private acquired = 0;
   private readonly waiting: (() => void)[] = [];
 
   constructor(readonly max: number, private readonly maxQueued: number, private readonly busyMessage: string) {}
@@ -169,6 +171,7 @@ class WorkerPool {
     if (signal?.aborted) return false;
     if (this.running < this.max) {
       this.running += 1;
+      this.acquired += 1;
       return true;
     }
     if (this.waiting.length >= this.maxQueued) throw new PineBusyError(this.busyMessage);
@@ -185,7 +188,7 @@ class WorkerPool {
       this.waiting.push(admit);
       signal?.addEventListener("abort", leave, { once: true });
     });
-    if (admitted) this.running += 1;
+    if (admitted) { this.running += 1; this.acquired += 1; }
     return admitted;
   }
 
@@ -194,8 +197,8 @@ class WorkerPool {
     this.waiting.shift()?.();
   }
 
-  state(): { running: number; queued: number; max: number } {
-    return { running: this.running, queued: this.waiting.length, max: this.max };
+  state(): { running: number; queued: number; max: number; acquired: number } {
+    return { running: this.running, queued: this.waiting.length, max: this.max, acquired: this.acquired };
   }
 }
 
@@ -203,6 +206,17 @@ const runPool = new WorkerPool(MAX_CONCURRENT, MAX_QUEUED,
   "too many Pine runs are already queued; try again in a moment");
 const compilePool = new WorkerPool(MAX_CONCURRENT_COMPILES, MAX_QUEUED_COMPILES,
   "too many script checks are waiting; try again in a moment");
+/**
+ * OWNER17:CMP-10 review F3: script checks that research makes (a Pine search
+ * setting's declaration pass, prepared here for this server's queue or for a
+ * computer's claim) take at most ONE of the compile pool's slots at a time,
+ * so the editor's diagnostics and a Save always have the others. A research
+ * check waits here (its caller retries while it is busy) before it queues
+ * for the compile pool.
+ */
+const researchCompileGate = new WorkerPool(1, MAX_QUEUED_COMPILES,
+  "too many research script checks are waiting; try again in a moment");
+
 /**
  * OWNER17:CMP-02: the backtest queue's own workers, apart from the run pool,
  * as the compile pool is: a chart's or the editor's Pine run never waits
@@ -318,6 +332,38 @@ export async function runPineInWorker(
     ? { kind: "crash", message: "the Pine execution worker failed" } : outcome;
 }
 
+/**
+ * PINEOPT-01 / OWNER17:CMP-10: why a search setting's Pine run did not give a
+ * result, in the words the setting ends with — null for a result (or an
+ * abort, which the caller handles). The same words on this server and on one
+ * of the account's computers.
+ */
+export function pineOutcomeFailure(outcome: PineRunOutcome): string | null {
+  switch (outcome.kind) {
+    case "ok": case "aborted": return null;
+    case "timeout":
+      return `The script did not finish within ${Math.round(outcome.budgetMs / 1000)}s on this setting and was stopped.`;
+    case "script-error": {
+      const e = outcome.errors[0];
+      return e ? `The script stopped at line ${e.line}: ${e.message}` : "The script stopped with an error.";
+    }
+    case "crash": return outcome.message;
+  }
+}
+
+/**
+ * OWNER17:CMP-10: the fields of a Pine run that a search setting's result is
+ * built from (`pine/searchCombination.assemblePineOutput`); a computer sends
+ * back only these, not the chart's plots and drawings.
+ */
+export const PINE_SETTING_FIELDS = ["metrics", "trades", "equityCurve", "strategySettings", "segments", "covered",
+  "barsProcessed", "belowOneUnit"] as const;
+export function pineSettingFields(run: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of PINE_SETTING_FIELDS) if (Object.prototype.hasOwnProperty.call(run, key)) out[key] = run[key];
+  return out;
+}
+
 export interface PineCompileResult { meta: PineMeta; errors: PineError[] }
 
 const EMPTY_META: PineMeta = {
@@ -337,9 +383,17 @@ export async function compilePineInWorker(
   source: string,
   params?: Record<string, number | string | boolean>,
   signal?: AbortSignal,
+  /** CMP-10 review F3: "research" — a search setting's check; at most one compile slot at a time. */
+  lane: "editor" | "research" = "editor",
 ): Promise<PineCompileResult | null> {
   const payload: PineCompileWorkerRequest = { mode: "compile", source, ...(params ? { params } : {}) };
-  const outcome = await inWorker(payload, COMPILE_BUDGET_MS, signal, compilePool);
+  if (lane === "research" && !(await researchCompileGate.acquire(signal))) return null;
+  let outcome: WorkerOutcome;
+  try {
+    outcome = await inWorker(payload, COMPILE_BUDGET_MS, signal, compilePool);
+  } finally {
+    if (lane === "research") researchCompileGate.release();
+  }
   if (outcome.kind === "compiled") return { meta: outcome.meta, errors: outcome.errors };
   if (outcome.kind === "aborted") return null;
   const message = outcome.kind === "timeout"
@@ -482,16 +536,21 @@ export async function runNativeInWorker(
 }
 
 /** Test seam: the backtest queue's pool occupancy. */
-export function backtestPoolState(): { running: number; queued: number; max: number } {
+export function backtestPoolState(): { running: number; queued: number; max: number; acquired: number } {
   return backtestPool.state();
 }
 
 /** Test seam: current run-pool occupancy. */
-export function poolState(): { running: number; queued: number; max: number } {
+export function poolState(): { running: number; queued: number; max: number; acquired: number } {
   return runPool.state();
 }
 
+/** Test seam: research script checks holding (or waiting for) their one compile slot (CMP-10 review F3). */
+export function researchCompileState(): { running: number; queued: number; max: number; acquired: number } {
+  return researchCompileGate.state();
+}
+
 /** Test seam: current compile-pool occupancy. */
-export function compilePoolState(): { running: number; queued: number; max: number } {
+export function compilePoolState(): { running: number; queued: number; max: number; acquired: number } {
   return compilePool.state();
 }

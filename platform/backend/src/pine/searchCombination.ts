@@ -27,7 +27,9 @@ import { BacktestMarketError, classifyBacktestMarket, entryUnitOf, EQUITY_BACKTE
 import { providerRegistry } from "../market/providers";
 import { datasetFingerprint, feedFingerprint } from "../optimizer/nativeInputs";
 import type { BacktestMetrics, BacktestRow, EquityPoint, TradeRecord } from "../types/backtest";
-import { PineBusyError, compilePineInWorker, envInt, runPineInWorker } from "./runInWorker";
+import {
+  PineBusyError, compilePineInWorker, envInt, pineOutcomeFailure, runPineInWorker,
+} from "./runInWorker";
 import type { StrategySettings } from "./strategy";
 import { loadPineStrategyMarket, pineEngineFingerprint, pineFeeBasis, type PineStrategySettings } from "./strategyRun";
 
@@ -88,11 +90,43 @@ export async function whenPineWorkerFree<T>(fn: () => Promise<T>, log: Log,
   }
 }
 
-export async function executePineCombination(
+/**
+ * OWNER17:CMP-10 — what a setting's result carries besides the Pine run's own
+ * figures: the market, the script and the data it read. Plain JSON, so it can
+ * wait on the row (`compute_envelope`) while one of the account's computers
+ * runs the setting.
+ */
+export interface PineEnvelope {
+  kind: "pine";
+  symbol: string; timeframe: string; startMs: number; endMs: number;
+  commissionPct: number; commissionStated: boolean;
+  scriptId: string | null; revision: string | null; name: string | null; sourceSha256: string;
+  pineEngineFingerprint: string;
+  meta: Pick<import("./interpreter").PineMeta, "strategy">;
+  market: {
+    kind: string; canonicalId: string; assetClass: string; quoteAsset: string; sizing: unknown;
+    providerId: string; venueId: string; venueLabel: string; providerLabel: string; providerSymbol: string;
+    sessionMode: string; entryUnit: ReturnType<typeof entryUnitOf>;
+  };
+  chartSource: unknown;
+  tickSize: number | undefined;
+  spreadSummary: unknown;
+  dataset: ReturnType<typeof datasetFingerprint>;
+}
+
+/** The Pine run request for one setting, as `runPineInWorker` takes it. */
+export type PineSettingRequest = Parameters<typeof runPineInWorker>[0];
+
+/**
+ * OWNER17:CMP-10 — the database and provider half of a Pine search setting
+ * (the CMP-02 seam, as `prepareNativeRun` is for a native run): the search's
+ * frozen source, the market, the script's declaration pass with this
+ * setting's inputs (the 2-second check the editor runs on save, on the
+ * compile pool) and the bars. The strategy run itself is not done here.
+ */
+export async function preparePineCombination(
   row: BacktestRow, log: Log = () => {}, options: ExecuteOptions = {},
-): Promise<BacktestOutput> {
-  // OWNER17:CMP-06: research; never on a hosted-control-only server.
-  assertHeavyWorkAllowed("a Pine search setting");
+): Promise<{ request: PineSettingRequest; envelope: PineEnvelope }> {
   assertCorrectedEngine(ACTIVE_CORRECTIONS);
   if (!row.optimizationRunId || row.pineRevision == null) throw new Error("This row is not a Pine search combination.");
   const { rows } = await query<Parent>(
@@ -114,7 +148,8 @@ export async function executePineCombination(
   const market = await resolveSpotMarket(registry, row.symbol);
 
   // The declaration pass with THIS combination's inputs: `request.security` timeframes can depend on one.
-  const compiled = await whenPineWorkerFree(() => compilePineInWorker(source, params, signal), log, { signal });
+  // CMP-10 review F3: on the research lane (one compile slot), so the editor's checks are never starved.
+  const compiled = await whenPineWorkerFree(() => compilePineInWorker(source, params, signal, "research"), log, { signal });
   if (!compiled) throw new Error("cancelled");
   const first = compiled.errors[0];
   if (first) throw new Error(`The script stopped at line ${first.line}: ${first.message}`);
@@ -128,8 +163,8 @@ export async function executePineCombination(
   });
   if (loaded.chartSource.warmupShortened) log(loaded.chartSource.warmupShortened.reason);
   for (const feed of new Set(Object.values(loaded.symbolFeeds))) if (feed.warmupNote) log(feed.warmupNote);
-  log(`running the Pine strategy on ${row.symbol} ${row.timeframe}`);
-  const outcome = await whenPineWorkerFree(() => runPineInWorker({
+  const chartKey = `${row.symbol} ${row.timeframe}`;
+  const request: PineSettingRequest = {
     source, bars: loaded.bars, startIdx: loaded.startIdx, endIdx: loaded.bars.length - 1, params,
     broker: loaded.broker, htf: loaded.htf, symbolFeeds: loaded.symbolFeeds, tickSize: loaded.tickSize, timezone: loaded.timezone,
     strategyOverrides: loaded.strategyOverrides, timeBudgetMs: PINE_SEARCH_TIME_BUDGET_MS,
@@ -137,18 +172,37 @@ export async function executePineCombination(
       holdoutFraction: row.holdoutFraction ?? DEFAULT_HOLDOUT_FRACTION,
       minHoldoutBars: market.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
     },
-  // OWNER17:CMP-02: on the backtest queue's own workers, never ahead of a chart's or the editor's run.
-  }, signal, "queue"), log, { signal });
-  if (outcome.kind === "aborted") throw new Error("cancelled");
-  if (outcome.kind === "timeout") {
-    throw new Error(`The script did not finish within ${Math.round(outcome.budgetMs / 1000)}s on this setting and was stopped.`);
-  }
-  if (outcome.kind === "script-error") {
-    const e = outcome.errors[0];
-    throw new Error(e ? `The script stopped at line ${e.line}: ${e.message}` : "The script stopped with an error.");
-  }
-  if (outcome.kind === "crash") throw new Error(outcome.message);
-  const run = outcome.run as {
+  };
+  const envelope: PineEnvelope = {
+    kind: "pine", symbol: row.symbol, timeframe: row.timeframe, startMs, endMs,
+    commissionPct: row.commissionPct, commissionStated: settings.commissionPct !== undefined,
+    scriptId: parent.pine_script_id, revision: parent.pine_revision, name: parent.pine_name,
+    sourceSha256: createHash("sha256").update(source).digest("hex"),
+    pineEngineFingerprint: pineEngineFingerprint(),
+    meta: { strategy: compiled.meta.strategy },
+    market: {
+      kind: market.kind, canonicalId: market.canonicalId, assetClass: market.instrument.identity.assetClass,
+      quoteAsset: market.quoteAsset, sizing: market.sizing, providerId: market.providerId, venueId: market.venueId,
+      venueLabel: market.venueLabel, providerLabel: market.providerLabel, providerSymbol: market.providerSymbol,
+      sessionMode: market.session.mode, entryUnit: entryUnitOf(market),
+    },
+    chartSource: loaded.chartSource,
+    tickSize: loaded.tickSize,
+    spreadSummary: loaded.spread ? loaded.spread.summary : null,
+    dataset: datasetFingerprint(
+      { [chartKey]: feedFingerprint(loaded.candles) },
+      { [chartKey]: feedFingerprint(loaded.candles.filter((c) => c.openTime >= startMs)) },
+    ),
+  };
+  return { request, envelope };
+}
+
+/**
+ * The setting's stored result from its envelope and the Pine run's figures —
+ * the same for a run on this server and on one of the account's computers.
+ */
+export function assemblePineOutput(envelope: PineEnvelope, runFigures: Record<string, unknown>, log: Log = () => {}): BacktestOutput {
+  const run = runFigures as {
     metrics?: BacktestMetrics; trades?: TradeRecord[]; equityCurve?: EquityPoint[];
     strategySettings?: StrategySettings; segments?: BacktestOutput["segments"];
     covered?: { startMs: number; endMs: number } | null; barsProcessed?: number;
@@ -157,8 +211,8 @@ export async function executePineCombination(
   if (!run.metrics || !run.strategySettings || !run.segments) throw new Error("The Pine run returned no strategy result.");
   const applied = run.strategySettings;
   log(`done: ${run.metrics.totalTrades} trades, net ${run.metrics.netProfitPct.toFixed(2)}%`);
+  const { market, startMs, endMs } = envelope;
 
-  const chartKey = `${row.symbol} ${row.timeframe}`;
   const executionTruth: ExecutionTruth = {
     requested: { startMs, endMs },
     covered: run.covered ?? null,
@@ -173,7 +227,7 @@ export async function executePineCombination(
   const below = run.belowOneUnit;
   if (below) {
     executionTruth.belowOneUnit = {
-      count: below.count, unit: entryUnitOf(market), price: below.price, unitCost: below.unitCost,
+      count: below.count, unit: market.entryUnit, price: below.price, unitCost: below.unitCost,
       orderCash: below.price * below.qty, equity: below.cashFree, firstMs: below.time,
     };
     if (run.metrics.totalTrades === 0) executionTruth.noEntryReason = belowOneUnitReason(executionTruth.belowOneUnit);
@@ -188,15 +242,15 @@ export async function executePineCombination(
       schemaVersion: "backtest-provenance.v1",
       engineVersion: "pine",
       engineFingerprint: correctionsFingerprint(ACTIVE_CORRECTIONS),
-      pineEngineFingerprint: pineEngineFingerprint(),
+      pineEngineFingerprint: envelope.pineEngineFingerprint,
       pine: {
-        scriptId: parent.pine_script_id, revision: parent.pine_revision, name: parent.pine_name,
-        sourceSha256: createHash("sha256").update(source).digest("hex"),
+        scriptId: envelope.scriptId, revision: envelope.revision, name: envelope.name,
+        sourceSha256: envelope.sourceSha256,
         /** The properties the run used: the user's, else the script's strategy(), else the platform's. */
         strategySettings: applied,
       },
       canonicalInstrument: market.canonicalId,
-      assetClass: market.instrument.identity.assetClass,
+      assetClass: market.assetClass,
       accountCurrency: market.quoteAsset,
       sizing: market.sizing,
       providerId: market.providerId,
@@ -205,30 +259,43 @@ export async function executePineCombination(
         venueId: market.venueId, venueLabel: market.venueLabel, providerId: market.providerId,
         providerLabel: market.providerLabel, providerSymbol: market.providerSymbol,
         feed: `${market.providerLabel} public candles, through the platform candle cache`,
-        feeds: [loaded.chartSource],
+        feeds: [envelope.chartSource],
       },
       priceBasis: market.kind === "fx"
         ? { execution: "mid ± half the bid/ask spread", valuation: "mid" }
         : { execution: "last", valuation: "last" },
-      sessionMode: market.session.mode,
+      sessionMode: market.sessionMode,
       adjustmentMode: market.kind === "equity" ? EQUITY_BACKTEST_ADJUSTMENT : "not_applicable",
       costs: {
-        fee: pineFeeBasis(market.venueId, row.commissionPct, settings.commissionPct !== undefined, compiled.meta, applied),
-        slippageTicks: applied.slippageTicks, tickSize: loaded.tickSize,
-        ...(loaded.spread ? { spread: loaded.spread.summary } : {}),
+        fee: pineFeeBasis(market.venueId, envelope.commissionPct, envelope.commissionStated, envelope.meta, applied),
+        slippageTicks: applied.slippageTicks, tickSize: envelope.tickSize,
+        ...(envelope.spreadSummary ? { spread: envelope.spreadSummary } : {}),
       },
       margin: { model: "cash", leverage: 1, position: "long_only" },
       dataCompleteness: market.kind === "crypto"
         ? "internal_gaps_rejected; short_folded_buckets_rejected; forming_bars_excluded"
         : "bars_missing_while_market_open_rejected; closed_sessions_not_gaps; forming_bars_excluded",
-      dataset: datasetFingerprint(
-        { [chartKey]: feedFingerprint(loaded.candles) },
-        { [chartKey]: feedFingerprint(loaded.candles.filter((c) => c.openTime >= startMs)) },
-      ),
-    },
+      dataset: envelope.dataset,
+    } as BacktestOutput["provenance"],
     rejectedLegs: [],
     rejectedEntries: [],
     segments: run.segments,
     executionTruth,
   };
+}
+
+export async function executePineCombination(
+  row: BacktestRow, log: Log = () => {}, options: ExecuteOptions = {},
+): Promise<BacktestOutput> {
+  // OWNER17:CMP-06: research; never on a hosted-control-only server.
+  assertHeavyWorkAllowed("a Pine search setting");
+  const { request, envelope } = await preparePineCombination(row, log, options);
+  const signal = options.signal;
+  log(`running the Pine strategy on ${row.symbol} ${row.timeframe}`);
+  // OWNER17:CMP-02: on the backtest queue's own workers, never ahead of a chart's or the editor's run.
+  const outcome = await whenPineWorkerFree(() => runPineInWorker(request, signal, "queue"), log, { signal });
+  if (outcome.kind === "aborted") throw new Error("cancelled");
+  const failure = pineOutcomeFailure(outcome);
+  if (failure !== null || outcome.kind !== "ok") throw new Error(failure ?? "The script stopped with an error.");
+  return assemblePineOutput(envelope, outcome.run, log);
 }

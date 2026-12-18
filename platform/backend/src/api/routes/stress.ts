@@ -57,7 +57,8 @@ import {
 } from "../../engine/marketSource";
 import { checkBacktestMarket } from "../backtestMarket";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState, type JobState } from "../../engine/worker";
-import { STRESS_NOT_ON_DEVICES, isHostedControlOnly } from "../../compute/executionMode";
+import { isHostedControlOnly } from "../../compute/executionMode";
+import { deviceRunCostProblem, noComputerCanHold } from "../../compute/deviceJobs";
 
 const METHODS: readonly StressMethod[] = [
   "worst_return", "deepest_drawdown", "highest_volatility", "manual",
@@ -274,8 +275,12 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
    * scientific content of the feature.
    */
   app.post("/api/stress/runs", async (req, reply) => {
-    // OWNER17:CMP-06: a computer does not run Stress windows yet; refused, not queued for ever.
-    if (isHostedControlOnly()) return reply.code(409).send({ code: "hosted_control_only", error: STRESS_NOT_ON_DEVICES });
+    /*
+     * OWNER17:CMP-10: on a hosted-control-only server the windows are queued
+     * like the account's backtests and run on its own computers (a window is
+     * its analysis's owner's: ACCT-A). Only the benchmark's window search —
+     * bounded, no strategy — runs here, as the window preview does.
+     */
     const body = (req.body ?? {}) as DiscoveryBody & Record<string, unknown>;
 
     const prepared = await prepareDiscovery(registry, body);
@@ -374,7 +379,12 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
 
     // ACCT-A: each window is one backtest, with a backtest's cost bounds, for every account.
     for (const window of discovered) {
-      const cost = runCostProblem(settings.strategyKey, params, symbol, timeframe, window.startMs, window.endMs);
+      const cost = runCostProblem(settings.strategyKey, params, symbol, timeframe, window.startMs, window.endMs)
+        // CMP-10: what a computer's claim would refuse, refused now (as a backtest is, recheck N2).
+        ?? (isHostedControlOnly()
+          ? deviceRunCostProblem(settings.strategyKey, params, symbol, timeframe, window.startMs, window.endMs)
+            ?? await noComputerCanHold(owner, settings.strategyKey, params, symbol, timeframe, window.startMs, window.endMs)
+          : null);
       if (cost) return reply.code(400).send({ error: `A stress window: ${cost}` });
     }
 

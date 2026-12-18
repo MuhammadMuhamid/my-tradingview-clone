@@ -225,10 +225,6 @@ export interface JobState {
 export function computeWaitingSentence(r: { status: string; strategy_id: number | null; owner_known: boolean;
   compute_stage: string | null }): string | null {
   if (r.status !== "queued" || !isHostedControlOnly()) return null;
-  if (r.strategy_id === null) {
-    return "Waiting: Pine search settings cannot run on your computers yet, and this server does not run research. "
-      + "Cancel the search, or run it on a Trading Scene installed on your own computer.";
-  }
   if (!r.owner_known) {
     return "Waiting: this run has no owning account, so none of "
       + "your computers may take it, and this server does not run research.";

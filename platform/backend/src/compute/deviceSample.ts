@@ -19,6 +19,13 @@ export interface DeviceSample {
   /** Runs this computer may hold at once, and how many it holds now. */
   lanes: number;
   busyLanes: number;
+  /**
+   * OWNER17:CMP-10: the heap one native / one Pine run may use on this
+   * computer (its own `NATIVE_WORKER_HEAP_MB` / `PINE_WORKER_HEAP_MB`, as its
+   * runner clamped them). Optional: an older runner does not say.
+   */
+  nativeHeapMb?: number;
+  pineHeapMb?: number;
 }
 
 type CpuTimes = { idle: number; total: number };
@@ -57,7 +64,7 @@ const num = (v: unknown, lo: number, hi: number, round = 10): number | null =>
 /**
  * What a computer sent, checked: every figure a finite number in range, or the
  * sample is dropped (null). Unknown keys are ignored, so the stored JSON is
- * bounded to these seven numbers.
+ * bounded to these seven numbers, plus the two optional heaps (CMP-10).
  */
 export function parseSample(raw: unknown): DeviceSample | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -74,6 +81,11 @@ export function parseSample(raw: unknown): DeviceSample | null {
   if (Object.values(s).some((v) => v === null)) return null;
   const ok = s as DeviceSample;
   if (ok.memFreeMb > ok.memTotalMb || ok.busyLanes > ok.lanes) return null;
+  // CMP-10: the heaps, when stated, each a whole number of MB in range (else left out).
+  for (const key of ["nativeHeapMb", "pineHeapMb"] as const) {
+    const heap = num(r[key], 64, 1 << 20, 1);
+    if (heap !== null) ok[key] = heap;
+  }
   return ok;
 }
 
