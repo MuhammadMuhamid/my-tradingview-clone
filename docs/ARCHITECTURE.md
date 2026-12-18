@@ -365,7 +365,7 @@ Bot (`bot:backend/src/routes/manualControl.ts`). The rules are:
 
 On the Bot, `BotControlCommand` claims each request id once and never runs a
 command twice. Close and Partial call the same `bot:backend/src/services/tradeExit.ts`
-functions as the Bot dashboard. Money paths are reused, not re-implemented. The
+functions the retired Classic Bot dashboard used. Money paths are reused, not re-implemented. The
 control prefix is control plane on the Bot, so it works with manual trading
 disabled. Workflow and rules: [OPERATIONS §1](OPERATIONS.md).
 
