@@ -70,3 +70,24 @@ test("an ordinary account opening a built-in gets 'Save a copy' (a new script of
   assert.ok(screen.getByText(/Saved your own copy of “Shared RSI”; the built-in is unchanged/));
   assert.ok(screen.getByRole("button", { name: "Save" }), "the copy is the account's own: plain Save from here");
 });
+
+test("review L5: 'Save a copy' never replaces the account's own script of the same name — it takes the first free copy name", async () => {
+  const OWN = "44444444-4444-4444-8444-444444444444";
+  const own = (id: string, name: string) => ({ ...script(id, true), name });
+  // The account already has its own "Shared RSI" and "Shared RSI (copy)" (names compare case-insensitively).
+  server.routes.set("GET /api/pine", () => [script(BUILTIN, false), own(OWN, "shared rsi"),
+    own("55555555-5555-4555-8555-555555555555", "Shared RSI (copy)")]);
+  await mountChart();
+  await openPineEditor();
+  const picker = screen.getByRole("combobox", { name: "Saved Pine script" }) as HTMLSelectElement;
+  fireEvent.change(picker, { target: { value: BUILTIN } });
+  await settle(4);
+  fireEvent.click(screen.getByRole("button", { name: "Save a copy" }));
+  await settle(6);
+
+  const writes = server.calls.filter((c) => c.path.startsWith("/api/pine") && c.method !== "GET" && !c.path.startsWith("/api/pine/run")
+    && !c.path.startsWith("/api/pine/compile"));
+  assert.deepEqual(writes.map((c) => `${c.method} ${c.path}`), ["POST /api/pine"], "a new script; the own ones are not PATCHed");
+  assert.equal((writes[0]!.body as { name: string }).name, "Shared RSI (copy 2)", "a name none of the account's own scripts uses");
+  assert.ok(screen.getByText(/Saved your own copy of “Shared RSI \(copy 2\)”; the built-in is unchanged/));
+});

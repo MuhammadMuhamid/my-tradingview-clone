@@ -113,6 +113,9 @@ test("the page opens on Research with the numbered steps; Approve is offered to 
     .map((li) => li.textContent?.replace(/^\d/, "").trim());
   assert.deepEqual(steps, ["Choose market and assets", "Set up and export research files", "Import and check results",
     "Review: approve or reject", "Decision history"]);
+  // ACCT-B review L1: the empty batch list is plain words, not a quoted string.
+  assert.ok(screen.getByText("No batch yet."));
+  assertAbsent(screen.queryByText(/"No batch yet\."/), "no literal quote marks");
   // Status and screened assets stay one tab away.
   assert.ok(screen.getByRole("tab", { name: "Status" }));
   assert.ok(screen.getByRole("tab", { name: "Screened assets" }));

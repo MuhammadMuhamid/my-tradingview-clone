@@ -559,11 +559,14 @@ export default function ShariahPage() {
                 {change.scope === "legacy" && (
                   <span className="text-ink-faint">installation-wide, before each account had its own Mode</span>
                 )}
-                <span className={change.botFloorPushed ? "text-ink-faint" : "text-warn"}>
-                  {change.botFloorPushed
-                    ? "Bot floor moved"
-                    : "Bot floor NOT moved — no control channel"}
-                </span>
+                {/* ACCT-B review H1: an account whose Mode the Bot floor does not follow has no floor to move. */}
+                {(change.scope === "legacy" || modeState?.botFloorApplies !== false) && (
+                  <span className={change.botFloorPushed ? "text-ink-faint" : "text-warn"}>
+                    {change.botFloorPushed
+                      ? "Bot floor moved"
+                      : "Bot floor NOT moved — no control channel"}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

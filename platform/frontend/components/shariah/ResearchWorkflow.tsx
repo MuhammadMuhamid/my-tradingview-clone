@@ -629,7 +629,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
 
             <div className="mt-2 border-t border-border pt-2">
               <div className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">Research batches</div>
-              {batches.length === 0 && <p className="text-xs text-ink-muted">"No batch yet."</p>}
+              {batches.length === 0 && <p className="text-xs text-ink-muted">No batch yet.</p>}
               {batches.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="shariah-batch" className="text-xs text-ink-muted">Working on</label>

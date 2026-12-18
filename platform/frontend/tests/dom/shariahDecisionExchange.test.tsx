@@ -78,7 +78,7 @@ function seed(): void {
   }));
   server.routes.set("GET /api/shariah/snapshots", () => ({ snapshots: [] }));
   server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1",
-    botControlChannel: false, botMode: null, botFloorExpected: "enforce", botFloorHeldByAnotherAccount: false, inSync: null }));
+    botControlChannel: false, botMode: null, botFloorExpected: "enforce", botFloorApplies: true, inSync: null }));
   server.routes.set("GET /api/shariah/mode/history", () => ({ changes: [] }));
   server.routes.set("GET /api/shariah/exchange/decisions", () => ({ decisions: [
     { assetId: "9", listing: { canonicalId: "instrument:v1:BINANCE:spot:XRP:USDT:USDT:spot", venue: "BINANCE", base: "XRP", quote: "USDT" },

@@ -29,6 +29,20 @@ export interface PineChartPayload {
  * maps). Unsupported semantics return line-numbered errors, while unsupported
  * visual-only constructs are listed as explicit compatibility warnings.
  */
+
+/**
+ * Review L5: a name for this account's copy of a built-in that none of its
+ * own scripts uses (names compare case-insensitively, as the server does).
+ */
+export function uniqueCopyName(name: string, scripts: readonly PineScript[]): string {
+  const taken = new Set(scripts.filter((x) => !isBuiltinScript(x)).map((x) => x.name.trim().toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  for (let n = 1; ; n += 1) {
+    const candidate = n === 1 ? `${name} (copy)` : `${name} (copy ${n})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 export function PineEditor({
   symbol, timeframe, startTime, endTime, onApplyToChart, appliedCount, chartAdjustment,
   openScript, openParams, openRun = false, openRunWith, onOpenScriptConsumed, editingApplied = false,
@@ -290,10 +304,17 @@ export function PineEditor({
     try {
       // A built-in is read-only for every account: saving it makes this account's own copy.
       const copying = builtin;
+      /*
+       * Review L5: saving by name replaces this account's own script of that
+       * name, so a copy never takes a name the account already uses — it gets
+       * the first free "(copy)", "(copy 2)", … instead. The list is read fresh.
+       */
+      const copyName = copying ? uniqueCopyName(clean, await api.listPineScripts().catch(() => scripts)) : clean;
       const saved = scriptId && !copying
         ? await api.updatePineScript(scriptId, { name: clean, source: next })
-        : await api.savePineScript(clean, next);
+        : await api.savePineScript(copyName, next);
       setScriptId(saved.id);
+      setName(saved.name);
       setBuiltin(false);
       setSource(next);
       setSavedSource(next);
