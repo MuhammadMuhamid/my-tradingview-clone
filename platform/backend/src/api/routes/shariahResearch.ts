@@ -30,6 +30,7 @@ import type { AllocationRequest } from "../../shariah/allocation";
 import type { ShariahAssetState } from "../../repositories/shariah";
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import type { CanonicalInstrument } from "../../market/model";
+import { ProviderUnavailableError } from "../../market/retry";
 
 type Operator = { identity: string } | { status: 401 | 403; error: string };
 
@@ -78,7 +79,25 @@ function parseSplit(body: Record<string, unknown>): AllocationRequest | string {
  * location") — nothing else. Retrying from this server cannot fix it.
  */
 export function isLocationRefusal(cause: string): boolean {
-  return /\b451\b|restricted location/i.test(cause);
+  return /\b451\b|restricted location|is not available from this location/i.test(cause);
+}
+
+/**
+ * OWNER17 console: the typed refusal body for a read the venue refused by
+ * location, or null for any other failure. A location refusal is a fact about
+ * this installation, not an upstream fault, so the refresh answers it with the
+ * platform's typed 422 (`unavailable.kind = "restricted_location"`, as the
+ * symbols routes do) rather than 502 Bad Gateway. Recognised both as the
+ * market layer's ProviderUnavailableError and as Binance's own 451 answer
+ * through `data/binanceRest` (`Binance 451: …`). Every other failure stays 502.
+ */
+export function locationUnavailable(error: unknown, venueName: string):
+  { kind: "restricted_location"; reason: string } | null {
+  if (error instanceof ProviderUnavailableError) {
+    return error.kind === "restricted_location" ? { kind: "restricted_location", reason: error.reason } : null;
+  }
+  return isLocationRefusal(String((error as Error)?.message ?? error))
+    ? { kind: "restricted_location", reason: `${venueName} is not available from this location` } : null;
 }
 
 /**
@@ -250,7 +269,10 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
         instruments = await deps.readVenueInstruments(venue);
       } catch (error) {
         req.log.warn({ err: error, venue: venue.id }, "Shariah catalog refresh: venue catalogue read failed");
-        return reply.code(502).send({ error: venueRefreshFailure(venue, String((error as Error)?.message ?? error)), venue: venue.id });
+        const text = venueRefreshFailure(venue, String((error as Error)?.message ?? error));
+        const unavailable = locationUnavailable(error, venue.label);
+        if (unavailable) return reply.code(422).send({ error: text, unavailable, venue: venue.id });
+        return reply.code(502).send({ error: text, venue: venue.id });
       }
       const listings = venueSpotListings(venue, instruments);
       if (listings.length === 0) {
@@ -267,7 +289,10 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       exchangeSymbols = await deps.readExchangeSymbols();
     } catch (error) {
       req.log.warn({ err: error }, "Shariah catalog refresh: Binance exchangeInfo read failed");
-      return reply.code(502).send({ error: refreshFailure(String((error as Error)?.message ?? error)) });
+      const text = refreshFailure(String((error as Error)?.message ?? error));
+      const unavailable = locationUnavailable(error, "Binance");
+      if (unavailable) return reply.code(422).send({ error: text, unavailable });
+      return reply.code(502).send({ error: text });
     }
     const listings = tradingUsdtListings(exchangeSymbols);
     if (listings.length === 0) {

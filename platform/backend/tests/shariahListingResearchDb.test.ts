@@ -32,6 +32,7 @@ import { upsertMapping, type BinanceSpotSymbolMeta } from "../src/shariah/sync";
 import { publishShariahDecisionWithin } from "../src/shariah/publication";
 import type { SpotResearchVenue } from "../src/shariah/catalog";
 import type { CanonicalInstrument } from "../src/market/model";
+import { ProviderUnavailableError } from "../src/market/retry";
 import type { RequestUser } from "../src/security/requestUser";
 
 /** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
@@ -170,8 +171,11 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
 
   await t.test("refresh is per venue: Binance's 451 is explained and blocks nothing; Coinbase and Kraken load", async () => {
     const binance = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: {} });
-    assert.equal(binance.statusCode, 502);
+    // OWNER17 console: a location refusal is the platform's typed 422, never 502 Bad Gateway; same words.
+    assert.equal(binance.statusCode, 422);
     assert.match(binance.json().error, /Binance refuses requests from this server's location/);
+    assert.deepEqual(binance.json().unavailable,
+      { kind: "restricted_location", reason: "Binance is not available from this location" });
     assert.equal(binanceReads, 1);
 
     const catalog = (await app.inject({ url: "/api/shariah/catalog", headers: as })).json();
@@ -193,6 +197,13 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(failed.statusCode, 502);
     assert.equal(failed.json().error, "Kraken — Spot could not be reached, so its list was not changed. " +
       "Other markets are not affected. Check the server's internet connection, then select Refresh available assets again.");
+    // A venue the market layer reports as refused by location (ProviderUnavailableError) is the same typed 422.
+    catalogues.KRAKEN = () => { throw new ProviderUnavailableError("Kraken is not available from this location", "restricted_location"); };
+    const located = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "kraken-spot" } });
+    assert.equal(located.statusCode, 422, located.body);
+    assert.match(located.json().error, /^Kraken — Spot refuses requests from this server's location, so its list was not changed\./);
+    assert.deepEqual(located.json().unavailable, { kind: "restricted_location", reason: "Kraken is not available from this location" });
+    assert.equal(located.json().venue, "kraken-spot");
     catalogues.KRAKEN = krakenFixture;
     const kr = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: as, payload: { venue: "kraken-spot" } });
     assert.equal(kr.statusCode, 200, kr.body);
@@ -203,6 +214,16 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
       assert.equal(refused.statusCode, 400, venue);
     }
     assert.equal(binanceReads, 1);
+  });
+
+  await t.test("OWNER17 console: the registry sync answers Binance's location refusal with the typed 422", async () => {
+    const before = binanceReads;
+    const sync = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: as });
+    assert.equal(sync.statusCode, 422, sync.body);
+    assert.deepEqual(sync.json().unavailable,
+      { kind: "restricted_location", reason: "Binance is not available from this location" });
+    assert.match(sync.json().error, /^symbol directory unavailable: /, "the same copy as before");
+    assert.equal(binanceReads, before + 1);
   });
 
   await t.test("each listing is its own selectable row with its own identity; discovery needs no ruling", async () => {
