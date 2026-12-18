@@ -1,5 +1,7 @@
 # Platform documentation
 
+**Setting up a development machine (Windows/WSL2, Linux or macOS)?** [DEVELOPING.md](DEVELOPING.md) covers all three repositories.
+
 **Writing a change prompt?** Give Claude chat [CLAUDE_CHAT_BRIEF.md](CLAUDE_CHAT_BRIEF.md). It has the system, its current state, the rules and a prompt template.
 
 **Production state:** [Operations §10](OPERATIONS.md) records what runs now. [BOT-DEPLOY.md](../platform/deployment/aws/BOT-DEPLOY.md) is the execution Bot runbook.

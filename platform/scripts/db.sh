@@ -6,16 +6,21 @@ set -euo pipefail
 
 # macOS ships an unset/invalid locale in some shells; postgres refuses to start
 # ("postmaster became multithreaded during startup") without a valid LC_ALL.
-export LC_ALL="en_US.UTF-8"
+# Only there: a minimal Ubuntu/WSL image has no en_US.UTF-8 generated, and the
+# cluster is created with --no-locale anyway (OWNER17:WIN-01).
+if [ "$(uname -s)" = "Darwin" ]; then
+  export LC_ALL="en_US.UTF-8"
+fi
 
 # BE-30: this was a single Apple-Silicon Homebrew prefix, so the script could
 # not run on an Intel Mac or on a machine where postgres lives anywhere else.
-# PATH first, then both Homebrew prefixes, then a named failure.
+# PATH first, then both Homebrew prefixes, then Debian/Ubuntu's (WSL2) — whose
+# postgresql-16 package keeps pg_ctl/initdb off PATH — then a named failure.
 if [ -z "${PG_BIN:-}" ]; then
   if command -v pg_ctl >/dev/null 2>&1; then
     PG_BIN="$(dirname "$(command -v pg_ctl)")"
   else
-    for candidate in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin; do
+    for candidate in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin /usr/lib/postgresql/16/bin; do
       [ -x "$candidate/pg_ctl" ] && PG_BIN="$candidate" && break
     done
   fi
@@ -37,6 +42,10 @@ case "${1:-}" in
     "$PG_BIN/initdb" -D "$DATA" -U "$USER" --encoding=UTF8 --no-locale
     echo "port = $PORT" >> "$DATA/postgresql.conf"
     echo "listen_addresses = '127.0.0.1'" >> "$DATA/postgresql.conf"
+    # Debian/Ubuntu (WSL2) builds default the socket to /var/run/postgresql,
+    # which an ordinary user cannot write, so the server would not start.
+    # /tmp is already Homebrew's default; this script only uses TCP anyway.
+    echo "unix_socket_directories = '/tmp'" >> "$DATA/postgresql.conf"
     "$PG_BIN/pg_ctl" -D "$DATA" -l "$LOG" start
     "$PG_BIN/createdb" -h 127.0.0.1 -p "$PORT" -U "$USER" "$DB"
     echo "initialized and started. DATABASE_URL=postgres://$USER@localhost:$PORT/$DB"

@@ -58,6 +58,11 @@ and handoff. Production is deployed from Mahamid's copies,
 
 ## Local development
 
+**Setting up a machine (Windows/WSL2, Linux or macOS)?** Follow
+[docs/DEVELOPING.md](docs/DEVELOPING.md): prerequisites and versions, clone
+layout for all three repositories, configuration, test-database isolation,
+worktrees, and what not to touch.
+
 Requires Node 22+ and a PostgreSQL/TimescaleDB instance for anything that
 touches the database, including the backend's database-backed tests.
 

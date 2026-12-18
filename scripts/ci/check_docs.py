@@ -24,6 +24,7 @@ DOC_PATH_SOURCES = [
     "docs/ALERTS.md",
     "docs/OPERATIONS.md",
     "docs/SECURITY-AUDIT-2026-08-31.md",
+    "docs/DEVELOPING.md",
 ]
 
 MARKDOWN_LINK = re.compile(r"\[[^]]+\]\(([^)]+)\)")

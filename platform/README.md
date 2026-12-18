@@ -272,7 +272,7 @@ npm run dev                # http://localhost:3000 (proxies /api → :4000)
 miscompiles engine code with its V8 Maglev tier: a run's stored data
 fingerprint could name the wrong bars (OWNER17:CMP-06 review H1). Every backend
 script therefore starts node with `--no-maglev` (`npm run dev|start|test|compute-device`,
-the launchd plist), and `src/index.ts` / `compute/deviceMain.ts` turn Maglev off
+the launchd plist), and `platform/backend/src/index.ts` / `platform/backend/src/compute/deviceMain.ts` turn Maglev off
 themselves on Node 26 when started another way; the start-up log names the Node
 version and whether Maglev is off. The flag cannot go in `NODE_OPTIONS` (Node
 refuses it there): pass it on the node command line, before `--import tsx`.
@@ -280,7 +280,7 @@ refuses it there): pass it on the node command line, before `--import tsx`.
 **Engine identity (OWNER17:CMP-06 recheck R1).** A computer may run research
 for a server only when both run the same engine code. The identity is a hash of
 the engine's TypeScript source (`src/engine/**`); `npm run build` records it, with
-a hash of the compiled files, in `dist/engine/engine-identity.json`, so a built
+a hash of the compiled files, in `engine-identity.json` under `dist/engine/`, so a built
 server (`node dist/index.js`) and a computer running from source
 (`npm run compute-device`) of the same commit agree. Built files changed after
 the build are vouched for by nothing and are refused.
