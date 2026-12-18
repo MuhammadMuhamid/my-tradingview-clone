@@ -87,6 +87,9 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
     { href: "/stress", label: "Stress", help: "Run a strategy through the market's worst periods, picked with hindsight. It shows fragility, not expected results." },
     { href: "/research?tab=results", label: "Results", aliases: ["/optimizers"],
       help: "Everything you have run: settings searches, backtests and the research recipes' rankings, each beside its check on data the search never saw." },
+    // OWNER17:CMP-08: every account's own computers that run its research (not admin-only).
+    { href: "/research?tab=computers", label: "Computers",
+      help: "The computers that run your research: connect one, see which are online and what they are doing, disconnect." },
   ],
 };
 

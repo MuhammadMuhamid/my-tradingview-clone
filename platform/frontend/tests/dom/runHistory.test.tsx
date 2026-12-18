@@ -160,7 +160,8 @@ test("an ordinary account has Results with its own history (and no recipe leader
   serve([RUNS[0]!, RUNS[1]!]);
   standardAccount();
   await mount();
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results"]);
+  // OWNER17:CMP-08: Computers is every account's too.
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results", "Computers"]);
   assert.equal(screen.getByRole("tab", { name: "Results" }).getAttribute("aria-selected"), "true");
   rowOf("search", SEARCH_ID);
   rowOf("backtest", BT_ID);

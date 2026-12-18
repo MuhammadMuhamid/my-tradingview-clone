@@ -101,8 +101,8 @@ test("JOURNEYS-C: /stress, which has no tabs of its own, keeps the Research stri
   account("admin");
   render(<AppRoute path="/stress"><Nav /></AppRoute>);
   await settle(6);
-  // UX-03: the page's own four names (Backtest · Optimize · Stress · Results).
-  assert.deepEqual(tabHrefs(), ["/research", "/research?tab=optimize", "/stress", "/research?tab=results"]);
+  // UX-03: the page's own names (Backtest · Optimize · Stress · Results · Computers, the last OWNER17:CMP-08).
+  assert.deepEqual(tabHrefs(), ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
 });
 
 // ── The product menu's nested rows (B11) ────────────────────────────────────

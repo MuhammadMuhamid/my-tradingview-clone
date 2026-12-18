@@ -56,7 +56,8 @@ test("/optimizers is Research → Results: the Results tab is current, nothing e
   render(<AppRoute path="/optimizers"><Nav /></AppRoute>);
   await settle(6);
   assert.equal(primaryFor("/optimizers")?.href, "/research");
-  assert.deepEqual(tabs().map((a) => a.textContent), ["Backtest", "Optimize", "Stress", "Results"]);
+  // OWNER17:CMP-08: Computers is the fifth tab, every account's.
+  assert.deepEqual(tabs().map((a) => a.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
   const current = tabs().filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
   assert.deepEqual(current, ["Results"]);
 });
@@ -74,7 +75,7 @@ test("/stress lights Stress only, and every tab explains itself on hover", async
   await settle();
   const rows = [...document.querySelectorAll('a[role="menuitem"][data-nested="true"]')].map((a) => a.getAttribute("href"));
   assert.deepEqual(rows.filter((h) => h?.startsWith("/research") || h === "/stress"),
-    ["/research?tab=optimize", "/stress", "/research?tab=results"]);
+    ["/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
 });
 
 test("a tab for a page's ?tab= is never current from a pathname", () => {
