@@ -45,6 +45,11 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["POST", "/api/push/subscribe"], ["GET", "/api/scanner"], ["POST", "/api/scanner/patterns/analyze"],
     ["GET", "/api/shariah/universe"], ["POST", "/api/shariah/exchange/preview"],
     ["GET", "/api/shariah/exchange/export"], ["PATCH", "/api/auth/profile"], ["POST", "/api/auth/logout-all"],
+    // OWNER17:ACCT-B: every account's OWN Shariah writes (scoped in routes/shariah*.ts).
+    ["PUT", "/api/shariah/mode"], ["PUT", "/api/shariah/review-policy"], ["POST", "/api/shariah/legacy/adopt"],
+    ["POST", "/api/shariah/exchange/adopt"], ["POST", "/api/shariah/assets/1/publications"], ["POST", "/api/shariah/assets/1/evidence"],
+    ["POST", "/api/shariah/snapshots"], ["POST", "/api/shariah/review-results/import"], ["POST", "/api/shariah/research-batches"],
+    ["POST", "/api/shariah/research-batches/SB-2026-12-14-01/approve"],
     ["GET", "/api/optimizer/runs"], ["POST", "/api/optimizer/runs/preview"], ["POST", "/api/optimizer/runs"],
     ["GET", "/api/optimizer/runs/strategies"], ["POST", "/api/optimizer/runs/0b4c3a8e-1111-4222-8333-444455556666/cancel"],
     // RESFIN-01: their own single backtests (scoped in routes/backtests.ts).
@@ -61,8 +66,10 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["GET", "/api/optimizer/leaderboard"], ["POST", "/api/stress/runs"], ["GET", "/api/journal"],
     ["GET", "/api/trading-overlays"], ["GET", "/api/strategies"], ["PATCH", "/api/configs/x"],
     ["PATCH", "/api/scanner/config"], ["POST", "/api/scanner/refresh"], ["POST", "/api/scanner/presets"],
-    ["PUT", "/api/shariah/mode"], ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/legacy/adopt"],
-    ["POST", "/api/shariah/exchange/other"], ["POST", "/api/shariah/exchange/adopt"], ["POST", "/api/shariah/assets/1/publications"],
+    // Installation-wide Shariah actions, and anything not listed, stay out (OWNER17:ACCT-B).
+    ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/catalog/refresh"], ["POST", "/api/shariah/exchange/other"],
+    ["DELETE", "/api/shariah/research-batches/x"], ["POST", "/api/shariah/research-batches/x/approve/more"],
+    ["PUT", "/api/shariah/universe"], ["POST", "/api/shariah/assets/1/publications/2"],
     ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/symbols/x"], ["PATCH", "/api/symbols/BTCUSDT"],
     ["POST", "/api/data/sync-filters"], ["GET", "/api/some-route-added-later"],
     ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/best/BTCUSDT"], ["GET", "/api/optimizer/runsx"],

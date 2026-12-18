@@ -1,6 +1,6 @@
 /**
  * Research batches: a stable record of what was exported for research, the
- * returned files kept as server-side drafts, and the administrator's explicit
+ * returned files kept as server-side drafts, and the batch owner's explicit
  * approval of those drafts.
  *
  * What this module deliberately does NOT do:
@@ -51,6 +51,9 @@ import {
 } from "./researchFields";
 import type { Classification, Lifecycle, PolicyVersion } from "./policy";
 
+/** Review L3: open research batches one account may hold at once. */
+export const MAX_OPEN_BATCHES_PER_ACCOUNT = 20;
+
 export class ResearchBatchError extends Error {
   constructor(message: string, readonly status: 400 | 403 | 404 | 409, readonly details: Record<string, unknown> = {}) {
     super(message);
@@ -64,10 +67,9 @@ export const fileNameOf = (batchId: string, fileNo: number): string => `${fileId
 
 export const sha256 = (text: string | Buffer): string => createHash("sha256").update(text).digest("hex");
 
-/** Who is asking. Batches and their drafts are visible to their creator and to administrators only. */
+/** Who is asking. A batch and its drafts are its creating account's alone (OWNER17 SH-01 B1), for every account. */
 export interface BatchViewer {
   userId: string;
-  isAdmin: boolean;
 }
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
@@ -535,6 +537,14 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
 
   await db.query("BEGIN");
   try {
+    // Review L3: a bounded number of open batches per account, refused before any registry lock is taken.
+    const open = await db.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_research_batches WHERE created_by_user = $1 AND status = 'open'",
+      [input.viewer.userId]);
+    if ((open.rows[0]?.n ?? 0) >= MAX_OPEN_BATCHES_PER_ACCOUNT) {
+      throw new ResearchBatchError(
+        `Your account already has ${MAX_OPEN_BATCHES_PER_ACCOUNT} open research batches. Finish or close one first.`, 409);
+    }
     const resolved = listingVenue
       ? await resolveListingSelection(db, input, listingVenue, keys)
       : await resolveBinanceSelection(db, input, keys);
@@ -651,7 +661,7 @@ export async function listBatches(db: ShariahDbClient, viewer: BatchViewer) {
   return rows.map((b) => ({
     batchId: b.batch_id,
     createdAt: iso(b.created_at),
-    createdBy: viewer.isAdmin ? b.created_by : "You",
+    createdBy: b.created_by,
     status: b.status,
     assetCount: Number(b.asset_count),
     fileCount: Number(b.file_count),
@@ -669,7 +679,7 @@ export async function getBatchDetail(db: ShariahDbClient, batchId: string, viewe
   return {
     batchId: batch.batch_id,
     createdAt: iso(batch.created_at),
-    createdBy: viewer.isAdmin ? batch.created_by : "You",
+    createdBy: batch.created_by,
     status: batch.status,
     venue: batchVenueOf(batch.venue),
     policyVersion: batch.policy_version,
@@ -722,7 +732,7 @@ export function readMeFirst(batchId: string, files: ReadonlyArray<{ name: string
     "2. Give it ONE research file at a time. It returns ONE JSON results document for that file.",
     "3. Save each answer as a .json file. RETURN_TEMPLATE.json shows the shape.",
     "4. In Trading Scene, open Shariah > Research > 3 Import results and choose all returned files at once (any order).",
-    "5. An administrator reviews them under 4 Approve. Nothing changes until then.",
+    "5. Review them under 4 Approve. Nothing changes until you approve.",
     "",
     "WHAT NOT TO DO",
     "- Do not edit the research files, merge them, or move assets between them.",
@@ -1262,7 +1272,7 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
             // Shown to the approver: earlier rejections of this asset in other
             // batches (a NEWER one already refuses the file; see changedSinceExport).
             rejectedElsewhere: (elsewhere.get(r.assetId) ?? []).map((x) => ({
-              ...x, decidedBy: viewer.isAdmin ? x.decidedBy : "Administrator",
+              ...x,
               // The server's own rule (changedSinceExport): at or after the export blocks approval.
               blocks: Date.parse(x.decidedAt) >= Date.parse(iso(batch.created_at)),
             })),
@@ -1502,9 +1512,8 @@ export interface ResearchDecision {
  * Every approval and rejection made through research batches, newest first
  * (append-only table). Publications made another way (the legacy single-file
  * import, a typed decision) are in `shariah_publications` only, and the page
- * says so. Visible to
- * administrators, and to a batch's creator for their own batches; the actor's
- * identity is shown to administrators only (X-14), "Administrator" otherwise.
+ * says so. Each account sees only the decisions on its own batches, with its
+ * own recorded identity (OWNER17:ACCT-B: no other account's rows are read).
  */
 export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, options: { batchId?: string | null } = {}):
   Promise<ResearchDecision[]> {
@@ -1535,7 +1544,7 @@ export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, op
     baseAsset: r.base_asset,
     decision: r.decision,
     classification: r.classification,
-    decidedBy: viewer.isAdmin ? r.decided_by : "Administrator",
+    decidedBy: r.decided_by,
     decidedAt: iso(r.decided_at),
     revision: r.draft_revision,
     resultSha256: r.result_sha256,

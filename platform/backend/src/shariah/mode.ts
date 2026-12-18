@@ -17,6 +17,7 @@
  */
 import { getSetting } from "../repositories/appSettings";
 import { query } from "../db/pool";
+import { ADMIN_USER_ID } from "../repositories/users";
 
 export const SHARIAH_MODE_SETTING_KEY = "shariah.mode";
 
@@ -68,20 +69,39 @@ export async function getLegacyInstallationShariahMode(): Promise<ShariahMode> {
  *
  * `userId: null` is a background path with no owning account (a legacy,
  * unclaimed deployment). It reads no decisions in the gate, and its Mode is
- * the STRICTEST on the installation (review REVIEW-O17-SH01B1 #1): enforce
- * when the legacy Mode was ON or ANY account enforces. Otherwise the owner
- * turning their own Mode ON would leave every unclaimed automation of theirs
- * buying unscreened. It stays so until the deployment is claimed.
+ * the INSTALLATION OWNER's own Mode (`floorModeOfInstallation`): those
+ * automations, like all existing Execution Bot data, belong to the owner's
+ * account (owner decision 2026-12-18). Another account's Mode never changes
+ * them (OWNER17:ACCT-B review H1, mission §6 "a friend's change cannot alter
+ * another user's trades").
  */
 export async function getShariahMode(userId: string | null): Promise<ShariahMode> {
-  if (userId === null) {
-    if (await getLegacyInstallationShariahMode() === "enforce") return "enforce";
-    return (await anyAccountEnforces()) ? "enforce" : "off";
-  }
+  if (userId === null) return floorModeOfInstallation();
   const { rows } = await query<{ mode: unknown }>(
     "SELECT mode FROM shariah_account_modes WHERE user_id = $1", [userId]);
   if (rows[0] && isShariahMode(rows[0].mode)) return rows[0].mode;
   return getLegacyInstallationShariahMode();
+}
+
+/**
+ * The account whose Mode the installation-wide floor follows: the original
+ * owner account, which owns the legacy (unclaimed) automations and every
+ * existing Execution Bot bot, key and trade (owner decision 2026-12-18 #3).
+ * Until Lane C gives each account its own Bot data and floor, no other
+ * account's Mode is pushed to the Bot or applied to ownerless automations.
+ */
+export const INSTALLATION_FLOOR_OWNER_ID = ADMIN_USER_ID;
+
+/** Whether this account's Mode is the one the installation floor follows. */
+export const ownsInstallationFloor = (userId: string | null): boolean => userId === INSTALLATION_FLOOR_OWNER_ID;
+
+/**
+ * The installation floor: the owner account's own Mode (its own choice, or
+ * the frozen legacy installation Mode it starts from). Owner ON arms it
+ * exactly as before; no other account can raise or lower it.
+ */
+export async function floorModeOfInstallation(): Promise<ShariahMode> {
+  return getShariahMode(INSTALLATION_FLOOR_OWNER_ID);
 }
 
 /** Sets THIS account's Mode only. Never the legacy installation key. */
@@ -94,28 +114,3 @@ export async function setShariahMode(userId: string, mode: ShariahMode): Promise
   return mode;
 }
 
-/**
- * Whether any account OTHER than `userId` currently enforces (its own row, or
- * the legacy starting Mode when it has none). The execution Bot's installation
- * floor guards direct webhook BUYs that carry no account's decision, so it
- * stays armed while anyone enforces: one account turning its Mode off must not
- * lower protection another account relies on.
- */
-export async function anotherAccountEnforces(userId: string): Promise<boolean> {
-  return accountsEnforce(userId);
-}
-
-/** Whether any account at all currently enforces (its own row, or the legacy starting Mode). */
-export async function anyAccountEnforces(): Promise<boolean> {
-  return accountsEnforce(null);
-}
-
-async function accountsEnforce(excluding: string | null): Promise<boolean> {
-  const legacy = await getLegacyInstallationShariahMode();
-  const { rows } = await query<{ any: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM users u LEFT JOIN shariah_account_modes m ON m.user_id = u.id
-        WHERE ($1::uuid IS NULL OR u.id <> $1::uuid) AND COALESCE(m.mode, $2) = 'enforce') AS any`,
-    [excluding, legacy]);
-  return rows[0]?.any === true;
-}

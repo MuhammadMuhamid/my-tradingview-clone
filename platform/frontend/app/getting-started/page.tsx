@@ -823,6 +823,7 @@ export default function GettingStarted() {
                 rows={[
                   ["Bot floor: checking", <>Not read yet.</>],
                   ["Bot floor: not required", <>Shariah Mode is off here, so no floor is claimed.</>],
+                  ["Bot floor: not used by your account", <>Your Shariah Mode is on and checks every BUY this Platform places for your account. The Bot&rsquo;s installation floor follows the account that owns this installation&rsquo;s Bot, so your Mode neither arms nor lowers it.</>],
                   ["Bot floor: enforcing", <>This Platform enforces and the Bot confirms the same floor.</>],
                   ["Bot floor: not armed", <>No Bot control channel is configured, so no floor was pushed. Paths this Platform originates are still gated; a signal sent straight to a Bot webhook is not.</>],
                   ["Bot floor: unknown", <>The Bot could not be reached. <strong className="text-ink">Unknown is not off, and not a confirmation.</strong></>],

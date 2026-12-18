@@ -81,7 +81,11 @@ test("every Shariah route — snapshot reads included — requires a session", a
 
 const ORDINARY_USER = "22222222-2222-4222-8222-222222222222";
 
-test("an ordinary account's session is refused by the gate on every Shariah write, and may still read", async (t) => {
+// OWNER17:ACCT-B (rewritten from "an ordinary account's session is refused by the gate on every Shariah
+// write"): every per-account Shariah write is in reach of an ordinary account (the handler then answers for
+// THAT account — here its own validation 400s, so nothing is written); the installation-wide registry
+// sync stays refused at the gate. Per-account ownership is proven in shariahAccountWritesDb.
+test("the gate admits an ordinary account to its own Shariah writes and refuses the installation-wide sync", async (t) => {
   const previous = { ...config };
   config.authEnabled = true;
   config.adminUsername = "owner";
@@ -93,10 +97,21 @@ test("an ordinary account's session is refused by the gate on every Shariah writ
   t.after(() => app.close());
 
   const cookie = `${SESSION_COOKIE}=${signUserSession(ORDINARY_USER, 1, config.sessionSecret)}`;
-  for (const route of SHARIAH_PATHS.filter((r) => r.method !== "GET")) {
-    const refused = await app.inject({ ...route, headers: { cookie }, payload: {} });
-    assert.equal(refused.statusCode, 403, `${route.method} ${route.url} accepted an ordinary account`);
-    assert.match(refused.json().error, /administrator/);
+  const sync = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: { cookie }, payload: {} });
+  assert.equal(sync.statusCode, 403, "the shared registry sync is installation-wide");
+  assert.match(sync.json().error, /administrator/);
+  // Validation refusals that run before any database read: the gate let each one through.
+  const own: Array<{ method: "POST" | "PUT"; url: string; payload: object }> = [
+    { method: "POST", url: "/api/shariah/assets/BTC/evidence", payload: {} },
+    { method: "POST", url: "/api/shariah/assets/BTC/publications", payload: {} },
+    { method: "PUT", url: "/api/shariah/mode", payload: { mode: "sometimes" } },
+    { method: "PUT", url: "/api/shariah/review-policy", payload: { reviewMaxAgeDays: -1 } },
+    { method: "POST", url: "/api/shariah/legacy/adopt", payload: {} },
+    { method: "POST", url: "/api/shariah/exchange/adopt", payload: {} },
+  ];
+  for (const route of own) {
+    const res = await app.inject({ ...route, headers: { cookie } });
+    assert.equal(res.statusCode, 400, `${route.method} ${route.url}: ${res.body}`);
   }
 });
 
@@ -228,14 +243,28 @@ test("an administrator's account session publishes, imports and snapshots, attri
   assert.deepEqual(client.createdBy(), ["owner"]);
 });
 
-test("an ordinary account, or no session, is refused by the routes themselves and nothing is written", async (t) => {
+// OWNER17:ACCT-B (rewritten): an ordinary account publishes as ITSELF (its own email, never the owner's);
+// a request with no session is still refused by the routes themselves and nothing is written.
+test("an ordinary account's own publication is attributed to it; no session is refused by the routes and writes nothing", async (t) => {
   withAuthOn(t);
+  const mine = new AuditClient();
+  const ordinary = await signedInApp(mine);
+  t.after(() => ordinary.close());
+  const published = await ordinary.inject({
+    method: "POST", url: "/api/shariah/assets/1/publications", headers: sessionFor(ORDINARY_USER), payload: MANUAL_REVIEW,
+  });
+  assert.equal(published.statusCode, 201, published.body);
+  assert.equal(published.json().publishedBy, "standard@example.test");
+  assert.deepEqual(mine.publishedBy(), ["standard@example.test"]);
+  assert.ok(mine.calls.some((c) => /INSERT INTO shariah_publications/.test(c.sql) && c.params.includes(ORDINARY_USER)),
+    "recorded under the ordinary account's own id");
+
   const client = new AuditClient();
   const audit: Array<{ changedBy: string }> = [];
   const app = await signedInApp(client, audit);
   t.after(() => app.close());
 
-  for (const [headers, status] of [[sessionFor(ORDINARY_USER), 403], [{}, 401]] as const) {
+  for (const [headers, status] of [[{}, 401]] as const) {
     const manual = await app.inject({
       method: "POST", url: "/api/shariah/assets/1/publications", headers, payload: MANUAL_REVIEW,
     });
@@ -250,7 +279,7 @@ test("an ordinary account, or no session, is refused by the routes themselves an
     const mode = await app.inject({ method: "PUT", url: "/api/shariah/mode", headers, payload: { mode: "off" } });
     assert.equal(mode.statusCode, status, mode.body);
   }
-  assert.deepEqual(client.calls, [], "a refused operator reached the database");
+  assert.deepEqual(client.calls, [], "a request without a session reached the database");
   assert.deepEqual(audit, [], "a refused mode change was recorded");
 });
 

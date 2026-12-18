@@ -306,6 +306,13 @@ export async function addEvidence(input: ShariahEvidenceInput): Promise<ShariahE
   return toEvidence(rows[0]!);
 }
 
+/** Review L3: how many evidence notes this account holds (its own rows only). */
+export async function countEvidenceOf(userId: string): Promise<number> {
+  const { rows } = await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM shariah_evidence WHERE created_by_user = $1::uuid", [userId]);
+  return rows[0]?.n ?? 0;
+}
+
 /** This account's evidence for the asset, plus legacy (installation-wide) rows. Never another account's. */
 export async function listEvidence(assetId: string, userId: string | null): Promise<ShariahEvidenceRecord[]> {
   const { rows } = await query<EvidenceRow>(

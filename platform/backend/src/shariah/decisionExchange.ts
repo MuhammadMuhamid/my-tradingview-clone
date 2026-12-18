@@ -40,7 +40,7 @@ import {
 } from "./policy";
 import { ShariahPublicationError, publishShariahDecisionWithin } from "./publication";
 import { lockImportMappings } from "./reviewImport";
-import { decisionAgeDays } from "./freshness";
+import { decisionAgeDays, reviewPolicyFor } from "./freshness";
 
 export const DECISIONS_EXPORT_FORMAT = "TS_SHARIAH_DECISIONS_EXPORT_V1" as const;
 /*
@@ -627,7 +627,7 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
 /**
  * Sorts each item into exactly one category for THIS account, with plain
  * reasons. Reads only the registry, this account's own records and the
- * installation's re-review horizon. Writes nothing.
+ * account's own re-review horizon. Writes nothing.
  */
 export async function classifyDecisionImport(db: ShariahDbClient, parsed: ParsedExchangeDocument, userId: string,
   now = Date.now()): Promise<ExchangePreview> {
@@ -644,9 +644,8 @@ export async function classifyDecisionImport(db: ShariahDbClient, parsed: Parsed
       [userId, assetIds]);
     for (const r of rows) mine.set(String(r.asset_id), r);
   }
-  const policy = await db.query<{ review_max_age_days: number | null }>(
-    "SELECT review_max_age_days FROM shariah_review_policy WHERE id = true");
-  const maxAge = policy.rows[0]?.review_max_age_days ?? null;
+  // OWNER17:ACCT-B: the RECIPIENT's own re-review interval.
+  const maxAge = (await reviewPolicyFor(db, userId)).reviewMaxAgeDays;
 
   const counts = Object.fromEntries(EXCHANGE_CATEGORIES.map((c) => [c, 0])) as Record<ExchangeCategory, number>;
   const items = parsed.items.map((p): ExchangePreviewItem => {
@@ -741,10 +740,6 @@ export function parseAdoptRequest(raw: unknown): { document: unknown; request: E
   }
   return { document: raw.document, request: { select, replace } };
 }
-
-/** Review F1: the plain refusal a standard account gets from adopt (and the page shows instead of the adopt controls). */
-export const STANDARD_ADOPT_REFUSAL =
-  "Adopting decisions into a standard account opens together with publishing for standard accounts.";
 
 /** Review F4: items adopted per transaction, so one adopt never holds every listing's lock at once. */
 export const ADOPT_CHUNK = 25;

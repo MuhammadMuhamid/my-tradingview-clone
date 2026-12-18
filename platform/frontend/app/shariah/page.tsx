@@ -195,7 +195,7 @@ function shortReason(raw: string): string {
   if (/\b401\b|not authenticated|unauthor/i.test(raw)) {
     return "Your session has ended — sign in again (you will return here).";
   }
-  if (/\b403\b|forbidden|administrator only/i.test(raw)) return "Only the administrator can do this.";
+  if (/\b403\b|forbidden|administrator only/i.test(raw)) return "This account cannot do this here.";
   if (/\b(404|no route)/i.test(raw)) return "This environment does not serve it.";
   if (/\b(5\d\d|timeout|fetch failed|network)/i.test(raw)) return "The service did not answer. Try again shortly.";
   if (/reason|evidence|classification|categor|reviewed|retrieved|fresh|timestamp|must |required|invalid/i.test(raw) && !/\b(src|stack|SELECT|INSERT|UPDATE)\b/i.test(raw)) return raw;
@@ -261,26 +261,22 @@ export default function ShariahPage() {
   const [loaded, setLoaded] = useState(false);
   const mode: ShariahMode | null = modeState?.mode ?? null;
   /*
-   * An ordinary account may READ this screen (`GET /api/shariah/*`) and every
-   * write is refused with a 403. Offering it Turn on, Sync, the batch review
-   * and the publish form was a set of controls that appear to work and end in
-   * a refusal; for a known user they are not rendered. While the session is
-   * still being read they are not rendered either, so they never flash: the
-   * read-only view is the neutral one (no control, no refusal, and copy that
-   * is true for any account). A session that could not be read gets the same
-   * neutral, read-only view — the backend is still what refuses. The header's
-   * copy is role-free in that window too, so neither the operator's "by you"
-   * nor the user's "by the administrator" is a guess.
+   * OWNER17:ACCT-B: every signed-in account manages its OWN Shariah work —
+   * research, evidence, decisions, adoption, review policy and Mode — and the
+   * server scopes each write to that account. While the session is still
+   * being read, or could not be read, no write control is drawn (they never
+   * flash) and the copy is neutral; the backend is still what decides.
    */
   const role = useSessionRole();
-  const canManage = role === "admin";
+  const canManage = role === "admin" || role === "user";
+  /** Neither known yet, nor known to be signed in: the neutral, read-only view. */
+  const roleUnknown = !canManage;
   /*
-   * Neither a known administrator nor a known user — still being read, or the
-   * read failed. Written as "not admin and not user" rather than naming the
-   * other states, so a new one (a failed read) gets the role-free copy and
-   * the read-only view without this page having to know its name.
+   * Refreshing the shared listings catalogue is installation-wide (every
+   * account reads the same list), so it stays the installation operator's
+   * (inventory §3) — it is not one account's own Shariah work.
    */
-  const roleUnknown = role !== "admin" && role !== "user";
+  const canRefreshSharedList = role === "admin";
   /*
    * Turning enforcement ON asks first. One click used to refuse every BUY on
    * the Platform — on a fresh install with nothing ELIGIBLE that is a total
@@ -445,14 +441,11 @@ export default function ShariahPage() {
           <PageHeader
             title="Shariah"
             description={canManage
-              ? `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · every classification is published deliberately by you. Nothing here is decided automatically.`
-              : roleUnknown
-              ? `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · Screening decisions are published deliberately; nothing here is decided automatically.`
-              : `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · Screening decisions and enforcement are managed by the administrator. This screen shows the current universe and, for each asset, the published decision, its evidence and whether a BUY is allowed under the current mode.`}
+              ? `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · every classification is published deliberately by you, for your account. Nothing here is decided automatically.`
+              : `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · Screening decisions are published deliberately; nothing here is decided automatically.`}
           />
-          <p className="mt-2 max-w-3xl text-xs leading-5 text-ink-muted">{canManage ? "You publish evidence-backed screening decisions"
-            : roleUnknown ? "Screening decisions are evidence-backed"
-            : "The administrator publishes evidence-backed screening decisions"}; Trading Scene does not issue religious rulings. Mode ON permits new BUY exposure only for ELIGIBLE assets. Mode OFF removes this screening gate. SELL remains available and existing positions are never automatically liquidated.</p>
+          <p className="mt-2 max-w-3xl text-xs leading-5 text-ink-muted">{canManage ? "You publish evidence-backed screening decisions for your own account"
+            : "Screening decisions are evidence-backed"}; Trading Scene does not issue religious rulings. Mode ON permits new BUY exposure only for ELIGIBLE assets. Mode OFF removes this screening gate. SELL remains available and existing positions are never automatically liquidated.</p>
           <details className="mt-1 text-xs text-ink-muted"><summary className="cursor-pointer">Understand screening statuses</summary>
             <p className="mt-1">ELIGIBLE: approved under a published decision. REVIEW: evidence needs further review. EXCLUDED: excluded under the published policy. UNSCREENED: no decision yet. UNKNOWN: registry identity cannot be established. STALE: a prior decision was invalidated and fresh review is required. UNSCREENED and STALE are lifecycle states, not classifications; both count as REVIEW for enforcement. All except ELIGIBLE block new BUY when Mode is ON.</p>
             <p>Due for re-review is an advisory reminder: the existing decision still stands. It is different from STALE.</p>
@@ -566,11 +559,14 @@ export default function ShariahPage() {
                 {change.scope === "legacy" && (
                   <span className="text-ink-faint">installation-wide, before each account had its own Mode</span>
                 )}
-                <span className={change.botFloorPushed ? "text-ink-faint" : "text-warn"}>
-                  {change.botFloorPushed
-                    ? "Bot floor moved"
-                    : "Bot floor NOT moved — no control channel"}
-                </span>
+                {/* ACCT-B review H1: an account whose Mode the Bot floor does not follow has no floor to move. */}
+                {(change.scope === "legacy" || modeState?.botFloorApplies !== false) && (
+                  <span className={change.botFloorPushed ? "text-ink-faint" : "text-warn"}>
+                    {change.botFloorPushed
+                      ? "Bot floor moved"
+                      : "Bot floor NOT moved — no control channel"}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -600,7 +596,8 @@ export default function ShariahPage() {
       {notice && <Notice tone="success" role="status">{notice}</Notice>}
 
       {view === "research" && (
-        <ResearchWorkflow canManage={canManage} mode={mode} onRegistryChanged={loadUniverse} />
+        <ResearchWorkflow canManage={canManage} canRefreshSharedList={canRefreshSharedList} mode={mode}
+          onRegistryChanged={loadUniverse} />
       )}
 
       {view === "status" && (
@@ -635,17 +632,18 @@ export default function ShariahPage() {
           {universe && universe.counts.active === 0 && (
             <div className="border-b border-border bg-warn/10 px-4 py-2 text-sm leading-5 text-warn">
               {/* The legend's word for an asset with no decision, so the two never disagree. */}
-              {canManage ? (<>
+              {canRefreshSharedList ? (<>
                 This registry is empty, so every asset counts as REVIEW (UNSCREENED) until a decision
                 is published, and turning enforcement on would refuse every BUY.{" "}
                 Open <span className="font-medium">Research</span> and select{" "}
                 <span className="font-medium">Refresh available assets</span> to load the Binance list; it
                 classifies nothing.
               </>) : (
-                // A user has no Sync control, so the warning must not name one.
+                // The shared list is refreshed by whoever runs this server; this account has no such control.
                 "This registry is empty, so every asset counts as REVIEW (UNSCREENED) until a decision "
-                + "is published and, with enforcement on, every BUY is refused. Only the administrator "
-                + "can populate it."
+                + "is published and, with enforcement on, every BUY is refused. Selecting assets under "
+                + "Research brings them into it; the shared list of available assets is refreshed by "
+                + "whoever runs this server."
               )}
             </div>
           )}
@@ -666,7 +664,7 @@ export default function ShariahPage() {
           {universe && (
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-xs text-ink-muted">
               <span>Re-review a settled decision after</span>
-              {/* The horizon is stated to a user, not offered as a control the server refuses. */}
+              {/* Read-only only while the session is unknown; each account sets its own horizon. */}
               {!canManage && (
                 <span className="text-ink">{universe.reviewPolicy.reviewMaxAgeDays
                   ? `${universe.reviewPolicy.reviewMaxAgeDays} days` : "never (off)"}</span>
@@ -701,7 +699,7 @@ export default function ShariahPage() {
             With enforcement on, only ELIGIBLE assets can be bought; REVIEW, UNSCREENED and STALE are refused.
             {canManage
               ? " Screening, evidence and publication — the work that moves an asset between these states — live under Screening & publication."
-              : " Each asset's published decision and its evidence are under Universe & decisions."}
+              : " Each asset's published decision and its evidence are under Screened assets."}
           </p>
         </Card>
       )}
@@ -729,16 +727,16 @@ export default function ShariahPage() {
         );
       })()}
       {/*
-        OWNER17 SH-01 B2: every signed-in account exports and previews; adopting
-        is the administrator's for now (review F1); the server enforces the same.
+        OWNER17 SH-01 B2 / ACCT-B: every signed-in account exports, previews and
+        adopts — into its own account only; the server enforces the same.
       */}
       {view === "status" && !roleUnknown && (
-        <DecisionExchange canAdopt={canManage}
+        <DecisionExchange
           onDone={async (message) => { setNotice(message); await loadUniverse(); }}
           onChanged={loadUniverse}
           onError={(headline, e) => setError(failed(headline, e))} />
       )}
-      {/* Every step of the batch review ends in a write: the admin's workflow only. */}
+      {/* Every step of the batch review ends in a write to this account's own decisions. */}
       {screeningView && canManage && (
       <BatchReviewCard
         currentAssets={universe?.assets ?? []}
@@ -1371,7 +1369,7 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
             </div>
           )}
           {!canManage && detail.publications.length === 0 && (
-            <p className="mt-1">No decision yet — evidence recorded by the administrator is shown for transparency.</p>
+            <p className="mt-1">No decision yet.</p>
           )}
           {/*
             An imported decision's reason is STRUCTURED text — the researcher's

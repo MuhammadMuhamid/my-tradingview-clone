@@ -78,6 +78,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   // outlives its owner as ownerless — and so reads no account's decisions.
   "shariah_account_records.user_id": "c",
   "shariah_account_modes.user_id": "c",
+  // OWNER17:ACCT-B (migration 081): the account's own re-review interval goes with it.
+  "shariah_account_review_policies.user_id": "c",
   "deployments.owner_user_id": "n",
 };
 
@@ -244,6 +246,7 @@ test("account deletion", async (t) => {
     await query(`WITH a AS (INSERT INTO shariah_assets DEFAULT VALUES RETURNING asset_id)
                  INSERT INTO shariah_account_records (user_id, asset_id) SELECT $1, asset_id FROM a`, [full.id]);
     await query("INSERT INTO shariah_account_modes (user_id, mode) VALUES ($1, 'enforce')", [full.id]);
+    await query("INSERT INTO shariah_account_review_policies (user_id, review_max_age_days) VALUES ($1, 90)", [full.id]);
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.
     const membership = await packages.addMember(full.id, settledCohort, ADMIN_USER_ID);

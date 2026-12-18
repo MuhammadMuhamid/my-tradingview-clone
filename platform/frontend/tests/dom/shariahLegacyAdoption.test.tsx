@@ -51,9 +51,9 @@ function seed(): void {
     assets: [AAA],
   }));
   server.routes.set("GET /api/shariah/snapshots", () => ({ snapshots: [] }));
-  // This account's Mode is OFF; another account enforces, so the Bot floor stays armed.
-  server.routes.set("GET /api/shariah/mode", () => ({ mode: "off", policyVersion: "TS_SHARIAH_V1",
-    botControlChannel: true, botMode: "enforce", botFloorExpected: "enforce", botFloorHeldByAnotherAccount: true, inSync: true }));
+  // This account's Mode is OFF (it owns the installation floor, which the Bot confirms off).
+  server.routes.set("GET /api/shariah/mode", () => ({ mode: "off", policyVersion: "TS_SHARIAH_V1", botFloorApplies: true,
+    botControlChannel: true, botMode: "off", botFloorExpected: "off", inSync: true }));
   server.routes.set("GET /api/shariah/mode/history", () => ({ changes: [{
     id: "1", fromMode: "off", toMode: "enforce", changedAt: "2026-09-03T00:00:00.000Z",
     changedBy: "Administrator", botFloorPushed: true, policyVersion: "TS_SHARIAH_V1", scope: "legacy",
@@ -85,13 +85,26 @@ async function mount(): Promise<void> {
 
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
 
-test("the Mode is this account's, and another account's armed floor is explained, not shown as drift", async () => {
-  me("admin");
+test("ACCT-B H1: a friend's Mode ON is the friend's own; the owner's Bot floor is not theirs, and is explained in words", async () => {
+  // A friend's ordinary account: Mode ON; the Bot floor follows the installation owner, so the server neither reads nor pushes it.
+  server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1", botFloorApplies: false,
+    botControlChannel: null, botMode: null, botFloorExpected: null, inSync: null }));
+  server.routes.set("GET /api/shariah/mode/history", () => ({ changes: [
+    { id: "2", fromMode: "off", toMode: "enforce", changedAt: "2026-12-18T00:00:00.000Z",
+      changedBy: "friend@example.test", botFloorPushed: false, policyVersion: "TS_SHARIAH_V1", scope: "account" },
+    { id: "1", fromMode: "off", toMode: "enforce", changedAt: "2026-09-03T00:00:00.000Z",
+      changedBy: "Before accounts (shared record)", botFloorPushed: true, policyVersion: "TS_SHARIAH_V1", scope: "legacy" },
+  ] }));
+  me("user");
   await mount();
-  assert.ok(screen.getByText(/^Your Shariah Mode: OFF/));
-  assert.ok(screen.getByText(/Another account on this installation enforces, so the Bot's floor for signals that\s+carry no account's decision stays on; your own orders carry your Mode\./));
-  assertAbsent(screen.queryByText(/out of sync/), "a floor another account holds is not drift");
+  assert.ok(screen.getByText(/^Your Shariah Mode: ON/));
+  assert.ok(screen.getByText("Bot floor: not used by your account"));
+  assert.ok(screen.getByText(/every BUY this Platform places for your account is checked\s+against your own decisions/));
+  assertAbsent(screen.queryByText(/out of sync/), "a floor that follows another account is not drift");
+  assertAbsent(screen.queryByText(/Bot floor: not armed/), "nor a fault");
+  assertAbsent(screen.queryByText(/Bot floor NOT moved/), "the friend's own change had no floor to move");
   assert.ok(screen.getByText(/installation-wide, before each account had its own Mode/), "the legacy Mode change is labelled");
+  assert.ok(screen.getByText("Bot floor moved"), "the legacy change still says what it did");
 });
 
 test("legacy decisions are a reference; adopting all of them is one deliberate click", async () => {
@@ -136,9 +149,12 @@ test("the asset panel shows the legacy decision beside this account's status and
   assert.ok(screen.getByText(/Adopted the legacy decision for AAA as your own \(decision #40, from legacy #12\)\./));
 });
 
-test("an ordinary account sees the reference and is offered no adoption control", async () => {
+// OWNER17:ACCT-B (rewritten from "offered no adoption control"): every account may adopt the shared
+// legacy reference deliberately — into its own account (the server scopes it; shariahAccountWritesDb).
+test("an ordinary account sees the reference and may adopt it deliberately into its own account", async () => {
   me("user");
   await mount();
   assert.ok(document.querySelector("[data-legacy-adoption]"));
-  assertAbsent(button("Adopt all as my decisions"), "the adoption control the server refuses");
+  assert.ok(button("Adopt all as my decisions"), "the account's own deliberate adoption");
+  assert.deepEqual(adoptions, [], "nothing is adopted without the click and the confirmation");
 });

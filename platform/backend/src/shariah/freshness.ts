@@ -22,7 +22,8 @@
  * pack — and the operator re-screens. The system keeps its property that only a
  * deliberate publication changes what may be bought.
  */
-import { query } from "../db/pool";
+import { pool, query } from "../db/pool";
+import type { ShariahDbClient } from "./sync";
 
 /** Days after which a published decision is surfaced as due; null disables it. */
 export interface ShariahReviewPolicy {
@@ -31,23 +32,40 @@ export interface ShariahReviewPolicy {
 
 const DAY_MS = 86_400_000;
 
-export async function getShariahReviewPolicy(): Promise<ShariahReviewPolicy> {
-  const { rows } = await query<{ review_max_age_days: number | null }>(
-    "SELECT review_max_age_days FROM shariah_review_policy WHERE id = true",
-  );
+/*
+ * OWNER17:ACCT-B: THIS ACCOUNT's interval (owner decision 2026-12-18: the
+ * review policy is per account). An account's own row always wins, including
+ * an explicit null (off). An account without a row — one created after
+ * migration 081 seeded every existing account — starts from the frozen
+ * installation value, which nothing writes any more.
+ */
+const POLICY_SQL = `
+  SELECT CASE WHEN a.user_id IS NOT NULL THEN a.review_max_age_days ELSE g.review_max_age_days END
+           AS review_max_age_days
+    FROM (SELECT 1) one
+    LEFT JOIN shariah_account_review_policies a ON a.user_id = $1::uuid
+    LEFT JOIN shariah_review_policy g ON g.id = true`;
+
+export async function reviewPolicyFor(db: ShariahDbClient, userId: string): Promise<ShariahReviewPolicy> {
+  const { rows } = await db.query<{ review_max_age_days: number | null }>(POLICY_SQL, [userId]);
   return { reviewMaxAgeDays: rows[0]?.review_max_age_days ?? null };
 }
 
-export async function setShariahReviewPolicy(days: number | null): Promise<ShariahReviewPolicy> {
+export async function getShariahReviewPolicy(userId: string): Promise<ShariahReviewPolicy> {
+  return reviewPolicyFor(pool, userId);
+}
+
+/** Sets THIS account's interval only. Never the frozen installation value, never another account's. */
+export async function setShariahReviewPolicy(userId: string, days: number | null): Promise<ShariahReviewPolicy> {
   if (days !== null && (!Number.isInteger(days) || days <= 0)) {
     throw new Error(`reviewMaxAgeDays must be a positive whole number of days or null, got ${days}`);
   }
   const { rows } = await query<{ review_max_age_days: number | null }>(
-    `INSERT INTO shariah_review_policy (id, review_max_age_days, updated_at)
-     VALUES (true, $1, now())
-     ON CONFLICT (id) DO UPDATE SET review_max_age_days = $1, updated_at = now()
+    `INSERT INTO shariah_account_review_policies (user_id, review_max_age_days, updated_at)
+     VALUES ($1, $2, now())
+     ON CONFLICT (user_id) DO UPDATE SET review_max_age_days = $2, updated_at = now()
      RETURNING review_max_age_days`,
-    [days],
+    [userId, days],
   );
   return { reviewMaxAgeDays: rows[0]?.review_max_age_days ?? null };
 }

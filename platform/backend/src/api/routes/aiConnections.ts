@@ -39,13 +39,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * What the Profile page needs to print exact connection commands: the local
  * API address and, when this backend runs from a source checkout (where
- * `npm run mcp` exists), its folder. The folder is a server filesystem path,
- * so only local development (no sign-in) or the administrator sees it (MCP
- * review F5); everyone else gets null and the page says which folder to use.
+ * `npm run mcp` exists), its folder. The folder is a server filesystem path
+ * (MCP review F5), so it is shown only in local development (no sign-in),
+ * where the server's folder is the person's own checkout. With sign-in on,
+ * every account alike gets null and the page says which folder to use
+ * (OWNER17:ACCT-B: no per-role difference).
  */
-function connectHints(isAdmin: boolean): { url: string; backendDir: string | null } {
+function connectHints(): { url: string; backendDir: string | null } {
   const dir = process.cwd();
-  const mayShow = !config.authEnabled || isAdmin;
+  const mayShow = !config.authEnabled;
   return { url: `http://127.0.0.1:${config.port}`,
     backendDir: mayShow && existsSync(join(dir, "src", "mcp", "main.ts")) ? dir : null };
 }
@@ -128,7 +130,7 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     if (created === "full") return tooMany(reply);
     if (!created) return reply.code(401).send({ error: "not authenticated" });
     req.log.info({ userId: id, connectionId: created.id, scopes: created.scopes }, "AI connection created");
-    return reply.code(201).send({ connection: created, token, connect: connectHints(account.role === "admin") });
+    return reply.code(201).send({ connection: created, token, connect: connectHints() });
   });
 
   app.patch("/api/auth/ai-connections/:id", async (req, reply) => {

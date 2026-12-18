@@ -157,6 +157,7 @@ test("a 401 says the session has ended and offers sign-in that returns to the Sc
   assertAbsent(screen.queryByText(/You may need to sign in again/), "the old guess");
 });
 
+// OWNER17:ACCT-B: the wording no longer names an administrator role; a 403 is an installation-wide action.
 test("a 403 is a different refusal: no sign-in offered, it says who may do this", async () => {
   server.routes.set("POST /api/shariah/assets/1/publications", () => new Response(
     JSON.stringify({ error: "This part of the platform is available to the administrator only." }), { status: 403 }));
@@ -165,7 +166,7 @@ test("a 403 is a different refusal: no sign-in offered, it says who may do this"
   fireEvent.click(screen.getByRole("button", { name: "Publish under TS_SHARIAH_V1" }));
   await settle();
   const alert = within(besidePublish()).getByRole("alert");
-  assert.match(alert.textContent ?? "", /only the administrator can/);
+  assert.match(alert.textContent ?? "", /installation-wide action for whoever runs this server/);
   assertAbsent(within(alert).queryByRole("link", { name: "Sign in again" }), "a sign-in link for a valid session");
 });
 
@@ -313,14 +314,18 @@ test("the re-review horizon is the shared 34px Select", async () => {
 
 // ── A11: a reader without a decision is told so ─────────────────────────────
 
-test("an ordinary account sees 'No decision yet' for an unpublished asset, not 'recorded but not enforced'", async () => {
+// OWNER17:ACCT-B (rewritten): an ordinary account decides for itself, so for an unpublished asset it is
+// offered its own evidence and publish controls — and still never a claim that a decision exists.
+test("an ordinary account is offered its own publish controls for an unpublished asset, not 'recorded but not enforced'", async () => {
   me("user");
   await mount();
   fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
   await settle();
   fireEvent.click(screen.getByRole("button", { name: /^BTC/ }));
   await settle();
-  assert.ok(screen.getByText("No decision yet — evidence recorded by the administrator is shown for transparency."));
+  assert.ok(screen.getByText("Publish a decision"), "the account's own publish form");
+  assert.ok(button("Record evidence"), "the account's own evidence");
+  assertAbsent(screen.queryByText(/evidence recorded by the administrator/), "no administrator wording");
   assertAbsent(screen.queryByText(/recorded but not enforced/), "a claim that a decision exists");
 });
 

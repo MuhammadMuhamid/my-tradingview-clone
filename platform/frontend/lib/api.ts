@@ -165,7 +165,16 @@ export interface PineScript {
   updatedAt: string;
   /** Opaque decimal string; changes on every save. */
   revision?: string;
+  /**
+   * False for a BUILT-IN (the shared library every account reads). Built-ins
+   * are read-only for every account (OWNER17:ACCT-B): saving one makes the
+   * account's own copy; it cannot be edited or deleted in place.
+   */
+  owned?: boolean;
 }
+
+/** A shared built-in script: read-only for every account; copy it to change it. */
+export const isBuiltinScript = (s: Pick<PineScript, "owned">): boolean => s.owned === false;
 
 export interface PineInputDef {
   key: string;

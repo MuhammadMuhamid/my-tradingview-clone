@@ -3,10 +3,12 @@
  * files ③ import results ④ approve.
  *
  * Registered from `shariahRoutes` (same prefix, same session gate): every GET
- * here is readable by a signed-in account, every write is admin-only twice —
- * by the gate (`USER_ROUTES` admits only `GET /api/shariah/*`) and by the
- * route's own operator check. Batches and their drafts are visible only to
- * their creator and to administrators; another account's batch answers 404.
+ * here is readable by a signed-in account and every write acts on the
+ * signed-in account's OWN research (OWNER17:ACCT-B; `USER_ROUTES` lists each
+ * write). Batches and their drafts are their creator's alone; another
+ * account's batch answers 404 exactly like a missing one. Refreshing the
+ * shared listings catalogue is installation-wide and stays the installation
+ * operator's (inventory §3).
  *
  * Nothing here classifies or publishes on its own. Approval hands each
  * returned file to the existing import/publication path (`researchBatch.ts`).
@@ -28,7 +30,7 @@ import { decisionAgeDays, isDueForReReview, type ShariahReviewPolicy } from "../
 import type { BinanceSpotSymbolMeta } from "../../shariah/sync";
 import type { AllocationRequest } from "../../shariah/allocation";
 import type { ShariahAssetState } from "../../repositories/shariah";
-import { isAdmin, userIdOf } from "../../security/requestUser";
+import { userIdOf } from "../../security/requestUser";
 import type { CanonicalInstrument } from "../../market/model";
 import { ProviderUnavailableError } from "../../market/retry";
 
@@ -37,13 +39,17 @@ type Operator = { identity: string } | { status: 401 | 403; error: string };
 export interface ShariahResearchDeps {
   connect: () => Promise<PoolClient>;
   readExchangeSymbols: () => Promise<readonly BinanceSpotSymbolMeta[]>;
-  operatorOf: (req: FastifyRequest) => Promise<Operator>;
+  /** Any signed-in account, acting on its own research (OWNER17:ACCT-B). */
+  accountActorOf: (req: FastifyRequest) => Promise<Operator>;
+  /** The installation operator: only the shared catalogue refresh (inventory §3). */
+  installationOperatorOf: (req: FastifyRequest) => Promise<Operator>;
   /** The registry sync the old "Sync universe" ran, given the same exchange answer. */
   syncRegistry: (exchangeSymbols: readonly BinanceSpotSymbolMeta[]) =>
     Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; status: number; body: Record<string, unknown> }>;
   /** THIS account's view of the registry (OWNER17 SH-01 B1). */
   listAllAssets: (userId: string) => Promise<ShariahAssetState[]>;
-  getReviewPolicy: () => Promise<ShariahReviewPolicy>;
+  /** THIS account's re-review interval (OWNER17:ACCT-B). */
+  getReviewPolicy: (userId: string) => Promise<ShariahReviewPolicy>;
   trackedSymbols: () => Promise<string[]>;
   loadContext: ReviewPackContextLoader;
   /**
@@ -56,7 +62,7 @@ export interface ShariahResearchDeps {
   listListingAssets: (venueId: string, userId: string) => Promise<ShariahAssetState[]>;
 }
 
-const viewerOf = (req: FastifyRequest): BatchViewer => ({ userId: userIdOf(req), isAdmin: isAdmin(req) });
+const viewerOf = (req: FastifyRequest): BatchViewer => ({ userId: userIdOf(req) });
 
 function sendBatchError(reply: FastifyReply, error: unknown) {
   if (error instanceof ResearchBatchError) {
@@ -160,7 +166,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
       [await listCatalog(client), await openAssignments(client, viewer)] as const);
     const [registry, reviewPolicy, tracked] = await Promise.all([
-      deps.listAllAssets(viewer.userId), deps.getReviewPolicy(), deps.trackedSymbols(),
+      deps.listAllAssets(viewer.userId), deps.getReviewPolicy(viewer.userId), deps.trackedSymbols(),
     ]);
     const trackedSet = new Set(tracked);
     const byBase = new Map(registry.map((a) => [a.baseAsset, a]));
@@ -213,7 +219,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   async function venueCatalog(viewer: BatchViewer, venue: SpotResearchVenue) {
     const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
       [await listVenueCatalog(client, venue), await openAssignments(client, viewer)] as const);
-    const [registry, reviewPolicy] = await Promise.all([deps.listListingAssets(venue.venueId, viewer.userId), deps.getReviewPolicy()]);
+    const [registry, reviewPolicy] = await Promise.all([deps.listListingAssets(venue.venueId, viewer.userId), deps.getReviewPolicy(viewer.userId)]);
     const byId = new Map(registry.map((a) => [String(a.assetId), a]));
     const now = Date.now();
     const assets = listings
@@ -262,7 +268,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
    * path below — never through another venue, mirror or location.
    */
   app.post("/api/shariah/catalog/refresh", async (req, reply) => {
-    const operator = await deps.operatorOf(req);
+    const operator = await deps.installationOperatorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const requested = ((req.body ?? {}) as { venue?: unknown }).venue;
     if (requested !== undefined && requested !== RESEARCH_VENUE.id) {
@@ -321,7 +327,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
 
   /** ② Export: creates the batch and its files. Nothing about the assets' status changes. */
   app.post("/api/shariah/research-batches", async (req, reply) => {
-    const operator = await deps.operatorOf(req);
+    const operator = await deps.accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
@@ -381,7 +387,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
 
   /** ③ One returned file into the draft. The browser sends each chosen file in turn. */
   app.post("/api/shariah/research-batches/:batchId/results", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
-    const operator = await deps.operatorOf(req);
+    const operator = await deps.accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const { batchId } = req.params as { batchId: string };
     const body = (req.body ?? {}) as { fileName?: unknown; document?: unknown };
@@ -400,9 +406,9 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     } catch (error) { return sendBatchError(reply, error); }
   });
 
-  /** ④ Approve: administrator only; each file through the existing publication path. */
+  /** ④ Approve: the batch's own account only; each file through the existing publication path. */
   app.post("/api/shariah/research-batches/:batchId/approve", async (req, reply) => {
-    const operator = await deps.operatorOf(req);
+    const operator = await deps.accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const { batchId } = req.params as { batchId: string };
     const body = (req.body ?? {}) as { revision?: unknown; fileNos?: unknown; acknowledgedAssetIds?: unknown };
@@ -430,11 +436,11 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
 
   /**
    * Reject: decline to publish the returned classification for these assets.
-   * Administrator only, bound to the reviewed draft revision, a note is
-   * required; nothing is published and no status changes.
+   * The batch's own account only, bound to the reviewed draft revision, a
+   * note is required; nothing is published and no status changes.
    */
   app.post("/api/shariah/research-batches/:batchId/reject", async (req, reply) => {
-    const operator = await deps.operatorOf(req);
+    const operator = await deps.accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const { batchId } = req.params as { batchId: string };
     const body = (req.body ?? {}) as { revision?: unknown; assetIds?: unknown; note?: unknown };
@@ -460,7 +466,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   });
 
   app.post("/api/shariah/research-batches/:batchId/close", async (req, reply) => {
-    const operator = await deps.operatorOf(req);
+    const operator = await deps.accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const { batchId } = req.params as { batchId: string };
     try {

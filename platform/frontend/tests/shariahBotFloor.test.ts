@@ -37,7 +37,7 @@ const PAGE = "app/shariah/page.tsx";
 
 const state = (over: Partial<ShariahModeState> = {}): ShariahModeState => ({
   mode: "enforce", policyVersion: "TS_SHARIAH_V1",
-  botMode: "enforce", inSync: true, botFloorPushed: true, botControlChannel: true, botFloorHeldByAnotherAccount: null, ...over,
+  botMode: "enforce", inSync: true, botFloorPushed: true, botControlChannel: true, botFloorApplies: true, ...over,
 });
 
 // ── the four states ────────────────────────────────────────────────────────
@@ -55,6 +55,26 @@ test("Platform OFF claims no Bot floor rather than a healthy one", () => {
   assert.equal(view.level, "off");
   assert.equal(view.botEnforcing, false, "OFF is not an enforcement confirmation");
   assert.match(view.detail, /Trading behaviour is unchanged/);
+});
+
+test("OWNER17:ACCT-B H1: an account whose Mode the Bot floor does not follow is told so — never 'not armed', never 'enforcing'", () => {
+  // A friend's account: Mode ON, the Bot not read (its floor is the owner's), and a PUT that pushed nothing.
+  for (const over of [
+    { botFloorApplies: false, botMode: null, inSync: null, botControlChannel: null, botFloorPushed: null },
+    { botFloorApplies: false, botMode: null, inSync: null, botControlChannel: null, botFloorPushed: false },
+  ] as const) {
+    const view = describeShariahSync(state(over));
+    assert.equal(view.level, "off");
+    assert.equal(view.botEnforcing, false);
+    assert.equal(view.label, "Bot floor: not used by your account");
+    assert.match(view.detail, /checked against your own decisions/);
+    assert.match(view.detail, /follows the account that owns this installation's Bot, not yours/);
+  }
+  // The owner's account keeps every earlier state: a pushed=false with botFloorApplies true is still "not armed".
+  assert.equal(describeShariahSync(state({ botFloorPushed: false })).label, "Bot floor: not armed");
+  // A PUT answer without botFloorApplies keeps what the last read said.
+  const read = normalizeShariahMode({ mode: "enforce", botFloorApplies: false } as ShariahModeResponse);
+  assert.equal(normalizeShariahMode({ mode: "enforce", botFloorPushed: false } as ShariahModeResponse, read).botFloorApplies, false);
 });
 
 test("an unreachable Bot is UNKNOWN — not off, and never confirmed", () => {
@@ -173,7 +193,7 @@ test("a malformed or unknown mode is not read as enforcing", () => {
 test("normalising nothing is total and safe", () => {
   assert.deepEqual(normalizeShariahMode(null), {
     mode: "off", policyVersion: null, botMode: null, inSync: null, botFloorPushed: null, botControlChannel: null,
-    botFloorHeldByAnotherAccount: null,
+    botFloorApplies: null,
   });
   const previous = state();
   assert.deepEqual(normalizeShariahMode(undefined, previous), previous);

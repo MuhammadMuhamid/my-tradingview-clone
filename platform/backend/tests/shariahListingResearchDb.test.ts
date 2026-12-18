@@ -299,7 +299,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     const { createResearchBatch } = await import("../src/shariah/researchBatch");
     const client = await pool.connect();
     try {
-      const mine = await createResearchBatch(client, { viewer: { userId: ADMIN, isAdmin: false }, createdBy: "fixture",
+      const mine = await createResearchBatch(client, { viewer: { userId: ADMIN }, createdBy: "fixture",
         baseAssets: [], listingVenue: (await import("../src/shariah/catalog")).spotResearchVenue("coinbase-spot")!,
         instrumentIds: [SOL_CB], split: { fileCount: 1 }, includeAlreadyOut: false,
         loadContext: async () => ({ publications: new Map(), evidence: new Map() }) });

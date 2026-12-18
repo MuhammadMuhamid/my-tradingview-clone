@@ -15,11 +15,21 @@
  *    with it; `admin_audit.actor`, `ledger_entries.recorded_by`,
  *    `memberships.decided_by` and `packages.created_by` become NULL.
  *
+ * The account's own Shariah work goes with it too (review L6, migration 082),
+ * the same rule as its scripts and backtests: publications and the evidence
+ * links they cite, evidence notes, snapshots, research batches with their
+ * files, assets and decisions, and Mode changes. That history is append-only
+ * and has no foreign key to users, so it is removed here, after the users row,
+ * under the transaction-local `shariah.erasing_account`; the guard admits only
+ * that account's rows, only while the account no longer exists. Shared legacy
+ * records (no owner) and every other account's history are never touched.
+ *
  * Kept afterwards: audit rows naming the account only by its uuid in `target`
  * (no email or name is stored there), and the anonymous membership and ledger
  * rows for settled money.
  */
 import { randomBytes } from "node:crypto";
+import type { PoolClient } from "pg";
 import { pool } from "../db/pool";
 import { membershipBlocksDeletion } from "./packages";
 
@@ -33,6 +43,31 @@ export async function deletionBlocked(userId: string): Promise<boolean> {
   } finally {
     client.release();
   }
+}
+
+/**
+ * Review L6: the deleted account's own Shariah history, children before
+ * parents. Runs inside the deleting transaction, after the users row is gone
+ * (the account's current records, Mode and review policy cascade with it).
+ */
+async function eraseShariahWork(client: PoolClient, userId: string): Promise<void> {
+  await client.query("SELECT set_config('shariah.erasing_account', $1, true)", [userId]);
+  const batches = "SELECT batch_id FROM shariah_research_batches WHERE created_by_user = $1";
+  await client.query(`DELETE FROM shariah_research_decisions WHERE batch_id IN (${batches})`, [userId]);
+  await client.query(`DELETE FROM shariah_research_batch_assets WHERE batch_id IN (${batches})`, [userId]);
+  await client.query(`DELETE FROM shariah_research_batch_files WHERE batch_id IN (${batches})`, [userId]);
+  await client.query("DELETE FROM shariah_research_batches WHERE created_by_user = $1", [userId]);
+  await client.query(
+    `DELETE FROM shariah_universe_snapshot_entries
+      WHERE snapshot_id IN (SELECT snapshot_id FROM shariah_universe_snapshots WHERE owner_user_id = $1)`, [userId]);
+  await client.query("DELETE FROM shariah_universe_snapshots WHERE owner_user_id = $1", [userId]);
+  await client.query(
+    `DELETE FROM shariah_publication_evidence
+      WHERE publication_id IN (SELECT publication_id FROM shariah_publications WHERE owner_user_id = $1)`, [userId]);
+  await client.query("DELETE FROM shariah_publications WHERE owner_user_id = $1", [userId]);
+  await client.query("DELETE FROM shariah_evidence WHERE created_by_user = $1", [userId]);
+  await client.query("DELETE FROM shariah_mode_changes WHERE user_id = $1", [userId]);
+  await client.query("SELECT set_config('shariah.erasing_account', '', true)");
 }
 
 export async function deleteAccount(userId: string): Promise<DeletionOutcome> {
@@ -51,6 +86,7 @@ export async function deleteAccount(userId: string): Promise<DeletionOutcome> {
     await client.query("UPDATE memberships SET former_member_ref = $2 WHERE user_id = $1",
       [userId, `former-${randomBytes(4).toString("hex")}`]);
     const deleted = await client.query("DELETE FROM users WHERE id = $1 AND role <> 'admin'", [userId]);
+    if ((deleted.rowCount ?? 0) > 0) await eraseShariahWork(client, userId);
     await client.query("COMMIT");
     return (deleted.rowCount ?? 0) > 0 ? "deleted" : "not_found";
   } catch (error) {

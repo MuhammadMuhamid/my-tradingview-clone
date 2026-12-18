@@ -230,7 +230,7 @@ test("an ended session is told apart from every other refusal, and the way back 
   assert.match(identityRefusal(ended)!, /^Your session has ended — sign in again \(you will return here\)\./);
   const forbidden = new ShariahRequestError("This part of the platform is available to the administrator only.", 403);
   assert.equal(sessionEnded(forbidden), false);
-  assert.match(identityRefusal(forbidden)!, /only the administrator can/);
+  assert.match(identityRefusal(forbidden)!, /installation-wide action for whoever runs this server/);
   // A refusal of the decision itself is the server's own sentence, not an identity problem.
   const refused = new ShariahRequestError("ELIGIBLE requires at least one evidence item", 400);
   assert.equal(identityRefusal(refused), null);

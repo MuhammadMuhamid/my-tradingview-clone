@@ -431,7 +431,8 @@ export function identityRefusal(cause: unknown): string | null {
       + "Text pasted on this page is not kept, so copy it first if you need it.";
   }
   if (status === 403) {
-    return "This account may read Shariah decisions but not change them; only the administrator can.";
+    // OWNER17:ACCT-B: every account changes its own Shariah work; a 403 is an installation-wide action.
+    return "This account cannot do this: it is an installation-wide action for whoever runs this server, not one account's own Shariah work.";
   }
   return null;
 }
@@ -553,11 +554,12 @@ export interface ShariahModeResponse {
    */
   botFloorPushed?: boolean;
   /**
-   * OWNER17 SH-01 B1: `mode` is THIS account's. The Bot's floor (for signals
-   * that carry no account's decision) stays armed while another account
-   * enforces, and this says so.
+   * OWNER17:ACCT-B review H1: whether the execution Bot's installation floor
+   * (signals that carry no account's decision) follows THIS account's Mode.
+   * It follows only the account that owns the installation's Bot data; for
+   * every other account it is `false`, and the Bot is not read or pushed.
    */
-  botFloorHeldByAnotherAccount?: boolean;
+  botFloorApplies?: boolean;
 }
 
 /** The same answer with every field present, so readers never branch on undefined. */
@@ -568,7 +570,7 @@ export interface ShariahModeState {
   inSync: boolean | null;
   botFloorPushed: boolean | null;
   botControlChannel: boolean | null;
-  botFloorHeldByAnotherAccount: boolean | null;
+  botFloorApplies: boolean | null;
 }
 
 /**
@@ -583,7 +585,7 @@ export function normalizeShariahMode(
   previous: ShariahModeState | null = null
 ): ShariahModeState {
   if (!response) return previous ?? { mode: "off", policyVersion: null, botMode: null, inSync: null, botFloorPushed: null,
-    botControlChannel: null, botFloorHeldByAnotherAccount: null };
+    botControlChannel: null, botFloorApplies: null };
   const mode: ShariahMode = response.mode === "enforce" ? "enforce" : "off";
   const botMode = response.botMode === "enforce" || response.botMode === "off"
     ? response.botMode : null;
@@ -595,8 +597,8 @@ export function normalizeShariahMode(
     botFloorPushed: typeof response.botFloorPushed === "boolean" ? response.botFloorPushed : null,
     botControlChannel: typeof response.botControlChannel === "boolean" ? response.botControlChannel
       : previous?.botControlChannel ?? null,
-    botFloorHeldByAnotherAccount: typeof response.botFloorHeldByAnotherAccount === "boolean"
-      ? response.botFloorHeldByAnotherAccount : null,
+    botFloorApplies: typeof response.botFloorApplies === "boolean" ? response.botFloorApplies
+      : previous?.botFloorApplies ?? null,
   };
 }
 
@@ -625,7 +627,8 @@ export interface ShariahSyncView {
  *
  * The order of the checks is the safety argument:
  *
- *   1. Not enforcing here → nothing to confirm.
+ *   1. Not enforcing here → nothing to confirm. Enforcing, but the floor
+ *      follows another account (`botFloorApplies: false`) → nothing to confirm.
  *   2. A mutation that reported `botFloorPushed: false`, or a read that says no
  *      control channel is configured → no channel, no floor ("not armed").
  *      This is checked before anything else because it is the one case that
@@ -649,11 +652,24 @@ export function describeShariahSync(state: ShariahModeState | null): ShariahSync
       level: "off",
       label: "Bot floor: not required",
       detail: "Your account's Shariah Mode is OFF, so your trades are not screened and no Bot "
-        + "enforcement floor is claimed for you."
-        + (state.botFloorHeldByAnotherAccount === true
-          ? " Another account on this installation enforces, so the Bot's floor for signals that "
-            + "carry no account's decision stays on; your own orders carry your Mode."
-          : " Trading behaviour is unchanged."),
+        + "enforcement floor is claimed for you. Trading behaviour is unchanged.",
+      botEnforcing: false,
+    };
+  }
+
+  /*
+   * OWNER17:ACCT-B review H1: the Bot's installation floor follows only the
+   * account that owns the installation's Bot data. For any other account it
+   * is neither armed nor claimed by this Mode — said in words, never as
+   * "not armed" (which would read as a fault) or "enforcing".
+   */
+  if (state.botFloorApplies === false) {
+    return {
+      level: "off",
+      label: "Bot floor: not used by your account",
+      detail: "Your Shariah Mode is ON: every BUY this Platform places for your account is checked "
+        + "against your own decisions. The execution Bot's installation floor, for signals sent "
+        + "straight to a Bot webhook, follows the account that owns this installation's Bot, not yours.",
       botEnforcing: false,
     };
   }
@@ -800,10 +816,6 @@ export function formatUniverseSync(r: ShariahUniverseSyncResult): string {
 }
 
 // ── OWNER17 SH-01 B2: sharing decisions between accounts ─────────────────────
-
-/** Review F1: the server's own refusal sentence, shown instead of the adopt controls to a standard account. */
-export const STANDARD_ADOPT_REFUSAL =
-  "Adopting decisions into a standard account opens together with publishing for standard accounts.";
 
 export interface ShariahExchangeListing { canonicalId: string; venue: string; base: string; quote: string }
 

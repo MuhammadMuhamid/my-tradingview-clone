@@ -61,7 +61,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { type Resolution } from "@/lib/resolution";
 import { Modal } from "@/components/Modal";
-import { api, type PineScript } from "@/lib/api";
+import { api, isBuiltinScript, type PineScript } from "@/lib/api";
 import type { AppliedIndicator } from "@/lib/indicators";
 import type { IndicatorsApi } from "@/lib/useIndicators";
 import type { NativeStudiesApi } from "@/lib/useNativeStudies";
@@ -401,6 +401,10 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
 
   const scriptInfo = useCallback((s: PineScript): string => {
     const count = appliedCount(s);
+    if (isBuiltinScript(s)) {
+      return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · built-in, read-only (open it in the editor to save your own copy)`
+        + (count > 0 ? `\nOn this chart · ${count} instance${count === 1 ? "" : "s"}` : "");
+    }
     return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · saved `
       + `${s.updatedAt ? new Date(s.updatedAt).toLocaleDateString() : "locally"}`
       + (count > 0 ? `\nOn this chart · ${count} instance${count === 1 ? "" : "s"}` : "");
@@ -436,10 +440,11 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
           >
             <path d="M4 16.5V20h3.5L18 9.5 14.5 6 4 16.5zM13.3 7.2l3.5 3.5" />
           </RowGlyph>
-          <RowGlyph label={`Delete ${s.name} from the library`} danger
+          {/* OWNER17:ACCT-B: a built-in is read-only for every account (copy it in the editor). */}
+          {!isBuiltinScript(s) && <RowGlyph label={`Delete ${s.name} from the library`} danger
             onClick={() => void removeScript(s)}>
             <path d="M4 6.5h16M9.5 6.5V4h5v2.5M6.5 6.5l1 13.5h9l1-13.5" />
-          </RowGlyph>
+          </RowGlyph>}
         </>
       }
     />
