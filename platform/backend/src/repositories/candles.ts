@@ -156,3 +156,35 @@ export async function countCandles(
   );
   return rows[0]?.n ?? 0;
 }
+
+/**
+ * OWNER17:CMP-03: a version of the stored candles of one range that changes
+ * whenever any of them is inserted, updated or deleted, by this process or
+ * any other — read without sending the rows (one aggregate, ~55 ms for
+ * 175,000 1m rows, where reading them is ~730 ms).
+ *
+ * It is every row's `xmin` in open-time order (as a digest) and the count.
+ * `xmin` is the id of the transaction that wrote a row's current version,
+ * and ids are not reused (short of a 32-bit wraparound). A row visible when
+ * the version is read was written by a transaction that had committed, and
+ * a committed transaction writes nothing more; so any later insert or update
+ * puts into the range an id that was not in it, and a delete shortens it.
+ * This does NOT assume later writes get larger ids — they need not: an id is
+ * taken at a transaction's first write, not at its commit (review M1, where a
+ * count + sum of ids could stay equal after real changes). The server's start
+ * time is part of the version, so a restore into a restarted server never
+ * matches an old one. A cache that reads this BEFORE reading the rows can
+ * never pair a version with older rows (`engine/feedCache.ts`).
+ */
+export async function rangeVersion(
+  symbol: string, interval: Interval, from: number, to: number, runQuery: typeof query = query,
+): Promise<string> {
+  const { rows } = await runQuery<{ n: string; ids: string | null; started: Date }>(
+    `SELECT count(*)::text AS n, md5(string_agg(xmin::text, ',' ORDER BY open_time)) AS ids,
+            pg_postmaster_start_time() AS started
+       FROM candles WHERE symbol = $1 AND interval = $2 AND open_time >= $3 AND open_time <= $4`,
+    [symbol, interval, new Date(from), new Date(to)],
+  );
+  const r = rows[0];
+  return `${r?.started?.getTime() ?? 0}:${r?.n ?? "0"}:${r?.ids ?? "-"}`;
+}

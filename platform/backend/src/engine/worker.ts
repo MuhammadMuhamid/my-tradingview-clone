@@ -48,6 +48,7 @@ import { executePineCombination } from "../pine/searchCombination";
 import { pineEngineFingerprint } from "../pine/strategyRun";
 import { BACKTEST_MAX_CONCURRENT, workerBudget } from "../pine/runInWorker";
 import { NativeEngineChangedError } from "./nativeRun";
+import { feedCacheStats } from "./feedCache";
 
 const POLL_MS = 3000;
 export const HEARTBEAT_MS = 5_000;
@@ -289,7 +290,9 @@ export async function processNextBacktest(
       [job.id],
     );
     log.info(
-      { backtestId: job.id, trades: output.metrics.totalTrades, netPct: output.metrics.netProfitPct },
+      // OWNER17:CMP-03: the feed cache's size and use, with every finished run.
+      { backtestId: job.id, trades: output.metrics.totalTrades, netPct: output.metrics.netProfitPct,
+        feedCache: feedCacheStats() },
       "backtest finished",
     );
   } catch (err) {
@@ -336,7 +339,7 @@ export function startBacktestWorker(
 ): { stop: () => void } {
   const lanes = Math.max(1, opts.lanes ?? BACKTEST_MAX_CONCURRENT);
   // Review M2: the threads and heap this process may use, stated once.
-  log.info({ ...workerBudget(), lanes }, "backtest worker started");
+  log.info({ ...workerBudget(), lanes, feedCacheMb: feedCacheStats().maxBytes / 1024 / 1024 }, "backtest worker started");
   let active = 0;
   let sweeping = false;
   let stopped = false;

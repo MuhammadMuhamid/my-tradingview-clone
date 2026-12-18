@@ -23,7 +23,7 @@ import {
 import { runNativeInWorker } from "../pine/runInWorker";
 import type { TradeRecord, BacktestMetrics, EquityPoint, OpenTrade } from "../types/backtest";
 import { resolutionMs } from "../data/resolution";
-import { INTERVAL_MS, type Interval } from "../types/market";
+import { INTERVAL_MS, type Candle, type Interval } from "../types/market";
 import { canonicalInstrumentId } from "../market/model";
 import type { ProviderRegistry } from "../market/registry";
 import { providerRegistry } from "../market/providers";
@@ -32,6 +32,7 @@ import {
   type ResolvedSpotMarket, type SpotFeedSource, type SpreadSummary,
 } from "./marketSource";
 import { ProviderNetworkError, isTransientNetworkError } from "../market/retry";
+import { feedCache, type PreparedFeed } from "./feedCache";
 
 // The registry of native strategy modules lives with the simulation (./nativeRun.ts).
 
@@ -283,6 +284,106 @@ function finestLoadedFeedBelow(
 }
 
 /**
+ * One loaded feed's columns and fingerprints, from its candles.
+ *
+ * Boundaries may be partial because a pair was newly listed or the cache
+ * begins inside the requested warmup. A hole between two present candles is
+ * never partial coverage: toBars would compress it into one bar step.
+ * RESBT-02: stocks and FX close (`gapsRefused` false); `readSpotFeed` has
+ * already refused a missing bar while their market was open, and a closed
+ * night is no gap. RES-01: the dataset fingerprint covers exactly the closed
+ * candles simulated, warm-up included; review F4: a search's window
+ * fingerprint covers the simulated range only, since warm-up depends on the
+ * settings.
+ */
+function prepareFeed(candles: Candle[], symbol: string, interval: Interval, startMs: number, withWindow: boolean,
+  gapsRefused: boolean): PreparedFeed {
+  if (gapsRefused) assertNoInternalCandleGaps(candles, interval, `${symbol} ${interval}`);
+  return {
+    dataset: feedFingerprint(candles),
+    ...(withWindow ? { window: feedFingerprint(candles.filter((c) => c.openTime >= startMs)) } : {}),
+    bars: toBars(candles),
+  };
+}
+
+/** A prepared feed's window fingerprint, from its columns: the same fields `feedFingerprint` reads from candles. */
+function windowFingerprint(bars: Bars, startMs: number): FeedFingerprint {
+  const rows: Parameters<typeof feedFingerprint>[0][number][] = [];
+  for (let i = 0; i < bars.length; i++) {
+    if (bars.time[i]! < startMs) continue;
+    rows.push({ openTime: bars.time[i]!, closeTime: bars.closeTime[i]!, open: bars.open[i]!, high: bars.high[i]!,
+      low: bars.low[i]!, close: bars.close[i]!, volume: bars.volume[i]! });
+  }
+  return feedFingerprint(rows);
+}
+
+/**
+ * A Binance feed from the platform's candle store, downloading what the store
+ * lacks (`ensureCandles`), prepared by `prepareFeed`.
+ *
+ * OWNER17:CMP-03: through the feed cache (`./feedCache.ts`) unless it is off.
+ * A served entry is the same candles, so the same columns and fingerprints, as
+ * a fresh read: the store still reports the version read before they were.
+ * Only a read where `ensureCandles` downloaded nothing and had nothing to
+ * report is stored, so skipping it on a hit skips nothing it would have done.
+ * A miss also reads the range once, not twice: the rows `ensureCandles`
+ * counted are the rows used, unless it downloaded more.
+ */
+async function readStoreFeed(symbol: string, interval: Interval, from: number, startMs: number, endMs: number,
+  withWindow: boolean, log: (msg: string) => void): Promise<PreparedFeed> {
+  const prepare = (candles: Candle[]): PreparedFeed => {
+    if (candles.length === 0) throw new Error(`no ${interval} data for ${symbol}`);
+    return prepareFeed(candles, symbol, interval, startMs, withWindow, true);
+  };
+  const uncached = async (): Promise<PreparedFeed> => {
+    await ensureCandles(symbol, interval, from, endMs, log);
+    return prepare(await candleRepo.getCandles(symbol, interval, { from, to: endMs }));
+  };
+  if (!feedCache.enabled) return uncached();
+  // A miss: the rows `ensureCandles` counted, unless it downloaded more; stored only if it did and said nothing.
+  const load = async (): Promise<{ feed: PreparedFeed; cacheable: boolean }> => {
+    let counted: Candle[] | null = null;
+    let said = 0;
+    const coverage = await ensureCandles(symbol, interval, from, endMs, (msg) => { said += 1; log(msg); }, {
+      getCandles: async (...a) => (counted = await candleRepo.getCandles(...a)),
+    });
+    const reread = coverage.fetched || counted === null;
+    const candles = reread ? await candleRepo.getCandles(symbol, interval, { from, to: endMs }) : counted!;
+    return { feed: prepare(candles), cacheable: !reread && said === 0 };
+  };
+  let feed: PreparedFeed;
+  try {
+    feed = await feedCache.get(`${symbol} ${interval} ${from} ${startMs} ${endMs}`,
+      () => candleRepo.rangeVersion(symbol, interval, from, endMs).catch((e: unknown) => {
+        throw new FeedVersionUnavailable(e);
+      }),
+      load);
+  } catch (e) {
+    // Review L1: no version (e.g. a store that refuses system columns) means no cache, never a failed run.
+    if (!(e instanceof FeedVersionUnavailable)) throw e;
+    warnVersionUnavailable(e);
+    return uncached();
+  }
+  if (withWindow && !feed.window) feed.window = windowFingerprint(feed.bars, startMs);
+  return feed;
+}
+
+/** The store could not say which version of a range it holds; the run reads without the cache. */
+class FeedVersionUnavailable extends Error {
+  constructor(cause: unknown) {
+    super(`the candle store's range version could not be read: ${(cause as Error)?.message ?? String(cause)}`, { cause });
+  }
+}
+
+let versionWarned = false;
+/** Said once per process: the cache is bypassed, not broken runs. */
+function warnVersionUnavailable(e: FeedVersionUnavailable): void {
+  if (versionWarned) return;
+  versionWarned = true;
+  console.warn(`[backtest] feed cache bypassed: ${e.message}. Backtests read the candles directly.`);
+}
+
+/**
  * `signal` (RESBT-01) aborts an in-flight provider download when the run is
  * cancelled; `registry` is injectable so tests read recorded fixtures through
  * the real adapter, registry and candle cache.
@@ -395,7 +496,7 @@ export async function executeBacktest(
       await registerInstrument(need.symbol, log);
     }
     const from = startMs - module.warmupMs(need);
-    let candles;
+    let candles: Candle[] = [];
     if (spot) {
       // Checked before every feed, so a cancel stops between downloads too.
       log(`reading ${spot.venueLabel} ${spot.providerSymbol} ${need.interval} through the canonical candle service`);
@@ -422,24 +523,15 @@ export async function executeBacktest(
       if (candles.length === 0) {
         throw new BacktestMarketError(`${spot.venueLabel} returned no ${need.interval} bars for ${spot.providerSymbol} in this range.`);
       }
-    } else {
-      await ensureCandles(symbol, need.interval, from, endMs, log);
-      candles = await candleRepo.getCandles(symbol, need.interval, { from, to: endMs });
-      if (candles.length === 0) throw new Error(`no ${need.interval} data for ${symbol}`);
     }
-    // Boundaries may be partial because a pair was newly listed or the cache
-    // begins inside the requested warmup. A hole between two present candles
-    // is never partial coverage: toBars would compress it into one bar step.
-    // RESBT-02: stocks and FX close; `readSpotFeed` has already refused a
-    // missing bar while their market was open, and a closed night is no gap.
-    if (!spot || spot.kind === "crypto") assertNoInternalCandleGaps(candles, need.interval, `${symbol} ${need.interval}`);
-    datasetFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles);
-    if (row.optimizationRunId) {
-      windowFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles.filter((c) => c.openTime >= startMs));
-    }
-    const bars = toBars(candles);
-    feeds.set(bars);
-    loadedFeeds.push(bars);
+    // OWNER17:CMP-03: a stored Binance feed comes prepared, from the feed cache when the store is unchanged.
+    const prepared = spot
+      ? prepareFeed(candles, symbol, need.interval, startMs, Boolean(row.optimizationRunId), spot.kind === "crypto")
+      : await readStoreFeed(symbol, need.interval, from, startMs, endMs, Boolean(row.optimizationRunId), log);
+    datasetFeeds[`${symbol} ${need.interval}`] = prepared.dataset;
+    if (row.optimizationRunId) windowFeeds[`${symbol} ${need.interval}`] = prepared.window!;
+    feeds.set(prepared.bars);
+    loadedFeeds.push(prepared.bars);
   }
 
   /*

@@ -39,7 +39,9 @@ export interface FeedFingerprint {
 }
 
 /** Every field the simulation reads, in order. Two equal fingerprints = the same bars. */
-export function feedFingerprint(candles: readonly Candle[]): FeedFingerprint {
+export function feedFingerprint(
+  candles: readonly Pick<Candle, "openTime" | "closeTime" | "open" | "high" | "low" | "close" | "volume">[],
+): FeedFingerprint {
   const hash = createHash("sha256");
   for (const c of candles) {
     hash.update(`${c.openTime},${c.closeTime},${c.open},${c.high},${c.low},${c.close},${c.volume}\n`);

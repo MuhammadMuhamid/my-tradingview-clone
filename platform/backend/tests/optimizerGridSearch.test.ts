@@ -200,6 +200,9 @@ test("input fingerprints: candles by value, manifests independent of key order",
 
 test("a native backtest records the fingerprint of the candles it simulated", () => {
   const src = require("node:fs").readFileSync(path.resolve(__dirname, "../src/engine/backtester.ts"), "utf8") as string;
-  assert.match(src, /datasetFeeds\[`\$\{symbol\} \$\{need\.interval\}`\] = feedFingerprint\(candles\)/);
+  // OWNER17:CMP-03: the fingerprint and the simulated columns are made from the same candles in
+  // `prepareFeed` (cached as one prepared feed; tests/feedCacheDb proves a hit is bit-identical).
+  assert.match(src, /datasetFeeds\[`\$\{symbol\} \$\{need\.interval\}`\] = prepared\.dataset/);
+  assert.match(src, /dataset: feedFingerprint\(candles\),[\s\S]{0,160}bars: toBars\(candles\)/);
   assert.match(src, /dataset: datasetFingerprint\(datasetFeeds, row\.optimizationRunId \? windowFeeds : undefined\)/);
 });
