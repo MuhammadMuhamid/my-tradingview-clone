@@ -11,7 +11,7 @@
         "--viewport-size", "1440,900",
         "--allowed-origins", "127.0.0.1:3000;localhost:3000;127.0.0.1:4000;localhost:4000",
         "--caps", "vision,devtools",
-        "--output-dir", "${HOME}/Desktop/Trading-Codex-V3/TradingView-Parity-TVP8-20260913/tradingscene"
+        "--output-dir", ".playwright-mcp/tradingscene"
       ],
       "env": {}
     }
