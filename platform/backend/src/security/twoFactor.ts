@@ -89,15 +89,35 @@ const PENDING_PATH = "/api/auth/2fa";
 
 export type SignInMethod = "password" | "google" | "github";
 
+/**
+ * REVIEW-O17-INVITE-01 M1: a provider identity joined to a verified account
+ * by its email is written only after that account's second factor passes —
+ * carried here, sealed, until `/api/auth/2fa/login` succeeds.
+ */
+export interface PendingJoin {
+  kind: "google" | "github";
+  providerId: string;
+  email: string;
+  avatarUrl: string | null;
+}
+
 export interface PendingSignIn {
   userId: string;
   version: number;
   method: SignInMethod;
+  join?: PendingJoin;
   exp: number;
 }
 
+const isPendingJoin = (j: unknown): j is PendingJoin => {
+  const v = j as PendingJoin | null;
+  return typeof v === "object" && v !== null && (v.kind === "google" || v.kind === "github")
+    && typeof v.providerId === "string" && typeof v.email === "string"
+    && (v.avatarUrl === null || typeof v.avatarUrl === "string");
+};
+
 export function sealPendingSignIn(
-  input: { userId: string; version: number; method: SignInMethod }, secret: string, now = Date.now(),
+  input: { userId: string; version: number; method: SignInMethod; join?: PendingJoin }, secret: string, now = Date.now(),
 ): string {
   const body = Buffer.from(JSON.stringify({ ...input, exp: now + PENDING_TTL_MS }), "utf8").toString("base64url");
   const mac = createHmac("sha256", secret).update(`2fa.${body}`).digest("base64url");
@@ -111,6 +131,7 @@ export function openPendingSignIn(sealed: string | null, secret: string, now = D
   if (!safeEqual(mac, createHmac("sha256", secret).update(`2fa.${body}`).digest("base64url"))) return null;
   try {
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as PendingSignIn;
+    if (parsed.join !== undefined && !isPendingJoin(parsed.join)) return null;
     return parsed.exp > now && typeof parsed.userId === "string" ? parsed : null;
   } catch {
     return null;

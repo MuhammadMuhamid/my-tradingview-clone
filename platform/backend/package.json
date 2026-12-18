@@ -16,6 +16,7 @@
     "hash-password": "tsx src/security/session.ts",
     "reset-admin-2fa": "tsx src/scripts/resetAdmin2fa.ts",
     "set-role": "tsx src/scripts/setRole.ts",
+    "invitations": "tsx src/scripts/invitations.ts",
     "lint": "eslint src tests scripts --max-warnings=0",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build",
     "bench:candles": "node --no-maglev --env-file=tests/test.env --import tsx scripts/bench_candles.ts",

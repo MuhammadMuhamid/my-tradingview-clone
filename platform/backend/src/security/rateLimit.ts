@@ -186,3 +186,11 @@ export const verificationEmailLimiter = new FixedWindowLimiter(3, 10 * 60_000);
  * signing in.
  */
 export const bearerFailureLimiter = new FixedWindowLimiter(20, 60_000);
+
+/**
+ * OWNER17:INVITE-01: invitation codes typed at the sign-in page — per client
+ * address, and per code (keyed by its hash), whatever address it comes from.
+ * Every attempt counts, right or wrong: a real invitee needs one or two.
+ */
+export const invitationLimiter = new FixedWindowLimiter(10, 15 * 60_000);
+export const invitationCodeLimiter = new FixedWindowLimiter(5, 15 * 60_000);

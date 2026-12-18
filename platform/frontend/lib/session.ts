@@ -37,7 +37,8 @@ export interface SessionState {
   authenticated: boolean;
   authEnabled: boolean;
   user: SessionUser | null;
-  providers: { google: boolean; github: boolean; signups: boolean; email: boolean };
+  /** `invitations`: new accounts need an invitation code and Google (OWNER17:INVITE-01, ALLOW_SIGNUPS=invite). */
+  providers: { google: boolean; github: boolean; signups: boolean; email: boolean; invitations?: boolean };
   /**
    * True when `/api/auth/me` did not answer: a network failure or a non-2xx.
    *
@@ -50,7 +51,7 @@ export interface SessionState {
 
 /** What a read that did not answer leaves us with: no account, and that it failed. */
 const UNREAD: SessionState = {
-  authenticated: false, authEnabled: true, user: null, providers: { google: false, github: false, signups: true, email: false },
+  authenticated: false, authEnabled: true, user: null, providers: { google: false, github: false, signups: true, email: false, invitations: false },
   readFailed: true,
 };
 
@@ -97,7 +98,10 @@ async function fetchSession(): Promise<SessionState> {
       authenticated: !!body.authenticated,
       authEnabled: body.authEnabled !== false,
       user: body.user ?? null,
-      providers: { google: !!body.providers?.google, github: !!body.providers?.github, signups: body.providers?.signups !== false, email: !!body.providers?.email },
+      providers: {
+        google: !!body.providers?.google, github: !!body.providers?.github, signups: body.providers?.signups !== false,
+        email: !!body.providers?.email, invitations: !!body.providers?.invitations,
+      },
     };
   } catch {
     return UNREAD;

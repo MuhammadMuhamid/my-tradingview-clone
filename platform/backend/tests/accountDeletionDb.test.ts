@@ -55,6 +55,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "ma_alerts.user_id": "c",
   // OWNER17:SHARE-01 (085): results an account adopted from a shared research file go with it.
   "imported_research_results.owner_user_id": "c",
+  // OWNER17:INVITE-01 (090): a used invitation stays used; only its link to the deleted account goes.
+  "invitations.redeemed_by": "n",
   // RES-01: an account's settings searches (and, through optimization_run_id,
   // their combination backtests) are private research and go with it.
   "optimization_runs.owner_user_id": "c",

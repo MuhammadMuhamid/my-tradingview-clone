@@ -25,7 +25,16 @@
  *
  * GitHub follows the same rules. An account whose email is ALREADY verified has
  * no squatter to remove, so it keeps its password, its other links and its
- * two-factor setup, and still has to pass that second factor.
+ * two-factor setup, and still has to pass that second factor — and the new
+ * link is written only once it has (REVIEW-O17-INVITE-01 M1; carried in the
+ * sealed pending sign-in). Joining never REPLACES an identity of the same kind
+ * already linked: that is `<kind>_already_linked`.
+ *
+ * Invite-only (ALLOW_SIGNUPS=invite, REVIEW-O17-INVITE-01 H1): nothing above
+ * happens. An identity not yet linked whose email matches an account is
+ * refused (`<kind>_link_from_profile`): the owner signs in as usual and links
+ * it from Profile. Whether open mode should join by email at all is an owner
+ * decision (recorded in the campaign report).
  *
  * ── "Link Google / GitHub" from the profile ────────────────────────────────
  *
@@ -38,6 +47,21 @@
  * not a sign-in: it issues no session and skips nothing. A state works for one
  * callback only.
  *
+ * ── Invitations (OWNER17:INVITE-01, mission §8.2) ──────────────────────────
+ *
+ * With ALLOW_SIGNUPS=invite, open sign-up (password, Google, GitHub) is closed
+ * and a NEW account is made only like this: the visitor types an invitation
+ * code on the sign-in page (`POST /api/auth/google/invite`, rate limited per
+ * address and per code), which checks it and sends them to Google with the
+ * invitation's id sealed in the OAuth state. At the callback the invitation is
+ * redeemed and the account created together, in one transaction
+ * (`invitations.redeemForGoogle`). A code never attaches to an account that
+ * exists — not to the Google identity's own, not to one with its email — and
+ * is then left unused. After that, Google sign-in finds the account by its
+ * Google id, with no code. With sign-in off (AUTH_ENABLED=false) or
+ * invitations off, no invitation is redeemed, even with a state sealed before.
+ * Codes are made and revoked only by `npm run invitations` (scripts/invitations.ts).
+ *
  * ── Sessions ───────────────────────────────────────────────────────────────
  *
  * A 90-day signed cookie naming the account and its session version
@@ -48,8 +72,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../../config";
 import {
-  accountLoginKey, accountLoginLimiter, clientKey, loginLimiter, stepUpLimiter, twoFactorLimiter,
+  accountLoginKey, accountLoginLimiter, clientKey, invitationCodeLimiter, invitationLimiter, loginLimiter,
+  stepUpLimiter, twoFactorLimiter,
 } from "../../security/rateLimit";
+import * as invitations from "../../repositories/invitations";
 import {
   GithubSignInError, exchangeGithubCode, githubAuthorizeUrl, type GithubIdentity,
 } from "../../security/github";
@@ -124,6 +150,16 @@ const MAX_PASSWORD_CHECKS = 4;
 const DUMMY_HASH = hashPassword(`dummy-${Date.now()}-${Math.random()}`);
 
 const MIN_PASSWORD = 8;
+
+/** OWNER17:INVITE-01: why a typed invitation code was not accepted, in plain words. */
+const INVITE_REFUSED: Record<"invalid" | "unknown" | "redeemed" | "revoked" | "expired", { status: number; error: string }> = {
+  invalid: { status: 400, error: "That isn't an invitation code. Check it was typed exactly as you were given it." },
+  unknown: { status: 400, error: "That invitation code wasn't found. Check it was typed exactly as you were given it." },
+  redeemed: { status: 409, error: "That invitation code has already been used. Each code works once." },
+  revoked: { status: 409, error: "That invitation code was withdrawn and no longer works." },
+  expired: { status: 409, error: "That invitation code has expired." },
+};
+const INVITE_NEEDED = "New accounts need an invitation code. Enter it on the sign-in page, then continue with Google.";
 const MAX_PASSWORD = 1024;
 
 /**
@@ -253,7 +289,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   /** Who is signed in, and which ways in this instance offers. */
   app.get("/api/auth/me", async (req) => {
     const providers = { google: googleEnabled(), github: githubEnabled(), signups: config.allowSignups,
-      email: isEmailConfigured() };
+      email: isEmailConfigured(),
+      // OWNER17:INVITE-01: the sign-in page offers the invitation-code step.
+      invitations: config.authEnabled && config.inviteOnly && googleEnabled() };
     if (!config.authEnabled) {
       const admin = await users.getUser(users.ADMIN_USER_ID).catch(() => null);
       return {
@@ -331,7 +369,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/auth/signup", async (req, reply) => {
     if (!config.authEnabled) return reply.code(400).send({ error: "accounts are disabled on this instance" });
     if (!config.allowSignups) {
-      return reply.code(403).send({ error: "New accounts are not being accepted right now." });
+      return reply.code(403).send({ error: config.inviteOnly ? INVITE_NEEDED : "New accounts are not being accepted right now." });
     }
     const body = (req.body ?? {}) as { email?: unknown; password?: unknown; displayName?: unknown };
     if (typeof body.email !== "string" || !users.isEmailShaped(body.email)) {
@@ -571,6 +609,45 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return reply.redirect(authorizeUrl({ clientId: config.googleClientId, redirectUri: redirectUri(), state }));
   });
 
+  /**
+   * OWNER17:INVITE-01: a new visitor's invitation code. Checked here so a bad
+   * one is refused before the Google round trip; on success the answer is the
+   * Google address to go to, with the invitation sealed in the OAuth state
+   * (POST, so the code never sits in a URL or a log). Nothing is redeemed
+   * until the callback.
+   */
+  app.post("/api/auth/google/invite", async (req, reply) => {
+    if (!config.authEnabled) {
+      return reply.code(403).send({ code: "auth_disabled", error: "Accounts are off on this instance." });
+    }
+    if (!config.inviteOnly) {
+      return reply.code(403).send({ code: "invitations_off", error: "This installation doesn't use invitation codes." });
+    }
+    if (!googleEnabled()) {
+      return reply.code(404).send({ code: "google_disabled", error: "Google sign-in is not available here, so an invitation can't be used yet." });
+    }
+    const limited = (retryAfterSec: number) => {
+      reply.header("retry-after", String(retryAfterSec));
+      return reply.code(429).send({ code: "rate_limited", error: "Too many invitation codes tried in a short time. Wait a few minutes, then try again." });
+    };
+    const byAddress = invitationLimiter.hit(requestAddress(req));
+    if (!byAddress.allowed) return limited(byAddress.retryAfterSec);
+    const body = (req.body ?? {}) as { code?: unknown; next?: unknown };
+    const typed = invitations.normaliseCode(body.code);
+    if (typed) {
+      const byCode = invitationCodeLimiter.hit(invitations.hashCode(typed));
+      if (!byCode.allowed) return limited(byCode.retryAfterSec);
+    }
+    const found = await invitations.checkCode(body.code);
+    if (found.status !== "active") {
+      const refusal = INVITE_REFUSED[found.status];
+      return reply.code(refusal.status).send({ code: `invite_${found.status}`, error: refusal.error });
+    }
+    const state = { ...newOAuthState(safeNext(body.next, "/chart"), null), inviteId: found.id };
+    reply.header("set-cookie", oauthCookie(sealState(state, config.sessionSecret), config.cookieSecure));
+    return { ok: true, location: authorizeUrl({ clientId: config.googleClientId, redirectUri: redirectUri(), state }) };
+  });
+
   app.get("/api/auth/google/callback", async (req, reply) => {
     const fail = (code: string) => {
       reply.header("set-cookie", clearOauthCookie(config.cookieSecure));
@@ -741,10 +818,45 @@ async function finishProviderSignIn(
     return reply.redirect(state.next);
   }
 
-  let account = await holder();
+  // OWNER17:INVITE-01: a new visitor redeeming an invitation. Only for
+  // Google, only while invitations are on and sign-in is on, and only ever
+  // creating a NEW account (see "Invitations" at the top).
+  let account: users.UserRow | null = null;
+  if (state.inviteId) {
+    if (kind !== "google" || !config.authEnabled || !config.inviteOnly) return fail("invite_closed");
+    const redeemed = await invitations.redeemForGoogle(state.inviteId, {
+      sub: identity.id, email: identity.email, name: identity.name, picture: identity.picture,
+    });
+    if (redeemed.status !== "created") return fail(`invite_${redeemed.status}`);
+    account = redeemed.user;
+    req.log.info({ userId: account.id }, "invitation redeemed");
+  } else {
+    account = await holder();
+  }
   if (!account) {
     const byEmail = await users.getUserByEmail(identity.email);
     if (byEmail && byEmail.role === "admin") return fail(`${kind}_link_admin`);
+    // REVIEW-O17-INVITE-01 H1 (mission §8.2: no takeover by matching email):
+    // on an invite-only installation an identity not yet linked is never
+    // joined to, nor reclaims, an account by its email. The account's owner
+    // signs in as usual and links it from Profile (`?mode=link`).
+    if (byEmail && config.inviteOnly) return fail(`${kind}_link_from_profile`);
+    // M1: never REPLACE an identity of this kind already linked to the account.
+    if (byEmail?.emailVerified && (kind === "google" ? byEmail.googleLinked : byEmail.githubLinked)) {
+      return fail(`${kind}_already_linked`);
+    }
+    // M1: on a verified account with two-factor on, the link is written only
+    // after the second factor passes (`/api/auth/2fa/login`), never before.
+    if (byEmail?.emailVerified && byEmail.twoFactorEnabled) {
+      setSessionCookies(reply, [
+        clearOauthCookie(config.cookieSecure, cookiePath),
+        pendingCookie(sealPendingSignIn({
+          userId: byEmail.id, version: byEmail.sessionVersion, method: kind,
+          join: { kind, providerId: identity.id, email: identity.email, avatarUrl: identity.picture },
+        }, config.sessionSecret), config.cookieSecure),
+      ]);
+      return reply.redirect(`/login?step=2fa&next=${encodeURIComponent(state.next)}`);
+    }
     if (byEmail) {
       // See "Linking Google" at the top: an unverified account is taken back,
       // with nothing its registrant set up surviving; a verified one is joined.
@@ -755,13 +867,14 @@ async function finishProviderSignIn(
         });
       } catch (err) {
         if (err instanceof users.ProviderInUseError) return fail(`${kind}_in_use`);
+        if (err instanceof users.ProviderOccupiedError) return fail(`${kind}_already_linked`);
         throw err;
       }
       if (!joined) return fail(`${kind}_failed`);
       account = joined.user;
       forgetUser(account.id);
     } else {
-      if (!config.allowSignups) return fail("signups_closed");
+      if (!config.allowSignups) return fail(config.inviteOnly ? "invite_required" : "signups_closed");
       try {
         account = await users.createUser({
           email: identity.email, displayName: identity.name || identity.email.split("@")[0]!,
