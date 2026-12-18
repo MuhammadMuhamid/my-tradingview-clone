@@ -30,8 +30,9 @@ import * as users from "../../repositories/users";
 import { userIdOf } from "../../security/requestUser";
 import { Refusal, resolveStepUp } from "../../security/stepUp";
 import {
-  AI_EXTRA_SCOPES, AI_TOKEN_TTL_MS, MAX_ACTIVE_AI_TOKENS, hashAiToken, isAiExtraScope, newAiToken, scopesFor,
+  AI_EXTRA_SCOPES, AI_TOKEN_TTL_MS, MAX_ACTIVE_AI_TOKENS, hashAiToken, isAiExtraScope, isComputeDevice, newAiToken, scopesFor,
 } from "../../security/aiTokens";
+import { releaseDeviceRuns } from "../../compute/deviceJobs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -50,7 +51,7 @@ function connectHints(isAdmin: boolean): { url: string; backendDir: string | nul
 }
 
 /** A name the person typed: trimmed, one line, 1–60 characters; null if unusable. */
-function cleanName(raw: unknown): string | null {
+export function cleanName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   // eslint-disable-next-line no-control-regex -- control characters are exactly what is removed
   const name = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
@@ -83,8 +84,9 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     extra: Object.entries(AI_EXTRA_SCOPES).map(([scope, a]) => ({ scope, label: a.label, help: a.help, needs: a.needs })),
   }));
 
+  // OWNER17:CMP-06: enrolled computers are listed (and disconnected) under /api/compute/devices.
   app.get("/api/auth/ai-connections", async (req) => ({
-    connections: await aiTokens.listTokens(userIdOf(req)),
+    connections: (await aiTokens.listTokens(userIdOf(req))).filter((t) => !isComputeDevice(t.scopes)),
   }));
 
   app.post("/api/auth/ai-connections", async (req, reply) => {
@@ -144,6 +146,8 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     if (!UUID.test(id) || !await aiTokens.revokeToken(userIdOf(req), id)) {
       return reply.code(404).send({ error: "connection not found" });
     }
+    // OWNER17:CMP-06: if it was a computer, what it was running goes back to the queue now.
+    await releaseDeviceRuns(id);
     req.log.info({ userId: userIdOf(req), connectionId: id }, "AI connection revoked");
     return { ok: true };
   });

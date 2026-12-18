@@ -42,7 +42,10 @@ export const WAITING_NOTE_AFTER_MS = 60_000;
 
 /** For a run still waiting to start, a sentence once it has waited a while. */
 export function waitingNote(r: Run, nowMs: number): string | null {
+  // OWNER17:CMP-06: where research runs on the account's own computers, the server says what the run waits for.
+  if (r.status === "running" && r.computeDevice) return `Running on your computer "${r.computeDevice}".`;
   if (r.status !== "queued") return null;
+  if (r.computeWaiting) return r.computeWaiting;
   const waited = nowMs - Date.parse(r.createdAt);
   if (!(waited > WAITING_NOTE_AFTER_MS)) return null;
   const minutes = Math.max(1, Math.round(waited / 60_000));

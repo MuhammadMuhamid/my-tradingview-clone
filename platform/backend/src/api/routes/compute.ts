@@ -1,0 +1,171 @@
+/**
+ * OWNER17:CMP-06 — the account's own computers.
+ *
+ * Signed-in account (browser session):
+ *   POST   /api/compute/devices      enrol a computer: a fresh confirmation (as for an AI
+ *                                    connection), then a token shown ONCE; only its sha256
+ *                                    is kept. Its only ability is `compute:device`.
+ *   GET    /api/compute/devices      the account's computers, last seen, what each runs
+ *   DELETE /api/compute/devices/:id  disconnect: the token stops working on the next
+ *                                    request, and what it was running goes back to the queue
+ *
+ * The computer (Authorization: Bearer <its token>; outbound only — it opens no port):
+ *   POST /api/compute/claim                {engine}                    → {job} | {job: null}
+ *   POST /api/compute/jobs/:id/heartbeat   {attemptId, stage?}         → {ok} | 409 {stop}
+ *   POST /api/compute/jobs/:id/result      {attemptId, inputSha256, outcome} → accepted / duplicate / 409
+ *
+ * The token gate (`security/aiTokens.ts`) admits a computer to exactly these
+ * three routes and nothing else; these routes admit nothing but a computer.
+ * The account a computer works for is its token's account: it is never read
+ * from a body, and another account's job is "not found".
+ *
+ * One mechanism for every account: no administrator branch here.
+ */
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { config } from "../../config";
+import * as aiTokens from "../../repositories/aiTokens";
+import * as users from "../../repositories/users";
+import { query } from "../../db/pool";
+import { userIdOf } from "../../security/requestUser";
+import { Refusal, resolveStepUp } from "../../security/stepUp";
+import {
+  AI_TOKEN_TTL_MS, COMPUTE_DEVICE_SCOPE, MAX_ACTIVE_AI_TOKENS, hashAiToken, isComputeDevice, newAiToken,
+} from "../../security/aiTokens";
+import { cleanName } from "./aiConnections";
+import {
+  ENGINE_MISMATCH, beatForDevice, claimForDevice, engineMatches, releaseDeviceRuns, submitForDevice,
+  type Device, type DeviceReport,
+} from "../../compute/deviceJobs";
+import { computeExecution } from "../../compute/executionMode";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHA256 = /^[0-9a-f]{64}$/;
+/** A result carries the trades and the (downsampled) equity curve; generous, but bounded. */
+export const RESULT_BODY_LIMIT = 64 * 1024 * 1024;
+
+const NEEDS_CONFIRMATION = "Connecting a computer needs a fresh confirmation, and this account has no password or "
+  + "two-factor to confirm with. Turn on two-factor sign-in in Profile, then connect the computer with your authenticator code.";
+
+/** The computer making this request, or a refusal sent. */
+function deviceOf(req: FastifyRequest, reply: FastifyReply): Device | null {
+  const token = req.aiToken;
+  if (!token || !isComputeDevice(token.scopes) || !req.user) {
+    reply.code(403).send({ code: "not_a_computer", error: "Only a connected computer may use this." });
+    return null;
+  }
+  return { id: token.tokenId, userId: req.user.id, name: token.name };
+}
+
+export async function computeRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/api/compute/devices", async (req, reply) => {
+    if (req.aiToken) return reply.code(403).send({ error: "A connection cannot connect a computer." });
+    const id = userIdOf(req);
+    const name = cleanName((req.body as { name?: unknown } | null)?.name);
+    if (!name) return reply.code(400).send({ code: "invalid_name", error: "Give the computer a name of up to 60 characters." });
+    const account = await users.getUser(id);
+    if (!account) return reply.code(401).send({ error: "not authenticated" });
+    if (await aiTokens.countActiveTokens(id) >= MAX_ACTIVE_AI_TOKENS) {
+      return reply.code(409).send({ code: "too_many_connections",
+        error: `You already have ${MAX_ACTIVE_AI_TOKENS} working connections and computers. Disconnect one first.` });
+    }
+    if (config.authEnabled) {
+      try {
+        await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
+      } catch (error) {
+        if (error instanceof Refusal) {
+          const message = error.code === "step_up_unavailable" ? NEEDS_CONFIRMATION : error.message;
+          return reply.code(error.status).send({ code: error.code, error: message, ...error.extra });
+        }
+        throw error;
+      }
+    }
+    const token = newAiToken();
+    const created = await aiTokens.createToken(id, {
+      name, tokenHash: hashAiToken(token), scopes: [COMPUTE_DEVICE_SCOPE], ttlMs: AI_TOKEN_TTL_MS, maxActive: MAX_ACTIVE_AI_TOKENS,
+    });
+    if (created === "full") {
+      return reply.code(409).send({ code: "too_many_connections",
+        error: `You already have ${MAX_ACTIVE_AI_TOKENS} working connections and computers. Disconnect one first.` });
+    }
+    if (!created) return reply.code(401).send({ error: "not authenticated" });
+    req.log.info({ userId: id, deviceId: created.id }, "computer connected");
+    return reply.code(201).send({
+      device: { id: created.id, name: created.name, createdAt: created.createdAt, expiresAt: created.expiresAt },
+      token,
+      run: "Save the key in a file only you can read (chmod 600), then on that computer, from platform/backend: "
+        + "TRADING_SCENE_URL=<this site> TRADING_SCENE_DEVICE_TOKEN_FILE=<the file> npm run compute-device",
+    });
+  });
+
+  app.get("/api/compute/devices", async (req) => {
+    const id = userIdOf(req);
+    const devices = (await aiTokens.listTokens(id)).filter((t) => isComputeDevice(t.scopes));
+    const { rows } = await query<{ device: string; running: number }>(
+      `SELECT compute_device_id AS device, count(*)::int AS running FROM backtests
+        WHERE status = 'running' AND compute_attempt_id IS NOT NULL AND compute_device_id = ANY($1::uuid[])
+        GROUP BY compute_device_id`, [devices.map((d) => d.id)]);
+    const running = new Map(rows.map((r) => [r.device, r.running]));
+    return {
+      mode: computeExecution(),
+      devices: devices.map((d) => ({ id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastUsedAt,
+        expiresAt: d.expiresAt, status: d.status, running: running.get(d.id) ?? 0 })),
+    };
+  });
+
+  app.delete("/api/compute/devices/:id", async (req, reply) => {
+    if (req.aiToken) return reply.code(403).send({ error: "A connection cannot disconnect a computer." });
+    const { id } = req.params as { id: string };
+    const owner = userIdOf(req);
+    const mine = UUID.test(id) && (await aiTokens.listTokens(owner)).some((t) => t.id === id && isComputeDevice(t.scopes));
+    if (!mine || !await aiTokens.revokeToken(owner, id)) return reply.code(404).send({ error: "computer not found" });
+    const released = await releaseDeviceRuns(id);
+    req.log.info({ userId: owner, deviceId: id, released: released.length }, "computer disconnected");
+    return { ok: true, released: released.length };
+  });
+
+  app.post("/api/compute/claim", async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const body = (req.body ?? {}) as { engine?: unknown };
+    if (!engineMatches(body.engine)) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
+    const job = await claimForDevice(device, req.log);
+    return { job };
+  });
+
+  app.post("/api/compute/jobs/:id/heartbeat", async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { attemptId?: unknown; stage?: unknown };
+    if (!UUID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)) {
+      return reply.code(400).send({ error: "job id and attemptId are required" });
+    }
+    const stage = typeof body.stage === "string" ? body.stage.replace(/[^\w .:/()-]/g, " ").slice(0, 80) : null;
+    const beat = await beatForDevice(device, id, body.attemptId, stage);
+    if (beat === "not_found") return reply.code(404).send({ error: "job not found" });
+    if (!beat.ok) return reply.code(409).send({ stop: beat.stop });
+    return { ok: true };
+  });
+
+  app.post("/api/compute/jobs/:id/result", { bodyLimit: RESULT_BODY_LIMIT }, async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { attemptId?: unknown; inputSha256?: unknown; outcome?: unknown };
+    const outcome = body.outcome as Partial<DeviceReport> | undefined;
+    const report: DeviceReport | null = outcome?.kind === "ok" && typeof outcome.result === "string"
+      ? { kind: "ok", result: outcome.result }
+      : outcome?.kind === "error"
+        ? { kind: "error", message: String((outcome as { message?: unknown }).message ?? ""),
+          engineChanged: (outcome as { engineChanged?: unknown }).engineChanged === true }
+        : null;
+    if (!UUID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)
+      || typeof body.inputSha256 !== "string" || !SHA256.test(body.inputSha256) || !report) {
+      return reply.code(400).send({ error: "job id, attemptId, inputSha256 and outcome are required" });
+    }
+    const result = await submitForDevice(device, id, body.attemptId, body.inputSha256, report, req.log);
+    if (result.outcome === "not_found") return reply.code(404).send({ error: "job not found" });
+    if (result.outcome === "refused") return reply.code(409).send(result);
+    return result;
+  });
+}

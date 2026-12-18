@@ -106,6 +106,21 @@ test("start-up: a hosted server never starts the queue worker, whatever WORKER_E
   assert.equal(src.split("startBacktestWorker(").length - 1, 1, "one call site");
 });
 
+test("only the device runner declares itself an executor", () => {
+  const callers: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (name.endsWith(".ts") && /declareDeviceRunnerProcess\(\)/.test(readFileSync(full, "utf8"))) {
+        callers.push(path.relative(BACKEND, full));
+      }
+    }
+  };
+  walk(path.join(BACKEND, "src"));
+  assert.deepStrictEqual(callers.sort(), ["src/compute/deviceMain.ts", "src/compute/executionMode.ts"].sort());
+});
+
 test("the hosted deployment is configured as hosted control only", () => {
   const docker = readFileSync(path.join(BACKEND, "Dockerfile"), "utf8");
   const runtime = docker.slice(docker.indexOf("AS runtime"), docker.indexOf("AS optimizer"));
@@ -115,4 +130,12 @@ test("the hosted deployment is configured as hosted control only", () => {
   assert.doesNotMatch(compose, /COMPUTE_EXECUTION: \$\{/, "not overridable from the host environment");
   const plist = readFileSync(path.join(BACKEND, "launchd/com.alphaweb.clone-backend.plist"), "utf8");
   assert.match(plist, /<key>COMPUTE_EXECUTION<\/key><string>local<\/string>/, "the local install keeps running research");
+});
+
+test("the device runner loads the engine only: no database pool, no server config, no provider registry", () => {
+  const out = execFileSync(process.execPath, ["--import", "tsx", "-e", `
+    require("./src/compute/deviceRunner.ts"); require("./src/mcp/main.ts");
+    const bad = Object.keys(require.cache).filter((k) => /src\\/(db|config|repositories|market\\/providers)/.test(k));
+    process.stdout.write(JSON.stringify(bad));`], { cwd: BACKEND, encoding: "utf8", timeout: 60_000 });
+  assert.deepStrictEqual(JSON.parse(out), []);
 });

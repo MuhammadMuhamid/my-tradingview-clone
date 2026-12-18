@@ -1,0 +1,417 @@
+/**
+ * OWNER17:CMP-06 — a hosted-control-only server (COMPUTE_EXECUTION=devices)
+ * with the account's own computers, through the real API, session gate and
+ * token gate, against a real PostgreSQL (its own database).
+ *
+ * The "computer" here is this test calling the three device routes and
+ * simulating the input it was sent with `simulateNative` (the pure engine,
+ * exactly what the device runner's worker thread runs). The server half
+ * never simulates: in this mode every in-process executor refuses
+ * (`computeExecutionMode.test.ts`); here the queue is proven to wait for a
+ * computer instead.
+ *
+ * DATA: SYNTHETIC FIXTURE candles for an invented SIMUSDT in the local
+ * candle store (`support/computeSeed.ts`). No provider is read.
+ */
+process.env.COMPUTE_EXECUTION = "devices";
+
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Pool } from "pg";
+
+const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
+const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_compute_devices`;
+const ownUrl = new URL(base.toString());
+ownUrl.pathname = `/${target}`;
+process.env.DATABASE_URL = ownUrl.toString();
+
+async function prepare(): Promise<string | null> {
+  const maintenance = new URL(base.toString());
+  maintenance.pathname = "/postgres";
+  const admin = new Pool({ connectionString: maintenance.toString(), connectionTimeoutMillis: 2_000, max: 1 });
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS ${JSON.stringify(target)} WITH (FORCE)`);
+    await admin.query(`CREATE DATABASE ${JSON.stringify(target)}`);
+    return null;
+  } catch (error) {
+    return `no local PostgreSQL (${(error as Error).message})`;
+  } finally {
+    await admin.end();
+  }
+}
+
+const PASSWORD = "correct horse battery";
+const TOKEN = /^tsk_[A-Za-z0-9_-]{43}$/;
+
+test("hosted control with the account's own computers", async (t) => {
+  const skip = await prepare();
+  if (skip && !process.env.CI) { t.skip(skip); return; }
+  assert.equal(skip, null, skip ?? "");
+
+  const { migrate } = await import("../src/db/migrate");
+  const { closePool, query } = await import("../src/db/pool");
+  const { config } = await import("../src/config");
+  const { buildServer } = await import("../src/api/server");
+  const { useEmailTransportForTests } = await import("../src/email/mailer");
+  const { bearerFailureLimiter, loginLimiter, stepUpLimiter } = await import("../src/security/rateLimit");
+  const mode = await import("../src/compute/executionMode");
+  const worker = await import("../src/engine/worker");
+  const repo = await import("../src/repositories/backtests");
+  const { simulateNative, nativeEngineIdentity } = await import("../src/engine/nativeRun");
+  const { decodeNativeInput, encodeWire } = await import("../src/compute/wire");
+  const { seedSimMarket, simBacktestBody } = await import("./support/computeSeed");
+
+  assert.equal(mode.computeExecution(), "devices", "this file runs the server as hosted control only");
+  after(() => closePool());
+  await migrate();
+  await seedSimMarket((text, params) => query(text, params));
+
+  const previous = { authEnabled: config.authEnabled, sessionSecret: config.sessionSecret, allowSignups: config.allowSignups,
+    emailFrom: config.emailFrom, cookieSecure: config.cookieSecure };
+  Object.assign(config, { authEnabled: true, sessionSecret: "compute-devices-test-session-secret-000000000",
+    allowSignups: true, emailFrom: "", cookieSecure: false });
+  t.after(() => { Object.assign(config, previous); useEmailTransportForTests(null); });
+  useEmailTransportForTests(async () => {});
+  const app = buildServer(() => ({} as never));
+  t.after(() => app.close());
+
+  type Res = { headers: Record<string, unknown> };
+  const session = (res: Res) => {
+    const raw = [res.headers["set-cookie"]].flat().filter(Boolean) as string[];
+    const value = raw.map((c) => /^srtrend_session=([^;]*)/.exec(c)?.[1]).find((v) => v !== undefined);
+    return value ? `srtrend_session=${value}` : null;
+  };
+  const call = (cookie: string | null, method: string, url: string, payload?: object, headers: Record<string, string> = {}) => {
+    loginLimiter.reset("127.0.0.1");
+    bearerFailureLimiter.reset("127.0.0.1");
+    return app.inject({ method: method as "POST", url, headers: { ...(cookie ? { cookie } : {}), ...headers },
+      ...(payload ? { payload } : {}) });
+  };
+  const bearer = (token: string, method: string, url: string, payload?: object) =>
+    call(null, method, url, payload, { authorization: `Bearer ${token}` });
+  const signup = async (email: string) => {
+    const res = await call(null, "POST", "/api/auth/signup", { email, password: PASSWORD });
+    assert.equal(res.statusCode, 201, res.body);
+    return { id: (res.json() as { user: { id: string } }).user.id, cookie: session(res)! };
+  };
+  const enroll = async (who: { id: string; cookie: string }, name: string) => {
+    stepUpLimiter.reset(who.id);
+    const res = await call(who.cookie, "POST", "/api/compute/devices", { name, credential: { password: PASSWORD } });
+    assert.equal(res.statusCode, 201, res.body);
+    const body = res.json() as { token: string; device: { id: string } };
+    return { token: body.token, id: body.device.id, name };
+  };
+  const queue = async (who: { cookie: string }) => {
+    const res = await call(who.cookie, "POST", "/api/backtests", simBacktestBody());
+    assert.equal(res.statusCode, 201, res.body);
+    return (res.json() as { id: string }).id;
+  };
+  const read = async (who: { cookie: string }, id: string) => {
+    const res = await call(who.cookie, "GET", `/api/backtests/${id}`);
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json() as { status: string; error: string | null; endReason: string | null; metrics: { totalTrades: number } | null;
+      computeWaiting: string | null; computeDevice: string | null };
+  };
+  type Job = { id: string; attemptId: string; input: string; inputSha256: string };
+  const claim = async (device: { token: string }) => {
+    const res = await bearer(device.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
+    assert.equal(res.statusCode, 200, res.body);
+    return (res.json() as { job: Job | null }).job;
+  };
+  const beat = (device: { token: string }, job: Job, stage?: string) =>
+    bearer(device.token, "POST", `/api/compute/jobs/${job.id}/heartbeat`, { attemptId: job.attemptId, ...(stage ? { stage } : {}) });
+  /** What the computer does: decode, simulate with the shared engine, encode. */
+  const simulate = (job: Job) => encodeWire(simulateNative(decodeNativeInput(job.input)));
+  const report = (device: { token: string }, job: Job, outcome: object, sha = job.inputSha256) =>
+    bearer(device.token, "POST", `/api/compute/jobs/${job.id}/result`, { attemptId: job.attemptId, inputSha256: sha, outcome });
+  const clearQueue = () => query("UPDATE backtests SET status = 'done' WHERE status IN ('queued', 'running')");
+
+  const ada = await signup("ada@example.com");
+  const bob = await signup("bob@example.com");
+  let adaMac!: Awaited<ReturnType<typeof enroll>>;
+  let bobMac!: Awaited<ReturnType<typeof enroll>>;
+
+  await t.test("enrolment: the signed-in account, a fresh confirmation, a key shown once and stored as a hash", async () => {
+    stepUpLimiter.reset(ada.id);
+    const bare = await call(ada.cookie, "POST", "/api/compute/devices", { name: "Ada's Mac" });
+    assert.equal(bare.statusCode, 400, bare.body);
+    assert.equal((bare.json() as { code: string }).code, "step_up_required");
+    const anonymous = await call(null, "POST", "/api/compute/devices", { name: "x", credential: { password: PASSWORD } });
+    assert.equal(anonymous.statusCode, 401);
+    adaMac = await enroll(ada, "Ada's Mac");
+    bobMac = await enroll(bob, "Bob's Mac");
+    assert.match(adaMac.token, TOKEN);
+    const { rows } = await query<{ token_hash: string; scopes: string[]; user_id: string }>(
+      "SELECT token_hash, scopes, user_id FROM ai_tokens WHERE id = $1", [adaMac.id]);
+    assert.equal(rows[0]!.token_hash, createHash("sha256").update(adaMac.token).digest("hex"));
+    assert.deepStrictEqual(rows[0]!.scopes, ["compute:device"], "a computer's key can do this and nothing else");
+    assert.equal(rows[0]!.user_id, ada.id);
+    const dump = JSON.stringify((await query("SELECT * FROM ai_tokens")).rows);
+    assert.ok(!dump.includes(adaMac.token), "the key itself is stored nowhere");
+    const list = (await call(ada.cookie, "GET", "/api/compute/devices")).json() as { mode: string; devices: { id: string }[] };
+    assert.equal(list.mode, "devices");
+    assert.deepStrictEqual(list.devices.map((d) => d.id), [adaMac.id], "Ada sees her computer only");
+    const ai = (await call(ada.cookie, "GET", "/api/auth/ai-connections")).json() as { connections: unknown[] };
+    assert.equal(ai.connections.length, 0, "a computer is not listed as an AI connection");
+  });
+
+  await t.test("a computer's key reaches the three device routes and nothing else; nothing else reaches them", async () => {
+    for (const [method, url] of [["GET", "/api/backtests"], ["POST", "/api/backtests"], ["GET", "/api/compute/devices"],
+      ["POST", "/api/compute/devices"], ["GET", "/api/optimizer/runs"], ["POST", "/api/pine/run"]] as const) {
+      const res = await bearer(adaMac.token, method, url, {});
+      assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
+    }
+    // A browser session (even the account's own) cannot claim as a computer.
+    const bySession = await call(ada.cookie, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
+    assert.equal(bySession.statusCode, 403);
+    // An AI connection that may run research is still not a computer.
+    stepUpLimiter.reset(ada.id);
+    const ai = await call(ada.cookie, "POST", "/api/auth/ai-connections",
+      { name: "Claude", access: "edit", extra: ["research:run"], credential: { password: PASSWORD } });
+    assert.equal(ai.statusCode, 201, ai.body);
+    const aiClaim = await bearer((ai.json() as { token: string }).token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
+    assert.equal(aiClaim.statusCode, 403);
+    assert.equal((aiClaim.json() as { scope?: string }).scope, "compute:device");
+    // And the AI-connection form cannot be talked into the computer scope.
+    stepUpLimiter.reset(ada.id);
+    const sneaky = await call(ada.cookie, "POST", "/api/auth/ai-connections",
+      { name: "x", access: "look", extra: ["compute:device"], credential: { password: PASSWORD } });
+    assert.equal(sneaky.statusCode, 400);
+  });
+
+  await t.test("offline: with no computer asking, a queued run waits visibly and this server never runs it", async () => {
+    await clearQueue();
+    const id = await queue(ada);
+    const control = worker.startComputeControl({ info: () => {}, warn: () => {}, error: () => {} }, 50);
+    await new Promise((r) => setTimeout(r, 400));
+    control.stop();
+    const row = await read(ada, id);
+    assert.equal(row.status, "queued");
+    assert.equal(row.computeWaiting, mode.WAITING_FOR_COMPUTER);
+    assert.equal(row.computeDevice, null);
+    await assert.rejects(() => worker.processNextBacktest({ info: () => {}, error: () => {} }), /hosted control only/);
+    assert.equal((await read(ada, id)).status, "queued", "still waiting: nothing here claimed it");
+  });
+
+  await t.test("a computer on a different engine is refused before it is given anything", async () => {
+    const res = await bearer(adaMac.token, "POST", "/api/compute/claim", { engine: { ...nativeEngineIdentity(), code: "native:other" } });
+    assert.equal(res.statusCode, 409);
+    assert.equal((res.json() as { code: string }).code, "engine_mismatch");
+  });
+
+  await t.test("wrong account: another account's computer is never offered the run and cannot touch it", async () => {
+    const waiting = (await query<{ id: string }>("SELECT id FROM backtests WHERE status = 'queued'")).rows[0]!.id;
+    assert.equal(await claim(bobMac), null, "Bob's computer sees nothing of Ada's");
+    const fake = { id: waiting, attemptId: "00000000-0000-4000-8000-000000000001", input: "", inputSha256: "0".repeat(64) };
+    assert.equal((await beat(bobMac, fake)).statusCode, 404);
+    assert.equal((await report(bobMac, fake, { kind: "error", message: "x" })).statusCode, 404);
+    assert.equal((await call(bob.cookie, "GET", `/api/backtests/${waiting}`)).statusCode, 404);
+    assert.equal((await read(ada, waiting)).status, "queued");
+  });
+
+  let finished!: Job;
+  await t.test("claim, durable progress, completion: the computer's result is stored once, for its attempt", async () => {
+    const job = (await claim(adaMac))!;
+    assert.ok(job, "Ada's computer gets Ada's run");
+    finished = job;
+    assert.equal(createHash("sha256").update(job.input).digest("hex"), job.inputSha256);
+    let row = await read(ada, job.id);
+    assert.equal(row.status, "running");
+    assert.equal(row.computeDevice, "Ada's Mac");
+    const ok = await beat(adaMac, job, "simulating");
+    assert.equal(ok.statusCode, 200, ok.body);
+    const { rows: [stage] } = await query<{ compute_stage: string; compute_attempts: number }>(
+      "SELECT compute_stage, compute_attempts FROM backtests WHERE id = $1", [job.id]);
+    assert.equal(stage!.compute_stage, "simulating", "progress is in the database, not in a process");
+    assert.equal(stage!.compute_attempts, 1);
+    const res = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal((res.json() as { outcome: string }).outcome, "accepted");
+    row = await read(ada, job.id);
+    assert.equal(row.status, "done");
+    assert.ok(row.metrics && row.metrics.totalTrades > 0, "the fixture traded, and the trades were stored");
+    const trades = await call(ada.cookie, "GET", `/api/backtests/${job.id}/trades`);
+    assert.equal((trades.json() as unknown[]).length, row.metrics!.totalTrades);
+    const again = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+    assert.equal((again.json() as { outcome: string }).outcome, "duplicate", "a resend changes nothing");
+    assert.equal((await read(ada, job.id)).metrics!.totalTrades, row.metrics!.totalTrades);
+    const after = await beat(adaMac, job);
+    assert.equal(after.statusCode, 409, "a finished run tells the computer to stop");
+  });
+
+  await t.test("the stored result equals the engine's own run of the same input", async () => {
+    const { rows: [stored] } = await query<{ metrics: unknown; result_provenance: { engineVersion: string } }>(
+      "SELECT metrics, result_provenance FROM backtests WHERE id = $1", [finished.id]);
+    const expected = simulateNative(decodeNativeInput(finished.input));
+    assert.deepStrictEqual(stored!.metrics, JSON.parse(JSON.stringify(expected.metrics)));
+    assert.equal(stored!.result_provenance.engineVersion, "v2-corrected");
+  });
+
+  await t.test("a settings search: its settings are the searcher's, run on the searcher's computer, ranked as before", async () => {
+    await clearQueue();
+    const body = simBacktestBody();
+    const res = await call(ada.cookie, "POST", "/api/optimizer/runs", {
+      strategyKey: body.strategyKey, symbol: body.symbol, timeframe: body.timeframe, startTime: body.startTime,
+      endTime: body.endTime, baseParams: body.params, varied: [{ key: "touchAtrMult", values: [0.85, 1.1] }], budget: 2,
+    });
+    assert.equal(res.statusCode, 201, res.body);
+    const searchId = (res.json() as { run: { id: string } }).run.id;
+    assert.equal(await claim(bobMac), null, "Bob's computer is not offered Ada's search");
+    const seen = new Set<string>();
+    for (;;) {
+      const job = await claim(adaMac);
+      if (!job) break;
+      seen.add(job.id);
+      const done = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+      assert.equal((done.json() as { outcome: string }).outcome, "accepted");
+    }
+    assert.equal(seen.size, 2, "both settings ran, each claimed once");
+    const view = await call(ada.cookie, "GET", `/api/optimizer/runs/${searchId}`);
+    assert.equal(view.statusCode, 200, view.body.slice(0, 400));
+    const search = view.json() as { run: { status: string }; progress: { done: number; total: number }; engineConsistent?: boolean };
+    assert.equal(search.progress.done, 2);
+    assert.equal(search.run.status, "done");
+    assert.equal((await call(bob.cookie, "GET", `/api/optimizer/runs/${searchId}`)).statusCode, 404);
+  });
+
+  await t.test("a device lost mid-run: the lease expires, the run waits again, the late result is refused", async () => {
+    await clearQueue();
+    const id = await queue(ada);
+    const first = (await claim(adaMac))!;
+    assert.equal(first.id, id);
+    await query("UPDATE backtests SET heartbeat_at = now() - interval '2 minutes' WHERE id = $1", [id]);
+    const swept = await worker.sweepLostDeviceAttempts();
+    assert.deepStrictEqual(swept.requeued, [id]);
+    const waiting = await read(ada, id);
+    assert.equal(waiting.status, "queued", "back in the queue for a computer — never for this server");
+    assert.match(waiting.computeWaiting ?? "", /stopped reporting/);
+    const second = (await claim(adaMac))!;
+    assert.equal(second.id, id);
+    assert.notEqual(second.attemptId, first.attemptId, "a new attempt");
+    const late = await report(adaMac, first, { kind: "ok", result: simulate(first) });
+    assert.equal(late.statusCode, 409);
+    assert.equal((late.json() as { reason: string }).reason, "replaced");
+    assert.equal((await beat(adaMac, first)).statusCode, 409, "the old attempt is told to stop");
+    const res = await report(adaMac, second, { kind: "ok", result: simulate(second) });
+    assert.equal((res.json() as { outcome: string }).outcome, "accepted");
+    const { rows: [n] } = await query<{ compute_attempts: number }>("SELECT compute_attempts FROM backtests WHERE id = $1", [id]);
+    assert.equal(n!.compute_attempts, 2);
+  });
+
+  await t.test("a run lost three times ends Interrupted in words instead of retrying for ever", async () => {
+    await clearQueue();
+    const id = await queue(ada);
+    for (let i = 0; i < worker.MAX_DEVICE_ATTEMPTS; i++) {
+      assert.equal((await claim(adaMac))!.id, id);
+      await query("UPDATE backtests SET heartbeat_at = now() - interval '2 minutes' WHERE id = $1", [id]);
+      await worker.sweepStaleRuns();
+    }
+    const row = await read(ada, id);
+    assert.equal(row.status, "error");
+    assert.equal(row.endReason, "interrupted");
+    assert.equal(row.error, worker.DEVICE_LOST_MESSAGE);
+  });
+
+  await t.test("a server restart does not take a run from a computer that is still beating; its result is accepted", async () => {
+    await clearQueue();
+    const id = await queue(ada);
+    const job = (await claim(adaMac))!;
+    // Older than the start-up sweep's three beats, inside the computer's lease.
+    await query("UPDATE backtests SET heartbeat_at = now() - interval '30 seconds' WHERE id = $1", [id]);
+    await worker.sweepAtStartup();
+    assert.equal((await read(ada, id)).status, "running");
+    assert.equal((await beat(adaMac, job)).statusCode, 200);
+    const res = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+    assert.equal((res.json() as { outcome: string }).outcome, "accepted");
+  });
+
+  await t.test("cancel reaches the computer: the run ends at once, its beat says stop, its result is refused", async () => {
+    await clearQueue();
+    const id = await queue(ada);
+    const job = (await claim(adaMac))!;
+    const cancel = await call(ada.cookie, "POST", `/api/backtests/${id}/cancel`);
+    assert.equal(cancel.statusCode, 200, cancel.body);
+    let row = await read(ada, id);
+    assert.equal(row.status, "error");
+    assert.equal(row.endReason, "cancelled");
+    const stop = await beat(adaMac, job);
+    assert.equal(stop.statusCode, 409);
+    assert.equal((stop.json() as { stop: string }).stop, "cancelled");
+    const res = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+    assert.equal(res.statusCode, 409);
+    assert.equal((res.json() as { reason: string }).reason, "cancelled");
+    row = await read(ada, id);
+    assert.equal(row.metrics, null, "nothing saved");
+  });
+
+  await t.test("a result for another input, a malformed result, a failure and an engine refusal", async () => {
+    await clearQueue();
+    let id = await queue(ada);
+    let job = (await claim(adaMac))!;
+    const wrong = await report(adaMac, job, { kind: "ok", result: simulate(job) }, "f".repeat(64));
+    assert.equal((wrong.json() as { reason: string }).reason, "input_mismatch");
+    assert.equal((await read(ada, id)).status, "running", "a mismatched report does not end the run");
+    const bad = await report(adaMac, job, { kind: "ok", result: encodeWire({ metrics: {} }) });
+    assert.equal(bad.statusCode, 409);
+    assert.equal((bad.json() as { reason: string }).reason, "invalid");
+    let row = await read(ada, id);
+    assert.equal(row.status, "error");
+    assert.match(row.error ?? "", /could not accept \(no metrics\)/);
+    assert.equal(row.metrics, null);
+
+    id = await queue(ada);
+    job = (await claim(adaMac))!;
+    const failed = await report(adaMac, job, { kind: "error", message: "no 1h data\nfor SIMUSDT" });
+    assert.equal((failed.json() as { outcome: string }).outcome, "accepted");
+    row = await read(ada, id);
+    assert.equal(row.error, 'On your computer "Ada\'s Mac": no 1h data for SIMUSDT');
+
+    id = await queue(ada);
+    job = (await claim(adaMac))!;
+    await report(adaMac, job, { kind: "error", message: "x", engineChanged: true });
+    row = await read(ada, id);
+    assert.equal(row.endReason, "interrupted");
+    assert.match(row.error ?? "", /different version of the Trading Scene engine/);
+  });
+
+  await t.test("a run with no owning account is never offered to any computer", async () => {
+    await clearQueue();
+    const { rows: [s] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");
+    const unowned = await repo.createBacktest({ strategyId: s!.id, symbol: "SIMUSDT", timeframe: "1h",
+      startTime: Date.parse("2026-10-01T00:00:00Z"), endTime: Date.parse("2026-10-05T00:00:00Z"), params: {},
+      initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2 });
+    assert.equal(await claim(adaMac), null);
+    assert.equal(await claim(bobMac), null);
+    const states = await worker.jobStates([unowned.id]);
+    assert.match(states.get(unowned.id)!.computeWaiting ?? "", /no owning account/);
+  });
+
+  await t.test("revocation: the key stops working at once and the computer's run goes back to the queue", async () => {
+    await clearQueue();
+    const id = await queue(ada);
+    const job = (await claim(adaMac))!;
+    const gone = await call(ada.cookie, "DELETE", `/api/compute/devices/${adaMac.id}`);
+    assert.equal(gone.statusCode, 200, gone.body);
+    assert.equal((gone.json() as { released: number }).released, 1);
+    assert.equal((await read(ada, id)).status, "queued");
+    assert.equal((await bearer(adaMac.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() })).statusCode, 401);
+    assert.equal((await beat(adaMac, job)).statusCode, 401);
+    assert.equal((await report(adaMac, job, { kind: "ok", result: simulate(job) })).statusCode, 401);
+    assert.equal((await call(bob.cookie, "DELETE", `/api/compute/devices/${adaMac.id}`)).statusCode, 404);
+    assert.equal((await call(ada.cookie, "DELETE", `/api/compute/devices/${bobMac.id}`)).statusCode, 404,
+      "an account cannot disconnect another account's computer");
+    const replacement = await enroll(ada, "Ada's other Mac");
+    const resumed = (await claim(replacement))!;
+    assert.equal(resumed.id, id, "another of Ada's computers takes it");
+    const res = await report(replacement, resumed, { kind: "ok", result: simulate(resumed) });
+    assert.equal((res.json() as { outcome: string }).outcome, "accepted");
+  });
+
+  await t.test("signing out everywhere ends every computer's key too", async () => {
+    const mac = await enroll(bob, "Bob's laptop");
+    assert.equal((await bearer(mac.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() })).statusCode, 200);
+    await query("UPDATE users SET session_version = session_version + 1 WHERE id = $1", [bob.id]);
+    assert.equal((await bearer(mac.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() })).statusCode, 401);
+  });
+});
