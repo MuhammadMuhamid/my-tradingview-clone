@@ -1,0 +1,237 @@
+"use client";
+/**
+ * OWNER17:CMP-08 — Research → Computers: the account's own computers that run
+ * its research. Every account has it, the same way (no tiers).
+ *
+ * Connect: a name and a fresh confirmation (the server asks for the
+ * authenticator code or the password, as for an AI connection); the key is
+ * shown ONCE, with the exact steps to save it in a private file (0600), try the
+ * runner, and install it as a user service that keeps working with no browser
+ * page open. The key lives only in this component's state until "Done".
+ *
+ * List: online (reported in the last 45 s) or last seen, the engine check,
+ * the runner's version, what it holds now and has finished, its last CPU/RAM
+ * sample with its age; Disconnect (its key stops working at once and what it
+ * held goes back to the queue).
+ */
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, computersApi, type Computer, type ComputerEnrolled } from "@/lib/api";
+import { Button, Card, CardHeader, TextInput } from "@/components/ui";
+import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
+import { Code } from "@/app/profile/ConnectedApps";
+import { ago, sampleWords } from "@/components/research/SearchActivityPanel";
+
+const TOKEN_FILE = "$HOME/.trading-scene/device-token";
+const POLL_MS = 15_000;
+
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+
+/** The address a computer calls: this page's own (the site forwards /api to the server). */
+function siteUrl(): string {
+  return typeof window === "undefined" ? "https://your-trading-scene-address" : window.location.origin;
+}
+
+/** The runner accepts https, or http only on the same computer (it refuses to send its key in clear text). */
+export function urlUsable(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname));
+  } catch { return false; }
+}
+
+export function computerStatus(c: Computer, nowMs: number): string {
+  if (c.status === "expired") return "key expired — connect it again";
+  if (c.status === "ended") return "disconnected: you signed out everywhere or changed your password";
+  if (c.status === "disconnected") return "disconnected";
+  if (c.online) return "online";
+  return c.lastSeenAt ? `offline · last seen ${ago(c.lastSeenAt, nowMs)}` : "never connected yet";
+}
+
+function Enrolled({ created, onDone }: { created: ComputerEnrolled; onDone: () => void }) {
+  const url = siteUrl();
+  const usable = urlUsable(url);
+  return (
+    <div className="mt-4 rounded-md border border-border p-3" data-computer-enrolled>
+      <p className="text-[14px] font-medium">“{created.device.name}” is ready. Copy its key now — it is shown only once.</p>
+      <Code label="Computer key">{created.token}</Code>
+
+      <p className="mt-4 text-[13px] font-medium">1. On that computer, save the key in a private file</p>
+      <p className="text-[12px] text-ink-faint">Copy the key above, then run this in Terminal. Only you can read the file (chmod 600).</p>
+      <Code label="Save the key">{`(umask 077; mkdir -p "$HOME/.trading-scene" && pbpaste > "${TOKEN_FILE}")`}</Code>
+      <p className="text-[12px] text-ink-faint">Not on a Mac? Paste the key into that file with an editor, then run chmod 600 on it.</p>
+
+      <p className="mt-4 text-[13px] font-medium">2. Try it — from the platform/backend folder of your Trading Scene checkout on that computer</p>
+      {!usable && (
+        <p className="text-[12px] text-down" data-computer-url-warning>
+          This page is open at {url}. A computer sends its key only over https, or over http to its own address
+          (127.0.0.1). Use this site&apos;s https address in the commands below.
+        </p>
+      )}
+      <Code label="Run it once">{`TRADING_SCENE_URL=${url} TRADING_SCENE_DEVICE_TOKEN_FILE="${TOKEN_FILE}" npm run compute-device`}</Code>
+      <p className="text-[12px] text-ink-faint">It shows here as online within a minute. Stop it with Ctrl-C: a run in progress gets 10 s to finish, otherwise it goes back to the queue.</p>
+
+      <p className="mt-4 text-[13px] font-medium">3. Keep it working with no browser or Terminal open (a service for your user only)</p>
+      <Code label="Install as a service">{`../scripts/compute-device-service.sh install --url ${url} --token-file "${TOKEN_FILE}"`}</Code>
+      <p className="text-[12px] text-ink-faint">
+        macOS: a launch agent that starts at login. Linux or WSL: a systemd user service. Later: the same script with
+        {" "}<code>status</code>, <code>stop</code>, <code>start</code> or <code>uninstall</code>. Windows without WSL is not supported yet.
+      </p>
+      <div className="mt-3"><Button variant="primary" onClick={onDone}>Done — I saved the key</Button></div>
+    </div>
+  );
+}
+
+export function ComputersPanel() {
+  const [list, setList] = useState<{ mode: "local" | "devices"; limit: number; devices: Computer[] } | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [name, setName] = useState("My Mac");
+  const [askWith, setAskWith] = useState<"code" | "password" | null>(null);
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [created, setCreated] = useState<ComputerEnrolled | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const load = useCallback(async () => {
+    try { setList(await computersApi.list()); setLoadErr(null); setNowMs(Date.now()); }
+    catch (e) { setLoadErr((e as Error).message); }
+  }, []);
+  useEffect(() => {
+    void load();
+    const t = window.setInterval(() => void load(), POLL_MS);
+    return () => window.clearInterval(t);
+  }, [load]);
+
+  const enroll = async (withCode = code): Promise<void> => {
+    if (busy || !name.trim()) return;
+    setBusy(true); setMessage(null);
+    try {
+      const credential = askWith === "code" ? { code: withCode } : askWith === "password" ? { password } : undefined;
+      setCreated(await computersApi.enroll(name.trim(), credential));
+      setCode(""); setPassword(""); setAskWith(null);
+      await load();
+    } catch (e) {
+      // The server decides which confirmation it wants; follow it.
+      if (e instanceof ApiError && e.method) {
+        const first = askWith === null;
+        setAskWith(e.method === "totp" ? "code" : "password");
+        if (!first) setMessage({ ok: false, text: e.message });
+      } else {
+        setMessage({ ok: false, text: (e as Error).message });
+      }
+      setCode("");
+    }
+    setBusy(false);
+  };
+
+  const remove = async (id: string): Promise<void> => {
+    setBusy(true); setMessage(null);
+    try {
+      const r = await computersApi.disconnect(id);
+      setConfirmRemove(null); await load();
+      setMessage({ ok: true, text: `Disconnected. Its key stops working at once${r.released ? `; ${r.released} run${r.released === 1 ? "" : "s"} it held went back to the queue` : ""}.` });
+    } catch (e) { setMessage({ ok: false, text: (e as Error).message }); }
+    setBusy(false);
+  };
+
+  const full = list ? list.devices.filter((d) => d.authorized).length >= list.limit : false;
+  return (
+    <Card>
+      <CardHeader title="Your computers" />
+      <div className="p-4" data-computers-panel>
+        <p className="text-[13px] text-ink-muted">
+          Backtests and settings searches run on computers you connect to your account — they call this site, open no
+          port, and can only run your research: never place orders, see exchange keys or another person&apos;s work.
+        </p>
+        {list && (
+          <p className="mt-2 text-[13px] text-ink-muted" data-computers-mode={list.mode}>
+            {list.mode === "devices"
+              ? "This site does not run research itself. Until one of your computers is online, your runs wait (they are never sent anywhere else)."
+              : "This Trading Scene runs research on the computer it is installed on. Computers you connect here also take your runs."}
+          </p>
+        )}
+
+        {created ? (
+          <Enrolled created={created} onDone={() => setCreated(null)} />
+        ) : (
+          <form className="mt-4 max-w-md" onSubmit={(e) => { e.preventDefault(); void enroll(); }}>
+            <label className="block text-[13px] text-ink-muted" htmlFor="computer-name">Name of the computer</label>
+            <TextInput id="computer-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} className="mt-1.5 block w-full" />
+            {askWith === "code" && (
+              <div className="mt-3">
+                <OneTimeCodeInput id="computer-code" label="6-digit code from your authenticator app" value={code}
+                  onChange={setCode} disabled={busy} onComplete={(c) => void enroll(c)} />
+              </div>
+            )}
+            {askWith === "password" && (
+              <div className="mt-3">
+                <label className="block text-[13px] text-ink-muted" htmlFor="computer-password">Your password, to confirm</label>
+                <TextInput id="computer-password" type="password" autoComplete="current-password" value={password}
+                  onChange={(e) => setPassword(e.target.value)} className="mt-1.5 block w-full" />
+              </div>
+            )}
+            <div className="mt-3">
+              <Button type="submit" variant="primary" disabled={busy || !name.trim() || full
+                || (askWith === "code" && code.length !== 6) || (askWith === "password" && !password)}>
+                {busy ? "Connecting…" : askWith ? "Confirm and connect" : "Connect a computer"}
+              </Button>
+            </div>
+            <p className="mt-2 text-[12px] text-ink-faint">
+              A computer&apos;s key lasts 90 days and needs a fresh confirmation to create.
+              {list && ` Up to ${list.limit} computers per account; AI connections are counted separately.`}
+            </p>
+          </form>
+        )}
+
+        {message && (
+          <p role={message.ok ? "status" : "alert"} className={`mt-3 text-[13px] ${message.ok ? "text-up" : "text-down"}`}>{message.text}</p>
+        )}
+
+        <h3 className="mt-6 text-[13px] font-medium">Connected</h3>
+        {loadErr ? (
+          <p role="alert" className="mt-2 text-[13px] text-down">Could not read your computers: {loadErr}</p>
+        ) : list === null ? (
+          <p className="mt-2 text-[13px] text-ink-faint">Loading…</p>
+        ) : list.devices.length === 0 ? (
+          <p className="mt-2 text-[13px] text-ink-faint">No computer is connected.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-border rounded-md border border-border">
+            {list.devices.map((c) => (
+              <li key={c.id} className="p-3 text-[13px]" data-computer={c.name}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium">{c.name}</span>
+                  <span data-computer-status className={c.online ? "text-up" : "text-ink-faint"}>{computerStatus(c, nowMs)}</span>
+                  <span className="flex-1" />
+                  {confirmRemove === c.id ? (
+                    <>
+                      <Button variant="danger" disabled={busy} onClick={() => void remove(c.id)}>Disconnect now</Button>
+                      <Button onClick={() => setConfirmRemove(null)}>Keep</Button>
+                    </>
+                  ) : (
+                    <button type="button" className="text-down underline" onClick={() => setConfirmRemove(c.id)}
+                      aria-label={`Disconnect ${c.name}`}>Disconnect</button>
+                  )}
+                </div>
+                <p className="mt-1 text-[12px] text-ink-faint">
+                  {c.running > 0 ? `running ${c.running} now` : "running nothing now"}
+                  {` · ${c.finished} finished`}
+                  {c.engineMatch === false && <span className="text-down"> · refused: it runs a different engine version than this site — update Trading Scene on it</span>}
+                  {c.engineMatch === true && " · engine matches"}
+                  {c.runner && ` · ${c.runner}`}
+                  {` · connected ${day(c.createdAt)} · key until ${day(c.expiresAt)}`}
+                </p>
+                {c.online && c.sample && c.reportedAt && (
+                  <p className="mt-0.5 text-[12px] text-ink-faint" data-computer-sample>
+                    {sampleWords(c.sample)} · measured {ago(c.reportedAt, nowMs)}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Card>
+  );
+}

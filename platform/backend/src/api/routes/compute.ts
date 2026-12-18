@@ -5,7 +5,8 @@
  *   POST   /api/compute/devices      enrol a computer: a fresh confirmation (as for an AI
  *                                    connection), then a token shown ONCE; only its sha256
  *                                    is kept. Its only ability is `compute:device`.
- *   GET    /api/compute/devices      the account's computers, last seen, what each runs
+ *   GET    /api/compute/devices      the account's computers: last seen, online, engine check,
+ *                                    runner version, its latest CPU/RAM sample, what each runs
  *   DELETE /api/compute/devices/:id  disconnect: the token stops working on the next
  *                                    request, and what it was running goes back to the queue
  *
@@ -13,9 +14,14 @@
  *   POST /api/compute/claim                {engine}                    → {job} | {job: null}
  *   POST /api/compute/jobs/:id/heartbeat   {attemptId, stage?}         → {ok} | 409 {stop}
  *   POST /api/compute/jobs/:id/result      {attemptId, inputSha256, outcome} → accepted / duplicate / 409
+ *   POST /api/compute/jobs/:id/release     {attemptId}                 → {released} (CMP-08: stopping)
+ *
+ * CMP-08: the claim and heartbeat bodies may carry `report: {sample, runner}`,
+ * this computer's own small measured sample; it is stored bounded
+ * (`compute/telemetry.ts`: one row per computer, at most every 15 s).
  *
  * The token gate (`security/aiTokens.ts`) admits a computer to exactly these
- * three routes and nothing else — not even the "who am I" routes any other
+ * four routes and nothing else — not even the "who am I" routes any other
  * connection may reach (review L3); these routes admit nothing but a computer.
  * The account a computer works for is its token's account: it is never read
  * from a body, and another account's job is "not found".
@@ -30,11 +36,13 @@ import { query } from "../../db/pool";
 import { userIdOf } from "../../security/requestUser";
 import { Refusal, resolveStepUp } from "../../security/stepUp";
 import {
-  AI_TOKEN_TTL_MS, COMPUTE_DEVICE_SCOPE, MAX_ACTIVE_AI_TOKENS, hashAiToken, isComputeDevice, newAiToken,
+  AI_TOKEN_TTL_MS, COMPUTE_DEVICE_SCOPE, MAX_COMPUTE_DEVICES, hashAiToken, isComputeDevice, newAiToken,
 } from "../../security/aiTokens";
+import { listComputers, recordEngineCheck, recordReport } from "../../compute/telemetry";
 import { cleanName } from "./aiConnections";
 import {
-  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimForDevice, engineMatches, releaseDeviceRuns, submitForDevice,
+  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
+  submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
 import { computeExecution } from "../../compute/executionMode";
@@ -43,6 +51,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A result carries the trades and the (downsampled) equity curve; generous, but bounded. */
 export const RESULT_BODY_LIMIT = 64 * 1024 * 1024;
+
+/** OWNER17:CMP-08: computers have their own per-account cap, apart from AI connections. */
+const TOO_MANY_COMPUTERS = `You already have ${MAX_COMPUTE_DEVICES} working computers connected. Disconnect one first.`;
+
+/** A computer's report must never cost it its claim or its lease: a failure to store one is logged only. */
+async function storeReport(deviceId: string, raw: unknown, log: FastifyRequest["log"]): Promise<void> {
+  if (raw === undefined) return;
+  try { await recordReport(deviceId, raw); } catch (e) { log.warn({ deviceId, err: (e as Error).message }, "computer report not stored"); }
+}
 
 const NEEDS_CONFIRMATION = "Connecting a computer needs a fresh confirmation, and this account has no password or "
   + "two-factor to confirm with. Turn on two-factor sign-in in Profile, then connect the computer with your authenticator code.";
@@ -65,9 +82,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     if (!name) return reply.code(400).send({ code: "invalid_name", error: "Give the computer a name of up to 60 characters." });
     const account = await users.getUser(id);
     if (!account) return reply.code(401).send({ error: "not authenticated" });
-    if (await aiTokens.countActiveTokens(id) >= MAX_ACTIVE_AI_TOKENS) {
-      return reply.code(409).send({ code: "too_many_connections",
-        error: `You already have ${MAX_ACTIVE_AI_TOKENS} working connections and computers. Disconnect one first.` });
+    if (await aiTokens.countActiveTokens(id, true) >= MAX_COMPUTE_DEVICES) {
+      return reply.code(409).send({ code: "too_many_computers", error: TOO_MANY_COMPUTERS });
     }
     if (config.authEnabled) {
       try {
@@ -82,12 +98,9 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     }
     const token = newAiToken();
     const created = await aiTokens.createToken(id, {
-      name, tokenHash: hashAiToken(token), scopes: [COMPUTE_DEVICE_SCOPE], ttlMs: AI_TOKEN_TTL_MS, maxActive: MAX_ACTIVE_AI_TOKENS,
+      name, tokenHash: hashAiToken(token), scopes: [COMPUTE_DEVICE_SCOPE], ttlMs: AI_TOKEN_TTL_MS, maxActive: MAX_COMPUTE_DEVICES,
     });
-    if (created === "full") {
-      return reply.code(409).send({ code: "too_many_connections",
-        error: `You already have ${MAX_ACTIVE_AI_TOKENS} working connections and computers. Disconnect one first.` });
-    }
+    if (created === "full") return reply.code(409).send({ code: "too_many_computers", error: TOO_MANY_COMPUTERS });
     if (!created) return reply.code(401).send({ error: "not authenticated" });
     req.log.info({ userId: id, deviceId: created.id }, "computer connected");
     return reply.code(201).send({
@@ -100,16 +113,21 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/compute/devices", async (req) => {
     const id = userIdOf(req);
-    const devices = (await aiTokens.listTokens(id)).filter((t) => isComputeDevice(t.scopes));
-    const { rows } = await query<{ device: string; running: number }>(
-      `SELECT compute_device_id AS device, count(*)::int AS running FROM backtests
-        WHERE status = 'running' AND compute_attempt_id IS NOT NULL AND compute_device_id = ANY($1::uuid[])
+    const devices = await listComputers(id);
+    // What each is doing: runs it holds now, and results it computed that were stored.
+    const { rows } = await query<{ device: string; running: number; finished: number; last_finished: Date | null }>(
+      `SELECT compute_device_id AS device,
+              count(*) FILTER (WHERE status = 'running' AND compute_attempt_id IS NOT NULL)::int AS running,
+              count(*) FILTER (WHERE status = 'done')::int AS finished,
+              max(finished_at) FILTER (WHERE status = 'done') AS last_finished
+         FROM backtests WHERE compute_device_id = ANY($1::uuid[])
         GROUP BY compute_device_id`, [devices.map((d) => d.id)]);
-    const running = new Map(rows.map((r) => [r.device, r.running]));
+    const work = new Map(rows.map((r) => [r.device, r]));
     return {
       mode: computeExecution(),
-      devices: devices.map((d) => ({ id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastUsedAt,
-        expiresAt: d.expiresAt, status: d.status, running: running.get(d.id) ?? 0 })),
+      limit: MAX_COMPUTE_DEVICES,
+      devices: devices.map((d) => ({ ...d, running: work.get(d.id)?.running ?? 0, finished: work.get(d.id)?.finished ?? 0,
+        lastFinishedAt: work.get(d.id)?.last_finished?.toISOString() ?? null })),
     };
   });
 
@@ -127,8 +145,12 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/compute/claim", async (req, reply) => {
     const device = deviceOf(req, reply);
     if (!device) return reply;
-    const body = (req.body ?? {}) as { engine?: unknown };
-    if (!engineMatches(body.engine)) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
+    const body = (req.body ?? {}) as { engine?: unknown; report?: unknown };
+    await storeReport(device.id, body.report, req.log);
+    const match = engineMatches(body.engine);
+    // CMP-08: the account's Computers list says when a computer is refused for its engine.
+    try { await recordEngineCheck(device.id, match); } catch (e) { req.log.warn({ err: (e as Error).message }, "engine check not stored"); }
+    if (!match) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
     const job = await claimForDevice(device, req.log);
     // Review M3: this account already has the most claims being prepared at once; the computer asks again.
     if (job === "busy") {
@@ -142,10 +164,11 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const device = deviceOf(req, reply);
     if (!device) return reply;
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { attemptId?: unknown; stage?: unknown };
+    const body = (req.body ?? {}) as { attemptId?: unknown; stage?: unknown; report?: unknown };
     if (!UUID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)) {
       return reply.code(400).send({ error: "job id and attemptId are required" });
     }
+    await storeReport(device.id, body.report, req.log);
     const stage = typeof body.stage === "string" ? body.stage.replace(/[^\w .:/()-]/g, " ").slice(0, 80) : null;
     const beat = await beatForDevice(device, id, body.attemptId, stage);
     if (beat === "not_found") return reply.code(404).send({ error: "job not found" });
@@ -179,5 +202,19 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     }
     if (result.outcome === "refused") return reply.code(409).send(result);
     return result;
+  });
+
+  app.post("/api/compute/jobs/:id/release", async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { attemptId?: unknown };
+    if (!UUID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)) {
+      return reply.code(400).send({ error: "job id and attemptId are required" });
+    }
+    const released = await releaseForDevice(device, id, body.attemptId);
+    if (released === "not_found") return reply.code(404).send({ error: "job not found" });
+    if (released.released) req.log.info({ backtestId: id, deviceId: device.id }, "computer stopping: run handed back");
+    return released;
   });
 }

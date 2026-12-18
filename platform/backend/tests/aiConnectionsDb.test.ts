@@ -282,6 +282,8 @@ test("AI connection tokens", async (t) => {
       // OWNER17:CMP-06: an enrolled computer's three routes, behind `compute:device` alone
       // (never in a preset or an extra; given only by POST /api/compute/devices).
       "POST /api/compute/claim", "POST /api/compute/jobs/:id/heartbeat", "POST /api/compute/jobs/:id/result",
+      // OWNER17:CMP-08: a computer being stopped hands back what it holds.
+      "POST /api/compute/jobs/:id/release",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {

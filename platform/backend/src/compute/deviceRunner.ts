@@ -9,11 +9,19 @@
  * environment). A job whose engine differs is refused by the thread itself.
  *
  * It never prints the key. Its log lines are JSON, one per event.
+ *
+ * OWNER17:CMP-08: its claim poll and job heartbeat carry a small measured
+ * sample of this computer (`deviceSample.ts`); the Platform stores it at most
+ * every 15 s. Stopping (`stop()`, SIGTERM from its service, Ctrl-C) is
+ * graceful: no new claim; a run in progress gets `stopGraceMs` to finish and
+ * upload, and is otherwise handed back at once (`/release`) rather than left
+ * to its lease.
  */
 import { createHash } from "node:crypto";
 import { NativeEngineChangedError, nativeEngineIdentity } from "../engine/nativeRun";
 import { NativeRunAborted, runNativeInWorker } from "../pine/runInWorker";
 import { decodeNativeInput, encodeWire } from "./wire";
+import { runnerWords, sampler } from "./deviceSample";
 
 export interface DeviceRunnerOptions {
   url: string;
@@ -23,6 +31,8 @@ export interface DeviceRunnerOptions {
   heartbeatMs?: number;
   /** How long a finished result keeps being offered while the Platform cannot be reached. */
   uploadPatienceMs?: number;
+  /** On stop: how long a run in progress may still finish and upload before it is handed back (default 10 s). */
+  stopGraceMs?: number;
   log?: (event: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -36,6 +46,12 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
 });
 
 export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void; done: Promise<string> } {
+  const lanes = Math.max(1, opts.lanes ?? 1);
+  const stopGraceMs = opts.stopGraceMs ?? 10_000;
+  const measure = sampler();
+  /** Runs this computer holds now, by job id: their stop switch. */
+  const inFlight = new Map<string, () => void>();
+  const report = () => ({ sample: measure(lanes, inFlight.size), runner: runnerWords() });
   const pollMs = opts.pollMs ?? 3_000;
   const heartbeatMs = opts.heartbeatMs ?? 5_000;
   const patience = opts.uploadPatienceMs ?? 10 * 60_000;
@@ -64,9 +80,21 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     const halt = new AbortController();
     let stopWhy: string | null = null;
     let stage = "simulating";
+    inFlight.set(job.id, () => { if (!stopWhy) stopWhy = "stopping"; halt.abort(); });
+    /** This computer is being stopped: hand the run back now rather than leave it to its lease. */
+    const handBack = async (): Promise<void> => {
+      try {
+        const res = await call(`/api/compute/jobs/${job.id}/release`, { attemptId: job.attemptId }, 10_000);
+        log("run handed back", { jobId: job.id, status: res.status, released: (res.json as { released?: boolean } | null)?.released ?? null });
+      } catch (e) {
+        log("run not handed back; its lease will return it", { jobId: job.id, error: (e as Error).message });
+      }
+    };
+    // A claim answered after this computer began stopping is handed straight back.
+    if (stopping.signal.aborted) { inFlight.delete(job.id); await handBack(); return; }
     const beat = async (): Promise<void> => {
       try {
-        const res = await call(`/api/compute/jobs/${job.id}/heartbeat`, { attemptId: job.attemptId, stage }, 15_000);
+        const res = await call(`/api/compute/jobs/${job.id}/heartbeat`, { attemptId: job.attemptId, stage, report: report() }, 15_000);
         if (res.status === 409 || res.status === 404) {
           stopWhy = (res.json as { stop?: string } | null)?.stop ?? "not_found";
           halt.abort();
@@ -89,6 +117,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         } catch (e) {
           if (e instanceof NativeRunAborted || halt.signal.aborted) {
             log("job stopped", { jobId: job.id, why: stopWhy ?? "stopping" });
+            if (stopWhy === "stopping") await handBack();
             return;
           }
           outcome = e instanceof NativeEngineChangedError
@@ -99,7 +128,11 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
       stage = "uploading";
       const deadline = Date.now() + patience;
       for (;;) {
-        if (halt.signal.aborted) { log("result not sent", { jobId: job.id, why: stopWhy }); return; }
+        if (halt.signal.aborted) {
+          log("result not sent", { jobId: job.id, why: stopWhy });
+          if (stopWhy === "stopping") await handBack();
+          return;
+        }
         try {
           const res = await call(`/api/compute/jobs/${job.id}/result`,
             { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: nativeEngineIdentity() }, 5 * 60_000);
@@ -114,11 +147,12 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         }
         if (Date.now() > deadline) { log("result abandoned: the Platform stayed unreachable", { jobId: job.id }); return; }
         log("result upload waiting for the Platform", { jobId: job.id });
-        await sleep(Math.min(5_000, pollMs), stopping.signal);
+        await sleep(Math.min(5_000, pollMs), halt.signal);
         if (stopping.signal.aborted && fatal) return;
       }
     } finally {
       clearInterval(timer);
+      inFlight.delete(job.id);
     }
   };
 
@@ -126,7 +160,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     let offline = false;
     while (!stopping.signal.aborted) {
       try {
-        const res = await call("/api/compute/claim", { engine: nativeEngineIdentity() }, 10 * 60_000);
+        const res = await call("/api/compute/claim", { engine: nativeEngineIdentity(), report: report() }, 10 * 60_000);
         if (offline) { log("Platform reachable again", { lane: n }); offline = false; }
         if (res.status === 409) throw new Fatal((res.json as { error?: string } | null)?.error ?? "the Platform refused this computer");
         if (res.status !== 200) { await sleep(pollMs, stopping.signal); continue; }
@@ -141,12 +175,19 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     }
   };
 
-  const lanes = Math.max(1, opts.lanes ?? 1);
   log("computer started", { url: opts.url, lanes });
   const done = Promise.all(Array.from({ length: lanes }, (_, i) => lane(i + 1))).then(() => {
     const why = fatal ?? "stopped";
     log("computer stopped", { why });
     return why;
   });
-  return { stop: () => stopping.abort(), done };
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  void done.then(() => clearTimeout(graceTimer));
+  const stop = (): void => {
+    if (stopping.signal.aborted) return;
+    log("computer stopping", { inFlight: inFlight.size, graceMs: stopGraceMs });
+    stopping.abort();
+    graceTimer = setTimeout(() => { for (const halt of inFlight.values()) halt(); }, stopGraceMs);
+  };
+  return { stop, done };
 }

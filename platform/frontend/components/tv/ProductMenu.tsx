@@ -768,6 +768,8 @@ export const GLYPHS: Record<string, React.ReactNode> = {
   "/stress": <><path d="M4 6l4 5 3-2 4 7 3-2 2 3" /><path d="M4 19h16" /></>,
   // Research → Results: a ranked list.
   "/research?tab=results": <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></>,
+  // Research → Computers: a laptop.
+  "/research?tab=computers": <><rect x="5" y="5" width="14" height="10" rx="1.5" /><path d="M3 19h18" /></>,
   // Operations: stacked services.
   "/operations": <><rect x="4" y="4.5" width="16" height="6" rx="1.5" /><rect x="4" y="13.5" width="16" height="6" rx="1.5" /><path d="M7.5 7.5h.01M7.5 16.5h.01" /></>,
   // Shariah screening: a shield with a check.

@@ -42,19 +42,27 @@ export async function listTokens(userId: string): Promise<AiTokenRow[]> {
   return rows.map(toRow);
 }
 
-/** How many connections still work, for the per-account cap. */
-export async function countActiveTokens(userId: string): Promise<number> {
+/**
+ * OWNER17:CMP-08: AI connections and enrolled computers are capped separately
+ * (each per account): a computer's key never uses up an AI connection's place,
+ * nor the reverse. `computers` picks which kind is counted.
+ */
+const KIND_SQL = "('compute:device' = ANY(t.scopes)) = $2::boolean";
+
+/** How many connections (or, with `computers`, enrolled computers) still work, for the per-account cap. */
+export async function countActiveTokens(userId: string, computers = false): Promise<number> {
   const { rows } = await query<{ n: string }>(
     `SELECT count(*) AS n FROM ai_tokens t JOIN users u ON u.id = t.user_id
       WHERE t.user_id = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
-        AND t.session_version = u.session_version`, [userId]);
+        AND t.session_version = u.session_version AND ${KIND_SQL}`, [userId, computers]);
   return Number(rows[0]?.n ?? 0);
 }
 
 /**
  * A new connection bound to the account's CURRENT session version (read in
  * the same statement). Null when the account does not exist; `"full"` when it
- * already has `maxActive` working connections.
+ * already has `maxActive` working connections of the same kind (AI
+ * connections, or enrolled computers: CMP-08).
  *
  * The count and the insert are one transaction behind a lock on the account
  * row, so parallel creates queue and each sees the ones before it: the cap
@@ -76,7 +84,8 @@ export async function createToken(userId: string, input: {
     const active = await client.query<{ n: string }>(
       `SELECT count(*) AS n FROM ai_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.user_id = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
-          AND t.session_version = u.session_version`, [userId]);
+          AND t.session_version = u.session_version AND ${KIND_SQL}`,
+      [userId, input.scopes.includes("compute:device")]);
     if (Number(active.rows[0]?.n ?? 0) >= input.maxActive) {
       await client.query("ROLLBACK");
       return "full";

@@ -72,11 +72,12 @@ function serve(rows: Backtest[] = []): void {
 const mount = async () => { render(<Route><ResearchPage /></Route>); await settle(6); };
 const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 
-test("Research has four task tabs, each with its purpose, and Backtest shows its defaults", async () => {
+test("Research has five task tabs, each with its purpose, and Backtest shows its defaults", async () => {
   serve();
   await mount();
   const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
-  assert.deepEqual(tabs, ["Backtest", "Optimize", "Stress", "Results"]);
+  // OWNER17:CMP-08: Computers (the account's own computers) is every account's fifth tab.
+  assert.deepEqual(tabs, ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
   assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
@@ -236,7 +237,8 @@ test("X-11 an interrupted run says Interrupted in words; a queued run can be can
   await mount();
   const table = screen.getAllByRole("table")[0]!;
   assertPresent(within(table).queryByText("interrupted"), "the badge says interrupted, not error");
-  assertPresent(within(table).queryByText(/^Interrupted: the worker running it stopped reporting/), "the row says what happened");
+  // OWNER17:CMP-08: the row says the server's own sentence (the exact reason), not a generic one.
+  assertPresent(within(table).queryByText(/^Interrupted: the worker running this backtest stopped reporting for more than 10 minutes/), "the row says what happened");
   fireEvent.click(within(table).getByRole("button", { name: /^Cancel SOLUSDT 1h run/ }));
   await settle(4);
   assert.ok(cancelled, "Cancel asked the server");
@@ -340,7 +342,8 @@ test("an ordinary account lands on Optimize: its own searches, Backtest beside i
   await settle(6);
   // RESFIN-01: Backtest is theirs too (own runs); Stress and the recipes stay the administrator's.
   // OWNER17:CMP-07: Results is the account's own run history, so every account has it.
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results"]);
+  // OWNER17:CMP-08: and Computers, the account's own computers.
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results", "Computers"]);
   assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
   assert.match(document.querySelector("[data-user-optimize-note]")?.textContent ?? "", /Your searches are private to you/);
   assert.equal(screen.getByRole("combobox", { name: "Strategy to optimize" }).textContent, "MA + R:R v9",

@@ -295,6 +295,40 @@ has no `COMPUTE_EXECUTION` and no `--no-maglev`: re-render it
 `EnvironmentVariables` and `<string>--no-maglev</string>` right after the node
 path in `ProgramArguments`, then `launchctl unload`/`load` it.
 
+**Your computers run your research (OWNER17:CMP-08).** Connect a computer in
+Trading Scene → Research → Computers (a fresh confirmation; the key is shown
+once). On that computer, save the key in a file only you can read
+(`chmod 600`, e.g. `~/.trading-scene/device-token`), then from
+`platform/backend`:
+
+    TRADING_SCENE_URL=https://<your site> TRADING_SCENE_DEVICE_TOKEN_FILE=$HOME/.trading-scene/device-token npm run compute-device
+
+To keep it working with no browser page or Terminal open, install it as a
+service for your user (never system-wide, no sudo):
+
+    platform/scripts/compute-device-service.sh install --url https://<your site> --token-file "$HOME/.trading-scene/device-token"
+    platform/scripts/compute-device-service.sh status | stop | start | uninstall
+    platform/scripts/compute-device-service.sh render --url …   # print the service file only; --dry-run on any command
+
+macOS gets a launch agent (`~/Library/LaunchAgents`, log in
+`~/Library/Logs/TradingScene/compute-device.log`); Linux and WSL with systemd
+get a user unit (`~/.config/systemd/user`; `loginctl enable-linger` keeps it
+running while logged out). Elsewhere run `npm run compute-device` under any
+process manager. A Windows helper is not provided yet (deferred). Stopping is
+graceful: no new work; a run in progress gets 10 s
+(`COMPUTE_DEVICE_STOP_GRACE_MS`) to finish and upload, otherwise it goes
+straight back to the queue. The service file holds the key file's path, never
+the key. Research → Optimize shows, for each search, its stage in words, the
+last update, which computers are online and actually working on it, with their
+last CPU and memory reading (reported at most every 15 s).
+
+**Optional local monitor (mission §7.5).** Nothing here is needed for ordinary
+operation. For process-level detail on the Mac that runs the Research service
+(worker slots, logs, Compute Helper leases, CPU/RAM pressure), the existing
+Research controller views stay available at its loopback address (Research
+repo, `python3 -m backtester`; linked as "Advanced research" on Research →
+Backtest for the administrator). It is not a second place to submit work.
+
 Open http://localhost:3000 — three pages: **Chart** (live Binance candles),
 **Backtests** (configure/run, metrics + equity curve + trade list + markers),
 **Live & Alerts** (deploy a strategy, watch alert telemetry).

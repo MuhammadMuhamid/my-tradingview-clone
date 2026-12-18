@@ -95,6 +95,12 @@ export function scopesFor(access: "look" | "edit", extra: readonly AiExtraScope[
 /** 90 days, then the person makes a new one. */
 export const AI_TOKEN_TTL_MS = 90 * 86_400_000;
 export const MAX_ACTIVE_AI_TOKENS = 10;
+/**
+ * OWNER17:CMP-08: enrolled computers have their own per-account cap, counted
+ * apart from AI connections (CMP-06 shared one cap of 10 between them).
+ * The same number for every account.
+ */
+export const MAX_COMPUTE_DEVICES = 10;
 
 const TOKEN_PREFIX = "tsk_";
 const TOKEN_SHAPE = /^tsk_[A-Za-z0-9_-]{43}$/;
@@ -159,6 +165,8 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["POST /api/compute/claim", "compute:device"],
   ["POST /api/compute/jobs/:id/heartbeat", "compute:device"],
   ["POST /api/compute/jobs/:id/result", "compute:device"],
+  // OWNER17:CMP-08: a computer that is being stopped hands back what it holds.
+  ["POST /api/compute/jobs/:id/release", "compute:device"],
 ]);
 
 /** The scope a token needs for this request, `null` for any token, `undefined` if no token may make it. */
@@ -263,7 +271,7 @@ export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Pro
     accountRole: token.role };
   const scope = aiRouteScope(req.method, req.routeOptions.url);
   if (scope === undefined) return deny(reply, "not_available_to_ai");
-  // OWNER17:CMP-06 review L3: a computer's key reaches its three research routes only — not the
+  // OWNER17:CMP-06 review L3: a computer’s key reaches its research routes only (claim, heartbeat, result, release) — not the
   // "who am I" routes (`null` scope) that every AI connection may read.
   if (isComputeDevice(token.scopes) && scope !== COMPUTE_DEVICE_SCOPE) {
     return reply.code(403).send({ code: "not_available_to_computer",

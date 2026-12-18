@@ -211,6 +211,14 @@ export interface JobState {
   computeDevice: string | null;
   /** OWNER17:CMP-06: why a queued run has not started, when it is waiting for one of the account's computers. */
   computeWaiting: string | null;
+  /**
+   * OWNER17:CMP-08: what the computer holding a running run last reported
+   * (`preparing` = this server is reading its history, `sent`, `simulating`,
+   * `uploading`), or null when no computer holds it.
+   */
+  computeStage: string | null;
+  /** OWNER17:CMP-08: how many times one of the account's computers has taken it (more than 1 = retried). */
+  computeAttempts: number;
 }
 
 /** OWNER17:CMP-06: what a queued run waits for on a hosted-control-only server, or null. */
@@ -225,7 +233,9 @@ export function computeWaitingSentence(r: { status: string; strategy_id: number 
     return "Waiting: this run has no owning account (a Stress window, or a run from before accounts), so none of "
       + "your computers may take it, and this server does not run research.";
   }
-  return r.compute_stage === DEVICE_REQUEUED_NOTE ? `${DEVICE_REQUEUED_NOTE} ${WAITING_FOR_COMPUTER}` : WAITING_FOR_COMPUTER;
+  // A queued row's stage is only ever this server's note on why it waits again
+  // (lost lease, disconnected or stopped computer: CMP-06/08); say it first.
+  return r.compute_stage ? `${r.compute_stage} ${WAITING_FOR_COMPUTER}` : WAITING_FOR_COMPUTER;
 }
 
 export async function jobStates(ids: readonly string[]): Promise<Map<string, JobState>> {
@@ -233,9 +243,10 @@ export async function jobStates(ids: readonly string[]): Promise<Map<string, Job
   const { rows } = await query<{
     id: string; end_reason: EndReason | null; cancel_requested_at: Date | null; heartbeat_at: Date | null;
     status: string; strategy_id: number | null; owner_known: boolean; compute_stage: string | null;
-    device_name: string | null;
+    device_name: string | null; compute_attempts: number; held: boolean;
   }>(
     `SELECT b.id, b.end_reason, b.cancel_requested_at, b.heartbeat_at, b.status, b.strategy_id, b.compute_stage,
+            b.compute_attempts, (b.status = 'running' AND b.compute_attempt_id IS NOT NULL) AS held,
             (CASE WHEN b.optimization_run_id IS NULL THEN b.owner_user_id ELSE r.owner_user_id END) IS NOT NULL AS owner_known,
             CASE WHEN b.status = 'running' AND b.compute_attempt_id IS NOT NULL THEN d.name END AS device_name
        FROM backtests b
@@ -250,13 +261,15 @@ export async function jobStates(ids: readonly string[]): Promise<Map<string, Job
     heartbeatAt: r.heartbeat_at ? r.heartbeat_at.toISOString() : null,
     computeDevice: r.device_name,
     computeWaiting: computeWaitingSentence(r),
+    computeStage: r.held ? r.compute_stage : null,
+    computeAttempts: r.compute_attempts,
   }]));
 }
 
 /** The row with its job state attached, for a response. Unknown ids get the neutral state. */
 export function withJobState<T extends { id: string }>(row: T, states: Map<string, JobState>): T & JobState {
   return { ...row, ...(states.get(row.id) ?? { endReason: null, cancelRequested: false, heartbeatAt: null,
-    computeDevice: null, computeWaiting: null }) };
+    computeDevice: null, computeWaiting: null, computeStage: null, computeAttempts: 0 }) };
 }
 
 /**

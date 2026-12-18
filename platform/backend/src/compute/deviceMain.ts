@@ -9,8 +9,14 @@
  *                                     BACKTEST_MAX_CONCURRENT_RUNS pool)
  *   BACKTEST_MAX_CONCURRENT_RUNS, NATIVE_WORKER_HEAP_MB, NATIVE_RUN_TIME_BUDGET_MS
  *                                     this computer's own limits (CMP-02)
+ *   COMPUTE_DEVICE_STOP_GRACE_MS      on SIGTERM/SIGINT, how long a run in progress may
+ *                                     still finish and upload before it is handed back
+ *                                     (default 10000; CMP-08). A second signal exits at once.
  *
- * The key comes from Profile (POST /api/compute/devices) and is never printed.
+ * To keep it running without any browser page or open Terminal, install it as
+ * a user service: platform/scripts/compute-device-service.sh (CMP-08).
+ *
+ * The key comes from Research → Computers (POST /api/compute/devices) and is never printed.
  */
 // OWNER17:CMP-06 review H1: first, before the engine loads (Node 26 Maglev miscompile).
 import { maglevMitigation, maglevSentence } from "../runtime/v8Mitigation";
@@ -35,10 +41,19 @@ function main(): void {
   const runtime = maglevMitigation();
   process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, event: "runtime",
     node: runtime.node, v8: runtime.v8, maglev: runtime.maglev, affected: runtime.affected, note: maglevSentence(runtime) })}\n`);
-  const runner = startDeviceRunner({ url, token, lanes });
-  const exit = (): never => process.exit(0);
-  process.on("SIGINT", exit);
-  process.on("SIGTERM", exit);
+  const grace = Number(process.env.COMPUTE_DEVICE_STOP_GRACE_MS ?? 10_000);
+  const stopGraceMs = Number.isFinite(grace) && grace >= 0 ? Math.min(grace, 120_000) : 10_000;
+  const runner = startDeviceRunner({ url, token, lanes, stopGraceMs });
+  // CMP-08: the first signal stops gracefully (finish or hand back); a second, or a stop that hangs, exits.
+  let signalled = false;
+  const stop = (): void => {
+    if (signalled) process.exit(0);
+    signalled = true;
+    runner.stop();
+    setTimeout(() => process.exit(0), stopGraceMs + 15_000).unref();
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
   void runner.done.then((why) => process.exit(why === "stopped" ? 0 : 2));
 }
 

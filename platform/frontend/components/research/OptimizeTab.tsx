@@ -26,6 +26,7 @@ import {
   type ResearchRecipe, type ResearchRecipeRun, type ResearchRecipeStrategy,
   type ResearchComputerUse, type ResearchHelpers, type ResearchRecipeKind, type ResearchRecipeStart, type ResearchResources,
 } from "@/lib/api";
+import { SearchActivityPanel } from "@/components/research/SearchActivityPanel";
 import { describeAction } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaField } from "@/lib/paramSchema";
 import { displayTicker } from "@/lib/instrument";
@@ -901,10 +902,12 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, admin, busy, c
           {active && run.status === "running" && (
             <Button variant="ghost" label="Cancel this search" onClick={onCancel}>Cancel</Button>
           )}
-          {active && progress.finished === 0 && progress.running === 0 && (
+          {!detail.activity && active && progress.finished === 0 && progress.running === 0 && (
             <span className="text-xs text-ink-faint">Waiting for the backtest worker.</span>
           )}
         </div>
+        {/* OWNER17:CMP-08: the stage in words, last update, measured rate and the computers working on it. */}
+        {detail.activity && <SearchActivityPanel activity={detail.activity} active={active} />}
         {run.status === "cancelled" && <p className="text-sm text-ink-muted">Cancelled. The settings that finished are kept and ranked below; the rest were not tested.</p>}
         {run.error && <p className="text-sm text-down">{run.error}</p>}
 

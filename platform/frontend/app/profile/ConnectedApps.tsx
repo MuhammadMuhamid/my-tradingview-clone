@@ -17,6 +17,7 @@
  * life: a connection never gains an ability; the person creates a new one.
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   aiConnectionAbilitiesApi, aiConnectionsApi, ApiError,
   type AiConnection, type AiConnectionAbility, type AiConnectionCreated,
@@ -59,7 +60,8 @@ const STATUS_TEXT: Record<AiConnection["status"], string | null> = {
   ended: "Disconnected — you signed out everywhere or your password or role changed",
 };
 
-function Code({ children, label }: { children: string; label: string }) {
+/** A command or key to copy, with its Copy button (also used by Research → Computers). */
+export function Code({ children, label }: { children: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="mt-1.5">
@@ -201,6 +203,11 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
         <p className="text-[13px] text-ink-muted">
           Let an app such as Claude Code or Codex work with YOUR Trading Scene account. It can only do what you allow.
           It can never place orders, see exchange keys, or touch another person&apos;s account.
+        </p>
+        <p className="mt-2 text-[13px] text-ink-muted" data-profile-computers-link>
+          Computers that run your research (backtests and searches) are connected separately, in{" "}
+          {/* accent-is-meaning: a link to the page where computers are connected */}
+          <Link className="text-accent underline-offset-2 hover:underline" href="/research?tab=computers">Research → Computers</Link>.
         </p>
 
         {created ? (

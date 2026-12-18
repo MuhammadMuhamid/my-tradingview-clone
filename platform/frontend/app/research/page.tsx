@@ -28,6 +28,7 @@ import { OptimizeTab } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
 import { RunHistory } from "@/components/research/RunHistory";
+import { ComputersPanel } from "@/components/research/ComputersPanel";
 import { BacktestBatchResults } from "@/components/research/BatchResults";
 import {
   BACKTEST_BATCH_KEY, backtestBatchToSave, parseSavedBacktestBatch, type BacktestBatchRow,
@@ -43,8 +44,9 @@ const STATUSES = ["done", "error", "running", "queued"] as const;
  * RESFIN-01: a standard account's tabs. Stress and the recipes stay the
  * administrator's (existing gate, retired at account unification).
  * OWNER17:CMP-07: Results — the account's own run history — is every account's.
+ * OWNER17:CMP-08: so is Computers — the account's own computers that run its research.
  */
-const STANDARD_TABS: readonly ResearchTab[] = ["backtest", "optimize", "results"];
+const STANDARD_TABS: readonly ResearchTab[] = ["backtest", "optimize", "results", "computers"];
 
 /**
  * Research. `standard`: an ordinary account (RESFIN-01) — its own backtests
@@ -442,6 +444,8 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
         {compare}
         {!standard && <RecipeLeaderboards embedded initialTree={leaderTree} />}
       </>)}
+
+      {tab === "computers" && <ComputersPanel />}
     </PageShell>
   );
 }
