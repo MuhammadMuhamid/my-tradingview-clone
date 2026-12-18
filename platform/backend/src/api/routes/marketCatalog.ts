@@ -623,6 +623,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (!names.has(item)) names.set(item, rowName(item, shared));
       return names.get(item);
     };
+    /** The item's base code has a consensus name, and it is exactly what was typed. */
+    const consensusNameIs = (item: CanonicalInstrument): boolean => {
+      const key = cryptoNameKey(item);
+      const agreed = key ? shared.get(key) : undefined;
+      return agreed !== undefined && nameTerm.length >= 2 && normalizedName(agreed) === nameTerm;
+    };
     const now = clock();
     const results = settled.flatMap((group) => group.instruments).filter((item) => {
       const status = effectiveListingStatus(item, now);
@@ -664,8 +670,15 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         if (item.identity.baseAsset === term || searchBase(item) === term || compactPair(item) === compactTerm
           || (alias !== null && aliasReaches(alias, item))) return 1;
         if (item.listing.providerSymbol.toUpperCase().startsWith(term)) return 2;
+        // OWNER17 POLISH-01: "Solana" IS SOL. A crypto base code whose name
+        // the naming catalogues agree on (`sharedCryptoNames`) and which
+        // equals the typed name leads the name tier, ahead of a company whose
+        // name merely starts with it (HSDT, "Solana Company Class A Common
+        // Stock"). Data, not a list: a code named by one catalogue only
+        // (Gate.io's AAPLG "Apple") stays level with Apple the company.
+        if (consensusNameIs(item)) return 3;
         const named = nameMatch(nameOf(item), nameTerm, isSecurity(item));
-        return named === null ? 7 : 3 + named;
+        return named === null ? 8 : 4 + named;
       };
       return score(a) - score(b) || a.identity.baseAsset.localeCompare(b.identity.baseAsset) ||
         (term ? quoteRank(a.identity.quoteAsset) - quoteRank(b.identity.quoteAsset) : 0) ||

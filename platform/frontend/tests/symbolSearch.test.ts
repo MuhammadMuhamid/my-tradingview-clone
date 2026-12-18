@@ -728,3 +728,22 @@ test("OWNER17 UX-01 a catalogue name is the row's description and ranks a name s
   assert.equal(nameRelevance("Apple Inc. Common Stock", "apple", true), 0);
   assert.deepEqual(rank([token, aapl], "AAPL").map((r) => r.baseAsset), ["AAPL", "AAPLX"]);
 });
+
+test("POLISH-01 an exact name two venues agree on leads: \"Solana\" is SOL before HSDT, \"Apple\" still AAPL", async () => {
+  const { rankSearchResults: rank } = await import("../lib/symbolSearch");
+  const hsdt = row({ symbol: "HSDT", baseAsset: "HSDT", quoteAsset: "USD", instrumentType: "stock", venueId: "NASDAQ",
+    canonicalId: "instrument:v1:NASDAQ:stock:HSDT:USD:USD:cash", name: "Solana Company Class A Common Stock" });
+  const sol = (venueId: string, quote: string) => row({ symbol: `SOL-${quote}`, baseAsset: "SOL", quoteAsset: quote,
+    instrumentType: "spot", venueId, canonicalId: `instrument:v1:${venueId}:spot:SOL:${quote}:${quote}:spot`, name: "Solana" });
+  const ranked = rank([hsdt, sol("COINBASE", "USD"), sol("KRAKEN", "USD"), sol("GATEIO", "USDT")], "Solana");
+  assert.deepEqual(ranked.map((r) => r.baseAsset), ["SOL", "SOL", "SOL", "HSDT"]);
+  // One catalogue naming a code is not agreement: the company keeps its place.
+  const lone = rank([hsdt, sol("GATEIO", "USDT")], "Solana");
+  assert.deepEqual(lone.map((r) => r.baseAsset), ["HSDT", "SOL"]);
+  // Apple: Gate.io's AAPLG named "Apple" by one venue stays behind Apple the company.
+  const aapl = row({ symbol: "AAPL", baseAsset: "AAPL", quoteAsset: "USD", instrumentType: "stock", venueId: "NASDAQ",
+    canonicalId: "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", name: "Apple Inc. Common Stock" });
+  const aaplg = row({ symbol: "AAPLG_USDT", baseAsset: "AAPLG", quoteAsset: "USDT", instrumentType: "spot", venueId: "GATEIO",
+    canonicalId: "instrument:v1:GATEIO:spot:AAPLG:USDT:USDT:spot", name: "Apple" });
+  assert.deepEqual(rank([aaplg, aapl], "Apple").map((r) => r.baseAsset), ["AAPL", "AAPLG"]);
+});

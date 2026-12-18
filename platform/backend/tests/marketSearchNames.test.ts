@@ -240,3 +240,21 @@ test("an empty query browses the whole catalogue A–Z by ticker then venue, a p
   assert.deepEqual(past.results, []);
   assert.equal(past.nextOffset, null);
 });
+
+test("POLISH-01: an exact name the catalogues agree on leads — Solana is SOL, ahead of a company named after it", async (t) => {
+  // Nasdaq HSDT, shaped as the fixture's AAPL row is, named as Alpaca names it.
+  const hsdt: NormalizedAlpacaAsset = { ...alpaca.assets[0]!, symbol: "HSDT", name: "Solana Company Class A Common Stock" };
+  const search = await server(t, { extra: (registry) => registry.register(createAlpacaUsEquityAdapter({
+    list: async () => [hsdt], bars: async () => [], tickers: async () => [], calendar: async () => [],
+    corporateActions: async () => [],
+  }, { id: "alpaca-hsdt-fixture", access: { mode: "public", proof: "official_contract" } })) });
+  for (const q of ["Solana", "solana"]) {
+    const rows = (await search(`q=${q}`)).results;
+    assert.ok(rows.some((row) => row.providerSymbol === "HSDT"), "the company is still found by its name");
+    const firstHsdt = rows.findIndex((row) => row.providerSymbol === "HSDT");
+    assert.ok(rows.slice(0, firstHsdt).length >= 4 && rows.slice(0, firstHsdt).every((row) => row.baseAsset === "SOL"),
+      `${q}: ${rows.map(label).join(" | ")}`);
+  }
+  // Apple is unchanged: no crypto code has an agreed name "Apple", so the company leads (review F1).
+  assert.equal((await search("q=Apple")).results[0]!.canonicalId, AAPL);
+});

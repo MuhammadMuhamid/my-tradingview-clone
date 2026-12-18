@@ -17,9 +17,11 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import type { ReactElement } from "react";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
+import { SymbolSearch } from "@/components/tv/SymbolSearch";
 import { idFor } from "./harness/market";
 import AlertsPage from "@/app/alerts/page";
 import ScannerPage from "@/app/screener/page";
@@ -60,7 +62,7 @@ async function findByName(trigger: string, query: string, pick: RegExp): Promise
 
 const registered = () => server.calls.filter((c) => c.method === "POST" && c.path === "/api/symbols");
 
-test("POLISH-01 Alerts: \"Apple\" finds AAPL; the field shows the ticker and the alert is armed on the exact market", async () => {
+function alertsRoutes(): void {
   server.routes.set("GET /api/ma-alerts", () => []);
   server.routes.set("/api/ma-alerts/events", () => []);
   server.routes.set("/api/ma-alerts/options", () => ({
@@ -68,6 +70,10 @@ test("POLISH-01 Alerts: \"Apple\" finds AAPL; the field shows the ticker and the
     priceDirections: ["either"], noteMaxLength: 280, defaultFrequency: "once_per_bar_close",
     intrabarWarning: "", frequencies: [], evaluation: { enabled: true, reason: null },
   }));
+}
+
+test("POLISH-01 Alerts: \"Apple\" finds AAPL; the field shows the ticker and the alert is armed on the exact market", async () => {
+  alertsRoutes();
   render(<AlertsPage />);
   await settle(8);
 
@@ -88,7 +94,7 @@ test("POLISH-01 Alerts: \"Apple\" finds AAPL; the field shows the ticker and the
   assert.equal(registered().length, 0, "choosing a market registered a pair");
 });
 
-test("POLISH-01 Screener: \"Solana\" fills SOL/USDT; a market off the Screener's venue is said, never swapped", async () => {
+function screenerRoutes(): void {
   admin();
   const market = { exchange: "binance", venue: "BINANCE", label: "Binance", history_limit_bars: null,
     market_type: "spot", contract_type: null, linear: false, spot: true, config_symbol: null, native_symbol: null };
@@ -100,6 +106,10 @@ test("POLISH-01 Screener: \"Solana\" fills SOL/USDT; a market off the Screener's
     unverified_symbols: [], rows: [], compute_ms: 1,
   }) as unknown as Snapshot);
   server.routes.set("GET /api/scanner/presets", () => ({ presets: {} }));
+}
+
+test("POLISH-01 Screener: \"Solana\" fills SOL/USDT; a market off the Screener's venue is said, never swapped", async () => {
+  screenerRoutes();
   render(<ScannerPage />);
   await settle(8);
 
@@ -115,7 +125,7 @@ test("POLISH-01 Screener: \"Solana\" fills SOL/USDT; a market off the Screener's
   assert.equal(registered().length, 0, "choosing a market registered a pair");
 });
 
-test("POLISH-01 Shariah: \"Solana\" shows the exact SOL listing; a listing on another market is said, not substituted", async () => {
+function shariahRoutes(): void {
   admin();
   const asset = (base: string): ShariahCatalogAsset => ({
     baseAsset: base, symbol: `${base}USDT`, listed: true, assetId: null, lifecycle: null, effectiveStatus: null,
@@ -137,6 +147,10 @@ test("POLISH-01 Shariah: \"Solana\" shows the exact SOL listing; a listing on an
   }));
   server.routes.set("GET /api/shariah/research-batches", () => ({ batches: [] }));
   server.routes.set("GET /api/shariah/research-decisions", () => ({ decisions: [] }));
+}
+
+test("POLISH-01 Shariah: \"Solana\" shows the exact SOL listing; a listing on another market is said, not substituted", async () => {
+  shariahRoutes();
   render(<AppRoute path="/shariah"><ShariahPage /></AppRoute>);
   await settle(8);
 
@@ -152,4 +166,58 @@ test("POLISH-01 Shariah: \"Solana\" shows the exact SOL listing; a listing on an
   assert.match(document.querySelector("[data-shariah-find-note]")?.textContent ?? "",
     /^BTCUSD on Coinbase is not in the Binance — Spot, USDT pairs list\.$/);
   assert.equal(registered().length, 0, "choosing a market registered a pair");
+});
+
+/*
+ * POLISH-01: "Solana" ranks SOL first, in the chart's dialog and in every
+ * picker that opens it. The answer below lists HSDT ("Solana Company Class A
+ * Common Stock") first, as the route used to: the dialog's own ranking must
+ * put SOL — named Solana by Coinbase and Kraken alike — ahead of it.
+ */
+function solanaAnswer(): void {
+  const result = (symbol: string, baseAsset: string, quoteAsset: string, venueId: string, instrumentType: string,
+    name: string, series: "spot" | "cash") => ({ symbol, baseAsset, quoteAsset, venueId, instrumentType, name,
+    canonicalId: `instrument:v1:${venueId}:${instrumentType}:${baseAsset}:${quoteAsset}:${quoteAsset}:${series}`,
+    providerSymbol: symbol, settlementAsset: quoteAsset, series: { kind: series }, status: "active", tracked: true });
+  server.routes.set("/api/market/v1/search", () => ({ total: 3, offset: 0, nextOffset: null, venues: [], quotes: ["USD"],
+    errors: [], results: [
+      result("HSDT", "HSDT", "USD", "NASDAQ", "stock", "Solana Company Class A Common Stock", "cash"),
+      result("SOL-USD", "SOL", "USD", "COINBASE", "spot", "Solana", "spot"),
+      result("SOL/USD", "SOL", "USD", "KRAKEN", "spot", "Solana", "spot"),
+    ] }));
+}
+
+async function firstRow(query: string): Promise<string> {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Symbol search"]');
+  assert.ok(dialog, "the chart's search dialog did not open");
+  fireEvent.change(dialog.querySelector<HTMLInputElement>("input")!, { target: { value: query } });
+  await advance(220);
+  await settle(4);
+  return dialog.querySelector<HTMLElement>("[data-idx]")?.querySelector("span.text-accent")?.textContent ?? "";
+}
+
+test("POLISH-01 \"Solana\" lists SOL first in the chart search and in the Alerts, Screener and Shariah pickers", async () => {
+  solanaAnswer();
+  const chart = render(<SymbolSearch open current="" onClose={() => {}} onSelect={() => {}} />);
+  await settle(2);
+  assert.match(await firstRow("Solana"), /^SOL/, "the chart's own search");
+  chart.unmount();
+
+  const pickers: Array<[string, () => void, () => ReactElement]> = [
+    ["Find a market for a new alert by name", alertsRoutes, () => <AlertsPage />],
+    ["Find a Spot pair to add by name", screenerRoutes, () => <ScannerPage />],
+    ["Find an asset in this list by name", shariahRoutes, () => <AppRoute path="/shariah"><ShariahPage /></AppRoute>],
+  ];
+  for (const [trigger, routes, page] of pickers) {
+    resetBrowser();
+    resetSessionForTests();
+    routes();
+    solanaAnswer();
+    const view = render(page());
+    await settle(8);
+    fireEvent.click(screen.getByRole("button", { name: trigger }));
+    await settle(2);
+    assert.match(await firstRow("Solana"), /^SOL/, trigger);
+    view.unmount();
+  }
 });
