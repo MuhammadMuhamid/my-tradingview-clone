@@ -30,4 +30,6 @@ try {
   );
 }
 
-require("./runner.worker.ts");
+// OWNER17:CMP-02: the native engine's thread starts through here too.
+const { workerData } = require("node:worker_threads");
+require(workerData && workerData.mode === "native" ? "../engine/native.worker.ts" : "./runner.worker.ts");

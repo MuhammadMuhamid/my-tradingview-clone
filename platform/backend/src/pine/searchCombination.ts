@@ -1,6 +1,7 @@
 /**
  * PINEOPT-01: one combination of a Pine settings search, run by the ordinary
- * backtest worker (`engine/worker.ts`) on the ordinary Pine worker pool.
+ * backtest worker (`engine/worker.ts`) on the Pine worker thread, from the
+ * backtest queue's own pool (OWNER17:CMP-02; `runPineInWorker(…, "queue")`).
  *
  * Nothing here is a second engine: the script runs in `runPineInWorker` with
  * the combination's inputs as `params`, on the bars, broker and strategy
@@ -25,12 +26,13 @@ import { BacktestMarketError, classifyBacktestMarket, entryUnitOf, EQUITY_BACKTE
 import { providerRegistry } from "../market/providers";
 import { datasetFingerprint, feedFingerprint } from "../optimizer/nativeInputs";
 import type { BacktestMetrics, BacktestRow, EquityPoint, TradeRecord } from "../types/backtest";
-import { PineBusyError, compilePineInWorker, runPineInWorker } from "./runInWorker";
+import { PineBusyError, compilePineInWorker, envInt, runPineInWorker } from "./runInWorker";
 import type { StrategySettings } from "./strategy";
 import { loadPineStrategyMarket, pineEngineFingerprint, pineFeeBasis, type PineStrategySettings } from "./strategyRun";
 
 /** Wall clock for one combination's run; the editor's budget unless configured. */
-export const PINE_SEARCH_TIME_BUDGET_MS = Number(process.env.PINE_SEARCH_TIME_BUDGET_MS ?? 45_000);
+/* OWNER17:CMP-02 review L4: a typo is the default, never NaN (which made every combination time out at once). */
+export const PINE_SEARCH_TIME_BUDGET_MS = envInt("PINE_SEARCH_TIME_BUDGET_MS", 45_000, 1_000, 2 ** 31 - 1 - 2_000);
 /** How long a combination waits for a free Pine worker before it gives up. */
 export const PINE_SEARCH_BUSY_LIMIT_MS = 30 * 60_000;
 
@@ -132,7 +134,8 @@ export async function executePineCombination(
       holdoutFraction: row.holdoutFraction ?? DEFAULT_HOLDOUT_FRACTION,
       minHoldoutBars: market.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
     },
-  }, signal), log, { signal });
+  // OWNER17:CMP-02: on the backtest queue's own workers, never ahead of a chart's or the editor's run.
+  }, signal, "queue"), log, { signal });
   if (outcome.kind === "aborted") throw new Error("cancelled");
   if (outcome.kind === "timeout") {
     throw new Error(`The script did not finish within ${Math.round(outcome.budgetMs / 1000)}s on this setting and was stopped.`);

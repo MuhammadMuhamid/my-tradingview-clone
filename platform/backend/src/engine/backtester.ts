@@ -2,9 +2,6 @@
  * Backtest orchestration: resolve params → ensure data (chart + every MTF/BTC
  * feed with warmup) → run the strategy bar loop → persist trades/metrics.
  */
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
 import type { BacktestRow } from "../types/backtest";
 import type { StrategyParams } from "../types/strategy";
 import * as candleRepo from "../repositories/candles";
@@ -13,18 +10,17 @@ import { registerInstrument } from "../data/instrumentRegistration";
 import * as strategyRepo from "../repositories/strategies";
 import { ensureCandles, syncExchangeFilters } from "../data/binanceRest";
 import { assertNoInternalCandleGaps } from "../data/candleSeries";
-import { DEFAULT_MERGE_CONVENTION, FeedStore, subBarsFor, toBars, type Bars } from "./mtf";
-import { oneUnitAdvice, type EntryUnit, type RejectedEntry } from "./broker";
-import { computeMetrics, downsampleEquity, entryFigures, toTradeRecords } from "./metrics";
+import { FeedStore, toBars, type Bars } from "./mtf";
+import type { EntryUnit, RejectedEntry } from "./broker";
 import type { WindowSplit } from "./holdout";
-import { MIN_SESSION_HOLDOUT_BARS, computeSegments } from "./segments";
+import { MIN_SESSION_HOLDOUT_BARS } from "./segments";
 import { datasetFingerprint, feedFingerprint, type FeedFingerprint } from "../optimizer/nativeInputs";
-import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint, describeCorrections } from "./corrections";
-import { maRrV9Module } from "./strategies/ma_rr_v9";
-import { srTrendV10Module } from "./strategies/srtrend_v10";
-import { mtfLeanModule } from "./strategies/mtf_lean";
-import { msbStModule } from "./strategies/msb_st";
-import { msbSrModule } from "./strategies/msb_sr";
+import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint } from "./corrections";
+import type { maRrV9Module } from "./strategies/ma_rr_v9";
+import {
+  MODULES, NATIVE_ENGINE_VERSION, nativeEngineFingerprint, nativeEngineIdentity, simulateNative, type NativeSimulationInput,
+} from "./nativeRun";
+import { runNativeInWorker } from "../pine/runInWorker";
 import type { TradeRecord, BacktestMetrics, EquityPoint, OpenTrade } from "../types/backtest";
 import { resolutionMs } from "../data/resolution";
 import { INTERVAL_MS, type Interval } from "../types/market";
@@ -37,19 +33,7 @@ import {
 } from "./marketSource";
 import { ProviderNetworkError, isTransientNetworkError } from "../market/retry";
 
-/*
- * BE-19: `mtf_lean` was absent from this registry, so the strategy actually
- * deployed with real money had no in-platform backtest path at all — and
- * BE-01/BE-02 therefore could not be checked through the supported route. Its
- * `warmupMs` signature was the blocker; it now matches the others.
- */
-const MODULES: Record<string, unknown> = {
-  [maRrV9Module.key]: maRrV9Module,
-  [srTrendV10Module.key]: srTrendV10Module,
-  [mtfLeanModule.key]: mtfLeanModule,
-  [msbStModule.key]: msbStModule,
-  [msbSrModule.key]: msbSrModule,
-};
+// The registry of native strategy modules lives with the simulation (./nativeRun.ts).
 
 /**
  * The parameters a registered strategy runs with when a request sends none,
@@ -129,29 +113,12 @@ export function feedNeeds(
     .map((need) => ({ symbol: need.symbol, interval: need.interval }));
 }
 
-/** The engine generation every new native result is stamped with. */
-export const NATIVE_ENGINE_VERSION = "v2-corrected";
-
-let nativeFingerprint: string | undefined;
-
-/** Identify the shipped engine code and the runtime choices that affect a search. */
-export function nativeEngineFingerprint(): string {
-  if (nativeFingerprint) return nativeFingerprint;
-  const hash = createHash("sha256").update(JSON.stringify([NATIVE_ENGINE_VERSION, correctionsFingerprint(), DEFAULT_MERGE_CONVENTION]));
-  const extension = extname(__filename);
-  function addEngineFiles(dir: string): void {
-    for (const entry of readdirSync(join(__dirname, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
-      const relativePath = join(dir, entry.name);
-      if (entry.isDirectory()) addEngineFiles(relativePath);
-      else if (entry.isFile() && extname(entry.name) === extension && !entry.name.endsWith(".d.ts")) {
-        hash.update(relativePath).update("\0").update(readFileSync(join(__dirname, relativePath))).update("\0");
-      }
-    }
-  }
-  addEngineFiles("");
-  nativeFingerprint = `native:${hash.digest("hex")}`;
-  return nativeFingerprint;
-}
+/*
+ * The engine generation and the engine-code fingerprint moved to
+ * `./nativeRun.ts` (OWNER17:CMP-02 review M1), so the worker thread that runs
+ * a simulation can fingerprint the code IT loaded; re-exported here.
+ */
+export { NATIVE_ENGINE_VERSION, nativeEngineFingerprint } from "./nativeRun";
 
 export interface BacktestOutput {
   metrics: BacktestMetrics;
@@ -285,54 +252,11 @@ export interface ExecutionTruth {
   };
 }
 
-/** A quote amount for a sentence: whole units from 100 up, cents below. */
-function fmtCash(n: number): string {
-  return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2);
-}
-
-/** The broker's unaffordable entries as the run records them, or null when none was. */
-export function skippedEntriesTruth(
-  rejected: readonly RejectedEntry[],
-): ExecutionTruth["skippedEntries"] | null {
-  const unaffordable = rejected.filter((r) => !r.belowOneUnit);
-  const first = unaffordable[0];
-  if (!first) return null;
-  return { count: unaffordable.length, cash: first.cash, equity: first.equity, firstMs: first.time };
-}
-
-/** UNITSKIP-01: the entries that bought less than one whole step, or null when none did. */
-export function belowOneUnitTruth(
-  rejected: readonly RejectedEntry[], unit: EntryUnit,
-): ExecutionTruth["belowOneUnit"] | null {
-  const below = rejected.filter((r) => r.belowOneUnit);
-  const first = below[0];
-  if (!first?.belowOneUnit) return null;
-  return {
-    count: below.length, unit, price: first.belowOneUnit.price, unitCost: first.cash,
-    orderCash: first.belowOneUnit.orderCash, equity: first.equity, firstMs: first.time,
-  };
-}
-
-/**
- * Why a run whose every entry was unaffordable took no trade, as a sentence.
- * `sole` false: other entries were skipped for another reason, so not "all".
+/*
+ * OWNER17:CMP-02: the run's own sentences moved to `./nativeRun.ts` with the
+ * simulation; re-exported here for existing callers.
  */
-export function allEntriesSkippedReason(s: NonNullable<ExecutionTruth["skippedEntries"]>, sole = true): string {
-  return `${sole ? "Every entry" : `${s.count} ${s.count === 1 ? "entry" : "entries"}`} would have spent ${fmtCash(s.cash)} while the account held `
-    + `${fmtCash(s.equity)}. A spot account has no margin, so ${sole ? "all " : ""}${s.count} `
-    + `${s.count === 1 ? "entry was" : "entries were"} skipped.`;
-}
-
-/**
- * UNITSKIP-01: why entries below one whole step were skipped, as sentences —
- * the order size, not the account, was too small — and the order size that
- * would buy one. `sole` false: other entries were skipped for another reason.
- */
-export function belowOneUnitReason(b: NonNullable<ExecutionTruth["belowOneUnit"]>, sole = true): string {
-  const n = `${sole && b.count > 1 ? "all " : ""}${b.count} ${b.count === 1 ? "entry was" : "entries were"}`;
-  return `An order of ${fmtCash(b.orderCash)} buys less than one whole ${b.unit} at ${fmtCash(b.price)}, and this `
-    + `market trades in whole ${b.unit}s only, so ${n} skipped. ${oneUnitAdvice(b.unit, b.unitCost, b.equity)}`;
-}
+export { allEntriesSkippedReason, belowOneUnitReason, belowOneUnitTruth, skippedEntriesTruth } from "./nativeRun";
 
 /** A loaded feed's bars as candles (for the price-dependent equity tick). */
 function candlesOf(bars: Bars): { low: number }[] {
@@ -367,6 +291,11 @@ export interface ExecuteOptions {
   signal?: AbortSignal; registry?: ProviderRegistry; nowMs?: number;
   /** A search combination's warm-up start per interval, fixed at search creation (review F1). */
   warmupFloorMs?: Record<string, number>;
+  /**
+   * OWNER17:CMP-02: simulate on this thread instead of a worker thread. Only
+   * for the test that proves both give the same result; the queue never sets it.
+   */
+  inThread?: boolean;
 }
 
 export async function executeBacktest(
@@ -447,6 +376,7 @@ export async function executeBacktest(
   // BE-19: `mtf_lean` sizes its warmup per feed like the others now, so this
   // loop is uniform across the registry.
   const feeds = new FeedStore();
+  const loadedFeeds: Bars[] = [];
   // RES-01: a fingerprint of exactly the closed candles simulated, per feed,
   // so a stored result says which data it was computed on.
   const datasetFeeds: Record<string, FeedFingerprint> = {};
@@ -507,7 +437,9 @@ export async function executeBacktest(
     if (row.optimizationRunId) {
       windowFeeds[`${symbol} ${need.interval}`] = feedFingerprint(candles.filter((c) => c.openTime >= startMs));
     }
-    feeds.set(toBars(candles));
+    const bars = toBars(candles);
+    feeds.set(bars);
+    loadedFeeds.push(bars);
   }
 
   /*
@@ -542,191 +474,35 @@ export async function executeBacktest(
         + "intrabar order falls back to the open/close heuristic");
   }
 
-  const result = module.runBars(feeds, row.symbol, row.timeframe, params, {
-    initialCapital: row.initialCapital,
-    commissionPct: row.commissionPct,
-    slippageTicks: row.slippageTicks,
-    tickSize,
-    qtyCash: Number(params.qty_cash),
-    qtyPctEquity: Number(params.qty_pct_equity ?? 0),
-    // BE-07: the exchange filters are already stored on the symbol row and were
-    // read by nothing. They apply only when `exchangeFilters` is on.
-    qtyStep,
-    minNotional,
-    fillOnBarClose: Boolean(params.fill_bar_close ?? false),
-    ...(spot && spot.sizing.entryQtyStep > 0 ? { entryQtyStep: spot.sizing.entryQtyStep } : {}),
-    ...(spread ? { halfSpread: spread.table } : {}),
-    /*
-     * Bar magnifier: when the correction is on AND a finer feed than the chart
-     * happens to be loaded (several strategies already request a 1m or 5m
-     * feed), the broker walks the actual sub-bar path instead of guessing
-     * which of a stop and a target filled first. With no finer feed this is
-     * undefined and the behaviour is unchanged.
-     */
-    ...(magnifierFeed
-      ? { magnifier: (chartBars: Bars, i: number) => subBarsFor(chartBars, magnifierFeed, i) }
-      : {}),
-  }, { startMs, endMs });
-
-  const metrics = computeMetrics(
-    result.broker.closed,
-    result.equityCurve,
-    row.initialCapital,
-    result.broker.commissionPaid,
-    ACTIVE_CORRECTIONS
-  );
   /*
-   * The headline's trade figures per ENTRY, beside the leg-based ones.
-   *
-   * The windows below have always been scored per entry and the headline per
-   * exit leg, so a result page set 242 "trades" at a leg win rate above
-   * windows of 60 / 128 / 20 entries. `winRatePct` keeps its leg meaning —
-   * selection reads it — and the entry population is added under its own
-   * names, so the page can show one denominator everywhere and say which.
+   * OWNER17:CMP-02: the simulation itself — the only part of a run that is
+   * pure computation — runs on a worker thread (`runNativeInWorker`), so the
+   * API, the heartbeat and a cancel keep working while it runs. Everything
+   * above (database, providers, the market's figures) stays here; the input
+   * is plain data and the same input is simulated either way.
    */
-  Object.assign(metrics, entryFigures(result.broker.closed));
-  const trades = toTradeRecords(result.broker.closed);
-
-  /*
-   * ── What actually ran, and how it divides ────────────────────────────────
-   *
-   * Boundary coverage is legitimately partial — `ensureCandles` above permits
-   * a window that begins inside the requested one because the pair was listed
-   * later or the cache starts further in — and `barsProcessed` was computed by
-   * every strategy and thrown away here. So a result could report a confident
-   * figure over a window a third of which had no data, printed against the
-   * REQUESTED dates. It reports the covered window now, beside the requested
-   * one, and never instead of it.
-   */
-  const qtyPctEquity = Number(params.qty_pct_equity ?? 0);
-  const coveredCurve = result.equityCurve;
-  const covered = coveredCurve.length > 0
-    ? { startMs: coveredCurve[0]!.t, endMs: coveredCurve[coveredCurve.length - 1]!.t }
-    : null;
-  const executionTruth: ExecutionTruth = {
-    requested: { startMs, endMs },
-    covered,
-    barsProcessed: result.barsProcessed,
-    sizing: qtyPctEquity > 0
-      ? { mode: "percent_of_equity", value: qtyPctEquity }
-      : { mode: "fixed_cash", value: Number(params.qty_cash) },
-    fillTiming: params.fill_bar_close ? "signal_bar_close" : "next_bar_open",
+  const input: NativeSimulationInput = {
+    strategyKey: strategy.key,
+    row: {
+      symbol: row.symbol, timeframe: row.timeframe, params: row.params, initialCapital: row.initialCapital,
+      commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, holdoutFraction: row.holdoutFraction,
+    },
+    feeds: loadedFeeds,
+    magnifierInterval: magnifierFeed ? magnifierFeed.interval as Interval : null,
+    startMs, endMs, tickSize, qtyStep, minNotional,
+    entryQtyStep: spot && spot.sizing.entryQtyStep > 0 ? spot.sizing.entryQtyStep : null,
+    halfSpread: spread ? spread.table : null,
+    entryUnit: spot ? entryUnitOf(spot) : "unit",
+    minHoldoutBars: spot && spot.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
+    engine: nativeEngineIdentity(),
   };
-  /*
-   * Asked only when the run took nothing, so a strategy that traded is never
-   * second-guessed, and only of a module that can answer — the others simply
-   * do not implement it and say nothing rather than guessing.
-   */
-  const rejectedEntries = (result.broker as { rejectedEntries?: RejectedEntry[] })
-    .rejectedEntries ?? [];
-  const skipped = skippedEntriesTruth(rejectedEntries);
-  if (skipped) executionTruth.skippedEntries = skipped;
-  const belowOneUnit = belowOneUnitTruth(rejectedEntries, spot ? entryUnitOf(spot) : "unit");
-  if (belowOneUnit) executionTruth.belowOneUnit = belowOneUnit;
-  if (metrics.totalTrades === 0) {
-    const explain = (module as { explainNoEntries?: (p: StrategyParams) => string | null })
-      .explainNoEntries;
-    const reason = explain ? explain(row.params) : null;
-    if (reason) executionTruth.noEntryReason = reason;
-    // C-01: an account too small for its own order size is a structural zero
-    // as much as an entry condition that can never be met — the strategy
-    // signalled and the account could not pay. Said in the same place, so the
-    // stress table and the result page both carry it.
-    // UNITSKIP-01: an order below one whole share / ounce / unit is the order
-    // size's fault, not the account's, and is said as such.
-    else if (skipped || belowOneUnit) {
-      executionTruth.noEntryReason = [
-        belowOneUnit ? belowOneUnitReason(belowOneUnit, !skipped) : null,
-        skipped ? allEntriesSkippedReason(skipped, !belowOneUnit) : null,
-      ].filter(Boolean).join(" ");
-    }
-  }
-
-  /*
-   * The split is taken over the window that was SIMULATED, not the one that
-   * was asked for: carving a holdout out of dates the run never reached would
-   * hand back three windows two of which are empty.
-   *
-   * It is refused rather than approximated when the run compounds.
-   * `computeSegmentMetrics` throws on that by design — under
-   * percent-of-equity sizing a later segment's outcomes depend on how the
-   * earlier one performed, so rebasing each segment to the initial capital
-   * produces a number with no interpretation. Saying so is the honest result;
-   * a plausible-looking number would be the dishonest one.
-   */
-  const segments = computeSegments(
-    covered, result.broker.closed, result.equityCurve,
-    row.initialCapital, qtyPctEquity, row.holdoutFraction,
-    spot && spot.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
-  );
-
-  // A position still open at the end of the window: report it as a running
-  // trade rather than dropping it. Metrics stay closed-trades-only.
-  const broker = result.broker;
-  let openTrade: OpenTrade | null = null;
-  if (broker.positionQty > 0) {
-    const chart = feeds.get(row.symbol, row.timeframe);
-    let last = chart.length - 1;
-    while (last > 0 && chart.time[last]! > endMs) last--;
-    const lastPrice = chart.close[last] ?? broker.avgPrice;
-    const lastTime = chart.time[last] ?? broker.entryTime;
-    // Working legs are the OCO pair the strategy last issued for this position.
-    const leg = broker.workingLegs[0];
-    const unrealizedPnl = (lastPrice - broker.avgPrice) * broker.positionQty;
-    openTrade = {
-      entryTime: broker.entryTime,
-      entryPrice: broker.avgPrice,
-      qty: broker.positionQty,
-      stop: leg && Number.isFinite(leg.stop) ? leg.stop : null,
-      target: leg && Number.isFinite(leg.limit) ? leg.limit : null,
-      lastPrice,
-      lastTime,
-      unrealizedPnl,
-      unrealizedPnlPct: broker.avgPrice !== 0
-        ? ((lastPrice - broker.avgPrice) / broker.avgPrice) * 100 : 0,
-      barsHeld: Math.max(0, last - broker.entryBar),
-    };
-    metrics.openTrade = openTrade;
-    // Surfaced in the trade list as the final row, exit fields left null.
-    trades.push({
-      tradeNo: trades.length + 1,
-      direction: "long",
-      entryTime: broker.entryTime,
-      entryPrice: broker.avgPrice,
-      exitTime: null,
-      exitPrice: null,
-      qty: broker.positionQty,
-      pnl: null,
-      pnlPct: null,
-      exitReason: null,
-      runUpPct: null,
-      drawdownPct: null,
-      cumProfit: null,
-    });
-    log(`open position: ${broker.positionQty} @ ${broker.avgPrice} ` +
-      `(unrealized ${openTrade.unrealizedPnlPct.toFixed(2)}%)`);
-  }
-
-  log(`done: ${metrics.totalTrades} trades, net ${metrics.netProfitPct.toFixed(2)}%`);
-  const rejectedLegs = (result.broker as { rejectedLegs?: BacktestOutput["rejectedLegs"] })
-    .rejectedLegs ?? [];
-  if (rejectedLegs.length > 0) {
-    log(
-      `${rejectedLegs.length} exit leg(s) refused by the exchange filters — ` +
-      "the position stayed open on those bars (BE-07)"
-    );
-  }
-  if (rejectedEntries.length > 0) {
-    log(
-      `${rejectedEntries.length} entr${rejectedEntries.length === 1 ? "y" : "ies"} skipped — ` +
-      "each would have spent more than the account held (affordableEntries)"
-    );
-  }
-  log(describeCorrections(ACTIVE_CORRECTIONS));
+  const sim = options.inThread ? simulateNative(input) : await runNativeInWorker(input, options.signal);
+  for (const line of sim.logs) log(line);
+  const { metrics, trades, openTrade, rejectedLegs, rejectedEntries, segments, executionTruth } = sim;
 
   return {
     metrics,
-    equityCurve: downsampleEquity(result.equityCurve),
+    equityCurve: sim.equityCurve,
     trades,
     openTrade,
     engine: correctionsFingerprint(ACTIVE_CORRECTIONS),
@@ -769,7 +545,7 @@ export async function executeBacktest(
         commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize,
         fee: feeBasis(spot ? spot.venueId : "BINANCE", row.commissionPct),
         ...(spot?.tickFromPrice ? { tickRule: "U.S. equities: $0.01 at or above $1, $0.0001 below (Reg NMS Rule 612)" } : {}),
-        ...(spread ? { spread: { ...spread.summary, paid: result.broker.spreadPaid } } : {}),
+        ...(spread ? { spread: { ...spread.summary, paid: sim.spreadPaid } } : {}),
       },
       fundingMethodology: "not_applicable",
       rolloverMethodology: "not_applicable",
