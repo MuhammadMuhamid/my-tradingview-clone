@@ -39,7 +39,7 @@ import {
   type Classification, type PolicyVersion,
 } from "./policy";
 import { ShariahPublicationError, publishShariahDecisionWithin } from "./publication";
-import { lockImportMappings } from "./reviewImport";
+import { evidenceCapMessage, evidenceRoomWithin, lockImportMappings } from "./reviewImport";
 import { decisionAgeDays, reviewPolicyFor } from "./freshness";
 
 export const DECISIONS_EXPORT_FORMAT = "TS_SHARIAH_DECISIONS_EXPORT_V1" as const;
@@ -815,8 +815,15 @@ async function adoptChunkWithin(db: ShariahDbClient, parsed: ParsedExchangeDocum
   await lockImportMappings(db, lockIds);
   const preview = await classifyDecisionImport(db, parsed, input.userId);
   const byIndex = new Map(parsed.items.map((i) => [i.index, i]));
+  const isChosen = (p: (typeof preview.items)[number]): boolean =>
+    p.category === "conflict" ? replace.has(p.digest) : selected === null ? p.inBulk : selected.has(p.digest);
+  const adding = preview.items.reduce((n, p) => n + (isChosen(p) && p.adoptAs !== null && p.assetId !== null
+    ? byIndex.get(p.index)!.item!.evidence.length : 0), 0);
+  if (adding > 0 && adding > await evidenceRoomWithin(db, input.userId)) {
+    throw new ShariahExchangeError(evidenceCapMessage(adding), 409);
+  }
   for (const p of preview.items) {
-    const chosen = p.category === "conflict" ? replace.has(p.digest) : selected === null ? p.inBulk : selected.has(p.digest);
+    const chosen = isChosen(p);
     if (!chosen) {
       if (p.category === "conflict") result.skipped.push({ index: p.index, digest: p.digest, category: p.category, reason: "Your decision was kept." });
       else if (selected === null || selected.has(p.digest) || p.adoptAs === null) {

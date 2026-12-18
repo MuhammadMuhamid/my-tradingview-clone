@@ -383,6 +383,37 @@ test("OWNER17:ACCT-B: two ordinary accounts each own their Shariah work through 
     assert.match(evidence.json().error, new RegExp(`already has ${MAX_EVIDENCE_PER_ACCOUNT} evidence notes`));
     assert.equal((await call(B.cookie, "POST", `/api/shariah/assets/${ids.XRP}/evidence`, { title: "B's own" })).statusCode, 201);
 
+    // Recheck N2: the cap also holds where evidence arrives in bulk — a review-results import and a
+    // decision-file adopt — refused before anything is stored.
+    const aEvidence = async () => (await query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_evidence WHERE created_by_user = $1", [A.id])).rows[0]!.n;
+    const aPublications = await publicationsOf(A);
+    const reviewDoc = {
+      format: REVIEW_RESULTS_FORMAT, policyVersion: TS_SHARIAH_V1,
+      researchCompletedAt: "2026-12-01T12:00:00.000Z", packGeneratedAt: "2026-12-01T08:00:00.000Z",
+      results: [{
+        assetId: ids.XRP, baseAsset: "XRP", policyVersion: TS_SHARIAH_V1, classification: "ELIGIBLE", answers: ANSWERS,
+        reason: "LABELLED TEST FIXTURE — not research.", prohibitedCategories: [],
+        evidence: [{ url: "https://example.invalid/xrp-cap", title: "Synthetic", publisher: "Fixture",
+          retrievedAt: "2026-12-01T10:00:00.000Z", note: "LABELLED TEST FIXTURE" }],
+        unresolvedUncertainties: [],
+      }],
+    };
+    const capPreview = await call(A.cookie, "POST", "/api/shariah/review-results/preview", reviewDoc);
+    assert.equal(capPreview.statusCode, 200, capPreview.body);
+    const capImport = await call(A.cookie, "POST", "/api/shariah/review-results/import", reviewDoc,
+      { "x-shariah-review-receipt": capPreview.json().reviewReceipt });
+    assert.equal(capImport.statusCode, 400, capImport.body);
+    assert.match(capImport.json().error, new RegExp(`at most ${MAX_EVIDENCE_PER_ACCOUNT}\\. These notes and their decisions were not stored`));
+    const bFile = (await call(B.cookie, "GET", "/api/shariah/exchange/export?all=true")).json();
+    assert.ok(bFile.items.some((i: { evidence: unknown[] }) => i.evidence.length > 0), "B's file carries evidence");
+    const capAdopt = await call(A.cookie, "POST", "/api/shariah/exchange/adopt", { document: bFile, select: "all" });
+    assert.equal(capAdopt.statusCode, 409, capAdopt.body);
+    assert.match(capAdopt.json().error, new RegExp(`at most ${MAX_EVIDENCE_PER_ACCOUNT}\\. These notes and their decisions were not stored`));
+    assert.equal(await aEvidence(), MAX_EVIDENCE_PER_ACCOUNT, "no evidence stored past the cap");
+    assert.equal(await publicationsOf(A), aPublications, "no decision published by a refused import or adopt");
+    assert.equal(await recordOf(A, ids.XRP!), null);
+
     const snaps = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_universe_snapshots WHERE owner_user_id = $1", [A.id])).rows[0]!.n;
     await query(`INSERT INTO shariah_universe_snapshots (policy_version, content_hash, entry_count, created_by, owner_user_id)
       SELECT 'TS_SHARIAH_V1', repeat('0', 64), 0, 'fixture', $1 FROM generate_series(1, $2::int)`,
