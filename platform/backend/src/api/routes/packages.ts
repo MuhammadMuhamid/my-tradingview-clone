@@ -15,7 +15,9 @@
  *     still owes a member (`withdrawable` refuses everything else), and still
  *     asks for a re-entered credential;
  *   - advancing a cohort by hand, only for a cohort that holds recorded member
- *     money (the scheduler does the same, `packages/scheduler.ts`).
+ *     money or is past its start (an unfunded one is then cancelled, so an
+ *     approved seat in it stops blocking deletion); the scheduler does the
+ *     same (`packages/scheduler.ts`).
  * Whether to keep these wind-down paths is the owner's decision
  * (docs/PACKAGES.md, "Retired").
  */
@@ -98,7 +100,7 @@ export async function packageRoutes(app: FastifyInstance): Promise<void> {
 
   app.post("/api/admin/cohorts/:id/advance", async (req, reply) => send(reply, async () => {
     const cohortId = id((req.params as { id: string }).id);
-    if (!await packages.cohortHoldsMemberMoney(cohortId)) return reply.code(410).send(PACKAGES_RETIRED);
+    if (!await packages.cohortMayAdvance(cohortId)) return reply.code(410).send(PACKAGES_RETIRED);
     return { status: await packages.advanceCohort(cohortId) };
   }));
 

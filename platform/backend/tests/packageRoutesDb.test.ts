@@ -107,6 +107,8 @@ test("package routes", async (t) => {
   const bobOld = await repo.addMember(bob.id, endedCohort, ADMIN_ID, past);
   await repo.recordDeposit({ membershipId: bobOld, amount: "300", reference: "trc20-tx-0", actor: ADMIN_ID,
     idempotencyKey: "deposit-bob-0", now: past });
+  // The next (also past) term of the old package: nobody funded it.
+  const pastEmpty = await repo.scheduleNextCohort(old, past);
 
   const snapshot = async () => {
     const out: Record<string, unknown> = {};
@@ -179,10 +181,14 @@ test("package routes", async (t) => {
     assert.equal(JSON.stringify(alices).includes("bob"), false);
   });
 
-  await t.test("advancing by hand is refused for a cohort that holds no member money, and works for one that does", async () => {
+  await t.test("advancing by hand is refused for an unfunded cohort not yet started, cancels one past its start, and works for one with money", async () => {
     const empty = await call(admin, "POST", `/api/admin/cohorts/${emptyCohort}/advance`);
     assert.equal(empty.statusCode, 410, empty.body);
     assert.equal(empty.json().code, "packages_retired");
+    // REVIEW M1: past its start, an unfunded cohort is cancelled as before, with no ledger row.
+    const entries = (await query("SELECT 1 FROM ledger_entries")).rowCount;
+    assert.equal((await call(admin, "POST", `/api/admin/cohorts/${pastEmpty}/advance`)).json().status, "cancelled");
+    assert.equal((await query("SELECT 1 FROM ledger_entries")).rowCount, entries);
     // The ended cohort with Bob's 300: open → running → settled, as before.
     assert.equal((await call(admin, "POST", `/api/admin/cohorts/${endedCohort}/advance`)).json().status, "running");
     assert.equal((await call(admin, "POST", `/api/admin/cohorts/${endedCohort}/advance`)).json().status, "settled");

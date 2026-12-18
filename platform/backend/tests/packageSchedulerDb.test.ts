@@ -1,11 +1,12 @@
 /**
  * The package scheduler against PostgreSQL, since Packages were retired
  * (owner mission §8.4, X-21): it schedules no cohort for any package, and it
- * is not started at all unless a cohort still holds recorded member money.
- * Such a cohort still finishes exactly as before (starts on time, waits for
- * open trades, settles at the same value), so retirement strands nobody's
- * money; a cohort nobody funded is left as it is. Safe to run twice or from
- * two places at once.
+ * is not started at all unless some cohort is unfinished. A cohort with
+ * recorded member money still finishes exactly as before (starts on time,
+ * waits for open trades, settles at the same value), so retirement strands
+ * nobody's money; a cohort nobody funded is still cancelled at its start, so
+ * an approved seat in it never locks the member's account (REVIEW M1). Safe
+ * to run twice or from two places at once.
  *
  * Runs in its OWN database, for the reason `accountsDb.test.ts` gives.
  */
@@ -51,6 +52,7 @@ test("package scheduler (retired)", async (t) => {
   const repo = await import("../src/repositories/packages");
   const { runPackageSchedulerOnce, startPackageScheduler } = await import("../src/packages/scheduler");
   const { ADMIN_USER_ID, createUser } = await import("../src/repositories/users");
+  const { deleteAccount, deletionBlocked } = await import("../src/repositories/accountDeletion");
   after(() => closePool());
   await migrate();
 
@@ -81,26 +83,43 @@ test("package scheduler (retired)", async (t) => {
   const active = await repo.createPackage({ name: "Half", term: "half_month", minAmount: "0", tradePercent: "25", actor: admin });
   await repo.attachDeployment(active, btc, admin);
   await query("UPDATE packages SET status = 'active' WHERE id = $1", [active]);
-  const first = await repo.scheduleNextCohort(active, now);
-  const second = await repo.scheduleNextCohort(active, now);
   const paused = await repo.createPackage({ name: "Paused", term: "month", minAmount: "0", tradePercent: "25", actor: admin });
 
-  await t.test("with no recorded member money it is not started, and no package gets a new term", async () => {
+  await t.test("with no unfinished cohort it is not started, and no package gets a term", async () => {
     const log = recorder();
     const stop = startPackageScheduler(log, 10);
     assert.equal(await stop.started, false, "not started");
     stop();
     assert.deepEqual(log.lines.map((l) => [l.level, l.msg]), [["info", "Packages are retired; the cohort scheduler is not started"]]);
-    const tick = await runPackageSchedulerOnce(quiet, now);
-    assert.deepEqual(tick.advanced, []);
-    assert.equal((await cohortsOf(active)).length, 2, "an active package is no longer kept two terms ahead");
+    assert.deepEqual((await tickAt(now)).advanced, []);
+    assert.equal((await cohortsOf(active)).length, 0, "an active package is no longer kept two terms ahead");
     assert.equal((await cohortsOf(paused)).length, 0);
   });
 
-  await t.test("a cohort nobody funded is left as it is, even past its start", async () => {
-    const tick = await runPackageSchedulerOnce(quiet, new Date("2099-12-01T10:00:00Z"));
-    assert.deepEqual(tick.advanced, []);
-    assert.deepEqual((await cohortsOf(active)).map((c) => c.status), ["open", "open"], "neither started nor cancelled");
+  const first = await repo.scheduleNextCohort(active, now);
+  const second = await repo.scheduleNextCohort(active, now);
+  // A cohort that starts earlier, with Bob's approved seat and no deposit.
+  const early = await repo.createPackage({ name: "Early", term: "half_month", minAmount: "0", tradePercent: "25", actor: admin });
+  const earlyCohort = await repo.scheduleNextCohort(early, new Date("2099-10-20T00:00:00Z"));
+  const bob = (await createUser({ email: "bob@example.com", displayName: "Bob" })).id;
+  await repo.addMember(bob, earlyCohort, admin, new Date("2099-10-20T00:00:00Z"));
+
+  await t.test("REVIEW M1: an unfunded cohort is still cancelled at its start (no ledger row), so its approved member can delete the account", async () => {
+    const log = recorder();
+    const stop = startPackageScheduler(log, 60_000);
+    assert.equal(await stop.started, true, "started: unfinished cohorts exist, though none holds money");
+    stop();
+    assert.deepEqual([log.lines[0]!.level, log.lines[0]!.obj], ["info", { cohorts: 3 }]);
+    assert.match(log.lines[0]!.msg, /only cancels the remaining unfunded cohorts/);
+    assert.equal(await deletionBlocked(bob), true, "an approved seat in an unfinished cohort blocks deletion");
+    const before = await ledgerRows();
+    const tick = await tickAt(new Date("2099-11-10T00:00:00Z"));
+    assert.deepEqual(tick.advanced, [{ cohortId: earlyCohort, status: "cancelled" }]);
+    assert.equal(await ledgerRows(), before, "cancelling records no money");
+    assert.deepEqual((await cohortsOf(active)).map((c) => c.status), ["open", "open"], "not due yet, and no term added");
+    assert.equal((await cohortsOf(early)).length, 1, "no next term after the cancelled one");
+    assert.equal(await deletionBlocked(bob), false);
+    assert.equal(await deleteAccount(bob), "deleted", "the member is not locked in");
   });
 
   let tradeId = "";
@@ -115,7 +134,7 @@ test("package scheduler (retired)", async (t) => {
     stop();
     assert.equal(log.lines[0]!.level, "warn");
     assert.match(log.lines[0]!.msg, /still hold recorded member money.*owner decision/);
-    assert.deepEqual(log.lines[0]!.obj, { unfinished: 1, unpaid: 0 });
+    assert.deepEqual(log.lines[0]!.obj, { unfinished: 1, unpaid: 0, cohorts: 2 });
 
     const before = await ledgerRows();
     const tick = await tickAt(new Date("2099-11-15T19:00:00Z"));

@@ -21,23 +21,51 @@
 > (`/api/portfolio`, page `/portfolio` by its address, read-only). Winding down money
 > already recorded: a settled cohort's unpaid value can still be paid out
 > (`POST /api/admin/memberships/:id/withdrawals`, re-entered credential, as before),
-> and a cohort that **holds member money** (its ledger doesn't sum to zero) can still be
-> advanced, by hand or by the scheduler. The scheduler schedules no new cohort; it starts
-> only when such a cohort is unfinished, and logs the counts (`Packages are retired, but
-> cohorts still hold recorded member money…`); otherwise it logs that it is not started.
-> A cohort nobody funded is left as it is. Account deletion is still refused while
-> member money is unsettled (OD-6).
+> and existing cohorts still finish, by hand or by the scheduler: one that **holds member
+> money** (its ledger doesn't sum to zero) starts and settles as before, and one nobody
+> funded is **cancelled at its start** (no ledger row), so an approved seat in it never
+> blocks that member's account deletion. The scheduler schedules no new cohort; it starts
+> only while some cohort is open, running or settling, and logs the counts (a warning
+> `…cohorts still hold recorded member money…` when money is held); otherwise it logs that
+> it is not started. Account deletion is still refused while member money is unsettled
+> or the member holds a seat in an unfinished cohort (OD-6).
 >
 > **Owner check before relying on the retirement** (read-only, on the real database):
 > ```sql
 > SELECT c.id, c.status, p.name, sum(e.amount)::text AS held
 >   FROM cohorts c JOIN packages p ON p.id = c.package_id JOIN ledger_entries e ON e.cohort_id = c.id
 >  GROUP BY c.id, c.status, p.name HAVING sum(e.amount) <> 0;
+> -- Approved seats in unfinished cohorts: these block the member's account deletion
+> -- until the cohort is cancelled (unfunded, at its start) or settled.
+> SELECT c.id, c.status, c.starts_at, p.name, count(m.id) AS seats
+>   FROM cohorts c JOIN packages p ON p.id = c.package_id
+>   JOIN memberships m ON m.cohort_id = c.id AND m.status = 'approved'
+>  WHERE c.status IN ('open', 'running', 'settling') GROUP BY c.id, c.status, c.starts_at, p.name;
 > SELECT count(*) FROM memberships WHERE status = 'requested';
 > ```
-> No rows: nothing is owed and the retirement is complete. Rows: decide whether to let
-> those cohorts finish and pay members out through the kept paths (the default), to
-> stop even that (`PACKAGE_SCHEDULER_ENABLED=false`), or to settle them outside the app.
+> No rows in the first two: nothing is owed and the retirement is complete (pending
+> requests carry no money). Rows: decide whether to let those cohorts finish and pay
+> members out through the kept paths (the default), to stop even that
+> (`PACKAGE_SCHEDULER_ENABLED=false`; unfunded cohorts then stay open and their seats
+> keep blocking deletion until advanced by hand), or to settle them outside the app.
+>
+> **Using the kept paths** (API only; there is no page). Signed in as the administrator
+> in a browser on the Platform's own origin (the origin guard refuses other sites), from
+> its developer console:
+> ```js
+> // a settled cohort's members, entries and values; membershipId and "value"/"paidOut" are here
+> await (await fetch("/api/admin/cohorts/<cohortId>")).json();
+> // record a payout already made to the member; re-enter your password, or `code` from
+> // your authenticator app when two-factor is on; reuse the same idempotencyKey on a retry
+> await fetch("/api/admin/memberships/<membershipId>/withdrawals", { method: "POST",
+>   headers: { "content-type": "application/json" },
+>   body: JSON.stringify({ amount: "300", reference: "bank ref", idempotencyKey: "payout-<membershipId>-1",
+>     password: "…" }) });
+> // move a cohort along by hand (only one holding money, or past its start)
+> await fetch("/api/admin/cohorts/<cohortId>/advance", { method: "POST" });
+> ```
+> Amounts are plain decimals (`300` or `300.5`); at most the member's unpaid value. Or ask
+> the developer to do it.
 >
 > **Archive and restore.** The last commit with the full feature is Platform
 > `7405fdd5db55b76293b9edb52c6b447eea14bdda` (tag it, e.g.

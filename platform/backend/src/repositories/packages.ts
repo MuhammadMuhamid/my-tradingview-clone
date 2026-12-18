@@ -592,11 +592,6 @@ export async function cohortIsJoinable(cohortId: string): Promise<boolean> {
  */
 const HOLDS_MONEY = "(SELECT COALESCE(sum(e.amount), 0) FROM ledger_entries e WHERE e.cohort_id = c.id) <> 0";
 
-export async function cohortHoldsMemberMoney(cohortId: string): Promise<boolean> {
-  const { rows } = await query<{ ok: boolean }>(`SELECT ${HOLDS_MONEY} AS ok FROM cohorts c WHERE c.id = $1`, [cohortId]);
-  return rows[0]?.ok === true;
-}
-
 /** What retirement left in place, counted for the owner (read-only). */
 export async function memberMoneyStillHeld(): Promise<{ unfinished: number; unpaid: number }> {
   const { rows } = await query<{ unfinished: number; unpaid: number }>(
@@ -606,18 +601,37 @@ export async function memberMoneyStillHeld(): Promise<{ unfinished: number; unpa
   return rows[0] ?? { unfinished: 0, unpaid: 0 };
 }
 
+/** How many cohorts are not finished yet (open, running or settling), with or without money. */
+export async function unfinishedCohorts(): Promise<number> {
+  const { rows } = await query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM cohorts WHERE status IN ('open', 'running', 'settling')");
+  return rows[0]?.n ?? 0;
+}
+
 /**
- * Cohorts whose status may change now (due to start, past their end, or
- * settling) AND that hold member money. Since the retirement, a cohort nobody
- * funded stays as it is: it is neither started nor cancelled.
+ * Whether advancing this cohort by hand is still allowed since the retirement:
+ * it holds member money, or it is past its start (an unfunded one is then
+ * cancelled, as before, so an approved seat in it no longer blocks deletion).
+ */
+export async function cohortMayAdvance(cohortId: string, now = new Date()): Promise<boolean> {
+  const { rows } = await query<{ ok: boolean }>(
+    `SELECT (${HOLDS_MONEY} OR (c.status = 'open' AND c.starts_at <= $2)) AS ok FROM cohorts c WHERE c.id = $1`, [cohortId, now]);
+  return rows[0]?.ok === true;
+}
+
+/**
+ * Cohorts whose status may change now: due to start, past their end, or
+ * settling. Unchanged by the retirement: a cohort with money starts, settles
+ * and is paid out as before, and one nobody funded is cancelled at its start
+ * (no ledger row), so an approved seat in it never blocks account deletion.
+ * What the retirement removed is scheduling NEW cohorts.
  */
 export async function cohortsDueForAdvance(now = new Date()): Promise<string[]> {
   const { rows } = await query<{ id: string }>(
     `SELECT c.id FROM cohorts c
-      WHERE ((c.status = 'open' AND c.starts_at <= $1)
-          OR (c.status = 'running' AND c.ends_at <= $1)
-          OR c.status = 'settling')
-        AND ${HOLDS_MONEY}
+      WHERE (c.status = 'open' AND c.starts_at <= $1)
+         OR (c.status = 'running' AND c.ends_at <= $1)
+         OR c.status = 'settling'
       ORDER BY c.starts_at, c.id`, [now]);
   return rows.map((r) => r.id);
 }

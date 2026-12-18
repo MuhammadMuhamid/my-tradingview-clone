@@ -2,13 +2,14 @@
  * The cohort scheduler, RETIRED with Packages (owner mission §8.4, X-21).
  *
  * It used to start and end every cohort on time and keep each active package
- * two terms ahead. It no longer schedules any cohort, and it starts at all only
- * when cohorts still hold recorded member money (`memberMoneyStillHeld`):
- * those it keeps finishing exactly as before (open to running at its start,
- * running to settling or settled at its end, settling to settled), so money
- * members already handed over is never stranded mid-term without a decision.
- * A cohort nobody funded is left as it is. It moves no money and places no
- * orders; whether to keep even this is the owner's decision (docs/PACKAGES.md).
+ * two terms ahead. It no longer schedules any cohort. It starts only while some
+ * cohort is unfinished (open, running or settling), and then only finishes or
+ * cancels those exactly as before: open to running at its start (or to
+ * cancelled, with no ledger row, if nobody funded it, so an approved seat in it
+ * stops blocking account deletion), running to settling or settled at its end,
+ * settling to settled. So money members already handed over is never stranded
+ * mid-term. It moves no money and places no orders; whether to keep even this
+ * is the owner's decision (docs/PACKAGES.md).
  *
  * One scheduler at a time across Platform instances: a session advisory lock,
  * held for the tick. A failure on one cohort is logged and the rest go on.
@@ -41,7 +42,7 @@ export async function runPackageSchedulerOnce(log: Log, now = new Date()): Promi
         }
       }
       const changed = advanced.filter((a) => a.status !== "settling");
-      if (changed.length) log.info({ advanced: changed }, "package scheduler tick (winding down recorded member money)");
+      if (changed.length) log.info({ advanced: changed }, "package scheduler tick (winding down existing cohorts)");
       return { advanced };
     } finally {
       await client.query("SELECT pg_advisory_unlock(hashtext($1))", [LOCK_KEY]).catch(() => undefined);
@@ -54,9 +55,10 @@ export async function runPackageSchedulerOnce(log: Log, now = new Date()): Promi
 export type StopScheduler = (() => void) & { started: Promise<boolean> };
 
 /**
- * Checks once whether any cohort still holds member money. None: logs that
- * Packages are retired and starts nothing (`started` resolves false). Some:
- * warns, with the counts, and finishes those cohorts once a minute, never
+ * Checks once whether any cohort is unfinished. None: logs that Packages are
+ * retired (warning if settled cohorts still owe payouts) and starts nothing
+ * (`started` resolves false). Some: logs the counts (a warning when member
+ * money is held) and finishes or cancels them once a minute, never
  * overlapping itself (`started` resolves true).
  */
 export function startPackageScheduler(log: Log, intervalMs = 60_000): StopScheduler {
@@ -70,20 +72,24 @@ export function startPackageScheduler(log: Log, intervalMs = 60_000): StopSchedu
     catch (error) { log.warn({ err: (error as Error).message }, "package scheduler tick failed"); }
     finally { running = false; }
   };
-  const started = packages.memberMoneyStillHeld().then((held) => {
+  const started = Promise.all([packages.unfinishedCohorts(), packages.memberMoneyStillHeld()]).then(([unfinished, held]) => {
     if (stopped) return false;
-    if (held.unfinished === 0) {
+    if (unfinished === 0) {
       if (held.unpaid > 0) log.warn(held, "Packages are retired; settled cohorts still hold member money not yet paid out (owner decision, docs/PACKAGES.md)");
       else log.info({}, "Packages are retired; the cohort scheduler is not started");
       return false;
     }
-    log.warn(held, "Packages are retired, but cohorts still hold recorded member money: the scheduler only finishes those (owner decision, docs/PACKAGES.md)");
+    if (held.unfinished > 0) {
+      log.warn({ ...held, cohorts: unfinished }, "Packages are retired, but cohorts still hold recorded member money: the scheduler only finishes or cancels existing cohorts (owner decision, docs/PACKAGES.md)");
+    } else {
+      log.info({ cohorts: unfinished }, "Packages are retired; the scheduler only cancels the remaining unfunded cohorts at their start");
+    }
     timer = setInterval(() => void tick(), intervalMs);
     timer.unref();
     void tick();
     return true;
   }, (error: Error) => {
-    log.warn({ err: error.message }, "package scheduler could not check for recorded member money; not started");
+    log.warn({ err: error.message }, "package scheduler could not check for unfinished cohorts; not started");
     return false;
   });
   return Object.assign(() => { stopped = true; if (timer) clearInterval(timer); }, { started });
