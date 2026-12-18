@@ -13,8 +13,15 @@ import type { Backtest } from "@/lib/types";
 import { describeAction } from "@/lib/errorCopy";
 import { canonicalDisplayParts, displayTicker } from "@/lib/instrument";
 
-/** At most this many markets in one batch. */
+/**
+ * At most this many markets in one batch, until the server states the
+ * account's own limit (`batchMarkets`, OWNER17:CMP-04; 20 unless the
+ * administrator raised it). The fallback is the default, so it never allows
+ * more than the server would.
+ */
 export const MAX_BATCH_MARKETS = 20;
+/** The most any tier may be set to (the server's ceiling): a saved batch larger than this is not one this page wrote. */
+export const SAVED_BATCH_CEILING = 100;
 
 export interface AddedMarkets {
   list: string[];
@@ -153,7 +160,7 @@ const optId = (v: unknown): v is string | null => v === null || (str(v, 64) && J
 /** The stored backtest batch, or null when there is none or it is not one this page wrote. */
 export function parseSavedBacktestBatch(raw: unknown): SavedBacktestBatch | null {
   const v = raw as Partial<SavedBacktestBatch> | null;
-  if (!v || !str(v.title, 500) || !Array.isArray(v.rows) || v.rows.length === 0 || v.rows.length > MAX_BATCH_MARKETS) return null;
+  if (!v || !str(v.title, 500) || !Array.isArray(v.rows) || v.rows.length === 0 || v.rows.length > SAVED_BATCH_CEILING) return null;
   const ok = v.rows.every((r) => r && str(r.symbol, 200) && optId(r.runId) && optStr(r.refusal)
     && (r.runId === null) !== (r.refusal === null));
   return ok ? { title: v.title, rows: v.rows.map((r) => ({ symbol: r.symbol, runId: r.runId, refusal: r.refusal })) } : null;
@@ -162,7 +169,7 @@ export function parseSavedBacktestBatch(raw: unknown): SavedBacktestBatch | null
 /** The stored search batch, or null when there is none or it is not one this page wrote. */
 export function parseSavedSearchBatch(raw: unknown): SavedSearchBatch | null {
   const v = raw as Partial<SavedSearchBatch> | null;
-  if (!v || !Array.isArray(v.rows) || v.rows.length === 0 || v.rows.length > MAX_BATCH_MARKETS) return null;
+  if (!v || !Array.isArray(v.rows) || v.rows.length === 0 || v.rows.length > SAVED_BATCH_CEILING) return null;
   const ok = v.rows.every((r) => r && str(r.symbol, 200) && SEARCH_STATES.includes(r.state) && optId(r.runId) && optStr(r.note));
   return ok ? { rows: v.rows.map((r) => ({ symbol: r.symbol, state: r.state, runId: r.runId, note: r.note })) } : null;
 }

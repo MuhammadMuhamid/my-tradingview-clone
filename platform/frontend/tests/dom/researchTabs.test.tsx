@@ -111,6 +111,51 @@ test("Optimize states the exact count and the plan before running, with the caut
   assert.doesNotMatch(text(), /profitable|winning/i);
 });
 
+/* OWNER17:CMP-04: the form states THIS account's limits (the administrator sets each tier), never a fixed 200. */
+const RAISED = {
+  combinations: 1500, variedSettings: 5, valuesPerSetting: 30, barsPerSetting: 2000, totalBars: 4_000_000,
+  candlesPerSetting: 400_000, totalCandles: 50_000_000, batchMarkets: 40,
+};
+
+test("Optimize states this account's own limits: settings, varied settings, candles and markets per batch", async () => {
+  serve();
+  server.routes.set("GET /api/optimizer/runs/limits", () => ({ account: "administrator", limits: RAISED }));
+  const preview = server.routes.get("POST /api/optimizer/runs/preview")!;
+  server.routes.set("POST /api/optimizer/runs/preview", async (body, url) => ({
+    ...(await preview(body, url) as object), maxBudget: 1500, limits: RAISED }));
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(6);
+  const budget = screen.getByRole("spinbutton", { name: "Most settings to test" });
+  assert.equal(budget.getAttribute("max"), "1500");
+  assert.match(text(), /Most settings to test \(1–1,500\)/);
+  assert.doesNotMatch(text(), /1–200\b/);
+  const varied = assertPresent(document.querySelector("[data-search-limit-varied]"), "the varied-settings help");
+  assert.match(varied.textContent ?? "", /^Up to 5 settings with up to 30 values each, separated by commas\./);
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  const stated = assertPresent(document.querySelector("[data-search-limits]"), "the account's limits beside the estimate");
+  assert.equal(stated.textContent?.trim(), "Your account's limits: 1,500 settings per search; 2,000 chart bars and "
+    + "400,000 candles per setting; 50,000,000 candles per search.");
+  fireEvent.change(screen.getByLabelText("Markets to search"), { target: { value: "several" } });
+  await settle(4);
+  assert.match(text(), /\D1 of at most 40 markets/);
+});
+
+test("until the server states the account's limits, the form names no number and keeps the default batch cap", async () => {
+  serve();
+  // No limits route: an older server, or the read failed.
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(6);
+  assert.equal(screen.getByRole("spinbutton", { name: "Most settings to test" }).getAttribute("max"), null);
+  assert.doesNotMatch(text(), /Most settings to test \(/);
+  assert.equal(document.querySelector("[data-search-limits]"), null);
+  fireEvent.change(screen.getByLabelText("Markets to search"), { target: { value: "several" } });
+  await settle(4);
+  assert.match(text(), /\D1 of at most 20 markets/);
+});
+
 test("a running search shows real progress, Cancel, and the in-sample / later split", async () => {
   serve();
   const RUN = "5b1c2d3e-0000-4000-8000-00000000abcd";

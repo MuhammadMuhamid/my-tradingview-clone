@@ -7,8 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "@/lib/api";
 import {
-  MAX_BATCH_MARKETS, addMarkets, addedNote, bestSetting, mixedCurrencyNote, quoteCurrency, refusalText,
-  searchEnded, stopsBatch,
+  MAX_BATCH_MARKETS, SAVED_BATCH_CEILING, addMarkets, addedNote, bestSetting, mixedCurrencyNote, parseSavedSearchBatch,
+  quoteCurrency, refusalText, searchEnded, stopsBatch,
 } from "@/lib/marketBatch";
 
 const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
@@ -59,4 +59,12 @@ test("a search has ended only when nothing is running or waiting; its best setti
     score: 1, infinite: false, unscored: null, fewTrades: false });
   assert.equal(bestSetting({ rows: [row(null), row(2), row(1)] })?.backtestId, "1");
   assert.equal(bestSetting({ rows: [row(null)] }), null);
+});
+
+test("OWNER17:CMP-04: a batch saved under a raised limit comes back; one past every tier's ceiling does not", () => {
+  const rows = (n: number) => ({ rows: Array.from({ length: n }, (_, i) => ({ symbol: `M${i}USDT`, state: "waiting", runId: null, note: null })) });
+  assert.equal(SAVED_BATCH_CEILING, 100);
+  assert.equal(parseSavedSearchBatch(rows(40))?.rows.length, 40, "40 markets: an administrator raised the batch limit");
+  assert.equal(parseSavedSearchBatch(rows(SAVED_BATCH_CEILING + 1)), null);
+  assert.equal(addMarkets([], Array.from({ length: 45 }, (_, i) => `M${i}`), 40).list.length, 40, "the account's cap, when stated");
 });

@@ -6,6 +6,7 @@ import { waitForDatabase } from "./db/dbReady";
 import { closePool } from "./db/pool";
 import { buildServer } from "./api/server";
 import { startBacktestWorker } from "./engine/worker";
+import { searchLimitsSummary } from "./optimizer/searchLimits";
 import { LiveRunner } from "./engine/liveRunner";
 import { MaAlertRunner } from "./engine/maAlertRunner";
 import { providerRegistry } from "./market/providers";
@@ -113,6 +114,14 @@ async function main(): Promise<void> {
       + "sign-in rate-limit bucket per address (per-account limits still apply). See docs/SECURITY-POSTURE.md (X-05).");
   }
   if (!config.acceptLegacyAdminSession) app.log.info("pre-accounts admin cookies are refused (LEGACY_ADMIN_SESSION=reject)");
+
+  // OWNER17:CMP-04: each account tier's search/backtest limits, and any setting ignored or lowered, stated once.
+  {
+    const limits = searchLimitsSummary();
+    app.log.info({ admin: limits.admin, user: limits.user, queuedCombinations: limits.queuedCombinations,
+      ceilings: limits.ceilings, machine: limits.machine, cores: limits.cores }, "search limits");
+    for (const note of limits.notes) app.log.warn({ setting: note.split("=")[0] }, note);
+  }
 
   if (process.env.WORKER_ENABLED !== "false") {
     startBacktestWorker(app.log);

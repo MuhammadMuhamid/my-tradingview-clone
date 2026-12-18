@@ -5,23 +5,41 @@
  * Markets are added one at a time with the forms' own market picker, or a
  * whole watchlist at once (the chart's server-side watchlists). Each market
  * shows as a ticker and venue, never a canonical id (UI contract). The list
- * holds at most MAX_BATCH_MARKETS; anything left out is said, never dropped
- * silently. Whether a market can be run is each job's own check.
+ * holds at most the account's own `batchMarkets` (OWNER17:CMP-04; the default
+ * MAX_BATCH_MARKETS until the server says); anything left out is said, never
+ * dropped silently. Whether a market can be run is each job's own check.
  */
 import { useEffect, useState } from "react";
 import { Button, Select } from "@/components/ui";
 import { MarketPicker } from "@/components/research/MarketPicker";
-import { api, type ResearchMarkets, type ServerWatchlist } from "@/lib/api";
+import { api, researchApi, type ResearchMarkets, type SearchLimits, type ServerWatchlist } from "@/lib/api";
 import type { SymbolInfo } from "@/lib/types";
 import { MAX_BATCH_MARKETS, addMarkets, addedNote } from "@/lib/marketBatch";
 import { marketLabel, marketRefusal } from "@/lib/researchMarkets";
 
-export function MarketList({ value, onChange, symbols, markets, disabled }: {
+/**
+ * OWNER17:CMP-04: this account's own limits, as the server enforces them.
+ * Null until it answers (or if it cannot): callers then state no number, or
+ * fall back to the defaults, which never allow more than the server would.
+ */
+export function useSearchLimits(): SearchLimits | null {
+  const [limits, setLimits] = useState<SearchLimits | null>(null);
+  useEffect(() => {
+    let live = true;
+    researchApi.searchLimits().then((r) => { if (live && r?.limits) setLimits(r.limits); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return limits;
+}
+
+export function MarketList({ value, onChange, symbols, markets, disabled, cap = MAX_BATCH_MARKETS }: {
   value: readonly string[];
   onChange: (next: string[]) => void;
   symbols: readonly SymbolInfo[];
   markets: ResearchMarkets | null;
   disabled?: boolean;
+  /** The account's `batchMarkets` limit. */
+  cap?: number;
 }) {
   const [lists, setLists] = useState<ServerWatchlist[] | null>(null);
   const [listsFailed, setListsFailed] = useState(false);
@@ -33,8 +51,8 @@ export function MarketList({ value, onChange, symbols, markets, disabled }: {
   }, []);
 
   const add = (additions: readonly string[]) => {
-    const r = addMarkets(value, additions);
-    setNote(addedNote(r));
+    const r = addMarkets(value, additions, cap);
+    setNote(addedNote(r, cap));
     onChange(r.list);
   };
 
@@ -43,7 +61,7 @@ export function MarketList({ value, onChange, symbols, markets, disabled }: {
       <div className="flex flex-wrap items-center gap-2">
         <div className="w-56">
           <MarketPicker ariaLabel="Add a market" value="" onChange={(s) => add([s])} symbols={symbols} markets={markets}
-            disabled={disabled || value.length >= MAX_BATCH_MARKETS} />
+            disabled={disabled || value.length >= cap} />
         </div>
         <Select aria-label="Add a watchlist" value="" disabled={disabled || !lists || lists.length === 0}
           onChange={(e) => {
@@ -58,7 +76,7 @@ export function MarketList({ value, onChange, symbols, markets, disabled }: {
             <option key={w.id} value={w.id}>{w.name} ({w.symbols.length})</option>
           ))}
         </Select>
-        <span className="text-xs text-ink-faint">{value.length} of at most {MAX_BATCH_MARKETS} markets</span>
+        <span className="text-xs text-ink-faint">{value.length} of at most {cap} markets</span>
         {value.length > 0 && (
           <Button variant="ghost" disabled={disabled} onClick={() => { onChange([]); setNote(null); }}>Clear list</Button>
         )}
