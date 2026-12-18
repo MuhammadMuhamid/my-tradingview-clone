@@ -78,14 +78,12 @@ export async function researchFileRoutes(app: FastifyInstance, opts: {
     } catch (error) {
       return refuse(reply, error);
     }
-    const client = await connect();
     try {
-      return await adoptResearchFile(client, {
-        document: parsed.document, userId: userIdOf(req), request: parsed.request, pineKind: kindOf });
+      // The function takes its connection only after compiling the scripts it will adopt (review L2).
+      return await adoptResearchFile({
+        document: parsed.document, userId: userIdOf(req), request: parsed.request, pineKind: kindOf, connect });
     } catch (error) {
       return refuse(reply, error);
-    } finally {
-      client.release();
     }
   });
 

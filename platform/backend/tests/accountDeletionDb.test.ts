@@ -53,7 +53,7 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "ledger_entries.recorded_by": "n",
   "login_events.user_id": "c",
   "ma_alerts.user_id": "c",
-  // OWNER17:SHARE-01 (086): results an account adopted from a shared research file go with it.
+  // OWNER17:SHARE-01 (085): results an account adopted from a shared research file go with it.
   "imported_research_results.owner_user_id": "c",
   // RES-01: an account's settings searches (and, through optimization_run_id,
   // their combination backtests) are private research and go with it.

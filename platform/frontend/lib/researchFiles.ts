@@ -50,8 +50,29 @@ export interface ImportedResult {
   reproducedHere: false;
 }
 
-/** The server's limit for one file (`MAX_FILE_BYTES`). */
+/** The server's limit for one file (`MAX_FILE_BYTES`), measured as compact JSON — what is sent. */
 export const MAX_RESEARCH_FILE_BYTES = 8 * 1024 * 1024;
+/** A loose guard on the file as saved: a downloaded export is indented, so it is larger on disk than what is sent. */
+export const MAX_RESEARCH_FILE_DISK_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Review M2: reads a chosen file the way the server will measure it. A file
+ * this product exported (pretty-printed on disk) is judged by its compact size
+ * after parsing, so every export that fit is importable again.
+ */
+export function readResearchFileText(text: string, diskBytes: number): { document: unknown } | { problem: string } {
+  if (diskBytes > MAX_RESEARCH_FILE_DISK_BYTES) return { problem: "This file is larger than 32 MB; a research file never is." };
+  let document: unknown;
+  try {
+    document = JSON.parse(text);
+  } catch {
+    return { problem: "This is not a research file (it is not JSON)." };
+  }
+  if (new TextEncoder().encode(JSON.stringify(document)).length > MAX_RESEARCH_FILE_BYTES) {
+    return { problem: "This file holds more than 8 MB of research, the most one import can take. Ask for it in smaller selections." };
+  }
+  return { document };
+}
 
 export const RESEARCH_CATEGORY_LABEL: Record<ResearchCategory, string> = {
   new: "New for you",

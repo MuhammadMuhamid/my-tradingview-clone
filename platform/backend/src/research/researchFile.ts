@@ -21,7 +21,7 @@
  *    trades and the equity curve the account's own run produced; never
  *    candles (an array of open/high/low/close bars is refused anywhere).
  * 3. RESULTS ARE THE SOURCE'S. An imported backtest or search result is kept
- *    as a separate record (`imported_research_results`, migration 086), always
+ *    as a separate record (`imported_research_results`, migration 085), always
  *    shown as "source-generated, not reproduced here", and never mixed into
  *    the account's own runs. Re-running it here is a normal new run.
  * 4. PROVENANCE IS RECORDED, NOT TRUSTED. Each item carries a SHA-256 digest
@@ -31,7 +31,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { query } from "../db/pool";
+import { pool, query } from "../db/pool";
 import { isInterval } from "../types/market";
 import { rankResults, type Objective, type VariedParam } from "../optimizer/gridSearch";
 
@@ -114,8 +114,11 @@ export function parseSourceLabel(raw: unknown): string {
 
 // ── what a file may never carry ─────────────────────────────────────────────
 
-/** Key names that look like a credential. Left out of an export; refused in a file. */
-const SECRET_KEY = /(secret|token|passw|passphrase|api_?key|private_?key|credential|cookie|e_?mail|bot_?uuid)/i;
+/**
+ * Key names that look like a credential. Left out of an export; refused in a
+ * file. (`auth` but not `author`; never bare `seed`, which a search records.)
+ */
+const SECRET_KEY = /(secret|token|passw|passphrase|api_?key|access_?key|private_?key|credential|cookie|e_?mail|bot_?uuid|webhook|bearer|auth(?!or)|signature|mnemonic|seed_?phrase)/i;
 /** This installation's own ids and account identities. */
 const IDENTITY_KEY = /^(user_?id|owner|owner_?user_?id|owner_?id|account_?id|device_?id|device_?name|device_?grant|script_?id|backtest_?id|config_?id|run_?id|optimization_?run_?id|stress_?run_?id|compute_?device_?id|published_?by|created_?by)$/i;
 /** A candle dump: a list under one of these names, or a list of open/high/low/close bars. */
@@ -123,6 +126,28 @@ const CANDLE_KEY = /^(candles|bars|klines|ohlc|ohlcv)$/i;
 const isBar = (v: unknown): boolean => isRecord(v) && "open" in v && "high" in v && "low" in v && "close" in v;
 /** C0 controls other than tab/newline/CR, and DEL: PostgreSQL text and jsonb refuse U+0000. */
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+/** Review L3: in a NAME, title or label also no format characters (bidi overrides such as U+202E) or line/paragraph separators. */
+const FORMAT_CHAR = /[\p{Cf}\u2028\u2029]/u;
+
+/**
+ * Review M3: text that carries a credential whatever it is called — a URL with
+ * a user:password, a URL whose query passes a token or key, a known webhook
+ * address (Slack, Discord, Telegram bot, Zapier, IFTTT, Teams), or a token
+ * with a well-known prefix. Searched anywhere in the text (a comment too).
+ */
+const CREDENTIAL_TEXT: readonly [RegExp, string][] = [
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:"'<>]+:[^\s/@"'<>]+@/i, "a link with a user name and password"],
+  [/[?&#](?:token|access_?token|refresh_?token|key|api_?key|apikey|secret|client_?secret|sig|signature|auth|password|passwd|pwd|pass)=[^&\s"'#<>]{8,}/i,
+    "a link whose query carries a token or key"],
+  [/hooks\.slack\.com\/(?:services|workflows|triggers)\/|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot\d+:|hooks\.zapier\.com\/hooks\/catch\/|maker\.ifttt\.com\/trigger\/[^\s"']*\/with\/key\/|webhook\.office\.com\/|outlook\.office\.com\/webhook\//i,
+    "a private webhook address"],
+  [/\b(?:sk_live_|rk_live_|xox[abprs]-|ghp_|gho_|ghs_|github_pat_)[A-Za-z0-9_-]{8,}|\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}|\b\d{6,}:[A-Za-z0-9_-]{30,}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+    "an access token"],
+];
+export function credentialInText(text: string): string | null {
+  for (const [re, what] of CREDENTIAL_TEXT) if (re.test(text)) return what;
+  return null;
+}
 
 /**
  * Walks the value ONCE, iteratively and bounded, before anything recursive
@@ -135,7 +160,12 @@ function forbiddenContent(raw: unknown, depthAt: number): string | null {
     const [value, depth, key] = stack.pop()!;
     nodes += 1;
     if (nodes > MAX_NODES) return "it holds more values than a research file can";
-    if (typeof value === "string") { if (CONTROL.test(value)) return "it contains a control character (such as NUL)"; continue; }
+    if (typeof value === "string") {
+      if (CONTROL.test(value)) return "it contains a control character (such as NUL)";
+      const credential = credentialInText(value);
+      if (credential) return `it carries what looks like a credential (${credential})`;
+      continue;
+    }
     if (value === null || typeof value !== "object") continue;
     if (depth > MAX_DEPTH) return "it is nested deeper than a research file can be";
     if (Array.isArray(value)) {
@@ -145,7 +175,7 @@ function forbiddenContent(raw: unknown, depthAt: number): string | null {
       continue;
     }
     for (const [k, child] of Object.entries(value as Record<string, unknown>)) {
-      if (CONTROL.test(k)) return "it contains a control character (such as NUL)";
+      if (CONTROL.test(k) || FORMAT_CHAR.test(k)) return "it contains a control or text-direction character in a field name";
       if (SECRET_KEY.test(k)) return `it carries a setting named like a credential ("${k.slice(0, 40)}")`;
       if (IDENTITY_KEY.test(k)) return `it carries an account or installation id ("${k.slice(0, 40)}")`;
       stack.push([child, depth + 1, k]);
@@ -154,38 +184,90 @@ function forbiddenContent(raw: unknown, depthAt: number): string | null {
   return null;
 }
 
-/** Params with every credential-named key left out (export side). Returns what was dropped. */
+/** A string value that carries a credential, anywhere inside it (nested values included). */
+function holdsCredential(v: unknown): boolean {
+  const stack = [v];
+  let n = 0;
+  while (stack.length > 0 && n++ < 100_000) {
+    const x = stack.pop();
+    if (typeof x === "string") { if (credentialInText(x)) return true; continue; }
+    if (x !== null && typeof x === "object") {
+      for (const [k, c] of Object.entries(x as Record<string, unknown>)) {
+        if (!Array.isArray(x) && (SECRET_KEY.test(k) || IDENTITY_KEY.test(k))) return true;
+        stack.push(c);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Settings with every credential-named key, and every value that carries a
+ * credential, left out (export side: params, baseParams, Pine strategy
+ * settings). Returns the names that were dropped.
+ */
 function withoutSecretKeys(params: unknown): { value: Record<string, unknown>; dropped: string[] } {
   const dropped: string[] = [];
   const value: Record<string, unknown> = {};
   if (isRecord(params)) {
     for (const [k, v] of Object.entries(params)) {
-      if (SECRET_KEY.test(k) || IDENTITY_KEY.test(k)) dropped.push(k); else value[k] = v;
+      if (SECRET_KEY.test(k) || IDENTITY_KEY.test(k) || holdsCredential(v)) dropped.push(k); else value[k] = v;
     }
   }
   return { value, dropped };
 }
 
-const SECRET_WORD = /(secret|token|passphrase|password|api[ _]?key|private[ _]?key|bot[ _]?uuid|webhook)/i;
+/** An identifier or input title that names a credential. */
+const SECRET_NAME = /(secret|token|passphrase|password|passwd|api[ _-]?key|access[ _-]?key|private[ _-]?key|bot[ _-]?uuid|webhook|bearer|auth(?!or))/i;
 const PLACEHOLDER = /(replace|your[ _-]|example|placeholder|xxxx|changeme|<|\.\.\.)/i;
-const STRING_LITERAL = /"([^"\\\n]{16,})"|'([^'\\\n]{16,})'/g;
+/** A value shaped like a key: long, unbroken, letters AND digits, not a placeholder. */
+const keyShaped = (t: string): boolean =>
+  t.length >= 16 && /^[A-Za-z0-9+/=_.:-]+$/.test(t) && /[0-9]/.test(t) && /[A-Za-z]/.test(t) && !PLACEHOLDER.test(t);
+/** Inputs whose value is a market, timeframe or series, never a credential. */
+const NOT_A_SECRET_INPUT = /input\.(symbol|timeframe|source|session|price|time|color|bool|int|float)\s*\(/;
+
+/** One Pine line's string literals and where its code ends (a `//` outside quotes). */
+function lineLiterals(line: string): string[] {
+  const out: string[] = [];
+  let quote: string | null = null;
+  let buf = "";
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (quote) {
+      if (ch === "\\" && i + 1 < line.length) { buf += line[i + 1]; i += 1; continue; }
+      if (ch === quote) { out.push(buf); quote = null; buf = ""; continue; }
+      buf += ch;
+      continue;
+    }
+    if (ch === "/" && line[i + 1] === "/") break;
+    if (ch === "\"" || ch === "'") { quote = ch; buf = ""; }
+  }
+  return out;
+}
 
 /**
- * Lines of a Pine script that appear to hold a credential value: a line that
- * names a secret/token/key/webhook and carries a long unbroken string that is
- * not an obvious placeholder (`"REPLACE_ME"`). A heuristic, deliberately
- * cautious: such a script is refused, and its owner replaces the value
- * before sharing. 1-based line numbers.
+ * Lines of a Pine script that appear to hold a credential (review M3, L1):
+ *   - any line (a comment too) carrying a credential link or token (`credentialInText`);
+ *   - a key-shaped literal assigned to a secret-named identifier
+ *     (`string ALERT_SECRET = input.string("q7Hk…")`) or given a secret-named
+ *     input title — but not a symbol/timeframe/number input, and not a word
+ *     that merely mentions "webhook" (`alert("webhook_entry_v2")`).
+ * A heuristic, deliberately cautious: such a script is refused, and its owner
+ * replaces the value (e.g. with REPLACE_ME) before sharing. 1-based lines.
  */
 export function secretLikeLines(source: string): number[] {
   const found: number[] = [];
   source.split("\n").forEach((line, i) => {
-    const code = line.replace(/\/\/.*$/, "");
-    if (!SECRET_WORD.test(code)) return;
-    for (const m of code.matchAll(STRING_LITERAL)) {
-      const text = m[1] ?? m[2] ?? "";
-      if (/^[A-Za-z0-9+/=_.:-]{16,}$/.test(text) && !PLACEHOLDER.test(text)) { found.push(i + 1); return; }
-    }
+    if (credentialInText(line)) { found.push(i + 1); return; }
+    const literals = lineLiterals(line);
+    if (literals.length === 0 || NOT_A_SECRET_INPUT.test(line)) return;
+    const code = line.split("//")[0] ?? line;
+    const assigned = /^\s*(?:var\s+|varip\s+)?(?:[A-Za-z_][\w.]*\s+)?([A-Za-z_]\w*)\s*:?=(?!=)/.exec(code)?.[1] ?? "";
+    literals.forEach((lit, n) => {
+      if (!keyShaped(lit)) return;
+      const named = SECRET_NAME.test(assigned) || literals.some((other, m) => m !== n && SECRET_NAME.test(other));
+      if (named && !found.includes(i + 1)) found.push(i + 1);
+    });
   });
   return found;
 }
@@ -326,7 +408,8 @@ async function backtestBody(r: BacktestDbRow, includeOutput: boolean): Promise<B
     };
   }
   return {
-    note: params.dropped.length > 0 ? `${params.dropped.length} setting(s) named like a credential were left out` : null,
+    note: params.dropped.length > 0
+      ? `${params.dropped.length} setting(s) named like a credential or carrying one were left out of "${backtestTitle(r)}"` : null,
     body: {
       kind: "backtest_result",
       title: backtestTitle(r),
@@ -373,10 +456,12 @@ async function searchBody(r: SearchDbRow): Promise<Built> {
     .map(({ backtestId: _id, holdout: _h, ...row }) => row);
   const first = ranked[0];
   const base = withoutSecretKeys(r.base_params);
+  const settingsDropped = r.pine_settings ? withoutSecretKeys(r.pine_settings).dropped.length : 0;
   const variedKeys = new Set(r.varied.map((v) => v.key));
   const varied = r.varied.filter((v) => !SECRET_KEY.test(v.key));
   return {
-    note: base.dropped.length > 0 ? `${base.dropped.length} setting(s) named like a credential were left out` : null,
+    note: base.dropped.length + settingsDropped > 0
+      ? `${base.dropped.length + settingsDropped} setting(s) named like a credential or carrying one were left out of "${searchTitle(r)}"` : null,
     body: {
       kind: "search_result",
       title: searchTitle(r),
@@ -389,7 +474,7 @@ async function searchBody(r: SearchDbRow): Promise<Built> {
             sourceSha256: r.pine_source ? sha256(r.pine_source) : null,
             inputs: r.pine_inputs.filter((i) => variedKeys.has(i.key) && !SECRET_KEY.test(i.key))
               .map((i) => ({ key: i.key, title: i.title ?? i.key })),
-            settings: r.pine_settings ?? null,
+            settings: r.pine_settings ? withoutSecretKeys(r.pine_settings).value : null,
           } : null,
           engineFingerprint: r.input_manifest?.engine?.fingerprint ?? null,
         },
@@ -414,12 +499,8 @@ async function searchBody(r: SearchDbRow): Promise<Built> {
   };
 }
 
+/** A script as it leaves the account. Whether it may leave (a secret in its source) is the item check's, below. */
 function pineBody(r: { name: string; kind: string; source: string; revision: number | string }): Built {
-  const lines = secretLikeLines(r.source);
-  if (lines.length > 0) {
-    throw new ResearchFileError(`The script "${r.name.slice(0, MAX_NAME)}" appears to hold a secret value (line ${lines.slice(0, 3).join(", ")}). `
-      + "Replace it with a placeholder such as REPLACE_ME before sharing the script.");
-  }
   return { note: null, body: {
     kind: "pine_script", name: r.name, scriptKind: r.kind, source: r.source, revision: String(r.revision), sourceSha256: sha256(r.source),
   } };
@@ -506,7 +587,7 @@ export async function buildResearchExport(input: {
   for (const r of configs.rows) {
     const params = withoutSecretKeys(r.params);
     built.push({ importSource: r.import_source,
-      note: params.dropped.length > 0 ? `${params.dropped.length} setting(s) named like a credential were left out of "${r.name}"` : null,
+      note: params.dropped.length > 0 ? `${params.dropped.length} setting(s) named like a credential or carrying one were left out of "${r.name}"` : null,
       body: { kind: "strategy_config", strategy: { key: r.strategy_key, name: r.strategy_name }, name: r.name,
         market: r.symbol, timeframe: r.timeframe, params: params.value } });
   }
@@ -516,10 +597,27 @@ export async function buildResearchExport(input: {
     built.push({ importSource: r.import_source, note: null,
       body: { kind: r.kind === "search" ? "search_result" : "backtest_result", title: r.title, summary: r.summary } });
   }
-  const items = built.map(({ body, importSource }) => {
-    const item = { ...body, provenance: provenanceOf(label, importSource) };
-    return { ...item, digest: researchItemDigest(item) };
-  });
+  // Never write an item this product would not read back. Review L1: a record
+  // chosen by name that cannot be shared is refused, in words; under "export
+  // everything" it is left out with a note naming it and why, and the rest go.
+  const notes: string[] = [];
+  const items: Record<string, unknown>[] = [];
+  for (const b of built) {
+    const item = { ...b.body, provenance: provenanceOf(label, b.importSource) };
+    const signed = { ...item, digest: researchItemDigest(item) };
+    const check = parseItem(JSON.parse(JSON.stringify(signed)), items.length);
+    if (check.problems.length > 0) {
+      const name = String(b.body.name ?? b.body.title ?? "An item").slice(0, MAX_NAME);
+      const fix = b.body.kind === "pine_script" && /secret value|credential/.test(check.problems[0]!)
+        ? " Replace it with a placeholder such as REPLACE_ME before sharing the script." : "";
+      if (!all) throw new ResearchFileError(`"${name}" cannot be shared: ${check.problems[0]}.${fix}`);
+      notes.push(`"${name}" was left out: ${check.problems[0]}`);
+      continue;
+    }
+    if (b.note) notes.push(b.note);
+    items.push(signed);
+  }
+  if (items.length === 0) throw new ResearchFileError(`Nothing could be exported. ${notes.join(" · ")}.`);
   const document: ResearchFileDocument = {
     format: RESEARCH_FILE_FORMAT,
     exportId: input.exportId ?? randomUUID(),
@@ -529,18 +627,14 @@ export async function buildResearchExport(input: {
     notice: NOTICE,
     items,
   };
-  // Never write a file this product would not read back.
+  // The size the import measures: the file as JSON, compact (review M2 — the page measures the same, after parsing).
   const size = Buffer.byteLength(JSON.stringify(document));
   if (size > MAX_FILE_BYTES) {
     throw new ResearchFileError(`The file would be ${Math.ceil(size / 1024 / 1024)} MB, more than the ${MAX_FILE_BYTES / 1024 / 1024} MB one import can take. `
       + "Export in smaller selections, or without trades and equity curves.");
   }
-  const parsed = parseResearchFile(JSON.parse(JSON.stringify(document)));
-  const bad = parsed.items.find((i) => i.problems.length > 0);
-  if (bad) {
-    throw new ResearchFileError(`"${String(bad.title).slice(0, MAX_NAME)}" cannot be shared: ${bad.problems[0]}.`);
-  }
-  return { document, notes: built.flatMap((b) => b.note ? [b.note] : []) };
+  parseResearchFile(JSON.parse(JSON.stringify(document)));
+  return { document, notes };
 }
 
 // ── import: parse ───────────────────────────────────────────────────────────
@@ -579,6 +673,13 @@ function text(v: unknown, field: string, problems: string[], max = MAX_TEXT, req
   return v;
 }
 
+/** A name, title or label: text without format (bidi) characters or line separators (review L3). */
+function nameText(v: unknown, field: string, problems: string[], max: number, required = true): string | null {
+  const t = text(v, field, problems, max, required);
+  if (t !== null && (FORMAT_CHAR.test(t) || /[\n\r\t]/.test(t))) problems.push(`${field} contains a text-direction or invisible formatting character`);
+  return t;
+}
+
 function stamp(v: unknown, field: string, problems: string[], required = true): string | null {
   if (v === null || v === undefined || v === "") { if (required) problems.push(`${field} is missing`); return null; }
   const ms = typeof v === "string" ? Date.parse(v) : NaN;
@@ -596,7 +697,7 @@ function unknownKeys(raw: Record<string, unknown>, allowed: ReadonlySet<string>,
 function parseProvenance(raw: unknown, problems: string[]): ItemProvenance | null {
   if (!isRecord(raw)) { problems.push("provenance is missing"); return null; }
   unknownKeys(raw, new Set(["exportedBy", "origin", "originalSource"]), "provenance", problems);
-  const exportedBy = text(raw.exportedBy, "provenance.exportedBy", problems, MAX_LABEL);
+  const exportedBy = nameText(raw.exportedBy, "provenance.exportedBy", problems, MAX_LABEL);
   if (exportedBy && exportedBy.includes("@")) problems.push("provenance.exportedBy looks like an email address");
   if (raw.origin !== "created" && raw.origin !== "imported") problems.push("provenance.origin must be created or imported");
   let originalSource: FirstSource | null = null;
@@ -605,7 +706,7 @@ function parseProvenance(raw: unknown, problems: string[]): ItemProvenance | nul
     if (!isRecord(s)) problems.push("provenance.originalSource must be an object or null");
     else {
       unknownKeys(s, new Set(["label", "exportId", "exportedAt"]), "provenance.originalSource", problems);
-      const label = text(s.label, "provenance.originalSource.label", problems, MAX_LABEL);
+      const label = nameText(s.label, "provenance.originalSource.label", problems, MAX_LABEL);
       if (label && label.includes("@")) problems.push("provenance.originalSource.label looks like an email address");
       const exportId = s.exportId === null || s.exportId === undefined ? null : String(s.exportId);
       if (exportId !== null && !UUID.test(exportId)) problems.push("provenance.originalSource.exportId is not an export id");
@@ -680,7 +781,7 @@ function parseItem(raw: unknown, index: number): ParsedItem {
   const provenance = parseProvenance(raw.provenance, problems);
   let body: Record<string, unknown> | null = null;
   if (kind === "pine_script") {
-    const name = text(raw.name, "name", problems, MAX_NAME)?.trim() ?? null;
+    const name = nameText(raw.name, "name", problems, MAX_NAME)?.trim() ?? null;
     const source = text(raw.source, "source", problems, MAX_PINE_SOURCE);
     if (raw.scriptKind !== "indicator" && raw.scriptKind !== "strategy") problems.push("scriptKind must be indicator or strategy");
     if (typeof raw.revision !== "string" || !/^[0-9]{1,19}$/.test(raw.revision)) problems.push("revision must be a whole number");
@@ -691,10 +792,13 @@ function parseItem(raw: unknown, index: number): ParsedItem {
     }
     if (name && source !== null) body = { name, source, scriptKind: raw.scriptKind, revision: raw.revision };
   } else if (kind === "strategy_config") {
-    const name = text(raw.name, "name", problems, MAX_NAME)?.trim() ?? null;
+    const name = nameText(raw.name, "name", problems, MAX_NAME)?.trim() ?? null;
     const s = raw.strategy;
     if (!isRecord(s) || typeof s.key !== "string" || !/^[a-z0-9_]{1,64}$/.test(s.key)) problems.push("strategy must name a strategy key");
-    if (raw.market !== null && (typeof raw.market !== "string" || !/^[A-Z0-9]{2,30}$/.test(raw.market))) problems.push("market must be a ticker or null");
+    if (isRecord(s)) nameText(s.name, "strategy.name", problems, MAX_NAME, false);
+    // Review L4: the same market identity a result may carry (a ticker or a canonical id); whether this
+    // installation tracks it is the preview's question ("incompatible here"), not the file's.
+    if (raw.market !== null && (typeof raw.market !== "string" || !MARKET.test(raw.market))) problems.push("market must name a market or be null");
     if (typeof raw.timeframe !== "string" || !isInterval(raw.timeframe)) problems.push("timeframe is not a timeframe");
     if (!isRecord(raw.params)) problems.push("params must be an object");
     if (name && isRecord(s) && typeof s.key === "string") {
@@ -702,7 +806,7 @@ function parseItem(raw: unknown, index: number): ParsedItem {
         market: raw.market ?? null, timeframe: raw.timeframe, params: raw.params };
     }
   } else {
-    const t = text(raw.title, "title", problems, 200);
+    const t = nameText(raw.title, "title", problems, 200);
     const summary = parseSummary(kind, raw.summary, problems);
     if (t && summary) body = { title: t, summary };
   }
@@ -913,15 +1017,17 @@ export function parseAdoptRequest(raw: unknown): { document: unknown; request: A
 export type PineKindOf = (source: string) => Promise<"indicator" | "strategy">;
 
 /**
- * Adopts the chosen items as THIS account's own, in ONE transaction on `db`
- * (a dedicated connection), serialised per account, re-classified under that
+ * Adopts the chosen items as THIS account's own, in ONE transaction on a
+ * dedicated connection taken after the chosen scripts are compiled, serialised per account, re-classified under that
  * lock so a preview is never what is adopted. Conflicts are added only as a
  * renamed copy and only when named in `copy`; identical, invalid and
  * incompatible items never are. Re-adopting the same file adopts nothing new.
  * Nothing is run, queued or activated.
  */
-export async function adoptResearchFile(db: Db, input: {
+export async function adoptResearchFile(input: {
   document: unknown; userId: string; request: AdoptRequest; pineKind: PineKindOf;
+  /** A dedicated connection for the adoption's transaction, taken only after the scripts are compiled (review L2). */
+  connect: () => Promise<PoolClient>;
 }): Promise<AdoptResult> {
   const parsed = parseResearchFile(input.document);
   const known = new Set(parsed.items.map((i) => i.digest));
@@ -930,23 +1036,37 @@ export async function adoptResearchFile(db: Db, input: {
   const selected = input.request.select === "all" ? null : new Set(input.request.select);
   const copy = new Set(input.request.copy);
   const byIndex = new Map(parsed.items.map((i) => [i.index, i]));
+  const isChosen = (p: PreviewItem): boolean =>
+    p.category === "conflict" ? copy.has(p.digest) : selected === null ? p.inBulk : selected.has(p.digest);
+  const adoptable = (p: PreviewItem): boolean => isChosen(p) && (p.category === "new" || p.category === "conflict");
 
-  // The kind of each Pine script, from the compiler, BEFORE the transaction (as an editor save does). Never run.
+  // Review L2: the kind of each Pine script that WILL be adopted, from the compiler (as an editor save does;
+  // never run), BEFORE any connection is held — classified on the pool, which holds nothing meanwhile.
+  const ahead = await classifyResearchFile(pool, parsed, input.userId);
   const kinds = new Map<number, "indicator" | "strategy">();
-  for (const p of parsed.items) {
-    if (p.kind !== "pine_script" || !p.body) continue;
-    if (selected !== null && !selected.has(p.digest) && !copy.has(p.digest)) continue;
-    kinds.set(p.index, await input.pineKind(String(p.body.source)));
+  for (const p of ahead.items) {
+    if (p.kind !== "pine_script" || !adoptable(p)) continue;
+    kinds.set(p.index, await input.pineKind(String(byIndex.get(p.index)!.body!.source)));
   }
 
+  const db = await input.connect();
+  try {
+    return await adoptWithin(db, parsed, input.userId, kinds, adoptable, selected, byIndex);
+  } finally {
+    db.release();
+  }
+}
+
+async function adoptWithin(db: Db, parsed: ParsedFile, userId: string, kinds: ReadonlyMap<number, "indicator" | "strategy">,
+  adoptable: (p: PreviewItem) => boolean, selected: ReadonlySet<string> | null,
+  byIndex: ReadonlyMap<number, ParsedItem>): Promise<AdoptResult> {
+  const input = { userId };
   const result: AdoptResult = { exportId: parsed.exportId, adopted: [], skipped: [] };
   await db.query("BEGIN");
   try {
     await db.query("SELECT pg_advisory_xact_lock(hashtext('research-file-adopt:' || $1))", [input.userId]);
     const preview = await classifyResearchFile(db, parsed, input.userId);
-    const isChosen = (p: PreviewItem): boolean =>
-      p.category === "conflict" ? copy.has(p.digest) : selected === null ? p.inBulk : selected.has(p.digest);
-    const chosen = preview.items.filter((p) => isChosen(p) && (p.category === "new" || p.category === "conflict"));
+    const chosen = preview.items.filter(adoptable);
     const adding = (k: ItemKind[]) => chosen.filter((p) => p.kind !== null && k.includes(p.kind)).length;
     const caps: [ItemKind[], string, string, number, string][] = [
       [["pine_script"], "SELECT count(*)::int AS n FROM pine_scripts WHERE user_id = $1", "scripts", MAX_SCRIPTS_PER_ACCOUNT, "Delete some scripts"],
@@ -963,7 +1083,7 @@ export async function adoptResearchFile(db: Db, input: {
       }
     }
     for (const p of preview.items) {
-      if (!isChosen(p) || (p.category !== "new" && p.category !== "conflict") || p.adoptAs === null || p.kind === null) {
+      if (!adoptable(p) || p.adoptAs === null || p.kind === null) {
         if (p.category === "conflict") result.skipped.push({ index: p.index, digest: p.digest, category: p.category, reason: "Yours was kept." });
         else if (selected === null ? p.category !== "new" : selected.has(p.digest)) {
           result.skipped.push({ index: p.index, digest: p.digest, category: p.category, reason: p.reasons[0] ?? "Not adoptable." });
@@ -978,10 +1098,15 @@ export async function adoptResearchFile(db: Db, input: {
         originalSource: item.provenance?.originalSource ?? null, category: p.category,
         ...(p.kind === "pine_script" || p.kind === "strategy_config" ? { name: b.name, revision: b.revision ?? null } : {}),
       };
+      if (p.kind === "pine_script" && !kinds.has(p.index)) {
+        // Became adoptable after it was compiled (the account's scripts changed meanwhile): nothing is guessed.
+        result.skipped.push({ index: p.index, digest: p.digest, category: p.category, reason: "Your scripts changed while adopting. Preview the file again." });
+        continue;
+      }
       if (p.kind === "pine_script") {
         await db.query(
           `INSERT INTO pine_scripts (user_id, name, source, kind, import_source) VALUES ($1, $2, $3, $4, $5)`,
-          [input.userId, p.adoptAs, b.source, kinds.get(p.index) ?? "indicator", JSON.stringify(importSource)]);
+          [input.userId, p.adoptAs, b.source, kinds.get(p.index)!, JSON.stringify(importSource)]);
       } else if (p.kind === "strategy_config") {
         await db.query(
           `INSERT INTO strategy_configs (strategy_id, name, symbol, timeframe, params, is_default, owner_user_id, import_source)

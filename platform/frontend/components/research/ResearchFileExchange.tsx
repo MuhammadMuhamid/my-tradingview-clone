@@ -19,7 +19,7 @@ import { Button, Card, CardHeader, Checkbox, Notice, Select, TextInput } from "@
 import { fmtUtcStamp } from "@/lib/format";
 import { downloadJsonFile } from "@/lib/shariah";
 import {
-  EXPORTABLE_GROUP_LABEL, MAX_RESEARCH_FILE_BYTES, RESEARCH_CATEGORY_LABEL, RESEARCH_KIND_LABEL, researchFilesApi, summaryFigure,
+  EXPORTABLE_GROUP_LABEL, MAX_RESEARCH_FILE_DISK_BYTES, RESEARCH_CATEGORY_LABEL, readResearchFileText, RESEARCH_KIND_LABEL, researchFilesApi, summaryFigure,
   type Exportable, type ExportableGroup, type ImportedResult, type ResearchCategory, type ResearchPreview, type ResearchPreviewItem,
 } from "@/lib/researchFiles";
 
@@ -123,14 +123,10 @@ export function ResearchFileExchange() {
     setFileProblem(null);
     setMessage(null);
     if (!file) return;
-    if (file.size > MAX_RESEARCH_FILE_BYTES) { setFileProblem("This file is larger than 8 MB, the most one import can take."); return; }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(await file.text());
-    } catch {
-      setFileProblem("This is not a research file (it is not JSON).");
-      return;
-    }
+    const read = file.size > MAX_RESEARCH_FILE_DISK_BYTES
+      ? readResearchFileText("", file.size) : readResearchFileText(await file.text(), file.size);
+    if ("problem" in read) { setFileProblem(read.problem); return; }
+    const parsed = read.document;
     setBusy(true);
     try {
       setPreview(await researchFilesApi.preview(parsed));

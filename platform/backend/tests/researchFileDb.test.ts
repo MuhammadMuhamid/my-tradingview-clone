@@ -89,7 +89,7 @@ test("research files: A exports its own work, B previews and adopts into B only"
     "INSERT INTO pine_scripts (user_id, name, source, kind) VALUES ($1, 'Hook', $2, 'indicator') RETURNING id", [A, SECRET_SCRIPT])).rows[0]!.id;
   const configId = (await query<{ id: string }>(
     `INSERT INTO strategy_configs (strategy_id, name, symbol, timeframe, params, owner_user_id)
-     SELECT id, 'A preset', 'BTCUSDT', '1h', '{"atrLen": 14, "ALERT_SECRET": "do-not-leak-zzzzzzzzzzzz", "riskPct": 1.5}', $1
+     SELECT id, 'A preset', 'BTCUSDT', '1h', '{"atrLen": 14, "ALERT_SECRET": "do-not-leak-zzzzzzzzzzzz", "riskPct": 1.5, "webhookUrl": "https://x.example/y", "alertUrl": "https://hooks.slack.com/services/T0/B0/abcdefghijklmnopqrstuvwx", "note": "plain words"}', $1
        FROM strategies WHERE key = 'ma_rr_v9' RETURNING id`, [A])).rows[0]!.id;
   const provenance = {
     schemaVersion: "backtest-provenance.v1", engineVersion: "native-fixture", engineFingerprint: "fp-fixture",
@@ -113,7 +113,7 @@ test("research files: A exports its own work, B previews and adopts into B only"
   const searchId = (await query<{ id: string }>(
     `INSERT INTO optimization_runs (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied, objective, budget,
        grid_size, total, sampled, initial_capital, commission_pct, slippage_ticks, holdout_fraction, status, finished_at, owner_user_id)
-     SELECT id, 'BTCUSDT', '1h', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', '{"atrLen": 14, "ALERT_SECRET": "zzzzzzzzzzzzzzzzzzzz"}',
+     SELECT id, 'BTCUSDT', '1h', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', '{"atrLen": 14, "ALERT_SECRET": "zzzzzzzzzzzzzzzzzzzz", "hookTarget": "https://api.telegram.org/bot123456:ABCdefGhIJKlmnOPQrstuVWXyz0123456789/sendMessage"}',
        '[{"key": "atrLen", "values": [10, 20]}]', '{"metric": "netPct", "minTrades": 1, "ddWeight": 1}', 2, 2, 2, false,
        1000, 0.1, 2, 0.2, 'done', now(), $1 FROM strategies WHERE key = 'ma_rr_v9' RETURNING id`, [A])).rows[0]!.id;
   for (const [n, len, net] of [[1, 10, 5], [2, 20, 9]] as const) {
@@ -146,13 +146,18 @@ test("research files: A exports its own work, B previews and adopts into B only"
     for (const k of ["pineScripts", "configs", "backtests", "searches", "imported"]) assert.deepEqual(theirs[k], [], k);
   });
 
-  await t.test("a script that appears to hold a secret is refused for export, by name", async () => {
+  await t.test("a script that appears to hold a secret: refused when chosen; left out of Export everything, by name", async () => {
+    const chosen = await call("a", "POST", "/api/research-files/export", { select: { pineScripts: [secretId] } });
+    assert.equal(chosen.statusCode, 400);
+    assert.match(chosen.json().error, /"Hook" cannot be shared: the source appears to hold a secret value \(line 3\)\. Replace it with a placeholder such as REPLACE_ME/);
     const all = await call("a", "POST", "/api/research-files/export", { select: "all" });
-    assert.equal(all.statusCode, 400);
-    assert.match(all.json().error, /"Hook" appears to hold a secret value \(line 3\)/);
-    assert.deepEqual(rf.secretLikeLines(SECRET_SCRIPT), [3]);
-    assert.deepEqual(rf.secretLikeLines('string ALERT_SECRET = input.string("REPLACE_ME", "secret")'), []);
-    assert.deepEqual(rf.secretLikeLines("// copy webhook + JSON \"secret\" + \"bot_uuid\""), []);
+    assert.equal(all.statusCode, 200, all.body);
+    const notes = decodeURIComponent(String(all.headers["x-research-file-notes"]));
+    assert.match(notes, /"Hook" was left out: the source appears to hold a secret value \(line 3\)/);
+    const doc = all.json();
+    assert.equal(doc.itemCount, 4, "the rest of the account's research is exported");
+    assert.equal(all.body.includes("q7Hk2Lm9"), false);
+    assert.equal(doc.items.some((i: { name?: string }) => i.name === "Hook"), false);
   });
 
   await t.test("B cannot export A's records by id", async () => {
@@ -169,13 +174,14 @@ test("research files: A exports its own work, B previews and adopts into B only"
       includeOutput: true, label: "Alice research" });
     assert.equal(res.statusCode, 200, res.body);
     assert.match(String(res.headers["content-disposition"]), /attachment; filename="research-/);
-    assert.match(decodeURIComponent(String(res.headers["x-research-file-notes"])), /named like a credential were left out/);
+    assert.match(decodeURIComponent(String(res.headers["x-research-file-notes"])), /named like a credential or carrying one were left out of "A preset"/);
     file = res.json();
     assert.equal(file.format, "TS_RESEARCH_FILE_V1");
     assert.equal(file.itemCount, 4);
     const text = res.body;
     for (const leak of [A, B, "a@example.test", scriptId, configId, backtestId, searchId, "Alice's laptop",
-      "11111111-1111-4111-8111-111111111111", "ALERT_SECRET", "do-not-leak", "deviceId", "owner_user_id", "userId"]) {
+      "11111111-1111-4111-8111-111111111111", "ALERT_SECRET", "do-not-leak", "deviceId", "owner_user_id", "userId",
+      "hooks.slack.com", "webhookUrl", "api.telegram.org", "hookTarget"]) {
       assert.equal(text.includes(leak), false, `the file must not carry ${leak}`);
     }
     const bt = file.items.find((i) => i.kind === "backtest_result")!;
@@ -195,7 +201,8 @@ test("research files: A exports its own work, B previews and adopts into B only"
     assert.deepEqual(search.best.map((r: { settings: { atrLen: number } }) => r.settings.atrLen), [20, 10]);
     assert.equal(search.holdout.netPct, 0.5);
     const cfg = file.items.find((i) => i.kind === "strategy_config")!;
-    assert.deepEqual(cfg.params, { atrLen: 14, riskPct: 1.5 });
+    assert.deepEqual(cfg.params, { atrLen: 14, riskPct: 1.5, note: "plain words" });
+    assert.deepEqual(search.baseParams, { atrLen: 14 });
     for (const item of file.items) assert.equal(item.digest, rf.researchItemDigest(item));
   });
 
@@ -227,7 +234,7 @@ test("research files: A exports its own work, B previews and adopts into B only"
     assert.equal(script[0]!.kind, "strategy", "the kind comes from this installation's compiler");
     assert.equal(script[0]!.import_source.sourceLabel, "Alice research");
     const cfg = (await query<{ params: unknown; symbol: string }>("SELECT params, symbol FROM strategy_configs WHERE owner_user_id = $1", [B])).rows;
-    assert.deepEqual(cfg.map((c) => [c.symbol, c.params]), [["BTCUSDT", { atrLen: 14, riskPct: 1.5 }]]);
+    assert.deepEqual(cfg.map((c) => [c.symbol, c.params]), [["BTCUSDT", { atrLen: 14, riskPct: 1.5, note: "plain words" }]]);
     const imported = (await call("b", "GET", "/api/research-files/imported")).json().results;
     assert.equal(imported.length, 2);
     for (const r of imported) {
@@ -274,8 +281,13 @@ test("research files: A exports its own work, B previews and adopts into B only"
       sourceSha256: (await import("node:crypto")).createHash("sha256").update(SECRET_SCRIPT).digest("hex") });
     const unknownStrategy = sign({ ...items[1]!, name: "Elsewhere", strategy: { key: "not_here", name: "Not here" } });
     const unknownMarket = sign({ ...items[1]!, name: "Untracked", market: "ZZZUSDT" });
+    const canonicalMarket = sign({ ...items[1]!, name: "Canonical", market: "instrument:v1:COINBASE:spot:BTC:USD:USD:spot" });
+    const bidi = sign({ ...items[0]!, name: "Trend\u202Egnp.exe" });
+    const urlValue = sign({ ...items[1]!, name: "Hooked config", params: { atrLen: 1, target: "https://x.net/hook?token=abcdefghijklmnop1234" } });
+    const webhookKey = sign({ ...items[1]!, name: "Keyed config", params: { atrLen: 1, webhookUrl: "https://x.example/y" } });
     const forged = { ...file, exportId: "4b0f8f7e-1d0c-4c55-9d6e-0f6b9d5c0a11",
-      items: [tampered, credential, candles, identity, email, secretScript, unknownStrategy, unknownMarket] };
+      items: [tampered, credential, candles, identity, email, secretScript, unknownStrategy, unknownMarket, canonicalMarket,
+        bidi, urlValue, webhookKey] };
     const res = await call("b", "POST", "/api/research-files/preview", forged);
     assert.equal(res.statusCode, 200, res.body);
     const cats = res.json().items.map((i: { category: string; reasons: string[] }) => [i.category, i.reasons[0]]);
@@ -286,7 +298,12 @@ test("research files: A exports its own work, B previews and adopts into B only"
     assert.match(cats[4][1], /email/);
     assert.match(cats[5][1], /secret value/);
     assert.deepEqual(cats.slice(0, 6).map((c: string[]) => c[0]), Array(6).fill("invalid"));
-    assert.deepEqual(cats.slice(6).map((c: string[]) => c[0]), ["incompatible", "incompatible"]);
+    assert.deepEqual(cats.slice(6, 9).map((c: string[]) => c[0]), ["incompatible", "incompatible", "incompatible"],
+      "a canonical market id is read like a result's, and is only not tracked here (review L4)");
+    assert.deepEqual(cats.slice(9).map((c: string[]) => c[0]), ["invalid", "invalid", "invalid"]);
+    assert.match(cats[9][1], /text-direction or invisible formatting character/);
+    assert.match(cats[10][1], /looks like a credential \(a link whose query carries a token or key\)/);
+    assert.match(cats[11][1], /named like a credential \("webhookUrl"\)/);
     const adopted = (await call("b", "POST", "/api/research-files/adopt", { document: forged, select: "all" })).json();
     assert.equal(adopted.adopted.length, 0);
   });
@@ -332,5 +349,38 @@ test("research files: A exports its own work, B previews and adopts into B only"
     assert.equal(res.body.includes(B), false);
   });
 
-  void secretId;
+
+  await t.test("review M2: an export near the 8 MB cap imports back, though its pretty-printed copy on disk is larger", async () => {
+    const D = "99999999-9999-4999-8999-999999999990";
+    await query("INSERT INTO users (id, email, display_name, role) VALUES ($1, 'd@example.test', 'Dee', 'user')", [D]);
+    roles.d = { id: D, role: "user", sessionVersion: 1 };
+    const big: string[] = [];
+    for (let n = 0; n < 4; n += 1) {
+      const id = (await query<{ id: string }>(
+        `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks,
+           status, metrics, equity_curve, engine_fingerprint, finished_at, owner_user_id)
+         SELECT id, 'ETHUSDT', '1h', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', '{}', 1000, 0.1, 2, 'done', '{"netProfitPct": 1}',
+           (SELECT json_agg(json_build_object('t', 1767225600000::bigint + g * 3600000::bigint, 'equity', 1000 + g * 0.123456, 'drawdownPct', g % 7 * 0.0101))
+              FROM generate_series(1, 5000) g), 'fp-fixture', now(), $1
+           FROM strategies WHERE key = 'ma_rr_v9' RETURNING id`, [A])).rows[0]!.id;
+      await query(`INSERT INTO backtest_trades (backtest_id, trade_no, direction, entry_time, entry_price, exit_time, exit_price, qty, pnl,
+                     pnl_pct, exit_reason, run_up_pct, drawdown_pct, cum_profit)
+                   SELECT $1, g, 'long', '2026-02-01T00:00:00Z'::timestamptz + g * interval '1 hour', 100 + g * 0.0137, '2026-02-01T00:30:00Z'::timestamptz + g * interval '1 hour',
+                          101 + g * 0.0137, 1.234567, 1.0123, 0.0101, 'tp', 0.2345, 0.1234, g * 1.0123
+                     FROM generate_series(1, 5000) g`, [id]);
+      big.push(id);
+    }
+    const res = await call("a", "POST", "/api/research-files/export", { select: { backtests: big }, includeOutput: true });
+    assert.equal(res.statusCode, 200, res.body.slice(0, 300));
+    const compact = Buffer.byteLength(JSON.stringify(res.json()));
+    const pretty = Buffer.byteLength(JSON.stringify(res.json(), null, 2));
+    assert.ok(compact > 6 * 1024 * 1024 && compact <= rf.MAX_FILE_BYTES, `compact ${compact} is near the cap`);
+    assert.ok(pretty > rf.MAX_FILE_BYTES, `the downloaded (indented) copy, ${pretty} bytes, is over the cap on disk`);
+    const preview = await call("d", "POST", "/api/research-files/preview", JSON.parse(JSON.stringify(res.json(), null, 2)));
+    assert.equal(preview.statusCode, 200, preview.body.slice(0, 300));
+    assert.equal(preview.json().counts.new, 4);
+    const adopt = await call("d", "POST", "/api/research-files/adopt", { document: res.json(), select: "all" });
+    assert.equal(adopt.statusCode, 200, adopt.body.slice(0, 300));
+    assert.equal(adopt.json().adopted.length, 4);
+  });
 });
