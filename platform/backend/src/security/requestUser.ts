@@ -180,6 +180,10 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["*", /^\/api\/strategies\/[^/]+\/configs$/],
   ["*", /^\/api\/configs\/[^/]+$/],
   ["GET", /^\/api\/optimizer\/(trees|leaderboard|best\/[^/]+)$/],
+  // OWNER17:SHARE-01: export the account's own research, preview and adopt a
+  // shared file into the SAME account, and its own imported results
+  // (routes/researchFiles.ts; two-account tests researchFileDb, tenUserIsolationDb).
+  ["*", /^\/api\/research-files(\/|$)/],
 ];
 
 /** Admin-only paths that a broader user pattern above would otherwise match. */

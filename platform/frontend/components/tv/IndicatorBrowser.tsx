@@ -735,6 +735,7 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
                   does not have, in the place its list reaches the bottom edge.
                 */}
                 <ImportRow disabled={busy} onClick={() => fileRef.current?.click()} />
+                <ShareRow />
                 {scriptList.map(scriptRow)}
                 {scriptList.length === 0 && !libraryError && (
                   <p className="py-6 text-center text-[12px] text-ink-faint">
@@ -1084,6 +1085,31 @@ function ImportRow({ disabled, onClick }: { disabled: boolean; onClick: () => vo
       </span>
       <span className="min-w-0 flex-1 truncate text-[14px] text-ink-muted">Import…</span>
     </button>
+  );
+}
+
+/**
+ * OWNER17:SHARE-01: sharing scripts with another account (and adopting theirs)
+ * is the research-file panel under Research → Results, which carries scripts,
+ * configs and results in one file. This row is the way there from the scripts.
+ */
+function ShareRow() {
+  return (
+    <a
+      href="/research?tab=results#research-files"
+      title="Export your scripts to a file for another account, or import a file shared with you"
+      className="flex h-8 w-full items-center rounded pl-[7px] pr-1 text-left
+        hover:bg-[rgb(56,56,56)] [[data-theme=light]_&]:hover:bg-state-hover"
+    >
+      <span className="flex w-6 shrink-0 items-center justify-center text-ink-faint">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" />
+          <path d="M8.3 10.8l7.4-3.6M8.3 13.2l7.4 3.6" />
+        </svg>
+      </span>
+      <span className="min-w-0 flex-1 truncate text-[14px] text-ink-muted">Share with another account…</span>
+    </a>
   );
 }
 

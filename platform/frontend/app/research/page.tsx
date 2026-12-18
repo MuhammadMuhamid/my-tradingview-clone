@@ -27,6 +27,7 @@ import { SearchesList, StressPanel } from "@/components/research/ResearchPanels"
 import { RunHistory } from "@/components/research/RunHistory";
 import { ComputersPanel } from "@/components/research/ComputersPanel";
 import { BacktestBatchResults } from "@/components/research/BatchResults";
+import { ResearchFileExchange } from "@/components/research/ResearchFileExchange";
 import {
   BACKTEST_BATCH_KEY, backtestBatchToSave, parseSavedBacktestBatch, type BacktestBatchRow,
 } from "@/lib/marketBatch";
@@ -425,6 +426,8 @@ function BacktestsView() {
         {runsCard}
         {compare}
         <RecipeLeaderboards embedded initialTree={leaderTree} />
+        {/* OWNER17:SHARE-01: share this account's research as a file, and adopt a shared one. */}
+        <ResearchFileExchange />
       </>)}
 
       {tab === "computers" && <ComputersPanel />}

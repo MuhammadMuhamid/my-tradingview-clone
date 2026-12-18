@@ -46,6 +46,7 @@ import { aiTokenGate, hasBearer } from "../security/aiTokens";
 import { aiConnectionRoutes } from "./routes/aiConnections";
 import { computeRoutes } from "./routes/compute";
 import { runHistoryRoutes } from "./routes/runHistory";
+import { researchFileRoutes } from "./routes/researchFiles";
 
 /** Reachable without a session: health probes and the sign-in flows themselves. */
 const PUBLIC_PATHS = new Set([
@@ -229,6 +230,8 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.register(aiConnectionRoutes);
   app.register(computeRoutes);
   app.register(runHistoryRoutes);
+  // OWNER17:SHARE-01: export / preview / adopt research files, each on the session's own account.
+  app.register(researchFileRoutes);
   app.register(marketLiveRoutes);
 
   return app;
