@@ -94,7 +94,10 @@ check_url() {
   safe_value "--url" "$URL"
 }
 
-file_mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+# The key file's permission bits. GNU stat (Linux, WSL) first: on GNU, `-f` means
+# --file-system and would print file-system details instead. BSD/macOS stat
+# refuses `-c` with no output, so the fallback is clean (review M1).
+file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 check_token_file() {
   case "$TOKEN_FILE" in /*) ;; *) die "--token-file must be an absolute path" ;; esac

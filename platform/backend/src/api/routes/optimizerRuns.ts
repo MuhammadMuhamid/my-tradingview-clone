@@ -532,6 +532,9 @@ interface DbChild {
   engine_fingerprint: string | null;
   covered: { startMs: number; endMs: number } | null;
   error: string | null;
+  /** OWNER17:CMP-08: what the search's activity is measured from (read once per poll, review LOW-3). */
+  started_at: Date | null; finished_at: Date | null; heartbeat_at: Date | null; created_at: Date;
+  compute_device_id: string | null; held: boolean; compute_stage: string | null; compute_attempts: number;
 }
 
 function runView(r: DbRun) {
@@ -590,7 +593,9 @@ async function children(id: string): Promise<DbChild[]> {
             result_provenance->'dataset'->'windowFeeds' AS window_feeds,
             COALESCE(result_provenance->>'pineEngineFingerprint', result_provenance->>'nativeEngineFingerprint',
                      engine_fingerprint) AS engine_fingerprint,
-            execution_truth->'covered' AS covered, error
+            execution_truth->'covered' AS covered, error,
+            started_at, finished_at, heartbeat_at, created_at, compute_device_id,
+            (status = 'running' AND compute_attempt_id IS NOT NULL) AS held, compute_stage, compute_attempts
        FROM backtests
       WHERE optimization_run_id = $1 ORDER BY optimization_ordinal ASC NULLS LAST, created_at, id`, [id]);
   return rows;
@@ -886,7 +891,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       run: runView(run),
       progress,
       // OWNER17:CMP-08: stage in words, last update, stale marking, measured rate, the computers working on it.
-      activity: await searchActivity(run),
+      activity: await searchActivity(run, kids),
       caution: OPTIMIZATION_CAUTION,
       /** What it ran on: recorded at creation, plus the candles each combination actually simulated. */
       inputs: run.input_manifest,

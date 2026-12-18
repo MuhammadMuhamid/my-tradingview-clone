@@ -214,6 +214,9 @@ test("reporting on the account's own computers", async (t) => {
     const third = (await computers(ada)).devices[0]!;
     assert.equal(third.sample, null, "an out-of-range sample is dropped");
     assert.ok((third.runner ?? "").length <= 80);
+    // Review LOW-2: the Computers list reads backtests by computer through an index.
+    const idx = await query("SELECT 1 FROM pg_indexes WHERE tablename = 'backtests' AND indexname = 'backtests_compute_device_idx'");
+    assert.equal(idx.rows.length, 1);
     // A claim with no report at all still works.
     assert.equal(await claim(adaMac, undefined), null);
   });
@@ -320,6 +323,63 @@ test("reporting on the account's own computers", async (t) => {
     const next = (await claim(adaMac))!;
     assert.equal(next.id, id, "it is taken again");
     assert.equal((await submit(adaMac, next)).statusCode, 200);
+  });
+
+  await t.test("review M2: no time estimate once nothing is being worked on, whatever the past rate", async () => {
+    await clearQueue();
+    const id = await startSearch(ada, [0.8, 0.9, 1.0, 1.1, 1.2]);
+    for (let k = 0; k < 3; k += 1) {
+      const job = (await claim(adaMac))!;
+      assert.equal((await submit(adaMac, job)).statusCode, 200);
+    }
+    await query(`UPDATE backtests SET started_at = now() - interval '90 seconds',
+                   finished_at = now() - make_interval(secs => 90 - 20 * optimization_ordinal)
+                  WHERE optimization_run_id = $1 AND status = 'done'`, [id]);
+    // Working now: one setting held, beating — the measured rate supports an estimate.
+    const held = (await claim(adaMac))!;
+    await bearer(adaMac.token, "POST", `/api/compute/jobs/${held.id}/heartbeat`, { attemptId: held.attemptId, stage: "simulating" });
+    let a = await activity(ada, id);
+    assert.equal(a.stage, "running");
+    assert.ok(a.perMinute !== null && a.etaMs !== null && a.etaMs > 0, "an estimate while settings are being worked on");
+    // Gone quiet: stale, so no estimate.
+    await query("UPDATE backtests SET heartbeat_at = now() - interval '30 seconds' WHERE id = $1", [held.id]);
+    a = await activity(ada, id);
+    assert.ok(a.stale);
+    assert.equal(a.etaMs, null, "a stale search promises no time left");
+    // The computer is lost (its lease swept) and every computer is offline: waiting, no estimate.
+    await query("UPDATE backtests SET heartbeat_at = now() - interval '2 minutes' WHERE id = $1", [held.id]);
+    await ageReports(120);
+    a = await activity(ada, id);
+    assert.equal(a.stage, "waiting_computer");
+    assert.match(a.sentence, /Waiting for a computer/);
+    assert.equal(a.measuredOver, 3);
+    assert.ok(a.perMinute !== null, "the past rate is still reported as measured");
+    assert.equal(a.etaMs, null, "no estimate while waiting for a computer");
+    await call(ada.cookie, "POST", `/api/optimizer/runs/${id}/cancel`, {});
+  });
+
+  await t.test("review LOW-1: hand-backs of one run are bounded; it then ends Interrupted in words", async () => {
+    await clearQueue();
+    const res = await call(ada.cookie, "POST", "/api/backtests", simBacktestBody());
+    const id = (res.json() as { id: string }).id;
+    const answers: unknown[] = [];
+    for (let k = 0; k < 10; k += 1) {
+      const job = await claim(adaMac);
+      if (!job) break;
+      assert.equal(job.id, id);
+      const r = await bearer(adaMac.token, "POST", `/api/compute/jobs/${id}/release`, { attemptId: job.attemptId });
+      answers.push(r.json());
+      if (k < 3) {
+        const { rows } = await query<{ compute_attempts: number }>("SELECT compute_attempts FROM backtests WHERE id = $1", [id]);
+        assert.equal(rows[0]!.compute_attempts, 0, "the first hand-backs are free");
+      }
+    }
+    assert.deepStrictEqual(answers.slice(0, 5), Array(5).fill({ released: true }));
+    assert.deepStrictEqual(answers[5], { released: true, ended: "interrupted" });
+    assert.equal(answers.length, 6, "never offered again after that");
+    const row = (await call(ada.cookie, "GET", `/api/backtests/${id}`)).json() as { status: string; endReason: string; error: string };
+    assert.deepStrictEqual([row.status, row.endReason], ["error", "interrupted"]);
+    assert.match(row.error, /^Interrupted: the computers that took this run were stopped, or stopped reporting, before finishing it too many times/);
   });
 
   await t.test("disconnect from the Computers list: listed no more, its key refused", async () => {

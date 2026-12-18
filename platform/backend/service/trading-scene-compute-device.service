@@ -14,7 +14,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=__BACKEND__
-ExecStart=__NODE_BIN__ --no-maglev --import tsx src/compute/deviceMain.ts
+# Quoted: a node path with a space stays one argument (the helper refuses quotes, backslashes, $ and %).
+ExecStart="__NODE_BIN__" --no-maglev --import tsx src/compute/deviceMain.ts
 Environment="TRADING_SCENE_URL=__URL__"
 Environment="TRADING_SCENE_DEVICE_TOKEN_FILE=__TOKEN_FILE__"
 Environment="COMPUTE_DEVICE_LANES=__LANES__"

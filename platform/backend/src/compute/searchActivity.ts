@@ -7,13 +7,13 @@
  * holding it and its stage, attempts) and the account's computers' last
  * reports (`compute_device_reports`). There is no estimate without evidence:
  * a throughput needs at least two finished settings, an ETA at least three and
- * work left; otherwise they are null and the stage words stand alone.
+ * work left, and only while settings are being worked on now and nothing has
+ * gone quiet; otherwise they are null and the stage words stand alone.
  *
  * A computer is said to be working on the search only while it holds one of
  * its settings, and to have contributed only when a setting's stored result
  * was computed on it — never merely because it is online.
  */
-import { query } from "../db/pool";
 import { BACKTEST_MAX_CONCURRENT } from "../pine/runInWorker";
 import { DEVICE_LEASE_MS, HEARTBEAT_MS, STALE_AFTER_MS } from "../engine/worker";
 import { computeExecution, type ComputeExecution } from "./executionMode";
@@ -56,7 +56,8 @@ export interface SearchActivity {
   computers: SearchComputer[];
 }
 
-interface ChildRow {
+/** A setting's row, as the search read already loads it (`optimizerRuns.ts` `children()`). */
+export interface ChildRow {
   status: "queued" | "running" | "done" | "error"; end_reason: string | null; error: string | null;
   started_at: Date | null; finished_at: Date | null; heartbeat_at: Date | null; created_at: Date;
   compute_device_id: string | null; held: boolean; compute_stage: string | null; compute_attempts: number;
@@ -74,11 +75,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 const ago = (msAgo: number): string => (msAgo < 90_000 ? `${Math.max(1, Math.round(msAgo / 1000))} s`
   : msAgo < 90 * 60_000 ? `${Math.round(msAgo / 60_000)} min` : `${Math.round(msAgo / 3_600_000)} h`);
 
-export async function searchActivity(run: SearchForActivity, nowMs = Date.now()): Promise<SearchActivity> {
-  const { rows: kids } = await query<ChildRow>(
-    `SELECT status, end_reason, error, started_at, finished_at, heartbeat_at, created_at, compute_device_id,
-            (status = 'running' AND compute_attempt_id IS NOT NULL) AS held, compute_stage, compute_attempts
-       FROM backtests WHERE optimization_run_id = $1`, [run.id]);
+export async function searchActivity(
+  run: SearchForActivity, kids: readonly ChildRow[], nowMs = Date.now(),
+): Promise<SearchActivity> {
   const mode = computeExecution();
   const count = (f: (c: ChildRow) => boolean) => kids.filter(f).length;
   const running = kids.filter((c) => c.status === "running");
@@ -115,8 +114,6 @@ export async function searchActivity(run: SearchForActivity, nowMs = Date.now())
   const span = Number.isFinite(firstStart) ? lastFinish - firstStart : 0;
   const perMinute = measured >= 2 && span > 0 ? Math.round((measured / (span / 60_000)) * 10) / 10 : null;
   const left = waiting + running.length;
-  const etaMs = run.status === "running" && measured >= 3 && left > 0 && perMinute
-    ? Math.round((left / perMinute) * 60_000) : null;
 
   const online = computers.filter((c) => c.online);
   let stage: SearchStage;
@@ -193,6 +190,16 @@ export async function searchActivity(run: SearchForActivity, nowMs = Date.now())
         + "on this server (System → Operations).";
     }
   }
+
+  /*
+   * Review M2 (§7.4: an ETA only when observed throughput supports it): only
+   * while settings are actually being worked on now and nothing has gone
+   * quiet. A search waiting for a computer (asleep, offline, refused) or
+   * marked stale has no time left to promise, whatever its past rate.
+   */
+  const workingNow = (stage === "running" || stage === "preparing" || stage === "finalizing") && stale === null;
+  const etaMs = run.status === "running" && workingNow && measured >= 3 && left > 0 && perMinute
+    ? Math.round((left / perMinute) * 60_000) : null;
 
   return {
     stage, sentence, updatedAt: new Date(updatedMs).toISOString(), stale, elapsedMs,

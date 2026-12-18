@@ -6,10 +6,10 @@
  * Nothing is installed on this computer and no launchctl/systemctl command is
  * run: `--dry-run` only prints them.
  */
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,8 +21,13 @@ const BACKEND = resolve(__dirname, "..");
 /** A key-shaped fixture (not a real key: no server knows it). */
 const FIXTURE_KEY = `tsk_${"F".repeat(43)}`;
 
+/** Review LOW-5: every temporary HOME (each holds a fixture key file) is removed afterwards. */
+const homes: string[] = [];
+after(() => { for (const dir of homes) rmSync(dir, { recursive: true, force: true }); });
+
 function home(): { dir: string; token: string } {
   const dir = mkdtempSync(join(tmpdir(), "ts-device-service-"));
+  homes.push(dir);
   const token = join(dir, "device-token");
   writeFileSync(token, FIXTURE_KEY);
   chmodSync(token, 0o600);
@@ -67,7 +72,7 @@ test("Linux/WSL: the systemd user unit renders the same way", () => {
   const out = run(["render", "--platform", "linux", "--url", "http://127.0.0.1:4000", "--token-file", h.token], { HOME: h.dir });
   assert.equal(out.status, 0, out.stderr);
   const unit = out.stdout;
-  assert.ok(unit.includes(`ExecStart=${process.execPath} --no-maglev --import tsx src/compute/deviceMain.ts`));
+  assert.ok(unit.includes(`ExecStart="${process.execPath}" --no-maglev --import tsx src/compute/deviceMain.ts`));
   assert.ok(unit.includes(`WorkingDirectory=${BACKEND}`));
   assert.ok(unit.includes('Environment="TRADING_SCENE_URL=http://127.0.0.1:4000"'));
   assert.ok(unit.includes(`Environment="TRADING_SCENE_DEVICE_TOKEN_FILE=${h.token}"`));
@@ -234,4 +239,51 @@ test("the real process: SIGTERM from its service stops it gracefully, hands back
   } finally {
     server.close();
   }
+});
+
+test("review M1: Linux/WSL (GNU stat) reads the key file's mode correctly, and still refuses a readable one", () => {
+  const h = home();
+  const realStat = execFileSync("bash", ["-c", "command -v stat"], { encoding: "utf8" }).trim();
+  // A GNU-like stat first on PATH: `-c %a FILE` prints the mode; `-f` means --file-system (prints details, fails).
+  const bin = join(h.dir, "gnu-bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "stat"), `#!/bin/bash
+if [ "$1" = "-c" ] && [ "$2" = "%a" ]; then
+  "${realStat}" -c %a "$3" 2>/dev/null || "${realStat}" -f %Lp "$3"; exit $?
+fi
+if [ "$1" = "-f" ]; then echo "  File: $3"; echo "    ID: 0 Namelen: 255 Type: apfs"; echo "stat: cannot read file system information for '$2'" >&2; exit 1; fi
+exec "${realStat}" "$@"
+`);
+  chmodSync(join(bin, "stat"), 0o755);
+  const gnuPath = `${bin}:${process.env.PATH ?? ""}`;
+  const ok = run(["install", "--dry-run", "--platform", "linux", "--url", "https://t.example.com", "--token-file", h.token],
+    { HOME: h.dir, PATH: gnuPath });
+  assert.equal(ok.status, 0, `a chmod 600 key on GNU stat: ${ok.stderr}`);
+  assert.match(ok.stdout, /would run: systemctl --user enable --now/);
+  chmodSync(h.token, 0o644);
+  const open = run(["install", "--dry-run", "--platform", "linux", "--url", "https://t.example.com", "--token-file", h.token],
+    { HOME: h.dir, PATH: gnuPath });
+  assert.notEqual(open.status, 0);
+  assert.match(open.stderr, /readable by others \(mode 644\)\. Run: chmod 600/);
+});
+
+test("review LOW-4: a node path and key path with spaces stay one argument in the systemd unit", () => {
+  const h = home();
+  const spaced = join(h.dir, "My Tools");
+  mkdirSync(spaced);
+  symlinkSync(process.execPath, join(spaced, "node"));
+  const keyDir = join(h.dir, "Key Files");
+  mkdirSync(keyDir);
+  const key = join(keyDir, "device token");
+  writeFileSync(key, FIXTURE_KEY);
+  chmodSync(key, 0o600);
+  const out = run(["install", "--dry-run", "--platform", "linux", "--url", "https://t.example.com", "--token-file", key],
+    { HOME: h.dir, NODE_BIN: join(spaced, "node") });
+  assert.equal(out.status, 0, out.stderr);
+  assert.ok(out.stdout.includes(`ExecStart="${join(spaced, "node")}" --no-maglev --import tsx src/compute/deviceMain.ts`));
+  assert.ok(out.stdout.includes(`Environment="TRADING_SCENE_DEVICE_TOKEN_FILE=${key}"`));
+  const plist = run(["render", "--platform", "macos", "--url", "https://t.example.com", "--token-file", key],
+    { HOME: h.dir, NODE_BIN: join(spaced, "node") });
+  assert.equal(plist.status, 0, plist.stderr);
+  assert.ok(plist.stdout.includes(`<string>${join(spaced, "node")}</string>`));
 });
