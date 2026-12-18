@@ -119,6 +119,7 @@ async function main(): Promise<void> {
   {
     const limits = searchLimitsSummary();
     app.log.info({ admin: limits.admin, user: limits.user, queuedCombinations: limits.queuedCombinations,
+      adminQueueReserve: limits.adminQueueReserve,
       userActiveBacktests: limits.userActiveBacktests,
       ceilings: limits.ceilings, machine: limits.machine, cores: limits.cores }, "search limits");
     // Review LOW-5: the setting is the note's first word (a "raised to" note has no "=").

@@ -146,10 +146,7 @@ test("review MEDIUM-1: standard accounts' queued searches never keep the owner's
   assert.equal(queueRoom("user", 500, r), 0);
   // ...and the owner's 2,000-setting search still fits on top of them.
   assert.ok(queueRoom("admin", 500, r) >= 2000);
-  // Defaults: standard accounts keep today's 400; the administrator has 200 more.
-  const d = resolveSearchLimits({}, BIG);
-  assert.equal(queueRoom("user", 0, d), 400);
-  assert.equal(queueRoom("admin", 400, d), 200);
+  assert.equal(r.adminQueueReserve, 2000);
 });
 
 test("review MEDIUM-2: a Pine search's candles per setting have the Pine worker's own measured ceiling", () => {
@@ -218,4 +215,24 @@ test("review LOW-3: a 2,000-setting search ranks on the in-sample window only; l
   assert.deepEqual(order((i) => i * 1000), base, "out-of-sample / holdout rising with plan order change nothing");
   assert.deepEqual(order((i) => -i * 1000), base);
   assert.deepEqual(order((i) => ((i * 7919) % 2000) - 1000), base);
+});
+
+test("fail-closed: unconfigured, the search queue admits exactly what 973fd49 did, for both tiers", () => {
+  for (const machine of [BIG, SMALL]) {
+    const d = resolveSearchLimits({}, machine);
+    // 973fd49: room = MAX_QUEUED_SEARCH_COMBINATIONS (400) − every search setting waiting, for every account.
+    assert.equal(d.queuedCombinations, MAX_QUEUED_SEARCH_COMBINATIONS);
+    assert.equal(d.adminQueueReserve, 0);
+    for (const waiting of [0, 1, 199, 200, 399, 400, 450]) {
+      assert.equal(queueRoom("user", waiting, d), MAX_QUEUED_SEARCH_COMBINATIONS - waiting, `user, ${waiting} waiting`);
+      assert.equal(queueRoom("admin", waiting, d), MAX_QUEUED_SEARCH_COMBINATIONS - waiting, `admin, ${waiting} waiting`);
+    }
+    assert.equal(d.userActiveBacktests, 20);
+  }
+  // Tightening a tier, or raising only the shared room, adds no administrator reserve.
+  assert.equal(resolveSearchLimits({ SEARCH_USER_MAX_COMBINATIONS: "50" }, BIG).adminQueueReserve, 0);
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_QUEUED_COMBINATIONS: "1000" }, BIG).adminQueueReserve, 0);
+  // Raising either tier reserves the administrator's whole search.
+  assert.equal(resolveSearchLimits({ SEARCH_USER_MAX_COMBINATIONS: "300" }, BIG).adminQueueReserve, 200);
+  assert.equal(resolveSearchLimits({ SEARCH_ADMIN_MAX_COMBINATIONS: "800" }, BIG).adminQueueReserve, 800);
 });

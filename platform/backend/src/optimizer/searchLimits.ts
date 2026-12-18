@@ -62,6 +62,9 @@
  * administrator's search may use that room PLUS its own tier's settings per
  * search, so standard accounts' queued work can never keep the owner's largest
  * permitted search out (claiming already serves the administrator first).
+ * That reserve exists only once a tier's settings per search is raised above
+ * today's 200: unconfigured, every account shares exactly the 400 it always
+ * did (fail-closed defaults).
  *
  * ── A device ceiling later (CMP-05/06) ──────────────────────────────────
  *
@@ -227,9 +230,14 @@ export interface Resolved {
    * Server-wide room for search settings waiting, all accounts: a standard
    * account's search is admitted within it; at least the user tier's
    * settings per search, so a permitted search can ever start. An
-   * administrator's search gets this plus `admin.combinations` (`queueRoom`).
+   * administrator's search gets this plus `adminQueueReserve` (`queueRoom`).
    */
   queuedCombinations: number;
+  /**
+   * Room only an administrator's search may use: the admin tier's settings per
+   * search once either tier is raised above today's, else 0 (as at 973fd49).
+   */
+  adminQueueReserve: number;
   /** A standard account's backtests waiting or running (three times that across all of them). */
   userActiveBacktests: number;
   ceilings: Ceilings;
@@ -270,7 +278,9 @@ export function resolveSearchLimits(env: NodeJS.ProcessEnv, machine: Machine): R
     notes.push(`${QUEUED_ENV} raised to ${queuedCombinations} so a standard account's largest permitted search fits the queue.`);
   }
   const userActiveBacktests = readLimit(env, ACTIVE_BACKTESTS_ENV, TODAY_USER_ACTIVE_BACKTESTS, ceilings.activeBacktests, notes);
-  return { admin, user, queuedCombinations, userActiveBacktests, ceilings, notes };
+  const raised = admin.combinations > TODAY.combinations || user.combinations > TODAY.combinations;
+  const adminQueueReserve = raised ? admin.combinations : 0;
+  return { admin, user, queuedCombinations, adminQueueReserve, userActiveBacktests, ceilings, notes };
 }
 
 /**
@@ -280,7 +290,7 @@ export function resolveSearchLimits(env: NodeJS.ProcessEnv, machine: Machine): R
  * its own tier's room on top, which standard accounts can never fill.
  */
 export function queueRoom(role: UserRole, waiting: number, resolved: Resolved = RESOLVED): number {
-  return resolved.queuedCombinations + (role === "admin" ? resolved.admin.combinations : 0) - waiting;
+  return resolved.queuedCombinations + (role === "admin" ? resolved.adminQueueReserve : 0) - waiting;
 }
 
 /**
