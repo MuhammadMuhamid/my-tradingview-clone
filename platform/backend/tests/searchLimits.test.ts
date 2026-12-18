@@ -199,6 +199,18 @@ test("review LOW-1: a machine input that is not a positive finite number never d
   }
 });
 
+test("review H1: one backtest has its own candle limit, 3,000,000 by default, not bound by the search ceilings", async () => {
+  const { TODAY_CANDLES_PER_BACKTEST, ABSOLUTE_MAX_CANDLES_PER_BACKTEST } = await import("../src/optimizer/searchLimits");
+  for (const machine of [BIG, SMALL]) assert.equal(resolveSearchLimits({}, machine).candlesPerBacktest, TODAY_CANDLES_PER_BACKTEST);
+  assert.equal(TODAY_CANDLES_PER_BACKTEST, 3_000_000);
+  // Above any search setting's machine ceiling (SMALL: 300,000) and still taken as set.
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "8000000" }, SMALL).candlesPerBacktest, 8_000_000);
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "1e12" }, BIG).candlesPerBacktest, ABSOLUTE_MAX_CANDLES_PER_BACKTEST);
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "-1" }, BIG).candlesPerBacktest, 3_000_000);
+  // A search setting's own bound is unchanged by it.
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "8000000" }, BIG).limits.candlesPerSetting, 300_000);
+});
+
 test("review LOW-2: an account's waiting backtests are their own setting, not the batch size", () => {
   assert.equal(TODAY_ACTIVE_BACKTESTS, 20);
   assert.equal(ACTIVE_BACKTESTS, 20);

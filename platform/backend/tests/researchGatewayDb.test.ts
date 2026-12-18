@@ -5,10 +5,12 @@
  *
  * OWNER17:ACCT-A superseded policy: the gateway was administrator-only (a
  * standard account got 403 on every recipe route). Rewritten as: every account
- * reaches the recipe routes and sees, reads and stops only its OWN recipe runs
- * (a run the Research app itself started is the installation owner account's);
- * the recipe trees/leaderboards stay the owner account's (owner decision
- * 2026-12-18), refused in the route; backtest-versus-live parity stays gated.
+ * lists, reads and stops only its OWN recipe runs (a run the Research app
+ * itself started is the installation owner account's); the recipe catalog,
+ * starting a recipe (review M1: its output is the owner's Research results)
+ * and the trees/leaderboards are the installation owner account's — ownership,
+ * refused in the route with a plain sentence, also to a promoted non-owner
+ * administrator; backtest-versus-live parity stays gated.
  *
  * Real server, real session gate, real PostgreSQL (own database). The Research
  * controller is a small stand-in on a loopback port that answers the same
@@ -187,14 +189,18 @@ test("research gateway: every account, own runs only, honest when Research is do
     app.inject({ method, url, headers: { cookie }, ...(payload ? { payload } : {}) });
 
   await t.test("ACCT-A: every account reaches the recipe routes; the owner's leaderboards and parity are not theirs", async () => {
-    for (const [method, url] of [
-      ["GET", "/api/research/optimize/recipes"], ["GET", "/api/research/optimize/runs"], ["POST", "/api/research/optimize/runs"],
-    ] as const) {
-      const res = await as(standard, method, url, method === "POST" ? {} : undefined);
-      assert.notEqual(res.statusCode, 403, `${method} ${url}: ${res.body}`);
-      assert.notEqual(res.statusCode, 401, `${method} ${url}: ${res.body}`);
+    const list = await as(standard, "GET", "/api/research/optimize/runs");
+    assert.notEqual(list.statusCode, 403, list.body);
+    assert.notEqual(list.statusCode, 401, list.body);
+    // Review M1: the catalog and starting a recipe are the installation owner's (recipes write to its results).
+    const { RECIPES_OWNER_ONLY } = await import("../src/api/routes/researchGateway");
+    for (const [method, url] of [["GET", "/api/research/optimize/recipes"], ["POST", "/api/research/optimize/runs"]] as const) {
+      const res = await as(standard, method, url, method === "POST" ? { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" } : undefined);
+      assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
+      assert.deepEqual(res.json(), { code: "owner_research", error: RECIPES_OWNER_ONLY });
     }
-    assert.equal((await as(standard, "POST", "/api/research/optimize/runs", {})).json().error, "Choose a recipe to run.");
+    assert.match(RECIPES_OWNER_ONLY, /installation owner's research results; they are not available to other accounts yet/);
+    // (Nothing reaching the Research service is checked with its stand-in below, CMP-01 / review M1.)
     // A run the account did not start (here: one the controller has, not yet recorded — the owner's Research app's).
     assert.equal((await as(standard, "GET", `/api/research/optimize/runs/${RUN}`)).statusCode, 404);
     assert.equal((await as(standard, "POST", `/api/research/optimize/runs/${RUN}/stop`, {})).statusCode, 404);
@@ -212,6 +218,7 @@ test("research gateway: every account, own runs only, honest when Research is do
     await query("UPDATE users SET role = 'admin' WHERE id = $1", [me]);
     forgetUser(me);
     assert.equal((await as(standard, "GET", "/api/optimizer/trees")).json().code, "owner_research");
+    assert.equal((await as(standard, "GET", "/api/research/optimize/recipes")).json().code, "owner_research");
     await query("UPDATE users SET role = 'user' WHERE id = $1", [me]);
     forgetUser(me);
     // Backtest-versus-live parity reads the bot's deployments (account cleanup Lane C).
@@ -462,21 +469,18 @@ test("research gateway: every account, own runs only, honest when Research is do
     assert.deepEqual(runs[1]!.progress, { completed: null, total: null }, "no measurement is not a zero");
   });
 
-  await t.test("ACCT-A (supersedes CMP-01 'a standard account is refused'): every account has the same controls", async () => {
+  await t.test("CMP-01 / ACCT-A review M1: another account cannot start a recipe with the new controls either", async () => {
     fake.calls.length = 0;
     for (const payload of [
       { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick", workers: "maximum" },
+      { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], folds: ["f1"] },
       { treeId: "full3y1h", symbols: ["SOLUSDT"], topN: 1 },
     ]) {
       const r = await as(standard, "POST", "/api/research/optimize/runs", payload);
-      assert.notEqual(r.statusCode, 403, r.body);
+      assert.equal(r.statusCode, 403, r.body);
+      assert.equal(r.json().code, "owner_research");
     }
-    assert.ok(fake.calls.some((c) => c.method === "POST" && c.path === "/api/runs"), "the account's run reached the controller");
-    // The stand-in controller answers every create with the same id; a record started here earlier keeps its starter.
-    const { query } = await import("../src/db/pool");
-    const { rows: [rec] } = await query<{ owner_user_id: string }>("SELECT owner_user_id FROM research_recipe_runs WHERE run_id = $1", [RUN]);
-    const { rows: [owner] } = await query<{ id: string }>("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1");
-    assert.equal(rec?.owner_user_id, owner!.id, "another account's start never re-owns a recorded run");
+    assert.equal(fake.calls.length, 0, "nothing reached the controller");
   });
 
   await t.test("CMP-07: a recipe run records who started it; it is in that account's run history and nobody else's", async () => {

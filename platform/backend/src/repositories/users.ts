@@ -30,11 +30,16 @@ export const isOwner = (account: { email: string | null; emailVerified: boolean;
   && account.email !== null && normaliseEmail(account.email) === config.ownerEmail;
 
 /**
- * The installation owner account: the built-in account migration 050 gave
- * every pre-account row (ADMIN_USER_ID), or the configured owner account
- * (`isOwner`). Ownership, not a product tier: it owns what only the
- * installation has — legacy deployments (SH-01 B1) and the Research repo's own
- * leaderboards (OWNER17:ACCT-A, owner decision 2026-12-18).
+ * THE one owner rule (OWNER17:ACCT-A review L3): the installation owner
+ * account is the built-in account migration 050 gave every pre-account row
+ * (ADMIN_USER_ID), or the configured owner account (`isOwner`: verified
+ * OWNER_EMAIL and role admin) — exactly what SH-01 B1's legacy-deployment
+ * owner already meant. Ownership, not a product tier: it decides who owns what
+ * only the installation has — legacy deployments, the Research repo's own
+ * leaderboards, recipes and Research-app runs (owner decision 2026-12-18).
+ * Rows are ASSIGNED to ADMIN_USER_ID (migration 083, `recordUnownedRecipeRuns`):
+ * a row has one owner id, and a configured OWNER_EMAIL account does not read
+ * another account's rows (mission §8.1).
  */
 export async function isInstallationOwner(userId: string): Promise<boolean> {
   if (userId === ADMIN_USER_ID) return true;

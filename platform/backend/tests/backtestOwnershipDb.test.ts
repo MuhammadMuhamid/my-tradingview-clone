@@ -169,20 +169,32 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal((await call("POST", "/api/backtests", alice, body({ configId: "00000000-0000-4000-8000-0000000000aa" }))).statusCode, 404);
   });
 
-  await t.test("ACCT-A: every account gets a search setting's cost bounds, the owner account included", async () => {
-    const long = body({ timeframe: "1m", startTime: new Date(end - 120 * DAY).toISOString() });
-    const fine = body({ timeframe: "1d", startTime: "2018-01-01T00:00:00Z",
+  // ACCT-A review H1: a single backtest has its own candle limit (SEARCH_MAX_CANDLES_PER_BACKTEST, 3,000,000),
+  // not a search setting's 300,000 — the owner's BT-02 run (default ma_rr_v9, 1d, ~985k candles) ran before
+  // ACCT-A and runs again, for every account alike.
+  await t.test("review H1: a BT-02-sized run is admitted for every account; over the single-run limit is refused in words", async () => {
+    const { feedBarCosts } = await import("../src/engine/backtester");
+    const { CANDLES_PER_BACKTEST } = await import("../src/optimizer/searchLimits");
+    assert.equal(CANDLES_PER_BACKTEST, 3_000_000);
+    const bt02 = body({ timeframe: "1d", startTime: "2025-07-01T00:00:00Z", endTime: "2026-12-17T00:00:00Z", params: {} });
+    const loads = (b: { params: object; timeframe: string; startTime: string; endTime: string }) =>
+      (feedBarCosts("ma_rr_v9", b.params as never, "BTCUSDT", b.timeframe as never, Date.parse(b.startTime), Date.parse(b.endTime)) ?? [])
+        .reduce((sum, f) => sum + f.bars, 0);
+    const bt02Candles = loads(bt02);
+    assert.ok(bt02Candles > 900_000 && bt02Candles < 1_100_000, `BT-02 loads ~985k candles: ${bt02Candles}`);
+    const tooMuch = body({ timeframe: "1d", startTime: "2018-01-01T00:00:00Z",
       params: { qty_cash: 500, qty_pct_equity: 0, useMaTrend: true, ma1_tf: "1" } });
-    const before = (await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n;
+    assert.ok(loads(tooMuch) > CANDLES_PER_BACKTEST, "the refused case really is over the limit");
     for (const as of [alice, undefined]) {
-      const refused = await call("POST", "/api/backtests", as, long);
+      const admitted = await call("POST", "/api/backtests", as, bt02);
+      assert.equal(admitted.statusCode, 201, `${as ?? "owner account"}: ${admitted.body}`);
+      await call("POST", `/api/backtests/${admitted.json().id}/cancel`, as, {});
+      const before = (await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n;
+      const refused = await call("POST", "/api/backtests", as, tooMuch);
       assert.equal(refused.statusCode, 400, refused.body);
-      assert.match(refused.json().error, /at most 100,000 \(the limit SEARCH_MAX_BARS_PER_SETTING set on this server\)/);
-      const feeds = await call("POST", "/api/backtests", as, fine);
-      assert.equal(feeds.statusCode, 400, feeds.body);
-      assert.match(feeds.json().error, /candles across the timeframes .*warm-up included/);
+      assert.match(refused.json().error, /^This run would load [\d,]+ candles across the timeframes this strategy reads, warm-up included; a backtest from your account allows at most 3,000,000 \(the limit SEARCH_MAX_CANDLES_PER_BACKTEST set on this server\)\. Choose a shorter period/);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n, before, "nothing was queued");
     }
-    assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n, before, "nothing was queued");
   });
 
   await t.test("waiting runs are capped per account and across every account, the owner account included", async () => {
@@ -223,7 +235,7 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     }
   });
 
-  await t.test("ACCT-A (supersedes review F1): Stress windows first by kind, then accounts take turns, each in its own order", async () => {
+  await t.test("ACCT-A (supersedes review F1): accounts take turns, each account's Stress window first, each in its own order", async () => {
     await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running')");
     const ann = await newUser("Ann"), dan = await newUser("Dan");
     const queued: Record<string, string[]> = { ann: [], dan: [] };
@@ -246,8 +258,37 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     const record = async (job: { id: string }) => { claimed.push(job.id); return fake(); };
     for (let i = 0; i < 6; i += 1) await worker.processNextBacktest(QUIET, record as never);
     const [a1, a2, a3] = queued.ann!, [d1, d2] = queued.dan!;
-    // Plain FIFO would be a1 a2 a3 d1 d2: Ann's whole queue before Dan's first.
-    assert.deepEqual(claimed, [window, a1, d1, a2, d2, a3], "window, then the accounts in turn");
+    // Plain FIFO would be a1 a2 a3 d1 d2: Ann's whole queue before Dan's first. Dan's window goes first within Dan's turn.
+    assert.deepEqual(claimed, [window, a1, d1, a2, d2, a3], "the accounts in turn; Dan's window leads Dan's turn");
+  });
+
+  await t.test("review M2: one account's many Stress windows cannot keep another account's backtest waiting", async () => {
+    await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running')");
+    const eve = await newUser("Eve"), fay = await newUser("Fay");
+    const stressRepo = await import("../src/repositories/stress");
+    const fayRun = (await call("POST", "/api/backtests", fay, body())).json().id as string;
+    const { rows: [src] } = await pool.query<{ strategy_id: number }>("SELECT strategy_id FROM backtests WHERE id = $1", [fayRun]);
+    const eveWindows: string[] = [];
+    // Eve keeps submitting analyses: three of six windows each (18 waiting), all queued after Fay's run and before it is claimed.
+    for (let a = 0; a < 3; a += 1) {
+      const analysis = await stressRepo.createStressRun({
+        strategyId: src!.strategy_id, configId: null, sourceBacktestId: null, symbol: "BTCUSDT", timeframe: "1h",
+        params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, benchmarkSymbol: "BTCUSDT",
+        benchmarkInterval: "1d", discovery: {} as never, windows: [], ownerUserId: eve,
+      });
+      for (let w = 0; w < 6; w += 1) {
+        eveWindows.push((await pool.query<{ id: string }>(
+          `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital,
+             commission_pct, slippage_ticks, status, stress_run_id, owner_user_id)
+           SELECT strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
+                  slippage_ticks, 'queued', $2, $3 FROM backtests WHERE id = $1 RETURNING id`, [fayRun, analysis.id, eve])).rows[0]!.id);
+      }
+    }
+    const claimed: string[] = [];
+    const record = async (job: { id: string }) => { claimed.push(job.id); return fake(); };
+    for (let i = 0; i < 3; i += 1) await worker.processNextBacktest(QUIET, record as never);
+    assert.ok(claimed.slice(0, 2).includes(fayRun), `Fay's run is claimed within the first two, not after Eve's 18 windows: ${claimed.indexOf(fayRun)}`);
+    assert.ok(claimed.filter((id) => eveWindows.includes(id)).length >= 1, "Eve's windows still run in her turns");
   });
 
   await t.test("review L1: a run left running by a dead worker does not hold a place under the cap", async () => {

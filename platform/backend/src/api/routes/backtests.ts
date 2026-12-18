@@ -20,7 +20,7 @@ import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../en
 import { isHostedControlOnly } from "../../compute/executionMode";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { userIdOf } from "../../security/requestUser";
-import { ACTIVE_BACKTESTS, ACTIVE_BACKTESTS_ENV, limitSource, limitsFor } from "../../optimizer/searchLimits";
+import { ACTIVE_BACKTESTS, ACTIVE_BACKTESTS_ENV, CANDLES_PER_BACKTEST, CANDLES_PER_BACKTEST_ENV } from "../../optimizer/searchLimits";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -40,12 +40,14 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * RESFIN-01, made one rule for every account by OWNER17:ACCT-A: what an
  * account's own backtests may cost. There is no administrator exemption.
  *
- * One backtest is one setting of a search, so it gets exactly a search
- * setting's bounds (`limitsFor()`, `optimizer/searchLimits.ts`:
- * `barsPerSetting` chart bars and `candlesPerSetting` candles over every
- * feed, warm-up included). The worker claims ordinary backtests BEFORE search
- * combinations, Stress windows first (by kind, not by account), then each
- * account in turn (`repositories/backtests.claimNextQueued`). So the number
+ * Review H1: one backtest (or one Stress window) is charged its own candle
+ * limit, `SEARCH_MAX_CANDLES_PER_BACKTEST` (default 3,000,000 over every feed,
+ * warm-up included; `optimizer/searchLimits.ts` says why), not a search
+ * setting's: the owner's long default ma_rr_v9 runs (BT-02: ~985k candles)
+ * ran before ACCT-A and run again, now for every account. The chart bars are
+ * among those candles. The worker claims ordinary backtests BEFORE search
+ * combinations, the accounts in turn, each account's Stress windows before
+ * its other runs (`repositories/backtests.claimNextQueued`). So the number
  * waiting is capped: per account, a full several-markets batch (20, Stress
  * windows included); on a server that runs research itself, three such
  * batches across every account. Over either cap is a 429 with the sentence;
@@ -111,31 +113,25 @@ async function listOrdinaryBacktests(req: FastifyRequest, symbol?: string, limit
 }
 
 /**
- * RESFIN-01: a run over a search setting's bounds (every account's, ACCT-A),
- * as the sentence that refuses it, or null. The same arithmetic as the search's own
- * check (`optimizerRuns.ts` validate): chart bars over the window, and every
- * feed the engine will load with its warm-up (`feedBarCosts`).
+ * RESFIN-01 / review H1: a run over the single-backtest candle limit (every
+ * account's), as the sentence that refuses it, or null: every feed the engine
+ * will load with its warm-up (`feedBarCosts`, the search's own arithmetic).
  */
 export function runCostProblem(
   strategyKey: string, params: StrategyParams, symbol: string, timeframe: Interval,
   startMs: number, endMs: number,
 ): string | null {
   const n = (v: number) => v.toLocaleString("en-US");
-  const limits = limitsFor();
-  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
-  if (bars > limits.barsPerSetting) {
-    return `This period is ${n(bars)} ${timeframe} bars; a backtest from your account allows at most `
-      + `${n(limits.barsPerSetting)} (${limitSource("barsPerSetting")}). Shorten the period or use a longer timeframe.`;
-  }
   let feeds: ReturnType<typeof feedBarCosts>;
   try { feeds = feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs); } catch {
     return "These settings cannot be used by this strategy. Check the values on the form.";
   }
-  const loaded = (feeds ?? []).reduce((sum, f) => sum + f.bars, 0);
+  // No feed plan known: the chart's own bars are what it loads.
+  const loaded = feeds ? feeds.reduce((sum, f) => sum + f.bars, 0) : Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
   if (!Number.isFinite(loaded)) return "These settings require an invalid amount of price history.";
-  if (loaded > limits.candlesPerSetting) {
+  if (loaded > CANDLES_PER_BACKTEST) {
     return `This run would load ${n(loaded)} candles across the timeframes this strategy reads, warm-up included; `
-      + `a backtest from your account allows at most ${n(limits.candlesPerSetting)} (${limitSource("candlesPerSetting")}). `
+      + `a backtest from your account allows at most ${n(CANDLES_PER_BACKTEST)} (the limit ${CANDLES_PER_BACKTEST_ENV} set on this server). `
       + "Choose a shorter period or settings that use coarser timeframes.";
   }
   return null;

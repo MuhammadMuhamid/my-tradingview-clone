@@ -1077,7 +1077,9 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     asked.current = true;
     researchApi.recipes()
       .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null }))
-      .catch((e) => setState({ unavailable: e instanceof ApiError && e.status === 503 ? e.detail : describeAction(e, "reach the Research service").headline }));
+      // OWNER17:ACCT-A review M1: the server's plain sentence when the recipes are the installation owner's.
+      .catch((e) => setState({ unavailable: e instanceof ApiError && (e.status === 503 || e.code === "owner_research")
+        ? e.detail : describeAction(e, "reach the Research service").headline }));
     researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {});
   }, [open]);
 

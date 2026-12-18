@@ -139,11 +139,13 @@ export async function listBacktests(opts: {
  * then searches take turns based on when their last combination started.
  * Within a search, use plan order.
  *
- * OWNER17:ACCT-A: the same order for every account. Among ordinary runs a
- * Stress window goes first (by kind: an analysis is a few short windows read
- * together), then the accounts take turns — the one whose last ordinary run
- * started longest ago (or never) first — and each account's own runs in the
- * order they were queued. No account's runs wait behind another's by role.
+ * OWNER17:ACCT-A: the same order for every account. Among ordinary runs the
+ * accounts take turns first — the one whose last ordinary run (a Stress window
+ * included) started longest ago, or never, first — so no account's runs,
+ * Stress windows included, can keep another's waiting (review M2). Within one
+ * account its Stress windows go first (an analysis is a few short windows
+ * read together), then its runs in the order they were queued. No role in it.
+ * Index: `backtests_owner_started_idx` (migration 084).
  */
 export async function claimNextQueued(): Promise<BacktestRow | null> {
   // OWNER17:CMP-06: the in-process claim. A hosted-control-only server never claims; devices do (`compute/deviceJobs`).
@@ -153,13 +155,14 @@ export async function claimNextQueued(): Promise<BacktestRow | null> {
      WHERE id = (
        SELECT q.id FROM backtests q WHERE q.status = 'queued'
        ORDER BY (q.optimization_run_id IS NOT NULL) ASC,
-                (q.stress_run_id IS NULL) ASC,
-                -- Accounts take turns (ordinary runs: the account's last start; a search: its own last start).
+                -- Accounts take turns (ordinary runs, windows included: the account's last start; a search: its own).
                 (CASE WHEN q.optimization_run_id IS NULL THEN
                    (SELECT max(s.started_at) FROM backtests s
-                     WHERE s.owner_user_id = q.owner_user_id AND s.optimization_run_id IS NULL AND s.stress_run_id IS NULL)
+                     WHERE s.owner_user_id = q.owner_user_id AND s.optimization_run_id IS NULL)
                  ELSE (SELECT max(s.started_at) FROM backtests s
                         WHERE s.optimization_run_id = q.optimization_run_id) END) ASC NULLS FIRST,
+                -- Within the account's turn: its Stress windows first.
+                (q.stress_run_id IS NULL) ASC,
                 q.created_at ASC, q.optimization_ordinal ASC NULLS LAST, q.id ASC
        LIMIT 1
        FOR UPDATE OF q SKIP LOCKED

@@ -17,8 +17,11 @@
  *
  * Ownership: a computer belongs to one account (its token's), and claims only
  * that account's rows — an ordinary run by its `owner_user_id`, a search
- * setting by its search's. A row with no owner (Stress windows, rows from
- * before accounts) is never offered. Another account's row is "not found".
+ * setting by its search's. OWNER17:ACCT-A review L1: a Stress window carries
+ * its analysis's owner, so (on a local server, where Stress runs) that
+ * account's own computer may take it like any of its backtests — same claim,
+ * attempt, engine check and `finishBacktest`. A row with no owner is never
+ * offered. Another account's row is "not found".
  */
 import { createHash } from "node:crypto";
 import { pool, query } from "../db/pool";

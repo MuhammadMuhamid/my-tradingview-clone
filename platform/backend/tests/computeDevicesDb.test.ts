@@ -553,6 +553,34 @@ test("hosted control with the account's own computers", async (t) => {
     assert.match(states.get(unowned.id)!.computeWaiting ?? "", /no owning account/);
   });
 
+  // OWNER17:ACCT-A review L1: a Stress window now carries its analysis's owner.
+  await t.test("a Stress window is offered only to its owner's computer, and its result is checked like any run", async () => {
+    await clearQueue();
+    const stressRepo = await import("../src/repositories/stress");
+    const source = await queue(ada);
+    const { rows: [src] } = await query<{ strategy_id: number }>("SELECT strategy_id FROM backtests WHERE id = $1", [source]);
+    await clearQueue();
+    const analysis = await stressRepo.createStressRun({
+      strategyId: src!.strategy_id, configId: null, sourceBacktestId: null, symbol: "SIMUSDT", timeframe: "1h", params: {},
+      initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, benchmarkSymbol: "SIMUSDT", benchmarkInterval: "1h",
+      discovery: {} as never, windows: [], ownerUserId: ada.id,
+    });
+    const { rows: [w] } = await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
+         slippage_ticks, status, stress_run_id, owner_user_id)
+       SELECT strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks,
+              'queued', $2, $3 FROM backtests WHERE id = $1 RETURNING id`, [source, analysis.id, ada.id]);
+    assert.equal(await claim(bobMac), null, "Bob's computer is not offered Ada's window");
+    const job = (await claim(adaMac))!;
+    assert.equal(job.id, w!.id, "Ada's computer takes her own window");
+    // The same attempt and input check as every computer result: a wrong input digest is refused.
+    assert.notEqual((await report(adaMac, job, { kind: "ok", result: simulate(job) }, "0".repeat(64))).statusCode, 200);
+    const done = await report(adaMac, job, { kind: "ok", result: simulate(job) });
+    assert.equal(done.statusCode, 200, done.body);
+    assert.equal((await read(ada, w!.id)).status, "done");
+    assert.equal((await call(bob.cookie, "GET", `/api/backtests/${w!.id}`)).statusCode, 404);
+  });
+
   await t.test("revocation: the key stops working at once and the computer's run goes back to the queue", async () => {
     await clearQueue();
     const id = await queue(ada);

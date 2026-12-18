@@ -126,14 +126,13 @@ test("one search limit set for every account: stated, enforced, and the split un
       assert.match(refused.json().error,
         /2,160 1h bars; a search from this account allows at most 2,000 per setting \(the limit SEARCH_MAX_BARS_PER_SETTING set on this server\)/);
       assert.doesNotMatch(refused.json().error, /administrator|standard/);
-      // A single backtest has the same per-setting bound — no owner exemption (ACCT-A).
+      // Review H1: a single backtest is not a search setting — the same run is admitted (its own candle limit).
       const backtest = await post("/api/backtests", {
         strategyKey: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "1h",
         startTime: new Date(end - 90 * DAY).toISOString(), endTime: new Date(end).toISOString(),
         params: { qty_cash: 500, qty_pct_equity: 0 },
       }, as);
-      assert.equal(backtest.statusCode, 400, backtest.body);
-      assert.match(backtest.json().error, /a backtest from your account allows at most 2,000 \(the limit SEARCH_MAX_BARS_PER_SETTING set on this server\)/);
+      assert.equal(backtest.statusCode, 201, backtest.body);
     }
     assert.equal((await get("/api/optimizer/runs", alice)).runs.length, 0, "nothing was queued");
     assert.equal((await get("/api/optimizer/runs")).runs.length, 0, "nothing was queued");

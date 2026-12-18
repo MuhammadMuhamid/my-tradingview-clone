@@ -72,6 +72,21 @@
  * started a setting (`repositories/backtests.claimNextQueued`), so no account's
  * search waits behind another's whole queue.
  *
+ * ── One backtest (or one Stress window) is not one search setting ──────────
+ *
+ * ACCT-A review H1: a single run is charged its OWN candle limit,
+ * `SEARCH_MAX_CANDLES_PER_BACKTEST` (default 3,000,000 candles over every feed,
+ * warm-up included), the same for every account — not a search setting's
+ * `candlesPerSetting`, whose ceiling is sized for `lanes` settings loading in
+ * parallel and would refuse the owner's long default ma_rr_v9 runs (BT-02 loads
+ * ~985k candles). Memory: one run's feeds are held by the API thread at about
+ * 750 B a candle while read (~2.2 GB at the default) and by the native worker
+ * at 56 B (~170 MB); the per-account waiting cap and the queue lanes bound how
+ * many run at once, exactly as before ACCT-A, when the owner's runs had no
+ * candle bound at all. The machine-measured search ceilings do not apply to it;
+ * a value is accepted up to `ABSOLUTE_MAX_CANDLES_PER_BACKTEST` (a typo guard).
+ * A search's own settings keep `candlesPerSetting`.
+ *
  * ── A device ceiling later (CMP-05/06) ──────────────────────────────────
  *
  * `limitsFor(device)` takes an optional per-device ceiling and returns the
@@ -143,6 +158,11 @@ export const TODAY_ACTIVE_BACKTESTS = 20;
 export const ACTIVE_BACKTESTS_ENV = "SEARCH_MAX_ACTIVE_BACKTESTS";
 /** CMP-04's name for it, read as a deprecated alias. */
 export const DEPRECATED_ACTIVE_BACKTESTS_ENV = "SEARCH_USER_MAX_ACTIVE_BACKTESTS";
+/** Candles one single backtest or Stress window may load (review H1; see the header). */
+export const TODAY_CANDLES_PER_BACKTEST = 3_000_000;
+export const CANDLES_PER_BACKTEST_ENV = "SEARCH_MAX_CANDLES_PER_BACKTEST";
+/** Not a machine ceiling: only a guard against a typo of several zeros. */
+export const ABSOLUTE_MAX_CANDLES_PER_BACKTEST = 100_000_000;
 
 const KEYS = Object.keys(TODAY) as LimitKey[];
 /** The one setting name of a limit. */
@@ -243,6 +263,8 @@ export interface Resolved {
   queuedCombinations: number;
   /** An account's backtests waiting or running (three times that across all of them on a server that runs research). */
   activeBacktests: number;
+  /** Candles one single backtest or Stress window may load, every feed and warm-up (review H1). */
+  candlesPerBacktest: number;
   ceilings: Ceilings;
   /** One sentence per setting that was ignored, lowered or read under a deprecated name, for the start-up log. */
   notes: string[];
@@ -302,7 +324,9 @@ export function resolveSearchLimits(env: NodeJS.ProcessEnv, machine: Machine): R
   }
   const activeBacktests = readSetting(env, ACTIVE_BACKTESTS_ENV, [DEPRECATED_ACTIVE_BACKTESTS_ENV],
     TODAY_ACTIVE_BACKTESTS, ceilings.activeBacktests, notes);
-  return { limits, queuedCombinations, activeBacktests, ceilings, notes };
+  const candlesPerBacktest = readSetting(env, CANDLES_PER_BACKTEST_ENV, [],
+    TODAY_CANDLES_PER_BACKTEST, ABSOLUTE_MAX_CANDLES_PER_BACKTEST, notes);
+  return { limits, queuedCombinations, activeBacktests, candlesPerBacktest, ceilings, notes };
 }
 
 /**
@@ -357,6 +381,8 @@ export function limitsFor(device?: DeviceCeiling, resolved: Resolved = RESOLVED)
 export const MAX_QUEUED_COMBINATIONS = RESOLVED.queuedCombinations;
 /** An account's backtests waiting or running at once. */
 export const ACTIVE_BACKTESTS = RESOLVED.activeBacktests;
+/** Candles one single backtest or Stress window may load (every account). */
+export const CANDLES_PER_BACKTEST = RESOLVED.candlesPerBacktest;
 
 /** What the start-up log states, once. */
 export function searchLimitsSummary(resolved: Resolved = RESOLVED): Resolved & { machine: Machine; cores: number } {
