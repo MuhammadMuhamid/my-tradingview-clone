@@ -26,8 +26,11 @@ export function jobStatusLabel(r: Run): string {
 export function jobEnding(r: Run): { headline: string; action: string } | null {
   if (r.status !== "error") return null;
   if (r.endReason === "interrupted") {
+    // OWNER17:CMP-08: the server's own sentence says exactly why (a restart, a worker gone quiet, a computer lost
+    // three times, an engine change); the generic line is for an older row without one.
+    const exact = r.error && /^Interrupted\b/.test(r.error) ? r.error : null;
     return {
-      headline: "Interrupted: the worker running it stopped reporting, usually because the server or worker restarted. Nothing was saved.",
+      headline: exact ?? "Interrupted: the worker running it stopped reporting, usually because the server or worker restarted. Nothing was saved.",
       action: "Run it again with the same settings.",
     };
   }
@@ -40,10 +43,42 @@ export function jobEnding(r: Run): { headline: string; action: string } | null {
 /** How long a queued run may wait before the page says the worker may not be running. */
 export const WAITING_NOTE_AFTER_MS = 60_000;
 
+/** OWNER17:CMP-08: a computer's reported stage, in words. */
+export const COMPUTE_STAGE_WORDS: Record<string, string> = {
+  preparing: "this server is preparing its price history",
+  sent: "handed to the computer",
+  simulating: "simulating",
+  uploading: "sending its result",
+};
+
+/** OWNER17:CMP-08: a computer holding a run beats every 5 s; after 60 s without one the run goes back to the queue. */
+export const COMPUTER_QUIET_AFTER_MS = 15_000;
+export const COMPUTER_LEASE_MS = 60_000;
+/** An in-process run beats every 5 s; after 10 min of silence it is marked interrupted. */
+export const WORKER_QUIET_AFTER_MS = 30_000;
+
+const secondsOrMinutes = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
+
 /** For a run still waiting to start, a sentence once it has waited a while. */
 export function waitingNote(r: Run, nowMs: number): string | null {
   // OWNER17:CMP-06: where research runs on the account's own computers, the server says what the run waits for.
-  if (r.status === "running" && r.computeDevice) return `Running on your computer "${r.computeDevice}".`;
+  if (r.status === "running" && r.computeDevice) {
+    // OWNER17:CMP-08: its stage and how fresh the last report is; silent for long, say what happens next.
+    const words = r.computeStage ? COMPUTE_STAGE_WORDS[r.computeStage] ?? r.computeStage : null;
+    const quiet = r.heartbeatAt ? nowMs - Date.parse(r.heartbeatAt) : null;
+    const retried = (r.computeAttempts ?? 0) > 1 ? ` · attempt ${r.computeAttempts}` : "";
+    const head = `Running on your computer "${r.computeDevice}"${words ? ` · ${words}` : ""}${retried}`;
+    if (quiet === null) return `${head}.`;
+    if (quiet > COMPUTER_QUIET_AFTER_MS) {
+      return `${head}. No report from it for ${secondsOrMinutes(quiet)}: if it stays silent for `
+        + `${COMPUTER_LEASE_MS / 1000} s in all, the run goes back to the queue for one of your computers.`;
+    }
+    return `${head} · last report ${secondsOrMinutes(Math.max(0, quiet))} ago.`;
+  }
+  if (r.status === "running" && r.heartbeatAt && nowMs - Date.parse(r.heartbeatAt) > WORKER_QUIET_AFTER_MS) {
+    return `No report from the worker running it for ${secondsOrMinutes(nowMs - Date.parse(r.heartbeatAt))}. `
+      + "After 10 min of silence it is marked interrupted.";
+  }
   if (r.status !== "queued") return null;
   if (r.computeWaiting) return r.computeWaiting;
   const waited = nowMs - Date.parse(r.createdAt);

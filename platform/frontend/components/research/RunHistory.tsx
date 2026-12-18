@@ -75,6 +75,15 @@ function progressWords(r: RunHistoryItem): string | null {
   return `${p.finished ?? 0} of ${p.total} ${unit} finished`;
 }
 
+/**
+ * OWNER17:CMP-08: running and not updated for this long — its worker or computer may have stopped.
+ * Backtests, searches and Stress beat every few seconds while they run; a recipe's time is its start
+ * (the Research service reports no beat here), so it is never judged quiet.
+ */
+export const QUIET_AFTER_MS = 2 * 60_000;
+export const isQuiet = (r: RunHistoryItem, nowMs: number): boolean =>
+  r.kind !== "recipe" && r.state === "running" && r.updatedAt !== null && nowMs - Date.parse(r.updatedAt) > QUIET_AFTER_MS;
+
 /** The page that already shows this kind of run, by its id. */
 export function reopenHref(r: RunHistoryItem): string {
   if (r.kind === "backtest") return `/research/${encodeURIComponent(r.id)}`;
@@ -196,11 +205,15 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                     <td className="px-4 py-2">
                       <StatusBadge status={words.badge} label={words.label} />
                       {progress && <div className="mt-1 text-xs text-ink-faint">{progress}</div>}
-                      {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped") && (
+                      {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped" || r.state === "waiting") && (
                         <div className="mt-1 max-w-[260px] truncate text-xs text-ink-muted" title={r.reason}>{r.reason}</div>
                       )}
                     </td>
-                    <td className="px-4 py-2 text-ink-faint" title={r.updatedAt ?? undefined}>{r.updatedAt ? fmtAgo(r.updatedAt) : "—"}</td>
+                    <td className="px-4 py-2 text-ink-faint" title={r.updatedAt ?? undefined}>
+                      {r.updatedAt ? fmtAgo(r.updatedAt) : "—"}
+                      {/* OWNER17:CMP-08: a run that should be moving and has not changed for a while says so. */}
+                      {isQuiet(r, Date.now()) && <div data-run-quiet className="text-xs text-warn">no update for a while</div>}
+                    </td>
                     <td className="px-4 py-2 text-ink-muted">{whereWords(r)}</td>
                     <td className="px-4 py-2 text-right">
                       {r.kind === "search" && onOpenSearch ? (

@@ -1,6 +1,6 @@
 "use client";
 /**
- * The Research page's task tabs: Backtest · Optimize · Stress · Results.
+ * The Research page's task tabs: Backtest · Optimize · Stress · Results · Computers.
  *
  * One name per task, used verbatim on tabs, buttons and links (Fable §7.3),
  * each with its one-sentence purpose. Drawn with the same `tvc-control` +
@@ -9,11 +9,11 @@
  */
 import { useEffect, useState } from "react";
 
-export const RESEARCH_TABS = ["backtest", "optimize", "stress", "results"] as const;
+export const RESEARCH_TABS = ["backtest", "optimize", "stress", "results", "computers"] as const;
 export type ResearchTab = (typeof RESEARCH_TABS)[number];
 
 export const TAB_LABEL: Record<ResearchTab, string> = {
-  backtest: "Backtest", optimize: "Optimize", stress: "Stress", results: "Results",
+  backtest: "Backtest", optimize: "Optimize", stress: "Stress", results: "Results", computers: "Computers",
 };
 
 /** Fable §7.6, plainly. Shown under the tabs for the open one. */
@@ -22,6 +22,8 @@ export const TAB_PURPOSE: Record<ResearchTab, string> = {
   optimize: "Find better settings: tries many settings and ranks them. The top one is partly luck, because many were compared.",
   stress: "Test in the worst market periods: runs the settings on the market's worst stretches, chosen with hindsight. It shows fragility, not expected results.",
   results: "Everything you have run, wherever you started it: backtests, searches, stress analyses and research recipes, with their results.",
+  // OWNER17:CMP-08: the account's own computers that run its research.
+  computers: "The computers that run your research: connect one, see which are online and what they are doing, disconnect.",
 };
 
 export function isResearchTab(v: string | null | undefined): v is ResearchTab {
@@ -54,7 +56,7 @@ export function useResearchTab(
 
 export function ResearchTabs({ value, onChange, tabs = RESEARCH_TABS }: {
   value: ResearchTab; onChange: (t: ResearchTab) => void;
-  /** RESFIN-01 / OWNER17:CMP-07: a standard account has Backtest, Optimize and Results. */
+  /** RESFIN-01 / OWNER17:CMP-07/08: a standard account has Backtest, Optimize, Results and Computers. */
   tabs?: readonly ResearchTab[];
 }) {
   return (

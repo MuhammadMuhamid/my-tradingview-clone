@@ -2467,6 +2467,10 @@ export interface JobFields {
   computeDevice?: string | null;
   /** OWNER17:CMP-06: why it has not started — waiting for one of the account's computers (hosted control only). */
   computeWaiting?: string | null;
+  /** OWNER17:CMP-08: the stage the computer holding it last reported (preparing, sent, simulating, uploading). */
+  computeStage?: string | null;
+  /** OWNER17:CMP-08: how many times one of the account's computers took it; more than 1 = retried. */
+  computeAttempts?: number;
 }
 
 export type OptimizationValue = number | boolean | string;
@@ -2563,6 +2567,8 @@ export interface OptimizationDetail {
     split: Record<"inSample" | "outOfSample" | "holdout", { startMs: number; endMs: number }> | null;
   } | null;
   holdout?: { backtestId: string; netPct: number | null; trades: number | null } | null;
+  /** OWNER17:CMP-08: stage, last update, measured rate, computers (absent from older servers). */
+  activity?: SearchActivity;
 }
 
 export type ResearchRecipeKind = "search" | "walk-forward" | "holdout" | "replay";
@@ -2761,3 +2767,63 @@ export const revisionedApi = {
     req<ServerLayout>(`/api/layouts/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
 };
+
+// ── OWNER17:CMP-08: the account's computers and what a search is doing (appended) ──
+
+/** A computer's own measured sample, as it last reported it (at most every 15 s). */
+export interface ComputerSample {
+  cpuPct: number; load1: number; cores: number; memFreeMb: number; memTotalMb: number; lanes: number; busyLanes: number;
+}
+
+/** One of the account's computers (`GET /api/compute/devices`). */
+export interface Computer {
+  id: string; name: string;
+  /** Its key still works. */
+  authorized: boolean;
+  status: "active" | "expired" | "ended" | "disconnected";
+  createdAt: string; expiresAt: string;
+  lastSeenAt: string | null;
+  /** Reported within the last 45 s. */
+  online: boolean;
+  reportedAt: string | null; sample: ComputerSample | null; runner: string | null;
+  /** The last claim's engine check; null before its first claim. */
+  engineMatch: boolean | null;
+  /** Runs it holds now; results it computed that were stored. */
+  running: number; finished: number; lastFinishedAt: string | null;
+}
+
+export interface ComputerEnrolled {
+  device: { id: string; name: string; createdAt: string; expiresAt: string };
+  /** Shown once. Never stored by the browser. */
+  token: string;
+}
+
+export const computersApi = {
+  list: () => req<{ mode: "local" | "devices"; limit: number; devices: Computer[] }>("/api/compute/devices"),
+  enroll: (name: string, credential?: BotCredential) => req<ComputerEnrolled>("/api/compute/devices",
+    { method: "POST", body: JSON.stringify({ name, ...(credential ? { credential } : {}) }) }),
+  disconnect: (id: string) => req<{ ok: true; released: number }>(`/api/compute/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
+
+export type SearchStage =
+  | "waiting_computer" | "waiting_queue" | "preparing" | "running" | "finalizing"
+  | "completed" | "cancelled" | "interrupted" | "failed";
+
+/** What a settings search is doing, measured from its rows (`activity` on `GET /api/optimizer/runs/:id`). */
+export interface SearchActivity {
+  stage: SearchStage;
+  sentence: string;
+  updatedAt: string;
+  stale: string | null;
+  elapsedMs: number;
+  retried: number;
+  perMinute: number | null;
+  etaMs: number | null;
+  measuredOver: number;
+  mode: "local" | "devices";
+  server: { lanes: number; working: number; sample: ComputerSample; sampledAt: string } | null;
+  computers: {
+    id: string; name: string; authorized: boolean; online: boolean; working: number; finished: number;
+    lastSeenAt: string | null; reportedAt: string | null; sample: ComputerSample | null; engineMatch: boolean | null;
+  }[];
+}
