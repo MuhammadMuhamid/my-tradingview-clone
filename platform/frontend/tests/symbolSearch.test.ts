@@ -599,7 +599,8 @@ test("mouse, focus and Escape behaviour is untouched by the Enter fix", () => {
 
 test("a chosen symbol persists canonical identity with a Binance compatibility fallback", () => {
   const source = readCode(DIALOG);
-  assert.match(source, /onSelect\(row\.canonicalId \?\? storedSymbol\(row\.symbol\)\)/,
+  // POLISH-01: the row rides along as a second argument for pickers that need its venue or pair.
+  assert.match(source, /onSelect\(row\.canonicalId \?\? storedSymbol\(row\.symbol\)(, row)?\)/,
     "canonical results keep identity while legacy Binance rows reduce through the resolver");
 });
 

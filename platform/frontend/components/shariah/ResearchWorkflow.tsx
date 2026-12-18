@@ -15,6 +15,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Button, Card, CardHeader, Checkbox, Empty, Notice, Select, TextInput } from "@/components/ui";
 import { PreviewRow } from "@/components/shariah/PreviewRow";
+import { FindMarketButton } from "@/components/tv/FindMarketButton";
+import type { SymbolSearchResult } from "@/lib/api";
+import { displayTicker, displayVenue } from "@/lib/instrument";
 import { fmtUtcStamp } from "@/lib/format";
 import {
   BINANCE_RESEARCH_VENUE_ID, MAX_ASSETS_PER_FILE, SHARIAH_QUICK_FILTERS, ShariahBatchError, catalogKeyOf, countLabel,
@@ -89,6 +92,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
   const [refreshResult, setRefreshResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [filter, setFilter] = useState<ShariahQuickFilter>("all");
   const [search, setSearch] = useState("");
+  /** What the name search found, said beside the list (POLISH-01); null when nothing was looked up. */
+  const [findNote, setFindNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [venueId, setVenueId] = useState(SUPPORTED_VENUE.id);
   const [fields, setFields] = useState<ReadonlySet<string>>(() => new Set());
@@ -202,6 +207,29 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
   }, [assets, filter, search]);
   useEffect(() => { setRowLimit(ROW_PAGE); }, [venueId, filter, search]);
   const rendered = shown.slice(0, rowLimit);
+  /*
+   * POLISH-01: a market found by name (the chart's search: "Solana" finds SOL)
+   * is matched to THIS market's list by its exact listing — the canonical id,
+   * or Binance's base ticker on its USDT list — and shown. A listing on another
+   * market is said, never substituted: a decision is per exact listing.
+   */
+  const showFound = (symbol: string, row: SymbolSearchResult) => {
+    const id = (row.canonicalId ?? "").toUpperCase();
+    const found = listingMarket
+      ? assets.find((a) => (a.instrumentId ?? "").toUpperCase() === id && id !== "")
+      : (row.venueId ?? "BINANCE").toUpperCase() === "BINANCE" && (row.instrumentType ?? "spot") === "spot"
+        && row.quoteAsset.toUpperCase() === "USDT" ? assets.find((a) => a.baseAsset === row.baseAsset.toUpperCase()) : undefined;
+    if (found) {
+      setFilter("all");
+      setSearch(found.pair ?? found.baseAsset);
+      setFindNote(`Showing ${found.pair ?? found.baseAsset} on ${venue.label}.`);
+      return;
+    }
+    const where = displayVenue(symbol) ?? row.venueId ?? "another market";
+    const home = venues.find((v) => v.supported && v.venueId !== undefined && v.venueId === (row.venueId ?? "").toUpperCase());
+    setFindNote(`${displayTicker(symbol)} on ${where} is not in the ${venue.label} list.`
+      + (home && home.id !== venue.id ? ` Choose ${home.label} above to research that listing.` : ""));
+  };
   const toggle = (base: string, on: boolean) => setSelected((prev) => {
     const next = new Set(prev);
     if (on) next.add(base); else next.delete(base);
@@ -385,7 +413,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               {/* UX-02: capped at the card's width — the longest option ("… — not available") made it 522px on a 390px phone. */}
               <span className="min-w-0 max-w-full" data-help="The market whose listings are researched, grouped by kind of instrument. Choosing one that is not available shows why. Choosing a market is not a methodology choice.">
                 <Select id="shariah-exchange" aria-label="Exchange or market" className="max-w-full" value={venue.id}
-                  onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); setRefreshResult(null); setSearch(""); }}>
+                  onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); setRefreshResult(null); setSearch(""); setFindNote(null); }}>
                   {venueGroups(venues).map(([group, list]) => (
                     <optgroup key={group} label={group}>
                       {list.map((v) => (
@@ -462,8 +490,12 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-56">
                   <TextInput className="w-full" aria-label="Search ticker" placeholder="Search ticker" value={search}
-                    onChange={(e) => setSearch(e.target.value)} />
+                    onChange={(e) => { setSearch(e.target.value); setFindNote(null); }} />
                 </span>
+                <FindMarketButton className="h-7 px-2 text-xs" ariaLabel="Find an asset in this list by name"
+                  help="Search by ticker or name, for example Solana, or browse A to Z. The exact listing on this market is shown below."
+                  onPick={showFound} />
+                {findNote && <span role="status" className="text-xs text-ink-muted" data-shariah-find-note>{findNote}</span>}
                 <span className="text-xs text-ink-faint">
                   {countLabel(shown.length, "asset shown", "assets shown")}
                   {shown.length > rendered.length ? ` · listing the first ${rendered.length}` : ""}

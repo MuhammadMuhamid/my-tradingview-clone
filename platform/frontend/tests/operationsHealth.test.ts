@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import type { OpsStatus } from "../lib/api";
-import { buildOperationsOverview, scannerFailingSeriesFact } from "../lib/operationsHealth";
+import { buildOperationsOverview, featureSupport, scannerFailingSeriesFact } from "../lib/operationsHealth";
 
 const NOW = "2026-09-01T12:07:30.000Z";
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -412,4 +412,69 @@ test("UX-04: Research says what runs here and that Binance does not, when the re
     { providers: { value: providers.slice(0, 1) }, research: { service: { runs: 0 }, prices: refused } }), "research");
   assert.equal(alone.status, "Limited");
   assert.match(alone.summary, /^Binance refuses market-data requests/);
+});
+
+// ── OWNER17 NAV-02: a source answering is not a feature supporting its market ─
+
+test("NAV-02: each feature says what it supports, apart from which of its sources answer", () => {
+  const candles = { candles: { support: "supported" }, catalog: { support: "supported" } };
+  const providers = [
+    provider("binance-spot", "Binance Spot", "unavailable", { capabilities: candles, health: { state: "unavailable",
+      consecutiveFailures: 9, lastSuccessAt: null, lastFailureAt: T, stale: false,
+      unavailable: { kind: "location", reason: "Binance is not available from this location" } } }),
+    provider("coinbase-spot", "Coinbase Exchange Spot", "healthy", { capabilities: candles }),
+    provider("kraken-spot", "Kraken Spot", "healthy", { capabilities: candles }),
+    provider("hyperliquid-derivatives", "Hyperliquid Perpetuals", "healthy", { capabilities: candles }),
+    // Answers (its catalogue) but serves no price history.
+    provider("deribit-metadata", "Deribit Metadata", "healthy", { capabilities: { catalog: { support: "supported" },
+      candles: { support: "unsupported" } } }),
+    provider("alpaca-us-equities", "Alpaca U.S. Equities", "unknown", { access: { mode: "authentication_required" },
+      health: { state: "unknown", consecutiveFailures: 0, lastSuccessAt: null, lastFailureAt: null, stale: false } }),
+  ];
+  const scanner = { value: { ok: true, exchange: "binance", symbols: 36, resolved: 0, unresolved: 36,
+    data: "unavailable", reason: "Binance refuses this server's location, so no pair can be scored.",
+    last_refresh_at: T, last_refresh_error: null } };
+  const rows = featureSupport(providers, scanner);
+  const row = (id: string) => rows.find((r) => r.id === id)!;
+  assert.deepEqual(rows.map((r) => r.id), ["chart-history", "screener", "alerts", "shariah", "research"]);
+
+  const chart = row("chart-history");
+  assert.equal(chart.supports, "Price history from 4 sources: crypto spot (Binance, Coinbase, Kraken) and other crypto "
+    + "markets (Hyperliquid Perpetuals).");
+  assert.match(chart.now, /^Answering now: Coinbase Exchange Spot, Kraken Spot, Hyperliquid Perpetuals\./);
+  assert.match(chart.now, /Not answering here: Binance Spot \(Binance is not available from this location\)\./);
+  assert.match(chart.now, /Needs a connection first: Alpaca U\.S\. Equities\./);
+  assert.match(chart.now, /Answers, but serves no price history: Deribit Metadata\.$/);
+  assert.equal(chart.status, "Partial");
+
+  // Sources answering do not make the Screener work: it scores one exchange.
+  const screener = row("screener");
+  assert.equal(screener.supports, "Binance Spot pairs on one shared list (36 pairs). Other sources answering here are not used by the Screener.");
+  assert.equal(screener.now, "Binance refuses this server's location, so no pair can be scored.");
+  assert.equal(screener.status, "Not here");
+
+  const alerts = row("alerts");
+  assert.match(alerts.supports, /^Crypto spot, U\.S\. stocks and ETFs, and OANDA FX and metals; not perpetuals, futures or indices\./);
+  assert.doesNotMatch(alerts.now, /Hyperliquid/, "a perpetuals source is not an alert market");
+  assert.match(alerts.now, /Answering now: Coinbase Exchange Spot, Kraken Spot\./);
+  assert.match(alerts.now, /Binance Spot alerts cannot be checked from here\.$/);
+
+  const shariah = row("shariah");
+  assert.equal(shariah.supports, "Exact spot listings on Binance (USDT pairs) and on Coinbase, Kraken. "
+    + "Stocks, FX and derivatives cannot be researched yet.");
+  assert.doesNotMatch(shariah.now, /Alpaca|Hyperliquid|Deribit/);
+
+  const research = row("research");
+  assert.equal(research.feature, "Backtest, Optimize, Stress");
+  assert.match(research.now, /Needs a connection first: Alpaca U\.S\. Equities\./);
+  assert.equal(research.status, "Partial");
+});
+
+test("NAV-02: unread or unconfigured evidence is said as such, never as support", () => {
+  const rows = featureSupport(undefined, { error: "Screener service not configured" });
+  assert.equal(rows.find((r) => r.id === "chart-history")!.status, "Loading");
+  const screener = rows.find((r) => r.id === "screener")!;
+  assert.equal(screener.status, "Not configured");
+  assert.equal(screener.now, "The Screener is not configured on this server.");
+  assert.equal(featureSupport([], { loading: true }).find((r) => r.id === "alerts")!.status, "Unknown");
 });

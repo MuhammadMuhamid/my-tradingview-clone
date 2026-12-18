@@ -28,9 +28,9 @@ and lints passed, and at which commit; this guide does not repeat those numbers.
 | Product | What it is | Where it runs |
 |---|---|---|
 | **Trading Scene** (Platform) | Charting workstation and decision authority: chart, Screener, indicators and Pine, drawings, layouts, watchlists, alerts, accounts, Shariah screening, the manual order ticket, the Journal, the Quick Backtester. **Never holds exchange keys.** | `platform/` — Next.js on :3000, Fastify on :4000, PostgreSQL |
-| **Execution Bot** | The only component holding Binance Spot API keys and placing orders. Operated from Trading Scene's `/bot` page over a signed channel; its own dashboard (password + TOTP) stays as the restricted recovery path. | `bot/` — Express + SQLite, :4001 when co-hosted |
-| **Backtester Optimizer** (Research) | Search, Walk-forward, Replay, Holdout, Stress on registered strategy trees, using the Platform's engine. Loopback-only web UI. | `research/` — Python controller on :8765 |
-| **Compute Helper** | A second Mac that takes one kind of Research job over a paired mTLS link. | `research/backtester/compute_helper*.py`, page on :8877 |
+| **Execution Bot** | The only component holding Binance Spot API keys and placing orders. Operated from Trading Scene's *Execution Bot* page (`/bot`) over a signed channel, each account for its own bots and keys. The standalone Classic dashboard was retired on 2026-12-18; the recovery path is the Bot host's audited break-glass command ([OPERATIONS.md](OPERATIONS.md), Bot README). | `bot/` — Express + SQLite, :4001 when co-hosted |
+| **Backtester Optimizer** (Research) | Search, Walk-forward, Replay, Holdout, Stress on registered strategy trees, using the Platform's engine. Since OWNER17 these are started and reported from Trading Scene's *Research* page (recipes); its loopback web UI is an optional technical view (§8). | `research/` — Python controller on :8765 |
+| **Compute Helper** | Each account's own connected computers (*Research → Computers*) run Backtest, Optimize (native and Pine) and Stress work; Trading Scene only controls and reports (OWNER17 CMP-06..10). Research recipes on computers are still being finished. | `research/backtester/compute_helper*.py`, page on :8877 |
 
 Rule: Platform decides; Research uses Platform semantics; Bot executes authorised orders
 ([ARCHITECTURE.md](ARCHITECTURE.md)).
@@ -39,43 +39,46 @@ Rule: Platform decides; Research uses Platform semantics; Bot executes authorise
 
 ## 2. Accounts — who can do what
 
+**Updated 2026-12-18 (OWNER17):** there is **one ordinary personal account type**. Every account has
+the same pages and works on its own data; "Administrator" and "Standard account" survive below only
+in dated evidence. Detail: [ACCOUNTS.md](ACCOUNTS.md).
+
 **Where:** `/login` (sign in / create account), `/onboarding`, `/profile`. **Who:** anyone when
-`ALLOW_SIGNUPS` is on (default); the administrator signs in with `ADMIN_USERNAME` and the
-environment's password hash.
+`ALLOW_SIGNUPS` is on (default); the installation's built-in account signs in with `ADMIN_USERNAME`
+and the environment's password hash.
 
-| | Administrator | Standard account |
-|---|---|---|
-| Chart, Screener (read), alerts, watchlists, layouts, drawings, Pine scripts, push devices, Shariah screen (read-only) | yes | yes — isolated per account |
-| Packages: **retired for now** (2026-12-18, [PACKAGES.md](PACKAGES.md)); nothing new can be recorded | records already kept, read-only; payouts of settled value | own recorded statement (`/portfolio`), read-only |
-| Trading ticket, Automations, Journal, Bot page (`/bot`), Quick Backtester, Optimizer, Stress, Operations, scanner configuration, Shariah management | yes | **no** — backend 403; navigation, chart workstation, the Shariah screen and the pages themselves say so instead of showing controls that would fail |
-| Exchange keys and trading | the owner's one Bot (keys entered on the Bot dashboard) | **none** — a Standard account has no exchange keys and cannot trade. Owner decision; per-user keys or trading are not implemented |
-| Deep market-history requests | unlimited (large backfills stream) | backfill/coverage requests clamped to the newest 200,000 source bars; requests over 20,000 source bars run at most 2 per account and 4 across all ordinary accounts (the response says `clamped`); Market v1 chart/candle reads are clamped the same way **before the venue is asked** (the response says `truncated` with a note naming the limit); reads too wide for the candle cache (over 50,000 source bars) hold one of the same slots, and beyond them the browser waits its turn; a Pine run over more than 200,000 source bars including warm-up is refused with a sentence naming the limit |
+| | Every account |
+|---|---|
+| Chart, Screener (read), alerts, watchlists, layouts, drawings, Pine scripts, push devices | yes — isolated per account |
+| Trading ticket, Automations, Journal, Execution Bot (`/bot`), Backtest, Optimize, Stress, research files, Shariah research and decisions, Operations (own status, own halt, own risk limits) | yes — each account's own, scoped server-side (`userMayReach`, `tenUserIsolationDb`) |
+| Exchange keys and trading | each account enrols its **own** exchange keys on the Bot's credential page (`/enroll`, reached from *Execution Bot → Exchange accounts*); the Bot answers only for that account's accounts, bots and trades |
+| Packages: **retired for now** (2026-12-18, [PACKAGES.md](PACKAGES.md)); nothing new can be recorded | own recorded statement (`/portfolio`), read-only |
+| Deep market-history requests | the same bound for every account: backfill/coverage requests clamped to the newest 200,000 source bars; requests over 20,000 source bars run at most 2 per account and 4 at once on the server (the response says `clamped`); Market v1 chart/candle reads are clamped the same way **before the venue is asked** (the response says `truncated` with a note naming the limit); beyond the slots the browser waits its turn; a Pine run over more than 200,000 source bars including warm-up is refused with a sentence naming the limit |
 
-**Options:** display name, password change, email verification, Google and GitHub links (admin
-links from Profile; a user whose provider email matches an unverified password account joins it and
+**Installation-wide controls stay separate** (not an account tier): the global Platform halt and
+resume, the installation's emergency risk limits and runner on Operations, the Screener's shared
+symbol list and settings, and the shared Shariah list refresh are shown only to the account that
+holds the operator capability. The installation owner account (the built-in account everything
+from before accounts belongs to) also keeps the Research repo's recipe leaderboards and best
+settings, and cannot be deleted.
+
+**Options:** display name, password change, email verification, Google and GitHub links (linked
+from Profile; a user whose provider email matches an unverified password account joins it and
 loses the password and any two-factor setup), two-factor sign-in with recovery codes, recent
 sign-ins, sign out everywhere, delete account. Joining a package cohort needed a verified email and two-factor
-until Packages were retired ([PACKAGES.md](PACKAGES.md)); every Bot command from `/bot` except Halt needs the administrator's two-factor (§4). **Prerequisites for Google:** `GOOGLE_CLIENT_ID`,
+until Packages were retired ([PACKAGES.md](PACKAGES.md)); every Bot command from `/bot` except Halt needs your two-factor (§4). **Prerequisites for Google:** `GOOGLE_CLIENT_ID`,
 `GOOGLE_CLIENT_SECRET`, `PUBLIC_BASE_URL`; the button appears only when all three are set. GitHub
 and email have their own settings, listed in §7 there. **Success/errors:** a wrong
-password says nothing about which half was wrong; duplicate email is 409; a user on an admin URL
-sees "This page is for the administrator" with a link to the chart. While the account is still being
-checked (first load, before `/api/auth/me` answers) **no administrator control is drawn**: the chart
-and Shariah screen render their neutral view and admin-only pages say "Checking your account…"; the
-controls appear once the role is known. A session that **cannot be read** (backend down, a 5xx, the
-network) is a fourth, distinct state since V4: no administrator control is drawn anywhere, the chart
-and Shariah screen stay in their neutral view, the admin-only pages say "Your account could not be
-checked — the server did not answer" with *Retry* and *Open the chart*, and an answered "signed out"
-(expired cookie) sends the browser to sign in and back to the page it was on. Since the V4 polish the
-same sentence is also in the chart's product menu (the avatar at the top left, and the same menu on
-every other page) with *Retry* and *Sign out*, where the account row would be — so an administrator
-whose read failed is told why the page looks like a Standard one and can recover without reloading;
-the Shariah screen shows its own read-only sentence with *Retry* above its tabs. An instance with
-accounts disabled is still the administrator's. The navigation never offers an admin-only page to a
-non-administrator: the rail, the product menu, the section tabs (no "Automations · Journal" strip
-above a refusal) and the Manual's step links all follow the role.
+password says nothing about which half was wrong; duplicate email is 409. While the account is
+still being checked (first load, before `/api/auth/me` answers) an account page says "Checking your
+account…" and no installation-wide control is drawn; a session that **cannot be read** (backend
+down, a 5xx, the network) says "Your account could not be checked — the server did not answer" with
+*Retry*, and an answered "signed out" (expired cookie) sends the browser to sign in and back to the
+page it was on. **Deleting an account** is refused while it has an open position, a working order,
+an open signal or another obligation (each reason is named); nothing is liquidated to allow it.
+Once deleted, its automations and Bot access are retired ([ACCOUNTS.md](ACCOUNTS.md), OWNER17:ACCT-E).
 
-Evidence: **TESTED** (`accounts.test.ts`, `accountsDb.test.ts` on real Postgres: watchlists,
+Evidence (dated; the account names below are the pre-2026-12-18 tiers): **TESTED** (`accounts.test.ts`, `accountsDb.test.ts` on real Postgres: watchlists,
 alerts, layouts, scripts, drawings, panes, devices, reach, password change, sign-out-everywhere,
 deletion), **LOCAL UI VERIFIED** (sign-up → onboarding → chart, alerts, profile, admin URLs and the
 Shariah screen as a Standard account; admin sign-in restores everything; re-verified 2026-11-02 on the
@@ -86,7 +89,7 @@ Market v1 bound in `marketCandleBounds.test.ts` and live against the local backe
 `Closeout-V3/evidence/a-live-standard-user-candles-demo.log`). Google OAuth round trip:
 **SOURCE-IMPLEMENTED** only (token checks unit-tested; no real Google call).
 
-**Ten-user isolation (2026-11-09).** **TESTED** against a real PostgreSQL:
+**Ten-user isolation (2026-11-09; extended for every account's own trading and research by OWNER17 ACCT-A..E).** **TESTED** against a real PostgreSQL:
 
 - `tenUserIsolationDb.test.ts` signs in ten Standard accounts and the
   administrator. It checks each one's own data, reads, changes and deletions
@@ -107,10 +110,11 @@ Reference: [ACCOUNTS.md](ACCOUNTS.md).
 
 ## 3. Shariah screening
 
-**Where:** left rail → *Shariah screening*; tabs *Status* and *Screening & publication* (a Standard
-account sees *Status* and *Universe & decisions*).
-**Who:** administrator manages; a Standard account sees a read-only view (universe, each asset's
-decision, evidence and BUY-permission line).
+**Where:** left rail → *Shariah screening*; tabs *Research*, *Screened assets* and *Status*.
+**Who (updated 2026-12-18):** every account researches, decides, adopts shared decision files and
+sets its own Mode for **its own** decisions (OWNER17 SH-01B1, ACCT-B). Only the shared list of
+available assets is refreshed by the operator account. Some choices listed below are from the
+earlier single-operator screen.
 
 **Exact choices:** selection = tick assets in the universe list (filter: needs review / due /
 all; search by ticker or project name), *Download next N* with pack size 10–100 and *Include
@@ -143,7 +147,7 @@ publication, import and snapshot answered 401 "not authenticated" for a signed-i
 because the Shariah write routes re-verified the cookie as the pre-accounts admin token while
 sign-in issues account tokens; the mode audit recorded "unknown-operator". The audit identity now
 comes from the session the gate resolved (account email, or the configured admin name). Nothing was
-relaxed: a Standard account is still refused every Shariah write (403) and reads stay read-only.
+relaxed. (Since 2026-12-18 each account writes only its own decisions; see *Who* above.)
 
 **Success/errors:** sync notice counts and names what moved; a bad file is refused whole with one
 line per problem ("policyVersion must be TS_SHARIAH_V1", "unrecognised field", "assetId must be
@@ -173,8 +177,9 @@ Postgres; Bot `shariahEnforcement`; 17 first-use DOM tests). Reference:
 
 ## 4. Manual trading — "can I connect an exchange and buy/sell from the website?"
 
-**Yes for the administrator, Binance Spot only, once the Bot is set up. The ticket offers testnet
-accounts only, and no order has yet been placed on testnet or mainnet.**
+**Yes for every account with its own exchange keys on the Bot, Binance Spot only, once the Bot is
+set up. The ticket offers testnet accounts only, and no order has yet been placed on testnet or
+mainnet.**
 
 **Production (2026-11-05):** the Bot runs in simulation, and one simulated BUY exists
 ([OPERATIONS §10](OPERATIONS.md)). On the build deployed then, the Trade panel showed PAPER
@@ -184,8 +189,9 @@ SIMULATION with the testnet account. Current code labels the Bot's dry run **DRY
 **Where:** chart → *Trade* button / order-ticket rail cell / *Positions & Orders* bottom tab.
 Keys are entered on the **Bot's own key page** (Execution Bot → *Exchange accounts* → *Continue on the
 Bot…*: API key, secret, testnet flag), never on Trading Scene. *Use Binance testnet* is ticked by default, and a mainnet account
-needs a typed `MAINNET`. **Who:** administrator only. A Standard account has no exchange keys and
-no trading. That is an owner decision; per-user keys are not implemented.
+needs a typed `MAINNET`. **Who (updated 2026-12-18):** every account, with its **own** keys. Each
+Bot command is signed for the signed-in account and the Bot answers only for that account's exchange
+accounts, bots and trades (OWNER17 ACCT-C).
 
 **Exact choices:** account (from the Bot), side BUY / SELL, order type **MARKET** or **LIMIT**,
 amount (BUY in USDT quote amount with quick-fill percentages; SELL in base quantity, optionally
@@ -248,8 +254,11 @@ state), **TESTNET / LIVE: never**. Reference: [ARCHITECTURE.md](ARCHITECTURE.md)
 [WEBHOOK-CONTRACT.md](WEBHOOK-CONTRACT.md), Bot `README.md`,
 [BOT-DEPLOY.md](../platform/deployment/aws/BOT-DEPLOY.md).
 
-**Bot page (operating the Bot from Trading Scene, 2026-11-09):** *Trading → Bot* (`/bot`,
-administrator only) operates the separately deployed Bot over the signed channel. It still reads
+**Bot page (operating the Bot from Trading Scene, 2026-11-09; per account since 2026-12-18):**
+*Trading → Execution Bot* (`/bot`) operates the separately deployed Bot over the signed channel, for
+the signed-in account's own bots, trades and exchange accounts. *Halt Bot…*, *Resume Bot…* and the
+installation's risk limits below are the operator account's; every account has its own halt, entries
+pause and risk limits (Operations). It still reads
 the overview, bots with their settings, open trades and trade history with order ids. Exchange
 keys stay on the Bot.
 
@@ -269,8 +278,7 @@ keys stay on the Bot.
   - With two-factor off, only *Halt* accepts the password. Every other command says to turn on
     two-factor in Profile.
   - A Google- or GitHub-only account without two-factor cannot confirm any command.
-  - **Prerequisite before relying on these controls: turn on the administrator's two-factor
-    sign-in.**
+  - **Prerequisite before relying on these controls: turn on your two-factor sign-in.**
 - **Status:** every Bot fact is shown under its own name. They are the control channel, the
   signed connection, the webhook path, *Dry run (simulated)* or live, the Bot halt and latch,
   exchange routing per account, risk limits, the Bot's Shariah floor, TP/SL protection, and
@@ -308,15 +316,15 @@ production Bot.
 
 ### Operating the Bot from `/bot` (updated 2026-11-09)
 
-- **Two-factor first.** Turn on the administrator's two-factor sign-in. Scan the QR code with your iPhone camera or the Passwords app (Apple Passwords), or paste the setup key. If your password and codes are both in Apple Passwords, sign-in is easier but the two factors are less separated. Entering one code opens a five-minute window with no more codes for routine commands; *Lock now* closes it. Changing risk limits, key links and secret rotation always ask again.
+- **Two-factor first.** Turn on your account's two-factor sign-in. Scan the QR code with your iPhone camera or the Passwords app (Apple Passwords), or paste the setup key. If your password and codes are both in Apple Passwords, sign-in is easier but the two factors are less separated. Entering one code opens a five-minute window with no more codes for routine commands; *Lock now* closes it. Changing risk limits, key links and secret rotation always ask again.
 - **Pause is not halt.** *Pause new entries* stops only new positions, on both the Platform and the Bot; exits, take-profit and stop-loss keep working. *Halt* stops automation in both directions, including take-profit and stop-loss checks on the Bot.
 - **Closing positions.** *Close* and *Partial* work by trade, including a stopped bot's trade. In the Trade panel, SELL 100% sells the selected position, not your wallet. If a limit entry is still working, the Bot cancels it first and sells what actually filled; a late fill is swept or handed to you with a warning.
-- **Keys and secrets** are entered on the Bot's own page, never on Trading Scene.
+- **Keys and secrets** are entered on the Bot's own credential page (`/enroll`), each account its own, never on Trading Scene.
 - **Classic dashboard retired (2026-12-18):** everything it did is on `/bot` (parity journey `j-execution-bot-parity`); execution push is the Platform's *Execution notifications*, and closed trades are archived rather than deleted. History: [final handoff](MAHAMID_FINAL_HANDOFF_2026-11-09.md).
 
 ## 5. Journal
 
-**Where:** *Journal* (administrator). **Choices:** From / Through (UTC dates, ≤ 366 days),
+**Where:** *Journal* (every account, its own records). **Choices:** From / Through (UTC dates, ≤ 366 days),
 Source (All · separated / Manual / Automated / Paper), Symbol, Summary period (daily / weekly /
 monthly), paging.
 
@@ -365,10 +373,9 @@ toolbar shows six favourites) plus every derived resolution the venue's bars fol
 more); indicators from the shipped Pine library and your own scripts (Pine editor in the bottom
 panel); 25 drawing tools with magnet, lock, hide, templates; history depth 2K / 10K / 50K / All;
 layouts (single/multi-pane, saved layouts); watchlists with live prices; Bar Replay; Compare;
-light/dark theme; keyboard shortcuts sheet. Administrator-only on the chart: Trade, Positions &
-Orders, Strategy Tester, Automate, Strategy / Best config, trading Overlays. The toolbar's ⋯ row is
-named for what it holds: "History, overlays & automation" for the administrator, "History depth" for
-a Standard account. On an install where manual trading is off the *Trade* panel says so at once
+light/dark theme; keyboard shortcuts sheet. Trade, Positions & Orders, Strategy Tester, Automate,
+Strategy / Best config and trading Overlays are on the chart for every account, on its own data
+(since 2026-12-18; they were administrator-only before). On an install where manual trading is off the *Trade* panel says so at once
 (V4; it used to show "Loading manual trading…" indefinitely). The product menu indents the Journal,
 Stress and Optimizer entries under their destinations.
 
@@ -379,8 +386,8 @@ Stress and Optimizer entries under their destinations.
 arming across a watchlist or every tracked coin; delivery by web push after *Enable* on the device.
 **Success/errors:** "N alerts armed on SYMBOL · tf"; *Recently fired* list; alerts never place
 orders. **Unverified:** no live market event has been observed firing the newer families.
-Evidence: **LOCAL UI VERIFIED** (chart first load with live data; level alert created as a
-Standard account), **TESTED** (alert families and frequencies). Reference: [ALERTS.md](ALERTS.md),
+Evidence: **LOCAL UI VERIFIED** (chart first load with live data; level alert created as an
+ordinary account), **TESTED** (alert families and frequencies). Reference: [ALERTS.md](ALERTS.md),
 [TRADING_SCENE_UI_UX_CONTRACT.md](TRADING_SCENE_UI_UX_CONTRACT.md).
 
 **Screener** (`/screener`): needs the separate Python scanner service (`platform/screener/start.sh`,
@@ -393,7 +400,7 @@ network).
 
 ## 7. Quick Backtester (built-in)
 
-**Where:** *Research → Quick backtest* (administrator); also the chart's *Strategy Tester* tab for
+**Where:** *Research → Quick backtest* (every account, its own runs); also the chart's *Strategy Tester* tab for
 Pine strategies. **Choices:** strategy (`ma_rr_v9` MA + R:R v9, `srtrend_v10` SR+Trend Final v10,
 `mtf_lean` MTF Confluence Lean); tracked Binance Spot symbol (listed by ticker, as the chart shows it);
 timeframe 1s–1d; start / end date;
@@ -428,6 +435,13 @@ Evidence: **LOCAL UI VERIFIED** (ZECUSDT 15m, 2026-08-01→11-01). Reference:
 ---
 
 ## 8. Backtester Optimizer (Research)
+
+**Updated 2026-12-18 (OWNER17):** start and follow research from Trading Scene's *Research* page —
+Backtest, Optimize (native and Pine) and Stress run on your own connected computers (*Research →
+Computers*), and recipes (search, walk-forward, holdout, replay; today the installation owner
+account's) are started there and relayed to this controller. The loopback page described below stays as an optional technical view on the Mac that
+runs Research; it is no longer the way in. Recipes per account and on computers are still being
+finished (OWNER17 RES-02).
 
 **Where:** `http://127.0.0.1:8765` after `set -a; source <platform backend env>; set +a;
 PLATFORM_BACKEND=<…>/platform/platform/backend python3 -m backtester` from the `research`
@@ -519,11 +533,11 @@ proven on one Mac over the real mTLS transport with the 16-trade synthetic unit)
 |---|---|
 | Binance testnet / live manual order | never run; both sides tested with fakes. Production Bot has testnet keys and `DRY_RUN=true`, and one simulated order exists, so the next step is testnet orders with `DRY_RUN=false` |
 | Bot backups | run every 6 hours, but no restore has been tested and the Bot's encryption keys have no copy off the server |
-| Bot controls from Trading Scene (2026-11-09) | tested against a fake Bot and fake exchange; not yet run against the production Bot. Turn on the administrator's two-factor first. The Bot needs its two new migrations (`20261109120000_manual_command_body_hash`, `20261109130000_bot_control_command`); the Platform adds none |
+| Bot controls from Trading Scene (2026-11-09) | tested against a fake Bot and fake exchange; not yet run against the production Bot. Turn on two-factor first. The Bot needs its two new migrations (`20261109120000_manual_command_body_hash`, `20261109130000_bot_control_command`); the Platform adds none |
 | Security questions only the operator can answer | the old `tradingbot` server and its keys, rotation of the webhook secret exposed in public Bot history, an off-server copy of `ENCRYPTION_KEY`/`SCRYPT_SALT` with a tested restore, the production migration-count drift and `btree_gist` for `053`: [OPERATIONS §11](OPERATIONS.md) |
 | Owner decisions OD-1 to OD-7 (2026-11-09) | all implemented, none deployed. OD-1 cancel-then-sweep, OD-2 five-minute 2FA grant, OD-3 pause both halves, OD-4 keys only on the Bot origin, OD-5 Journal environment (new events only), OD-6 account deletion, OD-7 SELL 100% = the position. Not run against a real exchange; testnet round trip first |
 | Classic Bot dashboard | retired 2026-12-18 (OWNER17:C2) after a grouped parity journey; execution push and Archive are on `/bot`; old URLs redirect to `/bot`; restoring it is an owner decision (Git history) |
-| Standard accounts and trading | no per-user exchange keys or trading (owner decision; not implemented) |
+| Every account's own trading | implemented 2026-12-18 (OWNER17 ACCT-C/E: own keys on the Bot, signed per account, deletion refused with open trading); like all trading, never run against a real exchange |
 | Exchange-native stops | adapter exists, no call sites, five testnet checks pending (`bot/backend/src/services/exchangeStops.ts`) |
 | Production Shariah mode, `ALLOW_SIGNUPS`, 3Commas deployments | production database, not visible here |
 | Google sign-in round trip | needs a real OAuth client |

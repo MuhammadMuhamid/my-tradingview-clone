@@ -19,6 +19,7 @@ import {
   personalLimitsPatch,
 } from "@/components/bot/PersonalControlsCard";
 import { ACCOUNT_STATUS, account } from "./botFixtures";
+import { FEATURE_SUPPORT_NOTE } from "@/lib/operationsHealth";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
@@ -117,4 +118,40 @@ test("ACCT-E: personal limit validation", () => {
     { patch: { maxConcurrentTrades: null, maxDailyLossQuote: 30 } });
   assert.ok("error" in personalLimitsPatch(own, { maxTotalExposureQuote: "0", maxConcurrentTrades: "2", maxDailyLossQuote: "" }));
   assert.ok("error" in personalLimitsPatch(own, { maxTotalExposureQuote: "", maxConcurrentTrades: "1.5", maxDailyLossQuote: "" }));
+});
+
+test("NAV-02: every account's Operations separates a source answering from a feature supporting its market", async () => {
+  account("user");
+  server.routes.set("GET /api/bot/account/status", () => ACCOUNT_STATUS);
+  const candles = { candles: { support: "supported" }, catalog: { support: "supported" } };
+  const health = (state: string, extra: Record<string, unknown> = {}) => ({ state, consecutiveFailures: 0,
+    lastSuccessAt: Date.now() - 60_000, lastFailureAt: null, stale: false, ...extra });
+  server.routes.set("GET /api/market/v1/providers", () => ({ providers: [
+    { id: "binance-spot", label: "Binance Spot", access: { mode: "public" }, capabilities: candles,
+      health: health("unavailable", { consecutiveFailures: 5, lastSuccessAt: null,
+        unavailable: { kind: "location", reason: "Binance is not available from this location" } }) },
+    { id: "coinbase-spot", label: "Coinbase Exchange Spot", access: { mode: "public" }, capabilities: candles, health: health("healthy") },
+    { id: "kraken-spot", label: "Kraken Spot", access: { mode: "public" }, capabilities: candles, health: health("healthy") },
+  ] }));
+  server.routes.set("GET /api/scanner/health", () => ({ ok: true, exchange: "binance", symbols: 12, resolved: 0,
+    unresolved: 12, data: "unavailable", reason: "Binance refuses this server's location, so no pair can be scored.",
+    last_refresh_at: Date.now(), last_refresh_error: null }));
+  render(<AppRoute path="/operations"><OperationsPage /></AppRoute>);
+  await settle(8);
+
+  const card = document.querySelector("[data-feature-support]")!;
+  assert.ok(card, "the feature-support card is shown to an ordinary account");
+  assert.ok(screen.getByRole("heading", { name: "What works for which market" }));
+  assert.ok((card.textContent ?? "").includes(FEATURE_SUPPORT_NOTE));
+  const row = (id: string) => card.querySelector(`[data-feature='${id}']`)?.textContent ?? "";
+  assert.match(row("chart-history"), /Answering now: Coinbase Exchange Spot, Kraken Spot\./);
+  assert.match(row("chart-history"), /Not answering here: Binance Spot/);
+  // Coinbase and Kraken answering does not make the Screener work.
+  assert.match(row("screener"), /Binance Spot pairs on one shared list/);
+  assert.match(row("screener"), /Other sources answering here are not used by the Screener\./);
+  assert.match(row("screener"), /Not here/);
+  assert.match(row("alerts"), /not perpetuals, futures or indices/);
+  assert.match(row("shariah"), /Exact spot listings on Binance \(USDT pairs\) and on Coinbase, Kraken\./);
+  assert.match(row("research"), /Backtest, Optimize, Stress/);
+  assert.equal(server.callsTo("/api/ops").length, 0, "the installation's operations view was read");
 });

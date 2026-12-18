@@ -154,7 +154,7 @@ const TITLES: Readonly<Record<SymbolSearchMode, string>> = Object.freeze({
 });
 
 export function SymbolSearch({
-  open, current, mode = "symbol", seed, onClose, onSelect, onSymbolAdded,
+  open, current, mode = "symbol", seed, onClose, onSelect, onSymbolAdded, registers = true,
 }: {
   open: boolean;
   current: string;
@@ -171,9 +171,16 @@ export function SymbolSearch({
    */
   seed?: string;
   onClose: () => void;
-  onSelect: (symbol: string) => void;
+  /** The chosen symbol; `row` is the search result it came from, for pickers that need its venue or pair. */
+  onSelect: (symbol: string, row: SymbolSearchResult) => void;
   /** a new pair was registered locally — refresh the caller's symbol list */
   onSymbolAdded?: () => void;
+  /**
+   * OWNER17 POLISH-01: whether choosing an untracked Binance pair registers it
+   * (the chart's behaviour). A picker that only NAMES a market — the Screener,
+   * Alerts and Shariah pickers — passes false and decides for itself.
+   */
+  registers?: boolean;
 }) {
   const [term, setTerm] = useState("");
   const [chip, setChip] = useState<SearchAssetClass>("all");
@@ -471,7 +478,7 @@ export function SymbolSearch({
 
   const choose = useCallback(async (row: SymbolSearchResult) => {
     try {
-      if (!row.canonicalId && !row.tracked) {
+      if (registers && !row.canonicalId && !row.tracked) {
         await api.addSymbol(row.symbol, row.baseAsset, row.quoteAsset);
         onSymbolAdded?.();
       }
@@ -481,12 +488,12 @@ export function SymbolSearch({
       // compare mode the same value means "overlay this", and the caller is
       // the one that knows the pane's comparison is not its symbol.
       rememberRecentSymbol(row);
-      onSelect(row.canonicalId ?? storedSymbol(row.symbol));
+      onSelect(row.canonicalId ?? storedSymbol(row.symbol), row);
       onClose();
     } catch (e) {
       setErr((e as Error).message);
     }
-  }, [onSelect, onClose, onSymbolAdded]);
+  }, [onSelect, onClose, onSymbolAdded, registers]);
 
   /*
    * The search effect must be able to complete a pending Enter, but must not
@@ -1097,3 +1104,4 @@ export function SymbolResultLine({ row, venueLabel, term, highlighted, inList }:
     </span>
   );
 }
+

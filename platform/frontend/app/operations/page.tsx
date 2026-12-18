@@ -12,8 +12,8 @@ import { BOT_HALT_BLOCKS, HALT_SCOPE_TEXT, PLATFORM_HALT_BLOCKS } from "@/compon
 import { api as scannerApi } from "@/lib/scanner/api";
 import { describeAction, said, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import {
-  buildOperationsOverview, formatDuration, type HealthTone, type ProviderEvidence, type ResearchEvidence,
-  type ScannerEvidence,
+  FEATURE_SUPPORT_NOTE, buildOperationsOverview, featureSupport, formatDuration, type HealthTone, type ProviderEvidence,
+  type ResearchEvidence, type ScannerEvidence,
 } from "@/lib/operationsHealth";
 import { Button, Card, CardHeader, Empty, ErrorNotice, Field, Loading, TextInput, PageShell, PageHeader, Notice } from "@/components/ui";
 
@@ -551,6 +551,8 @@ function OperationsView() {
         </div>
       </Card>
 
+      <FeatureSupportCard providers={providers} scanner={scanner} />
+
       {/* ── The control ─────────────────────────────────────────────────── */}
       <Card>
         <CardHeader title={<><Owner of="platform" />Signal emission</>} right={<span className="text-xs text-ink-faint">{mode.note}</span>} />
@@ -826,14 +828,62 @@ function OperationsView() {
  * limits, runner and feed health stay the operator's (mission §8.2, §3).
  */
 const PERSONAL_OPERATIONS_DESCRIPTION =
-  "Your trading status, your own halt and your own risk limits. The installation's global halt, emergency risk limits "
-  + "and runner are set by the operator.";
+  "Your trading status, your own halt and your own risk limits, and what works for which market here. The "
+  + "installation's global halt, emergency risk limits and runner are set by the operator.";
+
+/**
+ * OWNER17 NAV-02: which feature works on which market, beside (not inside)
+ * "sources answering". Every account sees it: it says what this server can do
+ * for that account's charts, Screener, alerts, Shariah research and backtests.
+ */
+function FeatureSupportCard({ providers, scanner }: { providers: ProviderEvidence; scanner: ScannerEvidence }) {
+  const rows = featureSupport(providers.value, scanner);
+  return (
+    <section data-feature-support aria-labelledby="feature-support-title"><Card className="overflow-hidden">
+      <div className="border-b border-border px-4 py-3">
+        <h2 id="feature-support-title" className="text-sm font-semibold text-ink">What works for which market</h2>
+        <p className="mt-0.5 text-xs text-ink-muted">{FEATURE_SUPPORT_NOTE}</p>
+        {providers.error && (
+          <p className="mt-1 text-xs text-ink-faint">The market-data registry could not be read: {shortReason(providers.error)}</p>
+        )}
+      </div>
+      <div className="divide-y divide-border/70">
+        {rows.map((row) => (
+          <div key={row.id} data-feature={row.id}
+            className="grid gap-2 px-4 py-2.5 md:grid-cols-[150px_minmax(0,1fr)_auto] md:items-start">
+            <div className="flex items-center justify-between gap-2 md:block">
+              <h3 className="text-sm font-medium text-ink">{row.feature}</h3>
+              <span className="md:hidden"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm text-ink"><span className="text-ink-muted">Supports: </span>{row.supports}</p>
+              <p className="mt-0.5 text-xs text-ink-faint">{row.now}</p>
+            </div>
+            <span className="hidden md:block"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
+          </div>
+        ))}
+      </div>
+    </Card></section>
+  );
+}
 
 function PersonalOperationsView() {
+  // NAV-02: read once; the registry and the Screener's health are open to every account.
+  const [scanner, setScanner] = useState<ScannerEvidence>({ loading: true });
+  const [providers, setProviders] = useState<ProviderEvidence>({ loading: true });
+  useEffect(() => {
+    let live = true;
+    scannerApi.health().then((value) => { if (live) setScanner({ value }); },
+      (e: Error) => { if (live) setScanner({ error: e.message }); });
+    api.marketProviders().then((value) => { if (live) setProviders({ value: value.providers }); },
+      (e: Error) => { if (live) setProviders({ error: e.message }); });
+    return () => { live = false; };
+  }, []);
   return (
     <PageShell>
       <PageHeader title="Operations" description={PERSONAL_OPERATIONS_DESCRIPTION} />
       <PersonalControlsCard />
+      <FeatureSupportCard providers={providers} scanner={scanner} />
     </PageShell>
   );
 }
