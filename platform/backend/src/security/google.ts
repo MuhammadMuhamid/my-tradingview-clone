@@ -62,6 +62,12 @@ export interface OAuthState {
    * held across a sign-out-everywhere, a password change or a reclaim is dead.
    */
   linkVersion: number | null;
+  /**
+   * OWNER17:INVITE-01: the invitation a NEW visitor is redeeming with this
+   * sign-in (checked before they were sent to Google; redeemed, with the
+   * account it creates, at the callback). Never set together with a link.
+   */
+  inviteId: string | null;
   exp: number;
 }
 
@@ -85,6 +91,7 @@ export function newOAuthState(
     next: safeNext(next),
     linkUserId: link?.userId ?? null,
     linkVersion: link?.version ?? null,
+    inviteId: null,
     exp: now + OAUTH_TTL_MS,
   };
 }
@@ -112,7 +119,9 @@ export function openState(sealed: string | null, secret: string, now = Date.now(
     // A link state must say which session it belongs to (states sealed before
     // that was recorded included): otherwise it is no state at all.
     if (linkUserId !== null && linkVersion === null) return null;
-    return { ...s, next: safeNext(s.next), linkUserId, linkVersion };
+    const inviteId = typeof s.inviteId === "string" ? s.inviteId : null;
+    if (inviteId !== null && linkUserId !== null) return null;
+    return { ...s, next: safeNext(s.next), linkUserId, linkVersion, inviteId };
   } catch {
     return null;
   }

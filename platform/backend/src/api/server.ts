@@ -51,7 +51,7 @@ import { researchFileRoutes } from "./routes/researchFiles";
 /** Reachable without a session: health probes and the sign-in flows themselves. */
 const PUBLIC_PATHS = new Set([
   "/health", "/healthz", "/readyz", "/api/auth/login", "/api/auth/logout", "/api/auth/me",
-  "/api/auth/signup", "/api/auth/google/start", "/api/auth/google/callback",
+  "/api/auth/signup", "/api/auth/google/start", "/api/auth/google/callback", "/api/auth/google/invite",
   "/api/auth/github/start", "/api/auth/github/callback",
   "/api/auth/email/verify", "/api/auth/2fa/login",
   "/api/internal/realization-events/v1",
@@ -60,6 +60,7 @@ const PUBLIC_PATHS = new Set([
 /** Throttled like sign-in: each is a guess at, or a creation of, a credential. */
 const LIMITED_AUTH_PATHS = new Set([
   "/api/auth/login", "/api/auth/signup", "/api/auth/password", "/api/auth/2fa/login", "/api/auth/email/verify",
+  "/api/auth/google/invite",
 ]);
 
 /**

@@ -5,6 +5,11 @@
  * Google first when the instance offers it, then email. `?mode=signup` (and
  * `/signup`) opens on account creation. The admin's original username still
  * works in the email field.
+ *
+ * OWNER17:INVITE-01: on an invite-only installation (`providers.invitations`)
+ * a new visitor enters their invitation code, then continues with Google; the
+ * account is made when Google confirms who they are. Later sign-ins are
+ * Google alone, no code.
  */
 import { Suspense, useState, useRef } from "react";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
@@ -42,6 +47,14 @@ const ERRORS: Record<string, string> = {
   google_reauth_required: "Your account has no password, so first sign in again with the provider already linked to it, then link Google within 10 minutes.",
   github_reauth_required: "Your account has no password, so first sign in again with the provider already linked to it, then link GitHub within 10 minutes.",
   signups_closed: "New accounts are not being accepted right now.",
+  // OWNER17:INVITE-01: what an invitation round trip can come back with.
+  invite_required: "New accounts need an invitation code. Select I have an invitation code, then continue with Google.",
+  invite_redeemed: "That invitation code has already been used. Each code works once.",
+  invite_revoked: "That invitation code was withdrawn and no longer works.",
+  invite_expired: "That invitation code has expired.",
+  invite_unknown: "That invitation code wasn't found. Check it was typed exactly as you were given it.",
+  invite_account_exists: "That Google account, or its email address, already has a Trading Scene account. Sign in to it instead; your invitation code was not used.",
+  invite_closed: "Invitations are not being accepted right now. Your invitation code was not used.",
   signin_required: "Sign in to continue.",
 };
 
@@ -136,11 +149,77 @@ function TwoFactorStep({ next }: { next: string }) {
   );
 }
 
+const INVITE_HELP = "The code you were given to join Trading Scene, like ABCDE-12345-FGHJK-67890. "
+  + "Capitals and dashes don't matter. Each code works once.";
+
+/**
+ * OWNER17:INVITE-01: a new visitor's invitation code. The server checks it,
+ * then this page goes to Google; the account is created when Google confirms
+ * who they are, and the code is used up only then.
+ */
+function InviteStep({ next, initialError, onBack }: {
+  next: string; initialError: FailureCopy | null; onBack: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<FailureCopy | null>(initialError);
+
+  const submit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (busy || !code.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/auth/google/invite", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // The response sets the cookie that carries the Google round trip.
+        credentials: "same-origin",
+        body: JSON.stringify({ code, next }),
+      });
+      if (!res.ok) throw await failedResponse(res);
+      const body = (await res.json()) as { location?: string };
+      if (!body.location) throw new Error("no Google address in the answer");
+      stashBeforeSignIn();
+      window.location.href = body.location;
+    } catch (error) {
+      setErr(accountFailure(error, "invite"));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthShell>
+      <h1 className="text-center text-[22px] font-semibold text-ink">Join with an invitation</h1>
+      <p className="mt-1.5 text-center text-[13px] text-ink-muted">
+        Enter your invitation code, then confirm who you are with Google. After that you sign in with Google alone.
+      </p>
+      <form onSubmit={submit} className="mt-6" noValidate>
+        <label className="block text-[13px] text-ink-muted" htmlFor="invitation-code">Invitation code</label>
+        <input id="invitation-code" autoFocus autoComplete="off" spellCheck={false} autoCapitalize="characters"
+          value={code} onChange={(e) => setCode(e.target.value)} maxLength={64} data-help={INVITE_HELP}
+          className={`mt-1.5 ${AUTH_FIELD}`} />
+        {err && <FormError error={err} />}
+        <button type="submit" disabled={busy || !code.trim()} className={`mt-5 ${PRIMARY_BUTTON}`}>
+          {busy ? "Checking…" : "Continue with Google"}
+        </button>
+      </form>
+      <p className="mt-6 text-center text-[13px] text-ink-muted">
+        Already have an account?{" "}
+        <button type="button" onClick={onBack} className="font-medium text-accent hover:underline">Sign in</button>
+      </p>
+    </AuthShell>
+  );
+}
+
 function LoginForm() {
   const params = useSearchParams();
   const next = safeNextPath(params.get("next"));
   const session = useSession();
   const [twoFactor, setTwoFactor] = useState(params.get("step") === "2fa");
+  // A refused invitation comes back here with its reason: show it on the code step (not "invite_required").
+  const errorCode = params.get("error") ?? "";
+  const [inviting, setInviting] = useState(errorCode.startsWith("invite_") && errorCode !== "invite_required");
   const [mode, setMode] = useState<"signin" | "signup">(
     params.get("mode") === "signup" ? "signup" : "signin");
   const [name, setName] = useState("");
@@ -155,6 +234,7 @@ function LoginForm() {
   const google = session?.providers.google ?? false;
   const github = session?.providers.github ?? false;
   const signupsOpen = session?.providers.signups ?? true;
+  const invitations = session?.providers.invitations ?? false;
   const signup = mode === "signup";
 
   const submit = async (e: React.FormEvent): Promise<void> => {
@@ -199,6 +279,9 @@ function LoginForm() {
   };
 
   if (twoFactor) return <TwoFactorStep next={next} />;
+  if (inviting) {
+    return <InviteStep next={next} initialError={err} onBack={() => { setInviting(false); setErr(null); }} />;
+  }
 
   return (
     <AuthShell>
@@ -266,6 +349,17 @@ function LoginForm() {
           {busy ? (signup ? "Creating account…" : "Signing in…") : (signup ? "Create account" : "Sign in")}
         </button>
       </form>
+
+      {invitations && !signupsOpen && !signup && (
+        <p className="mt-6 text-center text-[13px] text-ink-muted">
+          New here?{" "}
+          {/* accent-is-meaning: a link to the invitation step, not a selection. */}
+          <button type="button" onClick={() => { setInviting(true); setErr(null); }}
+            className="font-medium text-accent hover:underline">
+            I have an invitation code
+          </button>
+        </p>
+      )}
 
       {(signupsOpen || signup) && (
         <p className="mt-6 text-center text-[13px] text-ink-muted">

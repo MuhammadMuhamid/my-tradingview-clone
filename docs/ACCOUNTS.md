@@ -218,7 +218,7 @@ Configured by three environment variables on the app server
 | `GOOGLE_CLIENT_ID` | the OAuth client id |
 | `GOOGLE_CLIENT_SECRET` | the OAuth client secret (never commit it) |
 | `PUBLIC_BASE_URL` | `https://mytradingview.alphawebstudioz.com` |
-| `ALLOW_SIGNUPS` | `true` (default) / `false` to close sign-ups |
+| `ALLOW_SIGNUPS` | `true` (default) / `false` to close sign-ups / `invite` for invite-only Google onboarding (§4.1) |
 
 Authorized redirect URI in Google Cloud: `<PUBLIC_BASE_URL>/api/auth/google/callback`.
 The button appears only when all three are set.
@@ -230,6 +230,58 @@ verified at password sign-up, so this defeats account pre-hijacking; see
 "Joining by email" in §7). An account whose email is verified is joined and keeps
 everything. Google is never joined to the admin by email — the admin links it
 from Profile while signed in.
+
+### 4.1 Invite-only onboarding (OWNER17:INVITE-01, mission §8.2; pre-release)
+
+With `ALLOW_SIGNUPS=invite`, open sign-up (password, Google and GitHub) is
+closed. A new person joins only with an invitation code and Google:
+
+1. On `/login` they select **I have an invitation code**, type it and select
+   **Continue with Google**. `POST /api/auth/google/invite` checks the code
+   (rate limited: 10 tries per address and 5 per code in 15 minutes, plus the
+   sign-in limit) and answers with the Google address; the invitation's id is
+   sealed in the OAuth state. Nothing is used yet.
+2. At `/api/auth/google/callback` the invitation is redeemed and the account
+   created in ONE transaction, the invitation row locked
+   (`repositories/invitations.ts` `redeemForGoogle`): two people racing with
+   one code get exactly one account between them.
+3. From then on they sign in with Google alone; no code.
+
+Refused, in plain words, with the code left unused: an unknown, used, revoked
+or expired code; a Google identity that already has an account, or whose
+email already has one (a code never attaches to or claims an existing
+account); a Google or GitHub sign-in of an unknown identity without a code
+(`invite_required`); any redemption while invitations are off or sign-in is
+off (`AUTH_ENABLED=false`), even with a state sealed before. Nonce, PKCE,
+single-use state, two-factor, step-up and recovery are unchanged. Existing
+accounts are unaffected, including the existing "Joining by email" rules for
+an ordinary Google sign-in (§4 above).
+
+Codes are made only by the audited maintenance command (no page):
+
+    cd platform/backend
+    npm run invitations -- generate 200 --label friends-dec --expires-days 30 > codes.txt
+    npm run invitations -- list [--all] [--label NAME]
+    npm run invitations -- status <code|id>
+    npm run invitations -- revoke <code|id>      # or: revoke --label NAME
+    # deployed: docker exec -i <backend> node dist/scripts/invitations.js <command>
+
+A code is 20 characters of Crockford base32 (100 random bits), shown as
+`XXXXX-XXXXX-XXXXX-XXXXX`; capitals, spaces and dashes don't matter. Only its
+SHA-256 is stored (migration `090_invitations.sql`); it is printed once, by
+`generate`, to stdout (messages go to stderr), and never again. Each generate,
+revoke and redemption appends an `admin_audit` row (`auth.invitation.*`, ids
+only). A used code stays used when its account is deleted (only `redeemed_by`
+is cleared), so a deleted account's Google identity needs a new invitation.
+
+**Release-time steps — NOT done (each needs the owner's authorization):**
+the real Google OAuth client and redirect URI for production (§4 table), setting
+`ALLOW_SIGNUPS=invite` on the deployed backend, applying migration 090 to the
+production database, and generating and handing out the real codes. No real
+codes exist; tests use mock local Google identities only
+(`platform/backend/tests/invitationsDb.test.ts`,
+`platform/frontend/tests/dom/invitationSignIn.test.tsx`). Retiring the legacy
+admin cookie/login stays separate (X-06).
 
 ## 5. Pages
 

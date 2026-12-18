@@ -152,16 +152,17 @@ export async function createUser(input: {
   avatarUrl?: string | null;
   /** A provider that verified this address vouches for it. */
   emailVerified?: boolean;
-}): Promise<UserRow> {
-  try {
-    const { rows } = await query<DbUser>(
-      `INSERT INTO users (email, display_name, password_hash, google_sub, github_id, avatar_url,
+}, client?: PoolClient): Promise<UserRow> {
+  // OWNER17:INVITE-01: inside the caller's transaction when given (an
+  // invitation is redeemed together with the account it creates).
+  const sql = `INSERT INTO users (email, display_name, password_hash, google_sub, github_id, avatar_url,
                           email_verified_at, role, last_login_at)
        VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7::boolean THEN now() END, 'user', now())
-       RETURNING *`,
-      [normaliseEmail(input.email), input.displayName.slice(0, 80), input.passwordHash ?? null,
-        input.googleSub ?? null, input.githubId ?? null, input.avatarUrl ?? null, input.emailVerified === true],
-    );
+       RETURNING *`;
+  const params = [normaliseEmail(input.email), input.displayName.slice(0, 80), input.passwordHash ?? null,
+    input.googleSub ?? null, input.githubId ?? null, input.avatarUrl ?? null, input.emailVerified === true];
+  try {
+    const { rows } = client ? await client.query<DbUser>(sql, params) : await query<DbUser>(sql, params);
     return toRow(rows[0]!);
   } catch (err) {
     if ((err as { code?: string }).code === "23505") throw new EmailTakenError();

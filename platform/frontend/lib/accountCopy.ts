@@ -25,7 +25,9 @@ import { causeText, ourSentence, type FailureCopy } from "./errorCopy";
 
 /** Which request failed: the same status means different things on each. */
 export type AccountRequest =
-  | "signin" | "signup" | "code" | "recovery" | "onboarding" | "verify" | "account";
+  | "signin" | "signup" | "code" | "recovery" | "onboarding" | "verify" | "account"
+  /** OWNER17:INVITE-01: an invitation code typed on the sign-in page; the server's sentences are the answer. */
+  | "invite";
 
 export const UNREACHABLE = "Trading Scene could not be reached. Check your internet connection, then try again.";
 export const SERVER_FAILED = "Something went wrong on our side. Try again in a moment.";

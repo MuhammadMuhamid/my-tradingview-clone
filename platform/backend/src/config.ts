@@ -97,6 +97,13 @@ export interface AppConfig {
   emailRegion: string;
   /** New accounts may be created. Off: only existing accounts sign in. */
   allowSignups: boolean;
+  /**
+   * OWNER17:INVITE-01 (mission §8.2): `ALLOW_SIGNUPS=invite`. Open sign-up is
+   * closed (`allowSignups` is false) and a new account is made only by
+   * redeeming an invitation code with a verified Google sign-in
+   * (`repositories/invitations.ts`, `npm run invitations`).
+   */
+  inviteOnly: boolean;
 }
 
 /**
@@ -299,7 +306,8 @@ export const config: AppConfig = {
   githubClientSecret: (process.env.GITHUB_CLIENT_SECRET ?? "").trim(),
   emailFrom: (process.env.EMAIL_FROM ?? "").trim(),
   emailRegion: (process.env.EMAIL_REGION ?? "ap-south-1").trim(),
-  allowSignups: process.env.ALLOW_SIGNUPS !== "false",
+  allowSignups: process.env.ALLOW_SIGNUPS !== "false" && process.env.ALLOW_SIGNUPS !== "invite",
+  inviteOnly: process.env.ALLOW_SIGNUPS === "invite",
 };
 
 // ── Fail closed ───────────────────────────────────────────────────────────────
