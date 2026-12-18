@@ -1115,7 +1115,12 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     if (!r.dates.start && !r.dates.end) return "set by the recipe; the Research service does not report them";
     const s = r.dates.start ? fmtDate(r.dates.start) : "a start date set by the recipe and not reported";
     const e = r.dates.end === "now" ? "today" : r.dates.end ? fmtDate(r.dates.end) : "an end date set by the recipe and not reported";
-    return `${s} → ${e}${r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is kept for the check (out-of-sample)` : ""}`;
+    const split = r.dates.split ? `; the part after ${fmtDate(r.dates.split)} is kept for the check (out-of-sample)` : "";
+    // A replay's date is the reverse of a search split: from it on is where the saved settings were chosen.
+    const chosenFrom = r.dates.selectedFrom
+      ? `; only the part before ${fmtDate(r.dates.selectedFrom)} is out-of-sample, from ${fmtDate(r.dates.selectedFrom)} on is the period these settings were chosen on (in-sample)`
+      : "";
+    return `${s} → ${e}${split}${chosenFrom}`;
   };
   const noneSaved = saved !== null && saved.symbols.length > 0 && saved.symbols.every((h) => h.bars === 0);
   const names = chosen.map((s) => (s === otherMarket ? marketLabel(s) : displayTicker(s))).join(", ") || "no symbol";

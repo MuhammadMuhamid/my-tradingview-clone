@@ -395,9 +395,15 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     const body = res.json();
     const ma = (body.strategies as { key: string; recipes: Record<string, unknown>[] }[]).find((s) => s.key === "ma_rr_v9")!;
     const full = ma.recipes.find((r) => r.treeId === "full3y1h")! as Record<string, any>;
-    // F2: the replay's own dates, not "? → today".
-    assert.deepEqual(full.dates, { start: "2023-08-01T00:00:00Z", split: "2025-07-20T00:00:00Z", end: "2026-08-13T23:59:59Z" });
+    // F2: the replay's own dates, not "? → today". Its splitDate is where the settings were CHOSEN (in-sample after it),
+    // so it is never the search `split` the page calls the out-of-sample check (review CMP-01b HIGH).
+    assert.deepEqual(full.dates, { start: "2023-08-01T00:00:00Z", split: null, end: "2026-08-13T23:59:59Z", selectedFrom: "2025-07-20T00:00:00Z" });
+    const search15 = ma.recipes.find((r) => r.treeId === "optimizer1y15m")! as Record<string, any>;
+    assert.equal(search15.dates.split, "2026-03-11T00:00:00Z", "a search's split is unchanged");
+    assert.equal("selectedFrom" in search15.dates, false);
     assert.match(full.history.source, /saved on this server: saved history, not live, and nothing is downloaded/);
+    // Review CMP-01b MEDIUM: only the recipe's own timeframe is checked, and it says so.
+    assert.match(full.history.source, /Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and the run stops with an error naming any that is not saved\.$/);
     assert.deepEqual(full.history.window, { start: "2023-08-01T00:00:00Z", end: "2026-08-13T23:59:59Z" });
     assert.deepEqual(full.history.symbols, [
       { symbol: "SOLUSDT", bars: 48, first: "2024-01-01T00:00:00.000Z", last: "2024-01-02T23:00:00.000Z" },

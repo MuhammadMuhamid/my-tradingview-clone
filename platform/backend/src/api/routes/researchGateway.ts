@@ -24,9 +24,12 @@
  * A holdout or replay reads only Binance Spot prices already saved in this
  * server's candle store (research `contract.py`: "start never invokes a
  * backfill or exchange fetch"; the trees read `repositories/candles`). Each
- * such recipe therefore carries, per symbol, what is saved for its dates, and
- * a symbol with nothing saved is refused in words before anything starts
- * (CMP-01b) — never left to fail inside the run, never read from elsewhere.
+ * such recipe therefore carries, per symbol, what is saved at its own
+ * timeframe for its dates, and a symbol with nothing saved there is refused in
+ * words before anything starts (CMP-01b), never read from elsewhere. Only that
+ * timeframe is checked: other timeframes its saved settings read (e.g. 1m or
+ * 60m feeds) are read when it runs, and the run stops with an error naming any
+ * that is not saved. The page says exactly that.
  *
  * Other computers (the Compute Helper) are reported, never offered: the only
  * helper work unit is the Binance-only full3y1h replay, so every run started
@@ -174,8 +177,14 @@ export interface Recipe {
   status: string;
   note: string | null;
   symbols: string[];
-  /** Recipe dates; `end` may be "now", meaning the day it runs. */
-  dates: { start: string | null; split: string | null; end: string | null };
+  /**
+   * Recipe dates; `end` may be "now", meaning the day it runs. `split` (search)
+   * starts the out-of-sample check. `selectedFrom` (holdout/replay) is the
+   * reverse: from that date on is the period the saved settings were chosen on
+   * (in-sample), so only the part before it is out-of-sample (research
+   * full3y1h / lean3y15m `config.json` `_important`).
+   */
+  dates: { start: string | null; split: string | null; end: string | null; selectedFrom?: string | null };
   costs: { initialCapital: number | null; commissionPct: number | null; slippageTicks: number | null };
   effort: Record<Effort, number>;
   budgetUnit: string;
@@ -226,7 +235,9 @@ const RETESTS: ReadonlySet<string> = new Set(["holdout", "replay"]);
 function datesOf(t: CatalogTree): Recipe["dates"] {
   const w = t.configuredDateWindow ?? {};
   const r: { start?: string; split?: string; end?: string } = w.range ?? w.feedRange ?? {};
-  return { start: r.start ?? w.holdoutStart ?? null, split: r.split ?? w.splitDate ?? null, end: r.end ?? w.holdoutEnd ?? null };
+  const dates = { start: r.start ?? w.holdoutStart ?? null, split: r.split ?? null, end: r.end ?? w.holdoutEnd ?? null };
+  // A replay's splitDate is NOT a search split: after it is in-sample (review CMP-01b HIGH).
+  return RETESTS.has(t.kind) ? { ...dates, selectedFrom: w.splitDate ?? null } : dates;
 }
 
 /**
@@ -241,13 +252,20 @@ export function missingHistoryMessage(kind: string, timeframe: string, missing: 
       : ".");
 }
 
+type CoverageRows = { at: number; rows: Promise<SavedHistory["symbols"]> };
+/** Recipes reads only: one minute, so opening the page does not re-count every symbol each time. A run always re-counts. */
+const coverageCache = new Map<string, CoverageRows>();
+const COVERAGE_TTL_MS = 60_000;
+
 /**
- * What the saved candle store holds for `symbols` in the recipe's dates
- * (`repositories/candles.coverage`, one aggregate per symbol). The Research
- * service reads the same store: it runs with the Platform backend's
- * environment (research `data_readiness.py`).
+ * What the saved candle store holds for `symbols` at the recipe's timeframe
+ * in its dates (`repositories/candles.coverage`, one aggregate per symbol).
+ * The Research service reads the same store: it runs with the Platform
+ * backend's environment (research `data_readiness.py`).
  */
-async function savedHistory(t: CatalogTree, symbols: readonly string[], binance: () => Promise<MarketDataReach | null>): Promise<SavedHistory> {
+async function savedHistory(
+  t: CatalogTree, symbols: readonly string[], binance: () => Promise<MarketDataReach | null>, cached = false,
+): Promise<SavedHistory> {
   const dates = datesOf(t);
   const at = (v: string | null, fallback: number) => {
     const ms = v && v !== "now" ? Date.parse(v) : NaN;
@@ -256,17 +274,29 @@ async function savedHistory(t: CatalogTree, symbols: readonly string[], binance:
   const from = at(dates.start, 0);
   const to = at(dates.end, Date.now());
   const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
-  const rows = await Promise.all(symbols.map(async (symbol) => {
-    const c = await candleRepo.coverage(symbol, t.timeframe as Interval, from, to);
-    return { symbol, bars: Number(c.rows) || 0, first: iso(c.firstOpenTime), last: iso(c.lastOpenTime) };
-  }));
+  const key = JSON.stringify([t.timeframe, from, dates.end ?? null, symbols]);
+  const hit = cached ? coverageCache.get(key) : undefined;
+  const now = Date.now();
+  const entry: CoverageRows = hit && now - hit.at < COVERAGE_TTL_MS ? hit : {
+    at: now,
+    rows: Promise.all(symbols.map(async (symbol) => {
+      const c = await candleRepo.coverage(symbol, t.timeframe as Interval, from, to);
+      return { symbol, bars: Number(c.rows) || 0, first: iso(c.firstOpenTime), last: iso(c.lastOpenTime) };
+    })),
+  };
+  if (cached && entry !== hit) {
+    coverageCache.set(key, entry);
+    entry.rows.catch(() => coverageCache.delete(key));
+  }
+  const rows = await entry.rows;
   const missing = rows.filter((r) => r.bars === 0).map((r) => r.symbol);
   return {
     source: `A ${t.kind} re-tests on Binance Spot ${t.timeframe} prices already saved on this server: saved history, not live, `
-      + "and nothing is downloaded when it runs.",
+      + `and nothing is downloaded when it runs. Only ${t.timeframe} prices are checked here; other timeframes its saved settings `
+      + "use are read when it runs, and the run stops with an error naming any that is not saved.",
     interval: t.timeframe,
     window: { start: dates.start, end: dates.end },
-    checkedAt: new Date().toISOString(),
+    checkedAt: new Date(entry.at).toISOString(),
     symbols: rows,
     missing: missing.length > 0 ? missingHistoryMessage(t.kind, t.timeframe, missing, await binance()) : null,
   };
@@ -396,7 +426,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
         const recipe = toRecipe(t);
         if (!RETESTS.has(t.kind)) return recipe;
         // A store that cannot be read is said as such (null), never as "nothing saved".
-        const history = await savedHistory(t, recipe.symbols, binanceState).catch(() => null);
+        const history = await savedHistory(t, recipe.symbols, binanceState, true).catch(() => null);
         return { ...recipe, history };
       }));
     // Other computers are reported when the controller can say; a failure here never hides the recipes.

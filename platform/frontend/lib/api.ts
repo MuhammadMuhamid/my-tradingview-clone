@@ -2553,7 +2553,12 @@ export interface OptimizationDetail {
 export type ResearchRecipeKind = "search" | "walk-forward" | "holdout" | "replay";
 export interface ResearchRecipe {
   treeId: string; strategy: string; timeframe: string; label: string; status: string; note: string | null;
-  symbols: string[]; dates: { start: string | null; split: string | null; end: string | null };
+  symbols: string[];
+  /**
+   * `split` (search): from it on is the out-of-sample check. `selectedFrom` (CMP-01b, holdout/replay): the
+   * reverse — from it on is where the saved settings were chosen (in-sample); only before it is out-of-sample.
+   */
+  dates: { start: string | null; split: string | null; end: string | null; selectedFrom?: string | null };
   costs: { initialCapital: number | null; commissionPct: number | null; slippageTicks: number | null };
   effort: { quick: number; standard: number; thorough: number }; budgetUnit: string; earlierSettings: number | null;
   /** CMP-01 (absent from older servers, which listed searches only). */

@@ -779,10 +779,12 @@ test("CMP-01: a replay re-tests saved settings on Binance pairs only; the market
 const MISSING = "This server has no saved Binance 1h prices for ETHUSDT in this recipe's dates, and a replay reads saved prices only, "
   + "it never downloads them; Binance does not serve this computer's location, so those prices cannot be loaded here.";
 function withHistory(symbols: { symbol: string; bars: number; first: string | null; last: string | null }[], missing: string | null,
-  dates: { start: string | null; split: string | null; end: string | null } = { start: "2023-08-01T00:00:00Z", split: null, end: "2026-08-13T23:59:59Z" }) {
+  dates: { start: string | null; split: string | null; end: string | null; selectedFrom?: string | null }
+    = { start: "2023-08-01T00:00:00Z", split: null, end: "2026-08-13T23:59:59Z", selectedFrom: "2025-07-20T00:00:00Z" }) {
   const [search, wf, replay] = CMP_RECIPES.strategies[0]!.recipes;
   return { ...CMP_RECIPES, strategies: [{ ...CMP_RECIPES.strategies[0]!, recipes: [search, wf, { ...replay, dates, history: {
-    source: "A replay re-tests on Binance Spot 1h prices already saved on this server: saved history, not live, and nothing is downloaded when it runs.",
+    source: "A replay re-tests on Binance Spot 1h prices already saved on this server: saved history, not live, and nothing is downloaded when it runs. "
+      + "Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and the run stops with an error naming any that is not saved.",
     interval: "1h", window: { start: dates.start, end: dates.end }, checkedAt: "2026-12-17T12:00:00Z", symbols, missing,
   } }] }] };
 }
@@ -805,13 +807,17 @@ test("CMP-01b: a replay names the saved prices it reads and refuses, in the serv
   const history = assertPresent(document.querySelector("[data-recipe-history]"), "provenance next to Run");
   const [from, to] = [fmtDate("2023-08-01T00:00:00Z"), fmtDate("2026-08-13T23:00:00Z")];
   assert.ok((history.textContent ?? "").includes(
-    `saved on this server: saved history, not live, and nothing is downloaded when it runs. SOLUSDT: saved ${from} → ${to} (26,000 1h bars).`));
+    `Only 1h prices are checked here; other timeframes its saved settings use are read when it runs, and the run stops with an error naming any that is not saved. SOLUSDT: saved ${from} → ${to} (26,000 1h bars).`));
   assert.equal(document.querySelector("[data-recipe-history-missing]")?.textContent, MISSING);
   const eth = screen.getByRole("checkbox", { name: /ETHUSDT/ }) as HTMLInputElement;
   assert.equal(eth.disabled, true, "a symbol with nothing saved cannot be chosen");
   assert.match(eth.closest("label")?.textContent ?? "", /ETHUSDT \(no saved prices here\)/);
-  assert.ok((document.querySelector("[data-recipe-review]")?.textContent ?? "").includes(`over this recipe’s fixed dates (${from} → ${fmtDate("2026-08-13T23:59:59Z")})`),
-    "the replay's own dates (F2)");
+  const review = document.querySelector("[data-recipe-review]")?.textContent ?? "";
+  const chosenOn = fmtDate("2025-07-20T00:00:00Z");
+  assert.ok(review.includes(`over this recipe’s fixed dates (${from} → ${fmtDate("2026-08-13T23:59:59Z")}; only the part before ${chosenOn} is out-of-sample, `
+    + `from ${chosenOn} on is the period these settings were chosen on (in-sample))`), review);
+  // Review CMP-01b HIGH: the stretch the settings were chosen on is never called the out-of-sample check.
+  assert.doesNotMatch(review, /kept for the check/);
   fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
   await settle(6);
   assert.deepEqual(sent, { treeId: "full3y1h", symbols: ["SOLUSDT"] });
