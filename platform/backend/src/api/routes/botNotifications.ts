@@ -1,17 +1,17 @@
 /**
- * Bot execution notifications (P-81): the signed-in ADMIN's opt-in and the
- * status the /bot card shows. Admin-only twice: `/api/bot` is not in
- * `userMayReach`, and each handler checks the role itself, so a Standard user
- * can neither read Bot executions nor subscribe to them.
+ * Bot execution notifications (P-81): the signed-in account's opt-in and the
+ * status the /bot card shows. OWNER17 ACCT-C: every account has the same
+ * card; it lists and is notified of only its OWN executions (the event's
+ * `platformUserId`), so the former in-route administrator check is gone.
  *
  * Opting in only records a preference. The browser's own permission prompt
  * and device subscription stay on the existing `/api/push/*` routes, so there
  * is one push subscription system, not two.
  */
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { config } from "../../config";
 import * as pushRepo from "../../repositories/pushSubscriptions";
-import { isAdmin, userIdOf } from "../../security/requestUser";
+import { userIdOf } from "../../security/requestUser";
 import { isManualControlChannelConfigured } from "../../manualTrading/client";
 import {
   botSupportsFeed, defaultDeps, readPreference, recentExecutions, writePreference,
@@ -29,24 +29,18 @@ export async function botNotificationRoutes(
     return supported === null ? "unreachable" : supported ? "yes" : "no";
   });
 
-  const refuse = (req: FastifyRequest) => (isAdmin(req) ? null : { error: "admin only" });
-
-  app.get("/api/bot/notifications", async (req, reply) => {
-    const refused = refuse(req);
-    if (refused) return reply.code(403).send(refused);
+  app.get("/api/bot/notifications", async (req) => {
     const userId = userIdOf(req);
     return {
       featureEnabled: config.botExecutionNotificationsEnabled,
       botFeed: config.botExecutionNotificationsEnabled ? await feedSupport() : "not_configured",
       enabled: await readPreference(userId),
       devices: await pushRepo.countSubscriptions(userId),
-      recent: await recentExecutions(10),
+      recent: await recentExecutions(userId, 10),
     };
   });
 
   app.put("/api/bot/notifications", async (req, reply) => {
-    const refused = refuse(req);
-    if (refused) return reply.code(403).send(refused);
     const body = req.body as { enabled?: unknown } | undefined;
     if (!body || typeof body.enabled !== "boolean" || Object.keys(body).length !== 1) {
       return reply.code(400).send({ error: "body must be { enabled: true | false }" });

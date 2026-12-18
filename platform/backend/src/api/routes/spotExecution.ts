@@ -56,9 +56,9 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
   const shariahDeps: ShariahGateDeps = dependencies.shariah ?? {};
   const claimIntent = dependencies.claimIntent ?? liveSafety.claimIntent;
   const resolveIntent = dependencies.resolveIntent ?? liveSafety.resolveIntent;
-  app.get("/api/spot-execution/v1/state", async (_req, reply) => send(reply, async () => {
+  app.get("/api/spot-execution/v1/state", async (req, reply) => send(reply, async () => {
     if (!config.spotExecutionEnabled) return { enabled: false, mode: "PAPER_TESTNET_ONLY", productionActivationAvailable: false, warning: "Spot execution is disabled" };
-    return botRequest({ method: "GET", path: "/api/spot-execution/v1/state" });
+    return botRequest({ account: userIdOf(req), method: "GET", path: "/api/spot-execution/v1/state" });
   }));
   app.post("/api/spot-execution/v1/orders", async (req, reply) => send(reply, async () => {
     if (!config.spotExecutionEnabled) throw new ManualBotError("paper/testnet spot execution is disabled", 404);
@@ -106,7 +106,7 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
       return reply.code(409).send({ error: "this Platform order intent was already attempted; outcome is unresolved and no retry was sent", platformIntentId: String(claim.existing.id) });
     }
     const intent = { id: `x3a_platform_intent_${claim.intent.id}`, dedupeKey, createdAt: new Date(claim.intent.createdAt).toISOString(), payloadHash: payloadHash(command) };
-    const result = await botRequest({ method: "POST", path: "/api/spot-execution/v1/orders",
+    const result = await botRequest({ account: userIdOf(req), method: "POST", path: "/api/spot-execution/v1/orders",
       body: { platformIntent: intent, ...command, ...(shariah ? { shariah } : {}) }, requestId: intent.id });
     await resolveIntent(claim.intent.id, "delivered", "Bot accepted durable X3A intent; provider lifecycle is reconciled by Bot");
     return { ...(result as object), platformIntentId: intent.id, dedupeKey };
@@ -122,7 +122,7 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) {
         throw new ManualBotError("requestId must be a durable 16-128 character identity", 400);
       }
-      return botRequest({ method: "POST",
+      return botRequest({ account: userIdOf(req), method: "POST",
         path: `/api/spot-execution/v1/orders/${encodeURIComponent(req.params.id)}/cancel`, requestId });
     }));
 }

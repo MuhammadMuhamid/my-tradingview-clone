@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import { ManualBotError, manualBotRequest } from "../../manualTrading/client";
+import { userIdOf } from "../../security/requestUser";
 
 /**
  * The Bot section's reads.
@@ -8,7 +9,11 @@ import { ManualBotError, manualBotRequest } from "../../manualTrading/client";
  * An explicit list of three read-only operations rather than a proxy: the
  * browser never names a Bot path, and the only values it supplies are checked
  * here and rebuilt into the signed query. Nothing here can place, change or
- * cancel anything. Admin-only because `userMayReach` doesn't list `/api/bot`.
+ * cancel anything.
+ *
+ * OWNER17 ACCT-C: every read is signed for the signed-in account
+ * (`account: userIdOf(req)`), and the Bot answers only for that account's
+ * bots and trades — one equal personal account type, no installation view.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,12 +85,12 @@ export async function botViewRoutes(
 ): Promise<void> {
   const botRequest = dependencies.botRequest ?? manualBotRequest;
 
-  app.get("/api/bot/summary", async (_req, reply) => send(reply, () =>
-    botRequest({ method: "GET", path: "/api/manual-trading/bot-view/summary" })));
+  app.get("/api/bot/summary", async (req, reply) => send(reply, () =>
+    botRequest({ method: "GET", path: "/api/manual-trading/bot-view/summary", account: userIdOf(req) })));
 
-  app.get("/api/bot/bots", async (_req, reply) => send(reply, () =>
-    botRequest({ method: "GET", path: "/api/manual-trading/bot-view/bots" })));
+  app.get("/api/bot/bots", async (req, reply) => send(reply, () =>
+    botRequest({ method: "GET", path: "/api/manual-trading/bot-view/bots", account: userIdOf(req) })));
 
   app.get("/api/bot/trades", async (req, reply) => send(reply, () =>
-    botRequest({ method: "GET", path: botTradesPath(req.query as Record<string, unknown>) })));
+    botRequest({ method: "GET", path: botTradesPath(req.query as Record<string, unknown>), account: userIdOf(req) })));
 }

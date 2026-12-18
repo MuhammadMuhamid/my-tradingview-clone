@@ -10,6 +10,12 @@ export interface JournalReadFilter {
   deploymentId: string | null;
   strategyId: number | null;
   limit: number;
+  /**
+   * OWNER17 ACCT-C: only this account's automations (and, for the owner
+   * account, the ownerless legacy ones — `users.isOwnerAccount`).
+   */
+  ownerUserId: string;
+  ownsLegacy: boolean;
 }
 
 interface DbProvenance {
@@ -35,8 +41,10 @@ const provenance = (row: DbProvenance) => ({
 });
 const params = (filter: JournalReadFilter): unknown[] => [
   filter.from, filter.toExclusive, filter.symbol, filter.deploymentId,
-  filter.strategyId, filter.limit,
+  filter.strategyId, filter.limit, filter.ownerUserId, filter.ownsLegacy,
 ];
+/** OWNER17 ACCT-C: `$7` owner, `$8` whether ownerless legacy rows are the owner account's. */
+const OWNED = (d: string) => `(${d}.owner_user_id = $7::uuid OR (${d}.owner_user_id IS NULL AND $8::boolean))`;
 
 /** Platform-owned signed realization records. No Bot lookup is performed. */
 export async function listAutomatedRealizations(
@@ -68,6 +76,7 @@ export async function listAutomatedRealizations(
         AND ($3::text IS NULL OR d.symbol = $3)
         AND ($4::uuid IS NULL OR d.id = $4)
         AND ($5::integer IS NULL OR d.strategy_id = $5)
+        AND ${OWNED("d")}
       ORDER BY rp.closed_at DESC, rp.id DESC
       LIMIT $6`, params(filter)
   );
@@ -108,7 +117,7 @@ export async function listAutomatedActivity(
          JOIN deployments d ON d.id = oi.deployment_id
          JOIN strategies s ON s.id = d.strategy_id
          LEFT JOIN strategy_configs sc ON sc.id = d.config_id
-        WHERE d.delivery IN ('custom','3commas')
+        WHERE d.delivery IN ('custom','3commas') AND ${OWNED("d")}
        UNION ALL
        SELECT 'EXECUTION_SNAPSHOT'::text AS kind, e.id, e.created_at AS occurred_at,
               e.side, e.status AS state, e.qty AS quantity, e.price,
@@ -121,7 +130,7 @@ export async function listAutomatedActivity(
          JOIN deployments d ON d.id = COALESCE(e.deployment_id, a.deployment_id)
          JOIN strategies s ON s.id = d.strategy_id
          LEFT JOIN strategy_configs sc ON sc.id = d.config_id
-        WHERE d.delivery IN ('custom','3commas') AND e.side IN ('BUY','SELL')
+        WHERE d.delivery IN ('custom','3commas') AND e.side IN ('BUY','SELL') AND ${OWNED("d")}
      ) evidence
       WHERE evidence.occurred_at >= $1 AND evidence.occurred_at < $2
         AND ($3::text IS NULL OR evidence.symbol = $3)
@@ -174,6 +183,7 @@ export async function listPaperFills(filter: JournalReadFilter): Promise<PaperFi
         AND ($3::text IS NULL OR d.symbol = $3)
         AND ($4::uuid IS NULL OR d.id = $4)
         AND ($5::integer IS NULL OR d.strategy_id = $5)
+        AND ${OWNED("d")}
       ORDER BY pf.bar_time DESC, pf.id DESC
       LIMIT $6`, params(filter)
   );

@@ -42,9 +42,23 @@ export interface ManualBotRequestInput {
    * exits at the exchange before it sends its own order (contract §1: 30 s).
    */
   timeoutMs?: number;
+  /**
+   * OWNER17 ACCT-C: the Platform account (users.id) this request acts for. It
+   * is sent as `?platformUserId=` and covered by the signature, and the Bot
+   * answers only for that account's rows. Omitted only for installation-level
+   * control-plane calls (global status/halt/limits, the Shariah installation
+   * floor, the executions feed).
+   */
+  account?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/** `path` with the acting account appended to its query (signed with it). */
+export function pathForAccount(path: string, account?: string): string {
+  if (!account) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}platformUserId=${encodeURIComponent(account)}`;
+}
 
 /**
  * Whether this Platform holds a usable Bot CONTROL channel.
@@ -147,8 +161,9 @@ export async function dispatchSigned(input: ManualBotRequestInput, fetchImpl: ty
   const timestamp = String(Date.now());
   const nonce = randomBytes(24).toString("base64url");
   const requestId = input.requestId ?? randomUUID();
-  const signature = signManualCommand({ ...input, timestamp, nonce, requestId });
-  return fetchImpl(`${config.manualTradingBotUrl}${input.path}`, {
+  const path = pathForAccount(input.path, input.account);
+  const signature = signManualCommand({ ...input, path, timestamp, nonce, requestId });
+  return fetchImpl(`${config.manualTradingBotUrl}${path}`, {
     method: input.method,
     headers: { "content-type": "application/json", "x-manual-timestamp": timestamp,
       "x-manual-nonce": nonce, "x-manual-request-id": requestId,
@@ -374,6 +389,11 @@ export const botControlReplies = {
         && typeof c.orderId === "string" && typeof c.symbol === "string"
         && ["canceled", "already_terminal", "unknown", "failed"].includes(String(c.outcome)))));
   },
+  /** OWNER17 ACCT-C: a personal halt / entries command's answer. */
+  accountControl: (b: Record<string, unknown>): boolean => isObject(b.personal) && typeof b.changed === "boolean",
+  /** OWNER17 ACCT-C: GET /control/account/status. */
+  accountStatus: (b: Record<string, unknown>): boolean =>
+    typeof b.platformUserId === "string" && isObject(b.personal) && isObject(b.global),
   command: (b: Record<string, unknown>): boolean =>
     typeof b.requestId === "string" && typeof b.kind === "string"
     && (b.status === "processing" || b.status === "succeeded" || b.status === "failed" || b.status === "pending"),

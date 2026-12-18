@@ -48,11 +48,8 @@ const realStepUp: ActivationStepUp = async (req, reply) => {
  * administrator that migration 050 assigned all prior rows to, or the
  * configured owner account. Only that account may claim or act for one.
  */
-async function isLegacyOwner(userId: string): Promise<boolean> {
-  if (userId === users.ADMIN_USER_ID) return true;
-  const account = await users.getUser(userId);
-  return !!account && users.isOwner(account);
-}
+const isLegacyOwner = (userId: string): Promise<boolean> => users.isInstallationOwner(userId);
+
 
 /**
  * Review #4: only the deployment's owner may change it or fire its test signal
@@ -61,7 +58,7 @@ async function isLegacyOwner(userId: string): Promise<boolean> {
  */
 async function mayActFor(req: FastifyRequest, dep: Pick<DeploymentRow, "ownerUserId">): Promise<boolean> {
   const me = userIdOf(req);
-  return dep.ownerUserId ? dep.ownerUserId === me : isLegacyOwner(me);
+  return deploymentRepo.deploymentVisibleTo(dep, me, !dep.ownerUserId && await isLegacyOwner(me));
 }
 
 const NOT_YOURS = "This automation belongs to another account, so only that account can change it or send its test signal.";
@@ -246,12 +243,18 @@ export function deploymentRoutes(
       return { claimed };
     });
 
-    app.get("/api/deployments", async () => (await deploymentRepo.listDeployments()).map(publicDeployment));
+    // OWNER17 ACCT-C: each account lists and opens only its own automations.
+    app.get("/api/deployments", async (req) => {
+      const me = userIdOf(req);
+      const ownsLegacy = await isLegacyOwner(me);
+      return (await deploymentRepo.listDeployments())
+        .filter((dep) => deploymentRepo.deploymentVisibleTo(dep, me, ownsLegacy)).map(publicDeployment);
+    });
 
     app.get("/api/deployments/:id", async (req, reply) => {
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
-      if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
       return publicDeployment(dep);
     });
 
@@ -296,7 +299,7 @@ export function deploymentRoutes(
     app.post("/api/deployments/:id/activate", async (req, reply) => {
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
-      if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
       // X-01: refused before any credential is asked, so a code is never spent
       // on a command that cannot run.
       const strategy = await strategyRepo.getStrategyById(dep.strategyId);
@@ -324,7 +327,7 @@ export function deploymentRoutes(
     app.post("/api/deployments/:id/pause", async (req, reply) => {
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
-      if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
       await runner.deactivate(id);
       const updated = await deploymentRepo.getDeployment(id);
       return updated ? publicDeployment(updated) : null;
@@ -332,14 +335,18 @@ export function deploymentRoutes(
 
     app.delete("/api/deployments/:id", async (req, reply) => {
       const { id } = req.params as { id: string };
+      const dep = await deploymentRepo.getDeployment(id);
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
       await runner.deactivate(id);
       const deleted = await deploymentRepo.deleteDeployment(id);
       if (!deleted) return reply.code(404).send({ error: "deployment not found" });
       return reply.code(204).send();
     });
 
-    app.get("/api/deployments/:id/alerts", async (req) => {
+    app.get("/api/deployments/:id/alerts", async (req, reply) => {
       const { id } = req.params as { id: string };
+      const dep = await deploymentRepo.getDeployment(id);
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
       const q = req.query as { limit?: string };
       return alertRepo.listAlerts({
         deploymentId: id,
@@ -503,7 +510,12 @@ export function deploymentRoutes(
 
     app.get("/api/alerts", async (req) => {
       const q = req.query as { limit?: string };
-      return alertRepo.listAlerts({ limit: q.limit !== undefined ? Number(q.limit) : undefined });
+      // OWNER17 ACCT-C: only the signals of this account's own automations.
+      const me = userIdOf(req);
+      const ownsLegacy = await isLegacyOwner(me);
+      const mine = (await deploymentRepo.listDeployments())
+        .filter((dep) => deploymentRepo.deploymentVisibleTo(dep, me, ownsLegacy)).map((dep) => dep.id);
+      return alertRepo.listAlerts({ limit: q.limit !== undefined ? Number(q.limit) : undefined, deploymentIds: mine });
     });
 
     /**
@@ -517,7 +529,7 @@ export function deploymentRoutes(
     app.get("/api/deployments/:id/paper", async (req, reply) => {
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
-      if (!dep) return reply.code(404).send({ error: "deployment not found" });
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
       if (dep.delivery !== "paper") {
         return reply.code(409).send({
           error: `deployment ${id} has delivery "${dep.delivery}", not "paper" — it has no simulated fills`,

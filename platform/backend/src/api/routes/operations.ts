@@ -60,7 +60,8 @@ async function operatorCommand(req: FastifyRequest, reply: FastifyReply, kind: O
     const actor = userIdOf(req);
     const account = await users.getUser(actor);
     if (!account) throw new Refusal(401, "not_authenticated", "not authenticated");
-    const proof = await resolveStepUp(req, reply, account, options);
+    // Installation-wide operator commands: a grant counts only while the account is still an operator.
+    const proof = await resolveStepUp(req, reply, account, { ...options, requireAdmin: true });
     try {
       await appendAdminAudit(actor, `platform.${kind}.requested`, "platform", {
         stepUpMethod: proof.method, ...(proof.grantId ? { grantId: proof.grantId } : {}), params,

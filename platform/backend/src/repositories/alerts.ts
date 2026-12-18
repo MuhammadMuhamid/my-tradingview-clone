@@ -102,6 +102,8 @@ export async function dedupeKeyExists(deploymentId: string, dedupeKey: string): 
 
 export async function listAlerts(opts: {
   deploymentId?: string;
+  /** OWNER17 ACCT-C: only these deployments' alerts (an empty list = none). */
+  deploymentIds?: string[];
   limit?: number;
 } = {}): Promise<AlertRow[]> {
   const params: unknown[] = [];
@@ -109,6 +111,9 @@ export async function listAlerts(opts: {
   if (opts.deploymentId) {
     params.push(opts.deploymentId);
     where = `WHERE deployment_id = $${params.length}`;
+  } else if (opts.deploymentIds) {
+    params.push(opts.deploymentIds);
+    where = `WHERE deployment_id = ANY($${params.length}::uuid[])`;
   }
   params.push(opts.limit ?? 100);
   const { rows } = await query<DbAlert>(

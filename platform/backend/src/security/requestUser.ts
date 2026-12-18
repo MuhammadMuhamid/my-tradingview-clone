@@ -164,17 +164,36 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   // scoped to the account; it lists only runs the account can already open.
   ["GET", /^\/api\/runs$/],
   ["GET", /^\/api\/runs\/(backtest|search|stress|recipe)\/[^/]+$/],
+  // OWNER17:ACCT-C: Trading — the account's OWN Execution Bot data, manual
+  // trading, automations and Journal. Every Bot call is signed for the session's
+  // account and the Bot answers only for that account's rows (another account's
+  // id is a 404); deployments, alerts, Journal and overlays are owner-filtered
+  // here (tests/tenUserIsolationDb.test.ts (h)). The installation-wide controls
+  // — global halt/resume/risk limits/entries, /api/ops/* — stay out (§3).
+  ["GET", /^\/api\/bot\/(summary|bots|trades|notifications)$/],
+  ["PUT", /^\/api\/bot\/notifications$/],
+  ["GET", /^\/api\/bot\/control\/(status|commands\/[^/]+)$/],
+  ["POST", /^\/api\/bot\/control\/bots\/[^/]+\/status$/],
+  ["POST", /^\/api\/bot\/control\/trades\/[^/]+\/(close|partial-close|archive)$/],
+  ["*", /^\/api\/bot\/manage(\/|$)/],
+  ["*", /^\/api\/bot\/account\/(status|halt|entries)$/],
+  ["*", /^\/api\/manual-trading(\/|$)/],
+  ["GET", /^\/api\/journal$/],
+  ["GET", /^\/api\/trading-overlays$/],
+  ["GET", /^\/api\/trading-timeline\//],
+  ["*", /^\/api\/deployments(\/|$)/],
+  ["GET", /^\/api\/alerts$/],
 ];
 
-/** Admin-only paths that a broader user pattern above would otherwise match. */
-const ADMIN_ONLY: readonly RegExp[] = [
-  /^\/api\/layouts\/sync-deployments$/,
-];
+/**
+ * Admin-only paths that a broader user pattern above would otherwise match.
+ * OWNER17:ACCT-C: `/api/layouts/sync-deployments` left this list — it now
+ * copies only the caller's own deployments into the caller's own layouts.
+ */
+const ADMIN_ONLY: readonly RegExp[] = [];
 
 /** The same exceptions, as the route patterns the router matches them by. */
-const ADMIN_ONLY_ROUTES: ReadonlySet<string> = new Set([
-  "/api/layouts/sync-deployments",
-]);
+const ADMIN_ONLY_ROUTES: ReadonlySet<string> = new Set<string>([]);
 
 /**
  * `path` must be the CANONICAL path (`canonicalRequestPath`), never `req.url`:

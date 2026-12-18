@@ -6,7 +6,8 @@ import { isInterval, type Interval } from "../../types/market";
 import type { StrategyParams } from "../../types/strategy";
 import type { LayoutMaLine, LayoutProperties } from "../../repositories/layouts";
 import { canonicalizeLegacySpotSymbol } from "../../market/model";
-import { isAdmin, userIdOf } from "../../security/requestUser";
+import { userIdOf } from "../../security/requestUser";
+import * as users from "../../repositories/users";
 import { NEEDS_BASE_REVISION, aiSymbolOk, authorizeMutation, baseRevisionOf } from "../../security/aiTokens";
 
 /** What an AI connection may change on a saved layout (MCP-03): its name, symbol and timeframe. */
@@ -155,22 +156,17 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
    * after the coin, carrying the deployment's exact strategy settings.
    * Existing layout properties/history depth are preserved.
    */
-  // Deployments are the admin's, so the layouts this writes are the admin's.
-  app.post("/api/layouts/sync-deployments", async (req, reply) => {
-    // The session gate already refuses this to ordinary accounts. This is the
-    // second lock: copying every deployment's strategy settings must not rest
-    // on one path check (an encoded path once slipped past it).
-    if (!isAdmin(req)) {
-      return reply.code(403).send({ error: "This part of the platform is available to the administrator only." });
-    }
+  // OWNER17 ACCT-C: an account's own deployments become that account's own layouts.
+  app.post("/api/layouts/sync-deployments", async (req) => {
     const owner = userIdOf(req);
+    const ownsLegacy = await users.isInstallationOwner(owner);
     const [allDeployments, allStrategies] = await Promise.all([
       deployments.listDeployments(),
       strategies.listStrategies(),
     ]);
     const keyById = new Map(allStrategies.map((s) => [s.id, s.key]));
     const chosen = layouts.pickSyncDeployment(
-      allDeployments.filter((d) => d.status !== "stopped")
+      allDeployments.filter((d) => d.status !== "stopped" && deployments.deploymentVisibleTo(d, owner, ownsLegacy))
     );
     const synced: string[] = [];
     for (const [symbol, dep] of chosen) {

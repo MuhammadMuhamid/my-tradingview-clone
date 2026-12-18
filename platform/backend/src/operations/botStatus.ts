@@ -252,10 +252,12 @@ export interface SignedBotStatus {
 
 export const BOT_CONTROL_STATUS_PATH = "/api/manual-trading/control/status";
 
-export async function readSignedBotStatus(fetchImpl: typeof fetch = fetch): Promise<SignedBotStatus> {
+export async function readSignedBotStatus(fetchImpl: typeof fetch = fetch,
+  /** OWNER17 ACCT-C: C0 named for this account (its own counts, floor and personal halt). */
+  account?: string): Promise<SignedBotStatus> {
   if (!isManualControlChannelConfigured()) return { state: "NOT_CONFIGURED", cause: null, status: null };
   const result = await botControlCommand(
-    { method: "GET", path: BOT_CONTROL_STATUS_PATH, accept: isBotControlStatus, timeoutMs: 10_000 }, fetchImpl);
+    { method: "GET", path: BOT_CONTROL_STATUS_PATH, accept: isBotControlStatus, timeoutMs: 10_000, account }, fetchImpl);
   if (result.outcome === "ok") {
     return { state: "CONNECTED", cause: null, status: result.body as unknown as BotControlStatus };
   }
@@ -326,10 +328,12 @@ export async function readBotOperations(
   deployments: Pick<DeploymentRow, "delivery" | "webhookUrl" | "secret">[],
   fetchImpl: typeof fetch = fetch,
   now: () => Date = () => new Date(),
+  /** OWNER17 ACCT-C: read C0 for this account; omitted = the installation view (Operations). */
+  account?: string,
 ): Promise<{ connection: BotStatusConnection; panel: BotControlPanel }> {
   const configured = isManualControlChannelConfigured();
   const [signed, webhook] = await Promise.all([
-    readSignedBotStatus(fetchImpl),
+    readSignedBotStatus(fetchImpl, account),
     readWebhookBotStatus(deployments, fetchImpl),
   ]);
   return {

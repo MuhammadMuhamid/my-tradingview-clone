@@ -192,11 +192,13 @@ export async function readStrategyExecutionEvidence(
 }
 
 export async function readManualExecutionEvidence(
-  orderId: string, fetchImpl: typeof fetch = fetch
+  orderId: string, fetchImpl: typeof fetch = fetch,
+  /** OWNER17 ACCT-C: the account whose order this is; the Bot answers 404 for another's. */
+  account?: string,
 ): Promise<EvidenceRead<ManualExecutionEvidence>> {
   try {
     const evidence = await manualBotRequest<unknown>({ method: "POST",
-      path: "/api/manual-trading/execution-evidence/manual-orders/lookup", body: { orderId } }, fetchImpl);
+      path: "/api/manual-trading/execution-evidence/manual-orders/lookup", body: { orderId }, account }, fetchImpl);
     if (!isManualExecutionEvidence(evidence) || evidence.identity.manualOrderId !== orderId
         || evidence.linkedCommands.some((linked) =>
           linked.identity.targetManualOrderId !== orderId)) {

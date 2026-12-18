@@ -896,18 +896,18 @@ export async function shariahRoutes(
      * account is told so — without reading the Bot, so the owner's floor (and
      * therefore the owner's Mode) is never disclosed to it.
      */
-    if (!ownsInstallationFloor(userId)) {
-      return {
-        mode: await readMode(userId),
-        policyVersion: TS_SHARIAH_V1,
-        botFloorApplies: false,
-        botControlChannel: null,
-        botMode: null,
-        botFloorExpected: null,
-        inSync: null,
-      };
-    }
-    const [mode, bot] = await Promise.all([readMode(userId), readBotShariahMode(botEnforcementDeps)]);
+    /*
+     * OWNER17 ACCT-C: every account now has its OWN Bot floor (the Bot's
+     * `account:<id>` scope), which governs only its own bots and orders, so
+     * every account reads its own. The owner's is the installation floor (it
+     * also governs legacy unassigned senders). A floor the Bot has not been
+     * told yet is reported as unknown, never as the installation's value, so
+     * the owner's Mode is never disclosed to another account.
+     */
+    const owner = ownsInstallationFloor(userId);
+    const [mode, read] = await Promise.all([readMode(userId),
+      readBotShariahMode(botEnforcementDeps, owner ? undefined : userId)]);
+    const bot = read && (owner || read.source === "account") ? read : null;
     /*
      * Whether a Bot control channel is configured at all is stated on every
      * read. Without it the console could only tell "no channel" from "Bot
@@ -942,23 +942,20 @@ export async function shariahRoutes(
     // OWNER17 SH-01 B1: this account's Mode, and only this account's.
     const userId = userIdOf(req);
     /*
-     * OWNER17:ACCT-B review H1: an account that does not own the installation
-     * floor changes its own Mode and nothing else — no Bot push, no effect on
-     * the owner's webhook bots or unclaimed automations.
+     * OWNER17:ACCT-B review H1, kept: an account that does not own the
+     * installation floor never moves it (no effect on the owner's webhook bots
+     * or unclaimed automations). OWNER17 ACCT-C: it moves its OWN Bot floor
+     * instead (`account:<id>`), which governs only its own bots and orders —
+     * with the same stricter-first ordering as the owner's. The owner's change
+     * sets the installation floor AND its own account floor, so its own bots
+     * (assigned to it by the Bot's ownership step) follow it too.
      */
-    if (!ownsInstallationFloor(userId)) {
-      const previousMode = await readMode(userId);
-      const stored = await writeMode(mode, userId);
-      if (previousMode !== mode) {
-        try {
-          await recordModeChange({ userId, fromMode: previousMode, toMode: mode, changedBy: operator,
-            botFloorPushed: false, policyVersion: TS_SHARIAH_V1 });
-        } catch (error) {
-          req.log.warn({ error }, "Shariah mode changed but the audit row could not be written");
-        }
-      }
-      return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: false, botFloorPushed: false };
-    }
+    const floors: (string | undefined)[] = ownsInstallationFloor(userId) ? [undefined, userId] : [userId];
+    const pushFloors = async (to: ShariahMode): Promise<{ pushed: boolean }> => {
+      let pushed = false;
+      for (const account of floors) pushed = (await pushShariahModeToBot(to, botEnforcementDeps, account)).pushed || pushed;
+      return { pushed };
+    };
     // Review #6: store, "does anyone else enforce" and the floor push run as one
     // critical section, so two accounts changing at once cannot leave the floor
     // off while one of them enforces.
@@ -1012,7 +1009,7 @@ export async function shariahRoutes(
            * in between raises, below. Callers therefore never have to guess
            * whether "200" meant the executing side is armed.
            */
-          const { pushed } = await pushShariahModeToBot("enforce", botEnforcementDeps);
+          const { pushed } = await pushFloors("enforce");
           try {
             const stored = await writeMode(mode, userId);
             await audit(pushed);
@@ -1031,8 +1028,9 @@ export async function shariahRoutes(
           }
         }
         const stored = await writeMode(mode, userId);
-        // OWNER17:ACCT-B review H1: the floor is the owner's alone, so the owner's OFF lowers it.
-        const { pushed } = await pushShariahModeToBot("off", botEnforcementDeps);
+        // OWNER17:ACCT-B review H1: the installation floor is the owner's alone, so only the
+        // owner's OFF lowers it; any other account's OFF lowers its own floor only.
+        const { pushed } = await pushFloors("off");
         await audit(pushed);
         return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
       } catch (error) {

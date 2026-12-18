@@ -47,6 +47,7 @@ import {
   classifyBotControlReply, dispatchSigned, isManualControlChannelConfigured,
 } from "../../manualTrading/client";
 import * as webhookSecrets from "../../repositories/botWebhookSecrets";
+import * as deploymentRepo from "../../repositories/deployments";
 import * as users from "../../repositories/users";
 import { appendAdminAudit } from "../../repositories/adminAudit";
 import { userIdOf } from "../../security/requestUser";
@@ -502,13 +503,15 @@ function enrollmentSpec(body: Record<string, unknown>): CommandSpec {
  * answer and is passed on as itself.
  */
 async function botRead(path: string, accept: (b: Record<string, unknown>) => boolean,
-  passCodes: readonly string[] = []): Promise<Answer> {
+  passCodes: readonly string[] = [],
+  /** OWNER17 ACCT-C: the signed-in account; the Bot answers only for its rows. */
+  account?: string): Promise<Answer> {
   if (!isManualControlChannelConfigured()) {
     return { status: 503, payload: { code: "bot_channel_not_configured", error: "Bot control channel not configured." } };
   }
   let response: Response;
   try {
-    response = await dispatchSigned({ method: "GET", path, timeoutMs: botControlTimeouts().defaultMs }, fetch);
+    response = await dispatchSigned({ method: "GET", path, timeoutMs: botControlTimeouts().defaultMs, account }, fetch);
   } catch {
     return readAnswer({ outcome: "uncertain", reason: "transport" });
   }
@@ -527,9 +530,9 @@ async function botRead(path: string, accept: (b: Record<string, unknown>) => boo
 }
 
 /** The bot as C11 reads it, for an edit's tier; null when it cannot be read. */
-async function readCurrentBot(id: string): Promise<BotConfigView | null> {
+async function readCurrentBot(id: string, account: string): Promise<BotConfigView | null> {
   try {
-    const answer = await botRead(`${BOT_BASE}/bots/${encodeURIComponent(id)}`, replies.bot);
+    const answer = await botRead(`${BOT_BASE}/bots/${encodeURIComponent(id)}`, replies.bot, [], account);
     return answer.status === 200 && isBotConfigView(answer.payload.bot) ? answer.payload.bot : null;
   } catch {
     return null;
@@ -559,6 +562,16 @@ async function linkBot(req: FastifyRequest, reply: FastifyReply): Promise<Fastif
       throw new Refusal(400, "invalid_request_id", "A request id of 16 to 128 letters, digits, - or _ is required.");
     }
     const requestId = typeof body.requestId === "string" ? body.requestId : null;
+    // OWNER17 ACCT-C: only one's own automation may be linked, and only to one's own bot
+    // (the Bot answers the bot read for its owner only). Before step-up, like the rest.
+    const me = userIdOf(req);
+    const deployment = await deploymentRepo.getDeployment(deploymentId);
+    if (!deployment || !deploymentRepo.deploymentVisibleTo(deployment, me, await users.isInstallationOwner(me))) {
+      throw new Refusal(404, "deployment_not_found", "That deployment no longer exists.");
+    }
+    const ownBot = await botRead(`${BOT_BASE}/bots/${encodeURIComponent(botId)}`, replies.bot, [], me);
+    if (ownBot.status === 404) throw new Refusal(404, "bot_not_found", "Bot not found.");
+    if (ownBot.status !== 200) return send(reply, ownBot);
     // Before step-up, so a code is not spent on a link that cannot be made.
     const status = await webhookSecrets.botWebhookSecretStatus(botId);
     if (!status.stored) {
@@ -610,7 +623,7 @@ export async function botManageRoutes(app: FastifyInstance): Promise<void> {
   app.get(`${B}/bots/:id`, async (req, reply) => {
     try {
       const id = decodeURIComponent(pathId(idOf(req), "bot"));
-      const answer = await botRead(`${BOT_BASE}/bots/${encodeURIComponent(id)}`, replies.bot);
+      const answer = await botRead(`${BOT_BASE}/bots/${encodeURIComponent(id)}`, replies.bot, [], userIdOf(req));
       if (answer.status !== 200) return send(reply, answer);
       const [secret, linkedDeployments] = await Promise.all([
         webhookSecrets.botWebhookSecretStatus(id), webhookSecrets.deploymentsLinkedTo(id)]);
@@ -624,7 +637,7 @@ export async function botManageRoutes(app: FastifyInstance): Promise<void> {
     const raw = idOf(req);
     // The edit's tier is decided against the bot as it is now (C11), read first.
     const current = config.authEnabled && isManualControlChannelConfigured() && typeof raw === "string" && UUID.test(raw)
-      ? await readCurrentBot(raw.toLowerCase()) : null;
+      ? await readCurrentBot(raw.toLowerCase(), userIdOf(req)) : null;
     return runCommand(req, reply, (body) => updateSpec(body, raw, current));
   });
   app.post(`${B}/bots/:id/delete`, async (req, reply) =>
@@ -633,15 +646,15 @@ export async function botManageRoutes(app: FastifyInstance): Promise<void> {
     runCommand(req, reply, (body) => rotateSpec(body, idOf(req))));
 
   // ── C15, C16, C19 accounts ────────────────────────────────────────────────
-  app.get(`${B}/accounts`, async (_req, reply) =>
-    send(reply, await botRead(`${BOT_BASE}/exchange-accounts`, replies.accounts)));
+  app.get(`${B}/accounts`, async (req, reply) =>
+    send(reply, await botRead(`${BOT_BASE}/exchange-accounts`, replies.accounts, [], userIdOf(req))));
   app.post(`${B}/accounts/:id/delete`, async (req, reply) =>
     runCommand(req, reply, (body) => accountDeleteSpec(body, idOf(req))));
   app.get(`${B}/accounts/:id/balance`, async (req, reply) => {
     try {
       const id = pathId(idOf(req), "account");
       return send(reply, await botRead(`${BOT_BASE}/exchange-accounts/${id}/balance`, replies.balance,
-        ["exchange_unavailable"]));
+        ["exchange_unavailable"], userIdOf(req)));
     } catch (error) {
       return refusalReply(reply, error);
     }
@@ -656,7 +669,8 @@ export async function botManageRoutes(app: FastifyInstance): Promise<void> {
   app.get(`${B}/enrollments/:id`, async (req, reply) => {
     try {
       const id = pathId(idOf(req), "enrollment");
-      return send(reply, await botRead(`${BOT_BASE}/exchange-enrollments/${id}`, replies.enrollmentStatus));
+      return send(reply, await botRead(`${BOT_BASE}/exchange-enrollments/${id}`, replies.enrollmentStatus, [],
+        userIdOf(req)));
     } catch (error) {
       return refusalReply(reply, error);
     }

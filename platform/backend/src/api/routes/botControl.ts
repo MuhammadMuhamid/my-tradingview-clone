@@ -158,6 +158,12 @@ export interface CommandSpec {
   /** OD-2 tier. Absent means `fresh`: a new credential every time. */
   tier?: StepUpTier;
   /**
+   * OWNER17 ACCT-C: an installation-wide operator command (global halt, resume,
+   * risk limits, entries). Its grant must still belong to an operator. Every
+   * other command acts on the signed-in account's own bots and trades.
+   */
+  installation?: true;
+  /**
    * A Platform-side change made after step-up and before the Bot is contacted
    * (pausing entries sets the Platform's own flag first). Its result is
    * answered beside the Bot's as `{ platform, bot }`. With this set, an
@@ -191,14 +197,14 @@ function haltSpec(body: Record<string, unknown>): CommandSpec {
   if (reason.length < 3 || reason.length > 200) throw invalid("A reason of 3 to 200 characters is required.");
   return { kind: "halt", method: "POST", botPath: `${BOT_BASE}/halt`, target: "bot",
     params: { confirmation: "HALT_TRADING", reason }, accept: botControlReplies.halt, long: false,
-    allowsPassword: true, tier: "grant" };
+    allowsPassword: true, tier: "grant", installation: true };
 }
 
 function resumeSpec(body: Record<string, unknown>): CommandSpec {
   if (body.confirmation !== "RESUME_TRADING") throw invalid('confirmation must be "RESUME_TRADING".');
   return { kind: "resume", method: "POST", botPath: `${BOT_BASE}/resume`, target: "bot",
     params: { confirmation: "RESUME_TRADING" }, accept: botControlReplies.resume, long: false,
-    allowsPassword: false, tier: "grant" };
+    allowsPassword: false, tier: "grant", installation: true };
 }
 
 function riskLimitsSpec(body: Record<string, unknown>): CommandSpec {
@@ -221,7 +227,8 @@ function riskLimitsSpec(body: Record<string, unknown>): CommandSpec {
   }
   if (Object.keys(params).length === 0) throw invalid("Change at least one limit.");
   return { kind: "risk_limits", method: "PATCH", botPath: `${BOT_BASE}/risk-limits`, target: "bot",
-    params, accept: botControlReplies.riskLimits, long: false, allowsPassword: false, tier: "fresh" };
+    params, accept: botControlReplies.riskLimits, long: false, allowsPassword: false, tier: "fresh",
+    installation: true };
 }
 
 function botStatusSpec(body: Record<string, unknown>, rawId: unknown): CommandSpec {
@@ -264,7 +271,7 @@ function entriesSpec(body: Record<string, unknown>): CommandSpec {
   }
   return {
     kind: "entries", method: "POST", botPath: `${BOT_BASE}/entries`, target: "bot", params,
-    accept: botControlReplies.entries, long: true, allowsPassword: paused, tier: "grant",
+    accept: botControlReplies.entries, long: true, allowsPassword: paused, tier: "grant", installation: true,
     platformHalf: async ({ actor, requestId, proof }) => {
       if (!paused) {
         // Resuming increases exposure: like every other risk-increasing command, it is
@@ -339,6 +346,39 @@ export interface Answer {
 }
 
 const CHANNEL_REJECTED = "The execution bot refused this Platform's signed request (channel configuration).";
+
+/**
+ * OWNER17 ACCT-C: the signed-in account's PERSONAL halt (target state). It
+ * stops that account's bots' signals and manual BUYs at the Bot; its own SELL
+ * / Close / Partial and TP/SL keep working. Halting is risk-reducing (the
+ * password is accepted when two-factor is off); lifting it needs two-factor.
+ */
+function accountHaltSpec(body: Record<string, unknown>): CommandSpec {
+  if (typeof body.halted !== "boolean") throw invalid("halted must be true or false.");
+  const params: Record<string, unknown> = { halted: body.halted };
+  if (body.halted) {
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length < 3 || reason.length > 200) throw invalid("A reason of 3 to 200 characters is required.");
+    params.reason = reason;
+  }
+  return { kind: "account_halt", method: "POST", botPath: `${BOT_BASE}/account/halt`, target: "account",
+    params, accept: botControlReplies.accountControl, long: false, allowsPassword: body.halted === true,
+    tier: "grant" };
+}
+
+/** OWNER17 ACCT-C: the signed-in account's PERSONAL entries pause (target state); BUYs only. */
+function accountEntriesSpec(body: Record<string, unknown>): CommandSpec {
+  if (typeof body.paused !== "boolean") throw invalid("paused must be true or false.");
+  const params: Record<string, unknown> = { paused: body.paused };
+  if (body.paused) {
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length < 3 || reason.length > 200) throw invalid("A reason of 3 to 200 characters is required.");
+    params.reason = reason;
+  }
+  return { kind: "account_entries", method: "POST", botPath: `${BOT_BASE}/account/entries`, target: "account",
+    params, accept: botControlReplies.accountControl, long: false, allowsPassword: body.paused === true,
+    tier: "grant" };
+}
 
 function commandAnswer(outcome: BotControlOutcome, requestId: string): Answer {
   if (outcome.outcome === "ok") {
@@ -501,7 +541,7 @@ async function execute(req: FastifyRequest, reply: FastifyReply, spec: CommandSp
     const account = await users.getUser(actor);
     if (!account) throw new Refusal(401, "not_authenticated", "not authenticated");
     const proof = await resolveStepUp(req, reply, account,
-      { tier: spec.tier ?? "fresh", allowsPassword: spec.allowsPassword });
+      { tier: spec.tier ?? "fresh", allowsPassword: spec.allowsPassword, requireAdmin: spec.installation === true });
     if (!spec.platformHalf) return await sendToBot(req, spec, requestId, actor, proof);
     const platform = await spec.platformHalf({ actor, requestId, proof });
     // From here the Platform half has happened: a Bot-side refusal must not hide it.
@@ -601,10 +641,15 @@ async function platformEntries() {
 
 export async function botControlRoutes(app: FastifyInstance): Promise<void> {
   /** C0, plus what only this Platform knows: is the channel set, the webhook path, the Platform halt. */
-  app.get("/api/bot/control/status", async () => {
-    const deployments = await deploymentRepo.listDeployments();
+  app.get("/api/bot/control/status", async (req) => {
+    // OWNER17 ACCT-C: the signed-in account's own view — its deployments' webhook
+    // reachability, and C0 named for the account (its bots, keys, floor, personal halt).
+    const account = userIdOf(req);
+    const ownsLegacy = await users.isInstallationOwner(account);
+    const deployments = (await deploymentRepo.listDeployments())
+      .filter((dep) => deploymentRepo.deploymentVisibleTo(dep, account, ownsLegacy));
     const [{ panel }, halt, entries] = await Promise.all([
-      readBotOperations(deployments), platformHalt(), platformEntries()]);
+      readBotOperations(deployments, fetch, () => new Date(), account), platformHalt(), platformEntries()]);
     // BOTUNIFY-01: whether THIS Platform can open the Bot-origin enrollment page (BOT_PUBLIC_ORIGIN set),
     // so /bot can name the missing setting instead of guessing. The origin itself is not sent.
     return { ...panel, platformHalt: halt, platformEntries: entries, enrollmentOrigin: config.botPublicOrigin !== "" };
@@ -624,8 +669,9 @@ export async function botControlRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ code: "invalid_request_id",
         error: "A request id of 16 to 128 letters, digits, - or _ is required." });
     }
+    // OWNER17 ACCT-C: the Bot answers only for a command this account issued.
     const outcome = await botControlCommand({ method: "GET", path: `${BOT_BASE}/commands/${encodeURIComponent(raw)}`,
-      accept: botControlReplies.command, timeoutMs: timeouts.defaultMs });
+      accept: botControlReplies.command, timeoutMs: timeouts.defaultMs, account: userIdOf(req) });
     if (outcome.outcome === "refused" && outcome.fault === "business" && outcome.status === 404
       && outcome.code === "command_not_found") {
       return reply.code(404).send({ code: "command_not_found",
@@ -654,4 +700,15 @@ export async function botControlRoutes(app: FastifyInstance): Promise<void> {
 
   /** Answers `{platform:{paused, at, by, reason, changed}, bot:{httpStatus, status, …}}`. */
   app.post("/api/bot/control/entries", async (req, reply) => runCommand(req, reply, entriesSpec));
+
+  // ── OWNER17 ACCT-C: the account's personal halt / entries pause ──────────
+
+  /** The signed-in account's personal status: its halt / pause beside the global ones. */
+  app.get("/api/bot/account/status", async (req, reply) => {
+    const answer = readAnswer(await botControlCommand({ method: "GET", path: `${BOT_BASE}/account/status`,
+      accept: botControlReplies.accountStatus, timeoutMs: timeouts.defaultMs, account: userIdOf(req) }));
+    return reply.code(answer.status).send(answer.payload);
+  });
+  app.post("/api/bot/account/halt", async (req, reply) => runCommand(req, reply, accountHaltSpec));
+  app.post("/api/bot/account/entries", async (req, reply) => runCommand(req, reply, accountEntriesSpec));
 }

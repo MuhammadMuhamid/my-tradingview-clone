@@ -196,7 +196,7 @@ export async function manualTradingRoutes(
     if (!symbol || !accountId) throw new ManualBotError("symbol and accountId are required", 400);
     return sendBotRequest({ method: "GET",
       path: `/api/manual-trading/account-state?accountId=${encodeURIComponent(accountId)}`
-        + `&symbol=${encodeURIComponent(symbol)}` });
+        + `&symbol=${encodeURIComponent(symbol)}`, account: userIdOf(req) });
   }));
 
   app.get("/api/manual-trading/state", async (req, reply) => send(reply, async () => {
@@ -221,7 +221,7 @@ export async function manualTradingRoutes(
     }
     const symbol = (req.query as { symbol?: unknown }).symbol;
     const query = typeof symbol === "string" ? `?symbol=${encodeURIComponent(symbol)}` : "";
-    return sendBotRequest({ method: "GET", path: `/api/manual-trading/state${query}` });
+    return sendBotRequest({ method: "GET", path: `/api/manual-trading/state${query}`, account: userIdOf(req) });
   }));
 
   /**
@@ -284,10 +284,10 @@ export async function manualTradingRoutes(
      */
     if (!context) {
       return sendBotRequest({ method: "POST", path: "/api/manual-trading/orders",
-        body: command, requestId });
+        body: command, requestId, account: userIdOf(req) });
     }
     return sendBotRequest({ method: "POST", path: "/api/manual-trading/orders",
-      body: { ...command, shariah: context }, requestId });
+      body: { ...command, shariah: context }, requestId, account: userIdOf(req) });
   }));
 
   // Cancelling an order and editing stop-loss/take-profit protection can only
@@ -298,7 +298,7 @@ export async function manualTradingRoutes(
       const { requestId: _browserOnly, ...command } = body;
       return sendBotRequest({ method: "POST",
         path: `/api/manual-trading/orders/${encodeURIComponent(req.params.id)}/cancel`,
-        body: command, requestId });
+        body: command, requestId, account: userIdOf(req) });
     }));
 
   app.patch<{ Params: { id: string } }>("/api/manual-trading/positions/:id/protection", async (req, reply) =>
@@ -306,6 +306,6 @@ export async function manualTradingRoutes(
       const { requestId: _browserOnly, ...command } = body;
       return sendBotRequest({ method: "PATCH",
         path: `/api/manual-trading/positions/${encodeURIComponent(req.params.id)}/protection`,
-        body: command, requestId });
+        body: command, requestId, account: userIdOf(req) });
     }));
 }
