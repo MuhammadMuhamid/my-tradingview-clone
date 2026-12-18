@@ -18,6 +18,7 @@ import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
 import { isHostedControlOnly } from "../../compute/executionMode";
+import { deviceRunCostProblem } from "../../compute/deviceJobs";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { userIdOf } from "../../security/requestUser";
 import { ACTIVE_BACKTESTS, ACTIVE_BACKTESTS_ENV, CANDLES_PER_BACKTEST, CANDLES_PER_BACKTEST_ENV } from "../../optimizer/searchLimits";
@@ -41,8 +42,9 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * account's own backtests may cost. There is no administrator exemption.
  *
  * Review H1: one backtest (or one Stress window) is charged its own candle
- * limit, `SEARCH_MAX_CANDLES_PER_BACKTEST` (default 3,000,000 over every feed,
- * warm-up included; `optimizer/searchLimits.ts` says why), not a search
+ * limit, `SEARCH_MAX_CANDLES_PER_BACKTEST` (every feed, warm-up included; by
+ * default this machine's heap-and-lanes ceiling, ~1.46M on the owner's Mac —
+ * `optimizer/searchLimits.ts` says why), not a search
  * setting's: the owner's long default ma_rr_v9 runs (BT-02: ~985k candles)
  * ran before ACCT-A and run again, now for every account. The chart bars are
  * among those candles. The worker claims ordinary backtests BEFORE search
@@ -249,6 +251,9 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     if (mergedSizing) return reply.code(400).send({ error: mergedSizing });
     const costProblem = runCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime);
     if (costProblem) return reply.code(400).send({ error: costProblem });
+    // Recheck N2: on a hosted-control-only server the run goes to the account's computer; refuse now what a claim would.
+    const deviceProblem = isHostedControlOnly() ? deviceRunCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime) : null;
+    if (deviceProblem) return reply.code(400).send({ error: deviceProblem });
 
     const request: BacktestRequest = {
       strategyId: strategy.id,

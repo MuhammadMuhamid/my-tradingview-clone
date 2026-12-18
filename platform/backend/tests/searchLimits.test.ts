@@ -199,16 +199,24 @@ test("review LOW-1: a machine input that is not a positive finite number never d
   }
 });
 
-test("review H1: one backtest has its own candle limit, 3,000,000 by default, not bound by the search ceilings", async () => {
-  const { TODAY_CANDLES_PER_BACKTEST, ABSOLUTE_MAX_CANDLES_PER_BACKTEST } = await import("../src/optimizer/searchLimits");
-  for (const machine of [BIG, SMALL]) assert.equal(resolveSearchLimits({}, machine).candlesPerBacktest, TODAY_CANDLES_PER_BACKTEST);
-  assert.equal(TODAY_CANDLES_PER_BACKTEST, 3_000_000);
-  // Above any search setting's machine ceiling (SMALL: 300,000) and still taken as set.
-  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "8000000" }, SMALL).candlesPerBacktest, 8_000_000);
-  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "1e12" }, BIG).candlesPerBacktest, ABSOLUTE_MAX_CANDLES_PER_BACKTEST);
-  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "-1" }, BIG).candlesPerBacktest, 3_000_000);
+test("review H1 / recheck N1: one backtest has its own candle limit, its default the heap-and-lanes ceiling", () => {
+  // floor(apiHeap / 2 / lanes / 750 B): BIG (4,192 MB, 2 lanes) ≈ 1.47M, which admits BT-02 (~985k).
+  const big = Math.floor((4192 * 1024 * 1024) / 2 / 2 / 750);
+  assert.equal(ceilingsFor(BIG).candlesPerBacktest, big);
+  assert.equal(resolveSearchLimits({}, BIG).candlesPerBacktest, big, "unset: the measured ceiling");
+  assert.ok(big > 985_000 && big < 1_500_000, `${big}`);
+  // More lanes or a smaller heap lower it; never below today's 300,000.
+  assert.equal(ceilingsFor({ ...BIG, lanes: 4 }).candlesPerBacktest, Math.floor((4192 * 1024 * 1024) / 2 / 4 / 750));
+  assert.equal(ceilingsFor(SMALL).candlesPerBacktest, Math.floor((512 * 1024 * 1024) / 2 / 1 / 750));
+  assert.equal(ceilingsFor({ ...SMALL, apiHeapBytes: 64 * 1024 * 1024 }).candlesPerBacktest, 300_000);
+  // A setting may lower it, and is clamped to the ceiling above it (said in the start-up notes).
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "500000" }, BIG).candlesPerBacktest, 500_000);
+  const over = resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "3000000" }, BIG);
+  assert.equal(over.candlesPerBacktest, big);
+  assert.ok(over.notes.some((n) => /SEARCH_MAX_CANDLES_PER_BACKTEST=3000000 is above this machine's ceiling; using/.test(n)), over.notes.join(" | "));
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "-1" }, BIG).candlesPerBacktest, big);
   // A search setting's own bound is unchanged by it.
-  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "8000000" }, BIG).limits.candlesPerSetting, 300_000);
+  assert.equal(resolveSearchLimits({ SEARCH_MAX_CANDLES_PER_BACKTEST: "500000" }, BIG).limits.candlesPerSetting, 300_000);
 });
 
 test("review LOW-2: an account's waiting backtests are their own setting, not the batch size", () => {

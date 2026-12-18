@@ -169,19 +169,20 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal((await call("POST", "/api/backtests", alice, body({ configId: "00000000-0000-4000-8000-0000000000aa" }))).statusCode, 404);
   });
 
-  // ACCT-A review H1: a single backtest has its own candle limit (SEARCH_MAX_CANDLES_PER_BACKTEST, 3,000,000),
-  // not a search setting's 300,000 — the owner's BT-02 run (default ma_rr_v9, 1d, ~985k candles) ran before
+  // ACCT-A review H1 / recheck N1: a single backtest has its own candle limit (SEARCH_MAX_CANDLES_PER_BACKTEST, by
+  // default this machine's heap-and-lanes ceiling, ~1.46M here), not a search setting's 300,000 — the owner's BT-02 run (default ma_rr_v9, 1d, ~985k candles) ran before
   // ACCT-A and runs again, for every account alike.
   await t.test("review H1: a BT-02-sized run is admitted for every account; over the single-run limit is refused in words", async () => {
     const { feedBarCosts } = await import("../src/engine/backtester");
-    const { CANDLES_PER_BACKTEST } = await import("../src/optimizer/searchLimits");
-    assert.equal(CANDLES_PER_BACKTEST, 3_000_000);
+    const { CANDLES_PER_BACKTEST, ceilingsFor, thisMachine } = await import("../src/optimizer/searchLimits");
+    assert.equal(CANDLES_PER_BACKTEST, ceilingsFor(thisMachine()).candlesPerBacktest, "unset: the measured ceiling");
     const bt02 = body({ timeframe: "1d", startTime: "2025-07-01T00:00:00Z", endTime: "2026-12-17T00:00:00Z", params: {} });
     const loads = (b: { params: object; timeframe: string; startTime: string; endTime: string }) =>
       (feedBarCosts("ma_rr_v9", b.params as never, "BTCUSDT", b.timeframe as never, Date.parse(b.startTime), Date.parse(b.endTime)) ?? [])
         .reduce((sum, f) => sum + f.bars, 0);
     const bt02Candles = loads(bt02);
     assert.ok(bt02Candles > 900_000 && bt02Candles < 1_100_000, `BT-02 loads ~985k candles: ${bt02Candles}`);
+    assert.ok(CANDLES_PER_BACKTEST > bt02Candles, `this machine's ceiling ${CANDLES_PER_BACKTEST} admits BT-02`);
     const tooMuch = body({ timeframe: "1d", startTime: "2018-01-01T00:00:00Z",
       params: { qty_cash: 500, qty_pct_equity: 0, useMaTrend: true, ma1_tf: "1" } });
     assert.ok(loads(tooMuch) > CANDLES_PER_BACKTEST, "the refused case really is over the limit");
@@ -192,7 +193,8 @@ test("standard-account backtests: own, private, bounded", async (t) => {
       const before = (await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n;
       const refused = await call("POST", "/api/backtests", as, tooMuch);
       assert.equal(refused.statusCode, 400, refused.body);
-      assert.match(refused.json().error, /^This run would load [\d,]+ candles across the timeframes this strategy reads, warm-up included; a backtest from your account allows at most 3,000,000 \(the limit SEARCH_MAX_CANDLES_PER_BACKTEST set on this server\)\. Choose a shorter period/);
+      assert.match(refused.json().error, /^This run would load [\d,]+ candles across the timeframes this strategy reads, warm-up included; a backtest from your account allows at most [\d,]+ \(the limit SEARCH_MAX_CANDLES_PER_BACKTEST set on this server\)\. Choose a shorter period/);
+      assert.ok(refused.json().error.includes(CANDLES_PER_BACKTEST.toLocaleString("en-US")));
       assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n, before, "nothing was queued");
     }
   });

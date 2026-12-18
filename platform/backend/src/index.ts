@@ -122,7 +122,7 @@ async function main(): Promise<void> {
   {
     const limits = searchLimitsSummary();
     app.log.info({ limits: limits.limits, queuedCombinations: limits.queuedCombinations,
-      activeBacktests: limits.activeBacktests,
+      activeBacktests: limits.activeBacktests, candlesPerBacktest: limits.candlesPerBacktest,
       ceilings: limits.ceilings, machine: limits.machine, cores: limits.cores }, "search limits");
     // Review LOW-5: the setting is the note's first word (a "raised to" note has no "=").
     for (const note of limits.notes) app.log.warn({ setting: /^[A-Z0-9_]+/.exec(note)?.[0] ?? null }, note);

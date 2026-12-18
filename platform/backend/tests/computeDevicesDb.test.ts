@@ -553,6 +553,18 @@ test("hosted control with the account's own computers", async (t) => {
     assert.match(states.get(unowned.id)!.computeWaiting ?? "", /no owning account/);
   });
 
+  // OWNER17:ACCT-A recheck N2: what no computer claim would take is refused at submission, in words.
+  await t.test("hosted control only: a run larger than a computer's claim is refused when it is submitted", async () => {
+    await clearQueue();
+    const before = (await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests")).rows[0]!.n;
+    const end = Date.parse(String(simBacktestBody().endTime));
+    const res = await call(ada.cookie, "POST", "/api/backtests",
+      simBacktestBody({ timeframe: "1m", startTime: new Date(end - 120 * 86_400_000).toISOString() }));
+    assert.equal(res.statusCode, 400, res.body);
+    assert.match((res.json() as { error: string }).error, /a run on your computers may simulate at most 100,000\. Shorten the period/);
+    assert.equal((await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests")).rows[0]!.n, before, "nothing was queued");
+  });
+
   // OWNER17:ACCT-A review L1: a Stress window now carries its analysis's owner.
   await t.test("a Stress window is offered only to its owner's computer, and its result is checked like any run", async () => {
     await clearQueue();

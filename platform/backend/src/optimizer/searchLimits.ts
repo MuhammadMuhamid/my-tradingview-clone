@@ -75,17 +75,20 @@
  * ── One backtest (or one Stress window) is not one search setting ──────────
  *
  * ACCT-A review H1: a single run is charged its OWN candle limit,
- * `SEARCH_MAX_CANDLES_PER_BACKTEST` (default 3,000,000 candles over every feed,
- * warm-up included), the same for every account — not a search setting's
- * `candlesPerSetting`, whose ceiling is sized for `lanes` settings loading in
- * parallel and would refuse the owner's long default ma_rr_v9 runs (BT-02 loads
- * ~985k candles). Memory: one run's feeds are held by the API thread at about
- * 750 B a candle while read (~2.2 GB at the default) and by the native worker
- * at 56 B (~170 MB); the per-account waiting cap and the queue lanes bound how
- * many run at once, exactly as before ACCT-A, when the owner's runs had no
- * candle bound at all. The machine-measured search ceilings do not apply to it;
- * a value is accepted up to `ABSOLUTE_MAX_CANDLES_PER_BACKTEST` (a typo guard).
- * A search's own settings keep `candlesPerSetting`.
+ * `SEARCH_MAX_CANDLES_PER_BACKTEST` (candles over every feed, warm-up
+ * included), the same for every account — not a search setting's
+ * `candlesPerSetting` (300,000 by default), which would refuse the owner's long
+ * default ma_rr_v9 runs (BT-02 loads ~985k candles).
+ *
+ * Recheck N1: its default IS its ceiling, measured from this machine like the
+ * search ceilings: the API thread holds a run's rows at about 750 B a candle
+ * while they are read, and up to `lanes` runs are read at once in a process
+ * that also hosts LiveRunner, so each may use half the API heap shared by the
+ * lanes: floor(apiHeap / 2 / lanes / 750) — about 1.46M candles with 2 lanes
+ * and a 4.4 GB heap, which admits BT-02. Never below today's 300,000. A setting
+ * may lower it, or raise it only up to that ceiling (start-up log). The native
+ * worker holds 56 B a candle (~80 MB at 1.46M). A search's settings keep
+ * `candlesPerSetting`.
  *
  * ── A device ceiling later (CMP-05/06) ──────────────────────────────────
  *
@@ -158,11 +161,8 @@ export const TODAY_ACTIVE_BACKTESTS = 20;
 export const ACTIVE_BACKTESTS_ENV = "SEARCH_MAX_ACTIVE_BACKTESTS";
 /** CMP-04's name for it, read as a deprecated alias. */
 export const DEPRECATED_ACTIVE_BACKTESTS_ENV = "SEARCH_USER_MAX_ACTIVE_BACKTESTS";
-/** Candles one single backtest or Stress window may load (review H1; see the header). */
-export const TODAY_CANDLES_PER_BACKTEST = 3_000_000;
+/** Candles one single backtest or Stress window may load (review H1, recheck N1; see the header). */
 export const CANDLES_PER_BACKTEST_ENV = "SEARCH_MAX_CANDLES_PER_BACKTEST";
-/** Not a machine ceiling: only a guard against a typo of several zeros. */
-export const ABSOLUTE_MAX_CANDLES_PER_BACKTEST = 100_000_000;
 
 const KEYS = Object.keys(TODAY) as LimitKey[];
 /** The one setting name of a limit. */
@@ -219,6 +219,8 @@ export interface Ceilings extends SearchLimits {
   pineCandlesPerSetting: number;
   /** An account's backtests waiting or running. */
   activeBacktests: number;
+  /** Candles one single backtest or Stress window may load: also its default (recheck N1). */
+  candlesPerBacktest: number;
 }
 
 export function ceilingsFor(machine: Machine): Ceilings {
@@ -250,6 +252,7 @@ export function ceilingsFor(machine: Machine): Ceilings {
     queuedCombinations: Math.max(TODAY_QUEUED_COMBINATIONS, 2 * c.combinations),
     pineCandlesPerSetting: Math.max(TODAY.candlesPerSetting, Math.floor(pine)),
     activeBacktests: Math.max(TODAY_ACTIVE_BACKTESTS, 100),
+    candlesPerBacktest: Math.max(TODAY.candlesPerSetting, Math.floor(m.apiHeapBytes / 2 / lanes / API_BYTES_PER_CANDLE)),
   };
 }
 
@@ -325,7 +328,7 @@ export function resolveSearchLimits(env: NodeJS.ProcessEnv, machine: Machine): R
   const activeBacktests = readSetting(env, ACTIVE_BACKTESTS_ENV, [DEPRECATED_ACTIVE_BACKTESTS_ENV],
     TODAY_ACTIVE_BACKTESTS, ceilings.activeBacktests, notes);
   const candlesPerBacktest = readSetting(env, CANDLES_PER_BACKTEST_ENV, [],
-    TODAY_CANDLES_PER_BACKTEST, ABSOLUTE_MAX_CANDLES_PER_BACKTEST, notes);
+    ceilings.candlesPerBacktest, ceilings.candlesPerBacktest, notes);
   return { limits, queuedCombinations, activeBacktests, candlesPerBacktest, ceilings, notes };
 }
 

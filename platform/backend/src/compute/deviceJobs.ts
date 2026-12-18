@@ -38,7 +38,7 @@ import {
 import { envInt } from "../pine/runInWorker";
 import { limitsFor } from "../optimizer/searchLimits";
 import { isComputeDevice } from "../security/aiTokens";
-import { INTERVAL_MS, isInterval } from "../types/market";
+import { INTERVAL_MS, isInterval, type Interval } from "../types/market";
 import type { BacktestRow } from "../types/backtest";
 import { WireError, decodeWire, encodeNativeInput, encodeWire } from "./wire";
 
@@ -101,18 +101,27 @@ const n = (v: number): string => v.toLocaleString("en-US");
 /** Why this claimed run is too large for a computer's claim, or null. Reads only its strategy's key. */
 async function claimCostProblem(job: BacktestRow): Promise<string | null> {
   if (!isInterval(job.timeframe) || job.strategyId === null) return null;
-  const startMs = Date.parse(job.startTime);
-  const endMs = Date.parse(job.endTime);
-  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[job.timeframe]);
-  if (bars > CLAIM_LIMITS.barsPerSetting) {
-    return `This period is ${n(bars)} ${job.timeframe} bars; a run on your computers may simulate at most `
-      + `${n(CLAIM_LIMITS.barsPerSetting)}. Shorten the period or use a longer timeframe.`;
-  }
   const { rows: [strategy] } = await query<{ key: string }>("SELECT key FROM strategies WHERE id = $1", [job.strategyId]);
   if (!strategy) return null; // prepareNativeRun says what is wrong, as before
+  return deviceRunCostProblem(strategy.key, job.params, job.symbol, job.timeframe, Date.parse(job.startTime), Date.parse(job.endTime));
+}
+
+/**
+ * Why a run is too large for a computer's claim, or null — pure, so the
+ * Backtest route refuses it at submission on a hosted-control-only server
+ * (OWNER17:ACCT-A recheck N2) with the same sentence a claim would end it with.
+ */
+export function deviceRunCostProblem(
+  strategyKey: string, params: BacktestRow["params"], symbol: string, timeframe: Interval, startMs: number, endMs: number,
+): string | null {
+  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
+  if (bars > CLAIM_LIMITS.barsPerSetting) {
+    return `This period is ${n(bars)} ${timeframe} bars; a run on your computers may simulate at most `
+      + `${n(CLAIM_LIMITS.barsPerSetting)}. Shorten the period or use a longer timeframe.`;
+  }
   let loaded = 0;
   try {
-    loaded = (feedBarCosts(strategy.key, job.params, job.symbol, job.timeframe, startMs, endMs) ?? [])
+    loaded = (feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs) ?? [])
       .reduce((sum, f) => sum + f.bars, 0);
   } catch { return null; } // settings the strategy refuses: prepareNativeRun says so
   if (!Number.isFinite(loaded) || loaded > CLAIM_LIMITS.candlesPerSetting) {
