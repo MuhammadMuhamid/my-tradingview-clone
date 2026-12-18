@@ -166,7 +166,7 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     await call("POST", `/api/backtests/${admin.json().id}/cancel`, undefined, {});
   });
 
-  await t.test("waiting runs are capped per account, and one account's full queue never refuses another's", async () => {
+  await t.test("waiting runs are capped per account and across standard accounts", async () => {
     const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
     for (let i = 0; i < cap; i += 1) {
       const r = await call("POST", "/api/backtests", bob, body());
@@ -187,19 +187,21 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     await pool.query("UPDATE backtests SET status = 'done' WHERE id = (SELECT id FROM backtests WHERE owner_user_id = $1 AND status = 'queued' LIMIT 1)", [bob]);
     assert.equal((await call("POST", "/api/backtests", bob, body())).statusCode, 201);
 
-    // OWNER17:CMP-06 review M1: no cap shared across accounts. Three full accounts (where the old
-    // server-wide cap of 3 x 20 refused every other standard account) do not refuse a fourth.
-    for (let filler = 0; filler < 2; filler += 1) {
-      const someone = await newUser(`Filler ${filler}`);
-      for (let i = 0; i < cap; i += 1) {
+    // Server-wide: fill the remaining room with other standard accounts.
+    const room = routes.SERVER_MAX_USER_ACTIVE_BACKTESTS - cap;
+    let filled = 0;
+    while (filled < room) {
+      const someone = await newUser(`Filler ${filled}`);
+      for (let i = 0; i < Math.min(cap, room - filled); i += 1) {
         assert.equal((await call("POST", "/api/backtests", someone, body())).statusCode, 201);
       }
+      filled += Math.min(cap, room - filled);
     }
-    const fine = await call("POST", "/api/backtests", alice, body());
-    assert.equal(fine.statusCode, 201, `another account's full queue never refuses this one: ${fine.body}`);
-    assert.doesNotMatch(fine.body, /server is busy/);
+    const busy = await call("POST", "/api/backtests", alice, body());
+    assert.equal(busy.statusCode, 429);
+    assert.match(busy.json().error, /server is busy with other accounts' backtests/);
     const admin = await call("POST", "/api/backtests", undefined, body());
-    assert.equal(admin.statusCode, 201, admin.body);
+    assert.equal(admin.statusCode, 201, "the administrator is not held by the standard accounts' cap");
   });
 
   await t.test("review F1: the administrator's run (and an unowned one) is claimed before standard runs, which keep FIFO", async () => {
@@ -236,20 +238,19 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal(r.statusCode, 201, `the stale run is swept before counting: ${r.body}`);
   });
 
-  await t.test("review M1: every account is capped alike, the administrator's account too", async () => {
+  await t.test("OWNER17:CMP-06 recheck R2: on a server that runs research (local), the owner's 20-market batch is accepted while another backtest waits, and again back to back", async () => {
+    const mode = await import("../src/compute/executionMode");
+    assert.equal(mode.computeExecution(), "local", "this file runs the server as a local install");
     const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
     await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running')");
-    for (let i = 0; i < cap; i += 1) {
-      const r = await call("POST", "/api/backtests", undefined, body());
-      assert.equal(r.statusCode, 201, `run ${i + 1}: ${r.body}`);
+    assert.equal((await call("POST", "/api/backtests", undefined, body())).statusCode, 201, "one already waiting");
+    for (let batch = 0; batch < 2; batch += 1) {
+      for (let i = 0; i < cap; i += 1) {
+        const r = await call("POST", "/api/backtests", undefined, body());
+        assert.equal(r.statusCode, 201, `batch ${batch + 1}, market ${i + 1}: ${r.body}`);
+      }
     }
-    const over = await call("POST", "/api/backtests", undefined, body());
-    assert.equal(over.statusCode, 429, over.body);
-    assert.match(over.json().error, new RegExp(`already has ${cap} backtests waiting or running \\(at most ${cap} per account\\)`));
-    assert.doesNotMatch(over.json().error, /administrator|standard/i);
-    // ... and the administrator's full queue does not refuse anyone else.
-    const dora = await newUser("Dora");
-    assert.equal((await call("POST", "/api/backtests", dora, body())).statusCode, 201);
+    // A standard account is still held to its 20 and the shared 60, as at 9ccf338 (asserted above).
   });
 
   await t.test("deleting the account deletes its runs", async () => {

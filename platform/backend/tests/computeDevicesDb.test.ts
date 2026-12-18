@@ -511,6 +511,35 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal(deviceJobs.claimsPreparing(ada.id), 0, "every slot is given back");
   });
 
+  await t.test("recheck R2: hosted control only — each standard account has its own 20 and no shared cap; the owner stays uncapped", async () => {
+    await clearQueue();
+    const routes = await import("../src/api/routes/backtests");
+    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+    // Three standard accounts with no computer, full: at a local server's shared cap (3 x 20) everyone else would be refused.
+    for (let i = 0; i < 3; i += 1) {
+      const filler = await signup(`filler${i}@example.com`);
+      for (let k = 0; k < cap; k += 1) assert.equal((await call(filler.cookie, "POST", "/api/backtests", simBacktestBody())).statusCode, 201);
+      if (i === 0) {
+        const over = await call(filler.cookie, "POST", "/api/backtests", simBacktestBody());
+        assert.equal(over.statusCode, 429, "a standard account keeps its own 20");
+        assert.match((over.json() as { error: string }).error, new RegExp(`already has ${cap} backtests waiting or running`));
+      }
+    }
+    const another = await call(bob.cookie, "POST", "/api/backtests", simBacktestBody());
+    assert.equal(another.statusCode, 201, `no shared cap on a hosted-control server: ${another.body}`);
+    // The owner (administrator) is uncapped, as at 9ccf338: a 20-market batch while another waits, then another batch.
+    const owner = await signup("owner@example.com");
+    await query("UPDATE users SET role = 'admin' WHERE id = $1", [owner.id]);
+    assert.equal((await call(owner.cookie, "POST", "/api/backtests", simBacktestBody())).statusCode, 201);
+    for (let batch = 0; batch < 2; batch += 1) {
+      for (let k = 0; k < cap; k += 1) {
+        const r = await call(owner.cookie, "POST", "/api/backtests", simBacktestBody());
+        assert.equal(r.statusCode, 201, `owner batch ${batch + 1}, market ${k + 1}: ${r.body}`);
+      }
+    }
+    await clearQueue();
+  });
+
   await t.test("a run with no owning account is never offered to any computer", async () => {
     await clearQueue();
     const { rows: [s] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");

@@ -12,8 +12,8 @@
  * do not depend on where it ran (`tests/nativeWorker.test.ts` pins that).
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { extname } from "node:path";
+import { engineCodeIdentity } from "./engineIdentity";
 import type { BacktestRow, EquityPoint, OpenTrade, TradeRecord, BacktestMetrics } from "../types/backtest";
 import type { StrategyParams } from "../types/strategy";
 import type { Interval } from "../types/market";
@@ -157,18 +157,10 @@ let nativeFingerprint: string | undefined;
  */
 export function nativeEngineFingerprint(): string {
   if (nativeFingerprint) return nativeFingerprint;
+  // OWNER17:CMP-06 recheck R1: the engine's source identity, the same for a built server and a
+  // computer running from source (`engineIdentity.ts`); still re-read from disk by every thread.
   const hash = createHash("sha256").update(JSON.stringify([NATIVE_ENGINE_VERSION, correctionsFingerprint(), DEFAULT_MERGE_CONVENTION]));
-  const extension = extname(__filename);
-  function addEngineFiles(dir: string): void {
-    for (const entry of readdirSync(join(__dirname, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
-      const relativePath = join(dir, entry.name);
-      if (entry.isDirectory()) addEngineFiles(relativePath);
-      else if (entry.isFile() && extname(entry.name) === extension && !entry.name.endsWith(".d.ts")) {
-        hash.update(relativePath).update("\0").update(readFileSync(join(__dirname, relativePath))).update("\0");
-      }
-    }
-  }
-  addEngineFiles("");
+  hash.update("\0").update(engineCodeIdentity(__dirname, extname(__filename)));
   nativeFingerprint = `native:${hash.digest("hex")}`;
   return nativeFingerprint;
 }

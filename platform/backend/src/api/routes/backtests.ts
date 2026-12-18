@@ -17,6 +17,7 @@ import { checkBacktestMarket } from "../backtestMarket";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
+import { isHostedControlOnly } from "../../compute/executionMode";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import { USER_ACTIVE_BACKTESTS, limitSource, limitsFor } from "../../optimizer/searchLimits";
@@ -47,21 +48,24 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * administrator's and unowned ones (`repositories/backtests.claimNextQueued`):
  * the administrator's own backtest or Stress window never waits behind a
  * standard run; their search combinations can wait behind the runs below.
- * So the number waiting is capped PER ACCOUNT, for every account alike: a
- * full several-markets batch (20). Over it is a 429 with the sentence; nothing
- * is queued. OWNER17:CMP-04 review LOW-2: its own setting,
- * `SEARCH_USER_MAX_ACTIVE_BACKTESTS` (default 20), not tied to the batch size
- * the forms allow.
+ * So the number waiting is capped: per account, a full several-markets batch
+ * (20); across every standard account, three such batches. Over either cap
+ * is a 429 with the sentence; nothing is queued. OWNER17:CMP-04 review LOW-2:
+ * its own setting, `SEARCH_USER_MAX_ACTIVE_BACKTESTS` (default 20), not tied
+ * to the batch size the forms allow.
  *
- * OWNER17:CMP-06 review M1: there is no longer a server-wide cap shared by
- * the standard accounts (it was 3 × 20). With research on the accounts' own
- * computers, runs wait for THEIR account's computer; a few accounts whose
- * computers are off filled that shared cap and every other account was
- * refused while this server computed nothing. One account's waiting runs now
- * never refuse another's, and the administrator's account is counted like any
- * other (one equal personal account type: no admin/standard split here).
+ * OWNER17:CMP-06 review M1 / recheck R2: on a hosted-control-only server
+ * (COMPUTE_EXECUTION=devices) the shared cap is dropped. There runs wait for
+ * THEIR account's own computer, so a few accounts whose computers are off
+ * would fill a shared cap and refuse every other account while this server
+ * computes nothing; each standard account keeps its own 20. A server that runs
+ * research itself (local) keeps both caps exactly as before. The
+ * administrator's exemption is unchanged in both modes: it is existing
+ * admin/standard cleanup debt, retired with the rest at account unification —
+ * not a split this change adds.
  */
 export const USER_MAX_ACTIVE_BACKTESTS = USER_ACTIVE_BACKTESTS;
+export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 3 * USER_MAX_ACTIVE_BACKTESTS;
 
 /**
  * The Backtest list: every run except the combinations of an optimization.
@@ -249,27 +253,37 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       holdoutFraction: body.holdoutFraction,
     };
     /*
-     * The row, its owner and the account's queue cap in one transaction: the
-     * worker cannot claim it before its owner is written, and two requests of
-     * one account at once cannot both slip under its cap. The lock is the
-     * account's own, so accounts never wait on each other here.
+     * The row, its owner and (for a standard account) the queue caps in one
+     * transaction: the worker cannot claim it before its owner is written, and
+     * two requests at once cannot both slip under a cap.
      */
-    // Review L1: a run left `running` by a dead worker must not hold a place under the cap.
-    await sweepStaleRuns();
+    // Review L1: a run left `running` by a dead worker must not hold a place under the caps.
+    if (!admin) await sweepStaleRuns();
     const client = await pool.connect();
     const runQuery: typeof query = (text, values) => client.query(text, values);
     try {
       await client.query("BEGIN");
-      await runQuery("SELECT pg_advisory_xact_lock(hashtext('account_backtests_queue'), hashtext($1::text))", [owner]);
-      const { rows: [active] } = await runQuery<{ mine: number }>(
-        `SELECT count(*)::int AS mine FROM backtests
-          WHERE owner_user_id = $1 AND optimization_run_id IS NULL AND status IN ('queued', 'running')`,
-        [owner]);
-      if ((active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS) {
-        await client.query("ROLLBACK");
-        return reply.code(429).header("retry-after", "30").send({
-          error: `This account already has ${active!.mine} backtests waiting or running (at most `
-            + `${USER_MAX_ACTIVE_BACKTESTS} per account). Wait for one to finish, or cancel one, and try again.` });
+      if (!admin) {
+        // Hosted control only: the account's own lock and cap; a server that runs research: as before.
+        const shared = !isHostedControlOnly();
+        if (shared) await runQuery("SELECT pg_advisory_xact_lock(hashtext('user_backtests_queue'))");
+        else await runQuery("SELECT pg_advisory_xact_lock(hashtext('account_backtests_queue'), hashtext($1::text))", [owner]);
+        const { rows: [active] } = await runQuery<{ mine: number; all: number }>(
+          `SELECT count(*) FILTER (WHERE b.owner_user_id = $1)::int AS mine, count(*)::int AS all
+             FROM backtests b JOIN users u ON u.id = b.owner_user_id
+            WHERE b.optimization_run_id IS NULL AND b.status IN ('queued', 'running') AND u.role <> 'admin'
+              ${shared ? "" : "AND b.owner_user_id = $1"}`,
+          [owner]);
+        const busy = (active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS
+          ? `This account already has ${active!.mine} backtests waiting or running (at most `
+            + `${USER_MAX_ACTIVE_BACKTESTS}, the limit the administrator sets for standard accounts). Wait for one to finish, or cancel one, and try again.`
+          : shared && (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
+            ? "The server is busy with other accounts' backtests. Try again shortly."
+            : null;
+        if (busy) {
+          await client.query("ROLLBACK");
+          return reply.code(429).header("retry-after", "30").send({ error: busy });
+        }
       }
       const created = await backtests.createBacktest(request, runQuery);
       await runQuery("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [created.id, owner]);

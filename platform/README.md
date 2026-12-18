@@ -277,6 +277,14 @@ themselves on Node 26 when started another way; the start-up log names the Node
 version and whether Maglev is off. The flag cannot go in `NODE_OPTIONS` (Node
 refuses it there): pass it on the node command line, before `--import tsx`.
 
+**Engine identity (OWNER17:CMP-06 recheck R1).** A computer may run research
+for a server only when both run the same engine code. The identity is a hash of
+the engine's TypeScript source (`src/engine/**`); `npm run build` records it, with
+a hash of the compiled files, in `dist/engine/engine-identity.json`, so a built
+server (`node dist/index.js`) and a computer running from source
+(`npm run compute-device`) of the same commit agree. Built files changed after
+the build are vouched for by nothing and are refused.
+
 **Upgrading a local install (OWNER17:CMP-06).** Research now runs on a server
 only when `COMPUTE_EXECUTION=local` is set; a server started with
 `NODE_ENV=production` and no setting is hosted control only and runs no research
