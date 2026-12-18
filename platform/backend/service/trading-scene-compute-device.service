@@ -1,0 +1,30 @@
+# OWNER17:CMP-08: this computer runs its account's research for Trading Scene,
+# as a systemd USER service (Linux, WSL with systemd). TEMPLATE: render and
+# install it with
+#
+#     platform/scripts/compute-device-service.sh install --url <Trading Scene address>
+#
+# It holds the PATH of the computer's key file, never the key. Outbound only.
+# To keep it running while you are logged out: loginctl enable-linger "$USER".
+[Unit]
+Description=Trading Scene research on this computer (compute-device)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__BACKEND__
+ExecStart=__NODE_BIN__ --no-maglev --import tsx src/compute/deviceMain.ts
+Environment="TRADING_SCENE_URL=__URL__"
+Environment="TRADING_SCENE_DEVICE_TOKEN_FILE=__TOKEN_FILE__"
+Environment="COMPUTE_DEVICE_LANES=__LANES__"
+Environment="COMPUTE_DEVICE_STOP_GRACE_MS=10000"
+# Stop: SIGTERM, then room to finish or hand back a run in progress.
+KillSignal=SIGTERM
+TimeoutStopSec=40
+# Restart after a crash only: a refused key (exit 2) or a setup error (exit 1) is not retried in a loop.
+Restart=on-abnormal
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -46,6 +46,7 @@ import { buildManifest, datasetAgreement, type InputManifest } from "../../optim
 import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
 import { PINE_SEARCH_NOT_ON_DEVICES, isHostedControlOnly } from "../../compute/executionMode";
 import { marketDataReach } from "../../data/marketDataReach";
+import { searchActivity } from "../../compute/searchActivity";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import { calendarRefusal } from "../../data/resolution";
 import type { StrategyParams } from "../../types/strategy";
@@ -884,6 +885,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
     return {
       run: runView(run),
       progress,
+      // OWNER17:CMP-08: stage in words, last update, stale marking, measured rate, the computers working on it.
+      activity: await searchActivity(run),
       caution: OPTIMIZATION_CAUTION,
       /** What it ran on: recorded at creation, plus the candles each combination actually simulated. */
       inputs: run.input_manifest,

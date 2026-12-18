@@ -456,3 +456,27 @@ export async function releaseDeviceRuns(deviceId: string, sql: typeof query = qu
 /** The engine this server describes, for a computer's start-up check. */
 export const serverEngine = (): { identity: EngineIdentity; fingerprint: string } =>
   ({ identity: nativeEngineIdentity(), fingerprint: nativeEngineFingerprint() });
+
+/** OWNER17:CMP-08: why a run waits again after its computer was stopped on purpose. */
+export const releasedNote = (deviceName: string): string =>
+  `Your computer "${deviceName.slice(0, 60)}" was stopped before it finished this, so it is waiting for one of your computers again.`;
+
+/**
+ * OWNER17:CMP-08 — a computer being stopped (its service stopped, Ctrl-C)
+ * hands back a run it cannot finish in time, instead of leaving it to its
+ * lease. Only the attempt that holds the row may; it goes back to the queue
+ * for one of the account's computers (never to this server), and the attempt
+ * does not count towards the lost-computer limit — nothing was lost.
+ */
+export async function releaseForDevice(device: Device, jobId: string, attemptId: string):
+  Promise<{ released: true } | { released: false; stop: StopReason } | "not_found"> {
+  const { rows } = await query(
+    `UPDATE backtests SET ${RELEASE_DEVICE_COLUMNS}, compute_attempts = GREATEST(compute_attempts - 1, 0), compute_stage = $4
+      WHERE id = $1 AND compute_device_id = $2 AND compute_attempt_id = $3 AND status = 'running'
+      RETURNING id`,
+    [jobId, device.id, attemptId, releasedNote(device.name)]);
+  if (rows.length > 0) return { released: true };
+  const row = await readAttempt(jobId, device);
+  if (!row) return "not_found";
+  return { released: false, stop: stopReason(row, device, attemptId) ?? "finished" };
+}

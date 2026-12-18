@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  OWNER17:CMP-08: this Mac runs its account's research for Trading Scene, as a
+  user launch agent: it starts at login and keeps working with no browser page
+  or Terminal open. TEMPLATE: render and install it with
+
+      platform/scripts/compute-device-service.sh install --url <Trading Scene address>
+
+  It is a user agent (~/Library/LaunchAgents), never a system daemon. It holds
+  the PATH of the computer's key file, never the key. The runner only calls out
+  to Trading Scene; it opens no port.
+
+  Stop: SIGTERM. The runner takes no new work; a run in progress gets a short
+  grace to finish and upload, otherwise it is handed back to the queue at once.
+  ExitTimeOut leaves room for that before launchd would force it.
+  KeepAlive restarts it only after a crash: a refused key (exit 2) or a setup
+  error (exit 1) is not retried in a loop; fix it, then start it again.
+-->
+<plist version="1.0"><dict>
+  <key>Label</key><string>__LABEL__</string>
+  <key>ProgramArguments</key><array>
+    <string>__NODE_BIN__</string>
+    <!-- OWNER17:CMP-06 review H1: Node 26's Maglev tier miscompiles engine code; harmless on Node 20-24. -->
+    <string>--no-maglev</string>
+    <string>--import</string>
+    <string>tsx</string>
+    <string>src/compute/deviceMain.ts</string>
+  </array>
+  <key>WorkingDirectory</key><string>__BACKEND__</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>TRADING_SCENE_URL</key><string>__URL__</string>
+    <key>TRADING_SCENE_DEVICE_TOKEN_FILE</key><string>__TOKEN_FILE__</string>
+    <key>COMPUTE_DEVICE_LANES</key><string>__LANES__</string>
+    <key>COMPUTE_DEVICE_STOP_GRACE_MS</key><string>10000</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ExitTimeOut</key><integer>40</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>__LOG_DIR__/compute-device.log</string>
+  <key>StandardErrorPath</key><string>__LOG_DIR__/compute-device.log</string>
+</dict></plist>
