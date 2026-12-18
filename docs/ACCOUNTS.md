@@ -306,7 +306,11 @@ codes exist; tests use mock local Google identities only
 admin cookie/login stays separate (X-06). Release item: the rate limits (and the
 single-use OAuth state set) are per backend process, like the sign-in limits; with
 several replicas they multiply, so run one backend or move them to shared storage
-first.
+first. Pre-release gap: there is no operator recovery command yet for an
+account squatted (registered unverified on someone else's address) before invite
+mode was switched on — in invite mode its real owner can no longer take it back by
+Google or GitHub sign-in, and no command relinks or recovers it. Build one (audited,
+like `set-role`) before relying on invite mode with such accounts present.
 
 ## 5. Pages
 

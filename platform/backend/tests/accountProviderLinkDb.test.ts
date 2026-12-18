@@ -522,6 +522,36 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.equal((await row(f.id)).google_sub, null);
   });
 
+  await t.test("INVITE-01 follow-up: a join sealed in open mode is refused if the installation turned invite-only meanwhile", async () => {
+    const f = await verifiedUser("m1-switch@example.com");
+    const { secret } = await enable2fa(f.cookie, f.id);
+    google = { sub: "g-m1-switch", email: "m1-switch@example.com" };
+    const started = await oauth("google", null);
+    assert.match(String(started.headers.location), /^\/login\?step=2fa/);
+    const before = await row(f.id);
+    config.inviteOnly = true;
+    config.allowSignups = false;
+    try {
+      twoFactorLimiter.reset(f.id);
+      const refused = await call(pending(started), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+      assert.equal(refused.statusCode, 403, refused.body);
+      assert.equal((refused.json() as { code: string }).code, "google_link_from_profile");
+      assert.equal(session(refused), null, "no session");
+      assert.deepEqual(await row(f.id), before, "nothing written, the code not spent");
+    } finally {
+      config.inviteOnly = false;
+      config.allowSignups = true;
+    }
+    // The account's own sign-in (no join) still passes its second factor in either mode.
+    const own = await call(null, "POST", "/api/auth/login", { email: "m1-switch@example.com", password: "correct horse battery" });
+    config.inviteOnly = true;
+    try {
+      twoFactorLimiter.reset(f.id);
+      const ok = await call(pending(own), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+      assert.equal(ok.statusCode, 200, ok.body);
+    } finally { config.inviteOnly = false; }
+  });
+
   // ── 8b. X-06(b): a password-less account proves itself to its provider ─────
 
   await t.test("X-06(b): a provider-only account sets up 2FA only after a recent sign-in with its own provider", async () => {
