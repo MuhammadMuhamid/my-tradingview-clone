@@ -46,7 +46,8 @@ import type { BacktestRow } from "../types/backtest";
 import { executeBacktest, nativeEngineFingerprint, type ExecuteOptions } from "./backtester";
 import { executePineCombination } from "../pine/searchCombination";
 import { pineEngineFingerprint } from "../pine/strategyRun";
-import { BACKTEST_MAX_CONCURRENT } from "../pine/runInWorker";
+import { BACKTEST_MAX_CONCURRENT, workerBudget } from "../pine/runInWorker";
+import { NativeEngineChangedError } from "./nativeRun";
 
 const POLL_MS = 3000;
 export const HEARTBEAT_MS = 5_000;
@@ -96,9 +97,9 @@ export const RESTART_INTERRUPTED_MESSAGE =
  * left looking alive for the ten-minute bound. Any run whose heartbeat is
  * older than a few beats is marked interrupted at once — a restarted server
  * owns nothing yet, so the only runs with a fresh heartbeat are another live
- * worker's. If one of those was merely inside a long synchronous simulation,
- * it is not lost: `beat` keeps writing to it and a run that does finish keeps
- * its real result (see `processNextBacktest`).
+ * worker's. Such a run is not lost: its worker keeps beating (the simulation
+ * runs on a worker thread, OWNER17:CMP-02), and a run that was swept and does
+ * finish keeps its real result (see `processNextBacktest`).
  *
  * Queued combinations of a search are untouched and run after the restart;
  * the search's progress shows the interrupted ones.
@@ -296,6 +297,19 @@ export async function processNextBacktest(
     if (err instanceof RunCancelled || stop) {
       await endCancelled(job.id);
       log.info({ backtestId: job.id }, "backtest cancelled");
+    } else if (err instanceof NativeEngineChangedError) {
+      /*
+       * Review M1: the thread that would have run it loaded engine code (or
+       * settings) other than the ones this server — and a search's recorded
+       * fingerprint — describe. Nothing was computed or saved; a search's
+       * combination says so in the search's own words.
+       */
+      await query(
+        `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
+          WHERE id = $1`,
+        [job.id, job.optimizationRunId ? ENGINE_CHANGED_MESSAGE : err.message],
+      );
+      log.error({ backtestId: job.id }, "backtest not run: the engine on disk is not the one this server started with");
     } else {
       const message = (err as Error).message;
       await query(
@@ -321,6 +335,8 @@ export function startBacktestWorker(
   opts: { lanes?: number; execute?: Execute; pollMs?: number; heartbeatMs?: number } = {},
 ): { stop: () => void } {
   const lanes = Math.max(1, opts.lanes ?? BACKTEST_MAX_CONCURRENT);
+  // Review M2: the threads and heap this process may use, stated once.
+  log.info({ ...workerBudget(), lanes }, "backtest worker started");
   let active = 0;
   let sweeping = false;
   let stopped = false;

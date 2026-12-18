@@ -18,13 +18,15 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { executeBacktest } from "../src/engine/backtester";
-import { MODULES, simulateNative } from "../src/engine/nativeRun";
+import { MODULES, NativeEngineChangedError, nativeEngineFingerprint, simulateNative } from "../src/engine/nativeRun";
 import { BASE, H, synthetic, syntheticInput } from "./support/nativeSynthetic";
 import { createOfficialSpotAdapter, OFFICIAL_SPOT_DEFINITIONS,
   type OfficialSpotDependencies } from "../src/market/officialSpotAdapters";
 import { ProviderRegistry } from "../src/market/registry";
+import os from "node:os";
 import {
-  BACKTEST_MAX_CONCURRENT, NativeRunAborted, backtestPoolState, nativeWorkerEntry, poolState, runNativeInWorker,
+  BACKTEST_MAX_CONCURRENT, NativeRunAborted, backtestPoolState, envInt, nativeWorkerEntry, poolState, runNativeInWorker,
+  workerBudget,
 } from "../src/pine/runInWorker";
 import { pool } from "../src/db/pool";
 import type { BacktestRow } from "../src/types/backtest";
@@ -140,7 +142,41 @@ test("a simulation error is an ordinary failure with the same words on either th
 test("a worker whose engine configuration differs refuses rather than compute", async () => {
   const input = syntheticInput("ma_rr_v9", "1h", 200, { btcEnable: false });
   input.engine = { ...input.engine, merge: "chartOpen" };
-  await assert.rejects(runNativeInWorker(input), /different engine configuration/);
+  await assert.rejects(runNativeInWorker(input), NativeEngineChangedError);
+});
+
+test("review M1: a worker whose loaded engine code is not the server's fingerprint refuses, on either thread", async () => {
+  // The server's fingerprint is cached at its start; a deploy or edit since then means the
+  // freshly loaded worker code hashes differently. Simulated by handing a stale fingerprint.
+  const input = syntheticInput("msb_sr", "1h", 500, { qty_cash: 100 });
+  assert.equal(input.engine.code, nativeEngineFingerprint(), "the input carries the server's own fingerprint");
+  await runNativeInWorker(input); // matching code: runs
+  input.engine = { ...input.engine, code: "native:stale-engine-from-before-a-deploy" };
+  await assert.rejects(runNativeInWorker(input), (e: Error) => e instanceof NativeEngineChangedError
+    && /Restart the server/.test(e.message));
+  assert.throws(() => simulateNative(input), NativeEngineChangedError);
+});
+
+test("review L4: an env value that is not a number, or is negative, is the default; others are clamped", () => {
+  const env = { A: "abc", B: "-3", C: "", D: "0", E: "7.9", F: "99999", G: "Infinity" };
+  assert.equal(envInt("A", 8, 0, 100, env), 8);
+  assert.equal(envInt("B", 8, 0, 100, env), 8);
+  assert.equal(envInt("C", 8, 0, 100, env), 8);
+  assert.equal(envInt("UNSET", 8, 0, 100, env), 8);
+  assert.equal(envInt("D", 2, 1, 100, env), 1, "zero lanes is one lane, as PINE_MAX_CONCURRENT_RUNS=0 was");
+  assert.equal(envInt("D", 8, 0, 100, env), 0, "a zero queue stays zero");
+  assert.equal(envInt("E", 8, 0, 100, env), 7);
+  assert.equal(envInt("F", 8, 0, 100, env), 100);
+  assert.equal(envInt("G", 8, 0, 100, env), 8);
+});
+
+test("review M2: the stated budget — lanes leave a core free, heap and threads bounded", () => {
+  const b = workerBudget();
+  assert.ok(b.backtestLanes >= 1 && b.backtestLanes <= Math.max(1, os.availableParallelism() - 1));
+  assert.ok(b.nativeHeapMb >= 256 && b.nativeHeapMb <= 8192);
+  assert.ok(b.backtestLanes * b.nativeHeapMb <= Math.max(256 * b.backtestLanes, os.totalmem() / 1024 / 1024 / 2));
+  assert.equal(b.maxThreads, b.pineInteractiveRuns + b.pineCompiles + b.backtestLanes);
+  assert.ok(b.nativeTimeBudgetMs <= 2 ** 31 - 1 - 2_000, "review L1: never past the timer's ceiling");
 });
 
 // ── The API thread stays responsive, and the bounds hold ─────────────────────
@@ -207,8 +243,19 @@ test("a cancel that arrives while the thread is still starting answers at once a
     setTimeout(() => controller.abort(), i % 5 === 0 ? 0 : (i * 7) % 60);
     await run.then(() => undefined, (e: Error) => assert.ok(e instanceof NativeRunAborted, e.message));
   }
-  await new Promise((r) => setTimeout(r, 400)); // the deferred terminations land
-  assert.equal(backtestPoolState().running, 0);
+  for (let i = 0; i < 100 && backtestPoolState().running > 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(backtestPoolState().running, 0, "every deferred termination landed and freed its slot");
+});
+
+test("review L2: a cancelled thread that is still loading keeps its slot until it has really gone", async () => {
+  const small = syntheticInput("msb_sr", "1h", 2_000, { qty_cash: 100 });
+  const controller = new AbortController();
+  const run = runNativeInWorker(small, controller.signal);
+  setTimeout(() => controller.abort(), 0); // long before the thread has loaded its modules
+  await assert.rejects(run, NativeRunAborted);
+  assert.equal(backtestPoolState().running, 1, "answered at once, but the loading thread still holds its slot");
+  for (let i = 0; i < 150 && backtestPoolState().running > 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(backtestPoolState().running, 0, "released once the thread exited");
 });
 
 test("a run past its wall clock is stopped by terminating its thread, and says so", async () => {
@@ -216,7 +263,7 @@ test("a run past its wall clock is stopped by terminating its thread, and says s
   const long = syntheticInput("msb_sr", "1h", 700_000, { qty_cash: 100 });
   const started = performance.now();
   const outcome = await runNativeInWorker(long, undefined, 0).then(() => "finished", (e: Error) => e.message);
-  assert.match(outcome, /^Stopped: this backtest's simulation ran longer than 0 minutes, the limit for one run\. Nothing was saved\./);
+  assert.match(outcome, /^Stopped: this backtest's simulation ran longer than 1 second, the limit for one run\. Nothing was saved\./);
   assert.ok(performance.now() - started < 4_000, "stopped at the clock, not when the run would have ended");
   assert.equal(backtestPoolState().running, 0, "the slot is free again");
 });

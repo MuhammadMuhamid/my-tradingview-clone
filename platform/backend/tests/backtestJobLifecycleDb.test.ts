@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { Pool } from "pg";
 import { syntheticInput } from "./support/nativeSynthetic";
 import { runNativeInWorker } from "../src/pine/runInWorker";
+import { NativeEngineChangedError, nativeEngineFingerprint } from "../src/engine/nativeRun";
 
 const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
 const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_job_lifecycle`;
@@ -224,6 +225,70 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
     assert.equal(body.endReason, "cancelled");
     assert.equal(body.error, worker.CANCELLED_RUNNING_MESSAGE);
     assert.equal(body.metrics, null, "no result was written");
+  });
+
+  /*
+   * Review M1: each simulation loads engine code afresh on its own thread. If
+   * that code is not what the server's fingerprint (and a search's recorded
+   * one) describes — a deploy or an edit while it runs — nothing is computed
+   * or saved, and a search's combination says so in the search's own words.
+   * A stale fingerprint stands in for the changed code.
+   */
+  await t.test("a search combination whose worker loaded a different engine is refused and saves nothing", async () => {
+    await clearQueue();
+    const { rows: [search] } = await query<{ id: string }>(
+      `INSERT INTO optimization_runs (strategy_id, symbol, timeframe, start_time, end_time, base_params, varied,
+         objective, budget, grid_size, total, sampled, initial_capital, commission_pct, slippage_ticks,
+         holdout_fraction, input_manifest)
+       VALUES ($1, 'BTCUSDT', '1h', now() - interval '30 days', now(), '{}', '[]', '{}', 1, 1, 1, false, 1000, 0.1, 2, 0.2,
+         jsonb_build_object('engine', jsonb_build_object('fingerprint', $2::text)))
+       RETURNING id`, [strategy!.id, nativeEngineFingerprint()]);
+    const combo = await repo.createBacktest({
+      strategyId: strategy!.id, symbol: "BTCUSDT", timeframe: "1h",
+      startTime: Date.parse("2025-01-01T00:00:00Z"), endTime: Date.parse("2025-02-01T00:00:00Z"),
+      params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+      optimizationRunId: search!.id, optimizationOrdinal: 0,
+    });
+    const stale = syntheticInput("msb_sr", "1h", 500, { qty_cash: 100 });
+    stale.engine = { ...stale.engine, code: "native:stale-engine-from-before-a-deploy" };
+    let ran = false;
+    await worker.processNextBacktest(QUIET, async (_job, _log, opts) => {
+      ran = true;
+      const sim = await runNativeInWorker(stale, opts?.signal);
+      return { ...output, metrics: sim.metrics };
+    });
+    assert.ok(ran, "the search's own fingerprint matched, so the combination reached the engine");
+    const { rows: [row] } = await query<{ status: string; end_reason: string; error: string; metrics: unknown }>(
+      "SELECT status, end_reason, error, metrics FROM backtests WHERE id = $1", [combo.id]);
+    assert.equal(row!.status, "error");
+    assert.equal(row!.end_reason, "interrupted");
+    assert.equal(row!.error, worker.ENGINE_CHANGED_MESSAGE);
+    assert.equal(row!.metrics, null, "no result was written");
+
+    // An ordinary backtest says it in its own words.
+    const plain = await queue();
+    await worker.processNextBacktest(QUIET, async () => { throw new NativeEngineChangedError(); });
+    const body = await read(plain.id);
+    assert.equal(body.endReason, "interrupted");
+    assert.match(body.error, /^Not run: .*Restart the server and run it again\.$/);
+    assert.equal(body.metrics, null);
+  });
+
+  /* Review L3: the native wall clock, through the queue, with a tiny budget in place of 30 minutes. */
+  await t.test("a native run past its wall clock ends the row as a failure in words and saves nothing", async () => {
+    await clearQueue();
+    const run = await queue();
+    // SYNTHETIC FIXTURE input that needs several seconds; budget 0 leaves only the 2-second grace.
+    const long = syntheticInput("msb_sr", "1h", 700_000, { qty_cash: 100 });
+    await worker.processNextBacktest(QUIET, async (_job, _log, opts) => {
+      const sim = await runNativeInWorker(long, opts?.signal, 0);
+      return { ...output, metrics: sim.metrics };
+    }, 20);
+    const body = await read(run.id);
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, null, "an ordinary failure, not a cancel or an interruption");
+    assert.match(body.error, /^Stopped: this backtest's simulation ran longer than 1 second, the limit for one run\. Nothing was saved\./);
+    assert.equal(body.metrics, null);
   });
 
   await t.test("the worker runs independent queued jobs at once, each claimed once, each finished", async () => {

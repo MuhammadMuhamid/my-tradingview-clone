@@ -14,7 +14,7 @@
  */
 import { parentPort, workerData } from "node:worker_threads";
 import {
-  simulateNative, unpackFeeds, type NativeSimulationInput, type NativeSimulationResult, type PackedBars,
+  NativeEngineChangedError, simulateNative, unpackFeeds, type NativeSimulationInput, type NativeSimulationResult, type PackedBars,
 } from "./nativeRun";
 
 /** The input with its feeds packed for transfer (`packFeeds`). */
@@ -25,13 +25,15 @@ export interface NativeWorkerRequest {
 
 export type NativeWorkerResponse =
   | { kind: "native"; result: NativeSimulationResult }
-  | { kind: "native-error"; message: string };
+  /** `engineChanged`: this thread's engine is not the caller's (review M1). */
+  | { kind: "native-error"; message: string; engineChanged?: true };
 
 export function executeNative(req: NativeWorkerRequest): NativeWorkerResponse {
   try {
     return { kind: "native", result: simulateNative({ ...req.input, feeds: unpackFeeds(req.input.feeds) }) };
   } catch (err) {
-    return { kind: "native-error", message: (err as Error).message };
+    return { kind: "native-error", message: (err as Error).message,
+      ...(err instanceof NativeEngineChangedError ? { engineChanged: true as const } : {}) };
   }
 }
 

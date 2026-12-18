@@ -11,6 +11,9 @@
  * simulated whichever thread runs it, so a run's metrics, trades and windows
  * do not depend on where it ran (`tests/nativeWorker.test.ts` pins that).
  */
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { extname, join } from "node:path";
 import type { BacktestRow, EquityPoint, OpenTrade, TradeRecord, BacktestMetrics } from "../types/backtest";
 import type { StrategyParams } from "../types/strategy";
 import type { Interval } from "../types/market";
@@ -112,11 +115,13 @@ export interface NativeSimulationInput {
   entryUnit: EntryUnit;
   minHoldoutBars: number;
   /**
-   * The engine the caller runs. A thread whose corrections or merge rule
-   * differ (a different `ENGINE_CORRECTIONS` / `MTF_MERGE_CONVENTION`) refuses
-   * rather than compute a result the caller would label as its own.
+   * The engine the caller runs. A thread whose corrections, merge rule or
+   * engine code differ (a different `ENGINE_CORRECTIONS` /
+   * `MTF_MERGE_CONVENTION`, or engine files changed on disk since the server
+   * started) refuses rather than compute a result the caller would label as
+   * its own.
    */
-  engine: { corrections: string; merge: string };
+  engine: { corrections: string; merge: string; code: string };
 }
 
 export interface NativeSimulationResult {
@@ -133,6 +138,39 @@ export interface NativeSimulationResult {
   spreadPaid: number;
   /** The run's own log lines, in order, for the caller to write. */
   logs: string[];
+}
+
+/** The engine generation every new native result is stamped with. */
+export const NATIVE_ENGINE_VERSION = "v2-corrected";
+
+let nativeFingerprint: string | undefined;
+
+/**
+ * Identify the shipped engine code and the runtime choices that affect a search.
+ *
+ * Cached per thread. OWNER17:CMP-02 review M1: every simulation runs on a
+ * fresh worker thread that loads `engine/**` from disk again, so that thread
+ * hashes the files it loaded and refuses when they are not the code the
+ * server's own fingerprint (the one a search records and is checked against)
+ * describes — a deploy or an edit while the server runs cannot put a second
+ * engine's results into one ranking.
+ */
+export function nativeEngineFingerprint(): string {
+  if (nativeFingerprint) return nativeFingerprint;
+  const hash = createHash("sha256").update(JSON.stringify([NATIVE_ENGINE_VERSION, correctionsFingerprint(), DEFAULT_MERGE_CONVENTION]));
+  const extension = extname(__filename);
+  function addEngineFiles(dir: string): void {
+    for (const entry of readdirSync(join(__dirname, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+      const relativePath = join(dir, entry.name);
+      if (entry.isDirectory()) addEngineFiles(relativePath);
+      else if (entry.isFile() && extname(entry.name) === extension && !entry.name.endsWith(".d.ts")) {
+        hash.update(relativePath).update("\0").update(readFileSync(join(__dirname, relativePath))).update("\0");
+      }
+    }
+  }
+  addEngineFiles("");
+  nativeFingerprint = `native:${hash.digest("hex")}`;
+  return nativeFingerprint;
 }
 
 /** One feed's columns as `Float64Array`s, so they cross to a worker thread by transfer, not by copy. */
@@ -174,14 +212,25 @@ export function unpackFeeds(packed: readonly PackedBars[]): Bars[] {
 
 /** The engine identity this thread runs, as `NativeSimulationInput.engine` states it. */
 export function nativeEngineIdentity(): NativeSimulationInput["engine"] {
-  return { corrections: correctionsFingerprint(ACTIVE_CORRECTIONS), merge: DEFAULT_MERGE_CONVENTION };
+  return {
+    corrections: correctionsFingerprint(ACTIVE_CORRECTIONS), merge: DEFAULT_MERGE_CONVENTION,
+    code: nativeEngineFingerprint(),
+  };
+}
+
+/** The thread that would run a simulation is not the engine the server describes (review M1). */
+export class NativeEngineChangedError extends Error {
+  constructor() {
+    super("Not run: the engine code or settings this backtest would run on are not the ones this server started "
+      + "with (it was updated while running). Restart the server and run it again.");
+  }
 }
 
 export function simulateNative(input: NativeSimulationInput): NativeSimulationResult {
   const here = nativeEngineIdentity();
-  if (here.corrections !== input.engine.corrections || here.merge !== input.engine.merge) {
-    throw new Error("The backtest worker thread runs a different engine configuration from the server's, "
-      + "so this run was not computed. Restart the server.");
+  if (here.corrections !== input.engine.corrections || here.merge !== input.engine.merge
+    || here.code !== input.engine.code) {
+    throw new NativeEngineChangedError();
   }
   const module = MODULES[input.strategyKey] as typeof maRrV9Module | undefined;
   if (!module) throw new Error(`no engine module registered for strategy '${input.strategyKey}'`);

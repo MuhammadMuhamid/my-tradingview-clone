@@ -15,7 +15,9 @@
 import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { packFeeds, type NativeSimulationInput, type NativeSimulationResult } from "../engine/nativeRun";
+import {
+  NativeEngineChangedError, packFeeds, type NativeSimulationInput, type NativeSimulationResult,
+} from "../engine/nativeRun";
 import type { NativeWorkerRequest, NativeWorkerResponse } from "../engine/native.worker";
 import type { BrokerOptions } from "../engine/broker";
 import type { StrategySettings } from "./strategy";
@@ -23,47 +25,85 @@ import type { Bars } from "../engine/mtf";
 import type { PineError, PineMeta, SecurityFeed } from "./interpreter";
 import type { PineCompileWorkerRequest, PineWorkerRequest, PineWorkerResponse } from "./runner.worker";
 
-/** Simultaneous Pine runs. Two keeps a spare core for the API itself. */
-const MAX_CONCURRENT = Math.max(1, Number(process.env.PINE_MAX_CONCURRENT_RUNS ?? 2));
+/**
+ * A whole number from the environment, clamped into [min, max]. Unset, empty,
+ * non-finite or negative is `fallback` (OWNER17:CMP-02 review L4): a typo
+ * never means NaN slots or an unbounded queue.
+ */
+export function envInt(
+  name: string, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER, env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env[name];
+  const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+/** Simultaneous interactive Pine runs (chart, editor, `/api/pine/run`). Two keeps a spare core for the API itself. */
+const MAX_CONCURRENT = envInt("PINE_MAX_CONCURRENT_RUNS", 2, 1);
 /** Runs allowed to wait. Beyond this the caller is told to try again. */
-const MAX_QUEUED = Math.max(0, Number(process.env.PINE_MAX_QUEUED_RUNS ?? 8));
+const MAX_QUEUED = envInt("PINE_MAX_QUEUED_RUNS", 8, 0);
 /**
  * Script checks (the declaration pass) have their OWN workers and queue, so an
  * editor's diagnostics and a Save never wait behind another user's 45-second
  * chart run or backtest (MCP review R1). A check is bounded at about two
  * seconds, so a small lane drains fast.
  */
-const MAX_CONCURRENT_COMPILES = Math.max(1, Number(process.env.PINE_MAX_CONCURRENT_COMPILES ?? 2));
-const MAX_QUEUED_COMPILES = Math.max(0, Number(process.env.PINE_MAX_QUEUED_COMPILES ?? 8));
+const MAX_CONCURRENT_COMPILES = envInt("PINE_MAX_CONCURRENT_COMPILES", 2, 1);
+const MAX_QUEUED_COMPILES = envInt("PINE_MAX_QUEUED_COMPILES", 8, 0);
 /** Heap ceiling for one run. A script that exceeds it kills only its thread. */
-const MAX_HEAP_MB = Math.max(64, Number(process.env.PINE_WORKER_HEAP_MB ?? 512));
+const MAX_HEAP_MB = envInt("PINE_WORKER_HEAP_MB", 512, 64);
 /** Grace after the interpreter's own deadline before the thread is terminated. */
 const TERMINATE_GRACE_MS = 2_000;
 /** The declaration pass's own cooperative deadline (`PineInterpreter.collectMeta`). */
 const COMPILE_BUDGET_MS = 2_000;
+/** `setTimeout`'s ceiling; a longer delay fires after 1 ms (review L1). */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
-/** A positive whole number from the environment, or `fallback` (a typo never means NaN slots). */
-function envCount(name: string, fallback: number): number {
-  const n = Math.floor(Number(process.env[name]));
-  return Number.isFinite(n) && n >= 1 ? n : fallback;
-}
-
+/** Cores the backtest queue may use: all but one, which stays the API thread's. */
+const QUEUE_CORES = Math.max(1, os.availableParallelism() - 1);
 /**
- * OWNER17:CMP-02: backtests the queue runs at once (`engine/worker.ts`): native
+ * OWNER17:CMP-02: backtests the queue runs at once (`engine/worker.ts`) — native
  * simulations and Pine search combinations alike, each on its own worker
- * thread. Two by default, and never more than the cores less one, so the API
- * thread keeps a core of its own.
+ * thread from the queue's own pool, so this is ALSO the cap on Pine search
+ * combinations (`PINE_MAX_CONCURRENT_RUNS` caps interactive Pine runs only).
+ * Two by default; never more than the cores less one, whatever is set.
  */
-export const BACKTEST_MAX_CONCURRENT = envCount("BACKTEST_MAX_CONCURRENT_RUNS",
-  Math.max(1, Math.min(2, os.availableParallelism() - 1)));
-/** Heap ceiling for one native simulation's thread (feeds, signals and the per-bar equity curve). */
-const NATIVE_HEAP_MB = Math.max(256, envCount("NATIVE_WORKER_HEAP_MB", 2048));
+export const BACKTEST_MAX_CONCURRENT = envInt("BACKTEST_MAX_CONCURRENT_RUNS", Math.min(2, QUEUE_CORES), 1, QUEUE_CORES);
+/**
+ * Heap ceiling for one native simulation's thread (feeds, signals and the
+ * per-bar equity curve): 256–8192 MB, and the queue's lanes together never
+ * more than half this machine's memory.
+ */
+const NATIVE_HEAP_MB = Math.min(
+  envInt("NATIVE_WORKER_HEAP_MB", 2048, 256, 8192),
+  Math.max(256, Math.floor(os.totalmem() / 1024 / 1024 / 2 / BACKTEST_MAX_CONCURRENT)),
+);
 /**
  * Wall clock for one native simulation. Generous: a standard account's run
  * is capped at 300,000 candles and simulates in seconds; this only stops a
- * runaway, by terminating its thread.
+ * runaway, by terminating its thread. 1 s up to the timer's own ceiling.
  */
-export const NATIVE_TIME_BUDGET_MS = envCount("NATIVE_RUN_TIME_BUDGET_MS", 30 * 60_000);
+export const NATIVE_TIME_BUDGET_MS = envInt("NATIVE_RUN_TIME_BUDGET_MS", 30 * 60_000, 1_000,
+  MAX_TIMER_MS - TERMINATE_GRACE_MS);
+
+/**
+ * Every worker thread this process may run at once, and the most heap they
+ * may hold together — logged once when the backtest worker starts (review M2).
+ */
+export function workerBudget(): {
+  backtestLanes: number; nativeHeapMb: number; nativeTimeBudgetMs: number;
+  pineInteractiveRuns: number; pineCompiles: number; pineHeapMb: number;
+  maxThreads: number; maxWorkerHeapMb: number;
+} {
+  return {
+    backtestLanes: BACKTEST_MAX_CONCURRENT, nativeHeapMb: NATIVE_HEAP_MB, nativeTimeBudgetMs: NATIVE_TIME_BUDGET_MS,
+    pineInteractiveRuns: MAX_CONCURRENT, pineCompiles: MAX_CONCURRENT_COMPILES, pineHeapMb: MAX_HEAP_MB,
+    maxThreads: MAX_CONCURRENT + MAX_CONCURRENT_COMPILES + BACKTEST_MAX_CONCURRENT,
+    maxWorkerHeapMb: (MAX_CONCURRENT + MAX_CONCURRENT_COMPILES) * MAX_HEAP_MB
+      + BACKTEST_MAX_CONCURRENT * Math.max(NATIVE_HEAP_MB, MAX_HEAP_MB),
+  };
+}
 
 export class PineBusyError extends Error {
   constructor(message = "too many Pine runs are already queued; try again in a moment") {
@@ -318,6 +358,7 @@ async function inWorker(
   transferList: ArrayBuffer[] = [],
 ): Promise<WorkerOutcome> {
   if (!(await pool.acquire(signal))) return { kind: "aborted" };
+  let releaseWhenGone: Promise<void> | null = null;
   try {
     return await new Promise<WorkerOutcome>((resolve) => {
       const entry = "mode" in payload && payload.mode === "native" ? nativeWorkerEntry() : pineWorkerEntry();
@@ -338,9 +379,14 @@ async function inWorker(
        */
       let loaded = !("mode" in payload && payload.mode === "native");
       let killWhenLoaded = false;
+      let exited = false;
       const kill = (): void => {
-        if (loaded) void worker.terminate();
-        else killWhenLoaded = true;
+        if (loaded || exited) void worker.terminate();
+        else {
+          killWhenLoaded = true;
+          // Review L2: the slot stays taken until that thread has really gone.
+          releaseWhenGone = new Promise<void>((done) => worker.once("exit", () => done()));
+        }
       };
       const onAbort = (): void => finish({ kind: "aborted" });
       const finish = (outcome: WorkerOutcome): void => {
@@ -353,7 +399,7 @@ async function inWorker(
       };
       const killer = setTimeout(
         () => finish({ kind: "timeout", budgetMs }),
-        budgetMs + TERMINATE_GRACE_MS
+        Math.min(budgetMs + TERMINATE_GRACE_MS, MAX_TIMER_MS)
       );
       // Do not hold the process open for a run nobody is waiting on.
       killer.unref?.();
@@ -369,6 +415,7 @@ async function inWorker(
         finish(crashOutcome(err, entry));
       });
       worker.on("exit", (code) => {
+        exited = true;
         // An exit with no message means the thread died: terminated for the
         // wall clock, or killed by its own heap limit. A thread that already
         // reported an error exits here too, and has been answered already.
@@ -378,8 +425,18 @@ async function inWorker(
       });
     });
   } finally {
-    pool.release();
+    if (releaseWhenGone) void (releaseWhenGone as Promise<void>).then(() => pool.release());
+    else pool.release();
   }
+}
+
+/** "45 seconds" or "30 minutes" (review L3: never "0 minutes"). */
+function durationWords(ms: number): string {
+  if (ms < 120_000) {
+    const s = Math.max(1, Math.round(ms / 1000));
+    return `${s} second${s === 1 ? "" : "s"}`;
+  }
+  return `${Math.round(ms / 60_000)} minutes`;
 }
 
 /** Thrown when a native run was stopped because its caller cancelled it; nothing is returned. */
@@ -404,10 +461,10 @@ export async function runNativeInWorker(
     backtestPool, NATIVE_HEAP_MB, transfer);
   switch (outcome.kind) {
     case "native": return outcome.result;
-    case "native-error": throw new Error(outcome.message);
+    case "native-error": throw outcome.engineChanged ? new NativeEngineChangedError() : new Error(outcome.message);
     case "aborted": throw new NativeRunAborted();
     case "timeout":
-      throw new Error(`Stopped: this backtest's simulation ran longer than ${Math.round(budgetMs / 60_000)} minutes, `
+      throw new Error(`Stopped: this backtest's simulation ran longer than ${durationWords(budgetMs)}, `
         + "the limit for one run. Nothing was saved. Try a shorter date range.");
     case "crash":
       throw new Error(outcome.outOfMemory

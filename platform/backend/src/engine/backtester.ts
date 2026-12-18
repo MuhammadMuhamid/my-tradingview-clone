@@ -2,9 +2,6 @@
  * Backtest orchestration: resolve params → ensure data (chart + every MTF/BTC
  * feed with warmup) → run the strategy bar loop → persist trades/metrics.
  */
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
 import type { BacktestRow } from "../types/backtest";
 import type { StrategyParams } from "../types/strategy";
 import * as candleRepo from "../repositories/candles";
@@ -13,14 +10,16 @@ import { registerInstrument } from "../data/instrumentRegistration";
 import * as strategyRepo from "../repositories/strategies";
 import { ensureCandles, syncExchangeFilters } from "../data/binanceRest";
 import { assertNoInternalCandleGaps } from "../data/candleSeries";
-import { DEFAULT_MERGE_CONVENTION, FeedStore, toBars, type Bars } from "./mtf";
+import { FeedStore, toBars, type Bars } from "./mtf";
 import type { EntryUnit, RejectedEntry } from "./broker";
 import type { WindowSplit } from "./holdout";
 import { MIN_SESSION_HOLDOUT_BARS } from "./segments";
 import { datasetFingerprint, feedFingerprint, type FeedFingerprint } from "../optimizer/nativeInputs";
 import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint } from "./corrections";
 import type { maRrV9Module } from "./strategies/ma_rr_v9";
-import { MODULES, nativeEngineIdentity, simulateNative, type NativeSimulationInput } from "./nativeRun";
+import {
+  MODULES, NATIVE_ENGINE_VERSION, nativeEngineFingerprint, nativeEngineIdentity, simulateNative, type NativeSimulationInput,
+} from "./nativeRun";
 import { runNativeInWorker } from "../pine/runInWorker";
 import type { TradeRecord, BacktestMetrics, EquityPoint, OpenTrade } from "../types/backtest";
 import { resolutionMs } from "../data/resolution";
@@ -114,29 +113,12 @@ export function feedNeeds(
     .map((need) => ({ symbol: need.symbol, interval: need.interval }));
 }
 
-/** The engine generation every new native result is stamped with. */
-export const NATIVE_ENGINE_VERSION = "v2-corrected";
-
-let nativeFingerprint: string | undefined;
-
-/** Identify the shipped engine code and the runtime choices that affect a search. */
-export function nativeEngineFingerprint(): string {
-  if (nativeFingerprint) return nativeFingerprint;
-  const hash = createHash("sha256").update(JSON.stringify([NATIVE_ENGINE_VERSION, correctionsFingerprint(), DEFAULT_MERGE_CONVENTION]));
-  const extension = extname(__filename);
-  function addEngineFiles(dir: string): void {
-    for (const entry of readdirSync(join(__dirname, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
-      const relativePath = join(dir, entry.name);
-      if (entry.isDirectory()) addEngineFiles(relativePath);
-      else if (entry.isFile() && extname(entry.name) === extension && !entry.name.endsWith(".d.ts")) {
-        hash.update(relativePath).update("\0").update(readFileSync(join(__dirname, relativePath))).update("\0");
-      }
-    }
-  }
-  addEngineFiles("");
-  nativeFingerprint = `native:${hash.digest("hex")}`;
-  return nativeFingerprint;
-}
+/*
+ * The engine generation and the engine-code fingerprint moved to
+ * `./nativeRun.ts` (OWNER17:CMP-02 review M1), so the worker thread that runs
+ * a simulation can fingerprint the code IT loaded; re-exported here.
+ */
+export { NATIVE_ENGINE_VERSION, nativeEngineFingerprint } from "./nativeRun";
 
 export interface BacktestOutput {
   metrics: BacktestMetrics;
