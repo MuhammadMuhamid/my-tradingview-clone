@@ -95,9 +95,11 @@ const UNION = `
       SELECT count(*) FILTER (WHERE k.status = 'done')::int AS done,
              count(*) FILTER (WHERE k.status IN ('done', 'error'))::int AS finished,
              count(*) FILTER (WHERE k.status = 'running')::int AS active,
-             count(*) FILTER (WHERE k.compute_device_id IS NOT NULL AND k.status IN ('running', 'done'))::int AS on_device,
-             count(*) FILTER (WHERE k.compute_device_id IS NULL AND k.status IN ('running', 'done'))::int AS on_server,
-             min(dn.name) AS device_name,
+             count(*) FILTER (WHERE (k.compute_device_id IS NOT NULL OR k.result_provenance->'computedOn'->>'where' = 'device')
+                                AND k.status IN ('running', 'done'))::int AS on_device,
+             count(*) FILTER (WHERE k.compute_device_id IS NULL AND COALESCE(k.result_provenance->'computedOn'->>'where', '') <> 'device'
+                                AND k.status IN ('running', 'done'))::int AS on_server,
+             COALESCE(min(dn.name), min(k.result_provenance->'computedOn'->>'deviceName')) AS device_name,
              max(GREATEST(k.started_at, k.heartbeat_at, k.finished_at)) AS last_change
         FROM backtests k LEFT JOIN ai_tokens dn ON dn.id = k.compute_device_id
        WHERE k.optimization_run_id = r.id) c ON true
