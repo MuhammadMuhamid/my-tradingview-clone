@@ -228,6 +228,7 @@ test("the page links to the Journal and Operations, and states the recovery path
   assert.equal(screen.getByRole("link", { name: "Journal" }).getAttribute("href"), "/journal");
   assert.ok(screen.getAllByRole("link", { name: "Operations" }).every((a) => a.getAttribute("href") === "/operations"));
   assert.ok(body().includes("If Trading Scene cannot reach the Bot, the Bot keeps running"));
+  assert.ok(body().includes("break-glass command"), "the Platform-independent controls are named (C2 review O1)");
   // OWNER17:C2: the Classic dashboard is gone, so the note never offers it as a fallback.
   assert.ok(!/VITE_PLATFORM_URL|standalone dashboard/.test(body()));
 });

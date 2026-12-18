@@ -366,8 +366,15 @@ browser parity journey (campaign E2E `j-execution-bot-parity`). The Bot origin k
 ticket from the Platform) and the webhook/control routes; every old dashboard
 URL redirects to `/bot`. Execution notifications are the Platform's (above).
 *If the Platform or its signed channel is down:* open trades keep running and
-TP/SL keeps being checked on the Bot; to stop the Bot, stop its process. The old
-dashboard is in Git history only (Bot commit before `OWNER17:C2`); restoring it
+TP/SL keeps being checked on the Bot. The Bot host's operator has a
+**break-glass** command (`npm run breakglass -- status | halt | resume |
+pause-entries | resume-entries | close <tradeId> | partial-close <tradeId> <pct>`,
+optional `--account <platformUserId>` for one account's personal switch). It
+has no UI, listener or HTTP route, runs only against the Bot's local database,
+calls the same halt/pause/close functions as the signed routes (same TP/SL,
+latch, DRY_RUN and network rules) and records each action as a control command
+by `local operator (break-glass)`. Bot README "Break-glass". Stopping the Bot
+process also stops TP/SL checks. The old dashboard is in Git history only (Bot commit before `OWNER17:C2`); restoring it
 is an owner decision, not a routine path.
 
 ### Feed freshness

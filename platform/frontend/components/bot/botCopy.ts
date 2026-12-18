@@ -15,13 +15,14 @@ export const HALT_SCOPE_TEXT =
 
 /*
  * OWNER17:C2: the Classic Bot dashboard is removed (its old addresses redirect
- * to /bot), so there is no second Bot UI to fall back to. What happens without
- * Trading Scene is the Bot's own behaviour: it keeps running and checking TP/SL.
+ * to /bot), so there is no second Bot UI to fall back to. Without Trading Scene
+ * the Bot keeps running and checking TP/SL, and the operator has the Bot host's
+ * break-glass command (review O1).
  */
 export const RECOVERY_NOTE =
   "If Trading Scene cannot reach the Bot, the Bot keeps running: open trades stay open and TP/SL is still checked "
-  + "on the Bot. To stop all Bot trading without Trading Scene, the Bot operator stops the Bot's process on its "
-  + "server, which also stops the TP/SL checks.";
+  + "on the Bot. On the Bot's server, its operator can still halt, pause new entries or close a trade with the "
+  + "Bot's break-glass command; stopping the Bot's process also stops the TP/SL checks.";
 
 export const PLATFORM_HALT_BLOCKS =
   "Stops this Platform's automated signals and new manual BUYs from the Trade panel. It never reaches the Bot.";
