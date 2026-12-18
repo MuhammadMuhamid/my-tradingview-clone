@@ -335,24 +335,52 @@ async function readStoreFeed(symbol: string, interval: Interval, from: number, s
     if (candles.length === 0) throw new Error(`no ${interval} data for ${symbol}`);
     return prepareFeed(candles, symbol, interval, startMs, withWindow, true);
   };
-  if (!feedCache.enabled) {
+  const uncached = async (): Promise<PreparedFeed> => {
     await ensureCandles(symbol, interval, from, endMs, log);
     return prepare(await candleRepo.getCandles(symbol, interval, { from, to: endMs }));
-  }
-  const feed = await feedCache.get(`${symbol} ${interval} ${from} ${startMs} ${endMs}`,
-    () => candleRepo.rangeVersion(symbol, interval, from, endMs),
-    async () => {
-      let counted: Candle[] | null = null;
-      let said = 0;
-      const coverage = await ensureCandles(symbol, interval, from, endMs, (msg) => { said += 1; log(msg); }, {
-        getCandles: async (...a) => (counted = await candleRepo.getCandles(...a)),
-      });
-      const reread = coverage.fetched || counted === null;
-      const candles = reread ? await candleRepo.getCandles(symbol, interval, { from, to: endMs }) : counted!;
-      return { feed: prepare(candles), cacheable: !reread && said === 0 };
+  };
+  if (!feedCache.enabled) return uncached();
+  // A miss: the rows `ensureCandles` counted, unless it downloaded more; stored only if it did and said nothing.
+  const load = async (): Promise<{ feed: PreparedFeed; cacheable: boolean }> => {
+    let counted: Candle[] | null = null;
+    let said = 0;
+    const coverage = await ensureCandles(symbol, interval, from, endMs, (msg) => { said += 1; log(msg); }, {
+      getCandles: async (...a) => (counted = await candleRepo.getCandles(...a)),
     });
+    const reread = coverage.fetched || counted === null;
+    const candles = reread ? await candleRepo.getCandles(symbol, interval, { from, to: endMs }) : counted!;
+    return { feed: prepare(candles), cacheable: !reread && said === 0 };
+  };
+  let feed: PreparedFeed;
+  try {
+    feed = await feedCache.get(`${symbol} ${interval} ${from} ${startMs} ${endMs}`,
+      () => candleRepo.rangeVersion(symbol, interval, from, endMs).catch((e: unknown) => {
+        throw new FeedVersionUnavailable(e);
+      }),
+      load);
+  } catch (e) {
+    // Review L1: no version (e.g. a store that refuses system columns) means no cache, never a failed run.
+    if (!(e instanceof FeedVersionUnavailable)) throw e;
+    warnVersionUnavailable(e);
+    return uncached();
+  }
   if (withWindow && !feed.window) feed.window = windowFingerprint(feed.bars, startMs);
   return feed;
+}
+
+/** The store could not say which version of a range it holds; the run reads without the cache. */
+class FeedVersionUnavailable extends Error {
+  constructor(cause: unknown) {
+    super(`the candle store's range version could not be read: ${(cause as Error)?.message ?? String(cause)}`, { cause });
+  }
+}
+
+let versionWarned = false;
+/** Said once per process: the cache is bypassed, not broken runs. */
+function warnVersionUnavailable(e: FeedVersionUnavailable): void {
+  if (versionWarned) return;
+  versionWarned = true;
+  console.warn(`[backtest] feed cache bypassed: ${e.message}. Backtests read the candles directly.`);
 }
 
 /**

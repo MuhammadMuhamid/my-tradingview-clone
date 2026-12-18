@@ -107,6 +107,59 @@ test("FeedCache (no database): version-checked hits, budget, one load per key", 
   assert.equal(cache.stats().entries, 0);
 });
 
+test("review L3: a failed load is not held, its waiters are released, and a waiter fails only on its own read", async () => {
+  const { FeedCache } = await import("../src/engine/feedCache");
+  const fp = { bars: 0, firstOpenMs: null, lastOpenMs: null, sha256: "x" };
+  const cache = new FeedCache(1024 * 1024);
+  const ok = { feed: { bars: bars(10), dataset: fp }, cacheable: true };
+
+  // The data itself is bad: every reader sees the refusal, nobody hangs, nothing is held.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let loads = 0;
+  const bad = () => cache.get("bad", async () => "v1", async () => {
+    loads += 1;
+    await gate;
+    throw new Error("internal candle gap in X 1h");
+  });
+  const both = Promise.allSettled([bad(), bad()]);
+  await new Promise((r) => setTimeout(r, 20));
+  release();
+  const settled = await both;
+  assert.deepEqual(settled.map((x) => x.status), ["rejected", "rejected"]);
+  for (const x of settled) assert.match(String((x as PromiseRejectedResult).reason), /internal candle gap/);
+  assert.equal(loads, 2, "the waiter read for itself after the first read failed");
+  assert.equal(cache.stats().entries, 0, "a failed load is never held");
+
+  // The first reader's own failure (its run was cancelled) does not fail the run waiting behind it.
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+  const first = cache.get("k", async () => "v1", async () => { await firstGate; throw new Error("cancelled"); });
+  const second = cache.get("k", async () => "v1", async () => ok);
+  await new Promise((r) => setTimeout(r, 20));
+  releaseFirst();
+  await assert.rejects(first, /cancelled/);
+  assert.equal(await second, ok.feed);
+  assert.equal(cache.stats().entries, 1);
+});
+
+test("review L2: BACKTEST_FEED_CACHE_MB is explicit for off, words and anything too large", async () => {
+  const { feedCacheMb, FEED_CACHE_DEFAULT_MB, FEED_CACHE_CEILING_MB } = await import("../src/engine/feedCache");
+  const big = 64 * 1024;
+  assert.equal(feedCacheMb(undefined, big), FEED_CACHE_DEFAULT_MB);
+  assert.equal(feedCacheMb("", big), FEED_CACHE_DEFAULT_MB);
+  assert.equal(feedCacheMb("lots", big), FEED_CACHE_DEFAULT_MB, "another word is the default");
+  assert.equal(feedCacheMb("off", big), 0);
+  assert.equal(feedCacheMb(" OFF ", big), 0);
+  assert.equal(feedCacheMb("0", big), 0);
+  assert.equal(feedCacheMb("-1", big), 0, "negative is off");
+  assert.equal(feedCacheMb("100", big), 100);
+  assert.equal(feedCacheMb("100.9", big), 100);
+  assert.equal(feedCacheMb("4096", big), FEED_CACHE_CEILING_MB, "never above the ceiling");
+  assert.equal(feedCacheMb("512", 1024), 256, "never above a quarter of the heap limit");
+  assert.equal(feedCacheMb(undefined, 512), 128, "the default too");
+});
+
 test("feed cache against PostgreSQL: bit-identical results, invalidation on any write, no cross-dataset reuse", async (t) => {
   const skip = await prepare();
   if (skip && !process.env.CI) { t.skip(skip); return; }
@@ -271,6 +324,112 @@ test("feed cache against PostgreSQL: bit-identical results, invalidation on any 
     await assert.rejects(run(r), /internal candle gap/);
     assert.equal(stats().entries, held, "the refused feed was not stored");
     await assert.rejects(off(r), /internal candle gap/);
+  });
+
+  await t.test("review M1: rows changed while count and sum(xmin) stayed equal; the version still changes", async () => {
+    // Real transactions on three connections. An xid is taken at a transaction's FIRST write (or
+    // txid_current()), not at commit, so an older transaction can give a row a SMALLER xmin.
+    const C = "SYNTHCACHECUSDT";
+    await pool.query(`INSERT INTO symbols (symbol, base_asset, quote_asset, price_tick, qty_step, min_notional)
+      VALUES ($1, 'SYNTHCACHEC', 'USDT', 0.01, 0.00001, 0)`, [C]);
+    const times = [START, START + H, START + 2 * H];
+    const oldVersion = async () => (await pool.query<{ v: string }>(
+      `SELECT count(*)::text || ':' || coalesce(sum(xmin::text::bigint), 0)::text AS v FROM candles
+        WHERE symbol = $1 AND interval = '1h' AND open_time >= $2 AND open_time <= $3`,
+      [C, new Date(times[0]!), new Date(times[2]!)])).rows[0]!.v;
+    const xminOf = async (at: number) => Number((await pool.query<{ x: string }>(
+      "SELECT xmin::text AS x FROM candles WHERE symbol = $1 AND interval = '1h' AND open_time = $2", [C, new Date(at)])).rows[0]!.x);
+    const xid = async (c: { query: typeof pool.query }) =>
+      Number((await c.query<{ x: string }>("SELECT (txid_current() % 4294967296)::text AS x")).rows[0]!.x);
+    const bump = "UPDATE candles SET close = close + 0.01 WHERE symbol = $1 AND interval = '1h' AND open_time = $2";
+    const own = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+    t.after(() => own.end());
+    let produced = false;
+    for (let attempt = 0; attempt < 25 && !produced; attempt++) {
+      await pool.query("DELETE FROM candles WHERE symbol = $1", [C]);
+      await upsertCandles(times.map((at) => synthetic(C, "1h", at)));
+      const [c1, c2, c3] = [await own.connect(), await own.connect(), await own.connect()];
+      try {
+        await c1.query("BEGIN"); const a = await xid(c1);
+        await c2.query("BEGIN"); const b = await xid(c2);
+        for (const at of times) await pool.query(bump, [C, new Date(at)]); // r, s, t: newer xids than a and b
+        const [p, q, w] = [await xminOf(times[0]!), await xminOf(times[1]!), await xminOf(times[2]!)];
+        const old0 = await oldVersion();
+        const v0 = await rangeVersion(C, "1h", times[0]!, times[2]!);
+        await c1.query(bump, [C, new Date(times[0]!)]); await c1.query("COMMIT"); // r: p → a (smaller)
+        await c2.query(bump, [C, new Date(times[1]!)]); await c2.query("COMMIT"); // s: q → b (smaller)
+        const target = w + (p - a) + (q - b); // t must get exactly this xid for the sum to be unchanged
+        let hit = false;
+        for (;;) {
+          await c3.query("BEGIN");
+          const x = await xid(c3);
+          if (x === target) { await c3.query(bump, [C, new Date(times[2]!)]); await c3.query("COMMIT"); hit = true; break; }
+          await c3.query("ROLLBACK");
+          if (x > target) break; // another session took it (shared server): try again
+        }
+        if (!hit) continue;
+        assert.equal(await oldVersion(), old0, "the old count + sum(xmin) version did not change");
+        assert.notEqual(await rangeVersion(C, "1h", times[0]!, times[2]!), v0, "the per-row version did");
+        produced = true;
+      } finally {
+        for (const c of [c1, c2, c3]) { await c.query("ROLLBACK").catch(() => {}); c.release(); }
+      }
+    }
+    assert.ok(produced, "the colliding sequence was produced");
+  });
+
+  await t.test("review L3: a write between the version read and the row read is never served afterwards", async (st) => {
+    feedCache.clear();
+    const r = row();
+    const at = START + 200 * H;
+    const original = synthetic(A, "1h", at);
+    const realQuery = pool.query.bind(pool) as (...a: unknown[]) => Promise<unknown>;
+    let armed = true;
+    const other = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    st.after(() => other.end());
+    st.mock.method(pool, "query", async (...a: unknown[]) => {
+      const result = await realQuery(...a);
+      const [sql, params] = a as [string, unknown[]];
+      if (armed && typeof sql === "string" && sql.includes("pg_postmaster_start_time") && params?.[1] === "1h") {
+        armed = false;
+        // Another process's write commits after the version was read and before the rows are.
+        await other.query("UPDATE candles SET close = close * 1.03, high = high * 1.03 WHERE symbol = $1 AND interval = '1h' AND open_time = $2",
+          [A, new Date(at)]);
+      }
+      return result;
+    });
+    const first = await run(r);
+    assert.equal(armed, false, "the write landed inside the load");
+    const misses = stats().misses;
+    const second = await run(r);
+    assert.equal(stats().misses - misses, 1, "the entry stored under the older version is not served");
+    st.mock.restoreAll();
+    const fresh = await off(r);
+    assert.deepStrictEqual(second, fresh);
+    assert.deepStrictEqual(first, fresh, "the first run read the rows after the write");
+    await upsertCandles([original]);
+  });
+
+  await t.test("review L1: a version query that fails falls back to a plain read, warns once, never fails the run", async (st) => {
+    feedCache.clear();
+    const realQuery = pool.query.bind(pool) as (...a: unknown[]) => Promise<unknown>;
+    st.mock.method(pool, "query", async (...a: unknown[]) => {
+      if (typeof a[0] === "string" && a[0].includes("pg_postmaster_start_time")) {
+        throw new Error("system columns are not supported on compressed chunks");
+      }
+      return realQuery(...a);
+    });
+    const warn = st.mock.method(console, "warn", () => {});
+    const r = row();
+    const x = await run(r);
+    const y = await run(r);
+    assert.equal(warn.mock.callCount(), 1, "said once");
+    assert.match(String(warn.mock.calls[0]!.arguments[0]), /feed cache bypassed/);
+    assert.equal(stats().entries, 0, "nothing was held without a version");
+    st.mock.restoreAll();
+    const fresh = await off(r);
+    assert.deepStrictEqual(x, fresh);
+    assert.deepStrictEqual(y, fresh);
   });
 
   await t.test("two runs at once on one market read each feed once and agree", async () => {

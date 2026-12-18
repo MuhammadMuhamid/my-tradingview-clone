@@ -23,15 +23,38 @@
  *
  * ── Bounds ───────────────────────────────────────────────────────────────────
  *
- * `BACKTEST_FEED_CACHE_MB` (default 256, 0–4096; 0 turns it off and every run
- * reads as before). Sized as 7 columns × 8 bytes per bar, least recently used
- * out first; a feed larger than the whole budget is never held.
+ * `BACKTEST_FEED_CACHE_MB` (`feedCacheMb`): default 256; at most 1024 and at
+ * most a quarter of this process's heap limit (review L2), so the cache can
+ * never be what runs the API thread out of heap; 0, a negative number or
+ * `off` turns it off and every run reads as before. Sized as 7 columns × 8
+ * bytes per bar (V8 holds these arrays in 37–56 B per bar, so this is
+ * conservative), least recently used out first; a feed larger than the whole
+ * budget is never held.
  */
+import v8 from "node:v8";
 import type { Bars } from "./mtf";
 import type { FeedFingerprint } from "../optimizer/nativeInputs";
-import { envInt } from "../pine/runInWorker";
 
-export const FEED_CACHE_MAX_BYTES = envInt("BACKTEST_FEED_CACHE_MB", 256, 0, 4096) * 1024 * 1024;
+/** The default budget, and the most any setting may give it. */
+export const FEED_CACHE_DEFAULT_MB = 256;
+export const FEED_CACHE_CEILING_MB = 1024;
+
+/**
+ * The budget, in MB, `BACKTEST_FEED_CACHE_MB` sets. Unset, empty or any other
+ * word is the default; `off`, 0 or a negative number is off (0); everything
+ * else is clamped to the smaller of `FEED_CACHE_CEILING_MB` and a quarter of
+ * `heapLimitMb`.
+ */
+export function feedCacheMb(raw: string | undefined,
+  heapLimitMb = v8.getHeapStatistics().heap_size_limit / 1024 / 1024): number {
+  const value = raw?.trim().toLowerCase() ?? "";
+  if (value === "off") return 0;
+  const n = value === "" ? NaN : Number(value);
+  const wanted = Number.isFinite(n) ? (n <= 0 ? 0 : Math.floor(n)) : FEED_CACHE_DEFAULT_MB;
+  return Math.min(wanted, FEED_CACHE_CEILING_MB, Math.floor(heapLimitMb / 4));
+}
+
+export const FEED_CACHE_MAX_BYTES = feedCacheMb(process.env.BACKTEST_FEED_CACHE_MB) * 1024 * 1024;
 
 /** What one feed of a run needs besides its columns. */
 export interface PreparedFeed {
