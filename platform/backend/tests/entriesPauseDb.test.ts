@@ -180,6 +180,11 @@ test("pause new entries", async (t) => {
     try {
       const sent: unknown[] = [];
       const manual = Fastify({ logger: false });
+      // OWNER17 ACCT-C: every Bot call is signed for the session's account, so the bare route needs one.
+      manual.decorateRequest("user", null);
+      manual.addHook("onRequest", async (req) => {
+        req.user = { id: "00000000-0000-4000-8000-000000000001", role: "admin", sessionVersion: 1 };
+      });
       await manual.register(manualTradingRoutes, {
         shariah: { readMode: async () => "off" as const, lookupBaseAsset: async () => null },
         botRequest: (async (input: unknown) => { sent.push(input); return { ok: true }; }) as never,

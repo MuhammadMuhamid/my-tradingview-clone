@@ -128,16 +128,34 @@ test("bot control", async (t) => {
   const auditFor = async (requestId: string) =>
     (await listAdminAudit("bot.", 500)).filter((row) => row.detail.requestId === requestId).reverse();
 
-  await t.test("nobody signed in gets 401 and a Standard account 403, on every control route", async () => {
+  // OWNER17 ACCT-C supersedes "a Standard account gets 403 on every control route": the
+  // installation-wide controls (global halt/resume/risk limits) stay the operator's; the
+  // per-account ones (status, command status, a bot's start/stop, a trade's close/partial/
+  // archive) are reachable by every account and signed for that account (the Bot answers
+  // only for its rows — bot/tests/accountOwnership.test.ts).
+  const INSTALLATION = new Set(["/api/bot/control/risk-limits", "/api/bot/control/halt", "/api/bot/control/resume"]);
+  await t.test("nobody signed in gets 401; the installation controls are 403 for an ordinary account", async () => {
     bot.reset();
     for (const [method, url] of ROUTES) {
       assert.equal((await call(null, method, url, method === "GET" ? undefined : halt({ password: ADMIN_PASSWORD }))).statusCode,
         401, `${method} ${url}`);
+      if (!INSTALLATION.has(url)) {
+        assert.equal(userMayReach(method, url), true, `${method} ${url} is the account's own`);
+        continue;
+      }
       assert.equal((await call(standard, method, url, method === "GET" ? undefined : halt({ password: "correct horse battery" }))).statusCode,
         403, `${method} ${url}`);
       assert.equal(userMayReach(method, url), false, `${method} ${url} is not on the ordinary account's list`);
     }
     assert.equal(bot.requests.length, 0, "the Bot was never contacted");
+  });
+
+  await t.test("ACCT-C: an ordinary account's reads are signed for its own account", async () => {
+    bot.reset();
+    const me = (await call(standard, "GET", "/api/auth/me")).json().user as { id: string };
+    assert.equal((await call(standard, "GET", "/api/bot/control/status")).statusCode, 200);
+    await call(standard, "GET", "/api/bot/control/commands/req_0123456789abcdef");
+    assert.deepEqual(bot.requests.map((r) => r.account), [me.id, me.id]);
   });
 
   await t.test("with AUTH_ENABLED=false every mutating command is refused; reads still work", async () => {

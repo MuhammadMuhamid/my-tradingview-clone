@@ -122,10 +122,16 @@ test("the session gate and the sign-in limit check the path the router dispatche
   const layoutsOf = async (userId: string) =>
     (await query<{ name: string }>("SELECT name FROM chart_layouts WHERE user_id = $1", [userId])).rows.map((r) => r.name);
 
-  // ── variants of the one administrator-only route under a Standard prefix ───
+  // ── variants of a route under a Standard prefix ───────────────────────────
   // `admin` is what the administrator must get: the handler (200) for every
   // form the router sends to it, 404 for forms it does not route, 400 for a
-  // rejected encoding. A Standard account and no session never reach it.
+  // rejected encoding. No session never reaches it.
+  // OWNER17 ACCT-C: this was the one administrator-only route; it now copies
+  // only the CALLER's own deployments into the caller's own layouts, so a
+  // Standard account reaches the handler on exactly the spellings the router
+  // dispatches (the gate decides on the dispatched path) and the isolation
+  // assertion below — the administrator's (ownerless) deployment never lands
+  // in the Standard account's layouts — is what now proves the boundary.
   // `injectAdmin`, where present, is what the administrator gets through
   // `inject` instead of over real HTTP: light-my-request parses the URL with
   // the WHATWG parser, which folds `..` segments to the real path before the
@@ -133,14 +139,14 @@ test("the session gate and the sign-in limit check the path the router dispatche
   // unauthenticated are unchanged — the point of the row — so only the admin
   // column differs, and only for the two dot-segment forms.
   const SYNC_VARIANTS: { name: string; path: string; admin: number; standard: number; none: number; injectAdmin?: number }[] = [
-    { name: "plain", path: "/api/layouts/sync-deployments", admin: 200, standard: 403, none: 401 },
-    { name: "encoded hyphen %2D", path: "/api/layouts/sync%2Ddeployments", admin: 200, standard: 403, none: 401 },
-    { name: "encoded hyphen %2d (lower-case hex)", path: "/api/layouts/sync%2ddeployments", admin: 200, standard: 403, none: 401 },
-    { name: "encoded letter %73", path: "/api/layouts/%73ync-deployments", admin: 200, standard: 403, none: 401 },
-    { name: "mixed-case escapes %6C / %6c", path: "/api/%6Cayouts/sync%2ddeployments", admin: 200, standard: 403, none: 401 },
-    { name: "fragment #x", path: "/api/layouts/sync-deployments#x", admin: 200, standard: 403, none: 401 },
-    { name: "query then fragment", path: "/api/layouts/sync-deployments?a=1#x", admin: 200, standard: 403, none: 401 },
-    { name: "absolute-form", path: "http://127.0.0.1/api/layouts/sync-deployments", admin: 200, standard: 403, none: 401 },
+    { name: "plain", path: "/api/layouts/sync-deployments", admin: 200, standard: 200, none: 401 },
+    { name: "encoded hyphen %2D", path: "/api/layouts/sync%2Ddeployments", admin: 200, standard: 200, none: 401 },
+    { name: "encoded hyphen %2d (lower-case hex)", path: "/api/layouts/sync%2ddeployments", admin: 200, standard: 200, none: 401 },
+    { name: "encoded letter %73", path: "/api/layouts/%73ync-deployments", admin: 200, standard: 200, none: 401 },
+    { name: "mixed-case escapes %6C / %6c", path: "/api/%6Cayouts/sync%2ddeployments", admin: 200, standard: 200, none: 401 },
+    { name: "fragment #x", path: "/api/layouts/sync-deployments#x", admin: 200, standard: 200, none: 401 },
+    { name: "query then fragment", path: "/api/layouts/sync-deployments?a=1#x", admin: 200, standard: 200, none: 401 },
+    { name: "absolute-form", path: "http://127.0.0.1/api/layouts/sync-deployments", admin: 200, standard: 200, none: 401 },
     // `;` is not a delimiter in this router: the path is `…sync-deployments;x`,
     // which no POST route matches.
     { name: "semicolon suffix", path: "/api/layouts/sync-deployments;x", admin: 404, standard: 404, none: 401 },
@@ -180,12 +186,15 @@ test("the session gate and the sign-in limit check the path the router dispatche
     for (const v of SYNC_VARIANTS.filter((x) => !x.path.includes("#") && !x.path.startsWith("http"))) {
       for (const [role, cookie] of Object.entries(roles)) {
         const res = await app.inject({ method: "POST", url: v.path, ...(cookie ? { headers: { cookie } } : {}) });
-        const want = role === "admin" && v.injectAdmin !== undefined ? v.injectAdmin : v[role as keyof typeof roles];
+        // OWNER17 ACCT-C: a signed-in Standard account now reaches this route too, so the WHATWG
+        // dot-segment folding gives it the handler through inject exactly like the administrator.
+        const want = role !== "none" && v.injectAdmin !== undefined ? v.injectAdmin : v[role as keyof typeof roles];
         if (res.statusCode !== want) {
           wrong.push(`${role} inject POST ${JSON.stringify(v.path)} (${v.name}): got ${res.statusCode} want ${want} ${res.body.slice(0, 100)}`);
         }
-        // The security invariant holds whatever the transport does with the path.
-        if (role !== "admin") {
+        // The security invariant holds whatever the transport does with the path: no session never
+        // reaches the handler, and (below) nothing of another account's lands in the caller's layouts.
+        if (role === "none") {
           assert.notEqual(res.statusCode, 200, `${role} inject POST ${JSON.stringify(v.path)} (${v.name}) reached the handler`);
         }
       }
@@ -264,8 +273,10 @@ test("the session gate and the sign-in limit check the path the router dispatche
       const missing = await raw("GET", "/api/layouts/00000000-0000-4000-8000-00000000abcd", cookie);
       assert.equal(missing.status, 404, `${role} GET a missing layout`);
     }
-    assert.equal((await raw("GET", "/api/deployments", standard)).status, 403);
+    // OWNER17 ACCT-C: deployments are every account's own; an installation control stays the operator's.
+    assert.equal((await raw("GET", "/api/deployments", standard)).status, 200);
     assert.equal((await raw("GET", "/api/deployments", admin)).status, 200);
+    assert.equal((await raw("GET", "/api/ops/status", standard)).status, 403);
     assert.equal((await raw("GET", "/api/layouts", null)).status, 401);
     assert.equal((await raw("GET", "/health", null)).status, 200);
     assert.equal((await raw("GET", "/api/auth/me", null)).status, 200, "a public path stays public");

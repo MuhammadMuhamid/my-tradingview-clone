@@ -93,12 +93,20 @@ test("manual order step-up and request id", async (t) => {
   const sell = (extra: object = {}) => ({ requestId: rid("sell"), ...order, side: "SELL", positionId: POSITION_ID,
     baseQuantity: 0.37, ...extra });
 
-  await t.test("nobody 401 and a Standard account 403; nothing reaches the Bot", async () => {
+  // OWNER17 ACCT-C supersedes "a Standard account gets 403": manual trading is every account's
+  // own (signed for its account; the Bot refuses another account's exchange account or
+  // position). A BUY still needs the account's own step-up; a SELL never asks.
+  await t.test("nobody 401; an ordinary account's BUY asks its own step-up and nothing is sent before it", async () => {
     bot.reset();
     assert.equal((await call(null, buy())).statusCode, 401);
-    assert.equal((await call(standard, buy())).statusCode, 403);
-    assert.equal((await call(standard, sell())).statusCode, 403);
-    assert.equal(bot.manualOrders.length, 0);
+    const asked = await call(standard, buy());
+    // Past the gate: what refuses is this account's own step-up (two-factor is off for it).
+    assert.equal(asked.json().code, "two_factor_required", asked.body);
+    assert.equal(bot.manualOrders.length, 0, "no BUY is sent without the account's own confirmation");
+    const sold = await call(standard, sell());
+    assert.doesNotMatch(sold.body, /administrator/, "a SELL is never refused by the account gate");
+    assert.ok(bot.requests.every((r) => r.account !== undefined && r.account !== ADMIN_USER_ID),
+      "anything sent is signed for the ordinary account, never the owner's");
   });
 
   await t.test("F7: the browser's request id is required on BUY and SELL, and never minted", async () => {

@@ -277,7 +277,7 @@ test("the Journal route labels manual rows from their own account and order id",
   assert.ok(body.limitations.includes(ENVIRONMENT_LIMITATION));
 });
 
-test("the Journal stays the administrator's: a Standard account gets 403", async (t) => {
+test("ACCT-C: the Journal is every account's own: an ordinary account passes the gate", async (t) => {
   const SECRET = "journal-gate-test-secret-000000000000000000";
   const USER = "22222222-2222-4222-8222-222222222222";
   const previous = { authEnabled: config.authEnabled, sessionSecret: config.sessionSecret,
@@ -295,9 +295,10 @@ test("the Journal stays the administrator's: a Standard account gets 403", async
   t.after(() => app.close());
   const as = (id: string) => ({ cookie: `${SESSION_COOKIE}=${signUserSession(id, 1, SECRET)}` });
   const url = "/api/journal?from=2026-09-01&to=2026-09-01";
+  // OWNER17 ACCT-C supersedes "the Journal stays the administrator's": every account opens its
+  // OWN Journal (owner-filtered sources, the manual read signed for it — tenUserIsolationDb (h)).
   const user = await app.inject({ method: "GET", url, headers: as(USER) });
-  assert.equal(user.statusCode, 403);
-  assert.match(user.json().error, /administrator/);
+  assert.equal(user.statusCode, 200, user.body);
   // The administrator passes the gate (whatever the route then answers).
   const admin = await app.inject({ method: "GET", url: "/api/journal?source=MANUAL&from=2026-09-01&to=2026-09-01",
     headers: as(ADMIN_USER_ID) });
