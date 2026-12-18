@@ -50,15 +50,15 @@ export async function probeMarketData(
 ): Promise<MarketDataReach> {
   const host = new URL(baseUrl).host;
   const base = { provider: "binance-spot" as const, label: "Binance Spot", host, checkedAt: new Date(nowMs).toISOString() };
-  const mirrorHint = host === "data-api.binance.vision" ? ""
-    : " An operator can set BINANCE_MARKET_DATA_BASE_URL=https://data-api.binance.vision (Binance's public market-data mirror).";
   try {
     const res = await fetchImpl(`${baseUrl}/api/v3/ping`, {
       signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" },
     });
     if (res.status === 451 || res.status === 403) {
       return { ...base, state: "refused_here", sentence: REFUSED_HERE_SENTENCE,
-        detail: `${host} answered HTTP ${res.status} (restricted location).${mirrorHint}` };
+        // OWNER17 (mission v2.0 §5): a location refusal is not worked around, so the detail no
+        // longer suggests Binance's vision mirror (same Terms and eligibility; see providerProfile).
+        detail: `${host} answered HTTP ${res.status} (restricted location).` };
     }
     // 2xx, and also a rate limit (429/418): the host is there and answers this location.
     if (res.status < 500) return { ...base, state: "reachable", sentence: null, detail: null };
