@@ -12,8 +12,11 @@
  * The API process keeps its event loop free throughout: live alert evaluation
  * and webhook dispatch are no longer queued behind an editor run.
  */
+import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
+import { packFeeds, type NativeSimulationInput, type NativeSimulationResult } from "../engine/nativeRun";
+import type { NativeWorkerRequest, NativeWorkerResponse } from "../engine/native.worker";
 import type { BrokerOptions } from "../engine/broker";
 import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
@@ -38,6 +41,29 @@ const MAX_HEAP_MB = Math.max(64, Number(process.env.PINE_WORKER_HEAP_MB ?? 512))
 const TERMINATE_GRACE_MS = 2_000;
 /** The declaration pass's own cooperative deadline (`PineInterpreter.collectMeta`). */
 const COMPILE_BUDGET_MS = 2_000;
+
+/** A positive whole number from the environment, or `fallback` (a typo never means NaN slots). */
+function envCount(name: string, fallback: number): number {
+  const n = Math.floor(Number(process.env[name]));
+  return Number.isFinite(n) && n >= 1 ? n : fallback;
+}
+
+/**
+ * OWNER17:CMP-02: backtests the queue runs at once (`engine/worker.ts`): native
+ * simulations and Pine search combinations alike, each on its own worker
+ * thread. Two by default, and never more than the cores less one, so the API
+ * thread keeps a core of its own.
+ */
+export const BACKTEST_MAX_CONCURRENT = envCount("BACKTEST_MAX_CONCURRENT_RUNS",
+  Math.max(1, Math.min(2, os.availableParallelism() - 1)));
+/** Heap ceiling for one native simulation's thread (feeds, signals and the per-bar equity curve). */
+const NATIVE_HEAP_MB = Math.max(256, envCount("NATIVE_WORKER_HEAP_MB", 2048));
+/**
+ * Wall clock for one native simulation. Generous: a standard account's run
+ * is capped at 300,000 candles and simulates in seconds; this only stops a
+ * runaway, by terminating its thread.
+ */
+export const NATIVE_TIME_BUDGET_MS = envCount("NATIVE_RUN_TIME_BUDGET_MS", 30 * 60_000);
 
 export class PineBusyError extends Error {
   constructor(message = "too many Pine runs are already queued; try again in a moment") {
@@ -75,7 +101,8 @@ export type PineRunOutcome =
   | { kind: "ok"; run: Record<string, unknown> }
   | { kind: "script-error"; errors: { line: number; col: number; message: string }[] }
   | { kind: "timeout"; budgetMs: number }
-  | { kind: "crash"; message: string }
+  /** `outOfMemory`: the thread hit its own heap ceiling (said in the caller's words). */
+  | { kind: "crash"; message: string; outOfMemory?: true }
   /** The caller went away first; nobody is waiting for an answer (W2D-01). */
   | { kind: "aborted" };
 
@@ -135,6 +162,14 @@ const runPool = new WorkerPool(MAX_CONCURRENT, MAX_QUEUED,
   "too many Pine runs are already queued; try again in a moment");
 const compilePool = new WorkerPool(MAX_CONCURRENT_COMPILES, MAX_QUEUED_COMPILES,
   "too many script checks are waiting; try again in a moment");
+/**
+ * OWNER17:CMP-02: the backtest queue's own workers, apart from the run pool,
+ * as the compile pool is: a chart's or the editor's Pine run never waits
+ * behind a search's combinations, which now run several at once. The queue
+ * runs at most `BACKTEST_MAX_CONCURRENT` jobs, so nothing it starts waits here.
+ */
+const backtestPool = new WorkerPool(BACKTEST_MAX_CONCURRENT, MAX_QUEUED,
+  "too many backtests are already running; try again in a moment");
 
 /** Extensions that mean this module is running from TypeScript source. */
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
@@ -155,6 +190,17 @@ export function pineWorkerEntry(): string {
   const ext = path.extname(__filename);
   if (SOURCE_EXTENSIONS.has(ext)) return path.join(__dirname, "runner.worker.bootstrap.cjs");
   return path.join(__dirname, `runner.worker${ext}`);
+}
+
+/**
+ * OWNER17:CMP-02: the native engine's thread (`engine/native.worker`). From
+ * source it starts through the same bootstrap, which picks the native entry
+ * from the request's `mode`.
+ */
+export function nativeWorkerEntry(): string {
+  const ext = path.extname(__filename);
+  if (SOURCE_EXTENSIONS.has(ext)) return path.join(__dirname, "runner.worker.bootstrap.cjs");
+  return path.join(__dirname, "..", "engine", `native.worker${ext}`);
 }
 
 /**
@@ -192,7 +238,7 @@ function crashOutcome(err: Error, entry: string): PineRunOutcome {
   );
   // The thread's own heap ceiling: the script's fault, and only its thread died.
   if (code === "ERR_WORKER_OUT_OF_MEMORY") {
-    return { kind: "crash", message: "the script exhausted its memory limit" };
+    return { kind: "crash", message: "the script exhausted its memory limit", outOfMemory: true };
   }
   if (code !== undefined && STARTUP_ERROR_CODES.has(code)) {
     return {
@@ -217,10 +263,16 @@ export async function runPineInWorker(
    * rather than when a result nobody will read is finished.
    */
   signal?: AbortSignal,
+  /**
+   * OWNER17:CMP-02: "queue" for a search combination the backtest queue runs —
+   * on the queue's own workers, so interactive runs never wait behind it.
+   */
+  lane: "interactive" | "queue" = "interactive",
 ): Promise<PineRunOutcome> {
-  const outcome = await inWorker(req, req.timeBudgetMs, signal, runPool);
-  // A run request is never answered with a compile result.
-  return outcome.kind === "compiled" ? { kind: "crash", message: "the Pine execution worker failed" } : outcome;
+  const outcome = await inWorker(req, req.timeBudgetMs, signal, lane === "queue" ? backtestPool : runPool);
+  // A run request is never answered with a compile or native result.
+  return outcome.kind === "compiled" || outcome.kind === "native" || outcome.kind === "native-error"
+    ? { kind: "crash", message: "the Pine execution worker failed" } : outcome;
 }
 
 export interface PineCompileResult { meta: PineMeta; errors: PineError[] }
@@ -255,31 +307,48 @@ export async function compilePineInWorker(
   return { meta: { ...EMPTY_META, inputs: [], warnings: [], securityTimeframes: [] }, errors: [{ line: 1, col: 1, message }] };
 }
 
-type WorkerOutcome = PineRunOutcome | Extract<PineWorkerResponse, { kind: "compiled" }>;
+type WorkerOutcome = PineRunOutcome | Extract<PineWorkerResponse, { kind: "compiled" }> | NativeWorkerResponse;
 
 async function inWorker(
-  payload: PineWorkerRequest | PineCompileWorkerRequest,
+  payload: PineWorkerRequest | PineCompileWorkerRequest | NativeWorkerRequest,
   budgetMs: number,
   signal: AbortSignal | undefined,
   pool: WorkerPool,
+  heapMb = MAX_HEAP_MB,
+  transferList: ArrayBuffer[] = [],
 ): Promise<WorkerOutcome> {
   if (!(await pool.acquire(signal))) return { kind: "aborted" };
   try {
     return await new Promise<WorkerOutcome>((resolve) => {
-      const entry = pineWorkerEntry();
+      const entry = "mode" in payload && payload.mode === "native" ? nativeWorkerEntry() : pineWorkerEntry();
       const worker = new Worker(entry, {
         workerData: payload,
-        resourceLimits: { maxOldGenerationSizeMb: MAX_HEAP_MB, maxYoungGenerationSizeMb: 64 },
+        transferList,
+        resourceLimits: { maxOldGenerationSizeMb: heapMb, maxYoungGenerationSizeMb: 64 },
       });
       let settled = false;
       let failed = false;
+      /*
+       * OWNER17:CMP-02: a thread terminated while it is still loading its
+       * modules can take the whole process down (seen once on Node 26 under
+       * the tsx loader: FATAL ERROR in `cjs_lexer::Parse`). The native thread
+       * says when its modules are loaded, and is terminated only from then
+       * on; the caller is answered at once either way. The Pine thread does
+       * not announce, and is terminated as before.
+       */
+      let loaded = !("mode" in payload && payload.mode === "native");
+      let killWhenLoaded = false;
+      const kill = (): void => {
+        if (loaded) void worker.terminate();
+        else killWhenLoaded = true;
+      };
       const onAbort = (): void => finish({ kind: "aborted" });
       const finish = (outcome: WorkerOutcome): void => {
         if (settled) return;
         settled = true;
         clearTimeout(killer);
         signal?.removeEventListener("abort", onAbort);
-        void worker.terminate();
+        kill();
         resolve(outcome);
       };
       const killer = setTimeout(
@@ -290,7 +359,11 @@ async function inWorker(
       killer.unref?.();
       if (signal?.aborted) onAbort();
       else signal?.addEventListener("abort", onAbort, { once: true });
-      worker.on("message", (msg: PineWorkerResponse) => finish(msg));
+      worker.on("message", (msg: PineWorkerResponse | NativeWorkerResponse | { kind: "loaded" }) => {
+        if (msg.kind !== "loaded") return finish(msg);
+        loaded = true;
+        if (killWhenLoaded) void worker.terminate();
+      });
       worker.on("error", (err) => {
         failed = true;
         finish(crashOutcome(err, entry));
@@ -300,13 +373,55 @@ async function inWorker(
         // wall clock, or killed by its own heap limit. A thread that already
         // reported an error exits here too, and has been answered already.
         if (failed) finish({ kind: "crash", message: "the Pine execution worker failed" });
-        else if (code === 1) finish({ kind: "crash", message: "the script exhausted its memory limit" });
+        else if (code === 1) finish({ kind: "crash", message: "the script exhausted its memory limit", outOfMemory: true });
         else finish({ kind: "timeout", budgetMs });
       });
     });
   } finally {
     pool.release();
   }
+}
+
+/** Thrown when a native run was stopped because its caller cancelled it; nothing is returned. */
+export class NativeRunAborted extends Error {
+  constructor() { super("The backtest was cancelled while it was running. Nothing was saved."); }
+}
+
+/**
+ * OWNER17:CMP-02: one native simulation on a worker thread of the backtest
+ * queue's pool, with the same three bounds as a Pine run: a wall clock
+ * enforced by terminating the thread, a heap of its own, and a fixed number
+ * at once. `signal` (the queue's cancel) terminates a running thread or takes
+ * a waiting run out of the queue. The result is exactly what
+ * `simulateNative` returns on the calling thread; a failure is thrown in words.
+ */
+export async function runNativeInWorker(
+  input: NativeSimulationInput, signal?: AbortSignal, budgetMs = NATIVE_TIME_BUDGET_MS,
+): Promise<NativeSimulationResult> {
+  if (signal?.aborted) throw new NativeRunAborted();
+  const { packed, transfer } = packFeeds(input.feeds);
+  const outcome = await inWorker({ mode: "native", input: { ...input, feeds: packed } }, budgetMs, signal,
+    backtestPool, NATIVE_HEAP_MB, transfer);
+  switch (outcome.kind) {
+    case "native": return outcome.result;
+    case "native-error": throw new Error(outcome.message);
+    case "aborted": throw new NativeRunAborted();
+    case "timeout":
+      throw new Error(`Stopped: this backtest's simulation ran longer than ${Math.round(budgetMs / 60_000)} minutes, `
+        + "the limit for one run. Nothing was saved. Try a shorter date range.");
+    case "crash":
+      throw new Error(outcome.outOfMemory
+        ? `Stopped: this backtest needed more than ${NATIVE_HEAP_MB} MB of memory, the limit for one run. `
+          + "Nothing was saved. Try a shorter date range or a coarser timeframe."
+        : "The backtest's worker thread failed, so this run was not computed. Nothing was saved. Run it again.");
+    default:
+      throw new Error("The backtest's worker thread answered with something else, so this run was not computed.");
+  }
+}
+
+/** Test seam: the backtest queue's pool occupancy. */
+export function backtestPoolState(): { running: number; queued: number; max: number } {
+  return backtestPool.state();
 }
 
 /** Test seam: current run-pool occupancy. */

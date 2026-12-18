@@ -86,9 +86,10 @@ test("the headline carries the entry figures too", () => {
   /*
    * `executeBacktest` needs the database, so the wiring is pinned at the
    * source. It is one line, and deleting it puts the page straight back to a
-   * leg headline above entry windows.
+   * leg headline above entry windows. OWNER17:CMP-02: the simulation, this
+   * line with it, moved to `nativeRun.ts` (run on a worker thread).
    */
-  const src = fs.readFileSync(path.join(process.cwd(), "src", "engine", "backtester.ts"), "utf8");
+  const src = fs.readFileSync(path.join(process.cwd(), "src", "engine", "nativeRun.ts"), "utf8");
   assert.match(src, /Object\.assign\(metrics, entryFigures\(result\.broker\.closed\)\)/);
 });
 
