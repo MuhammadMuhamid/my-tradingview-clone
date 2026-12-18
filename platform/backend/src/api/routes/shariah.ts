@@ -43,7 +43,7 @@ import {
   previewShariahReviewResults, requiresUncertaintyAcknowledgement,
 } from "../../shariah/reviewImport";
 import {
-  anotherAccountEnforces, getShariahMode, isShariahMode, setShariahMode, type ShariahMode,
+  getShariahMode, isShariahMode, ownsInstallationFloor, setShariahMode, type ShariahMode,
 } from "../../shariah/mode";
 import { evaluateShariahGate, type ShariahGateDeps } from "../../shariah/gate";
 import {
@@ -129,10 +129,25 @@ async function resolveInstallationOperator(req: FastifyRequest, lookup: Operator
  */
 export const LEGACY_ACTOR = "Before accounts (shared record)";
 
+/** Review L4: a legacy snapshot, like a legacy publication, names no person to any account. */
+function namedForEveryone<T extends { scope?: "account" | "legacy"; createdBy: string | null }>(snapshot: T): T {
+  return snapshot.scope === "legacy" ? { ...snapshot, createdBy: LEGACY_ACTOR } : snapshot;
+}
+
 const asStringArray = (v: unknown): string[] =>
   Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [];
 
 const isDigits = (v: string): boolean => /^[0-9]+$/.test(v);
+
+/*
+ * Review L3: every account may now write Shariah records, so each account's
+ * own writes are bounded (the same plain-refusal pattern as AI connections and
+ * Pine runs). Generous for real research; a loop cannot grow them without end.
+ */
+/** Evidence notes one account may hold in total. */
+export const MAX_EVIDENCE_PER_ACCOUNT = 5000;
+/** Snapshots one account may freeze in any 24 hours. */
+export const MAX_SNAPSHOTS_PER_ACCOUNT_PER_DAY = 24;
 
 /** OWNER17 SH-01C: the most listings one bulk status read answers (a Screener page). */
 export const MAX_STATUS_SYMBOLS = 100;
@@ -147,8 +162,6 @@ export async function shariahRoutes(
     mode?: {
       get?: (userId: string) => Promise<ShariahMode>;
       set?: (mode: ShariahMode, userId: string) => Promise<ShariahMode>;
-      /** Whether another account still enforces (keeps the Bot floor armed). */
-      othersEnforcing?: (userId: string) => Promise<boolean>;
     };
     /**
      * The audit write, injectable for the same reason the mode is.
@@ -187,9 +200,6 @@ export async function shariahRoutes(
   const botEnforcementDeps = dependencies.botEnforcement ?? {};
   const readMode = dependencies.mode?.get ?? getShariahMode;
   const writeMode = dependencies.mode?.set ?? ((mode: ShariahMode, userId: string) => setShariahMode(userId, mode));
-  // A harness that fakes the stored Mode has no other accounts unless it says so.
-  const othersEnforcing = dependencies.mode?.othersEnforcing
-    ?? (dependencies.mode ? async () => false : anotherAccountEnforces);
   /*
    * Review #6: one installation-wide lock (a session advisory lock on its own
    * connection) around every Mode change, across processes. A harness that
@@ -321,7 +331,10 @@ export async function shariahRoutes(
    * Operator-triggered, not scheduled: there is no background job here. An
    * unattended sync is what would make the mass-demotion below dangerous.
    */
-  app.post("/api/shariah/universe/sync", async (_req, reply) => {
+  app.post("/api/shariah/universe/sync", async (req, reply) => {
+    // Installation-wide: the gate refuses it to personal accounts; this is the second line (review L2).
+    const operator = await installationOperatorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     let exchangeSymbols: readonly BinanceSpotSymbolMeta[];
     try {
       exchangeSymbols = await readExchangeSymbols();
@@ -457,6 +470,10 @@ export async function shariahRoutes(
     if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
     if (!(await shariah.getAssetById(assetId, userIdOf(req)))) {
       return reply.code(404).send({ error: "asset not found" });
+    }
+    if (await shariah.countEvidenceOf(userIdOf(req)) >= MAX_EVIDENCE_PER_ACCOUNT) {
+      return reply.code(409).send({ code: "too_many_evidence_notes",
+        error: `Your account already has ${MAX_EVIDENCE_PER_ACCOUNT} evidence notes, the most one account can keep.` });
     }
     const b = (req.body ?? {}) as Record<string, unknown>;
     const text = (v: unknown): string | null => {
@@ -657,6 +674,13 @@ export async function shariahRoutes(
     const createdBy = operator.identity;
     const client = await connect();
     try {
+      const { rows } = await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM shariah_universe_snapshots
+          WHERE owner_user_id = $1 AND created_at > now() - interval '24 hours'`, [userIdOf(req)]);
+      if ((rows[0]?.n ?? 0) >= MAX_SNAPSHOTS_PER_ACCOUNT_PER_DAY) {
+        return reply.header("retry-after", "3600").code(429).send({ code: "too_many_snapshots",
+          error: `Your account already froze ${MAX_SNAPSHOTS_PER_ACCOUNT_PER_DAY} snapshots in the last 24 hours. Try again later.` });
+      }
       const snapshot = await createShariahUniverseSnapshot(client, { createdBy, ownerUserId: userIdOf(req) });
       return reply.code(201).send(snapshot);
     } finally {
@@ -864,14 +888,26 @@ export async function shariahRoutes(
    */
   app.get("/api/shariah/mode", async (req) => {
     const userId = userIdOf(req);
-    const [mode, bot, others] = await Promise.all([
-      readMode(userId), readBotShariahMode(botEnforcementDeps), othersEnforcing(userId)]);
     /*
-     * OWNER17 SH-01 B1: `mode` is THIS account's. The Bot's installation floor
-     * (which only guards BUYs that carry no account's decision) is armed while
-     * ANY account enforces, so agreement is judged against that expected floor.
+     * OWNER17:ACCT-B review H1: the Bot's installation floor (BUYs that carry
+     * no account's decision: direct webhooks, unclaimed automations) follows
+     * ONLY the installation owner's Mode, the account that owns all existing
+     * Bot data. Another account's Mode governs only its own trades, and that
+     * account is told so — without reading the Bot, so the owner's floor (and
+     * therefore the owner's Mode) is never disclosed to it.
      */
-    const expectedFloor: ShariahMode = mode === "enforce" || others ? "enforce" : "off";
+    if (!ownsInstallationFloor(userId)) {
+      return {
+        mode: await readMode(userId),
+        policyVersion: TS_SHARIAH_V1,
+        botFloorApplies: false,
+        botControlChannel: null,
+        botMode: null,
+        botFloorExpected: null,
+        inSync: null,
+      };
+    }
+    const [mode, bot] = await Promise.all([readMode(userId), readBotShariahMode(botEnforcementDeps)]);
     /*
      * Whether a Bot control channel is configured at all is stated on every
      * read. Without it the console could only tell "no channel" from "Bot
@@ -882,11 +918,11 @@ export async function shariahRoutes(
     return {
       mode,
       policyVersion: TS_SHARIAH_V1,
+      botFloorApplies: true,
       botControlChannel: botEnforcementDeps.controlChannelConfigured ?? isManualControlChannelConfigured(),
       botMode: bot?.mode ?? null,
-      botFloorExpected: expectedFloor,
-      botFloorHeldByAnotherAccount: mode !== "enforce" && others,
-      inSync: bot === null ? null : bot.mode === expectedFloor,
+      botFloorExpected: mode,
+      inSync: bot === null ? null : bot.mode === mode,
     };
   });
 
@@ -905,6 +941,24 @@ export async function shariahRoutes(
     const operator = resolved.identity;
     // OWNER17 SH-01 B1: this account's Mode, and only this account's.
     const userId = userIdOf(req);
+    /*
+     * OWNER17:ACCT-B review H1: an account that does not own the installation
+     * floor changes its own Mode and nothing else — no Bot push, no effect on
+     * the owner's webhook bots or unclaimed automations.
+     */
+    if (!ownsInstallationFloor(userId)) {
+      const previousMode = await readMode(userId);
+      const stored = await writeMode(mode, userId);
+      if (previousMode !== mode) {
+        try {
+          await recordModeChange({ userId, fromMode: previousMode, toMode: mode, changedBy: operator,
+            botFloorPushed: false, policyVersion: TS_SHARIAH_V1 });
+        } catch (error) {
+          req.log.warn({ error }, "Shariah mode changed but the audit row could not be written");
+        }
+      }
+      return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: false, botFloorPushed: false };
+    }
     // Review #6: store, "does anyone else enforce" and the floor push run as one
     // critical section, so two accounts changing at once cannot leave the floor
     // off while one of them enforces.
@@ -962,7 +1016,7 @@ export async function shariahRoutes(
           try {
             const stored = await writeMode(mode, userId);
             await audit(pushed);
-            return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
+            return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
           } catch (storeError) {
             /*
              * The bot is now armed and this Platform is not. That is the SAFE
@@ -977,19 +1031,10 @@ export async function shariahRoutes(
           }
         }
         const stored = await writeMode(mode, userId);
-        /*
-         * OWNER17 SH-01 B1: the floor guards direct webhook BUYs that carry no
-         * account's decision. While another account still enforces, lowering it
-         * would remove protection that account relies on, so it is left armed
-         * and reported as such — this account's own Mode is off either way.
-         */
-        if (await othersEnforcing(userId)) {
-          await audit(false);
-          return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: false, botFloorHeldByAnotherAccount: true };
-        }
+        // OWNER17:ACCT-B review H1: the floor is the owner's alone, so the owner's OFF lowers it.
         const { pushed } = await pushShariahModeToBot("off", botEnforcementDeps);
         await audit(pushed);
-        return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorPushed: pushed };
+        return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
       } catch (error) {
         if (error instanceof ShariahBotSyncError) {
           return reply.code(error.status).send({ error: error.message, mode: await readMode(userId) });
@@ -1055,13 +1100,14 @@ export async function shariahRoutes(
   app.get("/api/shariah/snapshots", async (req) => {
     const { limit } = req.query as { limit?: string };
     const snapshots = await shariah.listSnapshots(userIdOf(req), Number(limit) || 50);
-    return { policyVersion: TS_SHARIAH_V1, snapshots };
+    return { policyVersion: TS_SHARIAH_V1, snapshots: snapshots.map(namedForEveryone) };
   });
 
   app.get("/api/shariah/snapshots/latest", async (req, reply) => {
     const meta = await shariah.getLatestSnapshotMeta(userIdOf(req));
     if (!meta) return reply.code(404).send({ error: "no snapshot has been created yet" });
-    return shariah.getSnapshot(meta.snapshotId, userIdOf(req));
+    const snapshot = await shariah.getSnapshot(meta.snapshotId, userIdOf(req));
+    return snapshot ? namedForEveryone(snapshot) : snapshot;
   });
 
   app.get("/api/shariah/snapshots/:snapshotId", async (req, reply) => {
@@ -1069,6 +1115,6 @@ export async function shariahRoutes(
     if (!isDigits(snapshotId)) return reply.code(400).send({ error: "snapshotId must be numeric" });
     const snapshot = await shariah.getSnapshot(snapshotId, userIdOf(req));
     if (!snapshot) return reply.code(404).send({ error: "snapshot not found" });
-    return snapshot;
+    return namedForEveryone(snapshot);
   });
 }

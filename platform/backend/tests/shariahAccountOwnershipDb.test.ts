@@ -225,13 +225,17 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
     const off = await app.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "off" } });
     assert.equal(off.statusCode, 200, off.body);
     assert.equal(off.json().mode, "off");
-    // B still enforces (from the legacy start), so the Bot floor is not lowered by A.
-    assert.equal(off.json().botFloorHeldByAnotherAccount, true);
+    // ACCT-B review H1: A owns the installation's Bot data, so A's Mode is the floor's (no channel here: not pushed).
+    assert.equal(off.json().botFloorApplies, true);
     assert.equal(off.json().botFloorPushed, false);
+    assert.equal(off.json().botFloorHeldByAnotherAccount, undefined, "no other account's Mode holds the owner's floor");
     assert.equal((await app.inject({ url: "/api/shariah/mode", headers: as("a") })).json().mode, "off");
     const bMode = (await app.inject({ url: "/api/shariah/mode", headers: as("b") })).json();
     assert.equal(bMode.mode, "enforce");
-    assert.equal(bMode.botFloorExpected, "enforce");
+    // B's Mode governs B's own trades only; B is not shown (or told) the owner's floor.
+    assert.equal(bMode.botFloorApplies, false);
+    assert.equal(bMode.botFloorExpected, null);
+    assert.equal(bMode.botMode, null);
     assert.equal((await buy(A)).allowed, true, "Mode off: A buys freely");
     assert.equal((await buy(B)).allowed, false, "A's Mode change does not change B's");
 
@@ -423,23 +427,32 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
     } finally { await routes.close(); }
   });
 
-  await t.test("review #1: with the legacy Mode OFF, an unclaimed automation still fails closed once any account enforces", async () => {
+  await t.test("review #1 + ACCT-B H1: with the legacy Mode OFF, an unclaimed automation follows the OWNER's Mode only", async () => {
     // An installation that never enforced before B1 (the shipped default).
     await query(`UPDATE app_settings SET value = '{"mode":"off"}' WHERE key = 'shariah.mode'`);
-    assert.equal(await getShariahMode(A), "enforce", "A chose ON earlier");
+    assert.equal(await getShariahMode(A), "enforce", "A (the owner) chose ON earlier");
     const ownerless = await buy(null);
     assert.equal(ownerless.allowed, false, "the owner turning their Mode ON must cover their unclaimed automations");
     assert.equal(ownerless.context.mode, "enforce");
     assert.equal((await evaluateShariahGate({ symbol: "BTCUSDT", side: "SELL", userId: null })).allowed, true);
-    // Nobody enforces: the unclaimed automation behaves as before B1 (Mode off).
+    // The owner turns off: the unclaimed automation behaves as before B1 (Mode off).
     assert.equal((await app.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "off" } })).statusCode, 200);
     assert.equal(await getShariahMode(null), "off");
     assert.equal((await buy(null)).allowed, true);
+    // H1: another account (a second administrator, or a standard account) enforcing never moves it.
+    for (const who of ["b", "c"] as const) {
+      const on = await app.inject({ method: "PUT", url: "/api/shariah/mode", headers: as(who), payload: { mode: "enforce" } });
+      assert.equal(on.statusCode, 200, on.body);
+      assert.deepEqual({ applies: on.json().botFloorApplies, pushed: on.json().botFloorPushed }, { applies: false, pushed: false });
+    }
+    assert.equal(await getShariahMode(null), "off", "no other account's Mode reaches the owner's unclaimed automations");
+    assert.equal((await buy(null)).allowed, true);
   });
 
-  await t.test("review #6: two accounts changing Mode at once cannot leave the Bot floor off while one enforces", async () => {
-    // A enforces, B is off; then A turns off while B turns on, at the same moment.
+  await t.test("ACCT-B H1: only the owner's Mode reaches the Bot floor; a friend's Mode governs only the friend's own trades", async () => {
+    // A is the owner (all existing Bot data is A's); C is a friend's ordinary account.
     let floor: "off" | "enforce" = "off";
+    const pushes: string[] = [];
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const race = Fastify({ logger: false });
     withUsers(race);
@@ -449,24 +462,63 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
       botEnforcement: { controlChannelConfigured: true, request: (async (input: { method: string; body?: { mode?: "off" | "enforce" } }) => {
         if (input.method === "GET") return { mode: floor, policyVersion: floor === "enforce" ? "TS_SHARIAH_V1" : null };
         const asked = input.body!.mode!;
-        // The disarm is slow and the arm fast: unserialized, A's disarm lands after B armed.
+        pushes.push(asked);
         await sleep(asked === "off" ? 150 : 30);
         floor = asked;
         return { mode: asked, policyVersion: asked === "enforce" ? "TS_SHARIAH_V1" : null };
       }) as never },
     });
+    const put = (who: "a" | "c", mode: "off" | "enforce") =>
+      race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as(who), payload: { mode } });
+    const friendDeploymentBuy = () => buy(C);
     try {
-      assert.equal((await race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "enforce" } })).statusCode, 200);
+      for (const who of ["a", "c"] as const) assert.equal((await put(who, "off")).statusCode, 200);
+      pushes.length = 0;
+      floor = "off";
+
+      // Friend ON: no Bot push; the owner's ownerless/unclaimed BUY is unaffected; the friend's own BUY is enforced.
+      const friendOn = await put("c", "enforce");
+      assert.equal(friendOn.statusCode, 200, friendOn.body);
+      assert.deepEqual({ applies: friendOn.json().botFloorApplies, pushed: friendOn.json().botFloorPushed }, { applies: false, pushed: false });
+      assert.deepEqual(pushes, [], "a friend's Mode is never pushed to the owner's Bot");
+      assert.equal(floor, "off");
+      assert.equal(await getShariahMode(null), "off");
+      assert.equal((await buy(null)).allowed, true, "the owner's unclaimed deployment BUY is unchanged by a friend's Mode");
+      assert.equal((await buy(A)).allowed, true, "the owner's own BUY follows the owner's Mode (off)");
+      const friendBuy = await friendDeploymentBuy();
+      assert.equal(friendBuy.allowed, false, "the friend's own deployment is enforced by the friend's Mode");
+      assert.equal(friendBuy.context.mode, "enforce");
+      const friendRead = (await race.inject({ url: "/api/shariah/mode", headers: as("c") })).json();
+      assert.deepEqual({ mode: friendRead.mode, applies: friendRead.botFloorApplies, botMode: friendRead.botMode },
+        { mode: "enforce", applies: false, botMode: null }, "the friend is not shown the owner's floor");
+
+      // Friend OFF again: still no push; the friend's own BUY is free again.
+      assert.equal((await put("c", "off")).statusCode, 200);
+      assert.deepEqual(pushes, []);
+      assert.equal((await friendDeploymentBuy()).allowed, true);
+
+      // Owner ON: the floor is armed exactly as before (arm first), and unclaimed automations are enforced.
+      const ownerOn = await put("a", "enforce");
+      assert.equal(ownerOn.statusCode, 200, ownerOn.body);
+      assert.deepEqual({ applies: ownerOn.json().botFloorApplies, pushed: ownerOn.json().botFloorPushed }, { applies: true, pushed: true });
+      assert.deepEqual(pushes, ["enforce"]);
       assert.equal(floor, "enforce");
-      const [aOff, bOn] = await Promise.all([
-        race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("a"), payload: { mode: "off" } }),
-        race.inject({ method: "PUT", url: "/api/shariah/mode", headers: as("b"), payload: { mode: "enforce" } }),
-      ]);
-      assert.equal(aOff.statusCode, 200, aOff.body);
-      assert.equal(bOn.statusCode, 200, bOn.body);
-      assert.equal(await getShariahMode(B), "enforce");
-      assert.equal(floor, "enforce", "B enforces, so the floor must be armed");
-      assert.equal((await race.inject({ url: "/api/shariah/mode", headers: as("b") })).json().inSync, true);
+      assert.equal(await getShariahMode(null), "enforce");
+      assert.equal((await buy(null)).allowed, false);
+      assert.equal((await friendDeploymentBuy()).allowed, true, "the owner's Mode never changes the friend's trades");
+      assert.equal((await race.inject({ url: "/api/shariah/mode", headers: as("a") })).json().inSync, true);
+
+      // Review #6 (kept): the owner's Mode changes are still serialized; a friend's change at the same moment pushes nothing.
+      const [ownerOff, friendOn2] = await Promise.all([put("a", "off"), put("c", "enforce")]);
+      assert.equal(ownerOff.statusCode, 200, ownerOff.body);
+      assert.equal(friendOn2.statusCode, 200, friendOn2.body);
+      assert.deepEqual(pushes, ["enforce", "off"], "only the owner's changes reach the Bot");
+      assert.equal(floor, "off");
+      assert.equal(await getShariahMode(null), "off");
+      assert.equal(await getShariahMode(C), "enforce");
+      const ownerRead = (await race.inject({ url: "/api/shariah/mode", headers: as("a") })).json();
+      assert.deepEqual({ applies: ownerRead.botFloorApplies, inSync: ownerRead.inSync }, { applies: true, inSync: true });
+      assert.equal((await put("c", "off")).statusCode, 200);
     } finally { await race.close(); }
   });
 

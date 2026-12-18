@@ -334,9 +334,9 @@ test("the mode reading reports the bot's own floor, so drift is visible", async 
   const inSync = JSON.parse(
     (await agreed.app.inject({ method: "GET", url: "/api/shariah/mode" })).body);
   assert.deepEqual(inSync,
-    // OWNER17 SH-01 B1: the reading also states the floor it expects (armed while any account enforces).
-    { mode: "enforce", policyVersion: SHARIAH_POLICY_VERSION, botControlChannel: true, botMode: "enforce",
-      botFloorExpected: "enforce", botFloorHeldByAnotherAccount: false, inSync: true });
+    // OWNER17:ACCT-B review H1: the floor follows the owner's own Mode (this harness signs in as the owner).
+    { mode: "enforce", policyVersion: SHARIAH_POLICY_VERSION, botFloorApplies: true, botControlChannel: true, botMode: "enforce",
+      botFloorExpected: "enforce", inSync: true });
 
   const drifted = await modeApp({ stored: "enforce", botReports: "off" });
   t.after(() => drifted.app.close());
@@ -560,7 +560,17 @@ test("every automated delivery path signs its evidence at the point the gate all
 test("the mode route cannot store enforce without having pushed it", () => {
   const src = read("api/routes/shariah.ts");
   const put = src.slice(src.indexOf('app.put("/api/shariah/mode"'));
-  const body = put.slice(0, put.indexOf("\n  });"));
+  const whole = put.slice(0, put.indexOf("\n  });"));
+  /*
+   * OWNER17:ACCT-B review H1: an account that does not own the installation
+   * floor stores its own Mode and never reaches the Bot (that branch has no
+   * push at all); the owner's floor path is the one that must arm first.
+   */
+  const floorPath = whole.indexOf("serializeFloorChange(");
+  assert.ok(floorPath > -1, "the owner's Mode change runs in the serialized floor path");
+  assert.doesNotMatch(whole.slice(0, floorPath), /pushShariahModeToBot\(/,
+    "a Mode change outside the owner's floor path must never push to the Bot");
+  const body = whole.slice(floorPath);
   const push = body.indexOf('pushShariahModeToBot("enforce"');
   // OWNER17 SH-01 B1: the store is this account's (`writeMode(mode, userId)`).
   const store = body.indexOf("writeMode(mode, userId)");

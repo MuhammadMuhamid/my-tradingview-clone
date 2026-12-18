@@ -51,6 +51,9 @@ import {
 } from "./researchFields";
 import type { Classification, Lifecycle, PolicyVersion } from "./policy";
 
+/** Review L3: open research batches one account may hold at once. */
+export const MAX_OPEN_BATCHES_PER_ACCOUNT = 20;
+
 export class ResearchBatchError extends Error {
   constructor(message: string, readonly status: 400 | 403 | 404 | 409, readonly details: Record<string, unknown> = {}) {
     super(message);
@@ -534,6 +537,14 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
 
   await db.query("BEGIN");
   try {
+    // Review L3: a bounded number of open batches per account, refused before any registry lock is taken.
+    const open = await db.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_research_batches WHERE created_by_user = $1 AND status = 'open'",
+      [input.viewer.userId]);
+    if ((open.rows[0]?.n ?? 0) >= MAX_OPEN_BATCHES_PER_ACCOUNT) {
+      throw new ResearchBatchError(
+        `Your account already has ${MAX_OPEN_BATCHES_PER_ACCOUNT} open research batches. Finish or close one first.`, 409);
+    }
     const resolved = listingVenue
       ? await resolveListingSelection(db, input, listingVenue, keys)
       : await resolveBinanceSelection(db, input, keys);

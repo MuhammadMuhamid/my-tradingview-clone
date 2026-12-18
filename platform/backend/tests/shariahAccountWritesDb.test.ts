@@ -12,7 +12,9 @@
  *   adopt, single-file review-results preview/import, research batches
  *   (create/results/draft/approve/reject/close), snapshots, Mode, review
  *   policy (per account, migration 081), installation-wide sync/refresh still
- *   protected, and account deletion's removal/retention of Shariah rows.
+ *   protected, per-account caps (review L3), legacy snapshots naming no one
+ *   (review L4), and account deletion removing the account's own Shariah
+ *   state and history (review L6, migration 082).
  *
  * FIXTURES ONLY. Every classification below is a LABELLED TEST FIXTURE
  * (example.invalid evidence), not research and not a ruling on any asset.
@@ -306,6 +308,23 @@ test("OWNER17:ACCT-B: two ordinary accounts each own their Shariah work through 
     assert.deepEqual((await call(B.cookie, "GET", "/api/shariah/snapshots")).json().snapshots, []);
   });
 
+  await t.test("review L4: a legacy snapshot names no person to any account, like a legacy publication", async () => {
+    const legacy = String((await query<{ snapshot_id: string }>(
+      `INSERT INTO shariah_universe_snapshots (policy_version, content_hash, entry_count, created_by)
+       VALUES ('TS_SHARIAH_V1', repeat('a', 64), 0, 'owner@example.test') RETURNING snapshot_id`)).rows[0]!.snapshot_id);
+    for (const who of [A, B]) {
+      const listed = (await call(who.cookie, "GET", "/api/shariah/snapshots")).json().snapshots
+        .find((x: { snapshotId: string }) => String(x.snapshotId) === legacy);
+      assert.equal(listed.createdBy, LEGACY_ACTOR);
+      const byId = await call(who.cookie, "GET", `/api/shariah/snapshots/${legacy}`);
+      assert.equal(byId.statusCode, 200, byId.body);
+      assert.equal(byId.json().createdBy, LEGACY_ACTOR);
+      assert.doesNotMatch(byId.body, /owner@example\.test/);
+    }
+    const own = (await call(A.cookie, "GET", "/api/shariah/snapshots/latest")).json();
+    assert.equal(own.createdBy, A.email, "the account's own snapshot names the account");
+  });
+
   await t.test("review policy is per account: A's change is A's; B keeps the starting value; the installation value is frozen", async () => {
     const start = (await query<{ d: number | null }>("SELECT review_max_age_days AS d FROM shariah_review_policy")).rows[0]!.d;
     assert.equal(start, 365, "migration 043's installation value");
@@ -348,22 +367,92 @@ test("OWNER17:ACCT-B: two ordinary accounts each own their Shariah work through 
     // (The operator capability reaching them is shariahResearchDb's; calling them here would read a real exchange.)
   });
 
-  await t.test("account deletion removes B's current Shariah state and keeps the append-only history; A is untouched", async () => {
-    const aBefore = JSON.stringify((await query(
+  await t.test("review L3: each account's own Shariah writes are bounded, with a plain refusal; the other account is unaffected", async () => {
+    const { MAX_EVIDENCE_PER_ACCOUNT, MAX_SNAPSHOTS_PER_ACCOUNT_PER_DAY } = await import("../src/api/routes/shariah");
+    const { MAX_OPEN_BATCHES_PER_ACCOUNT } = await import("../src/shariah/researchBatch");
+    // B's own (real) work first, under every cap: one batch and one snapshot (deletion below removes them).
+    assert.equal((await call(B.cookie, "POST", "/api/shariah/research-batches", { baseAssets: ["SYNB"], fileCount: 1 })).statusCode, 201);
+    assert.equal((await call(B.cookie, "POST", "/api/shariah/snapshots")).statusCode, 201);
+    // Fill A to each cap with LABELLED FIXTURE rows.
+    const have = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_evidence WHERE created_by_user = $1", [A.id])).rows[0]!.n;
+    await query(`INSERT INTO shariah_evidence (asset_id, title, publisher, created_by_user)
+      SELECT $1, 'Synthetic cap fixture', 'Test fixture', $2 FROM generate_series(1, $3::int)`,
+    [ids.XRP, A.id, MAX_EVIDENCE_PER_ACCOUNT - have]);
+    const evidence = await call(A.cookie, "POST", `/api/shariah/assets/${ids.XRP}/evidence`, { title: "one more" });
+    assert.equal(evidence.statusCode, 409, evidence.body);
+    assert.match(evidence.json().error, new RegExp(`already has ${MAX_EVIDENCE_PER_ACCOUNT} evidence notes`));
+    assert.equal((await call(B.cookie, "POST", `/api/shariah/assets/${ids.XRP}/evidence`, { title: "B's own" })).statusCode, 201);
+
+    const snaps = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_universe_snapshots WHERE owner_user_id = $1", [A.id])).rows[0]!.n;
+    await query(`INSERT INTO shariah_universe_snapshots (policy_version, content_hash, entry_count, created_by, owner_user_id)
+      SELECT 'TS_SHARIAH_V1', repeat('0', 64), 0, 'fixture', $1 FROM generate_series(1, $2::int)`,
+    [A.id, MAX_SNAPSHOTS_PER_ACCOUNT_PER_DAY - snaps]);
+    const snapshot = await call(A.cookie, "POST", "/api/shariah/snapshots");
+    assert.equal(snapshot.statusCode, 429, snapshot.body);
+    assert.match(snapshot.json().error, /in the last 24 hours/);
+    assert.equal((await call(B.cookie, "POST", "/api/shariah/snapshots")).statusCode, 201);
+
+    const open = (await query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM shariah_research_batches WHERE created_by_user = $1 AND status = 'open'", [A.id])).rows[0]!.n;
+    await query(`INSERT INTO shariah_research_batches (batch_id, created_by_user, created_by, venue, policy_version, asset_count, file_count)
+      SELECT 'SB-2000-01-01-' || lpad(g::text, 2, '0'), $1, 'fixture', 'binance', 'TS_SHARIAH_V1', 1, 1 FROM generate_series(1, $2::int) g`,
+    [A.id, MAX_OPEN_BATCHES_PER_ACCOUNT - open]);
+    const batch = await call(A.cookie, "POST", "/api/shariah/research-batches", { baseAssets: ["XRP"], fileCount: 1 });
+    assert.equal(batch.statusCode, 409, batch.body);
+    assert.match(batch.json().error, new RegExp(`already has ${MAX_OPEN_BATCHES_PER_ACCOUNT} open research batches. Finish or close one first`));
+    assert.equal((await call(B.cookie, "POST", "/api/shariah/research-batches", { baseAssets: ["XRP"], fileCount: 1 })).statusCode, 201,
+      "A's cap is A's");
+  });
+
+  await t.test("review L6: account deletion removes B's Shariah state AND B's own history, like its other personal work; A and legacy are untouched", async () => {
+    const own = (who: Account) => query<Record<string, number>>(
+      `SELECT (SELECT count(*)::int FROM shariah_publications WHERE owner_user_id = $1) AS publications,
+              (SELECT count(*)::int FROM shariah_publication_evidence pe JOIN shariah_publications p USING (publication_id)
+                 WHERE p.owner_user_id = $1) AS cited,
+              (SELECT count(*)::int FROM shariah_evidence WHERE created_by_user = $1) AS evidence,
+              (SELECT count(*)::int FROM shariah_universe_snapshots WHERE owner_user_id = $1) AS snapshots,
+              (SELECT count(*)::int FROM shariah_research_batches WHERE created_by_user = $1::text) AS batches,
+              (SELECT count(*)::int FROM shariah_research_batch_files f JOIN shariah_research_batches b USING (batch_id)
+                 WHERE b.created_by_user = $1::text) AS files,
+              (SELECT count(*)::int FROM shariah_mode_changes WHERE user_id = $1) AS modes`, [who.id]).then((r) => r.rows[0]!);
+    const shared = async () => JSON.stringify((await query(
+      `SELECT (SELECT json_agg(p ORDER BY publication_id) FROM shariah_publications p WHERE owner_user_id IS NULL) AS pubs,
+              (SELECT count(*) FROM shariah_evidence WHERE created_by_user IS NULL) AS evidence,
+              (SELECT count(*) FROM shariah_mode_changes WHERE user_id IS NULL) AS modes`)).rows[0]);
+    const current = (who: Account) => query(
       `SELECT (SELECT json_agg(r ORDER BY asset_id) FROM shariah_account_records r WHERE user_id = $1) AS records,
               (SELECT mode FROM shariah_account_modes WHERE user_id = $1) AS mode,
-              (SELECT review_max_age_days FROM shariah_account_review_policies WHERE user_id = $1) AS policy`, [A.id])).rows[0]);
-    const bPubs = await publicationsOf(B);
-    assert.ok(bPubs > 0);
+              (SELECT review_max_age_days FROM shariah_account_review_policies WHERE user_id = $1) AS policy`, [who.id])
+      .then((r) => JSON.stringify(r.rows[0]));
+    const bBefore = await own(B);
+    for (const k of ["publications", "cited", "evidence", "snapshots", "batches", "files", "modes"]) assert.ok(bBefore[k]! > 0, `B has ${k}`);
+    const aBefore = { own: JSON.stringify(await own(A)), current: await current(A) };
+    const sharedBefore = await shared();
+
     assert.equal(await deleteAccount(B.id), "deleted");
     for (const table of ["shariah_account_records", "shariah_account_modes", "shariah_account_review_policies"]) {
       assert.equal((await query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1`, [B.id])).rows[0]!.n, 0, table);
     }
-    assert.equal(await publicationsOf(B), bPubs, "the append-only publication history outlives the account (no FK, by design)");
-    assert.equal(JSON.stringify((await query(
-      `SELECT (SELECT json_agg(r ORDER BY asset_id) FROM shariah_account_records r WHERE user_id = $1) AS records,
-              (SELECT mode FROM shariah_account_modes WHERE user_id = $1) AS mode,
-              (SELECT review_max_age_days FROM shariah_account_review_policies WHERE user_id = $1) AS policy`, [A.id])).rows[0]), aBefore);
+    assert.deepEqual(await own(B), { publications: 0, cited: 0, evidence: 0, snapshots: 0, batches: 0, files: 0, modes: 0 });
+    assert.equal(JSON.stringify(await own(A)), aBefore.own, "A's history is untouched");
+    assert.equal(await current(A), aBefore.current, "A's current state is untouched");
+    assert.equal(await shared(), sharedBefore, "the shared legacy history is untouched");
     assert.equal((await buy(A, "BTC")).allowed, true);
+
+    // The append-only guard is still absolute outside that deleting transaction: no account's history
+    // (A's, or the ownerless legacy) can be deleted or changed, even naming a deleted account.
+    for (const sql of [
+      "DELETE FROM shariah_publications WHERE owner_user_id = $1",
+      "DELETE FROM shariah_publications WHERE owner_user_id IS NULL AND $1::uuid IS NOT NULL",
+      "UPDATE shariah_publications SET reason = 'x' WHERE owner_user_id = $1",
+    ]) {
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query("SELECT set_config('shariah.erasing_account', $1, true)", [B.id]);
+        await assert.rejects(c.query(sql, [A.id]), /append-only violation/, sql);
+      } finally { await c.query("ROLLBACK"); c.release(); }
+    }
   });
+
 });
