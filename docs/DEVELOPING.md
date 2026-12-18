@@ -52,11 +52,11 @@ Mac-style folders under `${HOME}` (`Library/Caches/...`, `Desktop/...`) and
 Linux home and needs Chrome installed inside WSL; to change them, add your own
 server entry with `claude mcp add --scope local` instead of editing the shared file.
 
-The shared `.claude/settings.json` also registers `graphify` hooks by an
-absolute macOS Python-framework path. Without that path (WSL, Linux) each hook
-reports a failed command on every search/read tool call; the tool still runs.
-Install graphify (`pip install graphifyy`) or ask the integrator to switch the
-hook to `graphify` on `PATH`; `graphify` itself is optional for development.
+The shared `.claude/settings.json` registers optional `graphify` hooks. They
+use `graphify` from `PATH` (or the older macOS Python-framework location) and do
+nothing when it is not installed, so WSL and Linux need no change; install it
+with `pip install graphifyy` if you want the graph. The Playwright MCP entry in
+`.mcp.json` writes its captures under the gitignored `.playwright-mcp/` folder.
 
 ### Native Windows (not recommended)
 

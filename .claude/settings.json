@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/graphify hook-guard search"
+            "command": "G=\"$(command -v graphify 2>/dev/null)\"; [ -n \"$G\" ] || G=/Library/Frameworks/Python.framework/Versions/3.14/bin/graphify; [ -x \"$G\" ] || exit 0; exec \"$G\" hook-guard search"
           }
         ]
       },
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/graphify hook-guard read"
+            "command": "G=\"$(command -v graphify 2>/dev/null)\"; [ -n \"$G\" ] || G=/Library/Frameworks/Python.framework/Versions/3.14/bin/graphify; [ -x \"$G\" ] || exit 0; exec \"$G\" hook-guard read"
           }
         ]
       }
