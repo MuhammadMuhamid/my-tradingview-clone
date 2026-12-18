@@ -1,4 +1,5 @@
 import { pool, query } from "../db/pool";
+import { assertHeavyWorkAllowed } from "../compute/executionMode";
 import type {
   BacktestMetrics,
   BacktestRequest,
@@ -139,6 +140,8 @@ export async function listBacktests(opts: {
  * Within a search, use plan order.
  */
 export async function claimNextQueued(): Promise<BacktestRow | null> {
+  // OWNER17:CMP-06: the in-process claim. A hosted-control-only server never claims; devices do (`compute/deviceJobs`).
+  assertHeavyWorkAllowed("a queued backtest");
   const { rows } = await query<DbBacktest>(
     `UPDATE backtests SET status = 'running', started_at = now()
      WHERE id = (

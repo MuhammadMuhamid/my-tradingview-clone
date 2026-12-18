@@ -2463,6 +2463,10 @@ export interface JobFields {
   endReason?: "cancelled" | "interrupted" | null;
   cancelRequested?: boolean;
   heartbeatAt?: string | null;
+  /** OWNER17:CMP-06: the name of the account's computer running it, when one is. */
+  computeDevice?: string | null;
+  /** OWNER17:CMP-06: why it has not started — waiting for one of the account's computers (hosted control only). */
+  computeWaiting?: string | null;
 }
 
 export type OptimizationValue = number | boolean | string;

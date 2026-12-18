@@ -469,7 +469,10 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
     dataSource?: { venueLabel?: unknown; providerLabel?: unknown; providerSymbol?: unknown; feed?: unknown;
       feeds?: { warmupShortened?: { reason?: unknown }; closedDays?: { reason?: unknown }[] }[] };
     accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
+    computedOn?: { where?: unknown; deviceName?: unknown; engineCheck?: unknown };
   };
+  // OWNER17:CMP-06 review L2: a result one of the account's computers computed says so.
+  const onDevice = prov.computedOn?.where === "device" ? prov.computedOn : null;
   // RESBT-01: where the bars came from and whose fee was charged, when the run recorded it.
   const source = prov.dataSource && typeof prov.dataSource.providerLabel === "string" ? prov.dataSource : null;
   const fee = prov.costs?.fee ?? null;
@@ -557,6 +560,12 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       value: noResult ?? engineVersion ?? (bt.engineFingerprint ? "Recorded" : "Not recorded on this run"),
       ...(bt.engineFingerprint ? { title: bt.engineFingerprint } : {}),
     },
+    ...(onDevice && noResult === null ? [{
+      label: "Computed on",
+      value: typeof onDevice.deviceName === "string" ? `your computer "${onDevice.deviceName}"` : "one of your computers",
+      title: "The simulation ran on one of this account's own computers. The engine it names is that computer's own "
+        + "statement; this server accepted it because it equals the server's engine, and did not run it again.",
+    }] : []),
     /*
      * C-01 (product-readiness): "v2-corrected" named the family and hid the
      * set — two runs a correction apart both read "v2-corrected". The set is

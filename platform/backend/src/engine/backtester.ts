@@ -19,8 +19,10 @@ import { ACTIVE_CORRECTIONS, assertCorrectedEngine, correctionsFingerprint } fro
 import type { maRrV9Module } from "./strategies/ma_rr_v9";
 import {
   MODULES, NATIVE_ENGINE_VERSION, nativeEngineFingerprint, nativeEngineIdentity, simulateNative, type NativeSimulationInput,
+  type NativeSimulationResult,
 } from "./nativeRun";
 import { runNativeInWorker } from "../pine/runInWorker";
+import { assertHeavyWorkAllowed } from "../compute/executionMode";
 import type { TradeRecord, BacktestMetrics, EquityPoint, OpenTrade } from "../types/backtest";
 import { resolutionMs } from "../data/resolution";
 import { INTERVAL_MS, type Candle, type Interval } from "../types/market";
@@ -399,11 +401,67 @@ export interface ExecuteOptions {
   inThread?: boolean;
 }
 
+/**
+ * OWNER17:CMP-06: what a native run's result carries besides the simulation's
+ * own output — the provenance and engine stamp, worked out by
+ * `prepareNativeRun` from the database and the providers. Plain JSON, so a
+ * hosted server stores it with the claimed row while one of the account's
+ * computers simulates, and `assembleNativeOutput` completes it afterwards.
+ */
+export interface NativeEnvelope {
+  engine: string;
+  provenance: Record<string, unknown>;
+}
+
+/**
+ * A native run on this server: `prepareNativeRun` (database and providers),
+ * the simulation on a worker thread, `assembleNativeOutput`. A
+ * hosted-control-only server refuses before reading anything
+ * (OWNER17:CMP-06); its computers run the same three steps split across the
+ * claim (`compute/deviceJobs.ts`) and the device runner.
+ */
 export async function executeBacktest(
   row: BacktestRow,
   log: (msg: string) => void = () => {},
   options: ExecuteOptions = {},
 ): Promise<BacktestOutput> {
+  assertHeavyWorkAllowed("a native backtest");
+  const { input, envelope } = await prepareNativeRun(row, log, options);
+  const sim = options.inThread ? simulateNative(input) : await runNativeInWorker(input, options.signal);
+  for (const line of sim.logs) log(line);
+  return assembleNativeOutput(envelope, sim);
+}
+
+/** The result of a run: the envelope prepared for it, completed with what the simulation computed. */
+export function assembleNativeOutput(envelope: NativeEnvelope, sim: NativeSimulationResult): BacktestOutput {
+  const { metrics, trades, openTrade, rejectedLegs, rejectedEntries, segments, executionTruth } = sim;
+  const provenance = { ...envelope.provenance };
+  const costs = provenance.costs as Record<string, unknown> | undefined;
+  if (costs?.spread) provenance.costs = { ...costs, spread: { ...(costs.spread as object), paid: sim.spreadPaid } };
+  return {
+    metrics,
+    equityCurve: sim.equityCurve,
+    trades,
+    openTrade,
+    engine: envelope.engine,
+    provenance,
+    rejectedLegs,
+    rejectedEntries,
+    segments,
+    executionTruth,
+  };
+}
+
+/**
+ * Everything of a native run that reads the database or a provider, ending
+ * with the simulation's plain-data input and the result's envelope. Nothing
+ * is simulated here.
+ */
+export async function prepareNativeRun(
+  row: BacktestRow,
+  log: (msg: string) => void = () => {},
+  options: ExecuteOptions = {},
+): Promise<{ input: NativeSimulationInput; envelope: NativeEnvelope }> {
   // Legacy and partially corrected variants remain reproducible in focused
   // pure tests, but production backtests/optimizers may only create corrected
   // results. Existing rows retain their original fingerprint unchanged.
@@ -588,15 +646,7 @@ export async function executeBacktest(
     minHoldoutBars: spot && spot.kind !== "crypto" ? MIN_SESSION_HOLDOUT_BARS : 0,
     engine: nativeEngineIdentity(),
   };
-  const sim = options.inThread ? simulateNative(input) : await runNativeInWorker(input, options.signal);
-  for (const line of sim.logs) log(line);
-  const { metrics, trades, openTrade, rejectedLegs, rejectedEntries, segments, executionTruth } = sim;
-
-  return {
-    metrics,
-    equityCurve: sim.equityCurve,
-    trades,
-    openTrade,
+  const envelope: NativeEnvelope = {
     engine: correctionsFingerprint(ACTIVE_CORRECTIONS),
     provenance: {
       schemaVersion: "backtest-provenance.v1",
@@ -637,7 +687,8 @@ export async function executeBacktest(
         commissionPct: row.commissionPct, slippageTicks: row.slippageTicks, tickSize,
         fee: feeBasis(spot ? spot.venueId : "BINANCE", row.commissionPct),
         ...(spot?.tickFromPrice ? { tickRule: "U.S. equities: $0.01 at or above $1, $0.0001 below (Reg NMS Rule 612)" } : {}),
-        ...(spread ? { spread: { ...spread.summary, paid: sim.spreadPaid } } : {}),
+        // `paid` is added by `assembleNativeOutput`, from the simulation.
+        ...(spread ? { spread: { ...spread.summary } } : {}),
       },
       fundingMethodology: "not_applicable",
       rolloverMethodology: "not_applicable",
@@ -651,11 +702,8 @@ export async function executeBacktest(
       ...(row.optimizationRunId ? { nativeEngineFingerprint: nativeEngineFingerprint() } : {}),
       dataset: datasetFingerprint(datasetFeeds, row.optimizationRunId ? windowFeeds : undefined),
     },
-    rejectedLegs,
-    rejectedEntries,
-    segments,
-    executionTruth,
   };
+  return { input, envelope };
 }
 
 /*

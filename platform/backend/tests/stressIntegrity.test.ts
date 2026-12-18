@@ -261,7 +261,9 @@ test("a legacy run is returned without integrity or completeness — nothing is 
     if (sql.startsWith("SELECT * FROM backtests WHERE id = ANY")) return { rows: [] };
     // X-11: the read sweeps stale runs and reads each window's job state.
     if (/^\s*UPDATE backtests\s+SET status = 'error', end_reason = 'interrupted'/.test(sql)) return { rows: [] };
-    if (sql.startsWith("SELECT id, end_reason")) return { rows: [] };
+    // OWNER17:CMP-06: the same sweep also returns a silent computer's run to the queue (none here).
+    if (/^\s*UPDATE backtests SET status = 'queued', started_at = NULL/.test(sql)) return { rows: [] };
+    if (/^\s*SELECT (b\.)?id, (b\.)?end_reason/.test(sql)) return { rows: [] };
     if (sql.includes("FROM candles WHERE")) return { rows: [] };
     throw new Error(`unexpected query: ${sql}`);
   });

@@ -34,6 +34,9 @@
   <key>Label</key><string>com.alphaweb.clone-backend</string>
   <key>ProgramArguments</key><array>
     <string>__NODE_BIN__</string>
+    <!-- OWNER17:CMP-06 review H1: Node 26's V8 Maglev tier miscompiles engine code. A command-line
+         flag (NODE_OPTIONS refuses it); harmless on Node 20-24. -->
+    <string>--no-maglev</string>
     <string>__CHECKOUT__/platform/backend/dist/index.js</string>
   </array>
   <key>WorkingDirectory</key><string>__CHECKOUT__/platform/backend</string>
@@ -47,6 +50,9 @@
   <key>EnvironmentVariables</key><dict>
     <key>LIVE_RUNNER_ENABLED</key><string>false</string>
     <key>NODE_ENV</key><string>production</string>
+    <!-- OWNER17:CMP-06: this is a local install on the owner's own Mac, so it runs research itself.
+         Without this, NODE_ENV=production means hosted control only (research waits for enrolled computers). -->
+    <key>COMPUTE_EXECUTION</key><string>local</string>
   </dict>
 
   <key>RunAtLoad</key><true/>

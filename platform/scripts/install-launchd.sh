@@ -22,6 +22,12 @@ die() { echo "install-launchd: $*" >&2; exit 1; }
 
 NODE_BIN="${NODE_BIN:-$(command -v node || true)}"
 [ -x "$NODE_BIN" ] || die "no node on PATH — set NODE_BIN to the interpreter to use"
+NODE_VERSION="$("$NODE_BIN" --version 2>/dev/null || true)"
+# OWNER17:CMP-06 review H1: the backend plist starts node with --no-maglev; Node 26's Maglev
+# miscompiles engine code. Node 22/24 LTS is the recommended runtime.
+case "$NODE_VERSION" in
+  v26.*) echo "note  $NODE_BIN is $NODE_VERSION: the backend agent runs it with --no-maglev (Node 22/24 LTS recommended; set NODE_BIN)" ;;
+esac
 
 # postgres is only needed by the database agent. Look where Homebrew puts it on
 # both architectures, then fall back to PATH.
@@ -61,6 +67,10 @@ echo
 echo "rendered $rendered agent(s), skipped $skipped, into $TARGET"
 echo "Nothing was loaded. Review each file, then load the ones you want:"
 echo "  launchctl load -w $TARGET/<name>.plist"
+echo
+echo "The backend agent sets COMPUTE_EXECUTION=local (research runs on this Mac)"
+echo "and starts node with --no-maglev. A backend plist rendered before OWNER17:CMP-06"
+echo "has neither: replace it with this one, or research waits for enrolled computers."
 echo
 echo "The backend agent sets LIVE_RUNNER_ENABLED=false on purpose. Loading it"
 echo "with that flipped starts a SECOND live signal emitter (finding X-06)."

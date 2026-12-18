@@ -18,6 +18,7 @@
  */
 import { createHash } from "node:crypto";
 import { query } from "../db/pool";
+import { assertHeavyWorkAllowed } from "../compute/executionMode";
 import { belowOneUnitReason, type BacktestOutput, type ExecuteOptions, type ExecutionTruth } from "../engine/backtester";
 import { MIN_SESSION_HOLDOUT_BARS } from "../engine/segments";
 import { DEFAULT_HOLDOUT_FRACTION } from "../engine/holdout";
@@ -90,6 +91,8 @@ export async function whenPineWorkerFree<T>(fn: () => Promise<T>, log: Log,
 export async function executePineCombination(
   row: BacktestRow, log: Log = () => {}, options: ExecuteOptions = {},
 ): Promise<BacktestOutput> {
+  // OWNER17:CMP-06: research; never on a hosted-control-only server.
+  assertHeavyWorkAllowed("a Pine search setting");
   assertCorrectedEngine(ACTIVE_CORRECTIONS);
   if (!row.optimizationRunId || row.pineRevision == null) throw new Error("This row is not a Pine search combination.");
   const { rows } = await query<Parent>(

@@ -17,6 +17,7 @@ import { checkBacktestMarket } from "../backtestMarket";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
+import { isHostedControlOnly } from "../../compute/executionMode";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import { USER_ACTIVE_BACKTESTS, limitSource, limitsFor } from "../../optimizer/searchLimits";
@@ -52,6 +53,16 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * is a 429 with the sentence; nothing is queued. OWNER17:CMP-04 review LOW-2:
  * its own setting, `SEARCH_USER_MAX_ACTIVE_BACKTESTS` (default 20), not tied
  * to the batch size the forms allow.
+ *
+ * OWNER17:CMP-06 review M1 / recheck R2: on a hosted-control-only server
+ * (COMPUTE_EXECUTION=devices) the shared cap is dropped. There runs wait for
+ * THEIR account's own computer, so a few accounts whose computers are off
+ * would fill a shared cap and refuse every other account while this server
+ * computes nothing; each standard account keeps its own 20. A server that runs
+ * research itself (local) keeps both caps exactly as before. The
+ * administrator's exemption is unchanged in both modes: it is existing
+ * admin/standard cleanup debt, retired with the rest at account unification —
+ * not a split this change adds.
  */
 export const USER_MAX_ACTIVE_BACKTESTS = USER_ACTIVE_BACKTESTS;
 export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 3 * USER_MAX_ACTIVE_BACKTESTS;
@@ -253,16 +264,20 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     try {
       await client.query("BEGIN");
       if (!admin) {
-        await runQuery("SELECT pg_advisory_xact_lock(hashtext('user_backtests_queue'))");
+        // Hosted control only: the account's own lock and cap; a server that runs research: as before.
+        const shared = !isHostedControlOnly();
+        if (shared) await runQuery("SELECT pg_advisory_xact_lock(hashtext('user_backtests_queue'))");
+        else await runQuery("SELECT pg_advisory_xact_lock(hashtext('account_backtests_queue'), hashtext($1::text))", [owner]);
         const { rows: [active] } = await runQuery<{ mine: number; all: number }>(
           `SELECT count(*) FILTER (WHERE b.owner_user_id = $1)::int AS mine, count(*)::int AS all
              FROM backtests b JOIN users u ON u.id = b.owner_user_id
-            WHERE b.optimization_run_id IS NULL AND b.status IN ('queued', 'running') AND u.role <> 'admin'`,
+            WHERE b.optimization_run_id IS NULL AND b.status IN ('queued', 'running') AND u.role <> 'admin'
+              ${shared ? "" : "AND b.owner_user_id = $1"}`,
           [owner]);
         const busy = (active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS
           ? `This account already has ${active!.mine} backtests waiting or running (at most `
             + `${USER_MAX_ACTIVE_BACKTESTS}, the limit the administrator sets for standard accounts). Wait for one to finish, or cancel one, and try again.`
-          : (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
+          : shared && (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
             ? "The server is busy with other accounts' backtests. Try again shortly."
             : null;
         if (busy) {

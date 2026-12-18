@@ -152,6 +152,12 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/backtests\/[^/]+(\/trades)?$/],
   ["POST", /^\/api\/backtests\/[^/]+\/cancel$/],
   ["DELETE", /^\/api\/backtests\/[^/]+$/],
+  // OWNER17:CMP-06: enrol, list and disconnect the account's OWN computers
+  // (scoped to the session's account in routes/compute.ts). The computers'
+  // own claim/heartbeat/result routes take only a device token.
+  ["GET", /^\/api\/compute\/devices$/],
+  ["POST", /^\/api\/compute\/devices$/],
+  ["DELETE", /^\/api\/compute\/devices\/[^/]+$/],
 ];
 
 /** Admin-only paths that a broader user pattern above would otherwise match. */

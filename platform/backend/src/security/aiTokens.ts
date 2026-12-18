@@ -41,6 +41,10 @@ export const AI_SCOPES = [
   // MCP-03 (migration 069). Never part of a preset: each is ticked by the
   // person when the connection is created, so no existing connection gains it.
   "drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run",
+  // OWNER17:CMP-06 (migration 077): an enrolled computer's ONLY scope. Never in a
+  // preset or an extra: it is given by `POST /api/compute/devices` alone, and a
+  // token holding it is given nothing else.
+  "compute:device",
 ] as const;
 export type AiScope = typeof AI_SCOPES[number];
 
@@ -95,6 +99,10 @@ export const MAX_ACTIVE_AI_TOKENS = 10;
 const TOKEN_PREFIX = "tsk_";
 const TOKEN_SHAPE = /^tsk_[A-Za-z0-9_-]{43}$/;
 
+/** OWNER17:CMP-06: the scope of an enrolled computer, and the list of scopes it is created with. */
+export const COMPUTE_DEVICE_SCOPE = "compute:device" satisfies AiScope;
+export const isComputeDevice = (scopes: readonly string[]): boolean => scopes.includes(COMPUTE_DEVICE_SCOPE);
+
 export const newAiToken = (): string => TOKEN_PREFIX + randomBytes(32).toString("base64url");
 export const hashAiToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
@@ -147,6 +155,10 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   // Create, or replace the source of, the account's OWN script by name. PATCH
   // and DELETE stay out: for an administrator they reach the shared library.
   ["POST /api/pine", "scripts:write"],
+  // OWNER17:CMP-06: an enrolled computer claims, beats for and reports its own account's research.
+  ["POST /api/compute/claim", "compute:device"],
+  ["POST /api/compute/jobs/:id/heartbeat", "compute:device"],
+  ["POST /api/compute/jobs/:id/result", "compute:device"],
 ]);
 
 /** The scope a token needs for this request, `null` for any token, `undefined` if no token may make it. */
@@ -251,6 +263,12 @@ export async function aiTokenGate(req: FastifyRequest, reply: FastifyReply): Pro
     accountRole: token.role };
   const scope = aiRouteScope(req.method, req.routeOptions.url);
   if (scope === undefined) return deny(reply, "not_available_to_ai");
+  // OWNER17:CMP-06 review L3: a computer's key reaches its three research routes only — not the
+  // "who am I" routes (`null` scope) that every AI connection may read.
+  if (isComputeDevice(token.scopes) && scope !== COMPUTE_DEVICE_SCOPE) {
+    return reply.code(403).send({ code: "not_available_to_computer",
+      error: "A connected computer's key reaches only the routes a computer runs research through." });
+  }
   const needed = writeScopes(req) ?? READ_SCOPES.get(`${req.method} ${req.routeOptions.url}`)
     ?? (scope === null ? [] : [scope]);
   const missing = needed.find((s) => !token.scopes.includes(s));

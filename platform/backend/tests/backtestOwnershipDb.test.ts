@@ -238,6 +238,21 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal(r.statusCode, 201, `the stale run is swept before counting: ${r.body}`);
   });
 
+  await t.test("OWNER17:CMP-06 recheck R2: on a server that runs research (local), the owner's 20-market batch is accepted while another backtest waits, and again back to back", async () => {
+    const mode = await import("../src/compute/executionMode");
+    assert.equal(mode.computeExecution(), "local", "this file runs the server as a local install");
+    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+    await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running')");
+    assert.equal((await call("POST", "/api/backtests", undefined, body())).statusCode, 201, "one already waiting");
+    for (let batch = 0; batch < 2; batch += 1) {
+      for (let i = 0; i < cap; i += 1) {
+        const r = await call("POST", "/api/backtests", undefined, body());
+        assert.equal(r.statusCode, 201, `batch ${batch + 1}, market ${i + 1}: ${r.body}`);
+      }
+    }
+    // A standard account is still held to its 20 and the shared 60, as at 9ccf338 (asserted above).
+  });
+
   await t.test("deleting the account deletes its runs", async () => {
     await pool.query("DELETE FROM users WHERE id = $1", [alice]);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests WHERE id = $1", [aliceRun])).rows[0].n, 0);
