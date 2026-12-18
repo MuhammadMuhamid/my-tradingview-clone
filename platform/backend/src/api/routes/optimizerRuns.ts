@@ -42,7 +42,6 @@ import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
 import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
-import { PINE_SEARCH_NOT_ON_DEVICES, isHostedControlOnly } from "../../compute/executionMode";
 import { marketDataReach } from "../../data/marketDataReach";
 import { searchActivity } from "../../compute/searchActivity";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
@@ -170,8 +169,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   owner: string | null = null, account: SearchAccount = LIMIT_SET()): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
   const L = account.limits;
-  // OWNER17:CMP-06: no computer can run a Pine setting yet; refused here rather than queued to wait for ever.
-  if (body.pineScriptId !== undefined && isHostedControlOnly()) return bad(PINE_SEARCH_NOT_ON_DEVICES, 409);
+  // OWNER17:CMP-10: a Pine setting runs on the account's computers like a native one (CMP-06's refusal is gone).
   if (body.pineScriptId !== undefined) return validatePine(body, nowMs, registry, owner, account);
   if (typeof body.strategyKey !== "string" || !body.strategyKey) return bad("Choose a strategy.");
   const settings = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);

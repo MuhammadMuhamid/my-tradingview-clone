@@ -71,19 +71,6 @@ export const WAITING_FOR_COMPUTER =
   "Waiting for one of your computers. Research runs only on computers you have connected to this account; "
   + "none has taken this run yet. It starts as soon as one does.";
 
-/**
- * What a hosted-control-only server refuses at the request, because no
- * computer can run it yet: refused before anything is queued, rather than
- * queued to wait for ever.
- */
-export const PINE_SEARCH_NOT_ON_DEVICES =
-  "Pine settings searches cannot run on your connected computers yet, and this server does not run research "
-  + "(hosted control only). Run Pine searches from Trading Scene installed on your own computer; built-in "
-  + "strategy searches and backtests run here on your connected computers.";
-export const STRESS_NOT_ON_DEVICES =
-  "Stress analyses cannot run on your connected computers yet, and this "
-  + "server does not run research (hosted control only). Run Stress from Trading Scene installed on your own computer.";
-
 /** Thrown by an in-process executor on a hosted-control-only server. Nothing was run. */
 export class HeavyWorkRefused extends Error {
   constructor(what: string) {

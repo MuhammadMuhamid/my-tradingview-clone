@@ -41,7 +41,7 @@ import {
 import { listComputers, recordEngineCheck, recordReport } from "../../compute/telemetry";
 import { cleanName } from "./aiConnections";
 import {
-  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
+  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimAbility, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
   submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
@@ -151,7 +151,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     // CMP-08: the account's Computers list says when a computer is refused for its engine.
     try { await recordEngineCheck(device.id, match); } catch (e) { req.log.warn({ err: (e as Error).message }, "engine check not stored"); }
     if (!match) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
-    const job = await claimForDevice(device, req.log);
+    // CMP-10: Pine search settings only to a computer on this server's Pine engine; sizes within its own report.
+    const job = await claimForDevice(device, req.log, claimAbility(body));
     // Review M3: this account already has the most claims being prepared at once; the computer asks again.
     if (job === "busy") {
       return reply.code(429).header("retry-after", "2").send({ code: "claims_busy",

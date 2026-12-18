@@ -18,7 +18,7 @@ import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
 import { isHostedControlOnly } from "../../compute/executionMode";
-import { deviceRunCostProblem } from "../../compute/deviceJobs";
+import { deviceRunCostProblem, noComputerCanHold } from "../../compute/deviceJobs";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { userIdOf } from "../../security/requestUser";
 import { ACTIVE_BACKTESTS, ACTIVE_BACKTESTS_ENV, CANDLES_PER_BACKTEST, CANDLES_PER_BACKTEST_ENV } from "../../optimizer/searchLimits";
@@ -252,7 +252,11 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     const costProblem = runCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime);
     if (costProblem) return reply.code(400).send({ error: costProblem });
     // Recheck N2: on a hosted-control-only server the run goes to the account's computer; refuse now what a claim would.
-    const deviceProblem = isHostedControlOnly() ? deviceRunCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime) : null;
+    const deviceProblem = isHostedControlOnly()
+      ? deviceRunCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime)
+        // CMP-10: and none of the account's computers that said what it holds can hold it.
+        ?? await noComputerCanHold(userIdOf(req), strategy.key, params, symbol, timeframe, startTime, endTime)
+      : null;
     if (deviceProblem) return reply.code(400).send({ error: deviceProblem });
 
     const request: BacktestRequest = {

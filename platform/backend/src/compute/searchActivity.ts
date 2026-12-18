@@ -170,9 +170,7 @@ export async function searchActivity(
   } else if (mode === "devices") {
     const requeued = kids.find((c) => c.status === "queued" && c.compute_stage)?.compute_stage;
     stage = "waiting_computer";
-    if (run.strategy_id === null) {
-      sentence = "Waiting: Pine search settings cannot run on your computers yet, and this server does not run research.";
-    } else if (usable.length === 0) {
+    if (usable.length === 0) {
       const mismatched = computers.find((c) => c.authorized && c.engineMatch === false);
       sentence = mismatched
         ? `Waiting for a computer: "${mismatched.name}" runs a different engine version than this site and was refused. `
@@ -191,6 +189,11 @@ export async function searchActivity(
         const names = refusedOnline.map((c) => `"${c.name}"`).join(", ");
         sentence += ` ${names} ${refusedOnline.length === 1 ? "was" : "were"} refused for running a different engine `
           + "version than this site; update Trading Scene on it.";
+      }
+      // CMP-10: a Pine setting goes only to a computer that runs this site's Pine engine too.
+      if (run.strategy_id === null) {
+        sentence += " Pine settings go only to computers running this site's Pine engine; a computer updated before "
+          + "Pine ran on computers does not take them until Trading Scene is updated on it.";
       }
     }
     if (requeued) sentence = `${requeued} ${sentence}`;

@@ -10,6 +10,9 @@
  *   {"$w":"num","v":"NaN" | "Infinity" | "-Infinity" | "-0"}
  *   {"$w":"undef"}
  *   {"$w":"f64","b64":"…"}   a Float64Array, little-endian bytes in base64
+ *   {"$w":"f64a","b64":"…"}  a plain array of numbers, sent as those bytes
+ *                            and read back as a plain array (OWNER17:CMP-10:
+ *                            a Pine run's bar columns, value for value)
  *
  * The feeds go as the same `Float64Array` columns `packFeeds` already makes
  * for the worker thread, so a computer simulates exactly the doubles this
@@ -29,7 +32,7 @@ if (endianness() !== "LE") {
 
 export class WireError extends Error {}
 
-export function encodeWire(value: unknown): string {
+export function encodeWire(value: unknown, packNumbers = false): string {
   return JSON.stringify(value, function replacer(this: unknown, _key: string, v: unknown): unknown {
     if (typeof v === "number") {
       if (Number.isNaN(v)) return { [TAG]: "num", v: "NaN" };
@@ -42,8 +45,20 @@ export function encodeWire(value: unknown): string {
     if (v instanceof Float64Array) {
       return { [TAG]: "f64", b64: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64") };
     }
+    if (packNumbers && Array.isArray(v) && v.length >= PACK_AT_LEAST && isNumberArray(v)) {
+      const f = Float64Array.from(v);
+      return { [TAG]: "f64a", b64: Buffer.from(f.buffer).toString("base64") };
+    }
     return v;
   });
+}
+
+/** Number arrays shorter than this stay plain JSON (not worth the tag). */
+const PACK_AT_LEAST = 16;
+/** Every element is a number (no hole, no other value): only then is it sent as doubles. */
+function isNumberArray(v: unknown[]): boolean {
+  for (let i = 0; i < v.length; i++) if (typeof v[i] !== "number") return false;
+  return true;
 }
 
 const NUMS: Record<string, number> = { NaN: NaN, Infinity: Infinity, "-Infinity": -Infinity, "-0": -0 };
@@ -61,12 +76,12 @@ function revive(v: unknown, depth: number): unknown {
     const tag = o[TAG];
     if (tag === "num" && typeof o.v === "string" && Object.prototype.hasOwnProperty.call(NUMS, o.v)) return NUMS[o.v];
     if (tag === "undef") return undefined;
-    if (tag === "f64" && typeof o.b64 === "string" && B64.test(o.b64)) {
+    if ((tag === "f64" || tag === "f64a") && typeof o.b64 === "string" && B64.test(o.b64)) {
       const bytes = Buffer.from(o.b64, "base64");
       if (bytes.byteLength % 8 !== 0) throw new WireError("a number column has a partial value");
       const out = new Float64Array(bytes.byteLength / 8);
       new Uint8Array(out.buffer).set(bytes);
-      return out;
+      return tag === "f64" ? out : Array.from(out);
     }
     throw new WireError("an unknown or malformed tagged value");
   }
@@ -98,4 +113,23 @@ export function decodeNativeInput(text: string): NativeSimulationInput {
     throw new WireError("not a native run's input");
   }
   return { ...raw, feeds: unpackFeeds(raw.feeds) };
+}
+
+/**
+ * OWNER17:CMP-10 — a Pine search setting's run request (`PineRunRequest`) for
+ * the wire: its bar columns as doubles, everything else as tagged JSON.
+ */
+export function encodePineInput(request: unknown): string {
+  return encodeWire(request, true);
+}
+
+/** Back to the request `runPineInWorker` takes, value for value. */
+export function decodePineInput(text: string): Record<string, unknown> & { source: string; bars: unknown } {
+  const raw = decodeWire(text) as Record<string, unknown> | null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof raw.source !== "string"
+    || !raw.bars || typeof raw.bars !== "object" || typeof raw.timeBudgetMs !== "number"
+    || typeof raw.startIdx !== "number" || typeof raw.endIdx !== "number") {
+    throw new WireError("not a Pine search setting's input");
+  }
+  return raw as Record<string, unknown> & { source: string; bars: unknown };
 }

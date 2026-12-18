@@ -10,6 +10,10 @@
  *
  * It never prints the key. Its log lines are JSON, one per event.
  *
+ * OWNER17:CMP-10: it also runs Pine search settings (the Pine worker thread)
+ * when it states the Platform's Pine engine, and reports the heap one run may
+ * use here, so the Platform sizes what it hands over by this computer.
+ *
  * OWNER17:CMP-08: its claim poll and job heartbeat carry a small measured
  * sample of this computer (`deviceSample.ts`); the Platform stores it at most
  * every 15 s. Stopping (`stop()`, SIGTERM from its service, Ctrl-C) is
@@ -19,8 +23,12 @@
  */
 import { createHash } from "node:crypto";
 import { NativeEngineChangedError, nativeEngineIdentity } from "../engine/nativeRun";
-import { NativeRunAborted, runNativeInWorker } from "../pine/runInWorker";
-import { decodeNativeInput, encodeWire } from "./wire";
+import {
+  NativeRunAborted, PineBusyError, pineOutcomeFailure, pineSettingFields, runNativeInWorker, runPineInWorker, workerBudget,
+  type PineRunRequest,
+} from "../pine/runInWorker";
+import { pineEngineFingerprint } from "../pine/pineIdentity";
+import { decodeNativeInput, decodePineInput, encodeWire } from "./wire";
 import { runnerWords, sampler } from "./deviceSample";
 
 export interface DeviceRunnerOptions {
@@ -36,9 +44,63 @@ export interface DeviceRunnerOptions {
   log?: (event: string, fields?: Record<string, unknown>) => void;
 }
 
-interface Job { id: string; attemptId: string; kind: string; symbol: string; timeframe: string; input: string; inputSha256: string }
+export interface Job {
+  id: string; attemptId: string; kind: string; symbol: string; timeframe: string; input: string; inputSha256: string;
+  /** CMP-10: a Pine setting names the Pine engine its search recorded. */
+  pineEngine?: string;
+}
 
 class Fatal extends Error {}
+
+/** The engine this computer states on a claim and with a result: native, and (CMP-10) Pine. */
+export const runnerEngine = (): ReturnType<typeof nativeEngineIdentity> & { pine: string } =>
+  ({ ...nativeEngineIdentity(), pine: pineEngineFingerprint() });
+
+/** Thrown when a job was stopped (cancel, replaced, this computer stopping); nothing is reported. */
+export class JobStopped extends Error {}
+
+export type JobOutcome = { kind: "ok"; result: string } | { kind: "error"; message: string; engineChanged?: boolean };
+
+/**
+ * OWNER17:CMP-10 — what this computer computes for one job: a native run on
+ * the native worker thread, or a Pine search setting on the Pine worker
+ * thread (`runPineInWorker`, the queue lane: this computer's own heap, the
+ * setting's time budget and the interpreter's sandbox), with the same
+ * engines a server that runs research itself uses. Exported for the parity
+ * test (device == in-process).
+ */
+export async function computeJob(job: Job, signal: AbortSignal): Promise<JobOutcome> {
+  if (createHash("sha256").update(job.input).digest("hex") !== job.inputSha256) {
+    return { kind: "error", message: "the input arrived damaged (its hash does not match)" };
+  }
+  if (job.kind === "pine") {
+    if (job.pineEngine !== pineEngineFingerprint()) {
+      return { kind: "error", engineChanged: true, message: "This computer's Pine engine is not the one this search started on." };
+    }
+    const request = decodePineInput(job.input) as unknown as PineRunRequest;
+    for (;;) {
+      try {
+        const outcome = await runPineInWorker(request, signal, "queue");
+        if (outcome.kind === "aborted" || signal.aborted) throw new JobStopped();
+        const failure = pineOutcomeFailure(outcome);
+        if (failure !== null || outcome.kind !== "ok") return { kind: "error", message: failure ?? "The script stopped with an error." };
+        return { kind: "ok", result: encodeWire(pineSettingFields(outcome.run)) };
+      } catch (e) {
+        // This computer's own lanes are full: wait for one, as the server's queue does.
+        if (!(e instanceof PineBusyError)) throw e;
+        await sleep(1_000, signal);
+        if (signal.aborted) throw new JobStopped();
+      }
+    }
+  }
+  try {
+    return { kind: "ok", result: encodeWire(await runNativeInWorker(decodeNativeInput(job.input), signal)) };
+  } catch (e) {
+    if (e instanceof NativeRunAborted || signal.aborted) throw new JobStopped();
+    if (e instanceof NativeEngineChangedError) return { kind: "error", message: e.message, engineChanged: true };
+    return { kind: "error", message: (e as Error).message };
+  }
+}
 
 const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
   const t = setTimeout(resolve, ms);
@@ -51,7 +113,9 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
   const measure = sampler();
   /** Runs this computer holds now, by job id: their stop switch. */
   const inFlight = new Map<string, () => void>();
-  const report = () => ({ sample: measure(lanes, inFlight.size), runner: runnerWords() });
+  // CMP-10: the heaps one run may use here, so the Platform sizes what it hands this computer by this computer.
+  const heaps = { nativeHeapMb: workerBudget().nativeHeapMb, pineHeapMb: workerBudget().pineHeapMb };
+  const report = () => ({ sample: { ...measure(lanes, inFlight.size), ...heaps }, runner: runnerWords() });
   const pollMs = opts.pollMs ?? 3_000;
   const heartbeatMs = opts.heartbeatMs ?? 5_000;
   const patience = opts.uploadPatienceMs ?? 10 * 60_000;
@@ -106,24 +170,17 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     };
     const timer = setInterval(() => void beat(), heartbeatMs);
     try {
-      let outcome: { kind: "ok"; result: string } | { kind: "error"; message: string; engineChanged?: boolean };
-      if (createHash("sha256").update(job.input).digest("hex") !== job.inputSha256) {
-        outcome = { kind: "error", message: "the input arrived damaged (its hash does not match)" };
-      } else {
-        try {
-          const sim = await runNativeInWorker(decodeNativeInput(job.input), halt.signal);
-          outcome = { kind: "ok", result: encodeWire(sim) };
-          log("job simulated", { jobId: job.id, trades: sim.metrics.totalTrades, ms: Date.now() - startedAt });
-        } catch (e) {
-          if (e instanceof NativeRunAborted || halt.signal.aborted) {
-            log("job stopped", { jobId: job.id, why: stopWhy ?? "stopping" });
-            if (stopWhy === "stopping") await handBack();
-            return;
-          }
-          outcome = e instanceof NativeEngineChangedError
-            ? { kind: "error", message: e.message, engineChanged: true }
-            : { kind: "error", message: (e as Error).message };
+      let outcome: JobOutcome;
+      try {
+        outcome = await computeJob(job, halt.signal);
+        if (outcome.kind === "ok") log("job simulated", { jobId: job.id, kind: job.kind, ms: Date.now() - startedAt });
+      } catch (e) {
+        if (e instanceof JobStopped || halt.signal.aborted) {
+          log("job stopped", { jobId: job.id, why: stopWhy ?? "stopping" });
+          if (stopWhy === "stopping") await handBack();
+          return;
         }
+        outcome = { kind: "error", message: (e as Error).message };
       }
       stage = "uploading";
       const deadline = Date.now() + patience;
@@ -135,7 +192,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         }
         try {
           const res = await call(`/api/compute/jobs/${job.id}/result`,
-            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: nativeEngineIdentity() }, 5 * 60_000);
+            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: runnerEngine() }, 5 * 60_000);
           const answer = res.json as { outcome?: string; reason?: string } | null;
           if (res.status < 500) {
             log("result answered", { jobId: job.id, status: res.status, outcome: answer?.outcome ?? null,
@@ -160,7 +217,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     let offline = false;
     while (!stopping.signal.aborted) {
       try {
-        const res = await call("/api/compute/claim", { engine: nativeEngineIdentity(), report: report() }, 10 * 60_000);
+        const res = await call("/api/compute/claim", { engine: runnerEngine(), report: report() }, 10 * 60_000);
         if (offline) { log("Platform reachable again", { lane: n }); offline = false; }
         if (res.status === 409) throw new Fatal((res.json as { error?: string } | null)?.error ?? "the Platform refused this computer");
         if (res.status !== 200) { await sleep(pollMs, stopping.signal); continue; }
