@@ -373,7 +373,10 @@ optional `--account <platformUserId>` for one account's personal switch). It
 has no UI, listener or HTTP route, runs only against the Bot's local database,
 calls the same halt/pause/close functions as the signed routes (same TP/SL,
 latch, DRY_RUN and network rules) and records each action as a control command
-by `local operator (break-glass)`. Bot README "Break-glass". Stopping the Bot
+by `local operator (break-glass)`. Halt first, then close: `close` /
+`partial-close` are refused unless the installation halt or that trade's
+account halt is on (the command runs outside the Bot's in-process close lock;
+the halt keeps TP/SL and webhook exits off the trade). Bot README "Break-glass". Stopping the Bot
 process also stops TP/SL checks. The old dashboard is in Git history only (Bot commit before `OWNER17:C2`); restoring it
 is an owner decision, not a routine path.
 
