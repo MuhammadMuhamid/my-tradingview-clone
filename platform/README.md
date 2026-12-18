@@ -285,7 +285,7 @@ server (`node dist/index.js`) and a computer running from source
 (`npm run compute-device`) of the same commit agree. Built files changed after
 the build are vouched for by nothing and are refused. The Pine engine
 (`src/pine/**`, plus the native engine's identity) is identified the same way
-(`dist/pine/engine-identity.json`, OWNER17:CMP-10); a computer takes Pine search
+(its own `engine-identity.json` under `dist/pine/`, OWNER17:CMP-10); a computer takes Pine search
 settings only when its Pine identity is the server's.
 
 **Upgrading a local install (OWNER17:CMP-06).** Research now runs on a server
