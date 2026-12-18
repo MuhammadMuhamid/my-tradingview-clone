@@ -156,3 +156,29 @@ export async function countCandles(
   );
   return rows[0]?.n ?? 0;
 }
+
+/**
+ * OWNER17:CMP-03: a version of the stored candles of one range that changes
+ * whenever any of them is inserted, updated or deleted, by this process or
+ * any other — read without moving the rows (one aggregate, ~20 ms for 175,000
+ * 1m rows, where reading them is ~700 ms).
+ *
+ * `xmin` is the id of the transaction that wrote a row's current version;
+ * PostgreSQL gives every later write a newer id (the raw value survives
+ * VACUUM FREEZE). So after any set of writes, either the row count differs,
+ * or as many rows were added as removed and the added ones' ids — all newer
+ * than every id there before — make the sum larger. Equal (count, sum) means
+ * the same rows, short of 2^32 transactions passing between two reads.
+ * A cache that reads this BEFORE reading the rows can never pair a version
+ * with older rows (`engine/feedCache.ts`).
+ */
+export async function rangeVersion(
+  symbol: string, interval: Interval, from: number, to: number, runQuery: typeof query = query,
+): Promise<string> {
+  const { rows } = await runQuery<{ n: string; x: string | null }>(
+    `SELECT count(*)::text AS n, sum(xmin::text::bigint)::text AS x
+       FROM candles WHERE symbol = $1 AND interval = $2 AND open_time >= $3 AND open_time <= $4`,
+    [symbol, interval, new Date(from), new Date(to)],
+  );
+  return `${rows[0]?.n ?? "0"}:${rows[0]?.x ?? "0"}`;
+}
