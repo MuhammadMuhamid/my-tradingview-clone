@@ -826,7 +826,8 @@ function OperationsView() {
  * limits, runner and feed health stay the operator's (mission §8.2, §3).
  */
 const PERSONAL_OPERATIONS_DESCRIPTION =
-  "Your trading status and your own halt. The installation's global halt, risk limits and runner are set by the operator.";
+  "Your trading status, your own halt and your own risk limits. The installation's global halt, emergency risk limits "
+  + "and runner are set by the operator.";
 
 function PersonalOperationsView() {
   return (

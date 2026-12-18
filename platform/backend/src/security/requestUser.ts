@@ -200,7 +200,7 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["POST", /^\/api\/bot\/control\/bots\/[^/]+\/status$/],
   ["POST", /^\/api\/bot\/control\/trades\/[^/]+\/(close|partial-close|archive)$/],
   ["*", /^\/api\/bot\/manage(\/|$)/],
-  ["*", /^\/api\/bot\/account\/(status|halt|entries)$/],
+  ["*", /^\/api\/bot\/account\/(status|halt|entries|risk-limits)$/],
   ["*", /^\/api\/manual-trading(\/|$)/],
   ["GET", /^\/api\/journal$/],
   ["GET", /^\/api\/trading-overlays$/],

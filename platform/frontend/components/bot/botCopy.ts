@@ -25,7 +25,8 @@ export const RECOVERY_NOTE =
   + "Bot's break-glass command; stopping the Bot's process also stops the TP/SL checks.";
 
 export const PLATFORM_HALT_BLOCKS =
-  "Stops this Platform's automated signals and new manual BUYs from the Trade panel. It never reaches the Bot.";
+  "Stops this Platform's automated signals — 3Commas and custom-webhook deliveries included; of the halts, only this "
+  + "one stops those — and new manual BUYs from the Trade panel. It never reaches the Bot.";
 
 export const BOT_HALT_BLOCKS =
   "Stops every automated Bot order — webhook and Platform-signal BUYs and SELLs, both TP/SL monitors and the "

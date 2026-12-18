@@ -624,6 +624,37 @@ test("ten Standard users each see and control only their own data", async (t) =>
     assert.deepEqual(card.json().recent, []);
   });
 
+  await t.test("(k) OWNER17:ACCT-E review H1: the chart's current trading overlays are the account's own; a deleted account's are nobody's", async () => {
+    const a = users[2]!, b = users[3]!;
+    const strategy = (await query<{ id: number }>("SELECT id FROM strategies ORDER BY id LIMIT 1")).rows[0]!.id;
+    const dep = async (owner: string | null, delivery: string, deleted = false) => (await query<{ id: string }>(
+      `INSERT INTO deployments (strategy_id, symbol, timeframe, params, delivery, status, owner_user_id, owner_deleted_at,
+         runtime_state)
+       VALUES ($1, 'BTCUSDT', '1h', '{}', $2, 'active', $3, $4, '{"position":"long","entryPrice":101}') RETURNING id`,
+      [strategy, delivery, owner, deleted ? new Date() : null])).rows[0]!.id;
+    const withState = async (id: string) => {
+      await query(`INSERT INTO paper_fills (deployment_id, bar_time, action, price, qty, quote, commission, position_qty,
+                     cost_basis, entry_price) VALUES ($1, now(), 'buy', 101, 1, 101, 0, 1, 101, 101)`, [id]);
+      await query(`INSERT INTO executions (deployment_id, exchange_order_id, side, order_type, qty, price, status)
+                   VALUES ($1, $2, 'BUY', 'LIMIT', 1, 99, 'open')`, [id, `ex-${id}`]);
+    };
+    const mine = { a3c: await dep(a.id, "3commas"), aPaper: await dep(a.id, "paper"),
+      b3c: await dep(b.id, "3commas"), bPaper: await dep(b.id, "paper"),
+      deletedPaper: await dep(null, "paper", true), deleted3c: await dep(null, "3commas", true),
+      legacy: await dep(null, "3commas") };
+    for (const id of Object.values(mine)) await withState(id);
+    const current = async (cookie: string) => {
+      const r = await call(cookie, "GET", `/api/trading-overlays?symbol=BTCUSDT&from=${Date.now() - 3_600_000}&to=${Date.now()}&scope=current`);
+      assert.equal(r.statusCode, 200, r.body);
+      return r.body;
+    };
+    const seen = (body: string) => Object.entries(mine).filter(([, id]) => body.includes(id)).map(([k]) => k).sort();
+    assert.deepEqual(seen(await current(a.cookie)), ["a3c", "aPaper"], "A sees only its own current orders and positions");
+    assert.deepEqual(seen(await current(b.cookie)), ["b3c", "bPaper"], "B sees only its own");
+    assert.deepEqual(seen(await current(adminCookie)), ["legacy"],
+      "the owner account sees its legacy (ownerless) automations, never a deleted account's or another account's");
+  });
+
   await t.test("(j) OWNER17:SHARE-01 research files: export only one's own, adopt only into oneself", async () => {
     const [u, v, w] = [users[2]!, users[3]!, users[4]!];
     const failures: string[] = [];

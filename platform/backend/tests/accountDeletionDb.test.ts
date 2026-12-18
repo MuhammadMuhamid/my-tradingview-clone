@@ -112,18 +112,26 @@ test("account deletion", async (t) => {
   };
   after(() => closePool());
   await migrate();
+  // OWNER17:ACCT-E review M3: an account that received Bot executions (below) is deleted only when the
+  // Execution Bot can answer definitely, so this suite runs against the fake Bot.
+  const { FakeBot } = await import("./support/fakeBot");
+  const fakeBot = new FakeBot("account-deletion-fake-bot-secret-0123456789");
+  await fakeBot.start();
+  t.after(() => fakeBot.stop());
 
   const previous = {
     authEnabled: config.authEnabled, sessionSecret: config.sessionSecret, allowSignups: config.allowSignups,
     emailFrom: config.emailFrom, publicBaseUrl: config.publicBaseUrl, adminUsername: config.adminUsername,
     adminPasswordHash: config.adminPasswordHash, githubClientId: config.githubClientId,
-    githubClientSecret: config.githubClientSecret,
+    githubClientSecret: config.githubClientSecret, manualTradingBotUrl: config.manualTradingBotUrl,
+    manualTradingHmacSecret: config.manualTradingHmacSecret,
   };
   Object.assign(config, {
     authEnabled: true, sessionSecret: "account-deletion-test-secret-000000000000000", allowSignups: true,
     emailFrom: "no-reply@example.test", publicBaseUrl: "https://app.example.test",
     adminUsername: "owner", adminPasswordHash: hashPassword(ADMIN_PASSWORD),
     githubClientId: "id", githubClientSecret: "secret",
+    manualTradingBotUrl: fakeBot.url, manualTradingHmacSecret: fakeBot.secret,
   });
   t.after(() => { Object.assign(config, previous); useEmailTransportForTests(null); });
   useEmailTransportForTests(async () => {});

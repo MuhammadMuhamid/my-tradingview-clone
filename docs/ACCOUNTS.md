@@ -61,6 +61,57 @@ Google or GitHub account creates a new, empty account. The browser forgets the
 account's cached chart state (theme kept). There is no route for an administrator to
 delete another account.
 
+**Trading (OWNER17:ACCT-E, 2026-12-18, migration `086_deleted_account_automations.sql`).**
+Deletion is refused (409 `trading_open`, with each reason in `blockers`, before any
+credential is asked, and again under lock) while the account has: an automation still
+linked to a package; a 3Commas or custom-webhook automation tracking an open position;
+an automation signal whose delivery is unresolved; or, on the Execution Bot (signed
+`GET /control/account/deletion-check`), an open position, a working manual order, a
+strategy order still being reconciled, an unfinished Spot/derivatives order or a result
+not yet delivered here. A Bot that gives no definite answer also refuses it
+(`bot_unconfirmed`). Nothing is ever closed, cancelled or liquidated for the user.
+
+With no Bot control channel configured, deletion is refused (`bot_unconfigured`) when
+the account shows any sign of having used the Bot (a Bot-linked automation, a Bot
+command it sent, a Bot execution delivered to it): the Bot's answer must be definite.
+
+When clear, three steps (review M2), so the one irreversible step never leaves an
+untruthful or stuck state:
+1. One committed transaction re-checks everything under lock and stops every automation
+   of the account, removing its webhook secret and 3Commas bot id. From here nothing can
+   be emitted for it: the live runner re-reads the automation under lock before it
+   claims or sends a signal (review M1).
+2. The Bot retires the account (signed `POST /control/account/retire`, with the user's
+   own step-up method, or `session` for an account with no credential; idempotent).
+   Its bots are paused and their webhook secrets replaced by a random value nobody
+   holds. Its exchange accounts' encrypted API key and secret are overwritten with
+   `erased:account-deleted` in the Bot's live database (rows and key hint kept,
+   because trade history refers to them; operator backups and not-yet-reused SQLite
+   pages keep the old ciphertext until they age out, so revoking the key at the
+   exchange is the real control). Its unfinished enrollment links are failed, and the
+   account is tombstoned, so every later signed request for it is refused (410
+   `account_deleted`) and every automated path treats it as halted.
+3. The deleting transaction then finishes here. Every automation of the account is
+   marked `owner_deleted_at`: such a row is never listed, claimed (one by one or in
+   bulk), started or shown in any Journal or chart overlay, the installation owner's
+   included. Its fired signals stay as bookkeeping. The Platform's stored copies of the
+   account's Bot webhook secrets are deleted. Sessions, step-up grants, AI/MCP and
+   compute-device tokens go with the users row.
+
+The user should also revoke the API key at the exchange; Trading Scene cannot.
+
+What the user is told:
+- If the Bot refuses in step 2: 409, "your automations were stopped first and stay
+  stopped; nothing else was changed or deleted".
+- If the Bot's reply is lost: 503 `deletion_incomplete` /
+  `incomplete_bot_unknown`; the account still exists and its Bot side may be retired.
+- If step 3 fails: 503 `deletion_incomplete` / `incomplete_bot_retired`; the Bot
+  side was retired and the account still exists.
+
+Asking again finishes the deletion in either 503 case.
+`tests/accountDeletionTradingDb.test.ts` (Platform) and `tests/accountLifecycle.test.ts`
+(Bot) cover it.
+
 ## 2. What an ordinary account may reach
 
 Default-deny. `userMayReach` in `platform/backend/src/security/requestUser.ts`

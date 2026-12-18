@@ -75,9 +75,10 @@ import * as pushRepo from "../../repositories/pushSubscriptions";
 import * as watchlists from "../../repositories/watchlists";
 import { cleanSymbols } from "./watchlists";
 import {
-  Refusal, clearStepUpCookie, hasPassword, resolveStepUp, revokeAllGrants, revokeThisGrant,
+  Refusal, actorStepUpMethod, clearStepUpCookie, hasPassword, resolveStepUp, revokeAllGrants, revokeThisGrant,
 } from "../../security/stepUp";
-import { deleteAccount, deletionBlocked, isUndeletable } from "../../repositories/accountDeletion";
+import { deleteAccount, deletionBlocked, isUndeletable, tradingBlockers } from "../../repositories/accountDeletion";
+import type { TradingBlocker } from "../../repositories/accountRetirement";
 
 const MEMBERSHIP_ACTIVE = {
   code: "membership_active",
@@ -89,6 +90,30 @@ const MEMBERSHIP_ACTIVE = {
 const OWNER_UNDELETABLE = {
   code: "installation_owner",
   error: "This is the installation owner account, which everything from before accounts belongs to, so it cannot be deleted.",
+} as const;
+
+/**
+ * OWNER17:ACCT-E: deletion waits for the account's own trading to be resolved;
+ * it is never done for the user. Review M2: every answer says exactly what
+ * did and did not happen (see `accountDeletion.deleteAccount`).
+ */
+const tradingOpen = (blockers: TradingBlocker[], done = "Nothing was deleted.") => ({
+  code: "trading_open",
+  error: blockers.length
+    ? `This account can't be deleted yet: ${blockers.map((b) => b.message).join(" ")} ${done}`
+    : `Something in this account's trading changed while it was being deleted. ${done} Try again.`,
+  blockers,
+});
+const STOPPED_FIRST = "Your automations were stopped first and stay stopped, and their webhook secret and 3Commas "
+  + "bot id were removed (enter them again to restart one); nothing else was changed or deleted.";
+const STOPPED = "Your automations were stopped and their webhook secret and 3Commas bot id removed.";
+const INCOMPLETE = {
+  incomplete_bot_unknown: `${STOPPED} The Execution Bot did not confirm in time whether it `
+    + "retired this account, so its bots may already be paused and its stored exchange keys erased. Your account "
+    + "itself was NOT deleted. Ask again to finish.",
+  incomplete_bot_retired: `${STOPPED} The Execution Bot retired this account (its bots `
+    + "paused, its stored exchange keys erased), but deleting the account here did not finish. Your account still "
+    + "exists. Ask again to finish.",
 } as const;
 
 // Bound expensive checks across all client IPs without queueing passwords.
@@ -476,7 +501,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    *
    * Refused 409 `membership_active` while the account has a seat in a package
    * cohort that hasn't finished or money not yet settled (checked before the
-   * credential, so a code is not spent, and again under lock). See
+   * credential, so a code is not spent, and again under lock). Refused 409
+   * `trading_open` (OWNER17:ACCT-E) the same way while the account has an open
+   * position, a working order or another unresolved trading obligation here or
+   * on the Execution Bot, with each reason in `blockers`. See
    * `repositories/accountDeletion.ts` for what is deleted and what is kept.
    */
   app.delete("/api/auth/account", async (req, reply) => {
@@ -492,9 +520,19 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     if (!account) return reply.code(404).send({ code: "not_found", error: "account not found" });
     if (isUndeletable(id)) return reply.code(403).send(OWNER_UNDELETABLE);
     if (await deletionBlocked(id)) return reply.code(409).send(MEMBERSHIP_ACTIVE);
+    // OWNER17:ACCT-E: open positions, working orders and other trading obligations, before the credential.
+    const { blockers, botRetired } = await tradingBlockers(id);
+    if (blockers.length) {
+      return reply.code(409).send(tradingOpen(blockers, botRetired
+        ? "An earlier, unfinished deletion already retired this account on the Execution Bot; nothing else was deleted."
+        : "Nothing was deleted."));
+    }
+    let confirmedBy: { method: "totp" | "password" | "session"; at: string } =
+      { method: "session", at: new Date().toISOString() };
     try {
       if (account.twoFactorEnabled || await hasPassword(account)) {
-        await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
+        const proof = await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
+        confirmedBy = { method: actorStepUpMethod(proof), at: proof.at };
       }
     } catch (error) {
       if (error instanceof Refusal) {
@@ -502,10 +540,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
       throw error;
     }
-    const outcome = await deleteAccount(id);
+    const outcome = await deleteAccount(id, confirmedBy);
     forgetUser(id);
     if (outcome === "membership_active") return reply.code(409).send(MEMBERSHIP_ACTIVE);
     if (outcome === "installation_owner") return reply.code(403).send(OWNER_UNDELETABLE);
+    if (outcome === "trading_open") return reply.code(409).send(tradingOpen((await tradingBlockers(id)).blockers));
+    if (outcome === "bot_refused") {
+      return reply.code(409).send(tradingOpen((await tradingBlockers(id)).blockers, STOPPED_FIRST));
+    }
+    if (outcome === "incomplete_bot_unknown" || outcome === "incomplete_bot_retired") {
+      return reply.code(503).send({ code: "deletion_incomplete", stage: outcome, error: INCOMPLETE[outcome] });
+    }
     if (outcome === "not_found") return reply.code(404).send({ code: "not_found", error: "account not found" });
     twoFactorLimiter.reset(id);
     stepUpLimiter.reset(id);

@@ -391,6 +391,14 @@ export const botControlReplies = {
   },
   /** OWNER17 ACCT-C: a personal halt / entries command's answer. */
   accountControl: (b: Record<string, unknown>): boolean => isObject(b.personal) && typeof b.changed === "boolean",
+  /** OWNER17 ACCT-E: PATCH /control/account/risk-limits — the account's own, effective and installation limits. */
+  accountRiskLimits: (b: Record<string, unknown>): boolean => {
+    const l = b.limits;
+    const numbers = (v: unknown) => isObject(v) && nullableNumber(v.maxTotalExposureQuote)
+      && nullableNumber(v.maxConcurrentTrades) && nullableNumber(v.maxDailyLossQuote);
+    return isObject(l) && numbers(l.own) && numbers(l.effective) && numbers(l.installation)
+      && finite(l.dailyLossWindowHours);
+  },
   /** OWNER17 ACCT-C: GET /control/account/status. */
   accountStatus: (b: Record<string, unknown>): boolean =>
     typeof b.platformUserId === "string" && isObject(b.personal) && isObject(b.global),

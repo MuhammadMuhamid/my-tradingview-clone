@@ -1642,8 +1642,25 @@ export interface BotAccountStatus {
   exchangeAccounts: { testnet: number; mainnet: number };
   openTrades: number;
   shariahFloor: { mode: "off" | "enforce"; policyVersion: string | null; source: "account" | "installation" | "unset" };
+  /**
+   * OWNER17 ACCT-E: this account's personal limits against its own trades.
+   * `own` null = the installation's value; `installation` = the operator's
+   * emergency limits for every account together. Absent from an older Bot.
+   */
+  risk?: {
+    limits: { own: BotAccountLimits; effective: BotAccountLimits; installation: BotAccountLimits;
+      dailyLossWindowHours: number };
+    snapshot: { openExposureQuote: number; openTrades: number; realisedPnlInWindow: number };
+    latched: boolean;
+  };
   policy: string;
   time: string;
+}
+
+export interface BotAccountLimits {
+  maxTotalExposureQuote: number | null;
+  maxConcurrentTrades: number | null;
+  maxDailyLossQuote: number | null;
 }
 
 export type BotCommandAnswer =
@@ -1753,6 +1770,9 @@ export const botControlApi = {
   setAccountEntries: (requestId: string, paused: boolean, reason: string, credential: BotCredential) =>
     botControlSend("POST", "/api/bot/account/entries",
       { requestId, paused, ...(paused ? { reason } : {}), credential }),
+  /** OWNER17 ACCT-E: this account's own limits (null = use the installation's value). */
+  setAccountRiskLimits: (requestId: string, patch: Partial<BotAccountLimits>, credential: BotCredential) =>
+    botControlSend("PATCH", "/api/bot/account/risk-limits", { requestId, ...patch, credential }),
   /** C8. Reads never move anything, so any failure is simply "could not ask". */
   command: async (requestId: string): Promise<BotCommandLookup> => {
     const path = `/api/bot/control/commands/${encodeURIComponent(requestId)}`;

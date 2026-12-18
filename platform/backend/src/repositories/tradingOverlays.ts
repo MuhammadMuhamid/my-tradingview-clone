@@ -1,4 +1,5 @@
 import { query } from "../db/pool";
+import { ownedBy } from "./journal";
 import type {
   CurrentAutomatedOrderEvidence, CurrentPositionEvidence,
 } from "../overlays/projection";
@@ -8,6 +9,13 @@ interface ProvenanceRow {
   strategy_name: string | null; config_id: string | null; config_name: string | null;
   symbol: string;
 }
+/**
+ * OWNER17:ACCT-E review H1: whose current state a chart may show — the caller's
+ * own automations, plus ownerless legacy ones for the installation owner; never
+ * another account's, never a deleted account's (journal.ts `OWNED`).
+ */
+export interface OverlayOwner { ownerUserId: string; ownsLegacy: boolean }
+const OWNED = ownedBy("d", "$3", "$4");
 const num = (value: string | number | null): number | null => value === null ? null : Number(value);
 const base = (row: ProvenanceRow) => ({
   deploymentId: row.deployment_id, strategyId: row.strategy_id,
@@ -17,7 +25,7 @@ const base = (row: ProvenanceRow) => ({
 
 /** Latest persisted snapshot per exact exchange-order identity; never calls Bot. */
 export async function listCurrentAutomatedOrders(
-  symbol: string, limit: number
+  symbol: string, limit: number, owner: OverlayOwner
 ): Promise<CurrentAutomatedOrderEvidence[]> {
   const { rows } = await query<ProvenanceRow & {
     id: number; alert_id: number | null; exchange_order_id: string;
@@ -43,12 +51,12 @@ export async function listCurrentAutomatedOrders(
            JOIN strategies s ON s.id = d.strategy_id
            LEFT JOIN strategy_configs sc ON sc.id = d.config_id
           WHERE e.exchange_order_id IS NOT NULL AND d.symbol = $1
-            AND d.delivery IN ('custom','3commas')
+            AND d.delivery IN ('custom','3commas') AND ${OWNED}
        ) ranked
       WHERE ranked.rank = 1
         AND upper(ranked.order_type) = 'LIMIT'
         AND lower(ranked.status) IN ('requested','pending','submitted','new','open','partially_filled','working')
-      ORDER BY ranked.created_at DESC, ranked.id DESC LIMIT $2`, [symbol, limit]
+      ORDER BY ranked.created_at DESC, ranked.id DESC LIMIT $2`, [symbol, limit, owner.ownerUserId, owner.ownsLegacy]
   );
   return rows.map((row) => ({ ...base(row), executionId: row.id, alertId: row.alert_id,
     exchangeOrderId: row.exchange_order_id, side: row.side, orderType: row.order_type,
@@ -58,7 +66,7 @@ export async function listCurrentAutomatedOrders(
 
 /** Existing deployment runtime state only; quantity is deliberately not derived. */
 export async function listCurrentAutomatedPositions(
-  symbol: string, limit: number
+  symbol: string, limit: number, owner: OverlayOwner
 ): Promise<CurrentPositionEvidence[]> {
   const { rows } = await query<ProvenanceRow & { entry_price: string; observed_at: Date }>(
     `SELECT d.id AS deployment_id, d.strategy_id, s.key AS strategy_key,
@@ -68,8 +76,8 @@ export async function listCurrentAutomatedPositions(
        LEFT JOIN strategy_configs sc ON sc.id = d.config_id
       WHERE d.symbol = $1 AND d.delivery IN ('custom','3commas')
         AND d.runtime_state->>'position' = 'long'
-        AND NULLIF(d.runtime_state->>'entryPrice','') IS NOT NULL
-      ORDER BY d.updated_at DESC, d.id LIMIT $2`, [symbol, limit]
+        AND NULLIF(d.runtime_state->>'entryPrice','') IS NOT NULL AND ${OWNED}
+      ORDER BY d.updated_at DESC, d.id LIMIT $2`, [symbol, limit, owner.ownerUserId, owner.ownsLegacy]
   );
   return rows.map((row) => ({ ...base(row), source: "AUTOMATED", price: Number(row.entry_price),
     quantity: null, costBasis: null, observedAt: row.observed_at.getTime() }));
@@ -77,7 +85,7 @@ export async function listCurrentAutomatedPositions(
 
 /** Newest persisted fill row is the existing paper engine's current position model. */
 export async function listCurrentPaperPositions(
-  symbol: string, limit: number
+  symbol: string, limit: number, owner: OverlayOwner
 ): Promise<CurrentPositionEvidence[]> {
   const { rows } = await query<ProvenanceRow & {
     position_qty: string | number; cost_basis: string | number;
@@ -95,8 +103,8 @@ export async function listCurrentPaperPositions(
           ORDER BY pf.bar_time DESC, pf.id DESC LIMIT 1
        ) latest ON true
       WHERE d.symbol = $1 AND d.delivery = 'paper'
-        AND latest.position_qty > 0 AND latest.entry_price IS NOT NULL
-      ORDER BY latest.bar_time DESC, d.id LIMIT $2`, [symbol, limit]
+        AND latest.position_qty > 0 AND latest.entry_price IS NOT NULL AND ${OWNED}
+      ORDER BY latest.bar_time DESC, d.id LIMIT $2`, [symbol, limit, owner.ownerUserId, owner.ownsLegacy]
   );
   return rows.map((row) => ({ ...base(row), source: "PAPER", price: Number(row.entry_price),
     quantity: Number(row.position_qty), costBasis: Number(row.cost_basis),
