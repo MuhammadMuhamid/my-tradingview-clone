@@ -137,7 +137,7 @@ test("AI connection tokens", async (t) => {
 
     adaLook = await createToken(ada.cookie, ada.id, "look");
     assert.match(adaLook.token, TOKEN);
-    assert.equal(adaLook.backendDir, null, "an ordinary account is never shown the server's folder (F5)");
+    assert.equal(adaLook.backendDir, null, "an ordinary account is never shown the server's folder (F5), exactly like the owner below");
     assert.deepEqual(adaLook.scopes, ["market:read", "workspace:read", "scripts:read"]);
 
     const { rows } = await query<Record<string, unknown>>("SELECT * FROM ai_tokens WHERE id = $1", [adaLook.id]);
@@ -252,7 +252,8 @@ test("AI connection tokens", async (t) => {
 
   await t.test("the owner administrator's token reaches no admin, money, Shariah, member or security route", async () => {
     const owner = await createToken(bossCookie, boss.id, "edit");
-    assert.equal(owner.backendDir, process.cwd(), "the administrator gets the exact command folder");
+    // OWNER17:ACCT-B: no per-role difference — with sign-in on, the server's folder is shown to no account.
+    assert.equal(owner.backendDir, null, "the server's folder is shown to no signed-in account, the owner included (F5)");
     const me = (await bearer(owner.token, "GET", "/api/auth/ai-connections/current")).json() as { account: { role: string } };
     assert.equal(me.account.role, "admin", "whoami tells the truth about the account");
     for (const [method, url] of ADMIN_ROUTES) {

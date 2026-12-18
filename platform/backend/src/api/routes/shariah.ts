@@ -58,10 +58,10 @@ import {
 } from "../../shariah/botEnforcement";
 import { isManualControlChannelConfigured } from "../../manualTrading/client";
 import { refuseOlderThanRejections, researchSelectedSymbols } from "../../shariah/researchBatch";
-import { isAdmin, userIdOf } from "../../security/requestUser";
+import { userIdOf } from "../../security/requestUser";
 import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
 import {
-  MAX_EXCHANGE_BYTES, ShariahExchangeError, STANDARD_ADOPT_REFUSAL, adoptDecisionImport, buildDecisionExport,
+  MAX_EXCHANGE_BYTES, ShariahExchangeError, adoptDecisionImport, buildDecisionExport,
   listExportableDecisions, parseAdoptRequest, previewDecisionImport,
 } from "../../shariah/decisionExchange";
 import { pool, query } from "../../db/pool";
@@ -72,48 +72,28 @@ import { providerRegistry } from "../../market/providers";
 import type { PoolClient } from "pg";
 
 /**
- * Who is publishing. The published_by / created_by / changed_by fields are
- * audit facts, so they come from the session the global gate already resolved
+ * Who is acting. The published_by / created_by / changed_by fields are audit
+ * facts, so they come from the session the global gate already resolved
  * (`req.user`, set in `api/server.ts`) — never from the request body.
  *
  * This used to re-verify the cookie itself as the pre-accounts
  * `<username>.<expiry>.<hmac>` admin token. Since accounts (de947c8) every
  * sign-in issues a `u2.<userId>.…` token and the gate rewrites any legacy
  * cookie into that shape on its first request, so that re-check answered
- * "not authenticated" for every signed-in administrator and no decision could
- * be published at all with authentication on.
- *
- * The gate already refuses a non-admin before any Shariah write (only `GET
- * /api/shariah/*` is in `USER_ROUTES`); the role check here is the second
- * line, for a route mounted without the gate.
+ * "not authenticated" for every signed-in account and no decision could be
+ * published at all with authentication on.
  */
 type OperatorLookup = (id: string) => Promise<{ email: string | null } | null>;
 
 type Operator = { identity: string } | { status: 401 | 403; error: string };
 
-async function resolveOperator(req: FastifyRequest, lookup: OperatorLookup): Promise<Operator> {
-  if (!config.authEnabled) return { identity: "local-operator" };
-  const user = req.user;
-  if (!user) return { status: 401, error: "not authenticated" };
-  if (user.role !== "admin") {
-    return { status: 403, error: "This part of the platform is available to the administrator only." };
-  }
-  // The account's sign-in email, as `/api/auth/me` names it; the built-in
-  // admin (no email) is the configured admin name.
-  const account = await lookup(user.id);
-  if (account?.email) return { identity: account.email };
-  if (user.id === users.ADMIN_USER_ID) return { identity: config.adminUsername };
-  return { identity: `account:${user.id}` };
-}
-
 /**
- * OWNER17 SH-01 B2: who is exporting or previewing shared decisions for
- * THEIR OWN account.
- *
- * Unlike `resolveOperator`, any signed-in account qualifies, standard
- * accounts included (mission §8.1 "same core tools"). Adopting, like
- * publishing, evidence, research batches and Mode, stays administrator-only
- * (`resolveOperator`, review F1) until standard accounts may author decisions.
+ * OWNER17:ACCT-B: who is acting on THEIR OWN account — any signed-in account
+ * (mission §8.1, one equal personal account type). Every Shariah write here
+ * (evidence, publications, adoption, imports, research batches, snapshots,
+ * Mode, review policy) is recorded under `userIdOf(req)` and reads/changes
+ * only that account's rows; the per-account ownership is proven in
+ * tests/shariahAccountWritesDb.test.ts.
  */
 async function resolveAccountActor(req: FastifyRequest, lookup: OperatorLookup): Promise<Operator> {
   if (!config.authEnabled) return { identity: "local-operator" };
@@ -125,11 +105,29 @@ async function resolveAccountActor(req: FastifyRequest, lookup: OperatorLookup):
   return { identity: `account:${user.id}` };
 }
 
-/*
- * X-14: who published or changed what is an administrator's audit fact. A
- * standard account reading the history sees the role, not the person.
+/**
+ * The installation operator, for the two INSTALLATION-WIDE Shariah actions
+ * that are not any account's own (inventory §3: the shared registry sync and
+ * the shared listings catalogue refresh). Behind the session gate (they are
+ * not in `USER_ROUTES`); this role check is the second line, for a route
+ * mounted without the gate.
  */
-const ADMINISTRATOR = "Administrator";
+async function resolveInstallationOperator(req: FastifyRequest, lookup: OperatorLookup): Promise<Operator> {
+  if (!config.authEnabled) return { identity: "local-operator" };
+  const user = req.user;
+  if (!user) return { status: 401, error: "not authenticated" };
+  if (user.role !== "admin") {
+    return { status: 403, error: "This part of the platform is available to the administrator only." };
+  }
+  return resolveAccountActor(req, lookup);
+}
+
+/*
+ * A legacy record (installation-wide, from before accounts owned their Shariah
+ * work) is a shared reference every account reads, so it names no person —
+ * for every account alike. An account's own records carry its own identity.
+ */
+export const LEGACY_ACTOR = "Before accounts (shared record)";
 
 const asStringArray = (v: unknown): string[] =>
   Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [];
@@ -223,7 +221,7 @@ export async function shariahRoutes(
     };
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
   const lookupOperator: OperatorLookup = dependencies.operatorAccount ?? users.getUser;
-  const operatorOf = (req: FastifyRequest) => resolveOperator(req, lookupOperator);
+  const installationOperatorOf = (req: FastifyRequest) => resolveInstallationOperator(req, lookupOperator);
   const accountActorOf = (req: FastifyRequest) => resolveAccountActor(req, lookupOperator);
   const packReads = {
     listAllAssets: dependencies.reviewPackReads?.listAllAssets ?? shariah.listAllAssets,
@@ -236,7 +234,7 @@ export async function shariahRoutes(
   app.get("/api/shariah/universe", async (req) => {
     // OWNER17 SH-01 B1: THIS account's statuses; `legacyReference` beside each.
     const [assets, reviewPolicy] = await Promise.all([
-      shariah.listAllAssets(userIdOf(req)), getShariahReviewPolicy(),
+      shariah.listAllAssets(userIdOf(req)), packReads.getReviewPolicy(userIdOf(req)),
     ]);
     const now = Date.now();
     /*
@@ -280,7 +278,7 @@ export async function shariahRoutes(
   /** Every Shariah Mode change, newest first. Append-only; nothing edits it. */
   app.get("/api/shariah/mode/history", async (req) => {
     const changes = await shariah.listShariahModeChanges(userIdOf(req));
-    return { changes: isAdmin(req) ? changes : changes.map((c) => ({ ...c, changedBy: ADMINISTRATOR })) };
+    return { changes: changes.map((c) => (c.scope === "legacy" ? { ...c, changedBy: LEGACY_ACTOR } : c)) };
   });
 
   /**
@@ -290,8 +288,11 @@ export async function shariahRoutes(
    * current is a research-policy judgement, and one nobody can see is one
    * nobody can question. `null` turns time-based surfacing off entirely.
    */
-  app.get("/api/shariah/review-policy", async () => getShariahReviewPolicy());
+  app.get("/api/shariah/review-policy", async (req) => packReads.getReviewPolicy(userIdOf(req)));
+  /** OWNER17:ACCT-B: THIS account's interval only (owner decision 2026-12-18). */
   app.put("/api/shariah/review-policy", async (req, reply) => {
+    const actor = await accountActorOf(req);
+    if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
     const raw = (req.body as { reviewMaxAgeDays?: unknown } | null)?.reviewMaxAgeDays;
     const days = raw === null ? null : Number(raw);
     if (days !== null && (!Number.isInteger(days) || days <= 0)) {
@@ -300,7 +301,7 @@ export async function shariahRoutes(
           + "time-based re-review off",
       });
     }
-    return setShariahReviewPolicy(days);
+    return setShariahReviewPolicy(userIdOf(req), days);
   });
 
   /**
@@ -415,7 +416,8 @@ export async function shariahRoutes(
   await shariahResearchRoutes(app, {
     connect,
     readExchangeSymbols,
-    operatorOf,
+    accountActorOf,
+    installationOperatorOf,
     syncRegistry,
     listAllAssets: (userId) => packReads.listAllAssets(userId),
     getReviewPolicy: packReads.getReviewPolicy,
@@ -439,9 +441,8 @@ export async function shariahRoutes(
     ]);
     return {
       asset, evidence,
-      // OWNER17 SH-01 B2: a standard account's own adoptions are its own; only legacy rows are the administrator's.
-      publications: isAdmin(req) ? publications
-        : publications.map((p) => (p.scope === "legacy" ? { ...p, publishedBy: ADMINISTRATOR } : p)),
+      // OWNER17:ACCT-B: the account's own publications name it; a shared legacy row names no one.
+      publications: publications.map((p) => (p.scope === "legacy" ? { ...p, publishedBy: LEGACY_ACTOR } : p)),
     };
   });
 
@@ -452,6 +453,8 @@ export async function shariahRoutes(
   app.post("/api/shariah/assets/:assetId/evidence", async (req, reply) => {
     const { assetId } = req.params as { assetId: string };
     if (!isDigits(assetId)) return reply.code(400).send({ error: "assetId must be numeric" });
+    const actor = await accountActorOf(req);
+    if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
     if (!(await shariah.getAssetById(assetId, userIdOf(req)))) {
       return reply.code(404).send({ error: "asset not found" });
     }
@@ -483,7 +486,7 @@ export async function shariahRoutes(
   app.post("/api/shariah/assets/:assetId/publications", async (req, reply) => {
     const { assetId } = req.params as { assetId: string };
     if (!isDigits(assetId)) return reply.code(400).send({ error: "assetId must be numeric" });
-    const operator = await operatorOf(req);
+    const operator = await accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const publishedBy = operator.identity;
 
@@ -535,7 +538,7 @@ export async function shariahRoutes(
    * publishing.
    */
   app.post("/api/shariah/legacy/adopt", async (req, reply) => {
-    const operator = await operatorOf(req);
+    const operator = await accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const b = (req.body ?? {}) as { assetIds?: unknown; all?: unknown };
     const assetIds = b.all === true && b.assetIds === undefined ? "all" as const
@@ -567,11 +570,11 @@ export async function shariahRoutes(
    * file and records the chosen items as this account's own decisions, each
    * naming its source; conflicts only when chosen one by one.
    *
-   * Review F1 (lead decision, fail closed): every signed-in account may export
-   * and PREVIEW (`resolveAccountActor`), but ADOPTING is administrator-only,
-   * the same rule as publishing — otherwise a standard account could author
-   * any decision for itself through a hand-made file, skipping the
-   * administrator-only evidence and publication steps. Both open together.
+   * OWNER17:ACCT-B: every signed-in account exports, previews and ADOPTS into
+   * its OWN account (`resolveAccountActor`). Review F1 kept adopting closed
+   * until accounts could also publish; they now can (the same rule as
+   * publishing), so both are open together. An adopted file only ever writes
+   * the adopting account's records.
    */
   app.get("/api/shariah/exchange/decisions", async (req) => {
     const client = await connect();
@@ -620,10 +623,8 @@ export async function shariahRoutes(
   });
 
   app.post("/api/shariah/exchange/adopt", { bodyLimit: MAX_EXCHANGE_BYTES }, async (req, reply) => {
-    const actor = await operatorOf(req);
-    if (!("identity" in actor)) {
-      return reply.code(actor.status).send({ error: actor.status === 403 ? STANDARD_ADOPT_REFUSAL : actor.error });
-    }
+    const actor = await accountActorOf(req);
+    if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
     let parsed: ReturnType<typeof parseAdoptRequest>;
     try {
       parsed = parseAdoptRequest(req.body);
@@ -651,7 +652,7 @@ export async function shariahRoutes(
 
   /** Freezes THIS account's current decisions into a new immutable snapshot. */
   app.post("/api/shariah/snapshots", async (req, reply) => {
-    const operator = await operatorOf(req);
+    const operator = await accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const createdBy = operator.identity;
     const client = await connect();
@@ -697,7 +698,7 @@ export async function shariahRoutes(
     }
     const viewerId = userIdOf(req);
     const [assets, reviewPolicy] = await Promise.all([
-      packReads.listAllAssets(viewerId), packReads.getReviewPolicy(),
+      packReads.listAllAssets(viewerId), packReads.getReviewPolicy(viewerId),
     ]);
     if (explicitIds) {
       const unknown = unknownAssetIds(assets, explicitIds);
@@ -749,7 +750,7 @@ export async function shariahRoutes(
    * the operator approved verdicts whose grounds they had no way to read.
    */
   app.post("/api/shariah/review-results/preview", async (req, reply) => {
-    const operator = await operatorOf(req);
+    const operator = await accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const client = await connect();
     try {
@@ -800,7 +801,7 @@ export async function shariahRoutes(
    * refuses the whole import with a 400 naming the asset and the field.
    */
   app.post("/api/shariah/review-results/import", async (req, reply) => {
-    const operator = await operatorOf(req);
+    const operator = await accountActorOf(req);
     if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
     const publishedBy = operator.identity;
     let acknowledgedAssetIds: string[];
@@ -899,7 +900,7 @@ export async function shariahRoutes(
     if (!isShariahMode(mode)) {
       return reply.code(400).send({ error: 'mode must be "off" or "enforce"' });
     }
-    const resolved = await operatorOf(req);
+    const resolved = await accountActorOf(req);
     if (!("identity" in resolved)) return reply.code(resolved.status).send({ error: resolved.error });
     const operator = resolved.identity;
     // OWNER17 SH-01 B1: this account's Mode, and only this account's.

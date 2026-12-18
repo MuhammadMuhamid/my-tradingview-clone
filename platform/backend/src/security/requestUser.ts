@@ -126,13 +126,15 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   // The screener, read-only, and pattern analysis (pure computation).
   ["GET", /^\/api\/scanner(\/|$)/],
   ["POST", /^\/api\/scanner\/(patterns|classical-patterns)\/analyze$/],
-  // The Shariah screen, read-only.
+  // Shariah: reads, and the account's OWN writes (OWNER17:ACCT-B). Each write
+  // acts only on the session's account (routes/shariah*.ts, `userIdOf`),
+  // proven per route in tests/shariahAccountWritesDb.test.ts. The shared
+  // registry sync and catalogue refresh are installation-wide and stay out.
   ["GET", /^\/api\/shariah\//],
-  // OWNER17 SH-01 B2: PREVIEW a shared Shariah decisions file (writes
-  // nothing; routes/shariah.ts `resolveAccountActor`). Adopting, like
-  // publishing, evidence, research batches and Mode, stays the
-  // administrator's until standard accounts may author decisions (review F1).
-  ["POST", /^\/api\/shariah\/exchange\/preview$/],
+  ["POST", /^\/api\/shariah\/assets\/[^/]+\/(evidence|publications)$/],
+  ["POST", /^\/api\/shariah\/(legacy\/adopt|exchange\/(preview|adopt)|snapshots|review-results\/(preview|import))$/],
+  ["PUT", /^\/api\/shariah\/(mode|review-policy)$/],
+  ["POST", /^\/api\/shariah\/research-batches(\/[^/]+\/(results|approve|reject|close))?$/],
   // Packages: browse, ask to join, and see only their own holdings.
   ["GET", /^\/api\/packages$/],
   ["POST", /^\/api\/packages\/cohorts\/[0-9a-f-]{36}\/join$/],

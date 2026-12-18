@@ -72,9 +72,11 @@ const SCRIPT_COLUMNS = "*, revision::text AS revision_text";
 /**
  * A user's scripts, and the shared library.
  *
- * Library rows have no owner (`user_id IS NULL`) and every user reads them;
- * a user's own scripts are theirs alone. Only the admin may change a library
- * row in place — anyone else saving under a library name gets their own copy.
+ * Library rows have no owner (`user_id IS NULL`) and every account reads them;
+ * an account's own scripts are theirs alone. OWNER17:ACCT-B (owner decision
+ * 2026-12-18): the library is READ-ONLY built-ins for every account — nobody
+ * edits or deletes one through the app. Saving under a library name makes the
+ * account's own copy; only the shipped-library seed changes a built-in.
  */
 export async function listScripts(userId: string): Promise<PineScriptRow[]> {
   const { rows } = await query<DbPineScript>(
@@ -197,11 +199,9 @@ export async function updateScript(
   userId: string,
   id: string,
   patch: { name?: string; source?: string; kind?: "indicator" | "strategy" },
-  /** The admin curates the shared library; nobody else may edit it in place. */
-  mayEditLibrary = false,
 ): Promise<PineScriptRow | null> {
   const sets: string[] = [];
-  const params: unknown[] = [id, userId, mayEditLibrary];
+  const params: unknown[] = [id, userId];
   const push = (col: string, v: unknown): void => {
     params.push(v);
     sets.push(`${col} = $${params.length}`);
@@ -213,15 +213,14 @@ export async function updateScript(
 
   const { rows } = await query<DbPineScript>(
     `UPDATE pine_scripts SET ${sets.join(", ")}, updated_at = now(), revision = revision + 1
-     WHERE id = $1 AND (user_id = $2 OR ($3::boolean AND user_id IS NULL)) RETURNING ${SCRIPT_COLUMNS}`,
+     WHERE id = $1 AND user_id = $2 RETURNING ${SCRIPT_COLUMNS}`,
     params
   );
   return rows[0] ? toRow(rows[0]) : null;
 }
 
-export async function deleteScript(userId: string, id: string, mayEditLibrary = false): Promise<boolean> {
-  const res = await query(
-    "DELETE FROM pine_scripts WHERE id = $1 AND (user_id = $2 OR ($3::boolean AND user_id IS NULL))",
-    [id, userId, mayEditLibrary]);
+/** Only the account's own script; a built-in (ownerless) row is never deleted here. */
+export async function deleteScript(userId: string, id: string): Promise<boolean> {
+  const res = await query("DELETE FROM pine_scripts WHERE id = $1 AND user_id = $2", [id, userId]);
   return (res.rowCount ?? 0) > 0;
 }

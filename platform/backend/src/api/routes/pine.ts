@@ -184,6 +184,17 @@ export function pineRoutesFor(registry: ProviderRegistry): (app: FastifyInstance
   return (app) => registerPineRoutes(app, registry);
 }
 
+/** OWNER17:ACCT-B: a built-in is read-only for every account; copy it to change it. */
+export const BUILTIN_READ_ONLY =
+  "Built-in scripts are read-only. Save a copy to your scripts to change it.";
+
+/** A refused edit/delete: a built-in says so; anything else (another account's, missing) is "not found". */
+async function refuseUnowned(reply: FastifyReply, userId: string, id: string) {
+  const visible = await scripts.getScript(userId, id);
+  if (visible && !visible.owned) return reply.code(403).send({ error: BUILTIN_READ_ONLY });
+  return reply.code(404).send({ error: "script not found" });
+}
+
 async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegistry): Promise<void> {
   app.get("/api/pine", async (req) => scripts.listScripts(userIdOf(req)));
 
@@ -235,20 +246,22 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
       if (!compiled) return reply;
       kind = compiled.meta.kind;
     }
-    const row = await scripts.updateScript(userIdOf(req), id, {
+    const userId = userIdOf(req);
+    const row = await scripts.updateScript(userId, id, {
       name: body.name?.trim(),
       source: body.source,
       kind,
-    }, isAdmin(req));
-    if (!row) return reply.code(404).send({ error: "script not found" });
+    });
+    if (!row) return refuseUnowned(reply, userId, id);
     return row;
   });
 
   app.delete("/api/pine/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!UUID_RE.test(id)) return reply.code(404).send({ error: "script not found" });
-    const ok = await scripts.deleteScript(userIdOf(req), id, isAdmin(req));
-    if (!ok) return reply.code(404).send({ error: "script not found" });
+    const userId = userIdOf(req);
+    const ok = await scripts.deleteScript(userId, id);
+    if (!ok) return refuseUnowned(reply, userId, id);
     return reply.code(204).send();
   });
 
