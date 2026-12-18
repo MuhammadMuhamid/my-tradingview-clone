@@ -5,6 +5,8 @@ Everyone works in the same repositories; there is no Windows fork. Commands
 below are the ones the repositories actually define (`package.json` scripts,
 `scripts/*.sh`, the READMEs); nothing here deploys or trades.
 
+Taking over development? Start with section 9.
+
 > **Status (2026-12-18).** The portable pieces were tested on macOS only, with
 > Linux simulated where possible (Node 22.24 / 24.24 / 26.0, Python 3.12 /
 > 3.14, a forced Windows-style `core.autocrlf=true` checkout). **No run on real
@@ -15,7 +17,7 @@ below are the ones the repositories actually define (`package.json` scripts,
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | **22 LTS** (CI) or 24 LTS | `.nvmrc` in each repository says `22`. The owner's Mac runs Node 26, where every backend entry point is started with `--no-maglev` (V8 Maglev miscompiles engine code on 26; see `platform/backend/src/runtime/v8Mitigation.ts`). The flag is harmless on 22 and 24 (checked: accepted, Maglev reported off), so the same `npm` scripts work everywhere. It cannot go in `NODE_OPTIONS`. |
+| Node.js | **22 LTS** (CI) or 24 LTS | `.nvmrc` in each repository says `22`. On Node 26 every Platform backend entry point (and every Research launch of the Platform engine) is started with `--no-maglev` (V8 Maglev miscompiles engine code on 26; see `platform/backend/src/runtime/v8Mitigation.ts`). The flag is harmless on 22 and 24 (checked: accepted, Maglev reported off), so the same `npm` scripts work everywhere. It cannot go in `NODE_OPTIONS`. |
 | npm | the one bundled with Node | Use `npm ci` (lockfiles are committed). |
 | PostgreSQL | **16** | Platform database and database-backed tests. TimescaleDB image in `platform/docker-compose.yml`; plain Postgres 16 is enough for the tests (CI uses `postgres:16`). |
 | Python | 3.12 or newer | Research (standard library only, except the pattern-science path, which reuses the Scanner's packages) and the Scanner service (`platform/screener/backend/requirements.txt`, in its own venv). |
@@ -49,6 +51,12 @@ Mac-style folders under `${HOME}` (`Library/Caches/...`, `Desktop/...`) and
 `--browser chrome`. On WSL it still works but creates those folders in your
 Linux home and needs Chrome installed inside WSL; to change them, add your own
 server entry with `claude mcp add --scope local` instead of editing the shared file.
+
+The shared `.claude/settings.json` also registers `graphify` hooks by an
+absolute macOS Python-framework path. Without that path (WSL, Linux) each hook
+reports a failed command on every search/read tool call; the tool still runs.
+Install graphify (`pip install graphifyy`) or ask the integrator to switch the
+hook to `graphify` on `PATH`; `graphify` itself is optional for development.
 
 ### Native Windows (not recommended)
 
@@ -196,8 +204,8 @@ node --test tests/*.test.mjs
 python3 -m backtester     # local Backtester controller, http://127.0.0.1:8765
 ```
 
-Research runs and chart Pine/Research compute run on your own computer, never
-on the hosted server.
+Heavy research (backtests, searches, Stress) runs on your own computer(s),
+never as hosted heavy execution.
 
 **Cross-repository variables** (only needed when the layout in section 2 is
 not used, or to switch on the checks that are off by default):
@@ -269,6 +277,44 @@ Developer access is not deployment authority.
   credential-shaped literals.
 - **Never weaken** account isolation, auth/MFA, trading protections or Shariah
   enforcement, and never skip or delete a test to get green.
+
+## 9. Taking over development
+
+- **Authority lives outside the repositories.** The owner's controlling
+  mission, the campaign ledgers (current state, next steps, acceptance, open
+  owner decisions) and the recovery tags are private; get them, and the name of
+  the branch or tag to start from, from the owner. The repositories' default
+  branch can be behind the current development branch. Never copy private
+  mission text, machine paths, hostnames or credentials into these public
+  repositories. Each repository's `CLAUDE.md` holds the short portable rules.
+- **Access.** Ask for what development needs and nothing more: read/write on
+  the three repositories for your own branches. Developer access is not
+  deployment authority (section 8): no production hosts, AWS, deployment
+  secrets or production data.
+- **First run on a new machine** (record every step that differs and report it):
+  1. Section 1 tools; `node --version` matches `.nvmrc` (or 24 LTS).
+  2. Section 2 clone layout and `npm ci`; section 3 `.env` files from the
+     examples with every live/execution switch off.
+  3. Section 4 database on 127.0.0.1:5433; `pg_isready -h 127.0.0.1 -p 5433`;
+     `npm run migrate`.
+  4. Section 5, smallest first: one backend `*Db` test file with your own
+     `DATABASE_URL` name, `npm run test:unit` (frontend), the Bot's `npm test`,
+     Research's Python and `.mjs` tests, then `bash scripts/ci/check-repo-hygiene.sh`.
+  5. `npm run dev` for both Platform services; sign in locally; open Chart and
+     Research.
+  6. Then the whole suites (`npm test`, `npm run test:dom`) once.
+- **How work is done.** One topic per branch or worktree (section 6), local
+  commits, a focused test that fails without the change, and an independent
+  review before integrating anything touching money, auth or account
+  isolation, execution, Shariah, compute-worker security or the cross-repository
+  contract. Claude Code and Codex read `CLAUDE.md` / `AGENTS.md`; give an agent
+  only the relevant part of the mission and the exact acceptance.
+- **Product direction to build for.** One ordinary personal account type with
+  equal functionality: ownership, quotas and limits keyed to the account or
+  device, no new administrator-versus-standard tiers. Packages and Members are
+  retired ([PACKAGES.md](PACKAGES.md), historical). Trading → Execution Bot in
+  the Platform is the ordinary Bot UI; the standalone Bot dashboard is kept
+  only until the Execution Bot parity check retires it — do not extend it.
 
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md). Cross-repository wire
 contract: [WEBHOOK-CONTRACT.md](WEBHOOK-CONTRACT.md).
