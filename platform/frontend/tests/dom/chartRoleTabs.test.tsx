@@ -1,9 +1,12 @@
 /**
  * The chart workstation offers an ordinary account only what it can use.
  *
- * Positions & Orders, the Strategy Tester, the Trade ticket and the strategy
- * list are the administrator's: the server refuses everyone else with "This
- * part of the platform is available to the administrator only." The
+ * Positions & Orders and the Trade ticket are the administrator's: the server
+ * refuses everyone else with "This part of the platform is available to the
+ * administrator only." OWNER17:ACCT-A superseded policy: the Strategy Tester
+ * and the strategy list were the administrator's too; they are every
+ * account's now (its backtests are its own, server-side), so an ordinary
+ * account's panel is the Strategy Tester and the Pine Editor. The
  * navigation already hid the admin pages; the chart drew both bottom tabs and
  * the Trade pill for everyone, so an ordinary user met two tabs that could
  * only ever show that refusal. An admin (and an instance without accounts)
@@ -23,7 +26,6 @@ import { api } from "@/lib/api";
 import { loadSession, resetSessionForTests } from "@/lib/session";
 
 const realManualState = api.manualState;
-const realListStrategies = api.listStrategies;
 let reads: string[] = [];
 
 beforeEach(() => {
@@ -33,11 +35,9 @@ beforeEach(() => {
   // Counted at the client, because the refusal is local: an ordinary
   // account's admin-only read never reaches the network to be seen there.
   api.manualState = (...args) => { reads.push("manualState"); return realManualState(...args); };
-  api.listStrategies = () => { reads.push("listStrategies"); return realListStrategies(); };
 });
 afterEach(() => {
   api.manualState = realManualState;
-  api.listStrategies = realListStrategies;
 });
 after(closeBrowser);
 
@@ -84,29 +84,30 @@ const automationsCell = (container: HTMLElement): Element | null =>
 const ticketCell = (container: HTMLElement): Element | null =>
   container.querySelector('button[aria-label="Manual order"][aria-pressed]');
 
-test("an ordinary account sees the Pine Editor alone, and nothing it would be refused", async () => {
+test("ACCT-A: an ordinary account sees the Strategy Tester and the Pine Editor, and nothing it would be refused", async () => {
   await signIn("user");
   const chart = await mountChart();
   await settle();
   const strip = await openBottomPanel(chart.container);
 
-  assert.deepEqual(tabs(strip), ["Pine Editor"]);
-  assert.deepEqual(selected(strip), ["Pine Editor"]);
+  assert.deepEqual(tabs(strip), ["Strategy Tester", "Pine Editor"]);
+  assert.deepEqual(selected(strip), ["Strategy Tester"], "the default Positions & Orders falls back to the tester");
   assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/,
     "the refusal is still reaching the screen");
   assert.equal(tradePill(chart.container), null, "the Trade ticket is still offered");
   assert.deepEqual(reads, [], "admin-only reads still start for an ordinary account");
 });
 
-test("a stored admin-only tab falls back to the editor for an ordinary account", async () => {
+test("a stored Positions & Orders tab falls back to the tester for an ordinary account; a stored tester stays", async () => {
   await signIn("user");
-  window.localStorage.setItem("tv.bottomTab", "tester");
+  window.localStorage.setItem("tv.bottomTab", "trading");
   const chart = await mountChart();
   await settle();
   const strip = await openBottomPanel(chart.container);
 
-  assert.deepEqual(tabs(strip), ["Pine Editor"]);
-  assert.deepEqual(selected(strip), ["Pine Editor"]);
+  assert.deepEqual(tabs(strip), ["Strategy Tester", "Pine Editor"]);
+  assert.deepEqual(selected(strip), ["Strategy Tester"]);
+  assert.equal(window.localStorage.getItem("tv.bottomTab"), "trading", "the stored choice is not overwritten");
 });
 
 test("the administrator keeps all three tabs, the stored one, and Trade", async () => {
@@ -119,7 +120,7 @@ test("the administrator keeps all three tabs, the stored one, and Trade", async 
   assert.deepEqual(tabs(strip), ["Positions & Orders", "Strategy Tester", "Pine Editor"]);
   assert.deepEqual(selected(strip), ["Strategy Tester"]);
   assert.ok(tradePill(chart.container), "the administrator lost the Trade ticket");
-  assert.ok(reads.includes("manualState") && reads.includes("listStrategies"),
+  assert.ok(reads.includes("manualState"),
     "the administrator's reads did not start");
 });
 
@@ -145,7 +146,7 @@ test("an unknown session offers nothing admin-only, then the administrator gets 
   await settle();
   const strip = await openBottomPanel(chart.container);
 
-  assert.deepEqual(tabs(strip), ["Pine Editor"], "an admin-only tab was offered before the role was known");
+  assert.deepEqual(tabs(strip), ["Strategy Tester", "Pine Editor"], "an admin-only tab was offered before the role was known");
   assert.equal(tradePill(chart.container), null, "the Trade ticket flashed before the role was known");
   assert.equal(automationsCell(chart.container), null, "the rail's Automations flashed before the role was known");
   assert.equal(ticketCell(chart.container), null, "the rail's order ticket flashed before the role was known");
@@ -163,7 +164,7 @@ test("an unknown session offers nothing admin-only, then the administrator gets 
   assert.ok(automationsCell(chart.container), "the rail's Automations did not appear once the role was known");
   assert.ok(ticketCell(chart.container), "the rail's order ticket did not appear once the role was known");
   assert.equal(await stripToggleLabel(chart.container), "Price history, my trades & automation");
-  assert.ok(reads.includes("manualState") && reads.includes("listStrategies"),
+  assert.ok(reads.includes("manualState"),
     "the administrator's reads did not start once the role was known");
 });
 
@@ -173,14 +174,14 @@ test("an unknown session that resolves to an ordinary account stays without admi
   const chart = await mountChart();
   await settle();
   const strip = await openBottomPanel(chart.container);
-  assert.deepEqual(tabs(strip), ["Pine Editor"], "an admin-only tab was offered before the role was known");
+  assert.deepEqual(tabs(strip), ["Strategy Tester", "Pine Editor"], "an admin-only tab was offered before the role was known");
   assert.equal(tradePill(chart.container), null);
   assert.equal(automationsCell(chart.container), null, "the rail's Automations flashed before the role was known");
   assert.equal(ticketCell(chart.container), null, "the rail's order ticket flashed before the role was known");
 
   release();
   await settle(6);
-  assert.deepEqual(tabs(strip), ["Pine Editor"]);
+  assert.deepEqual(tabs(strip), ["Strategy Tester", "Pine Editor"]);
   assert.equal(tradePill(chart.container), null);
   assert.equal(automationsCell(chart.container), null, "Automations for a known user");
   assert.equal(ticketCell(chart.container), null, "the order ticket for a known user");
@@ -204,7 +205,7 @@ test("the ⋯ row names what an ordinary account's strip holds: the history dept
  */
 async function assertNothingAdminOnly(container: HTMLElement, why: string): Promise<void> {
   const strip = await openBottomPanel(container);
-  assert.deepEqual(tabs(strip), ["Pine Editor"], `an admin-only tab was offered ${why}`);
+  assert.deepEqual(tabs(strip), ["Strategy Tester", "Pine Editor"], `an admin-only tab was offered ${why}`);
   assert.equal(tradePill(container), null, `the Trade ticket was offered ${why}`);
   assert.equal(automationsCell(container), null, `the rail's Automations was offered ${why}`);
   assert.equal(ticketCell(container), null, `the rail's order ticket was offered ${why}`);

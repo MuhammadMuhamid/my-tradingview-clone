@@ -240,8 +240,9 @@ test("EVERY PAGE ROOT IS THE SHELL, AND THE SHELL IS BOUNDED", () => {
   // RES-01: both roots render through one `Shell`, which is `PageShell` when standalone (/optimizers)
   // and a plain stack inside Research → Results, where the page's own PageShell bounds it.
   const optimizers = read("components/research/RecipeLeaderboards.tsx");
-  assert.equal((optimizers.match(/<Shell embedded=\{embedded\}>/g) ?? []).length, 2,
-    "both the empty and populated optimizer roots need an explicit width inside the flex main");
+  // OWNER17:ACCT-A: a third root, the owner-only sentence another account reads on /optimizers, uses it too.
+  assert.equal((optimizers.match(/<Shell embedded=\{embedded\}>/g) ?? []).length, 3,
+    "the empty, owner-only and populated optimizer roots need an explicit width inside the flex main");
   assert.match(optimizers, /: <PageShell>\{children\}<\/PageShell>/);
 
   // And nothing anywhere re-implements it.

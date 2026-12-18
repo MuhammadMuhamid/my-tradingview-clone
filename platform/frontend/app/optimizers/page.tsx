@@ -3,17 +3,13 @@
  * /optimizers — kept as an alias (RES-01). The leaderboards now live in the
  * Research page's Results tab (`/research?tab=results`); this address renders
  * the same component, inside the page's own shell, so every bookmark and link
- * keeps working.
+ * keeps working. OWNER17:ACCT-A: they are the installation owner account's
+ * Research results; for any other account the server says so, and this page
+ * shows that sentence.
  */
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { PageShell } from "@/components/ui";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
 export default function OptimizersPage() {
-  return (
-    <AdminOnlyPage title="Recipe leaderboards">
-      <PageShell><RecipeLeaderboards embedded /></PageShell>
-    </AdminOnlyPage>
-  );
+  return <PageShell><RecipeLeaderboards embedded explainOwnerOnly /></PageShell>;
 }

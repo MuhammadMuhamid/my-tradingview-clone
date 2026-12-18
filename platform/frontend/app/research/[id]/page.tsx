@@ -1,6 +1,5 @@
 "use client";
 import { isEquityAdjustment, type EquityAdjustment } from "@/lib/equityAdjustment";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -13,8 +12,7 @@ import { EquityCurve, type EquityView } from "@/components/EquityCurve";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
-import { api, researchApi } from "@/lib/api";
-import { useSessionRole } from "@/lib/session";
+import { api } from "@/lib/api";
 import { olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
@@ -23,7 +21,6 @@ import { CancelRunButton, jobEnding, jobStatusLabel, waitingNote } from "@/compo
 import type { JobFields } from "@/lib/api";
 
 function BacktestDetailView() {
-  const role = useSessionRole();
   const id = useParams<{ id: string }>().id;
   const router = useRouter();
   const [bt, setBt] = useState<(Backtest & JobFields) | null>(null);
@@ -95,9 +92,9 @@ function BacktestDetailView() {
   // The strategy's NAME, for the settings card. Not fatal: without it the card
   // says "Strategy #3" and re-running is disabled rather than guessed.
   useEffect(() => {
-    // RESFIN-01: an ordinary account's own run; `/api/strategies` is the administrator's.
-    (role === "user" ? researchApi.runnableStrategies() : api.listStrategies()).then(setStrategies).catch(() => {});
-  }, [role]);
+    // OWNER17:ACCT-A: the strategy catalog is every account's (read-only).
+    api.listStrategies().then(setStrategies).catch(() => {});
+  }, []);
 
   /*
    * The address bar already holds this, but a button says it can be shared
@@ -380,13 +377,11 @@ function FailedRun({ raw, id, ending = null }: {
 }
 
 /**
- * RESFIN-01: an ordinary account opens its own runs here (the server answers
- * 404 for anyone else's). "Checking" and "could not check" stay AdminOnlyPage's.
+ * RESFIN-01 / OWNER17:ACCT-A: every account opens its own runs here (the
+ * server answers 404 for anyone else's).
  */
 export default function BacktestDetail() {
-  const role = useSessionRole();
-  if (role === "user") return <BacktestDetailView />;
-  return <AdminOnlyPage title="Backtest"><BacktestDetailView /></AdminOnlyPage>;
+  return <BacktestDetailView />;
 }
 
 /** The adjustment a run's bars were read at (its provenance), raw when it recorded none. */
