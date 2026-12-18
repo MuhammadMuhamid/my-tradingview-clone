@@ -49,6 +49,7 @@ import {
 } from "../../engine/marketSource";
 import { checkBacktestMarket } from "../backtestMarket";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState, type JobState } from "../../engine/worker";
+import { STRESS_NOT_ON_DEVICES, isHostedControlOnly } from "../../compute/executionMode";
 
 const METHODS: readonly StressMethod[] = [
   "worst_return", "deepest_drawdown", "highest_volatility", "manual",
@@ -265,6 +266,8 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
    * scientific content of the feature.
    */
   app.post("/api/stress/runs", async (req, reply) => {
+    // OWNER17:CMP-06: its windows have no owning account, so no computer may take them; refused, not queued for ever.
+    if (isHostedControlOnly()) return reply.code(409).send({ code: "hosted_control_only", error: STRESS_NOT_ON_DEVICES });
     const body = (req.body ?? {}) as DiscoveryBody & Record<string, unknown>;
 
     const prepared = await prepareDiscovery(registry, body);

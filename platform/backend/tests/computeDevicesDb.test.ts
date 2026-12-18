@@ -194,6 +194,24 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal((await read(ada, id)).status, "queued", "still waiting: nothing here claimed it");
   });
 
+  await t.test("what no computer can run yet is refused at the request, not queued to wait for ever", async () => {
+    const pine = await call(ada.cookie, "POST", "/api/optimizer/runs", { pineScriptId: "00000000-0000-4000-8000-000000000003",
+      symbol: "SIMUSDT", timeframe: "1h", varied: [] });
+    assert.equal(pine.statusCode, 409, pine.body);
+    assert.equal((pine.json() as { error: string }).error, mode.PINE_SEARCH_NOT_ON_DEVICES);
+    const preview = await call(ada.cookie, "POST", "/api/optimizer/runs/preview", { pineScriptId: "00000000-0000-4000-8000-000000000003" });
+    assert.equal(preview.statusCode, 409, "the preview says so before the person sets anything up");
+    // Stress is the administrator's today; the boundary refuses before any discovery read either way.
+    const stressRoutes = (await import("../src/api/routes/stress")).stressRoutes;
+    const Fastify = (await import("fastify")).default;
+    const bare = Fastify({ logger: false });
+    await bare.register(stressRoutes);
+    const stress = await bare.inject({ method: "POST", url: "/api/stress/runs", payload: {} });
+    await bare.close();
+    assert.equal(stress.statusCode, 409, stress.body);
+    assert.equal((stress.json() as { error: string }).error, mode.STRESS_NOT_ON_DEVICES);
+  });
+
   await t.test("a computer on a different engine is refused before it is given anything", async () => {
     const res = await bearer(adaMac.token, "POST", "/api/compute/claim", { engine: { ...nativeEngineIdentity(), code: "native:other" } });
     assert.equal(res.statusCode, 409);

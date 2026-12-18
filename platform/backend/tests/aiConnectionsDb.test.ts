@@ -279,6 +279,9 @@ test("AI connection tokens", async (t) => {
       "POST /api/ma-alerts", "POST /api/optimizer/runs", "POST /api/optimizer/runs/:id/cancel",
       "POST /api/optimizer/runs/preview", "POST /api/pine/run", "POST /api/watchlists",
       "PUT /api/chart-state/drawings/:symbol",
+      // OWNER17:CMP-06: an enrolled computer's three routes, behind `compute:device` alone
+      // (never in a preset or an extra; given only by POST /api/compute/devices).
+      "POST /api/compute/claim", "POST /api/compute/jobs/:id/heartbeat", "POST /api/compute/jobs/:id/result",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {
