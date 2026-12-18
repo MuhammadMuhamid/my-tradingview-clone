@@ -184,6 +184,25 @@ test("return landing: reads the enrollment from the Bot, says what happened, the
   }
 });
 
+test("P5 parity B4: a slow enrollment read on return never empties the list that already loaded", async () => {
+  // The return effect runs once, on the first render, before the Bot's status (accounts.v1) is known.
+  // When the enrollment read finishes AFTER the list has loaded, the refresh must use the current
+  // loader, not the first render's (disabled) one, which would reset the list to nothing.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  server.routes.set(`GET /api/bot/manage/enrollments/${ENROLLMENT_ID}`, async () => {
+    await held;
+    return { status: "completed", purpose: "create", accountId: TESTNET_ID, keyHint: "…a1b2", outcome: "ok" };
+  });
+  await open({ query: `enrollment=${ENROLLMENT_ID}&status=ok` });
+  assert.ok(body().includes("Connected accounts (2)"), "the list loaded while the enrollment read is still pending");
+  release();
+  await settle(10);
+  assert.ok(body().includes("Exchange account added: Testnet account"), body().slice(0, 300));
+  assert.ok(body().includes("Connected accounts (2)"), "the list is still shown after the return landing");
+  assert.ok(screen.getAllByText("Testnet account").length > 0);
+});
+
 test("without accounts.v1 / enroll.v1 the actions are off and say why", async () => {
   await open({ capabilities: ["entries.v1", "bots.v1"] });
   assert.ok(body().includes("Listing exchange accounts from Trading Scene needs a newer Bot"));

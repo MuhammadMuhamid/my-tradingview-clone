@@ -70,6 +70,10 @@ function AccountsView() {
   const accountsCap = capability(panel, "accounts.v1");
   const enroll = enrollmentState(panel);
   const [accounts, reload] = useExchangeAccounts(accountsCap === "yes");
+  // The return effect below runs once, possibly before the Bot's status is known; its late refresh
+  // must use the CURRENT loader (the first render's is disabled and would empty a loaded list).
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
   const commands = useBotCommands(useCallback(() => { void reload(); }, [reload]));
 
   // The Bot's return: read the enrollment's real outcome, then take the query off the address bar.
@@ -90,9 +94,9 @@ function AccountsView() {
       }
       const list = await botManageApi.accounts();
       setLanding(enrollmentResult(result.data, list.ok ? list.data.accounts : []));
-      void reload();
+      void reloadRef.current();
     });
-  }, [enrollmentId, reload]);
+  }, [enrollmentId]);
 
   const authOff = session !== null && !session.authEnabled;
   const channelOff = panel !== null && !panel.channel.configured;
