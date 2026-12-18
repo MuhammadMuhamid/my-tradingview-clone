@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Pool, type PoolClient } from "pg";
 import { config } from "../src/config";
-import { shariahRoutes } from "../src/api/routes/shariah";
+import { LEGACY_ACTOR, shariahRoutes } from "../src/api/routes/shariah";
 import { migrate } from "../src/db/migrate";
 import { pool, closePool, query } from "../src/db/pool";
 import { TS_SHARIAH_V1 } from "../src/shariah/policy";
@@ -252,7 +252,9 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.match(split.json().error, /You selected 3 assets; you cannot make 4 files/);
   });
 
-  await t.test("a standard account cannot see another account's batch or draft, and cannot approve", async () => {
+  // OWNER17:ACCT-B: ordinary accounts now pass the gate on research writes; another account's batch
+  // answers exactly like a missing one (404) to every account, so this proves isolation, not a role.
+  await t.test("an ordinary account cannot see, upload to or approve another account's batch", async () => {
     const list = await app.inject({ method: "GET", url: "/api/shariah/research-batches", headers: as("user") });
     assert.deepEqual(list.json().batches, []);
     for (const url of [`/api/shariah/research-batches/${batchId}`, `/api/shariah/research-batches/${batchId}/draft`,
@@ -262,11 +264,14 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     }
     const catalog = (await app.inject({ method: "GET", url: "/api/shariah/catalog", headers: as("user") })).json();
     assert.ok(catalog.assets.every((a: { openBatch: unknown }) => a.openBatch === null), "no batch ids leak to a standard account");
-    const approve = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`, headers: as("user"), payload: {} });
-    assert.equal(approve.statusCode, 403);
+    const approve = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/approve`, headers: as("user"),
+      payload: { revision: "0".repeat(64) } });
+    assert.equal(approve.statusCode, 404);
     const upload = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/results`, headers: as("user"),
       payload: { document: resultsFor(files[0]!) } });
-    assert.equal(upload.statusCode, 403);
+    assert.equal(upload.statusCode, 404);
+    const close = await app.inject({ method: "POST", url: `/api/shariah/research-batches/${batchId}/close`, headers: as("user") });
+    assert.equal(close.statusCode, 404);
     // OWNER17 SH-01 B1: research belongs to the account that made it. This used
     // to assert that a second administrator sees the batch ("approval is a team
     // act"); under per-account ownership another administrator's approval would
@@ -487,12 +492,13 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
     assert.deepEqual(stillScreened.rows[0], { lifecycle: "SCREENED", binance_available: true });
   });
 
-  await t.test("X-14: a standard account sees 'Administrator' in Shariah history", async () => {
+  // OWNER17:ACCT-B (rewritten from X-14 "a standard account sees 'Administrator'"): no role-based masking;
+  // a shared legacy row names no person to ANY account, and an account's own rows name that account.
+  await t.test("history: a shared legacy row names no one for every account; an account's own rows name it", async () => {
     const eligibleId = files[3]!.assets[0]!.assetId;
-    // OWNER17 SH-01 B1: the administrator's publication is THEIR decision, so a
-    // standard account no longer sees it at all (it used to, masked). The X-14
-    // masking still applies to what it does see: the legacy installation-wide
-    // history, appended here as a pre-074 row would have been.
+    // OWNER17 SH-01 B1: the administrator's publication is THEIR decision, so
+    // another account does not see it at all. The legacy installation-wide
+    // history is appended here as a pre-074 row would have been.
     const notTheirs = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("user") })).json();
     assert.deepEqual(notTheirs.publications, []);
     assert.equal(notTheirs.asset.effectiveStatus, "REVIEW", "another account's ELIGIBLE is not this account's status");
@@ -501,14 +507,16 @@ test("SHARIAH-01: catalog, batch export, multi-file draft import and approval on
        VALUES ($1, 'TS_SHARIAH_V1', 'REVIEW', 'Synthetic legacy fixture.', now(), 'owner@example.test')`, [eligibleId]);
     const asUser = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("user") })).json();
     assert.deepEqual(asUser.publications.map((p: { publishedBy: string; scope: string }) => [p.publishedBy, p.scope]),
-      [["Administrator", "legacy"]]);
+      [[LEGACY_ACTOR, "legacy"]]);
     const asAdmin = (await app.inject({ method: "GET", url: `/api/shariah/assets/${eligibleId}`, headers: as("admin") })).json();
-    assert.deepEqual(asAdmin.publications.map((p: { publishedBy: string }) => p.publishedBy), ["owner@example.test", publisher]);
+    assert.deepEqual(asAdmin.publications.map((p: { publishedBy: string }) => p.publishedBy), [LEGACY_ACTOR, publisher]);
     await query(
       `INSERT INTO shariah_mode_changes (from_mode, to_mode, changed_by, bot_floor_pushed, policy_version)
        VALUES ('off', 'enforce', 'owner@example.test', false, 'TS_SHARIAH_V1')`);
     const history = (await app.inject({ method: "GET", url: "/api/shariah/mode/history", headers: as("user") })).json();
-    assert.deepEqual(history.changes.map((c: { changedBy: string }) => c.changedBy), ["Administrator"]);
+    assert.deepEqual(history.changes.map((c: { changedBy: string }) => c.changedBy), [LEGACY_ACTOR]);
+    assert.deepEqual((await app.inject({ method: "GET", url: "/api/shariah/mode/history", headers: as("admin") })).json()
+      .changes.map((c: { changedBy: string }) => c.changedBy), [LEGACY_ACTOR], "the same for the owner's account");
   });
 
   await t.test("the next batch that day gets the next number; 103 assets max 25 per file is 21,21,21,20,20", async () => {

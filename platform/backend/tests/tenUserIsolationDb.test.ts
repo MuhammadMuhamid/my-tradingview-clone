@@ -455,11 +455,13 @@ test("ten Standard users each see and control only their own data", async (t) =>
       ["GET", "/api/ops/status"], ["POST", "/api/ops/halt"], ["GET", "/api/journal"],
       ["GET", "/api/trading-overlays"], ["GET", "/api/backtests/x/parity"], ["GET", "/api/optimizer/leaderboard"],
       ["POST", "/api/stress/runs"], ["GET", "/api/strategies"], ["PATCH", "/api/scanner/config"],
-      ["POST", "/api/scanner/refresh"], ["PUT", "/api/shariah/mode"], ["POST", "/api/shariah/universe/sync"],
+      ["POST", "/api/scanner/refresh"], ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/catalog/refresh"],
       ["POST", "/api/spot-execution/v1/orders"], ["POST", "/api/derivative-execution/v1/orders"],
       ["GET", "/api/admin/packages"], ["POST", "/api/admin/packages"], ["GET", "/api/admin/audit"],
       ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/data/sync-filters"], ["PATCH", "/api/symbols/BTCUSDT"],
     ];
+    // OWNER17:ACCT-B: `PUT /api/shariah/mode` left this list — each account owns its Mode (proven two-account
+    // in shariahAccountWritesDb); the installation-wide Shariah sync/refresh stay here.
     const victim = users[6]!;
     for (const [m, p] of adminOnly) {
       assert.equal((await call(victim.cookie, m, p, {})).statusCode, 403, `Standard ${m} ${p} must be 403`);
@@ -475,6 +477,35 @@ test("ten Standard users each see and control only their own data", async (t) =>
         assert.equal(r.statusCode, 404, `${m} /api/layouts/${id} → ${r.statusCode}`);
       }
     }
+  });
+
+  // ── OWNER17:ACCT-B: the shared Pine library is read-only built-ins for EVERY account ──
+  await t.test("built-in Pine scripts are read-only for every account (the owner's included); copies are private", async () => {
+    const builtin = (await query<{ id: string }>(
+      `INSERT INTO pine_scripts (name, source, kind, origin, builtin_version, builtin_hash)
+       VALUES ('Iso Built-in', '//@version=5\nindicator("B")\nplot(close)', 'indicator', 'builtin', 'test', 'test') RETURNING id`)).rows[0]!.id;
+    const snapshot = async () => JSON.stringify((await query("SELECT name, source, revision FROM pine_scripts WHERE id = $1", [builtin])).rows);
+    const before = await snapshot();
+    const a = users[2]!, b = users[3]!;
+    for (const [who, cookie] of [["ordinary", a.cookie], ["owner", adminCookie]] as const) {
+      const listed = (await call(cookie, "GET", "/api/pine")).json() as { id: string; owned: boolean }[];
+      assert.equal(listed.find((s) => s.id === builtin)?.owned, false, `${who} reads the built-in`);
+      const edit = await call(cookie, "PATCH", `/api/pine/${builtin}`, { name: `Renamed by ${who}` });
+      assert.equal(edit.statusCode, 403, `${who} PATCH: ${edit.body}`);
+      assert.match(edit.json().error, /Built-in scripts are read-only/);
+      assert.equal((await call(cookie, "DELETE", `/api/pine/${builtin}`)).statusCode, 403, `${who} DELETE`);
+    }
+    assert.equal(await snapshot(), before, "no account changed the built-in");
+    // Copy to my scripts: saving under the built-in's name makes A's own private copy, editable by A only.
+    const copy = await call(a.cookie, "POST", "/api/pine", { name: "Iso Built-in", source: '//@version=5\nindicator("B")\nplot(open)' });
+    assert.equal(copy.statusCode, 201, copy.body);
+    const copyId = (copy.json() as { id: string; owned: boolean }).id;
+    assert.notEqual(copyId, builtin);
+    assert.equal((copy.json() as { owned: boolean }).owned, true);
+    assert.equal((await call(a.cookie, "PATCH", `/api/pine/${copyId}`, { name: "Iso Built-in (mine)" })).statusCode, 200);
+    assert.equal((await call(b.cookie, "GET", `/api/pine/${copyId}`)).statusCode, 404, "a copy is private to its account");
+    assert.equal((await call(b.cookie, "PATCH", `/api/pine/${copyId}`, { name: "x" })).statusCode, 404);
+    assert.equal(await snapshot(), before, "the copy left the built-in untouched");
   });
 
   // ── (g) admin scope: record what the admin actually sees ───────────────────

@@ -1,9 +1,9 @@
 /**
  * OWNER17 SH-01 slice B2 against real PostgreSQL: account A (administrator)
  * exports its completed Shariah decisions; account B (a second administrator)
- * imports, previews and deliberately adopts them into its own account; C, a
- * STANDARD account, may preview but not adopt (review F1, lead decision:
- * adopting opens together with publishing for standard accounts).
+ * imports, previews and deliberately adopts them into its own account; C, an
+ * ordinary account, previews, adopts and publishes too — into ITSELF only
+ * (OWNER17:ACCT-B: one equal personal account type).
  *
  * The contract proven here:
  *   - The export carries exact listing identity, policy, evidence, reason,
@@ -275,15 +275,25 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.equal(res.json().exportId, doc.exportId);
   });
 
-  await t.test("a standard account may preview (200) but not adopt (403, in words)", async () => {
+  // OWNER17:ACCT-B (rewritten from "a standard account may preview but not adopt"): adopting is open to
+  // every account, and it writes ONLY the adopting account's records — never the exporter's or anyone else's.
+  await t.test("an ordinary account previews and adopts into ITS OWN account only; A's and B's records never move", async () => {
     const pubs = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1", [C])).rows[0]!.n;
+    const othersBefore = JSON.stringify((await query(
+      "SELECT user_id, asset_id, classification, current_publication_id FROM shariah_account_records WHERE user_id <> $1 ORDER BY 1, 2", [C])).rows);
     const look = await app.inject({ method: "POST", url: "/api/shariah/exchange/preview", headers: as("c"), payload: fileFor() });
     assert.equal(look.statusCode, 200, look.body);
     const take = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("c"),
       payload: { document: fileFor(), select: "all" } });
-    assert.equal(take.statusCode, 403);
-    assert.equal(take.json().error, "Adopting decisions into a standard account opens together with publishing for standard accounts.");
-    assert.equal((await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1", [C])).rows[0]!.n, pubs);
+    assert.equal(take.statusCode, 200, take.body);
+    const after = (await query<{ n: number }>("SELECT count(*)::int AS n FROM shariah_publications WHERE owner_user_id = $1", [C])).rows[0]!.n;
+    assert.ok(after > pubs, "C's adoption is recorded as C's own publications");
+    assert.equal((await query<{ published_by: string }>(
+      "SELECT DISTINCT published_by FROM shariah_publications WHERE owner_user_id = $1", [C])).rows.map((r) => r.published_by).join(),
+    EMAILS[C], "attributed to the adopting account");
+    assert.equal(JSON.stringify((await query(
+      "SELECT user_id, asset_id, classification, current_publication_id FROM shariah_account_records WHERE user_id <> $1 ORDER BY 1, 2", [C])).rows),
+    othersBefore, "no other account's decision changed");
   });
 
   await t.test("a file that is too big, foreign or under another policy is refused whole", async () => {
@@ -388,7 +398,7 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.deepEqual([reBtc.category, reBtc.reasons], ["duplicate", ["Already adopted from this file."]]);
   });
 
-  await t.test("B can share onward: its export names the first source; a standard account still cannot publish", async () => {
+  await t.test("B can share onward: its export names the first source; an ordinary account's publication is its own", async () => {
     const res = await app.inject({ url: `/api/shariah/exchange/export?assetIds=${ids.BTC}&label=Bob`, headers: as("b") });
     assert.equal(res.statusCode, 200, res.body);
     const item = res.json().items[0];
@@ -396,9 +406,14 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
       originalSource: { label: "Alice research", exportId: doc.exportId, origin: "manual", publishedAt: (doc.items.find(
         (i) => (i.listing as { base: string }).base === "BTC")!.publishedAt) } });
     assert.ok(!res.body.includes(EMAILS[B]!) && !res.body.includes(B));
+    // OWNER17:ACCT-B (rewritten from "publishing stays the administrator's"): C publishes for C only.
+    const bLtc = (await app.inject({ url: `/api/shariah/assets/${ids.LTC}`, headers: as("b") })).json();
     const publish = await app.inject({ method: "POST", url: `/api/shariah/assets/${ids.LTC}/publications`, headers: as("c"),
       payload: { classification: "REVIEW", reason: "x", reviewedAt: FIXTURE_AT } });
-    assert.equal(publish.statusCode, 403, "publishing stays the administrator's");
+    assert.equal(publish.statusCode, 201, publish.body);
+    assert.equal(publish.json().publishedBy, EMAILS[C]);
+    assert.deepEqual((await app.inject({ url: `/api/shariah/assets/${ids.LTC}`, headers: as("b") })).json(), bLtc,
+      "C's publication is invisible to B and changes nothing of B's");
     const detail = (await app.inject({ url: `/api/shariah/assets/${ids.BTC}`, headers: as("b") })).json();
     const own = detail.publications.find((p: { source: string }) => p.source === "account_import");
     assert.equal(own.importedFrom.sourceLabel, "Alice research");

@@ -217,11 +217,13 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
   const target = () => files[0]!.assets[0]!;
   const keep = () => files[0]!.assets[1]!;
 
-  await t.test("rejecting a classification is admin-only, needs a note and the reviewed revision, and publishes nothing", async () => {
+  await t.test("rejecting a classification is the batch owner's only, needs a note and the reviewed revision, and publishes nothing", async () => {
     const d = await draft();
     const reject = (who: string, payload: Record<string, unknown>) => app.inject({
       method: "POST", url: `/api/shariah/research-batches/${batchId}/reject`, headers: as(who), payload });
-    assert.equal((await reject("user", { revision: d.revision, assetIds: [target().assetId], note: "x" })).statusCode, 403);
+    // OWNER17:ACCT-B (rewritten from a 403 role refusal): another account is refused the batch as if it
+    // did not exist — even holding the real reviewed revision — and nothing is recorded.
+    assert.equal((await reject("user", { revision: d.revision, assetIds: [target().assetId], note: "x" })).statusCode, 404);
     const stale = await reject("admin", { revision: "0".repeat(64), assetIds: [target().assetId], note: "Sources do not support it." });
     assert.equal(stale.statusCode, 409);
     const noNote = await reject("admin", { revision: d.revision, assetIds: [target().assetId], note: "  " });

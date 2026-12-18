@@ -25,7 +25,7 @@ import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Pool, type PoolClient } from "pg";
 import { config } from "../src/config";
-import { shariahRoutes } from "../src/api/routes/shariah";
+import { LEGACY_ACTOR, shariahRoutes } from "../src/api/routes/shariah";
 import { manualTradingRoutes } from "../src/api/routes/manualTrading";
 import { deploymentRoutes } from "../src/api/routes/deployments";
 import { migrate } from "../src/db/migrate";
@@ -237,7 +237,8 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
 
     const aHistory = (await app.inject({ url: "/api/shariah/mode/history", headers: as("a") })).json().changes;
     assert.deepEqual(aHistory.map((c: { scope: string; toMode: string; changedBy: string }) => [c.scope, c.toMode, c.changedBy]),
-      [["account", "off", EMAILS[A]], ["legacy", "enforce", "owner"]]);
+      // OWNER17:ACCT-B: the shared legacy row names no person, for every account alike.
+      [["account", "off", EMAILS[A]], ["legacy", "enforce", LEGACY_ACTOR]]);
     const bHistory = (await app.inject({ url: "/api/shariah/mode/history", headers: as("b") })).json().changes;
     assert.deepEqual(bHistory.map((c: { scope: string }) => c.scope), ["legacy"]);
     assert.equal(await legacySnapshot(), legacyBefore, "the installation Mode key is never written again");
@@ -279,8 +280,16 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
       [[btc, legacyPublication]]);
     assert.notEqual(all.adopted[0].publicationId, bAdoption);
     assert.equal((await buy(A)).allowed, true);
-    // A standard account cannot adopt (Shariah writes stay administrator-only).
-    assert.equal((await app.inject({ method: "POST", url: "/api/shariah/legacy/adopt", headers: as("c"), payload: { all: true } })).statusCode, 403);
+    // OWNER17:ACCT-B: an ordinary account may adopt too — into ITSELF only. C asks for SOL (no legacy
+    // decision): the per-asset refusal is C's answer, and nothing of A's or B's moves. (C's own adoption
+    // of a real legacy decision is proven through the gate in shariahAccountWritesDb.)
+    const others = JSON.stringify((await query(
+      "SELECT user_id, asset_id, classification, current_publication_id FROM shariah_account_records ORDER BY user_id, asset_id")).rows);
+    const byC = await app.inject({ method: "POST", url: "/api/shariah/legacy/adopt", headers: as("c"), payload: { assetIds: [sol] } });
+    assert.equal(byC.statusCode, 200, byC.body);
+    assert.deepEqual(byC.json().adopted, []);
+    assert.equal(JSON.stringify((await query(
+      "SELECT user_id, asset_id, classification, current_publication_id FROM shariah_account_records ORDER BY user_id, asset_id")).rows), others);
   });
 
   await t.test("snapshots freeze the OWNING account's decisions and are private to it", async () => {

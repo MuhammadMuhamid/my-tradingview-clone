@@ -351,7 +351,11 @@ test("OWNER17 SH-01 review F1 (superseded 2026-12-18): the policy no longer rest
 
 // ── the gate in front of every new write ────────────────────────────────────
 
-test("an ordinary account is refused by the gate on every research write, including approve", async (t) => {
+// OWNER17:ACCT-B (rewritten from "an ordinary account is refused by the gate on every research write"):
+// research is each account's own, so the gate admits an ordinary account to its research writes and the
+// handler answers for THAT account (a batch it does not own is "not found"); refreshing the shared
+// listings catalogue is installation-wide and stays refused.
+test("the gate admits an ordinary account to its own research writes and refuses the shared catalogue refresh", async (t) => {
   const previous = { ...config };
   config.authEnabled = true;
   config.adminUsername = "owner";
@@ -363,15 +367,16 @@ test("an ordinary account is refused by the gate on every research write, includ
   const app = buildServer(() => ({} as LiveRunner));
   t.after(() => app.close());
   const cookie = `${SESSION_COOKIE}=${signUserSession(ORDINARY, 1, config.sessionSecret)}`;
-  for (const url of [
-    "/api/shariah/catalog/refresh",
-    "/api/shariah/research-batches",
-    "/api/shariah/research-batches/SB-2026-12-14-01/results",
-    "/api/shariah/research-batches/SB-2026-12-14-01/approve",
-    "/api/shariah/research-batches/SB-2026-12-14-01/close",
-  ]) {
-    const refused = await app.inject({ method: "POST", url, headers: { cookie }, payload: {} });
-    assert.equal(refused.statusCode, 403, `${url} accepted an ordinary account`);
+  const refresh = await app.inject({ method: "POST", url: "/api/shariah/catalog/refresh", headers: { cookie }, payload: {} });
+  assert.equal(refresh.statusCode, 403, "the shared catalogue refresh is installation-wide");
+  // An empty selection is the handler's own 400 — the gate let it through, and nothing was written.
+  const create = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: { cookie }, payload: {} });
+  assert.equal(create.statusCode, 400, create.body);
+  for (const action of ["results", "approve", "close"]) {
+    const res = await app.inject({ method: "POST", url: `/api/shariah/research-batches/SB-2026-12-14-01/${action}`,
+      headers: { cookie }, payload: action === "approve" ? { revision: "0".repeat(64) } : {} });
+    assert.notEqual(res.statusCode, 403, `${action}: the gate refused an ordinary account's own research write`);
+    assert.notEqual(res.statusCode, 401, action);
   }
   // And without any session, every new route — reads included — is refused.
   for (const url of ["/api/shariah/catalog", "/api/shariah/research-batches"]) {
