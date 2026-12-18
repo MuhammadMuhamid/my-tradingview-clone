@@ -11,7 +11,7 @@
  * origin, once, and this page only navigates there.
  */
 import Link from "next/link";
-import { AccountPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, CardHeader, Loading, Notice, StatusBadge } from "@/components/ui";

@@ -375,7 +375,8 @@ test("every control in the rail and the header has an accessible name", async ()
   assert.equal(menu.getAttribute("data-tooltip"), "Menu");
 });
 
-test("a Standard account's rail offers only what it can open", async () => {
+// OWNER17:LANE-D: the rail is not role-filtered — an ordinary account's is the whole rail, the same as every account's.
+test("an ordinary account's rail is the whole rail", async () => {
   viewport(true);
   account("user");
   const rail = await mountFrame();
@@ -397,7 +398,7 @@ test("a session that could not be read is said at the top of the page, with Retr
   await settle(6);
   assertAbsent(screen.queryByText(SESSION_CHECK_NOTICE), "the notice, after a read that answered");
   assert.ok(railLinks(screen.getByRole("navigation", { name: "Destinations" })).some((a) => a.getAttribute("href") === "/trading"),
-    "the administrator's destinations come back");
+    "the rail is whole once the account is known");
 });
 
 test("an admin-only page says it itself, so the frame does not say it twice", async () => {

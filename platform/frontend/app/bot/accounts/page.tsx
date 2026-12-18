@@ -15,7 +15,7 @@
  * to remove an account anything still uses.
  */
 import { useSearchParams } from "next/navigation";
-import { AccountPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, TextInput } from "@/components/ui";
 import { botControlApi, type BotControlPanel } from "@/lib/api";

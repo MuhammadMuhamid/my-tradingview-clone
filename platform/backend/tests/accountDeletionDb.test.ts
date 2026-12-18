@@ -100,6 +100,7 @@ test("account deletion", async (t) => {
   const { totpCode, totpStepAt } = await import("../src/security/twoFactor");
   const { hashPassword } = await import("../src/security/session");
   const { ADMIN_USER_ID } = await import("../src/repositories/users");
+  const { forgetUser } = await import("../src/security/requestUser");
   const { appendAdminAudit } = await import("../src/repositories/adminAudit");
   const grantsRepo = await import("../src/repositories/stepUpGrants");
   const packages = await import("../src/repositories/packages");
@@ -424,10 +425,12 @@ test("account deletion", async (t) => {
     assert.equal(await exists(racer.id), false);
   });
 
-  await t.test("never the administrator, never with sign-in off, never without a session", async () => {
+  // OWNER17:LANE-D (inventory §4.10) superseded "never the administrator": only the installation owner
+  // account (ADMIN_USER_ID) is undeletable; an account holding the operator capability is deleted like any.
+  await t.test("never the installation owner account, never with sign-in off, never without a session", async () => {
     const res = await del(admin, { confirm: "DELETE", credential: { password: ADMIN_PASSWORD } });
-    assert.deepEqual([res.statusCode, res.json().code], [403, "admin_account"]);
-    assert.equal(await deleteAccount(ADMIN_USER_ID), "admin");
+    assert.deepEqual([res.statusCode, res.json().code], [403, "installation_owner"]);
+    assert.equal(await deleteAccount(ADMIN_USER_ID), "installation_owner");
     assert.equal((await del(null, { confirm: "DELETE" })).statusCode, 401);
     const user = await signUp("authoff@example.com");
     config.authEnabled = false;
@@ -439,6 +442,22 @@ test("account deletion", async (t) => {
     }
     assert.equal(await exists(user.id), true);
     assert.equal(await exists(ADMIN_USER_ID), true);
+  });
+
+  await t.test("LANE-D: an operator account that is not the installation owner follows the ordinary deletion rule", async () => {
+    const operator = await signUp("operator@example.com");
+    await query("UPDATE users SET role = 'admin' WHERE id = $1", [operator.id]);
+    forgetUser(operator.id);
+    assert.equal((await call(operator.cookie, "POST", "/api/watchlists", { name: "Ops", symbols: ["BTCUSDT"] })).statusCode, 201);
+    // Still asks for its own fresh credential, like any account.
+    const unconfirmed = await del(operator.cookie, { confirm: "DELETE" });
+    assert.notEqual(unconfirmed.statusCode, 200, unconfirmed.body);
+    assert.equal(await exists(operator.id), true);
+    const res = await del(operator.cookie, { confirm: "DELETE", credential: { password: PASSWORD } });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(await exists(operator.id), false, "the operator account was not deleted");
+    assert.equal(await count("SELECT count(*) AS n FROM watchlists WHERE user_id = $1", [operator.id]), 0);
+    assert.equal(await exists(ADMIN_USER_ID), true, "the installation owner account went with it");
   });
 
   await t.test("step-up guesses on deletion are limited", async () => {

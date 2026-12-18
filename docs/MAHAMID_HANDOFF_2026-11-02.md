@@ -10,13 +10,13 @@
 
 ## 1. What this project is and where the software lives
 
-Trading Scene is an advanced charting, analytics, discretionary-trading, strategy-testing, and research system, split across three repositories:
+Trading Scene is an advanced charting, analytics, discretionary-trading, strategy-testing, and research system, split across three repositories (paths: `<work>` is the folder holding the three checkouts; `<campaign-root>` holds the private campaign records, not in this repo):
 
 | Area | Responsibility | Local checkout |
 |---|---|---|
-| **Platform** | TradingView-style chart workstation, symbols/candles, accounts, watchlists, alerts, screener, admin manual-trading UI, Shariah console, Journal, Quick Backtest, platform Stress | `/Volumes/TradingSceneDev/Trading-Scene-Work/platform` |
-| **Research** | Optimizer Search, Stress, Walk-forward, Holdout, Backtester runs, Compute Helper coordinator/results | `/Volumes/TradingSceneDev/Trading-Scene-Work/research` |
-| **Bot** | Privileged trade execution and exchange integrations; keys should remain in the Bot boundary | `/Volumes/TradingSceneDev/Trading-Scene-Work/bot` |
+| **Platform** | TradingView-style chart workstation, symbols/candles, accounts, watchlists, alerts, screener, admin manual-trading UI, Shariah console, Journal, Quick Backtest, platform Stress | `<work>/platform` |
+| **Research** | Optimizer Search, Stress, Walk-forward, Holdout, Backtester runs, Compute Helper coordinator/results | `<work>/research` |
+| **Bot** | Privileged trade execution and exchange integrations; keys should remain in the Bot boundary | `<work>/bot` |
 
 **Architecture principle:** Platform decides → Research consumes → Bot executes. A passed chart/backtest test is not evidence that an exchange order or Bot enforcement works.
 
@@ -125,9 +125,9 @@ Do not assume all signed-in users can access all advanced tools.
 
 The owner's Mac/SSD is the authoritative workspace for saved local campaign artifacts. Ask for copies of the documents/logs or an archived handoff if not using that machine.
 
-- V3: `/Volumes/TradingSceneDev/Trading-Scene-Campaign/Closeout-V3/FINAL_CLOSEOUT_REPORT.md` and the independent V3 technical review.
-- V4: `/Volumes/TradingSceneDev/Trading-Scene-Campaign/Experience-Finish-V4/FINAL_REPORT.md`, `SHARIAH_FIRST_USE.md`, before/after friction ledgers, `CHART_UI_CONSISTENCY.md`, screenshots, reviews and final test logs.
-- Final polish: `/Volumes/TradingSceneDev/Trading-Scene-Campaign/V4-Release-Polish/FINAL_POLISH_REPORT.md`, `FIX_LEDGER.md`, `evidence/` logs, browser measurements, screenshots, review and GitHub push records.
+- V3: `<campaign-root>/Closeout-V3/FINAL_CLOSEOUT_REPORT.md` and the independent V3 technical review.
+- V4: `<campaign-root>/Experience-Finish-V4/FINAL_REPORT.md`, `SHARIAH_FIRST_USE.md`, before/after friction ledgers, `CHART_UI_CONSISTENCY.md`, screenshots, reviews and final test logs.
+- Final polish: `<campaign-root>/V4-Release-Polish/FINAL_POLISH_REPORT.md`, `FIX_LEDGER.md`, `evidence/` logs, browser measurements, screenshots, review and GitHub push records.
 - Platform current-use manual: `platform/docs/TRADING_SCENE_OWNER_GUIDE.md`. For interface intent: `platform/docs/TRADING_SCENE_UI_UX_CONTRACT.md`; for research internals: `research/docs/BACKTESTER-CONTROLLER.md`.
 - Independent offline V4 review: `Trading_Scene_V4_Independent_Release_Gate_Review.md` is the owner's external review document (produced from a zipped copy of the V4 package); it is **not** stored on the owner's SSD or in Git — ask the owner for it. The earlier independent-review package for V2 is at `Trading-Scene-Campaign/Independent-Review-Handoff/` (`START_HERE.md` plus two checksummed archives). Both reviewers checked supplied packages, not the live production instance.
 

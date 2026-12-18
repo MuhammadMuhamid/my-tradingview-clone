@@ -52,9 +52,10 @@ function botHalfText(half: BotHalfView, action: "pause" | "resume"): { text: str
   }
 }
 
-export function EntriesCard({ panel, isAdmin, canCommand, commandsBlocked, twoFactorEnabled, onChanged }: {
+export function EntriesCard({ panel, operator, canCommand, commandsBlocked, twoFactorEnabled, onChanged }: {
   panel: BotControlPanel | null;
-  isAdmin: boolean;
+  /** The operator capability: the GLOBAL entries switch is installation-wide (inventory §3). */
+  operator: boolean;
   canCommand: boolean;
   commandsBlocked: string | null;
   twoFactorEnabled: boolean;
@@ -133,7 +134,7 @@ export function EntriesCard({ panel, isAdmin, canCommand, commandsBlocked, twoFa
 
   return (
     <Card>
-      <CardHeader title="New entries" right={isAdmin ? <div className="flex flex-wrap gap-2">
+      <CardHeader title="New entries" right={operator ? <div className="flex flex-wrap gap-2">
         {anyPaused && <Button disabled={disabled} title={commandsBlocked ?? note ?? undefined}
           onClick={() => setDialog("resume")}>Resume new entries…</Button>}
         {anyRunning && <Button variant="danger" disabled={disabled} title={commandsBlocked ?? note ?? undefined}

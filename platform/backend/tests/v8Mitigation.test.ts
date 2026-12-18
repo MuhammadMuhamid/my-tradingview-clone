@@ -72,7 +72,66 @@ test("every entry point we control starts node with --no-maglev or imports the m
   assert.match(installer, /--no-maglev/);
   // OWNER17:CMP-09: a node the bench spawns for each configuration runs the engine too; execArgv is not inherited.
   const bench = readFileSync(path.join(BACKEND, "scripts/bench_search_workers.ts"), "utf8");
-  const spawns = bench.match(/spawn\(process\.execPath, \[[^\]]*/g) ?? [];
-  assert.ok(spawns.length > 0, "the bench spawns its configurations");
-  for (const call of spawns) assert.match(call, /\["--no-maglev",/, `bench child: ${call}`);
+  // CMP-09 review LOW-3: EVERY way of starting a process is checked, not only `spawn(process.execPath, [`.
+  const problems = nodeChildrenWithoutFlag(bench);
+  assert.deepEqual(problems.unflagged, [], "a node child of the bench starts without --no-maglev");
+  assert.ok(problems.nodeChildren > 0, "the bench spawns its configurations");
+});
+
+/**
+ * Every child-process call in `source` (spawn/spawnSync/fork/exec/execSync/execFile/execFileSync) that
+ * runs node must carry --no-maglev in the call. A command is node when it is `process.execPath`,
+ * `process.argv[0]`, a literal naming node/tsx/npx, or any `fork(`; a command held in a parameter
+ * (a small wrapper such as `sh(cmd, args)`) is resolved through every call of that wrapper. Anything
+ * not resolvable counts as node, so a new form cannot slip past unchecked.
+ */
+function nodeChildrenWithoutFlag(source: string): { nodeChildren: number; unflagged: string[] } {
+  const CALL = /\b(spawnSync|spawn|fork|execSync|execFileSync|execFile|exec)\(\s*([^,)]+)/g;
+  const isNodeLiteral = (lit: string) => /^["'`]\s*(node|tsx|npx|.*\/node)\b/.test(lit);
+  const unflagged: string[] = [];
+  let nodeChildren = 0;
+  const check = (where: string, window: string) => {
+    nodeChildren += 1;
+    if (!window.includes("--no-maglev")) unflagged.push(where);
+  };
+  for (const m of source.matchAll(CALL)) {
+    const [, kind, rawCmd] = m;
+    const cmd = rawCmd!.trim();
+    if (kind === "exec" && source[m.index! - 1] === ".") continue; // RegExp#exec, not child_process
+    const window = source.slice(m.index!, m.index! + 400);
+    const at = `${kind}(${cmd}) at offset ${m.index}`;
+    if (kind === "fork" || cmd === "process.execPath" || cmd === "process.argv[0]") { check(at, window); continue; }
+    if (/^["'`]/.test(cmd)) { if (isNodeLiteral(cmd)) check(at, window); continue; }
+    // A parameter: find the wrapper that takes it and check what each of its callers passes.
+    if (!/^[A-Za-z_$][\w$]*$/.test(cmd)) { unflagged.push(`${at}: command not resolvable`); continue; }
+    const wrapper = new RegExp(`function (\\w+)\\(\\s*${cmd}\\b|(\\w+)\\s*=\\s*\\(\\s*${cmd}\\b`).exec(source);
+    const name = wrapper?.[1] ?? wrapper?.[2];
+    if (!name) { unflagged.push(`${at}: command not resolvable`); continue; }
+    for (const c of source.matchAll(new RegExp(`\\b${name}\\(\\s*([^,)]+)`, "g"))) {
+      const arg = c[1]!.trim();
+      if (arg === cmd || arg.startsWith(`${cmd}:`)) continue; // the wrapper's own signature
+      if (!/^["'`]/.test(arg) || isNodeLiteral(arg)) unflagged.push(`${name}(${arg}) at offset ${c.index}: runs node or is not resolvable`);
+    }
+  }
+  return { nodeChildren, unflagged };
+}
+
+test("the bench pin catches a node child started any other way (CMP-09 LOW-3)", () => {
+  const flagged = `spawn(process.execPath, ["--no-maglev", "x.ts"]);`;
+  assert.deepEqual(nodeChildrenWithoutFlag(flagged).unflagged, []);
+  for (const bad of [
+    `spawn(process.execPath, ["x.ts"]);`,
+    `fork("scripts/child.ts", [], {});`,
+    `execFile("node", ["x.ts"]);`,
+    `execFileSync("npx", ["tsx", "x.ts"]);`,
+    `spawnSync(process.argv[0], ["x.ts"]);`,
+    `execSync("node x.ts");`,
+    `function run(bin: string) { return execFileSync(bin, []); }\nrun("node");`,
+    `execFileSync(someCommand(), []);`,
+  ]) {
+    assert.ok(nodeChildrenWithoutFlag(`${flagged}\n${bad}`).unflagged.length > 0, `not caught: ${bad}`);
+  }
+  // A non-node helper (the bench's own sysctl/vm_stat wrapper) passes.
+  const helper = `function sh(cmd: string, a: string[]) { return execFileSync(cmd, a); }\nsh("sysctl", ["vm.swapusage"]); sh("vm_stat", []);`;
+  assert.deepEqual(nodeChildrenWithoutFlag(`${flagged}\n${helper}`).unflagged, []);
 });

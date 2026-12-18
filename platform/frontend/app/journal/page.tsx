@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AccountPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, Card, Empty, ErrorNotice, Field, Loading, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
 import {

@@ -54,7 +54,7 @@ function WhyDisabled({ reason }: { reason: string | null }) {
 }
 
 /** "Confirm it's you" (Fable §12.1): what two-factor sign-in does for important actions. */
-const CONFIRM_ITS_YOU = "Important actions, such as deleting your account or (for administrators) Bot and "
+const CONFIRM_ITS_YOU = "Important actions, such as deleting your account or Bot and "
   + "Operations commands, ask you to Confirm it's you with a code from your app. Some then keep you confirmed "
   + "in this browser for 5 minutes; the most sensitive ask every time.";
 
@@ -81,7 +81,7 @@ export function EmailVerificationCard({ user, emailConfigured }: { user: Session
       {emailConfigured
         ? <div className="mt-4"><Button disabled={busy} onClick={() => void resend()}>{busy ? "Sending…" : "Send verification email"}</Button></div>
         : <p className="mt-2 text-[12px] text-ink-faint">
-          Email isn&apos;t set up on this server yet. No verification email can be sent until the administrator sets it up.
+          Email isn&apos;t set up on this server yet. No verification email can be sent until this installation's operator sets it up.
         </p>}
       {msg && <Message ok={msg.ok} detail={msg.detail}>{msg.text}</Message>}
     </Section>

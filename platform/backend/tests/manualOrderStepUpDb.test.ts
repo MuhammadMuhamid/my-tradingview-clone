@@ -104,7 +104,7 @@ test("manual order step-up and request id", async (t) => {
     assert.equal(asked.json().code, "two_factor_required", asked.body);
     assert.equal(bot.manualOrders.length, 0, "no BUY is sent without the account's own confirmation");
     const sold = await call(standard, sell());
-    assert.doesNotMatch(sold.body, /administrator/, "a SELL is never refused by the account gate");
+    assert.doesNotMatch(sold.body, /administrator|installation_control/, "a SELL is never refused by the account gate");
     assert.ok(bot.requests.every((r) => r.account !== undefined && r.account !== ADMIN_USER_ID),
       "anything sent is signed for the ordinary account, never the owner's");
   });

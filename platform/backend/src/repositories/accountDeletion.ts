@@ -24,6 +24,11 @@
  * that account's rows, only while the account no longer exists. Shared legacy
  * records (no owner) and every other account's history are never touched.
  *
+ * Only the installation owner account (`ADMIN_USER_ID`, the built-in account
+ * every pre-account row belongs to) is never deleted (OWNER17:LANE-D, inventory
+ * §4.10, owner default). Any other account — one given the operator capability
+ * (`role = 'admin'`, scripts/setRole.ts) included — follows this same rule.
+ *
  * Kept afterwards: audit rows naming the account only by its uuid in `target`
  * (no email or name is stored there), and the anonymous membership and ledger
  * rows for settled money.
@@ -32,8 +37,12 @@ import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "../db/pool";
 import { membershipBlocksDeletion } from "./packages";
+import { ADMIN_USER_ID } from "./users";
 
-export type DeletionOutcome = "deleted" | "not_found" | "admin" | "membership_active";
+export type DeletionOutcome = "deleted" | "not_found" | "installation_owner" | "membership_active";
+
+/** The one account that is never deleted: the installation owner's. */
+export const isUndeletable = (userId: string): boolean => userId === ADMIN_USER_ID;
 
 /** A read-only look before asking for a credential, so a code is not spent on a refusal. */
 export async function deletionBlocked(userId: string): Promise<boolean> {
@@ -75,9 +84,9 @@ export async function deleteAccount(userId: string): Promise<DeletionOutcome> {
   let broken: Error | undefined;
   try {
     await client.query("BEGIN");
-    const { rows } = await client.query<{ role: string }>("SELECT role FROM users WHERE id = $1 FOR UPDATE", [userId]);
+    if (isUndeletable(userId)) { await client.query("ROLLBACK"); return "installation_owner"; }
+    const { rows } = await client.query<{ id: string }>("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
     if (!rows[0]) { await client.query("ROLLBACK"); return "not_found"; }
-    if (rows[0].role === "admin") { await client.query("ROLLBACK"); return "admin"; }
     await client.query("SELECT id FROM memberships WHERE user_id = $1 FOR UPDATE", [userId]);
     if (await membershipBlocksDeletion(client, userId)) { await client.query("ROLLBACK"); return "membership_active"; }
     await client.query(
@@ -85,7 +94,7 @@ export async function deleteAccount(userId: string): Promise<DeletionOutcome> {
           AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.membership_id = m.id)`, [userId]);
     await client.query("UPDATE memberships SET former_member_ref = $2 WHERE user_id = $1",
       [userId, `former-${randomBytes(4).toString("hex")}`]);
-    const deleted = await client.query("DELETE FROM users WHERE id = $1 AND role <> 'admin'", [userId]);
+    const deleted = await client.query("DELETE FROM users WHERE id = $1 AND id <> $2", [userId, ADMIN_USER_ID]);
     if ((deleted.rowCount ?? 0) > 0) await eraseShariahWork(client, userId);
     await client.query("COMMIT");
     return (deleted.rowCount ?? 0) > 0 ? "deleted" : "not_found";

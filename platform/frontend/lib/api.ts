@@ -825,12 +825,19 @@ async function failureError(res: Response): Promise<ApiError> {
  */
 
 /**
- * Endpoints that act on the platform owner's bots, exchange account or
- * research jobs. The backend refuses them to ordinary accounts; asking anyway
- * only fills the network log with refusals, so for a signed-in ordinary
- * account the answer is given here, without a request.
+ * OWNER17:LANE-D: endpoints that are no account's own — installation-wide
+ * controls kept for the operator capability (inventory §3: `/api/ops/*`,
+ * retired Packages records under `/api/admin/*`), plus two the backend has not
+ * opened yet (the direct `*-execution` order APIs, and backtest-versus-live
+ * parity, which reads a deployment by id without an owner check). The backend
+ * refuses them to every other account; asking anyway only fills the network
+ * log with refusals, so for a signed-in account without the capability the
+ * answer is given here, without a request.
  */
-const ADMIN_ONLY_API = [
+export const INSTALLATION_CONTROL_SENTENCE =
+  "This is an installation-wide control. Only this installation's operator can use it.";
+
+const INSTALLATION_CONTROL_API = [
   // OWNER17:ACCT-A: Research (optimizer, strategies, configs, Stress) is every
   // account's, scoped server-side; the recipe leaderboards answer "the owner's"
   // in their route. Backtest-versus-live parity reads the bot's deployments.
@@ -842,7 +849,7 @@ const ADMIN_ONLY_API = [
 ];
 
 async function refusedForThisAccount(path: string): Promise<boolean> {
-  if (typeof window === "undefined" || !ADMIN_ONLY_API.some((re) => re.test(path))) return false;
+  if (typeof window === "undefined" || !INSTALLATION_CONTROL_API.some((re) => re.test(path))) return false;
   const session = await loadSession();
   return session.authEnabled && session.user?.role === "user";
 }
@@ -882,7 +889,7 @@ async function fetchWaitingForHistorySlot(path: string, init: RequestInit): Prom
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (await refusedForThisAccount(path)) {
-    throw new ApiError(403, "This part of the platform is available to the administrator only.");
+    throw new ApiError(403, INSTALLATION_CONTROL_SENTENCE);
   }
   const hasBody = init?.body !== undefined && init.body !== null;
   const res = await fetchWaitingForHistorySlot(path, {
@@ -1671,8 +1678,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 export async function botControlSend(method: "POST" | "PATCH", path: string,
   body: Record<string, unknown> & { requestId: string }): Promise<BotCommandAnswer> {
   if (await refusedForThisAccount(path)) {
-    return { kind: "refused", status: 403, code: "admin_only",
-      message: "This part of the platform is available to the administrator only." };
+    return { kind: "refused", status: 403, code: "installation_control",
+      message: INSTALLATION_CONTROL_SENTENCE };
   }
   let res: Response;
   try {
@@ -1749,7 +1756,7 @@ export const botControlApi = {
   /** C8. Reads never move anything, so any failure is simply "could not ask". */
   command: async (requestId: string): Promise<BotCommandLookup> => {
     const path = `/api/bot/control/commands/${encodeURIComponent(requestId)}`;
-    if (await refusedForThisAccount(path)) return { kind: "unavailable", message: "administrator only" };
+    if (await refusedForThisAccount(path)) return { kind: "unavailable", message: INSTALLATION_CONTROL_SENTENCE };
     try {
       const res = await fetch(path, { cache: "no-store" });
       let parsed: unknown;

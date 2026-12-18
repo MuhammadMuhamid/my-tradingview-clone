@@ -26,8 +26,8 @@ import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from
 import { AppRoute } from "./harness/routing";
 import ShariahPage from "@/app/shariah/page";
 import { Nav } from "@/components/Nav";
-import { SESSION_UNREADABLE_NOTICE } from "@/components/AdminOnlyPage";
-import { ADMIN_ONLY_HREFS, PRODUCT_NAME } from "@/lib/navigation";
+import { SESSION_UNREADABLE_NOTICE } from "@/components/AccountPage";
+import { PRODUCT_NAME, productMenuLinks, SYSTEM_LINKS } from "@/lib/navigation";
 import { loadSession, refreshSession, resetSessionForTests, roleOf } from "@/lib/session";
 import { CHART_SESSION_NOTICE, SessionCheckBanner } from "@/components/tv/SessionCheckBanner";
 import { api, ApiError } from "@/lib/api";
@@ -62,9 +62,17 @@ async function openProductMenu(): Promise<HTMLElement> {
   return screen.getByRole("menu", { name: PRODUCT_NAME });
 }
 
-const adminHrefs = (menu: HTMLElement): string[] => within(menu).getAllByRole("menuitem")
+/*
+ * OWNER17:LANE-D superseded "no administrator destination is offered" (`ADMIN_ONLY_HREFS`, which held
+ * nothing after ACCT-A/C, is gone). New regression: the menu's destinations are EXACTLY the product's
+ * whole list, whatever the session — nothing is hidden by role and nothing extra appears; what an
+ * account cannot use is a control on a page (asserted on Shariah above), never a destination.
+ */
+const EVERY_DESTINATION = [...productMenuLinks().map((x) => x.link.href), ...SYSTEM_LINKS.map((l) => l.href)].sort();
+const menuHrefs = (menu: HTMLElement): string[] => within(menu).getAllByRole("menuitem")
   .map((item) => item.getAttribute("href"))
-  .filter((href): href is string => href !== null && ADMIN_ONLY_HREFS.has(href));
+  // The account row (`/profile`) is the account itself, drawn once it is known — not a destination.
+  .filter((href): href is string => href !== null && href !== "/profile").sort();
 
 const standardReader = () => ({
   authenticated: true, authEnabled: true,
@@ -90,7 +98,7 @@ for (const { name, arrange } of failures) {
     assertAbsent(screen.queryByText(/^You publish evidence-backed/), "the operator's first-person explanation");
   });
 
-  test(`the header's product menu, when the session read ${name}: no administrator destination`, async () => {
+  test(`the header's product menu, when the session read ${name}: the same destinations as every account`, async () => {
     arrange();
     render(<AppRoute path="/shariah"><Nav /></AppRoute>);
     await settle(6);
@@ -101,8 +109,7 @@ for (const { name, arrange } of failures) {
       .map((item) => item.getAttribute("href"))
       .filter((href): href is string => href !== null);
     assert.ok(hrefs.includes("/chart"), "setup: the menu did not open");
-    const offered = hrefs.filter((href) => ADMIN_ONLY_HREFS.has(href));
-    assert.deepEqual(offered, [], "administrator destinations offered to an account nobody could check");
+    assert.deepEqual([...hrefs].sort(), EVERY_DESTINATION, "the menu's destinations depend on the session");
   });
 
   test(`the header's product menu, when the session read ${name}: says so, and offers Retry and Sign out`, async () => {
@@ -114,7 +121,7 @@ for (const { name, arrange } of failures) {
     assert.ok(within(menu).getByText(SESSION_UNREADABLE_NOTICE), "the menu did not say the read failed");
     assert.ok(within(menu).getByRole("menuitem", { name: "Retry" }), "no Retry in the menu");
     assert.ok(within(menu).getByRole("menuitem", { name: "Sign out" }), "no Sign out in the menu");
-    assert.deepEqual(adminHrefs(menu), [], "administrator destinations offered to an account nobody could check");
+    assert.deepEqual(menuHrefs(menu), EVERY_DESTINATION, "the menu's destinations depend on the session");
   });
 }
 
@@ -135,7 +142,7 @@ test("the product menu's Retry re-reads the session in place: the notice goes, t
   assert.ok(within(reread).getByText("Standard Reader"), "the account row did not appear after the re-read");
   assert.ok(within(reread).getByRole("menuitem", { name: "Sign out" }), "Sign out stays once the account is known");
   assert.equal(document.activeElement, within(reread).getAllByRole("menuitem")[0], "focus left the menu after Retry");
-  assert.deepEqual(adminHrefs(reread), [], "administrator destinations offered to a Standard account");
+  assert.deepEqual(menuHrefs(reread), EVERY_DESTINATION, "an account's menu lost or gained a destination");
 });
 
 test("an auth-off instance's product menu carries no unreadable notice and no Retry", async () => {

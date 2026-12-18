@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { AccountPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, CardHeader, Empty, PageShell, PageHeader, Notice } from "@/components/ui";
 import { DeploymentForm } from "@/components/DeploymentForm";
@@ -9,8 +9,7 @@ import { EditAlertModal } from "@/components/tv/EditAlertModal";
 import { StaleNotice } from "@/components/StaleNotice";
 import { TradeOrderTimeline } from "@/components/TradeOrderTimeline";
 import { api, type PaperResult } from "@/lib/api";
-import { useSession } from "@/lib/session";
-import { ORIGINAL_ADMIN_ID } from "@/lib/accountStorage";
+import { useIsInstallationOwner } from "@/lib/session";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { freshAt, type Freshness } from "@/lib/freshness";
 import { deliversLiveOrders } from "@/lib/types";
@@ -74,8 +73,8 @@ function AutomationsView() {
    * claim them; until then they read no account's decisions and do not buy
    * while anyone on this installation enforces Shariah Mode.
    */
-  const session = useSession();
-  const isInstallationOwner = session?.user?.owner === true || session?.user?.id === ORIGINAL_ADMIN_ID;
+  // ACCT-C review M5: the one owner account (ADMIN_USER_ID), as `deployments.ts` `isLegacyOwner` decides.
+  const isInstallationOwner = useIsInstallationOwner();
   const ownerless = deps.filter((d) => !d.ownerUserId);
   const claim = (d: Deployment) => void act(d, "claim", () => api.claimDeployment(d.id));
   const claimAll = async () => {

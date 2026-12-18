@@ -157,7 +157,7 @@ import { useTradingOverlays } from "@/lib/useTradingOverlays";
 import {
   manualTradingPollingAllowed, noteManualTradingFailure,
 } from "@/lib/manualTradingPolling";
-import { useCanTrade, useIsAdmin } from "@/lib/session";
+import { useCanTrade, useIsInstallationOwner } from "@/lib/session";
 import { manualProtectionLines } from "@/components/tv/positionProtection";
 
 type Panel = ChartPanel;
@@ -518,13 +518,14 @@ export default function TvWorkspace() {
   const [panelRestored, setPanelRestored] = useState(false);
   useLayoutEffect(() => { setPanel(openingPanel()); setPanelRestored(true); }, []);
   /*
-   * Manual trading, Automations, the Strategy Tester, the strategy list and
-   * the optimizer are the administrator's: the server refuses an ordinary
-   * account every one of them. False for a known ordinary account and while
-   * the session is still being read (nothing flashes before the answer) or
-   * could not be read, which `SessionCheckBanner` says and which retries itself.
+   * OWNER17:LANE-D: the Research repo's best saved settings ("Apply best saved
+   * settings" and an optimizer apply-link) are the installation owner
+   * account's (owner decision; `routes/optimizer.ts` answers every other
+   * account "not found"). Everything else on the chart is every account's.
+   * False while the session is still being read or could not be read, which
+   * `SessionCheckBanner` says and which retries itself.
    */
-  const admin = useIsAdmin();
+  const ownerResearch = useIsInstallationOwner();
   /*
    * OWNER17 ACCT-C: manual trading, Automations, Positions & Orders and the
    * trading overlays are every signed-in account's own (the server scopes each
@@ -3159,7 +3160,7 @@ export default function TvWorkspace() {
           onOpenStrategy={() => setSettingsOpen(true)}
           onApplyBest={() => void applyBestConfig()}
           loadingBest={loadingBest}
-          admin={admin}
+          ownerResearch={ownerResearch}
           canTrade={canTrade}
           loadedBars={visibleCandles.length}
           layouts={savedLayouts.layouts}
@@ -3254,8 +3255,8 @@ export default function TvWorkspace() {
           explicitly is the point — a user who did not expect either should be
           able to see that before agreeing.
         */}
-        {/* An optimizer result is the administrator's to apply; the server refuses anyone else. */}
-        {pendingApply && admin && (
+        {/* An optimizer result is the owner account's Research to apply; the server refuses anyone else. */}
+        {pendingApply && ownerResearch && (
           <div
             role="alertdialog"
             aria-label="Apply an optimizer result from this link"
@@ -3352,7 +3353,6 @@ export default function TvWorkspace() {
           manualUnavailable={manualUnavailable}
           tradingSymbol={tradingSymbol}
           onOpenTicket={() => setPanel("manual")}
-          admin={admin}
           canTrade={canTrade}
         />
       </div>

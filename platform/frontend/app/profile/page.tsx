@@ -7,7 +7,8 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { forgetAccountStorage, refreshSession, signOut, useSession } from "@/lib/session";
+import { INSTALLATION_CONTROLS_COPY, OWNER_UNDELETABLE_COPY } from "@/lib/accountCopy";
+import { forgetAccountStorage, isInstallationOwner, refreshSession, signOut, useSession } from "@/lib/session";
 import { PRODUCT_NAME } from "@/lib/navigation";
 import { Avatar, GithubMark, GoogleMark, ProductMark } from "@/components/AuthShell";
 import {
@@ -123,7 +124,14 @@ export default function ProfilePage() {
     }
   };
 
-  const admin = user.role === "admin";
+  /*
+   * OWNER17:LANE-D: one personal account type — no "Administrator"/"Standard"
+   * label. The operator capability (`role = 'admin'`, installation-wide
+   * controls only) is said as what it adds; only the installation owner
+   * account cannot be deleted (inventory §4.10).
+   */
+  const operator = user.role === "admin";
+  const owner = isInstallationOwner(session);
   const since = new Date(user.createdAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
   return (
@@ -145,7 +153,7 @@ export default function ProfilePage() {
             <Avatar name={user.displayName} url={user.avatarUrl} size={48} />
             <div className="min-w-0">
               <div className="truncate text-[15px] font-semibold">{user.displayName}</div>
-              <div className="truncate text-[12px] text-ink-faint">{user.email ?? (admin ? "Administrator" : "")}</div>
+              <div className="truncate text-[12px] text-ink-faint">{user.email ?? ""}</div>
             </div>
           </div>
           <nav className="mt-5 flex gap-1 overflow-x-auto md:flex-col" aria-label="Profile sections">
@@ -185,16 +193,12 @@ export default function ProfilePage() {
               {nameMsg && <Notice ok={nameMsg.ok}>{nameMsg.text}</Notice>}
               <dl className="mt-6 grid max-w-sm grid-cols-[120px_1fr] gap-y-2 text-[13px]">
                 <dt className="text-ink-faint">Email</dt><dd className="truncate">{user.email ?? "—"}</dd>
-                <dt className="text-ink-faint">Account type</dt>
-                <dd>
-                  {admin ? "Administrator" : "Standard"}
-                  {/* Say what the type gives, so nobody has to find out from a refusal. */}
-                  <span className="mt-0.5 block text-[12px] text-ink-faint">
-                    {admin
-                      ? "Everything, including trading, automations, the Journal and research tools."
-                      : "Charts, Screener, alerts, watchlists, layouts, Pine scripts and the Shariah screen. Trading, automations, the Journal and research tools belong to the administrator."}
-                  </span>
-                </dd>
+                {operator && (<>
+                  <dt className="text-ink-faint">Installation</dt>
+                  <dd className="text-[12px] text-ink-faint">
+                    {INSTALLATION_CONTROLS_COPY}
+                  </dd>
+                </>)}
                 <dt className="text-ink-faint">Member since</dt><dd>{since}</dd>
               </dl>
             </Card>
@@ -202,12 +206,13 @@ export default function ProfilePage() {
 
           {section === "security" && (
             <>
-              {!admin && <EmailVerificationCard user={user} emailConfigured={session.providers.email} />}
+              {/* The operator capability counts as verified on the server (auth.ts, identity work). */}
+              {!operator && <EmailVerificationCard user={user} emailConfigured={session.providers.email} />}
 
               <Card title="Password">
                 {user.passwordManagedByServer ? (
                   <p className="text-[13px] text-ink-muted">
-                    The administrator&apos;s password is set on the server (ADMIN_PASSWORD_HASH), not here.
+                    This account&apos;s password is set on the server (ADMIN_PASSWORD_HASH), not here.
                   </p>
                 ) : (
                   <form onSubmit={(e) => { e.preventDefault(); void savePassword(); }} className="max-w-sm">
@@ -302,8 +307,8 @@ export default function ProfilePage() {
 
           {section === "account" && (
             <Card title="Delete account" danger>
-              {admin ? (
-                <p className="text-[13px] text-ink-muted">The administrator account cannot be deleted.</p>
+              {owner ? (
+                <p className="text-[13px] text-ink-muted">{OWNER_UNDELETABLE_COPY}</p>
               ) : (
                 <>
                   <p className="text-[13px] text-ink-muted">

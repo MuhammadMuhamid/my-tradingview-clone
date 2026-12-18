@@ -13,13 +13,18 @@
  *
  * ── Reach ──────────────────────────────────────────────────────────────────
  *
- * Default-deny for ordinary users. The admin reaches everything; a `user`
- * reaches only the routes listed in `USER_ROUTES` — the chart, its data, their
- * own alerts, watchlists, layouts, scripts and devices, the screener and the
- * Shariah screen (read-only), and their own settings searches and backtests. Trading, the bot's deployments and webhooks,
- * operations, research and the scanner's configuration act on the platform
- * owner's exchange account and real money, and a route added later is
- * admin-only until someone decides otherwise.
+ * One personal account type (OWNER17:LANE-D). Every account reaches the
+ * routes in `USER_ROUTES` — the chart and its data, and its OWN alerts,
+ * watchlists, layouts, scripts, computers, Research, Stress, Shariah work,
+ * Trading/Execution Bot data and research files — and each route scopes what
+ * it reads or writes to the session's account. Default-deny for the rest:
+ * what is left is installation-wide (inventory §3 — the global halt and risk
+ * limits, shared market-data and screener settings, the shared Shariah
+ * registry sync, retired Packages records). `role = 'admin'` is kept only as
+ * the OPERATOR CAPABILITY for those controls, never as a product tier: an
+ * operator account reaches them, and its own data exactly as any account does
+ * (tests/tenUserIsolationDb.test.ts (f)/(g)). A route added later is
+ * installation-wide until someone adds it here with its ownership test.
  */
 import type { FastifyRequest } from "fastify";
 import { config } from "../config";
@@ -43,6 +48,10 @@ declare module "fastify" {
   }
 }
 
+/** What an account is told about an installation-wide control it cannot use. */
+export const INSTALLATION_CONTROL_ONLY =
+  "This is an installation-wide control. Only this installation's operator can use it.";
+
 /** The admin, for an unauthenticated (development) instance. */
 export const DEV_ADMIN: RequestUser = { id: ADMIN_USER_ID, role: "admin", sessionVersion: 1 };
 
@@ -58,9 +67,6 @@ export function userIdOf(req: FastifyRequest): string {
   if (!user) throw Object.assign(new Error("not authenticated"), { statusCode: 401 });
   return user.id;
 }
-
-export const isAdmin = (req: FastifyRequest): boolean =>
-  (req.user ?? (config.authEnabled ? null : DEV_ADMIN))?.role === "admin";
 
 // ── a short cache of account state ──────────────────────────────────────────
 
@@ -135,7 +141,9 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["POST", /^\/api\/shariah\/(legacy\/adopt|exchange\/(preview|adopt)|snapshots|review-results\/(preview|import))$/],
   ["PUT", /^\/api\/shariah\/(mode|review-policy)$/],
   ["POST", /^\/api\/shariah\/research-batches(\/[^/]+\/(results|approve|reject|close))?$/],
-  // Packages: browse, ask to join, and see only their own holdings.
+  // Packages are retired (§8.4): browsing and joining answer 410 `packages_retired` for EVERY
+  // account (routes/packages.ts), so they stay reachable here to get that answer rather than a 403;
+  // a member's own statement stays readable.
   ["GET", /^\/api\/packages$/],
   ["POST", /^\/api\/packages\/cohorts\/[0-9a-f-]{36}\/join$/],
   ["GET", /^\/api\/portfolio$/],
@@ -146,8 +154,8 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   // Research → Backtest: their own single backtests (RESFIN-01). Simulation
   // only, scoped to the account (`backtests.owner_user_id`, migration 072),
   // a search setting's cost bounds and a cap on runs waiting
-  // (`api/routes/backtests.ts`). Backtest-versus-live parity reads the bot's
-  // deployments and stays the administrator's.
+  // (`api/routes/backtests.ts`). Backtest-versus-live parity reads a deployment by
+  // id without an owner check, so it stays out until it has one.
   ["GET", /^\/api\/backtests$/],
   ["POST", /^\/api\/backtests$/],
   ["GET", /^\/api\/backtests\/[^/]+(\/trades)?$/],

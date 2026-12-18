@@ -185,6 +185,13 @@ export async function searchActivity(
     } else {
       sentence = `Waiting: ${plural(usable.length, "computer")} of yours ${usable.length === 1 ? "is" : "are"} online `
         + `but none has taken this search yet (each takes one setting per lane; runs ahead of it go first). ${tally}.`;
+      // CMP-09 review LOW-1: an online computer refused for its engine is named, not silently left out of the count.
+      const refusedOnline = online.filter((c) => c.engineMatch === false);
+      if (refusedOnline.length > 0) {
+        const names = refusedOnline.map((c) => `"${c.name}"`).join(", ");
+        sentence += ` ${names} ${refusedOnline.length === 1 ? "was" : "were"} refused for running a different engine `
+          + "version than this site; update Trading Scene on it.";
+      }
     }
     if (requeued) sentence = `${requeued} ${sentence}`;
   } else {

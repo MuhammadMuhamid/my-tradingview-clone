@@ -182,7 +182,7 @@ export function useSession(): SessionState | null {
  * could not be locked out of their own menu; the result was that an ordinary
  * account whose read failed was shown the owner's Trade ticket, Turn on, Sync
  * universe and the whole admin navigation. The owner's way back is a Retry
- * (`AdminOnlyPage`), not an assumption. An instance WITHOUT authentication is
+ * (`AccountPage`), not an assumption. An instance WITHOUT authentication is
  * still "admin": there is no other account it could be. `lib/api.ts`
  * `refusedForThisAccount` refuses locally only for a KNOWN ordinary account,
  * so an unreadable session's requests still reach the server, which answers.
@@ -202,13 +202,35 @@ export function useSessionRole(): SessionRole {
 }
 
 /**
- * True once the account is known to be one the administrator's controls are
- * for (see `useSessionRole`). False for an ordinary account, while the session
- * is still being read, and when it could not be read — so no admin control is
- * drawn for an account that is not known to be the administrator's.
+ * OWNER17:LANE-D: true once the account is known to hold the OPERATOR
+ * capability (`role = 'admin'`): the installation-wide controls that are no
+ * account's own — the screener's shared symbol list and settings, the shared
+ * Shariah registry sync, the global health readout (inventory §3). Not a
+ * product tier: every account has the same pages and its own data. False for
+ * any other account, while the session is still being read, and when it could
+ * not be read — so no installation-wide control is drawn for an account not
+ * known to hold it.
  */
-export function useIsAdmin(): boolean {
+export function useIsOperator(): boolean {
   return useSessionRole() === "admin";
+}
+
+/**
+ * OWNER17:LANE-D: whether this session is the installation owner account (the
+ * built-in account everything from before accounts belongs to,
+ * `ORIGINAL_ADMIN_ID`; an instance without accounts is that account). Owner
+ * decisions keyed to it, not to a role: the Research repo's recipe
+ * leaderboards and best settings, claiming ownerless automations, and the one
+ * account that cannot be deleted. Mirrors `users.isInstallationOwner`.
+ */
+export function isInstallationOwner(s: SessionState | null): boolean {
+  if (s === null || s.readFailed) return false;
+  if (!s.authEnabled) return true;
+  return s.user?.id === ORIGINAL_ADMIN_ID;
+}
+
+export function useIsInstallationOwner(): boolean {
+  return isInstallationOwner(useSession());
 }
 
 /**

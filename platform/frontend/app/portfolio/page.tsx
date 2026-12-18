@@ -38,7 +38,7 @@ function change(h: Holding): { text: string; className: string } | null {
 
 const RETIRED_NOTICE =
   "Packages are retired for now: none can be joined, and nothing new is recorded. The amounts already "
-  + "recorded for you are kept, below. No trades were ever placed for members. Ask the administrator about a payout.";
+  + "recorded for you are kept, below. No trades were ever placed for members. Ask this installation's operator about a payout.";
 
 const NO_TRADING_RECORDED = "No trading was recorded for this period.";
 
@@ -117,7 +117,7 @@ export default function PortfolioPage() {
   return (
     <PageShell width="narrow">
       <PageHeader title="My packages"
-        description="The amounts the administrator recorded for you in a package. Dates are in Pakistan time." />
+        description="The amounts this installation's operator recorded for you in a package. Dates are in Pakistan time." />
       <Notice>{RETIRED_NOTICE}</Notice>
       {!session && <Loading>Checking your account…</Loading>}
       {session && !user && <Notice>Sign in to see your packages. <Link href="/login?next=/portfolio" className="underline">Sign in</Link></Notice>}

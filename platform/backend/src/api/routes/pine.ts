@@ -29,7 +29,7 @@ import { ensureResolvedCoverage, readResolvedCandles, sourceInterval } from "../
 import { admitHistoryRequest, MAX_HISTORY_BARS } from "../historyAdmission";
 import { completedAtOrBefore } from "../../pine/horizon";
 import { paramsProblem, runSettingsProblem } from "../backtestRequest";
-import { isAdmin, userIdOf } from "../../security/requestUser";
+import { userIdOf } from "../../security/requestUser";
 import { authorizeMutation } from "../../security/aiTokens";
 import type { CanonicalInstrument } from "../../market/model";
 import { EQUITY_ADJUSTMENT_MODES, type EquityAdjustmentMode } from "../../market/provider";

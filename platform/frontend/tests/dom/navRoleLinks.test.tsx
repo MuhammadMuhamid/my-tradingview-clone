@@ -1,15 +1,16 @@
 /**
- * Links an account cannot follow are not drawn as links.
+ * Every link is one every account can follow.
  *
- * Two places drew the administrator's destinations for everyone:
- *  - the header's section tabs — a Standard account that typed /journal saw
- *    "Trading · Automations · Journal" above the refusal, two live-looking
- *    tabs that each led to another refusal;
- *  - the Manual — eighteen links into /trading, /journal, /research, /stress,
- *    /optimizers and /operations, beside a menu that correctly hid them.
- * Both now filter by the same role rule and the same `ADMIN_ONLY_HREFS` the
- * menu uses. The Manual keeps every sentence; the destination is marked
- * "(administrator)" instead of linked.
+ * History: two places once drew the administrator's destinations for a
+ * Standard account (the header's section tabs and eighteen Manual links), and
+ * both were filtered by role through `ADMIN_ONLY_HREFS` / `linksFor`, the
+ * Manual marking a destination "(administrator)" instead of linking it.
+ *
+ * OWNER17:LANE-D supersedes that filter: one personal account type, every
+ * page is the account's own (ACCT-A Research/Stress, ACCT-C Trading/Journal/
+ * Bot/Operations), and the filter and the mark are gone. What is asserted now:
+ * an ordinary account, the operator and a session that could not be read get
+ * the SAME tabs and the SAME Manual links — no destination depends on a role.
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -18,8 +19,6 @@ import { closeBrowser, render, resetBrowser, server, settle } from "./harness/en
 import { AppRoute } from "./harness/routing";
 import GettingStarted from "@/app/getting-started/page";
 import { Nav } from "@/components/Nav";
-import { ADMINISTRATOR_MARK } from "@/components/ManualLink";
-import { ADMIN_ONLY_HREFS } from "@/lib/navigation";
 import { resetSessionForTests } from "@/lib/session";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
@@ -40,15 +39,17 @@ function account(role: "admin" | "user"): void {
 const strip = (): HTMLElement => screen.getByRole("navigation", { name: "This page" });
 const tabHrefs = (): string[] =>
   [...strip().querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
+/** The retired Manual mark for a destination an ordinary account could not open. */
+const RETIRED_MARK = "(administrator)";
 
 // ── Section tabs ────────────────────────────────────────────────────────────
 
-// OWNER17 ACCT-C: Trading · Journal · Bot are every account's own; Packages stays the administrator's.
-test("a Standard account on /journal sees its own Trading tabs and none into the administrator's pages", async () => {
+// OWNER17 ACCT-C: Trading · Journal · Bot are every account's own. LANE-D: the same tabs as the operator's (below).
+test("an ordinary account on /journal sees the Trading tabs, the same as every account", async () => {
   account("user");
   render(<AppRoute path="/journal"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot"], "admin-only section tabs were drawn for a Standard account");
+  assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot"], "the section tabs depend on the account");
 });
 
 test("a Standard account on /research sees no section tabs either", async () => {
@@ -70,19 +71,17 @@ test("ACCT-A: a Standard account is offered all of Research — Optimize, Stress
   for (const href of ["/research", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
     assert.ok(row(href), `${href} is missing from a Standard account's menu`);
   }
-  for (const href of ["/research", "/stress", "/optimizers", "/research?tab=optimize", "/research?tab=results"]) {
-    assert.equal(ADMIN_ONLY_HREFS.has(href), false, href);
-  }
   // OWNER17:ACCT-C (account cleanup Lane C): Trading is every account's own now.
   assert.ok(row("/trading"), "Trading is missing from a Standard account's menu");
 });
 
-test("a session that could not be read draws no admin-only tabs", async () => {
+// LANE-D superseded "a session that could not be read draws no admin-only tabs": no tab is role-filtered,
+// so it draws the same tabs; the account's own pages say themselves that the account could not be checked.
+test("a session that could not be read draws the same tabs; the page itself says it could not check", async () => {
   server.routes.set("GET /api/auth/me", () => new Response("down", { status: 500 }));
   render(<AppRoute path="/journal"><Nav /></AppRoute>);
   await settle(6);
-  // OWNER17 ACCT-C: the account's own pages say themselves that the account could not be checked.
-  assert.deepEqual(tabHrefs().filter((h) => ADMIN_ONLY_HREFS.has(h)), []);
+  assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot"]);
 });
 
 test("the administrator keeps the tabs, with the page's own tab current", async () => {
@@ -136,25 +135,27 @@ test("the menu indents a section tab under its destination", async () => {
 // ── The Manual ──────────────────────────────────────────────────────────────
 
 const links = (): string[] => [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "");
-const adminOnly = (hrefs: string[]): string[] => hrefs.filter((h) => ADMIN_ONLY_HREFS.has(h));
 
-test("the Manual, for a Standard account, links nothing it would be refused and marks it instead", async () => {
+/** The Manual's links as one account sees them. */
+async function manualLinksFor(arrange: () => void): Promise<string[]> {
+  resetBrowser(); resetSessionForTests();
+  arrange();
+  const view = render(<AppRoute path="/getting-started"><GettingStarted /></AppRoute>);
+  await settle(6);
+  const hrefs = links();
+  view.unmount();
+  return hrefs;
+}
+
+test("the Manual, for an ordinary account, links every destination and marks none", async () => {
   account("user");
   render(<AppRoute path="/getting-started"><GettingStarted /></AppRoute>);
   await settle(6);
 
-  assert.deepEqual(adminOnly(links()), [], "the Manual links a Standard account into a refusal");
-  const marked = document.querySelectorAll("[data-admin-only-link]");
-  // OWNER17 ACCT-A + ACCT-C: Research/Stress and Trading/Journal/Bot/Operations are every account's own,
-  // so no destination in the Manual is the administrator's any more: nothing is marked, every one is a link.
-  assert.equal(marked.length, 0, `${marked.length} destinations are still marked as the administrator's`);
-  assert.equal(document.body.textContent?.includes(ADMINISTRATOR_MARK), false);
-  for (const el of marked) {
-    assert.ok((el.textContent ?? "").includes(ADMINISTRATOR_MARK), "a marked destination does not say why");
-    assert.match(el.querySelector("span")?.className ?? "", /text-ink-faint/);
-  }
-  // OWNER17 ACCT-C: "Paper first" (Automations) is the account's own, so it is a link now.
-  assert.equal(document.body.textContent?.includes(`Paper first ${ADMINISTRATOR_MARK}`), false);
+  // OWNER17 ACCT-A + ACCT-C + LANE-D: nothing in the Manual is another tier's, so nothing is marked.
+  assert.equal(document.querySelectorAll("[data-admin-only-link]").length, 0);
+  assert.equal(document.body.textContent?.includes(RETIRED_MARK), false);
+  assert.equal(document.body.textContent?.includes("A Standard account"), false, "the Manual still describes a Standard tier");
   // Everything this account can use is still a link (OWNER17:ACCT-A: Research and Stress too;
   // OWNER17:ACCT-C: Trading, Journal and Operations too).
   for (const href of ["/chart", "/alerts", "/screener", "/shariah", "/research", "/stress", "/trading", "/journal", "/operations"]) {
@@ -162,22 +163,16 @@ test("the Manual, for a Standard account, links nothing it would be refused and 
   }
 });
 
-test("the Manual, for the administrator, links every destination as before", async () => {
-  account("admin");
-  render(<AppRoute path="/getting-started"><GettingStarted /></AppRoute>);
-  await settle(6);
-
-  const hrefs = links();
+// LANE-D superseded "the administrator's Manual links more" and "an unreadable session's Manual marks rather
+// than links": the Manual is one text with one set of links for an ordinary account, the operator and an
+// account that could not be checked alike.
+test("the Manual's links are identical for an ordinary account, the operator and an unreadable session", async () => {
+  const user = await manualLinksFor(() => account("user"));
+  const operator = await manualLinksFor(() => account("admin"));
+  const unreadable = await manualLinksFor(() => server.routes.set("GET /api/auth/me", () => new Response("down", { status: 500 })));
   for (const href of ["/trading", "/journal", "/research", "/stress", "/optimizers", "/operations"]) {
-    assert.ok(hrefs.includes(href), `the administrator's Manual lost its link to ${href}`);
+    assert.ok(user.includes(href), `the Manual lost its link to ${href}`);
   }
-  assert.equal(document.querySelectorAll("[data-admin-only-link]").length, 0);
-  assert.equal(document.body.textContent?.includes(ADMINISTRATOR_MARK), false);
-});
-
-test("the Manual, while the account is unreadable, marks rather than links", async () => {
-  server.routes.set("GET /api/auth/me", () => new Response("down", { status: 500 }));
-  render(<AppRoute path="/getting-started"><GettingStarted /></AppRoute>);
-  await settle(6);
-  assert.deepEqual(adminOnly(links()), []);
+  assert.deepEqual(operator, user, "the operator's Manual differs from an ordinary account's");
+  assert.deepEqual(unreadable, user, "an unreadable session's Manual differs");
 });

@@ -64,9 +64,9 @@ import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { useOpsHealth, useStreamSummary } from "@/lib/navStatus";
-import { linksFor, productMenuLinks, PRODUCT_NAME, SYSTEM_LINKS } from "@/lib/navigation";
-import { refreshSession, signOut as signOutSession, useIsAdmin, useSession } from "@/lib/session";
-import { SESSION_UNREADABLE_NOTICE } from "@/components/AdminOnlyPage";
+import { productMenuLinks, PRODUCT_NAME, SYSTEM_LINKS } from "@/lib/navigation";
+import { refreshSession, signOut as signOutSession, useIsOperator, useSession } from "@/lib/session";
+import { SESSION_UNREADABLE_NOTICE } from "@/components/AccountPage";
 import { Avatar } from "@/components/AuthShell";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { THEME_KEY, type ThemeName } from "@/components/ThemeToggle";
@@ -226,7 +226,7 @@ export function ProductMenu(
   // out, instead of opening as a neutral menu that explains nothing.
   const unreadable = session?.readFailed === true;
   const unreadableNoticeId = useId();
-  const admin = useIsAdmin();
+  const operator = useIsOperator();
   const [open, setOpen] = useExclusivePopover("product-menu");
   const boxRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -306,12 +306,12 @@ export function ProductMenu(
    * (REV-UX-01), and Operations — two rows down this menu — is the page that
    * exists to say what is wrong and what to do about it.
    */
-  // The operations readout is the administrator's: for any other account the
-  // poll is refused, and "could not be read … administrator only" is not a
-  // status, so the row's title carries the stream alone.
+  // The installation-wide health readout (/api/ops/status) is an operator
+  // control (inventory §3): for any other account the poll is refused, and a
+  // refusal is not a status, so the row's title carries the stream alone.
   const statusDetail = [
     stream ? `${stream.label} — ${stream.detail}` : null,
-    admin ? (health.detail ? `${health.summary} ${health.detail}` : health.summary) : null,
+    operator ? (health.detail ? `${health.summary} ${health.detail}` : health.summary) : null,
   ].filter(Boolean).join(" · ");
 
   const initial = (username?.trim()?.[0] ?? PRODUCT_NAME[0]!).toUpperCase();
@@ -477,7 +477,7 @@ export function ProductMenu(
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium text-ink">{account.displayName}</span>
                   <span className="block truncate text-[12px] text-ink-faint">
-                    {account.email ?? "Administrator"} · Profile settings
+                    {account.email ? `${account.email} · ` : ""}Profile settings
                   </span>
                 </span>
               </Link>
@@ -488,8 +488,8 @@ export function ProductMenu(
           {unreadable && (
             <>
               {/*
-                Where the account row would be. The sentence is the admin-only
-                pages' sentence for the same state (`AdminOnlyPage`), so the
+                Where the account row would be. The sentence is the account
+                pages' sentence for the same state (`AccountPage`), so the
                 menu and those pages describe a failed read the same way. Not a
                 `menuitem`: it is read, not chosen, and the Retry row carries it
                 as its description. Retry re-reads in place and
@@ -516,7 +516,7 @@ export function ProductMenu(
             </>
           )}
 
-          {linksFor(productMenuLinks().map((x) => ({ ...x, href: x.link.href })), admin).map(({ link, nested }) => (
+          {productMenuLinks().map(({ link, nested }) => (
             <MenuLink key={link.href} href={link.href} path={path} nested={nested} onDone={() => setOpen(false)}>
               {link.label}
             </MenuLink>
@@ -524,7 +524,7 @@ export function ProductMenu(
 
           <Spacer />
 
-          {linksFor(SYSTEM_LINKS, admin).map((l) => (
+          {SYSTEM_LINKS.map((l) => (
             <MenuLink
               key={l.href}
               href={l.href}

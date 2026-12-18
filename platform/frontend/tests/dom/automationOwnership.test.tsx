@@ -22,11 +22,21 @@ const deployment = (id: string, ownerUserId: string | null): Deployment => ({
   createdAt: "2026-12-14T00:00:00.000Z",
 } as Deployment);
 
+/*
+ * OWNER17:LANE-D: the installation owner is the ONE owner account (ADMIN_USER_ID), as the backend's
+ * `deployments.ts` `isLegacyOwner` decides (ACCT-C review M5). This fixture used to make an
+ * OWNER_EMAIL administrator (`owner: true`, another id) the owner — superseded. The other case is
+ * now that very account: `owner: true` but not the owner account, and offered no claim.
+ */
+const OWNER_ACCOUNT = "00000000-0000-4000-8000-000000000001";
+const OTHER_OPERATOR = "22222222-2222-4222-8222-222222222222";
+let myId = OWNER_ACCOUNT;
 function me(owner: boolean): void {
+  myId = owner ? OWNER_ACCOUNT : OTHER_OPERATOR;
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: true, authEnabled: true,
-    user: { id: "22222222-2222-4222-8222-222222222222", email: "trader@example.test", displayName: "Trader",
-      avatarUrl: null, role: "admin", owner, onboarded: true, hasPassword: true, passwordManagedByServer: false,
+    user: { id: myId, email: "trader@example.test", displayName: "Trader",
+      avatarUrl: null, role: "admin", owner: true, onboarded: true, hasPassword: true, passwordManagedByServer: false,
       googleLinked: false, githubLinked: false, emailVerified: true, twoFactorEnabled: true,
       moneyFeaturesUnlocked: true, createdAt: "2026-10-16T00:00:00.000Z" },
     providers: { google: false, github: false, signups: true, email: false },
@@ -36,7 +46,7 @@ function me(owner: boolean): void {
 let claimed: string[] = [];
 beforeEach(() => {
   resetBrowser(); resetSessionForTests(); claimed = [];
-  let rows = [deployment(OWNED, "22222222-2222-4222-8222-222222222222"), deployment(LEGACY, null)];
+  let rows = [deployment(OWNED, myId), deployment(LEGACY, null)];
   server.routes.set("GET /api/deployments", () => rows);
   server.routes.set("/api/alerts", () => []);
   server.routes.set("/api/ops/runner", () => ({ state: "live", evaluating: true, reason: "lease" }));
@@ -90,7 +100,7 @@ test("Claim all asks first; Cancel claims nothing, confirming claims them all", 
   assert.deepEqual(claimed, ["all"]);
 });
 
-test("another administrator is told who can claim, and is offered no claim control", async () => {
+test("another operator account (even the OWNER_EMAIL one) is told who can claim, and is offered no claim control", async () => {
   await mount(false);
   assert.match(document.querySelector("[data-ownerless-automations]")?.textContent ?? "", /Only the installation owner can claim them\./);
   assertAbsent(screen.queryByRole("button", { name: "Claim as mine" }), "the per-row claim");

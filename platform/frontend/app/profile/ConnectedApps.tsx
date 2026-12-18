@@ -242,7 +242,7 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                   );
                 })}
                 <p className="mt-2 text-[12px] text-ink-faint">
-                  None of these can place orders, run the Bot, start a live strategy or change administrator settings.
+                  None of these can place orders, run the Bot, start a live strategy or change installation-wide settings.
                   A connection keeps the abilities it was created with. To allow more later, create a new connection and
                   revoke the old one.
                 </p>

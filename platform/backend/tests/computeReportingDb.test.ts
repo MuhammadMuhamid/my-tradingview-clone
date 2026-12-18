@@ -260,6 +260,26 @@ test("reporting on the account's own computers", async (t) => {
     await call(ada.cookie, "POST", `/api/optimizer/runs/${id}/cancel`, {});
   });
 
+  await t.test("CMP-09 LOW-1: one refused and one good computer online — the sentence names the refused one", async () => {
+    await clearQueue();
+    await ageReports(120);
+    const laptop = await enroll(ada, "Ada's laptop");
+    const id = await startSearch(ada);
+    const engine = { code: "x", corrections: "y", merge: "z" };
+    assert.equal((await bearer(adaMac.token, "POST", "/api/compute/claim", { engine, report: reportBody() })).statusCode, 409);
+    // The laptop reports in without taking a setting, on the site's engine.
+    assert.equal((await bearer(laptop.token, "POST", "/api/compute/claim", { engine, report: reportBody() })).statusCode, 409);
+    await query("UPDATE compute_device_reports SET engine_match = true WHERE device_id = $1", [laptop.id]);
+    const a = await activity(ada, id);
+    assert.equal(a.stage, "waiting_computer");
+    assert.match(a.sentence, /1 computer of yours is online but none has taken this search yet/);
+    assert.match(a.sentence, /"Ada's Mac" was refused for running a different engine version than this site/);
+    assert.doesNotMatch(a.sentence, /"Ada's laptop" was refused/);
+    await call(ada.cookie, "POST", `/api/optimizer/runs/${id}/cancel`, {});
+    assert.equal((await call(ada.cookie, "DELETE", `/api/compute/devices/${laptop.id}`)).statusCode, 200);
+    await ageReports(120);
+  });
+
   await t.test("running on your computer: assigned, its sample, stale when silent, completed with a measured rate", async () => {
     await clearQueue();
     await ageReports(120);

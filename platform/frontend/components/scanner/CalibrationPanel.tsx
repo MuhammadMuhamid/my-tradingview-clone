@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { api } from "@/lib/scanner/api";
-import { useIsAdmin } from "@/lib/session";
+import { useIsOperator } from "@/lib/session";
 import { fmtTime } from "@/lib/scanner/format";
 import type { Calibration, EmpiricalLookup } from "@/lib/scanner/types";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
@@ -29,7 +29,7 @@ export function CalibrationPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureCopy | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const admin = useIsAdmin();
+  const operator = useIsOperator();
 
   const run = async (fn: () => Promise<Calibration>) => {
     setBusy(true);
@@ -66,9 +66,9 @@ export function CalibrationPanel({
       )}
 
       <div className="mb-2 flex gap-2">
-        {/* Running one writes the shared store, which the server keeps to
-            the administrator; anyone can read what is stored. */}
-        {admin && <button
+        {/* Running one writes the installation-wide store (inventory §3), which
+            the server keeps to the operator capability; anyone can read what is stored. */}
+        {operator && <button
           disabled={busy}
           onClick={() => run(() => api.calibrate(symbol))}
           className="rounded border border-border px-2 py-0.5 text-xs hover:bg-state-hover disabled:opacity-50"

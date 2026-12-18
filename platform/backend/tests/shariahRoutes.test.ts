@@ -99,7 +99,7 @@ test("the gate admits an ordinary account to its own Shariah writes and refuses 
   const cookie = `${SESSION_COOKIE}=${signUserSession(ORDINARY_USER, 1, config.sessionSecret)}`;
   const sync = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: { cookie }, payload: {} });
   assert.equal(sync.statusCode, 403, "the shared registry sync is installation-wide");
-  assert.match(sync.json().error, /administrator/);
+  assert.match(sync.json().error, /installation-wide control/); // OWNER17:LANE-D: no "administrator" tier wording
   // Validation refusals that run before any database read: the gate let each one through.
   const own: Array<{ method: "POST" | "PUT"; url: string; payload: object }> = [
     { method: "POST", url: "/api/shariah/assets/BTC/evidence", payload: {} },

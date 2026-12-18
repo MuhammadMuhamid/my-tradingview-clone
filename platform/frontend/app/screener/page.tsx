@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, Notice } from "@/components/ui";
-import { useIsAdmin } from "@/lib/session";
+import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
 import { COLUMNS } from "@/lib/scanner/columns";
@@ -29,8 +29,14 @@ function message(error: unknown): string {
 
 export default function ScannerPage() {
   const ask = useAsk();
-  // Operations is the administrator's page; nobody else is pointed at it.
-  const admin = useIsAdmin();
+  /*
+   * OWNER17:LANE-D: the screener's symbol list, checklist timeframes, presets,
+   * refresh and calibration are ONE installation-wide configuration (the
+   * external screening service, inventory §3), so they are the operator
+   * capability's controls; every account reads the shared list and keeps its
+   * own filters and columns.
+   */
+  const operator = useIsOperator();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -249,8 +255,7 @@ export default function ScannerPage() {
           On a panel, as every other page's feedback is — this was a bare
           paragraph on the grey ground — and in the shared error notice, with
           the reported cause on hover. The copy names only what this reader can
-          use: a Standard account has no trading or Journal to be reassured
-          about.
+          use.
         */}
         <div className="flex-1 p-3 sm:p-6">
           <Card className="mx-auto max-w-xl">
@@ -269,7 +274,7 @@ export default function ScannerPage() {
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button onClick={() => void load()}>Retry</Button>
-                {unconfigured && admin && (
+                {unconfigured && operator && (
                   <a href="/operations"><Button>Operations</Button></a>
                 )}
               </div>
@@ -342,7 +347,7 @@ export default function ScannerPage() {
             </span>
           )}
 
-          {admin && (
+          {operator && (
             <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}
               className="scanner-control" data-tooltip="Refresh"
               data-help="Ask the screening service for bars that closed since the last refresh. The table also reloads by itself every 15 seconds.">
@@ -350,14 +355,14 @@ export default function ScannerPage() {
             </button>
           )}
 
-          {snapshot?.strategy.enabled && !admin && (
+          {snapshot?.strategy.enabled && !operator && (
             <span className="text-ink-muted"
-              data-help="The checklist scores each symbol on these three timeframes. They are shared settings that the administrator chooses.">
+              data-help="The checklist scores each symbol on these three timeframes. They are shared settings, chosen by this installation's operator.">
               Checklist timeframes {(["1h", "15m", "5m"] as const)
                 .map((slot) => snapshot.strategy.timeframes[slot] ?? slot).join(" · ")}
             </span>
           )}
-          {snapshot?.strategy.enabled && admin && (
+          {snapshot?.strategy.enabled && operator && (
             <span className="flex items-center gap-1"
               data-help="The checklist scores each symbol on three timeframes: a higher one for trend, a middle one and a lower one for timing. Changing one rescores every row for everyone using the Screener.">
               <span className="text-ink-muted">Checklist timeframes</span>
@@ -374,7 +379,7 @@ export default function ScannerPage() {
             </span>
           )}
 
-          {admin && <details className="relative">
+          {operator && <details className="relative">
             <summary className="scanner-control cursor-pointer list-none" data-tooltip="Indicator timeframes"
               data-help="The timeframe each single-timeframe column (EMA, RSI, MACD and the rest) is calculated on. Shared: a change applies for everyone.">
               Indicator timeframes
@@ -402,7 +407,7 @@ export default function ScannerPage() {
             Filters{countActive(filters) ? ` (${countActive(filters)})` : ""}
           </button>
 
-          {admin && <>
+          {operator && <>
           <span className="flex items-center gap-1">
             <label className="sr-only" htmlFor="scanner-symbol">Add Spot symbol</label>
             <input id="scanner-symbol" value={newSymbol} onChange={(event) => setNewSymbol(event.target.value)}
@@ -444,9 +449,9 @@ export default function ScannerPage() {
             }}>Delete</button>
           </span>
           </>}
-          {!admin && (
+          {!operator && (
             <span className="text-ink-faint"
-              data-help="The symbol list, timeframes and presets are shared and managed by the administrator. Filters and columns are yours to change.">
+              data-help="The symbol list, timeframes and presets are shared by the whole installation and set by its operator. Filters and columns are yours to change.">
               Shared list · view only
             </span>
           )}
@@ -534,7 +539,7 @@ export default function ScannerPage() {
           <ScreenerTable snapshot={shariahSnapshot} filters={filters} hiddenGroups={hiddenGroups}
             showExtras={showExtras} onToggleGroup={toggleGroup}
             onTimeframeChange={changeIndicatorTimeframe} busy={busy !== null}
-            onRemoveSymbol={admin ? removeSymbol : undefined} causeShownAbove={state.exchangeWide} />
+            onRemoveSymbol={operator ? removeSymbol : undefined} causeShownAbove={state.exchangeWide} />
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-sm text-ink-muted">
             <div className="text-center">

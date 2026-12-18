@@ -1,9 +1,15 @@
 /**
- * The administrator's pages, opened by URL from an ordinary account.
+ * Account pages, opened by URL, in every session state.
  *
- * OWNER17 ACCT-C: /trading, /journal and /bot are every account's own now
- * (`AccountPage`), and /operations is a personal view; what is below still
- * holds for the remaining administrator pages and for every session state.
+ * OWNER17:LANE-D: the file keeps its name for history. The administrator-only
+ * page (`AdminOnlyPage`, its "This page is for the administrator" refusal and
+ * `ADMIN_ONLY_PAGE_NOTICE`) is gone: one personal account type, every page
+ * is the account's own (`components/AccountPage`). Superseded expectations are
+ * marked below; the session-state guarantees (unknown / unreadable / signed
+ * out mount nothing and fetch nothing) are unchanged.
+ *
+ * History (OWNER17 ACCT-C): /trading, /journal and /bot became every account's
+ * own, and /operations a personal view.
  *
  * The navigation hides /research, /stress and /optimizers from an ordinary
  * account, but typing the address still drew the
@@ -25,14 +31,13 @@ import { closeBrowser, render, resetBrowser, server, settle } from "./harness/en
 import { AppRoute } from "./harness/routing";
 import JournalPage from "@/app/journal/page";
 import DeploymentsPage from "@/app/trading/page";
-import {
-  ADMIN_ONLY_PAGE_NOTICE, SESSION_SIGNED_OUT_NOTICE, SESSION_UNREADABLE_NOTICE,
-} from "@/components/AdminOnlyPage";
+import { SESSION_SIGNED_OUT_NOTICE, SESSION_UNREADABLE_NOTICE } from "@/components/AccountPage";
 import { resetSessionForTests } from "@/lib/session";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
 
+/** The retired refusal (LANE-D): asserted ABSENT everywhere below — no account is told a page is another tier's. */
 const NOTICE = "This page is for the administrator. It acts on the platform owner's exchange account, "
   + "bots or research jobs. Your account can use the chart, Screener, alerts, watchlists, layouts, "
   + "Pine scripts and the Shariah screen.";
@@ -58,8 +63,16 @@ function tradingFixtures(): void {
 const pageCalls = () => server.calls.filter((c) => !c.path.startsWith("/api/auth/me"));
 const body = () => document.body.textContent ?? "";
 
-test("the exact notice copy", () => {
-  assert.equal(ADMIN_ONLY_PAGE_NOTICE, NOTICE);
+// LANE-D superseded "the exact notice copy" (the notice no longer exists). New regression: no account page
+// source carries the refusal or the role-tier wrapper any more.
+test("no account page is wrapped in an administrator-only refusal", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  for (const page of ["app/journal/page.tsx", "app/trading/page.tsx", "app/bot/page.tsx", "app/operations/page.tsx"]) {
+    const source = readFileSync(join(process.cwd(), page), "utf8");
+    assert.doesNotMatch(source, /AdminOnlyPage|ADMIN_ONLY_PAGE_NOTICE|This page is for the administrator/, page);
+    assert.match(source, /<AccountPage\b/, `${page} no longer waits for the account`);
+  }
 });
 
 // OWNER17 ACCT-C supersedes "an ordinary account opening /journal or /trading is told it is the
@@ -89,7 +102,7 @@ test("ACCT-C: an ordinary account opens its own /trading: its automations are re
   assert.ok(server.callsTo("/api/deployments").length >= 1, "the account's own automations were read");
 });
 
-test("the administrator gets /journal as before", async () => {
+test("the operator gets the same /journal as every account", async () => {
   account("admin");
   render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
   await settle(6);
@@ -101,7 +114,7 @@ test("the administrator gets /journal as before", async () => {
   assert.ok(server.callsTo("/api/journal").length >= 1, "the journal was not read");
 });
 
-test("the administrator gets /trading as before", async () => {
+test("the operator gets the same /trading as every account", async () => {
   account("admin");
   tradingFixtures();
   render(<AppRoute path="/trading"><DeploymentsPage /></AppRoute>);
@@ -122,7 +135,7 @@ test("a session that could not be read (500) does not mount the page: it says so
   assert.equal(screen.getByRole("alert").textContent, SESSION_UNREADABLE_NOTICE);
   assert.equal(SESSION_UNREADABLE_NOTICE,
     "Your account could not be checked — the server did not answer. Nothing on this page is offered until it can be.");
-  assert.equal(document.querySelector("form"), null, "the administrator's form was drawn for an unknown account");
+  assert.equal(document.querySelector("form"), null, "the form was drawn for an unknown account");
   assert.equal(screen.queryByLabelText("From"), null);
   assert.equal(body().includes(NOTICE), false, "the refusal is a guess when the account is not known");
   assert.equal(body().includes("Could not load"), false);
@@ -144,7 +157,7 @@ test("a session read that never reached the server is the same honest state", as
   assert.ok(screen.getByRole("button", { name: "Retry" }));
 });
 
-test("Retry reads the session again, and the administrator then gets the page", async () => {
+test("Retry reads the session again, and the account then gets the page", async () => {
   server.routes.set("GET /api/auth/me", () => new Response("upstream down", { status: 500 }));
   render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
   await settle(6);
@@ -153,7 +166,7 @@ test("Retry reads the session again, and the administrator then gets the page", 
   account("admin");
   screen.getByRole("button", { name: "Retry" }).click();
   await settle(6);
-  assert.ok(document.querySelector("form"), "the administrator's form once the account is known");
+  assert.ok(document.querySelector("form"), "the account's form once the account is known");
   assert.equal(body().includes(SESSION_UNREADABLE_NOTICE), false);
   assert.ok(server.callsTo("/api/journal").length >= 1, "the journal was not read");
 });
@@ -172,7 +185,7 @@ test("a session the server answered as signed out offers sign-in, not the page",
   assert.match(signIn?.getAttribute("href") ?? "", /^\/login(\?next=%2F)/, "Sign in returns to the page it was offered on");
 });
 
-test("an instance without accounts is the administrator's: the page as before", async () => {
+test("an instance without accounts gets the page as before", async () => {
   server.routes.set("GET /api/auth/me", () => ({
     authenticated: false, authEnabled: false, user: null, providers: { google: false, signups: true },
   }));
@@ -199,7 +212,7 @@ function assertCheckingAccount(): void {
   assert.deepEqual(pageCalls(), [], "the page asked the server for something before the role was known");
 }
 
-test("an unknown session shows /journal as neutral, then the administrator gets the page", async () => {
+test("an unknown session shows /journal as neutral, then the operator gets the page", async () => {
   account("admin");
   const release = server.hold("/api/auth/me");
   render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
@@ -208,7 +221,7 @@ test("an unknown session shows /journal as neutral, then the administrator gets 
 
   release();
   await settle(6);
-  assert.ok(document.querySelector("form"), "the administrator's filter form is drawn once the role is known");
+  assert.ok(document.querySelector("form"), "the filter form is drawn once the account is known");
   assert.equal(body().includes("Checking your account…"), false);
   assert.equal(body().includes(NOTICE), false);
   assert.ok(server.callsTo("/api/journal").length >= 1, "the journal was not read");

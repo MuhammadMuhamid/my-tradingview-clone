@@ -245,19 +245,20 @@ export interface ChartToolbarProps {
   onApplyBest: () => void;
   loadingBest: boolean;
   /**
-   * False for a KNOWN ordinary account, which the server refuses the ticket,
-   * automation, the tester's strategy and the optimizer: Manual order, Automate,
-   * Strategy and Apply best saved settings are then not drawn, and the ⋯ row that
-   * opens the secondary strip names only what is left in it ("Price history"). The page
-   * also passes false while the session is still being read. Omitted means
-   * shown.
-   */
-  admin?: boolean;
-  /**
-   * OWNER17 ACCT-C: a signed-in account — the Trade ticket, trading overlays and
-   * Automate are its own. Omitted = `admin`.
+   * OWNER17 ACCT-C / LANE-D: a KNOWN signed-in account — the Trade ticket,
+   * trading overlays, Automate and the tester's Strategy are its own. False
+   * while the session is still being read or could not be read: those controls
+   * are then not drawn, and the ⋯ row that opens the secondary strip names
+   * only what is left in it ("Price history"). Omitted means shown.
    */
   canTrade?: boolean;
+  /**
+   * OWNER17:LANE-D: whether this is the installation owner account, whose
+   * Research-repo results "Apply best saved settings" reads (owner decision:
+   * the recipe leaderboards and best settings stay the owner account's; the
+   * server answers every other account "not found"). Omitted means shown.
+   */
+  ownerResearch?: boolean;
 
   layouts: Layout[];
   /** TVP8 F-07: layout ids most-recently-opened first. */
@@ -931,7 +932,7 @@ function SavedLayoutIdentity(props: ChartToolbarProps & { className: string }) {
  * automations page) and the Bot's trades. The id stays `trade`.
  */
 function TradeButton(props: ChartToolbarProps & { className: string }) {
-  if ((props.canTrade ?? props.admin !== false) === false) return null;
+  if ((props.canTrade !== false) === false) return null;
   return (
     <button
       {...ctl("trade")}
@@ -1200,9 +1201,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
                   className="flex h-[38px] w-full items-center gap-2 rounded-md px-2.5 text-left text-sm text-ink hover:bg-state-hover"
                 >
                   <span className="min-w-0 flex-1 truncate">
-                    {/* An ordinary account's strip holds the history depth alone:
-                        overlays and automation are the administrator's (below). */}
-                    {(props.canTrade ?? props.admin !== false)
+                    {/* Until the account is known the strip holds the history depth alone. */}
+                    {(props.canTrade !== false)
                       ? (moreOpen ? "Hide price history, my trades & automation" : "Price history, my trades & automation")
                       : (moreOpen ? "Hide price history" : "Price history")}
                   </span>
@@ -1242,7 +1242,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
           id="chart-toolbar-more"
           data-toolbar-row="secondary"
           role="group"
-          aria-label={(props.canTrade ?? props.admin !== false) ? "Price history, my trades and automation" : "Price history"}
+          aria-label={(props.canTrade !== false) ? "Price history, my trades and automation" : "Price history"}
           className="flex min-h-[38px] flex-wrap items-center gap-1 border-t border-border px-1"
         >
           <div {...ctl("history")} role="group" aria-label="Price history"
@@ -1269,7 +1269,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
           <Separator />
 
           {/* OWNER17 ACCT-C: trading overlays and Automate are every account's own. */}
-          {(props.canTrade ?? props.admin !== false) && (<>
+          {(props.canTrade !== false) && (<>
           <div {...ctl("overlays")} className="flex shrink-0 items-center">
             <TradingOverlayMenu open={props.overlayMenuOpen} onOpen={props.onOverlayMenuOpen}
               value={props.overlayPrefs} onChange={props.onOverlayPrefs}
@@ -1289,8 +1289,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
             </button>
           </>)}
 
-          {/* Strategy and the optimizer's best settings: unchanged here (Research lane). */}
-          {props.admin !== false && (<>
+          {/* The tester's Strategy is every signed-in account's (ACCT-A); the best saved settings are the owner account's Research. */}
+          {props.canTrade !== false && (<>
             <button
               {...ctl("strategy")}
               onClick={props.onOpenStrategy}
@@ -1300,7 +1300,8 @@ export function ChartToolbar(props: ChartToolbarProps) {
               <Glyph size={18}><path d="M3.5 14h4.7l2.3-8.2 4.7 16.3 2.3-8.2h7" /></Glyph>
               Strategy
             </button>
-
+          </>)}
+          {props.canTrade !== false && props.ownerResearch !== false && (<>
             <button
               {...ctl("best")}
               onClick={props.onApplyBest} disabled={props.loadingBest || replayActive}
@@ -1322,7 +1323,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
           <button
             type="button"
             onClick={() => onMoreOpen(false)}
-            aria-label={(props.canTrade ?? props.admin !== false) ? "Hide price history, my trades and automation" : "Hide price history"}
+            aria-label={(props.canTrade !== false) ? "Hide price history, my trades and automation" : "Hide price history"}
             data-tooltip="Hide this row"
             data-help="Closes this row. It opens again from the last row of More controls."
             className={`${TOOL_ICON_BUTTON} ml-auto`}
