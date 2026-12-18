@@ -11,26 +11,33 @@
  *            Only their hashes are stored: copy them now, they cannot be shown again.
  *   list [--all] [--label NAME]
  *            Unused codes (every code with --all): id, label, status, dates.
- *   status <code | id>
- *   revoke <code | id> | revoke --label NAME
+ *   status [id]          (no id: the CODE is read from stdin)
+ *   revoke [id] | revoke --label NAME   (no id or label: the CODE from stdin)
  *            Withdraw unused codes. A used code's account is not affected.
+ *
+ * A code is never taken on the command line, where shell history and `ps`
+ * would keep it: type or pipe it in (`npm run invitations -- status < code.txt`).
  *
  * Codes work only with ALLOW_SIGNUPS=invite and Google sign-in configured.
  * Every generate and revoke appends an `admin_audit` row (ids, never codes).
  */
+import { createInterface } from "node:readline";
 import { closePool } from "../db/pool";
 import * as invitations from "../repositories/invitations";
 
 export type Command =
   | { kind: "generate"; count: number; expiresDays: number | null; label: string | null }
   | { kind: "list"; all: boolean; label: string | null }
-  | { kind: "status"; ref: string }
-  | { kind: "revoke"; ref: string | null; label: string | null };
+  /** `id` null: the code is read from stdin. */
+  | { kind: "status"; id: string | null }
+  | { kind: "revoke"; id: string | null; label: string | null };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const USAGE = `usage: npm run invitations -- generate [count] [--expires-days N] [--label NAME]
        npm run invitations -- list [--all] [--label NAME]
-       npm run invitations -- status <code|id>
-       npm run invitations -- revoke <code|id>   |   revoke --label NAME`;
+       npm run invitations -- status [id]        (no id: type or pipe the code in)
+       npm run invitations -- revoke [id]        (no id: type or pipe the code in)   |   revoke --label NAME`;
 
 /** The command line as a command, or null when it is not one. */
 export function parseArgs(argv: readonly string[]): Command | null {
@@ -62,12 +69,15 @@ export function parseArgs(argv: readonly string[]): Command | null {
     case "list":
       return positional.length || flags.has("expires-days") ? null : { kind: "list", all: flags.has("all"), label };
     case "status":
-      return positional.length === 1 && flags.size === 0 ? { kind: "status", ref: positional[0]! } : null;
+      if (flags.size > 0 || positional.length > 1) return null;
+      if (positional.length === 0) return { kind: "status", id: null };
+      return UUID.test(positional[0]!) ? { kind: "status", id: positional[0]! } : null;
     case "revoke":
       if (flags.has("all") || flags.has("expires-days")) return null;
-      if (label && positional.length === 0) return { kind: "revoke", ref: null, label };
-      if (!label && positional.length === 1) return { kind: "revoke", ref: positional[0]!, label: null };
-      return null;
+      if (label && positional.length === 0) return { kind: "revoke", id: null, label };
+      if (label || positional.length > 1) return null;
+      if (positional.length === 0) return { kind: "revoke", id: null, label: null };
+      return UUID.test(positional[0]!) ? { kind: "revoke", id: positional[0]!, label: null } : null;
     default:
       return null;
   }
@@ -80,10 +90,24 @@ const line = (i: invitations.Invitation): string => [
   ...(i.revokedAt ? [`revoked ${i.revokedAt}`] : []),
 ].join("  ");
 
+/** The first line of stdin: the code, typed (with a prompt) or piped. */
+async function codeFromStdin(): Promise<string> {
+  if (process.stdin.isTTY) process.stderr.write("Invitation code: ");
+  const lines = createInterface({ input: process.stdin, terminal: false });
+  try {
+    for await (const line of lines) return line.trim();
+    return "";
+  } finally {
+    lines.close();
+  }
+}
+
 /** Runs one command, writing to `out`/`err`; the exit code. */
 export async function run(
   command: Command, out: (s: string) => void = console.log, err: (s: string) => void = console.error,
+  readCode: () => Promise<string> = codeFromStdin,
 ): Promise<number> {
+  const ref = async (id: string | null) => id ?? await readCode();
   switch (command.kind) {
     case "generate": {
       const expiresAt = command.expiresDays === null ? null : new Date(Date.now() + command.expiresDays * 86_400_000);
@@ -101,7 +125,7 @@ export async function run(
       return 0;
     }
     case "status": {
-      const found = await invitations.findInvitation(command.ref);
+      const found = await invitations.findInvitation(await ref(command.id));
       if (!found) { err("no such invitation"); return 1; }
       out(line(found));
       return 0;
@@ -112,7 +136,7 @@ export async function run(
         err(`${revoked.length} unused invitation(s) labelled "${command.label}" revoked.`);
         return 0;
       }
-      const found = await invitations.findInvitation(command.ref!);
+      const found = await invitations.findInvitation(await ref(command.id));
       if (!found) { err("no such invitation"); return 1; }
       if (found.status === "redeemed") {
         err(`already used by ${found.redeemedBy ?? "an account since deleted"}; revoking would not remove that account.`);

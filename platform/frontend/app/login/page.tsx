@@ -53,7 +53,10 @@ const ERRORS: Record<string, string> = {
   invite_revoked: "That invitation code was withdrawn and no longer works.",
   invite_expired: "That invitation code has expired.",
   invite_unknown: "That invitation code wasn't found. Check it was typed exactly as you were given it.",
-  invite_account_exists: "That Google account, or its email address, already has a Trading Scene account. Sign in to it instead; your invitation code was not used.",
+  invite_account_exists: "That Google account, or its email address, already has a Trading Scene account, so your invitation code was not used. Sign in to that account the way you usually do; to use this Google account with it, link Google from your Profile once you're signed in.",
+  // REVIEW-O17-INVITE-01 H1: invite-only installations never join an account by its email.
+  google_link_from_profile: "An account with this email already exists, and this Google account isn't linked to it. Sign in the way you usually do, then link Google from your Profile. If you can't sign in, ask this installation's operator.",
+  github_link_from_profile: "An account with this email already exists, and this GitHub account isn't linked to it. Sign in the way you usually do, then link GitHub from your Profile. If you can't sign in, ask this installation's operator.",
   invite_closed: "Invitations are not being accepted right now. Your invitation code was not used.",
   signin_required: "Sign in to continue.",
 };

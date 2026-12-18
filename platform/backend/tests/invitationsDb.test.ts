@@ -346,6 +346,47 @@ test("invite-only Google onboarding", async (t) => {
     assert.equal(await userCount(), before);
   });
 
+  await t.test("REVIEW H1: invite-only, an unlinked Google or GitHub identity never joins or reclaims an account by email", async () => {
+    const githubSignIn = async (identity: { id: number; email: string }) => {
+      github = identity;
+      const start = await call(null, "GET", "/api/auth/github/start?next=/chart");
+      const url = new URL(String(start.headers.location));
+      return call(cookie(start, "srtrend_oauth"), "GET", `/api/auth/github/callback?code=c&state=${url.searchParams.get("state")}`);
+    };
+    const snapshot = async (id: string) => (await query<{ row: string }>(
+      "SELECT row_to_json(u)::text AS row FROM users u WHERE id = $1", [id])).rows[0]!.row;
+    const victims = {
+      verified: await users.createUser({ email: "victim-v@example.com", displayName: "V", passwordHash: hashPassword("victim pw 1"),
+        googleSub: "g-victim-v", emailVerified: true }),
+      unverified: await users.createUser({ email: "victim-u@example.com", displayName: "U", passwordHash: hashPassword("victim pw 2") }),
+      verifiedGh: await users.createUser({ email: "victim-gv@example.com", displayName: "GV", passwordHash: hashPassword("victim pw 3"),
+        githubId: "777", emailVerified: true }),
+      unverifiedGh: await users.createUser({ email: "victim-gu@example.com", displayName: "GU", passwordHash: hashPassword("victim pw 4") }),
+    };
+    const attempts: [keyof typeof victims, () => Promise<Res>, string][] = [
+      ["verified", () => googleSignIn({ sub: "g-attacker-1", email: "victim-v@example.com" }), "google_link_from_profile"],
+      ["unverified", () => googleSignIn({ sub: "g-attacker-2", email: "victim-u@example.com" }), "google_link_from_profile"],
+      ["verifiedGh", () => githubSignIn({ id: 9001, email: "victim-gv@example.com" }), "github_link_from_profile"],
+      ["unverifiedGh", () => githubSignIn({ id: 9002, email: "victim-gu@example.com" }), "github_link_from_profile"],
+      // The verified Google victim through GitHub, and the GitHub victim through Google.
+      ["verified", () => githubSignIn({ id: 9003, email: "victim-v@example.com" }), "github_link_from_profile"],
+      ["verifiedGh", () => googleSignIn({ sub: "g-attacker-3", email: "victim-gv@example.com" }), "google_link_from_profile"],
+    ];
+    for (const [who, attempt, expected] of attempts) {
+      const before = await snapshot(victims[who].id);
+      const res = await attempt();
+      assert.equal(errorOf(res), expected, who);
+      assert.equal(cookie(res, "srtrend_session"), null, `${who}: no session`);
+      assert.equal(cookie(res, "srtrend_2fa"), null, `${who}: no pending sign-in either`);
+      assert.equal(await snapshot(victims[who].id), before, `${who}: identity, password and links unchanged`);
+    }
+    for (const sub of ["g-attacker-1", "g-attacker-2", "g-attacker-3"]) assert.equal(await users.getUserByGoogleSub(sub), null);
+    for (const id of ["9001", "9002", "9003"]) assert.equal(await users.getUserByGithubId(id), null);
+    // The victims' own identities still sign them in.
+    const own = await googleSignIn({ sub: "g-victim-v", email: "victim-v@example.com" });
+    assert.equal((await me(cookie(own, "srtrend_session")!)).user?.id, victims.verified.id);
+  });
+
   await t.test("invitations off, or sign-in off, cannot be bypassed by redeeming — even with a state sealed before", async () => {
     const [m] = await make();
     const started = await enter(m!.code);
@@ -404,7 +445,10 @@ test("invite-only Google onboarding", async (t) => {
     assert.equal(script.parseArgs(["generate", "0"]), null);
     assert.equal(script.parseArgs(["generate", "1001"]), null);
     assert.equal(script.parseArgs(["generate", "--expires-days", "-1"]), null);
-    assert.equal(script.parseArgs(["revoke"]), null);
+    assert.equal(script.parseArgs(["status", "ABCDE-12345-FGHJK-67890"]), null, "a code is never taken on the command line");
+    assert.equal(script.parseArgs(["revoke", "ABCDE-12345-FGHJK-67890"]), null);
+    assert.deepEqual(script.parseArgs(["revoke"]), { kind: "revoke", id: null, label: null }, "no id: the code comes from stdin");
+    assert.deepEqual(script.parseArgs(["status"]), { kind: "status", id: null });
     assert.equal(script.parseArgs(["frobnicate"]), null);
     assert.deepEqual(script.parseArgs(["--", "generate", "3", "--expires-days", "30", "--label", "cli"]),
       { kind: "generate", count: 3, expiresDays: 30, label: "cli" });
@@ -421,11 +465,14 @@ test("invite-only Google onboarding", async (t) => {
     out.length = 0;
     assert.equal(await script.run(script.parseArgs(["list", "--label", "cli"])!, ...io), 0);
     assert.equal(out.length, 3);
-    assert.equal(await script.run(script.parseArgs(["status", codes[0]!])!, ...io), 0);
+    const stdin = (code: string) => async () => code;
+    assert.equal(await script.run(script.parseArgs(["status"])!, ...io, stdin(codes[0]!)), 0);
+    const firstId = (await invitations.findInvitation(codes[0]!))!.id;
+    assert.equal(await script.run(script.parseArgs(["status", firstId])!, ...io), 0);
     const printed = out.join("\n");
     for (const c of codes) assert.ok(!printed.includes(c) && !printed.includes(c.replace(/-/g, "")), "a code is printed only at generate");
 
-    assert.equal(await script.run(script.parseArgs(["revoke", codes[0]!])!, ...io), 0);
+    assert.equal(await script.run(script.parseArgs(["revoke"])!, ...io, stdin(codes[0]!)), 0);
     assert.equal((await invitations.checkCode(codes[0])).status, "revoked");
     assert.equal(await script.run(script.parseArgs(["revoke", "--label", "cli"])!, ...io), 0);
     assert.match(err.at(-1)!, /^2 unused invitation\(s\) labelled "cli" revoked\./);
@@ -434,9 +481,9 @@ test("invite-only Google onboarding", async (t) => {
 
     // A used code cannot be revoked (it would not remove the account).
     const used = (await query<{ id: string }>("SELECT id FROM invitations WHERE redeemed_by = $1", [invitee.id])).rows[0]!.id;
-    assert.equal(await script.run({ kind: "revoke", ref: used, label: null }, ...io), 1);
+    assert.equal(await script.run({ kind: "revoke", id: used, label: null }, ...io), 1);
     assert.match(err.at(-1)!, /already used/);
     assert.equal((await invitations.findInvitation(used))!.status, "redeemed");
-    assert.equal(await script.run({ kind: "status", ref: "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZY" }, ...io), 1);
+    assert.equal(await script.run({ kind: "status", id: null }, ...io, stdin("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZY")), 1);
   });
 });

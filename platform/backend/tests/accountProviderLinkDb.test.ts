@@ -465,6 +465,63 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.equal(done.statusCode, 200, done.body);
   });
 
+  await t.test("REVIEW-O17-INVITE-01 M1: joining by email never replaces an identity already linked", async () => {
+    const g = await verifiedUser("m1-google@example.com");
+    await query("UPDATE users SET google_sub = 'g-own-m1' WHERE id = $1", [g.id]);
+    const gh = await verifiedUser("m1-github@example.com");
+    await query("UPDATE users SET github_id = '5150' WHERE id = $1", [gh.id]);
+    const beforeG = await row(g.id);
+    const beforeGh = await row(gh.id);
+
+    google = { sub: "g-other-m1", email: "m1-google@example.com" };
+    const viaGoogle = await oauth("google", null);
+    assert.match(String(viaGoogle.headers.location), /error=google_already_linked/);
+    assert.equal(session(viaGoogle), null);
+    github = { id: 5151, email: "m1-github@example.com" };
+    const viaGithub = await oauth("github", null);
+    assert.match(String(viaGithub.headers.location), /error=github_already_linked/);
+    assert.equal(session(viaGithub), null);
+    assert.deepEqual(await row(g.id), beforeG, "the linked Google identity stays");
+    assert.deepEqual(await row(gh.id), beforeGh, "the linked GitHub identity stays");
+    // Under the row lock too, for a caller that skips the route's check.
+    await assert.rejects(users.joinProviderByEmail(g.id, { kind: "google", providerId: "g-other-m1", email: "m1-google@example.com", avatarUrl: null }),
+      (err: Error) => err.name === "ProviderOccupiedError");
+    assert.deepEqual(await row(g.id), beforeG);
+  });
+
+  await t.test("REVIEW-O17-INVITE-01 M1: on a two-factor account a link by email is written only after the second factor", async () => {
+    const f = await verifiedUser("m1-factor@example.com");
+    const { secret } = await enable2fa(f.cookie, f.id);
+    google = { sub: "g-m1-factor", email: "m1-factor@example.com" };
+    const first = await oauth("google", null);
+    assert.match(String(first.headers.location), /^\/login\?step=2fa/);
+    assert.equal(session(first), null);
+    assert.equal((await row(f.id)).google_sub, null, "nothing is linked before the second factor");
+
+    twoFactorLimiter.reset(f.id);
+    const wrong = await call(pending(first), "POST", "/api/auth/2fa/login", { code: "000000" });
+    assert.equal(wrong.statusCode, 401);
+    assert.equal((await row(f.id)).google_sub, null, "nor after a wrong one");
+
+    twoFactorLimiter.reset(f.id);
+    const done = await call(pending(first), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+    assert.equal(done.statusCode, 200, done.body);
+    assert.ok(session(done));
+    assert.equal((await row(f.id)).google_sub, "g-m1-factor", "linked once the second factor passed");
+    assert.equal((done.json() as { user: { googleLinked: boolean } }).user.googleLinked, true);
+
+    // A forged pending join cannot be made without the server's secret, and a
+    // held one dies with the session version (sign out everywhere).
+    google = { sub: "g-m1-factor-2", email: "m1-factor@example.com" };
+    await query("UPDATE users SET google_sub = NULL WHERE id = $1", [f.id]);
+    const held = await oauth("google", null);
+    await query("UPDATE users SET session_version = session_version + 1 WHERE id = $1", [f.id]);
+    twoFactorLimiter.reset(f.id);
+    const late = await call(pending(held), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+    assert.equal(late.statusCode, 401);
+    assert.equal((await row(f.id)).google_sub, null);
+  });
+
   // ── 8b. X-06(b): a password-less account proves itself to its provider ─────
 
   await t.test("X-06(b): a provider-only account sets up 2FA only after a recent sign-in with its own provider", async () => {

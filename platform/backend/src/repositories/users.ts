@@ -174,6 +174,15 @@ export async function createUser(input: {
 
 export type ProviderKind = "google" | "github";
 
+/**
+ * REVIEW-O17-INVITE-01 M1: the account found by email already has a DIFFERENT
+ * identity of this kind linked. Joining by email never replaces it (the same
+ * rule as `linkProviderForSession`'s `occupied`).
+ */
+export class ProviderOccupiedError extends Error {
+  constructor() { super("This account is already linked to a different identity of that kind."); this.name = "ProviderOccupiedError"; }
+}
+
 /** The provider id is already on another account (a unique index said so). */
 export class ProviderInUseError extends Error {
   constructor() { super("That sign-in is already linked to another account."); this.name = "ProviderInUseError"; }
@@ -215,17 +224,23 @@ const lockUser = async (client: PoolClient, id: string): Promise<DbUser | null> 
  *   The provider in use is then the only way in, and the email counts as verified.
  *
  * `null` when the account is gone, is the admin (never joined by email), or no
- * longer has this address. A unique-index conflict rolls everything back and
- * throws `ProviderInUseError`.
+ * longer has this address — or, with `verifiedOnly` (a join finished after the
+ * second factor), is no longer verified. A unique-index conflict rolls
+ * everything back and throws `ProviderInUseError`; a verified account with a
+ * DIFFERENT identity of this kind already linked throws `ProviderOccupiedError`
+ * and nothing changes (REVIEW-O17-INVITE-01 M1).
  */
 export async function joinProviderByEmail(id: string, input: {
   kind: ProviderKind; providerId: string; email: string; avatarUrl: string | null;
-}): Promise<{ user: UserRow; reclaimed: boolean } | null> {
+}, opts: { verifiedOnly?: boolean } = {}): Promise<{ user: UserRow; reclaimed: boolean } | null> {
   return inTransaction(async (client) => {
     const row = await lockUser(client, id);
     if (!row || row.role === "admin" || row.email !== normaliseEmail(input.email)) return null;
+    if (opts.verifiedOnly && !row.email_verified_at) return null;
     const column = input.kind === "google" ? "google_sub" : "github_id";
     if (row.email_verified_at) {
+      const linked = input.kind === "google" ? row.google_sub : row.github_id;
+      if (linked !== null && linked !== undefined && String(linked) !== input.providerId) throw new ProviderOccupiedError();
       const { rows } = await client.query<DbUser>(
         `UPDATE users SET ${column} = $2, avatar_url = COALESCE(avatar_url, $3) WHERE id = $1 RETURNING *`,
         [id, input.providerId, input.avatarUrl]);

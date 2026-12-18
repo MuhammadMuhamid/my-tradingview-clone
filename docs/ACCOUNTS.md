@@ -228,8 +228,11 @@ is NOT verified takes that account back for the Google user, and removes
 everything its registrant set up, the password included (emails are not
 verified at password sign-up, so this defeats account pre-hijacking; see
 "Joining by email" in §7). An account whose email is verified is joined and keeps
-everything. Google is never joined to the admin by email — the admin links it
-from Profile while signed in.
+everything — its new link written only after its second factor passes, when
+two-factor is on, and never in place of a different identity already linked
+(`<kind>_already_linked`; REVIEW-O17-INVITE-01 M1). Google is never joined to the
+admin by email — the admin links it from Profile while signed in. With
+`ALLOW_SIGNUPS=invite` there is no joining by email at all (§4.1).
 
 ### 4.1 Invite-only onboarding (OWNER17:INVITE-01, mission §8.2; pre-release)
 
@@ -253,17 +256,22 @@ email already has one (a code never attaches to or claims an existing
 account); a Google or GitHub sign-in of an unknown identity without a code
 (`invite_required`); any redemption while invitations are off or sign-in is
 off (`AUTH_ENABLED=false`), even with a state sealed before. Nonce, PKCE,
-single-use state, two-factor, step-up and recovery are unchanged. Existing
-accounts are unaffected, including the existing "Joining by email" rules for
-an ordinary Google sign-in (§4 above).
+single-use state, two-factor, step-up and recovery are unchanged.
+
+No joining by email in invite mode (REVIEW-O17-INVITE-01 H1): a Google or
+GitHub identity not yet linked whose verified email matches an existing
+account — verified or not — is refused (`<kind>_link_from_profile`) and
+nothing on the account changes. The owner signs in the way they usually do
+and links the provider from Profile. An account squatted before invite mode
+was switched on needs operator recovery.
 
 Codes are made only by the audited maintenance command (no page):
 
     cd platform/backend
     npm run invitations -- generate 200 --label friends-dec --expires-days 30 > codes.txt
     npm run invitations -- list [--all] [--label NAME]
-    npm run invitations -- status <code|id>
-    npm run invitations -- revoke <code|id>      # or: revoke --label NAME
+    npm run invitations -- status [id]           # no id: type or pipe the code in
+    npm run invitations -- revoke [id]           # no id: type or pipe the code in; or: revoke --label NAME
     # deployed: docker exec -i <backend> node dist/scripts/invitations.js <command>
 
 A code is 20 characters of Crockford base32 (100 random bits), shown as
@@ -273,6 +281,9 @@ SHA-256 is stored (migration `090_invitations.sql`); it is printed once, by
 revoke and redemption appends an `admin_audit` row (`auth.invitation.*`, ids
 only). A used code stays used when its account is deleted (only `redeemed_by`
 is cleared), so a deleted account's Google identity needs a new invitation.
+A code is never taken on the command line (shell history, `ps`): `status` and
+`revoke` read it from stdin. Hand the codes in `codes.txt` out over a private
+channel, then delete the file; a lost code is revoked, not recovered.
 
 **Release-time steps — NOT done (each needs the owner's authorization):**
 the real Google OAuth client and redirect URI for production (§4 table), setting
@@ -281,7 +292,10 @@ production database, and generating and handing out the real codes. No real
 codes exist; tests use mock local Google identities only
 (`platform/backend/tests/invitationsDb.test.ts`,
 `platform/frontend/tests/dom/invitationSignIn.test.tsx`). Retiring the legacy
-admin cookie/login stays separate (X-06).
+admin cookie/login stays separate (X-06). Release item: the rate limits (and the
+single-use OAuth state set) are per backend process, like the sign-in limits; with
+several replicas they multiply, so run one backend or move them to shared storage
+first.
 
 ## 5. Pages
 

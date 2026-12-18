@@ -25,7 +25,16 @@
  *
  * GitHub follows the same rules. An account whose email is ALREADY verified has
  * no squatter to remove, so it keeps its password, its other links and its
- * two-factor setup, and still has to pass that second factor.
+ * two-factor setup, and still has to pass that second factor — and the new
+ * link is written only once it has (REVIEW-O17-INVITE-01 M1; carried in the
+ * sealed pending sign-in). Joining never REPLACES an identity of the same kind
+ * already linked: that is `<kind>_already_linked`.
+ *
+ * Invite-only (ALLOW_SIGNUPS=invite, REVIEW-O17-INVITE-01 H1): nothing above
+ * happens. An identity not yet linked whose email matches an account is
+ * refused (`<kind>_link_from_profile`): the owner signs in as usual and links
+ * it from Profile. Whether open mode should join by email at all is an owner
+ * decision (recorded in the campaign report).
  *
  * ── "Link Google / GitHub" from the profile ────────────────────────────────
  *
@@ -827,6 +836,27 @@ async function finishProviderSignIn(
   if (!account) {
     const byEmail = await users.getUserByEmail(identity.email);
     if (byEmail && byEmail.role === "admin") return fail(`${kind}_link_admin`);
+    // REVIEW-O17-INVITE-01 H1 (mission §8.2: no takeover by matching email):
+    // on an invite-only installation an identity not yet linked is never
+    // joined to, nor reclaims, an account by its email. The account's owner
+    // signs in as usual and links it from Profile (`?mode=link`).
+    if (byEmail && config.inviteOnly) return fail(`${kind}_link_from_profile`);
+    // M1: never REPLACE an identity of this kind already linked to the account.
+    if (byEmail?.emailVerified && (kind === "google" ? byEmail.googleLinked : byEmail.githubLinked)) {
+      return fail(`${kind}_already_linked`);
+    }
+    // M1: on a verified account with two-factor on, the link is written only
+    // after the second factor passes (`/api/auth/2fa/login`), never before.
+    if (byEmail?.emailVerified && byEmail.twoFactorEnabled) {
+      setSessionCookies(reply, [
+        clearOauthCookie(config.cookieSecure, cookiePath),
+        pendingCookie(sealPendingSignIn({
+          userId: byEmail.id, version: byEmail.sessionVersion, method: kind,
+          join: { kind, providerId: identity.id, email: identity.email, avatarUrl: identity.picture },
+        }, config.sessionSecret), config.cookieSecure),
+      ]);
+      return reply.redirect(`/login?step=2fa&next=${encodeURIComponent(state.next)}`);
+    }
     if (byEmail) {
       // See "Linking Google" at the top: an unverified account is taken back,
       // with nothing its registrant set up surviving; a verified one is joined.
@@ -837,6 +867,7 @@ async function finishProviderSignIn(
         });
       } catch (err) {
         if (err instanceof users.ProviderInUseError) return fail(`${kind}_in_use`);
+        if (err instanceof users.ProviderOccupiedError) return fail(`${kind}_already_linked`);
         throw err;
       }
       if (!joined) return fail(`${kind}_failed`);

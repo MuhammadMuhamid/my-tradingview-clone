@@ -183,12 +183,29 @@ export async function accountSecurityRoutes(app: FastifyInstance): Promise<void>
       return reply.code(401).send({ error: "That code isn't correct." });
     }
     twoFactorLimiter.reset(account.id);
+    // REVIEW-O17-INVITE-01 M1: a provider joined by email is linked only now,
+    // after the second factor, and never in place of a different linked one.
+    let signedIn = account;
+    if (pending.join) {
+      let joined;
+      try {
+        joined = await users.joinProviderByEmail(account.id, pending.join, { verifiedOnly: true });
+      } catch (err) {
+        if (err instanceof users.ProviderInUseError || err instanceof users.ProviderOccupiedError) {
+          return reply.code(409).send({ error: "That sign-in can't be linked to this account any more. Start again, or sign in the way you usually do." });
+        }
+        throw err;
+      }
+      if (!joined) return reply.code(401).send({ error: "That sign-in took too long. Start again." });
+      forgetUser(account.id);
+      signedIn = joined.user;
+    }
     await noteSignIn(req, account.id, pending.method, true);
     setSessionCookies(reply, [
       sessionCookie(signUserSession(account.id, account.sessionVersion, config.sessionSecret), config.cookieSecure),
       clearPendingCookie(config.cookieSecure),
     ]);
-    return { ok: true, user: publicUser(account) };
+    return { ok: true, user: publicUser(signedIn) };
   });
 
   // ── managing it ──────────────────────────────────────────────────────────

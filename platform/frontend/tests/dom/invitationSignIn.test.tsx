@@ -69,7 +69,21 @@ test("coming back from Google with a refused invitation shows why, on the code s
   render(<AppRoute path="/login" query="error=invite_account_exists"><LoginPage /></AppRoute>);
   await settle();
   assert.ok(screen.getByRole("heading", { name: "Join with an invitation" }));
-  assert.match(screen.getByRole("alert").textContent ?? "", /already has a Trading Scene account\. Sign in to it instead; your invitation code was not used\./);
+  const said = screen.getByRole("alert").textContent ?? "";
+  assert.match(said, /already has a Trading Scene account, so your invitation code was not used\./);
+  assert.match(said, /link Google from your Profile/, "it leads to the Profile link, not to a sign-in that joins by email");
+});
+
+test("REVIEW H1: an unlinked Google or GitHub identity matching an account's email is sent to Profile linking", async () => {
+  me(true);
+  for (const kind of ["google", "github"] as const) {
+    const page = render(<AppRoute path="/login" query={`error=${kind}_link_from_profile`}><LoginPage /></AppRoute>);
+    await settle();
+    const label = kind === "google" ? "Google" : "GitHub";
+    assert.match(screen.getByRole("alert").textContent ?? "",
+      new RegExp(`isn't linked to it\\. Sign in the way you usually do, then link ${label} from your Profile\\.`));
+    page.unmount();
+  }
 });
 
 test("a Google sign-in with no invitation says a code is needed", async () => {
