@@ -118,9 +118,11 @@ operator's and apply to every account.
   the installation's daily-loss limit also latches the global halt (it is the
   same number). For one account to latch only itself, the operator sets the
   installation's emergency limit above the personal ones.
-- **3Commas.** Only the Platform halt (and the Platform's entries pause, for
-  BUYs) stops a 3Commas delivery. A personal halt or latch does not; the card
-  and the Bot's account status say so.
+- **3Commas.** Of the halts, only the Platform halt (and the Platform's entries
+  pause, for BUYs) stops a 3Commas or other-webhook delivery, and both are the
+  operator's. A personal halt or latch does not, nor does the Bot's global halt;
+  the card and the Bot's account status say so. To stop your own 3Commas
+  deliveries, pause or stop that automation.
 
 ### Pause new entries (added 2026-11-09, OD-3)
 

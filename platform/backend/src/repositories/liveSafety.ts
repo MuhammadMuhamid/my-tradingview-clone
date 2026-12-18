@@ -123,6 +123,46 @@ export async function claimIntent(input: {
   return { claimed: false, existing: toIntent(existing[0]!) };
 }
 
+/**
+ * OWNER17:ACCT-E review M1: `claimIntent` for the live runner, only while the
+ * automation is still active and its account not deleted. One statement: the
+ * row is read `FOR SHARE`, so a stop or account deletion holding it (`FOR
+ * UPDATE` / `UPDATE`) is waited for, and the row is then re-checked as it is
+ * after that commit (READ COMMITTED) — a signal evaluated just before the
+ * automation was stopped is never claimed, and so never delivered, after it.
+ * A claim that wins the lock first leaves a pending intent, which account
+ * deletion then refuses on (`signal_unresolved`).
+ */
+export async function claimIntentWhileActive(input: Parameters<typeof claimIntent>[0]):
+  Promise<ClaimResult | { claimed: false; inactive: true }> {
+  const { rows } = await query<DbIntent>(
+    `WITH live AS (SELECT id FROM deployments WHERE id = $1 AND status = 'active' AND owner_deleted_at IS NULL
+                    FOR SHARE)
+     INSERT INTO order_intents (deployment_id, dedupe_key, action, bar_time, exit_leg, emitter_id, state)
+     SELECT live.id, $2, $3, $4, $5, $6, 'pending' FROM live
+     ON CONFLICT (deployment_id, dedupe_key) DO NOTHING
+     RETURNING *`,
+    [input.deploymentId, input.dedupeKey, input.action, new Date(input.barTime), input.exitLeg ?? null,
+      input.emitterId ?? null]);
+  if (rows[0]) return { claimed: true, intent: toIntent(rows[0]) };
+  const { rows: existing } = await query<DbIntent>(
+    "SELECT * FROM order_intents WHERE deployment_id = $1 AND dedupe_key = $2", [input.deploymentId, input.dedupeKey]);
+  return existing[0] ? { claimed: false, existing: toIntent(existing[0]) } : { claimed: false, inactive: true };
+}
+
+/**
+ * OWNER17:ACCT-E review M1, for a delivery with no claim (3Commas carries no
+ * idempotency key): read the automation `FOR SHARE` AFTER its pending alert is
+ * written. A stop or deletion holding the row is waited for and then seen; a
+ * deletion that locked first sees the pending alert and refuses instead.
+ */
+export async function deploymentStillActive(deploymentId: string): Promise<boolean> {
+  const { rows } = await query<{ id: string }>(
+    "SELECT id FROM deployments WHERE id = $1 AND status = 'active' AND owner_deleted_at IS NULL FOR SHARE",
+    [deploymentId]);
+  return rows.length === 1;
+}
+
 /** Attach the alert row once it has been created, for the audit trail. */
 export async function linkIntentAlert(intentId: number, alertId: number): Promise<void> {
   await query("UPDATE order_intents SET alert_id = $2 WHERE id = $1", [intentId, alertId]);

@@ -185,10 +185,12 @@ export async function tradingOverlayRoutes(
     const sourceTruncated = [realizations, activity, paper].some((rows) => rows.length > q.limit);
     let currentItems: ReturnType<typeof projectCurrentOverlays> = [];
     if (wantsCurrent) {
+      // OWNER17:ACCT-E review H1: the caller's own current state only (the Journal's owner rule).
+      const owner = { ownerUserId: filter.ownerUserId, ownsLegacy: filter.ownsLegacy };
       const [orders, automatedPositions, paperPositions] = await Promise.all([
-        overlayRepo.listCurrentAutomatedOrders(q.storedSymbol, sourceLimit),
-        overlayRepo.listCurrentAutomatedPositions(q.storedSymbol, sourceLimit),
-        overlayRepo.listCurrentPaperPositions(q.storedSymbol, sourceLimit),
+        overlayRepo.listCurrentAutomatedOrders(q.storedSymbol, sourceLimit, owner),
+        overlayRepo.listCurrentAutomatedPositions(q.storedSymbol, sourceLimit, owner),
+        overlayRepo.listCurrentPaperPositions(q.storedSymbol, sourceLimit, owner),
       ]);
       currentItems = projectCurrentOverlays({ symbol: q.storedSymbol, manual,
         automatedOrders: orders, positions: [...automatedPositions, ...paperPositions] });

@@ -319,8 +319,9 @@ export default function ProfilePage() {
                     Trading first: while you have an open position, a working order or a signal still being delivered,
                     the account can&apos;t be deleted, and nothing is closed or cancelled for you. When it is deleted, your
                     automations and Execution Bot bots are stopped for good, their webhook secrets stop working, your
-                    stored exchange API keys are erased, and your trade history stays as a record. Revoke the API key
-                    at your exchange too.
+                    stored exchange API keys are erased from the live database (an operator&apos;s backups may still hold
+                    their encrypted copy), and your trade history stays as a record. Revoke the API key at your exchange
+                    too: that is what truly ends it.
                   </p>
                   <label className="mt-4 block text-[13px] text-ink-muted" htmlFor="confirm">Type DELETE to confirm</label>
                   <TextInput id="confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)}

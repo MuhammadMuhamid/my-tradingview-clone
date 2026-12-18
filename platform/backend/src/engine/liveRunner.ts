@@ -763,7 +763,8 @@ export class LiveRunner {
      */
     let intentId: number | null = null;
     if (built.dedupeKey) {
-      const claim = await liveSafety.claimIntent({
+      // OWNER17:ACCT-E review M1: only while still active (a stop or deletion in flight is waited for).
+      const claim = await liveSafety.claimIntentWhileActive({
         deploymentId: dep.id,
         dedupeKey: built.dedupeKey,
         action: decision.action,
@@ -771,6 +772,12 @@ export class LiveRunner {
         exitLeg: decision.exitLeg ?? null,
         emitterId: config.emitterId,
       });
+      if (!claim.claimed && "inactive" in claim) {
+        this.log.warn({ deploymentId: dep.id, dedupeKey: built.dedupeKey },
+          "the automation was stopped (or its account deleted) before this signal was claimed — not sent");
+        this.removeDeployment(dep.id);
+        return false;
+      }
       if (!claim.claimed) {
         const prior = claim.existing;
         const advanceable = prior.state === "delivered" || prior.state === "duplicate";
@@ -873,6 +880,16 @@ export class LiveRunner {
       // signal, and a paper deployment must track the same state machine or it
       // is simulating a different strategy.
       return true;
+    }
+
+    // OWNER17:ACCT-E review M1: an unclaimed (3Commas) signal re-checks its automation
+    // after its pending alert exists, so a stop or account deletion in flight wins.
+    if (intentId === null && !(await liveSafety.deploymentStillActive(dep.id))) {
+      await alertRepo.markDelivery(alert.id, { status: "blocked", attempts: 0,
+        responseBody: "not sent: the automation was stopped or its account deleted" });
+      this.log.warn({ deploymentId: dep.id }, "the automation was stopped before delivery — signal not sent");
+      this.removeDeployment(dep.id);
+      return false;
     }
 
     // The 3Commas payload carries no idempotency key, so a client-side timeout

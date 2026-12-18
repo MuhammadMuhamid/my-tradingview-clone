@@ -26,9 +26,18 @@
  *
  * OWNER17:ACCT-E: refused (`trading_open`) while the account has an open
  * position, a working order or another unresolved trading obligation, here or
- * on the Execution Bot; when clear, the Bot retires the account and its
- * automations are stopped and disarmed for good, in this transaction
- * (`accountRetirement.ts`). Nothing is closed or cancelled to allow it.
+ * on the Execution Bot. Nothing is closed or cancelled to allow it. When clear
+ * it runs in three steps, so the one irreversible step (the Bot's) never
+ * leaves an untruthful or stuck state (review M2):
+ *   1. transaction A (committed): re-check under lock, stop and disarm every
+ *      automation of the account — from here nothing can be emitted for it;
+ *   2. the Bot retires the account (pauses bots, erases keys; idempotent);
+ *   3. transaction B: re-check, mark the automations `owner_deleted_at`, drop
+ *      the stored Bot secrets, the memberships work, delete the users row.
+ * A Bot refusal after step 1 leaves the account with its automations stopped
+ * (`bot_refused`); a lost Bot reply or a failure in step 3 leaves it existing
+ * with the Bot side possibly or certainly retired (`incomplete_*`). Each
+ * outcome is said exactly to the user, and asking again finishes the job.
  *
  * Kept afterwards: audit rows naming the account only by its uuid in `target`
  * (no email or name is stored there), and the anonymous membership and ledger
@@ -39,16 +48,27 @@ import type { PoolClient } from "pg";
 import { pool } from "../db/pool";
 import { membershipBlocksDeletion } from "./packages";
 import {
-  botTradingBlockers, platformTradingBlockers, retireOnBot, retirePlatformTrading, type TradingBlocker,
+  botTradingBlockers, platformTradingBlockers, retireOnBot, retirePlatformTrading, stopAutomations,
+  type TradingBlocker,
 } from "./accountRetirement";
 
-export type DeletionOutcome = "deleted" | "not_found" | "admin" | "membership_active" | "trading_open";
+export type DeletionOutcome = "deleted" | "not_found" | "admin" | "membership_active" | "trading_open"
+  /** OWNER17:ACCT-E review M2: the automations were stopped; the Bot then refused (nothing else changed). */
+  | "bot_refused"
+  /** No definite Bot answer after step 1: the Bot side may already be retired. The account still exists. */
+  | "incomplete_bot_unknown"
+  /** The Bot side was retired, but the deletion here did not finish. The account still exists. */
+  | "incomplete_bot_retired";
+
+/** Test seam (review M2): runs inside transaction B, after the Bot retired the account. */
+export const deletionSeams: { afterBotRetire?: () => Promise<void> } = {};
 
 /** OWNER17:ACCT-E: what still stops deletion, here and on the Execution Bot (empty = nothing). */
-export async function tradingBlockers(userId: string): Promise<TradingBlocker[]> {
+export async function tradingBlockers(userId: string): Promise<{ blockers: TradingBlocker[]; botRetired: boolean }> {
   const client = await pool.connect();
   try {
-    return [...await platformTradingBlockers(client, userId), ...await botTradingBlockers(userId)];
+    const bot = await botTradingBlockers(userId);
+    return { blockers: [...await platformTradingBlockers(client, userId), ...bot.blockers], botRetired: bot.retired };
   } finally {
     client.release();
   }
@@ -93,30 +113,60 @@ export async function deleteAccount(userId: string,
   /** How the user confirmed, for the Bot's actor claim; `session` when the account has no credential. */
   confirmedBy: { method: "totp" | "password" | "session"; at: string } = { method: "session", at: new Date().toISOString() },
 ): Promise<DeletionOutcome> {
+  // Step 1 (transaction A): checks under lock, then stop and disarm the automations; committed.
+  const first = await inTransaction(async (client) => {
+    const checked = await lockAndCheck(client, userId);
+    if (checked) return checked;
+    await stopAutomations(client, userId);
+    return null;
+  });
+  if (first) return first;
+  // Step 2: the Bot (irreversible, idempotent).
+  const bot = await retireOnBot(userId, confirmedBy);
+  if (!bot.ok) return "refused" in bot ? "bot_refused" : "incomplete_bot_unknown";
+  // Step 3 (transaction B): finish here. Any failure leaves a retryable, truthfully reported state.
+  try {
+    return await inTransaction(async (client) => {
+      const checked = await lockAndCheck(client, userId);
+      if (checked) return checked === "not_found" ? "not_found" : "incomplete_bot_retired";
+      await deletionSeams.afterBotRetire?.();
+      await retirePlatformTrading(client, userId, bot.botIds);
+      await client.query(
+        `DELETE FROM memberships m WHERE m.user_id = $1
+            AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.membership_id = m.id)`, [userId]);
+      await client.query("UPDATE memberships SET former_member_ref = $2 WHERE user_id = $1",
+        [userId, `former-${randomBytes(4).toString("hex")}`]);
+      const deleted = await client.query("DELETE FROM users WHERE id = $1 AND role <> 'admin'", [userId]);
+      if ((deleted.rowCount ?? 0) > 0) await eraseShariahWork(client, userId);
+      return (deleted.rowCount ?? 0) > 0 ? "deleted" : "not_found";
+    });
+  } catch {
+    return "incomplete_bot_retired";
+  }
+}
+
+/** The account row, its memberships and its automations locked, and every refusal re-checked. */
+async function lockAndCheck(client: PoolClient, userId: string): Promise<DeletionOutcome | null> {
+  const { rows } = await client.query<{ role: string }>("SELECT role FROM users WHERE id = $1 FOR UPDATE", [userId]);
+  if (!rows[0]) return "not_found";
+  if (rows[0].role === "admin") return "admin";
+  await client.query("SELECT id FROM memberships WHERE user_id = $1 FOR UPDATE", [userId]);
+  if (await membershipBlocksDeletion(client, userId)) return "membership_active";
+  // OWNER17:ACCT-E: the automations are locked before their signals are counted (review M1).
+  await client.query("SELECT id FROM deployments WHERE owner_user_id = $1 FOR UPDATE", [userId]);
+  if ((await platformTradingBlockers(client, userId)).length) return "trading_open";
+  return null;
+}
+
+/** One transaction; a callback answer other than null for step 1 rolls back (a refusal changes nothing). */
+async function inTransaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   let broken: Error | undefined;
   try {
     await client.query("BEGIN");
-    const { rows } = await client.query<{ role: string }>("SELECT role FROM users WHERE id = $1 FOR UPDATE", [userId]);
-    if (!rows[0]) { await client.query("ROLLBACK"); return "not_found"; }
-    if (rows[0].role === "admin") { await client.query("ROLLBACK"); return "admin"; }
-    await client.query("SELECT id FROM memberships WHERE user_id = $1 FOR UPDATE", [userId]);
-    if (await membershipBlocksDeletion(client, userId)) { await client.query("ROLLBACK"); return "membership_active"; }
-    // OWNER17:ACCT-E: re-checked under lock (its automations too), then the Bot retires the account.
-    await client.query("SELECT id FROM deployments WHERE owner_user_id = $1 FOR UPDATE", [userId]);
-    if ((await platformTradingBlockers(client, userId)).length) { await client.query("ROLLBACK"); return "trading_open"; }
-    const bot = await retireOnBot(userId, confirmedBy);
-    if (!bot.ok) { await client.query("ROLLBACK"); return "trading_open"; }
-    await retirePlatformTrading(client, userId, bot.botIds);
-    await client.query(
-      `DELETE FROM memberships m WHERE m.user_id = $1
-          AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.membership_id = m.id)`, [userId]);
-    await client.query("UPDATE memberships SET former_member_ref = $2 WHERE user_id = $1",
-      [userId, `former-${randomBytes(4).toString("hex")}`]);
-    const deleted = await client.query("DELETE FROM users WHERE id = $1 AND role <> 'admin'", [userId]);
-    if ((deleted.rowCount ?? 0) > 0) await eraseShariahWork(client, userId);
-    await client.query("COMMIT");
-    return (deleted.rowCount ?? 0) > 0 ? "deleted" : "not_found";
+    const result = await run(client);
+    await client.query(result === null || result === "deleted" ? "COMMIT" : "ROLLBACK");
+    return result;
   } catch (error) {
     await client.query("ROLLBACK").catch((rollbackError: Error) => { broken = rollbackError; });
     throw error;

@@ -27,7 +27,8 @@ export const PERSONAL_HALT_POLICY =
   + "BUYs are refused and TP/SL protection is NOT checked. Your own SELL, Close and Partial still work. "
   + "It does not touch anyone else's bots.";
 export const PERSONAL_HALT_DELIVERIES =
-  "It does not stop your automations' 3Commas deliveries, or a custom delivery to any webhook other than your own Bot.";
+  "It does not stop your automations' 3Commas deliveries, or a custom delivery to any webhook other than your own Bot. "
+  + "Of the halts, only the operator's Platform halt stops those; to stop your own, pause or stop that automation.";
 export const GLOBAL_HALT_NOTE =
   "The global halt and pause are set by the operator for the whole installation and apply to every account, "
   + "including yours, whatever your own switches say.";
@@ -39,8 +40,8 @@ export const PERSONAL_LIMITS_NOTE =
   + "deliveries. Empty means the installation's value.";
 export const INSTALLATION_LIMITS_NOTE =
   "The operator's emergency limits count every account's trades together; reaching the installation's daily-loss "
-  + "limit halts the Bot for everyone. The Bot's global halt does not stop 3Commas deliveries either; only the "
-  + "Platform halt on Operations (operator) stops every automation's signals, 3Commas included.";
+  + "limit halts the Bot for everyone. The Bot's global halt does not stop 3Commas deliveries either; of the halts, "
+  + "only the operator's Platform halt stops every automation's signals, 3Commas included.";
 
 type Dialog = { kind: "halt" | "entries"; on: boolean } | { kind: "limits"; on: true } | null;
 type LimitKey = keyof BotAccountLimits;
