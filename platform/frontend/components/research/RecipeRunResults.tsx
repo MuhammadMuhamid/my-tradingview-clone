@@ -74,6 +74,7 @@ export function RecipeRunResults({ runId }: { runId: string }) {
         These results are yours only: no other account sees them, and they are not ranked against anyone.
         {data.fromRun ? " They re-test settings found by your own search run." : ""}
       </p>
+      {r.incomplete && <p data-recipe-results-incomplete className="text-warn">{r.incomplete}</p>}
       {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
       {r.search && r.search.length > 0 && (
         <div className="overflow-x-auto">

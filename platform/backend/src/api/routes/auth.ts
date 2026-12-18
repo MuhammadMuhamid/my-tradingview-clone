@@ -78,6 +78,7 @@ import {
   Refusal, clearStepUpCookie, hasPassword, resolveStepUp, revokeAllGrants, revokeThisGrant,
 } from "../../security/stepUp";
 import { deleteAccount, deletionBlocked, isUndeletable } from "../../repositories/accountDeletion";
+import { accountRecipeRunIds, stopRecipeRuns } from "./researchGateway";
 
 const MEMBERSHIP_ACTIVE = {
   code: "membership_active",
@@ -502,8 +503,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
       throw error;
     }
+    // OWNER17:RES-02 review L3: its own recipe runs, read while they are still its (deletion makes them nobody's).
+    const recipeRuns = await accountRecipeRunIds(id).catch(() => [] as string[]);
     const outcome = await deleteAccount(id);
     forgetUser(id);
+    if (outcome === "deleted" && recipeRuns.length > 0) void stopRecipeRuns(recipeRuns, req.log);
     if (outcome === "membership_active") return reply.code(409).send(MEMBERSHIP_ACTIVE);
     if (outcome === "installation_owner") return reply.code(403).send(OWNER_UNDELETABLE);
     if (outcome === "not_found") return reply.code(404).send({ code: "not_found", error: "account not found" });

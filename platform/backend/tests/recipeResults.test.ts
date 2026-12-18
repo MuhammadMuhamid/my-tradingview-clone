@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_RESULT_FILES, resultFiles, summarise } from "../src/research/recipeResults";
+import { allResultFiles, MAX_RESULT_FILES, resultFiles, summarise } from "../src/research/recipeResults";
 
 test("only the run's own output files of its kind are read, bounded", () => {
   const records = [
@@ -50,4 +50,22 @@ test("a re-test counts only whole lines of a truncated file and keeps the first 
   assert.equal(sol.truncated, true);
   assert.deepEqual(sol.rows.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.equal(r.retests!.find((x) => x.symbol === "ALLOUSDT")!.skipped, "insufficient_holdout");
+});
+
+test("review H1: the Research service's .jsonl preview is a LIST of parsed rows, and its truncation is said", () => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({ rank: i + 1, in_sample: { score: 1, net: 1, dd: 1, trades: 9 }, holdout: { net_pct: i } }));
+  const r = summarise("replay", false, ["artifacts/output/out/SOLUSDT.jsonl"], () => ({ format: "jsonl", content: rows, truncated: true }));
+  const sol = r.retests![0]!;
+  assert.equal(sol.retested, 500, "the old string-only read gave 0 here");
+  assert.deepEqual(sol.rows.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.match(r.incomplete!, /SOLUSDT: only the first 500 re-tested settings could be read/);
+  const whole = summarise("replay", false, ["artifacts/output/out/SOLUSDT.jsonl"], () => ({ format: "jsonl", content: rows.slice(0, 3), truncated: false }));
+  assert.equal(whole.incomplete, null);
+});
+
+test("review L1: more result files than are read is said, never silent", () => {
+  const files = Array.from({ length: MAX_RESULT_FILES + 7 }, (_, i) => ({ relativeToRun: `artifacts/output/folds/F${i}/SOLUSDT.json` }));
+  const all = allResultFiles("walk-forward", files);
+  const r = summarise("walk-forward", false, resultFiles("walk-forward", files), () => ({ format: "json", content: { fold: "F", rules: {} } }), all.length);
+  assert.match(r.incomplete!, new RegExp(`${MAX_RESULT_FILES} of its ${MAX_RESULT_FILES + 7} result files are shown`));
 });

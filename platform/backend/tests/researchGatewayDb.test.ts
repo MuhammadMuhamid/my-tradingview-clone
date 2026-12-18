@@ -88,6 +88,8 @@ function fakeController(token: string) {
   /** RES-02: runs created after `nextId` is set, with their state and their own output files. */
   let nextId = RUN;
   const own = new Map<string, { kind: string; tree: string; state: string; files: Record<string, unknown> }>();
+  /** Review L1: artifact paths this stand-in refuses to read (as a moved or unreadable file). */
+  const unreadable = new Set<string>();
   const server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => { raw += c; });
@@ -102,6 +104,9 @@ function fakeController(token: string) {
       if (p === "/api/catalog") return send(200, catalogBody);
       const m = /^\/api\/runs\/(bt-[0-9A-Za-z-]+)\/(start|status|artifacts|artifact)(\?.*)?$/.exec(p);
       const ownRun = m ? own.get(m[1]!) : undefined;
+      const stopM = /^\/api\/runs\/(bt-[0-9A-Za-z-]+)\/(stop|dequeue)$/.exec(p);
+      const stopRun = stopM ? own.get(stopM[1]!) : undefined;
+      if (stopM && stopRun) { stopRun.state = stopM[2] === "stop" ? "stop_requested" : "created"; return send(200, { state: stopRun.state }); }
       if (m && ownRun) {
         if (m[2] === "start") { ownRun.state = "running"; return send(200, { state: "running" }); }
         if (m[2] === "status") return send(200, { runId: m[1], state: ownRun.state });
@@ -110,8 +115,16 @@ function fakeController(token: string) {
             ...Object.keys(ownRun.files).map((f) => ({ relativeToRun: f, path: `/secret/home/${f}` }))] });
         }
         const q = new URLSearchParams(m[3]!.slice(1));
-        const file = ownRun.files[q.get("path") ?? ""];
-        if (q.get("scope") !== "run" || file === undefined) return send(400, { error: "artifact is not in the run's discovered artifact set" });
+        const path = q.get("path") ?? "";
+        const file = ownRun.files[path];
+        if (q.get("scope") !== "run" || file === undefined || unreadable.has(path)) return send(400, { error: "artifact is not in the run's discovered artifact set" });
+        // Review H1: exactly what research `storage.artifact_preview` returns: .json parsed, .jsonl a LIST of
+        // parsed rows (at most 500; truncated beyond), anything else text.
+        if (path.endsWith(".jsonl")) {
+          const lines = String(file).split("\n").filter((l) => l.trim());
+          return send(200, { format: "jsonl", content: lines.slice(0, 500).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }),
+            truncated: lines.length > 500 });
+        }
         return send(200, typeof file === "string" ? { format: "text", content: file, truncated: false } : { format: "json", content: file, truncated: false });
       }
       if (p === "/api/distributed") {
@@ -129,12 +142,14 @@ function fakeController(token: string) {
             status: { state: "completed" } },
           { id: "bt-20261214T100000Z-0123456789ad", createdAt: "2026-12-14T10:00:00Z", kind: "stress", tree: { id: "stress-study" },
             status: { state: "completed" } },
-          ...[...own].map(([id, r]) => ({ id, createdAt: "2026-12-15T12:00:00Z", kind: r.kind, tree: { id: r.tree }, status: { state: r.state } })),
+          ...[...own].map(([id, r]) => ({ id, createdAt: "2026-12-15T12:00:00Z", kind: r.kind, tree: { id: r.tree }, status: { state: r.state },
+            outputScope: (r as { outputScope?: string }).outputScope ?? "tree" })),
         ] });
       }
       if (p === "/api/runs" && req.method === "POST") {
         if (nextId !== RUN) {
-          own.set(nextId, { kind: TREES.find((t) => t.id === body.tree)?.kind ?? "search", tree: body.tree, state: "created", files: {} });
+          own.set(nextId, { kind: TREES.find((t) => t.id === body.tree)?.kind ?? "search", tree: body.tree, state: "created", files: {},
+            ...(body.outputScope ? { outputScope: body.outputScope } : {}) } as never);
         }
         return send(201, { manifest: { id: nextId } });
       }
@@ -152,7 +167,7 @@ function fakeController(token: string) {
   return {
     server, calls, setBusy: (b: boolean) => { busy = b; }, setState: (s: string) => { state = s; },
     setDistributedDown: (b: boolean) => { distributedDown = b; }, setCatalog: (c: object) => { catalogBody = c; },
-    setNextId: (id: string) => { nextId = id; }, own,
+    setNextId: (id: string) => { nextId = id; }, own, unreadable,
   };
 }
 
@@ -714,5 +729,70 @@ test("research gateway: every account, own runs only, honest when Research is do
     assert.equal(ownerRetest.statusCode, 422, ownerRetest.body);
     assert.match(ownerRetest.json().error, /re-tests the saved settings of your leaderboards/);
     fake.setNextId(RUN);
+  });
+  await t.test("RES-02 review fixes: no partial summary is kept (L1), an unrecorded run never starts (L2), deletion stops live runs (L3)", async () => {
+    const { query } = await import("../src/db/pool");
+    const { accountRecipeRunIds, stopRecipeRuns } = await import("../src/api/routes/researchGateway");
+    const me = (await as(standard, "GET", "/api/auth/me")).json().user.id as string;
+    const start = async (id: string, payload: object) => { fake.setNextId(id); return as(standard, "POST", "/api/research/optimize/runs", payload); };
+
+    // L1: a walk-forward whose second fold file cannot be read: shown provisional, said, NOT kept; kept once readable.
+    const WF = "bt-20261215T140000Z-0123456789b2";
+    assert.equal((await start(WF, { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"] })).statusCode, 201);
+    const fold = (f: string) => ({ fold: f, symbol: "SOLUSDT", train: { evals: 10, valid: 9 }, test: {}, rules: { peak: { train_score: 1, test_metrics: { net_pct: 2 } } } });
+    Object.assign(fake.own.get(WF)!.files, { "artifacts/output/folds/f1/SOLUSDT.json": fold("f1"), "artifacts/output/folds/f2/SOLUSDT.json": fold("f2") });
+    fake.own.get(WF)!.state = "completed";
+    fake.unreadable.add("artifacts/output/folds/f2/SOLUSDT.json");
+    const partial = (await as(standard, "GET", `/api/research/optimize/runs/${WF}/results`)).json();
+    assert.equal(partial.results.provisional, true, "not final while a file is unread");
+    assert.match(partial.results.incomplete, /1 result file\(s\) could not be read yet/);
+    assert.equal(partial.results.folds.length, 1);
+    await as(standard, "GET", "/api/research/optimize/runs");
+    assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE run_id = $1", [WF])).rowCount, 0, "neither the read nor the list kept it");
+    fake.unreadable.clear();
+    const whole = (await as(standard, "GET", `/api/research/optimize/runs/${WF}/results`)).json();
+    assert.deepEqual([whole.results.provisional, whole.results.incomplete, whole.results.folds.length], [false, null, 2]);
+    assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE run_id = $1", [WF])).rowCount, 1);
+
+    // L2: recording another account's run fails: it is not started, and the owner never sees it.
+    const LOST = "bt-20261215T150000Z-0123456789b3";
+    await query(`ALTER TABLE research_recipe_runs ADD CONSTRAINT res02_refuse_lost CHECK (run_id <> '${LOST}')`);
+    fake.calls.length = 0;
+    try {
+      const refused = await start(LOST, { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" });
+      assert.equal(refused.statusCode, 503, refused.body);
+      assert.match(refused.json().error, /could not be recorded as yours, so it was not started/);
+      assert.ok(!fake.calls.some((c) => c.path === `/api/runs/${LOST}/start` || c.path === `/api/runs/${LOST}/queue`), "never started");
+      assert.ok(!((await as(admin, "GET", "/api/research/optimize/runs")).json().runs as { id: string }[]).some((r) => r.id === LOST));
+    } finally {
+      await query("ALTER TABLE research_recipe_runs DROP CONSTRAINT res02_refuse_lost");
+    }
+    assert.equal(fake.own.get(LOST)!.state, "created");
+    assert.ok(!((await as(admin, "GET", "/api/research/optimize/runs")).json().runs as { id: string }[]).some((r) => r.id === LOST),
+      "an unrecorded run-scope run is nobody's, not the owner's");
+    assert.ok(!((await as(admin, "GET", "/api/runs")).json().runs as { id: string }[]).some((r) => r.id === LOST));
+    const { rows: [lost] } = await query<{ owner_user_id: string | null; started_in_platform: boolean }>(
+      "SELECT owner_user_id, started_in_platform FROM research_recipe_runs WHERE run_id = $1", [LOST]);
+    assert.deepEqual(lost, { owner_user_id: null, started_in_platform: true }, "the history's backfill records it as nobody's");
+
+    // L3: the stop is callable on its own (skips ended runs) …
+    const LIVE = "bt-20261215T160000Z-0123456789b4";
+    assert.equal((await start(LIVE, { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" })).statusCode, 201);
+    assert.equal(fake.own.get(LIVE)!.state, "running");
+    const ids = await accountRecipeRunIds(me);
+    assert.ok(ids.includes(LIVE) && ids.includes(OWN_SEARCH));
+    assert.deepEqual(await stopRecipeRuns([OWN_SEARCH, LIVE]), [LIVE], "only the live one is asked to stop");
+    assert.equal(fake.own.get(LIVE)!.state, "stop_requested");
+    // … and deleting the account through its route stops its live runs.
+    const LAST = "bt-20261215T170000Z-0123456789b5";
+    assert.equal((await start(LAST, { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" })).statusCode, 201);
+    fake.setNextId(RUN);
+    loginLimiter.reset("127.0.0.1");
+    const deleted = await app.inject({ method: "DELETE", url: "/api/auth/account", headers: { cookie: standard },
+      payload: { confirm: "DELETE", credential: { password: "correct horse battery" } } });
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    for (let i = 0; i < 50 && fake.own.get(LAST)!.state !== "stop_requested"; i += 1) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(fake.own.get(LAST)!.state, "stop_requested", "a deleted account's run does not keep running");
+    assert.equal((await as(admin, "GET", `/api/research/optimize/runs/${LAST}/results`)).statusCode, 404, "and nobody can read it");
   });
 });

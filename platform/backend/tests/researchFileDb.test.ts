@@ -439,7 +439,9 @@ test("research files: A exports its own work, B previews and adopts into B only"
     for (const kind of ["stress", "recipe"]) {
       const r = imported.find((x) => x.kind === kind)!;
       assert.equal(r.reproducedHere, false, `${kind}: the source's figures`);
-      assert.equal(r.reproduce, null, `${kind}: Reproduce here is offered for a backtest result`);
+      // Review L4: no prefilled run for these kinds, but a plain sentence on how to reproduce it oneself.
+      assert.equal(r.reproduce.request, null, `${kind}: nothing is prefilled`);
+      assert.match(r.reproduce.reason, kind === "stress" ? /To reproduce this Stress analysis, run Stress/ : /To reproduce this recipe run, start the same recipe/);
     }
     assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE owner_user_id = $1", [B])).rowCount, 0,
       "an imported recipe result is never B's own recipe run (cannot be re-tested as one)");
@@ -456,11 +458,17 @@ test("research files: A exports its own work, B previews and adopts into B only"
     assert.equal(bt.reproduction, null);
     const ownRun = async (owner: string) => (await query<{ id: string }>(
       `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks, status, owner_user_id)
-       VALUES ($1, 'BTCUSDT', '1h', '2026-01-01', '2026-06-01', '{"atrLen": 14}', 1000, 0.1, 2, 'queued', $2) RETURNING id`, [strategy!.id, owner])).rows[0]!.id;
+       VALUES ($1, 'BTCUSDT', '1h', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', '{"atrLen": 14}', 1000, 0.1, 2, 'queued', $2) RETURNING id`, [strategy!.id, owner])).rows[0]!.id;
     const bRun = await ownRun(B);
     const aRun = await ownRun(A);
     assert.equal((await call("b", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: aRun })).statusCode, 404, "not B's run");
     assert.equal((await call("c", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: bRun })).statusCode, 404, "not C's import");
+    // Review L4: B's own backtest of other dates is not a reproduction of these settings.
+    const other = (await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks, status, owner_user_id)
+       VALUES ($1, 'BTCUSDT', '1h', '2025-01-01', '2025-06-01', '{"atrLen": 14}', 1000, 0.1, 2, 'queued', $2) RETURNING id`, [strategy!.id, B])).rows[0]!.id;
+    assert.equal((await call("b", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: other })).statusCode, 404, "other dates");
+    await query("DELETE FROM backtests WHERE id = $1", [other]);
     assert.equal((await call("b", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: bRun })).statusCode, 200);
     const linked = ((await call("b", "GET", "/api/research-files/imported")).json().results as Record<string, any>[]).find((x) => x.id === bt.id)!;
     assert.deepEqual([linked.reproducedHere, linked.reproduction.backtestId, linked.reproduction.status], [false, bRun, "queued"],

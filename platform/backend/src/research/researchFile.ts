@@ -867,7 +867,8 @@ function parseRecipeSummary(raw: Record<string, unknown>, problems: string[]): v
   if (!isRecord(res) || res.kind !== (isRecord(r) ? r.kind : undefined) || res.provisional !== false) {
     problems.push("summary.results must be the finished results of that recipe");
   } else {
-    unknownKeys(res, new Set(["kind", "provisional", "readAt", "search", "folds", "retests"]), "summary.results", problems);
+    unknownKeys(res, new Set(["kind", "provisional", "readAt", "incomplete", "search", "folds", "retests"]), "summary.results", problems);
+    if (res.incomplete !== undefined && res.incomplete !== null) text(res.incomplete, "summary.results.incomplete", problems, 1_000);
     for (const k of ["search", "folds", "retests"]) {
       if (res[k] !== undefined && (!Array.isArray(res[k]) || (res[k] as unknown[]).length > 2_000)) problems.push(`summary.results.${k} must be a list`);
     }
@@ -1298,8 +1299,8 @@ export interface ImportedResult {
    * shown beside, never instead of, the imported figures. Null: none yet.
    */
   reproduction: { backtestId: string; status: string; metrics: unknown } | null;
-  /** Backtest results only: the ordinary own run "Reproduce here" prefills, or why it cannot. */
-  reproduce: { request: Record<string, unknown> | null; reason: string | null } | null;
+  /** The ordinary own run "Reproduce here" prefills (native backtests), or how to reproduce it instead. */
+  reproduce: { request: Record<string, unknown> | null; reason: string | null };
 }
 
 export async function listImportedResults(userId: string): Promise<ImportedResult[]> {
@@ -1321,9 +1322,16 @@ export async function listImportedResults(userId: string): Promise<ImportedResul
     importedAt: r.imported_at.toISOString(),
     reproducedHere: false,
     reproduction: r.rb_id ? { backtestId: r.rb_id, status: r.rb_status ?? "queued", metrics: r.rb_metrics ?? null } : null,
-    reproduce: r.kind === "backtest" ? reproductionRequest(r.summary) : null,
+    reproduce: r.kind === "backtest" ? reproductionRequest(r.summary) : { request: null, reason: REPRODUCE_HOW[r.kind] },
   }));
 }
+
+/** Review L4: how an imported search, Stress analysis or recipe run is reproduced — in words, by the account itself. */
+const REPRODUCE_HOW: Record<Exclude<ImportedKind, "backtest">, string> = {
+  search: "To reproduce this search, run Find better settings in Optimize with the strategy, market, dates, costs and ranges shown here; it then runs as your own search.",
+  stress: "To reproduce this Stress analysis, run Stress on the same strategy, market and settings with the same benchmark; its windows are chosen again from the benchmark's own prices.",
+  recipe: "To reproduce this recipe run, start the same recipe from Optimize → Advanced research recipes with the same symbols and settings; it runs on your own results.",
+};
 
 /**
  * SHARE-02 — the ordinary backtest request an imported backtest result's
@@ -1358,11 +1366,17 @@ export function reproductionRequest(summary: Record<string, unknown>): { request
  */
 export async function linkReproduction(userId: string, importedId: string, backtestId: string): Promise<boolean> {
   if (!UUID.test(importedId) || !UUID.test(backtestId)) return false;
+  /*
+   * Review L4: only a backtest of the SAME strategy, timeframe and dates as
+   * the imported result's settings is linked as its reproduction.
+   */
   const res = await query(
     `UPDATE imported_research_results i SET reproduced_backtest_id = b.id
-       FROM backtests b
+       FROM backtests b JOIN strategies s ON s.id = b.strategy_id
       WHERE i.id = $1 AND i.owner_user_id = $3 AND i.kind = 'backtest'
-        AND b.id = $2 AND b.owner_user_id = $3 AND b.optimization_run_id IS NULL AND b.stress_run_id IS NULL`,
+        AND b.id = $2 AND b.owner_user_id = $3 AND b.optimization_run_id IS NULL AND b.stress_run_id IS NULL
+        AND s.key = i.summary->'engine'->>'strategyKey' AND b.timeframe = i.summary->>'timeframe'
+        AND b.start_time = (i.summary->>'startTime')::timestamptz AND b.end_time = (i.summary->>'endTime')::timestamptz`,
     [importedId, backtestId, userId]);
   return (res.rowCount ?? 0) > 0;
 }

@@ -222,3 +222,14 @@ test("SHARE-02: Stress analyses and recipe runs can be chosen for export", async
   assert.ok(screen.getByRole("checkbox", { name: "Export Recipe · Optimize ma_rr_v9 15m · quick" }));
   assert.match(document.body.textContent ?? "", /Finished recipe runs \(your own results\)/);
 });
+
+test("review L4: an imported search, Stress or recipe result says how to reproduce it, and offers no prefilled run", async () => {
+  imported = [{ id: "44444444-2222-4333-8444-555555555555", kind: "stress", title: "Stress · MA · BTCUSDT 1h", summary: { windows: [], benchmark: { symbol: "BTCUSDT" } },
+    source: { label: "Carol desk", exportedBy: "Carol desk", exportedAt: "2026-12-10T00:00:00.000Z", originalSource: null },
+    importedAt: "2026-12-11T00:00:00.000Z", reproducedHere: false, reproduction: null,
+    reproduce: { request: null, reason: "To reproduce this Stress analysis, run Stress on the same strategy, market and settings with the same benchmark." } }];
+  await mount();
+  const item = document.querySelector("[data-imported-result]")!;
+  assert.match(item.textContent ?? "", /To reproduce this Stress analysis, run Stress/);
+  assert.equal(button(/^Reproduce .* here$/), null);
+});

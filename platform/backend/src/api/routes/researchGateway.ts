@@ -75,7 +75,7 @@ import { isHostedControlOnly } from "../../compute/executionMode";
 import { query } from "../../db/pool";
 import { userIdOf } from "../../security/requestUser";
 import { ADMIN_USER_ID, isInstallationOwner } from "../../repositories/users";
-import { resultFiles, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
+import { allResultFiles, MAX_RESULT_FILES, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
 
 export const RESEARCH_UNAVAILABLE =
   "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
@@ -199,6 +199,8 @@ interface ControllerStatus {
 interface ControllerRun {
   id: string; name?: string | null; createdAt: string; kind: string; tree: { id?: string } | string;
   status: ControllerStatus; symbolCount?: number; workers?: number | null;
+  /** RES-02 review L2: "run" = another account's run (never the installation owner's). Absent from older services. */
+  outputScope?: string;
 }
 /** The parts of the controller's `/api/distributed` this file reads; peer identities stay there. */
 interface ControllerDistributed {
@@ -439,6 +441,7 @@ function toRun(r: ControllerRun) {
     symbolCount: r.symbolCount ?? null,
     kind: r.kind,
     workers: positive(r.workers),
+    outputScope: r.outputScope === "run" ? "run" as const : "tree" as const,
     ...progressOf(r.status),
   };
 }
@@ -486,12 +489,18 @@ export async function listRecipeRuns(timeoutMs = 5_000): Promise<ReturnType<type
  */
 export async function recordUnownedRecipeRuns(runs: readonly ReturnType<typeof toRun>[]): Promise<void> {
   if (runs.length === 0) return;
+  /*
+   * RES-02 review L2: a run-scope run was started for another account; one
+   * nobody recorded (its record failed) is NOBODY's — owner NULL and
+   * started_in_platform true, hidden from every account — never the owner's.
+   */
   await query(
-    `INSERT INTO research_recipe_runs (run_id, owner_user_id, tree_id, kind, name, created_at)
-     SELECT r.id, (SELECT id FROM users WHERE id = $2), COALESCE(r.tree, ''), r.kind, r.name, COALESCE(r.created_at, now())
-       FROM jsonb_to_recordset($1::jsonb) AS r(id text, tree text, kind text, name text, created_at timestamptz)
+    `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, output_scope, tree_id, kind, name, created_at)
+     SELECT r.id, CASE WHEN r.scope = 'run' THEN NULL ELSE (SELECT id FROM users WHERE id = $2) END, r.scope = 'run',
+            CASE WHEN r.scope = 'run' THEN 'run' ELSE 'tree' END, COALESCE(r.tree, ''), r.kind, r.name, COALESCE(r.created_at, now())
+       FROM jsonb_to_recordset($1::jsonb) AS r(id text, tree text, kind text, name text, created_at timestamptz, scope text)
      ON CONFLICT (run_id) DO NOTHING`,
-    [JSON.stringify(runs.map((r) => ({ id: r.id, tree: r.treeId, kind: r.kind, name: r.name,
+    [JSON.stringify(runs.map((r) => ({ id: r.id, tree: r.treeId, kind: r.kind, name: r.name, scope: r.outputScope,
       created_at: Number.isFinite(Date.parse(r.createdAt)) ? r.createdAt : null }))), ADMIN_USER_ID]);
 }
 
@@ -538,15 +547,26 @@ const FINISHED = new Set(["completed", "stopped", "failed"]);
  */
 async function readOwnResults(runId: string, ownerId: string, kind: string, state: string): Promise<RecipeResults> {
   const { artifacts } = await controller<{ artifacts: ArtifactRecord[] }>(`/api/runs/${runId}/artifacts`, { timeoutMs: 15_000 });
-  const files = resultFiles(kind, Array.isArray(artifacts) ? artifacts : []);
+  const every = allResultFiles(kind, Array.isArray(artifacts) ? artifacts : []);
+  const files = every.slice(0, MAX_RESULT_FILES);
   const previews = new Map<string, ArtifactPreview | null>();
+  let unread = 0;
   for (const path of files) {
     previews.set(path, await controller<ArtifactPreview>(
       `/api/runs/${runId}/artifact?scope=run&path=${encodeURIComponent(path)}`, { timeoutMs: 15_000 },
-    ).catch((error) => { if (error instanceof Unavailable) throw error; return null; }));
+    ).catch((error) => { if (error instanceof Unavailable) throw error; unread += 1; return null; }));
   }
-  const finished = FINISHED.has(state);
-  const results = summarise(kind, !finished, files, (p) => previews.get(p) ?? null);
+  /*
+   * Review L1: a summary is kept only when every file it reads was read. A
+   * file that could not be read leaves it provisional (not kept), so the next
+   * read tries again; what is beyond the bound is said in `incomplete`.
+   */
+  const finished = FINISHED.has(state) && unread === 0;
+  const results = summarise(kind, !finished, files, (p) => previews.get(p) ?? null, every.length);
+  if (unread > 0) {
+    results.incomplete = [results.incomplete, `${unread} result file(s) could not be read yet; they are read again next time.`]
+      .filter(Boolean).join(" ");
+  }
   if (finished) {
     await query(
       `INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results)
@@ -581,6 +601,42 @@ async function keepFinishedResults(req: FastifyRequest, runs: readonly Controlle
     await readOwnResults(row.run_id, userIdOf(req), row.kind, state)
       .catch((error: Error) => req.log.warn({ runId: row.run_id, err: error.message }, "recipe results not kept yet"));
   }
+}
+
+/**
+ * RES-02 review L3 — an account's live recipe runs of its own results
+ * (run scope), read BEFORE the account is deleted: deletion leaves their
+ * records nobody's, so nobody could see or stop them afterwards.
+ */
+export async function accountRecipeRunIds(userId: string): Promise<string[]> {
+  const { rows } = await query<{ run_id: string }>(
+    "SELECT run_id FROM research_recipe_runs WHERE owner_user_id = $1 AND output_scope = 'run'", [userId]);
+  return rows.map((r) => r.run_id);
+}
+
+/**
+ * Stop each of these runs that is still waiting or running (the controller's
+ * own dequeue / graceful stop). Best effort: a run already ended, or a
+ * Research service that cannot be reached, is logged and skipped. Returns the
+ * ids it asked to stop.
+ */
+export async function stopRecipeRuns(ids: readonly string[], log?: { warn: (o: object, m: string) => void }): Promise<string[]> {
+  const stopped: string[] = [];
+  for (const id of ids) {
+    if (!RUN_ID.test(id)) continue;
+    try {
+      const { state } = await controller<ControllerStatus>(`/api/runs/${id}/status`);
+      if (state === "created") {
+        await controller(`/api/runs/${id}/dequeue`, { method: "POST", body: {}, timeoutMs: 15_000 });
+      } else if (["launching", "starting", "running"].includes(state)) {
+        await controller(`/api/runs/${id}/stop`, { method: "POST", body: { reason: "account-deleted" }, timeoutMs: 15_000 });
+      } else continue;
+      stopped.push(id);
+    } catch (error) {
+      log?.warn({ runId: id, err: (error as Error).message }, "recipe run of a deleted account not stopped");
+    }
+  }
+  return stopped;
 }
 
 export async function researchGatewayRoutes(app: FastifyInstance): Promise<void> {
@@ -636,6 +692,11 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       // OWNER17:CMP-07: a run another account started is not listed.
       const recipes = runs.filter((r) => isRecipeKind(r.kind));
       const hidden = await othersRecipeRuns(req, recipes.map((r) => r.id));
+      // Review L2: an unrecorded run-scope run is nobody's, never the owner's.
+      const { rows: known } = await query<{ run_id: string }>(
+        "SELECT run_id FROM research_recipe_runs WHERE run_id = ANY($1::text[])", [recipes.map((r) => r.id)]);
+      const recorded = new Set(known.map((r) => r.run_id));
+      for (const r of recipes) if (r.outputScope === "run" && !recorded.has(r.id)) hidden.add(r.id);
       const own = recipes.filter((r) => !hidden.has(r.id)).slice(0, 20);
       await keepFinishedResults(req, own);
       const { rows: scopes } = await query<{ run_id: string; output_scope: string }>(
@@ -814,7 +875,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
        * starter here. Recording never stops a run the service already
        * created; the run is then unrecorded, i.e. the owner account's.
        */
-      await query(
+      const recorded = await query(
         `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings, output_scope, parent_run_id)
          VALUES ($1, $2, true, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, started_in_platform = true,
@@ -826,7 +887,15 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
           ...(workers ? { workers: workers.effective } : {}),
           ...(control.algorithmOptions ?? {}),
         }), owner ? "tree" : "run", fromRun],
-      ).catch((error: Error) => req.log.error({ runId: id, err: error.message }, "recipe run owner not recorded"));
+      ).then(() => true, (error: Error) => { req.log.error({ runId: id, err: error.message }, "recipe run owner not recorded"); return false; });
+      /*
+       * Review L2: another account's run that could not be recorded as its own
+       * is not started: it stays "created" in the Research service, read as
+       * nobody's (run scope), never the owner's and never running.
+       */
+      if (!recorded && !owner) {
+        return reply.code(503).send({ error: "This run could not be recorded as yours, so it was not started. Try again shortly." });
+      }
       let queued = false;
       try {
         await controller(`/api/runs/${id}/start`, { method: "POST", body: {}, timeoutMs: 60_000 });

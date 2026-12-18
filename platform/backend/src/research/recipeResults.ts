@@ -46,6 +46,12 @@ export interface RecipeResults {
   /** True while the run is still going: what it has written so far, not kept. */
   provisional: boolean;
   readAt: string;
+  /**
+   * Review L1: why this summary does not hold everything the run wrote (more
+   * result files than are read, or more re-tested rows than one preview
+   * holds), in words; null when it holds all of it. Never silent.
+   */
+  incomplete: string | null;
   search?: SearchBest[];
   folds?: FoldResult[];
   retests?: RetestResult[];
@@ -53,7 +59,7 @@ export interface RecipeResults {
 
 const OUT = "artifacts/output/";
 /** Files read per run, at most (one per symbol, or per symbol × fold). */
-export const MAX_RESULT_FILES = 120;
+export const MAX_RESULT_FILES = 400;
 const ROWS_PER_SYMBOL = 10;
 const MAX_INPUTS = 100;
 const SYMBOL = /^[A-Za-z0-9._:-]{1,120}$/;
@@ -84,6 +90,11 @@ function inputsOf(raw: unknown): Record<string, unknown> {
 
 /** The files of the run's own output this summary reads, by kind. */
 export function resultFiles(kind: string, records: readonly ArtifactRecord[]): string[] {
+  return allResultFiles(kind, records).slice(0, MAX_RESULT_FILES);
+}
+
+/** Every result file of the run's own output of its kind (sorted), before the bound. */
+export function allResultFiles(kind: string, records: readonly ArtifactRecord[]): string[] {
   const own = records
     .map((r) => r.relativeToRun)
     .filter((p): p is string => typeof p === "string" && p.startsWith(OUT) && !p.split("/").includes(".."));
@@ -92,7 +103,7 @@ export function resultFiles(kind: string, records: readonly ArtifactRecord[]): s
     : kind === "walk-forward" ? pick(/^folds\/[^/]+\/[^/]+\.json$/)
       : kind === "holdout" || kind === "replay" ? pick(/^out\/[^/]+\.(jsonl|skipped\.json)$/)
         : [];
-  return files.sort().slice(0, MAX_RESULT_FILES);
+  return files.sort();
 }
 
 /**
@@ -100,8 +111,10 @@ export function resultFiles(kind: string, records: readonly ArtifactRecord[]): s
  * to its preview (or null when it could not be read: left out, never guessed).
  */
 export function summarise(kind: string, provisional: boolean, files: readonly string[],
-  read: (path: string) => ArtifactPreview | null): RecipeResults {
-  const out: RecipeResults = { kind, provisional, readAt: new Date().toISOString() };
+  read: (path: string) => ArtifactPreview | null, totalFiles = files.length): RecipeResults {
+  const out: RecipeResults = { kind, provisional, readAt: new Date().toISOString(), incomplete: null };
+  const gaps: string[] = [];
+  if (totalFiles > files.length) gaps.push(`${files.length} of its ${totalFiles} result files are shown`);
   if (kind === "search") {
     out.search = [];
     for (const path of files) {
@@ -150,13 +163,23 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
       }
       const e = entry(symbol);
       e.truncated = preview.truncated === true;
-      const lines = typeof preview.content === "string" ? preview.content.split("\n") : [];
-      // A truncated preview's last line may be cut: only whole lines count.
-      if (e.truncated) lines.pop();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let row: Record<string, any>;
-        try { row = JSON.parse(line) as Record<string, any>; } catch { continue; }
+      /*
+       * Review H1: the Research service returns a .jsonl preview as a LIST of
+       * parsed rows (research `storage.artifact_preview`, at most 500); a
+       * string (older/other source) is read line by line, and a truncated
+       * string's last line may be cut, so only whole lines count.
+       */
+      let rows: unknown[];
+      if (Array.isArray(preview.content)) rows = preview.content;
+      else {
+        const lines = typeof preview.content === "string" ? preview.content.split("\n") : [];
+        if (e.truncated) lines.pop();
+        rows = lines.filter((l) => l.trim()).map((l) => { try { return JSON.parse(l) as unknown; } catch { return null; } });
+      }
+      if (e.truncated) gaps.push(`${symbol}: only the first ${rows.length} re-tested settings could be read`);
+      for (const raw of rows) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const row = raw as Record<string, any>;
         e.retested += 1;
         const rank = num(row.rank);
         if (rank === null) continue;
@@ -171,5 +194,6 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
     }
     out.retests = [...bySymbol.values()].sort((a, b) => a.symbol.localeCompare(b.symbol));
   }
+  out.incomplete = gaps.length > 0 ? `Not everything this run wrote is here: ${gaps.join("; ")}.` : null;
   return out;
 }

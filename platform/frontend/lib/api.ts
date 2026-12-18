@@ -2571,6 +2571,8 @@ export interface ResearchRecipeMetrics {
 /** RES-02: an account's own recipe results (backend `research/recipeResults.ts`). */
 export interface ResearchRecipeResults {
   kind: string; provisional: boolean; readAt: string;
+  /** Review L1: what this summary does not hold, in words (null/absent: everything the run wrote). */
+  incomplete?: string | null;
   search?: { symbol: string; score: number | null; metrics: ResearchRecipeMetrics; inputs: Record<string, unknown> }[];
   folds?: {
     fold: string; symbol: string; skipped: string | null;
