@@ -24,7 +24,7 @@ function serve(answer: { mode: "enforce" | "off"; assetId: string | null; status
       symbol: symbol.toUpperCase(), mode: answer.mode,
       shariah: { mode: answer.mode, policyVersion: answer.mode === "enforce" ? "TS_SHARIAH_V1" : null,
         assetId: answer.assetId, baseAsset: "SOL", effectiveStatus: answer.status, publicationId: null },
-      buyAllowed: answer.reason === null, buyBlockedReason: answer.reason, sellAllowed: true, uncoveredQuote: null,
+      buyAllowed: answer.reason === null, buyBlockedReason: answer.reason, sellAllowed: true,
     };
   });
 }

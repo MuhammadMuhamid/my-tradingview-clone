@@ -239,10 +239,9 @@ export interface ScreenerRow {
    * account, joined in by the page from the server gate (OWNER17 SH-01C) —
    * the scanner service knows nothing about it. Absent (undefined) means "not
    * joined yet"; "UNKNOWN" means this exact listing has no Shariah registry
-   * identity, which is not the same thing as permitted; "NOT COVERED" means
-   * the policy does not yet cover the pair's quote currency.
+   * identity, which is not the same thing as permitted.
    */
-  shariah?: "ELIGIBLE" | "EXCLUDED" | "REVIEW" | "UNKNOWN" | "NOT COVERED";
+  shariah?: "ELIGIBLE" | "EXCLUDED" | "REVIEW" | "UNKNOWN";
 }
 
 export interface IndicatorSpec {

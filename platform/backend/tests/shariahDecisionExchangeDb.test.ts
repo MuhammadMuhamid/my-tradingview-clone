@@ -9,12 +9,13 @@
  *   - The export carries exact listing identity, policy, evidence, reason,
  *     classification and provenance — and no email, account id or row id.
  *   - Preview writes nothing and sorts every item: addition, duplicate,
- *     conflict, stale, incompatible (unknown listing / uncovered quote) and
+ *     conflict, stale, incompatible (unknown or no-longer-listed listing) and
  *     invalid (tampered, wrong policy); an oversize or foreign file is refused.
  *   - Adoption is explicit: "all" never takes a conflict, a conflict needs its
- *     own choice, an uncovered quote is recorded only as REVIEW, and the source
- *     and the adoption are recorded separately.
- *   - B's own gate then allows BUY only for the adopted covered ELIGIBLE; A's
+ *     own choice, a no-longer-listed listing is recorded only as REVIEW, and
+ *     the source and the adoption are recorded separately.
+ *   - B's own gate then allows BUY only for the adopted ELIGIBLE listings (a
+ *     USD-quoted one included: the "uncovered quote" rule was superseded by owner decision 2026-12-18); A's
  *     decisions and Mode are untouched; re-adopting the same file is a no-op.
  *
  * FIXTURES ONLY. Every classification below is a LABELLED TEST FIXTURE
@@ -253,14 +254,17 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.deepEqual([byBase("ETH").category, byBase("ETH").adoptAs, byBase("ETH").inBulk], ["conflict", "EXCLUDED", false]);
     assert.deepEqual([byBase("XRP").category, byBase("XRP").adoptAs], ["stale", "ELIGIBLE"]);
     assert.match(byBase("XRP").reasons.join(" "), /past the 180-day re-review horizon/);
-    assert.deepEqual([byBase("ADA").category, byBase("ADA").adoptAs], ["incompatible", "REVIEW"], "uncovered quote: REVIEW only");
-    assert.match(byBase("ADA").reasons.join(" "), /does not cover USD-quoted pairs/);
+    // The "uncovered quote: REVIEW only" rule is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    // ADA-USD used to be "incompatible", adoptable only as REVIEW ("does not cover USD-quoted pairs").
+    assert.deepEqual([byBase("ADA").category, byBase("ADA").adoptAs], ["addition", "ELIGIBLE"], "a USD-quoted listing is an ordinary addition");
+    assert.doesNotMatch(byBase("ADA").reasons.join(" "), /does not cover|quoted pairs/);
     assert.deepEqual([byBase("DOT").category, byBase("DOT").adoptAs], ["incompatible", null], "an unknown listing cannot be adopted");
     assert.deepEqual([byBase("LTC").category, byBase("LTC").adoptAs], ["invalid", null]);
     assert.match(byBase("LTC").reasons.join(" "), /changed after it was exported/);
     assert.deepEqual([byBase("ETC").category], ["invalid"]);
     assert.match(byBase("ETC").reasons.join(" "), /policy "TS_SHARIAH_V2"/);
-    assert.deepEqual(preview.counts, { addition: 1, duplicate: 1, conflict: 1, stale: 1, incompatible: 2, invalid: 2 });
+    // Was { addition: 1, ..., incompatible: 2 } before the uncovered-quote rule was superseded by owner decision 2026-12-18.
+    assert.deepEqual(preview.counts, { addition: 2, duplicate: 1, conflict: 1, stale: 1, incompatible: 1, invalid: 2 });
     // Review F2: the recipient reads the source's grounds before adopting.
     const btc = res.json().items.find((i: PreviewItem) => i.listing?.base === "BTC");
     assert.equal(btc.reason, "LABELLED TEST FIXTURE — ELIGIBLE, not research.");
@@ -318,13 +322,14 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.match(total.json().error, /cites 5020 evidence entries, more than the 5000/);
   });
 
-  await t.test("B adopts all: additions, stale and REVIEW-only items; never a conflict; source and adoption recorded apart", async () => {
+  await t.test("B adopts all: additions (a USD-quoted listing included) and stale items; never a conflict; source and adoption recorded apart", async () => {
     const res = await app.inject({ method: "POST", url: "/api/shariah/exchange/adopt", headers: as("b"),
       payload: { document: fileFor(), select: "all" } });
     assert.equal(res.statusCode, 200, res.body);
     const body = res.json() as { adopted: { assetId: string; classification: string }[]; skipped: { category: string; reason: string }[] };
+    // ADA-USD was adopted as REVIEW before the uncovered-quote rule was superseded by owner decision 2026-12-18.
     assert.deepEqual(body.adopted.map((a) => [a.assetId, a.classification]).sort(),
-      [[ids.BTC, "ELIGIBLE"], [ids.XRP, "ELIGIBLE"], [ids.ADA, "REVIEW"]].sort());
+      [[ids.BTC, "ELIGIBLE"], [ids.XRP, "ELIGIBLE"], [ids.ADA, "ELIGIBLE"]].sort());
     assert.ok(body.skipped.some((s) => s.category === "conflict" && s.reason === "Your decision was kept."));
     const eth = (await query("SELECT classification FROM shariah_account_records WHERE user_id = $1 AND asset_id = $2", [B, ids.ETH])).rows[0]!;
     assert.equal(eth.classification, "REVIEW", "B's own conflicting decision is kept");
@@ -340,9 +345,10 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.equal(row.import_source.classification, "ELIGIBLE");
     assert.equal(row.import_source.reviewedAt, FIXTURE_AT);
     const ada = (await query("SELECT reason, import_source FROM shariah_publications WHERE owner_user_id = $1 AND asset_id = $2", [B, ids.ADA])).rows[0]!;
-    assert.match(ada.reason, /^Adopted as REVIEW \(research evidence only\)/);
+    // Was "Adopted as REVIEW (research evidence only)" / adoptedAs REVIEW (superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON).
+    assert.equal(ada.reason, "LABELLED TEST FIXTURE — ELIGIBLE, not research.", "adopted unchanged, with the source's own reason");
     assert.equal(ada.import_source.classification, "ELIGIBLE");
-    assert.equal(ada.import_source.adoptedAs, "REVIEW");
+    assert.equal(ada.import_source.adoptedAs, "ELIGIBLE");
     // The evidence became B's own copy.
     const ev = (await query(`SELECT count(*)::int AS n FROM shariah_evidence WHERE asset_id = $1 AND created_by_user = $2`, [ids.BTC, B])).rows[0]!;
     assert.equal(ev.n, 1);
@@ -363,8 +369,9 @@ test("OWNER17 SH-01 B2: export, preview and deliberate adoption of Shariah decis
     assert.equal((await evaluateShariahGate({ symbol: "BTCUSDT", side: "BUY", userId: B })).allowed, true, "adopted covered ELIGIBLE");
     assert.equal((await evaluateShariahGate({ symbol: "ETHUSDT", side: "BUY", userId: B })).allowed, false, "adopted EXCLUDED");
     assert.equal((await evaluateShariahGate({ symbol: "LTCUSDT", side: "BUY", userId: B })).allowed, false, "not adopted");
+    // Was refused ("uncovered quote: REVIEW only, never BUY"); superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
     assert.equal((await evaluateShariahGate({ symbol: "ADA-USD", canonicalInstrumentId: ADA_CB, venue: "coinbase", side: "BUY", userId: B })).allowed,
-      false, "uncovered quote: REVIEW only, never BUY");
+      true, "B's adopted ELIGIBLE for the exact ADA-USD listing clears a BUY");
     assert.equal((await evaluateShariahGate({ symbol: "ETHUSDT", side: "SELL", userId: B })).allowed, true, "SELL is never blocked");
 
     assert.equal(await aState(), aBefore, "A's decisions, publications and Mode are unchanged");

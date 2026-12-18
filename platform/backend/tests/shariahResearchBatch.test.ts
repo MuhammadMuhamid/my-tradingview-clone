@@ -28,9 +28,8 @@ import {
 } from "../src/shariah/catalog";
 import { REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT } from "../src/shariah/reviewPack";
 import { parseReviewResults } from "../src/shariah/reviewImport";
-import {
-  TS_SHARIAH_V1, TS_SHARIAH_V1_QUOTE_ASSETS, policyCoversQuote, quoteScopedStatus, uncoveredQuoteNote,
-} from "../src/shariah/policy";
+import * as policy from "../src/shariah/policy";
+import { TS_SHARIAH_V1 } from "../src/shariah/policy";
 
 // ── allocation ──────────────────────────────────────────────────────────────
 
@@ -323,18 +322,31 @@ test("OWNER17 SH-01 review F5: a registry adapter for BINANCE can never reuse th
   assert.ok(spotResearchVenues().every((v) => v.id !== "binance-spot" && v.id !== RESEARCH_VENUE.id && v.venueId !== "BINANCE"));
 });
 
-test("OWNER17 SH-01 review F1: TS_SHARIAH_V1 covers the USDT quote only; another quote is never ELIGIBLE", () => {
-  assert.deepEqual([...TS_SHARIAH_V1_QUOTE_ASSETS], ["USDT"]);
-  assert.equal(policyCoversQuote("usdt"), true);
-  for (const quote of ["USD", "USDC", "EUR", "BTC"]) {
-    assert.equal(policyCoversQuote(quote), false, quote);
-    assert.equal(quoteScopedStatus("ELIGIBLE", quote), "REVIEW");
-    assert.equal(quoteScopedStatus("EXCLUDED", quote), "EXCLUDED");
-    assert.equal(quoteScopedStatus("REVIEW", quote), "REVIEW");
+// Superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+// This test used to prove TS_SHARIAH_V1 covered the USDT quote only (`policyCoversQuote`,
+// `quoteScopedStatus` turning ELIGIBLE into REVIEW for USD/USDC/EUR/BTC, and the "does not yet
+// cover USD-quoted pairs" note). It now proves that rule is gone: no quote helper remains, and a
+// listing batch of USD/EUR pairs carries no quote flag and no "buying stays refused" instruction.
+test("OWNER17 SH-01 review F1 (superseded 2026-12-18): the policy no longer restricts any quote currency", () => {
+  for (const removed of ["TS_SHARIAH_V1_QUOTE_ASSETS", "policyCoversQuote", "quoteScopedStatus", "uncoveredQuoteNote"]) {
+    assert.equal(removed in policy, false, `${removed} is still exported`);
   }
-  assert.equal(quoteScopedStatus("ELIGIBLE", "USDT"), "ELIGIBLE");
-  assert.equal(uncoveredQuoteNote("usd", true),
-    "Researched; the screening policy TS_SHARIAH_V1 does not yet cover USD-quoted pairs, so buying is refused while Shariah Mode is on. Selling is never blocked.");
+  assert.equal(policy.effectiveShariahStatus({ classification: "ELIGIBLE", lifecycle: "SCREENED" }), "ELIGIBLE");
+  const listing = (assetId: string, quote: string): BatchFileAsset => ({
+    ...fileAsset(assetId, "SOL"),
+    venueListing: { venueId: "COINBASE", quoteAsset: quote, symbol: `SOL-${quote}`,
+      instrumentId: `instrument:v1:COINBASE:spot:SOL:${quote}:${quote}:spot` },
+  });
+  const doc = buildBatchFile({
+    batchId: "SB-2026-12-18-01", fileNo: 1, fileCount: 1, generatedAt: "2026-12-18T09:00:00.000Z",
+    needsReviewTotal: 2, assets: [listing("21", "USD"), listing("22", "EUR")],
+    venue: { id: "coinbase-spot", label: "Coinbase Exchange Spot" },
+  });
+  assert.deepEqual(doc.assets.map((a) => (a.listing as { pair: string }).pair), ["SOL/USD", "SOL/EUR"]);
+  for (const a of doc.assets) assert.equal("quoteCoveredByPolicy" in a.listing, false);
+  const text = JSON.stringify(doc.instructions);
+  assert.doesNotMatch(text, /names only USDT|quoteCoveredByPolicy|buying them stays refused/);
+  assert.match(text, /do not judge the venue or the quote asset/, "the researcher is still told not to judge the quote");
 });
 
 // ── the gate in front of every new write ────────────────────────────────────

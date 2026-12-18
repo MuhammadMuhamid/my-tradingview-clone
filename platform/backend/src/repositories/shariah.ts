@@ -13,7 +13,7 @@
  */
 import { query } from "../db/pool";
 import {
-  effectiveShariahStatus, policyCoversQuote, quoteScopedStatus,
+  effectiveShariahStatus,
   type Classification,
   type Lifecycle,
   type PolicyVersion,
@@ -72,8 +72,6 @@ export interface ShariahListingIdentity {
   symbol: string;
   instrumentId: string;
   available: boolean;
-  /** TS_SHARIAH_V1 names this quote (USDT). False: never ELIGIBLE for BUY under this version. */
-  quoteCovered: boolean;
 }
 
 interface AssetStateRow {
@@ -172,15 +170,11 @@ const selectListingState = (accountParam: string): string => `
 `;
 
 function toListingState(row: ListingStateRow): ShariahAssetState {
-  const state = toAssetState(row);
-  const quoteCovered = policyCoversQuote(row.quote_asset);
+  // The listing's own decision, whatever its quote currency (owner decision 2026-12-18).
   return {
-    ...state,
-    // Review F1: the stored decision is kept; only BUY eligibility is withheld
-    // for a quote TS_SHARIAH_V1 does not name.
-    effectiveStatus: quoteScopedStatus(state.effectiveStatus, row.quote_asset),
+    ...toAssetState(row),
     listing: { venue: row.venue, quoteAsset: row.quote_asset, symbol: row.symbol,
-      instrumentId: row.instrument_id, available: row.available, quoteCovered },
+      instrumentId: row.instrument_id, available: row.available },
   };
 }
 

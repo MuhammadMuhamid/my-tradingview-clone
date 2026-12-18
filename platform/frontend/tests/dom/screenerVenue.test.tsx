@@ -108,7 +108,7 @@ test("a Kraken row says Kraken and offers no chart it cannot name exactly", asyn
  * ELIGIBLE only where the fixture says so. Anything not listed has no
  * registry identity. Every request's identities are recorded.
  */
-type Answer = { assetId: string | null; effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED"; uncoveredQuote?: string };
+type Answer = { assetId: string | null; effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED" };
 const asked: string[][] = [];
 function serveShariah(answers: Record<string, Answer>): void {
   asked.length = 0;
@@ -123,8 +123,7 @@ function serveShariah(answers: Record<string, Answer>): void {
           symbol, mode: "enforce",
           shariah: { mode: "enforce", policyVersion: "TS_SHARIAH_V1", assetId: a.assetId, baseAsset: null,
             effectiveStatus: a.effectiveStatus, publicationId: null },
-          buyAllowed: a.effectiveStatus === "ELIGIBLE" && !a.uncoveredQuote, buyBlockedReason: null, sellAllowed: true,
-          uncoveredQuote: a.uncoveredQuote ?? null,
+          buyAllowed: a.effectiveStatus === "ELIGIBLE", buyBlockedReason: null, sellAllowed: true,
         };
       }),
     };
@@ -149,7 +148,9 @@ test("Coinbase rows show their own exact listing's status â€” never Binance's â€
     ETHUSDT: { assetId: "2", effectiveStatus: "ELIGIBLE" },          // Binance ETH: must not leak to Coinbase
     [CB("SOL", "USDT")]: { assetId: "10", effectiveStatus: "ELIGIBLE" },
     [CB("ETH", "USDT")]: { assetId: "11", effectiveStatus: "REVIEW" },
-    [CB("BTC", "USD")]: { assetId: "12", effectiveStatus: "REVIEW", uncoveredQuote: "USD" },
+    // A USD-quoted listing the account approved. It used to be answered REVIEW with `uncoveredQuote: "USD"` and
+    // read NOT COVERED; that is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    [CB("BTC", "USD")]: { assetId: "12", effectiveStatus: "ELIGIBLE" },
   });
   render(<ScannerPage />);
   await settle(8);
@@ -157,19 +158,21 @@ test("Coinbase rows show their own exact listing's status â€” never Binance's â€
   // One bulk read, by exact canonical identities only.
   assert.deepEqual(asked.flat().sort(), [CB("ADA", "USDT"), CB("BTC", "USD"), CB("ETH", "USDT"), CB("SOL", "USDT")]);
   assert.deepEqual(shariahCells(), {
-    "SOL/USDT": "ELIGIBLE", "ETH/USDT": "REVIEW", "BTC/USD": "NOT COVERED", "ADA/USDT": "UNKNOWN",
+    "SOL/USDT": "ELIGIBLE", "ETH/USDT": "REVIEW", "BTC/USD": "ELIGIBLE", "ADA/USDT": "UNKNOWN",
   });
   assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
   const toggle = screen.getByRole("button", { name: "Shariah-eligible only" });
   assert.equal(toggle.hasAttribute("disabled"), false);
   fireEvent.click(toggle);
   await settle(2);
-  assert.deepEqual(symbolRows(), ["SOL/USDT"]);
+  assert.deepEqual([...symbolRows()].sort(), ["BTC/USD", "SOL/USDT"]);
 });
 
-test("an EXCLUDED decision on an uncovered quote still reads EXCLUDED", async () => {
+// Was "an EXCLUDED decision on an uncovered quote still reads EXCLUDED"; the "uncovered quote" is
+// superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON. A USD-quoted listing reads its own decision, EXCLUDED included.
+test("a USD-quoted listing reads its own decision: EXCLUDED is EXCLUDED", async () => {
   serve(COINBASE, [row(COINBASE, "SOL/USD", 150)]);
-  serveShariah({ [CB("SOL", "USD")]: { assetId: "12", effectiveStatus: "EXCLUDED", uncoveredQuote: "USD" } });
+  serveShariah({ [CB("SOL", "USD")]: { assetId: "12", effectiveStatus: "EXCLUDED" } });
   render(<ScannerPage />);
   await settle(8);
   assert.deepEqual(shariahCells(), { "SOL/USD": "EXCLUDED" });

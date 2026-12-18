@@ -456,8 +456,6 @@ test("an older rejection of the same asset in another batch is shown to the appr
 test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed on its own, and exact listings are batched", async () => {
   const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
   const SOLD_CB = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
-  const NOTE = (researched: boolean) => `${researched ? "Researched; the" : "The"} screening policy TS_SHARIAH_V1 does not yet cover ` +
-    "USD-quoted pairs, so buying is refused while Shariah Mode is on. Selling is never blocked.";
   const venues = [
     VENUES[0],
     { id: "coinbase-spot", label: "Coinbase — Spot", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT, venueId: "COINBASE" },
@@ -467,11 +465,12 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   const listing = (key: string, base: string, quote: string, over: Partial<ShariahCatalogAsset> = {}): ShariahCatalogAsset =>
     ({ ...row(base), key, pair: `${base}/${quote}`, quoteAsset: quote, instrumentId: key, symbol: `${base}-${quote}`, ...over });
   const coinbase = [
-    listing("instrument:v1:COINBASE:spot:ADA:USD:USD:spot", "ADA", "USD", { quoteCovered: false, note: NOTE(false) }),
-    // A researched USD pair (labelled fixture): the published decision stands, buying is refused (review F1).
-    listing(SOLD_CB, "SOL", "USD", { assetId: "50", lifecycle: "SCREENED", effectiveStatus: "REVIEW", quoteCovered: false, note: NOTE(true),
+    listing("instrument:v1:COINBASE:spot:ADA:USD:USD:spot", "ADA", "USD"),
+    // A researched USD pair (labelled fixture) published ELIGIBLE. Review F1 used to make the server send it as
+    // REVIEW with `quoteCovered: false` and a "does not yet cover" note; that is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    listing(SOLD_CB, "SOL", "USD", { assetId: "50", lifecycle: "SCREENED", effectiveStatus: "ELIGIBLE",
       lastResearchedAt: "2026-12-17T10:00:00.000Z" }),
-    listing(SOL_CB, "SOL", "USDT", { quoteCovered: true, note: null }),
+    listing(SOL_CB, "SOL", "USDT"),
   ];
   const asked: string[] = [];
   server.routes.set("GET /api/shariah/catalog", (_body, url) => {
@@ -522,11 +521,14 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   assert.ok(within(region).getByRole("columnheader", { name: "Pair" }));
   assert.deepEqual(within(region).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")),
     ["Select ADA/USD", "Select SOL/USD", "Select SOL/USDT"]);
-  // Review F1: the USD pair reads "Researched; buying refused", never "Needs review", and says why.
+  // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+  // The USD pair used to read "Researched; buying refused · USD quote not covered" under a page notice that
+  // USD pairs could not be bought; it now reads its own decision, and no quote notice is shown.
   const usdRow = within(region).getByRole("checkbox", { name: "Select SOL/USD" }).closest("tr")!;
-  assert.match(usdRow.textContent ?? "", /Researched; buying refused.*USD quote not covered/);
-  assert.equal(usdRow.querySelector("[data-help]")?.getAttribute("data-help"), NOTE(true));
-  assert.match(document.body.textContent ?? "", /does not yet\s+cover pairs quoted in USD,\s+so buying them is refused while Shariah Mode is on, whatever the research finds\. Selling is never blocked\./);
+  assert.match(usdRow.textContent ?? "", /Eligible\s*ELIGIBLE/);
+  assert.doesNotMatch(usdRow.textContent ?? "", /not covered|buying refused/);
+  assert.equal(usdRow.querySelector("[data-help]"), null);
+  assert.doesNotMatch(document.body.textContent ?? "", /does not yet\s+cover|quote not covered/);
   assert.ok(screen.getByText(/A decision here never applies to the same coin on another market or another pair/));
   fireEvent.click(button("Refresh available assets")!);
   await settle(4);
@@ -557,7 +559,7 @@ test("OWNER17 SH-01 review F4: a long venue list renders a bounded first page; s
   const rows: ShariahCatalogAsset[] = Array.from({ length: 450 }, (_, i) => {
     const base = `K${String(i).padStart(3, "0")}`;
     const key = `instrument:v1:KRAKEN:spot:${base}:USDT:USDT:spot`;
-    return { ...row(base), key, pair: `${base}/USDT`, quoteAsset: "USDT", instrumentId: key, quoteCovered: true, note: null };
+    return { ...row(base), key, pair: `${base}/USDT`, quoteAsset: "USDT", instrumentId: key };
   });
   server.routes.set("GET /api/shariah/catalog", (_body, url) => {
     const kraken = url.searchParams.get("venue") === "kraken-spot";
@@ -592,19 +594,21 @@ test("OWNER17 SH-01 review F4: a long venue list renders a bounded first page; s
 
 test("OWNER17 SH-01 B1: the decision history names the exact listing (venue, pair, quote), not the ticker alone", async () => {
   seed(true);
-  // LABELLED FIXTURE decisions: a Coinbase SOL/USD listing (quote not covered) and Binance SOL/USDT.
+  // LABELLED FIXTURE decisions: a Coinbase SOL/USD listing and Binance SOL/USDT.
   const row = (decisionId: string, listing: Record<string, unknown>, classification: string) => ({
     decisionId, batchId: BATCH, fileId: `${BATCH}-F1`, assetId: decisionId, baseAsset: "SOL", decision: "approved",
     classification, decidedBy: "owner@preview.test", decidedAt: "2026-12-15T10:00:00.000Z", revision: "c".repeat(64),
     resultSha256: "e".repeat(64), publicationId: `9${decisionId}`, note: null, listing });
   server.routes.set("GET /api/shariah/research-decisions", () => ({ decisions: [
-    row("1", { venue: "Coinbase", pair: "SOL/USD", quoteAsset: "USD", quoteCovered: false }, "ELIGIBLE"),
-    row("2", { venue: "Binance", pair: "SOL/USDT", quoteAsset: "USDT", quoteCovered: true }, "ELIGIBLE"),
+    row("1", { venue: "Coinbase", pair: "SOL/USD", quoteAsset: "USD" }, "ELIGIBLE"),
+    row("2", { venue: "Binance", pair: "SOL/USDT", quoteAsset: "USDT" }, "ELIGIBLE"),
   ] }));
   await mount();
   const history = screen.getByRole("region", { name: "Recorded decisions" });
   const rows = [...history.querySelectorAll("tbody tr")].map((r) => r.textContent ?? "");
-  assert.match(rows[0]!, /SOL\/USD\s*Coinbase\s*USD quote not covered by the policy: buying stays refused/);
+  // The SOL/USD row used to add "USD quote not covered by the policy: buying stays refused"; that is
+  // superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+  assert.match(rows[0]!, /SOL\/USD\s*Coinbase/);
   assert.match(rows[1]!, /SOL\/USDT\s*Binance/);
-  assert.doesNotMatch(rows[1]!, /not covered/);
+  for (const r of rows) assert.doesNotMatch(r, /not covered|stays refused/);
 });

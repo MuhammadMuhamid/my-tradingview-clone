@@ -1019,8 +1019,6 @@ export async function shariahRoutes(
       buyAllowed: decision.allowed,
       buyBlockedReason: decision.reason,
       sellAllowed: true,
-      // OWNER17 SH-01C: an exact listing whose quote TS_SHARIAH_V1 does not cover (display only).
-      uncoveredQuote: decision.uncoveredQuote,
     });
     /*
      * OWNER17 SH-01C: many listings in one read (the Screener's rows), each

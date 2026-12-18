@@ -27,7 +27,7 @@
  * no batch id is still accepted here and matched to a file by its assets.
  */
 import { createHash } from "node:crypto";
-import { TS_SHARIAH_V1, policyCoversQuote } from "./policy";
+import { TS_SHARIAH_V1 } from "./policy";
 import {
   REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT, buildReviewPack, needsReview,
   type ReviewPackPriorEvidence, type ReviewPackPriorPublication, type ReviewPackSource,
@@ -125,17 +125,12 @@ export function batchVenueOf(id: string): BatchVenue {
   return spot ? { id: spot.id, label: spot.label } : { id: RESEARCH_VENUE.id, label: RESEARCH_VENUE.label };
 }
 
-const listingBatchInstructions = (venue: BatchVenue, uncoveredQuotes: readonly string[]): string[] => [
+const listingBatchInstructions = (venue: BatchVenue): string[] => [
   `Every asset in this file is a listing on ${venue.label}, not on Binance. Each one is the base asset of that exact listing ` +
     "(`listing.pair`, `listing.instrumentId`); research the project behind it. A decision recorded from your answer applies to that listing only.",
   // Review F2: the premises are the policy's own text, kept unchanged; say what they mean for this file.
   "`policy.premises` describe the policy's original scope (Binance Spot, USDT as the quote asset). They do not change your task: " +
     "answer `policy.questions` about each listing's base asset, apply the rest of `policy` exactly as written, and do not judge the venue or the quote asset.",
-  ...(uncoveredQuotes.length === 0 ? [] : [
-    `${TS_SHARIAH_V1} names only USDT as the quote asset. Listings here quoted in ${uncoveredQuotes.join(", ")} ` +
-      "(`listing.quoteCoveredByPolicy: false`) are researched the same way, but whatever the finding, buying them stays refused " +
-      "while Shariah Mode is on until a policy version covers that quote. Do not change your classification because of this.",
-  ]),
 ];
 
 function listingReviewReason(asset: BatchFileAsset, venue: string, pair: string, fallback: string): string {
@@ -197,8 +192,7 @@ export function buildBatchFile(input: {
     needsReviewTotal: base.needsReviewTotal,
     policy: base.policy,
     instructions: [...base.instructions, ...batchInstructions(input.batchId, fileId, input.fileNo, input.fileCount),
-      ...(listingBatch ? listingBatchInstructions(venue, [...new Set(input.assets
-        .map((a) => a.venueListing?.quoteAsset).filter((q): q is string => q !== undefined && !policyCoversQuote(q)))].sort()) : []),
+      ...(listingBatch ? listingBatchInstructions(venue) : []),
       ...fieldInstructions],
     resultContract: {
       ...base.resultContract,
@@ -238,8 +232,6 @@ export function venueListingIdentity(venueId: string, baseAsset: string, quoteAs
     pair: `${baseAsset}/${quoteAsset}`,
     symbol,
     instrumentId,
-    /** Review F1: TS_SHARIAH_V1 names this quote; false means never ELIGIBLE for BUY under this version. */
-    quoteCoveredByPolicy: policyCoversQuote(quoteAsset),
   };
 }
 
@@ -1502,10 +1494,8 @@ export interface ResearchDecision {
   /**
    * OWNER17 SH-01 B1 (slice A residual): the EXACT listing decided — venue,
    * pair and quote — so a Coinbase SOL-USD decision never reads as "SOL".
-   * `quoteCovered: false` means TS_SHARIAH_V1 does not name this quote, so the
-   * decision cannot make the listing ELIGIBLE for BUY whatever it says.
    */
-  listing: { venue: string; pair: string; quoteAsset: string; quoteCovered: boolean };
+  listing: { venue: string; pair: string; quoteAsset: string };
 }
 
 /**
@@ -1552,10 +1542,8 @@ export async function listDecisions(db: ShariahDbClient, viewer: BatchViewer, op
     publicationId: r.publication_id === null ? null : String(r.publication_id),
     note: r.note,
     listing: r.listing_venue
-      ? { venue: venueName(r.listing_venue), pair: `${r.base_asset}/${r.listing_quote}`, quoteAsset: r.listing_quote!,
-        quoteCovered: policyCoversQuote(r.listing_quote!) }
-      : { venue: venueName("BINANCE"), pair: `${r.base_asset}/${CATALOG_QUOTE}`, quoteAsset: CATALOG_QUOTE,
-        quoteCovered: policyCoversQuote(CATALOG_QUOTE) },
+      ? { venue: venueName(r.listing_venue), pair: `${r.base_asset}/${r.listing_quote}`, quoteAsset: r.listing_quote! }
+      : { venue: venueName("BINANCE"), pair: `${r.base_asset}/${CATALOG_QUOTE}`, quoteAsset: CATALOG_QUOTE },
   }));
 }
 
