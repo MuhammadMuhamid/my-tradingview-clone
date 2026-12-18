@@ -9,6 +9,8 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { Pool } from "pg";
+import { syntheticInput } from "./support/nativeSynthetic";
+import { runNativeInWorker } from "../src/pine/runInWorker";
 
 const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
 const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_job_lifecycle`;
@@ -31,7 +33,7 @@ async function prepare(): Promise<string | null> {
   }
 }
 
-const QUIET = { info: () => {}, error: () => {} };
+const QUIET = { info: () => {}, error: () => {}, warn: () => {} };
 
 test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
   const skip = await prepare();
@@ -184,6 +186,76 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
     assert.equal(body.status, "error");
     assert.equal(body.endReason, null);
     assert.equal(body.error, "no 1h data for BTCUSDT");
+  });
+
+  /*
+   * OWNER17:CMP-02: the simulation runs on a worker thread, so while it runs
+   * this thread writes the heartbeat and sees a cancel — which terminates the
+   * thread at once instead of waiting for the run to finish.
+   */
+  await t.test("a native run on its worker thread keeps beating, and a cancel terminates it and saves nothing", async () => {
+    await clearQueue();
+    const run = await queue();
+    // SYNTHETIC FIXTURE input: a long msb_sr simulation (about a second on this thread).
+    const heavy = syntheticInput("msb_sr", "1h", 200_000, { qty_cash: 100 });
+    const beats: number[] = [];
+    const started = Date.now();
+    let finishedSimulation = false;
+    await worker.processNextBacktest(QUIET, async (_job, log, opts) => {
+      log("running msb_sr");
+      const watcher = (async () => {
+        for (let i = 0; i < 6; i++) {
+          await new Promise((r) => setTimeout(r, 40));
+          const { rows } = await query<{ heartbeat_at: Date }>("SELECT heartbeat_at FROM backtests WHERE id = $1", [run.id]);
+          beats.push(rows[0]!.heartbeat_at.getTime());
+        }
+        await worker.requestCancel(run.id);
+      })();
+      const sim = await runNativeInWorker(heavy, opts?.signal);
+      finishedSimulation = true;
+      await watcher;
+      return { ...output, metrics: sim.metrics };
+    }, 20);
+    assert.equal(finishedSimulation, false, "the cancel ended the simulation; it did not run to the end");
+    assert.ok(new Set(beats).size >= 3, `the heartbeat moved while the simulation ran: ${beats.join(", ")}`);
+    assert.ok(Date.now() - started < 5_000);
+    const body = await read(run.id);
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, "cancelled");
+    assert.equal(body.error, worker.CANCELLED_RUNNING_MESSAGE);
+    assert.equal(body.metrics, null, "no result was written");
+  });
+
+  await t.test("the worker runs independent queued jobs at once, each claimed once, each finished", async () => {
+    await clearQueue();
+    const runs = [await queue(), await queue(), await queue()];
+    let inFlight = 0;
+    let most = 0;
+    const seen: string[] = [];
+    const lanes = worker.startBacktestWorker(QUIET as never, {
+      lanes: 2, pollMs: 50, heartbeatMs: 20,
+      execute: async (job) => {
+        seen.push(job.id);
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 150));
+        inFlight -= 1;
+        return output;
+      },
+    });
+    try {
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM backtests WHERE id = ANY($1::uuid[]) AND status = 'done'", [runs.map((r) => r.id)]);
+        if (rows[0]!.n === runs.length) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    } finally {
+      lanes.stop();
+    }
+    assert.equal(most, 2, "two jobs ran at the same time, and never more than the lanes");
+    assert.deepEqual([...seen].sort(), runs.map((r) => r.id).sort(), "each job was claimed exactly once");
+    for (const r of runs) assert.equal((await read(r.id)).status, "done");
   });
 
   await t.test("cancelling a stress analysis stops its windows and says Cancelled, not 'failed'", async () => {

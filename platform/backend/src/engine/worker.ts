@@ -1,6 +1,15 @@
 /**
- * Backtest worker — polls the queue and runs one backtest at a time.
- * Claiming uses FOR UPDATE SKIP LOCKED, so multiple processes stay safe.
+ * Backtest worker — polls the queue and runs up to `BACKTEST_MAX_CONCURRENT`
+ * backtests at once (OWNER17:CMP-02; two by default, `BACKTEST_MAX_CONCURRENT_RUNS`).
+ * Claiming uses FOR UPDATE SKIP LOCKED, so several lanes, and several
+ * processes, never claim the same row.
+ *
+ * The concurrency is real: this thread only reads and writes the database and
+ * the providers; each simulation runs on a worker thread of its own — a
+ * native run through `runNativeInWorker`, a Pine search combination through
+ * `runPineInWorker` — from one pool sized to the lanes. A search's ranking
+ * does not depend on which combination finished first: its rows are read in
+ * plan order (`optimization_ordinal`) and a tie keeps that order.
  *
  * ── X-11: no run sits "running" for ever ───────────────────────────────────
  *
@@ -18,10 +27,12 @@
  *     progress callback stops the run at its next step. A run whose flag is
  *     seen only after the simulation returns is still not saved.
  *
- * The bound is generous on purpose. The simulation itself is synchronous, so
- * the heartbeat cannot tick while a very long run is inside it; ten minutes
- * covers that, and a run marked interrupted that does finish afterwards keeps
- * its real result (the interrupted reason is cleared when it is written).
+ * The bound is generous on purpose. The simulation used to be synchronous on
+ * this thread, so the heartbeat could not tick while a long run was inside it;
+ * it runs on a worker thread now (OWNER17:CMP-02), so the heartbeat beats and a
+ * cancel terminates the thread at once. A run marked interrupted that does
+ * finish afterwards still keeps its real result (the interrupted reason is
+ * cleared when it is written).
  *
  * Interrupted and cancelled runs are `status = 'error'` with `end_reason` set
  * (migration 063): every reader that knows only queued|running|done|error
@@ -35,6 +46,7 @@ import type { BacktestRow } from "../types/backtest";
 import { executeBacktest, nativeEngineFingerprint, type ExecuteOptions } from "./backtester";
 import { executePineCombination } from "../pine/searchCombination";
 import { pineEngineFingerprint } from "../pine/strategyRun";
+import { BACKTEST_MAX_CONCURRENT } from "../pine/runInWorker";
 
 const POLL_MS = 3000;
 export const HEARTBEAT_MS = 5_000;
@@ -263,7 +275,7 @@ export async function processNextBacktest(
       if (stop) throw new RunCancelled();
       log.info({ backtestId: job.id }, msg);
     }, { signal: downloads.signal, ...(search.warmupFloorMs ? { warmupFloorMs: search.warmupFloorMs } : {}) });
-    // The flag may have been set while the synchronous simulation ran.
+    // The flag may have been set just as the simulation returned.
     if (stop || await beat(job.id)) {
       await endCancelled(job.id);
       log.info({ backtestId: job.id }, "backtest cancelled");
@@ -298,25 +310,47 @@ export async function processNextBacktest(
   return true;
 }
 
-export function startBacktestWorker(log: FastifyBaseLogger): { stop: () => void } {
-  let running = false;
+/**
+ * OWNER17:CMP-02: `lanes` independent copies of the one-at-a-time loop. Each
+ * claims (SKIP LOCKED) and runs a job until the queue is empty, then stops;
+ * every tick sweeps stale runs and restarts the lanes that stopped. `execute`
+ * is injectable for the test that proves the lanes overlap.
+ */
+export function startBacktestWorker(
+  log: FastifyBaseLogger,
+  opts: { lanes?: number; execute?: Execute; pollMs?: number; heartbeatMs?: number } = {},
+): { stop: () => void } {
+  const lanes = Math.max(1, opts.lanes ?? BACKTEST_MAX_CONCURRENT);
+  let active = 0;
+  let sweeping = false;
   let stopped = false;
 
-  const tick = async (): Promise<void> => {
-    if (running || stopped) return;
-    running = true;
+  const lane = async (): Promise<void> => {
+    active += 1;
     try {
-      const swept = await sweepStaleRuns();
-      if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (stale heartbeat)");
-      while (!stopped && await processNextBacktest(log)) { /* next */ }
+      while (!stopped && await processNextBacktest(log, opts.execute, opts.heartbeatMs)) { /* next */ }
     } catch (err) {
       log.error({ err: (err as Error).message }, "backtest worker tick failed");
     } finally {
-      running = false;
+      active -= 1;
     }
   };
 
-  const interval = setInterval(() => void tick(), POLL_MS);
+  const tick = async (): Promise<void> => {
+    if (sweeping || stopped) return;
+    sweeping = true;
+    try {
+      const swept = await sweepStaleRuns();
+      if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (stale heartbeat)");
+    } catch (err) {
+      log.error({ err: (err as Error).message }, "backtest worker tick failed");
+    } finally {
+      sweeping = false;
+    }
+    while (!stopped && active < lanes) void lane();
+  };
+
+  const interval = setInterval(() => void tick(), opts.pollMs ?? POLL_MS);
   void sweepAtStartup()
     .then((swept) => {
       if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (server restarted)");
