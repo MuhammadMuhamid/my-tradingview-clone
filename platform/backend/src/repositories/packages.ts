@@ -584,24 +584,40 @@ export async function cohortIsJoinable(cohortId: string): Promise<boolean> {
 
 // ── what the scheduler acts on ──────────────────────────────────────────────
 
-/** Cohorts whose status may change now: due to start, past their end, or settling. */
-export async function cohortsDueForAdvance(now = new Date()): Promise<string[]> {
-  const { rows } = await query<{ id: string }>(
-    `SELECT id FROM cohorts
-      WHERE (status = 'open' AND starts_at <= $1)
-         OR (status = 'running' AND ends_at <= $1)
-         OR status = 'settling'
-      ORDER BY starts_at, id`, [now]);
-  return rows.map((r) => r.id);
+/**
+ * Packages are retired (§8.4): a cohort "holds member money" while its ledger
+ * does not add up to zero. Before settlement that is the deposits recorded for
+ * it; after settlement, the value not yet paid out. These are the records the
+ * retirement must not silently strand (`packageRoutes`, `packages/scheduler`).
+ */
+const HOLDS_MONEY = "(SELECT COALESCE(sum(e.amount), 0) FROM ledger_entries e WHERE e.cohort_id = c.id) <> 0";
+
+export async function cohortHoldsMemberMoney(cohortId: string): Promise<boolean> {
+  const { rows } = await query<{ ok: boolean }>(`SELECT ${HOLDS_MONEY} AS ok FROM cohorts c WHERE c.id = $1`, [cohortId]);
+  return rows[0]?.ok === true;
 }
 
-/** Active packages with fewer than `ahead` cohorts still taking members, and how many they're short. */
-export async function packagesShortOfCohorts(now = new Date(), ahead = 2): Promise<{ packageId: string; missing: number }[]> {
-  const { rows } = await query<{ id: string; upcoming: number }>(
-    `SELECT p.id, count(c.id)::int AS upcoming FROM packages p
-       LEFT JOIN cohorts c ON c.package_id = p.id AND c.status = 'open' AND c.starts_at > $1
-      WHERE p.status = 'active'
-      GROUP BY p.id HAVING count(c.id) < $2
-      ORDER BY p.created_at`, [now, ahead]);
-  return rows.map((r) => ({ packageId: r.id, missing: ahead - r.upcoming }));
+/** What retirement left in place, counted for the owner (read-only). */
+export async function memberMoneyStillHeld(): Promise<{ unfinished: number; unpaid: number }> {
+  const { rows } = await query<{ unfinished: number; unpaid: number }>(
+    `SELECT count(*) FILTER (WHERE c.status IN ('open', 'running', 'settling'))::int AS unfinished,
+            count(*) FILTER (WHERE c.status IN ('settled', 'cancelled'))::int AS unpaid
+       FROM cohorts c WHERE ${HOLDS_MONEY}`);
+  return rows[0] ?? { unfinished: 0, unpaid: 0 };
+}
+
+/**
+ * Cohorts whose status may change now (due to start, past their end, or
+ * settling) AND that hold member money. Since the retirement, a cohort nobody
+ * funded stays as it is: it is neither started nor cancelled.
+ */
+export async function cohortsDueForAdvance(now = new Date()): Promise<string[]> {
+  const { rows } = await query<{ id: string }>(
+    `SELECT c.id FROM cohorts c
+      WHERE ((c.status = 'open' AND c.starts_at <= $1)
+          OR (c.status = 'running' AND c.ends_at <= $1)
+          OR c.status = 'settling')
+        AND ${HOLDS_MONEY}
+      ORDER BY c.starts_at, c.id`, [now]);
+  return rows.map((r) => r.id);
 }

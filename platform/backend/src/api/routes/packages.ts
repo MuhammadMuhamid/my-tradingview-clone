@@ -1,22 +1,50 @@
 /**
- * Investor packages: the administrator's routes under /api/admin, and the three
- * an ordinary account may use.
+ * Investor packages: RETIRED for now (owner mission §8.4, X-21; 2026-12-18).
  *
- * Recording money and changing a package's status ask the administrator to
- * re-enter a credential (`confirmIdentity`): the code from their app when
- * two-factor is on, otherwise their password. Joining a package asks the member
- * for a verified email and two-factor sign-in.
+ * The owner may want pooled investing later, not today. So nothing new can be
+ * recorded: creating or changing a package, scheduling a cohort, adding,
+ * approving or rejecting members, joining, and recording a deposit all answer
+ * 410 `packages_retired` for every account, the owner included, before any
+ * other check. The full feature (Mahamid's) is in Git at the archive ref in
+ * docs/PACKAGES.md; nothing here is deleted from the database.
+ *
+ * What stays, because records that already exist may still be owed money:
+ *   - reads: the administrator's package list, a cohort's detail and the audit
+ *     log; a member's own statement (`GET /api/portfolio`);
+ *   - recording a withdrawal: it only ever pays out value a SETTLED cohort
+ *     still owes a member (`withdrawable` refuses everything else), and still
+ *     asks for a re-entered credential;
+ *   - advancing a cohort by hand, only for a cohort that holds recorded member
+ *     money (the scheduler does the same, `packages/scheduler.ts`).
+ * Whether to keep these wind-down paths is the owner's decision
+ * (docs/PACKAGES.md, "Retired").
  */
 import type { FastifyInstance, FastifyReply } from "fastify";
 import * as packages from "../../repositories/packages";
-import * as users from "../../repositories/users";
-import { TERMS, type Term } from "../../packages/calendar";
 import { userIdOf } from "../../security/requestUser";
 import { confirmedActor as confirmed } from "./accountSecurity";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AMOUNT = /^\d{1,20}(\.\d{1,8})?$/;
 const KEY = /^[A-Za-z0-9_-]{8,128}$/;
+
+export const PACKAGES_RETIRED = {
+  code: "packages_retired",
+  error: "Packages are retired for now, so nothing new can be recorded. Records already kept are unchanged.",
+} as const;
+
+/** Every route that would start new pooled activity or manage members. Each answers 410. */
+export const RETIRED_PACKAGE_ROUTES: readonly (readonly ["GET" | "POST", string])[] = [
+  ["POST", "/api/admin/packages"],
+  ["POST", "/api/admin/packages/:id/status"],
+  ["POST", "/api/admin/packages/:id/deployments"],
+  ["POST", "/api/admin/packages/:id/cohorts"],
+  ["POST", "/api/admin/cohorts/:id/members"],
+  ["POST", "/api/admin/memberships/:id/decision"],
+  ["POST", "/api/admin/memberships/:id/deposits"],
+  ["GET", "/api/packages"],
+  ["POST", "/api/packages/cohorts/:id/join"],
+];
 
 class BadInput extends Error {}
 
@@ -45,88 +73,33 @@ async function send<T>(reply: FastifyReply, action: () => Promise<T>) {
   catch (error) {
     if (error instanceof BadInput) return reply.code(400).send({ error: error.message });
     if (error instanceof packages.PackageRuleError) return reply.code(error.status).send({ error: error.message });
-    const code = (error as { code?: string; constraint?: string }).code;
-    const constraint = (error as { constraint?: string }).constraint ?? "";
-    if (code === "23505" && /packages_name/.test(constraint)) return reply.code(409).send({ error: "A package with this name already exists." });
-    if (code === "23505" && /deployment/.test(constraint)) return reply.code(409).send({ error: "That deployment already trades for a package." });
-    if (code === "23P01") return reply.code(409).send({ error: "That cohort would overlap one this package already has." });
-    if (code === "23503") return reply.code(400).send({ error: "Something this refers to doesn't exist." });
+    if ((error as { code?: string }).code === "23503") return reply.code(400).send({ error: "Something this refers to doesn't exist." });
     throw error;
   }
 }
 
 export async function packageRoutes(app: FastifyInstance): Promise<void> {
-  // ── the administrator ────────────────────────────────────────────────────
+  for (const [method, url] of RETIRED_PACKAGE_ROUTES) {
+    app.route({ method, url, handler: async (_req, reply) => reply.code(410).send(PACKAGES_RETIRED) });
+  }
+
+  // ── reads kept for the records that exist ────────────────────────────────
 
   app.get("/api/admin/packages", async (_req, reply) => send(reply, async () => ({ packages: await packages.listPackages() })));
-
-  app.post("/api/admin/packages", async (req, reply) => send(reply, async () => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    if (typeof body.term !== "string" || !TERMS.includes(body.term as Term)) throw new BadInput(`term must be one of ${TERMS.join(", ")}.`);
-    const tradePercent = amount(body.tradePercent, "tradePercent");
-    if (Number(tradePercent) <= 0 || Number(tradePercent) > 100) throw new BadInput("tradePercent must be above 0 and at most 100.");
-    const packageId = await packages.createPackage({
-      name: text(body.name, "name", 80), description: text(body.description, "description", 4000, false),
-      term: body.term as Term, minAmount: amount(body.minAmount ?? "0", "minAmount"), tradePercent,
-      joinInstructions: text(body.joinInstructions, "joinInstructions", 4000, false), actor: userIdOf(req),
-    });
-    return reply.code(201).send({ id: packageId });
-  }));
-
-  app.post("/api/admin/packages/:id/status", async (req, reply) => send(reply, async () => {
-    const packageId = id((req.params as { id: string }).id);
-    const status = (req.body as { status?: unknown } | null)?.status;
-    if (status !== "active" && status !== "paused" && status !== "closed") throw new BadInput("status must be active, paused or closed.");
-    const actor = await confirmed(req, reply);
-    if (!actor) return reply;
-    await packages.setPackageStatus(packageId, status, actor);
-    return { ok: true };
-  }));
-
-  app.post("/api/admin/packages/:id/deployments", async (req, reply) => send(reply, async () => {
-    const packageId = id((req.params as { id: string }).id);
-    await packages.attachDeployment(packageId, id((req.body as { deploymentId?: unknown } | null)?.deploymentId, "deploymentId"), userIdOf(req));
-    return reply.code(201).send({ ok: true });
-  }));
-
-  app.post("/api/admin/packages/:id/cohorts", async (req, reply) => send(reply, async () => {
-    const cohortId = await packages.scheduleNextCohort(id((req.params as { id: string }).id), new Date());
-    return reply.code(201).send({ id: cohortId });
-  }));
 
   app.get("/api/admin/cohorts/:id", async (req, reply) => send(reply, async () =>
     packages.cohortDetail(id((req.params as { id: string }).id))));
 
-  app.post("/api/admin/cohorts/:id/advance", async (req, reply) => send(reply, async () =>
-    ({ status: await packages.advanceCohort(id((req.params as { id: string }).id)) })));
+  app.get("/api/admin/audit", async (_req, reply) => send(reply, async () => ({ entries: await packages.listAudit() })));
 
-  app.post("/api/admin/cohorts/:id/members", async (req, reply) => send(reply, async () => {
+  app.get("/api/portfolio", async (req, reply) => send(reply, async () => packages.myMemberships(userIdOf(req))));
+
+  // ── winding down money already recorded ──────────────────────────────────
+
+  app.post("/api/admin/cohorts/:id/advance", async (req, reply) => send(reply, async () => {
     const cohortId = id((req.params as { id: string }).id);
-    const email = text((req.body as { email?: unknown } | null)?.email, "email", 254);
-    const user = await users.getUserByEmail(email);
-    if (!user) throw new packages.PackageRuleError("No account has that email.", 404);
-    return reply.code(201).send({ membershipId: await packages.addMember(user.id, cohortId, userIdOf(req)) });
-  }));
-
-  app.post("/api/admin/memberships/:id/decision", async (req, reply) => send(reply, async () => {
-    const approve = (req.body as { approve?: unknown } | null)?.approve;
-    if (typeof approve !== "boolean") throw new BadInput("approve must be true or false.");
-    await packages.decideMembership(id((req.params as { id: string }).id), approve, userIdOf(req));
-    return { ok: true };
-  }));
-
-  app.post("/api/admin/memberships/:id/deposits", async (req, reply) => send(reply, async () => {
-    const membershipId = id((req.params as { id: string }).id);
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const input = {
-      membershipId, amount: amount(body.amount, "amount"), reference: text(body.reference, "reference", 200),
-      note: text(body.note, "note", 2000, false), idempotencyKey: idempotencyKey(body.idempotencyKey),
-      lateReason: text(body.lateReason, "lateReason", 500, false) || undefined,
-    };
-    const actor = await confirmed(req, reply);
-    if (!actor) return reply;
-    const result = await packages.recordDeposit({ ...input, actor });
-    return reply.code(result.created ? 201 : 200).send(result);
+    if (!await packages.cohortHoldsMemberMoney(cohortId)) return reply.code(410).send(PACKAGES_RETIRED);
+    return { status: await packages.advanceCohort(cohortId) };
   }));
 
   app.post("/api/admin/memberships/:id/withdrawals", async (req, reply) => send(reply, async () => {
@@ -138,29 +111,10 @@ export async function packageRoutes(app: FastifyInstance): Promise<void> {
     };
     const actor = await confirmed(req, reply);
     if (!actor) return reply;
+    // Only a settled cohort's unpaid value can be withdrawn (`withdrawable`), so
+    // this records paying back money already owed, never new pooled activity.
     const result = await packages.recordWithdrawal({ ...input, actor });
-    // Like deposits: 201 when recorded now, 200 when this key was already recorded.
+    // Like deposits were: 201 when recorded now, 200 when this key was already recorded.
     return reply.code(result.created ? 201 : 200).send({ ok: true, ...result });
   }));
-
-  app.get("/api/admin/audit", async (_req, reply) => send(reply, async () => ({ entries: await packages.listAudit() })));
-
-  // ── an ordinary account ──────────────────────────────────────────────────
-
-  app.get("/api/packages", async (_req, reply) => send(reply, async () => ({ packages: await packages.offeredPackages() })));
-
-  app.post("/api/packages/cohorts/:id/join", async (req, reply) => send(reply, async () => {
-    const cohortId = id((req.params as { id: string }).id);
-    const account = await users.getUser(userIdOf(req));
-    if (!account) return reply.code(401).send({ error: "not authenticated" });
-    // The administrator counts as verified: it has no email (`publicUser`).
-    const verified = account.role === "admin" || account.emailVerified;
-    if (!verified || !account.twoFactorEnabled) {
-      return reply.code(403).send({ error: "Verify your email and turn on two-factor sign-in in your profile first." });
-    }
-    if (!await packages.cohortIsJoinable(cohortId)) throw new packages.PackageRuleError("This package isn't taking members.");
-    return reply.code(201).send({ membershipId: await packages.requestMembership(account.id, cohortId) });
-  }));
-
-  app.get("/api/portfolio", async (req, reply) => send(reply, async () => packages.myMemberships(userIdOf(req))));
 }

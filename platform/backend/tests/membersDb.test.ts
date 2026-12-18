@@ -1,8 +1,9 @@
 /**
- * The Members page (`api/routes/members.ts`) through the real API and session
- * gate against a real PostgreSQL: only the main administrator (OWNER_EMAIL,
- * verified, an administrator) lists accounts and changes roles, and each change
- * asks for their password or code.
+ * The retired Members page (`api/routes/members.ts`, owner mission §8.2/§8.4)
+ * through the real API and session gate against a real PostgreSQL: its list
+ * and role change answer 410 for every account, the main administrator
+ * included, even with the right password, and change nothing. The audited
+ * maintenance command (`scripts/setRole.ts`) does what the page did.
  *
  * Runs in its OWN database, for the reason `accountsDb.test.ts` gives.
  */
@@ -34,7 +35,7 @@ async function prepare(): Promise<string | null> {
 const ADMIN_PASSWORD = "owner password";
 const USER_PASSWORD = "correct horse battery";
 
-test("members page", async (t) => {
+test("members page (retired)", async (t) => {
   const skip = await prepare();
   if (skip && !process.env.CI) { t.skip(skip); return; }
   assert.equal(skip, null, skip ?? "");
@@ -99,68 +100,63 @@ test("members page", async (t) => {
     return call(cookie, "POST", `/api/admin/members/${id}/role`, payload);
   };
 
-  await t.test("before the owner is a verified administrator, nobody reaches it", async () => {
-    assert.equal((await call(boss.cookie, "GET", "/api/admin/members")).statusCode, 403, "ordinary account");
-    await setRole("boss@example.com", "admin");
-    forgetUser(boss.id);
-    const bossCookie = await login("boss@example.com", USER_PASSWORD);
-    const res = await call(bossCookie, "GET", "/api/admin/members");
-    assert.equal(res.statusCode, 403, "email not verified yet");
-    assert.equal((res.json() as { code: string }).code, "owner_only");
+  const roleChanges = async () => (await listAdminAudit("auth.role.changed", 50)).length;
+  const expectRetired = (res: { statusCode: number; body: string; json(): unknown }, what: string) => {
+    assert.equal(res.statusCode, 410, `${what}: ${res.body}`);
+    assert.deepEqual(res.json(), { code: "members_retired",
+      error: "The Members page is retired. Roles are changed with the server's maintenance command (npm run set-role)." }, what);
+  };
+
+  await t.test("ordinary accounts are still refused at the gate", async () => {
+    assert.equal((await call(bob.cookie, "GET", "/api/admin/members")).statusCode, 403);
+    assert.equal((await rolePost(bob.cookie, ada.id, { role: "admin", password: USER_PASSWORD })).statusCode, 403);
+    assert.equal((await users.getUser(ada.id))!.role, "user");
   });
 
+  await setRole("boss@example.com", "admin");
   await query("UPDATE users SET email_verified_at = now() WHERE id = $1", [boss.id]);
   forgetUser(boss.id);
   const bossCookie = await login("boss@example.com", USER_PASSWORD);
 
-  await t.test("the owner sees every account, newest first, and is flagged owner", async () => {
+  await t.test("the main administrator gets 410 for the list and for every role change, and nothing changes", async () => {
     const me = (await call(bossCookie, "GET", "/api/auth/me")).json() as { user: { owner: boolean } };
-    assert.equal(me.user.owner, true);
-    const res = await call(bossCookie, "GET", "/api/admin/members");
-    assert.equal(res.statusCode, 200, res.body);
-    const { members, you } = res.json() as { members: { id: string; email: string; role: string; signedUpWith: string[]; original: boolean }[]; you: string };
-    assert.equal(you, boss.id);
-    assert.deepEqual(members.slice(0, 3).map((m) => m.email), ["bob@example.com", "ada@example.com", "boss@example.com"]);
-    assert.deepEqual(members[0]!.signedUpWith, ["password"]);
-    assert.ok(members.some((m) => m.original));
-  });
-
-  await t.test("promoting asks for the owner's password and is audited", async () => {
-    assert.equal((await rolePost(bossCookie, ada.id, { role: "admin" })).statusCode, 400, "no password");
-    assert.equal((await rolePost(bossCookie, ada.id, { role: "admin", password: "wrong" })).statusCode, 400);
+    assert.equal(me.user.owner, true, "the account itself is unchanged");
+    const audits = await roleChanges();
+    expectRetired(await call(bossCookie, "GET", "/api/admin/members"), "list");
+    for (const [target, role] of [[ada.id, "admin"], [bob.id, "admin"], [boss.id, "user"], [users.ADMIN_USER_ID, "user"]] as const) {
+      expectRetired(await rolePost(bossCookie, target, { role, password: USER_PASSWORD }), `${role} ${target}`);
+    }
     assert.equal((await users.getUser(ada.id))!.role, "user");
-    const ok = await rolePost(bossCookie, ada.id, { role: "admin", password: USER_PASSWORD });
-    assert.equal(ok.statusCode, 200, ok.body);
-    assert.deepEqual(ok.json(), { ok: true, changed: true });
-    assert.equal((await users.getUser(ada.id))!.role, "admin");
-    assert.equal((await call(ada.cookie, "GET", "/api/watchlists")).statusCode, 401, "her old session ended");
-    const audit = (await listAdminAudit("auth.role.changed", 5))[0]!;
-    assert.deepEqual([audit.actor, audit.target, audit.detail.to, audit.detail.by],
-      [boss.id, `user:${ada.id}`, "admin", "members_page"]);
+    assert.equal((await users.getUser(bob.id))!.role, "user");
+    assert.equal((await users.getUser(boss.id))!.role, "admin");
+    assert.equal((await call(ada.cookie, "GET", "/api/watchlists")).statusCode, 200, "nobody was signed out");
+    assert.equal(await roleChanges(), audits, "no role change was audited, because none happened");
   });
 
-  await t.test("another administrator cannot list or promote", async () => {
+  await t.test("another administrator and the original administrator get 410 too", async () => {
+    await setRole("ada@example.com", "admin");
+    forgetUser(ada.id);
     const adaCookie = await login("ada@example.com", USER_PASSWORD);
-    assert.equal((await call(adaCookie, "GET", "/api/admin/members")).statusCode, 403);
+    expectRetired(await call(adaCookie, "GET", "/api/admin/members"), "another admin's list");
     stepUpLimiter.reset(ada.id);
-    assert.equal((await call(adaCookie, "POST", `/api/admin/members/${bob.id}/role`,
-      { role: "admin", password: USER_PASSWORD })).statusCode, 403);
+    expectRetired(await call(adaCookie, "POST", `/api/admin/members/${bob.id}/role`, { role: "admin", password: USER_PASSWORD }),
+      "another admin's promote");
     const owner = await login("owner", ADMIN_PASSWORD);
-    assert.equal((await call(owner, "GET", "/api/admin/members")).statusCode, 403, "nor the original administrator");
+    expectRetired(await call(owner, "GET", "/api/admin/members"), "the original administrator's list");
     assert.equal((await users.getUser(bob.id))!.role, "user");
   });
 
-  await t.test("ordinary accounts are refused, and the owner's own and the original roles stay", async () => {
-    assert.equal((await call(bob.cookie, "GET", "/api/admin/members")).statusCode, 403);
-    assert.equal((await rolePost(bossCookie, boss.id, { role: "user", password: USER_PASSWORD })).statusCode, 400);
-    assert.equal((await rolePost(bossCookie, users.ADMIN_USER_ID, { role: "user", password: USER_PASSWORD })).statusCode, 400);
-    assert.equal((await rolePost(bossCookie, "not-a-uuid", { role: "admin", password: USER_PASSWORD })).statusCode, 400);
-    assert.equal((await rolePost(bossCookie, bob.id, { role: "owner", password: USER_PASSWORD })).statusCode, 400);
-  });
-
-  await t.test("the owner can demote", async () => {
-    const res = await rolePost(bossCookie, ada.id, { role: "user", password: USER_PASSWORD });
-    assert.equal(res.statusCode, 200, res.body);
+  await t.test("the maintenance command does what the page did: ends sessions, audits, keeps the original administrator", async () => {
+    const adaCookie = await login("ada@example.com", USER_PASSWORD);
+    const demoted = await setRole("ada@example.com", "user");
+    assert.equal(demoted.status, "changed");
+    forgetUser(ada.id);
     assert.equal((await users.getUser(ada.id))!.role, "user");
+    assert.equal((await call(adaCookie, "GET", "/api/watchlists")).statusCode, 401, "her old session ended");
+    const audit = (await listAdminAudit("auth.role.changed", 5))[0]!;
+    assert.deepEqual([audit.actor, audit.target, audit.detail.to, audit.detail.by],
+      [null, `user:${ada.id}`, "user", "server_script"]);
+    const { changeRole } = await import("../src/repositories/roles");
+    assert.equal((await changeRole({ id: users.ADMIN_USER_ID }, "user", { actor: null, via: "server_script" })).status, "original_admin");
   });
 });

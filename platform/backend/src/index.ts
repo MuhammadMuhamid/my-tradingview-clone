@@ -209,7 +209,8 @@ async function main(): Promise<void> {
   const stopExecutionNotifier = config.botExecutionNotificationsEnabled
     ? startExecutionNotifier(app.log) : undefined;
 
-  // Starts and ends package cohorts on time; never trades or moves money.
+  // Packages are retired (§8.4): this starts only if cohorts still hold recorded
+  // member money, and then only finishes those. Never trades or moves money.
   const stopPackageScheduler = config.packageSchedulerEnabled ? startPackageScheduler(app.log) : undefined;
 
   const shutdown = async (signal: string) => {

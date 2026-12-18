@@ -1,5 +1,9 @@
 /**
- * Package money edge cases through the real API against PostgreSQL:
+ * Package money edge cases against PostgreSQL. Packages are retired (owner
+ * mission §8.4): deposits can no longer be recorded through the API (410), so
+ * the deposit cases run on the ledger itself, which keeps the same rules for
+ * the records that exist; withdrawals (paying out a settled cohort) and account
+ * deletion still go through the real API:
  *
  * - an idempotency key replays only the entry it recorded: same cohort, kind,
  *   amount AND membership;
@@ -90,32 +94,49 @@ test("package money edge cases", async (t) => {
   const deployment = (await query<{ id: string }>(
     "INSERT INTO deployments (strategy_id, symbol, timeframe, params) VALUES ($1, 'BTCUSDT', '15m', '{}') RETURNING id",
     [strategyId])).rows[0]!.id;
-  const packageId = (await call(admin, "POST", "/api/admin/packages",
-    { name: "Edges 1M", term: "month", minAmount: "0", tradePercent: "25" })).json().id as string;
-  assert.equal((await call(admin, "POST", `/api/admin/packages/${packageId}/deployments`, { deploymentId: deployment })).statusCode, 201);
-  const cohortId = (await call(admin, "POST", `/api/admin/packages/${packageId}/cohorts`)).json().id as string;
-  assert.equal((await call(admin, "POST", `/api/admin/packages/${packageId}/status`, { status: "active", password: "owner password" })).statusCode, 200);
+  // Records as an earlier release would have left them; no route creates them now.
+  const packageId = await repo.createPackage({ name: "Edges 1M", term: "month", minAmount: "0", tradePercent: "25", actor: ADMIN_USER_ID });
+  await repo.attachDeployment(packageId, deployment, ADMIN_USER_ID);
+  const cohortId = await repo.scheduleNextCohort(packageId, new Date());
+  await repo.setPackageStatus(packageId, "active", ADMIN_USER_ID);
   const { starts_at: startsAt, ends_at: endsAt } = (await query<{ starts_at: Date; ends_at: Date }>(
     "SELECT starts_at, ends_at FROM cohorts WHERE id = $1", [cohortId])).rows[0]!;
 
-  const addMember = async (email: string) => {
-    const res = await call(admin, "POST", `/api/admin/cohorts/${cohortId}/members`, { email });
-    assert.equal(res.statusCode, 201, res.body);
-    return res.json().membershipId as string;
-  };
-  const aliceM = await addMember("alice@example.com");
-  const bobM = await addMember("bob@example.com");
-  // Carol only ASKS to join: a membership row with no money.
+  const aliceM = await repo.addMember(alice.id, cohortId, ADMIN_USER_ID);
+  const bobM = await repo.addMember(bob.id, cohortId, ADMIN_USER_ID);
+  // Carol only ASKED to join: a membership row with no money.
   await query("UPDATE users SET email_verified_at = now() WHERE id = $1", [carol.id]);
   await startTotpSetup(carol.id, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
   await enableTotp(carol.id);
   forgetUser(carol.id);
-  assert.equal((await call(carol.cookie, "POST", `/api/packages/cohorts/${cohortId}/join`)).statusCode, 201);
+  await repo.requestMembership(carol.id, cohortId);
 
-  const deposit = (membershipId: string, body: object) => call(admin, "POST", `/api/admin/memberships/${membershipId}/deposits`,
-    { reference: "trc20-tx", password: "owner password", ...body });
+  // The ledger's answer, in the shape the deposit route used to give it.
+  const deposit = async (membershipId: string, body: { amount: string; idempotencyKey: string }) => {
+    let statusCode: number, payload: unknown;
+    try {
+      const result = await repo.recordDeposit({ membershipId, reference: "trc20-tx", actor: ADMIN_USER_ID, ...body });
+      [statusCode, payload] = [result.created ? 201 : 200, result];
+    } catch (error) {
+      if (!(error instanceof repo.PackageRuleError)) throw error;
+      [statusCode, payload] = [error.status, { error: error.message }];
+    }
+    return { statusCode, body: JSON.stringify(payload), json: () => payload };
+  };
   const withdraw = (membershipId: string, body: object) => call(admin, "POST", `/api/admin/memberships/${membershipId}/withdrawals`,
     { reference: "payout", password: "owner password", ...body });
+
+  const depositViaApi = (membershipId: string, body: object) => call(admin, "POST", `/api/admin/memberships/${membershipId}/deposits`,
+    { reference: "trc20-tx", password: "owner password", ...body });
+
+  await t.test("the deposit route records nothing for anyone, the owner included", async () => {
+    for (const who of [admin, alice.cookie]) {
+      const res = await call(who, "POST", `/api/admin/memberships/${aliceM}/deposits`,
+        { reference: "trc20-tx", password: "owner password", amount: "1", idempotencyKey: "dep-probe-1" });
+      assert.equal(res.statusCode, who === admin ? 410 : 403, res.body);
+    }
+    assert.equal(await byKey("dep-probe-1"), 0);
+  });
 
   await t.test("P1a: a deposit key used for one member is not a replay for another member", async () => {
     const first = await deposit(aliceM, { amount: "500", idempotencyKey: "dep-shared-1" });
@@ -135,6 +156,10 @@ test("package money edge cases", async (t) => {
     assert.equal(retry.statusCode, 200, retry.body);
     assert.deepEqual(retry.json(), { entryId: original.entryId, created: false });
     assert.equal(await byKey("dep-shared-1"), 1, "never recorded twice");
+    const viaApi = await depositViaApi(aliceM, { amount: "500", idempotencyKey: "dep-shared-1" });
+    assert.equal(viaApi.statusCode, 410, "the retired route answers even a replay with 410");
+    assert.equal(viaApi.json().code, "packages_retired");
+    assert.equal(await byKey("dep-shared-1"), 1);
     // A NEW deposit is still refused once the cohort has started.
     assert.equal((await deposit(aliceM, { amount: "5", idempotencyKey: "dep-alice-late" })).statusCode, 409);
     // The same key with a different amount is not a replay.

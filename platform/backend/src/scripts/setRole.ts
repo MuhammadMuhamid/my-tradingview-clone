@@ -1,7 +1,7 @@
 /**
  * Make an existing account an administrator, or an ordinary user again.
- * The main administrator (OWNER_EMAIL) can also do it from the Members page;
- * this script is for whoever holds the server.
+ * The audited maintenance command for whoever holds the server; the Members
+ * page that also did this is retired (owner mission §8.2/§8.4).
  *
  *   local:    cd platform/backend && npm run set-role -- <email> <admin|user>
  *   deployed: docker exec -i <backend> node dist/scripts/setRole.js <email> <admin|user>
