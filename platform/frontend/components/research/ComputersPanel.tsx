@@ -142,8 +142,10 @@ export function ComputersPanel() {
       <CardHeader title="Your computers" />
       <div className="p-4" data-computers-panel>
         <p className="text-[13px] text-ink-muted">
-          Backtests and settings searches run on computers you connect to your account — they call this site, open no
-          port, and can only run your research: never place orders, see exchange keys or another person&apos;s work.
+          Backtests, settings searches (built-in strategies and Pine) and Stress analyses run on computers you connect to
+          your account — they call this site, open no port, and can only run your research: never place orders, see
+          exchange keys or another person&apos;s work. Research recipes still run only on the computer Trading Scene is
+          installed on.
         </p>
         {list && (
           <p className="mt-2 text-[13px] text-ink-muted" data-computers-mode={list.mode}>

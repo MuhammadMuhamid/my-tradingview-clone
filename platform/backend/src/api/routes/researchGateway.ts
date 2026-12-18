@@ -95,7 +95,7 @@ export const RECIPES_OWNER_ONLY =
 export const RECIPES_NOT_HOSTED =
   "Recipes run on the Research service of the computer this server runs on, and this server is hosted control only "
   + "(COMPUTE_EXECUTION=devices): it does not run research. Start recipes from Trading Scene on your own computer. "
-  + "Backtests and settings searches still run here on your connected computers.";
+  + "Backtests, settings searches (built-in and Pine) and Stress analyses still run here on your connected computers.";
 
 export const HELPERS_NOT_HERE =
   "Every run started here uses this computer only. Other computers can help only with the Binance-only "

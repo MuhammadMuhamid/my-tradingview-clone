@@ -283,7 +283,10 @@ the engine's TypeScript source (`src/engine/**`); `npm run build` records it, wi
 a hash of the compiled files, in `engine-identity.json` under `dist/engine/`, so a built
 server (`node dist/index.js`) and a computer running from source
 (`npm run compute-device`) of the same commit agree. Built files changed after
-the build are vouched for by nothing and are refused.
+the build are vouched for by nothing and are refused. The Pine engine
+(`src/pine/**`, plus the native engine's identity) is identified the same way
+(`dist/pine/engine-identity.json`, OWNER17:CMP-10); a computer takes Pine search
+settings only when its Pine identity is the server's.
 
 **Upgrading a local install (OWNER17:CMP-06).** Research now runs on a server
 only when `COMPUTE_EXECUTION=local` is set; a server started with
@@ -321,6 +324,21 @@ straight back to the queue. The service file holds the key file's path, never
 the key. Research → Optimize shows, for each search, its stage in words, the
 last update, which computers are online and actually working on it, with their
 last CPU and memory reading (reported at most every 15 s).
+
+**What runs on your computers (OWNER17:CMP-10).** Backtests, built-in and Pine
+settings searches, and Stress windows. The server still reads and packs the
+history each run needs (a computer has no database or provider access), and
+for a Pine setting runs the script's 2-second declaration check, as the editor
+does on save; the simulation and the Pine strategy run happen on the computer.
+Each run is sized against the computer that takes it: the runner reports the
+heap one run may use there (`NATIVE_WORKER_HEAP_MB`, `PINE_WORKER_HEAP_MB` on
+that computer); a run larger than that is handed back for a larger computer of
+the account and the run's page says so; when every reporting computer is too
+small, the run is refused when it is submitted. One run's history read is
+bounded by the server's own `SEARCH_MAX_CANDLES_PER_BACKTEST`, as on a local
+install. Research recipes (search, walk-forward, holdout, replay) still run
+only on the Research service of the computer Trading Scene is installed on; a
+hosted-control-only server refuses to start them (`hosted_control_only`).
 
 **Optional local monitor (mission §7.5).** Nothing here is needed for ordinary
 operation. For process-level detail on the Mac that runs the Research service
