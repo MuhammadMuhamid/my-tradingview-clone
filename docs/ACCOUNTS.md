@@ -65,8 +65,9 @@ delete another account.
 
 Default-deny. `userMayReach` in `platform/backend/src/security/requestUser.ts`
 lists the user routes: the chart and its data, their own things, the
-screener (read + pattern analysis), the Shariah screen (read-only) and packages
-(browse, ask to join a cohort, their own portfolio).
+screener (read + pattern analysis), the Shariah screen (read-only) and their own
+package statement (`/api/portfolio`; Packages are retired for now, so browsing and
+joining answer 410, [PACKAGES.md](PACKAGES.md)).
 Trading, deployments/webhooks, operations, the Bot page and its controls
 (`/api/bot/*`), research, optimizer, stress, journal, execution and scanner
 configuration are admin-only — they act on the owner's exchange account. A
@@ -205,7 +206,7 @@ database — nothing of one is visible to or changeable by the other),
 
 Added 2026-11-05 (migration `052_account_security.sql`). `/api/auth/me` reports
 `moneyFeaturesUnlocked` when an account has both a verified email and two-factor on.
-Joining a package cohort requires both (`platform/backend/src/api/routes/packages.ts`);
+Joining a package cohort required both until Packages were retired (2026-12-18, [PACKAGES.md](PACKAGES.md));
 linking a provider from the profile requires a verified email (see below). The
 administrator counts as verified, because it has no email.
 

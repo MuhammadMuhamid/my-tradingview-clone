@@ -84,7 +84,8 @@ test("the administrator keeps the tabs, with the page's own tab current", async 
   account("admin");
   render(<AppRoute path="/journal"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot", "/packages"]);
+  // OWNER17:PKG: Packages are retired (§8.4); the tab is gone for every account, the administrator's included.
+  assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot"]);
   const journal = strip().querySelector('a[href="/journal"]');
   assert.equal(journal?.getAttribute("aria-current"), "page");
 });
@@ -114,13 +115,16 @@ test("the menu indents a section tab under its destination", async () => {
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
   const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
-  for (const nested of ["/journal", "/bot", "/packages", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
+  for (const nested of ["/journal", "/bot", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
     assert.equal(row(nested)?.getAttribute("data-nested"), "true", `${nested} is not marked nested`);
     assert.match(row(nested)?.className ?? "", /\bpl-5\b/, `${nested} is drawn flush`);
   }
   for (const top of ["/chart", "/trading", "/research"]) {
     assert.equal(row(top)?.getAttribute("data-nested"), null, `${top} is a destination, not a tab`);
     assert.match(row(top)?.className ?? "", /\bpl-1\b/);
+  }
+  for (const retired of ["/packages", "/portfolio", "/members"]) {
+    assert.equal(row(retired), null, `${retired} is retired (§8.4) but still offered`);
   }
 });
 

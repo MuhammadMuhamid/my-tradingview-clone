@@ -46,7 +46,7 @@ environment's password hash.
 | | Administrator | Standard account |
 |---|---|---|
 | Chart, Screener (read), alerts, watchlists, layouts, drawings, Pine scripts, push devices, Shariah screen (read-only) | yes | yes — isolated per account |
-| Packages: browse, ask to join a cohort, own portfolio (API only; packages have no pages yet) | yes, plus package administration | browse and own portfolio; joining needs a verified email and two-factor |
+| Packages: **retired for now** (2026-12-18, [PACKAGES.md](PACKAGES.md)); nothing new can be recorded | records already kept, read-only; payouts of settled value | own recorded statement (`/portfolio`), read-only |
 | Trading ticket, Automations, Journal, Bot page (`/bot`), Quick Backtester, Optimizer, Stress, Operations, scanner configuration, Shariah management | yes | **no** — backend 403; navigation, chart workstation, the Shariah screen and the pages themselves say so instead of showing controls that would fail |
 | Exchange keys and trading | the owner's one Bot (keys entered on the Bot dashboard) | **none** — a Standard account has no exchange keys and cannot trade. Owner decision; per-user keys or trading are not implemented |
 | Deep market-history requests | unlimited (large backfills stream) | backfill/coverage requests clamped to the newest 200,000 source bars; requests over 20,000 source bars run at most 2 per account and 4 across all ordinary accounts (the response says `clamped`); Market v1 chart/candle reads are clamped the same way **before the venue is asked** (the response says `truncated` with a note naming the limit); reads too wide for the candle cache (over 50,000 source bars) hold one of the same slots, and beyond them the browser waits its turn; a Pine run over more than 200,000 source bars including warm-up is refused with a sentence naming the limit |
@@ -54,9 +54,8 @@ environment's password hash.
 **Options:** display name, password change, email verification, Google and GitHub links (admin
 links from Profile; a user whose provider email matches an unverified password account joins it and
 loses the password and any two-factor setup), two-factor sign-in with recovery codes, recent
-sign-ins, sign out everywhere, delete account. Two things require them: joining a package cohort
-needs a verified email and two-factor ([ACCOUNTS.md §7](ACCOUNTS.md), [PACKAGES.md](PACKAGES.md)),
-and every Bot command from `/bot` except Halt needs the administrator's two-factor (§4). **Prerequisites for Google:** `GOOGLE_CLIENT_ID`,
+sign-ins, sign out everywhere, delete account. Joining a package cohort needed a verified email and two-factor
+until Packages were retired ([PACKAGES.md](PACKAGES.md)); every Bot command from `/bot` except Halt needs the administrator's two-factor (§4). **Prerequisites for Google:** `GOOGLE_CLIENT_ID`,
 `GOOGLE_CLIENT_SECRET`, `PUBLIC_BASE_URL`; the button appears only when all three are set. GitHub
 and email have their own settings, listed in §7 there. **Success/errors:** a wrong
 password says nothing about which half was wrong; duplicate email is 409; a user on an admin URL

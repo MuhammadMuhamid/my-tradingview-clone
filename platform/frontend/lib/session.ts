@@ -19,7 +19,7 @@ export interface SessionUser {
   displayName: string;
   avatarUrl: string | null;
   role: "admin" | "user";
-  /** The main administrator, who manages who else is one (the Members page). */
+  /** The main administrator (OWNER_EMAIL). The Members page it used is retired. */
   owner?: boolean;
   onboarded: boolean;
   hasPassword: boolean;

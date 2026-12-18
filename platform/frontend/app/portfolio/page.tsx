@@ -1,42 +1,24 @@
 "use client";
 /**
- * A member's own packages: what they hold, what they've asked to join, and what
- * they can join next. Every account can open it; the server only ever returns
- * the signed-in member's own figures.
+ * A member's own packages, now RETIRED for now (owner mission §8.4, X-21): no
+ * package can be joined and nothing new is recorded. This page stays only so
+ * a member who has money recorded can still see it: what they put in, its
+ * recorded value and what was paid out. The server only ever returns the
+ * signed-in member's own figures (`GET /api/portfolio`).
  *
- * Nothing here moves money. Joining asks the administrator, who records a
- * deposit only after checking it arrived. Values are realized results the
- * administrator's ledger holds, never a projection.
- *
- * ── UX-01 (Fable X-07 / X-21): bookkeeping, said plainly ───────────────────
- *
- * The page read as a managed-trading product — "Running", "Value from closed
- * trades", "what they're worth" — and nothing trades for a package. The
- * ledger's trade-recording functions (`backend/src/repositories/packages.ts`
- * `planBuy`, `recordTradeOpen`, `recordTradeClose`) have no callers, while the
- * cohort scheduler (`backend/src/packages/scheduler.ts`, on unless
- * `PACKAGE_SCHEDULER_ENABLED=false`) still moves each cohort from open to
- * running at its start and to settled at its end, fixing the closing value at
- * the ledger's sum — the deposits. So the page says it is bookkeeping, names
- * each state for what the ledger does in it, and says when a period had no
- * recorded trading at all. Behaviour is unchanged; only the words are.
+ * UX-01 (X-07/X-21) wording kept: bookkeeping, said plainly. Nothing traded
+ * for a package (the ledger's trade-recording functions have no callers), so a
+ * period with no recorded trading says so. The full page (Mahamid's), with
+ * joining, is in Git at the archive ref in docs/PACKAGES.md.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { Button, Card, Empty, ErrorNotice, Loading, Notice, PageHeader, PageShell, StatusBadge } from "@/components/ui";
-import { portfolioApi, type Holding, type OfferedPackage, type PackageTerm, type PortfolioResponse } from "@/lib/api";
-import { failureReason } from "@/lib/errorCopy";
+import { useEffect, useState } from "react";
+import { Card, Empty, ErrorNotice, Loading, Notice, PageHeader, PageShell, StatusBadge } from "@/components/ui";
+import { portfolioApi, type Holding, type PortfolioResponse } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
-const TERM_LABEL: Record<PackageTerm, string> = {
-  half_month: "Half a month", month: "One calendar month", quarter: "Three months", half_year: "Six months",
-};
-
-const karachi = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", dateStyle: "medium", timeStyle: "short" });
 const karachiDay = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", dateStyle: "medium" });
 const lastDay = (endsIso: string) => karachiDay.format(new Date(new Date(endsIso).getTime() - 1));
-/** The last minute a deposit counts: the minute before the cohort starts. */
-const deadline = (cutoffIso: string) => `${karachi.format(new Date(new Date(cutoffIso).getTime() - 60_000))} PKT`;
 
 function usdt(value: string): string {
   const [whole, fraction = ""] = value.replace("-", "").split(".");
@@ -54,9 +36,9 @@ function change(h: Holding): { text: string; className: string } | null {
   return { text: `${sign}${Math.abs(pct).toFixed(2)}%`, className: diff > 0 ? "text-up" : diff < 0 ? "text-down" : "text-ink-muted" };
 }
 
-const BOOKKEEPING_NOTICE =
-  "Packages are bookkeeping only. No trades are placed for members: this page shows the deposits, "
-  + "values and payouts the administrator has recorded, and nothing else.";
+const RETIRED_NOTICE =
+  "Packages are retired for now: none can be joined, and nothing new is recorded. The amounts already "
+  + "recorded for you are kept, below. No trades were ever placed for members. Ask the administrator about a payout.";
 
 const NO_TRADING_RECORDED = "No trading was recorded for this period.";
 
@@ -101,11 +83,7 @@ function HoldingCard({ h }: { h: Holding }) {
         <StatusBadge status={BADGE[h.status].status} label={BADGE[h.status].label} />
       </div>
       {noMoneyYet ? (
-        <p className="px-4 py-3 text-[13px] text-ink-muted">
-          {h.status === "cancelled"
-            ? "No deposit was recorded for you in this term."
-            : "You're approved. Your deposit appears here once the administrator has recorded it."}
-        </p>
+        <p className="px-4 py-3 text-[13px] text-ink-muted">No deposit was recorded for you in this term.</p>
       ) : (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-[13px] sm:grid-cols-4">
           <div><dt className="text-xs text-ink-muted">You put in</dt><dd className="tabular text-ink">{usdt(h.capitalIn)}</dd></div>
@@ -125,78 +103,24 @@ function HoldingCard({ h }: { h: Holding }) {
   );
 }
 
-function PackageOffer({ pkg, unlocked, requested, onJoined }: {
-  pkg: OfferedPackage; unlocked: boolean; requested: boolean; onJoined: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const cohort = pkg.nextCohort;
-  const join = async () => {
-    if (!cohort) return;
-    setBusy(true); setError(null);
-    try { await portfolioApi.join(cohort.id); onJoined(); } catch (e) { setError(failureReason(e)); }
-    setBusy(false);
-  };
-  return (
-    <Card>
-      <div className="px-4 py-3">
-        <h3 className="text-sm font-semibold text-ink">{pkg.name}</h3>
-        {pkg.description && <p className="mt-1 text-[13px] text-ink-muted">{pkg.description}</p>}
-        <p className="mt-1 text-xs text-ink-faint">{TERM_LABEL[pkg.term]} · minimum {usdt(pkg.minAmount)}</p>
-        {cohort ? (
-          <p className="mt-2 text-[13px] text-ink">
-            Next term {karachiDay.format(new Date(cohort.startsAt))} – {lastDay(cohort.endsAt)}.
-            Deposits must arrive by <span className="font-medium">{deadline(cohort.depositCutoffAt)}</span>.
-          </p>
-        ) : <p className="mt-2 text-[13px] text-ink-muted">No term is open for new members right now.</p>}
-        {pkg.joinInstructions && (
-          <p className="mt-2 rounded-md bg-surface-2 px-3 py-2 text-[13px] text-ink">{pkg.joinInstructions}</p>
-        )}
-        <div className="mt-3">
-          {requested
-            ? <p className="text-[13px] text-ink-muted">You&apos;ve asked to join. The administrator will approve it.</p>
-            : <Button variant="primary" disabled={!cohort || !unlocked || busy} onClick={() => void join()}>
-                {busy ? "Asking…" : "Ask to join"}
-              </Button>}
-          {error && <p role="alert" title={error} className="mt-2 text-[13px] text-down">{error}</p>}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
 export default function PortfolioPage() {
   const session = useSession();
   const user = session?.user ?? null;
   const [mine, setMine] = useState<PortfolioResponse | null>(null);
-  const [offered, setOffered] = useState<OfferedPackage[] | null>(null);
   const [error, setError] = useState<unknown>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [m, o] = await Promise.all([portfolioApi.mine(), portfolioApi.offered()]);
-      setMine(m); setOffered(o.packages); setError(null);
-    } catch (e) { setError(e); }
-  }, []);
-  useEffect(() => { if (user) void load(); }, [user, load]);
-
-  const unlocked = !!user?.moneyFeaturesUnlocked;
-  const requestedCohorts = new Set((mine?.pending ?? []).filter((p) => p.status === "requested").map((p) => p.cohortId));
-  const heldCohorts = new Set((mine?.holdings ?? []).map((h) => h.cohortId));
+  useEffect(() => {
+    if (!user) return;
+    portfolioApi.mine().then((m) => { setMine(m); setError(null); }, setError);
+  }, [user]);
 
   return (
     <PageShell width="narrow">
       <PageHeader title="My packages"
-        description="A package is a fixed-term pool the administrator runs for members. This page lists the packages you belong to and the amounts the administrator has recorded for you. Dates are in Pakistan time." />
-      <Notice>{BOOKKEEPING_NOTICE}</Notice>
+        description="The amounts the administrator recorded for you in a package. Dates are in Pakistan time." />
+      <Notice>{RETIRED_NOTICE}</Notice>
       {!session && <Loading>Checking your account…</Loading>}
       {session && !user && <Notice>Sign in to see your packages. <Link href="/login?next=/portfolio" className="underline">Sign in</Link></Notice>}
-      {user && !unlocked && (
-        <Notice tone="warn">
-          To join a package, verify your email and turn on two-factor sign-in.{" "}
-          <Link href="/profile" className="underline">Open your profile</Link>
-        </Notice>
-      )}
       {!!error && <ErrorNotice error={String((error as Error).message ?? error)} what="your packages" />}
       {user && !mine && !error && <Loading>Reading your packages…</Loading>}
 
@@ -204,37 +128,17 @@ export default function PortfolioPage() {
         <section aria-label="Your holdings" className="space-y-3">
           <h2 className="text-sm font-semibold text-ink">Your holdings</h2>
           {mine.holdings.length === 0
-            ? <Empty>
-                You haven&apos;t joined a package yet.{" "}
-                {offered && offered.length > 0
-                  ? "Choose one under Packages you can join, below."
-                  : "When the administrator opens one, it is listed below and you can ask to join."}
-              </Empty>
+            ? <Empty>Nothing was recorded for you in a package.</Empty>
             : mine.holdings.map((h) => <HoldingCard key={h.cohortId} h={h} />)}
           {mine.pending.length > 0 && (
             <ul className="space-y-1 text-[13px]">
               {mine.pending.map((p) => (
                 <li key={p.membershipId} className="text-ink-muted">
-                  {p.packageName}: {p.status === "requested" ? "waiting for the administrator to approve" : "not approved"}
+                  {p.packageName}: {p.status === "requested" ? "your request to join was not taken further" : "not approved"}
                 </li>
               ))}
             </ul>
           )}
-        </section>
-      )}
-
-      {offered && (
-        <section aria-label="Packages you can join" className="space-y-3">
-          <h2 className="text-sm font-semibold text-ink">Packages you can join</h2>
-          {offered.length === 0 ? <Empty>No packages are open right now. There is nothing to do until the administrator opens one.</Empty> : offered.map((p) => (
-            <PackageOffer key={p.id} pkg={p} unlocked={unlocked}
-              requested={!!p.nextCohort && (requestedCohorts.has(p.nextCohort.id) || heldCohorts.has(p.nextCohort.id))}
-              onJoined={() => void load()} />
-          ))}
-          <p className="text-xs text-ink-faint">
-            Joining sends a request; it moves no money and places no trades. Send your deposit as the instructions
-            say, before the deadline. A deposit that arrives late goes into the next term.
-          </p>
         </section>
       )}
     </PageShell>

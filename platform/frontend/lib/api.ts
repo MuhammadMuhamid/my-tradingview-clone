@@ -1598,55 +1598,11 @@ export type BotCommandKind = "halt" | "resume" | "risk_limits" | "bot_status" | 
 /** Re-entered for every command; never stored and never sent on to the Bot. */
 export interface BotCredential { password?: string; code?: string }
 
-// ── members (the main administrator) ────────────────────────────────────────
-export interface MemberAccount {
-  id: string;
-  email: string | null;
-  displayName: string;
-  role: "admin" | "user";
-  emailVerified: boolean;
-  signedUpWith: ("password" | "google" | "github")[];
-  createdAt: string;
-  lastLoginAt: string | null;
-  /** The original administrator, whose role never changes. */
-  original: boolean;
-}
-
-// ── investor packages (administrator) ───────────────────────────────────────
-export type PackageTerm = "half_month" | "month" | "quarter" | "half_year";
+// ── investor packages: RETIRED for now (§8.4) ───────────────────────────────
+// Only a member's own recorded statement is still read (`/portfolio`). The
+// administrator's package, member and role clients (Mahamid's) are in Git at
+// the archive ref in docs/PACKAGES.md; their routes answer 410.
 export type CohortStatus = "open" | "running" | "settling" | "settled" | "cancelled";
-export interface PackageCohortSummary {
-  id: string; status: CohortStatus; startsAt: string; endsAt: string; depositCutoffAt: string;
-  openingCapital: string | null; closingValue: string | null; members: number; requests: number;
-}
-export interface AdminPackage {
-  id: string; name: string; description: string; term: PackageTerm; minAmount: string; tradePercent: string;
-  joinInstructions: string; status: "active" | "paused" | "closed"; createdAt: string;
-  deployments: { id: string; symbol: string }[]; cohorts: PackageCohortSummary[];
-}
-export interface CohortMember {
-  membershipId: string; userId: string; email: string | null; displayName: string;
-  status: "requested" | "approved" | "rejected" | "cancelled"; requestedAt: string;
-  capitalIn: string; value: string; paidOut: string;
-}
-export interface CohortDetail {
-  id: string; packageId: string; status: CohortStatus; startsAt: string; endsAt: string; depositCutoffAt: string;
-  openingCapital: string | null; closingValue: string | null; equity: string;
-  members: CohortMember[];
-  entries: { id: string; membershipId: string | null; kind: string; amount: string; sourceType: string | null;
-    sourceId: string | null; note: string; recordedAt: string }[];
-  trades: { id: string; symbol: string; quoteSpent: string; status: string; openedAt: string; closedAt: string | null }[];
-}
-export interface AdminAuditEntry { id: string; actor: string | null; action: string; target: string; detail: unknown; at: string }
-
-const postJson = <T>(path: string, body?: unknown) =>
-  req<T>(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-
-// ── investor packages (members) ─────────────────────────────────────────────
-export interface OfferedPackage {
-  id: string; name: string; description: string; term: PackageTerm; minAmount: string; joinInstructions: string;
-  nextCohort: { id: string; startsAt: string; endsAt: string; depositCutoffAt: string } | null;
-}
 export interface Holding {
   packageName: string; cohortId: string; status: CohortStatus; startsAt: string; endsAt: string;
   capitalIn: string; value: string; paidOut: string;
@@ -1657,40 +1613,9 @@ export interface PortfolioResponse {
 }
 
 export const portfolioApi = {
-  offered: () => req<{ packages: OfferedPackage[] }>("/api/packages"),
   mine: () => req<PortfolioResponse>("/api/portfolio"),
-  join: (cohortId: string) => postJson<{ membershipId: string }>(`/api/packages/cohorts/${cohortId}/join`),
 };
 
-export const packagesAdminApi = {
-  list: () => req<{ packages: AdminPackage[] }>("/api/admin/packages"),
-  create: (body: { name: string; term: PackageTerm; minAmount: string; tradePercent: string;
-    description?: string; joinInstructions?: string }) => postJson<{ id: string }>("/api/admin/packages", body),
-  setStatus: (id: string, status: AdminPackage["status"], credential: BotCredential) =>
-    postJson<{ ok: true }>(`/api/admin/packages/${id}/status`, { status, ...credential }),
-  attachDeployment: (id: string, deploymentId: string) =>
-    postJson<{ ok: true }>(`/api/admin/packages/${id}/deployments`, { deploymentId }),
-  scheduleCohort: (id: string) => postJson<{ id: string }>(`/api/admin/packages/${id}/cohorts`),
-  cohort: (id: string) => req<CohortDetail>(`/api/admin/cohorts/${id}`),
-  advanceCohort: (id: string) => postJson<{ status: CohortStatus }>(`/api/admin/cohorts/${id}/advance`),
-  addMember: (cohortId: string, email: string) =>
-    postJson<{ membershipId: string }>(`/api/admin/cohorts/${cohortId}/members`, { email }),
-  decide: (membershipId: string, approve: boolean) =>
-    postJson<{ ok: true }>(`/api/admin/memberships/${membershipId}/decision`, { approve }),
-  deposit: (membershipId: string, body: { amount: string; reference: string; note?: string; lateReason?: string;
-    idempotencyKey: string } & BotCredential) =>
-    postJson<{ entryId: string; created: boolean }>(`/api/admin/memberships/${membershipId}/deposits`, body),
-  withdraw: (membershipId: string, body: { amount: string; reference: string; note?: string;
-    idempotencyKey: string } & BotCredential) =>
-    postJson<{ ok: true; created?: boolean }>(`/api/admin/memberships/${membershipId}/withdrawals`, body),
-  audit: () => req<{ entries: AdminAuditEntry[] }>("/api/admin/audit"),
-};
-
-export const membersApi = {
-  list: () => req<{ members: MemberAccount[]; you: string }>("/api/admin/members"),
-  setRole: (id: string, role: MemberAccount["role"], credential: BotCredential) =>
-    postJson<{ ok: true; changed: boolean }>(`/api/admin/members/${id}/role`, { role, ...credential }),
-};
 /**
  * What a command amounted to. `uncertain` is not a failure: the Bot may have
  * acted, and only C8 (`botControlApi.command`) can say. `refused` is

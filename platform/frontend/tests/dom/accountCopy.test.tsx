@@ -1,14 +1,15 @@
 /**
- * ACCT-01: the account screens and the Members page say what happened and
- * what to do, in visible text, and nothing tells the reader to hover.
+ * ACCT-01: the account screens say what happened and what to do, in visible
+ * text, and nothing tells the reader to hover.
  *
- * Members fixtures follow Mahamid's `backend/tests/membersDb.test.ts`: the
- * owner boss@example.com, ada@example.com promoted to administrator,
- * bob@example.com a standard account, and the original administrator.
+ * The Members page these also covered is retired (owner mission §8.2/§8.4,
+ * OWNER17:PKG): its old address says so in one plain sentence, to the owner
+ * as to anyone, and asks the server nothing. Its full tests (Mahamid's page)
+ * are in Git at the archive ref in docs/PACKAGES.md.
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import LoginPage from "@/app/login/page";
@@ -142,19 +143,9 @@ test("onboarding: a lost session says to sign in again, and an empty pick says w
   assert.doesNotMatch(alert, /not authenticated/);
 });
 
-// ── Members (Mahamid's page; copy only) ─────────────────────────────────────
+// ── Members (retired) ───────────────────────────────────────────────────────
 
 const OWNER_ID = "11111111-1111-4111-8111-111111111111";
-const MEMBERS = [
-  { id: "33333333-3333-4333-8333-333333333333", email: "bob@example.com", displayName: "Bob", role: "user",
-    emailVerified: true, signedUpWith: ["password"], createdAt: "2026-12-13T00:00:00.000Z", lastLoginAt: null, original: false },
-  { id: "22222222-2222-4222-8222-222222222222", email: "ada@example.com", displayName: "Ada", role: "admin",
-    emailVerified: true, signedUpWith: ["password"], createdAt: "2026-12-12T00:00:00.000Z", lastLoginAt: null, original: false },
-  { id: OWNER_ID, email: "boss@example.com", displayName: "Boss", role: "admin",
-    emailVerified: true, signedUpWith: ["password"], createdAt: "2026-12-11T00:00:00.000Z", lastLoginAt: null, original: false },
-  { id: "00000000-0000-4000-8000-000000000001", email: null, displayName: "owner", role: "admin",
-    emailVerified: false, signedUpWith: [], createdAt: "2026-10-01T00:00:00.000Z", lastLoginAt: null, original: true },
-];
 
 function asOwner(owner = true): void {
   server.routes.set("GET /api/auth/me", () => ({
@@ -163,73 +154,18 @@ function asOwner(owner = true): void {
       emailVerified: true, twoFactorEnabled: false, hasPassword: true },
     providers: { google: false, github: false, signups: true, email: true },
   }));
-  server.routes.set("GET /api/admin/members", () => ({ members: MEMBERS, you: OWNER_ID }));
 }
 
-const row = (email: string) => screen.getByText(email).closest("tr") as HTMLElement;
+for (const owner of [true, false]) {
+  test(`Members: ${owner ? "the owner" : "another administrator"} is told the page is retired, in one visible sentence`, async () => {
+    asOwner(owner);
+    render(<AppRoute path="/members"><MembersPage /></AppRoute>);
+    await settle(6);
+    assert.ok(text().includes("The Members page is retired. Accounts and their roles are unchanged"));
+    assert.equal(screen.queryAllByRole("button").length, 0, "no Make/Remove administrator");
+    assert.equal(screen.queryByRole("table"), null, "no accounts list");
+    assert.equal(server.callsTo("/api/admin/members").length, 0);
+    noHover();
+  });
+}
 
-test("Members: one-line purpose and the roles explained", async () => {
-  asOwner();
-  render(<AppRoute path="/members"><MembersPage /></AppRoute>);
-  await settle(6);
-  assert.ok(text().includes("People who can sign in to this Trading Scene, and who are administrators."));
-  for (const term of ["Main administrator (you)", "Administrator", "Member", "Original administrator"]) {
-    assert.ok(screen.getAllByText(term).some((el) => el.tagName === "DT"), term);
-  }
-  noHover();
-});
-
-test("Members: standard, promoted and owner rows keep their actions; locked rows say why", async () => {
-  asOwner();
-  render(<AppRoute path="/members"><MembersPage /></AppRoute>);
-  await settle(6);
-  // Standard account: can be promoted, labelled Member.
-  assert.ok(within(row("bob@example.com")).getByRole("button", { name: "Make administrator" }));
-  assert.ok(within(row("bob@example.com")).getByText("Member"));
-  // Promoted administrator: can be demoted.
-  assert.ok(within(row("ada@example.com")).getByRole("button", { name: "Remove administrator" }));
-  // The owner's own row: no button, and the reason in words.
-  const mine = row("boss@example.com");
-  assert.equal(within(mine).queryAllByRole("button").length, 0);
-  assert.ok(within(mine).getByText("You can't change your own role."));
-  assert.ok(within(mine).getByText("you · main administrator"));
-  // The original administrator: no button, and why.
-  const original = screen.getAllByText("original administrator")[0]!.closest("tr") as HTMLElement;
-  assert.equal(within(original).queryAllByRole("button").length, 0);
-  assert.ok(within(original).getByText("The original administrator's role never changes."));
-});
-
-test("Members: a refused role change shows the server's sentence, and the dialog stays open", async () => {
-  asOwner();
-  server.routes.set(`POST /api/admin/members/${MEMBERS[0]!.id}/role`,
-    failing(400, "Your password isn't correct."));
-  render(<AppRoute path="/members"><MembersPage /></AppRoute>);
-  await settle(6);
-  fireEvent.click(within(row("bob@example.com")).getByRole("button", { name: "Make administrator" }));
-  await settle(4);
-  const dialog = screen.getByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText(/password/i), { target: { value: "wrong" } });
-  await settle(2);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Make administrator" }));
-  await settle(6);
-  assert.ok(document.body.contains(dialog));
-  assert.ok(within(dialog).getByText(/Your password isn't correct\./));
-});
-
-test("Members: a failed list read says why, once, without a hover prompt", async () => {
-  asOwner();
-  server.routes.set("GET /api/admin/members", failing(403, "Only the main administrator can manage members.", { code: "owner_only" }));
-  render(<AppRoute path="/members"><MembersPage /></AppRoute>);
-  await settle(6);
-  assert.equal(screen.getByRole("alert").textContent,
-    "Could not load the members list. Only the main administrator can manage members.");
-  noHover();
-});
-
-test("Members: anyone but the owner is told who can see it", async () => {
-  asOwner(false);
-  render(<AppRoute path="/members"><MembersPage /></AppRoute>);
-  await settle(6);
-  assert.ok(text().includes("Only the main administrator can see the members list"));
-  assert.equal(server.callsTo("/api/admin/members").length, 0);
-});

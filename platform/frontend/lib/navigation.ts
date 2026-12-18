@@ -51,7 +51,7 @@ export interface NavLink {
 export const PRIMARY_LINKS: readonly NavLink[] = [
   { href: "/chart", label: "Chart", help: "Your charting workspace: prices, indicators and drawings for the markets you pick." },
   { href: "/screener", label: "Screener", help: "Ranks Spot markets against a multi-timeframe checklist, to find something worth a closer look." },
-  { href: "/trading", label: "Trading", help: "Strategies that watch one market and act on each closed bar, with the Journal, the Execution Bot and Packages." },
+  { href: "/trading", label: "Trading", help: "Strategies that watch one market and act on each closed bar, with the Journal and the Execution Bot." },
   { href: "/alerts", label: "Alerts", help: "Price and moving-average alerts that notify your devices when they trigger. An alert never places a trade." },
   { href: "/research", label: "Research", help: "Test a strategy on past prices before trusting it, and search for better settings." },
 ];
@@ -72,7 +72,6 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
     { href: "/trading", label: "Automations", help: "Strategies that watch one market and act on each closed bar. Paper simulates the fills; Live sends real orders." },
     { href: "/journal", label: "Journal", help: "Every order, signal and paper fill that happened, newest first, with the result where the record proves it." },
     { href: "/bot", label: "Execution Bot", help: "The Execution Bot, which places orders on the exchange: what it is doing, its limits, and how to halt it." },
-    { href: "/packages", label: "Packages", help: "Bookkeeping for members in fixed-term cohorts: the money you record in and out. No trades are placed for members." },
   ],
   /*
    * UX-03: the same four names, in the same order, as the Research page's own
@@ -97,6 +96,8 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
  * Pages reached from the account menu rather than the rail or a tab strip.
  * They still need the header's page title: /portfolio drew an empty header
  * above "My packages", the only framed page with no name in the chrome.
+ * (OWNER17:PKG: Packages are retired, so /portfolio left the menu; it stays
+ * reachable by its address for members who have money recorded.)
  */
 export const MENU_PAGE_TITLES: Readonly<Record<string, string>> = {
   "/portfolio": "My packages",
@@ -204,7 +205,7 @@ export const PRODUCT_NAME = "Trading Scene";
  * so a user is never shown a page made only of "administrator only" errors.
  */
 export const ADMIN_ONLY_HREFS: ReadonlySet<string> = new Set([
-  "/trading", "/journal", "/bot", "/packages", "/stress", "/optimizers", "/operations",
+  "/trading", "/journal", "/bot", "/stress", "/optimizers", "/operations",
   // A Standard account's /research IS its Optimize view with its own searches
   // listed under it; these two rows would be second and third links to it.
   "/research?tab=optimize", "/research?tab=results",
