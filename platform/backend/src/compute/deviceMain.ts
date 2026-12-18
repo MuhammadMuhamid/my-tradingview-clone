@@ -12,6 +12,9 @@
  *   COMPUTE_DEVICE_STOP_GRACE_MS      on SIGTERM/SIGINT, how long a run in progress may
  *                                     still finish and upload before it is handed back
  *                                     (default 10000; CMP-08). A second signal exits at once.
+ *   COMPUTE_DEVICE_INPUT_CACHE_MB     memory for market data columns kept between runs, so
+ *                                     the next setting of a search is not sent them again
+ *                                     (default 64; 0 keeps none; at most 1024; CMP-11)
  *
  * To keep it running without any browser page or open Terminal, install it as
  * a user service: platform/scripts/compute-device-service.sh (CMP-08).
@@ -43,7 +46,9 @@ function main(): void {
     node: runtime.node, v8: runtime.v8, maglev: runtime.maglev, affected: runtime.affected, note: maglevSentence(runtime) })}\n`);
   const grace = Number(process.env.COMPUTE_DEVICE_STOP_GRACE_MS ?? 10_000);
   const stopGraceMs = Number.isFinite(grace) && grace >= 0 ? Math.min(grace, 120_000) : 10_000;
-  const runner = startDeviceRunner({ url, token, lanes, stopGraceMs });
+  const cacheMb = Number(process.env.COMPUTE_DEVICE_INPUT_CACHE_MB ?? 64);
+  const inputCacheMb = Number.isFinite(cacheMb) && cacheMb >= 0 ? Math.min(cacheMb, 1024) : 64;
+  const runner = startDeviceRunner({ url, token, lanes, stopGraceMs, inputCacheMb });
   // CMP-08: the first signal stops gracefully (finish or hand back); a second, or a stop that hangs, exits.
   let signalled = false;
   const stop = (): void => {

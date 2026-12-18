@@ -325,6 +325,17 @@ the key. Research → Optimize shows, for each search, its stage in words, the
 last update, which computers are online and actually working on it, with their
 last CPU and memory reading (reported at most every 15 s).
 
+**Less data over the wire, and memory pressure (OWNER17:CMP-11).** A computer
+keeps the price-history columns it was already sent, in memory
+(`COMPUTE_DEVICE_INPUT_CACHE_MB`, default 64; 0 keeps none; at most 1024), so
+the next setting of the same search arrives without them (measured on a
+synthetic 72-setting search: 846 MB → 12 MB). Each rebuilt input is checked
+against the run's hash before it runs; one that does not match is handed back
+and sent whole, and after two such failures the computer stops reusing for the
+rest of its run. The memory reading includes available memory, swap and the
+operating system's own memory-pressure level (macOS kernel level, Linux PSI;
+"not reported" elsewhere); while it is critical the computer takes no new run.
+
 **What runs on your computers (OWNER17:CMP-10).** Backtests, built-in and Pine
 settings searches, and Stress windows. The server still reads and packs the
 history each run needs (a computer has no database or provider access), and

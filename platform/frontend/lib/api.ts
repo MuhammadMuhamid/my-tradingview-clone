@@ -2792,6 +2792,13 @@ export const revisionedApi = {
 /** A computer's own measured sample, as it last reported it (at most every 15 s). */
 export interface ComputerSample {
   cpuPct: number; load1: number; cores: number; memFreeMb: number; memTotalMb: number; lanes: number; busyLanes: number;
+  /**
+   * OWNER17:CMP-11 — optional, as the computer's operating system measured
+   * them (absent: not reported). Available memory (macOS: the kernel's memory
+   * free level; Linux: MemAvailable), swap, and the pressure level with its source.
+   */
+  memAvailableMb?: number; swapUsedMb?: number; swapTotalMb?: number;
+  memPressure?: "normal" | "warning" | "critical"; memPressureFrom?: "macos" | "linux-psi"; memStallPct?: number;
 }
 
 /** One of the account's computers (`GET /api/compute/devices`). */

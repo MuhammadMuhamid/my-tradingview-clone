@@ -9,6 +9,9 @@
  *    happens next; an interrupted run says the server's exact reason;
  *  - Research → Computers: list, enrol with the confirmation the server asks
  *    for, the key shown once with the setup and service steps, disconnect.
+ *  - OWNER17:CMP-11: measured memory available, pressure and swap, with their
+ *    age; "not reported" where a computer has no source; critical pressure
+ *    says the computer takes no new work until it eases.
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -64,7 +67,8 @@ test("running on your computer: which computer works, its fresh sample; an idle 
   assert.match(text, /1 taken again after a computer was lost or stopped/);
   const busy = panel.querySelector('[data-activity-computer="Ada\'s Mac"]')!.textContent ?? "";
   assert.match(busy, /online · working on 2 settings of this search · finished 5 here/);
-  assert.match(busy, /CPU 62 % of 10 cores · memory 6\.0 of 16 GB free · 2 of 2 lanes busy \(measured 5 s ago\)/);
+  // CMP-11: a computer that did not report memory pressure or swap (an older runner) says so.
+  assert.match(busy, /CPU 62 % of 10 cores · memory 6\.0 of 16 GB free · memory pressure not reported · swap not reported · 2 of 2 lanes busy \(measured 5 s ago\)/);
   const idle = panel.querySelector('[data-activity-computer="Ada\'s laptop"]')!.textContent ?? "";
   assert.match(idle, /online · not working on this search/);
   assert.ok(!/working on \d/.test(idle));
@@ -214,5 +218,46 @@ test("disconnect asks first, then says what happened to the runs it held", async
   await settle();
   assert.match(screen.getByRole("status").textContent ?? "", /Its key stops working at once; 1 run it held went back to the queue\./);
   assert.ok(screen.getByText("No computer is connected."));
+  cleanup();
+});
+
+// ── OWNER17:CMP-11: memory pressure, available memory and swap ────────────────
+const MAC_SAMPLE = { ...SAMPLE, memAvailableMb: 9503, swapTotalMb: 2048, swapUsedMb: 667, memPressure: "normal" as const,
+  memPressureFrom: "macos" as const };
+
+test("CMP-11: measured memory available, pressure and swap on a search's computers and on a local server", () => {
+  render(<SearchActivityPanel nowMs={NOW} active activity={activity({ stage: "running", sentence: "Running.",
+    computers: [mac({ working: 1, sample: MAC_SAMPLE }),
+      mac({ id: "d3", name: "Linux box", working: 1, sample: { ...SAMPLE, memAvailableMb: 20000, memTotalMb: 32000, swapTotalMb: 0,
+        swapUsedMb: 0, memPressure: "critical", memPressureFrom: "linux-psi", memStallPct: 71.25 } })] })} />);
+  const panel = screen.getByRole("region", { name: "What this search is doing" });
+  const macRow = panel.querySelector('[data-activity-computer="Ada\'s Mac"]')!;
+  assert.match(macRow.textContent ?? "", /memory 9\.3 of 16 GB available · memory pressure normal · swap 0\.7 of 2\.0 GB used · 2 of 2 lanes busy \(measured 5 s ago\)/);
+  assert.equal(macRow.getAttribute("title"), "Memory pressure: the macOS kernel's own level");
+  assert.ok(!/taking no new/.test(macRow.textContent ?? ""));
+  const linux = panel.querySelector('[data-activity-computer="Linux box"]')!;
+  assert.match(linux.textContent ?? "", /memory 20 of 31 GB available · memory pressure critical · no swap/);
+  assert.match(linux.textContent ?? "", /taking no new settings until its memory pressure eases/);
+  assert.match(linux.getAttribute("title") ?? "", /Linux pressure-stall information \(tasks waited for memory 71\.25 % of the last 10 s\)/);
+  cleanup();
+  render(<SearchActivityPanel nowMs={NOW} active activity={activity({ mode: "local", stage: "running", sentence: "Running.",
+    server: { lanes: 2, working: 1, sample: MAC_SAMPLE, sampledAt: iso(0) } })} />);
+  const here = screen.getByRole("region", { name: "What this search is doing" }).querySelector("[data-activity-server]")!;
+  assert.match(here.textContent ?? "", /This server · working on 1 of 2 lanes · CPU 62 % of 10 cores · memory 9\.3 of 16 GB available · memory pressure normal · swap 0\.7 of 2\.0 GB used/);
+  cleanup();
+});
+
+test("CMP-11: Research → Computers shows pressure, available and swap with their age; critical says it takes no new runs", async () => {
+  server.routes.set("GET /api/compute/devices", () => ({ mode: "devices", limit: 10, devices: [
+    computer({ sample: { ...MAC_SAMPLE, memPressure: "critical" } }),
+    computer({ id: "c3", name: "Windows PC", sample: SAMPLE }),
+  ] }));
+  render(<ComputersPanel />);
+  await settle();
+  const mine = document.querySelector('[data-computer="Ada\'s Mac"] [data-computer-sample]')!;
+  assert.match(mine.textContent ?? "", /memory 9\.3 of 16 GB available · memory pressure critical · swap 0\.7 of 2\.0 GB used · 2 of 2 lanes busy · measured \d+ s ago · taking no new runs until its memory pressure eases/);
+  const pc = document.querySelector('[data-computer="Windows PC"] [data-computer-sample]')!;
+  assert.match(pc.textContent ?? "", /memory 6\.0 of 16 GB free · memory pressure not reported · swap not reported/);
+  assert.ok(!/taking no new/.test(pc.textContent ?? ""));
   cleanup();
 });

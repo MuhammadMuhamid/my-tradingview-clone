@@ -311,6 +311,98 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal((await call(bob.cookie, "GET", `/api/optimizer/runs/${searchId}`)).statusCode, 404);
   });
 
+  await t.test("CMP-11: a search's later settings arrive without the market data columns the computer holds", async () => {
+    await clearQueue();
+    const { InputCache, wireBlobs } = await import("../src/compute/inputCache");
+    type InputPart = import("../src/compute/inputCache").InputPart;
+    const { resentNote } = await import("../src/compute/deviceJobs");
+    const body = simBacktestBody();
+    const res = await call(ada.cookie, "POST", "/api/optimizer/runs", {
+      strategyKey: body.strategyKey, symbol: body.symbol, timeframe: body.timeframe, startTime: body.startTime,
+      endTime: body.endTime, baseParams: body.params, varied: [{ key: "touchAtrMult", values: [0.85, 1.1, 1.35] }], budget: 3,
+    });
+    assert.equal(res.statusCode, 201, res.body);
+    const cache = new InputCache(64 * 1048576);
+    type Sent = Job & { inputParts?: unknown };
+    const claimHolding = async (device: { token: string }, held: string[], extra: object = {}) => {
+      const r = await bearer(device.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity(), inputCache: { held }, ...extra });
+      assert.equal(r.statusCode, 200, r.body);
+      return { job: (r.json() as { job: Sent | null }).job, bytes: r.body.length };
+    };
+
+    // Under critical memory pressure the computer reports in and is handed nothing, though a setting waits.
+    assert.equal((await claimHolding(adaMac, [], { take: false })).job, null);
+
+    const first = await claimHolding(adaMac, [...cache.offer().keys()]);
+    assert.ok(first.job && typeof first.job.input === "string" && first.job.inputParts === undefined, "nothing held: the whole input");
+    cache.learn(first.job.input);
+    assert.ok(cache.size > 0, "the computer keeps the columns");
+    assert.equal((await report(adaMac, first.job, { kind: "ok", result: simulate(first.job) })).json().outcome, "accepted");
+
+    // Review LOW 3: Bob has his own run on the SAME candles, and his computer names Ada's column hashes
+    // (as if guessed). He gets only his own run; every reference is a column of HIS input, which his
+    // computer cannot satisfy from Ada's cache (it holds nothing): it hands back and receives it whole.
+    const bobRun = await queue(bob);
+    const adaHeld = [...cache.offer().keys()];
+    const bobFirst = await claimHolding(bobMac, adaHeld);
+    assert.equal(bobFirst.job?.id, bobRun, "Bob's computer is offered only Bob's run");
+    const bobRefs = (bobFirst.job!.inputParts as InputPart[] | undefined ?? [])
+      .flatMap((p) => (typeof p === "string" ? [] : [p.ref]));
+    assert.ok(bobRefs.length > 0, "the same candles: Bob's input shares columns with Ada's (not a vacuous check)");
+    assert.equal(InputCache.assemble(bobFirst.job!.inputParts, new InputCache(1 << 20).offer()), null,
+      "Bob's own (empty) cache cannot satisfy a reference: nothing of Ada's reaches him");
+    assert.equal((await bearer(bobMac.token, "POST", `/api/compute/jobs/${bobRun}/release`,
+      { attemptId: bobFirst.job!.attemptId, reason: "input_unreadable" })).statusCode, 200);
+    const bobWhole = await claimHolding(bobMac, []);
+    assert.equal(bobWhole.job?.id, bobRun);
+    const bobInput = bobWhole.job!.input;
+    assert.equal(createHash("sha256").update(bobInput).digest("hex"), bobWhole.job!.inputSha256);
+    const bobColumns = new Map(wireBlobs(bobInput).map((b) => {
+      const text = bobInput.slice(b.start, b.end);
+      return [createHash("sha256").update(text).digest("hex"), Buffer.from(text, "latin1")] as const;
+    }));
+    for (const ref of bobRefs) assert.ok(bobColumns.has(ref), "every reference Bob received is a column of his own input");
+    assert.equal(InputCache.assemble(bobFirst.job!.inputParts, bobColumns)!.input, bobInput,
+      "his parts rebuild, from his own columns only, to his own job's input");
+    assert.equal((await report(bobMac, bobWhole.job!, { kind: "ok", result: simulate(bobWhole.job!) })).json().outcome, "accepted");
+    // And the other way: Ada's computer naming Bob's columns never gets Bob's run.
+    const adaNext = await claimHolding(adaMac, [...bobColumns.keys()]);
+    assert.notEqual(adaNext.job?.id, bobRun);
+    if (adaNext.job) {
+      assert.equal((await bearer(adaMac.token, "POST", `/api/compute/jobs/${adaNext.job.id}/release`,
+        { attemptId: adaNext.job.attemptId })).statusCode, 200);
+    }
+
+    // The next setting: parts with references; rebuilt from the computer's own cache, it is the exact input.
+    let offered = cache.offer();
+    const second = await claimHolding(adaMac, [...offered.keys()]);
+    assert.ok(second.job && second.job.input === undefined && Array.isArray(second.job.inputParts), "sent as parts");
+    const rebuilt = InputCache.assemble(second.job.inputParts, offered)!;
+    assert.ok(rebuilt.refs.length > 0);
+    assert.equal(createHash("sha256").update(rebuilt.input).digest("hex"), second.job.inputSha256, "the rebuilt input has the job's hash");
+    assert.ok(second.bytes * 10 < first.bytes, `the claim answer shrank from ${first.bytes} to ${second.bytes} bytes`);
+    const job2 = { ...second.job, input: rebuilt.input };
+    assert.equal((await report(adaMac, job2, { kind: "ok", result: simulate(job2) })).json().outcome, "accepted");
+    const { rows: [stored] } = await query<{ metrics: unknown }>("SELECT metrics FROM backtests WHERE id = $1", [job2.id]);
+    assert.deepStrictEqual(stored!.metrics, JSON.parse(JSON.stringify(simulateNative(decodeNativeInput(rebuilt.input)).metrics)));
+
+    // A computer that cannot rebuild an input hands it back (not a lost attempt) and it waits again, in words.
+    offered = cache.offer();
+    const third = await claimHolding(adaMac, [...offered.keys()]);
+    assert.ok(third.job && Array.isArray(third.job.inputParts));
+    const back = await bearer(adaMac.token, "POST", `/api/compute/jobs/${third.job.id}/release`,
+      { attemptId: third.job.attemptId, reason: "input_unreadable" });
+    assert.equal(back.statusCode, 200, back.body);
+    const { rows: [waiting] } = await query<{ status: string; compute_stage: string; compute_attempts: number }>(
+      "SELECT status, compute_stage, compute_attempts FROM backtests WHERE id = $1", [third.job.id]);
+    assert.deepStrictEqual(waiting, { status: "queued", compute_stage: resentNote(adaMac.name), compute_attempts: 0 });
+    // Claimed again naming nothing (what the runner does next): the whole input, as an older runner gets it.
+    const whole = await claimHolding(adaMac, []);
+    assert.equal(whole.job?.id, third.job.id);
+    assert.equal(typeof whole.job?.input, "string");
+    assert.equal((await report(adaMac, whole.job!, { kind: "ok", result: simulate(whole.job!) })).json().outcome, "accepted");
+  });
+
   await t.test("a device lost mid-run: the lease expires, the run waits again, the late result is refused", async () => {
     await clearQueue();
     const id = await queue(ada);

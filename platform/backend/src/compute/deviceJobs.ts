@@ -47,6 +47,7 @@ import { isComputeDevice } from "../security/aiTokens";
 import { INTERVAL_MS, isInterval, type Interval } from "../types/market";
 import type { BacktestRow } from "../types/backtest";
 import { WireError, decodeWire, encodeNativeInput, encodePineInput, encodeWire } from "./wire";
+import { compactWire, parseHeld, type InputPart } from "./inputCache";
 
 /** A computer: its token's id, its account, its name, and the account session version the token is bound to. */
 export interface Device { id: string; userId: string; name: string; sessionVersion: number }
@@ -82,12 +83,17 @@ export interface ClaimAbility {
   pine: boolean;
   /** From its own report on this claim; null = not stated (only this server's bounds apply). */
   capacity: DeviceCapacity | null;
+  /**
+   * OWNER17:CMP-11: the column hashes the computer says it holds (`compute/inputCache.ts`);
+   * only ever used to leave out pieces of the claimed job's OWN input. Null: send it whole.
+   */
+  held?: ReadonlySet<string> | null;
 }
 
 /** The claiming computer's ability, from its claim body. */
-export function claimAbility(body: { engine?: unknown; report?: unknown }): ClaimAbility {
+export function claimAbility(body: { engine?: unknown; report?: unknown; inputCache?: unknown }): ClaimAbility {
   const sample = parseSample((body.report as { sample?: unknown } | null | undefined)?.sample);
-  return { pine: pineEngineMatches(body.engine), capacity: deviceCapacity(sample) };
+  return { pine: pineEngineMatches(body.engine), capacity: deviceCapacity(sample), held: parseHeld(body.inputCache) };
 }
 
 export interface ClaimedJob {
@@ -101,7 +107,20 @@ export interface ClaimedJob {
   timeframe: string;
   /** The input as wire text (`compute/wire.ts`), and its sha256 — the result must name it. */
   input: string;
+  /**
+   * OWNER17:CMP-11: when the computer holds some of its columns, the same
+   * text in parts, `{ref}` in place of each column it named; then only these
+   * parts are sent (`sentJob`), not `input`.
+   */
+  inputParts?: InputPart[];
   inputSha256: string;
+}
+
+/** OWNER17:CMP-11: what goes over the wire for a claimed job: its parts instead of its input when it has parts. */
+export function sentJob(job: ClaimedJob): Omit<ClaimedJob, "input"> & { input?: string } {
+  if (!job.inputParts) return job;
+  const { input: _whole, ...rest } = job;
+  return rest;
 }
 
 type Log = { info: (o: object, m: string) => void; error: (o: object, m: string) => void };
@@ -358,7 +377,7 @@ async function claimOne(device: Device, log: Log, ability: ClaimAbility, registr
     return "server_busy";
   }
   try {
-    return await handOver(device, log, job, attemptId, pine, search, registry);
+    return await handOver(device, log, job, attemptId, pine, search, registry, ability.held ?? null);
   } finally {
     releasePreparation(weight);
   }
@@ -367,7 +386,7 @@ async function claimOne(device: Device, log: Log, ability: ClaimAbility, registr
 /** Read and pack a claimed run's data here, then hand it over (the claim's second half). */
 async function handOver(
   device: Device, log: Log, job: BacktestRow, attemptId: string, pine: boolean,
-  search: { warmupFloorMs?: Record<string, number> }, registry?: ProviderRegistry,
+  search: { warmupFloorMs?: Record<string, number> }, registry?: ProviderRegistry, held: ReadonlySet<string> | null = null,
 ): Promise<ClaimedJob | null> {
 
   // While the data is read here, the row beats for the computer; a cancel aborts the reads.
@@ -423,8 +442,14 @@ async function handOver(
       WHERE id = $1 AND compute_attempt_id = $2 AND status = 'running' RETURNING id`,
     [job.id, attemptId, encodeWire(envelope), inputSha256]);
   if (handed.length === 0) return null; // cancelled while its data was read
+  // CMP-11: the columns this computer already holds are left out of what is sent (never anything but this input's own).
+  const compact = compactWire(wire, held);
+  if (compact) {
+    log.info({ backtestId: job.id, deviceId: device.id, inputBytes: wire.length, sentBytes: compact.sentChars, refs: compact.refs },
+      "claim input sent as parts: the computer holds some of its columns");
+  }
   return { id: job.id, attemptId, kind: pine ? "pine" : "native", ...(pine ? { pineEngine: pineEngineFingerprint() } : {}),
-    symbol: job.symbol, timeframe: job.timeframe, input: wire, inputSha256 };
+    symbol: job.symbol, timeframe: job.timeframe, input: wire, ...(compact ? { inputParts: compact.parts } : {}), inputSha256 };
 }
 
 /** Why a computer must stop working on a job, or null when it may go on. */
@@ -692,6 +717,10 @@ export const serverEngine = (): { identity: EngineIdentity; fingerprint: string 
 export const releasedNote = (deviceName: string): string =>
   `Your computer "${deviceName.slice(0, 60)}" was stopped before it finished this, so it is waiting for one of your computers again.`;
 
+/** OWNER17:CMP-11: the computer could not rebuild the input from the columns it held; it is sent in full next time. */
+export const resentNote = (deviceName: string): string =>
+  `Your computer "${deviceName.slice(0, 60)}" asked for this run's market data again, so it is waiting for one of your computers again.`;
+
 /** OWNER17:CMP-08 review LOW-1: hand-backs that do not count as a lost attempt, per run. */
 export const FREE_RELEASES = 3;
 export const releasedTooOftenMessage = (deviceName: string): string =>
@@ -710,7 +739,8 @@ export const releasedTooOftenMessage = (deviceName: string): string =>
  * each counts as an attempt, so once `MAX_DEVICE_ATTEMPTS` is reached the run
  * ends Interrupted in words rather than being prepared again for ever.
  */
-export async function releaseForDevice(device: Device, jobId: string, attemptId: string):
+export async function releaseForDevice(device: Device, jobId: string, attemptId: string,
+  why: "stopping" | "input_unreadable" = "stopping"):
   Promise<{ released: true; ended?: "interrupted" } | { released: false; stop: StopReason } | "not_found"> {
   const { rows } = await query(
     `UPDATE backtests SET ${RELEASE_DEVICE_COLUMNS},
@@ -719,7 +749,8 @@ export async function releaseForDevice(device: Device, jobId: string, attemptId:
       WHERE id = $1 AND compute_device_id = $2 AND compute_attempt_id = $3 AND status = 'running'
         AND (compute_releases < $5 OR compute_attempts < $6)
       RETURNING id`,
-    [jobId, device.id, attemptId, releasedNote(device.name), FREE_RELEASES, MAX_DEVICE_ATTEMPTS]);
+    [jobId, device.id, attemptId, why === "stopping" ? releasedNote(device.name) : resentNote(device.name),
+      FREE_RELEASES, MAX_DEVICE_ATTEMPTS]);
   if (rows.length > 0) return { released: true };
   const { rows: ended } = await query(
     `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $4, finished_at = now(),

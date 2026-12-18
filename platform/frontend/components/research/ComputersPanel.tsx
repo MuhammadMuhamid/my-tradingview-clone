@@ -19,7 +19,7 @@ import { ApiError, computersApi, type Computer, type ComputerEnrolled } from "@/
 import { Button, Card, CardHeader, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { Code } from "@/app/profile/ConnectedApps";
-import { ago, sampleWords } from "@/components/research/SearchActivityPanel";
+import { ago, pressureSource, sampleWords } from "@/components/research/SearchActivityPanel";
 
 const TOKEN_FILE = "$HOME/.trading-scene/device-token";
 const POLL_MS = 15_000;
@@ -225,8 +225,9 @@ export function ComputersPanel() {
                   {` · connected ${day(c.createdAt)} · key until ${day(c.expiresAt)}`}
                 </p>
                 {c.online && c.sample && c.reportedAt && (
-                  <p className="mt-0.5 text-[12px] text-ink-faint" data-computer-sample>
+                  <p className="mt-0.5 text-[12px] text-ink-faint" data-computer-sample title={pressureSource(c.sample)}>
                     {sampleWords(c.sample)} · measured {ago(c.reportedAt, nowMs)}
+                    {c.sample.memPressure === "critical" && <span className="text-down"> · taking no new runs until its memory pressure eases</span>}
                   </p>
                 )}
               </li>
