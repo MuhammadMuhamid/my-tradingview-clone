@@ -19,3 +19,8 @@
 *.woff2 binary
 *.sqlite binary
 *.db binary
+
+# Committed with CRLF before this file existed. Pinned byte-for-byte so a
+# `git add --renormalize .` never rewrites them (the CSV is a frozen fixture).
+platform/screener/backend/tests/fixtures/BTCUSDT_1h.csv -text
+srtrendfinal.v10-backup.pine -text

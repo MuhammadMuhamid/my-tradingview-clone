@@ -2,16 +2,10 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "frontend-dev",
-      "runtimeExecutable": "npx",
-      "runtimeArgs": ["next", "dev", "-p", "3005"],
-      "port": 3005
-    },
-    {
       "name": "tvclone-backend",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "backend"],
-      "port": 4100
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["LIVE_RUNNER_ENABLED=false", "npm", "run", "dev", "--prefix", "backend"],
+      "port": 4000
     },
     {
       "name": "tvclone-frontend",

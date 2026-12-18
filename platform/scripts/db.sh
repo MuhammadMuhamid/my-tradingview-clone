@@ -42,6 +42,10 @@ case "${1:-}" in
     "$PG_BIN/initdb" -D "$DATA" -U "$USER" --encoding=UTF8 --no-locale
     echo "port = $PORT" >> "$DATA/postgresql.conf"
     echo "listen_addresses = '127.0.0.1'" >> "$DATA/postgresql.conf"
+    # Debian/Ubuntu (WSL2) builds default the socket to /var/run/postgresql,
+    # which an ordinary user cannot write, so the server would not start.
+    # /tmp is already Homebrew's default; this script only uses TCP anyway.
+    echo "unix_socket_directories = '/tmp'" >> "$DATA/postgresql.conf"
     "$PG_BIN/pg_ctl" -D "$DATA" -l "$LOG" start
     "$PG_BIN/createdb" -h 127.0.0.1 -p "$PORT" -U "$USER" "$DB"
     echo "initialized and started. DATABASE_URL=postgres://$USER@localhost:$PORT/$DB"

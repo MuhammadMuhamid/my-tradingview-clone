@@ -36,10 +36,19 @@ nvm install && nvm use     # reads .nvmrc
 
 Ubuntu's `postgresql-16` package also starts its own cluster on port 5432;
 leave it alone or stop it. `platform/scripts/db.sh` (below) runs a separate,
-self-contained cluster on 5433 and finds `/usr/lib/postgresql/16/bin` itself.
+self-contained cluster on 5433, finds `/usr/lib/postgresql/16/bin` itself, and
+puts its socket in `/tmp` (Ubuntu's default `/var/run/postgresql` is not
+writable by an ordinary user). Not yet run on a real Ubuntu/WSL2 machine; if
+`init` still fails, use option (A) in section 4.
 
 Edit with VS Code + the "WSL" extension (or Cursor/JetBrains Gateway) so the
 editor works on the Linux files directly.
+
+The repository's `.mcp.json` (Playwright browser for Claude Code) uses
+Mac-style folders under `${HOME}` (`Library/Caches/...`, `Desktop/...`) and
+`--browser chrome`. On WSL it still works but creates those folders in your
+Linux home and needs Chrome installed inside WSL; to change them, add your own
+server entry with `claude mcp add --scope local` instead of editing the shared file.
 
 ### Native Windows (not recommended)
 
@@ -87,6 +96,10 @@ Each service reads a `.env` made from its committed `.env.example`; the
 examples document every variable. Copy, then fill in values yourself — **never
 commit a `.env`, never paste real keys into tickets, prompts or logs.**
 
+Paths in this table are relative to the Platform repository root (`bot:` = the
+Bot repository root); elsewhere this guide uses paths from the folder that
+holds all three checkouts.
+
 | Service | Example file | Copy to |
 |---|---|---|
 | Platform backend | `platform/backend/.env.example` | `platform/backend/.env` |
@@ -94,9 +107,9 @@ commit a `.env`, never paste real keys into tickets, prompts or logs.**
 | Bot frontend | `bot:frontend/.env.example` | `bot:frontend/.env` |
 | Scanner | `platform/screener/backend/.env.example` | `platform/screener/backend/.env` |
 
-Platform authentication fails closed: see "Configuration" in
-[platform/README.md](../platform/README.md) and the root
-[README](../README.md#configuration). For local development keep every
+Platform authentication fails closed: see "Configuration" in the root
+[README](../README.md#configuration) and "Security" in
+[platform/README.md](../platform/README.md#security). For local development keep every
 live/execution switch in the example at its safe default (`LIVE_RUNNER_ENABLED`,
 `LIVE_TEST_ENABLED`, `*_EXECUTION_ENABLED` off; Bot `DRY_RUN=true`).
 
