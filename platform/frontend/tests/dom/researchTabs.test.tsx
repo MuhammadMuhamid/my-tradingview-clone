@@ -14,6 +14,7 @@ import {
 import { assertPresent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import ResearchPage from "@/app/research/page";
 import { resetSessionForTests } from "@/lib/session";
+import { fmtDate } from "@/lib/format";
 import type { Backtest, Strategy } from "@/lib/types";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); window.history.replaceState(null, "", "/research"); });
@@ -771,6 +772,67 @@ test("CMP-01: a replay re-tests saved settings on Binance pairs only; the market
   fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
   await settle(6);
   assert.deepEqual(sent, { treeId: "full3y1h", symbols: ["SOLUSDT"], topN: 1 }, "runs here, on this computer; nothing is distributed");
+});
+
+// ── CMP-01b: a holdout/replay reads saved Binance prices only; say which, and refuse a symbol with none ──
+
+const MISSING = "This server has no saved Binance 1h prices for ETHUSDT in this recipe's dates, and a replay reads saved prices only, "
+  + "it never downloads them; Binance does not serve this computer's location, so those prices cannot be loaded here.";
+function withHistory(symbols: { symbol: string; bars: number; first: string | null; last: string | null }[], missing: string | null,
+  dates: { start: string | null; split: string | null; end: string | null } = { start: "2023-08-01T00:00:00Z", split: null, end: "2026-08-13T23:59:59Z" }) {
+  const [search, wf, replay] = CMP_RECIPES.strategies[0]!.recipes;
+  return { ...CMP_RECIPES, strategies: [{ ...CMP_RECIPES.strategies[0]!, recipes: [search, wf, { ...replay, dates, history: {
+    source: "A replay re-tests on Binance Spot 1h prices already saved on this server: saved history, not live, and nothing is downloaded when it runs.",
+    interval: "1h", window: { start: dates.start, end: dates.end }, checkedAt: "2026-12-17T12:00:00Z", symbols, missing,
+  } }] }] };
+}
+
+test("CMP-01b: a replay names the saved prices it reads and refuses, in the server's words, a symbol with none", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => withHistory([
+    { symbol: "SOLUSDT", bars: 26_000, first: "2023-08-01T00:00:00Z", last: "2026-08-13T23:00:00Z" },
+    { symbol: "ETHUSDT", bars: 0, first: null, last: null },
+  ], MISSING));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as Record<string, unknown>;
+    return { run: { id: "bt-20261217T120000Z-0123456789ab", state: "running", startedAt: null }, queued: false, evaluationBudget: null, workers: null };
+  });
+  await openRecipes();
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "full3y1h" } });
+  await settle(3);
+  const history = assertPresent(document.querySelector("[data-recipe-history]"), "provenance next to Run");
+  const [from, to] = [fmtDate("2023-08-01T00:00:00Z"), fmtDate("2026-08-13T23:00:00Z")];
+  assert.ok((history.textContent ?? "").includes(
+    `saved on this server: saved history, not live, and nothing is downloaded when it runs. SOLUSDT: saved ${from} → ${to} (26,000 1h bars).`));
+  assert.equal(document.querySelector("[data-recipe-history-missing]")?.textContent, MISSING);
+  const eth = screen.getByRole("checkbox", { name: /ETHUSDT/ }) as HTMLInputElement;
+  assert.equal(eth.disabled, true, "a symbol with nothing saved cannot be chosen");
+  assert.match(eth.closest("label")?.textContent ?? "", /ETHUSDT \(no saved prices here\)/);
+  assert.ok((document.querySelector("[data-recipe-review]")?.textContent ?? "").includes(`over this recipe’s fixed dates (${from} → ${fmtDate("2026-08-13T23:59:59Z")})`),
+    "the replay's own dates (F2)");
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent, { treeId: "full3y1h", symbols: ["SOLUSDT"] });
+});
+
+test("CMP-01b: with nothing saved for any symbol there is no Run, only the sentence; unreported dates are said so (F2)", async () => {
+  serve();
+  const none = MISSING.replace("ETHUSDT", "SOLUSDT, ETHUSDT");
+  server.routes.set("GET /api/research/optimize/recipes", () => withHistory([
+    { symbol: "SOLUSDT", bars: 0, first: null, last: null }, { symbol: "ETHUSDT", bars: 0, first: null, last: null },
+  ], none, { start: null, split: null, end: "2026-08-13T23:59:59Z" }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  await openRecipes();
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "full3y1h" } });
+  await settle(3);
+  assert.equal(document.querySelector("[data-recipe-history-missing]")?.textContent, none);
+  assert.equal(screen.queryByRole("button", { name: "Run recipe" }), null, "no Run that would fail later");
+  const review = document.querySelector("[data-recipe-review]")?.textContent ?? "";
+  assert.ok(review.includes(`fixed dates (a start date set by the recipe and not reported → ${fmtDate("2026-08-13T23:59:59Z")})`), review);
+  assert.doesNotMatch(review, /\?/, "never '? → today'");
+  assert.equal(server.callsTo("/api/research/optimize/runs").filter((c) => c.method === "POST").length, 0);
 });
 
 test("CMP-01: a running recipe shows what the Research service measured, not an estimate", async () => {

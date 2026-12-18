@@ -2560,6 +2560,15 @@ export interface ResearchRecipe {
   kind?: ResearchRecipeKind; origin?: "built-in" | "custom";
   ownBudget?: number | null; folds?: string[]; topN?: number | null;
   defaultWorkers?: number | null; takesMarkets?: boolean;
+  /** CMP-01b, holdout/replay: the saved Binance prices it reads here (null: not checked; absent: older server). */
+  history?: ResearchSavedHistory | null;
+}
+/** CMP-01b: what a holdout or replay reads on this server — saved prices per symbol, never a download. */
+export interface ResearchSavedHistory {
+  source: string; interval: string; window: { start: string | null; end: string | null }; checkedAt: string;
+  symbols: { symbol: string; bars: number; first: string | null; last: string | null }[];
+  /** The server's refusal sentence for symbols with nothing saved; null when every symbol has saved prices. */
+  missing: string | null;
 }
 export interface ResearchRecipeStrategy { key: string; name: string; recipes: ResearchRecipe[]; unavailable?: string }
 export type ResearchComputerUse = "low" | "balanced" | "maximum";
