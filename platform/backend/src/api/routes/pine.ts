@@ -26,7 +26,7 @@ import {
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
 import { calendarRefusal, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { ensureResolvedCoverage, readResolvedCandles, sourceInterval } from "../../data/resolvedCandles";
-import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
+import { admitHistoryRequest, MAX_HISTORY_BARS } from "../historyAdmission";
 import { completedAtOrBefore } from "../../pine/horizon";
 import { paramsProblem, runSettingsProblem } from "../backtestRequest";
 import { isAdmin, userIdOf } from "../../security/requestUser";
@@ -377,18 +377,18 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
     }
 
     /*
-     * The same ceiling an ordinary account has on /api/data: a run on a derived
-     * resolution fetches factor× more SOURCE bars than chart bars (30s is
-     * thirty one-second klines per bar), and `ensureCandles` holds the span in
-     * memory before one upsert. The admin is not bounded here either.
+     * The same ceiling every account has on /api/data (ACCT-A: no exemption):
+     * a run on a derived resolution fetches factor× more SOURCE bars than chart
+     * bars (30s is thirty one-second klines per bar), and `ensureCandles` holds
+     * the span in memory before one upsert.
      */
     const stored = sourceInterval(plan);
     const sourceBars = Math.floor((endMs - (startMs - WARMUP_BARS * stepMs)) / INTERVAL_MS[stored]) + 1;
-    if (!isAdmin(req) && sourceBars > USER_MAX_HISTORY_BARS) {
+    if (sourceBars > MAX_HISTORY_BARS) {
       return reply.code(400).send({
         error: `this run would read about ${sourceBars.toLocaleString("en-US")} ${stored} bars ` +
           `(warm-up included); an account may run a script over at most ` +
-          `${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} ${stored} bars at a time. ` +
+          `${MAX_HISTORY_BARS.toLocaleString("en-US")} ${stored} bars at a time. ` +
           "Shorten the range or choose a coarser resolution.",
       });
     }
@@ -476,7 +476,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
               return candleRepo.getCandles(ticker, tf, { from: fromMs, to: toMs });
             },
           },
-          ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
+          maxBarsPerFeed: MAX_HISTORY_BARS,
         });
       } catch (err) {
         const refusal = securityRefusal(compiled.meta, err);
@@ -706,11 +706,11 @@ async function runOnCanonical(
   })).rows, endMs);
 
   const chart = feedOf(chartPlan);
-  if (!isAdmin(req) && chart.sourceBars > USER_MAX_HISTORY_BARS) {
+  if (chart.sourceBars > MAX_HISTORY_BARS) {
     return reply.code(400).send({
       error: `this run would read about ${chart.sourceBars.toLocaleString("en-US")} ${chart.native} bars ` +
         `(warm-up included); an account may run a script over at most ` +
-        `${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} ${chart.native} bars at a time. ` +
+        `${MAX_HISTORY_BARS.toLocaleString("en-US")} ${chart.native} bars at a time. ` +
         "Shorten the range or choose a coarser resolution.",
     });
   }
@@ -737,7 +737,7 @@ async function runOnCanonical(
       const htfPlan = providerResolutionPlan(tf, provider.candles.resolutions);
       if (!htfPlan) continue;
       const feed = feedOf(htfPlan);
-      if (!isAdmin(req) && feed.sourceBars > USER_MAX_HISTORY_BARS) continue;
+      if (feed.sourceBars > MAX_HISTORY_BARS) continue;
       let rows: Candle[];
       try {
         rows = await read(feed);
@@ -752,7 +752,7 @@ async function runOnCanonical(
       symbolFeeds = await loadSecurityFeeds(registry, compiled.meta.securitySymbols, {
         chartSymbol: symbol, chartVenue: found.instrument.identity.venueId, chartInterval: plan.id,
         fromMs: warmupFrom, startMs, endMs, mode: "indicator", ...(equity ? { equityAdjustment: adjustment } : {}),
-        ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
+        maxBarsPerFeed: MAX_HISTORY_BARS,
       });
     } catch (err) {
       const refusal = securityRefusal(compiled.meta, err);
@@ -844,11 +844,11 @@ async function runStrategyOnCanonical(
   if (!feedPlan) return reply.code(422).send({ error: `${provider.label} cannot serve ${interval} bars exactly` });
   const native = canonicalCandleSource(provider, market.instrument, feedPlan, "regular").source;
   const sourceBars = Math.floor((endMs - warmupFrom) / INTERVAL_MS[native]) + 1;
-  if (!isAdmin(req) && sourceBars > USER_MAX_HISTORY_BARS) {
+  if (sourceBars > MAX_HISTORY_BARS) {
     return reply.code(400).send({
       error: `this run would read about ${sourceBars.toLocaleString("en-US")} ${native} bars `
         + `(warm-up included); an account may run a script over at most `
-        + `${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} ${native} bars at a time. `
+        + `${MAX_HISTORY_BARS.toLocaleString("en-US")} ${native} bars at a time. `
         + "Shorten the range or choose a coarser resolution.",
     });
   }
@@ -863,7 +863,7 @@ async function runStrategyOnCanonical(
     try {
       loaded = await loadPineStrategyMarket(registry, market, {
         interval, startMs, endMs, securityTimeframes: meta.securityTimeframes, settings, commissionPct,
-        securitySymbols: meta.securitySymbols, ...(isAdmin(req) ? {} : { maxBarsPerFeed: USER_MAX_HISTORY_BARS }),
+        securitySymbols: meta.securitySymbols, maxBarsPerFeed: MAX_HISTORY_BARS,
       });
     } catch (err) {
       const refusal = securityRefusal(meta, err);

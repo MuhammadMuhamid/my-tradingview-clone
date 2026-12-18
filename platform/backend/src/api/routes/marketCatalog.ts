@@ -21,8 +21,7 @@ import {
   assertTraditionalResearchSemantics, TraditionalMarketSemanticError, weeklySessionOverlaps,
 } from "../../market/traditionalMarkets";
 import { SCREENER_FIELDS, screenerFieldsFor, workstationCategory, type WorkstationCategory } from "../../market/workstation";
-import { isAdmin } from "../../security/requestUser";
-import { admitHistoryRequest, USER_MAX_HISTORY_BARS } from "../historyAdmission";
+import { admitHistoryRequest, MAX_HISTORY_BARS } from "../historyAdmission";
 import { liveStreamDescriptor } from "./marketLive";
 
 function safeError(error: unknown): string {
@@ -775,22 +774,22 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
      * server page years of 1m bars into memory; a span this wide also bypasses
      * the candle cache. Clamped to the newest bars after the provider's own
      * `maximumBars`, so the tighter of the two wins, and reported as truncated.
-     * The admin is exempt, as in `routes/data.ts`.
+     * Every account alike (ACCT-A), as in `routes/data.ts`.
      */
     let historyLimit: string | undefined;
-    if (!isAdmin(req) && Math.floor((endMs - startMs) / sourceMs) + 1 > USER_MAX_HISTORY_BARS) {
+    if (Math.floor((endMs - startMs) / sourceMs) + 1 > MAX_HISTORY_BARS) {
       const n = (v: number) => v.toLocaleString("en-US");
       const asked = Math.floor((endMs - requestedStartMs) / sourceMs) + 1;
-      startMs = endMs - (USER_MAX_HISTORY_BARS - 1) * sourceMs;
+      startMs = endMs - (MAX_HISTORY_BARS - 1) * sourceMs;
       truncated = true;
       const native = !sessionFold && plan.native;
       historyLimit = `${requestedInterval}${native ? "" : ` is built from ${source} bars and this`} request ` +
-        `covered about ${n(asked)} ${source} bars; an account may load at most ${n(USER_MAX_HISTORY_BARS)} ` +
+        `covered about ${n(asked)} ${source} bars; an account may load at most ${n(MAX_HISTORY_BARS)} ` +
         `${source} bars at a time, so only the most recent were returned.`;
     }
     // A read that still bypasses the cache holds one of the shared history slots;
     // ordinary chart windows (cache-sized) are never gated.
-    const admitted = !isAdmin(req) && registry.candleCache.bypasses(startMs, endMs, sourceMs)
+    const admitted = registry.candleCache.bypasses(startMs, endMs, sourceMs)
       ? admitHistoryRequest(req, reply) : { ok: true as const, release: () => {} };
     if (!admitted.ok) return reply;
     const controller = new AbortController();

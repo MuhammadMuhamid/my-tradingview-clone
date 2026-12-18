@@ -1,8 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { isAdmin, userIdOf } from "../security/requestUser";
+import { userIdOf } from "../security/requestUser";
 
 /**
- * The most SOURCE bars one history request may cover for an ordinary account
+ * The most SOURCE bars one history request may cover, for every account (ACCT-A)
  * (backfill/ensure in `routes/data.ts`, the market candles GET in
  * `routes/marketCatalog.ts`); a longer request is clamped to the newest bars,
  * not refused.
@@ -15,26 +15,27 @@ import { isAdmin, userIdOf } from "../security/requestUser";
  * draw is refused; everything it can draw is allowed. 200,000 bars is ~30 MB
  * held for one request, bounded further by the in-flight limits below. Without
  * a ceiling any signed-in account could make the API process (which also hosts
- * LiveRunner) hold years of 1m bars in memory at once. The admin is not capped:
- * their large backfills stream instead (see `routes/data.ts`).
+ * LiveRunner) hold years of 1m bars in memory at once. OWNER17:ACCT-A: one
+ * bound for every account; the administrator's uncapped (streamed) backfill is
+ * gone with the account tiers.
  */
-export const USER_MAX_HISTORY_BARS = 200_000;
+export const MAX_HISTORY_BARS = 200_000;
 
 /**
- * Source bars from which an ordinary account's request counts as heavy.
+ * Source bars from which an account's request counts as heavy.
  *
  * Below this it takes no slot: a chart's default depth (11,000 native bars) and
  * its tail repairs (a handful of bars) hold about 3 MB at most, and gating them
  * made a layout with more panes than slots fail to load or silently keep stale
  * candles. A derived resolution's deep window (55,000 source bars) is heavy.
  */
-export const USER_HEAVY_HISTORY_BARS = 20_000;
+export const HEAVY_HISTORY_BARS = 20_000;
 
-/** Heavy history requests one ordinary account may have running at once. */
-export const USER_MAX_HISTORY_IN_FLIGHT = 2;
+/** Heavy history requests one account may have running at once. */
+export const ACCOUNT_MAX_HISTORY_IN_FLIGHT = 2;
 
 /**
- * Heavy history requests ALL ordinary accounts together may have running at
+ * Heavy history requests ALL accounts together may have running at
  * once, across every route. A per-account cap alone does not bound memory, and
  * this process also hosts LiveRunner on a 916 MB t3.micro by default: at ~30 MB
  * each this holds the worst case near 120 MB however many accounts sign up.
@@ -54,18 +55,18 @@ const NOTHING_HELD = { ok: true as const, release: () => {} };
 
 /*
  * The caps on heavy history work running at once (the span itself is clamped by
- * each route). The admin is exempt and is not counted. `ok: false` means it has
+ * each route), the same for every account. `ok: false` means it has
  * replied 429.
  */
 export function createHistoryAdmission(
   limits: { perAccount: number; server: number } = {
-    perAccount: USER_MAX_HISTORY_IN_FLIGHT, server: SERVER_MAX_HISTORY_IN_FLIGHT,
+    perAccount: ACCOUNT_MAX_HISTORY_IN_FLIGHT, server: SERVER_MAX_HISTORY_IN_FLIGHT,
   },
 ): HistoryAdmission {
   const inFlight = new Map<string, number>();
   let total = 0;
   return (req, reply, sourceBars = Infinity) => {
-    if (isAdmin(req) || sourceBars <= USER_HEAVY_HISTORY_BARS) return NOTHING_HELD;
+    if (sourceBars <= HEAVY_HISTORY_BARS) return NOTHING_HELD;
     const user = userIdOf(req);
     const running = inFlight.get(user) ?? 0;
     if (running >= limits.perAccount || total >= limits.server) {

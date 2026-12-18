@@ -5,9 +5,9 @@ import { pineRoutes } from "../src/api/routes/pine";
 import { pool } from "../src/db/pool";
 import { config } from "../src/config";
 import { ADMIN_USER_ID } from "../src/repositories/users";
-import { USER_MAX_HISTORY_BARS } from "../src/api/routes/data";
+import { MAX_HISTORY_BARS } from "../src/api/routes/data";
 import {
-  admitHistoryRequest, SERVER_MAX_HISTORY_IN_FLIGHT, USER_HEAVY_HISTORY_BARS,
+  admitHistoryRequest, SERVER_MAX_HISTORY_IN_FLIGHT, HEAVY_HISTORY_BARS,
 } from "../src/api/historyAdmission";
 import { symbolRoutes } from "../src/api/routes/symbols";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -71,7 +71,7 @@ test("an ordinary account cannot run a script over more source bars than it may 
   };
   const refused = await app.inject({ method: "POST", url: "/api/pine/run", headers: { "x-as": "user" }, payload });
   assert.equal(refused.statusCode, 400, refused.body);
-  assert.match(refused.json().error, new RegExp(`at most ${USER_MAX_HISTORY_BARS.toLocaleString("en-US")} 1s bars`));
+  assert.match(refused.json().error, new RegExp(`at most ${MAX_HISTORY_BARS.toLocaleString("en-US")} 1s bars`));
   assert.deepEqual(unexpected, [], "a refused run reads nothing");
 
   // A native resolution at the same chart depth is within the ceiling and proceeds
@@ -80,9 +80,10 @@ test("an ordinary account cannot run a script over more source bars than it may 
     ...payload, timeframe: "1m", endTime: new Date(Date.UTC(2026, 0, 1) + 100_000 * 60_000).toISOString(),
   } });
   assert.notEqual(native.statusCode, 400, native.body);
-  // The admin is not bounded by this check.
+  // OWNER17:ACCT-A (supersedes "the admin is not bounded"): the owner account is bounded the same.
   const admin = await app.inject({ method: "POST", url: "/api/pine/run", headers: { "x-as": "admin" }, payload });
-  assert.notEqual(admin.statusCode, 400, admin.body);
+  assert.equal(admin.statusCode, 400, admin.body);
+  assert.match(admin.json().error, new RegExp(`at most ${MAX_HISTORY_BARS.toLocaleString("en-US")} 1s bars`));
 });
 
 test("a deep Pine run and a deep candle read wait for the same slots as a backfill", async (t) => {
@@ -110,12 +111,12 @@ test("a deep Pine run and a deep candle read wait for the same slots as a backfi
   const pine = await app.inject({ method: "POST", url: "/api/pine/run", payload: {
     source: '//@version=5\nindicator("deep")\nplot(close)', symbol: "SOLUSDT", timeframe: "1m",
     startTime: new Date(start).toISOString(),
-    endTime: new Date(start + (USER_HEAVY_HISTORY_BARS + 1) * 60_000).toISOString(),
+    endTime: new Date(start + (HEAVY_HISTORY_BARS + 1) * 60_000).toISOString(),
   } });
   assert.equal(pine.statusCode, 429, pine.body);
 
   const candles = await app.inject({
-    method: "GET", url: `/api/symbols/SOLUSDT/candles?interval=1m&limit=${USER_HEAVY_HISTORY_BARS + 1}`,
+    method: "GET", url: `/api/symbols/SOLUSDT/candles?interval=1m&limit=${HEAVY_HISTORY_BARS + 1}`,
   });
   assert.equal(candles.statusCode, 429, candles.body);
 });
