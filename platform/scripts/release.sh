@@ -116,7 +116,7 @@ case "$cmd" in
       test_files+=("$BACKEND/tests/crossRepositoryRealization.test.ts")
     fi
     if ! (cd "$BACKEND" && TRADING_SCENE_BOT_ROOT="$PEER_BOT_ROOT" \
-        node --env-file=tests/test.env --import tsx --test \
+        node --no-maglev --env-file=tests/test.env --import tsx --test \
         "${test_files[@]/#$BACKEND\//}"); then
       echo "FAIL: focused realization tests" >&2
       fail=1
