@@ -11,10 +11,10 @@ const LABELS: Record<keyof TradingOverlayPreferences, string> = {
 };
 
 export function TradingOverlayMenu({ open, onOpen, value, onChange, data, loading, error,
-  items, onSelect }: {
+  note = null, items, onSelect }: {
   open: boolean; onOpen: (open: boolean) => void; value: TradingOverlayPreferences;
   onChange: (value: TradingOverlayPreferences) => void;
-  data: TradingOverlayResponse | null; loading: boolean; error: string | null;
+  data: TradingOverlayResponse | null; loading: boolean; error: string | null; note?: string | null;
   items: readonly TradingOverlayItem[]; onSelect: (id: string) => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -101,6 +101,7 @@ export function TradingOverlayMenu({ open, onOpen, value, onChange, data, loadin
           <input type="checkbox" checked={value[key]} onChange={() => toggle(key)} />{LABELS[key]}
         </label>)}
       </div>
+      {note && !error && <p className="mt-2 text-[11px] text-ink-muted">{note}</p>}
       {error && <p role="alert" className="mt-2 rounded border border-down/30 bg-down/10 px-2 py-1.5 text-[11px] text-down">{error}</p>}
       {items.length > 0 && <details className="mt-2 border-t border-border pt-2">
         <summary className="cursor-pointer text-xs text-ink-muted">Evidence in range ({items.length})</summary>

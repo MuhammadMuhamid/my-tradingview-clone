@@ -485,7 +485,9 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   server.routes.set("POST /api/shariah/catalog/refresh", (body) => {
     refreshes.push(body ?? null);
     if (!body || !(body as { venue?: string }).venue) {
-      return new Response(JSON.stringify({ error: "Binance refuses requests from this server's location (it answers \"restricted location\"), so the list was not changed. Trying again from this server will not help. The assets already listed can still be researched." }), { status: 502 });
+      return new Response(JSON.stringify({ error: "Binance refuses requests from this server's location (it answers \"restricted location\"), so the list was not changed. Trying again from this server will not help. The assets already listed can still be researched.",
+        // OWNER17 console: the server's typed location refusal (422), not a gateway failure (502).
+        unavailable: { kind: "restricted_location", reason: "Binance is not available from this location" } }), { status: 422 });
     }
     if ((body as { venue: string }).venue === "kraken-spot") {
       return new Response(JSON.stringify({ error: "Kraken — Spot could not be read, so its list was not changed (getaddrinfo ENOTFOUND). Other markets are not affected. Check the server's internet connection, then select Refresh available assets again." }), { status: 502 });

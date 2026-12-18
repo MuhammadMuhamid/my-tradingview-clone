@@ -20,7 +20,7 @@ import {
   aiResearchInstructions, buildBatchFile, orderForBatch, readMeFirst, returnTemplate, splitEnvelope,
   type BatchFileAsset,
 } from "../src/shariah/researchBatch";
-import { refreshFailure, venueRefreshFailure } from "../src/api/routes/shariahResearch";
+import { locationUnavailable, refreshFailure, venueRefreshFailure } from "../src/api/routes/shariahResearch";
 import type { CanonicalInstrument } from "../src/market/model";
 import {
   INSTRUMENT_CLASS_LABEL, INSTRUMENT_CLASS_REASON, RESEARCH_VENUE, researchVenueOptions, tradingUsdtListings,
@@ -394,4 +394,14 @@ test("a refresh Binance refuses by location is explained plainly, without Binanc
   // Only a 451 / "restricted location" is a location refusal — not any text containing "location".
   assert.doesNotMatch(refreshFailure("HTTP 502: missing Location header"), /location/i);
   assert.match(refreshFailure("HTTP 502: missing Location header"), /^Binance reported a server error, so the list was not changed\./);
+});
+
+test("console review F3: Binance's 403 location block is a typed location refusal, like its 451; other 403s are not", () => {
+  const blocked = "Binance 403: Forbidden";
+  assert.deepEqual(locationUnavailable(new Error(blocked), "Binance"),
+    { kind: "restricted_location", reason: "Binance is not available from this location" });
+  assert.match(refreshFailure(blocked), /Binance refuses requests from this server's location/);
+  assert.equal(locationUnavailable(new Error("Coinbase 403: Forbidden"), "Coinbase"), null);
+  assert.equal(locationUnavailable(new Error("Binance 503: Service Unavailable"), "Binance"), null);
+  assert.equal(locationUnavailable(new Error("getaddrinfo ENOTFOUND api.binance.com"), "Binance"), null);
 });

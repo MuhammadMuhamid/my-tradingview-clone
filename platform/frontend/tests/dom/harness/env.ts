@@ -21,6 +21,7 @@ import { resetVolumeProfileRefinementCache } from "@/lib/useVolumeProfileRefinem
 import { resetManualTradingPollingCapability } from "@/lib/manualTradingPolling";
 import { resetPaneRows } from "@/lib/chartStateSync";
 import { resetMaAlertOptionsCache } from "@/lib/useEvaluationState";
+import { resetBinanceRefusalMemo } from "@/lib/useWatchlistTickers";
 
 /**
  * A websocket that opens and then says nothing.
@@ -89,6 +90,7 @@ export function resetBrowser(): void {
   resetManualTradingPollingCapability();
   resetPaneRows();
   resetMaAlertOptionsCache();
+  resetBinanceRefusalMemo();
   drawingStore.resetAll();
   window.sessionStorage.clear();
   server.reset();

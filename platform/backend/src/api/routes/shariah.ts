@@ -65,7 +65,7 @@ import {
   listExportableDecisions, parseAdoptRequest, previewDecisionImport,
 } from "../../shariah/decisionExchange";
 import { pool, query } from "../../db/pool";
-import { shariahResearchRoutes } from "./shariahResearch";
+import { locationUnavailable, shariahResearchRoutes } from "./shariahResearch";
 import type { SpotResearchVenue } from "../../shariah/catalog";
 import type { CanonicalInstrument } from "../../market/model";
 import { providerRegistry } from "../../market/providers";
@@ -325,9 +325,11 @@ export async function shariahRoutes(
     try {
       exchangeSymbols = await readExchangeSymbols();
     } catch (error) {
-      return reply.code(502).send({
-        error: `symbol directory unavailable: ${(error as Error).message}`,
-      });
+      const body = { error: `symbol directory unavailable: ${(error as Error).message}` };
+      // OWNER17 console: a location refusal is this installation's fact, not a gateway fault.
+      const unavailable = locationUnavailable(error, "Binance");
+      if (unavailable) return reply.code(422).send({ ...body, unavailable });
+      return reply.code(502).send(body);
     }
     const outcome = await syncRegistry(exchangeSymbols);
     if (!outcome.ok) return reply.code(outcome.status).send(outcome.body);

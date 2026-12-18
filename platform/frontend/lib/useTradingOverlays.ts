@@ -32,7 +32,7 @@ import { type Candle } from "./types";
 import {
   anchorTradingOverlays, compactOverlaySource, DEFAULT_OVERLAY_PREFERENCES, loadOverlayPreferences,
   mergeOverlayResponses, overlayChartContextKey, overlayItemVisible, overlayRequestKey,
-  requestedOverlayRange, saveOverlayPreferences, splitOverlayResponse, TradingOverlayCache,
+  requestedOverlayRange, saveOverlayPreferences, splitOverlayResponse, TradingOverlayCache, tradingOverlaysAvailableFor,
   type TradingOverlayItem, type TradingOverlayPreferences, type TradingOverlayResponse,
 } from "./tradingOverlays";
 
@@ -71,6 +71,8 @@ export interface TradingOverlaysApi {
   data: TradingOverlayResponse | null;
   loading: boolean;
   error: string | null;
+  /** Why nothing is asked for on this symbol (not an error), or null. */
+  note: string | null;
   items: TradingOverlayItem[];
   markers: ChartMarker[];
   priceLines: ChartPriceLine[];
@@ -84,6 +86,11 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
   const { symbol, interval, visibleCandles } = input;
   const replay = { horizonCloseTime: input.replayCutoff };
   const replayActive = input.replayCutoff !== null;
+  // Asked only where the route can answer: a non-Binance-Spot instrument is a 400, never evidence.
+  const askable = input.enabled !== false && tradingOverlaysAvailableFor(symbol);
+  // Review F1: say why the menu is empty here instead of leaving it silent.
+  const note = input.enabled !== false && !askable
+    ? "Trading overlays cover Binance Spot executions only." : null;
 
   const [overlayPrefs, setOverlayPrefsState] = useState<TradingOverlayPreferences>(DEFAULT_OVERLAY_PREFERENCES);
   // Through the registry: this menu sits in the same toolbar as the others.
@@ -139,7 +146,7 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
   }, [symbol, interval, replay?.horizonCloseTime]);
 
   useEffect(() => {
-    if (input.enabled === false) return;
+    if (!askable) return;
     if (!settledOverlayRange || settledOverlayContext !== overlayContext) return;
     const requestContext = overlayContext;
     const replayCutoff = replay?.horizonCloseTime ?? null;
@@ -166,12 +173,12 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
         // Keep the chart usable; the disclosure continues to show no evidence.
         setHistoricalOverlays(null); setOverlayError("Trading evidence is unavailable for this range.");
       }}).finally(() => { if (overlayHistorySeq.current.isCurrent(token)) setOverlaysLoading(false); });
-  }, [settledOverlayRange, settledOverlayContext, overlayContext, symbol, replay?.horizonCloseTime, input.enabled]);
+  }, [settledOverlayRange, settledOverlayContext, overlayContext, symbol, replay?.horizonCloseTime, askable]);
 
   // Current state has its own bounded refresh. Historical evidence is cached
   // and never polled; Replay clears this branch before any request is made.
   useEffect(() => {
-    if (input.enabled === false) return;
+    if (!askable) return;
     if (!settledOverlayRange || settledOverlayContext !== overlayContext || replayActive) {
       if (replayActive) setCurrentOverlays(null);
       return;
@@ -211,7 +218,7 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
       sequence.invalidate();
     };
   }, [settledOverlayRange, settledOverlayContext, overlayContext, symbol, replayActive,
-    overlaysLoading, historicalOverlays, currentOverlays, input.enabled]);
+    overlaysLoading, historicalOverlays, currentOverlays, askable]);
 
   const tradingOverlayData = useMemo(() => {
     const cutoff = replay?.horizonCloseTime ?? null;
@@ -269,6 +276,7 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
     data: tradingOverlayData,
     loading: overlaysLoading,
     error: overlayError,
+    note,
     items: visibleTradingOverlays,
     markers: tradingMarkers,
     priceLines: tradingPriceLines,
@@ -276,6 +284,6 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
     select: setSelectedOverlayId,
     setViewport: setOverlayViewport,
   }), [overlayPrefs, setOverlayPrefs, overlayMenuOpen, setOverlayMenuOpen, tradingOverlayData,
-    overlaysLoading, overlayError, visibleTradingOverlays, tradingMarkers, tradingPriceLines,
+    overlaysLoading, overlayError, note, visibleTradingOverlays, tradingMarkers, tradingPriceLines,
     selectedOverlay]);
 }

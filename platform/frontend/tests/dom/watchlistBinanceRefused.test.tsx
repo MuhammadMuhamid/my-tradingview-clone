@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { closeBrowser, compactSeries, FakeSocket, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
 import { CANONICAL } from "./harness/market";
+import { cleanup } from "@testing-library/react";
 import { resetInstrumentStatsCache } from "@/lib/useInstrumentStats";
 
 const REASON = "Binance is not available from this location";
@@ -73,4 +74,36 @@ test("an empty list on a refused installation offers starter pairs on Coinbase, 
   await settle(8);
   const lists = [...server.watchlists.values()];
   assert.deepEqual(lists[0]!.symbols, ["instrument:v1:COINBASE:spot:BTC:USD:USD:spot"]);
+});
+
+test("OWNER17 console: a refusal already given on this page is not asked for again", async () => {
+  server.legacyTickerRefusal = REASON;
+  server.seedWatchlist([CANONICAL.SOLUSDT!, CANONICAL.BTCUSDT!]);
+  await mountChart();
+  await settle(8);
+  assert.equal(server.callsTo("/api/symbols/tickers").length, 1, "the first seed asks once");
+  cleanup();
+  // The watchlist mounts again on this page (navigation, a remount): the rows
+  // still say why they have no quote, from the remembered refusal, without a request.
+  const chart = await mountChart();
+  await settle(8);
+  assert.equal(server.callsTo("/api/symbols/tickers").length, 1,
+    "no second refused request (each is a red console line and another upstream call)");
+  const row = chart.container.querySelector<HTMLElement>(`[data-watchlist-row="${CANONICAL.BTCUSDT}"]`);
+  assert.match(row?.querySelector("button")?.getAttribute("title") ?? "", /no quote: Binance is not available from this location/);
+  assert.equal((row?.querySelector<HTMLElement>('[data-col="last"]')?.textContent ?? "").trim(), "—");
+  assert.equal(miniTickerSockets().length, 0);
+  assert.match(chart.container.textContent ?? "", /some quotes unavailable/);
+});
+
+test("Binance reachable: every seed is requested, nothing is remembered", async () => {
+  server.seedWatchlist([CANONICAL.SOLUSDT!, CANONICAL.BTCUSDT!]);
+  await mountChart();
+  await settle(8);
+  const first = server.callsTo("/api/symbols/tickers").length;
+  assert.ok(first >= 1);
+  cleanup();
+  await mountChart();
+  await settle(8);
+  assert.ok(server.callsTo("/api/symbols/tickers").length > first, "a remount seeds again as before");
 });

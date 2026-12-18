@@ -234,6 +234,7 @@ export interface ChartToolbarProps {
   overlayData: TradingOverlayResponse | null;
   overlaysLoading: boolean;
   overlayError: string | null;
+  overlayNote?: string | null;
   overlayItems: TradingOverlayItem[];
   onSelectOverlay: (id: string) => void;
 
@@ -1268,6 +1269,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
             <TradingOverlayMenu open={props.overlayMenuOpen} onOpen={props.onOverlayMenuOpen}
               value={props.overlayPrefs} onChange={props.onOverlayPrefs}
               data={props.overlayData} loading={props.overlaysLoading} error={props.overlayError}
+              note={props.overlayNote ?? null}
               items={props.overlayItems} onSelect={props.onSelectOverlay} />
           </div>
 

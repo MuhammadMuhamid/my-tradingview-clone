@@ -3146,6 +3146,7 @@ export default function TvWorkspace() {
           overlayData={overlays.data}
           overlaysLoading={overlays.loading}
           overlayError={overlays.error}
+          overlayNote={overlays.note}
           overlayItems={overlays.items}
           onSelectOverlay={overlays.select}
           onOpenPriceAlert={openPriceAlert}

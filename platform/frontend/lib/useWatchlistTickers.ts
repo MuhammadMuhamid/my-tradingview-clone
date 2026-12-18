@@ -18,7 +18,7 @@
  * those — a closed socket stayed closed until the symbol set changed.
  */
 import { useEffect, useMemo, useState } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, type Ticker24h } from "./api";
 import { describeFailure, failureReason } from "./errorCopy";
 import { isAbortError } from "./requestGuard";
 import {
@@ -112,6 +112,35 @@ export function binanceRefusal(cause: unknown): string | null {
   return cause instanceof ApiError && cause.status === 422 && cause.detail ? cause.detail : null;
 }
 
+/*
+ * OWNER17 console: a refusal this page has already been given is not asked
+ * for again. Each refused seed is a red 422 line in the browser console and
+ * another upstream Binance call, and the answer is about this installation's
+ * location, so the rows say "not available here" from the remembered reason
+ * instead. Held as long as the server holds its own (BINANCE_SPOT_REFUSAL_
+ * MEMORY_MS, 10 minutes); a reload asks once more. Where Binance answers
+ * nothing is remembered and every seed is requested exactly as before.
+ */
+const BINANCE_REFUSAL_MEMORY_MS = 10 * 60_000;
+let rememberedRefusal: { reason: string; at: number } | null = null;
+
+/** Test seam: forget a remembered refusal (each DOM test is a fresh page). */
+export function resetBinanceRefusalMemo(): void { rememberedRefusal = null; }
+
+/** `api.tickers`, answering a location refusal already given on this page without a request. */
+export async function binanceSeedTickers(symbols: readonly string[], signal?: AbortSignal): Promise<Ticker24h[]> {
+  if (rememberedRefusal && Date.now() - rememberedRefusal.at < BINANCE_REFUSAL_MEMORY_MS) {
+    throw new ApiError(422, rememberedRefusal.reason);
+  }
+  try {
+    return await api.tickers(symbols, signal);
+  } catch (cause) {
+    const reason = binanceRefusal(cause);
+    if (reason !== null) rememberedRefusal = { reason, at: Date.now() };
+    throw cause;
+  }
+}
+
 /** The header sentence for Binance rows on an installation that cannot reach Binance. */
 export function binanceRowsUnavailableIssue(reason: string, symbols: readonly string[]): string {
   const named = symbols.slice(0, 4).join(", ") + (symbols.length > 4 ? ` and ${symbols.length - 4} more` : "");
@@ -138,7 +167,7 @@ export async function defaultWatchlistSymbols(symbols: readonly SymbolInfo[], si
   const binance = symbols.filter(isBinance);
   if (binance.length === 0) return ids;
   try {
-    await api.tickers(binance.map((s) => s.symbol.toUpperCase()), signal);
+    await binanceSeedTickers(binance.map((s) => s.symbol.toUpperCase()), signal);
     return ids;
   } catch (cause) {
     if (binanceRefusal(cause) === null) return ids;
@@ -223,7 +252,7 @@ export function useWatchlistTickers(symbols: readonly string[]): {
     if (list.length === 0) return;
     const controller = new AbortController();
     const binanceSymbols = combined.map((item) => item.providerSymbol);
-    const binanceRead = (binanceSymbols.length > 0 ? api.tickers(binanceSymbols, controller.signal) : Promise.resolve([]))
+    const binanceRead = (binanceSymbols.length > 0 ? binanceSeedTickers(binanceSymbols, controller.signal) : Promise.resolve([]))
       .then((rows) => ({ rows, error: null as string | null, refusal: null as string | null }))
       // REV-UX-01: the header shows this line; the cause is not the copy.
       .catch((cause) => {
