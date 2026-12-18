@@ -6,11 +6,15 @@
  * OWNER17:ACCT-A superseded policy: the gateway was administrator-only (a
  * standard account got 403 on every recipe route). Rewritten as: every account
  * lists, reads and stops only its OWN recipe runs (a run the Research app
- * itself started is the installation owner account's); the recipe catalog,
- * starting a recipe (review M1: its output is the owner's Research results)
- * and the trees/leaderboards are the installation owner account's — ownership,
- * refused in the route with a plain sentence, also to a promoted non-owner
- * administrator; backtest-versus-live parity stays gated.
+ * itself started is the installation owner account's); the trees/leaderboards
+ * are the installation owner account's — ownership, refused in the route with
+ * a plain sentence, also to a promoted non-owner administrator;
+ * backtest-versus-live parity stays gated.
+ *
+ * OWNER17:RES-02 superseded ACCT-A review M1's "the recipe catalog and starting
+ * a recipe are the owner's": every account lists and starts recipes; another
+ * account's run writes only its own results (`outputScope: "run"`), kept as
+ * its own and refused to everyone else.
  *
  * Real server, real session gate, real PostgreSQL (own database). The Research
  * controller is a small stand-in on a loopback port that answers the same
@@ -43,24 +47,29 @@ async function prepare(): Promise<string | null> {
 }
 
 const RUN = "bt-20261214T120000Z-0123456789ab";
+/** RES-02: runs another account starts (its own results). */
+const OWN_SEARCH = "bt-20261215T120000Z-0123456789b0";
+const OWN_REPLAY = "bt-20261215T130000Z-0123456789b1";
+/** RES-02: what this stand-in controller's catalog says of every recipe (research `contract.py` catalog). */
+const SCOPES = { outputScopes: ["run", "tree"] };
 const TREES = [
-  { id: "optimizer1y15m", strategy: "ma_rr_v9", timeframe: "15m", kind: "search", status: "current",
+  { ...SCOPES, sourceTree: "optimizer1y15m", id: "optimizer1y15m", strategy: "ma_rr_v9", timeframe: "15m", kind: "search", status: "current",
     label: "MA + R:R v9 · 15m · one-year search", universe: ["SOLUSDT", "BTCUSDT"],
     configuredDateWindow: { range: { start: "2025-07-20T00:00:00Z", split: "2026-03-11T00:00:00Z", end: "now" } },
     lockedConfig: { initialCapital: 10000, commissionPct: 0.1, slippageTicks: 2 } },
-  { id: "optimizer1y5m_ma", strategy: "ma_rr_v9", timeframe: "5m", kind: "search", status: "current",
+  { ...SCOPES, sourceTree: "optimizer1y5m_ma", id: "optimizer1y5m_ma", strategy: "ma_rr_v9", timeframe: "5m", kind: "search", status: "current",
     label: "MA + R:R v9 · 5m", universe: ["SOLUSDT"] },
-  { id: "lean3y15m", strategy: "mtf_lean", timeframe: "15m", kind: "replay", status: "historical",
+  { ...SCOPES, sourceTree: "lean_optimizer15m", id: "lean3y15m", strategy: "mtf_lean", timeframe: "15m", kind: "replay", status: "historical",
     label: "Lean 3y replay", universe: ["SOLUSDT"], defaultWorkers: 5, algorithmOptions: { topN: 1000 } },
   // CMP-01: the controller's other kinds, as its catalog states them.
-  { id: "lean_wf_15m_current", strategy: "mtf_lean", timeframe: "15m", kind: "walk-forward", status: "current",
+  { ...SCOPES, sourceTree: "lean_wf_15m_current", id: "lean_wf_15m_current", strategy: "mtf_lean", timeframe: "15m", kind: "walk-forward", status: "current",
     label: "Lean walk-forward", universe: ["SOLUSDT", "ETHUSDT"], defaultWorkers: 6, defaultEvaluationBudget: 12000,
     algorithmOptions: { folds: ["f1", "f2", "f3"] } },
-  { id: "full3y1h", strategy: "ma_rr_v9", timeframe: "1h", kind: "replay", status: "historical", origin: "built-in",
+  { ...SCOPES, sourceTree: "optimizer1y15m", id: "full3y1h", strategy: "ma_rr_v9", timeframe: "1h", kind: "replay", status: "historical", origin: "built-in",
     label: "full3y1h replay", universe: ["SOLUSDT", "ALLOUSDT"], defaultWorkers: 5, algorithmOptions: { topN: 1000 },
     // CMP-01b: a replay states its dates this way (research `_date_window`), not as `range`.
     configuredDateWindow: { holdoutStart: "2023-08-01T00:00:00Z", holdoutEnd: "2026-08-13T23:59:59Z", splitDate: "2025-07-20T00:00:00Z" } },
-  { id: "custom-ma-search-v2", strategy: "ma_rr_v9", timeframe: "15m", kind: "search", status: "current", origin: "custom",
+  { ...SCOPES, sourceTree: "custom-ma-search-v2", id: "custom-ma-search-v2", strategy: "ma_rr_v9", timeframe: "15m", kind: "search", status: "current", origin: "custom",
     label: "My MA search", universe: ["SOLUSDT"], defaultWorkers: 1 },
   { id: "stress-study", strategy: "ma_rr_v9", timeframe: "15m", kind: "stress", status: "current",
     label: "not a kind the gateway starts", universe: ["SOLUSDT"] },
@@ -76,6 +85,9 @@ function fakeController(token: string) {
   let state = "created";
   let distributedDown = false;
   let catalogBody: object = { trees: TREES, cpuCount: CPU, resourceProfiles: PROFILES };
+  /** RES-02: runs created after `nextId` is set, with their state and their own output files. */
+  let nextId = RUN;
+  const own = new Map<string, { kind: string; tree: string; state: string; files: Record<string, unknown> }>();
   const server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => { raw += c; });
@@ -88,6 +100,20 @@ function fakeController(token: string) {
       if (req.headers["x-backtester-token"] !== token) return send(401, { error: "service token required" });
       const p = req.url!;
       if (p === "/api/catalog") return send(200, catalogBody);
+      const m = /^\/api\/runs\/(bt-[0-9A-Za-z-]+)\/(start|status|artifacts|artifact)(\?.*)?$/.exec(p);
+      const ownRun = m ? own.get(m[1]!) : undefined;
+      if (m && ownRun) {
+        if (m[2] === "start") { ownRun.state = "running"; return send(200, { state: "running" }); }
+        if (m[2] === "status") return send(200, { runId: m[1], state: ownRun.state });
+        if (m[2] === "artifacts") {
+          return send(200, { artifacts: [{ relativeToRun: "artifacts/effective-config.json" },
+            ...Object.keys(ownRun.files).map((f) => ({ relativeToRun: f, path: `/secret/home/${f}` }))] });
+        }
+        const q = new URLSearchParams(m[3]!.slice(1));
+        const file = ownRun.files[q.get("path") ?? ""];
+        if (q.get("scope") !== "run" || file === undefined) return send(400, { error: "artifact is not in the run's discovered artifact set" });
+        return send(200, typeof file === "string" ? { format: "text", content: file, truncated: false } : { format: "json", content: file, truncated: false });
+      }
       if (p === "/api/distributed") {
         return distributedDown ? send(500, { error: "down" }) : send(200, {
           readAt: "2026-12-17T12:00:00Z", identity: { peerId: "self-secret-id" },
@@ -103,9 +129,15 @@ function fakeController(token: string) {
             status: { state: "completed" } },
           { id: "bt-20261214T100000Z-0123456789ad", createdAt: "2026-12-14T10:00:00Z", kind: "stress", tree: { id: "stress-study" },
             status: { state: "completed" } },
+          ...[...own].map(([id, r]) => ({ id, createdAt: "2026-12-15T12:00:00Z", kind: r.kind, tree: { id: r.tree }, status: { state: r.state } })),
         ] });
       }
-      if (p === "/api/runs" && req.method === "POST") return send(201, { manifest: { id: RUN } });
+      if (p === "/api/runs" && req.method === "POST") {
+        if (nextId !== RUN) {
+          own.set(nextId, { kind: TREES.find((t) => t.id === body.tree)?.kind ?? "search", tree: body.tree, state: "created", files: {} });
+        }
+        return send(201, { manifest: { id: nextId } });
+      }
       if (p === `/api/runs/${RUN}/start`) {
         if (busy) return send(409, { error: "local compute is already owned by run bt-x; add this run to the queue" });
         state = "running"; return send(200, { state });
@@ -120,6 +152,7 @@ function fakeController(token: string) {
   return {
     server, calls, setBusy: (b: boolean) => { busy = b; }, setState: (s: string) => { state = s; },
     setDistributedDown: (b: boolean) => { distributedDown = b; }, setCatalog: (c: object) => { catalogBody = c; },
+    setNextId: (id: string) => { nextId = id; }, own,
   };
 }
 
@@ -192,15 +225,12 @@ test("research gateway: every account, own runs only, honest when Research is do
     const list = await as(standard, "GET", "/api/research/optimize/runs");
     assert.notEqual(list.statusCode, 403, list.body);
     assert.notEqual(list.statusCode, 401, list.body);
-    // Review M1: the catalog and starting a recipe are the installation owner's (recipes write to its results).
-    const { RECIPES_OWNER_ONLY } = await import("../src/api/routes/researchGateway");
-    for (const [method, url] of [["GET", "/api/research/optimize/recipes"], ["POST", "/api/research/optimize/runs"]] as const) {
-      const res = await as(standard, method, url, method === "POST" ? { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" } : undefined);
-      assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
-      assert.deepEqual(res.json(), { code: "owner_research", error: RECIPES_OWNER_ONLY });
-    }
-    assert.match(RECIPES_OWNER_ONLY, /installation owner's research results; they are not available to other accounts yet/);
-    // (Nothing reaching the Research service is checked with its stand-in below, CMP-01 / review M1.)
+    // RES-02 supersedes review M1: the catalog and starting a recipe are every account's (its own
+    // results; checked with the controller stand-in below). Here the Research service is not running yet.
+    // (A start is only tried against the stand-in: no request here may create a run on a real service.)
+    const recipes = await as(standard, "GET", "/api/research/optimize/recipes");
+    assert.notEqual(recipes.statusCode, 403, recipes.body);
+    assert.notEqual(recipes.json().code, "owner_research");
     // A run the account did not start (here: one the controller has, not yet recorded — the owner's Research app's).
     assert.equal((await as(standard, "GET", `/api/research/optimize/runs/${RUN}`)).statusCode, 404);
     assert.equal((await as(standard, "POST", `/api/research/optimize/runs/${RUN}/stop`, {})).statusCode, 404);
@@ -218,7 +248,6 @@ test("research gateway: every account, own runs only, honest when Research is do
     await query("UPDATE users SET role = 'admin' WHERE id = $1", [me]);
     forgetUser(me);
     assert.equal((await as(standard, "GET", "/api/optimizer/trees")).json().code, "owner_research");
-    assert.equal((await as(standard, "GET", "/api/research/optimize/recipes")).json().code, "owner_research");
     await query("UPDATE users SET role = 'user' WHERE id = $1", [me]);
     forgetUser(me);
     // Backtest-versus-live parity reads the bot's deployments (account cleanup Lane C).
@@ -469,18 +498,23 @@ test("research gateway: every account, own runs only, honest when Research is do
     assert.deepEqual(runs[1]!.progress, { completed: null, total: null }, "no measurement is not a zero");
   });
 
-  await t.test("CMP-01 / ACCT-A review M1: another account cannot start a recipe with the new controls either", async () => {
+  await t.test("CMP-01 / RES-02 (supersedes ACCT-A review M1): another account never writes into the owner's results, with any control", async () => {
+    // A Research service too old to keep a run's results apart: refused for another account, nothing created.
+    fake.setCatalog({ trees: TREES.map((tree) => { const { outputScopes: _o, ...older } = tree as Record<string, unknown>; return older; }), cpuCount: CPU, resourceProfiles: PROFILES });
     fake.calls.length = 0;
+    const { RESULTS_NOT_SEPARATE } = await import("../src/api/routes/researchGateway");
     for (const payload of [
       { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick", workers: "maximum" },
       { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], folds: ["f1"] },
-      { treeId: "full3y1h", symbols: ["SOLUSDT"], topN: 1 },
     ]) {
       const r = await as(standard, "POST", "/api/research/optimize/runs", payload);
-      assert.equal(r.statusCode, 403, r.body);
-      assert.equal(r.json().code, "owner_research");
+      assert.equal(r.statusCode, 409, r.body);
+      assert.deepEqual(r.json(), { code: "results_not_separate", error: RESULTS_NOT_SEPARATE });
     }
-    assert.equal(fake.calls.length, 0, "nothing reached the controller");
+    // A holdout/replay needs one of the account's own searches; a custom recipe is the owner's.
+    assert.equal((await as(standard, "POST", "/api/research/optimize/runs", { treeId: "custom-ma-search-v2", symbols: ["SOLUSDT"], effort: "quick" })).statusCode, 422);
+    assert.ok(!fake.calls.some((c) => c.method === "POST"), "nothing was created or started");
+    fake.setCatalog({ trees: TREES, cpuCount: CPU, resourceProfiles: PROFILES });
   });
 
   await t.test("CMP-07: a recipe run records who started it; it is in that account's run history and nobody else's", async () => {
@@ -578,5 +612,103 @@ test("research gateway: every account, own runs only, honest when Research is do
     assert.match(res.json().recipesNote, /could not be read/);
     const recipes = (res.json().runs as { kind: string; state: string }[]).filter((r) => r.kind === "recipe");
     assert.ok(recipes.length > 0 && recipes.every((r) => r.state === "unknown"));
+  });
+  await t.test("RES-02: every account runs recipes on its own results; nobody else reads them, and the owner's stay apart", async () => {
+    const { query } = await import("../src/db/pool");
+    const me = (await as(standard, "GET", "/api/auth/me")).json().user.id as string;
+    type R = { treeId: string; kind: string; origin: string; resultsScope: string; earlierSettings: number | null;
+      retestsOwn?: { sourceTree: string; runs: { id: string; symbols: string[] }[] } | null };
+    const recipesOf = async (cookie: string) => ((await as(cookie, "GET", "/api/research/optimize/recipes")).json().strategies as { recipes: R[] }[])
+      .flatMap((s) => s.recipes);
+
+    // The catalog: every account; the owner's custom definitions and leaderboard counts are not another account's.
+    const theirs = await recipesOf(standard);
+    assert.ok(!theirs.some((r) => r.origin === "custom"), "the owner's custom recipe is not offered");
+    assert.ok(theirs.every((r) => r.resultsScope === "run" && r.earlierSettings === null));
+    assert.deepEqual(theirs.find((r) => r.treeId === "full3y1h")!.retestsOwn, { sourceTree: "optimizer1y15m", runs: [] });
+    const owners = await recipesOf(admin);
+    assert.ok(owners.some((r) => r.origin === "custom") && owners.every((r) => r.resultsScope === "tree" && r.retestsOwn === undefined));
+
+    // A holdout/replay before the account has a search of its own: refused in words, nothing created.
+    fake.calls.length = 0;
+    const early = await as(standard, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"] });
+    assert.equal(early.statusCode, 422, early.body);
+    assert.match(early.json().error, /Choose one of your own finished optimizer1y15m searches to re-test/);
+    // The owner's run is not this account's to re-test.
+    assert.equal((await as(standard, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: RUN })).statusCode, 404);
+    assert.ok(!fake.calls.some((c) => c.method === "POST"), "nothing created");
+
+    // A search: created in the run's own output scope, recorded as this account's.
+    fake.setNextId(OWN_SEARCH);
+    const started = await as(standard, "POST", "/api/research/optimize/runs", { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" });
+    assert.equal(started.statusCode, 201, started.body);
+    assert.equal(started.json().resultsScope, "run");
+    const create = fake.calls.find((c) => c.method === "POST" && c.path === "/api/runs")!;
+    assert.deepEqual(create.body, { name: "Optimize ma_rr_v9 15m · quick", tree: "optimizer1y15m", symbols: ["SOLUSDT"], evaluationBudget: 50, outputScope: "run" });
+    const { rows: [rec] } = await query<{ owner_user_id: string; output_scope: string }>(
+      "SELECT owner_user_id, output_scope FROM research_recipe_runs WHERE run_id = $1", [OWN_SEARCH]);
+    assert.deepEqual(rec, { owner_user_id: me, output_scope: "run" });
+
+    // While it runs: what it has written so far, provisional and not kept.
+    fake.own.get(OWN_SEARCH)!.files["artifacts/output/best/SOLUSDT.json"] = {
+      score: 12.5, params: { len: 20 }, inputs_to_apply: { "Fast length": 20, secretPath: "/x/" + "y".repeat(90) },
+      metrics: { net_pct: 8.2, dd_pct: 3.1, win_rate: 55, trades: 61, profit_factor: 1.7 },
+    };
+    fake.own.get(OWN_SEARCH)!.files["artifacts/output/results/SOLUSDT.jsonl"] = "{}\n";
+    const running = await as(standard, "GET", `/api/research/optimize/runs/${OWN_SEARCH}/results`);
+    assert.equal(running.statusCode, 200, running.body);
+    assert.equal(running.json().scope, "run");
+    assert.equal(running.json().results.provisional, true);
+    assert.deepEqual(running.json().results.search, [{ symbol: "SOLUSDT", score: 12.5, inputs: { "Fast length": 20 },
+      metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 } }]);
+    assert.ok(!running.body.includes("/secret/home"), "no path from the Research computer");
+    assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE run_id = $1", [OWN_SEARCH])).rowCount, 0);
+
+    // Another account (here the installation owner) reads nothing of it: not its results, not its run, not its history.
+    for (const url of [`/api/research/optimize/runs/${OWN_SEARCH}/results`, `/api/research/optimize/runs/${OWN_SEARCH}`, `/api/runs/recipe/${OWN_SEARCH}`]) {
+      assert.equal((await as(admin, "GET", url)).statusCode, 404, url);
+    }
+    assert.equal((await as(admin, "POST", `/api/research/optimize/runs/${OWN_SEARCH}/stop`)).statusCode, 404);
+    assert.ok(!((await as(admin, "GET", "/api/research/optimize/runs")).json().runs as { id: string }[]).some((r) => r.id === OWN_SEARCH));
+
+    // Finished: the list keeps its results as this account's; they are served even with the service gone.
+    fake.own.get(OWN_SEARCH)!.state = "completed";
+    const listed = await as(standard, "GET", "/api/research/optimize/runs");
+    assert.equal((listed.json().runs as { id: string; resultsScope: string }[]).find((r) => r.id === OWN_SEARCH)!.resultsScope, "run");
+    const { rows: [kept] } = await query<{ owner_user_id: string; state: string }>(
+      "SELECT owner_user_id, state FROM research_recipe_results WHERE run_id = $1", [OWN_SEARCH]);
+    assert.deepEqual(kept, { owner_user_id: me, state: "completed" });
+    const token = process.env.RESEARCH_CONTROLLER_TOKEN;
+    process.env.RESEARCH_CONTROLLER_TOKEN = "wrong";
+    const offline = await as(standard, "GET", `/api/research/optimize/runs/${OWN_SEARCH}/results`);
+    process.env.RESEARCH_CONTROLLER_TOKEN = token;
+    assert.equal(offline.statusCode, 200, offline.body);
+    assert.equal(offline.json().results.provisional, false);
+    assert.equal(offline.json().results.search[0].score, 12.5);
+    // The owner's leaderboards never saw it: its run was tree scope, its results route says so.
+    assert.equal((await as(admin, "GET", `/api/research/optimize/runs/${RUN}/results`)).json().scope, "tree");
+
+    // A replay of this account's own finished search: offered, created with it as the candidates, its symbols only.
+    const replay = (await recipesOf(standard)).find((r) => r.treeId === "full3y1h")!;
+    assert.deepEqual(replay.retestsOwn!.runs.map((r) => [r.id, r.symbols]), [[OWN_SEARCH, ["SOLUSDT"]]]);
+    assert.equal((await as(standard, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["ALLOUSDT"], fromRun: OWN_SEARCH })).statusCode, 422,
+      "a symbol the search did not run on is not re-tested");
+    fake.setNextId(OWN_REPLAY);
+    fake.calls.length = 0;
+    const retest = await as(standard, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: OWN_SEARCH, topN: 5 });
+    assert.equal(retest.statusCode, 201, retest.body);
+    const body = fake.calls.find((c) => c.method === "POST" && c.path === "/api/runs")!.body as Record<string, unknown>;
+    assert.deepEqual([body.outputScope, body.parentRunId, body.algorithmOptions], ["run", OWN_SEARCH, { topN: 5 }]);
+    fake.own.get(OWN_REPLAY)!.state = "completed";
+    fake.own.get(OWN_REPLAY)!.files["artifacts/output/out/SOLUSDT.jsonl"] = [
+      { rank: 2, in_sample: { score: 9, net: 7, dd: 2, trades: 50 }, holdout: { net_pct: -1.5, dd_pct: 4, trades: 30 } },
+      { rank: 1, in_sample: { score: 12.5, net: 8.2, dd: 3.1, trades: 61 }, holdout: { net_pct: 2.5, dd_pct: 2, trades: 33 } },
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n";
+    const retested = (await as(standard, "GET", `/api/research/optimize/runs/${OWN_REPLAY}/results`)).json();
+    assert.equal(retested.fromRun, OWN_SEARCH);
+    assert.deepEqual(retested.results.retests[0].rows.map((r: { rank: number; retest: { netPct: number } }) => [r.rank, r.retest.netPct]), [[1, 2.5], [2, -1.5]]);
+    // The owner may not pass a search to re-test: its holdouts re-test its leaderboards, as before.
+    assert.equal((await as(admin, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: OWN_SEARCH })).statusCode, 422);
+    fake.setNextId(RUN);
   });
 });

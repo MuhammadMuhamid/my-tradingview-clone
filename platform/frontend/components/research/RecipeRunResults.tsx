@@ -1,0 +1,148 @@
+"use client";
+/**
+ * OWNER17:RES-02 — one recipe run's results, the account's own.
+ *
+ * A run for any account but the installation owner writes only its own
+ * results (backend `research/recipeResults.ts`); they are kept on the
+ * Platform once the run ends and shown here, to that account only, with no
+ * ranking against anyone. A run that wrote into the owner's leaderboards says
+ * so and links there. While a run is going, what it has written so far is
+ * shown as provisional. Nothing is estimated.
+ */
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Notice } from "@/components/ui";
+import { ApiError, researchApi, type ResearchRecipeMetrics, type ResearchRecipeRunResults } from "@/lib/api";
+import { describeAction } from "@/lib/errorCopy";
+import { displayTicker } from "@/lib/instrument";
+import { fmtDate, fmtNum, fmtPct } from "@/lib/format";
+
+const FINISHED = new Set(["completed", "stopped", "failed"]);
+const pct = (n: number | null) => (n === null ? "—" : fmtPct(n));
+const num = (n: number | null, d = 2) => (n === null ? "—" : fmtNum(n, d));
+const inputsText = (inputs: Record<string, unknown>) =>
+  Object.entries(inputs).slice(0, 12).map(([k, v]) => `${k} ${String(v)}`).join(", ") || "—";
+
+function MetricCells({ m }: { m: ResearchRecipeMetrics | null }) {
+  return (
+    <>
+      <td className="px-2 py-1 text-right">{m ? pct(m.netPct) : "—"}</td>
+      <td className="px-2 py-1 text-right">{m ? pct(m.ddPct) : "—"}</td>
+      <td className="px-2 py-1 text-right">{m ? num(m.trades, 0) : "—"}</td>
+    </>
+  );
+}
+
+export function RecipeRunResults({ runId }: { runId: string }) {
+  const [data, setData] = useState<ResearchRecipeRunResults | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const read = () => {
+      researchApi.recipeResults(runId).then((r) => {
+        if (!live) return;
+        setData(r); setErr(null);
+        // Follow a running run of the account's own results until it ends and is kept.
+        if (r.scope === "run" && !(r.state && FINISHED.has(r.state) && r.results && !r.results.provisional)) timer = setTimeout(read, 10_000);
+      }).catch((e) => { if (live) setErr(e instanceof ApiError ? e.detail : describeAction(e, "read this recipe run's results").headline); });
+    };
+    read();
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [runId]);
+
+  if (err) return <Notice tone="error" role="alert">{err}</Notice>;
+  if (!data) return <p role="status" className="text-xs text-ink-faint">Reading this run&rsquo;s results…</p>;
+  if (data.scope === "tree") {
+    return (
+      <p data-recipe-results-tree className="text-xs text-ink-muted">
+        This run wrote into this installation&rsquo;s recipe leaderboards.{" "}
+        <Link className="text-accent underline-offset-2 hover:underline" href="/research?tab=results">Open the leaderboards →</Link>
+      </p>
+    );
+  }
+  const r = data.results;
+  if (!r) {
+    return <p data-recipe-results-waiting role="status" className="text-xs text-ink-muted">Nothing written yet: the run has not started.</p>;
+  }
+  const empty = (r.search?.length ?? 0) + (r.folds?.length ?? 0) + (r.retests?.length ?? 0) === 0;
+  return (
+    <div data-recipe-results className="space-y-2 text-xs">
+      <p className="text-ink-muted">
+        {r.provisional ? "So far — the run is still going; these are provisional. " : `Kept ${fmtDate(r.readAt)}. `}
+        These results are yours only: no other account sees them, and they are not ranked against anyone.
+        {data.fromRun ? " They re-test settings found by your own search run." : ""}
+      </p>
+      {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
+      {r.search && r.search.length > 0 && (
+        <table data-recipe-results-search className="w-full text-left">
+          <caption className="pb-1 text-left text-ink-muted">Best setting per symbol (in-sample: chosen and scored on the same dates)</caption>
+          <thead><tr className="text-ink-faint">
+            <th className="px-2 py-1">Symbol</th><th className="px-2 py-1 text-right">Score</th><th className="px-2 py-1 text-right">Net</th>
+            <th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th><th className="px-2 py-1">Inputs</th>
+          </tr></thead>
+          <tbody>
+            {r.search.map((b) => (
+              <tr key={b.symbol} className="border-t border-border">
+                <td className="px-2 py-1">{displayTicker(b.symbol)}</td>
+                <td className="px-2 py-1 text-right">{num(b.score)}</td>
+                <MetricCells m={b.metrics} />
+                <td className="px-2 py-1 text-ink-muted">{inputsText(b.inputs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {r.folds && r.folds.length > 0 && (
+        <table data-recipe-results-folds className="w-full text-left">
+          <caption className="pb-1 text-left text-ink-muted">Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)</caption>
+          <thead><tr className="text-ink-faint">
+            <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th><th className="px-2 py-1">Rule</th>
+            <th className="px-2 py-1 text-right">Train net</th><th className="px-2 py-1 text-right">Test net</th>
+            <th className="px-2 py-1 text-right">Test DD</th><th className="px-2 py-1 text-right">Test trades</th>
+          </tr></thead>
+          <tbody>
+            {r.folds.flatMap((f) => (f.skipped || f.rules.length === 0
+              ? [<tr key={`${f.fold}-${f.symbol}`} className="border-t border-border">
+                <td className="px-2 py-1">{f.fold}</td><td className="px-2 py-1">{displayTicker(f.symbol)}</td>
+                <td className="px-2 py-1 text-ink-muted" colSpan={5}>Skipped: {(f.skipped ?? "no result").replaceAll("_", " ")}</td>
+              </tr>]
+              : f.rules.map((rule) => (
+                <tr key={`${f.fold}-${f.symbol}-${rule.rule}`} className="border-t border-border">
+                  <td className="px-2 py-1">{f.fold}</td><td className="px-2 py-1">{displayTicker(f.symbol)}</td>
+                  <td className="px-2 py-1">{rule.rule}</td>
+                  <td className="px-2 py-1 text-right">{pct(rule.train.netPct)}</td>
+                  <MetricCells m={rule.test} />
+                </tr>
+              ))))}
+          </tbody>
+        </table>
+      )}
+      {r.retests && r.retests.length > 0 && (
+        <table data-recipe-results-retests className="w-full text-left">
+          <caption className="pb-1 text-left text-ink-muted">Saved settings re-tested on dates they were not chosen on (first ten by in-sample rank)</caption>
+          <thead><tr className="text-ink-faint">
+            <th className="px-2 py-1">Symbol</th><th className="px-2 py-1 text-right">Rank</th><th className="px-2 py-1 text-right">In-sample net</th>
+            <th className="px-2 py-1 text-right">Re-test net</th><th className="px-2 py-1 text-right">Re-test DD</th><th className="px-2 py-1 text-right">Re-test trades</th>
+          </tr></thead>
+          <tbody>
+            {r.retests.flatMap((s) => (s.skipped || s.rows.length === 0
+              ? [<tr key={s.symbol} className="border-t border-border">
+                <td className="px-2 py-1">{displayTicker(s.symbol)}</td>
+                <td className="px-2 py-1 text-ink-muted" colSpan={5}>{s.skipped ? `Skipped: ${s.skipped.replaceAll("_", " ")}` : "No setting re-tested"}</td>
+              </tr>]
+              : s.rows.map((row, i) => (
+                <tr key={`${s.symbol}-${row.rank}`} className="border-t border-border">
+                  <td className="px-2 py-1">{i === 0 ? `${displayTicker(s.symbol)} (${s.retested.toLocaleString("en-US")}${s.truncated ? "+" : ""} re-tested)` : ""}</td>
+                  <td className="px-2 py-1 text-right">{row.rank}</td>
+                  <td className="px-2 py-1 text-right">{pct(row.inSample.netPct)}</td>
+                  <MetricCells m={row.retest} />
+                </tr>
+              ))))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}

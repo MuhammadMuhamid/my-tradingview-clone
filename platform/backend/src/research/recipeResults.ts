@@ -1,0 +1,175 @@
+/**
+ * OWNER17:RES-02 — an account's own recipe results.
+ *
+ * A recipe run started for any account other than the installation owner is
+ * created with Research `outputScope: "run"`: it writes into its own run
+ * directory (`artifacts/output/…`, research `shared/output-dirs.ts`), never the
+ * owner's leaderboards. This file reads what such a run wrote, through the
+ * controller's existing, path-checked artifact routes (`/api/runs/:id/artifacts`
+ * and `/artifact?scope=run&path=…`, 1 MB per file), and turns it into one
+ * bounded summary that the Platform keeps as the account's own
+ * (`research_recipe_results`, migration 088):
+ *
+ *   search        the best setting per symbol (best/<coin>.json): score,
+ *                 metrics and the inputs to apply.
+ *   walk-forward  per fold and symbol (folds/<fold>/<coin>.json): training
+ *                 window and count, test window, each rule's training score,
+ *                 training and out-of-sample test metrics, inputs.
+ *   holdout /     per symbol (out/<coin>.jsonl): how many saved settings were
+ *   replay        re-tested, and the first ten by in-sample rank with their
+ *                 in-sample and re-test metrics; skipped symbols with reason.
+ *
+ * No absolute path, account or device identity leaves the controller: only
+ * the numbers and settings listed above. Nothing here ranks across accounts.
+ */
+
+/** The parts of the controller's artifact record this file reads. */
+export interface ArtifactRecord { relativeToRun?: string; relativeToTree?: string; size?: number }
+export interface ArtifactPreview { format?: string; content?: unknown; truncated?: boolean }
+
+export interface Metrics {
+  netPct: number | null; ddPct: number | null; winRate: number | null; trades: number | null; profitFactor: number | null;
+}
+export interface SearchBest { symbol: string; score: number | null; metrics: Metrics; inputs: Record<string, unknown> }
+export interface FoldResult {
+  fold: string; symbol: string; skipped: string | null;
+  train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
+  test: { start: string | null; end: string | null } | null;
+  rules: { rule: string; trainScore: number | null; train: Metrics; test: Metrics | null; inputs: Record<string, unknown> }[];
+}
+export interface RetestResult {
+  symbol: string; skipped: string | null; retested: number; truncated: boolean;
+  rows: { rank: number; inSample: { score: number | null; netPct: number | null; ddPct: number | null; trades: number | null }; retest: Metrics }[];
+}
+export interface RecipeResults {
+  kind: string;
+  /** True while the run is still going: what it has written so far, not kept. */
+  provisional: boolean;
+  readAt: string;
+  search?: SearchBest[];
+  folds?: FoldResult[];
+  retests?: RetestResult[];
+}
+
+const OUT = "artifacts/output/";
+/** Files read per run, at most (one per symbol, or per symbol × fold). */
+export const MAX_RESULT_FILES = 120;
+const ROWS_PER_SYMBOL = 10;
+const MAX_INPUTS = 100;
+const SYMBOL = /^[A-Za-z0-9._:-]{1,120}$/;
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown): string | null => (typeof v === "string" && v.length <= 64 ? v : null);
+
+function metricsOf(raw: unknown): Metrics {
+  const m = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    netPct: num(m.net_pct), ddPct: num(m.dd_pct), winRate: num(m.win_rate),
+    trades: num(m.trades), profitFactor: num(m.profit_factor),
+  };
+}
+
+/** A setting's inputs: plain values only, bounded. */
+function inputsOf(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_INPUTS)) {
+    if (k.length > 80) continue;
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    else if (typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string" && v.length <= 80) out[k] = v;
+  }
+  return out;
+}
+
+/** The files of the run's own output this summary reads, by kind. */
+export function resultFiles(kind: string, records: readonly ArtifactRecord[]): string[] {
+  const own = records
+    .map((r) => r.relativeToRun)
+    .filter((p): p is string => typeof p === "string" && p.startsWith(OUT) && !p.split("/").includes(".."));
+  const pick = (re: RegExp) => own.filter((p) => re.test(p.slice(OUT.length)));
+  const files = kind === "search" ? pick(/^best\/[^/]+\.json$/)
+    : kind === "walk-forward" ? pick(/^folds\/[^/]+\/[^/]+\.json$/)
+      : kind === "holdout" || kind === "replay" ? pick(/^out\/[^/]+\.(jsonl|skipped\.json)$/)
+        : [];
+  return files.sort().slice(0, MAX_RESULT_FILES);
+}
+
+/**
+ * Build the summary from the previews read. `read` maps a run-relative path
+ * to its preview (or null when it could not be read: left out, never guessed).
+ */
+export function summarise(kind: string, provisional: boolean, files: readonly string[],
+  read: (path: string) => ArtifactPreview | null): RecipeResults {
+  const out: RecipeResults = { kind, provisional, readAt: new Date().toISOString() };
+  if (kind === "search") {
+    out.search = [];
+    for (const path of files) {
+      const symbol = path.slice(`${OUT}best/`.length, -".json".length);
+      const rec = read(path)?.content as Record<string, unknown> | undefined;
+      if (!SYMBOL.test(symbol) || !rec || typeof rec !== "object") continue;
+      out.search.push({ symbol, score: num(rec.score), metrics: metricsOf(rec.metrics), inputs: inputsOf(rec.inputs_to_apply ?? rec.params) });
+    }
+    out.search.sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.symbol.localeCompare(b.symbol));
+  } else if (kind === "walk-forward") {
+    out.folds = [];
+    for (const path of files) {
+      const [fold, file] = path.slice(`${OUT}folds/`.length).split("/") as [string, string];
+      const symbol = file.slice(0, -".json".length);
+      const rec = read(path)?.content as Record<string, any> | undefined;
+      if (!SYMBOL.test(symbol) || !rec || typeof rec !== "object") continue;
+      const rules = rec.rules && typeof rec.rules === "object" ? Object.entries(rec.rules as Record<string, any>) : [];
+      out.folds.push({
+        fold: str(rec.fold) ?? fold, symbol, skipped: str(rec.skipped),
+        train: rec.train ? { start: str(rec.train.start), end: str(rec.train.end), evaluations: num(rec.train.evals), valid: num(rec.train.valid) } : null,
+        test: rec.test ? { start: str(rec.test.start), end: str(rec.test.end) } : null,
+        rules: rules.slice(0, 10).map(([rule, r]) => ({
+          rule: rule.slice(0, 40), trainScore: num(r?.train_score), train: metricsOf(r?.train_metrics),
+          test: r?.test_metrics ? metricsOf(r.test_metrics) : null, inputs: inputsOf(r?.inputs_to_apply),
+        })),
+      });
+    }
+  } else {
+    const bySymbol = new Map<string, RetestResult>();
+    const entry = (symbol: string) => {
+      let e = bySymbol.get(symbol);
+      if (!e) { e = { symbol, skipped: null, retested: 0, truncated: false, rows: [] }; bySymbol.set(symbol, e); }
+      return e;
+    };
+    for (const path of files) {
+      const name = path.slice(`${OUT}out/`.length);
+      const skipped = name.endsWith(".skipped.json");
+      const symbol = skipped ? name.slice(0, -".skipped.json".length) : name.slice(0, -".jsonl".length);
+      if (!SYMBOL.test(symbol)) continue;
+      const preview = read(path);
+      if (!preview) continue;
+      if (skipped) {
+        const rec = preview.content as Record<string, unknown> | undefined;
+        entry(symbol).skipped = str(rec?.reason) ?? "skipped";
+        continue;
+      }
+      const e = entry(symbol);
+      e.truncated = preview.truncated === true;
+      const lines = typeof preview.content === "string" ? preview.content.split("\n") : [];
+      // A truncated preview's last line may be cut: only whole lines count.
+      if (e.truncated) lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let row: Record<string, any>;
+        try { row = JSON.parse(line) as Record<string, any>; } catch { continue; }
+        e.retested += 1;
+        const rank = num(row.rank);
+        if (rank === null) continue;
+        e.rows.push({
+          rank,
+          inSample: { score: num(row.in_sample?.score), netPct: num(row.in_sample?.net), ddPct: num(row.in_sample?.dd), trades: num(row.in_sample?.trades) },
+          retest: metricsOf(row.holdout),
+        });
+      }
+      e.rows.sort((a, b) => a.rank - b.rank);
+      e.rows = e.rows.slice(0, ROWS_PER_SYMBOL);
+    }
+    out.retests = [...bySymbol.values()].sort((a, b) => a.symbol.localeCompare(b.symbol));
+  }
+  return out;
+}

@@ -996,3 +996,59 @@ test("RESBT-02 market data: on a 451 host whose forms start on Coinbase, the not
   assert.equal(document.querySelector("[data-market-data-notice]"), null, "nor above a Coinbase search");
   assert.equal(document.querySelector("[data-market-source]")?.getAttribute("data-market-source"), "COINBASE");
 });
+
+// ── OWNER17:RES-02: an account's own recipe results ──
+
+const OWN_SEARCH = "bt-20261218T120000Z-0123456789b0";
+const OWN_RECIPES = {
+  ...CMP_RECIPES,
+  strategies: [{ ...CMP_RECIPES.strategies[0]!, recipes: CMP_RECIPES.strategies[0]!.recipes.map((r) => ({
+    ...r, resultsScope: "run",
+    ...(r.kind === "replay" ? { retestsOwn: { sourceTree: "optimizer1y15m", runs: [
+      { id: OWN_SEARCH, name: "Optimize ma_rr_v9 15m · quick", createdAt: "2026-12-18T12:00:00Z", symbols: ["BTCUSDT"] }] } } : {}),
+  })) }],
+};
+
+test("RES-02: a replay of one's own results re-tests one's own search, on its symbols; a search has no shared leaderboard", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => OWN_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as Record<string, unknown>;
+    return { run: { id: "bt-20261218T130000Z-0123456789b1", state: "running", startedAt: null }, queued: false, evaluationBudget: null, workers: null };
+  });
+  await openRecipes();
+  assert.equal(screen.queryByRole("link", { name: /This recipe.s leaderboard/ }), null, "an account's own search is not in the shared leaderboard");
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "", /fresh search of its own\. Its results are kept as yours only, never ranked against anyone\.$/);
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "full3y1h" } });
+  await settle(3);
+  const source = screen.getByRole("combobox", { name: "Your search to re-test" }) as HTMLSelectElement;
+  assert.equal(source.value, OWN_SEARCH);
+  assert.ok(screen.getByRole("checkbox", { name: "BTCUSDT" }), "the search's own symbol");
+  assert.equal(screen.queryByRole("checkbox", { name: "ETHUSDT" }), null, "not the recipe's saved list");
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent, { treeId: "full3y1h", symbols: ["BTCUSDT"], fromRun: OWN_SEARCH });
+});
+
+test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, yours only", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => OWN_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [
+    { id: OWN_SEARCH, name: "Optimize ma_rr_v9 15m · quick", treeId: "optimizer1y15m", createdAt: "2026-12-18T12:00:00Z", state: "completed",
+      startedAt: null, endedAt: null, stopReason: null, symbolCount: 1, kind: "search", resultsScope: "run" }] }));
+  server.routes.set(`GET /api/research/optimize/runs/${OWN_SEARCH}/results`, () => ({
+    id: OWN_SEARCH, scope: "run", state: "completed", kind: "search", fromRun: null,
+    results: { kind: "search", provisional: false, readAt: "2026-12-18T13:00:00Z",
+      search: [{ symbol: "BTCUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, inputs: { "Fast length": 20 } }] },
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${OWN_SEARCH}`);
+  await mount();
+  await settle(8);
+  const results = document.querySelector("[data-recipe-results]");
+  assertPresent(results, "the run's results are shown without opening anything");
+  assert.match(results!.textContent ?? "", /yours only: no other account sees them, and they are not ranked against anyone/);
+  const row = within(results as HTMLElement).getByText("BTCUSDT").closest("tr")!;
+  assert.match(row.textContent ?? "", /12\.50.*8\.20%.*3\.10%.*61.*Fast length 20/);
+});

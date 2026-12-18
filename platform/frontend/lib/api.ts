@@ -2556,6 +2556,34 @@ export interface ResearchRecipe {
   defaultWorkers?: number | null; takesMarkets?: boolean;
   /** CMP-01b, holdout/replay: the saved Binance prices it reads here (null: not checked; absent: older server). */
   history?: ResearchSavedHistory | null;
+  /** OWNER17:RES-02: "tree" = the installation owner's leaderboards; "run" = this account's own results. */
+  resultsScope?: "tree" | "run";
+  /** RES-02, holdout/replay for this account's own results: its own finished searches it can re-test. */
+  retestsOwn?: { sourceTree: string; runs: ResearchOwnSearchRun[] } | null;
+}
+export interface ResearchOwnSearchRun { id: string; name: string | null; createdAt: string; symbols: string[] }
+/** RES-02: metrics as a recipe wrote them (null: not reported). */
+export interface ResearchRecipeMetrics {
+  netPct: number | null; ddPct: number | null; winRate: number | null; trades: number | null; profitFactor: number | null;
+}
+/** RES-02: an account's own recipe results (backend `research/recipeResults.ts`). */
+export interface ResearchRecipeResults {
+  kind: string; provisional: boolean; readAt: string;
+  search?: { symbol: string; score: number | null; metrics: ResearchRecipeMetrics; inputs: Record<string, unknown> }[];
+  folds?: {
+    fold: string; symbol: string; skipped: string | null;
+    train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
+    test: { start: string | null; end: string | null } | null;
+    rules: { rule: string; trainScore: number | null; train: ResearchRecipeMetrics; test: ResearchRecipeMetrics | null; inputs: Record<string, unknown> }[];
+  }[];
+  retests?: {
+    symbol: string; skipped: string | null; retested: number; truncated: boolean;
+    rows: { rank: number; inSample: { score: number | null; netPct: number | null; ddPct: number | null; trades: number | null }; retest: ResearchRecipeMetrics }[];
+  }[];
+}
+export interface ResearchRecipeRunResults {
+  id: string; scope: "tree" | "run"; state: string | null; results: ResearchRecipeResults | null;
+  kind?: string; treeId?: string; name?: string | null; fromRun?: string | null; symbols?: string[];
 }
 /** CMP-01b: what a holdout or replay reads on this server — saved prices per symbol, never a download. */
 export interface ResearchSavedHistory {
@@ -2579,10 +2607,14 @@ export interface ResearchRecipeRun {
   kind?: string; workers?: number | null;
   progress?: { completed: number | null; total: number | null };
   current?: { symbol: string | null; fold: string | null };
+  /** RES-02: where its results went (absent from older servers: the leaderboards). */
+  resultsScope?: "tree" | "run";
 }
 export interface ResearchRecipeStart {
   treeId: string; symbols: string[]; effort?: "quick" | "standard" | "thorough";
   workers?: ResearchComputerUse; folds?: string[]; topN?: number;
+  /** RES-02: the account's own finished search a holdout/replay re-tests. */
+  fromRun?: string;
 }
 
 /** Can this server download Binance prices right now (backend `data/marketDataReach.ts`). */
@@ -2641,6 +2673,8 @@ export const researchApi = {
       workers: { requested: string | number; effective: number; clamped: boolean } | null;
     }>(
       "/api/research/optimize/runs", { method: "POST", body: JSON.stringify(body) }),
+  /** RES-02: the account's own results of one recipe run. */
+  recipeResults: (id: string) => req<ResearchRecipeRunResults>(`/api/research/optimize/runs/${id}/results`),
   stopRecipe: (id: string) =>
     req<{ id: string; state: string; stopReason: string | null }>(`/api/research/optimize/runs/${id}/stop`, { method: "POST", body: "{}" }),
 

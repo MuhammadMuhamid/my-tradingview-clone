@@ -422,7 +422,13 @@ function BacktestsView() {
       */}
       {tab === "results" && (<>
         <RunHistory onOpenSearch={(id) => { setOpenSearch(id); chooseTab("optimize"); window.scrollTo?.({ top: 0 }); }}
-          onOpenRecipe={() => chooseTab("optimize")} />
+          onOpenRecipe={(id) => {
+            // RES-02 / CMP-08 L6: Optimize's recipe section opens on this run (`?recipeRun=`).
+            const url = new URL(window.location.href);
+            url.searchParams.set("recipeRun", id);
+            window.history.replaceState(window.history.state, "", url.toString());
+            chooseTab("optimize");
+          }} />
         {runsCard}
         {compare}
         <RecipeLeaderboards embedded initialTree={leaderTree} />

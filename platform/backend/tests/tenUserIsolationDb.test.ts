@@ -661,6 +661,54 @@ test("ten Standard users each see and control only their own data", async (t) =>
     assert.deepEqual(failures, [], `Research files crossed accounts:\n${failures.join("\n")}`);
   });
 
+  await t.test("(k) OWNER17:RES-02 recipe results: each account's own, by id, list, re-test source and AI route", async () => {
+    const { aiRouteScope } = await import("../src/security/aiTokens");
+    const controllerUrl = process.env.RESEARCH_CONTROLLER_URL;
+    process.env.RESEARCH_CONTROLLER_URL = "http://127.0.0.1:9"; // nothing listens: no real Research service is read or started
+    const failures: string[] = [];
+    try {
+      const owner = { cookie: adminCookie, id: ADMIN_ID, email: "the owner account" };
+      const accounts = [users[7]!, users[8]!, owner];
+      const runOf = new Map<string, string>();
+      for (const [i, a] of accounts.entries()) {
+        const run = `bt-20261218T2${String(i).padStart(5, "0")}Z-0123456789ab`;
+        runOf.set(a.id, run);
+        await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, output_scope, symbols)
+                     VALUES ($1, $2, true, 'optimizer1y15m', 'search', 'run', '["SOLUSDT"]')`, [run, a.id]);
+        await query(`INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results)
+                     VALUES ($1, $2, 'search', 'completed', $3)`, [run, a.id, JSON.stringify({
+          kind: "search", provisional: false, readAt: "2026-12-18T00:00:00Z",
+          search: [{ symbol: "SOLUSDT", score: i + 1, metrics: {}, inputs: { secretOf: a.email } }] })]);
+      }
+      for (const victim of accounts) {
+        const run = runOf.get(victim.id)!;
+        const own = await call(victim.cookie, "GET", `/api/research/optimize/runs/${run}/results`);
+        if (own.statusCode !== 200 || own.json().results?.search?.[0]?.inputs?.secretOf !== victim.email) {
+          failures.push(`${victim.email} cannot read its own results: ${own.statusCode} ${own.body.slice(0, 80)}`);
+        }
+        for (const attacker of accounts.filter((x) => x.id !== victim.id)) {
+          for (const [method, url, payload] of [
+            ["GET", `/api/research/optimize/runs/${run}/results`], ["GET", `/api/research/optimize/runs/${run}`],
+            ["POST", `/api/research/optimize/runs/${run}/stop`, {}], ["GET", `/api/runs/recipe/${run}`],
+            ["POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: run }],
+          ] as [string, string, object?][]) {
+            const res = await call(attacker.cookie, method, url, payload);
+            if (res.statusCode !== 404) failures.push(`${attacker.email} → ${victim.email}'s ${method} ${url}: ${res.statusCode} ${res.body.slice(0, 80)}`);
+            if (res.body.includes(victim.email)) failures.push(`${attacker.email} saw ${victim.email}'s results via ${url}`);
+          }
+          const history = (await call(attacker.cookie, "GET", "/api/runs?limit=100")).body;
+          if (history.includes(run)) failures.push(`${attacker.email}'s history lists ${victim.email}'s ${run}`);
+        }
+      }
+      // Signed out: 401. An AI connection: no route to recipe results at all (deny-by-default).
+      if ((await call(null, "GET", `/api/research/optimize/runs/${runOf.get(users[7]!.id)}/results`)).statusCode !== 401) failures.push("signed-out results read");
+      if (aiRouteScope("GET", "/api/research/optimize/runs/:id/results") !== undefined) failures.push("AI tokens reach recipe results");
+    } finally {
+      if (controllerUrl === undefined) delete process.env.RESEARCH_CONTROLLER_URL; else process.env.RESEARCH_CONTROLLER_URL = controllerUrl;
+    }
+    assert.deepEqual(failures, [], `Recipe results crossed accounts:\n${failures.join("\n")}`);
+  });
+
   await t.test("a malformed layout id answers 404 like a missing one, never a server error", async () => {
     // JOURNEYS-B J-ISOLATION: PATCH/DELETE /api/layouts/undefined answered 500.
     const caller = users[4]!;

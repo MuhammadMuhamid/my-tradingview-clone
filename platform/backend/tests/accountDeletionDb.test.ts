@@ -67,6 +67,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   // OWNER17:CMP-07: a recipe run started here keeps its record with no owner
   // and started_in_platform = true: nobody's, hidden from every account.
   "research_recipe_runs.owner_user_id": "n",
+  // OWNER17:RES-02 (088): the account's own kept recipe results go with it.
+  "research_recipe_results.owner_user_id": "c",
   "memberships.decided_by": "n",
   "memberships.user_id": "n",
   "packages.created_by": "n",
@@ -247,6 +249,9 @@ test("account deletion", async (t) => {
     const RECIPE = "bt-20261218T080000Z-0123456789ab";
     await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind)
                  VALUES ($1, $2, true, 'optimizer1y15m', 'search')`, [RECIPE, full.id]);
+    // OWNER17:RES-02: its own kept results of that run.
+    await query(`INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results)
+                 VALUES ($1, $2, 'search', 'completed', '{"kind":"search"}')`, [RECIPE, full.id]);
     // OWNER17:SHARE-01: a result adopted from a shared research file.
     await query(`INSERT INTO imported_research_results (owner_user_id, kind, title, summary, import_source, export_id, item_digest)
                  VALUES ($1, 'backtest', 'Imported', '{}', '{}', gen_random_uuid(), repeat('a', 64))`, [full.id]);

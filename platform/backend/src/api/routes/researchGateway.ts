@@ -42,12 +42,20 @@
  * run the Research app itself started belongs to the installation owner
  * account, whose Research app it is (migration 083, `recordUnownedRecipeRuns`).
  *
- * Review M1 (deferred gap): the recipe catalog and STARTING a recipe stay the
- * installation owner account's (`users.isInstallationOwner`), because a
- * recipe writes into — and holdout/replay re-test — the owner's Research
- * results, which have no account (the leaderboards, `optimizer.ts`). Ownership
- * of those artifacts, not a role: until recipe outputs are per account, any
- * other account is told so in plain words (`RECIPES_OWNER_ONLY`).
+ * OWNER17:RES-02 (closes ACCT-A review M1's gap): every account lists and
+ * starts recipes. Where a run's results go follows who owns them, not a role:
+ * the installation owner account's runs write into the tree's own results —
+ * its leaderboards (`optimizer.ts`), unchanged and still the owner's only —
+ * while every other account's run is created with Research
+ * `outputScope: "run"` and writes only into its own run directory. Its
+ * results are read back once finished and kept as that account's
+ * (`research_recipe_results`, 088; `research/recipeResults.ts`), shown only to
+ * it (`GET …/runs/:id/results`). A holdout or replay for such an account
+ * re-tests one of ITS OWN finished searches of the recipe's source tree
+ * (`fromRun`), never the owner's saved settings. The owner's custom recipe
+ * definitions and leaderboard counts are not shown to other accounts. A
+ * Research service too old to keep a run's results apart is refused for
+ * other accounts (fail closed), never allowed to write into the owner's.
  *
  * Config (names only; both optional):
  *   RESEARCH_CONTROLLER_URL    default http://127.0.0.1:8765 (the controller
@@ -67,6 +75,7 @@ import { isHostedControlOnly } from "../../compute/executionMode";
 import { query } from "../../db/pool";
 import { userIdOf } from "../../security/requestUser";
 import { ADMIN_USER_ID, isInstallationOwner } from "../../repositories/users";
+import { resultFiles, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
 
 export const RESEARCH_UNAVAILABLE =
   "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
@@ -86,10 +95,16 @@ const TAKES_MARKETS: ReadonlySet<string> = new Set(["search", "walk-forward"]);
 export const PROFILES = ["low", "balanced", "maximum"] as const;
 export type Profile = (typeof PROFILES)[number];
 
-/** OWNER17:ACCT-A review M1: what another account is told about the owner's recipes. */
-export const RECIPES_OWNER_ONLY =
-  "Research recipes write to the installation owner's research results; they are not available to other accounts yet. "
-  + "Find better settings above works for every account.";
+/** OWNER17:RES-02: a Research service that cannot keep a run's results apart (before `outputScope`). */
+export const RESULTS_NOT_SEPARATE =
+  "This Research service is older than this site and would write your results into this installation's shared results, "
+  + "so the recipe was not started. Update the Research service, then run it again.";
+
+/** OWNER17:RES-02: a holdout or replay for an account re-tests the account's own search. */
+export function retestOwnSearchMessage(kind: string, source: string): string {
+  return `A ${kind} re-tests settings found by a search. Choose one of your own finished ${source} searches to re-test; `
+    + "run that search recipe first if you have none.";
+}
 
 /** OWNER17:CMP-06: why a hosted-control-only server does not start a recipe. */
 export const RECIPES_NOT_HOSTED =
@@ -169,6 +184,8 @@ interface CatalogTree {
     holdoutStart?: string; holdoutEnd?: string; splitDate?: string;
   };
   lockedConfig?: { initialCapital?: number; commissionPct?: number; slippageTicks?: number };
+  /** RES-02: the search a holdout/replay re-tests, and whether this service keeps a run's results apart. */
+  sourceTree?: string; outputScopes?: string[];
 }
 interface Catalog {
   trees: CatalogTree[]; cpuCount?: number; resourceProfiles?: Partial<Record<Profile, number>>;
@@ -230,7 +247,20 @@ export interface Recipe {
    * (CMP-01b). Null for other kinds, or when this server could not check.
    */
   history?: SavedHistory | null;
+  /**
+   * OWNER17:RES-02 — where this account's run of the recipe writes: "tree" (the
+   * installation owner's leaderboards) or "run" (the account's own results).
+   */
+  resultsScope?: "tree" | "run";
+  /**
+   * Holdout/replay run for an account's own results: the source search tree and
+   * the account's own finished searches of it that can be re-tested.
+   */
+  retestsOwn?: { sourceTree: string; runs: OwnSearchRun[] } | null;
 }
+
+/** One of the account's own finished run-scope searches (RES-02). */
+export interface OwnSearchRun { id: string; name: string | null; createdAt: string; symbols: string[] }
 
 /** What a holdout or replay would read on this server: saved Binance prices, never a download. */
 export interface SavedHistory {
@@ -331,9 +361,9 @@ async function savedHistory(
 const binanceState = async (): Promise<MarketDataReach | null> =>
   knownMarketDataReach() ?? await marketDataReach().catch(() => null);
 
-function toRecipe(t: CatalogTree & { kind: RecipeKind }): Recipe {
-  // The Platform's leaderboard counts search results only.
-  const registered = t.kind === "search" ? treeById(t.id) : null;
+function toRecipe(t: CatalogTree & { kind: RecipeKind }, owner = true): Recipe {
+  // The Platform's leaderboard counts search results only; they are the owner's (RES-02).
+  const registered = t.kind === "search" && owner ? treeById(t.id) : null;
   const counted = registered ? countsFor(registered) : null;
   return {
     treeId: t.id, strategy: t.strategy, timeframe: t.timeframe, label: t.label, status: t.status,
@@ -483,6 +513,76 @@ async function othersRecipeRuns(req: FastifyRequest, ids: readonly string[]): Pr
   return new Set(ids.filter((id) => (owners.has(id) ? owners.get(id) !== me : !owner)));
 }
 
+/** RES-02: the account's own finished run-scope searches of `tree`, with results kept here. */
+async function ownSearchRuns(userId: string, tree: string): Promise<OwnSearchRun[]> {
+  const { rows } = await query<{ run_id: string; name: string | null; created_at: Date; symbols: unknown }>(
+    `SELECT q.run_id, q.name, q.created_at, q.symbols
+       FROM research_recipe_runs q JOIN research_recipe_results r ON r.run_id = q.run_id
+      WHERE q.owner_user_id = $1 AND r.owner_user_id = $1 AND q.kind = 'search' AND q.output_scope = 'run'
+        AND q.tree_id = $2 AND r.state IN ('completed', 'stopped')
+      ORDER BY q.created_at DESC LIMIT 20`, [userId, tree]);
+  return rows.map((r) => ({
+    id: r.run_id, name: r.name, createdAt: r.created_at.toISOString(),
+    symbols: Array.isArray(r.symbols) ? (r.symbols as unknown[]).filter((x): x is string => typeof x === "string" && /^[A-Z0-9]{2,30}$/.test(x)) : [],
+  }));
+}
+
+/** Final states: what a run wrote then is what it has. */
+const FINISHED = new Set(["completed", "stopped", "failed"]);
+
+/**
+ * OWNER17:RES-02 — read a run-scope run's own output through the controller's
+ * path-checked artifact routes and summarise it (`research/recipeResults.ts`).
+ * A finished run's summary is kept as its starter's; a running one's is
+ * returned as provisional and not kept.
+ */
+async function readOwnResults(runId: string, ownerId: string, kind: string, state: string): Promise<RecipeResults> {
+  const { artifacts } = await controller<{ artifacts: ArtifactRecord[] }>(`/api/runs/${runId}/artifacts`, { timeoutMs: 15_000 });
+  const files = resultFiles(kind, Array.isArray(artifacts) ? artifacts : []);
+  const previews = new Map<string, ArtifactPreview | null>();
+  for (const path of files) {
+    previews.set(path, await controller<ArtifactPreview>(
+      `/api/runs/${runId}/artifact?scope=run&path=${encodeURIComponent(path)}`, { timeoutMs: 15_000 },
+    ).catch((error) => { if (error instanceof Unavailable) throw error; return null; }));
+  }
+  const finished = FINISHED.has(state);
+  const results = summarise(kind, !finished, files, (p) => previews.get(p) ?? null);
+  if (finished) {
+    await query(
+      `INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results)
+       VALUES ($1, $2, $3, $4, $5) ON CONFLICT (run_id) DO NOTHING`,
+      [runId, ownerId, kind, state, JSON.stringify(results)]);
+  }
+  return results;
+}
+
+/** The kept summary of an account's own run, or null when none is kept yet. */
+async function keptResults(runId: string, ownerId: string): Promise<{ state: string; results: RecipeResults } | null> {
+  const { rows: [row] } = await query<{ state: string; results: RecipeResults }>(
+    "SELECT state, results FROM research_recipe_results WHERE run_id = $1 AND owner_user_id = $2", [runId, ownerId]);
+  return row ?? null;
+}
+
+/**
+ * RES-02: keep the results of the account's own finished run-scope runs
+ * listed here (the page polls the list, so a run's results are kept soon
+ * after it ends). A failure to read is logged and retried on a later list.
+ */
+async function keepFinishedResults(req: FastifyRequest, runs: readonly ControllerRun[]): Promise<void> {
+  const ended = runs.filter((r) => FINISHED.has(r.status.state));
+  if (ended.length === 0) return;
+  const { rows } = await query<{ run_id: string; kind: string }>(
+    `SELECT q.run_id, q.kind FROM research_recipe_runs q
+      WHERE q.run_id = ANY($1::text[]) AND q.owner_user_id = $2 AND q.output_scope = 'run'
+        AND NOT EXISTS (SELECT 1 FROM research_recipe_results r WHERE r.run_id = q.run_id)
+      LIMIT 3`, [ended.map((r) => r.id), userIdOf(req)]);
+  for (const row of rows) {
+    const state = ended.find((r) => r.id === row.run_id)!.status.state;
+    await readOwnResults(row.run_id, userIdOf(req), row.kind, state)
+      .catch((error: Error) => req.log.warn({ runId: row.run_id, err: error.message }, "recipe results not kept yet"));
+  }
+}
+
 export async function researchGatewayRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Every Platform strategy, each with the search recipes that exist for it.
@@ -490,16 +590,23 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
    * service is not running this is a 503 with the sentence the page shows.
    */
   app.get("/api/research/optimize/recipes", async (req, reply) => {
-    if (!(await isInstallationOwner(userIdOf(req)))) return reply.code(403).send({ code: "owner_research", error: RECIPES_OWNER_ONLY });
+    const me = userIdOf(req);
+    const owner = await isInstallationOwner(me);
     let catalog: Catalog;
     try {
       catalog = await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
     } catch (error) { return fail(reply, error); }
     const recipes = await Promise.all(catalog.trees
       .filter((t): t is CatalogTree & { kind: RecipeKind } => isRecipeKind(t.kind))
+      // RES-02: a custom recipe is a definition the owner saved in the Research app: the owner's.
+      .filter((t) => owner || t.origin !== "custom")
       .map(async (t) => {
-        const recipe = toRecipe(t);
+        const recipe: Recipe = { ...toRecipe(t, owner), resultsScope: owner ? "tree" : "run" };
         if (!RETESTS.has(t.kind)) return recipe;
+        if (!owner) {
+          recipe.retestsOwn = t.sourceTree ? { sourceTree: t.sourceTree, runs: await ownSearchRuns(me, t.sourceTree) } : null;
+          recipe.topN = recipe.topN === null ? null : Math.min(recipe.topN, 1000);
+        }
         // A store that cannot be read is said as such (null), never as "nothing saved".
         const history = await savedHistory(t, recipe.symbols, binanceState, true).catch(() => null);
         return { ...recipe, history };
@@ -529,7 +636,12 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       // OWNER17:CMP-07: a run another account started is not listed.
       const recipes = runs.filter((r) => isRecipeKind(r.kind));
       const hidden = await othersRecipeRuns(req, recipes.map((r) => r.id));
-      return { runs: recipes.filter((r) => !hidden.has(r.id)).slice(0, 20).map(toRun) };
+      const own = recipes.filter((r) => !hidden.has(r.id)).slice(0, 20);
+      await keepFinishedResults(req, own);
+      const { rows: scopes } = await query<{ run_id: string; output_scope: string }>(
+        "SELECT run_id, output_scope FROM research_recipe_runs WHERE run_id = ANY($1::text[])", [own.map((r) => r.id)]);
+      const scopeOf = new Map(scopes.map((r) => [r.run_id, r.output_scope]));
+      return { runs: own.map((r) => ({ ...toRun(r), resultsScope: scopeOf.get(r.id) === "run" ? "run" : "tree" })) };
     } catch (error) { return fail(reply, error); }
   });
 
@@ -550,11 +662,20 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
      * before anything is read or sent. Reads and Stop stay available.
      */
     if (isHostedControlOnly()) return reply.code(409).send({ code: "hosted_control_only", error: RECIPES_NOT_HOSTED });
-    // Review M1: a recipe writes into the owner's Research results; refused before anything is read or sent.
-    if (!(await isInstallationOwner(userIdOf(req)))) return reply.code(403).send({ code: "owner_research", error: RECIPES_OWNER_ONLY });
+    // RES-02: whose results the run writes — the owner's leaderboards, or this account's own.
+    const me = userIdOf(req);
+    const owner = await isInstallationOwner(me);
     const body = (req.body ?? {}) as {
-      treeId?: unknown; symbols?: unknown; effort?: unknown; workers?: unknown; folds?: unknown; topN?: unknown;
+      treeId?: unknown; symbols?: unknown; effort?: unknown; workers?: unknown; folds?: unknown; topN?: unknown; fromRun?: unknown;
     };
+    if (body.fromRun !== undefined && (typeof body.fromRun !== "string" || !RUN_ID.test(body.fromRun))) {
+      return reply.code(400).send({ error: "Choose one of your own finished searches to re-test." });
+    }
+    // Another account's run (or nobody's) is not found, before anything is read or sent.
+    if (body.fromRun !== undefined && (await query(
+      "SELECT 1 FROM research_recipe_runs WHERE run_id = $1 AND owner_user_id = $2", [body.fromRun, me])).rowCount === 0) {
+      return reply.code(404).send({ error: "That search was not found among your own finished searches of this recipe." });
+    }
     if (typeof body.treeId !== "string" || !TREE_ID.test(body.treeId)) {
       return reply.code(400).send({ error: "Choose a recipe to run." });
     }
@@ -592,7 +713,30 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
         return reply.code(422).send({ error: "That recipe cannot be run from here: only search, walk-forward, holdout and replay recipes can." });
       }
       const kind: RecipeKind = tree.kind;
-      const outside = symbols.filter((s) => !(recipeMarketId(s) && TAKES_MARKETS.has(kind)) && !(tree.universe ?? []).includes(s));
+      if (!owner && (tree.origin === "custom" || !(tree.outputScopes ?? []).includes("run"))) {
+        return tree.origin === "custom"
+          ? reply.code(422).send({ error: "That recipe cannot be run from here: only search, walk-forward, holdout and replay recipes can." })
+          : reply.code(409).send({ code: "results_not_separate", error: RESULTS_NOT_SEPARATE });
+      }
+      // RES-02: another account's holdout/replay re-tests one of its own finished searches of the source tree.
+      let universe = tree.universe ?? [];
+      let fromRun: string | null = null;
+      if (RETESTS.has(kind) && !owner) {
+        const source = tree.sourceTree ?? "";
+        const mine = body.fromRun === undefined ? [] : (await ownSearchRuns(me, source)).filter((r) => r.id === body.fromRun);
+        if (mine.length === 0) {
+          return reply.code(body.fromRun === undefined ? 422 : 404).send({
+            error: body.fromRun === undefined ? retestOwnSearchMessage(kind, source) : "That search was not found among your own finished searches of this recipe.",
+          });
+        }
+        fromRun = mine[0]!.id;
+        universe = mine[0]!.symbols;
+      } else if (body.fromRun !== undefined) {
+        return reply.code(422).send({ error: owner && RETESTS.has(kind)
+          ? `This ${kind} re-tests the saved settings of your leaderboards.`
+          : `Only a holdout or replay re-tests a search.` });
+      }
+      const outside = symbols.filter((s) => !(recipeMarketId(s) && TAKES_MARKETS.has(kind)) && !universe.includes(s));
       if (outside.length > 0) {
         return reply.code(422).send({ error: TAKES_MARKETS.has(kind) || !outside.some(recipeMarketId)
           ? `Not in this recipe's symbol list: ${outside.join(", ")}.`
@@ -658,6 +802,8 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
           ...(control.evaluationBudget !== undefined ? { evaluationBudget: control.evaluationBudget } : {}),
           ...(workers ? { workers: workers.effective } : {}),
           ...(control.algorithmOptions ? { algorithmOptions: control.algorithmOptions } : {}),
+          ...(owner ? {} : { outputScope: "run" }),
+          ...(fromRun ? { parentRunId: fromRun } : {}),
         },
       });
       const id = created.manifest.id;
@@ -669,16 +815,17 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
        * created; the run is then unrecorded, i.e. the owner account's.
        */
       await query(
-        `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings)
-         VALUES ($1, $2, true, $3, $4, $5, $6, $7)
+        `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings, output_scope, parent_run_id)
+         VALUES ($1, $2, true, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, started_in_platform = true,
-           symbols = EXCLUDED.symbols, settings = EXCLUDED.settings
+           symbols = EXCLUDED.symbols, settings = EXCLUDED.settings, output_scope = EXCLUDED.output_scope,
+           parent_run_id = EXCLUDED.parent_run_id
          WHERE NOT research_recipe_runs.started_in_platform`,
-        [id, userIdOf(req), tree.id, kind, name, JSON.stringify(symbols), JSON.stringify({
+        [id, me, tree.id, kind, name, JSON.stringify(symbols), JSON.stringify({
           ...(body.effort !== undefined ? { effort: body.effort } : {}),
           ...(workers ? { workers: workers.effective } : {}),
           ...(control.algorithmOptions ?? {}),
-        })],
+        }), owner ? "tree" : "run", fromRun],
       ).catch((error: Error) => req.log.error({ runId: id, err: error.message }, "recipe run owner not recorded"));
       let queued = false;
       try {
@@ -692,6 +839,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       return reply.code(201).send({
         run: { id, treeId: tree.id, kind, state: status.state, startedAt: status.startedAt ?? null, createdAt: status.createdAt ?? null },
         queued, evaluationBudget: control.evaluationBudget ?? null, symbols, workers,
+        resultsScope: owner ? "tree" : "run", ...(fromRun ? { fromRun } : {}),
         ...(control.algorithmOptions ? { algorithmOptions: control.algorithmOptions } : {}),
       });
     } catch (error) { return fail(reply, error); }
@@ -707,6 +855,38 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
         id, state: status.state, createdAt: status.createdAt ?? null, startedAt: status.startedAt ?? null,
         endedAt: status.endedAt ?? null, stopReason: status.stopReason ?? null, ...progressOf(status),
       };
+    } catch (error) { return fail(reply, error); }
+  });
+
+  /**
+   * OWNER17:RES-02 — the account's own results of one of its recipe runs.
+   * A run that wrote into the owner's leaderboards says so (`scope: "tree"`).
+   * A finished run's results are kept here and served even when the Research
+   * service is not running; a running one's are read live, marked provisional.
+   */
+  app.get("/api/research/optimize/runs/:id/results", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const me = userIdOf(req);
+    if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    const { rows: [run] } = await query<{ kind: string; output_scope: string; parent_run_id: string | null; tree_id: string; symbols: unknown; name: string | null }>(
+      "SELECT kind, output_scope, parent_run_id, tree_id, symbols, name FROM research_recipe_runs WHERE run_id = $1 AND owner_user_id = $2", [id, me]);
+    // Not recorded to this account (another account's, nobody's, or the Research app's): not found.
+    if (!run) {
+      if (await isInstallationOwner(me) && !(await othersRecipeRuns(req, [id])).has(id)) {
+        return { id, scope: "tree", state: null, results: null };
+      }
+      return reply.code(404).send({ error: "optimization run not found" });
+    }
+    const about = { id, kind: run.kind, treeId: run.tree_id, name: run.name, fromRun: run.parent_run_id,
+      symbols: Array.isArray(run.symbols) ? run.symbols : [] };
+    if (run.output_scope !== "run") return { ...about, scope: "tree", state: null, results: null };
+    const kept = await keptResults(id, me);
+    if (kept) return { ...about, scope: "run", state: kept.state, results: kept.results };
+    try {
+      const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
+      if (status.state === "created") return { ...about, scope: "run", state: status.state, results: null };
+      const results = await readOwnResults(id, me, run.kind, status.state);
+      return { ...about, scope: "run", state: status.state, results };
     } catch (error) { return fail(reply, error); }
   });
 
