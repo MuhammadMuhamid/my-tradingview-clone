@@ -102,11 +102,11 @@ export async function searchActivity(run: SearchForActivity, nowMs = Date.now())
       sampledAt: new Date(nowMs).toISOString() }
     : null;
 
-  const events = [ms(run.created_at), ms(run.finished_at),
-    ...kids.flatMap((c) => [ms(c.started_at), ms(c.heartbeat_at), ms(c.finished_at)])];
-  const updatedMs = Math.max(...events);
-  const firstStart = Math.min(...kids.map((c) => ms(c.started_at) || Infinity));
-  const lastFinish = Math.max(0, ...ended.map((c) => ms(c.finished_at)));
+  // Reduced, not spread: a large search has many settings.
+  const updatedMs = kids.reduce((m, c) => Math.max(m, ms(c.started_at), ms(c.heartbeat_at), ms(c.finished_at)),
+    Math.max(ms(run.created_at), ms(run.finished_at)));
+  const firstStart = kids.reduce((m, c) => (c.started_at ? Math.min(m, ms(c.started_at)) : m), Infinity);
+  const lastFinish = ended.reduce((m, c) => Math.max(m, ms(c.finished_at)), 0);
   const endMs = run.status === "running" ? nowMs : ms(run.finished_at) || lastFinish || nowMs;
   const elapsedMs = Math.max(0, endMs - ms(run.created_at));
 
@@ -153,7 +153,7 @@ export async function searchActivity(run: SearchForActivity, nowMs = Date.now())
       sentence = `Running ${plural(running.length, "setting")} on ${where || "a worker"}. ${tally}, ${waiting} waiting.`;
     }
     // Stale: the settings in progress have not beaten for longer than their bound.
-    const lastBeat = Math.max(...running.map((c) => ms(c.heartbeat_at) || ms(c.started_at)));
+    const lastBeat = running.reduce((m, c) => Math.max(m, ms(c.heartbeat_at) || ms(c.started_at)), 0);
     const quiet = nowMs - lastBeat;
     const heldOnly = running.every((c) => c.held);
     const bound = heldOnly ? 3 * HEARTBEAT_MS : 6 * HEARTBEAT_MS;

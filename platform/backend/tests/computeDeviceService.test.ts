@@ -18,11 +18,13 @@ import { startDeviceRunner } from "../src/compute/deviceRunner";
 
 const SCRIPT = resolve(__dirname, "../../scripts/compute-device-service.sh");
 const BACKEND = resolve(__dirname, "..");
+/** A key-shaped fixture (not a real key: no server knows it). */
+const FIXTURE_KEY = `tsk_${"F".repeat(43)}`;
 
 function home(): { dir: string; token: string } {
   const dir = mkdtempSync(join(tmpdir(), "ts-device-service-"));
   const token = join(dir, "device-token");
-  writeFileSync(token, "tsk_not_a_real_key");
+  writeFileSync(token, FIXTURE_KEY);
   chmodSync(token, 0o600);
   return { dir, token };
 }
@@ -43,7 +45,7 @@ test("macOS: the launch agent renders for this checkout — a user agent, the ke
   assert.ok(plist.includes("<string>src/compute/deviceMain.ts</string>"));
   assert.ok(plist.includes("<key>TRADING_SCENE_URL</key><string>https://trading.example.com</string>"));
   assert.ok(plist.includes(`<key>TRADING_SCENE_DEVICE_TOKEN_FILE</key><string>${h.token}</string>`));
-  assert.ok(!plist.includes("tsk_not_a_real_key"), "never the key itself");
+  assert.ok(!plist.includes(FIXTURE_KEY), "never the key itself");
   assert.ok(!/TRADING_SCENE_DEVICE_TOKEN<\/key>/.test(plist), "no key variable at all");
   assert.ok(plist.includes("<key>COMPUTE_DEVICE_LANES</key><string>3</string>"));
   assert.match(plist, /<key>KeepAlive<\/key><dict><key>Crashed<\/key><true\/><\/dict>/, "restarted after a crash only");
@@ -74,7 +76,7 @@ test("Linux/WSL: the systemd user unit renders the same way", () => {
   assert.match(unit, /^TimeoutStopSec=40$/m);
   assert.match(unit, /^Restart=on-abnormal$/m);
   assert.match(unit, /^WantedBy=default\.target$/m, "a user unit, started at login");
-  assert.ok(!unit.includes("tsk_not_a_real_key"));
+  assert.ok(!unit.includes(FIXTURE_KEY));
   assert.ok(!/__[A-Z_]+__/.test(unit));
 });
 
@@ -179,6 +181,56 @@ test("graceful stop: no new claim, and a run handed over while stopping is hande
     assert.equal(released[0]!.body.attemptId, "00000000-0000-4000-8000-000000000002");
     assert.ok(!calls.some((c) => c.path.endsWith("/result")), "nothing was computed after stop");
     assert.deepStrictEqual(events.filter((e) => e.startsWith("computer ")), ["computer started", "computer stopping", "computer stopped"]);
+  } finally {
+    server.close();
+  }
+});
+
+test("the real process: SIGTERM from its service stops it gracefully, hands back what it holds, exits 0", async () => {
+  const h = home();
+  const calls: string[] = [];
+  let answerClaim: (() => void) | null = null;
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      calls.push(req.url ?? "");
+      const send = (status: number, json: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(json)); };
+      if (req.url === "/api/compute/claim") {
+        answerClaim = () => send(200, { job: { id: "00000000-0000-4000-8000-0000000000a1", attemptId: "00000000-0000-4000-8000-0000000000a2",
+          kind: "native", symbol: "SIMUSDT", timeframe: "1h", input: "{}", inputSha256: "0".repeat(64) } });
+        return;
+      }
+      if (req.url?.endsWith("/release")) return send(200, { released: true });
+      send(404, {});
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as { port: number };
+  const { spawn } = await import("node:child_process");
+  try {
+    const child = spawn(process.execPath, ["--no-maglev", "--import", "tsx", "src/compute/deviceMain.ts"], {
+      cwd: BACKEND, stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH ?? "", TRADING_SCENE_URL: `http://127.0.0.1:${port}`,
+        TRADING_SCENE_DEVICE_TOKEN_FILE: h.token, COMPUTE_DEVICE_STOP_GRACE_MS: "200" },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { out += d; });
+    const exited = new Promise<number | null>((r) => child.on("exit", (code) => r(code)));
+    const deadline = Date.now() + 30_000;
+    let gone = false;
+    void exited.then(() => { gone = true; });
+    while (!answerClaim && !gone && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(answerClaim, `the runner never asked for work: ${out}`);
+    child.kill("SIGTERM");
+    await new Promise((r) => setTimeout(r, 100));
+    (answerClaim as () => void)();
+    assert.equal(await exited, 0, out);
+    assert.deepStrictEqual(calls.filter((c) => c === "/api/compute/claim").length, 1, "no claim after SIGTERM");
+    assert.ok(calls.some((c) => c.endsWith("/release")), "what it was given while stopping went back");
+    assert.match(out, /"event":"computer stopping"/);
+    assert.match(out, /"event":"computer stopped","why":"stopped"/);
+    assert.ok(!out.includes(FIXTURE_KEY), "the key is never printed");
   } finally {
     server.close();
   }
