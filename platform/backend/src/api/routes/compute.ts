@@ -158,6 +158,11 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(429).header("retry-after", "2").send({ code: "claims_busy",
         error: `This account already has ${CLAIMS_PER_ACCOUNT} runs being prepared for its computers; ask again shortly.` });
     }
+    // CMP-10 review F2: this server is reading as much history for computers as it holds at once.
+    if (job === "server_busy") {
+      return reply.code(429).header("retry-after", "5").send({ code: "server_busy",
+        error: "This site is already preparing as much price history for computers as it can hold at once; ask again shortly." });
+    }
     return { job };
   });
 

@@ -107,7 +107,7 @@ test("Pine search settings: computer == this server", async (t) => {
       const ability = { pine: true, capacity: null };
       for (let i = 0; i < 4; i += 1) {
         const job = await jobs.claimForDevice(mac, QUIET, ability, registry);
-        assert.ok(job && job !== "busy", "a Pine setting is handed to the computer");
+        assert.ok(job && typeof job === "object", "a Pine setting is handed to the computer");
         assert.equal(job.kind, "pine");
         const outcome = await computeJob(job, new AbortController().signal);
         assert.equal(outcome.kind, "ok", JSON.stringify(outcome));

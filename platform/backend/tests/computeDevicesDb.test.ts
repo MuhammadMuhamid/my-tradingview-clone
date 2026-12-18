@@ -510,8 +510,46 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal(got.filter((j) => j === "busy").length, 1, JSON.stringify(got.map((j) => typeof j === "string" ? j : j ? "job" : null)));
     assert.equal(got.filter((j) => j && j !== "busy").length, deviceJobs.CLAIMS_PER_ACCOUNT);
     const bobJob = await bobs;
-    assert.ok(bobJob && bobJob !== "busy" && bobJob.id === bobRun, "Bob's claim was not held by Ada's");
+    assert.ok(typeof bobJob === "object" && bobJob?.id === bobRun, "Bob's claim was not held by Ada's");
     assert.equal(deviceJobs.claimsPreparing(ada.id), 0, "every slot is given back");
+  });
+
+  await t.test("review F2: claims of every account together stay within what this server reads at once", async () => {
+    await clearQueue();
+    const deviceJobs = await import("../src/compute/deviceJobs");
+    const { CANDLES_PER_BACKTEST } = await import("../src/optimizer/searchLimits");
+    const { BACKTEST_MAX_CONCURRENT } = await import("../src/pine/runInWorker");
+    assert.equal(deviceJobs.PREPARING_CANDLES_CAP, CANDLES_PER_BACKTEST * BACKTEST_MAX_CONCURRENT);
+    // Two accounts x two maximal claims against a two-lane bound: two are prepared, two are handed back.
+    const cap = 2 * CANDLES_PER_BACKTEST;
+    const tries = [1, 2, 3, 4].map(() => deviceJobs.reservePreparation(CANDLES_PER_BACKTEST, cap));
+    assert.deepEqual(tries, [true, true, false, false]);
+    deviceJobs.releasePreparation(2 * CANDLES_PER_BACKTEST);
+    assert.equal(deviceJobs.candlesPreparing(), 0);
+    assert.equal(deviceJobs.reservePreparation(cap * 10, cap), true, "one claim alone is always allowed");
+    deviceJobs.releasePreparation(cap * 10);
+
+    // Through the route: Ada's maximal claims fill the bound; Bob's computer is told to ask again, his run waits unharmed.
+    const bobRun = await queue(bob);
+    for (let filled = 0; filled < deviceJobs.PREPARING_CANDLES_CAP;) {
+      assert.ok(deviceJobs.reservePreparation(CANDLES_PER_BACKTEST));
+      filled += CANDLES_PER_BACKTEST;
+    }
+    try {
+      const busy = await bearer(bobMac.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
+      assert.equal(busy.statusCode, 429, busy.body);
+      assert.equal((busy.json() as { code: string }).code, "server_busy");
+      const { rows: [row] } = await query<{ status: string; compute_attempts: number; compute_stage: string | null; compute_attempt_id: string | null }>(
+        "SELECT status, compute_attempts, compute_stage, compute_attempt_id FROM backtests WHERE id = $1", [bobRun]);
+      assert.deepEqual(row, { status: "queued", compute_attempts: 0, compute_stage: null, compute_attempt_id: null },
+        "handed back as a stopped computer's run is: not a lost attempt");
+    } finally {
+      deviceJobs.releasePreparation(deviceJobs.PREPARING_CANDLES_CAP);
+    }
+    assert.equal(deviceJobs.candlesPreparing(), 0, "a refused claim reserves nothing");
+    const job = await claim(bobMac);
+    assert.equal(job?.id, bobRun, "once room is free the run is taken");
+    assert.equal(deviceJobs.candlesPreparing(), 0, "a finished preparation gives its room back");
   });
 
   // OWNER17:ACCT-A superseded policy: "the owner stays uncapped". New regression: the owner account has the same 20.

@@ -93,9 +93,9 @@ export const RECIPES_OWNER_ONLY =
 
 /** OWNER17:CMP-06: why a hosted-control-only server does not start a recipe. */
 export const RECIPES_NOT_HOSTED =
-  "Recipes run on the Research service of the computer this server runs on, and this server is hosted control only "
-  + "(COMPUTE_EXECUTION=devices): it does not run research. Start recipes from Trading Scene on your own computer. "
-  + "Backtests, settings searches (built-in and Pine) and Stress analyses still run here on your connected computers.";
+  "Recipes run on the Research service of the computer this site runs on, and this site only controls research: "
+  + "it does not run any itself. Start recipes from Trading Scene on your own computer. "
+  + "Backtests, settings searches (built-in and Pine) and Stress analyses still run on your connected computers.";
 
 export const HELPERS_NOT_HERE =
   "Every run started here uses this computer only. Other computers can help only with the Binance-only "

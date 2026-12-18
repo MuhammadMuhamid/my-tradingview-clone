@@ -35,7 +35,7 @@ import {
   CANCELLED_RUNNING_MESSAGE, DEVICE_LEASE_MS, ENGINE_CHANGED_MESSAGE, HEARTBEAT_MS, MAX_DEVICE_ATTEMPTS, RELEASE_DEVICE_COLUMNS,
   refuseIfEngineChanged, sweepLostDeviceAttempts,
 } from "../engine/worker";
-import { envInt } from "../pine/runInWorker";
+import { BACKTEST_MAX_CONCURRENT, envInt } from "../pine/runInWorker";
 import { CANDLES_PER_BACKTEST, CANDLES_PER_BACKTEST_ENV, deviceCapacity, limitsFor, type DeviceCapacity } from "../optimizer/searchLimits";
 import { pineEngineFingerprint } from "../pine/pineIdentity";
 import { WARMUP_BARS } from "../pine/strategyRun";
@@ -132,6 +132,27 @@ export const CLAIM_LIMITS = limitsFor();
 const MAX_CLAIM_CANDLES = Math.max(CLAIM_LIMITS.candlesPerSetting, CANDLES_PER_BACKTEST);
 export const MAX_CLAIM_INPUT_BYTES = Math.ceil(MAX_CLAIM_CANDLES * 7 * 8 * 4 / 3) + 8 * 1024 * 1024;
 export const CLAIMS_PER_ACCOUNT = envInt("COMPUTE_CLAIMS_PER_ACCOUNT", 2, 1, 16);
+/*
+ * OWNER17:CMP-10 review F2: every account's claims together. This server
+ * reads each claim's history into its own heap (about 750 B a candle) before
+ * handing it over, and the heap also hosts LiveRunner. So the candles being
+ * prepared for all claims at once stay within what this server allows its
+ * own runs at once: the single-run bound times its queue lanes, the same
+ * arithmetic as a local install's lanes (`CANDLES_PER_BACKTEST`). A claim
+ * that would go over is handed back (not a lost attempt) and the computer
+ * is told to ask again (429). One claim alone is always allowed.
+ */
+export const PREPARING_CANDLES_CAP = CANDLES_PER_BACKTEST * BACKTEST_MAX_CONCURRENT;
+let preparing = 0;
+/** Reserve room for one claim's history; false when it would go over (and others are in flight). */
+export function reservePreparation(candles: number, cap = PREPARING_CANDLES_CAP): boolean {
+  if (preparing > 0 && preparing + candles > cap) return false;
+  preparing += candles;
+  return true;
+}
+export function releasePreparation(candles: number): void { preparing = Math.max(0, preparing - candles); }
+/** Candles being prepared for claims right now, all accounts (for tests and the log). */
+export const candlesPreparing = (): number => preparing;
 const claimsInFlight = new Map<string, number>();
 
 /** Claims being prepared for this account right now (for tests and the route). */
@@ -250,7 +271,7 @@ async function endClaimed(jobId: string, attemptId: string, message: string): Pr
  */
 export async function claimForDevice(
   device: Device, log: Log, ability: ClaimAbility = { pine: false, capacity: null }, registry?: ProviderRegistry,
-): Promise<ClaimedJob | null | "busy"> {
+): Promise<ClaimedJob | null | "busy" | "server_busy"> {
   const held = claimsPreparing(device.userId);
   if (held >= CLAIMS_PER_ACCOUNT) return "busy";
   claimsInFlight.set(device.userId, held + 1);
@@ -268,7 +289,7 @@ export async function claimForDevice(
 }
 
 async function claimOne(device: Device, log: Log, ability: ClaimAbility, registry?: ProviderRegistry):
-  Promise<ClaimedJob | null | "too_large"> {
+  Promise<ClaimedJob | null | "too_large" | "server_busy"> {
   // A computer that went quiet loses its run back to the queue before anyone claims.
   await sweepLostDeviceAttempts();
   const nativeCap = capFor(ability.capacity, false);
@@ -325,6 +346,29 @@ async function claimOne(device: Device, log: Log, ability: ClaimAbility, registr
     return "too_large";
   }
   if (sized.cost !== null) await query("UPDATE backtests SET compute_cost = $2 WHERE id = $1", [job.id, sized.cost]);
+
+  // Review F2: this server reads every claim's history into its own heap; all claims at once stay within a bound.
+  const weight = sized.cost ?? CANDLES_PER_BACKTEST;
+  if (!reservePreparation(weight)) {
+    await query(
+      `UPDATE backtests SET ${RELEASE_DEVICE_COLUMNS}, compute_attempts = GREATEST(compute_attempts - 1, 0), compute_stage = NULL
+        WHERE id = $1 AND compute_attempt_id = $2 AND status = 'running'`, [job.id, attemptId]);
+    log.info({ backtestId: job.id, deviceId: device.id, weight, preparing: candlesPreparing() },
+      "claim handed back: this server is preparing as much history as it holds at once");
+    return "server_busy";
+  }
+  try {
+    return await handOver(device, log, job, attemptId, pine, search, registry);
+  } finally {
+    releasePreparation(weight);
+  }
+}
+
+/** Read and pack a claimed run's data here, then hand it over (the claim's second half). */
+async function handOver(
+  device: Device, log: Log, job: BacktestRow, attemptId: string, pine: boolean,
+  search: { warmupFloorMs?: Record<string, number> }, registry?: ProviderRegistry,
+): Promise<ClaimedJob | null> {
 
   // While the data is read here, the row beats for the computer; a cancel aborts the reads.
   const reads = new AbortController();

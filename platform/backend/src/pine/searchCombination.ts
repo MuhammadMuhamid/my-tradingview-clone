@@ -148,7 +148,8 @@ export async function preparePineCombination(
   const market = await resolveSpotMarket(registry, row.symbol);
 
   // The declaration pass with THIS combination's inputs: `request.security` timeframes can depend on one.
-  const compiled = await whenPineWorkerFree(() => compilePineInWorker(source, params, signal), log, { signal });
+  // CMP-10 review F3: on the research lane (one compile slot), so the editor's checks are never starved.
+  const compiled = await whenPineWorkerFree(() => compilePineInWorker(source, params, signal, "research"), log, { signal });
   if (!compiled) throw new Error("cancelled");
   const first = compiled.errors[0];
   if (first) throw new Error(`The script stopped at line ${first.line}: ${first.message}`);

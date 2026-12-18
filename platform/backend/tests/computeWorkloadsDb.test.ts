@@ -99,8 +99,8 @@ test("hosted control only: Pine searches and Stress run on the account's compute
 
   const annMac = await fx.deviceFor(sql, ANN, "Ann's Mac");
   const benMac = await fx.deviceFor(sql, BEN, "Ben's Mac");
-  const FULL = { pine: true, capacity: null };
-  type Claimed = NonNullable<Exclude<Awaited<ReturnType<typeof jobs.claimForDevice>>, "busy">>;
+  const FULL: import("../src/compute/deviceJobs").ClaimAbility = { pine: true, capacity: null };
+  type Claimed = NonNullable<Exclude<Awaited<ReturnType<typeof jobs.claimForDevice>>, "busy" | "server_busy">>;
   /** What the computer computes (the pure engines its worker threads run). */
   const compute = (job: Claimed): string => {
     if (job.kind === "pine") {
@@ -114,7 +114,7 @@ test("hosted control only: Pine searches and Stress run on the account's compute
     { kind: "ok", result: compute(job), engine: runnerEngine() }, QUIET);
   const claimed = async (device: typeof annMac, ability = FULL): Promise<Claimed> => {
     const job = await jobs.claimForDevice(device, QUIET, ability, registry);
-    assert.ok(job && job !== "busy", "a job is handed over");
+    assert.ok(job && typeof job === "object", "a job is handed over");
     return job;
   };
   const poolsUsed = () => ({ queue: pools.backtestPoolState().acquired, interactive: pools.poolState().acquired });
@@ -155,7 +155,7 @@ test("hosted control only: Pine searches and Stress run on the account's compute
   await t.test("Pine search: the computer's results are stored and ranked; nothing ran on this server", async () => {
     for (let i = 0; i < 4; i += 1) {
       const job = await jobs.claimForDevice(annMac, QUIET, FULL, registry);
-      if (!job || job === "busy") break;
+      if (!job || typeof job !== "object") break;
       assert.deepEqual(await finish(annMac, job), { outcome: "accepted" });
     }
     const { rows } = await query<{ status: string; params: { fastLen: number; slowLen: number };

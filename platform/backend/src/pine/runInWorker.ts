@@ -207,6 +207,17 @@ const runPool = new WorkerPool(MAX_CONCURRENT, MAX_QUEUED,
 const compilePool = new WorkerPool(MAX_CONCURRENT_COMPILES, MAX_QUEUED_COMPILES,
   "too many script checks are waiting; try again in a moment");
 /**
+ * OWNER17:CMP-10 review F3: script checks that research makes (a Pine search
+ * setting's declaration pass, prepared here for this server's queue or for a
+ * computer's claim) take at most ONE of the compile pool's slots at a time,
+ * so the editor's diagnostics and a Save always have the others. A research
+ * check waits here (its caller retries while it is busy) before it queues
+ * for the compile pool.
+ */
+const researchCompileGate = new WorkerPool(1, MAX_QUEUED_COMPILES,
+  "too many research script checks are waiting; try again in a moment");
+
+/**
  * OWNER17:CMP-02: the backtest queue's own workers, apart from the run pool,
  * as the compile pool is: a chart's or the editor's Pine run never waits
  * behind a search's combinations, which now run several at once. The queue
@@ -372,9 +383,17 @@ export async function compilePineInWorker(
   source: string,
   params?: Record<string, number | string | boolean>,
   signal?: AbortSignal,
+  /** CMP-10 review F3: "research" — a search setting's check; at most one compile slot at a time. */
+  lane: "editor" | "research" = "editor",
 ): Promise<PineCompileResult | null> {
   const payload: PineCompileWorkerRequest = { mode: "compile", source, ...(params ? { params } : {}) };
-  const outcome = await inWorker(payload, COMPILE_BUDGET_MS, signal, compilePool);
+  if (lane === "research" && !(await researchCompileGate.acquire(signal))) return null;
+  let outcome: WorkerOutcome;
+  try {
+    outcome = await inWorker(payload, COMPILE_BUDGET_MS, signal, compilePool);
+  } finally {
+    if (lane === "research") researchCompileGate.release();
+  }
   if (outcome.kind === "compiled") return { meta: outcome.meta, errors: outcome.errors };
   if (outcome.kind === "aborted") return null;
   const message = outcome.kind === "timeout"
@@ -524,6 +543,11 @@ export function backtestPoolState(): { running: number; queued: number; max: num
 /** Test seam: current run-pool occupancy. */
 export function poolState(): { running: number; queued: number; max: number; acquired: number } {
   return runPool.state();
+}
+
+/** Test seam: research script checks holding (or waiting for) their one compile slot (CMP-10 review F3). */
+export function researchCompileState(): { running: number; queued: number; max: number; acquired: number } {
+  return researchCompileGate.state();
 }
 
 /** Test seam: current compile-pool occupancy. */
