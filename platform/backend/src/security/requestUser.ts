@@ -174,15 +174,17 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   // OWNER17:ACCT-A: Research and Stress are every account's, each scoped to
   // the account server-side (routes/stress.ts, researchGateway.ts,
   // strategies.ts; two-account tests stressOwnershipDb, tenUserIsolationDb).
-  // The recipe trees/leaderboards/best, the recipe catalog and starting a
-  // recipe are the installation owner account's (routes/optimizer.ts and
-  // researchGateway.ts refuse every other account in the route, in words).
+  // The recipe trees/leaderboards/best are the installation owner account's
+  // (routes/optimizer.ts refuses every other account in the route, in words).
+  // OWNER17:RES-02: every account lists and starts recipes; another account's
+  // run writes only its own results (researchGateway.ts, `outputScope`), read
+  // back by its own `/results`.
   ["GET", /^\/api\/stress\/runs(\/[^/]+(\/benchmark)?)?$/],
   ["POST", /^\/api\/stress\/(windows|runs)$/],
   ["POST", /^\/api\/stress\/runs\/[^/]+\/cancel$/],
   ["GET", /^\/api\/research\/optimize\/(recipes|runs)$/],
   ["POST", /^\/api\/research\/optimize\/runs$/],
-  ["GET", /^\/api\/research\/optimize\/runs\/[^/]+$/],
+  ["GET", /^\/api\/research\/optimize\/runs\/[^/]+(\/results)?$/],
   ["POST", /^\/api\/research\/optimize\/runs\/[^/]+\/stop$/],
   ["GET", /^\/api\/strategies$/],
   ["*", /^\/api\/strategies\/[^/]+\/configs$/],

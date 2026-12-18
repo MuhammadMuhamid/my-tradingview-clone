@@ -21,6 +21,8 @@ export interface StrategyConfigRow {
   isDefault: boolean;
   createdAt: string;
   updatedAt: string;
+  /** OWNER17:SHARE-02: present only on a config adopted from a shared research file (its source label). */
+  importedFrom?: string;
 }
 
 /** Multi-timeframe candle feeds keyed by interval, each oldest → newest. */

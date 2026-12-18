@@ -405,7 +405,7 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
       return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · built-in, read-only (open it in the editor to save your own copy)`
         + (count > 0 ? `\nOn this chart · ${count} instance${count === 1 ? "" : "s"}` : "");
     }
-    return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · saved `
+    return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · ${s.importedFrom ? `imported from ${s.importedFrom}, ` : ""}saved `
       + `${s.updatedAt ? new Date(s.updatedAt).toLocaleDateString() : "locally"}`
       + (count > 0 ? `\nOn this chart · ${count} instance${count === 1 ? "" : "s"}` : "");
   }, [appliedCount]);
@@ -432,6 +432,7 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
       onAdd={() => void addScript(s)}
       disabled={busy || !indicators}
       strategy={s.kind === "strategy"}
+      importedFrom={s.importedFrom}
       trailing={
         <>
           <RowGlyph
@@ -938,7 +939,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
  */
 function BrowserRow({
   name, query, info, starred, onToggleStar, onAdd, disabled = false, trailing,
-  strategy = false,
+  strategy = false, importedFrom,
 }: {
   name: string;
   query: string;
@@ -950,6 +951,8 @@ function BrowserRow({
   trailing?: React.ReactNode;
   /** R3b-07: this row is a strategy, and says so after its name. */
   strategy?: boolean;
+  /** OWNER17:SHARE-02: adopted from a shared research file — its source label. */
+  importedFrom?: string;
 }) {
   return (
     /*
@@ -991,6 +994,10 @@ function BrowserRow({
               <path d="M13 3L5.5 13.5H11l-1 7.5 7.5-10.5H12l1-7.5z" />
             </svg>
           </span>
+        )}
+        {importedFrom && (
+          <span data-imported-badge className="ml-1.5 shrink-0 rounded border border-border px-1 text-[11px] text-ink-faint"
+            title={`Imported from ${importedFrom}`}>Imported</span>
         )}
       </button>
       {onToggleStar && (

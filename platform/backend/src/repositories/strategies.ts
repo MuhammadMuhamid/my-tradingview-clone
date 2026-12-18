@@ -24,6 +24,7 @@ interface DbConfig {
   is_default: boolean;
   created_at: Date;
   updated_at: Date;
+  import_source?: { sourceLabel?: unknown } | null;
 }
 
 function toStrategy(r: DbStrategy): StrategyRow {
@@ -47,6 +48,8 @@ function toConfig(r: DbConfig): StrategyConfigRow {
     isDefault: r.is_default,
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
+    // OWNER17:SHARE-02: the "Imported" badge (present only on an adopted copy).
+    ...(r.import_source ? { importedFrom: String(r.import_source.sourceLabel ?? "another account").slice(0, 60) } : {}),
   };
 }
 

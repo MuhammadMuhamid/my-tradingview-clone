@@ -89,14 +89,14 @@ export function reopenHref(r: RunHistoryItem): string {
   if (r.kind === "backtest") return `/research/${encodeURIComponent(r.id)}`;
   if (r.kind === "stress") return `/stress?run=${encodeURIComponent(r.id)}`;
   if (r.kind === "search") return `/research?tab=optimize&run=${encodeURIComponent(r.id)}`;
-  return "/research?tab=optimize";
+  return `/research?tab=optimize&recipeRun=${encodeURIComponent(r.id)}`;
 }
 
 export function RunHistory({ onOpenSearch, onOpenRecipe }: {
   /** Open a search in this page's Optimize tab (a link to the same page would not remount it). */
   onOpenSearch?: (id: string) => void;
-  /** Recipe runs are followed in Optimize's recipe section. */
-  onOpenRecipe?: () => void;
+  /** Recipe runs are followed in Optimize's recipe section, opened on this run (RES-02 / CMP-08 L6). */
+  onOpenRecipe?: (id: string) => void;
 }) {
   const [runs, setRuns] = useState<RunHistoryItem[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -221,7 +221,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                         <button type="button" className={linkCls} aria-label={`Reopen ${label}`} onClick={() => onOpenSearch(r.id)}>Reopen</button>
                       ) : r.kind === "recipe" && onOpenRecipe ? (
                         /* accent-is-meaning: a link-styled control that opens Optimize's recipe runs */
-                        <button type="button" className={linkCls} aria-label={`Reopen ${label}`} onClick={onOpenRecipe}>Reopen</button>
+                        <button type="button" className={linkCls} aria-label={`Reopen ${label}`} onClick={() => onOpenRecipe(r.id)}>Reopen</button>
                       ) : (
                         /* accent-is-meaning: a link to this run's own page */
                         <Link className={linkCls} aria-label={`Reopen ${label}`} href={reopenHref(r)}>Reopen</Link>

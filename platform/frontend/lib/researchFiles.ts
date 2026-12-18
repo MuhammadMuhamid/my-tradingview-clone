@@ -4,11 +4,11 @@
  * a file another account shared; this account's imported results.
  */
 
-export type ResearchItemKind = "pine_script" | "strategy_config" | "backtest_result" | "search_result";
+export type ResearchItemKind = "pine_script" | "strategy_config" | "backtest_result" | "search_result" | "stress_result" | "recipe_result";
 export type ResearchCategory = "new" | "identical" | "conflict" | "incompatible" | "invalid";
 
 export interface ExportableEntry { id: string; title: string; detail: string | null; at: string | null }
-export type ExportableGroup = "pineScripts" | "configs" | "backtests" | "searches" | "imported";
+export type ExportableGroup = "pineScripts" | "configs" | "backtests" | "searches" | "stress" | "recipes" | "imported";
 export type Exportable = Record<ExportableGroup, ExportableEntry[]>;
 
 export interface FirstSource { label: string; exportId: string | null; exportedAt: string | null }
@@ -42,12 +42,16 @@ export interface ResearchAdoptResult {
 }
 export interface ImportedResult {
   id: string;
-  kind: "backtest" | "search";
+  kind: "backtest" | "search" | "stress" | "recipe";
   title: string;
   summary: Record<string, unknown>;
   source: { label: string; exportedBy: string | null; exportedAt: string | null; originalSource: FirstSource | null };
   importedAt: string;
   reproducedHere: false;
+  /** SHARE-02: this account's own backtest started from these settings — independently reproduced here. */
+  reproduction?: { backtestId: string; status: string; metrics: Record<string, unknown> | null } | null;
+  /** SHARE-02, backtest results: the ordinary own run "Reproduce here" prefills, or why it cannot. */
+  reproduce?: { request: Record<string, unknown> | null; reason: string | null } | null;
 }
 
 /** The server's limit for one file (`MAX_FILE_BYTES`), measured as compact JSON — what is sent. */
@@ -87,6 +91,8 @@ export const RESEARCH_KIND_LABEL: Record<ResearchItemKind, string> = {
   strategy_config: "Saved config",
   backtest_result: "Backtest result",
   search_result: "Search result",
+  stress_result: "Stress result",
+  recipe_result: "Recipe result",
 };
 
 export const EXPORTABLE_GROUP_LABEL: Record<ExportableGroup, string> = {
@@ -94,6 +100,8 @@ export const EXPORTABLE_GROUP_LABEL: Record<ExportableGroup, string> = {
   configs: "Saved configs",
   backtests: "Finished backtests",
   searches: "Finished searches",
+  stress: "Finished Stress analyses",
+  recipes: "Finished recipe runs (your own results)",
   imported: "Imported results",
 };
 
@@ -140,6 +148,9 @@ export const researchFilesApi = {
   adopt: (document: unknown, select: "all" | readonly string[], copy: readonly string[]) =>
     req<ResearchAdoptResult>("/api/research-files/adopt", { method: "POST", body: JSON.stringify({ document, select, copy }) }),
   imported: () => req<{ results: ImportedResult[] }>("/api/research-files/imported"),
+  /** SHARE-02: link this account's own backtest it started from an imported result. */
+  linkReproduction: (id: string, backtestId: string) =>
+    req<{ linked: true }>(`/api/research-files/imported/${encodeURIComponent(id)}/reproduction`, { method: "POST", body: JSON.stringify({ backtestId }) }),
   deleteImported: (id: string) => req<void>(`/api/research-files/imported/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 

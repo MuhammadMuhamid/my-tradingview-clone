@@ -103,7 +103,8 @@ test("exports everything or a selection, naming a source and never an email", as
   await settle();
   fireEvent.click(button("Export selected (1)")!);
   await settle(6);
-  assert.deepEqual(exports[1], { select: { pineScripts: [], configs: ["c1"], backtests: [], searches: [], imported: [] },
+  // SHARE-02: Stress analyses and recipe runs are chosen the same way (none chosen here).
+  assert.deepEqual(exports[1], { select: { pineScripts: [], configs: ["c1"], backtests: [], searches: [], stress: [], recipes: [], imported: [] },
     includeOutput: true, label: "Bob" });
 });
 
@@ -178,4 +179,57 @@ test("a file that is not JSON is refused before anything is sent", async () => {
   await settle(6);
   assert.ok(screen.getByText("This is not a research file (it is not JSON)."));
   assert.deepEqual(previews, []);
+});
+
+test("SHARE-02: Reproduce here shows the settings first and starts an ordinary own backtest only on the click, linked beside the import", async () => {
+  const REQUEST = { strategyKey: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "1h", startTime: "2026-01-01T00:00:00.000Z",
+    endTime: "2026-06-01T00:00:00.000Z", params: { atrLen: 14 }, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2 };
+  const ID = "11111111-2222-4333-8444-555555555555";
+  (imported[0] as Record<string, unknown>).reproduce = { request: REQUEST, reason: null };
+  (imported[0] as Record<string, unknown>).reproduction = null;
+  const started: unknown[] = [];
+  const linked: unknown[] = [];
+  server.routes.set("POST /api/backtests", (body) => { started.push(body); return { id: "22222222-3333-4444-8555-666666666666", status: "queued" }; });
+  server.routes.set(`POST /api/research-files/imported/${ID}/reproduction`, (body) => {
+    linked.push(body);
+    (imported[0] as Record<string, unknown>).reproduction = { backtestId: "22222222-3333-4444-8555-666666666666", status: "queued", metrics: null };
+    return { linked: true };
+  });
+  await mount();
+  fireEvent.click(button("Reproduce Backtest · MA + R:R · ETHUSDT 4h here")!);
+  await settle(3);
+  assert.equal(started.length, 0, "opening the settings starts nothing");
+  assert.match(document.querySelector("[data-reproduce-confirm]")?.textContent ?? "", /Run this yourself, here, with the same settings: ma_rr_v9 on BTCUSDT, 1h/);
+  fireEvent.click(button("Run it here")!);
+  await settle(8);
+  assert.deepEqual(started, [REQUEST], "an ordinary backtest of the account's own, with exactly the imported settings");
+  assert.deepEqual(linked, [{ backtestId: "22222222-3333-4444-8555-666666666666" }]);
+  const item = document.querySelector("[data-imported-result]")!;
+  assert.match(item.textContent ?? "", /Source-generated, not reproduced here: computed by “Carol desk”/, "the import stays the source's");
+  assert.match(item.querySelector("[data-reproduced-here]")?.textContent ?? "", /Independently reproduced here: your own backtest \(queued\)/);
+});
+
+test("SHARE-02: Stress analyses and recipe runs can be chosen for export", async () => {
+  server.routes.set("GET /api/research-files/items", () => ({
+    pineScripts: [], configs: [], backtests: [], searches: [], imported: [],
+    stress: [{ id: "33333333-2222-4333-8444-555555555555", title: "Stress · MA · BTCUSDT 1h", detail: null, at: null }],
+    recipes: [{ id: "bt-20261218T090000Z-0123456789ab", title: "Recipe · Optimize ma_rr_v9 15m · quick", detail: "search", at: null }],
+  }));
+  await mount();
+  fireEvent.click(button("Choose items…")!);
+  await settle();
+  assert.match(document.body.textContent ?? "", /Finished Stress analyses/);
+  assert.ok(screen.getByRole("checkbox", { name: "Export Recipe · Optimize ma_rr_v9 15m · quick" }));
+  assert.match(document.body.textContent ?? "", /Finished recipe runs \(your own results\)/);
+});
+
+test("review L4: an imported search, Stress or recipe result says how to reproduce it, and offers no prefilled run", async () => {
+  imported = [{ id: "44444444-2222-4333-8444-555555555555", kind: "stress", title: "Stress · MA · BTCUSDT 1h", summary: { windows: [], benchmark: { symbol: "BTCUSDT" } },
+    source: { label: "Carol desk", exportedBy: "Carol desk", exportedAt: "2026-12-10T00:00:00.000Z", originalSource: null },
+    importedAt: "2026-12-11T00:00:00.000Z", reproducedHere: false, reproduction: null,
+    reproduce: { request: null, reason: "To reproduce this Stress analysis, run Stress on the same strategy, market and settings with the same benchmark." } }];
+  await mount();
+  const item = document.querySelector("[data-imported-result]")!;
+  assert.match(item.textContent ?? "", /To reproduce this Stress analysis, run Stress/);
+  assert.equal(button(/^Reproduce .* here$/), null);
 });

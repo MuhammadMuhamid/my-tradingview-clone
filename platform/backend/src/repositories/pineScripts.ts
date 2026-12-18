@@ -33,6 +33,11 @@ export interface PineScriptRow {
    * which a timestamp cannot: a re-seed would look exactly like an edit.
    */
   builtinHash: string | null;
+  /**
+   * OWNER17:SHARE-02: present only on a copy adopted from a shared research
+   * file — the file's source label, for the "Imported" badge.
+   */
+  importedFrom?: string;
 }
 
 interface DbPineScript {
@@ -47,6 +52,7 @@ interface DbPineScript {
   origin?: "user" | "builtin";
   builtin_version?: string | null;
   builtin_hash?: string | null;
+  import_source?: { sourceLabel?: unknown } | null;
 }
 
 function toRow(r: DbPineScript): PineScriptRow {
@@ -64,6 +70,7 @@ function toRow(r: DbPineScript): PineScriptRow {
     origin: r.origin ?? "user",
     builtinVersion: r.builtin_version ?? null,
     builtinHash: r.builtin_hash ?? null,
+    ...(r.import_source ? { importedFrom: String(r.import_source.sourceLabel ?? "another account").slice(0, 60) } : {}),
   };
 }
 
