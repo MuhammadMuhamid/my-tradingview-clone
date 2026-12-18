@@ -307,7 +307,8 @@ test("manual exact-evidence not-found or timeout falls back to the existing boun
   let evidenceMode: "not-found" | "timeout" = "not-found";
   globalThis.fetch = async (input) => {
     const url = String(input);
-    if (url.endsWith("/api/manual-trading/state")) return new Response(JSON.stringify({
+    // OWNER17 ACCT-C: the state read is signed for the session's account (`?platformUserId=`).
+    if (/\/api\/manual-trading\/state\?platformUserId=/.test(url)) return new Response(JSON.stringify({
       dryRun: false, accounts: [], orders: [{ id: orderId, requestId: "request-1",
         clientOrderId: "client-1", symbol: "ETHUSDT", side: "BUY", orderType: "MARKET",
         status: "submitted", createdAt: at(0), submittedAt: at(1000), updatedAt: at(2000) }],

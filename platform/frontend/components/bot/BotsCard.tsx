@@ -31,9 +31,8 @@ export function botSettings(bot: BotViewBot): string {
 const accountOf = (bot: BotViewBot) =>
   bot.account ? `${bot.account.name}${bot.account.testnet ? " (testnet)" : " (mainnet)"}` : "No account";
 
-export function BotsCard({ bots, isAdmin, canCommand, commandsBlocked, canManage, manageNote, onToggle }: {
+export function BotsCard({ bots, canCommand, commandsBlocked, canManage, manageNote, onToggle }: {
   bots: BotViewBot[];
-  isAdmin: boolean;
   canCommand: boolean;
   commandsBlocked: string | null;
   /** The Bot supports create/edit (`bots.v1`). */
@@ -45,7 +44,8 @@ export function BotsCard({ bots, isAdmin, canCommand, commandsBlocked, canManage
   const counts = { all: bots.length, active: bots.filter((b) => b.status === "active").length,
     stopped: bots.filter((b) => b.status !== "active").length };
   const shown = bots.filter((b) => filter === "all" || (filter === "active" ? b.status === "active" : b.status !== "active"));
-  const toggle = (bot: BotViewBot) => isAdmin && <Button disabled={!canCommand} title={commandsBlocked ?? undefined}
+  // OWNER17 ACCT-C: every account starts and stops its own bots.
+  const toggle = (bot: BotViewBot) => <Button disabled={!canCommand} title={commandsBlocked ?? undefined}
     label={`${bot.status === "active" ? "Stop" : "Start"} ${bot.name}`} onClick={() => onToggle(bot)}>
     {bot.status === "active" ? "Stop…" : "Start…"}</Button>;
   const edit = (bot: BotViewBot) => canManage

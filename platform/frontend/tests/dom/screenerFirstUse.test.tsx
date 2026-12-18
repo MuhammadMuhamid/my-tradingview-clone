@@ -124,7 +124,8 @@ test("an expanded row offers Trade only to the account the chart opens a ticket 
     const view = render(<table><tbody><RowDetail row={resolved} span={3} /></tbody></table>);
     await settle(8);
     assert.ok(screen.getByRole("link", { name: "Create Alert" }));
-    assert.equal(screen.queryAllByRole("link", { name: "Trade" }).length, role === "admin" ? 1 : 0, role);
+    // OWNER17 ACCT-C: the chart opens the ticket for every signed-in account (its own exchange accounts).
+    assert.equal(screen.queryAllByRole("link", { name: "Trade" }).length, 1, role);
     view.unmount();
   }
 });

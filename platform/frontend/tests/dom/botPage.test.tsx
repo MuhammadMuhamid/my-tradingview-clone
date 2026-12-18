@@ -25,15 +25,23 @@ const body = () => document.body.textContent ?? "";
 const botCalls = () => server.calls.filter((c) => c.path.startsWith("/api/bot"));
 const DOWN = panel({ signed: { state: "UNREACHABLE", cause: null }, facts: null });
 
-test("an ordinary account gets the notice, and nothing is fetched", async () => {
+// OWNER17 ACCT-C supersedes "an ordinary account gets the notice": every account opens its OWN
+// Bot page (the backend signs each read for it; the Bot answers only for its rows). It commands its
+// own bots, trades and its own halt / pause; the global Halt, Resume and risk limits stay the operator's.
+test("ACCT-C: an ordinary account opens its own Bot page with its own controls, not the global ones", async () => {
   account("user");
   botFixtures();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  assert.equal(screen.getByRole("status").textContent, ADMIN_ONLY_PAGE_NOTICE);
-  assert.deepEqual(botCalls(), []);
-  assert.equal(body().includes("Trend bot"), false);
+  assert.equal(body().includes(ADMIN_ONLY_PAGE_NOTICE), false);
+  assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
+  assert.ok(screen.getAllByText("Trend bot", { selector: "span" }).length >= 1);
+  assert.ok(screen.getAllByRole("button").some((b) => b.textContent === "Stop…"), "the account's own bot can be stopped");
+  assert.ok(screen.getByRole("button", { name: "Halt my trading…" }));
   assert.ok(screen.queryByRole("button", { name: /Halt Bot/ }) === null);
+  assert.ok(screen.queryByRole("button", { name: /Pause new entries/ }) === null);
+  assert.equal((screen.getByRole("button", { name: "Edit limits…" }) as HTMLButtonElement).disabled, true);
+  assert.ok(botCalls().length > 0 && botCalls().every((c) => c.method === "GET"));
 });
 
 test("the administrator sees the mode, the bots, open trades and an order id", async () => {
@@ -60,6 +68,8 @@ test("the page offers exactly these controls, and opening it sends only reads", 
   // P-32 filter chips and OD-3 pause/resume joined the list (2026-11-09 parity); still no command on open.
   const allowed = ["Refresh", "Open trades", "Trade history", "Halt Bot…", "Resume Bot…", "Edit limits…",
     "Stop…", "Start…", "Partial…", "Close…", "Pause new entries…", "Resume new entries…",
+    // OWNER17 ACCT-C: the account's own halt / pause card.
+    "Halt my trading…", "Resume my trading…", "Pause my entries…", "Resume my entries…",
     "All (1)", "Active (1)", "Stopped (0)"];
   const names = screen.getAllByRole("button").map((b) => b.textContent ?? "");
   for (const name of names) assert.ok(allowed.includes(name), `unexpected control: ${name}`);

@@ -6,13 +6,14 @@
  * on its signed control plane (`executions.v1`). This module:
  *
  *   1. polls that feed with the Platform's existing signed channel, only while
- *      at least one admin has opted in, and only when the Bot advertises the
+ *      at least one account has opted in, and only when the Bot advertises the
  *      capability (an older Bot is left alone);
  *   2. stores each event once by its Bot event id (`bot_execution_events`)
  *      and advances the cursor in the SAME transaction, so a re-read page, a
  *      restart or a second Platform instance never stores an event twice;
- *   3. pushes each new event to every opted-in ADMIN through the existing web
- *      push (`sendPush`), recording each successful recipient
+ *   3. pushes each new event to the account that OWNS it (the event's
+ *      `platformUserId`, OWNER17 ACCT-C), when that account opted in, through
+ *      the existing web push (`sendPush`), recording each successful recipient
  *      (`bot_execution_deliveries`) so a retry never re-sends to them.
  *
  * It is an observer. It never calls a trading route, and nothing in trading
@@ -58,9 +59,13 @@ export interface BotExecutionEvent {
   smartTradeId: string | null;
   exchangeOrderId: string | null;
   executedAt: string;
+  /** OWNER17 ACCT-C: the account that owns the trade; null = nobody is notified. */
+  platformUserId: string | null;
 }
 
 export class ExecutionFeedError extends Error {}
+
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const EVENT_ID = /^(strategy|exit|manual):[A-Za-z0-9:._-]{1,200}$/;
 const SYMBOL = /^[A-Z0-9]{2,30}$/;
@@ -122,6 +127,9 @@ export function normalizeExecutionEvent(raw: unknown): BotExecutionEvent {
     smartTradeId: optionalId(e.smartTradeId, "smartTradeId"),
     exchangeOrderId: optionalId(e.exchangeOrderId, "exchangeOrderId"),
     executedAt: new Date(e.executedAt).toISOString(),
+    // An older Bot sends none: the event is stored, and nobody is notified of it.
+    platformUserId: typeof e.platformUserId === "string" && ACCOUNT_ID.test(e.platformUserId)
+      ? e.platformUserId : null,
   };
 }
 
@@ -173,10 +181,10 @@ export function executionMessage(event: BotExecutionEvent): PushMessage {
 
 // ── persistence ─────────────────────────────────────────────────────────────
 
-export async function anyAdminOptedIn(): Promise<boolean> {
+export async function anyAccountOptedIn(): Promise<boolean> {
   const { rows } = await query<{ n: number }>(
     `SELECT count(*)::int AS n FROM bot_execution_notification_prefs p JOIN users u ON u.id = p.user_id
-      WHERE p.enabled AND u.role = 'admin'`);
+      WHERE p.enabled`);
   return (rows[0]?.n ?? 0) > 0;
 }
 
@@ -271,7 +279,7 @@ export async function botSupportsFeed(deps: Pick<NotifierDeps, "readStatus" | "n
 
 /** One poll: store whatever is new. Never throws for a Bot fault. */
 export async function pollExecutionFeed(deps: NotifierDeps): Promise<{ state: PollState; stored: number }> {
-  if (!(await anyAdminOptedIn())) {
+  if (!(await anyAccountOptedIn())) {
     // Nobody to notify: forget the cursor, so the next opt-in starts from
     // "now" instead of announcing a backlog.
     await query("DELETE FROM bot_execution_feed WHERE id = 1");
@@ -385,13 +393,14 @@ async function deliverOne(
         [row.event_id, deliveredBefore > 0 ? "sent" : "expired"]);
       return 0;
     }
-    // Recipients are re-read at send time: a demoted or deleted admin, or one
-    // who opted out, is not notified, and a delivered one is never re-sent.
+    // Recipients are re-read at send time: only the account that owns the
+    // event (OWNER17 ACCT-C), while it still exists and is opted in, and never
+    // twice. An event with no owner reaches nobody.
     const { rows: recipients } = await query<{ user_id: string }>(
       `SELECT p.user_id FROM bot_execution_notification_prefs p JOIN users u ON u.id = p.user_id
-        WHERE p.enabled AND u.role = 'admin'
+        WHERE p.enabled AND p.user_id = $2::uuid
           AND NOT EXISTS (SELECT 1 FROM bot_execution_deliveries d WHERE d.event_id = $1 AND d.user_id = p.user_id)`,
-      [row.event_id]);
+      [row.event_id, row.payload.platformUserId ?? null]);
     const message = executionMessage(row.payload);
     let failed = 0;
     let devices = 0;
@@ -437,9 +446,11 @@ export interface RecentExecution {
   notified: string | null;
 }
 
-export async function recentExecutions(limit = 10): Promise<RecentExecution[]> {
+/** OWNER17 ACCT-C: this account's own executions only. */
+export async function recentExecutions(userId: string, limit = 10): Promise<RecentExecution[]> {
   const { rows } = await query<{ payload: BotExecutionEvent; notify_outcome: string | null }>(
-    "SELECT payload, notify_outcome FROM bot_execution_events ORDER BY executed_at DESC, seq DESC LIMIT $1", [limit]);
+    `SELECT payload, notify_outcome FROM bot_execution_events WHERE payload->>'platformUserId' = $2
+      ORDER BY executed_at DESC, seq DESC LIMIT $1`, [limit, userId]);
   return rows.map(({ payload: p, notify_outcome }) => ({
     eventId: p.eventId, side: p.side, symbol: p.symbol, environment: p.environment,
     executedBaseQty: p.executedBaseQty, averagePrice: p.averagePrice, source: p.source,

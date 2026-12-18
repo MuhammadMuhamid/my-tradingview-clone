@@ -71,7 +71,13 @@ export interface StepUpOptions {
    * `{ code }` or `{ password }`.
    */
   credential?: unknown;
-  /** A grant may stand in only while the account is still an administrator. Default true. */
+  /**
+   * A grant may stand in only while the account is still an administrator.
+   * OWNER17 ACCT-C: default FALSE — per-account commands (one equal personal
+   * account type) take any account's own grant; the installation-wide
+   * operator commands (global halt/resume/limits/entries, /api/ops/*) pass
+   * `true` explicitly. Step-up itself is unchanged.
+   */
   requireAdmin?: boolean;
 }
 
@@ -172,7 +178,7 @@ export async function resolveStepUp(req: FastifyRequest, reply: FastifyReply, ac
 
   if (tier === "grant" && handle) {
     const grant = await grants.findValidGrant(account.id, hashHandle(handle),
-      { requireAdmin: options.requireAdmin ?? true });
+      { requireAdmin: options.requireAdmin ?? false });
     if (grant) return { method: "grant", grantId: grant.id, at: grant.createdAt };
   }
 

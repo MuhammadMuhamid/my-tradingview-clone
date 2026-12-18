@@ -232,13 +232,14 @@ async function modeApp(over: {
     },
     botEnforcement: {
       controlChannelConfigured: over.channel ?? true,
-      request: (async (input: { method: string; body?: { mode?: string } }) => {
+      request: (async (input: { method: string; body?: { mode?: string }; account?: string }) => {
         if (input.method === "GET") {
           if (over.botReports === "unreachable") throw new Error("bot unreachable");
           return { mode: over.botReports ?? "off", policyVersion: null };
         }
         const asked = String(input.body?.mode);
-        if (over.push) await over.push(asked);
+        // OWNER17 ACCT-C: an account's own floor is pushed with `account`; the installation floor without.
+        if (over.push) await over.push(input.account ? `${asked}@account` : asked);
         /*
          * A truthful receiver echoes the floor it actually applied. The harness
          * defaults to truthful so the ORDERING tests below test ordering; a
@@ -264,7 +265,8 @@ test("turning enforcement ON arms the bot BEFORE the mode is stored", async (t) 
   const response = await app.inject({ method: "PUT", url: "/api/shariah/mode",
     payload: { mode: "enforce" } });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(order, ["bot:enforce", "store:enforce"],
+  // OWNER17 ACCT-C: the owner's change arms the installation floor and its own account floor, both first.
+  assert.deepEqual(order, ["bot:enforce", "bot:enforce@account", "store:enforce"],
     "the executing side must be armed before the operator is told they are protected");
 });
 
@@ -280,7 +282,7 @@ test("turning enforcement OFF stores first, so every intermediate state is the s
     const response = await app.inject({ method: "PUT", url: "/api/shariah/mode",
       payload: { mode: "off" } });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(order, ["store:off", "bot:off"]);
+    assert.deepEqual(order, ["store:off", "bot:off", "bot:off@account"]);
   });
 
 test("if the bot refuses the arming, the mode is NOT stored and the operator is told", async (t) => {
@@ -562,16 +564,18 @@ test("the mode route cannot store enforce without having pushed it", () => {
   const put = src.slice(src.indexOf('app.put("/api/shariah/mode"'));
   const whole = put.slice(0, put.indexOf("\n  });"));
   /*
-   * OWNER17:ACCT-B review H1: an account that does not own the installation
-   * floor stores its own Mode and never reaches the Bot (that branch has no
-   * push at all); the owner's floor path is the one that must arm first.
+   * OWNER17:ACCT-B review H1, kept: only the owner's change names the
+   * installation floor (`undefined` = no account). OWNER17 ACCT-C: every other
+   * account pushes ONLY its own account floor, through the same helper and the
+   * same serialized, arm-before-store path.
    */
+  assert.match(whole, /const floors: \(string \| undefined\)\[\] = ownsInstallationFloor\(userId\) \? \[undefined, userId\] : \[userId\];/,
+    "the installation floor is pushed for the owner's account only");
+  assert.equal(whole.match(/pushShariahModeToBot\(/g)?.length, 1, "one push call, inside pushFloors");
   const floorPath = whole.indexOf("serializeFloorChange(");
-  assert.ok(floorPath > -1, "the owner's Mode change runs in the serialized floor path");
-  assert.doesNotMatch(whole.slice(0, floorPath), /pushShariahModeToBot\(/,
-    "a Mode change outside the owner's floor path must never push to the Bot");
+  assert.ok(floorPath > -1, "every Mode change runs in the serialized floor path");
   const body = whole.slice(floorPath);
-  const push = body.indexOf('pushShariahModeToBot("enforce"');
+  const push = body.indexOf('pushFloors("enforce")');
   // OWNER17 SH-01 B1: the store is this account's (`writeMode(mode, userId)`).
   const store = body.indexOf("writeMode(mode, userId)");
   assert.ok(push > -1 && store > -1);

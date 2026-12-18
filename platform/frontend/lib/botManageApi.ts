@@ -11,7 +11,7 @@
  * once, for `window.location.assign`, and never stored.
  */
 import { botControlSend, type BotCommandAnswer, type BotCredential } from "@/lib/api";
-import { loadSession, redirectToSignIn } from "@/lib/session";
+import { redirectToSignIn } from "@/lib/session";
 
 export type InvestmentUnit = "pct_bot" | "pct_trade" | "usdt_bot" | "usdt_trade";
 
@@ -62,13 +62,9 @@ export type ManageRead<T> =
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// OWNER17 ACCT-C: bots, exchange accounts and enrollments are every account's own (the
+// backend signs each read for the session's account), so no role short-circuit here.
 async function read<T>(path: string): Promise<ManageRead<T>> {
-  if (typeof window !== "undefined") {
-    const session = await loadSession();
-    if (session.authEnabled && session.user?.role === "user") {
-      return { ok: false, status: 403, code: "admin_only", message: "This part of the platform is available to the administrator only." };
-    }
-  }
   let res: Response;
   try {
     res = await fetch(path, { cache: "no-store" });

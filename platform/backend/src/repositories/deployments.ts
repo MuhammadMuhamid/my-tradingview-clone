@@ -278,3 +278,13 @@ export async function encryptLegacySecrets(): Promise<number> {
   }
   return rows.length;
 }
+
+/**
+ * OWNER17 ACCT-C: whether this account may see (and act for) a deployment —
+ * its own, or an ownerless legacy one when `ownsLegacy` (the caller is the
+ * installation owner, `users.isInstallationOwner`, computed once per request).
+ * Another account's deployment is answered as missing.
+ */
+export function deploymentVisibleTo(dep: { ownerUserId?: string | null }, userId: string, ownsLegacy: boolean): boolean {
+  return dep.ownerUserId ? dep.ownerUserId === userId : ownsLegacy;
+}

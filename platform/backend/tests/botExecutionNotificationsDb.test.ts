@@ -46,8 +46,11 @@ async function prepare(): Promise<string | null> {
 
 const NOW = new Date("2026-11-09T12:00:00.000Z");
 
+/** OWNER17 ACCT-C: the Bot names the account that owns each event; `owner` is set per test. */
+let owner: string | null = null;
 function event(seq: number, extra: Record<string, unknown> = {}) {
   return {
+    platformUserId: owner,
     contractVersion: 1, type: "BOT_EXECUTION", seq, eventId: `strategy:intent-${seq}`, side: "BUY",
     symbol: "BTCUSDT", executedBaseQty: 0.00142, executedQuoteQty: 91.18, averagePrice: 64_211.27,
     environment: "TESTNET", source: "strategy", orderComplete: true, cumulativeBaseQty: 0.00142,
@@ -75,6 +78,8 @@ test("bot execution notifications", async (t) => {
   const adminA = await user("admin", "a@example.test");
   const adminB = await user("admin", "b@example.test");
   const standard = await user("user", "s@example.test");
+  // OWNER17 ACCT-C: by default the events below are account A's.
+  owner = adminA;
 
   // ── fakes ──
   let feed: { latestSeq: number; pages: Record<string, { nextAfter: number; events: unknown[] }> } =
@@ -115,6 +120,10 @@ test("bot execution notifications", async (t) => {
     ]) {
       assert.throws(() => n.normalizeExecutionEvent({ ...event(1), ...bad }), n.ExecutionFeedError, JSON.stringify(bad));
     }
+    // OWNER17 ACCT-C: the owner is kept when it is an account id, and is null otherwise (nobody is notified).
+    assert.equal(n.normalizeExecutionEvent(event(1)).platformUserId, adminA);
+    assert.equal(n.normalizeExecutionEvent({ ...event(1), platformUserId: "not-an-id" }).platformUserId, null);
+    assert.equal(n.normalizeExecutionEvent({ ...event(1), platformUserId: undefined }).platformUserId, null);
   });
 
   await t.test("message: environment wording, REAL only for MAINNET, no ids in the URL", () => {
@@ -176,8 +185,9 @@ test("bot execution notifications", async (t) => {
     assert.equal((await stored()).length, 2);
   });
 
-  await t.test("only opted-in admins are pushed; a Standard user never is", async () => {
-    // A Standard user's preference row (it cannot be set through the API) must still not reach them.
+  // OWNER17 ACCT-C supersedes "only opted-in admins are pushed": an event reaches only the
+  // account that owns it, whatever any other account's role or preference.
+  await t.test("only the event's own account is pushed; another opted-in account never is", async () => {
     await query("INSERT INTO bot_execution_notification_prefs (user_id, enabled) VALUES ($1, true)", [standard]);
     assert.equal(await n.dispatchPendingNotifications(deps), 2);
     assert.deepEqual([...new Set(pushes.map((p) => p.userId))], [adminA]);
@@ -193,20 +203,23 @@ test("bot execution notifications", async (t) => {
     await n.writePreference(adminB, true);
     pushes.length = 0;
     pushFailFor = new Set([adminB]);
+    // Account B's own execution; account A is opted in but is not its owner.
+    owner = adminB;
     feed = { latestSeq: 43, pages: { "42": { nextAfter: 43, events: [event(43)] } } };
+    owner = adminA;
     await n.pollExecutionFeed(deps);
     await n.dispatchPendingNotifications(deps);
-    assert.deepEqual(pushes.map((p) => p.userId), [adminA]);
-    assert.equal((await stored()).at(-1)!.notify_outcome, null, "still pending for admin B");
+    assert.deepEqual(pushes.map((p) => p.userId), []);
+    assert.equal((await stored()).at(-1)!.notify_outcome, null, "still pending for account B");
     // Inside the backoff window: not attempted again.
     now = new Date(NOW.getTime() + 10_000);
     await n.dispatchPendingNotifications(deps);
-    assert.equal(pushes.length, 1);
-    // After the backoff, the push service is back: only admin B is sent.
+    assert.equal(pushes.length, 0);
+    // After the backoff, the push service is back: only account B (its owner) is sent.
     pushFailFor = new Set();
     now = new Date(NOW.getTime() + 31_000);
     await n.dispatchPendingNotifications(deps);
-    assert.deepEqual(pushes.map((p) => p.userId), [adminA, adminB]);
+    assert.deepEqual(pushes.map((p) => p.userId), [adminB]);
     assert.equal((await stored()).at(-1)!.notify_outcome, "sent");
 
     // A permanently failing recipient: three attempts, then given up.
@@ -258,7 +271,7 @@ test("bot execution notifications", async (t) => {
     assert.deepEqual((await query<{ notify_outcome: string }>(
       "SELECT notify_outcome FROM bot_execution_events WHERE event_id = 'strategy:after-broken'")).rows[0]!.notify_outcome,
       "sent", "the good row after the broken one was delivered");
-    assert.equal(pushes.length, 2, "one push per opted-in admin");
+    assert.equal(pushes.length, 1, "one push, to the event's own account");
     assert.ok(warnings.includes("bot execution notification failed"));
     await query("DELETE FROM bot_execution_events WHERE event_id = 'strategy:broken'");
   });
@@ -275,21 +288,21 @@ test("bot execution notifications", async (t) => {
       "SELECT notify_outcome FROM bot_execution_events WHERE event_id = 'strategy:nodevice'")).rows[0]!.notify_outcome, "no_devices");
   });
 
-  await t.test("re-review fix: an event delivered to one admin earlier stays `sent` when the retry finds no device", async () => {
-    const realPush = deps.push;
-    let call = 0;
-    deps.push = async (_m, to) => { call += 1; return to.userId === adminA ? { sent: 1, pruned: 0, failed: 0 }
-      : call <= 2 ? { sent: 0, pruned: 0, failed: 1 } : { sent: 0, pruned: 0, failed: 0 }; };
+  // OWNER17 ACCT-C supersedes "delivered to one admin earlier stays sent" (an event now has
+  // ONE recipient, its owner): an event whose trade has no owner — an older Bot, or legacy
+  // data not yet assigned — reaches nobody, even with every account opted in.
+  await t.test("ACCT-C: an event with no owning account reaches nobody (no_recipients)", async () => {
+    pushes.length = 0;
+    owner = null;
     await query(`INSERT INTO bot_execution_events (event_id, seq, side, symbol, environment, executed_at, payload)
                  VALUES ('strategy:partly', 103, 'BUY', 'BTCUSDT', 'TESTNET', $1, $2)`,
       [NOW, JSON.stringify(n.normalizeExecutionEvent(event(103, { eventId: "strategy:partly" })))]);
-    await n.dispatchPendingNotifications(deps); // A delivered, B failed
-    now = new Date(NOW.getTime() + 31_000);
-    await n.dispatchPendingNotifications(deps); // B now has no device
-    now = NOW;
-    deps.push = realPush;
+    owner = adminA;
+    await n.dispatchPendingNotifications(deps);
+    assert.equal(pushes.length, 0);
     assert.equal((await query<{ notify_outcome: string }>(
-      "SELECT notify_outcome FROM bot_execution_events WHERE event_id = 'strategy:partly'")).rows[0]!.notify_outcome, "sent");
+      "SELECT notify_outcome FROM bot_execution_events WHERE event_id = 'strategy:partly'")).rows[0]!.notify_outcome,
+      "no_recipients");
   });
 
   await t.test("a malformed event is skipped and the feed keeps moving", async () => {
@@ -306,7 +319,9 @@ test("bot execution notifications", async (t) => {
     assert.ok(warnings.includes("bot execution feed restarted; cursor reset"));
   });
 
-  await t.test("routes: admin reads and sets the preference; a Standard user gets 403", async () => {
+  // OWNER17 ACCT-C supersedes "a Standard user gets 403": every account has the same card,
+  // and it lists only that account's own executions.
+  await t.test("routes: every account reads and sets its own preference and sees only its own executions", async () => {
     const previousAuth = config.authEnabled;
     config.authEnabled = true;
     t.after(() => { config.authEnabled = previousAuth; });
@@ -318,9 +333,11 @@ test("bot execution notifications", async (t) => {
     t.after(() => app.close());
 
     as = { id: standard, role: "user" };
-    assert.equal((await app.inject({ method: "GET", url: "/api/bot/notifications" })).statusCode, 403);
+    const mine = await app.inject({ method: "GET", url: "/api/bot/notifications" });
+    assert.equal(mine.statusCode, 200);
+    assert.deepEqual((mine.json() as { recent: unknown[] }).recent, [], "account S owns no execution");
     assert.equal((await app.inject({ method: "PUT", url: "/api/bot/notifications", payload: { enabled: true } }))
-      .statusCode, 403);
+      .statusCode, 200);
 
     as = { id: adminB, role: "admin" };
     for (const payload of [{}, { enabled: "yes" }, { enabled: true, extra: 1 }]) {
@@ -332,7 +349,8 @@ test("bot execution notifications", async (t) => {
       featureEnabled: boolean; botFeed: string; enabled: boolean; devices: number; recent: Array<{ symbol: string }> };
     assert.equal(status.enabled, false);
     assert.equal(status.botFeed, "yes");
-    assert.ok(status.recent.length > 0 && status.recent.length <= 10);
+    // Only account B's own execution (event 43) is listed for B.
+    assert.equal(status.recent.length, 1);
     assert.doesNotMatch(JSON.stringify(status), /trade-4|1111-4111|botId|smartTradeId|exchangeOrderId/);
   });
 

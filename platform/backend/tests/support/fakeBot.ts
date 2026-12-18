@@ -40,6 +40,8 @@ export interface RecordedBotRequest {
   body: unknown;
   raw: string;
   verified: boolean;
+  /** OWNER17 ACCT-C: the signed `?platformUserId=` (the account the request acts for), if any. */
+  account?: string;
 }
 
 interface StoredCommand {
@@ -115,6 +117,8 @@ export const FAKE_BOT_CAPABILITIES = ["entries.v1", "manualPositionFull.v1"];
 
 export class FakeBot {
   readonly requests: RecordedBotRequest[] = [];
+  /** OWNER17 ACCT-C: each account's own Shariah floor, as the real Bot keeps `account:<id>`. */
+  readonly accountFloors = new Map<string, "off" | "enforce">();
   /** Applied, in order, to the next authenticated requests. */
   readonly replies: FakeBotReply[] = [];
   /** How many commands actually RAN (replays excluded). */
@@ -164,6 +168,7 @@ export class FakeBot {
     this.halted = false;
     this.haltedBy = null;
     this.commands.clear();
+    this.accountFloors.clear();
     this.entries = { paused: false, pausedAt: null, pausedBy: null, reason: null, workingEntryLimits: 0, unresolvedBuyIntents: 0 };
     this.workingEntries = [];
     this.capabilities = [...FAKE_BOT_CAPABILITIES];
@@ -210,10 +215,16 @@ export class FakeBot {
     if (req.method !== "GET" && req.method !== "HEAD") {
       try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
     }
-    const path = req.url ?? "";
+    // OWNER17 ACCT-C: the signed account is recorded and taken off the path the fake routes on
+    // (the real Bot reads it in `readAccountScope` the same way). The signature covers the full URL.
+    const full = new URL(req.url ?? "", "http://bot.local");
+    const account = full.searchParams.get("platformUserId") ?? undefined;
+    full.searchParams.delete("platformUserId");
+    const path = `${full.pathname}${full.searchParams.size ? `?${full.searchParams.toString()}` : ""}`;
     const auth = this.verify(req, body);
     const requestId = typeof req.headers["x-manual-request-id"] === "string" ? req.headers["x-manual-request-id"] : undefined;
-    this.requests.push({ method: req.method ?? "", path, requestId, body, raw, verified: auth.ok });
+    this.requests.push({ method: req.method ?? "", path, requestId, body, raw, verified: auth.ok,
+      ...(account ? { account } : {}) });
     const send = (status: number, payload: unknown, rawText?: string) => {
       if (res.destroyed) return;
       res.writeHead(status, { "content-type": rawText === undefined ? "application/json" : "text/html" });
@@ -257,6 +268,19 @@ export class FakeBot {
     const b = (body ?? {}) as Record<string, unknown>;
     const { actor, ...params } = b;
     const base = "/api/manual-trading/control";
+    if (path === "/api/manual-trading/shariah-enforcement") {
+      // OWNER17 ACCT-C review H2: an account with no floor yet enforces (`unset`).
+      const account = this.requests.at(-1)?.account;
+      if (method === "GET" && account) {
+        const own = this.accountFloors.get(account);
+        return { status: 200, body: { mode: own ?? "enforce", policyVersion: null, source: own ? "account" : "unset" } };
+      }
+      if (method === "PUT" && account) {
+        const mode = b.mode === "enforce" ? "enforce" : "off";
+        this.accountFloors.set(account, mode);
+        return { status: 200, body: { mode, policyVersion: mode === "enforce" ? "TS_SHARIAH_V1" : null } };
+      }
+    }
     if (method === "GET" && path === `${base}/status`) {
       return { status: 200, body: controlStatus({ halted: this.halted, haltedBy: this.haltedBy,
         ...(this.legacyStatus ? {} : {

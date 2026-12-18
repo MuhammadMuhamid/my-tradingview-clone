@@ -103,8 +103,9 @@ test("promoted administrators", async (t) => {
   const adaId = (signup.json() as { user: { id: string } }).user.id;
   const before = session(signup)!;
 
+  // OWNER17 ACCT-C: the Bot notifications card is every account's own now; the operator view is the admin route.
   await t.test("an ordinary account is kept out of admin routes", async () => {
-    assert.equal((await call(before, "GET", "/api/bot/notifications")).statusCode, 403);
+    assert.equal((await call(before, "GET", "/api/ops/status")).statusCode, 403);
   });
 
   await t.test("promotion ends the account's sessions and is audited", async () => {
@@ -121,7 +122,7 @@ test("promoted administrators", async (t) => {
 
   await t.test("a promoted admin signs in with their own password and reaches admin routes", async () => {
     const ada = await login("ada@example.com", USER_PASSWORD);
-    assert.notEqual((await call(ada, "GET", "/api/bot/notifications")).statusCode, 403);
+    assert.notEqual((await call(ada, "GET", "/api/ops/status")).statusCode, 403);
     const me = (await call(ada, "GET", "/api/auth/me")).json() as {
       user: { role: string; hasPassword: boolean; passwordManagedByServer: boolean };
     };
@@ -160,6 +161,6 @@ test("promoted administrators", async (t) => {
     assert.equal((await setRole("ada@example.com", "user")).status, "changed");
     forgetUser(adaId);
     const ada = await login("ada@example.com", "a brand new password");
-    assert.equal((await call(ada, "GET", "/api/bot/notifications")).statusCode, 403);
+    assert.equal((await call(ada, "GET", "/api/ops/status")).statusCode, 403);
   });
 });

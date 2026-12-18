@@ -834,9 +834,11 @@ const ADMIN_ONLY_API = [
   // OWNER17:ACCT-A: Research (optimizer, strategies, configs, Stress) is every
   // account's, scoped server-side; the recipe leaderboards answer "the owner's"
   // in their route. Backtest-versus-live parity reads the bot's deployments.
-  /^\/api\/(admin|ops|manual-trading|bot|trading-overlays|deployments|alerts|journal|trading-timeline|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
+  // OWNER17:ACCT-C: Trading (manual-trading, bot, trading-overlays, deployments, alerts,
+  // journal, trading-timeline, layouts/sync-deployments) is each account's own now; the
+  // installation-wide Bot controls are refused by the backend (403) as before.
+  /^\/api\/(admin|ops|spot-execution|derivative-execution|equity-execution|traditional-execution)(\/|\?|$)/,
   /^\/api\/backtests\/[^/?]+\/parity/,
-  /^\/api\/layouts\/sync-deployments/,
 ];
 
 async function refusedForThisAccount(path: string): Promise<boolean> {
@@ -1620,6 +1622,23 @@ export const portfolioApi = {
  * acted, and only C8 (`botControlApi.command`) can say. `refused` is
  * definitive: nothing ran.
  */
+/** OWNER17 ACCT-C: `GET /api/bot/account/status` — this account's own controls beside the global ones. */
+export interface BotAccountStatus {
+  platformUserId: string;
+  dryRun: boolean;
+  global: { halted: boolean; haltedReason: string | null; haltedAt: string | null; entriesPaused: boolean };
+  personal: {
+    halted: boolean; haltedReason: string | null; haltedAt: string | null;
+    entriesPaused: boolean; entriesPausedReason: string | null; entriesPausedAt: string | null;
+  };
+  bots: { active: number; paused: number };
+  exchangeAccounts: { testnet: number; mainnet: number };
+  openTrades: number;
+  shariahFloor: { mode: "off" | "enforce"; policyVersion: string | null; source: "account" | "installation" | "unset" };
+  policy: string;
+  time: string;
+}
+
 export type BotCommandAnswer =
   | { kind: "succeeded"; requestId: string; result: Record<string, unknown>; replayed: boolean }
   | { kind: "pending"; requestId: string; result: Record<string, unknown> }
@@ -1719,6 +1738,14 @@ export const botControlApi = {
   archiveTrade: (requestId: string, tradeId: string, archived: boolean, credential: BotCredential) =>
     botControlSend("POST", `/api/bot/control/trades/${encodeURIComponent(tradeId)}/archive`,
       { requestId, archived, credential }),
+  /** OWNER17 ACCT-C: this account's own halt / entries pause, beside the global ones. */
+  accountStatus: () => req<BotAccountStatus>("/api/bot/account/status"),
+  setAccountHalt: (requestId: string, halted: boolean, reason: string, credential: BotCredential) =>
+    botControlSend("POST", "/api/bot/account/halt",
+      { requestId, halted, ...(halted ? { reason } : {}), credential }),
+  setAccountEntries: (requestId: string, paused: boolean, reason: string, credential: BotCredential) =>
+    botControlSend("POST", "/api/bot/account/entries",
+      { requestId, paused, ...(paused ? { reason } : {}), credential }),
   /** C8. Reads never move anything, so any failure is simply "could not ask". */
   command: async (requestId: string): Promise<BotCommandLookup> => {
     const path = `/api/bot/control/commands/${encodeURIComponent(requestId)}`;

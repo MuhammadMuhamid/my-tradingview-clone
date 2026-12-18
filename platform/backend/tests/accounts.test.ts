@@ -63,19 +63,29 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
   ] as const) {
     assert.ok(userMayReach(method, path), `${method} ${path} should be reachable`);
   }
+  // OWNER17:ACCT-C: Trading is each account's own (owner-scoped, signed per account) —
+  // superseded the admin-only entries; the installation-wide Bot controls stay out.
   for (const [method, path] of [
     ["GET", "/api/deployments"], ["POST", "/api/deployments/x/activate"], ["GET", "/api/alerts"],
     ["POST", "/api/manual-trading/orders"], ["GET", "/api/manual-trading/state"],
     ["GET", "/api/bot/summary"], ["GET", "/api/bot/bots"], ["GET", "/api/bot/trades"],
+    ["GET", "/api/journal"], ["GET", "/api/trading-overlays"], ["POST", "/api/layouts/sync-deployments"],
+    ["GET", "/api/bot/control/status"], ["POST", "/api/bot/account/halt"], ["GET", "/api/bot/manage/accounts"],
+  ] as const) {
+    assert.ok(userMayReach(method, path), `${method} ${path} is the account's own`);
+  }
+  for (const [method, path] of [
+    ["POST", "/api/bot/control/halt"], ["POST", "/api/bot/control/resume"], ["PATCH", "/api/bot/control/risk-limits"],
+    ["GET", "/api/bot/control/risk-limits"], ["POST", "/api/bot/control/entries"],
     ["POST", "/api/spot-execution/v1/orders"], ["POST", "/api/derivative-execution/v1/orders"],
     ["POST", "/api/ops/halt"], ["GET", "/api/ops/status"], ["GET", "/api/backtests/x/parity"],
-    ["GET", "/api/journal"], ["GET", "/api/trading-overlays"], ["DELETE", "/api/strategies"], ["GET", "/api/configs"],
+    ["DELETE", "/api/strategies"], ["GET", "/api/configs"],
     ["PATCH", "/api/scanner/config"], ["POST", "/api/scanner/refresh"], ["POST", "/api/scanner/presets"],
     // Installation-wide Shariah actions, and anything not listed, stay out (OWNER17:ACCT-B).
     ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/catalog/refresh"], ["POST", "/api/shariah/exchange/other"],
     ["DELETE", "/api/shariah/research-batches/x"], ["POST", "/api/shariah/research-batches/x/approve/more"],
     ["PUT", "/api/shariah/universe"], ["POST", "/api/shariah/assets/1/publications/2"],
-    ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/symbols/x"], ["PATCH", "/api/symbols/BTCUSDT"],
+    ["POST", "/api/symbols/x"], ["PATCH", "/api/symbols/BTCUSDT"],
     ["POST", "/api/data/sync-filters"], ["GET", "/api/some-route-added-later"],
     ["GET", "/api/optimizer/runsx"], ["DELETE", "/api/stress/runs/x"], ["GET", "/api/research/jobs"],
     ["POST", "/api/optimizer/trees"], ["PATCH", "/api/backtests/x"],
@@ -103,8 +113,12 @@ test("the gate: no cookie is 401, an account outside its reach is 403, the admin
   const userOps = await app.inject({ method: "GET", url: "/api/ops/status", headers: as(USER, 2) });
   assert.equal(userOps.statusCode, 403);
   assert.match(userOps.json().error, /administrator/);
+  // OWNER17 ACCT-C: automations are the account's own (an empty body is the route's 400);
+  // an installation control is still the gate's 403.
   const userDeploy = await app.inject({ method: "POST", url: "/api/deployments", headers: as(USER, 2), payload: {} });
-  assert.equal(userDeploy.statusCode, 403);
+  assert.equal(userDeploy.statusCode, 400);
+  const userHalt = await app.inject({ method: "POST", url: "/api/ops/halt", headers: as(USER, 2), payload: {} });
+  assert.equal(userHalt.statusCode, 403);
   // A revoked session (an older version) is not a session at all.
   assert.equal((await app.inject({ method: "GET", url: "/api/ops/status", headers: as(USER, 1) })).statusCode, 401);
   // An account that no longer exists is not signed in.

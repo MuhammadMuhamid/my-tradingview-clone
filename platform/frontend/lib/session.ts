@@ -211,6 +211,17 @@ export function useIsAdmin(): boolean {
   return useSessionRole() === "admin";
 }
 
+/**
+ * OWNER17 ACCT-C: true once the session is known to be a signed-in account —
+ * every account trades its own (manual ticket, Automations, Positions &
+ * Orders, trading overlays). False while the session is still being read or
+ * could not be read, so nothing flashes before the answer.
+ */
+export function useCanTrade(): boolean {
+  const role = useSessionRole();
+  return role === "admin" || role === "user";
+}
+
 export async function signOut(everywhere = false): Promise<void> {
   const id = current?.user?.id ?? null;
   // While the session still answers: the device stops receiving this

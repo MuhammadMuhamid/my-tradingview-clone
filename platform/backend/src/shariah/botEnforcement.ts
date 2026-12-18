@@ -91,16 +91,24 @@ interface BotFloorReply {
 
 /** What the Bot currently believes, so drift is visible rather than silent. */
 export async function readBotShariahMode(
-  deps: BotEnforcementDeps = {}
-): Promise<{ mode: ShariahMode; policyVersion: string | null } | null> {
+  deps: BotEnforcementDeps = {},
+  /**
+   * OWNER17 ACCT-C: read this account's OWN floor (the Bot's `account:<id>`
+   * scope). `source: "installation"` means the account has none yet and the
+   * Bot applies the installation floor to it (fail closed).
+   */
+  account?: string,
+): Promise<{ mode: ShariahMode; policyVersion: string | null; source: "account" | "installation" | "unset" } | null> {
   const configured = deps.controlChannelConfigured ?? isManualControlChannelConfigured();
   if (!configured) return null;
   const request = deps.request ?? manualBotControlRequest;
   try {
-    const body = await request<BotFloorReply>({ method: "GET", path: PATH });
+    const body = await request<BotFloorReply & { source?: unknown }>({ method: "GET", path: PATH, account });
     return {
       mode: body.mode === "enforce" ? "enforce" : "off",
       policyVersion: typeof body.policyVersion === "string" ? body.policyVersion : null,
+      // `unset`: the Bot has no floor for this account and enforces for it (ACCT-C review H2).
+      source: account && body.source === "account" ? "account" : account && body.source === "unset" ? "unset" : "installation",
     };
   } catch {
     /*
@@ -126,7 +134,9 @@ export async function readBotShariahMode(
  * unchanged.
  */
 export async function pushShariahModeToBot(
-  mode: ShariahMode, deps: BotEnforcementDeps = {}
+  mode: ShariahMode, deps: BotEnforcementDeps = {},
+  /** OWNER17 ACCT-C: set this account's OWN floor; omitted = the installation floor. */
+  account?: string,
 ): Promise<{ pushed: boolean }> {
   const configured = deps.controlChannelConfigured ?? isManualControlChannelConfigured();
   if (!configured) return { pushed: false };
@@ -137,6 +147,7 @@ export async function pushShariahModeToBot(
       method: "PUT",
       path: PATH,
       body: { mode, policyVersion: mode === "enforce" ? TS_SHARIAH_V1 : null },
+      account,
     });
   } catch (error) {
     /*

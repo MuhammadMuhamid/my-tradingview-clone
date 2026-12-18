@@ -177,19 +177,46 @@ test("bot management", async (t) => {
   const auditFor = async (requestId: string) =>
     (await listAdminAudit("", 1000)).filter((row) => row.detail.requestId === requestId).reverse();
 
-  await t.test("nobody signed in gets 401 and a Standard account 403, on every route and spelling", async () => {
+  // OWNER17 ACCT-C supersedes "a Standard account gets 403": bots, exchange accounts,
+  // enrollments and link-bot are every account's OWN (each Bot call is signed for the account and
+  // the Bot answers only for its rows). Still: nobody signed in is 401 on every spelling, and the
+  // spellings the router does not dispatch never reach a handler.
+  await t.test("nobody signed in gets 401 on every route and spelling; every account may reach its own", async () => {
     bot.reset();
     for (const [method, url] of ROUTES) {
       for (const spelling of variants(url)) {
         const payload = method === "GET" ? undefined : { requestId: rid(), credential: { password: ADMIN_PASSWORD }, botId: BOT_ID };
         const anon = await call(null, method, spelling, payload);
         assert.equal(anon.statusCode, 401, `${method} ${spelling}: ${anon.body}`);
-        const user = await call(standard, method, spelling, payload);
-        assert.ok(user.statusCode === 403, `${method} ${spelling}: ${user.statusCode} ${user.body}`);
       }
-      assert.equal(userMayReach(method, url), false, `${method} ${url} is not on the ordinary account's list`);
+      assert.equal(userMayReach(method, url), true, `${method} ${url} is the account's own`);
     }
     assert.equal(bot.requests.length, 0, "the Bot was never contacted");
+  });
+
+  await t.test("ACCT-C review H2: before an account's first bot, the Bot is told the account's own Mode", async () => {
+    bot.reset();
+    const me = (await call(standard, "GET", "/api/auth/me")).json().user as { id: string };
+    await call(standard, "POST", "/api/bot/manage/bots",
+      { requestId: rid(), name: "Mine", pairs: ["BTCUSDT"], maxInvestmentPct: 5, stopLossPct: 3 });
+    const floor = bot.requests.filter((r) => r.path === "/api/manual-trading/shariah-enforcement");
+    assert.deepEqual(floor.map((r) => [r.method, r.account]), [["GET", me.id], ["PUT", me.id]]);
+    assert.equal(bot.accountFloors.get(me.id), "off", "the account's own (default) Mode, not the owner's");
+    // Once told, it is not pushed again.
+    bot.requests.length = 0;
+    await call(standard, "POST", "/api/bot/manage/bots",
+      { requestId: rid(), name: "Mine 2", pairs: ["BTCUSDT"], maxInvestmentPct: 5, stopLossPct: 3 });
+    assert.deepEqual(bot.requests.filter((r) => r.path === "/api/manual-trading/shariah-enforcement")
+      .map((r) => r.method), ["GET"]);
+  });
+
+  await t.test("ACCT-C: an ordinary account's reads are signed for its own account", async () => {
+    bot.reset();
+    const me = (await call(standard, "GET", "/api/auth/me")).json().user as { id: string };
+    await call(standard, "GET", "/api/bot/manage/accounts");
+    await call(standard, "GET", `/api/bot/manage/bots/${BOT_ID}`);
+    assert.ok(bot.requests.length >= 2);
+    assert.ok(bot.requests.every((r) => r.account === me.id), JSON.stringify(bot.requests.map((r) => r.account)));
   });
 
   await t.test("with AUTH_ENABLED=false every mutation is refused; reads still work", async () => {

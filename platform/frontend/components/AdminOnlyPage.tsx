@@ -40,11 +40,17 @@ export const ADMIN_ONLY_PAGE_NOTICE =
   + "research jobs. Your account can use the chart, Screener, alerts, watchlists, layouts, Pine "
   + "scripts and the Shariah screen.";
 
-export function AdminOnlyPage({ title, width, children }: {
+export function AdminOnlyPage({ title, width, children, ordinary }: {
   /** The page's own title, so the reader still knows where the URL led. */
   title: string;
   width?: "wide" | "narrow";
   children: ReactNode;
+  /**
+   * OWNER17 ACCT-C: what an ordinary account gets instead of the refusal — the
+   * same page's personal view (Operations: the account's own status and halt),
+   * where the operator's view holds installation-wide controls.
+   */
+  ordinary?: ReactNode;
 }) {
   const session = useSession();
   const role = useSessionRole();
@@ -81,6 +87,7 @@ export function AdminOnlyPage({ title, width, children }: {
     );
   }
 
+  if (ordinary !== undefined) return <>{ordinary}</>;
   return (
     <PageShell width={width}>
       <PageHeader title={title} />
@@ -90,4 +97,19 @@ export function AdminOnlyPage({ title, width, children }: {
       </div>
     </PageShell>
   );
+}
+
+/**
+ * OWNER17 ACCT-C: a page every signed-in account uses for its OWN data (Bot,
+ * Automations, Journal). It waits for the one session read and reports an
+ * unreadable or signed-out session exactly like `AdminOnlyPage`, so nothing is
+ * mounted or fetched for an account that is not known; any known account gets
+ * the page.
+ */
+export function AccountPage({ title, width, children }: {
+  title: string;
+  width?: "wide" | "narrow";
+  children: ReactNode;
+}) {
+  return <AdminOnlyPage title={title} width={width} ordinary={children}>{children}</AdminOnlyPage>;
 }

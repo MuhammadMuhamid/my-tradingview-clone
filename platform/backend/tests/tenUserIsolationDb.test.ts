@@ -452,16 +452,18 @@ test("ten Standard users each see and control only their own data", async (t) =>
   // ── (f) admin-only areas → 403 for a Standard user ─────────────────────────
   await t.test("(f) admin-only areas are 403 for a Standard user", async () => {
     const adminOnly: [string, string][] = [
-      ["GET", "/api/deployments"], ["POST", "/api/deployments"], ["GET", "/api/alerts"],
-      ["GET", "/api/manual-trading/state"], ["POST", "/api/manual-trading/orders"],
-      ["GET", "/api/bot/summary"], ["GET", "/api/bot/bots"], ["GET", "/api/bot/trades"],
-      ["GET", "/api/ops/status"], ["POST", "/api/ops/halt"], ["GET", "/api/journal"],
+      // OWNER17:ACCT-C: Trading (deployments, alerts, manual trading, Bot reads, Journal,
+      // overlays, sync-deployments) left this list — each is the account's own, proven in (i);
+      // the installation-wide Bot controls joined it.
+      ["POST", "/api/bot/control/halt"], ["POST", "/api/bot/control/resume"], ["POST", "/api/bot/control/entries"],
+      ["GET", "/api/bot/control/risk-limits"], ["PATCH", "/api/bot/control/risk-limits"],
+      ["GET", "/api/ops/status"], ["POST", "/api/ops/halt"],
       // OWNER17:ACCT-A: leaderboards, Stress and the strategy catalog left this list; see (h).
-      ["GET", "/api/trading-overlays"], ["GET", "/api/backtests/x/parity"], ["PATCH", "/api/scanner/config"],
+      ["GET", "/api/backtests/x/parity"], ["PATCH", "/api/scanner/config"],
       ["POST", "/api/scanner/refresh"], ["POST", "/api/shariah/universe/sync"], ["POST", "/api/shariah/catalog/refresh"],
       ["POST", "/api/spot-execution/v1/orders"], ["POST", "/api/derivative-execution/v1/orders"],
       ["GET", "/api/admin/packages"], ["POST", "/api/admin/packages"], ["GET", "/api/admin/audit"],
-      ["POST", "/api/layouts/sync-deployments"], ["POST", "/api/data/sync-filters"], ["PATCH", "/api/symbols/BTCUSDT"],
+      ["POST", "/api/data/sync-filters"], ["PATCH", "/api/symbols/BTCUSDT"],
     ];
     // OWNER17:ACCT-B: `PUT /api/shariah/mode` left this list — each account owns its Mode (proven two-account
     // in shariahAccountWritesDb); the installation-wide Shariah sync/refresh stay here.
@@ -561,6 +563,56 @@ test("ten Standard users each see and control only their own data", async (t) =>
     await query("UPDATE backtests SET status = 'done' WHERE status = 'queued'");
   });
 
+  // ── (i) OWNER17 ACCT-C: Trading is each account's own ───────────────────────
+  await t.test("(i) automations, their alerts/timeline, the Journal and layout sync are each the account's own", async () => {
+    const a = users[2]!, b = users[3]!;
+    const created = await call(a.cookie, "POST", "/api/deployments",
+      { strategyKey: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "15m", delivery: "paper", buyQuoteQty: 10 });
+    assert.equal(created.statusCode, 201, created.body);
+    const dep = created.json() as { id: string };
+    // A sees it; B neither lists nor opens it, by any by-id route.
+    assert.ok((await call(a.cookie, "GET", "/api/deployments")).json().some((d: { id: string }) => d.id === dep.id));
+    assert.ok(!(await call(b.cookie, "GET", "/api/deployments")).json().some((d: { id: string }) => d.id === dep.id));
+    for (const [m, p, body] of [
+      ["GET", `/api/deployments/${dep.id}`, undefined], ["GET", `/api/deployments/${dep.id}/alerts`, undefined],
+      ["GET", `/api/deployments/${dep.id}/paper`, undefined], ["GET", `/api/trading-timeline/deployments/${dep.id}`, undefined],
+      ["POST", `/api/deployments/${dep.id}/pause`, {}], ["POST", `/api/deployments/${dep.id}/activate`, { acknowledgedRevision: "x" }],
+      ["DELETE", `/api/deployments/${dep.id}`, undefined],
+    ] as const) {
+      const r = await call(b.cookie, m, p, body);
+      assert.equal(r.statusCode, 404, `B ${m} ${p} → ${r.statusCode} ${r.body}`);
+    }
+    assert.equal((await call(b.cookie, "PATCH", `/api/deployments/${dep.id}`, { buyQuoteQty: 11 })).statusCode, 403);
+    assert.equal((await call(a.cookie, "GET", `/api/deployments/${dep.id}`)).statusCode, 200, "B's attempts left A's automation");
+
+    // Signals: A's alert is listed for A only.
+    await query(`INSERT INTO alerts (deployment_id, bar_time, action, market_position, trigger_price, payload)
+                 VALUES ($1, now(), 'buy', 'long', 100, '{}')`, [dep.id]);
+    const alertsOf = async (u: User) => (await call(u.cookie, "GET", "/api/alerts")).json() as { deploymentId: string }[];
+    assert.ok((await alertsOf(a)).some((x) => x.deploymentId === dep.id));
+    assert.ok(!(await alertsOf(b)).some((x) => x.deploymentId === dep.id));
+
+    // Journal: A's realised result is A's.
+    await query(`INSERT INTO realised_pnl (deployment_id, closed_at, pnl_quote, reason)
+                 VALUES ($1, '2026-09-01T12:00:00Z', 4.2, 'tp')`, [dep.id]);
+    const journalOf = async (u: User) => (await call(u.cookie, "GET",
+      "/api/journal?source=AUTOMATED&from=2026-09-01&to=2026-09-01")).json() as { rows: { deploymentId?: string }[] };
+    const aJournal = await journalOf(a);
+    assert.ok(JSON.stringify(aJournal).includes(dep.id), "A's Journal shows A's realised result");
+    assert.ok(!JSON.stringify(await journalOf(b)).includes(dep.id), "B's Journal never shows A's");
+
+    // Layout sync: B's sync copies nothing of A's; A's sync writes only A's layouts.
+    assert.deepEqual((await call(b.cookie, "POST", "/api/layouts/sync-deployments", {})).json().synced, []);
+    assert.deepEqual((await call(a.cookie, "POST", "/api/layouts/sync-deployments", {})).json().synced, ["BTCUSDT"]);
+    assert.equal((await query("SELECT count(*)::int AS n FROM chart_layouts WHERE user_id = $1 AND name = 'BTCUSDT'",
+      [b.id])).rows[0]!.n, 0);
+
+    // Notifications card: each account's own, no other account's executions.
+    const card = await call(b.cookie, "GET", "/api/bot/notifications");
+    assert.equal(card.statusCode, 200, card.body);
+    assert.deepEqual(card.json().recent, []);
+  });
+
   await t.test("a malformed layout id answers 404 like a missing one, never a server error", async () => {
     // JOURNEYS-B J-ISOLATION: PATCH/DELETE /api/layouts/undefined answered 500.
     const caller = users[4]!;
@@ -647,8 +699,13 @@ test("ten Standard users each see and control only their own data", async (t) =>
   // ── unverified: reaches the chart, but not money features ──────────────────
   await t.test("an unverified account controls its own chart data and is held back from money features", async () => {
     assert.equal((await call(unverified.cookie, "POST", "/api/watchlists", { name: "u", symbols: [] })).statusCode, 201);
-    // Admin-only money area still 403 (verification does not grant admin).
-    assert.equal((await call(unverified.cookie, "GET", "/api/deployments")).statusCode, 403);
+    // OWNER17 ACCT-C: its own (empty) automations are listed like every account's, but money
+    // features stay locked until the email is verified AND two-factor is on (every live order and
+    // activation needs the account's own step-up).
+    const own = await call(unverified.cookie, "GET", "/api/deployments");
+    assert.equal(own.statusCode, 200);
+    assert.deepEqual(own.json(), []);
+    assert.equal((await call(unverified.cookie, "GET", "/api/auth/me")).json().user.moneyFeaturesUnlocked, false);
   });
 
   // ── the rest of the owned surface: profile, onboarding, 2FA, packages, sessions

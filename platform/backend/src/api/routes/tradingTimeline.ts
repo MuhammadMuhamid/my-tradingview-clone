@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { ManualBotError, manualBotRequest } from "../../manualTrading/client";
 import * as deploymentRepo from "../../repositories/deployments";
+import * as users from "../../repositories/users";
 import * as alertRepo from "../../repositories/alerts";
 import * as liveSafetyRepo from "../../repositories/liveSafety";
 import * as executionRepo from "../../repositories/executions";
@@ -15,6 +16,7 @@ import {
   readManualExecutionEvidence, readStrategyExecutionEvidence, strategyEvidenceUrl,
   type ManualExecutionEvidence,
 } from "../../timeline/botEvidenceClient";
+import { userIdOf } from "../../security/requestUser";
 
 export const MAX_TIMELINE_ITEMS = 100;
 export const DEFAULT_TIMELINE_ITEMS = 50;
@@ -66,8 +68,10 @@ export async function tradingTimelineRoutes(app: FastifyInstance): Promise<void>
     // Both reads are bounded and occur only for one explicitly opened order timeline.
     // The older state snapshot remains a fallback when the richer exact lookup fails.
     const [stateResult, evidenceResult] = await Promise.allSettled([
-      manualBotRequest<ManualStateEvidence>({ method: "GET", path: "/api/manual-trading/state" }),
-      readManualExecutionEvidence(req.params.id),
+      // OWNER17 ACCT-C: both reads are the signed-in account's own.
+      manualBotRequest<ManualStateEvidence>({ method: "GET", path: "/api/manual-trading/state",
+        account: userIdOf(req) }),
+      readManualExecutionEvidence(req.params.id, fetch, userIdOf(req)),
     ]);
     const state = stateResult.status === "fulfilled" ? stateResult.value : undefined;
     const evidenceRead = evidenceResult.status === "fulfilled" ? evidenceResult.value : undefined;
@@ -94,7 +98,10 @@ export async function tradingTimelineRoutes(app: FastifyInstance): Promise<void>
         return reply.code(400).send({ error: `limit must be an integer from 1 to ${MAX_TIMELINE_ITEMS}` });
       }
       const deployment = await deploymentRepo.getDeployment(req.params.id);
-      if (!deployment) return reply.code(404).send({ error: "deployment not found" });
+      if (!deployment || !deploymentRepo.deploymentVisibleTo(deployment, userIdOf(req),
+          await users.isInstallationOwner(userIdOf(req)))) {
+        return reply.code(404).send({ error: "deployment not found" });
+      }
       const fetchLimit = Math.min(MAX_TIMELINE_ITEMS, limit + 1);
       const [intents, alerts, executions, paperFills] = await Promise.all([
         liveSafetyRepo.listOrderIntents(deployment.id, fetchLimit),

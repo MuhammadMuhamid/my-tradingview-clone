@@ -169,6 +169,7 @@ test("X3B disabled state is explicit and cancellation stays on the correlated Bo
     const id = "00000000-0000-4000-8000-000000000099", requestId = "x3b_cancel_request_123456789";
     const response = await cancelApp.inject({ method: "POST", url: `/api/derivative-execution/v1/orders/${id}/cancel`, payload: { requestId } });
     assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(sent, { method: "POST", path: `/api/derivative-execution/v1/orders/${id}/cancel`, requestId });
+    // OWNER17 ACCT-C: signed for the session's account (AUTH off: the built-in owner).
+    assert.deepEqual(sent, { account: "00000000-0000-4000-8000-000000000001", method: "POST", path: `/api/derivative-execution/v1/orders/${id}/cancel`, requestId });
   } finally { config.derivativeExecutionEnabled = old; await cancelApp.close(); }
 });

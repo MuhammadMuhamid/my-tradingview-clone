@@ -11,6 +11,7 @@
   "executedBaseQty": 0.00142,
   "executedQuoteQty": 91.18,
   "orderComplete": true,
+  "platformUserId": "00000000-0000-4000-8000-000000000001",
   "seq": 7,
   "side": "BUY",
   "smartTradeId": "33333333-3333-4333-8333-333333333333",

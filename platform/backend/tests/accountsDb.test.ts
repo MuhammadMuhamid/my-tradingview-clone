@@ -183,8 +183,11 @@ test("two accounts never see or touch each other's data", async (t) => {
   assert.equal(await aliceDeviceCount(), 1, "Bob unsubscribing did not remove Alice's registration");
 
   // ── reach ────────────────────────────────────────────────────────────────
-  assert.equal((await call(bob, "GET", "/api/deployments")).statusCode, 403);
-  assert.equal((await call(bob, "POST", "/api/manual-trading/orders", {})).statusCode, 403);
+  // OWNER17 ACCT-C: Bob's automations are his own list (none of Alice's); installation controls stay out.
+  const bobDeployments = await call(bob, "GET", "/api/deployments");
+  assert.equal(bobDeployments.statusCode, 200);
+  assert.deepEqual(bobDeployments.json(), []);
+  assert.equal((await call(bob, "POST", "/api/ops/halt", {})).statusCode, 403);
 
   // ── profile, onboarding, sign out everywhere, deletion ──────────────────
   const me = (await call(alice, "GET", "/api/auth/me")).json();

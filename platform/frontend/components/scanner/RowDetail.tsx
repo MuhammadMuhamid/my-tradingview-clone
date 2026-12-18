@@ -5,7 +5,7 @@ import { CalibrationPanel } from "./CalibrationPanel";
 import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/scanner/format";
 import { scannerActionHrefs } from "@/lib/spotScene";
-import { useIsAdmin } from "@/lib/session";
+import { useCanTrade } from "@/lib/session";
 import { patternChartQuery } from "@/lib/patternLibrary";
 import type { CandlePattern, RowScore, ScreenerRow, SrLevel } from "@/lib/scanner/types";
 import type { ClassicalOccurrence } from "@/lib/classicalPatterns";
@@ -133,10 +133,10 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
   const levels = (row.indicators.sr?.levels ?? []) as SrLevel[];
   const actions = scannerActionHrefs(row);
   /*
-   * The chart opens the manual ticket for the administrator only, so for any
-   * other account "Trade" landed on a plain chart with nothing to say why.
+   * OWNER17 ACCT-C: the chart opens the manual ticket for every signed-in
+   * account (its own exchange accounts), so "Trade" is offered to each.
    */
-  const canTrade = useIsAdmin();
+  const canTrade = useCanTrade();
   /*
    * PATTERNS-01 / I-07: "Open Chart" used to carry the symbol only, so the
    * chart opened on whatever timeframe it had last and with the patterns off —

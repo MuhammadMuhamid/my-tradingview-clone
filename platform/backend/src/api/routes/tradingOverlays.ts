@@ -9,6 +9,8 @@ import * as journalRepo from "../../repositories/journal";
 import * as overlayRepo from "../../repositories/tradingOverlays";
 import * as symbolRepo from "../../repositories/symbols";
 import { normalizeCanonicalInstrumentId } from "../../market/model";
+import * as users from "../../repositories/users";
+import { userIdOf } from "../../security/requestUser";
 
 export const MAX_OVERLAY_RANGE_MS = 366 * 86_400_000;
 export const MAX_OVERLAY_ITEMS = 500;
@@ -144,8 +146,11 @@ export async function tradingOverlayRoutes(
     const spot = await symbolRepo.getSymbol(q.storedSymbol);
     if (!spot) return reply.code(404).send({ error: "Spot symbol is not tracked" });
     const sourceLimit = q.limit + 1;
+    // OWNER17 ACCT-C: the signed-in account's own records only.
+    const account = userIdOf(req);
     const filter = { from: q.from, toExclusive: q.toExclusive, symbol: q.storedSymbol,
-      deploymentId: null, strategyId: null, limit: sourceLimit };
+      deploymentId: null, strategyId: null, limit: sourceLimit,
+      ownerUserId: account, ownsLegacy: await users.isInstallationOwner(account) };
     // Replay never performs the current Manual/Bot state read. That source cannot
     // prove what was knowable at T, so Manual history is omitted in Replay.
     const plan = overlayReadPlan(q);
@@ -162,7 +167,7 @@ export async function tradingOverlayRoutes(
       wantsHistorical ? journalRepo.listPaperFills(filter) : Promise.resolve([]),
       !wantsManual ? Promise.resolve({ state: undefined, unavailable: false })
         : stateRequest<ManualStateWire>({ method: "GET",
-          path: `/api/manual-trading/state?symbol=${encodeURIComponent(q.storedSymbol)}` })
+          path: `/api/manual-trading/state?symbol=${encodeURIComponent(q.storedSymbol)}`, account })
           .then((state) => ({ state, unavailable: false }))
           .catch(() => ({ state: undefined, unavailable: true })),
     ]);

@@ -8,6 +8,8 @@ import {
 import type { ManualAccountEnvironmentEvidence } from "../../journal/environment";
 import type { JournalPeriod, JournalResponse, JournalSource } from "../../journal/types";
 import * as journalRepo from "../../repositories/journal";
+import * as users from "../../repositories/users";
+import { userIdOf } from "../../security/requestUser";
 
 export const MAX_JOURNAL_RANGE_DAYS = 366;
 export const MAX_JOURNAL_PAGE_SIZE = 100;
@@ -165,13 +167,13 @@ export const MANUAL_DISABLED_LIMITATION =
  * told the operator a feature they had switched off was broken.
  */
 function readManualState(
-  symbol: string | null, stateRequest: typeof manualBotRequest
+  symbol: string | null, stateRequest: typeof manualBotRequest, account: string
 ): Promise<ManualRead> {
   if (!config.manualTradingEnabled) {
     return Promise.resolve({ state: {}, unavailable: false, disabled: true });
   }
   return stateRequest<ManualState>({ method: "GET", path:
-    `/api/manual-trading/state${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}` })
+    `/api/manual-trading/state${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`, account })
     .then((state) => ({ state, unavailable: false, disabled: false }))
     .catch(() => ({ state: {}, unavailable: true, disabled: false }));
 }
@@ -196,14 +198,17 @@ export async function journalRoutes(
     if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
     const q = parsed.value;
     const scanLimit = JOURNAL_SUMMARY_SCAN_LIMIT + 1;
+    // OWNER17 ACCT-C: the signed-in account's own records only.
+    const account = userIdOf(req);
     const filter = { from: q.from, toExclusive: q.toExclusive, symbol: q.symbol,
-      deploymentId: q.deploymentId, strategyId: q.strategyId, limit: scanLimit };
+      deploymentId: q.deploymentId, strategyId: q.strategyId, limit: scanLimit,
+      ownerUserId: account, ownsLegacy: await users.isInstallationOwner(account) };
     const [realizations, activity, paper, manual] = await Promise.all([
       q.sources.includes("AUTOMATED") ? journalRepo.listAutomatedRealizations(filter) : Promise.resolve([]),
       q.sources.includes("AUTOMATED") ? journalRepo.listAutomatedActivity(filter) : Promise.resolve([]),
       q.sources.includes("PAPER") ? journalRepo.listPaperFills(filter) : Promise.resolve([]),
       q.sources.includes("MANUAL") && !q.deploymentId && q.strategyId === null
-        ? readManualState(q.symbol, stateRequest)
+        ? readManualState(q.symbol, stateRequest, account)
         : Promise.resolve<ManualRead>({ state: {}, unavailable: false, disabled: false }),
     ]);
     const sourceTruncated = realizations.length > JOURNAL_SUMMARY_SCAN_LIMIT

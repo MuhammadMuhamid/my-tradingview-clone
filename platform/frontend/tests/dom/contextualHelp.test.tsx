@@ -379,7 +379,9 @@ test("a Standard account's rail offers only what it can open", async () => {
   viewport(true);
   account("user");
   const rail = await mountFrame();
-  assert.deepEqual(railLinks(rail).map((a) => a.getAttribute("href")), ["/chart", "/screener", "/alerts", "/research", "/shariah"]);
+  // OWNER17 ACCT-C: Trading and Operations (a personal view) are every account's own.
+  assert.deepEqual(railLinks(rail).map((a) => a.getAttribute("href")),
+    ["/chart", "/screener", "/trading", "/alerts", "/research", "/operations", "/shariah"]);
 });
 
 // ── When the account cannot be read ─────────────────────────────────────────

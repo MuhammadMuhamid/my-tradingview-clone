@@ -425,7 +425,10 @@ test("AI connection tokens", async (t) => {
   await t.test("browser sessions behave as before", async () => {
     const bobAgain = await login("bob@example.com", USER_PASSWORD);
     assert.equal((await call(bobAgain, "GET", "/api/layouts")).statusCode, 200);
-    assert.equal((await call(bobAgain, "POST", "/api/deployments", {})).statusCode, 403, "ordinary account, admin route");
+    // OWNER17 ACCT-C: automations are every account's own (an empty body is a 400, not the gate's 403);
+    // an installation control stays the operator's.
+    assert.equal((await call(bobAgain, "POST", "/api/deployments", {})).statusCode, 400, "ordinary account, own automations");
+    assert.equal((await call(bobAgain, "POST", "/api/ops/halt", {})).statusCode, 403, "ordinary account, installation control");
     assert.equal((await call(null, "GET", "/api/layouts")).statusCode, 401);
     const basic = await call(bobAgain, "GET", "/api/layouts", undefined, { authorization: "Basic Ym9iOnBhc3M=" });
     assert.equal(basic.statusCode, 200, "a non-bearer Authorization header leaves the cookie path alone");

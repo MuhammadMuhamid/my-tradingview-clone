@@ -39,7 +39,7 @@ import { ShortcutsSheet } from "@/components/tv/ShortcutsSheet";
 import {
   ObjectsDataPanel, type ObjectsDataPanelProps,
 } from "@/components/tv/ObjectsDataPanel";
-import { useIsAdmin } from "@/lib/session";
+import { useCanTrade } from "@/lib/session";
 
 export type ChartPanel =
   | "watchlist" | "alerts" | "objects" | "indicators" | "ma" | "manual" | "correlation" | null;
@@ -130,7 +130,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
   const helpMenuRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const isMobile = useIsMobile();
-  const admin = useIsAdmin();
+  // OWNER17 ACCT-C: the ticket and Automations are every account's own.
+  const canTrade = useCanTrade();
 
   /*
    * B-23: the phone's More sheet is the TOP layer while it is open — it sits
@@ -388,7 +389,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M9.2 9.2h9.6M9.2 13.2h6" />
         </svg>
       </button>
-      {admin && (
+      {canTrade && (
       <button
         onClick={() => props.onPanel((p) => (p === "alerts" ? null : "alerts"))}
         disabled={props.replayBlocksLiveActions}
@@ -471,7 +472,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M11 4v20M18 4v20M4 11h20M4 18h20" />
         </svg>
       </button>
-      {admin && (
+      {canTrade && (
       <button
         onClick={() => props.onPanel((p) => (p === "manual" ? null : "manual"))}
         disabled={props.replayBlocksLiveActions}
@@ -574,8 +575,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M3 15c3-7 6 3 9-4s6 2 9-3" />],
         ["indicators", "Studies", props.panel === "indicators", () => togglePanel("indicators"),
           <><path d="M3 17l5-6 4 4 3-4 6 6" /><path d="M3 20h18" /></>],
-        // Automations drive the platform owner's bots: the administrator's only.
-        ...(admin ? [["alerts", "Automate", props.panel === "alerts", () => togglePanel("alerts"),
+        // Automations drive the account's own bots (OWNER17 ACCT-C).
+        ...(canTrade ? [["alerts", "Automate", props.panel === "alerts", () => togglePanel("alerts"),
           <path key="i" d="M13 2L4 14h7l-1 8 9-12h-7z" />]] as const : []),
         ["more", "More", moreOpen, () => setMoreOpen((open) => !open),
           <><path d="M5 12h.01M12 12h.01M19 12h.01" /><path d="M4 5h16v14H4z" /></>],

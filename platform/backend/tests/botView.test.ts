@@ -26,9 +26,12 @@ function withManualTrading(t: { after: (fn: () => void) => void }, enabled: bool
   t.after(() => { config.manualTradingEnabled = previous; });
 }
 
-test("an ordinary account can't reach any Bot read", () => {
+// OWNER17 ACCT-C supersedes "an ordinary account can't reach any Bot read":
+// one equal personal account type — every account reaches its OWN Bot reads
+// (each is signed for the session's account; the Bot answers only for it).
+test("ACCT-C: every account reaches its own Bot reads", () => {
   for (const path of ["/api/bot/summary", "/api/bot/bots", "/api/bot/trades"]) {
-    assert.equal(userMayReach("GET", path), false, path);
+    assert.equal(userMayReach("GET", path), true, path);
   }
 });
 
@@ -40,10 +43,12 @@ test("each read goes to exactly one signed Bot path, as a GET", async (t) => {
   for (const url of ["/api/bot/summary", "/api/bot/bots", "/api/bot/trades?status=active"]) {
     assert.equal((await app.inject({ method: "GET", url })).statusCode, 200, url);
   }
+  // OWNER17 ACCT-C: each read is signed for the session's account.
+  const account = "00000000-0000-4000-8000-000000000001";
   assert.deepEqual(calls, [
-    { method: "GET", path: "/api/manual-trading/bot-view/summary" },
-    { method: "GET", path: "/api/manual-trading/bot-view/bots" },
-    { method: "GET", path: "/api/manual-trading/bot-view/trades?status=active&page=1&pageSize=50" },
+    { method: "GET", path: "/api/manual-trading/bot-view/summary", account },
+    { method: "GET", path: "/api/manual-trading/bot-view/bots", account },
+    { method: "GET", path: "/api/manual-trading/bot-view/trades?status=active&page=1&pageSize=50", account },
   ]);
 });
 

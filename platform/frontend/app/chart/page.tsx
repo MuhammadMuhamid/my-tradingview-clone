@@ -157,7 +157,7 @@ import { useTradingOverlays } from "@/lib/useTradingOverlays";
 import {
   manualTradingPollingAllowed, noteManualTradingFailure,
 } from "@/lib/manualTradingPolling";
-import { useIsAdmin } from "@/lib/session";
+import { useCanTrade, useIsAdmin } from "@/lib/session";
 import { manualProtectionLines } from "@/components/tv/positionProtection";
 
 type Panel = ChartPanel;
@@ -526,11 +526,17 @@ export default function TvWorkspace() {
    */
   const admin = useIsAdmin();
   /*
+   * OWNER17 ACCT-C: manual trading, Automations, Positions & Orders and the
+   * trading overlays are every signed-in account's own (the server scopes each
+   * to the account). False only while the session is still being read.
+   */
+  const canTrade = useCanTrade();
+  /*
    * The ticket and Automations, whichever route asked for them — a scanner
    * "Trade" link, a context-menu row, a stored choice. Derived rather than
-   * reset so the ticket never mounts for an account it can only refuse.
+   * reset so the ticket never mounts before the session is known.
    */
-  const sidePanel = admin || (panel !== "manual" && panel !== "alerts") ? panel : null;
+  const sidePanel = canTrade || (panel !== "manual" && panel !== "alerts") ? panel : null;
 
   // ── the order ticket's target ──
   /** True while the ticket holds anything an operator typed, chose or attested. */
@@ -583,9 +589,8 @@ export default function TvWorkspace() {
      * asked about. Each branch now says which one it is, because a state this
      * panel will never read is not a state it is still reading.
      */
-    // An ordinary account is refused this read outright: no poll, no failure
-    // recorded, and the bottom panel shows no tab that would need one.
-    if (!admin) {
+    // Before the session is known: no poll, no failure recorded.
+    if (!canTrade) {
       setManualState(null); setManualReadAt(null); setManualUnavailable(null);
       return;
     }
@@ -615,15 +620,15 @@ export default function TvWorkspace() {
     void refreshManual();
     const timer = window.setInterval(() => void refreshManual(), 30_000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [tradingSymbol, replayActive, recordManualState, admin]);
+  }, [tradingSymbol, replayActive, recordManualState, canTrade]);
 
   // ── authoritative read-only trading evidence, for the focused instrument ──
   const overlays = useTradingOverlays({
     symbol, interval, visibleCandles, replayCutoff: replay?.horizonCloseTime ?? null,
     // R6 T-2: the only positions in this product that prove a P&L.
     manualPositions: manualState?.positions ?? [],
-    // Trading evidence is the administrator's; a user is not asked to wait for it.
-    enabled: admin,
+    // OWNER17 ACCT-C: the account's own trading evidence.
+    enabled: canTrade,
   });
 
   // ── phone chrome: everything optional starts closed so the chart gets the screen ──
@@ -3155,6 +3160,7 @@ export default function TvWorkspace() {
           onApplyBest={() => void applyBestConfig()}
           loadingBest={loadingBest}
           admin={admin}
+          canTrade={canTrade}
           loadedBars={visibleCandles.length}
           layouts={savedLayouts.layouts}
           layoutRecents={savedLayouts.recents}
@@ -3347,6 +3353,7 @@ export default function TvWorkspace() {
           tradingSymbol={tradingSymbol}
           onOpenTicket={() => setPanel("manual")}
           admin={admin}
+          canTrade={canTrade}
         />
       </div>
 

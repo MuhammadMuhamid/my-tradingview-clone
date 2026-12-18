@@ -9,8 +9,8 @@
  * stores it encrypted and the next step is "Link to deployment" (P-57).
  */
 import Link from "next/link";
+import { AccountPage } from "@/components/AdminOnlyPage";
 import { useCallback, useEffect, useState } from "react";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { Button, Card, CardHeader, Loading, Notice } from "@/components/ui";
 import { botControlApi, type BotControlPanel } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -134,5 +134,5 @@ function NewBotView() {
 }
 
 export default function NewBotPage() {
-  return <AdminOnlyPage title="New bot" width="narrow"><NewBotView /></AdminOnlyPage>;
+  return <AccountPage title="New bot" width="narrow"><NewBotView /></AccountPage>;
 }

@@ -1,6 +1,6 @@
 "use client";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { useEffect, useState, useCallback } from "react";
+import { AccountPage } from "@/components/AdminOnlyPage";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, CardHeader, Empty, PageShell, PageHeader, Notice } from "@/components/ui";
 import { DeploymentForm } from "@/components/DeploymentForm";
@@ -442,7 +442,7 @@ function AutomationsView() {
   );
 }
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
+/** OWNER17 ACCT-C: every signed-in account's own page (its own rows only, enforced by the backend and the Bot). */
 export default function DeploymentsPage() {
-  return <AdminOnlyPage title="Automations"><AutomationsView /></AdminOnlyPage>;
+  return <AccountPage title="Automations"><AutomationsView /></AccountPage>;
 }

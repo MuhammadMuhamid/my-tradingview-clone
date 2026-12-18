@@ -526,7 +526,8 @@ test("the outbound Bot request carries exactly the agreed Shariah context, insid
 
   // ── 20: the block is covered by the HMAC, so tampering breaks auth ──
   const signed = {
-    method: "POST", path: "/api/manual-trading/orders",
+    // OWNER17 ACCT-C: the signed path names the session's account.
+    method: "POST", path: new URL(sent[0]!.url).pathname + new URL(sent[0]!.url).search,
     timestamp: headers["x-manual-timestamp"]!, nonce: headers["x-manual-nonce"]!,
     requestId: headers["x-manual-request-id"]!,
   };
