@@ -431,7 +431,8 @@ export function identityRefusal(cause: unknown): string | null {
       + "Text pasted on this page is not kept, so copy it first if you need it.";
   }
   if (status === 403) {
-    return "This account may read Shariah decisions but not change them; only the administrator can.";
+    // OWNER17:ACCT-B: every account changes its own Shariah work; a 403 is an installation-wide action.
+    return "This account cannot do this: it is an installation-wide action for whoever runs this server, not one account's own Shariah work.";
   }
   return null;
 }

@@ -157,6 +157,7 @@ test("a 401 says the session has ended and offers sign-in that returns to the Sc
   assertAbsent(screen.queryByText(/You may need to sign in again/), "the old guess");
 });
 
+// OWNER17:ACCT-B: the wording no longer names an administrator role; a 403 is an installation-wide action.
 test("a 403 is a different refusal: no sign-in offered, it says who may do this", async () => {
   server.routes.set("POST /api/shariah/assets/1/publications", () => new Response(
     JSON.stringify({ error: "This part of the platform is available to the administrator only." }), { status: 403 }));
@@ -165,7 +166,7 @@ test("a 403 is a different refusal: no sign-in offered, it says who may do this"
   fireEvent.click(screen.getByRole("button", { name: "Publish under TS_SHARIAH_V1" }));
   await settle();
   const alert = within(besidePublish()).getByRole("alert");
-  assert.match(alert.textContent ?? "", /only the administrator can/);
+  assert.match(alert.textContent ?? "", /installation-wide action for whoever runs this server/);
   assertAbsent(within(alert).queryByRole("link", { name: "Sign in again" }), "a sign-in link for a valid session");
 });
 
