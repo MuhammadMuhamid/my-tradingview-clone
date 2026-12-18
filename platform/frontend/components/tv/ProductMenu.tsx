@@ -481,16 +481,6 @@ export function ProductMenu(
                   </span>
                 </span>
               </Link>
-              <Link href="/portfolio" role="menuitem" onClick={() => setOpen(false)}
-                className="tvc-menu-row text-left">
-                My packages
-              </Link>
-              {account.owner && (
-                <Link href="/members" role="menuitem" onClick={() => setOpen(false)}
-                  className="tvc-menu-row text-left">
-                  Members
-                </Link>
-              )}
               <Spacer />
             </>
           )}

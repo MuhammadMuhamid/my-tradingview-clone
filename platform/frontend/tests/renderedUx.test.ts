@@ -350,9 +350,17 @@ test("the not-found page and the chart's product menu offer every destination th
   // route still renders for old bookmarks, and Results is current there.
   assert.ok(fs.existsSync(path.join(ROOT, "app/optimizers/page.tsx")), "the /optimizers alias route was removed");
   for (const route of ["/chart", "/screener", "/alerts", "/research?tab=results", "/research", "/research?tab=optimize", "/stress",
-    "/trading", "/journal", "/bot", "/packages", "/operations", "/shariah", "/getting-started"]) {
+    "/trading", "/journal", "/bot", "/operations", "/shariah", "/getting-started"]) {
     assert.ok(links.includes(route), `${route} is no longer reachable from navigation`);
   }
+  // OWNER17:PKG: Packages and Members are retired (§8.4): not offered anywhere, the
+  // old addresses still answer with a short notice (/portfolio: the member's own record).
+  for (const route of ["/packages", "/portfolio", "/members"]) {
+    assert.equal(links.includes(route), false, `${route} is retired but still in the navigation`);
+    assert.ok(fs.existsSync(path.join(ROOT, `app${route}/page.tsx`)), `${route}'s old address no longer answers`);
+  }
+  assert.doesNotMatch(read("components/tv/ProductMenu.tsx"), /href="\/(portfolio|members|packages)"/);
+  assert.doesNotMatch(read("app/profile/page.tsx"), /href="\/members"/);
 });
 
 test("controls that speak, and failures that are announced", () => {

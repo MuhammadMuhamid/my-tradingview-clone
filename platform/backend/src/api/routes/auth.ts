@@ -146,7 +146,7 @@ export function publicUser(u: users.UserRow) {
     displayName: u.displayName || (u.email ? u.email.split("@")[0]! : "Admin"),
     avatarUrl: u.avatarUrl,
     role: u.role,
-    /** The main administrator, who manages who else is one (Members page). */
+    /** The main administrator (OWNER_EMAIL); the Members page it managed roles from is retired. */
     owner: users.isOwner(u),
     onboarded: u.onboardedAt !== null,
     // The original admin signs in with the server-configured password;

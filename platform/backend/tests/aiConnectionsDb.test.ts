@@ -263,7 +263,8 @@ test("AI connection tokens", async (t) => {
     }
     const lib = (await call(bossCookie, "GET", `/api/pine/${libraryId}`)).json() as { source: string };
     assert.match(lib.source, /indicator\("L"\)/, "library unchanged");
-    assert.equal((await call(bossCookie, "GET", "/api/admin/members")).statusCode, 200, "the owner's browser still can");
+    // OWNER17:PKG: the Members list is retired (410 for everyone); the audit log is an admin read that stays.
+    assert.equal((await call(bossCookie, "GET", "/api/admin/audit")).statusCode, 200, "the owner's browser still can");
   });
 
   await t.test("every allowlisted route is a read or a write of the account's own chart or scripts", async () => {
@@ -353,18 +354,17 @@ test("AI connection tokens", async (t) => {
   });
 
   await t.test("promotion and demotion end the account's tokens; a promoted admin's new token is still deny-by-default", async () => {
-    stepUpLimiter.reset(boss.id);
-    const promote = await call(bossCookie, "POST", `/api/admin/members/${ada.id}/role`, { role: "admin", password: USER_PASSWORD });
-    assert.equal(promote.statusCode, 200, promote.body);
+    // OWNER17:PKG: roles change through the audited maintenance command (the Members page is retired).
+    assert.equal((await setRole("ada@example.com", "admin")).status, "changed");
+    forgetUser(ada.id);
     assert.equal((await bearer(adaEdit.token, "GET", "/api/layouts")).statusCode, 401, "role change ended the token");
     const adaAdminCookie = await login("ada@example.com", USER_PASSWORD);
     const adminToken = await createToken(adaAdminCookie, ada.id, "edit");
     for (const [method, url] of ADMIN_ROUTES.slice(0, 12)) {
       assert.equal((await bearer(adminToken.token, method, url, method === "GET" ? undefined : {})).statusCode, 403, `${method} ${url}`);
     }
-    stepUpLimiter.reset(boss.id);
-    const demote = await call(bossCookie, "POST", `/api/admin/members/${ada.id}/role`, { role: "user", password: USER_PASSWORD });
-    assert.equal(demote.statusCode, 200, demote.body);
+    assert.equal((await setRole("ada@example.com", "user")).status, "changed");
+    forgetUser(ada.id);
     assert.equal((await bearer(adminToken.token, "GET", "/api/layouts")).statusCode, 401, "demotion ended it at once");
     const listed = (await call(await login("ada@example.com", USER_PASSWORD), "GET", "/api/auth/ai-connections")).json() as
       { connections: { id: string; status: string }[] };
@@ -429,7 +429,7 @@ test("AI connection tokens", async (t) => {
     assert.equal((await call(null, "GET", "/api/layouts")).statusCode, 401);
     const basic = await call(bobAgain, "GET", "/api/layouts", undefined, { authorization: "Basic Ym9iOnBhc3M=" });
     assert.equal(basic.statusCode, 200, "a non-bearer Authorization header leaves the cookie path alone");
-    assert.equal((await call(bossCookie, "GET", "/api/admin/members")).statusCode, 200);
+    assert.equal((await call(bossCookie, "GET", "/api/admin/audit")).statusCode, 200);
   });
 
   await t.test("at most ten working connections", async () => {

@@ -1,6 +1,84 @@
-# Packages and cohorts
+# Packages and cohorts — HISTORICAL (retired for now, 2026-12-18)
 
-**Status:** the ledger, calendar, rules, API and the administrator's page (Trading →
+> **Retired for now** (owner mission §8.4, X-21). The owner likes the pooled-investment
+> idea for later but does not need it today. Everything below this box describes the
+> feature as it was built by **Mahamid** (original author, 2026-11-07 to 2026-12-14),
+> and is kept as the historical record. Do not reactivate it without the owner's
+> explicit approval.
+>
+> **What is retired.** The Packages page (`/packages`) and the Members page (`/members`)
+> show a short "retired" notice; Trading has no Packages tab and the account menu no
+> *My packages* or *Members*. Every route that would start new pooled activity or
+> manage members answers **410** (`packages_retired`, `members_retired`) for every
+> account, the owner included: create/status/attach/schedule package, add/approve
+> member, deposit, browse and join, the Members list and role change. Roles change only
+> through the audited maintenance command `npm run set-role -- <email> <admin|user>`.
+>
+> **What stays, because records may still be owed.** Every table, row and migration
+> (`053`, `054`) is untouched; nothing was dropped or recalculated. Reads: the
+> administrator's package list, cohort detail and audit log (`/api/admin/packages`,
+> `/api/admin/cohorts/:id`, `/api/admin/audit`) and a member's own statement
+> (`/api/portfolio`, page `/portfolio` by its address, read-only). Winding down money
+> already recorded: a settled cohort's unpaid value can still be paid out
+> (`POST /api/admin/memberships/:id/withdrawals`, re-entered credential, as before),
+> and existing cohorts still finish, by hand or by the scheduler: one that **holds member
+> money** (its ledger doesn't sum to zero) starts and settles as before, and one nobody
+> funded is **cancelled at its start** (no ledger row), so an approved seat in it never
+> blocks that member's account deletion. The scheduler schedules no new cohort; it starts
+> only while some cohort is open, running or settling, and logs the counts (a warning
+> `…cohorts still hold recorded member money…` when money is held); otherwise it logs that
+> it is not started. Account deletion is still refused while member money is unsettled
+> or the member holds a seat in an unfinished cohort (OD-6).
+>
+> **Owner check before relying on the retirement** (read-only, on the real database):
+> ```sql
+> SELECT c.id, c.status, p.name, sum(e.amount)::text AS held
+>   FROM cohorts c JOIN packages p ON p.id = c.package_id JOIN ledger_entries e ON e.cohort_id = c.id
+>  GROUP BY c.id, c.status, p.name HAVING sum(e.amount) <> 0;
+> -- Approved seats in unfinished cohorts: these block the member's account deletion
+> -- until the cohort is cancelled (unfunded, at its start) or settled.
+> SELECT c.id, c.status, c.starts_at, p.name, count(m.id) AS seats
+>   FROM cohorts c JOIN packages p ON p.id = c.package_id
+>   JOIN memberships m ON m.cohort_id = c.id AND m.status = 'approved'
+>  WHERE c.status IN ('open', 'running', 'settling') GROUP BY c.id, c.status, c.starts_at, p.name;
+> SELECT count(*) FROM memberships WHERE status = 'requested';
+> ```
+> No rows in the first two: nothing is owed and the retirement is complete (pending
+> requests carry no money). Rows: decide whether to let those cohorts finish and pay
+> members out through the kept paths (the default), to stop even that
+> (`PACKAGE_SCHEDULER_ENABLED=false`; unfunded cohorts then stay open and their seats
+> keep blocking deletion until advanced by hand), or to settle them outside the app.
+>
+> **Using the kept paths** (API only; there is no page). Signed in as the administrator
+> in a browser on the Platform's own origin (the origin guard refuses other sites), from
+> its developer console:
+> ```js
+> // a settled cohort's members, entries and values; membershipId and "value"/"paidOut" are here
+> await (await fetch("/api/admin/cohorts/<cohortId>")).json();
+> // record a payout already made to the member; re-enter your password, or `code` from
+> // your authenticator app when two-factor is on; reuse the same idempotencyKey on a retry
+> await fetch("/api/admin/memberships/<membershipId>/withdrawals", { method: "POST",
+>   headers: { "content-type": "application/json" },
+>   body: JSON.stringify({ amount: "300", reference: "bank ref", idempotencyKey: "payout-<membershipId>-1",
+>     password: "…" }) });
+> // move a cohort along by hand (only one holding money, or past its start)
+> await fetch("/api/admin/cohorts/<cohortId>/advance", { method: "POST" });
+> ```
+> Amounts are plain decimals (`300` or `300.5`); at most the member's unpaid value. Or ask
+> the developer to do it.
+>
+> **Archive and restore.** The last commit with the full feature is Platform
+> `7405fdd5db55b76293b9edb52c6b447eea14bdda` (tag it, e.g.
+> `archive/packages-members-20261218`). To restore, with the owner's approval:
+> `git checkout <archive-ref> -- platform/backend/src/api/routes/packages.ts
+> platform/backend/src/api/routes/members.ts platform/backend/src/packages/scheduler.ts
+> platform/backend/src/repositories/roles.ts platform/frontend/app/packages
+> platform/frontend/app/members platform/frontend/app/portfolio` plus the Packages tab
+> and menu links (`frontend/lib/navigation.ts`, `components/tv/ProductMenu.tsx`,
+> `app/profile/page.tsx`, `lib/api.ts` package clients) and the tests of the same names;
+> no migration is needed. The campaign index is `REPORTS/O17-PKG-ARCHIVE.md`.
+
+**Status (historical):** the ledger, calendar, rules, API and the administrator's page (Trading →
 Packages, `/packages`) and members' page (`/portfolio`, from *My portfolio* in the account
 menu) exist and are tested. Live trading doesn't use any of it yet. Wiring it into
 order sizing is a separate change.

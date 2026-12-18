@@ -176,12 +176,13 @@ test("X-22(b): with sign-in off, money and role changes that need a confirmed ac
   t.after(() => Object.assign(config, previous));
   const app = buildServer(() => ({} as LiveRunner));
   t.after(() => app.close());
-  const deposit = await app.inject({
-    method: "POST", url: `/api/admin/memberships/${USER}/deposits`,
+  // OWNER17:PKG: deposits are retired (410); a withdrawal (paying out a settled cohort) still needs a confirmed actor.
+  const payout = await app.inject({
+    method: "POST", url: `/api/admin/memberships/${USER}/withdrawals`,
     payload: { amount: "100", reference: "bank ref", idempotencyKey: "11111111-1111-4111-8111-111111111111" },
   });
-  assert.equal(deposit.statusCode, 403, deposit.body);
-  assert.equal((deposit.json() as { code: string }).code, "auth_disabled");
+  assert.equal(payout.statusCode, 403, payout.body);
+  assert.equal((payout.json() as { code: string }).code, "auth_disabled");
 });
 
 test("REVIEW L2: LEGACY_ADMIN_SESSION accepts only accept/reject; anything else stops the process", async () => {

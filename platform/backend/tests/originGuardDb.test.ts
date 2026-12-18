@@ -138,17 +138,21 @@ test("origin guard and push ownership", async (t) => {
     assert.equal((await users.getUser(ada.id))!.role, "user");
   });
 
-  await t.test("the owner's promote from another site is refused before the route; from this site it works", async () => {
+  await t.test("the owner's promote from another site is refused before the route; from this site the retired route answers 410", async () => {
     const forged = await rolePost(bossCookie, ada.id, { role: "admin", password: PASSWORD }, SIBLING);
     assert.equal(forged.statusCode, 403);
     assert.equal(forged.json().error, REFUSED);
     assert.equal((await users.getUser(ada.id))!.role, "user", "nothing changed");
-    const ok = await rolePost(bossCookie, ada.id, { role: "admin", password: PASSWORD });
-    assert.equal(ok.statusCode, 200, ok.body);
+    // OWNER17:PKG: the Members page is retired (§8.4); the maintenance command changes roles.
+    const retired = await rolePost(bossCookie, ada.id, { role: "admin", password: PASSWORD });
+    assert.equal(retired.statusCode, 410, retired.body);
+    assert.equal((await users.getUser(ada.id))!.role, "user");
+    await setRole("ada@example.com", "admin");
+    forgetUser(ada.id);
     assert.equal((await users.getUser(ada.id))!.role, "admin");
   });
 
-  await t.test("a promoted administrator reaches admin writes but not the owner's promote/demote", async () => {
+  await t.test("a promoted administrator reaches admin writes but not the retired promote/demote", async () => {
     const adaCookie = await login("ada@example.com");
     // An admin-only write: the gate lets it through (the route then validates the empty body).
     const write = await call(adaCookie, "POST", "/api/deployments", {});
@@ -156,15 +160,15 @@ test("origin guard and push ownership", async (t) => {
     assert.notEqual(write.statusCode, 401, write.body);
     stepUpLimiter.reset(ada.id);
     const promote = await call(adaCookie, "POST", `/api/admin/members/${bob.id}/role`, { role: "admin", password: PASSWORD });
-    assert.equal(promote.statusCode, 403);
-    assert.equal((promote.json() as { code: string }).code, "owner_only");
+    assert.equal(promote.statusCode, 410);
+    assert.equal((promote.json() as { code: string }).code, "members_retired");
     assert.equal((await users.getUser(bob.id))!.role, "user");
     // The same admin write from a sibling site is refused.
     assert.equal((await call(adaCookie, "POST", "/api/deployments", {}, SIBLING)).json().error, REFUSED);
 
-    // Demotion by the owner ends her sessions: the very next write is refused.
-    const demote = await rolePost(bossCookie, ada.id, { role: "user", password: PASSWORD });
-    assert.equal(demote.statusCode, 200, demote.body);
+    // Demotion (the maintenance command, as this process sees it) ends her sessions: the very next write is refused.
+    assert.equal((await setRole("ada@example.com", "user")).status, "changed");
+    forgetUser(ada.id);
     assert.equal((await call(adaCookie, "POST", "/api/deployments", {})).statusCode, 401);
   });
 

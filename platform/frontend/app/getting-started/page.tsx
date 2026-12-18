@@ -315,7 +315,7 @@ export default function GettingStarted() {
                 ["Credentials", <>No trading key exists anywhere in this application. An operator may set read-only market-data keys (Alpaca, OANDA practice).</>],
                 ["Data", <>Public exchange endpoints for history, plus a live stream for the forming candle. Where Binance refuses this server&rsquo;s location, its markets say so and the other venues still work.</>],
                 ["Sign-in", <>On by default. The login screen says <C>You stay signed in on this device for 90 days</C>. An installation configured without authentication shows no <C>Sign out</C> control at all, rather than a button that does nothing.</>],
-                ["Navigation", <>The left rail: <C>Chart</C>, <C>Screener</C>, <C>Trading</C> (with <C>Automations</C>, <C>Journal</C>, <C>Bot</C> and <C>Packages</C> as tabs), <C>Alerts</C>, <C>Research</C>, <C>Operations</C> and <C>Shariah screening</C>. A Standard account sees Chart, Screener, Alerts and Shariah screening. This page is the <C>?</C> at the top right; <C>My packages</C> is in the account menu.</>],
+                ["Navigation", <>The left rail: <C>Chart</C>, <C>Screener</C>, <C>Trading</C> (with <C>Automations</C>, <C>Journal</C> and <C>Bot</C> as tabs), <C>Alerts</C>, <C>Research</C>, <C>Operations</C> and <C>Shariah screening</C>. A Standard account sees Chart, Screener, Alerts and Shariah screening. This page is the <C>?</C> at the top right. Packages are retired for now.</>],
               ]}
             />
           </Section>
@@ -428,7 +428,6 @@ export default function GettingStarted() {
                 ["Prove it first", <>A deployment can run in Paper, which simulates the fill instead of sending it.</>],
                 ["Watch it", <>Orders and positions appear in the ticket and as chart overlays. Any order row opens a <C>Timeline</C> of the evidence behind it.</>],
                 ["Account for it", <>The <A href="/journal">Journal</A> accumulates what happened; <A href="/operations">Operations</A> says whether the machinery is healthy.</>],
-                ["Keep members\u2019 books", <><A href="/packages">Packages</A> is bookkeeping for members in fixed-term cohorts: you record the money they send you and what you pay back. It isn&rsquo;t connected to live trading, so no trades are placed for members.</>],
               ]}
             />
           </Section>

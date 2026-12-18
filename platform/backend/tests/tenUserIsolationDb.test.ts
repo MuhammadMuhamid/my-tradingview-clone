@@ -595,27 +595,19 @@ test("ten Standard users each see and control only their own data", async (t) =>
     assert.equal((await call(a.cookie, "GET", "/api/auth/2fa/status")).json().enabled, true);
     assert.equal((await call(b.cookie, "GET", "/api/auth/2fa/status")).json().enabled, false, "A's 2FA shows as B's");
 
-    // Package membership: A joins a cohort; B's portfolio shows none of it.
-    const { twoFactorLimiter } = await import("../src/security/rateLimit");
-    const strategyId = (await query<{ id: number }>("SELECT id FROM strategies ORDER BY id LIMIT 1")).rows[0]!.id;
-    const deployment = (await query<{ id: string }>(
-      "INSERT INTO deployments (strategy_id, symbol, timeframe, params) VALUES ($1, 'BTCUSDT', '15m', '{}') RETURNING id",
-      [strategyId])).rows[0]!.id;
-    const pkg = await call(adminCookie, "POST", "/api/admin/packages",
-      { name: "Iso 1M", term: "month", minAmount: "100", tradePercent: "25", joinInstructions: "x" });
-    assert.equal(pkg.statusCode, 201, pkg.body);
-    const packageId = pkg.json().id as string;
-    assert.equal((await call(adminCookie, "POST", `/api/admin/packages/${packageId}/deployments`, { deploymentId: deployment })).statusCode, 201);
-    const cohort = await call(adminCookie, "POST", `/api/admin/packages/${packageId}/cohorts`);
-    assert.equal(cohort.statusCode, 201, cohort.body);
-    const cohortId = cohort.json().id as string;
-    twoFactorLimiter.reset(ADMIN_ID);
-    assert.equal((await call(adminCookie, "POST", `/api/admin/packages/${packageId}/status`, { status: "active", password: "owner password" })).statusCode, 200);
+    // Package membership: A's (pre-retirement) join request; B's portfolio shows none of it.
+    // OWNER17:PKG: Packages are retired (§8.4), so the request is seeded through the ledger
+    // and joining answers 410 for A as for everyone.
+    const pkgRepo = await import("../src/repositories/packages");
+    const packageId = await pkgRepo.createPackage({ name: "Iso 1M", term: "month", minAmount: "100", tradePercent: "25", actor: ADMIN_ID });
+    const cohortId = await pkgRepo.scheduleNextCohort(packageId, new Date());
+    await pkgRepo.setPackageStatus(packageId, "active", ADMIN_ID);
     const joined = await call(a.cookie, "POST", `/api/packages/cohorts/${cohortId}/join`, namesOwner(b.id, {}));
-    assert.equal(joined.statusCode, 201, joined.body);
-    const membershipId = joined.json().membershipId as string;
+    assert.equal(joined.statusCode, 410, joined.body);
+    const membershipId = await pkgRepo.requestMembership(a.id, cohortId);
     const { rows: memberRows } = await query<{ user_id: string }>("SELECT user_id FROM memberships WHERE id = $1", [membershipId]);
-    assert.equal(memberRows[0]!.user_id, a.id, "the membership is A's, whatever the body named");
+    assert.equal(memberRows[0]!.user_id, a.id, "the membership is A's");
+    assert.equal((await query("SELECT 1 FROM memberships WHERE user_id = $1", [b.id])).rowCount, 0, "the refused join named B and created nothing");
     assert.equal((await call(a.cookie, "GET", "/api/portfolio")).json().pending.length, 1);
     for (const other of users.filter((u) => u.id !== a.id)) {
       const body = JSON.stringify((await call(other.cookie, "GET", "/api/portfolio")).json());
