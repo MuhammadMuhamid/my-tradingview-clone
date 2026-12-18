@@ -12,6 +12,7 @@ import { mountChart } from "./harness/chart";
 import { CANONICAL } from "./harness/market";
 import { cleanup } from "@testing-library/react";
 import { resetInstrumentStatsCache } from "@/lib/useInstrumentStats";
+import { binanceRefusal, binanceSeedTickers } from "@/lib/useWatchlistTickers";
 
 const REASON = "Binance is not available from this location";
 
@@ -106,4 +107,20 @@ test("Binance reachable: every seed is requested, nothing is remembered", async 
   await mountChart();
   await settle(8);
   assert.ok(server.callsTo("/api/symbols/tickers").length > first, "a remount seeds again as before");
+});
+
+test("OWNER17 console: seeds started together on a refused installation send ONE request, and both learn the refusal", async () => {
+  server.legacyTickerRefusal = REASON;
+  const both = await Promise.allSettled([binanceSeedTickers(["BTCUSDT"]), binanceSeedTickers(["ETHUSDT"])]);
+  assert.equal(server.callsTo("/api/symbols/tickers").length, 1, "the second waits for the first instead of asking");
+  for (const outcome of both) {
+    assert.equal(outcome.status, "rejected");
+    assert.equal(binanceRefusal((outcome as PromiseRejectedResult).reason), REASON);
+  }
+});
+
+test("Binance reachable: seeds started together each ask for their own symbols and both answer", async () => {
+  const both = await Promise.all([binanceSeedTickers(["BTCUSDT"]), binanceSeedTickers(["SOLUSDT"])]);
+  assert.equal(server.callsTo("/api/symbols/tickers").length, 2);
+  assert.ok(both.every((rows) => Array.isArray(rows)));
 });

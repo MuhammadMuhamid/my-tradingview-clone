@@ -125,19 +125,41 @@ const BINANCE_REFUSAL_MEMORY_MS = 10 * 60_000;
 let rememberedRefusal: { reason: string; at: number } | null = null;
 
 /** Test seam: forget a remembered refusal (each DOM test is a fresh page). */
-export function resetBinanceRefusalMemo(): void { rememberedRefusal = null; }
+export function resetBinanceRefusalMemo(): void { rememberedRefusal = null; inflightSeed = null; }
+
+/*
+ * A seed already on its way. Two hook instances mounting together (or a dev
+ * double mount) used to send two requests before either answer arrived, so a
+ * refused location still logged two 422s per page load. A later caller waits
+ * for the request in flight and then reads the memo: refused → no request;
+ * answered → it asks for its own symbols exactly as before.
+ */
+let inflightSeed: Promise<unknown> | null = null;
+
+function remembered(): string | null {
+  return rememberedRefusal && Date.now() - rememberedRefusal.at < BINANCE_REFUSAL_MEMORY_MS
+    ? rememberedRefusal.reason : null;
+}
 
 /** `api.tickers`, answering a location refusal already given on this page without a request. */
 export async function binanceSeedTickers(symbols: readonly string[], signal?: AbortSignal): Promise<Ticker24h[]> {
-  if (rememberedRefusal && Date.now() - rememberedRefusal.at < BINANCE_REFUSAL_MEMORY_MS) {
-    throw new ApiError(422, rememberedRefusal.reason);
+  const known = remembered();
+  if (known !== null) throw new ApiError(422, known);
+  if (inflightSeed) {
+    await inflightSeed.catch(() => undefined);
+    const learned = remembered();
+    if (learned !== null) throw new ApiError(422, learned);
   }
+  const request = api.tickers(symbols, signal);
+  inflightSeed = request;
   try {
-    return await api.tickers(symbols, signal);
+    return await request;
   } catch (cause) {
     const reason = binanceRefusal(cause);
     if (reason !== null) rememberedRefusal = { reason, at: Date.now() };
     throw cause;
+  } finally {
+    if (inflightSeed === request) inflightSeed = null;
   }
 }
 
