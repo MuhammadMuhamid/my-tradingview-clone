@@ -20,6 +20,13 @@
  * graceful: no new claim; a run in progress gets `stopGraceMs` to finish and
  * upload, and is otherwise handed back at once (`/release`) rather than left
  * to its lease.
+ *
+ * OWNER17:CMP-11: it keeps the market data columns of the inputs it received
+ * (`inputCache.ts`, in memory, `inputCacheMb`) and names them on its claim, so
+ * the next setting of the same search arrives without them; the rebuilt input
+ * must still match the job's hash, or the run is handed back and sent in full.
+ * While its memory pressure is critical (as its operating system measures it)
+ * it takes no new run — it still reports in — and resumes when it eases.
  */
 import { createHash } from "node:crypto";
 import { NativeEngineChangedError, nativeEngineIdentity } from "../engine/nativeRun";
@@ -30,6 +37,7 @@ import {
 import { pineEngineFingerprint } from "../pine/pineIdentity";
 import { decodeNativeInput, decodePineInput, encodeWire } from "./wire";
 import { runnerWords, sampler } from "./deviceSample";
+import { InputCache, type InputPart } from "./inputCache";
 
 export interface DeviceRunnerOptions {
   url: string;
@@ -41,6 +49,10 @@ export interface DeviceRunnerOptions {
   uploadPatienceMs?: number;
   /** On stop: how long a run in progress may still finish and upload before it is handed back (default 10 s). */
   stopGraceMs?: number;
+  /** CMP-11: memory for the market data columns kept between runs (default 64 MB; 0 keeps none). */
+  inputCacheMb?: number;
+  /** CMP-11 (tests): the sampler to use; by default this computer's own. */
+  measure?: ReturnType<typeof sampler>;
   log?: (event: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -110,7 +122,11 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
 export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void; done: Promise<string> } {
   const lanes = Math.max(1, opts.lanes ?? 1);
   const stopGraceMs = opts.stopGraceMs ?? 10_000;
-  const measure = sampler();
+  const measure = opts.measure ?? sampler();
+  const cache = new InputCache(Math.max(0, opts.inputCacheMb ?? 64) * 1048576);
+  /** CMP-11: after an input could not be rebuilt, the next claim names no columns (the run then comes in full). */
+  let sendWhole = false;
+  let pausedForMemory = false;
   /** Runs this computer holds now, by job id: their stop switch. */
   const inFlight = new Map<string, () => void>();
   // CMP-10: the heaps one run may use here, so the Platform sizes what it hands this computer by this computer.
@@ -124,7 +140,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
   const stopping = new AbortController();
   let fatal: string | null = null;
 
-  const call = async (path: string, body: unknown, timeoutMs = 60_000): Promise<{ status: number; json: unknown }> => {
+  const call = async (path: string, body: unknown, timeoutMs = 60_000): Promise<{ status: number; json: unknown; bytes: number | null }> => {
     const res = await fetch(`${opts.url}${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${opts.token}`, "content-type": "application/json", accept: "application/json" },
@@ -134,26 +150,57 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     let json: unknown = null;
     try { json = await res.json(); } catch { json = null; }
     if (res.status === 401) throw new Fatal("this computer's key was refused (disconnected, expired, or the account signed out everywhere)");
-    return { status: res.status, json };
+    const length = Number(res.headers.get("content-length"));
+    return { status: res.status, json, bytes: Number.isFinite(length) && length > 0 ? length : null };
   };
 
-  const runJob = async (job: Job): Promise<void> => {
+  /** Hand a run back now rather than leave it to its lease (stopping; CMP-11: its input could not be rebuilt). */
+  const release = async (job: { id: string; attemptId: string }, reason?: "input_unreadable"): Promise<void> => {
+    try {
+      const res = await call(`/api/compute/jobs/${job.id}/release`, { attemptId: job.attemptId, ...(reason ? { reason } : {}) }, 10_000);
+      log("run handed back", { jobId: job.id, status: res.status, released: (res.json as { released?: boolean } | null)?.released ?? null,
+        ...(reason ? { reason } : {}) });
+    } catch (e) {
+      log("run not handed back; its lease will return it", { jobId: job.id, error: (e as Error).message });
+    }
+  };
+
+  /**
+   * CMP-11: the claimed job's full input — sent whole, or rebuilt from its
+   * parts and the columns offered on this claim — checked against its hash.
+   * Null (and the run handed back) when it cannot be rebuilt exactly.
+   */
+  const receive = async (claimed: Job & { inputParts?: InputPart[] }, offered: Map<string, Buffer>):
+    Promise<{ job: Job; refs: number } | null> => {
+    if (typeof claimed.input === "string" && claimed.inputParts === undefined) {
+      if (createHash("sha256").update(claimed.input).digest("hex") === claimed.inputSha256) cache.learn(claimed.input);
+      return { job: claimed, refs: 0 };
+    }
+    const rebuilt = InputCache.assemble(claimed.inputParts, offered);
+    if (rebuilt && createHash("sha256").update(rebuilt.input).digest("hex") === claimed.inputSha256) {
+      cache.learn(rebuilt.input, rebuilt.refs);
+      const { inputParts: _parts, ...job } = claimed;
+      return { job: { ...job, input: rebuilt.input }, refs: rebuilt.refs.length };
+    }
+    // Something it held is not what the Platform meant: forget it, hand the run back, take it whole next time.
+    const named = (Array.isArray(claimed.inputParts) ? claimed.inputParts : [])
+      .flatMap((p) => (p && typeof p === "object" && typeof (p as { ref?: unknown }).ref === "string" ? [(p as { ref: string }).ref] : []));
+    cache.drop(named);
+    sendWhole = true;
+    log("input could not be rebuilt from the columns held here; handing the run back", { jobId: claimed.id, columns: named.length });
+    await release(claimed, "input_unreadable");
+    return null;
+  };
+
+  const runJob = async (job: Job, received: { bytes: number | null; refs: number }): Promise<void> => {
     const startedAt = Date.now();
     log("job claimed", { jobId: job.id, attemptId: job.attemptId, symbol: job.symbol, timeframe: job.timeframe,
-      inputBytes: job.input.length });
+      inputBytes: job.input.length, receivedBytes: received.bytes, reusedColumns: received.refs });
     const halt = new AbortController();
     let stopWhy: string | null = null;
     let stage = "simulating";
     inFlight.set(job.id, () => { if (!stopWhy) stopWhy = "stopping"; halt.abort(); });
-    /** This computer is being stopped: hand the run back now rather than leave it to its lease. */
-    const handBack = async (): Promise<void> => {
-      try {
-        const res = await call(`/api/compute/jobs/${job.id}/release`, { attemptId: job.attemptId }, 10_000);
-        log("run handed back", { jobId: job.id, status: res.status, released: (res.json as { released?: boolean } | null)?.released ?? null });
-      } catch (e) {
-        log("run not handed back; its lease will return it", { jobId: job.id, error: (e as Error).message });
-      }
-    };
+    const handBack = (): Promise<void> => release(job);
     // A claim answered after this computer began stopping is handed straight back.
     if (stopping.signal.aborted) { inFlight.delete(job.id); await handBack(); return; }
     const beat = async (): Promise<void> => {
@@ -217,13 +264,26 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     let offline = false;
     while (!stopping.signal.aborted) {
       try {
-        const res = await call("/api/compute/claim", { engine: runnerEngine(), report: report() }, 10 * 60_000);
+        const now = report();
+        // CMP-11: under critical memory pressure, report in but take no new run until it eases.
+        const pressed = now.sample.memPressure === "critical";
+        if (pressed !== pausedForMemory) {
+          pausedForMemory = pressed;
+          log(pressed ? "memory pressure critical: taking no new run until it eases" : "memory pressure eased: taking runs again",
+            { lane: n, memAvailableMb: now.sample.memAvailableMb ?? null, swapUsedMb: now.sample.swapUsedMb ?? null });
+        }
+        const offered = sendWhole || cache.maxBytes === 0 ? new Map<string, Buffer>() : cache.offer();
+        sendWhole = false;
+        const res = await call("/api/compute/claim", { engine: runnerEngine(), report: now, ...(pressed ? { take: false } : {}),
+          ...(cache.maxBytes > 0 ? { inputCache: { held: [...offered.keys()] } } : {}) }, 10 * 60_000);
         if (offline) { log("Platform reachable again", { lane: n }); offline = false; }
         if (res.status === 409) throw new Fatal((res.json as { error?: string } | null)?.error ?? "the Platform refused this computer");
         if (res.status !== 200) { await sleep(pollMs, stopping.signal); continue; }
-        const job = (res.json as { job: Job | null }).job;
-        if (!job) { await sleep(pollMs, stopping.signal); continue; }
-        await runJob(job);
+        const claimed = (res.json as { job: (Job & { inputParts?: InputPart[] }) | null }).job;
+        if (!claimed) { await sleep(pollMs, stopping.signal); continue; }
+        const got = await receive(claimed, offered);
+        if (!got) continue;
+        await runJob(got.job, { bytes: res.bytes, refs: got.refs });
       } catch (e) {
         if (e instanceof Fatal) { fatal = e.message; stopping.abort(); break; }
         if (!offline) { log("Platform unreachable; waiting", { lane: n, error: (e as Error).message }); offline = true; }

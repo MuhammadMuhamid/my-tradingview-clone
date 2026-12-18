@@ -10,6 +10,11 @@
  * runner's own `computeJob` (the Pine worker thread, as on the computer), and
  * stored through `submitForDevice`. Every figure of every setting must match.
  *
+ * OWNER17:CMP-11: the computer keeps the market data columns it was sent
+ * (`InputCache`) and names them on each claim, so every setting after the
+ * first arrives as parts with references; it rebuilds the input from its own
+ * cache, and the figures must still match the server's own run.
+ *
  * DATA: SYNTHETIC FIXTURE candles (`support/pineSearchFixture.ts`).
  */
 process.env.COMPUTE_EXECUTION = "local";
@@ -54,6 +59,7 @@ test("Pine search settings: computer == this server", async (t) => {
   const worker = await import("../src/engine/worker");
   const jobs = await import("../src/compute/deviceJobs");
   const { computeJob, runnerEngine } = await import("../src/compute/deviceRunner");
+  const { InputCache } = await import("../src/compute/inputCache");
   const { forgetRememberedReads } = await import("../src/engine/marketSource");
   const fx = await import("./support/pineSearchFixture");
   after(() => closePool());
@@ -105,10 +111,27 @@ test("Pine search settings: computer == this server", async (t) => {
       // 2. A computer runs the second, through the device path.
       const there = await search(scriptId);
       const ability = { pine: true, capacity: null };
+      const cache = new InputCache(64 * 1048576);
       for (let i = 0; i < 4; i += 1) {
-        const job = await jobs.claimForDevice(mac, QUIET, ability, registry);
-        assert.ok(job && typeof job === "object", "a Pine setting is handed to the computer");
-        assert.equal(job.kind, "pine");
+        const offered = cache.offer();
+        const claimed = await jobs.claimForDevice(mac, QUIET, { ...ability, held: new Set(offered.keys()) }, registry);
+        assert.ok(claimed && typeof claimed === "object", "a Pine setting is handed to the computer");
+        assert.equal(claimed.kind, "pine");
+        // CMP-11: what the computer receives (`sentJob`), rebuilt from its own cache.
+        const sent = jobs.sentJob(claimed);
+        let input = sent.input;
+        if (i === 0) assert.equal(sent.inputParts, undefined, "the first setting arrives whole");
+        else {
+          assert.equal(sent.input, undefined, "a later setting arrives without the columns the computer holds");
+          const rebuilt = InputCache.assemble(sent.inputParts, offered)!;
+          assert.ok(rebuilt.refs.length > 0);
+          input = rebuilt.input;
+          const sentChars = sent.inputParts!.reduce((n: number, p) => n + (typeof p === "string" ? p.length : 0), 0);
+          assert.ok(sentChars < claimed.input.length, `sent ${sentChars} of ${claimed.input.length} characters`);
+        }
+        assert.equal(input, claimed.input, "bit-identical to the full input");
+        cache.learn(input!);
+        const job = { ...sent, input: input! };
         const outcome = await computeJob(job, new AbortController().signal);
         assert.equal(outcome.kind, "ok", JSON.stringify(outcome));
         const stored = await jobs.submitForDevice(mac, job.id, job.attemptId, job.inputSha256,

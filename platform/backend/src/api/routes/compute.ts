@@ -14,7 +14,14 @@
  *   POST /api/compute/claim                {engine}                    → {job} | {job: null}
  *   POST /api/compute/jobs/:id/heartbeat   {attemptId, stage?}         → {ok} | 409 {stop}
  *   POST /api/compute/jobs/:id/result      {attemptId, inputSha256, outcome} → accepted / duplicate / 409
- *   POST /api/compute/jobs/:id/release     {attemptId}                 → {released} (CMP-08: stopping)
+ *   POST /api/compute/jobs/:id/release     {attemptId, reason?}        → {released} (CMP-08: stopping;
+ *                                                                        CMP-11: reason "input_unreadable")
+ *
+ * OWNER17:CMP-11: a claim may name `inputCache: {held: [sha256…]}` (the market
+ * data columns the computer already holds, `compute/inputCache.ts`); the job
+ * then comes as `inputParts` with references for those columns of ITS OWN
+ * input. A claim with `take: false` (the computer's memory pressure is
+ * critical) records its report and is answered `{job: null}`.
  *
  * CMP-08: the claim and heartbeat bodies may carry `report: {sample, runner}`,
  * this computer's own small measured sample; it is stored bounded
@@ -42,7 +49,7 @@ import { listComputers, recordEngineCheck, recordReport } from "../../compute/te
 import { cleanName } from "./aiConnections";
 import {
   CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimAbility, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
-  submitForDevice,
+  sentJob, submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
 import { computeExecution } from "../../compute/executionMode";
@@ -145,12 +152,14 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/compute/claim", async (req, reply) => {
     const device = deviceOf(req, reply);
     if (!device) return reply;
-    const body = (req.body ?? {}) as { engine?: unknown; report?: unknown };
+    const body = (req.body ?? {}) as { engine?: unknown; report?: unknown; inputCache?: unknown; take?: unknown };
     await storeReport(device.id, body.report, req.log);
     const match = engineMatches(body.engine);
     // CMP-08: the account's Computers list says when a computer is refused for its engine.
     try { await recordEngineCheck(device.id, match); } catch (e) { req.log.warn({ err: (e as Error).message }, "engine check not stored"); }
     if (!match) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
+    // CMP-11: the computer is only reporting in (its memory pressure is critical): nothing is handed over.
+    if (body.take === false) return { job: null };
     // CMP-10: Pine search settings only to a computer on this server's Pine engine; sizes within its own report.
     const job = await claimForDevice(device, req.log, claimAbility(body));
     // Review M3: this account already has the most claims being prepared at once; the computer asks again.
@@ -163,7 +172,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(429).header("retry-after", "5").send({ code: "server_busy",
         error: "This site is already preparing as much price history for computers as it can hold at once; ask again shortly." });
     }
-    return { job };
+    // CMP-11: a job with parts goes as its parts (the columns the computer holds are left out).
+    return { job: job ? sentJob(job) : null };
   });
 
   app.post("/api/compute/jobs/:id/heartbeat", async (req, reply) => {
@@ -214,13 +224,17 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const device = deviceOf(req, reply);
     if (!device) return reply;
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { attemptId?: unknown };
+    const body = (req.body ?? {}) as { attemptId?: unknown; reason?: unknown };
     if (!UUID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)) {
       return reply.code(400).send({ error: "job id and attemptId are required" });
     }
-    const released = await releaseForDevice(device, id, body.attemptId);
+    const why = body.reason === "input_unreadable" ? "input_unreadable" : "stopping";
+    const released = await releaseForDevice(device, id, body.attemptId, why);
     if (released === "not_found") return reply.code(404).send({ error: "job not found" });
-    if (released.released) req.log.info({ backtestId: id, deviceId: device.id }, "computer stopping: run handed back");
+    if (released.released) {
+      req.log.info({ backtestId: id, deviceId: device.id, why },
+        why === "stopping" ? "computer stopping: run handed back" : "run handed back: its input could not be rebuilt on the computer");
+    }
     return released;
   });
 }
