@@ -26,12 +26,13 @@ echo "repository hygiene:"
 
 # ── 1. absolute home directories ─────────────────────────────────────────────
 # `/Users/<name>/` or `/home/<name>/` in operational tracked source. Dated
-# evidence and the local browser MCP configuration cite actual workstation
-# paths; they are not deploy/runtime entry points.
+# evidence cites actual workstation paths; it is not a deploy/runtime entry
+# point. The local browser MCP configuration (`.mcp.json`) uses `${HOME}`
+# instead, so it is checked like everything else (OWNER17:WIN-01).
 while IFS= read -r -d '' file; do
   case "$file" in
     */graphify-out/*|docs/REMEDIATION-LEDGER.md|scripts/ledger/findings.json) continue ;;
-    *.md|.mcp.json) continue ;;
+    *.md) continue ;;
     platform/backend/launchd/com.alphaweb.clone-backend.plist) continue ;;
     scripts/ci/check-repo-hygiene.sh) continue ;;
   esac

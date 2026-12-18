@@ -103,7 +103,7 @@ function Created({ created, onDone }: { created: AiConnectionCreated; onDone: ()
       <Code label="Codex config">{`[mcp_servers.trading-scene]
 command = "npm"
 args = ["--silent", "--prefix", "${dir}", "run", "mcp"]
-env = { TRADING_SCENE_TOKEN_FILE = "/Users/YOU/.trading-scene/mcp-token", TRADING_SCENE_URL = "${created.connect.url}" }`}</Code>
+env = { TRADING_SCENE_TOKEN_FILE = "<your home folder>/.trading-scene/mcp-token", TRADING_SCENE_URL = "${created.connect.url}" }`}</Code>
 
       <p className="mt-4 text-[13px] text-ink-muted">
         3. Trading Scene must be running on this computer. Then ask the app: <em>what is on my chart?</em> Changes it makes

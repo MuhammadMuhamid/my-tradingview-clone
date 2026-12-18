@@ -10,13 +10,13 @@
     {
       "name": "tvclone-backend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "/Users/muhammadmuhamid/Projects/trading-scene/my-tradingview-clone/platform/backend"],
+      "runtimeArgs": ["run", "dev", "--prefix", "backend"],
       "port": 4100
     },
     {
       "name": "tvclone-frontend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "/Users/muhammadmuhamid/Projects/trading-scene/my-tradingview-clone/platform/frontend"],
+      "runtimeArgs": ["run", "dev", "--prefix", "frontend"],
       "port": 3000
     }
   ]

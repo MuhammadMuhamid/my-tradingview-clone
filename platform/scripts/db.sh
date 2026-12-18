@@ -6,16 +6,21 @@ set -euo pipefail
 
 # macOS ships an unset/invalid locale in some shells; postgres refuses to start
 # ("postmaster became multithreaded during startup") without a valid LC_ALL.
-export LC_ALL="en_US.UTF-8"
+# Only there: a minimal Ubuntu/WSL image has no en_US.UTF-8 generated, and the
+# cluster is created with --no-locale anyway (OWNER17:WIN-01).
+if [ "$(uname -s)" = "Darwin" ]; then
+  export LC_ALL="en_US.UTF-8"
+fi
 
 # BE-30: this was a single Apple-Silicon Homebrew prefix, so the script could
 # not run on an Intel Mac or on a machine where postgres lives anywhere else.
-# PATH first, then both Homebrew prefixes, then a named failure.
+# PATH first, then both Homebrew prefixes, then Debian/Ubuntu's (WSL2) — whose
+# postgresql-16 package keeps pg_ctl/initdb off PATH — then a named failure.
 if [ -z "${PG_BIN:-}" ]; then
   if command -v pg_ctl >/dev/null 2>&1; then
     PG_BIN="$(dirname "$(command -v pg_ctl)")"
   else
-    for candidate in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin; do
+    for candidate in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin /usr/lib/postgresql/16/bin; do
       [ -x "$candidate/pg_ctl" ] && PG_BIN="$candidate" && break
     done
   fi

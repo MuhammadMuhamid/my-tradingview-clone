@@ -1,0 +1,21 @@
+# Line endings (OWNER17:WIN-01). The repository stores LF, and every working
+# tree checks out LF on every OS. Git for Windows defaults to
+# core.autocrlf=true, which would otherwise hand a Windows clone CRLF shell
+# scripts that bash (WSL, Git Bash, CI) refuses to run, and CRLF test fixtures
+# that no longer match their committed hashes.
+* text=auto eol=lf
+
+# Never converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
+*.sqlite binary
+*.db binary
