@@ -24,6 +24,7 @@ import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
 import type { PineError, PineMeta, SecurityFeed } from "./interpreter";
 import type { PineCompileWorkerRequest, PineWorkerRequest, PineWorkerResponse } from "./runner.worker";
+import { assertHeavyWorkAllowed } from "../compute/executionMode";
 
 /**
  * A whole number from the environment, clamped into [min, max]. Unset, empty,
@@ -309,6 +310,8 @@ export async function runPineInWorker(
    */
   lane: "interactive" | "queue" = "interactive",
 ): Promise<PineRunOutcome> {
+  // OWNER17:CMP-06: a search setting is research; a hosted-control-only server never runs one.
+  if (lane === "queue") assertHeavyWorkAllowed("a Pine search setting");
   const outcome = await inWorker(req, req.timeBudgetMs, signal, lane === "queue" ? backtestPool : runPool);
   // A run request is never answered with a compile or native result.
   return outcome.kind === "compiled" || outcome.kind === "native" || outcome.kind === "native-error"
@@ -455,6 +458,8 @@ export class NativeRunAborted extends Error {
 export async function runNativeInWorker(
   input: NativeSimulationInput, signal?: AbortSignal, budgetMs = NATIVE_TIME_BUDGET_MS,
 ): Promise<NativeSimulationResult> {
+  // OWNER17:CMP-06: never on a hosted-control-only server; the device runner may.
+  assertHeavyWorkAllowed("a native backtest");
   if (signal?.aborted) throw new NativeRunAborted();
   const { packed, transfer } = packFeeds(input.feeds);
   const outcome = await inWorker({ mode: "native", input: { ...input, feeds: packed } }, budgetMs, signal,

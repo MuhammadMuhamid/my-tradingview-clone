@@ -5,7 +5,8 @@ import { migrate } from "./db/migrate";
 import { waitForDatabase } from "./db/dbReady";
 import { closePool } from "./db/pool";
 import { buildServer } from "./api/server";
-import { startBacktestWorker } from "./engine/worker";
+import { startBacktestWorker, startComputeControl } from "./engine/worker";
+import { computeExecution, computeExecutionProblem, isHostedControlOnly } from "./compute/executionMode";
 import { searchLimitsSummary } from "./optimizer/searchLimits";
 import { LiveRunner } from "./engine/liveRunner";
 import { MaAlertRunner } from "./engine/maAlertRunner";
@@ -126,7 +127,25 @@ async function main(): Promise<void> {
     for (const note of limits.notes) app.log.warn({ setting: /^[A-Z0-9_]+/.exec(note)?.[0] ?? null }, note);
   }
 
-  if (process.env.WORKER_ENABLED !== "false") {
+  /*
+   * OWNER17:CMP-06: research runs here only when this server is a local
+   * install (COMPUTE_EXECUTION=local). Hosted control only: no in-process
+   * worker whatever WORKER_ENABLED says; jobs wait for the account's own
+   * computers, and only the lease/stale sweep runs here.
+   */
+  {
+    const problem = computeExecutionProblem();
+    if (problem) app.log.error({ setting: "COMPUTE_EXECUTION", mode: computeExecution() }, problem);
+    app.log.info({ computeExecution: computeExecution() }, isHostedControlOnly()
+      ? "research runs only on the accounts' enrolled computers; this server runs none"
+      : "research runs on this server");
+  }
+  if (isHostedControlOnly()) {
+    if (process.env.WORKER_ENABLED === "true") {
+      app.log.error({ setting: "WORKER_ENABLED" }, "WORKER_ENABLED=true is ignored: this server is hosted control only");
+    }
+    startComputeControl(app.log);
+  } else if (process.env.WORKER_ENABLED !== "false") {
     startBacktestWorker(app.log);
     app.log.info("backtest worker started");
   }

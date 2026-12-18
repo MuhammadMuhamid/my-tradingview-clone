@@ -54,6 +54,7 @@ import { countsFor } from "../../optimizer/resultsIndex";
 import * as candleRepo from "../../repositories/candles";
 import { knownMarketDataReach, marketDataReach, type MarketDataReach } from "../../data/marketDataReach";
 import type { Interval } from "../../types/market";
+import { isHostedControlOnly } from "../../compute/executionMode";
 
 export const RESEARCH_UNAVAILABLE =
   "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
@@ -72,6 +73,12 @@ const TAKES_MARKETS: ReadonlySet<string> = new Set(["search", "walk-forward"]);
 /** The controller's resource profiles (research `contract.py` `catalog()`). */
 export const PROFILES = ["low", "balanced", "maximum"] as const;
 export type Profile = (typeof PROFILES)[number];
+
+/** OWNER17:CMP-06: why a hosted-control-only server does not start a recipe. */
+export const RECIPES_NOT_HOSTED =
+  "Recipes run on the Research service of the computer this server runs on, and this server is hosted control only "
+  + "(COMPUTE_EXECUTION=devices): it does not run research. Start recipes from Trading Scene on your own computer. "
+  + "Backtests and settings searches still run here on your connected computers.";
 
 export const HELPERS_NOT_HERE =
   "Every run started here uses this computer only. Other computers can help only with the Binance-only "
@@ -467,6 +474,12 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
    * run it says so, and this run joins its queue instead (`queued: true`).
    */
   app.post("/api/research/optimize/runs", async (req, reply) => {
+    /*
+     * OWNER17:CMP-06: the controller this relays to runs on the same host as
+     * this server. A hosted-control-only server must not start it: refused
+     * before anything is read or sent. Reads and Stop stay available.
+     */
+    if (isHostedControlOnly()) return reply.code(409).send({ code: "hosted_control_only", error: RECIPES_NOT_HOSTED });
     const body = (req.body ?? {}) as {
       treeId?: unknown; symbols?: unknown; effort?: unknown; workers?: unknown; folds?: unknown; topN?: unknown;
     };

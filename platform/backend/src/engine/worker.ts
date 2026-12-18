@@ -49,6 +49,7 @@ import { pineEngineFingerprint } from "../pine/strategyRun";
 import { BACKTEST_MAX_CONCURRENT, workerBudget } from "../pine/runInWorker";
 import { NativeEngineChangedError } from "./nativeRun";
 import { feedCacheStats } from "./feedCache";
+import { WAITING_FOR_COMPUTER, assertHeavyWorkAllowed, isHostedControlOnly } from "../compute/executionMode";
 
 const POLL_MS = 3000;
 export const HEARTBEAT_MS = 5_000;
@@ -76,15 +77,59 @@ class RunCancelled extends Error {
  * it changed.
  */
 export async function sweepStaleRuns(staleAfterMs = STALE_AFTER_MS, message = INTERRUPTED_MESSAGE): Promise<string[]> {
+  // OWNER17:CMP-06: a run on one of the account's computers is judged by its own lease, below.
   const { rows } = await query<{ id: string }>(
     `UPDATE backtests
         SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
-      WHERE status = 'running'
+      WHERE status = 'running' AND compute_attempt_id IS NULL
         AND COALESCE(heartbeat_at, started_at, created_at) < now() - make_interval(secs => $1)
       RETURNING id`,
     [staleAfterMs / 1000, message],
   );
-  return rows.map((r) => r.id);
+  const lost = await sweepLostDeviceAttempts();
+  return [...rows.map((r) => r.id), ...lost.interrupted];
+}
+
+/**
+ * OWNER17:CMP-06 — a computer's hold on a run (its lease) lasts while it
+ * beats. A computer silent for `DEVICE_LEASE_MS` (killed, asleep, offline,
+ * revoked) loses the run: it goes back to the queue for one of the account's
+ * computers, never to this server, and its attempt id is dropped so a late
+ * result from it is refused. After `MAX_DEVICE_ATTEMPTS` such losses the run
+ * is Interrupted in words rather than retried for ever.
+ */
+export const DEVICE_LEASE_MS = 60_000;
+export const MAX_DEVICE_ATTEMPTS = 3;
+export const DEVICE_LOST_MESSAGE =
+  `Interrupted: the computers that took this run stopped reporting ${MAX_DEVICE_ATTEMPTS} times, so it was not tried again. `
+  + "Nothing was saved. Check that your computer stays awake and connected, then run it again.";
+export const DEVICE_REQUEUED_NOTE =
+  "The computer running this stopped reporting, so it is waiting for one of your computers again.";
+
+/** The columns that tie a row to one computer's attempt, cleared together. */
+export const RELEASE_DEVICE_COLUMNS = `status = 'queued', started_at = NULL, heartbeat_at = NULL,
+  compute_device_id = NULL, compute_attempt_id = NULL, compute_envelope = NULL, compute_input_sha256 = NULL`;
+
+export async function sweepLostDeviceAttempts(
+  leaseMs = DEVICE_LEASE_MS,
+): Promise<{ requeued: string[]; interrupted: string[] }> {
+  const requeued = await query<{ id: string }>(
+    `UPDATE backtests SET ${RELEASE_DEVICE_COLUMNS}, compute_stage = $3
+      WHERE status = 'running' AND compute_attempt_id IS NOT NULL
+        AND COALESCE(heartbeat_at, started_at) < now() - make_interval(secs => $1)
+        AND compute_attempts < $2
+      RETURNING id`,
+    [leaseMs / 1000, MAX_DEVICE_ATTEMPTS, DEVICE_REQUEUED_NOTE],
+  );
+  const interrupted = await query<{ id: string }>(
+    `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now(),
+            compute_attempt_id = NULL, compute_envelope = NULL
+      WHERE status = 'running' AND compute_attempt_id IS NOT NULL
+        AND COALESCE(heartbeat_at, started_at) < now() - make_interval(secs => $1)
+      RETURNING id`,
+    [leaseMs / 1000, DEVICE_LOST_MESSAGE],
+  );
+  return { requeued: requeued.rows.map((r) => r.id), interrupted: interrupted.rows.map((r) => r.id) };
 }
 
 /** At start-up a run is presumed orphaned once it has missed this many beats. */
@@ -131,6 +176,20 @@ export async function requestCancel(id: string): Promise<CancelOutcome> {
     [id, CANCELLED_QUEUED_MESSAGE],
   );
   if (queued.rows.length > 0) return { outcome: "cancelled" };
+  /*
+   * OWNER17:CMP-06: a run held by one of the account's computers ends here and
+   * now — this server owns its state. The computer is told on its next beat
+   * and stops; a result it sends afterwards is refused.
+   */
+  const onDevice = await query<{ id: string }>(
+    `UPDATE backtests
+        SET status = 'error', end_reason = 'cancelled', error = $2, cancel_requested_at = now(), finished_at = now(),
+            compute_attempt_id = NULL, compute_envelope = NULL
+      WHERE id = $1 AND status = 'running' AND compute_attempt_id IS NOT NULL
+      RETURNING id`,
+    [id, CANCELLED_RUNNING_MESSAGE],
+  );
+  if (onDevice.rows.length > 0) return { outcome: "cancelled" };
   await sweepStaleRuns();
   const running = await query<{ id: string }>(
     `UPDATE backtests SET cancel_requested_at = COALESCE(cancel_requested_at, now())
@@ -148,26 +207,56 @@ export interface JobState {
   endReason: EndReason | null;
   cancelRequested: boolean;
   heartbeatAt: string | null;
+  /** OWNER17:CMP-06: the name of the account's computer running it, or null (this server, or not running). */
+  computeDevice: string | null;
+  /** OWNER17:CMP-06: why a queued run has not started, when it is waiting for one of the account's computers. */
+  computeWaiting: string | null;
+}
+
+/** OWNER17:CMP-06: what a queued run waits for on a hosted-control-only server, or null. */
+export function computeWaitingSentence(r: { status: string; strategy_id: number | null; owner_known: boolean;
+  compute_stage: string | null }): string | null {
+  if (r.status !== "queued" || !isHostedControlOnly()) return null;
+  if (r.strategy_id === null) {
+    return "Waiting: Pine search settings cannot run on your computers yet, and this server does not run research. "
+      + "Cancel the search, or run it on a Trading Scene installed on your own computer.";
+  }
+  if (!r.owner_known) {
+    return "Waiting: this run has no owning account (a Stress window, or a run from before accounts), so none of "
+      + "your computers may take it, and this server does not run research.";
+  }
+  return r.compute_stage === DEVICE_REQUEUED_NOTE ? `${DEVICE_REQUEUED_NOTE} ${WAITING_FOR_COMPUTER}` : WAITING_FOR_COMPUTER;
 }
 
 export async function jobStates(ids: readonly string[]): Promise<Map<string, JobState>> {
   if (ids.length === 0) return new Map();
   const { rows } = await query<{
     id: string; end_reason: EndReason | null; cancel_requested_at: Date | null; heartbeat_at: Date | null;
+    status: string; strategy_id: number | null; owner_known: boolean; compute_stage: string | null;
+    device_name: string | null;
   }>(
-    "SELECT id, end_reason, cancel_requested_at, heartbeat_at FROM backtests WHERE id = ANY($1::uuid[])",
+    `SELECT b.id, b.end_reason, b.cancel_requested_at, b.heartbeat_at, b.status, b.strategy_id, b.compute_stage,
+            (CASE WHEN b.optimization_run_id IS NULL THEN b.owner_user_id ELSE r.owner_user_id END) IS NOT NULL AS owner_known,
+            CASE WHEN b.status = 'running' AND b.compute_attempt_id IS NOT NULL THEN d.name END AS device_name
+       FROM backtests b
+       LEFT JOIN optimization_runs r ON r.id = b.optimization_run_id
+       LEFT JOIN ai_tokens d ON d.id = b.compute_device_id
+      WHERE b.id = ANY($1::uuid[])`,
     [ids],
   );
   return new Map(rows.map((r) => [r.id, {
     endReason: r.end_reason,
     cancelRequested: r.cancel_requested_at !== null,
     heartbeatAt: r.heartbeat_at ? r.heartbeat_at.toISOString() : null,
+    computeDevice: r.device_name,
+    computeWaiting: computeWaitingSentence(r),
   }]));
 }
 
 /** The row with its job state attached, for a response. Unknown ids get the neutral state. */
 export function withJobState<T extends { id: string }>(row: T, states: Map<string, JobState>): T & JobState {
-  return { ...row, ...(states.get(row.id) ?? { endReason: null, cancelRequested: false, heartbeatAt: null }) };
+  return { ...row, ...(states.get(row.id) ?? { endReason: null, cancelRequested: false, heartbeatAt: null,
+    computeDevice: null, computeWaiting: null }) };
 }
 
 /**
@@ -221,7 +310,7 @@ export const ENGINE_CHANGED_MESSAGE =
  * search recorded at creation. A server updated mid-search would otherwise
  * rank rows from two engines together. True when the job was ended here.
  */
-async function refuseIfEngineChanged(job: BacktestRow): Promise<{ refused: boolean; warmupFloorMs?: Record<string, number> }> {
+export async function refuseIfEngineChanged(job: BacktestRow): Promise<{ refused: boolean; warmupFloorMs?: Record<string, number> }> {
   if (!job.optimizationRunId) return { refused: false };
   const { rows } = await query<{ fingerprint: string | null; floors: Record<string, number> | null; pine: boolean }>(
     `SELECT input_manifest->'engine'->>'fingerprint' AS fingerprint,
@@ -252,6 +341,8 @@ export async function processNextBacktest(
   execute: Execute = executeQueuedRow,
   heartbeatMs = HEARTBEAT_MS,
 ): Promise<boolean> {
+  // OWNER17:CMP-06: an in-process lane exists only where this server runs research itself.
+  assertHeavyWorkAllowed("a queued backtest");
   const job = await backtestRepo.claimNextQueued();
   if (!job) return false;
   const search = await refuseIfEngineChanged(job);
@@ -337,6 +428,8 @@ export function startBacktestWorker(
   log: FastifyBaseLogger,
   opts: { lanes?: number; execute?: Execute; pollMs?: number; heartbeatMs?: number } = {},
 ): { stop: () => void } {
+  // OWNER17:CMP-06: a hosted-control-only server has no in-process executor at all.
+  assertHeavyWorkAllowed("the backtest worker");
   const lanes = Math.max(1, opts.lanes ?? BACKTEST_MAX_CONCURRENT);
   // Review M2: the threads and heap this process may use, stated once.
   log.info({ ...workerBudget(), lanes, feedCacheMb: feedCacheStats().maxBytes / 1024 / 1024 }, "backtest worker started");
@@ -382,4 +475,27 @@ export function startBacktestWorker(
       clearInterval(interval);
     },
   };
+}
+
+/**
+ * OWNER17:CMP-06: what a hosted-control-only server runs instead of the
+ * worker — the sweeps, and nothing that executes. Runs left `running` by an
+ * earlier in-process build are interrupted at start-up as before; a computer
+ * that stopped beating loses its run back to the queue (its own lease).
+ */
+export function startComputeControl(
+  log: Pick<FastifyBaseLogger, "info" | "warn" | "error">, pollMs = POLL_MS,
+): { stop: () => void } {
+  const sweep = async (startup: boolean): Promise<void> => {
+    try {
+      const swept = startup ? await sweepAtStartup() : await sweepStaleRuns();
+      if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted");
+    } catch (err) {
+      log.error({ err: (err as Error).message }, "compute control sweep failed");
+    }
+  };
+  void sweep(true);
+  const interval = setInterval(() => void sweep(false), pollMs);
+  interval.unref();
+  return { stop: () => clearInterval(interval) };
 }

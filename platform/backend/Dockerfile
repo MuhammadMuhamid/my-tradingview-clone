@@ -8,6 +8,9 @@ RUN npm run build
 
 FROM node:20-bookworm-slim AS runtime
 ENV NODE_ENV=production
+# OWNER17:CMP-06: the hosted API is control only. Research (backtests, searches)
+# runs on the accounts' enrolled computers, never in this container.
+ENV COMPUTE_EXECUTION=devices
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

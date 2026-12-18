@@ -47,6 +47,9 @@
   <key>EnvironmentVariables</key><dict>
     <key>LIVE_RUNNER_ENABLED</key><string>false</string>
     <key>NODE_ENV</key><string>production</string>
+    <!-- OWNER17:CMP-06: this is a local install on the owner's own Mac, so it runs research itself.
+         Without this, NODE_ENV=production means hosted control only (research waits for enrolled computers). -->
+    <key>COMPUTE_EXECUTION</key><string>local</string>
   </dict>
 
   <key>RunAtLoad</key><true/>

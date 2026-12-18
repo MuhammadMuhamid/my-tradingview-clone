@@ -12,7 +12,12 @@ services:
       # Hosts outbound alert webhooks may target; the Bot's hostname goes here.
       ALLOWED_WEBHOOK_HOSTS: ${ALLOWED_WEBHOOK_HOSTS:-api.3commas.io}
       LIVE_TEST_ENABLED: "false"
-      WORKER_ENABLED: "true"
+      # OWNER17:CMP-06: hosted control only. Backtests and searches queue here and
+      # run on the accounts' own enrolled computers (`npm run compute-device`);
+      # this server never runs them, and there is no automatic cloud fallback.
+      # Not overridable from the host's environment on purpose.
+      COMPUTE_EXECUTION: "devices"
+      WORKER_ENABLED: "false"
       OPTIMIZER_DASHBOARD_DIR: /app/optimizer-dashboard
       # Keep the cloud runner disabled during migration/QA. Enable only after
       # the local runner is stopped to guarantee a single order emitter.
