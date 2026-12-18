@@ -21,7 +21,7 @@ import { Button, Card, CardHeader, Field, Notice, Select, StatusBadge, TextInput
 import {
   ApiError, api, researchApi,
   type PineInputDef, type PineScript,
-  type OptimizationDetail, type OptimizationInputs, type OptimizationMetric, type OptimizationPreview,
+  type OptimizationDetail, type OptimizationInputs, type OptimizationMetric, type OptimizationPreview, type SearchLimits,
   type OptimizationRequest, type OptimizationValue, type OptimizationVaried,
   type ResearchRecipe, type ResearchRecipeRun, type ResearchRecipeStrategy,
   type ResearchComputerUse, type ResearchHelpers, type ResearchRecipeKind, type ResearchRecipeStart, type ResearchResources,
@@ -37,7 +37,7 @@ import { chargedFee, marketLabel, marketNote, marketRefusal } from "@/lib/resear
 import { canonicalDisplayParts } from "@/lib/instrument";
 import { pineApplyHref, pineDefaultValues, pineFields, pineRunSettings } from "@/lib/pineSearch";
 import { isInterval } from "@/lib/types";
-import { MarketList } from "@/components/research/MarketList";
+import { MarketList, useSearchLimits } from "@/components/research/MarketList";
 import { SearchBatchResults } from "@/components/research/BatchResults";
 import {
   SEARCH_BATCH_KEY, mixedCurrencyNote, parseSavedSearchBatch, refusalText, restoredSearchRows, searchBatchToSave,
@@ -45,11 +45,17 @@ import {
 } from "@/lib/marketBatch";
 import { forget, recallJson, rememberJson } from "@/lib/browserStorage";
 
-export const MAX_SETTINGS = 200;
 const DEFAULT_BUDGET = 50;
 const DEFAULT_MIN_TRADES = 10;
 const HOLDOUT_FRACTION = 0.2;
 const POLL_MS = 2500;
+
+/** OWNER17:CMP-04: this account's limits, as the server enforces them, in one sentence. */
+export function searchLimitsSentence(l: SearchLimits): string {
+  const n = (x: number) => x.toLocaleString("en-US");
+  return `Your account's limits: ${n(l.combinations)} settings per search; ${n(l.barsPerSetting)} chart bars and `
+    + `${n(l.candlesPerSetting)} candles per setting; ${n(l.totalBars)} chart bars and ${n(l.totalCandles)} candles per search.`;
+}
 
 /** "Rank by", in the words the form and the results use. In-sample only, every one. */
 export const METRIC_LABEL: Record<OptimizationMetric, string> = {
@@ -199,6 +205,12 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
    * the fee to that venue's published taker rate, and the form says whose.
    */
   const { markets, failed: marketsFailed } = useResearchMarketsRead();
+  /*
+   * OWNER17:CMP-04: this account's own limits (the administrator sets each
+   * tier). Until the server answers no number is stated; the server checks
+   * every request against them either way.
+   */
+  const limits = useSearchLimits();
   /*
    * BATCH-01: the same search on several markets. An account runs one search
    * at a time (the server's rule, migration 065), so they start one after
@@ -629,7 +641,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
               <option value="several">Several markets — one search on each</option>
             </Select>
             {several && (<>
-              <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={batchRunning} />
+              <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={batchRunning}
+                cap={limits?.batchMarkets} />
               <p data-batch-note className="text-xs text-ink-muted">
                 The same settings are searched on each market, one market after another. Each market keeps its own data
                 checks; one that cannot be run is listed with the reason, and no other venue is used in its place. To
@@ -669,7 +682,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 );
               })}
             </div>
-            {Object.keys(varied).length < 4 && unused.length > 0 && (
+            {Object.keys(varied).length < (limits?.variedSettings ?? 4) && unused.length > 0 && (
               <div className="mt-2">
                 <Select aria-label="Add a setting to vary" value=""
                   onChange={(e) => {
@@ -682,12 +695,17 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 </Select>
               </div>
             )}
-            <p className="mt-1 text-xs text-ink-faint">Up to 4 settings, values separated by commas. Every other setting stays at its default.</p>
+            <p data-search-limit-varied className="mt-1 text-xs text-ink-faint">
+              {limits
+                ? `Up to ${limits.variedSettings} settings with up to ${limits.valuesPerSetting} values each, separated by commas. `
+                : "Values separated by commas. "}
+              Every other setting stays at its default.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-end gap-3">
-            <Field label={`Most settings to test (1–${MAX_SETTINGS})`}>
-              <TextInput type="number" aria-label="Most settings to test" min={1} max={MAX_SETTINGS} value={budget}
+            <Field label={limits ? `Most settings to test (1–${limits.combinations.toLocaleString("en-US")})` : "Most settings to test"}>
+              <TextInput type="number" aria-label="Most settings to test" min={1} max={limits?.combinations} value={budget}
                 data-help="The search stops after this many combinations. Trying more also makes the top result more likely to be luck."
                 onChange={(e) => setBudget(Math.round(Number(e.target.value)))} className="w-32" />
             </Field>
@@ -781,6 +799,8 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
                 <p className="mt-1 text-ink-muted">
                   Estimated price history including warm-up across all feeds: {preview.feedBarsTotal.toLocaleString("en-US")} candles in total,
                   up to {preview.feedBarsPerRun.toLocaleString("en-US")} per setting.
+                  {(preview.limits ?? limits) && <span data-search-limits>{" "}
+                    {searchLimitsSentence((preview.limits ?? limits)!)}</span>}
                 </p>
                 <p className="mt-1 text-ink-muted">
                   {preview.objectiveText} First part (ranked on): {fmtDate(startMs)} → {fmtDate(splitMs)}.

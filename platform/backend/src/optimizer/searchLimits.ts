@@ -1,0 +1,356 @@
+/**
+ * OWNER17:CMP-04 — what one account's searches and backtests may cost.
+ *
+ * ONE resolver: (role, and later a Compute Helper device) → effective limits.
+ * Every route that used the fixed constants in `gridSearch.ts` reads its
+ * account's limits from here (`limitsFor`), and the UI reads the same object
+ * from `GET /api/optimizer/runs/limits`.
+ *
+ * ── Defaults are today's values (fail closed) ───────────────────────────
+ *
+ * Unset, both tiers are exactly the limits this server always had
+ * (`TODAY`): 200 settings per search, 100,000 chart bars and 300,000 candles
+ * per setting, 4,000,000 bars and 12,000,000 candles per search, 4 settings
+ * varied with 20 values each, 20 markets per batch. Nothing gets looser
+ * unless the owner sets it.
+ *
+ * ── The owner raises a tier by environment (`.env.example`) ─────────────
+ *
+ *   SEARCH_ADMIN_<LIMIT>  the administrator (owner) account
+ *   SEARCH_USER_<LIMIT>   every standard (invited) account
+ *
+ * A value that is not a whole number of at least 1 (unset, empty, text, NaN,
+ * zero, negative) is ignored: that limit keeps its default. A value above the
+ * limit's CEILING is lowered to the ceiling. Both are logged at start-up.
+ *
+ * ── Ceilings: measured from this machine, never unbounded ───────────────
+ *
+ * Derived once at start-up from the cores and memory the CMP-02 worker caps
+ * already measured (`workerBudget()`), and this process's V8 heap limit:
+ *  - candles per setting: one setting's feeds must fit BOTH the native
+ *    worker thread's heap (half of `NATIVE_WORKER_HEAP_MB`, at 56 B a candle:
+ *    7 Float64 columns, CMP-03) AND a quarter of the API process's heap shared
+ *    by every queue lane (750 B a candle while the rows are read and mapped on
+ *    the API thread, measured: 506 B per pg row + 232 B per Candle object);
+ *  - chart bars per setting: the same (a chart bar is one of the candles);
+ *  - settings per search: 1,000 per queue lane, at most 10,000 (every
+ *    setting is a stored row that each progress read ranks);
+ *  - bars / candles per search: what the two ceilings above allow together,
+ *    and never more than 24 hours of the slowest measured path (about 9.1 µs
+ *    a candle on the API thread with the feed cache missing, CMP-03 §1);
+ *  - settings varied 6, values per setting 100 (the grid stays a safe
+ *    integer), markets per batch 100;
+ *  - settings waiting in the search queue, server-wide: twice the
+ *    settings-per-search ceiling.
+ *  - A PINE search's setting runs in a Pine worker (`PINE_WORKER_HEAP_MB`,
+ *    512 MB) within `PINE_SEARCH_TIME_BUDGET_MS` (45 s), not in the native
+ *    worker, so its candles and bars per setting have their own ceiling
+ *    (review MEDIUM-2): half the Pine heap at 410 B a bar, and half the time
+ *    budget at 21.8 µs a bar (measured on a 4-indicator strategy with
+ *    entries, exits and scored windows: 100k–300k bars held 396–410 B a bar
+ *    and ran 21.3–21.9 µs a bar; in a 512 MB Pine worker 1.2M bars finished in
+ *    26 s and 1.6M ran out of memory). `forPine` applies it.
+ * No ceiling is ever below today's value, so the defaults always stand. A
+ * machine input that is not a positive finite number is replaced by a safe
+ * minimum (review LOW-1), so a ceiling is always a finite number.
+ *
+ * ── The search queue (review MEDIUM-1) ───────────────────────────────────
+ *
+ * Standard accounts' searches are admitted while every search setting waiting
+ * (all accounts) stays within `SEARCH_MAX_QUEUED_COMBINATIONS` (400 by
+ * default, raised to at least the user tier's settings per search). An
+ * administrator's search may use that room PLUS its own tier's settings per
+ * search, so standard accounts' queued work can never keep the owner's largest
+ * permitted search out (claiming already serves the administrator first).
+ * That reserve exists only once a tier's settings per search is raised above
+ * today's 200: unconfigured, every account shares exactly the 400 it always
+ * did (fail-closed defaults).
+ *
+ * ── A device ceiling later (CMP-05/06) ──────────────────────────────────
+ *
+ * `limitsFor(role, device)` takes an optional per-device ceiling and returns
+ * the smaller of the two for each limit. Nothing passes one yet.
+ *
+ * Pine's own time, memory and sandbox limits (`pine/runInWorker.ts`,
+ * `pine/interpreter.ts`, `api/routes/pine.ts`) are not here and unchanged.
+ * Objective, ranking and the in-sample/out-of-sample/holdout split are not
+ * read or changed by anything here.
+ */
+import os from "node:os";
+import v8 from "node:v8";
+import { envInt, workerBudget } from "../pine/runInWorker";
+import type { UserRole } from "../repositories/users";
+
+export interface SearchLimits {
+  /** Settings (combinations) one search may test. */
+  combinations: number;
+  /** Settings one search may vary at once. */
+  variedSettings: number;
+  /** Values one varied setting may list. */
+  valuesPerSetting: number;
+  /** Chart bars one setting (or one backtest) may simulate. */
+  barsPerSetting: number;
+  /** Chart bars a whole search may simulate. */
+  totalBars: number;
+  /** Candles one setting (or one backtest) may load across every feed, warm-up included. */
+  candlesPerSetting: number;
+  /** Candles a whole search may load. */
+  totalCandles: number;
+  /** Markets in one several-markets batch; a standard account's waiting backtests too. */
+  batchMarkets: number;
+}
+
+export type LimitKey = keyof SearchLimits;
+
+/** The limits this server always had. Both tiers start here. */
+export const TODAY: Readonly<SearchLimits> = Object.freeze({
+  combinations: 200,
+  variedSettings: 4,
+  valuesPerSetting: 20,
+  barsPerSetting: 100_000,
+  totalBars: 4_000_000,
+  candlesPerSetting: 300_000,
+  totalCandles: 12_000_000,
+  batchMarkets: 20,
+});
+
+/** Settings of every account's searches waiting or running at once, server-wide (review F2). */
+export const TODAY_QUEUED_COMBINATIONS = 400;
+
+/** The environment suffix of each limit: SEARCH_ADMIN_<suffix>, SEARCH_USER_<suffix>. */
+export const ENV_SUFFIX: Readonly<Record<LimitKey, string>> = Object.freeze({
+  combinations: "MAX_COMBINATIONS",
+  variedSettings: "MAX_VARIED_SETTINGS",
+  valuesPerSetting: "MAX_VALUES_PER_SETTING",
+  barsPerSetting: "MAX_BARS_PER_SETTING",
+  totalBars: "MAX_TOTAL_BARS",
+  candlesPerSetting: "MAX_CANDLES_PER_SETTING",
+  totalCandles: "MAX_TOTAL_CANDLES",
+  batchMarkets: "MAX_BATCH_MARKETS",
+});
+export const QUEUED_ENV = "SEARCH_MAX_QUEUED_COMBINATIONS";
+/**
+ * A standard account's backtests waiting or running at once (RESFIN-01: 20,
+ * and three times that across every standard account). Its own setting,
+ * separate from the batch size (review LOW-2).
+ */
+export const TODAY_USER_ACTIVE_BACKTESTS = 20;
+export const ACTIVE_BACKTESTS_ENV = "SEARCH_USER_MAX_ACTIVE_BACKTESTS";
+
+const KEYS = Object.keys(TODAY) as LimitKey[];
+const ROLES: readonly UserRole[] = ["admin", "user"];
+export const envName = (role: UserRole, key: LimitKey): string => `SEARCH_${role.toUpperCase()}_${ENV_SUFFIX[key]}`;
+
+/** What the ceilings are derived from. */
+export interface Machine {
+  /** Queue lanes (`BACKTEST_MAX_CONCURRENT_RUNS`, already clamped to cores − 1). */
+  lanes: number;
+  /** One native worker thread's heap (`NATIVE_WORKER_HEAP_MB`, already clamped to RAM). */
+  nativeHeapMb: number;
+  /** This process's V8 heap limit, bytes. */
+  apiHeapBytes: number;
+  /** One Pine worker thread's heap (`PINE_WORKER_HEAP_MB`). */
+  pineHeapMb: number;
+  /** One Pine search setting's wall clock (`PINE_SEARCH_TIME_BUDGET_MS`). */
+  pineSearchTimeMs: number;
+}
+
+/** A machine input that is not a positive finite number becomes a safe minimum (review LOW-1). */
+const SAFE_MINIMUM: Readonly<Machine> = Object.freeze({
+  lanes: 1, nativeHeapMb: 256, apiHeapBytes: 512 * 1024 * 1024, pineHeapMb: 64, pineSearchTimeMs: 1_000,
+});
+function sane(m: Machine): Machine {
+  const out = { ...SAFE_MINIMUM };
+  for (const key of Object.keys(SAFE_MINIMUM) as (keyof Machine)[]) {
+    const v = m[key];
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) out[key] = v;
+  }
+  return out;
+}
+
+/** Measured in CMP-03 / here; see the header. */
+const WORKER_BYTES_PER_CANDLE = 56;
+const API_BYTES_PER_CANDLE = 750;
+const SLOWEST_SECONDS_PER_CANDLE = 9.1e-6;
+/** A Pine search setting, measured (see the header). */
+const PINE_BYTES_PER_BAR = 410;
+const PINE_SECONDS_PER_BAR = 21.8e-6;
+const CEILING_HOURS = 24;
+/**
+ * Settings per search, whatever the machine: every setting is a stored row
+ * that each progress read ranks. Migration 076 holds the same number as the
+ * database's CHECK on `optimization_runs.budget`; change both together.
+ */
+export const ABSOLUTE_MAX_COMBINATIONS = 10_000;
+
+export interface Ceilings extends SearchLimits {
+  queuedCombinations: number;
+  /** Candles (and chart bars) one PINE search setting may load. */
+  pineCandlesPerSetting: number;
+  /** A standard account's backtests waiting or running. */
+  activeBacktests: number;
+}
+
+export function ceilingsFor(machine: Machine): Ceilings {
+  const m = sane(machine);
+  const lanes = Math.max(1, Math.floor(m.lanes));
+  const perSetting = Math.floor(Math.min(
+    (m.nativeHeapMb * 1024 * 1024) / 2 / WORKER_BYTES_PER_CANDLE,
+    m.apiHeapBytes / 4 / lanes / API_BYTES_PER_CANDLE,
+  ));
+  const combinations = Math.min(ABSOLUTE_MAX_COMBINATIONS, 1_000 * lanes);
+  const inADay = Math.floor((CEILING_HOURS * 3600) / SLOWEST_SECONDS_PER_CANDLE);
+  const atLeast = (key: LimitKey, v: number) => Math.max(TODAY[key], Math.floor(v));
+  const c: SearchLimits = {
+    combinations: atLeast("combinations", combinations),
+    variedSettings: atLeast("variedSettings", 6),
+    valuesPerSetting: atLeast("valuesPerSetting", 100),
+    barsPerSetting: atLeast("barsPerSetting", perSetting),
+    totalBars: 0,
+    candlesPerSetting: atLeast("candlesPerSetting", perSetting),
+    totalCandles: 0,
+    batchMarkets: atLeast("batchMarkets", 100),
+  };
+  c.totalBars = atLeast("totalBars", Math.min(c.combinations * c.barsPerSetting, inADay));
+  c.totalCandles = atLeast("totalCandles", Math.min(c.combinations * c.candlesPerSetting, inADay));
+  const pine = Math.min((m.pineHeapMb * 1024 * 1024) / 2 / PINE_BYTES_PER_BAR, m.pineSearchTimeMs / 1000 / 2 / PINE_SECONDS_PER_BAR,
+    c.candlesPerSetting);
+  return {
+    ...c,
+    queuedCombinations: Math.max(TODAY_QUEUED_COMBINATIONS, 2 * c.combinations),
+    pineCandlesPerSetting: Math.max(TODAY.candlesPerSetting, Math.floor(pine)),
+    activeBacktests: Math.max(TODAY_USER_ACTIVE_BACKTESTS, 100),
+  };
+}
+
+export interface Resolved {
+  admin: SearchLimits;
+  user: SearchLimits;
+  /**
+   * Server-wide room for search settings waiting, all accounts: a standard
+   * account's search is admitted within it; at least the user tier's
+   * settings per search, so a permitted search can ever start. An
+   * administrator's search gets this plus `adminQueueReserve` (`queueRoom`).
+   */
+  queuedCombinations: number;
+  /**
+   * Room only an administrator's search may use: the admin tier's settings per
+   * search once either tier is raised above today's, else 0 (as at 973fd49).
+   */
+  adminQueueReserve: number;
+  /** A standard account's backtests waiting or running (three times that across all of them). */
+  userActiveBacktests: number;
+  ceilings: Ceilings;
+  /** One sentence per setting that was ignored or lowered, for the start-up log. */
+  notes: string[];
+}
+
+/** A limit from the environment: a whole number ≥ 1, at most `ceiling`; otherwise the default. */
+function readLimit(env: NodeJS.ProcessEnv, name: string, fallback: number, ceiling: number, notes: string[]): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n) || n < 1) {
+    notes.push(`${name}=${JSON.stringify(raw)} is not a whole number of at least 1; using the default ${fallback}.`);
+    return fallback;
+  }
+  const whole = Math.floor(n);
+  // A ceiling that is not a finite number never lets a value through unclamped (review LOW-1).
+  if (!Number.isFinite(ceiling)) return fallback;
+  if (whole > ceiling) {
+    notes.push(`${name}=${whole} is above this machine's ceiling; using ${ceiling}.`);
+    return ceiling;
+  }
+  return whole;
+}
+
+/** Pure: the environment and the machine → both tiers. */
+export function resolveSearchLimits(env: NodeJS.ProcessEnv, machine: Machine): Resolved {
+  const ceilings = ceilingsFor(machine);
+  const notes: string[] = [];
+  const tier = (role: UserRole): SearchLimits => Object.fromEntries(KEYS.map((key) =>
+    [key, readLimit(env, envName(role, key), TODAY[key], ceilings[key], notes)])) as unknown as SearchLimits;
+  const admin = tier("admin");
+  const user = tier("user");
+  const configured = readLimit(env, QUEUED_ENV, TODAY_QUEUED_COMBINATIONS, ceilings.queuedCombinations, notes);
+  const queuedCombinations = Math.max(configured, user.combinations);
+  if (queuedCombinations > configured) {
+    notes.push(`${QUEUED_ENV} raised to ${queuedCombinations} so a standard account's largest permitted search fits the queue.`);
+  }
+  const userActiveBacktests = readLimit(env, ACTIVE_BACKTESTS_ENV, TODAY_USER_ACTIVE_BACKTESTS, ceilings.activeBacktests, notes);
+  const raised = admin.combinations > TODAY.combinations || user.combinations > TODAY.combinations;
+  const adminQueueReserve = raised ? admin.combinations : 0;
+  return { admin, user, queuedCombinations, adminQueueReserve, userActiveBacktests, ceilings, notes };
+}
+
+/**
+ * Search settings an account's new search may add to the queue now, given
+ * every search setting already waiting or running (review MEDIUM-1). A
+ * standard account shares `queuedCombinations`; an administrator also has
+ * its own tier's room on top, which standard accounts can never fill.
+ */
+export function queueRoom(role: UserRole, waiting: number, resolved: Resolved = RESOLVED): number {
+  return resolved.queuedCombinations + (role === "admin" ? resolved.adminQueueReserve : 0) - waiting;
+}
+
+/**
+ * A Pine search's limits: the account's, with candles and chart bars per
+ * setting no more than the Pine worker's own ceiling (review MEDIUM-2).
+ * `capped` lists the limits the Pine ceiling lowered.
+ */
+export function forPine(limits: SearchLimits, resolved: Resolved = RESOLVED): { limits: SearchLimits; capped: LimitKey[] } {
+  const cap = resolved.ceilings.pineCandlesPerSetting;
+  const capped = (["barsPerSetting", "candlesPerSetting"] as const).filter((k) => limits[k] > cap);
+  return { limits: { ...limits, barsPerSetting: Math.min(limits.barsPerSetting, cap), candlesPerSetting: Math.min(limits.candlesPerSetting, cap) }, capped };
+}
+
+/** This machine, measured once (the CMP-02 caps). */
+export function thisMachine(): Machine {
+  const b = workerBudget();
+  return {
+    lanes: b.backtestLanes, nativeHeapMb: b.nativeHeapMb, apiHeapBytes: v8.getHeapStatistics().heap_size_limit,
+    pineHeapMb: b.pineHeapMb,
+    // The same reading as `pine/searchCombination.ts` PINE_SEARCH_TIME_BUDGET_MS (a test holds them equal).
+    pineSearchTimeMs: envInt("PINE_SEARCH_TIME_BUDGET_MS", 45_000, 1_000, 2 ** 31 - 1 - 2_000),
+  };
+}
+
+const RESOLVED = resolveSearchLimits(process.env, thisMachine());
+
+/**
+ * A Compute Helper device's own ceiling (CMP-05/06). Each limit it names is
+ * the most a job on that device may use; the account's tier still applies.
+ */
+export type DeviceCeiling = Partial<SearchLimits>;
+
+/** The effective limits for an account of this role (and, later, on this device). */
+export function limitsFor(role: UserRole, device?: DeviceCeiling, resolved: Resolved = RESOLVED): SearchLimits {
+  const tier = resolved[ROLES.includes(role) ? role : "user"];
+  if (!device) return { ...tier };
+  return Object.fromEntries(KEYS.map((key) => {
+    const d = device[key];
+    return [key, typeof d === "number" && Number.isFinite(d) && d >= 1 ? Math.min(tier[key], Math.floor(d)) : tier[key]];
+  })) as unknown as SearchLimits;
+}
+
+/** Server-wide room for standard accounts' search settings waiting or running (an administrator has more: `queueRoom`). */
+export const MAX_QUEUED_COMBINATIONS = RESOLVED.queuedCombinations;
+/** A standard account's backtests waiting or running at once. */
+export const USER_ACTIVE_BACKTESTS = RESOLVED.userActiveBacktests;
+
+/** What the start-up log states, once. */
+export function searchLimitsSummary(resolved: Resolved = RESOLVED): Resolved & { machine: Machine; cores: number } {
+  return { ...resolved, machine: thisMachine(), cores: os.availableParallelism() };
+}
+
+/**
+ * Who sets a limit, said after a refusal: the owner reads the setting to
+ * change; a standard account reads that the administrator decides.
+ */
+export function limitSource(role: UserRole, key: LimitKey): string {
+  return role === "admin"
+    ? `the administrator limit ${envName("admin", key)} on this server`
+    : "the limit the administrator sets for standard accounts";
+}
+
+export const roleOf = (admin: boolean): UserRole => (admin ? "admin" : "user");

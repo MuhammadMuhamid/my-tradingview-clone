@@ -2492,10 +2492,21 @@ export type OptimizationMetric = "score" | "netPct" | "profitFactor";
 export interface OptimizationObjective {
   metric?: OptimizationMetric; minTrades: number; ddWeight: number; maxDrawdownPct?: number | null;
 }
+/**
+ * OWNER17:CMP-04: what one account's searches and backtests may cost — its
+ * own tier, set by the administrator (`backend/src/optimizer/searchLimits.ts`).
+ */
+export interface SearchLimits {
+  combinations: number; variedSettings: number; valuesPerSetting: number;
+  barsPerSetting: number; totalBars: number; candlesPerSetting: number; totalCandles: number;
+  batchMarkets: number;
+}
 export interface OptimizationPreview {
   gridSize: number; total: number; sampled: boolean; seed: number | null; barsPerRun: number;
   feedBarsPerRun: number; feedBarsTotal: number; feeds: { symbol: string; interval: string; bars: number }[];
   budget: number; maxBudget: number; objectiveText: string;
+  /** OWNER17:CMP-04: this account's limits, the ones the server checked (absent from older servers). */
+  limits?: SearchLimits;
   /** The range every combination will run; the end is fixed at the last closed bar. */
   startTime?: string; endTime?: string;
   /** RESBT-01: the commission every setting is charged, and where the prices come from. */
@@ -2621,6 +2632,8 @@ export const researchApi = {
   marketDataSource: () => req<MarketDataReach>("/api/optimizer/runs/data-source"),
   /** RESBT-01: reachable markets, the default one on this server, and venue fees. */
   researchMarkets: () => req<ResearchMarkets>("/api/optimizer/runs/markets"),
+  /** OWNER17:CMP-04: this account's own search/backtest limits. */
+  searchLimits: () => req<{ account: "administrator" | "standard"; limits: SearchLimits }>("/api/optimizer/runs/limits"),
   cancelBacktest: (id: string) =>
     req<Backtest & JobFields>(`/api/backtests/${id}/cancel`, { method: "POST", body: "{}" }),
   cancelStressRun: (id: string) =>

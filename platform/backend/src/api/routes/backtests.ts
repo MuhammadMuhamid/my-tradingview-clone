@@ -19,7 +19,7 @@ import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { isAdmin, userIdOf } from "../../security/requestUser";
-import { MAX_BARS_PER_RUN, MAX_FEED_BARS_PER_RUN } from "../../optimizer/gridSearch";
+import { USER_ACTIVE_BACKTESTS, limitSource, limitsFor } from "../../optimizer/searchLimits";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -40,18 +40,21 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * administrator is not limited (as for history reads, `api/historyAdmission.ts`).
  *
  * One backtest is one setting of a search, so it gets exactly a search
- * setting's bounds (`MAX_BARS_PER_RUN` chart bars, `MAX_FEED_BARS_PER_RUN`
- * candles over every feed, warm-up included). The worker claims ordinary
+ * setting's bounds for a standard account (`limitsFor("user")`,
+ * `optimizer/searchLimits.ts`: `barsPerSetting` chart bars and
+ * `candlesPerSetting` candles over every feed, warm-up included). The worker claims ordinary
  * backtests BEFORE search combinations, and a standard account's after the
  * administrator's and unowned ones (`repositories/backtests.claimNextQueued`):
  * the administrator's own backtest or Stress window never waits behind a
  * standard run; their search combinations can wait behind the runs below.
  * So the number waiting is capped: per account, a full several-markets batch
- * (the form's `MAX_BATCH_MARKETS`, 20); across every standard account, three
- * such batches. Over either cap is a 429 with the sentence; nothing is queued.
+ * (20); across every standard account, three such batches. Over either cap
+ * is a 429 with the sentence; nothing is queued. OWNER17:CMP-04 review LOW-2:
+ * its own setting, `SEARCH_USER_MAX_ACTIVE_BACKTESTS` (default 20), not tied
+ * to the batch size the forms allow.
  */
-export const USER_MAX_ACTIVE_BACKTESTS = 20;
-export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 60;
+export const USER_MAX_ACTIVE_BACKTESTS = USER_ACTIVE_BACKTESTS;
+export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 3 * USER_MAX_ACTIVE_BACKTESTS;
 
 /**
  * The Backtest list: every run except the combinations of an optimization.
@@ -86,10 +89,11 @@ function userRunCostProblem(
   startMs: number, endMs: number,
 ): string | null {
   const n = (v: number) => v.toLocaleString("en-US");
+  const limits = limitsFor("user");
   const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
-  if (bars > MAX_BARS_PER_RUN) {
+  if (bars > limits.barsPerSetting) {
     return `This period is ${n(bars)} ${timeframe} bars; a backtest from your account allows at most `
-      + `${n(MAX_BARS_PER_RUN)}. Shorten the period or use a longer timeframe.`;
+      + `${n(limits.barsPerSetting)} (${limitSource("user", "barsPerSetting")}). Shorten the period or use a longer timeframe.`;
   }
   let feeds: ReturnType<typeof feedBarCosts>;
   try { feeds = feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs); } catch {
@@ -97,9 +101,9 @@ function userRunCostProblem(
   }
   const loaded = (feeds ?? []).reduce((sum, f) => sum + f.bars, 0);
   if (!Number.isFinite(loaded)) return "These settings require an invalid amount of price history.";
-  if (loaded > MAX_FEED_BARS_PER_RUN) {
+  if (loaded > limits.candlesPerSetting) {
     return `This run would load ${n(loaded)} candles across the timeframes this strategy reads, warm-up included; `
-      + `a backtest from your account allows at most ${n(MAX_FEED_BARS_PER_RUN)}. `
+      + `a backtest from your account allows at most ${n(limits.candlesPerSetting)} (${limitSource("user", "candlesPerSetting")}). `
       + "Choose a shorter period or settings that use coarser timeframes.";
   }
   return null;
@@ -257,7 +261,7 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
           [owner]);
         const busy = (active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS
           ? `This account already has ${active!.mine} backtests waiting or running (at most `
-            + `${USER_MAX_ACTIVE_BACKTESTS}). Wait for one to finish, or cancel one, and try again.`
+            + `${USER_MAX_ACTIVE_BACKTESTS}, the limit the administrator sets for standard accounts). Wait for one to finish, or cancel one, and try again.`
           : (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
             ? "The server is busy with other accounts' backtests. Try again shortly."
             : null;

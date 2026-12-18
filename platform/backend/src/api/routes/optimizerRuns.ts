@@ -19,7 +19,9 @@
  * admin-only). A run belongs to the account that started it: every read and
  * the cancel are scoped to `owner_user_id`, and another account's run is a
  * 404 — the same answer as an id that does not exist. One running search per
- * account, at most `MAX_BUDGET` combinations each.
+ * account, within that account's limits (`optimizer/searchLimits.ts`,
+ * OWNER17:CMP-04: settings, bars and candles per search; today's values
+ * unless the owner raised a tier).
  */
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -33,7 +35,11 @@ import { checkBacktestMarket, spotFeedsProblem } from "../backtestMarket";
 import { researchMarkets } from "../researchMarkets";
 import { SEARCH_WARMUP_MARGIN_FRACTION, searchWarmupFloors, type ResolvedSpotMarket } from "../../engine/marketSource";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../engine/holdout";
-import { userIdOf } from "../../security/requestUser";
+import { isAdmin, userIdOf } from "../../security/requestUser";
+import type { UserRole } from "../../repositories/users";
+import {
+  forPine, limitSource, limitsFor, queueRoom, roleOf, type LimitKey, type SearchLimits,
+} from "../../optimizer/searchLimits";
 import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
@@ -55,8 +61,7 @@ import {
 } from "../../optimizer/pineSearch";
 import { DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS } from "./backtests";
 import {
-  DEFAULT_BUDGET, DEFAULT_OBJECTIVE, MAX_BARS_PER_RUN, MAX_BUDGET, MAX_QUEUED_SEARCH_COMBINATIONS,
-  MAX_FEED_BARS_PER_RUN, MAX_TOTAL_BARS, MAX_TOTAL_FEED_BARS, OBJECTIVE_METRICS,
+  DEFAULT_BUDGET, DEFAULT_OBJECTIVE, OBJECTIVE_METRICS,
   objectiveText, planCombinations, rankResults, variedProblem,
   type Objective, type Plan, type VariedParam,
 } from "../../optimizer/gridSearch";
@@ -103,6 +108,8 @@ interface Validated {
   barsPerRun: number;
   /** Review F1: candles loaded across every feed — the most any one combination loads, and the whole search. */
   feedBarsPerRun: number; feedBarsTotal: number; feeds: FeedBarCost[];
+  /** OWNER17:CMP-04: the limits this search was checked against (a Pine search's carry the Pine ceiling). */
+  limits: SearchLimits;
 }
 
 const n = (x: number) => x.toLocaleString("en-US");
@@ -111,11 +118,31 @@ const feedList = (feeds: readonly FeedBarCost[]) =>
 
 type Check = { ok: true; value: Validated } | { ok: false; code: number; error: string };
 
+/** OWNER17:CMP-04: whose limits a request runs under. */
+export interface SearchAccount {
+  role: UserRole; limits: SearchLimits;
+  /** Limits lowered by something other than the account's tier, with who set them (a Pine search's worker, review MEDIUM-2). */
+  capped?: Partial<Record<LimitKey, string>>;
+}
+/** Fail closed: a caller that names no account gets a standard account's limits. */
+const STANDARD = (): SearchAccount => ({ role: "user", limits: limitsFor("user") });
+export const accountOf = (req: FastifyRequest): SearchAccount => {
+  const role = roleOf(isAdmin(req));
+  return { role, limits: limitsFor(role) };
+};
+/** "(the limit … sets …)": which limit refused, and who may change it. */
+const by = (a: SearchAccount, key: LimitKey) => a.capped?.[key] ?? limitSource(a.role, key);
+/** The Pine worker's own ceiling, said when it is what refused. */
+const PINE_CEILING = "the Pine engine's memory and time limit for one setting on this server";
+
 /** The budget and the ranking rule of a search, native or Pine. */
-function searchShape(body: Body): { budget: number; objective: Objective } | { error: string } {
-  const budget = body.budget === undefined ? DEFAULT_BUDGET : body.budget;
-  if (typeof budget !== "number" || !Number.isInteger(budget) || budget < 1 || budget > MAX_BUDGET) {
-    return { error: `The budget must be a whole number of settings from 1 to ${MAX_BUDGET}.` };
+function searchShape(body: Body, account: SearchAccount): { budget: number; objective: Objective } | { error: string } {
+  const most = account.limits.combinations;
+  // The default budget, but never above what this account may test.
+  const budget = body.budget === undefined ? Math.min(DEFAULT_BUDGET, most) : body.budget;
+  if (typeof budget !== "number" || !Number.isInteger(budget) || budget < 1 || budget > most) {
+    return { error: `The budget must be a whole number of settings from 1 to ${n(most)}: `
+      + `this account may test at most ${n(most)} settings in one search (${by(account, "combinations")}).` };
   }
   const o = (body.objective ?? {}) as Partial<Objective>;
   const objective: Objective = {
@@ -141,9 +168,10 @@ function searchShape(body: Body): { budget: number; objective: Objective } | { e
 }
 
 export async function validate(body: Body, nowMs = Date.now(), registry: ProviderRegistry = providerRegistry,
-  owner: string | null = null): Promise<Check> {
+  owner: string | null = null, account: SearchAccount = STANDARD()): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
-  if (body.pineScriptId !== undefined) return validatePine(body, nowMs, registry, owner);
+  const L = account.limits;
+  if (body.pineScriptId !== undefined) return validatePine(body, nowMs, registry, owner, account);
   if (typeof body.strategyKey !== "string" || !body.strategyKey) return bad("Choose a strategy.");
   const settings = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
   if (settings) return bad(settings);
@@ -182,7 +210,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   if (endMs - startMs < 3) return bad("The period has no time to split across closed bars. Choose an earlier start date.");
 
   const defaults = engineDefaultParams(strategy.key);
-  const variedRefusal = variedProblem(body.varied, defaults, strategy.name);
+  const variedRefusal = variedProblem(body.varied, defaults, strategy.name, L);
   if (variedRefusal) return bad(variedRefusal);
   const varied = (body.varied as VariedParam[]).map((v) => ({ key: v.key, values: [...v.values] }));
 
@@ -194,7 +222,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   const baseParams = { ...(defaults ?? {}), ...((body.baseParams ?? {}) as StrategyParams) };
   for (const v of varied) delete baseParams[v.key];
 
-  const shape = searchShape(body);
+  const shape = searchShape(body, account);
   if ("error" in shape) return bad(shape.error);
   const { budget, objective } = shape;
 
@@ -206,16 +234,11 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   }
 
   const barsPerRun = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
-  if (barsPerRun > MAX_BARS_PER_RUN) {
-    return bad(`This period is ${barsPerRun.toLocaleString("en-US")} ${timeframe} bars; a search allows at most `
-      + `${MAX_BARS_PER_RUN.toLocaleString("en-US")} per setting. Shorten the period or use a longer timeframe.`);
-  }
+  const barsRefusal = barsProblem(account, barsPerRun, timeframe);
+  if (barsRefusal) return bad(barsRefusal);
   const plan = planCombinations(varied, budget);
-  if (plan.total * barsPerRun > MAX_TOTAL_BARS) {
-    const most = Math.max(1, Math.floor(MAX_TOTAL_BARS / barsPerRun));
-    return bad(`${plan.total} settings × ${barsPerRun.toLocaleString("en-US")} bars is more than this server allows `
-      + `in one search (${MAX_TOTAL_BARS.toLocaleString("en-US")} bars). Test at most ${most} settings, or shorten the period.`);
-  }
+  const totalRefusal = totalBarsProblem(account, plan.total, barsPerRun);
+  if (totalRefusal) return bad(totalRefusal);
   let feedBarsPerRun = 0;
   let feedBarsTotal = 0;
   let feeds: FeedBarCost[] = [];
@@ -246,16 +269,16 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
     feedBarsTotal += bars;
     if (bars > feedBarsPerRun) { feedBarsPerRun = bars; feeds = costs; }
   }
-  if (feedBarsPerRun > MAX_FEED_BARS_PER_RUN) {
+  if (feedBarsPerRun > L.candlesPerSetting) {
     return bad(`The largest setting would load ${n(feedBarsPerRun)} candles across the timeframes this strategy reads `
-      + `(${feedList(feeds)}), warm-up included. A search allows at most ${n(MAX_FEED_BARS_PER_RUN)} per setting. `
-      + "Choose a shorter period or settings that use coarser timeframes.");
+      + `(${feedList(feeds)}), warm-up included. A search from this account allows at most ${n(L.candlesPerSetting)} `
+      + `per setting (${by(account, "candlesPerSetting")}). Choose a shorter period or settings that use coarser timeframes.`);
   }
-  if (feedBarsTotal > MAX_TOTAL_FEED_BARS) {
-    const fits = Math.max(1, Math.floor(MAX_TOTAL_FEED_BARS / feedBarsPerRun));
+  if (feedBarsTotal > L.totalCandles) {
+    const fits = Math.max(1, Math.floor(L.totalCandles / feedBarsPerRun));
     return bad(`${plan.total} settings would load ${n(feedBarsTotal)} candles in all (up to ${n(feedBarsPerRun)} each: `
-      + `${feedList(feeds)}), more than this server allows in one search (${n(MAX_TOTAL_FEED_BARS)}). `
-      + `Try ${fits} settings or shorten the period.`);
+      + `${feedList(feeds)}), more than this account may load in one search (${n(L.totalCandles)}, `
+      + `${by(account, "totalCandles")}). Try ${fits} settings or shorten the period.`);
   }
   return {
     ok: true,
@@ -267,9 +290,27 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
       commissionPct: market.commissionPct,
       slippageTicks: (body.slippageTicks as number | undefined) ?? DEFAULT_SLIPPAGE_TICKS,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
-      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
+      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds, limits: L,
     },
   };
+}
+
+/** OWNER17:CMP-04: chart bars one setting simulates, against the account's limit. */
+function barsProblem(account: SearchAccount, barsPerRun: number, timeframe: Interval): string | null {
+  const most = account.limits.barsPerSetting;
+  return barsPerRun > most
+    ? `This period is ${n(barsPerRun)} ${timeframe} bars; a search from this account allows at most `
+      + `${n(most)} per setting (${by(account, "barsPerSetting")}). Shorten the period or use a longer timeframe.`
+    : null;
+}
+
+/** Chart bars the whole search simulates, against the account's limit. */
+function totalBarsProblem(account: SearchAccount, settings: number, barsPerRun: number): string | null {
+  const most = account.limits.totalBars;
+  if (settings * barsPerRun <= most) return null;
+  const fits = Math.max(1, Math.floor(most / barsPerRun));
+  return `${settings} settings × ${n(barsPerRun)} bars is more than this account may simulate in one search `
+    + `(${n(most)} bars, ${by(account, "totalBars")}). Test at most ${fits} settings, or shorten the period.`;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -285,8 +326,15 @@ export const PINE_NO_TRADING_RULES = "This script has no trading rules (strategy
  * Pine strategy run reads it; and the order size must be fixed so each part
  * of the period can be scored on its own — the native search's rule.
  */
-async function validatePine(body: Body, nowMs: number, registry: ProviderRegistry, owner: string | null): Promise<Check> {
+async function validatePine(body: Body, nowMs: number, registry: ProviderRegistry, owner: string | null,
+  tier: SearchAccount): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
+  // Review MEDIUM-2: a Pine setting runs in the Pine worker, whose heap and time budget have their own ceiling.
+  const pine = forPine(tier.limits);
+  const account: SearchAccount = {
+    ...tier, limits: pine.limits, capped: Object.fromEntries(pine.capped.map((k) => [k, PINE_CEILING])),
+  };
+  const L = account.limits;
   if (body.strategyKey !== undefined) return bad("Choose a built-in strategy or a Pine script, not both.");
   if (typeof body.pineScriptId !== "string" || !UUID_RE.test(body.pineScriptId) || owner === null) return bad("script not found", 404);
   const settingsProblem = runSettingsProblem(body as Parameters<typeof runSettingsProblem>[0], nowMs);
@@ -380,7 +428,7 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
   }
   const defaults = Object.fromEntries(inputs.filter((i) => OPTIMIZABLE_PINE_TYPES.includes(i.type))
     .map((i) => [i.key, i.defval])) as StrategyParams;
-  const variedRefusal = variedProblem(body.varied, defaults, script.name);
+  const variedRefusal = variedProblem(body.varied, defaults, script.name, L);
   if (variedRefusal) return bad(variedRefusal);
   const varied = (body.varied as VariedParam[]).map((v) => ({ key: v.key, values: [...v.values] }));
   if (body.baseParams !== undefined && (typeof body.baseParams !== "object" || body.baseParams === null || Array.isArray(body.baseParams))) {
@@ -407,34 +455,30 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
       + "Send a percent commission or a cash order size for the search.");
   }
 
-  const shape = searchShape(body);
+  const shape = searchShape(body, account);
   if ("error" in shape) return bad(shape.error);
   const { budget, objective } = shape;
   const barsPerRun = Math.ceil((endMs - startMs) / step);
-  if (barsPerRun > MAX_BARS_PER_RUN) {
-    return bad(`This period is ${n(barsPerRun)} ${timeframe} bars; a search allows at most `
-      + `${n(MAX_BARS_PER_RUN)} per setting. Shorten the period or use a longer timeframe.`);
-  }
+  const barsRefusal = barsProblem(account, barsPerRun, timeframe);
+  if (barsRefusal) return bad(barsRefusal);
   const plan = planCombinations(varied, budget);
-  if (plan.total * barsPerRun > MAX_TOTAL_BARS) {
-    const most = Math.max(1, Math.floor(MAX_TOTAL_BARS / barsPerRun));
-    return bad(`${plan.total} settings × ${n(barsPerRun)} bars is more than this server allows `
-      + `in one search (${n(MAX_TOTAL_BARS)} bars). Test at most ${most} settings, or shorten the period.`);
-  }
+  const totalRefusal = totalBarsProblem(account, plan.total, barsPerRun);
+  if (totalRefusal) return bad(totalRefusal);
   // Every feed one run loads, warm-up included: the chart's and each request.security timeframe's.
   const symbol = market.symbol;
   const feeds: FeedBarCost[] = [...[timeframe, ...htfIntervals].map((interval) => ({ symbol, interval })), ...otherFeeds.values()]
     .map((feed) => ({ ...feed, bars: Math.ceil((endMs - startMs) / INTERVAL_MS[feed.interval]) + WARMUP_BARS }));
   const feedBarsPerRun = feeds.reduce((sum, f) => sum + f.bars, 0);
   const feedBarsTotal = feedBarsPerRun * plan.total;
-  if (feedBarsPerRun > MAX_FEED_BARS_PER_RUN) {
+  if (feedBarsPerRun > L.candlesPerSetting) {
     return bad(`One setting would load ${n(feedBarsPerRun)} candles (${feedList(feeds)}), warm-up included. `
-      + `A search allows at most ${n(MAX_FEED_BARS_PER_RUN)} per setting. Choose a shorter period or a longer timeframe.`);
+      + `A search from this account allows at most ${n(L.candlesPerSetting)} per setting `
+      + `(${by(account, "candlesPerSetting")}). Choose a shorter period or a longer timeframe.`);
   }
-  if (feedBarsTotal > MAX_TOTAL_FEED_BARS) {
-    const fits = Math.max(1, Math.floor(MAX_TOTAL_FEED_BARS / feedBarsPerRun));
-    return bad(`${plan.total} settings would load ${n(feedBarsTotal)} candles in all, more than this server allows `
-      + `in one search (${n(MAX_TOTAL_FEED_BARS)}). Try ${fits} settings or shorten the period.`);
+  if (feedBarsTotal > L.totalCandles) {
+    const fits = Math.max(1, Math.floor(L.totalCandles / feedBarsPerRun));
+    return bad(`${plan.total} settings would load ${n(feedBarsTotal)} candles in all, more than this account may load `
+      + `in one search (${n(L.totalCandles)}, ${by(account, "totalCandles")}). Try ${fits} settings or shorten the period.`);
   }
   return {
     ok: true,
@@ -452,7 +496,7 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
       commissionPct: market.commissionPct,
       slippageTicks: effective.slippageTicks,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
-      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
+      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds, limits: L,
     },
   };
 }
@@ -633,13 +677,23 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
    */
   app.get("/api/optimizer/runs/markets", async () => researchMarkets(registry));
 
+  /**
+   * OWNER17:CMP-04: this account's own limits — what the forms state instead
+   * of fixed numbers. The same object every check below enforces.
+   */
+  app.get("/api/optimizer/runs/limits", async (req) => {
+    const account = accountOf(req);
+    return { account: account.role === "admin" ? "administrator" : "standard", limits: account.limits };
+  });
+
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
-    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, userIdOf(req));
+    const account = accountOf(req);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, userIdOf(req), account);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
     return {
       gridSize: v.plan.gridSize, total: v.plan.total, sampled: v.plan.sampled, seed: v.plan.seed,
-      barsPerRun: v.barsPerRun, budget: v.budget, maxBudget: MAX_BUDGET,
+      barsPerRun: v.barsPerRun, budget: v.budget, maxBudget: v.limits.combinations, limits: v.limits,
       // Review F1: what the search really loads, every feed included.
       feedBarsPerRun: v.feedBarsPerRun, feedBarsTotal: v.feedBarsTotal,
       feeds: v.feeds,
@@ -655,7 +709,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
 
   app.post("/api/optimizer/runs", async (req, reply) => {
     const owner = userIdOf(req);
-    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, owner);
+    const account = accountOf(req);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, owner, account);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
 
@@ -705,7 +760,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         `SELECT count(*)::int AS waiting FROM backtests
           WHERE optimization_run_id IS NOT NULL AND status IN ('queued', 'running')`);
       const waiting = queue[0]?.waiting ?? 0;
-      const room = MAX_QUEUED_SEARCH_COMBINATIONS - waiting;
+      // Review MEDIUM-1: the administrator's tier has room standard accounts can never fill.
+      const room = queueRoom(account.role, waiting);
       if (v.plan.total > room) return { waiting, room };
       const { rows: [parent] } = await runQuery<DbRun>(
         `INSERT INTO optimization_runs

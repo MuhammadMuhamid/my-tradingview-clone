@@ -21,6 +21,11 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { Pool } from "pg";
 
+// OWNER17:CMP-04 review MEDIUM-2: standard accounts raised to this machine's ceiling, read once at import.
+// No test below loads anywhere near 300,000 candles, so only the Pine-ceiling check sees it.
+process.env.SEARCH_USER_MAX_CANDLES_PER_SETTING = "1000000000";
+process.env.SEARCH_USER_MAX_BARS_PER_SETTING = "1000000000";
+
 const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
 const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_pine_optimizer`;
 const ownUrl = new URL(base.toString());
@@ -164,6 +169,20 @@ test("Pine strategy searches: preview, refusals, frozen source, numbers, ranking
     assert.equal(body.dataSource.venueLabel, "Coinbase");
     const declared = await post("/api/optimizer/runs/preview", request({ commissionPct: undefined }), ALICE);
     assert.equal(declared.json().commissionPct, 0.2, "no commission sent: the script's strategy() declaration");
+  });
+
+  await t.test("review MEDIUM-2: a Pine search is held to the Pine worker's own ceiling, not the native one", async () => {
+    const { ceilingsFor, forPine, limitsFor, thisMachine } = await import("../src/optimizer/searchLimits");
+    const tier = limitsFor("user");
+    const ceilings = ceilingsFor(thisMachine());
+    assert.equal(tier.candlesPerSetting, ceilings.candlesPerSetting, "the tier is raised to the native ceiling");
+    const res = await post("/api/optimizer/runs/preview", request(), ALICE);
+    assert.equal(res.statusCode, 200, res.body);
+    const limits = res.json().limits;
+    assert.equal(limits.candlesPerSetting, Math.min(tier.candlesPerSetting, ceilings.pineCandlesPerSetting));
+    assert.equal(limits.barsPerSetting, Math.min(tier.barsPerSetting, ceilings.pineCandlesPerSetting));
+    assert.deepEqual(limits, forPine(tier).limits);
+    assert.equal(limits.combinations, tier.combinations);
   });
 
   await t.test("refusals: indicator, unknown input, out of range by name, non-optimizable types, options, sizing, another account's script", async () => {

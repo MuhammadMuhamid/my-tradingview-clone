@@ -17,9 +17,10 @@
  * The grid is the product of the value lists. When it fits the budget every
  * combination is tested; when it does not, `budget` distinct combinations are
  * drawn from it at random with a recorded seed, so the same request draws the
- * same sample. The budget is capped server-side at `MAX_BUDGET`, and the total
- * simulated bars at `MAX_TOTAL_BARS`, so no request can start an unbounded or
- * expensive search.
+ * same sample. The budget, the bars and the candles are capped server-side by
+ * the account's limits (`optimizer/searchLimits.ts`, OWNER17:CMP-04; the
+ * constants below are their defaults, today's values), so no request can
+ * start an unbounded search.
  *
  * ── Ranking ──────────────────────────────────────────────────────────────
  *
@@ -38,6 +39,12 @@ import { scoreMetrics } from "./gaDriver";
 import type { BacktestMetrics } from "../types/backtest";
 import type { StrategyParams } from "../types/strategy";
 
+/*
+ * OWNER17:CMP-04: these are the DEFAULTS of every account's limits — the
+ * values this server always had. The effective limits for an account are
+ * `limitsFor(role)` in `optimizer/searchLimits.ts` (TODAY there equals these);
+ * routes read those, never these directly.
+ */
 export const MAX_BUDGET = 200;
 export const DEFAULT_BUDGET = 50;
 export const MAX_VARIED = 4;
@@ -104,10 +111,13 @@ export function objectiveText(o: Objective): string {
  * same kind as its default (a number for a number, true/false for a switch, a
  * word for a choice). Returns the sentence for a refusal, or null.
  */
-export function variedProblem(varied: unknown, defaults: StrategyParams | null, strategyName: string): string | null {
+export function variedProblem(
+  varied: unknown, defaults: StrategyParams | null, strategyName: string,
+  limits: { variedSettings: number; valuesPerSetting: number } = { variedSettings: MAX_VARIED, valuesPerSetting: MAX_VALUES_PER_PARAM },
+): string | null {
   if (!defaults) return `${strategyName} has no engine on this server, so it cannot be optimized.`;
   if (!Array.isArray(varied) || varied.length === 0) return "Choose at least one setting to vary.";
-  if (varied.length > MAX_VARIED) return `Vary at most ${MAX_VARIED} settings at once.`;
+  if (varied.length > limits.variedSettings) return `Vary at most ${limits.variedSettings} settings at once.`;
   const seen = new Set<string>();
   for (const item of varied as unknown[]) {
     const v = item as Partial<VariedParam> | null;
@@ -117,7 +127,7 @@ export function variedProblem(varied: unknown, defaults: StrategyParams | null, 
     if (!(v.key in defaults)) return `${strategyName} has no setting called "${v.key}", so it cannot be varied.`;
     if (v.key === "qty_cash" || v.key === "qty_pct_equity") return "Order size is fixed for a search; vary the strategy's own settings.";
     if (v.values.length === 0) return `Give at least one value for ${v.key}.`;
-    if (v.values.length > MAX_VALUES_PER_PARAM) return `Give at most ${MAX_VALUES_PER_PARAM} values for ${v.key}.`;
+    if (v.values.length > limits.valuesPerSetting) return `Give at most ${limits.valuesPerSetting} values for ${v.key}.`;
     const kind = typeof defaults[v.key];
     for (const value of v.values) {
       if (typeof value !== kind || (kind === "number" && !Number.isFinite(value as number))) {

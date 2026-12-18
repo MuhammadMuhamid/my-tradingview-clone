@@ -12,7 +12,7 @@ import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type Stra
 import { researchAssumptions } from "@/lib/workstation";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
-import { MarketList } from "@/components/research/MarketList";
+import { MarketList, useSearchLimits } from "@/components/research/MarketList";
 import { amountCurrency, chargedFee, marketNote, marketRefusal } from "@/lib/researchMarkets";
 import { mixedCurrencyNote, refusalText, stopsBatch, type BacktestBatchRow } from "@/lib/marketBatch";
 
@@ -92,6 +92,8 @@ export function BacktestForm({
    * this list never answers), and the field says what will be charged.
    */
   const { markets, failed: marketsFailed } = useResearchMarketsRead();
+  /** OWNER17:CMP-04: this account's own batch limit (the default until the server says). */
+  const batchLimit = useSearchLimits()?.batchMarkets;
   const [marketChosen, setMarketChosen] = useState(Boolean(preset));
   /*
    * Until the server has said which market it can read, the form still holds
@@ -219,7 +221,8 @@ export function BacktestForm({
               <option value="several">Several markets — the same settings on each</option>
             </Select>
             {several && (<>
-              <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={busy} />
+              <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={busy}
+                cap={batchLimit} />
               <p data-batch-note className="text-xs text-ink-muted">
                 Each market is its own backtest with its own data checks and result page. A market that cannot be run is
                 listed with the reason; no other venue is used in its place. Results are shown side by side, never added up or averaged.
