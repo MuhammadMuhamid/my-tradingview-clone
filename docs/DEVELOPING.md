@@ -313,8 +313,9 @@ Developer access is not deployment authority.
   equal functionality: ownership, quotas and limits keyed to the account or
   device, no new administrator-versus-standard tiers. Packages and Members are
   retired ([PACKAGES.md](PACKAGES.md), historical). Trading → Execution Bot in
-  the Platform is the ordinary Bot UI; the standalone Bot dashboard is kept
-  only until the Execution Bot parity check retires it — do not extend it.
+  the Platform is the only Bot UI; the standalone Classic Bot dashboard was
+  retired after the Execution Bot parity check (2026-12-18). The Bot origin
+  serves only `/enroll` (keys, one-time secret reveal).
 
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md). Cross-repository wire
 contract: [WEBHOOK-CONTRACT.md](WEBHOOK-CONTRACT.md).

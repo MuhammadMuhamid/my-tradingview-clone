@@ -70,7 +70,7 @@ here without Binance testnet credentials.
 There are two switches. Neither sets the other, and no screen shows one as the
 other. `/bot` and the Bot panel on this page show both, each with what it blocks.
 
-| | Platform halt (this page) | Bot halt (`/bot`, or the standalone Bot dashboard) |
+| | Platform halt (this page) | Bot halt (Trading → Execution Bot, `/bot`) |
 |---|---|---|
 | Automated orders | Every emission is refused, entries and exits (`evaluateRisk` in `platform/backend/src/engine/riskControls.ts`) | Every webhook BUY and SELL is refused. That includes TradingView exit alerts and Platform signals. A strategy intent that was never sent is not submitted (`evaluateBotHalt` in `bot:backend/src/services/riskControls.ts`) |
 | New manual exposure | A manual BUY from the Trade panel, or a manual buy on a deployment, is refused with 409 (`assertNotHalted` in `platform/backend/src/api/routes/manualTrading.ts`, and `platform/backend/src/api/routes/deployments.ts`) | A manual BUY that reaches the Bot is refused with 409 |
@@ -79,7 +79,7 @@ other. `/bot` and the Bot panel on this page show both, each with what it blocks
 
 - **TP/SL is not checked while the Bot is halted, and not while the Bot is
   down.** Protection is the Bot's 30-second in-process poll, and nothing rests
-  on the exchange. `/bot`, this page and the Bot dashboard say: *"While the Bot
+  on the exchange. `/bot` and this page say: *"While the Bot
   is halted, TP/SL protection is not checked and TradingView exits are refused;
   your own SELL / Close / Partial still work."*
 - **The Trade panel and the chart are cautious about protection.** They show a
@@ -276,12 +276,12 @@ in these cases:
   being reconciled, or just left the position open.
 
 The codes `bot_paused`, `pair_not_listed` and `ambiguous_trade` no longer
-exist. The Classic dashboard shares this code. The Bot must list the
+exist. The Bot must list the
 `operatorExit.v1` capability; an older Bot hides the controls.
 
 **Manual positions are closed from the chart's Trade panel only** (SELL). That
-keeps their ledger and TP/SL correct. `/bot` and the Bot dashboard link there
-rather than offering Close.
+keeps their ledger and TP/SL correct. `/bot` links there rather than offering
+Close.
 
 **Status (Operations and `/bot`).** Each fact is shown under its own name; there
 is no single "connected" verdict:
@@ -347,7 +347,7 @@ rotate again (the page says so).
 - *Archive.* A closed, fully resolved trade can be archived from *Trade history* (recent code) and restored. *Show archived* lists the archived ones.
 - *What it changes.* Archive is presentation only: Realized P&L, *Realized today*, the daily-loss limit and any halt still count the trade.
 - *What it refuses.* An open trade, or one with an unresolved order or an operator flag, cannot be archived; the reason is shown.
-- *Classic dashboard.* It uses the same Bot rule, and its old *Delete* is gone: `DELETE /api/trades/:id` answers 410 and deletes nothing.
+- *No delete.* Nothing deletes a trade any more; the Classic dashboard's old *Delete* went with that dashboard (2026-12-18).
 
 **Install as an app (P-11).** Trading Scene is installable (manifest scope `/`, so `/bot` is included). Device-level install and push delivery depend on the browser and OS. On iPhone/iPad, push needs the Home Screen app; this was not device-tested.
 
@@ -356,12 +356,19 @@ Full parity list and the remaining limits:
 appearance* at the foot of `/bot` is an opt-in, per-browser recolouring
 ([UI contract §2](TRADING_SCENE_UI_UX_CONTRACT.md)).
 
-**Recovery and Classic dashboard.** The standalone Bot dashboard (its own
-password and TOTP) stays **fully available** as an optional interface and the
-recovery path. That is an owner decision of 2026-11-09: it is not restricted to
-break-glass; an allow-list or VPN in front of it remains optional hardening. It
-runs the same Bot functions (halt, pause, Close, Partial, bots, Archive) under
-the same server rules, and keeps its own Bot-origin push notifications.
+**Classic dashboard retired (OWNER17:C2, 2026-12-18).** Trading → Execution Bot
+is the only Bot UI. The standalone Bot dashboard, its own login (password and
+TOTP, first-admin `SETUP_TOKEN` registration), its `/api/auth`, `/api/bots`,
+`/api/trades`, `/api/exchange-accounts`, `/api/ops`, `/api/notifications` and
+`/api/config` routes and its Bot-origin push were removed after the grouped
+browser parity journey (campaign E2E `j-execution-bot-parity`). The Bot origin keeps only
+`/enroll` (exchange keys and the one-time webhook-secret reveal, single-use
+ticket from the Platform) and the webhook/control routes; every old dashboard
+URL redirects to `/bot`. Execution notifications are the Platform's (above).
+*If the Platform or its signed channel is down:* open trades keep running and
+TP/SL keeps being checked on the Bot; to stop the Bot, stop its process. The old
+dashboard is in Git history only (Bot commit before `OWNER17:C2`); restoring it
+is an owner decision, not a routine path.
 
 ### Feed freshness
 
@@ -526,8 +533,9 @@ Turning it on is `BINANCE_TESTNET=true` in the bot's `.env`. On the bot side,
 overwriting it (`BOT-030`). That variable is only the Bot's process-wide default,
 for a bot with no exchange account of its own. Each exchange account carries its
 own testnet flag, and that flag decides where the account's orders go. Since
-2026-11-09 the Bot dashboard ticks **Use Binance testnet** by default and asks
-for a typed `MAINNET` before it adds a mainnet account. The Bot's API also
+2026-11-09 adding an account (Execution Bot → Exchange accounts) ticks **Use
+Binance testnet** by default and asks for a typed `MAINNET` before it adds a
+mainnet account. The Bot's API also
 refuses an account that does not state `testnet` explicitly. `/bot` shows the
 routing per account: testnet, mainnet, mixed or none.
 

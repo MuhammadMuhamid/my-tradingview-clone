@@ -14,13 +14,14 @@ export const HALT_SCOPE_TEXT =
   + "your own SELL / Close / Partial still work.";
 
 /*
- * BOTUNIFY-01: the Classic dashboard is retired from normal operation (the Bot
- * frontend redirects to /bot when it knows this Platform). It returns only in a
- * Bot build without VITE_PLATFORM_URL, which is the operator's fallback.
+ * OWNER17:C2: the Classic Bot dashboard is removed (its old addresses redirect
+ * to /bot), so there is no second Bot UI to fall back to. What happens without
+ * Trading Scene is the Bot's own behaviour: it keeps running and checking TP/SL.
  */
 export const RECOVERY_NOTE =
-  "If Trading Scene cannot reach the Bot, the Bot operator recovers it on the Bot's own server: a Bot frontend "
-  + "built without VITE_PLATFORM_URL brings back its standalone dashboard.";
+  "If Trading Scene cannot reach the Bot, the Bot keeps running: open trades stay open and TP/SL is still checked "
+  + "on the Bot. To stop all Bot trading without Trading Scene, the Bot operator stops the Bot's process on its "
+  + "server, which also stops the TP/SL checks.";
 
 export const PLATFORM_HALT_BLOCKS =
   "Stops this Platform's automated signals and new manual BUYs from the Trade panel. It never reaches the Bot.";

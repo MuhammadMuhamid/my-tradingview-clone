@@ -182,8 +182,8 @@ SIMULATION with the testnet account. Current code labels the Bot's dry run **DRY
 (simulated)**. It never calls it PAPER, which is the Platform's own paper engine.
 
 **Where:** chart → *Trade* button / order-ticket rail cell / *Positions & Orders* bottom tab.
-Keys are entered on the **Bot dashboard** (Settings → exchange account: API key, secret, testnet
-flag), never on the website. *Use Binance testnet* is ticked by default, and a mainnet account
+Keys are entered on the **Bot's own key page** (Execution Bot → *Exchange accounts* → *Continue on the
+Bot…*: API key, secret, testnet flag), never on Trading Scene. *Use Binance testnet* is ticked by default, and a mainnet account
 needs a typed `MAINNET`. **Who:** administrator only. A Standard account has no exchange keys and
 no trading. That is an owner decision; per-user keys are not implemented.
 
@@ -213,8 +213,7 @@ protection works like this:
   TP/SL line.
 
 **Closing a manual position:** only from this Trade panel (SELL), so its ledger and TP/SL stay
-correct. `/bot` and the Bot dashboard refuse Close and Partial for manual positions and point
-here.
+correct. `/bot` refuses Close and Partial for manual positions and points here.
 
 **Uncertain exchange answers:**
 
@@ -292,9 +291,9 @@ keys stay on the Bot.
 - **Also on `/bot`:** pause new entries, create/edit/delete bots (`/bot/bots/new`, `/bot/bots/[id]`),
   and accounts with key enrollment on the Bot origin (`/bot/accounts`). Each shows only if the Bot
   reports the feature.
-- **Not in Trading Scene:** Bot execution push notifications and deleting closed trades from
-  history (see below). The standalone Bot dashboard remains the restricted recovery and
-  break-glass path.
+- **Also on `/bot`:** execution notifications and *Archive*/*Restore* for closed trades (deleting
+  history is not offered: it would erase realised P&L). The standalone Classic Bot dashboard was
+  retired on 2026-12-18 (OWNER17:C2); its old addresses open `/bot`.
 - **If the Bot is down:** the page says *Bot unreachable* and keeps what it last read.
 
 Every command is recorded in the Platform's append-only `admin_audit`. Detail:
@@ -313,7 +312,7 @@ production Bot.
 - **Pause is not halt.** *Pause new entries* stops only new positions, on both the Platform and the Bot; exits, take-profit and stop-loss keep working. *Halt* stops automation in both directions, including take-profit and stop-loss checks on the Bot.
 - **Closing positions.** *Close* and *Partial* work by trade, including a stopped bot's trade. In the Trade panel, SELL 100% sells the selected position, not your wallet. If a limit entry is still working, the Bot cancels it first and sells what actually filled; a late fill is swept or handed to you with a warning.
 - **Keys and secrets** are entered on the Bot's own page, never on Trading Scene.
-- **Not ported:** Bot execution push notifications and deleting closed trades from history stay on the Classic dashboard. See the [final handoff](MAHAMID_FINAL_HANDOFF_2026-11-09.md).
+- **Classic dashboard retired (2026-12-18):** everything it did is on `/bot` (parity journey `j-execution-bot-parity`); execution push is the Platform's *Execution notifications*, and closed trades are archived rather than deleted. History: [final handoff](MAHAMID_FINAL_HANDOFF_2026-11-09.md).
 
 ## 5. Journal
 
@@ -523,7 +522,7 @@ proven on one Mac over the real mTLS transport with the 16-trade synthetic unit)
 | Bot controls from Trading Scene (2026-11-09) | tested against a fake Bot and fake exchange; not yet run against the production Bot. Turn on the administrator's two-factor first. The Bot needs its two new migrations (`20261109120000_manual_command_body_hash`, `20261109130000_bot_control_command`); the Platform adds none |
 | Security questions only the operator can answer | the old `tradingbot` server and its keys, rotation of the webhook secret exposed in public Bot history, an off-server copy of `ENCRYPTION_KEY`/`SCRYPT_SALT` with a tested restore, the production migration-count drift and `btree_gist` for `053`: [OPERATIONS §11](OPERATIONS.md) |
 | Owner decisions OD-1 to OD-7 (2026-11-09) | all implemented, none deployed. OD-1 cancel-then-sweep, OD-2 five-minute 2FA grant, OD-3 pause both halves, OD-4 keys only on the Bot origin, OD-5 Journal environment (new events only), OD-6 account deletion, OD-7 SELL 100% = the position. Not run against a real exchange; testnet round trip first |
-| Not ported from the Classic Bot dashboard | Bot execution push notifications, deleting closed trades from history (unsafe; an archive is proposed) and Bot-specific install. Parity is not 100%. The Classic dashboard stays as restricted break-glass |
+| Classic Bot dashboard | retired 2026-12-18 (OWNER17:C2) after a grouped parity journey; execution push and Archive are on `/bot`; old URLs redirect to `/bot`; restoring it is an owner decision (Git history) |
 | Standard accounts and trading | no per-user exchange keys or trading (owner decision; not implemented) |
 | Exchange-native stops | adapter exists, no call sites, five testnet checks pending (`bot/backend/src/services/exchangeStops.ts`) |
 | Production Shariah mode, `ALLOW_SIGNUPS`, 3Commas deployments | production database, not visible here |
