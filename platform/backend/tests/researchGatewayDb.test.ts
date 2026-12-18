@@ -775,6 +775,30 @@ test("research gateway: every account, own runs only, honest when Research is do
       "SELECT owner_user_id, started_in_platform FROM research_recipe_runs WHERE run_id = $1", [LOST]);
     assert.deepEqual(lost, { owner_user_id: null, started_in_platform: true }, "the history's backfill records it as nobody's");
 
+    // Recheck M1: a history read that backfilled this fresh run as nobody's before the start recorded it
+    // (the race) is taken over by its starter, and the run starts as theirs …
+    const RACED = "bt-20261215T153000Z-0123456789c1";
+    await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, output_scope, tree_id, kind, name)
+                 VALUES ($1, NULL, true, 'run', 'optimizer1y15m', 'search', 'raced')`, [RACED]);
+    fake.calls.length = 0;
+    const raced = await start(RACED, { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" });
+    assert.equal(raced.statusCode, 201, raced.body);
+    const { rows: [racedRow] } = await query<{ owner_user_id: string | null }>(
+      "SELECT owner_user_id FROM research_recipe_runs WHERE run_id = $1", [RACED]);
+    assert.equal(racedRow?.owner_user_id, me, "the backfilled nobody's record now names its starter");
+    assert.ok(fake.calls.some((c) => c.path === `/api/runs/${RACED}/start` || c.path === `/api/runs/${RACED}/queue`));
+    assert.equal((await as(standard, "GET", `/api/research/optimize/runs/${RACED}`)).statusCode, 200, "and the starter can see it");
+    // … but a record that already names another account is never taken over: not recorded → not started.
+    const TAKEN = "bt-20261215T154000Z-0123456789c2";
+    await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, output_scope, tree_id, kind, name)
+                 VALUES ($1, (SELECT id FROM users WHERE id <> $2 LIMIT 1), true, 'run', 'optimizer1y15m', 'search', 'taken')`, [TAKEN, me]);
+    fake.calls.length = 0;
+    const taken = await start(TAKEN, { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" });
+    assert.equal(taken.statusCode, 503, taken.body);
+    assert.ok(!fake.calls.some((c) => c.path === `/api/runs/${TAKEN}/start` || c.path === `/api/runs/${TAKEN}/queue`), "never started");
+    assert.notEqual((await query<{ owner_user_id: string }>(
+      "SELECT owner_user_id FROM research_recipe_runs WHERE run_id = $1", [TAKEN])).rows[0]?.owner_user_id, me);
+
     // L3: the stop is callable on its own (skips ended runs) …
     const LIVE = "bt-20261215T160000Z-0123456789b4";
     assert.equal((await start(LIVE, { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick" })).statusCode, 201);
