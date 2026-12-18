@@ -16,7 +16,7 @@
  * To keep it running without any browser page or open Terminal, install it as
  * a user service: platform/scripts/compute-device-service.sh (CMP-08).
  *
- * The key comes from Profile (POST /api/compute/devices) and is never printed.
+ * The key comes from Research → Computers (POST /api/compute/devices) and is never printed.
  */
 // OWNER17:CMP-06 review H1: first, before the engine loads (Node 26 Maglev miscompile).
 import { maglevMitigation, maglevSentence } from "../runtime/v8Mitigation";
