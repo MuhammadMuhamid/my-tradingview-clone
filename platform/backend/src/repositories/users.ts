@@ -31,15 +31,15 @@ export const isOwner = (account: { email: string | null; emailVerified: boolean;
 
 /**
  * The installation owner account: the built-in account migration 050 gave
- * every pre-account row (ADMIN_USER_ID), or the configured owner account
- * (`isOwner`). Ownership, not a product tier: it owns what only the
- * installation has — legacy deployments (SH-01 B1) and the Research repo's own
- * leaderboards (OWNER17:ACCT-A, owner decision 2026-12-18).
+ * every pre-account row (ADMIN_USER_ID). Ownership, not a product tier: it owns
+ * what only the installation has — legacy deployments (SH-01 B1), the Research
+ * repo's own leaderboards (OWNER17:ACCT-A, owner decision 2026-12-18), every
+ * pre-ownership Execution Bot row and the Shariah installation floor.
+ * OWNER17 ACCT-C review M5: ONE owner account — ADMIN_USER_ID only (the
+ * OWNER_EMAIL administrator is no longer a second owner; the owner may revisit).
  */
 export async function isInstallationOwner(userId: string): Promise<boolean> {
-  if (userId === ADMIN_USER_ID) return true;
-  const account = await getUser(userId);
-  return !!account && isOwner(account);
+  return userId === ADMIN_USER_ID;
 }
 
 export interface UserRow {

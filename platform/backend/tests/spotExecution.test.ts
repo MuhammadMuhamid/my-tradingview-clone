@@ -96,7 +96,8 @@ test("X3A cancellation stays on the authenticated Bot boundary with durable corr
     const response = await app.inject({ method: "POST", url: `/api/spot-execution/v1/orders/${id}/cancel`,
       payload: { requestId } });
     assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(sent, { method: "POST", path: `/api/spot-execution/v1/orders/${id}/cancel`, requestId });
+    // OWNER17 ACCT-C: signed for the session's account (AUTH off: the built-in owner).
+    assert.deepEqual(sent, { account: "00000000-0000-4000-8000-000000000001", method: "POST", path: `/api/spot-execution/v1/orders/${id}/cancel`, requestId });
     const malformed = await app.inject({ method: "POST", url: "/api/spot-execution/v1/orders/not-an-id/cancel",
       payload: { requestId } });
     assert.equal(malformed.statusCode, 400);

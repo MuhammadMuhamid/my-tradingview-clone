@@ -49,6 +49,8 @@ import {
 import * as webhookSecrets from "../../repositories/botWebhookSecrets";
 import * as deploymentRepo from "../../repositories/deployments";
 import * as users from "../../repositories/users";
+import { pushShariahModeToBot, readBotShariahMode } from "../../shariah/botEnforcement";
+import { getShariahMode } from "../../shariah/mode";
 import { appendAdminAudit } from "../../repositories/adminAudit";
 import { userIdOf } from "../../security/requestUser";
 import { resolveStepUp } from "../../security/stepUp";
@@ -612,12 +614,32 @@ async function linkBot(req: FastifyRequest, reply: FastifyReply): Promise<Fastif
 
 export const BOT_MANAGE_BASE = "/api/bot/manage";
 
+/**
+ * OWNER17 ACCT-C review H2: before an account's bot or exchange keys can
+ * exist, the Bot is told the account's OWN Shariah Mode. Until then the Bot
+ * enforces for it (fail closed), so a failure here only keeps it stricter and
+ * never blocks the command. The owner account's floor is the installation's.
+ */
+export async function syncAccountShariahFloor(userId: string): Promise<void> {
+  if (await users.isInstallationOwner(userId)) return;
+  try {
+    const floor = await readBotShariahMode({}, userId);
+    if (floor === null || floor.source === "account") return;
+    await pushShariahModeToBot(await getShariahMode(userId), {}, userId);
+  } catch {
+    // Unreachable or refused: the Bot keeps enforcing for this account.
+  }
+}
+
 export async function botManageRoutes(app: FastifyInstance): Promise<void> {
   const B = BOT_MANAGE_BASE;
   const idOf = (req: FastifyRequest) => (req.params as { id?: string }).id;
 
   // ── C10-C14 bots ──────────────────────────────────────────────────────────
-  app.post(`${B}/bots`, async (req, reply) => runCommand(req, reply, createSpec));
+  app.post(`${B}/bots`, async (req, reply) => {
+    await syncAccountShariahFloor(userIdOf(req));
+    return runCommand(req, reply, createSpec);
+  });
 
   /** C11, plus what only this Platform knows: is the secret held here, which deployments are linked. */
   app.get(`${B}/bots/:id`, async (req, reply) => {
@@ -664,6 +686,7 @@ export async function botManageRoutes(app: FastifyInstance): Promise<void> {
   app.post(`${B}/enrollments`, async (req, reply) => {
     // The live answer can carry a bearer link: never cached by anything in between.
     reply.header("cache-control", "no-store");
+    await syncAccountShariahFloor(userIdOf(req));
     return runCommand(req, reply, enrollmentSpec);
   });
   app.get(`${B}/enrollments/:id`, async (req, reply) => {

@@ -1710,7 +1710,7 @@ export interface BotAccountStatus {
   bots: { active: number; paused: number };
   exchangeAccounts: { testnet: number; mainnet: number };
   openTrades: number;
-  shariahFloor: { mode: "off" | "enforce"; policyVersion: string | null; source: "account" | "installation" };
+  shariahFloor: { mode: "off" | "enforce"; policyVersion: string | null; source: "account" | "installation" | "unset" };
   policy: string;
   time: string;
 }

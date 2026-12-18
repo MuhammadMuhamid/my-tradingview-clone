@@ -98,7 +98,7 @@ export async function readBotShariahMode(
    * Bot applies the installation floor to it (fail closed).
    */
   account?: string,
-): Promise<{ mode: ShariahMode; policyVersion: string | null; source: "account" | "installation" } | null> {
+): Promise<{ mode: ShariahMode; policyVersion: string | null; source: "account" | "installation" | "unset" } | null> {
   const configured = deps.controlChannelConfigured ?? isManualControlChannelConfigured();
   if (!configured) return null;
   const request = deps.request ?? manualBotControlRequest;
@@ -107,7 +107,8 @@ export async function readBotShariahMode(
     return {
       mode: body.mode === "enforce" ? "enforce" : "off",
       policyVersion: typeof body.policyVersion === "string" ? body.policyVersion : null,
-      source: account && body.source === "account" ? "account" : "installation",
+      // `unset`: the Bot has no floor for this account and enforces for it (ACCT-C review H2).
+      source: account && body.source === "account" ? "account" : account && body.source === "unset" ? "unset" : "installation",
     };
   } catch {
     /*

@@ -18,8 +18,11 @@ import { useBotCommands } from "./commandRunner";
 import { OutcomeNotices } from "./OutcomeNotices";
 
 export const PERSONAL_HALT_POLICY =
-  "Your halt stops your bots' signals and your manual BUYs. Your own SELL, Close and Partial still work, "
-  + "and TP/SL protection keeps running. It does not touch anyone else's bots.";
+  "Your halt is the Bot halt for your own bots and trades only: your bots' signals are refused, your manual "
+  + "BUYs are refused and TP/SL protection is NOT checked. Your own SELL, Close and Partial still work. "
+  + "It does not touch anyone else's bots.";
+export const PERSONAL_HALT_DELIVERIES =
+  "It does not stop your automations' 3Commas deliveries, or a custom delivery to any webhook other than your own Bot.";
 export const GLOBAL_HALT_NOTE =
   "The global halt and pause are set by the operator for the whole installation and apply to every account, "
   + "including yours, whatever your own switches say.";
@@ -62,6 +65,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
         {error && <Notice tone="warn"><span title={error}>Your own halt and pause could not be read from the Bot. Reload to try again.</span></Notice>}
         {status && <>
           <p className="text-sm text-ink">{PERSONAL_HALT_POLICY}</p>
+          <p className="text-xs text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-md border border-border p-3" data-control="personal">
               <h3 className="text-sm font-semibold text-ink">Your halt <span className="font-normal text-ink-muted">· {personal?.halted ? "halted" : "not halted"}</span></h3>
@@ -88,7 +92,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
         confirmLabel={dialog.on ? (dialog.kind === "halt" ? "Halt" : "Pause") : "Resume"}
         canConfirm={!dialog.on || reasonOk} onCancel={() => setDialog(null)}
         intro={<p>{dialog.kind === "halt"
-          ? (dialog.on ? PERSONAL_HALT_POLICY : "Your bots act on signals again and your manual BUYs are accepted, unless the operator's global halt is on.")
+          ? (dialog.on ? `${PERSONAL_HALT_POLICY} ${PERSONAL_HALT_DELIVERIES}` : "Your bots act on signals again, TP/SL is checked again and your manual BUYs are accepted, unless the operator's global halt is on.")
           : (dialog.on ? "Stops your new BUYs only. Your exits, TP/SL, Close and Partial keep working." : "Your BUYs are accepted again, unless the operator's global pause is on.")}</p>}
         onConfirm={(credential) => {
           const d = dialog;

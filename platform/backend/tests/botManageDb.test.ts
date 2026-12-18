@@ -194,6 +194,22 @@ test("bot management", async (t) => {
     assert.equal(bot.requests.length, 0, "the Bot was never contacted");
   });
 
+  await t.test("ACCT-C review H2: before an account's first bot, the Bot is told the account's own Mode", async () => {
+    bot.reset();
+    const me = (await call(standard, "GET", "/api/auth/me")).json().user as { id: string };
+    await call(standard, "POST", "/api/bot/manage/bots",
+      { requestId: rid(), name: "Mine", pairs: ["BTCUSDT"], maxInvestmentPct: 5, stopLossPct: 3 });
+    const floor = bot.requests.filter((r) => r.path === "/api/manual-trading/shariah-enforcement");
+    assert.deepEqual(floor.map((r) => [r.method, r.account]), [["GET", me.id], ["PUT", me.id]]);
+    assert.equal(bot.accountFloors.get(me.id), "off", "the account's own (default) Mode, not the owner's");
+    // Once told, it is not pushed again.
+    bot.requests.length = 0;
+    await call(standard, "POST", "/api/bot/manage/bots",
+      { requestId: rid(), name: "Mine 2", pairs: ["BTCUSDT"], maxInvestmentPct: 5, stopLossPct: 3 });
+    assert.deepEqual(bot.requests.filter((r) => r.path === "/api/manual-trading/shariah-enforcement")
+      .map((r) => r.method), ["GET"]);
+  });
+
   await t.test("ACCT-C: an ordinary account's reads are signed for its own account", async () => {
     bot.reset();
     const me = (await call(standard, "GET", "/api/auth/me")).json().user as { id: string };
