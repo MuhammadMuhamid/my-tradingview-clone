@@ -172,6 +172,19 @@ export async function accountSecurityRoutes(app: FastifyInstance): Promise<void>
   app.post("/api/auth/2fa/login", async (req, reply) => {
     const pending = openPendingSignIn(readCookie(req.headers.cookie, PENDING_COOKIE), config.sessionSecret);
     if (!pending) return reply.code(401).send({ error: "That sign-in took too long. Start again." });
+    // OWNER17:INVITE-01 follow-up: a join sealed before the installation became
+    // invite-only is refused like one started there (no joining by email in
+    // invite mode, REVIEW-O17-INVITE-01 H1) — before the code is checked, so
+    // nothing is written and no code is spent.
+    if (pending.join && config.inviteOnly) {
+      const label = pending.join.kind === "google" ? "Google" : "GitHub";
+      setSessionCookies(reply, clearPendingCookie(config.cookieSecure));
+      return reply.code(403).send({
+        code: `${pending.join.kind}_link_from_profile`,
+        error: `An account with this email already exists, and this ${label} account isn't linked to it. `
+          + `Sign in the way you usually do, then link ${label} from your Profile.`,
+      });
+    }
     const account = await users.getUser(pending.userId);
     if (!account || account.sessionVersion !== pending.version || !account.twoFactorEnabled) {
       return reply.code(401).send({ error: "That sign-in took too long. Start again." });
