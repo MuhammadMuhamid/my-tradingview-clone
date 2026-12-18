@@ -93,7 +93,7 @@ test("ACCT-A + ACCT-C: an ordinary account sees Positions & Orders, the tester a
 
   assert.deepEqual(tabs(strip), ["Positions & Orders", "Strategy Tester", "Pine Editor"]);
   assert.deepEqual(selected(strip), ["Positions & Orders"], "the default tab is the account's own positions");
-  assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/,
+  assert.doesNotMatch(chart.container.textContent ?? "", /administrator only|operator can use it/,
     "the refusal is still reaching the screen");
   assert.ok(tradePill(chart.container), "the account's own Trade ticket is offered");
   assert.ok(automationsCell(chart.container), "the account's own Automations are offered");
@@ -155,7 +155,7 @@ test("an unknown session offers nothing admin-only, then the administrator gets 
   assert.equal(automationsCell(chart.container), null, "the rail's Automations flashed before the role was known");
   assert.equal(ticketCell(chart.container), null, "the rail's order ticket flashed before the role was known");
   assert.equal(await stripToggleLabel(chart.container), "Price history");
-  assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/,
+  assert.doesNotMatch(chart.container.textContent ?? "", /administrator only|operator can use it/,
     "a refusal was shown for a question still being answered");
   // A copy: `deepEqual` narrows its argument, and `reads` is read again below.
   assert.deepEqual([...reads], [], "admin-only reads started before the role was known");
@@ -189,7 +189,7 @@ test("an unknown session that resolves to an ordinary account gets its own tradi
   assert.ok(tradePill(chart.container));
   assert.ok(automationsCell(chart.container), "Automations for a known account");
   assert.ok(ticketCell(chart.container), "the order ticket for a known account");
-  assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/);
+  assert.doesNotMatch(chart.container.textContent ?? "", /administrator only|operator can use it/);
   assert.equal(reads.includes("listStrategies"), false, "the tester's read started for a user");
 });
 

@@ -170,6 +170,19 @@ test("a 403 is a different refusal: no sign-in offered, it says who may do this"
   assertAbsent(within(alert).queryByRole("link", { name: "Sign in again" }), "a sign-in link for a valid session");
 });
 
+// LANE-D review L1: the same for today's refusal body (code installation_control and its sentence).
+test("a 403 with the installation_control body is the same refusal: no sign-in offered", async () => {
+  server.routes.set("POST /api/shariah/assets/1/publications", () => new Response(
+    JSON.stringify({ code: "installation_control", error: "This is an installation-wide control. Only this installation's operator can use it." }), { status: 403 }));
+  await mount();
+  await openBtcPublishForm();
+  fireEvent.click(screen.getByRole("button", { name: "Publish under TS_SHARIAH_V1" }));
+  await settle();
+  const alert = within(besidePublish()).getByRole("alert");
+  assert.match(alert.textContent ?? "", /installation-wide action for whoever runs this server/);
+  assertAbsent(within(alert).queryByRole("link", { name: "Sign in again" }), "a sign-in link for a valid session");
+});
+
 test("the batch import's 401 is the same honest sentence, with the same way back", async () => {
   server.routes.set("POST /api/shariah/review-results/preview", () => ({
     reviewReceipt: "fixture-receipt",    policyVersion: "TS_SHARIAH_V1", researchCompletedAt: "2026-11-02T00:00:00.000Z", packGeneratedAt: null,

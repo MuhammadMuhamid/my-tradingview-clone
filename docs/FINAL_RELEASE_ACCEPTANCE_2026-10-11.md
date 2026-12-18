@@ -206,3 +206,5 @@ small frontend fixes. Engineering contracts are intact, final validation is gree
 lock is 61/61, documentation is complete, and cleanup is done.
 
 `FINAL_RELEASE_READY=YES`
+
+> Paths: `<archive>` is the owner's private local archive folder (not in this repository).

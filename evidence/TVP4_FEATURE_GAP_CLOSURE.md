@@ -110,3 +110,5 @@ flyout. Rows are grouped only where every named tool has the same status.
 - `npm run typecheck`, `npm run lint`, `npm run build`, and `git diff --check` pass after the closure changes.
 - Changed after-state screenshots: [12-tvp4-chart-types.png](<codex-v3-campaign>/TradingView-Parity-After-Codex-20260911/12-tvp4-chart-types.png) and [13-tvp4-watchlist-details.png](<codex-v3-campaign>/TradingView-Parity-After-Codex-20260911/13-tvp4-watchlist-details.png). The local QA fixture has no seeded watchlist rows, so the second capture demonstrates the available empty-state/provider boundary; details render when a saved row is selected.
 - Dedicated remaining work is Range and Volume Footprint (their required source granularity is absent), plus the manual pattern/Fibonacci/Gann/forecasting families listed above. Implemented transforms remain display-only and are never represented as canonical trading data.
+
+> Paths: `<codex-v3-campaign>` is the owner's private Codex V3 campaign folder (not in this repository).

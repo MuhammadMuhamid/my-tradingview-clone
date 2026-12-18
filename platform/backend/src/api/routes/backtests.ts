@@ -7,6 +7,7 @@ import { calendarRefusal } from "../../data/resolution";
 import type { StrategyParams } from "../../types/strategy";
 import type { BacktestRequest } from "../../types/backtest";
 import * as deploymentRepo from "../../repositories/deployments";
+import * as users from "../../repositories/users";
 import * as alertRepo from "../../repositories/alerts";
 import { compareParity, type ParitySignal } from "../../engine/parityReport";
 import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem } from "../backtestRequest";
@@ -408,8 +409,13 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     }
     const run = await backtests.getBacktest(id);
     if (!run) return reply.code(404).send({ error: "backtest not found" });
+    // OWNER17:LANE-D review M1: the deployment (and its live signals) must be the caller's own too —
+    // an operator account is no exception. Another account's id reads as a missing one.
+    const me = userIdOf(req);
     const deployment = await deploymentRepo.getDeployment(q.deploymentId);
-    if (!deployment) return reply.code(404).send({ error: "deployment not found" });
+    if (!deployment || !deploymentRepo.deploymentVisibleTo(deployment, me, await users.isInstallationOwner(me))) {
+      return reply.code(404).send({ error: "deployment not found" });
+    }
 
     if (deployment.symbol !== run.symbol || deployment.timeframe !== run.timeframe) {
       return reply.code(409).send({

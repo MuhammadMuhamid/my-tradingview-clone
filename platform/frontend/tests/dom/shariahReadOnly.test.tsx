@@ -167,7 +167,7 @@ function assertNeutral(): void {
   assertAbsent(screen.queryByText(/^The administrator publishes/), "the user's line before the role is known");
   assert.ok(screen.getByText(/Screening decisions are published deliberately; nothing here is decided automatically\./),
     "the role-free header while the role is unknown");
-  assertAbsent(screen.queryByText(/administrator only/), "a refusal for a question still being answered");
+  assertAbsent(screen.queryByText(/administrator only|operator can use it/), "a refusal for a question still being answered");
   assert.ok(screen.getByText(/Your Shariah Mode: ON/), "the screen itself is read meanwhile");
 }
 

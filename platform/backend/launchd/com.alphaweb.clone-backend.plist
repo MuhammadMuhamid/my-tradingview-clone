@@ -18,7 +18,7 @@
      starts emitting.
 
   2. Every path was an absolute path under a different username
-     (`/Users/muhammadmuhamid/…`), so the file could not work as shipped
+     (a previous developer's home directory), so the file could not work as shipped
      anywhere else, and it mixed `/usr/local/bin/node` (Intel Homebrew) with
      Apple-Silicon paths elsewhere in the tree — an impossible combination on
      one machine.

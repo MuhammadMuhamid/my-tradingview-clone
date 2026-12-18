@@ -33,11 +33,13 @@ Registration formats, for the record:
 [mcp_servers.playwright-ts]
 command = "npx"
 args = ["-y", "@playwright/mcp@latest", "--browser", "chrome",
-  "--user-data-dir", "${HOME}/Library/Caches/ms-playwright/trading-scene",
+  "--user-data-dir", "<home>/Library/Caches/ms-playwright/trading-scene",
   "--viewport-size", "1440,900",
   "--allowed-origins", "127.0.0.1:3000;localhost:3000;127.0.0.1:4000;localhost:4000",
   "--caps", "vision,devtools"]
 ```
+
+Paths: Claude Code expands `${HOME}` in `.mcp.json`; Codex passes `config.toml` strings literally, so replace `<home>` with your own home directory there.
 
 A newly registered MCP server is available from the NEXT session, not the
 current one.

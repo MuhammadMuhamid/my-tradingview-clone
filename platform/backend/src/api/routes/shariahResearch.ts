@@ -34,7 +34,7 @@ import { userIdOf } from "../../security/requestUser";
 import type { CanonicalInstrument } from "../../market/model";
 import { ProviderUnavailableError } from "../../market/retry";
 
-type Operator = { identity: string } | { status: 401 | 403; error: string };
+type Operator = { identity: string } | { status: 401 | 403; error: string; code?: "installation_control" };
 
 export interface ShariahResearchDeps {
   connect: () => Promise<PoolClient>;
@@ -269,7 +269,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
    */
   app.post("/api/shariah/catalog/refresh", async (req, reply) => {
     const operator = await deps.installationOperatorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const requested = ((req.body ?? {}) as { venue?: unknown }).venue;
     if (requested !== undefined && requested !== RESEARCH_VENUE.id) {
       const venue = spotResearchVenue(requested);
@@ -328,7 +328,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   /** ② Export: creates the batch and its files. Nothing about the assets' status changes. */
   app.post("/api/shariah/research-batches", async (req, reply) => {
     const operator = await deps.accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
       // OWNER17 SH-01: `{ venue, instrumentIds }` exports exact listings of one registry spot venue.
@@ -388,7 +388,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   /** ③ One returned file into the draft. The browser sends each chosen file in turn. */
   app.post("/api/shariah/research-batches/:batchId/results", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
     const operator = await deps.accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const { batchId } = req.params as { batchId: string };
     const body = (req.body ?? {}) as { fileName?: unknown; document?: unknown };
     try {
@@ -409,7 +409,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   /** ④ Approve: the batch's own account only; each file through the existing publication path. */
   app.post("/api/shariah/research-batches/:batchId/approve", async (req, reply) => {
     const operator = await deps.accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const { batchId } = req.params as { batchId: string };
     const body = (req.body ?? {}) as { revision?: unknown; fileNos?: unknown; acknowledgedAssetIds?: unknown };
     if (typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)) {
@@ -441,7 +441,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
    */
   app.post("/api/shariah/research-batches/:batchId/reject", async (req, reply) => {
     const operator = await deps.accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const { batchId } = req.params as { batchId: string };
     const body = (req.body ?? {}) as { revision?: unknown; assetIds?: unknown; note?: unknown };
     if (typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)) {
@@ -467,7 +467,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
 
   app.post("/api/shariah/research-batches/:batchId/close", async (req, reply) => {
     const operator = await deps.accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const { batchId } = req.params as { batchId: string };
     try {
       await withClient((client) => closeBatch(client, batchId, viewerOf(req)));

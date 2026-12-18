@@ -45,3 +45,5 @@ current security posture take precedence where behavior has since been hardened.
 
 The durable campaign ledger is outside the repository:
 `<codex-v3-campaign>/FINAL_PREMIUM_PARITY_RECONCILIATION_STATE.md`.
+
+> Paths: `<codex-v3-campaign>` is the owner's private Codex V3 campaign folder (not in this repository).
