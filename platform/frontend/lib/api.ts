@@ -2550,16 +2550,36 @@ export interface OptimizationDetail {
   holdout?: { backtestId: string; netPct: number | null; trades: number | null } | null;
 }
 
+export type ResearchRecipeKind = "search" | "walk-forward" | "holdout" | "replay";
 export interface ResearchRecipe {
   treeId: string; strategy: string; timeframe: string; label: string; status: string; note: string | null;
   symbols: string[]; dates: { start: string | null; split: string | null; end: string | null };
   costs: { initialCapital: number | null; commissionPct: number | null; slippageTicks: number | null };
   effort: { quick: number; standard: number; thorough: number }; budgetUnit: string; earlierSettings: number | null;
+  /** CMP-01 (absent from older servers, which listed searches only). */
+  kind?: ResearchRecipeKind; origin?: "built-in" | "custom";
+  ownBudget?: number | null; folds?: string[]; topN?: number | null;
+  defaultWorkers?: number | null; takesMarkets?: boolean;
 }
 export interface ResearchRecipeStrategy { key: string; name: string; recipes: ResearchRecipe[]; unavailable?: string }
+export type ResearchComputerUse = "low" | "balanced" | "maximum";
+/** CMP-01: the Research service's own worker counts for this computer (null: it states none). */
+export interface ResearchResources { cpuCount: number; profiles: Record<ResearchComputerUse, number> }
+/** CMP-01: other computers, as counts; never usable from here yet (`reason` says why). */
+export interface ResearchHelpers {
+  usableHere: false; reason: string; paired: number; online: number; working: number; workTypes: string[]; readAt: string | null;
+}
 export interface ResearchRecipeRun {
   id: string; name: string | null; treeId: string | null; createdAt: string; state: string;
   startedAt: string | null; endedAt: string | null; stopReason: string | null; symbolCount: number | null;
+  /** CMP-01: as the Research service measured them (absent from older servers). */
+  kind?: string; workers?: number | null;
+  progress?: { completed: number | null; total: number | null };
+  current?: { symbol: string | null; fold: string | null };
+}
+export interface ResearchRecipeStart {
+  treeId: string; symbols: string[]; effort?: "quick" | "standard" | "thorough";
+  workers?: ResearchComputerUse; folds?: string[]; topN?: number;
 }
 
 /** Can this server download Binance prices right now (backend `data/marketDataReach.ts`). */
@@ -2612,10 +2632,16 @@ export const researchApi = {
   cancelOptimization: (id: string) =>
     req<{ run: OptimizationRun; progress: OptimizationProgress; stopping: number }>(`/api/optimizer/runs/${id}/cancel`, { method: "POST", body: "{}" }),
 
-  recipes: () => req<{ controller: string; strategies: ResearchRecipeStrategy[] }>("/api/research/optimize/recipes"),
+  recipes: () => req<{
+    controller: string; strategies: ResearchRecipeStrategy[];
+    resources?: ResearchResources | null; helpers?: ResearchHelpers | null;
+  }>("/api/research/optimize/recipes"),
   recipeRuns: () => req<{ runs: ResearchRecipeRun[] }>("/api/research/optimize/runs"),
-  startRecipe: (body: { treeId: string; symbols: string[]; effort: "quick" | "standard" | "thorough" }) =>
-    req<{ run: { id: string; state: string; startedAt: string | null }; queued: boolean; evaluationBudget: number }>(
+  startRecipe: (body: ResearchRecipeStart) =>
+    req<{
+      run: { id: string; state: string; startedAt: string | null }; queued: boolean; evaluationBudget: number | null;
+      workers: { requested: string | number; effective: number; clamped: boolean } | null;
+    }>(
       "/api/research/optimize/runs", { method: "POST", body: JSON.stringify(body) }),
   stopRecipe: (id: string) =>
     req<{ id: string; state: string; stopReason: string | null }>(`/api/research/optimize/runs/${id}/stop`, { method: "POST", body: "{}" }),

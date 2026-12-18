@@ -12,10 +12,18 @@
  * `/api/runs/:id/status`), relayed from the Platform's own backend. No engine,
  * search or result file is touched here; the controller does what it did.
  *
- * Only a search recipe ("tree") can be run, and only with what the recipe
- * allows today: its symbols and its evaluation budget, under the plain names
- * Quick / Standard / Thorough. Dates, ranges and costs are fixed by the recipe
- * and are shown, not offered.
+ * A recipe ("tree") runs with what the controller already accepts for it
+ * (OWNER17 CMP-01): a search its symbols and evaluation budget, under the
+ * plain names Quick / Standard / Thorough; a walk-forward its folds (its own
+ * budget); a holdout or replay how many saved settings to re-test per symbol.
+ * Every kind may name the computer's share — the controller's own Low /
+ * Balanced / Maximum worker counts, or an exact count clamped to Maximum;
+ * omitted, the recipe's own worker default runs, as before. Dates, ranges and
+ * costs are fixed by the recipe and are shown, not offered.
+ *
+ * Other computers (the Compute Helper) are reported, never offered: the only
+ * helper work unit is the Binance-only full3y1h replay, so every run started
+ * here uses this computer, and the page says why.
  *
  * Admin only: `/api/research/*` is not in `security/requestUser.ts`'s list of
  * routes an ordinary account may reach, so the session gate refuses it before
@@ -39,6 +47,21 @@ export const RESEARCH_UNAVAILABLE =
 /** Effort → evaluations per symbol, the search recipe's own budget unit. Quick is the recipe default. */
 export const EFFORT = { quick: 50, standard: 200, thorough: 1000 } as const;
 export type Effort = keyof typeof EFFORT;
+
+/** The controller's run kinds this page can start (research `adapters.py`). */
+export const RECIPE_KINDS = ["search", "walk-forward", "holdout", "replay"] as const;
+export type RecipeKind = (typeof RECIPE_KINDS)[number];
+const isRecipeKind = (k: string): k is RecipeKind => (RECIPE_KINDS as readonly string[]).includes(k);
+/** Kinds that run on an exact market off Binance (research `contract.py`: replays re-test Binance candidates). */
+const TAKES_MARKETS: ReadonlySet<string> = new Set(["search", "walk-forward"]);
+
+/** The controller's resource profiles (research `contract.py` `catalog()`). */
+export const PROFILES = ["low", "balanced", "maximum"] as const;
+export type Profile = (typeof PROFILES)[number];
+
+export const HELPERS_NOT_HERE =
+  "Every run started here uses this computer only. Other computers can help only with the Binance-only "
+  + "full3y1h replay at one saved setting per symbol, and starting that from Trading Scene is not available yet.";
 
 const RUN_ID = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
 const TREE_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
@@ -99,16 +122,29 @@ function fail(reply: FastifyReply, error: unknown): FastifyReply {
 interface CatalogTree {
   id: string; strategy: string; timeframe: string; kind: string; status: string; label: string;
   note?: string; universe?: string[]; defaultEvaluationBudget?: number | null;
+  origin?: string; defaultWorkers?: number | null;
+  algorithmOptions?: { folds?: string[]; topN?: number | null };
   configuredDateWindow?: { range?: { start?: string; split?: string; end?: string } };
   lockedConfig?: { initialCapital?: number; commissionPct?: number; slippageTicks?: number };
+}
+interface Catalog {
+  trees: CatalogTree[]; cpuCount?: number; resourceProfiles?: Partial<Record<Profile, number>>;
 }
 interface ControllerStatus {
   runId?: string; state: string; createdAt?: string; startedAt?: string | null; endedAt?: string | null;
   stopReason?: string | null; exitCode?: number | null;
+  progress?: { completed?: number | null; total?: number | null };
+  current?: { stage?: string | null; symbol?: string | null; fold?: string | null };
 }
 interface ControllerRun {
   id: string; name?: string | null; createdAt: string; kind: string; tree: { id?: string } | string;
-  status: ControllerStatus; symbolCount?: number;
+  status: ControllerStatus; symbolCount?: number; workers?: number | null;
+}
+/** The parts of the controller's `/api/distributed` this file reads; peer identities stay there. */
+interface ControllerDistributed {
+  readAt?: string;
+  peers?: { online?: boolean | null; activeAssignments?: number }[];
+  eligibility?: { remoteProductionWorkTypes?: string[] };
 }
 
 export interface Recipe {
@@ -116,6 +152,9 @@ export interface Recipe {
   strategy: string;
   timeframe: string;
   label: string;
+  kind: RecipeKind;
+  /** A built-in preset, or a custom definition saved in the Research app. */
+  origin: "built-in" | "custom";
   /** current | historical | not-comparable — as the recipe states it. */
   status: string;
   note: string | null;
@@ -124,17 +163,37 @@ export interface Recipe {
   dates: { start: string | null; split: string | null; end: string | null };
   costs: { initialCapital: number | null; commissionPct: number | null; slippageTicks: number | null };
   effort: Record<Effort, number>;
-  budgetUnit: "settings tested per symbol";
+  budgetUnit: string;
+  /** Walk-forward: its own settings per symbol per fold. Null for other kinds (search uses `effort`). */
+  ownBudget: number | null;
+  /** Walk-forward: the recipe's folds, all run unless fewer are chosen. */
+  folds: string[];
+  /** Holdout/replay: saved settings re-tested per symbol, the recipe's own number and the most allowed. */
+  topN: number | null;
+  /** Workers the recipe runs with when no computer share is chosen. */
+  defaultWorkers: number | null;
+  /** Whether a market off Binance may be added (search and walk-forward). */
+  takesMarkets: boolean;
   /** Evaluations already recorded for this recipe on this server, when the Platform can count them. */
   earlierSettings: number | null;
 }
 
-function toRecipe(t: CatalogTree): Recipe {
+const BUDGET_UNIT: Record<RecipeKind, string> = {
+  search: "settings tested per symbol",
+  "walk-forward": "settings tested per symbol per fold",
+  holdout: "saved settings re-tested per symbol",
+  replay: "saved settings re-tested per symbol",
+};
+const positive = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : null);
+
+function toRecipe(t: CatalogTree & { kind: RecipeKind }): Recipe {
   const range = t.configuredDateWindow?.range ?? {};
-  const registered = treeById(t.id);
+  // The Platform's leaderboard counts search results only.
+  const registered = t.kind === "search" ? treeById(t.id) : null;
   const counted = registered ? countsFor(registered) : null;
   return {
     treeId: t.id, strategy: t.strategy, timeframe: t.timeframe, label: t.label, status: t.status,
+    kind: t.kind, origin: t.origin === "custom" ? "custom" : "built-in",
     note: t.note ?? null, symbols: [...(t.universe ?? [])],
     dates: { start: range.start ?? null, split: range.split ?? null, end: range.end ?? null },
     costs: {
@@ -143,8 +202,53 @@ function toRecipe(t: CatalogTree): Recipe {
       slippageTicks: t.lockedConfig?.slippageTicks ?? null,
     },
     effort: { ...EFFORT },
-    budgetUnit: "settings tested per symbol",
+    budgetUnit: BUDGET_UNIT[t.kind],
+    ownBudget: t.kind === "walk-forward" ? positive(t.defaultEvaluationBudget) : null,
+    folds: t.kind === "walk-forward" ? (t.algorithmOptions?.folds ?? []).filter((f) => typeof f === "string") : [],
+    topN: t.kind === "holdout" || t.kind === "replay" ? positive(t.algorithmOptions?.topN) : null,
+    defaultWorkers: positive(t.defaultWorkers),
+    takesMarkets: TAKES_MARKETS.has(t.kind),
     earlierSettings: counted?.state === "ready" ? counted.total : null,
+  };
+}
+
+/**
+ * The controller's Low / Balanced / Maximum worker counts for this computer,
+ * or null when it does not report them (an older service): then no share can
+ * be chosen and the recipe's own default runs.
+ */
+export function resourcesOf(catalog: Catalog): { cpuCount: number; profiles: Record<Profile, number> } | null {
+  const p = catalog.resourceProfiles ?? {};
+  const profiles = { low: positive(p.low), balanced: positive(p.balanced), maximum: positive(p.maximum) };
+  const cpuCount = positive(catalog.cpuCount);
+  if (cpuCount === null || profiles.low === null || profiles.balanced === null || profiles.maximum === null) return null;
+  return { cpuCount, profiles: profiles as Record<Profile, number> };
+}
+
+/**
+ * Other computers, as counts only (no device identity leaves the controller).
+ * `usableHere` is always false: see `HELPERS_NOT_HERE`.
+ */
+function helpersOf(d: ControllerDistributed) {
+  const peers = Array.isArray(d.peers) ? d.peers : [];
+  return {
+    usableHere: false as const,
+    reason: HELPERS_NOT_HERE,
+    paired: peers.length,
+    online: peers.filter((p) => p.online === true).length,
+    working: peers.filter((p) => (p.activeAssignments ?? 0) > 0).length,
+    workTypes: (d.eligibility?.remoteProductionWorkTypes ?? []).filter((w) => typeof w === "string"),
+    readAt: d.readAt ?? null,
+  };
+}
+
+/** Planned/completed work and the current unit, as the controller measured them. */
+function progressOf(s: ControllerStatus) {
+  const completed = typeof s.progress?.completed === "number" ? s.progress.completed : null;
+  const total = typeof s.progress?.total === "number" ? s.progress.total : null;
+  return {
+    progress: { completed, total },
+    current: { symbol: s.current?.symbol ?? null, fold: s.current?.fold ?? null },
   };
 }
 
@@ -159,6 +263,9 @@ function toRun(r: ControllerRun) {
     endedAt: r.status.endedAt ?? null,
     stopReason: r.status.stopReason ?? null,
     symbolCount: r.symbolCount ?? null,
+    kind: r.kind,
+    workers: positive(r.workers),
+    ...progressOf(r.status),
   };
 }
 
@@ -190,14 +297,21 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
    * service is not running this is a 503 with the sentence the page shows.
    */
   app.get("/api/research/optimize/recipes", async (_req, reply) => {
-    let catalog: { trees: CatalogTree[] };
+    let catalog: Catalog;
     try {
-      catalog = await controller<{ trees: CatalogTree[] }>("/api/catalog", { timeoutMs: 15_000 });
+      catalog = await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
     } catch (error) { return fail(reply, error); }
-    const recipes = catalog.trees.filter((t) => t.kind === "search").map(toRecipe);
+    const recipes = catalog.trees
+      .filter((t): t is CatalogTree & { kind: RecipeKind } => isRecipeKind(t.kind))
+      .map(toRecipe);
+    // Other computers are reported when the controller can say; a failure here never hides the recipes.
+    const helpers = await controller<ControllerDistributed>("/api/distributed", { timeoutMs: 5_000 })
+      .then(helpersOf, () => null);
     const registered = await strategies.listStrategies();
     return {
       controller: controllerUrl(),
+      resources: resourcesOf(catalog),
+      helpers,
       strategies: registered.map((s) => {
         const own = recipes.filter((r) => r.strategy === s.key);
         return {
@@ -208,27 +322,44 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     };
   });
 
-  /** Recent optimization runs (search recipes only), newest first. */
+  /** Recent recipe runs (the kinds this page can start), newest first, with measured progress. */
   app.get("/api/research/optimize/runs", async (_req, reply) => {
     try {
       const { runs } = await controller<{ runs: ControllerRun[] }>("/api/runs");
-      return { runs: runs.filter((r) => r.kind === "search").slice(0, 20).map(toRun) };
+      return { runs: runs.filter((r) => isRecipeKind(r.kind)).slice(0, 20).map(toRun) };
     } catch (error) { return fail(reply, error); }
   });
 
   /**
-   * Run one recipe. Body: `{ treeId, symbols, effort }`.
+   * Run one recipe. Body: `{ treeId, symbols, effort?, workers?, folds?, topN? }`
+   * — `effort` for a search (required), `folds` for a walk-forward, `topN` for
+   * a holdout or replay, and `workers` for any: "low" | "balanced" |
+   * "maximum" (the controller's own counts) or an exact count, clamped to
+   * Maximum. Omitted, the recipe's own default applies.
    *
    * Created, then started; when the controller is already running another
    * run it says so, and this run joins its queue instead (`queued: true`).
    */
   app.post("/api/research/optimize/runs", async (req, reply) => {
-    const body = (req.body ?? {}) as { treeId?: unknown; symbols?: unknown; effort?: unknown };
+    const body = (req.body ?? {}) as {
+      treeId?: unknown; symbols?: unknown; effort?: unknown; workers?: unknown; folds?: unknown; topN?: unknown;
+    };
     if (typeof body.treeId !== "string" || !TREE_ID.test(body.treeId)) {
       return reply.code(400).send({ error: "Choose a recipe to run." });
     }
-    if (typeof body.effort !== "string" || !(body.effort in EFFORT)) {
+    if (body.effort !== undefined && (typeof body.effort !== "string" || !Object.hasOwn(EFFORT, body.effort))) {
       return reply.code(400).send({ error: "Effort must be Quick, Standard or Thorough." });
+    }
+    if (body.workers !== undefined && !(PROFILES as readonly unknown[]).includes(body.workers)
+      && !(typeof body.workers === "number" && Number.isInteger(body.workers) && body.workers >= 1)) {
+      return reply.code(400).send({ error: "Computer use must be Low, Balanced, Maximum or a whole number of workers from 1." });
+    }
+    if (body.folds !== undefined && (!Array.isArray(body.folds) || body.folds.length === 0
+      || !body.folds.every((f) => typeof f === "string" && f.length > 0 && f.length <= 80))) {
+      return reply.code(400).send({ error: "Choose at least one fold." });
+    }
+    if (body.topN !== undefined && !(typeof body.topN === "number" && Number.isInteger(body.topN) && body.topN >= 1)) {
+      return reply.code(400).send({ error: "Saved settings to re-test must be a whole number from 1." });
     }
     /*
      * RESFIN-01: a search recipe also runs on an exact Platform market id off
@@ -243,22 +374,68 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       return reply.code(400).send({ error: "Choose at least one symbol from the recipe's list, or a market off Binance." });
     }
     const symbols = [...new Set(body.symbols as string[])];
-    const evaluationBudget = EFFORT[body.effort as Effort];
     try {
-      const { trees } = await controller<{ trees: CatalogTree[] }>("/api/catalog", { timeoutMs: 15_000 });
-      const tree = trees.find((t) => t.id === body.treeId);
-      if (!tree || tree.kind !== "search") {
-        return reply.code(422).send({ error: "That recipe cannot be run from here: only search recipes can." });
+      const catalog = await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
+      const tree = catalog.trees.find((t) => t.id === body.treeId);
+      if (!tree || !isRecipeKind(tree.kind)) {
+        return reply.code(422).send({ error: "That recipe cannot be run from here: only search, walk-forward, holdout and replay recipes can." });
       }
-      const outside = symbols.filter((s) => !recipeMarketId(s) && !(tree.universe ?? []).includes(s));
+      const kind: RecipeKind = tree.kind;
+      const outside = symbols.filter((s) => !(recipeMarketId(s) && TAKES_MARKETS.has(kind)) && !(tree.universe ?? []).includes(s));
       if (outside.length > 0) {
-        return reply.code(422).send({ error: `Not in this recipe's symbol list: ${outside.join(", ")}.` });
+        return reply.code(422).send({ error: TAKES_MARKETS.has(kind) || !outside.some(recipeMarketId)
+          ? `Not in this recipe's symbol list: ${outside.join(", ")}.`
+          : `A ${kind} re-tests settings found on Binance pairs; choose a search or walk-forward recipe to run on ${outside.join(", ")}.` });
       }
+
+      const control: { evaluationBudget?: number; algorithmOptions?: { folds?: string[]; topN?: number } } = {};
+      if (kind === "search") {
+        if (body.effort === undefined) return reply.code(400).send({ error: "Effort must be Quick, Standard or Thorough." });
+        control.evaluationBudget = EFFORT[body.effort as Effort];
+      } else if (body.effort !== undefined) {
+        return reply.code(422).send({ error: `Effort applies to a search; a ${kind} runs with its own budget.` });
+      }
+      if (body.folds !== undefined) {
+        const known = kind === "walk-forward" ? tree.algorithmOptions?.folds ?? [] : null;
+        if (known === null) return reply.code(422).send({ error: `Folds apply to a walk-forward, not a ${kind}.` });
+        const unknown = (body.folds as string[]).filter((f) => !known.includes(f));
+        if (unknown.length > 0) return reply.code(422).send({ error: `Not one of this recipe's folds: ${unknown.join(", ")}.` });
+        control.algorithmOptions = { folds: [...new Set(body.folds as string[])] };
+      }
+      if (body.topN !== undefined) {
+        if (kind !== "holdout" && kind !== "replay") {
+          return reply.code(422).send({ error: `Saved settings to re-test apply to a holdout or replay, not a ${kind}.` });
+        }
+        const own = positive(tree.algorithmOptions?.topN);
+        if (own !== null && (body.topN as number) > own) {
+          return reply.code(422).send({ error: `This recipe re-tests at most ${own} saved settings per symbol.` });
+        }
+        control.algorithmOptions = { topN: body.topN as number };
+      }
+
+      // The computer's share: never above the controller's own Maximum for this computer.
+      let workers: { requested: Profile | number; effective: number; clamped: boolean } | null = null;
+      if (body.workers !== undefined) {
+        const resources = resourcesOf(catalog);
+        if (!resources) {
+          return reply.code(409).send({ error: "This Research service does not report its computer limits, so it runs each recipe with the recipe's own worker count. Leave computer use on the recipe default." });
+        }
+        const requested = body.workers as Profile | number;
+        const wanted = typeof requested === "number" ? requested : resources.profiles[requested];
+        const effective = Math.min(wanted, resources.profiles.maximum);
+        workers = { requested, effective, clamped: effective !== wanted };
+      }
+
+      const name = kind === "search"
+        ? `Optimize ${tree.strategy} ${tree.timeframe} · ${body.effort as string}`
+        : `${kind[0]!.toUpperCase()}${kind.slice(1)} ${tree.strategy} ${tree.timeframe}`;
       const created = await controller<{ manifest: { id: string } }>("/api/runs", {
         method: "POST", timeoutMs: 60_000,
         body: {
-          name: `Optimize ${tree.strategy} ${tree.timeframe} · ${body.effort}`,
-          tree: tree.id, symbols, evaluationBudget,
+          name, tree: tree.id, symbols,
+          ...(control.evaluationBudget !== undefined ? { evaluationBudget: control.evaluationBudget } : {}),
+          ...(workers ? { workers: workers.effective } : {}),
+          ...(control.algorithmOptions ? { algorithmOptions: control.algorithmOptions } : {}),
         },
       });
       const id = created.manifest.id;
@@ -272,8 +449,9 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       }
       const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
       return reply.code(201).send({
-        run: { id, treeId: tree.id, state: status.state, startedAt: status.startedAt ?? null, createdAt: status.createdAt ?? null },
-        queued, evaluationBudget, symbols,
+        run: { id, treeId: tree.id, kind, state: status.state, startedAt: status.startedAt ?? null, createdAt: status.createdAt ?? null },
+        queued, evaluationBudget: control.evaluationBudget ?? null, symbols, workers,
+        ...(control.algorithmOptions ? { algorithmOptions: control.algorithmOptions } : {}),
       });
     } catch (error) { return fail(reply, error); }
   });
@@ -285,7 +463,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
       return {
         id, state: status.state, createdAt: status.createdAt ?? null, startedAt: status.startedAt ?? null,
-        endedAt: status.endedAt ?? null, stopReason: status.stopReason ?? null,
+        endedAt: status.endedAt ?? null, stopReason: status.stopReason ?? null, ...progressOf(status),
       };
     } catch (error) { return fail(reply, error); }
   });

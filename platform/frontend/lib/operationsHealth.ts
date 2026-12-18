@@ -408,7 +408,7 @@ export function research(evidence: ResearchEvidence, providers?: readonly Market
   const serviceDown = !service || "error" in service;
   facts.push(!service ? "Research service: no answer"
     : "error" in service ? `Research service: ${service.error.replace(/\.$/, "")}`
-      : `Research service: answering (${service.runs} recent search recipe run${service.runs === 1 ? "" : "s"})`);
+      : `Research service: answering (${service.runs} recent recipe run${service.runs === 1 ? "" : "s"})`);
   const prices = evidence.prices;
   const pricesRefused = !!prices && !("error" in prices) && prices.state !== "reachable";
   const pricesUnknown = !prices || "error" in prices;
