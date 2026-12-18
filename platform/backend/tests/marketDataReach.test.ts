@@ -12,13 +12,15 @@ const answer = (status: number) => async (url: string) => {
   return { status };
 };
 
-test("a 451 from the configured host is 'refused here', with the mirror named for the operator", async () => {
+test("a 451 from the configured host is 'refused here', and no other host is suggested", async () => {
   const r = await probeMarketData("https://api.binance.com", answer(451), 0);
   assert.equal(r.state, "refused_here");
   assert.equal(r.sentence, REFUSED_HERE_SENTENCE);
   assert.doesNotMatch(r.sentence!, /451|https?:|api\./, "the reader's sentence carries no provider text");
   assert.match(r.detail!, /HTTP 451/);
-  assert.match(r.detail!, /BINANCE_MARKET_DATA_BASE_URL=https:\/\/data-api\.binance\.vision/);
+  // Superseded (OWNER17 mission v2.0 §5): the detail used to advise setting the vision mirror; a location
+  // refusal is no longer worked around, so it must not suggest it.
+  assert.doesNotMatch(r.detail!, /binance\.vision|BINANCE_MARKET_DATA_BASE_URL/);
   assert.equal(r.host, "api.binance.com");
 });
 
