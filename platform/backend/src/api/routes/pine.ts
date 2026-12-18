@@ -17,7 +17,7 @@ import * as symbolRepo from "../../repositories/symbols";
 import { assertSymbol, ensureCandles, syncExchangeFilters } from "../../data/binanceRest";
 import { toBars, type Bars } from "../../engine/mtf";
 import {
-  PineBusyError, compilePineInWorker, runPineInWorker, type PineCompileResult,
+  PineBusyError, compilePineInWorker, runPineInWorker, type PineCompileResult, envInt
 } from "../../pine/runInWorker";
 import type { BrokerOptions } from "../../engine/broker";
 import {
@@ -120,6 +120,34 @@ async function compileOffThread(
  */
 const MAX_COMPILES_PER_ACCOUNT = 2;
 const compilesInFlight = new Map<string, number>();
+
+/**
+ * OWNER17:CMP-06 review M2: interactive Pine runs (chart, editor, an AI
+ * connection with research:run) still compute on this server, hosted or not —
+ * an owner decision. Their pool is shared (`PINE_MAX_CONCURRENT_RUNS` running,
+ * `PINE_MAX_QUEUED_RUNS` waiting), so one account may hold at most this many
+ * of its places at once (default 4 of 2 + 8). Over it is a 429 with
+ * retry-after, which the chart already waits on (`fetchWaitingForHistorySlot`),
+ * so a chart with many studies still draws them all, a few at a time.
+ */
+export const MAX_RUNS_PER_ACCOUNT = envInt("PINE_MAX_RUNS_PER_ACCOUNT", 4, 1);
+const runsInFlight = new Map<string, number>();
+
+export async function withRunSlot(req: FastifyRequest, reply: FastifyReply, run: () => Promise<unknown>): Promise<unknown> {
+  const account = userIdOf(req);
+  const held = runsInFlight.get(account) ?? 0;
+  if (held >= MAX_RUNS_PER_ACCOUNT) {
+    return reply.header("retry-after", "1").code(429).send({ code: "pine_busy",
+      error: `This account already has ${held} script runs in progress; the next starts when one finishes.` });
+  }
+  runsInFlight.set(account, held + 1);
+  try {
+    return await run();
+  } finally {
+    const left = (runsInFlight.get(account) ?? 1) - 1;
+    if (left > 0) runsInFlight.set(account, left); else runsInFlight.delete(account);
+  }
+}
 
 /**
  * PINE-MKT: what a `strategy()` script on a non-Binance chart is told.
@@ -261,7 +289,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
    * plot series, shape markers, and (for strategies) trades, metrics and the
    * equity curve.
    */
-  app.post("/api/pine/run", async (req, reply) => {
+  app.post("/api/pine/run", async (req, reply) => withRunSlot(req, reply, async () => {
     const body = req.body as {
       source?: string;
       scriptId?: string;
@@ -497,7 +525,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
     } finally {
       admitted.release();
     }
-  });
+  }));
 }
 
 /**

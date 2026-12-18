@@ -15,7 +15,8 @@
  *   POST /api/compute/jobs/:id/result      {attemptId, inputSha256, outcome} → accepted / duplicate / 409
  *
  * The token gate (`security/aiTokens.ts`) admits a computer to exactly these
- * three routes and nothing else; these routes admit nothing but a computer.
+ * three routes and nothing else — not even the "who am I" routes any other
+ * connection may reach (review L3); these routes admit nothing but a computer.
  * The account a computer works for is its token's account: it is never read
  * from a body, and another account's job is "not found".
  *
@@ -33,7 +34,7 @@ import {
 } from "../../security/aiTokens";
 import { cleanName } from "./aiConnections";
 import {
-  ENGINE_MISMATCH, beatForDevice, claimForDevice, engineMatches, releaseDeviceRuns, submitForDevice,
+  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimForDevice, engineMatches, releaseDeviceRuns, submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
 import { computeExecution } from "../../compute/executionMode";
@@ -53,7 +54,7 @@ function deviceOf(req: FastifyRequest, reply: FastifyReply): Device | null {
     reply.code(403).send({ code: "not_a_computer", error: "Only a connected computer may use this." });
     return null;
   }
-  return { id: token.tokenId, userId: req.user.id, name: token.name };
+  return { id: token.tokenId, userId: req.user.id, name: token.name, sessionVersion: req.user.sessionVersion };
 }
 
 export async function computeRoutes(app: FastifyInstance): Promise<void> {
@@ -129,6 +130,11 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const body = (req.body ?? {}) as { engine?: unknown };
     if (!engineMatches(body.engine)) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
     const job = await claimForDevice(device, req.log);
+    // Review M3: this account already has the most claims being prepared at once; the computer asks again.
+    if (job === "busy") {
+      return reply.code(429).header("retry-after", "2").send({ code: "claims_busy",
+        error: `This account already has ${CLAIMS_PER_ACCOUNT} runs being prepared for its computers; ask again shortly.` });
+    }
     return { job };
   });
 
@@ -151,20 +157,26 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const device = deviceOf(req, reply);
     if (!device) return reply;
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { attemptId?: unknown; inputSha256?: unknown; outcome?: unknown };
+    const body = (req.body ?? {}) as { attemptId?: unknown; inputSha256?: unknown; outcome?: unknown; engine?: unknown };
     const outcome = body.outcome as Partial<DeviceReport> | undefined;
+    // Review L2: a result names the engine that computed it (the computer's own statement).
     const report: DeviceReport | null = outcome?.kind === "ok" && typeof outcome.result === "string"
-      ? { kind: "ok", result: outcome.result }
+      && body.engine && typeof body.engine === "object"
+      ? { kind: "ok", result: outcome.result, engine: body.engine }
       : outcome?.kind === "error"
         ? { kind: "error", message: String((outcome as { message?: unknown }).message ?? ""),
           engineChanged: (outcome as { engineChanged?: unknown }).engineChanged === true }
         : null;
     if (!UUID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)
       || typeof body.inputSha256 !== "string" || !SHA256.test(body.inputSha256) || !report) {
-      return reply.code(400).send({ error: "job id, attemptId, inputSha256 and outcome are required" });
+      return reply.code(400).send({ error: "job id, attemptId, inputSha256, outcome and (for a result) engine are required" });
     }
     const result = await submitForDevice(device, id, body.attemptId, body.inputSha256, report, req.log);
     if (result.outcome === "not_found") return reply.code(404).send({ error: "job not found" });
+    if (result.outcome === "revoked") {
+      return reply.code(401).header("www-authenticate", 'Bearer error="invalid_token"').send({ code: "connection_invalid",
+        error: "This computer was disconnected from the account (or its key expired) before its result was stored. Nothing was saved." });
+    }
     if (result.outcome === "refused") return reply.code(409).send(result);
     return result;
   });

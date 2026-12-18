@@ -23,15 +23,24 @@
 import { createHash } from "node:crypto";
 import { pool, query } from "../db/pool";
 import * as backtestRepo from "../repositories/backtests";
-import { assembleNativeOutput, nativeEngineFingerprint, prepareNativeRun, type NativeEnvelope } from "../engine/backtester";
+import * as aiTokens from "../repositories/aiTokens";
+import {
+  assembleNativeOutput, feedBarCosts, nativeEngineFingerprint, prepareNativeRun, type BacktestOutput, type NativeEnvelope,
+} from "../engine/backtester";
 import { nativeEngineIdentity, type NativeSimulationInput, type NativeSimulationResult } from "../engine/nativeRun";
 import {
-  CANCELLED_RUNNING_MESSAGE, ENGINE_CHANGED_MESSAGE, HEARTBEAT_MS, RELEASE_DEVICE_COLUMNS, refuseIfEngineChanged,
-  sweepLostDeviceAttempts,
+  CANCELLED_RUNNING_MESSAGE, DEVICE_LEASE_MS, ENGINE_CHANGED_MESSAGE, HEARTBEAT_MS, RELEASE_DEVICE_COLUMNS,
+  refuseIfEngineChanged, sweepLostDeviceAttempts,
 } from "../engine/worker";
+import { envInt } from "../pine/runInWorker";
+import { limitsFor } from "../optimizer/searchLimits";
+import { isComputeDevice } from "../security/aiTokens";
+import { INTERVAL_MS, isInterval } from "../types/market";
+import type { BacktestRow } from "../types/backtest";
 import { WireError, decodeWire, encodeNativeInput, encodeWire } from "./wire";
 
-export interface Device { id: string; userId: string; name: string }
+/** A computer: its token's id, its account, its name, and the account session version the token is bound to. */
+export interface Device { id: string; userId: string; name: string; sessionVersion: number }
 
 /** The account that owns a backtest row, as SQL over `b` (the row) and `r` (its search). */
 const OWNER_SQL = "(CASE WHEN b.optimization_run_id IS NULL THEN b.owner_user_id ELSE r.owner_user_id END)";
@@ -63,13 +72,82 @@ type Log = { info: (o: object, m: string) => void; error: (o: object, m: string)
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+/*
+ * OWNER17:CMP-06 review M3: a claim makes THIS server read the run's data
+ * (provider downloads, folding, hashing, encoding), inside the computer's
+ * request. So each claim is bounded, the same for every account:
+ *  - before anything is read, by a search setting's per-setting bounds
+ *    (`limitsFor("user")`: chart bars and candles over every feed, warm-up
+ *    included — the arithmetic the request checks use, `feedBarCosts`);
+ *  - after, by the size of what would be handed over (`MAX_CLAIM_INPUT_BYTES`:
+ *    that many candles as 7 Float64 columns in base64, plus room for the rest);
+ *  - and an account has at most `COMPUTE_CLAIMS_PER_ACCOUNT` claims being
+ *    prepared at once (default 2), whatever number of computers or lanes it runs.
+ * A run over a bound ends in words; it would never fit.
+ */
+export const CLAIM_LIMITS = limitsFor("user");
+export const MAX_CLAIM_INPUT_BYTES = Math.ceil(CLAIM_LIMITS.candlesPerSetting * 7 * 8 * 4 / 3) + 8 * 1024 * 1024;
+export const CLAIMS_PER_ACCOUNT = envInt("COMPUTE_CLAIMS_PER_ACCOUNT", 2, 1, 16);
+const claimsInFlight = new Map<string, number>();
+
+/** Claims being prepared for this account right now (for tests and the route). */
+export const claimsPreparing = (userId: string): number => claimsInFlight.get(userId) ?? 0;
+
+const n = (v: number): string => v.toLocaleString("en-US");
+
+/** Why this claimed run is too large for a computer's claim, or null. Reads only its strategy's key. */
+async function claimCostProblem(job: BacktestRow): Promise<string | null> {
+  if (!isInterval(job.timeframe) || job.strategyId === null) return null;
+  const startMs = Date.parse(job.startTime);
+  const endMs = Date.parse(job.endTime);
+  const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[job.timeframe]);
+  if (bars > CLAIM_LIMITS.barsPerSetting) {
+    return `This period is ${n(bars)} ${job.timeframe} bars; a run on your computers may simulate at most `
+      + `${n(CLAIM_LIMITS.barsPerSetting)}. Shorten the period or use a longer timeframe.`;
+  }
+  const { rows: [strategy] } = await query<{ key: string }>("SELECT key FROM strategies WHERE id = $1", [job.strategyId]);
+  if (!strategy) return null; // prepareNativeRun says what is wrong, as before
+  let loaded = 0;
+  try {
+    loaded = (feedBarCosts(strategy.key, job.params, job.symbol, job.timeframe, startMs, endMs) ?? [])
+      .reduce((sum, f) => sum + f.bars, 0);
+  } catch { return null; } // settings the strategy refuses: prepareNativeRun says so
+  if (!Number.isFinite(loaded) || loaded > CLAIM_LIMITS.candlesPerSetting) {
+    return `This run would load ${Number.isFinite(loaded) ? n(loaded) : "too many"} candles across the timeframes `
+      + `its strategy reads, warm-up included; a run on your computers may load at most ${n(CLAIM_LIMITS.candlesPerSetting)}. `
+      + "Choose a shorter period or settings that use coarser timeframes.";
+  }
+  return null;
+}
+
+/** End a claimed attempt in words (it is not handed over and will not be retried). */
+async function endClaimed(jobId: string, attemptId: string, message: string): Promise<void> {
+  await query(
+    `UPDATE backtests SET status = 'error', error = $3, end_reason = NULL, finished_at = now(),
+            compute_attempt_id = NULL, compute_envelope = NULL, compute_stage = 'ended'
+      WHERE id = $1 AND compute_attempt_id = $2 AND status = 'running'`,
+    [jobId, attemptId, message]);
+}
+
 /**
  * Claim the account's next queued native run for this computer, prepare its
  * input here (database and providers only), and hand it over. Null when there
  * is nothing to run (or what was claimed ended before it could be handed over,
  * e.g. a market that cannot be read: that row then says why, as before).
  */
-export async function claimForDevice(device: Device, log: Log): Promise<ClaimedJob | null> {
+export async function claimForDevice(device: Device, log: Log): Promise<ClaimedJob | null | "busy"> {
+  const held = claimsPreparing(device.userId);
+  if (held >= CLAIMS_PER_ACCOUNT) return "busy";
+  claimsInFlight.set(device.userId, held + 1);
+  try {
+    return await claimOne(device, log);
+  } finally {
+    const left = claimsPreparing(device.userId) - 1;
+    if (left > 0) claimsInFlight.set(device.userId, left); else claimsInFlight.delete(device.userId);
+  }
+}
+
+async function claimOne(device: Device, log: Log): Promise<ClaimedJob | null> {
   // A computer that went quiet loses its run back to the queue before anyone claims.
   await sweepLostDeviceAttempts();
   const { rows } = await query<backtestRepo.DbBacktest & { compute_attempt_id: string }>(
@@ -99,6 +177,13 @@ export async function claimForDevice(device: Device, log: Log): Promise<ClaimedJ
 
   const search = await refuseIfEngineChanged(job);
   if (search.refused) return null;
+
+  const tooLarge = await claimCostProblem(job);
+  if (tooLarge) {
+    await endClaimed(job.id, attemptId, tooLarge);
+    log.info({ backtestId: job.id, deviceId: device.id }, "claim refused before its data was read: too large");
+    return null;
+  }
 
   // While the data is read here, the row beats for the computer; a cancel aborts the reads.
   const reads = new AbortController();
@@ -131,6 +216,13 @@ export async function claimForDevice(device: Device, log: Log): Promise<ClaimedJ
     clearInterval(timer);
   }
   const wire = encodeNativeInput(input);
+  if (wire.length > MAX_CLAIM_INPUT_BYTES) {
+    await endClaimed(job.id, attemptId, `This run's market data came to ${n(Math.ceil(wire.length / 1048576))} MB; `
+      + `a run handed to your computers may carry at most ${n(Math.floor(MAX_CLAIM_INPUT_BYTES / 1048576))} MB. `
+      + "Choose a shorter period or settings that use coarser timeframes.");
+    log.info({ backtestId: job.id, deviceId: device.id, bytes: wire.length }, "claim refused after its data was read: too large");
+    return null;
+  }
   const inputSha256 = sha256(wire);
   const { rows: handed } = await query(
     `UPDATE backtests SET compute_envelope = $3, compute_input_sha256 = $4, compute_stage = 'sent', heartbeat_at = now()
@@ -147,6 +239,8 @@ interface AttemptRow {
   status: string; end_reason: string | null; owner: string | null; compute_device_id: string | null;
   compute_attempt_id: string | null; compute_input_sha256: string | null; compute_envelope: NativeEnvelope | null;
   optimization_run_id: string | null;
+  /** The attempt's lease has not run out: it beat within `DEVICE_LEASE_MS` (review L1). */
+  lease_current: boolean;
 }
 
 function stopReason(row: AttemptRow, device: Device, attemptId: string): StopReason | null {
@@ -178,10 +272,12 @@ export async function beatForDevice(device: Device, jobId: string, attemptId: st
 async function readAttempt(jobId: string, device: Device, sql: typeof query = query, lock = false): Promise<AttemptRow | null> {
   const { rows } = await sql<AttemptRow>(
     `SELECT b.status, b.end_reason, ${OWNER_SQL} AS owner, b.compute_device_id, b.compute_attempt_id::text,
-            b.compute_input_sha256, b.compute_envelope, b.optimization_run_id
+            b.compute_input_sha256, b.compute_envelope, b.optimization_run_id,
+            COALESCE(b.heartbeat_at > clock_timestamp() - make_interval(secs => $2::double precision / 1000), false)
+              AS lease_current
        FROM backtests b LEFT JOIN optimization_runs r ON r.id = b.optimization_run_id
       WHERE b.id = $1${lock ? " FOR UPDATE OF b" : ""}`,
-    [jobId]);
+    [jobId, DEVICE_LEASE_MS]);
   const row = rows[0];
   return row && row.owner === device.userId ? row : null;
 }
@@ -189,12 +285,35 @@ async function readAttempt(jobId: string, device: Device, sql: typeof query = qu
 export type ResultOutcome =
   | { outcome: "accepted" }
   | { outcome: "duplicate" }
-  | { outcome: "refused"; reason: StopReason | "input_mismatch" | "invalid"; message: string }
+  | { outcome: "refused";
+    reason: StopReason | "input_mismatch" | "invalid" | "lease_expired" | "engine_mismatch"; message: string }
+  | { outcome: "revoked" }
   | { outcome: "not_found" };
 
+/**
+ * What a computer reports. `engine` is the identity of the engine it says it
+ * ran (review L2): self-reported, accepted only when it is this server's, and
+ * recorded as the computer's own statement on the result.
+ */
 export type DeviceReport =
-  | { kind: "ok"; result: string }
-  | { kind: "error"; message: string; engineChanged?: boolean };
+  | { kind: "ok"; result: string; engine: unknown }
+  | { kind: "error"; message: string; engineChanged?: boolean; engine?: unknown };
+
+/**
+ * Review L2: a result computed on one of the account's computers says so, and
+ * says that its engine is the computer's own statement — this server checked
+ * that the statement equals its engine, not that the computer ran it.
+ */
+export function stampComputedOnDevice(output: BacktestOutput, device: Device, engine: EngineIdentity): BacktestOutput {
+  const provenance: Record<string, unknown> = { ...output.provenance };
+  if (typeof provenance.nativeEngineFingerprint === "string") provenance.nativeEngineFingerprint = engine.code;
+  provenance.computedOn = {
+    where: "device", deviceId: device.id, deviceName: device.name,
+    engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge },
+    engineCheck: "reported by the computer; accepted because it equals this server's engine — not re-run here",
+  };
+  return { ...output, engine: engine.corrections, provenance };
+}
 
 const MAX_TRADES = 1_000_000;
 const MAX_POINTS = 2_000_000;
@@ -259,6 +378,10 @@ export async function submitForDevice(
   let discard = false;
   try {
     await client.query("BEGIN");
+    // Review L1: the key is checked again here, after the body arrived and with
+    // the token row locked: a computer disconnected while it uploaded stores nothing.
+    const scopes = await aiTokens.lockWritePrincipal(sql, device.userId, device.id, device.sessionVersion);
+    if (!scopes || !isComputeDevice(scopes)) { await client.query("ROLLBACK"); return { outcome: "revoked" }; }
     const row = await readAttempt(jobId, device, sql, true);
     if (!row) { await client.query("ROLLBACK"); return { outcome: "not_found" }; }
     if (row.status === "done" && row.compute_device_id === device.id && row.compute_attempt_id === attemptId) {
@@ -271,29 +394,38 @@ export async function submitForDevice(
       return { outcome: "refused", reason: stop, message: stop === "cancelled"
         ? CANCELLED_RUNNING_MESSAGE : "This attempt no longer holds the run; its result was not used." };
     }
+    if (!row.lease_current) {
+      await client.query("ROLLBACK");
+      return { outcome: "refused", reason: "lease_expired",
+        message: "This attempt's lease ran out before its result arrived; the run waits for one of your computers again." };
+    }
     if (row.compute_input_sha256 !== inputSha256 || !row.compute_envelope) {
       await client.query("ROLLBACK");
       return { outcome: "refused", reason: "input_mismatch",
         message: "This result names an input other than the one this server sent for the attempt." };
     }
-    if (report.kind === "error" || invalid) {
-      const message = report.kind === "error"
-        ? report.engineChanged
-          ? (row.optimization_run_id ? ENGINE_CHANGED_MESSAGE : ENGINE_MISMATCH)
-          : `On your computer "${device.name}": ${words(report.message)}`
-        : `Your computer "${device.name}" sent a result this server could not accept (${invalid}). Nothing was saved.`;
+    // Review L2: the engine the computer says it ran must be this server's.
+    const otherEngine = report.kind === "ok" && !engineMatches(report.engine);
+    if (report.kind === "error" || invalid || otherEngine) {
+      const engineEnded = otherEngine || (report.kind === "error" && report.engineChanged);
+      const message = engineEnded
+        ? (row.optimization_run_id ? ENGINE_CHANGED_MESSAGE : ENGINE_MISMATCH)
+        : report.kind === "error"
+          ? `On your computer "${device.name}": ${words(report.message)}`
+          : `Your computer "${device.name}" sent a result this server could not accept (${invalid}). Nothing was saved.`;
       await sql(
         `UPDATE backtests SET status = 'error', error = $2, end_reason = $3, finished_at = now(),
                 compute_envelope = NULL, compute_stage = 'ended'
           WHERE id = $1`,
-        [jobId, message, report.kind === "error" && report.engineChanged ? "interrupted" : null]);
+        [jobId, message, engineEnded ? "interrupted" : null]);
       await client.query("COMMIT");
-      log.info({ backtestId: jobId, deviceId: device.id }, invalid ? "computer result refused" : "backtest failed on a computer");
+      log.info({ backtestId: jobId, deviceId: device.id }, report.kind === "ok" ? "computer result refused" : "backtest failed on a computer");
+      if (otherEngine) return { outcome: "refused", reason: "engine_mismatch", message };
       return invalid ? { outcome: "refused", reason: "invalid", message } : { outcome: "accepted" };
     }
     // Kept as wire JSON in jsonb (key order aside, exactly what was prepared: -0, NaN, undefined included).
     const envelope = decodeWire(JSON.stringify(row.compute_envelope)) as NativeEnvelope;
-    const output = assembleNativeOutput(envelope, sim!);
+    const output = stampComputedOnDevice(assembleNativeOutput(envelope, sim!), device, report.engine as EngineIdentity);
     await backtestRepo.finishBacktest(jobId, output, sql);
     await sql("UPDATE backtests SET compute_envelope = NULL, compute_stage = 'done', end_reason = NULL, error = NULL WHERE id = $1",
       [jobId]);

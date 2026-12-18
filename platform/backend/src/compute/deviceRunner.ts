@@ -102,7 +102,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         if (halt.signal.aborted) { log("result not sent", { jobId: job.id, why: stopWhy }); return; }
         try {
           const res = await call(`/api/compute/jobs/${job.id}/result`,
-            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome }, 5 * 60_000);
+            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: nativeEngineIdentity() }, 5 * 60_000);
           const answer = res.json as { outcome?: string; reason?: string } | null;
           if (res.status < 500) {
             log("result answered", { jobId: job.id, status: res.status, outcome: answer?.outcome ?? null,

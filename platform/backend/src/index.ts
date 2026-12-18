@@ -1,3 +1,5 @@
+// OWNER17:CMP-06 review H1: first, before any engine module loads (Node 26 Maglev miscompile).
+import { maglevMitigation, maglevSentence } from "./runtime/v8Mitigation";
 import { config } from "./config";
 import { startExecutionNotifier } from "./botExecutions/notifier";
 import { startPackageScheduler } from "./packages/scheduler";
@@ -134,6 +136,9 @@ async function main(): Promise<void> {
    * computers, and only the lease/stale sweep runs here.
    */
   {
+    const runtime = maglevMitigation();
+    (runtime.unsafe ? app.log.error.bind(app.log) : app.log.info.bind(app.log))(
+      { node: runtime.node, v8: runtime.v8, maglev: runtime.maglev, affected: runtime.affected }, maglevSentence(runtime));
     const problem = computeExecutionProblem();
     if (problem) app.log.error({ setting: "COMPUTE_EXECUTION", mode: computeExecution() }, problem);
     app.log.info({ computeExecution: computeExecution() }, isHostedControlOnly()

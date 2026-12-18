@@ -268,6 +268,25 @@ npm install
 npm run dev                # http://localhost:3000 (proxies /api → :4000)
 ```
 
+**Node.js.** Use Node 22 or 24 LTS (the hosted image runs Node 20). Node 26.0
+miscompiles engine code with its V8 Maglev tier: a run's stored data
+fingerprint could name the wrong bars (OWNER17:CMP-06 review H1). Every backend
+script therefore starts node with `--no-maglev` (`npm run dev|start|test|compute-device`,
+the launchd plist), and `src/index.ts` / `compute/deviceMain.ts` turn Maglev off
+themselves on Node 26 when started another way; the start-up log names the Node
+version and whether Maglev is off. The flag cannot go in `NODE_OPTIONS` (Node
+refuses it there): pass it on the node command line, before `--import tsx`.
+
+**Upgrading a local install (OWNER17:CMP-06).** Research now runs on a server
+only when `COMPUTE_EXECUTION=local` is set; a server started with
+`NODE_ENV=production` and no setting is hosted control only and runs no research
+(runs wait for an enrolled computer). A launchd plist rendered before this change
+has no `COMPUTE_EXECUTION` and no `--no-maglev`: re-render it
+(`platform/scripts/install-launchd.sh`), or add
+`<key>COMPUTE_EXECUTION</key><string>local</string>` to its
+`EnvironmentVariables` and `<string>--no-maglev</string>` right after the node
+path in `ProgramArguments`, then `launchctl unload`/`load` it.
+
 Open http://localhost:3000 — three pages: **Chart** (live Binance candles),
 **Backtests** (configure/run, metrics + equity curve + trade list + markers),
 **Live & Alerts** (deploy a strategy, watch alert telemetry).

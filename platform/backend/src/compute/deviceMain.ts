@@ -12,6 +12,8 @@
  *
  * The key comes from Profile (POST /api/compute/devices) and is never printed.
  */
+// OWNER17:CMP-06 review H1: first, before the engine loads (Node 26 Maglev miscompile).
+import { maglevMitigation, maglevSentence } from "../runtime/v8Mitigation";
 import { declareDeviceRunnerProcess } from "./executionMode";
 import { platformUrl, readToken } from "../mcp/main";
 import { BACKTEST_MAX_CONCURRENT } from "../pine/runInWorker";
@@ -30,6 +32,9 @@ function main(): void {
   }
   const requested = Number(process.env.COMPUTE_DEVICE_LANES ?? 1);
   const lanes = Number.isInteger(requested) && requested >= 1 ? Math.min(requested, BACKTEST_MAX_CONCURRENT) : 1;
+  const runtime = maglevMitigation();
+  process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, event: "runtime",
+    node: runtime.node, v8: runtime.v8, maglev: runtime.maglev, affected: runtime.affected, note: maglevSentence(runtime) })}\n`);
   const runner = startDeviceRunner({ url, token, lanes });
   const exit = (): never => process.exit(0);
   process.on("SIGINT", exit);

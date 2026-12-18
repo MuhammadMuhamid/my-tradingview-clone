@@ -123,8 +123,10 @@ test("hosted control with the account's own computers", async (t) => {
     bearer(device.token, "POST", `/api/compute/jobs/${job.id}/heartbeat`, { attemptId: job.attemptId, ...(stage ? { stage } : {}) });
   /** What the computer does: decode, simulate with the shared engine, encode. */
   const simulate = (job: Job) => encodeWire(simulateNative(decodeNativeInput(job.input)));
-  const report = (device: { token: string }, job: Job, outcome: object, sha = job.inputSha256) =>
-    bearer(device.token, "POST", `/api/compute/jobs/${job.id}/result`, { attemptId: job.attemptId, inputSha256: sha, outcome });
+  // Review L2: a result names the engine the computer ran (its own statement).
+  const report = (device: { token: string }, job: Job, outcome: object, sha = job.inputSha256, engine: object | null = nativeEngineIdentity()) =>
+    bearer(device.token, "POST", `/api/compute/jobs/${job.id}/result`,
+      { attemptId: job.attemptId, inputSha256: sha, outcome, ...(engine ? { engine } : {}) });
   const clearQueue = () => query("UPDATE backtests SET status = 'done' WHERE status IN ('queued', 'running')");
 
   const ada = await signup("ada@example.com");
@@ -162,6 +164,12 @@ test("hosted control with the account's own computers", async (t) => {
       const res = await bearer(adaMac.token, method, url, {});
       assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
     }
+    // Review L3: not even the "who am I" routes every AI connection may read.
+    for (const url of ["/api/auth/ai-connections/current", "/readyz"]) {
+      const res = await bearer(adaMac.token, "GET", url);
+      assert.equal(res.statusCode, 403, `${url}: ${res.body}`);
+      assert.equal((res.json() as { code: string }).code, "not_available_to_computer");
+    }
     // A browser session (even the account's own) cannot claim as a computer.
     const bySession = await call(ada.cookie, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
     assert.equal(bySession.statusCode, 403);
@@ -173,6 +181,8 @@ test("hosted control with the account's own computers", async (t) => {
     const aiClaim = await bearer((ai.json() as { token: string }).token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
     assert.equal(aiClaim.statusCode, 403);
     assert.equal((aiClaim.json() as { scope?: string }).scope, "compute:device");
+    const whoAmI = await bearer((ai.json() as { token: string }).token, "GET", "/api/auth/ai-connections/current");
+    assert.equal(whoAmI.statusCode, 200, "an AI connection still reads who it is");
     // And the AI-connection form cannot be talked into the computer scope.
     stepUpLimiter.reset(ada.id);
     const sneaky = await call(ada.cookie, "POST", "/api/auth/ai-connections",
@@ -259,11 +269,20 @@ test("hosted control with the account's own computers", async (t) => {
   });
 
   await t.test("the stored result equals the engine's own run of the same input", async () => {
-    const { rows: [stored] } = await query<{ metrics: unknown; result_provenance: { engineVersion: string } }>(
-      "SELECT metrics, result_provenance FROM backtests WHERE id = $1", [finished.id]);
+    const { rows: [stored] } = await query<{ metrics: unknown; engine_fingerprint: string;
+      result_provenance: { engineVersion: string; computedOn: Record<string, unknown> } }>(
+      "SELECT metrics, engine_fingerprint, result_provenance FROM backtests WHERE id = $1", [finished.id]);
     const expected = simulateNative(decodeNativeInput(finished.input));
     assert.deepStrictEqual(stored!.metrics, JSON.parse(JSON.stringify(expected.metrics)));
     assert.equal(stored!.result_provenance.engineVersion, "v2-corrected");
+    // Review L2: the result says where it was computed and that its engine is the computer's statement.
+    const engine = nativeEngineIdentity();
+    assert.deepStrictEqual(stored!.result_provenance.computedOn, {
+      where: "device", deviceId: adaMac.id, deviceName: adaMac.name,
+      engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge },
+      engineCheck: "reported by the computer; accepted because it equals this server's engine — not re-run here",
+    });
+    assert.equal(stored!.engine_fingerprint, engine.corrections, "the stamp is the engine the computer reported");
   });
 
   await t.test("a settings search: its settings are the searcher's, run on the searcher's computer, ranked as before", async () => {
@@ -391,6 +410,105 @@ test("hosted control with the account's own computers", async (t) => {
     row = await read(ada, id);
     assert.equal(row.endReason, "interrupted");
     assert.match(row.error ?? "", /different version of the Trading Scene engine/);
+  });
+
+  await t.test("review L2: a result that names another engine, or none, is not stored", async () => {
+    await clearQueue();
+    let id = await queue(ada);
+    let job = (await claim(adaMac))!;
+    const none = await report(adaMac, job, { kind: "ok", result: simulate(job) }, job.inputSha256, null);
+    assert.equal(none.statusCode, 400, none.body);
+    assert.equal((await read(ada, id)).status, "running", "a malformed request changes nothing");
+    const other = await report(adaMac, job, { kind: "ok", result: simulate(job) }, job.inputSha256,
+      { ...nativeEngineIdentity(), code: "native:a-different-build" });
+    assert.equal(other.statusCode, 409, other.body);
+    assert.equal((other.json() as { reason: string }).reason, "engine_mismatch");
+    const row = await read(ada, id);
+    assert.equal(row.status, "error");
+    assert.equal(row.endReason, "interrupted");
+    assert.equal(row.metrics, null, "nothing saved");
+    id = await queue(ada);
+    job = (await claim(adaMac))!;
+    assert.equal((await report(adaMac, job, { kind: "ok", result: simulate(job) })).statusCode, 200);
+  });
+
+  await t.test("review L1: a key revoked while its result was on the way, or a lease that ran out, stores nothing", async () => {
+    await clearQueue();
+    const spare = await enroll(ada, "Ada's spare Mac");
+    const deviceJobs = await import("../src/compute/deviceJobs");
+    const { rows: [account] } = await query<{ session_version: number }>("SELECT session_version FROM users WHERE id = $1", [ada.id]);
+    const device = { id: spare.id, userId: ada.id, name: spare.name, sessionVersion: account!.session_version };
+    const quiet = { info: () => {}, error: () => {} };
+    // Lease: no beat for longer than the lease (and no sweep yet) — the late result is refused.
+    let id = await queue(ada);
+    let job = (await claim(spare))!;
+    await query("UPDATE backtests SET heartbeat_at = now() - interval '2 minutes' WHERE id = $1", [id]);
+    const late = await report(spare, job, { kind: "ok", result: simulate(job) });
+    assert.equal(late.statusCode, 409, late.body);
+    assert.equal((late.json() as { reason: string }).reason, "lease_expired");
+    assert.equal((await read(ada, id)).metrics, null);
+    await worker.sweepLostDeviceAttempts();
+    assert.equal((await read(ada, id)).status, "queued", "the sweep gives it back to the queue");
+    // Revoked after the request passed the gate (the body still uploading): the store refuses.
+    await clearQueue();
+    id = await queue(ada);
+    job = (await claim(spare))!;
+    await query("UPDATE ai_tokens SET revoked_at = now() WHERE id = $1", [spare.id]);
+    const outcome = await deviceJobs.submitForDevice(device, job.id, job.attemptId, job.inputSha256,
+      { kind: "ok", result: simulate(job), engine: nativeEngineIdentity() }, quiet);
+    assert.deepStrictEqual(outcome, { outcome: "revoked" });
+    const row = await read(ada, id);
+    assert.equal(row.status, "running");
+    assert.equal(row.metrics, null, "nothing saved");
+    // The same for a sign-out-everywhere between the gate and the store.
+    await query("UPDATE ai_tokens SET revoked_at = NULL WHERE id = $1", [spare.id]);
+    const stale = { ...device, sessionVersion: device.sessionVersion - 1 };
+    assert.deepStrictEqual(await deviceJobs.submitForDevice(stale, job.id, job.attemptId, job.inputSha256,
+      { kind: "ok", result: simulate(job), engine: nativeEngineIdentity() }, quiet), { outcome: "revoked" });
+    // With the key intact the same result is stored.
+    assert.deepStrictEqual(await deviceJobs.submitForDevice(device, job.id, job.attemptId, job.inputSha256,
+      { kind: "ok", result: simulate(job), engine: nativeEngineIdentity() }, quiet), { outcome: "accepted" });
+    assert.equal((await call(ada.cookie, "DELETE", `/api/compute/devices/${spare.id}`)).statusCode, 200);
+  });
+
+  await t.test("review M3: a claim too large for this server to prepare ends in words, before any data is read", async () => {
+    await clearQueue();
+    const deviceJobs = await import("../src/compute/deviceJobs");
+    const id = await queue(ada);
+    // A period no account's request would be allowed (the request check is the first line; this is the claim's own).
+    await query("UPDATE backtests SET start_time = '2000-01-01T00:00:00Z' WHERE id = $1", [id]);
+    const { rows: [account] } = await query<{ session_version: number }>("SELECT session_version FROM users WHERE id = $1", [ada.id]);
+    const said: string[] = [];
+    const recorder = { info: (_o: object, m: string) => { said.push(m); }, error: (_o: object, m: string) => { said.push(m); } };
+    assert.equal(await deviceJobs.claimForDevice(
+      { id: adaMac.id, userId: ada.id, name: adaMac.name, sessionVersion: account!.session_version }, recorder), null);
+    const row = await read(ada, id);
+    assert.equal(row.status, "error");
+    assert.match(row.error ?? "", /a run on your computers may simulate at most 100,000/);
+    assert.deepStrictEqual(said, ["backtest claimed by a computer", "claim refused before its data was read: too large"],
+      "nothing was read for it (prepareNativeRun logs every read)");
+    assert.ok(deviceJobs.MAX_CLAIM_INPUT_BYTES >= deviceJobs.CLAIM_LIMITS.candlesPerSetting * 7 * 8 * 4 / 3,
+      "the size bound holds a whole per-setting candle budget as Float64 columns in base64");
+  });
+
+  await t.test("review M3: an account prepares at most a few claims at once; another account is not held", async () => {
+    await clearQueue();
+    const deviceJobs = await import("../src/compute/deviceJobs");
+    const { rows: [account] } = await query<{ session_version: number }>("SELECT session_version FROM users WHERE id = $1", [ada.id]);
+    const device = { id: adaMac.id, userId: ada.id, name: adaMac.name, sessionVersion: account!.session_version };
+    const quiet = { info: () => {}, error: () => {} };
+    for (let i = 0; i <= deviceJobs.CLAIMS_PER_ACCOUNT; i++) await queue(ada);
+    const bobRun = await queue(bob);
+    // All at once: the slots are taken before the first await, so the extra one is "busy".
+    const tries = Array.from({ length: deviceJobs.CLAIMS_PER_ACCOUNT + 1 }, () => deviceJobs.claimForDevice(device, quiet));
+    const bobs = deviceJobs.claimForDevice({ id: bobMac.id, userId: bob.id, name: bobMac.name,
+      sessionVersion: (await query<{ v: number }>("SELECT session_version AS v FROM users WHERE id = $1", [bob.id])).rows[0]!.v }, quiet);
+    const got = await Promise.all(tries);
+    assert.equal(got.filter((j) => j === "busy").length, 1, JSON.stringify(got.map((j) => typeof j === "string" ? j : j ? "job" : null)));
+    assert.equal(got.filter((j) => j && j !== "busy").length, deviceJobs.CLAIMS_PER_ACCOUNT);
+    const bobJob = await bobs;
+    assert.ok(bobJob && bobJob !== "busy" && bobJob.id === bobRun, "Bob's claim was not held by Ada's");
+    assert.equal(deviceJobs.claimsPreparing(ada.id), 0, "every slot is given back");
   });
 
   await t.test("a run with no owning account is never offered to any computer", async () => {
