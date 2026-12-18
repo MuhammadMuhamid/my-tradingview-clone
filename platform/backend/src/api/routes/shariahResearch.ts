@@ -79,7 +79,10 @@ function parseSplit(body: Record<string, unknown>): AllocationRequest | string {
  * location") — nothing else. Retrying from this server cannot fix it.
  */
 export function isLocationRefusal(cause: string): boolean {
-  return /\b451\b|restricted location|is not available from this location/i.test(cause);
+  // OWNER17 console review F3: Binance's edge also refuses a location with 403
+  // (binanceSpotAdapter and market/retry read it the same way).
+  return /\b451\b|restricted location|is not available from this location/i.test(cause)
+    || /^Binance 403\b/.test(cause);
 }
 
 /**
@@ -96,7 +99,8 @@ export function locationUnavailable(error: unknown, venueName: string):
   if (error instanceof ProviderUnavailableError) {
     return error.kind === "restricted_location" ? { kind: "restricted_location", reason: error.reason } : null;
   }
-  return isLocationRefusal(String((error as Error)?.message ?? error))
+  const message = String((error as Error)?.message ?? error);
+  return isLocationRefusal(message)
     ? { kind: "restricted_location", reason: `${venueName} is not available from this location` } : null;
 }
 

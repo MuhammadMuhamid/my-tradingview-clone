@@ -71,6 +71,8 @@ export interface TradingOverlaysApi {
   data: TradingOverlayResponse | null;
   loading: boolean;
   error: string | null;
+  /** Why nothing is asked for on this symbol (not an error), or null. */
+  note: string | null;
   items: TradingOverlayItem[];
   markers: ChartMarker[];
   priceLines: ChartPriceLine[];
@@ -86,6 +88,9 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
   const replayActive = input.replayCutoff !== null;
   // Asked only where the route can answer: a non-Binance-Spot instrument is a 400, never evidence.
   const askable = input.enabled !== false && tradingOverlaysAvailableFor(symbol);
+  // Review F1: say why the menu is empty here instead of leaving it silent.
+  const note = input.enabled !== false && !askable
+    ? "Trading overlays cover Binance Spot executions only." : null;
 
   const [overlayPrefs, setOverlayPrefsState] = useState<TradingOverlayPreferences>(DEFAULT_OVERLAY_PREFERENCES);
   // Through the registry: this menu sits in the same toolbar as the others.
@@ -271,6 +276,7 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
     data: tradingOverlayData,
     loading: overlaysLoading,
     error: overlayError,
+    note,
     items: visibleTradingOverlays,
     markers: tradingMarkers,
     priceLines: tradingPriceLines,
@@ -278,6 +284,6 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
     select: setSelectedOverlayId,
     setViewport: setOverlayViewport,
   }), [overlayPrefs, setOverlayPrefs, overlayMenuOpen, setOverlayMenuOpen, tradingOverlayData,
-    overlaysLoading, overlayError, visibleTradingOverlays, tradingMarkers, tradingPriceLines,
+    overlaysLoading, overlayError, note, visibleTradingOverlays, tradingMarkers, tradingPriceLines,
     selectedOverlay]);
 }

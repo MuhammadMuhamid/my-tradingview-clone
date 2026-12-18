@@ -48,3 +48,11 @@ test("a bare Binance ticker is asked as before", async () => {
 test("disabled stays disabled whatever the symbol", async () => {
   assert.equal(await asks("BTCUSDT", false), 0);
 });
+
+test("review F1: an unaskable symbol says why in a neutral note; Binance Spot and disabled have none", async () => {
+  const note = (symbol: string, enabled = true) => renderHook(() => useTradingOverlays({
+    symbol, interval: "15m", visibleCandles: candles(symbol), replayCutoff: null, enabled })).result.current.note;
+  assert.match(note("instrument:v1:COINBASE:spot:BTC:USD:USD:spot") ?? "", /Binance Spot executions only/);
+  assert.equal(note("BTCUSDT"), null);
+  assert.equal(note("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", false), null);
+});
