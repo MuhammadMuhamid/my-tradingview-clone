@@ -613,6 +613,43 @@ test("ten Standard users each see and control only their own data", async (t) =>
     assert.deepEqual(card.json().recent, []);
   });
 
+  await t.test("(j) OWNER17:SHARE-01 research files: export only one's own, adopt only into oneself", async () => {
+    const [u, v, w] = [users[2]!, users[3]!, users[4]!];
+    const failures: string[] = [];
+    assert.equal((await call(u.cookie, "POST", "/api/pine", { name: "Share me", source: "//@version=5\nindicator(\"s\")\nplot(close)" })).statusCode, 201);
+    const uIds = async () => (await query<{ id: string }>("SELECT id FROM pine_scripts WHERE user_id = $1 ORDER BY id", [u.id])).rows.map((r) => r.id);
+    const vCount = async () => (await query<{ n: number }>("SELECT count(*)::int AS n FROM pine_scripts WHERE user_id = $1", [v.id])).rows[0]!.n;
+    const mine = await uIds();
+    const listed = ((await call(u.cookie, "GET", "/api/research-files/items")).json().pineScripts as { id: string }[]).map((x) => x.id).sort();
+    if (JSON.stringify(listed) !== JSON.stringify(mine)) failures.push(`${u.email}'s exportable scripts are ${JSON.stringify(listed)}`);
+    for (const other of [v, w]) {
+      const theirs = JSON.stringify((await call(other.cookie, "GET", "/api/research-files/items")).json());
+      for (const id of mine) if (theirs.includes(id)) failures.push(`${other.email} lists ${u.email}'s script ${id}`);
+      const stolen = await call(other.cookie, "POST", "/api/research-files/export", { select: { pineScripts: mine } });
+      if (stolen.statusCode !== 400) failures.push(`${other.email} exported ${u.email}'s scripts: ${stolen.statusCode}`);
+    }
+    const exported = await call(u.cookie, "POST", "/api/research-files/export", { select: { pineScripts: mine } });
+    assert.equal(exported.statusCode, 200, exported.body);
+    if (exported.body.includes(u.id) || exported.body.includes(u.email)) failures.push("the file carries the exporter's identity");
+    const before = await vCount();
+    const adopt = await call(v.cookie, "POST", "/api/research-files/adopt", namesOwner(u.id, { document: exported.json(), select: "all" }));
+    assert.equal(adopt.statusCode, 200, adopt.body);
+    const adopted = (adopt.json() as { adopted: unknown[] }).adopted.length;
+    if (adopted < 1) failures.push("nothing was adopted");
+    if (JSON.stringify(await uIds()) !== JSON.stringify(mine)) failures.push(`${u.email}'s scripts changed when ${v.email} adopted`);
+    if ((await vCount()) !== before + adopted) failures.push(`${v.email} holds ${await vCount()} scripts, expected ${before + adopted}`);
+    if ((await call(w.cookie, "GET", "/api/research-files/imported")).json().results.length !== 0) failures.push(`${w.email} sees imported results`);
+    if ((await call(w.cookie, "DELETE", `/api/research-files/imported/${GUESS_UUID}`)).statusCode !== 404) failures.push("a guessed imported id is not 404");
+    for (const [method, url] of [["GET", "/api/research-files/items"], ["POST", "/api/research-files/export"],
+      ["POST", "/api/research-files/preview"], ["POST", "/api/research-files/adopt"], ["GET", "/api/research-files/imported"]] as const) {
+      for (const cookie of [signedOut, staleCookie]) {
+        const res = await call(cookie, method, url, method === "POST" ? {} : undefined);
+        if (res.statusCode !== 401) failures.push(`${cookie ? "stale" : "signed out"} ${method} ${url}: ${res.statusCode}`);
+      }
+    }
+    assert.deepEqual(failures, [], `Research files crossed accounts:\n${failures.join("\n")}`);
+  });
+
   await t.test("a malformed layout id answers 404 like a missing one, never a server error", async () => {
     // JOURNEYS-B J-ISOLATION: PATCH/DELETE /api/layouts/undefined answered 500.
     const caller = users[4]!;

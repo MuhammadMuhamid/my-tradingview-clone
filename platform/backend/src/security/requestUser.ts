@@ -199,6 +199,10 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/trading-timeline\//],
   ["*", /^\/api\/deployments(\/|$)/],
   ["GET", /^\/api\/alerts$/],
+  // OWNER17:SHARE-01: export the account's own research, preview and adopt a
+  // shared file into the SAME account, and its own imported results
+  // (routes/researchFiles.ts; two-account tests researchFileDb, tenUserIsolationDb).
+  ["*", /^\/api\/research-files(\/|$)/],
 ];
 
 /**

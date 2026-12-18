@@ -53,6 +53,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "ledger_entries.recorded_by": "n",
   "login_events.user_id": "c",
   "ma_alerts.user_id": "c",
+  // OWNER17:SHARE-01 (085): results an account adopted from a shared research file go with it.
+  "imported_research_results.owner_user_id": "c",
   // RES-01: an account's settings searches (and, through optimization_run_id,
   // their combination backtests) are private research and go with it.
   "optimization_runs.owner_user_id": "c",
@@ -244,6 +246,9 @@ test("account deletion", async (t) => {
     const RECIPE = "bt-20261218T080000Z-0123456789ab";
     await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind)
                  VALUES ($1, $2, true, 'optimizer1y15m', 'search')`, [RECIPE, full.id]);
+    // OWNER17:SHARE-01: a result adopted from a shared research file.
+    await query(`INSERT INTO imported_research_results (owner_user_id, kind, title, summary, import_source, export_id, item_digest)
+                 VALUES ($1, 'backtest', 'Imported', '{}', '{}', gen_random_uuid(), repeat('a', 64))`, [full.id]);
     // An audit row and a ledger row naming this account as actor/recorder (as if it had acted).
     // OWNER17 SH-01 B1: the account's own Shariah record and Mode.
     await query(`WITH a AS (INSERT INTO shariah_assets DEFAULT VALUES RETURNING asset_id)
