@@ -58,6 +58,12 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "optimization_runs.owner_user_id": "c",
   // RESFIN-01: an account's own single backtests (and their trades) go with it.
   "backtests.owner_user_id": "c",
+  // OWNER17:CMP-07: an account's Stress analyses (and, through stress_run_id,
+  // their window backtests) go with it, like its backtests and searches.
+  "stress_runs.owner_user_id": "c",
+  // OWNER17:CMP-07: a recipe run started here keeps its record with no owner
+  // and started_in_platform = true: nobody's, hidden from every account.
+  "research_recipe_runs.owner_user_id": "n",
   "memberships.decided_by": "n",
   "memberships.user_id": "n",
   "packages.created_by": "n",
@@ -217,6 +223,22 @@ test("account deletion", async (t) => {
                    commission_pct, slippage_ticks, status, owner_user_id)
                  SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), (SELECT symbol FROM symbols ORDER BY symbol LIMIT 1),
                    '1h', now() - interval '30 days', now(), '{}', 1000, 0.1, 0, 'done', $1`, [full.id]);
+    // OWNER17:CMP-07: a Stress analysis with one window (and its trade), and a recipe run started here.
+    const { rows: [stressRun] } = await query<{ id: string }>(
+      `INSERT INTO stress_runs (strategy_id, symbol, timeframe, params, initial_capital, commission_pct, slippage_ticks,
+                                benchmark_symbol, benchmark_interval, discovery, windows, status, owner_user_id)
+       VALUES ((SELECT id FROM strategies ORDER BY id LIMIT 1), 'SOLUSDT', '1h', '{}', 1000, 0.1, 2, 'BTCUSDT', '1d',
+               '{"searched":{"startMs":0,"endMs":1,"bars":1}}', '[]', 'done', $1) RETURNING id`, [full.id]);
+    const { rows: [stressWindow] } = await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital,
+                             commission_pct, slippage_ticks, status, stress_run_id)
+       SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), 'SOLUSDT', '1h', now() - interval '3 days', now(), '{}',
+              1000, 0.1, 0, 'done', $1 RETURNING id`, [stressRun!.id]);
+    await query(`INSERT INTO backtest_trades (backtest_id, trade_no, direction, entry_time, entry_price, qty)
+                 VALUES ($1, 1, 'long', now() - interval '2 days', 1, 1)`, [stressWindow!.id]);
+    const RECIPE = "bt-20261218T080000Z-0123456789ab";
+    await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind)
+                 VALUES ($1, $2, true, 'optimizer1y15m', 'search')`, [RECIPE, full.id]);
     // An audit row and a ledger row naming this account as actor/recorder (as if it had acted).
     // OWNER17 SH-01 B1: the account's own Shariah record and Mode.
     await query(`WITH a AS (INSERT INTO shariah_assets DEFAULT VALUES RETURNING asset_id)
@@ -278,6 +300,25 @@ test("account deletion", async (t) => {
     assert.equal((await call(cookie, "GET", "/api/auth/me")).json().authenticated, false);
     const after = await owned();
     for (const [key, n] of Object.entries(after)) assert.equal(n, 0, `${key} rows are gone`);
+    // OWNER17:CMP-07 (review M1): its Stress windows and their trades went with the analysis; the recipe record is
+    // nobody's — no account, the administrator included, is shown it, and nothing re-records it as pre-ownership.
+    assert.equal(await count("SELECT count(*) AS n FROM backtests WHERE id = $1", [stressWindow!.id]), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM backtest_trades WHERE backtest_id = $1", [stressWindow!.id]), 0);
+    const orphan = await query<{ owner_user_id: string | null; started_in_platform: boolean }>(
+      "SELECT owner_user_id, started_in_platform FROM research_recipe_runs WHERE run_id = $1", [RECIPE]);
+    assert.deepEqual(orphan.rows[0], { owner_user_id: null, started_in_platform: true });
+    const controllerUrl = process.env.RESEARCH_CONTROLLER_URL;
+    process.env.RESEARCH_CONTROLLER_URL = "http://127.0.0.1:9"; // nothing listens: no real Research service is read
+    try {
+      const history = await call(admin, "GET", "/api/runs");
+      assert.equal(history.statusCode, 200, history.body);
+      const listed = (history.json().runs as { id: string }[]).map((r) => r.id);
+      assert.ok(!listed.includes(stressRun!.id) && !listed.includes(RECIPE), "not adopted by the administrator");
+      assert.equal((await call(admin, "GET", `/api/runs/stress/${stressRun!.id}`)).statusCode, 404);
+      assert.equal((await call(admin, "GET", `/api/runs/recipe/${RECIPE}`)).statusCode, 404);
+    } finally {
+      if (controllerUrl === undefined) delete process.env.RESEARCH_CONTROLLER_URL; else process.env.RESEARCH_CONTROLLER_URL = controllerUrl;
+    }
 
     // Kept: the audit row (actor now NULL), the ledger (recorder NULL), the anonymous membership.
     const audit = await query<{ actor: string | null; detail: { note: string } }>(

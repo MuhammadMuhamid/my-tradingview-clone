@@ -129,10 +129,11 @@ const UNION = `
          q.tree_id, q.kind, q.name, q.settings,
          NULL, q.symbols, NULL, NULL, NULL,
          'unknown', NULL, false, NULL,
-         0, 1, NULL,
+         0, 0, NULL,
          NULL, NULL, NULL, NULL
     FROM research_recipe_runs q
-   WHERE $4::boolean AND (q.owner_user_id = $1 OR (q.owner_user_id IS NULL AND $2::boolean))`;
+   WHERE $4::boolean
+     AND (q.owner_user_id = $1 OR (q.owner_user_id IS NULL AND NOT q.started_in_platform AND $2::boolean))`;
 
 /** The runs of one page, or of one reference. */
 async function readHistory(req: FastifyRequest, opts: {
@@ -221,7 +222,10 @@ function view(r: HistoryRow, live: Map<string, RecipeLive> | null) {
     state: stateOf(r, recipe),
     /** Why it ended, in the run's own words (bounded): an error, or a recipe's stop reason. */
     reason: r.kind === "recipe" ? recipe?.stopReason ?? null : r.error ? r.error.slice(0, 300) : null,
-    /** Where it ran: this server, one of the account's computers, or both (a search's settings). Null before it started. */
+    /**
+     * Where it ran: this server, one of the account's computers, or both (a search's settings). Null before it
+     * started, and for a recipe run, whose computers are not reported here yet (CMP-08; review L1).
+     */
     where: whereOf(r),
     device: r.device_name,
     progress: r.total !== null ? { done: r.done ?? 0, finished: r.finished ?? 0, total: r.total }
@@ -238,14 +242,17 @@ export type RunHistoryItem = ReturnType<typeof view>;
  * (with the sentence), never hidden. Runs the service has that were not
  * recorded are recorded unowned first, so the list does not lose them.
  */
-async function recipeLive(): Promise<{ live: Map<string, RecipeLive> | null; note: string | null }> {
+async function recipeLive(log: FastifyRequest["log"]): Promise<{ live: Map<string, RecipeLive> | null; note: string | null }> {
+  let runs: RecipeLive[];
   try {
-    const runs = await listRecipeRuns(3_000);
-    await recordUnownedRecipeRuns(runs);
-    return { live: new Map(runs.map((r) => [r.id, r])), note: null };
+    runs = await listRecipeRuns(3_000);
   } catch {
     return { live: null, note: "The Research service could not be read, so the state of its recipe runs is not known right now." };
   }
+  // Review L2: failing to record a run here is this server's problem, not the service's; the states read stand.
+  await recordUnownedRecipeRuns(runs).catch((error: Error) =>
+    log.error({ err: error.message }, "recipe runs started outside Trading Scene not recorded"));
+  return { live: new Map(runs.map((r) => [r.id, r])), note: null };
 }
 
 /** Search and Stress parents settle from their children at read time (as their own routes do). */
@@ -281,7 +288,7 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
     const stress = reaches(req, "GET", "/api/stress/runs/x");
     const recipes = reaches(req, "GET", "/api/research/optimize/runs");
     await settleOpenParents(req, stress);
-    const read = recipes ? await recipeLive() : { live: null, note: null };
+    const read = recipes ? await recipeLive(req.log) : { live: null, note: null };
     const rows = await readHistory(req, { limit: limit + 1, before, stress, recipes });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
@@ -303,9 +310,10 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
     const recipes = reaches(req, "GET", "/api/research/optimize/runs");
     if ((kind === "stress" && !stress) || (kind === "recipe" && !recipes)) return notFound();
     await settleOpenParents(req, stress && kind === "stress");
+    // Review L3: the service is read (and an unlisted run recorded) before the reference is looked up.
+    const read = kind === "recipe" ? await recipeLive(req.log) : { live: null, note: null };
     const [row] = await readHistory(req, { limit: 1, ref: { kind, id: kind === "recipe" ? id : id.toLowerCase() }, stress, recipes });
     if (!row) return notFound();
-    const read = kind === "recipe" ? await recipeLive() : { live: null, note: null };
     return { run: view(row, read.live), recipesNote: read.note };
   });
 }

@@ -448,12 +448,17 @@ export async function recordUnownedRecipeRuns(runs: readonly ReturnType<typeof t
       created_at: Number.isFinite(Date.parse(r.createdAt)) ? r.createdAt : null })))]);
 }
 
-/** Recipe run ids recorded to an account other than this request's: read as "not found". */
+/**
+ * Recipe run ids that are not this request's account's, read as "not found":
+ * recorded to another account, or started here by an account since deleted
+ * (nobody's — never adopted, mission §8.1).
+ */
 async function othersRecipeRuns(req: FastifyRequest, ids: readonly string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const { rows } = await query<{ run_id: string }>(
     `SELECT run_id FROM research_recipe_runs
-      WHERE run_id = ANY($1::text[]) AND owner_user_id IS NOT NULL AND owner_user_id <> $2`,
+      WHERE run_id = ANY($1::text[])
+        AND ((owner_user_id IS NOT NULL AND owner_user_id <> $2) OR (owner_user_id IS NULL AND started_in_platform))`,
     [ids, userIdOf(req)]);
   return new Set(rows.map((r) => r.run_id));
 }
@@ -640,10 +645,11 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
        * stops a run the service already created; the run is then unowned.
        */
       await query(
-        `INSERT INTO research_recipe_runs (run_id, owner_user_id, tree_id, kind, name, symbols, settings)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, symbols = EXCLUDED.symbols,
-           settings = EXCLUDED.settings WHERE research_recipe_runs.owner_user_id IS NULL`,
+        `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings)
+         VALUES ($1, $2, true, $3, $4, $5, $6, $7)
+         ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, started_in_platform = true,
+           symbols = EXCLUDED.symbols, settings = EXCLUDED.settings
+         WHERE research_recipe_runs.owner_user_id IS NULL AND NOT research_recipe_runs.started_in_platform`,
         [id, userIdOf(req), tree.id, kind, name, JSON.stringify(symbols), JSON.stringify({
           ...(body.effort !== undefined ? { effort: body.effort } : {}),
           ...(workers ? { workers: workers.effective } : {}),

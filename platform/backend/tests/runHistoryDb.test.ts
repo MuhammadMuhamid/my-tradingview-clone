@@ -207,6 +207,24 @@ test("run history: owned, every kind, exact market, reopenable; late writes refu
     assert.ok(!(await history(alice)).runs.some((r) => r.kind === "stress"));
   });
 
+  await t.test("review L7: an ordinary account never sees pre-ownership (ownerless) runs; the administrator's rule is unchanged", async () => {
+    const legacyBacktest = await backtest(null, "XRPUSDT");
+    const { rows: [legacySearch] } = await query<{ id: string }>(
+      `INSERT INTO optimization_runs (${SEARCH_COLUMNS})
+       VALUES ($1, 'XRPUSDT', '1h', '2025-03-01', '2025-04-01', '{}', '[]', '{"metric":"score"}', 1, 1, 1, false, 1000, 0.1, 2, 0.2,
+               NULL, 'done', NULL, NULL, NULL, NULL, NULL, NULL) RETURNING id`, [strategy!.id]);
+    for (const user of [alice, bob]) {
+      const ids = (await history(user)).runs.map((r) => r.id);
+      assert.ok(!ids.includes(legacyBacktest) && !ids.includes(legacySearch!.id), "not listed");
+      assert.equal((await as(user, `/api/runs/backtest/${legacyBacktest}`)).statusCode, 404);
+      assert.equal((await as(user, `/api/runs/search/${legacySearch!.id}`)).statusCode, 404);
+    }
+    const admin = (await history(null)).runs.map((r) => r.id);
+    assert.ok(admin.includes(legacyBacktest) && admin.includes(legacySearch!.id), "pre-ownership rows stay the administrator's (RES-01)");
+    await query("DELETE FROM backtests WHERE id = $1", [legacyBacktest]);
+    await query("DELETE FROM optimization_runs WHERE id = $1", [legacySearch!.id]);
+  });
+
   await t.test("paging walks every run once; a bad cursor or size is refused", async () => {
     const all = (await history(alice)).runs.map((r) => r.id);
     const seen: string[] = [];

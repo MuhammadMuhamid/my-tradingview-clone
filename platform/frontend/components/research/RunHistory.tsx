@@ -63,6 +63,8 @@ export function whereWords(r: RunHistoryItem): string {
   if (r.where === "device") return r.device ? `On your computer "${r.device}"` : "On your computer";
   if (r.where === "both") return "On this server and your computers";
   if (r.where === "server") return "On this server";
+  // Review L1: the Research service does not report which computers a recipe ran on yet (CMP-08).
+  if (r.kind === "recipe") return "Not reported yet";
   return "Not started";
 }
 
@@ -101,9 +103,14 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
       const page = await researchApi.runHistory();
       if (!live.current) return;
       setRuns((shown) => {
+        /*
+         * Older pages already read stay below the fresh first page. Review L5:
+         * a row created in the same millisecond as the page's last row is kept
+         * too (deduplicated by its reference), never dropped from view.
+         */
         const fresh = new Set(page.runs.map((r) => `${r.kind}:${r.id}`));
-        const older = (shown ?? []).filter((r) => !fresh.has(`${r.kind}:${r.id}`)
-          && Date.parse(r.createdAt) < Date.parse(page.runs[page.runs.length - 1]?.createdAt ?? ""));
+        const lastMs = Date.parse(page.runs[page.runs.length - 1]?.createdAt ?? "");
+        const older = (shown ?? []).filter((r) => !fresh.has(`${r.kind}:${r.id}`) && Date.parse(r.createdAt) <= lastMs);
         return [...page.runs, ...older];
       });
       setNext((n) => n ?? page.next);

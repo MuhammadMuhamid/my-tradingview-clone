@@ -55,7 +55,7 @@ const RUNS: RunHistoryItem[] = [
     reason: "Interrupted: the computers that took this run stopped reporting 3 times." }),
   item({ kind: "stress", id: STRESS_ID, ref: { kind: "stress", id: STRESS_ID }, state: "waiting", where: null, progress: { done: 0, finished: 0, total: 5 } }),
   item({ kind: "recipe", id: RECIPE_ID, ref: { kind: "recipe", id: RECIPE_ID }, strategy: null, symbol: null, timeframe: null,
-    startTime: null, endTime: null, symbols: ["SOLUSDT", "BTCUSDT"], state: "stopped", reason: "stopped-from-platform",
+    startTime: null, endTime: null, symbols: ["SOLUSDT", "BTCUSDT"], state: "stopped", reason: "stopped-from-platform", where: null,
     recipe: { treeId: "optimizer1y15m", kind: "walk-forward", name: "Walk-forward mtf_lean 15m", settings: {} } }),
 ];
 
@@ -120,6 +120,7 @@ test("Results lists every kind with what ran, the market by ticker and venue, da
   const recipe = cells(rowOf("recipe", RECIPE_ID));
   assert.deepEqual([recipe[0], recipe[1], recipe[2], recipe[4]], ["Recipe · walk-forward", "Walk-forward mtf_lean 15m", "SOLUSDT · Binance, BTCUSDT · Binance", "—"]);
   assert.match(recipe[5]!, /^Stopped/);
+  assert.equal(recipe[7], "Not reported yet", "review L1: a recipe's computers are not claimed to be this server");
   // No estimate anywhere: no percent, no "remaining".
   assert.doesNotMatch(historyTable().textContent ?? "", /%|remaining|ETA/i);
 });
@@ -151,7 +152,8 @@ test("a reload (or another device) with the address reopens the same search, on 
   window.history.replaceState(null, "", `/research?tab=optimize&run=${SEARCH_ID}`);
   await mount();
   assert.ok(server.callsTo(`/api/optimizer/runs/${SEARCH_ID}`).length > 0, "reopened after the reload");
-  assert.match(document.body.textContent ?? "", /ETHUSDT/, "the search's own market, from the server");
+  // Review L7: the open search's own header, from the server's row — not any ETHUSDT on the page.
+  assert.ok(screen.getByText(/ · ETHUSDT · Binance 15m — 2 settings$/), "the search's own market and timeframe, from the server");
 });
 
 test("an ordinary account has Results with its own history (and no recipe leaderboards)", async () => {
@@ -183,4 +185,21 @@ test("older runs load on request; a history that cannot be read says so, not 'no
   assert.ok(alert, "the failure is said");
   assert.match(alert!.textContent ?? "", /not a statement that you have no runs/);
   assert.equal(screen.queryByText(/No runs yet/), null);
+});
+
+test("review L5: a row created in the same millisecond as the first page's last row stays after a re-read", async () => {
+  const first = [item({ id: "b7b7b7b7-0000-4000-8000-000000000011", state: "running", createdAt: "2026-12-18T10:00:00.000Z" })];
+  const tie = item({ id: "b7b7b7b7-0000-4000-8000-000000000010", symbol: "ADAUSDT", createdAt: "2026-12-18T10:00:00.000Z" });
+  serve(first, "1_x");
+  server.routes.set("GET /api/runs", (_b: unknown, url: URL) => url.searchParams.get("before")
+    ? { runs: [tie], next: null, recipesNote: null } : { runs: first, next: "1_x", recipesNote: null });
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Show older runs" }));
+  await settle(6);
+  rowOf("backtest", tie.id);
+  // The running row makes the page re-read its first page; the tied older row must survive the merge.
+  await new Promise((r) => setTimeout(r, 5_300));
+  await settle(4);
+  assert.ok(server.callsTo("/api/runs").filter((c) => !c.path.includes("before")).length >= 2, "the first page was read again");
+  rowOf("backtest", tie.id);
 });
