@@ -313,7 +313,8 @@ test("hosted control with the account's own computers", async (t) => {
 
   await t.test("CMP-11: a search's later settings arrive without the market data columns the computer holds", async () => {
     await clearQueue();
-    const { InputCache } = await import("../src/compute/inputCache");
+    const { InputCache, wireBlobs } = await import("../src/compute/inputCache");
+    type InputPart = import("../src/compute/inputCache").InputPart;
     const { resentNote } = await import("../src/compute/deviceJobs");
     const body = simBacktestBody();
     const res = await call(ada.cookie, "POST", "/api/optimizer/runs", {
@@ -338,8 +339,39 @@ test("hosted control with the account's own computers", async (t) => {
     assert.ok(cache.size > 0, "the computer keeps the columns");
     assert.equal((await report(adaMac, first.job, { kind: "ok", result: simulate(first.job) })).json().outcome, "accepted");
 
-    // Bob's computer names Ada's columns: it is still offered nothing of Ada's.
-    assert.equal((await claimHolding(bobMac, [...cache.offer().keys()])).job, null);
+    // Review LOW 3: Bob has his own run on the SAME candles, and his computer names Ada's column hashes
+    // (as if guessed). He gets only his own run; every reference is a column of HIS input, which his
+    // computer cannot satisfy from Ada's cache (it holds nothing): it hands back and receives it whole.
+    const bobRun = await queue(bob);
+    const adaHeld = [...cache.offer().keys()];
+    const bobFirst = await claimHolding(bobMac, adaHeld);
+    assert.equal(bobFirst.job?.id, bobRun, "Bob's computer is offered only Bob's run");
+    const bobRefs = (bobFirst.job!.inputParts as InputPart[] | undefined ?? [])
+      .flatMap((p) => (typeof p === "string" ? [] : [p.ref]));
+    assert.ok(bobRefs.length > 0, "the same candles: Bob's input shares columns with Ada's (not a vacuous check)");
+    assert.equal(InputCache.assemble(bobFirst.job!.inputParts, new InputCache(1 << 20).offer()), null,
+      "Bob's own (empty) cache cannot satisfy a reference: nothing of Ada's reaches him");
+    assert.equal((await bearer(bobMac.token, "POST", `/api/compute/jobs/${bobRun}/release`,
+      { attemptId: bobFirst.job!.attemptId, reason: "input_unreadable" })).statusCode, 200);
+    const bobWhole = await claimHolding(bobMac, []);
+    assert.equal(bobWhole.job?.id, bobRun);
+    const bobInput = bobWhole.job!.input;
+    assert.equal(createHash("sha256").update(bobInput).digest("hex"), bobWhole.job!.inputSha256);
+    const bobColumns = new Map(wireBlobs(bobInput).map((b) => {
+      const text = bobInput.slice(b.start, b.end);
+      return [createHash("sha256").update(text).digest("hex"), Buffer.from(text, "latin1")] as const;
+    }));
+    for (const ref of bobRefs) assert.ok(bobColumns.has(ref), "every reference Bob received is a column of his own input");
+    assert.equal(InputCache.assemble(bobFirst.job!.inputParts, bobColumns)!.input, bobInput,
+      "his parts rebuild, from his own columns only, to his own job's input");
+    assert.equal((await report(bobMac, bobWhole.job!, { kind: "ok", result: simulate(bobWhole.job!) })).json().outcome, "accepted");
+    // And the other way: Ada's computer naming Bob's columns never gets Bob's run.
+    const adaNext = await claimHolding(adaMac, [...bobColumns.keys()]);
+    assert.notEqual(adaNext.job?.id, bobRun);
+    if (adaNext.job) {
+      assert.equal((await bearer(adaMac.token, "POST", `/api/compute/jobs/${adaNext.job.id}/release`,
+        { attemptId: adaNext.job.attemptId })).statusCode, 200);
+    }
 
     // The next setting: parts with references; rebuilt from the computer's own cache, it is the exact input.
     let offered = cache.offer();

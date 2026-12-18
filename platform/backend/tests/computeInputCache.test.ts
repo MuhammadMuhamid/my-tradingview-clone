@@ -16,7 +16,8 @@ import {
 } from "../src/compute/deviceSample";
 import { BLOB_MIN_CHARS, InputCache, MAX_HELD, compactWire, parseHeld, wireBlobs, type InputPart } from "../src/compute/inputCache";
 import { encodeWire } from "../src/compute/wire";
-import { startDeviceRunner } from "../src/compute/deviceRunner";
+import { REUSE_GIVE_UP_AFTER, startDeviceRunner } from "../src/compute/deviceRunner";
+import { FREE_RELEASES } from "../src/compute/deviceJobs";
 
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 
@@ -141,6 +142,18 @@ test("the columns of a wire input are found exactly; small ones stay inline", ()
     assert.match(wire.slice(b.start, b.end), /^[A-Za-z0-9+/]+=*$/);
     assert.equal(wire.slice(b.start - 7, b.start), "\"b64\":\"");
   }
+});
+
+test("review LOW 2: only base64 text is a column, and an entry's key is the sha256 of exactly the bytes it keeps", () => {
+  const odd = encodeWire({ note: { b64: "é".repeat(BLOB_MIN_CHARS + 10) }, other: { b64: `${"A".repeat(BLOB_MIN_CHARS)}*x` },
+    feeds: [{ close: column(1) }] });
+  const blobs = wireBlobs(odd);
+  assert.equal(blobs.length, 1, "non-base64 values under a \"b64\" key are never columns");
+  const cache = new InputCache(64 * 1048576);
+  cache.learn(odd);
+  assert.equal(cache.size, 1);
+  for (const [key, blob] of cache.offer()) assert.equal(key, sha(blob as unknown as string), "keyed by the stored bytes");
+  assert.equal(compactWire(odd, new Set(cache.offer().keys()))!.refs, 1, "the server's hash of the same column agrees");
 });
 
 test("server side: only the job's own columns that the computer named become references; the parts rebuild the exact text", () => {
@@ -309,6 +322,47 @@ test("runner: under critical memory pressure it reports in without taking work, 
     assert.equal(takes[takes.length - 1], undefined, "eased: an ordinary claim again");
     assert.ok(events.includes("memory pressure critical: taking no new run until it eases"));
     assert.ok(events.includes("memory pressure eased: taking runs again"));
+  } finally {
+    p.close();
+  }
+});
+
+test("review LOW 1: a persistently bad rebuild switches reuse off for the process; every run then completes whole, within the free hand-backs", async () => {
+  const wires = [1, 2, 3, 4].map((n) => wireFor({ fast: n }));
+  let next = 0;
+  const p = await fakePlatform((call) => {
+    if (call.path === "/api/compute/claim") {
+      if (next >= wires.length) return [200, { job: null }];
+      const held = parseHeld(call.body.inputCache);
+      const wire = wires[next]!;
+      // A Platform/runner mismatch: whatever the runner names, the rebuilt text never matches the hash.
+      if (held) return [200, { job: JOB(next + 1, { inputParts: compactWire(wire, held)!.parts }, sha(`${wire}!`)) }];
+      next += 1;
+      return [200, { job: JOB(next, { input: wire }, sha(wire)) }];
+    }
+    if (call.path.endsWith("/release")) return [200, { released: true }];
+    if (call.path.endsWith("/result")) return [200, { outcome: "accepted" }];
+    return [200, { ok: true }];
+  });
+  const events: string[] = [];
+  const runner = startDeviceRunner({ url: p.url, token: "tsk_test", lanes: 1, pollMs: 10, log: (e) => events.push(e) });
+  try {
+    await until(() => p.calls.filter((c) => c.path.endsWith("/result")).length >= wires.length);
+    runner.stop();
+    await runner.done;
+    const results = p.calls.filter((c) => c.path.endsWith("/result"));
+    assert.deepStrictEqual(results.map((r) => r.body.inputSha256), wires.map((w) => sha(w)), "every run completed, from its whole input");
+    const released = p.calls.filter((c) => c.path.endsWith("/release"));
+    assert.equal(released.length, REUSE_GIVE_UP_AFTER, "handed back only until reuse was switched off");
+    const perJob = new Map<string, number>();
+    for (const r of released) perJob.set(r.path, (perJob.get(r.path) ?? 0) + 1);
+    for (const n of perJob.values()) assert.ok(n < FREE_RELEASES, "never beyond a run's free hand-backs (no Interrupted)");
+    const claims = p.calls.filter((c) => c.path === "/api/compute/claim");
+    const lastFailure = p.calls.indexOf(released[released.length - 1]!);
+    const after = claims.filter((c) => p.calls.indexOf(c) > lastFailure);
+    assert.ok(after.length >= 2);
+    for (const c of after) assert.equal(c.body.inputCache, undefined, "after switching off it names nothing, as an older runner");
+    assert.equal(events.filter((e) => e.startsWith("market data reuse switched off")).length, 1, "logged once");
   } finally {
     p.close();
   }

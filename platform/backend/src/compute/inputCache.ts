@@ -31,6 +31,7 @@ export const BLOB_MIN_CHARS = 4096;
 export const MAX_HELD = 256;
 const SHA256 = /^[0-9a-f]{64}$/;
 const KEY = "\"b64\":\"";
+const B64_RUN = /[A-Za-z0-9+/]*={0,2}/y;
 
 const sha256 = (text: string | Buffer): string => createHash("sha256").update(text).digest("hex");
 
@@ -44,7 +45,9 @@ export function wireBlobs(wire: string): { start: number; end: number }[] {
     const start = i + KEY.length;
     const end = wire.indexOf("\"", start);
     if (end < 0) break;
-    if (end - start >= BLOB_MIN_CHARS) out.push({ start, end });
+    // Review LOW 2: only base64 text is a column (ASCII: its string and its bytes hash alike on both sides).
+    B64_RUN.lastIndex = start;
+    if (end - start >= BLOB_MIN_CHARS && B64_RUN.exec(wire)?.[0].length === end - start) out.push({ start, end });
     i = wire.indexOf(KEY, end + 1);
   }
   return out;
@@ -135,18 +138,23 @@ export class InputCache {
     for (const ref of referenced) this.touch(ref);
     const seen = new Set(referenced);
     for (const b of wireBlobs(wire)) {
-      const text = wire.slice(b.start, b.end);
-      const sha = sha256(text);
+      // A copy, so the cache never keeps the whole input alive through a sliced string;
+      // keyed by the sha256 of exactly the bytes kept (review LOW 2).
+      const blob = Buffer.from(wire.slice(b.start, b.end), "latin1");
+      const sha = sha256(blob);
       if (seen.has(sha)) continue;
       seen.add(sha);
       if (this.touch(sha)) continue;
-      // A copy, so the cache never keeps the whole input alive through a sliced string.
-      const blob = Buffer.from(text, "latin1");
       if (blob.byteLength > this.maxBytes) continue;
       this.entries.set(sha, blob);
       this.bytes += blob.byteLength;
       this.evict();
     }
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.bytes = 0;
   }
 
   drop(shas: Iterable<string>): void {

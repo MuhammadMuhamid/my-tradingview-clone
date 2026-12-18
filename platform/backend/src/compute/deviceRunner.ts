@@ -64,6 +64,9 @@ export interface Job {
 
 class Fatal extends Error {}
 
+/** CMP-11 review LOW 1: failed input rebuilds after which a runner stops reusing columns (below the 3 free hand-backs). */
+export const REUSE_GIVE_UP_AFTER = 2;
+
 /** The engine this computer states on a claim and with a result: native, and (CMP-10) Pine. */
 export const runnerEngine = (): ReturnType<typeof nativeEngineIdentity> & { pine: string } =>
   ({ ...nativeEngineIdentity(), pine: pineEngineFingerprint() });
@@ -126,6 +129,13 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
   const cache = new InputCache(Math.max(0, opts.inputCacheMb ?? 64) * 1048576);
   /** CMP-11: after an input could not be rebuilt, the next claim names no columns (the run then comes in full). */
   let sendWhole = false;
+  /**
+   * Review LOW 1: after `REUSE_GIVE_UP_AFTER` failed rebuilds this process
+   * stops reusing columns altogether (whole inputs only, as an older runner),
+   * so a persistent mismatch cannot use up a run's free hand-backs.
+   */
+  let rebuildFailures = 0;
+  let reuse = cache.maxBytes > 0;
   let pausedForMemory = false;
   /** Runs this computer holds now, by job id: their stop switch. */
   const inFlight = new Map<string, () => void>();
@@ -173,7 +183,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
   const receive = async (claimed: Job & { inputParts?: InputPart[] }, offered: Map<string, Buffer>):
     Promise<{ job: Job; refs: number } | null> => {
     if (typeof claimed.input === "string" && claimed.inputParts === undefined) {
-      if (createHash("sha256").update(claimed.input).digest("hex") === claimed.inputSha256) cache.learn(claimed.input);
+      if (reuse && createHash("sha256").update(claimed.input).digest("hex") === claimed.inputSha256) cache.learn(claimed.input);
       return { job: claimed, refs: 0 };
     }
     const rebuilt = InputCache.assemble(claimed.inputParts, offered);
@@ -187,7 +197,14 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
       .flatMap((p) => (p && typeof p === "object" && typeof (p as { ref?: unknown }).ref === "string" ? [(p as { ref: string }).ref] : []));
     cache.drop(named);
     sendWhole = true;
+    rebuildFailures += 1;
     log("input could not be rebuilt from the columns held here; handing the run back", { jobId: claimed.id, columns: named.length });
+    if (reuse && rebuildFailures >= REUSE_GIVE_UP_AFTER) {
+      reuse = false;
+      cache.clear();
+      log("market data reuse switched off for this process: inputs could not be rebuilt twice; every run now comes whole",
+        { failures: rebuildFailures });
+    }
     await release(claimed, "input_unreadable");
     return null;
   };
@@ -272,10 +289,10 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
           log(pressed ? "memory pressure critical: taking no new run until it eases" : "memory pressure eased: taking runs again",
             { lane: n, memAvailableMb: now.sample.memAvailableMb ?? null, swapUsedMb: now.sample.swapUsedMb ?? null });
         }
-        const offered = sendWhole || cache.maxBytes === 0 ? new Map<string, Buffer>() : cache.offer();
+        const offered = sendWhole || !reuse ? new Map<string, Buffer>() : cache.offer();
         sendWhole = false;
         const res = await call("/api/compute/claim", { engine: runnerEngine(), report: now, ...(pressed ? { take: false } : {}),
-          ...(cache.maxBytes > 0 ? { inputCache: { held: [...offered.keys()] } } : {}) }, 10 * 60_000);
+          ...(reuse ? { inputCache: { held: [...offered.keys()] } } : {}) }, 10 * 60_000);
         if (offline) { log("Platform reachable again", { lane: n }); offline = false; }
         if (res.status === 409) throw new Fatal((res.json as { error?: string } | null)?.error ?? "the Platform refused this computer");
         if (res.status !== 200) { await sleep(pollMs, stopping.signal); continue; }
