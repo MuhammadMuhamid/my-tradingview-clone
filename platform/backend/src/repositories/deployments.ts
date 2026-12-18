@@ -28,6 +28,7 @@ interface DbDeployment {
   bot_uuid: string | null;
   bot_id?: string | null;
   owner_user_id?: string | null;
+  owner_deleted_at?: Date | null;
   buy_quote_qty: number | null;
   runtime_state: RuntimeState;
   last_bar_time: Date | null;
@@ -51,6 +52,7 @@ function toRow(r: DbDeployment): VersionedDeployment {
     botUuid: decryptSecret(r.bot_uuid),
     botId: r.bot_id ?? null,
     ownerUserId: r.owner_user_id ?? null,
+    ownerDeletedAt: r.owner_deleted_at ? r.owner_deleted_at.toISOString() : null,
     buyQuoteQty: r.buy_quote_qty,
     runtimeState: { ...initialRuntimeState(), ...(r.runtime_state ?? {}) },
     lastBarTime: r.last_bar_time ? r.last_bar_time.toISOString() : null,
@@ -96,7 +98,9 @@ export async function createDeployment(input: {
  * never re-assigned here. True when this call set the owner.
  */
 export async function claimDeployment(id: string, userId: string, client?: PoolClient): Promise<boolean> {
-  const sql = "UPDATE deployments SET owner_user_id = $2, updated_at = now() WHERE id = $1 AND owner_user_id IS NULL";
+  // OWNER17:ACCT-E: never an automation whose account was deleted (migration 086).
+  const sql = "UPDATE deployments SET owner_user_id = $2, updated_at = now() "
+    + "WHERE id = $1 AND owner_user_id IS NULL AND owner_deleted_at IS NULL";
   const { rowCount } = client ? await client.query(sql, [id, userId]) : await query(sql, [id, userId]);
   return (rowCount ?? 0) > 0;
 }
@@ -285,6 +289,9 @@ export async function encryptLegacySecrets(): Promise<number> {
  * installation owner, `users.isInstallationOwner`, computed once per request).
  * Another account's deployment is answered as missing.
  */
-export function deploymentVisibleTo(dep: { ownerUserId?: string | null }, userId: string, ownsLegacy: boolean): boolean {
+export function deploymentVisibleTo(dep: { ownerUserId?: string | null; ownerDeletedAt?: string | null },
+  userId: string, ownsLegacy: boolean): boolean {
+  // OWNER17:ACCT-E: a deleted account's automation is nobody's — not even the legacy owner's.
+  if (dep.ownerDeletedAt) return false;
   return dep.ownerUserId ? dep.ownerUserId === userId : ownsLegacy;
 }

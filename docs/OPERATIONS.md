@@ -95,6 +95,33 @@ other. `/bot` and the Bot panel on this page show both, each with what it blocks
 - **The owner's options** (one switch for both, or a Bot halt that keeps TP/SL
   running) are an owner decision and are not implemented.
 
+### Personal halt, personal limits and what each switch stops (OWNER17:ACCT-E, 2026-12-18)
+
+Every account has its own halt, entries pause and risk limits on its own
+Operations page (and `/bot`). The installation's switches above stay the
+operator's and apply to every account.
+
+| Switch | Stops | Does NOT stop |
+|---|---|---|
+| **Personal halt** (`/api/bot/account/halt`) | At the Bot, for this account's bots and trades only: its bots' webhook/Platform signals (BUY and SELL), its manual BUYs, and its TP/SL pollers (exactly the Bot halt, for one account) | Its own manual SELL / *Close* / *Partial*; any other account; **3Commas deliveries and custom deliveries to any webhook other than the Bot** (they never reach the Bot) |
+| **Personal entries pause** | This account's BUYs at the Bot | Exits, TP/SL, other accounts, 3Commas / other-webhook deliveries |
+| **Personal risk limits** (`PATCH /api/bot/account/risk-limits`, fresh code) | This account's new BUYs at the Bot when ITS OWN open exposure, open trades or rolling realised loss reach ITS limits. Reaching its daily-loss limit switches on its **personal** halt (`haltedBy: daily_loss`); resuming it is refused (409 `still_breached`) while the loss is still at the limit | Exits; other accounts; the global halt; 3Commas / other-webhook deliveries |
+| **Bot global halt / limits** (operator) | Every account at the Bot. The installation limits are the **emergency** limits: they count every account's trades together, and their daily-loss breach latches the global Bot halt for everyone | 3Commas / other-webhook deliveries |
+| **Platform halt** (this page, operator) | Every automation's emission on this Platform, entries and exits — **3Commas and custom-webhook deliveries included** — and manual BUYs from the Trade panel. The Platform's own emitter limits are likewise installation-wide | Anything already at the Bot (TP/SL keeps running) |
+
+- **Defaults.** An account that never set a limit uses the installation's value
+  (empty = "installation value" in the card), so it starts exactly as strict as
+  the installation was. A personal value may not be looser than an installation
+  limit that is set (400 `limit_above_installation`). The window is the
+  installation's.
+- **Isolation in practice.** With the defaults, one account's loss that reaches
+  the installation's daily-loss limit also latches the global halt (it is the
+  same number). For one account to latch only itself, the operator sets the
+  installation's emergency limit above the personal ones.
+- **3Commas.** Only the Platform halt (and the Platform's entries pause, for
+  BUYs) stops a 3Commas delivery. A personal halt or latch does not; the card
+  and the Bot's account status say so.
+
 ### Pause new entries (added 2026-11-09, OD-3)
 
 A third, narrower switch: no NEW position is opened, and everything else keeps

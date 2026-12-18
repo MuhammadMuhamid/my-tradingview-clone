@@ -14,7 +14,10 @@ import { closeBrowser, render, resetBrowser, server, settle } from "./harness/en
 import { AppRoute } from "./harness/routing";
 import OperationsPage from "@/app/operations/page";
 import { resetSessionForTests } from "@/lib/session";
-import { GLOBAL_HALT_NOTE, PERSONAL_HALT_POLICY } from "@/components/bot/PersonalControlsCard";
+import {
+  GLOBAL_HALT_NOTE, INSTALLATION_LIMITS_NOTE, PERSONAL_HALT_DELIVERIES, PERSONAL_HALT_POLICY, PERSONAL_LIMITS_NOTE,
+  personalLimitsPatch,
+} from "@/components/bot/PersonalControlsCard";
 import { ACCOUNT_STATUS, account } from "./botFixtures";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
@@ -67,4 +70,51 @@ test("ACCT-C: halting one's own trading goes to the account route with a reason,
   assert.equal(payload.halted, true);
   assert.equal(payload.reason, "taking a break");
   assert.equal(server.callsTo("/api/bot/control/halt").length, 0);
+});
+
+test("ACCT-E: an account sees and sets its OWN risk limits, with what each switch stops; never the installation's", async () => {
+  account("user");
+  server.routes.set("GET /api/bot/account/status", () => ({ ...ACCOUNT_STATUS, risk: {
+    limits: { own: { maxTotalExposureQuote: null, maxConcurrentTrades: null, maxDailyLossQuote: 20 },
+      effective: { maxTotalExposureQuote: null, maxConcurrentTrades: 4, maxDailyLossQuote: 20 },
+      installation: { maxTotalExposureQuote: null, maxConcurrentTrades: 4, maxDailyLossQuote: 100 },
+      dailyLossWindowHours: 24 },
+    snapshot: { openExposureQuote: 10, openTrades: 1, realisedPnlInWindow: -5 }, latched: false } }));
+  server.routes.set("PATCH /api/bot/account/risk-limits", () => ({ status: "succeeded", result: { limits: {} } }));
+  render(<AppRoute path="/operations"><OperationsPage /></AppRoute>);
+  await settle(6);
+
+  const card = document.querySelector("[data-control='personal-limits']")!;
+  assert.ok(card, "the personal limits are shown");
+  assert.ok((card.textContent ?? "").includes(PERSONAL_LIMITS_NOTE));
+  assert.ok((card.textContent ?? "").includes(INSTALLATION_LIMITS_NOTE));
+  assert.ok(body().includes(PERSONAL_HALT_DELIVERIES), "3Commas deliveries are said to continue under a personal halt");
+  assert.match(card.textContent ?? "", /5 of 20 USDT · yours/);
+  assert.match(card.textContent ?? "", /1 of 4 · installation value/);
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit my limits…" }));
+  await settle(2);
+  const dialog = screen.getByRole("dialog");
+  const inputs = [...dialog.querySelectorAll("input[type='number']")] as HTMLInputElement[];
+  assert.equal(inputs.length, 3);
+  fireEvent.change(inputs[2]!, { target: { value: "15" } });
+  const code = [...dialog.querySelectorAll("input")].find((i) => !inputs.includes(i)) as HTMLInputElement | undefined;
+  if (code) fireEvent.change(code, { target: { value: "123456" } });
+  await settle(2);
+  const confirm = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Save my limits");
+  if (confirm && !(confirm as HTMLButtonElement).disabled) fireEvent.click(confirm);
+  await settle(6);
+  const sent = server.calls.filter((c) => c.method !== "GET");
+  assert.ok(sent.length >= 1, "nothing was sent");
+  assert.ok(sent.every((c) => c.path === "/api/bot/account/risk-limits"), JSON.stringify(sent.map((c) => c.path)));
+  assert.equal((sent[0]!.body as { maxDailyLossQuote?: number }).maxDailyLossQuote, 15);
+  assert.equal(server.callsTo("/api/bot/control/risk-limits").length, 0, "the installation limits were not touched");
+});
+
+test("ACCT-E: personal limit validation", () => {
+  const own = { maxTotalExposureQuote: null, maxConcurrentTrades: 2, maxDailyLossQuote: null };
+  assert.deepEqual(personalLimitsPatch(own, { maxTotalExposureQuote: "", maxConcurrentTrades: "", maxDailyLossQuote: "30" }),
+    { patch: { maxConcurrentTrades: null, maxDailyLossQuote: 30 } });
+  assert.ok("error" in personalLimitsPatch(own, { maxTotalExposureQuote: "0", maxConcurrentTrades: "2", maxDailyLossQuote: "" }));
+  assert.ok("error" in personalLimitsPatch(own, { maxTotalExposureQuote: "", maxConcurrentTrades: "1.5", maxDailyLossQuote: "" }));
 });

@@ -75,15 +75,25 @@ import * as pushRepo from "../../repositories/pushSubscriptions";
 import * as watchlists from "../../repositories/watchlists";
 import { cleanSymbols } from "./watchlists";
 import {
-  Refusal, clearStepUpCookie, hasPassword, resolveStepUp, revokeAllGrants, revokeThisGrant,
+  Refusal, actorStepUpMethod, clearStepUpCookie, hasPassword, resolveStepUp, revokeAllGrants, revokeThisGrant,
 } from "../../security/stepUp";
-import { deleteAccount, deletionBlocked } from "../../repositories/accountDeletion";
+import { deleteAccount, deletionBlocked, tradingBlockers } from "../../repositories/accountDeletion";
+import type { TradingBlocker } from "../../repositories/accountRetirement";
 
 const MEMBERSHIP_ACTIVE = {
   code: "membership_active",
   error: "This account still has a seat in a package cohort that hasn't finished, or money there that hasn't "
     + "been settled. Withdraw or wait for the cohort to settle, then delete the account.",
 } as const;
+
+/** OWNER17:ACCT-E: deletion waits for the account's own trading to be resolved; never done for it. */
+const tradingOpen = (blockers: TradingBlocker[]) => ({
+  code: "trading_open",
+  error: blockers.length
+    ? `This account can't be deleted yet: ${blockers.map((b) => b.message).join(" ")}`
+    : "Something in this account's trading changed while it was being deleted, so nothing was deleted. Try again.",
+  blockers,
+});
 
 // Bound expensive checks across all client IPs without queueing passwords.
 let activePasswordChecks = 0;
@@ -468,7 +478,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    *
    * Refused 409 `membership_active` while the account has a seat in a package
    * cohort that hasn't finished or money not yet settled (checked before the
-   * credential, so a code is not spent, and again under lock). See
+   * credential, so a code is not spent, and again under lock). Refused 409
+   * `trading_open` (OWNER17:ACCT-E) the same way while the account has an open
+   * position, a working order or another unresolved trading obligation here or
+   * on the Execution Bot, with each reason in `blockers`. See
    * `repositories/accountDeletion.ts` for what is deleted and what is kept.
    */
   app.delete("/api/auth/account", async (req, reply) => {
@@ -486,9 +499,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ code: "admin_account", error: "The administrator account cannot be deleted." });
     }
     if (await deletionBlocked(id)) return reply.code(409).send(MEMBERSHIP_ACTIVE);
+    // OWNER17:ACCT-E: open positions, working orders and other trading obligations, before the credential.
+    const blockers = await tradingBlockers(id);
+    if (blockers.length) return reply.code(409).send(tradingOpen(blockers));
+    let confirmedBy: { method: "totp" | "password" | "session"; at: string } =
+      { method: "session", at: new Date().toISOString() };
     try {
       if (account.twoFactorEnabled || await hasPassword(account)) {
-        await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
+        const proof = await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
+        confirmedBy = { method: actorStepUpMethod(proof), at: proof.at };
       }
     } catch (error) {
       if (error instanceof Refusal) {
@@ -496,9 +515,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
       throw error;
     }
-    const outcome = await deleteAccount(id);
+    const outcome = await deleteAccount(id, confirmedBy);
     forgetUser(id);
     if (outcome === "membership_active") return reply.code(409).send(MEMBERSHIP_ACTIVE);
+    if (outcome === "trading_open") return reply.code(409).send(tradingOpen(await tradingBlockers(id)));
     if (outcome === "admin") return reply.code(403).send({ code: "admin_account", error: "The administrator account cannot be deleted." });
     if (outcome === "not_found") return reply.code(404).send({ code: "not_found", error: "account not found" });
     twoFactorLimiter.reset(id);

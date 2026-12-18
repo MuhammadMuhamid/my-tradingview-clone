@@ -380,6 +380,28 @@ function accountEntriesSpec(body: Record<string, unknown>): CommandSpec {
     tier: "grant" };
 }
 
+/**
+ * OWNER17 ACCT-E: the signed-in account's PERSONAL risk limits (empty / null =
+ * the installation's value). They gate only its own new entries against its
+ * own trades; a personal daily-loss breach latches only its own halt. The
+ * installation's emergency limits (C4, operator) still count every account.
+ * A fresh credential, like the installation limits: raising a limit adds risk.
+ */
+function accountRiskLimitsSpec(body: Record<string, unknown>): CommandSpec {
+  const params: Record<string, unknown> = {};
+  for (const [key, integer] of [["maxTotalExposureQuote", false], ["maxConcurrentTrades", true],
+    ["maxDailyLossQuote", false]] as const) {
+    if (body[key] === undefined) continue;
+    const value = limitValue(body[key], key, integer);
+    if (value === 0) throw invalid(`${key} must be more than 0, or empty to use the installation's value.`);
+    params[key] = value;
+  }
+  if (Object.keys(params).length === 0) throw invalid("Change at least one limit.");
+  return { kind: "account_risk_limits", method: "PATCH", botPath: `${BOT_BASE}/account/risk-limits`,
+    target: "account", params, accept: botControlReplies.accountRiskLimits, long: false, allowsPassword: false,
+    tier: "fresh" };
+}
+
 function commandAnswer(outcome: BotControlOutcome, requestId: string): Answer {
   if (outcome.outcome === "ok") {
     const pending = outcome.status === 202 || outcome.body.status === "pending";
@@ -711,4 +733,5 @@ export async function botControlRoutes(app: FastifyInstance): Promise<void> {
   });
   app.post("/api/bot/account/halt", async (req, reply) => runCommand(req, reply, accountHaltSpec));
   app.post("/api/bot/account/entries", async (req, reply) => runCommand(req, reply, accountEntriesSpec));
+  app.patch("/api/bot/account/risk-limits", async (req, reply) => runCommand(req, reply, accountRiskLimitsSpec));
 }

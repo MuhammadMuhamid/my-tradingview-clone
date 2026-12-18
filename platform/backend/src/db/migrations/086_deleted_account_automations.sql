@@ -1,0 +1,14 @@
+-- 086: OWNER17:ACCT-E — an automation whose account was deleted.
+--
+-- Deleting an account keeps its automations' history (deployments.owner_user_id
+-- is ON DELETE SET NULL, so their fired signals and intents stay as
+-- bookkeeping). Without a mark, such a row looks exactly like a pre-074
+-- ownerless deployment, which the installation owner may claim and run again.
+-- `owner_deleted_at` says the owner was deleted: account deletion stops the
+-- automation, removes its webhook credentials and sets this in the same
+-- transaction; a marked row is never visible to, claimable by or startable
+-- from any account (repositories/deployments.ts).
+--
+-- Additive and idempotent: one nullable column; no existing row changes.
+-- Down: ALTER TABLE deployments DROP COLUMN owner_deleted_at;
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS owner_deleted_at timestamptz;

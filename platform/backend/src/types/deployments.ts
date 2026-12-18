@@ -95,6 +95,8 @@ export interface DeploymentRow {
    * administrator claims it.
    */
   ownerUserId?: string | null;
+  /** OWNER17:ACCT-E (migration 086): set when the owning account was deleted; the row is then nobody's. */
+  ownerDeletedAt?: string | null;
   buyQuoteQty: number | null;
   runtimeState: RuntimeState;
   lastBarTime: string | null;

@@ -55,7 +55,7 @@ const isLegacyOwner = (userId: string): Promise<boolean> => users.isInstallation
  * (an ownerless one: only the legacy owner). Another administrator would
  * otherwise trade under that owner's Shariah decisions.
  */
-async function mayActFor(req: FastifyRequest, dep: Pick<DeploymentRow, "ownerUserId">): Promise<boolean> {
+async function mayActFor(req: FastifyRequest, dep: Pick<DeploymentRow, "ownerUserId" | "ownerDeletedAt">): Promise<boolean> {
   const me = userIdOf(req);
   return deploymentRepo.deploymentVisibleTo(dep, me, !dep.ownerUserId && await isLegacyOwner(me));
 }

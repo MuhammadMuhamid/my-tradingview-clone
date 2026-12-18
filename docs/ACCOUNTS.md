@@ -61,6 +61,34 @@ Google or GitHub account creates a new, empty account. The browser forgets the
 account's cached chart state (theme kept). There is no route for an administrator to
 delete another account.
 
+**Trading (OWNER17:ACCT-E, 2026-12-18, migration `086_deleted_account_automations.sql`).**
+Deletion is refused (409 `trading_open`, with each reason in `blockers`, before any
+credential is asked, and again under lock) while the account has: an automation still
+linked to a package; a 3Commas or custom-webhook automation tracking an open position;
+an automation signal whose delivery is unresolved; or, on the Execution Bot (signed
+`GET /control/account/deletion-check`), an open position, a working manual order, a
+strategy order still being reconciled, an unfinished Spot/derivatives order or a result
+not yet delivered here. A Bot that gives no definite answer also refuses it
+(`bot_unconfirmed`). Nothing is ever closed, cancelled or liquidated for the user.
+
+When clear, in the deleting transaction: the Bot retires the account (signed
+`POST /control/account/retire`, with the user's own step-up method, or `session` for an
+account with no credential) — its bots are paused, their webhook secrets replaced by a
+random value nobody holds, its exchange accounts' encrypted API key and secret
+overwritten with `erased:account-deleted` (rows and key hint kept, because trade
+history refers to them), its unfinished enrollment links failed, and the account
+tombstoned so every later signed request for it is refused (410 `account_deleted`) and
+every automated path treats it as halted. Here, every automation of the account is
+stopped, its webhook secret and 3Commas bot id removed, and marked `owner_deleted_at`:
+such a row is never listed, claimed (one by one or in bulk), started or shown in any
+Journal, the installation owner's included. Its fired signals stay as bookkeeping. The
+Platform's stored copies of the account's Bot webhook secrets are deleted. Sessions,
+step-up grants, AI/MCP and compute-device tokens go with the users row. The user should
+also revoke the API key at the exchange; Trading Scene cannot. Without a configured Bot
+control channel there is nothing of the account on a Bot to retire.
+`tests/accountDeletionTradingDb.test.ts` (Platform) and `tests/accountLifecycle.test.ts`
+(Bot) cover it.
+
 ## 2. What an ordinary account may reach
 
 Default-deny. `userMayReach` in `platform/backend/src/security/requestUser.ts`

@@ -24,6 +24,12 @@
  * that account's rows, only while the account no longer exists. Shared legacy
  * records (no owner) and every other account's history are never touched.
  *
+ * OWNER17:ACCT-E: refused (`trading_open`) while the account has an open
+ * position, a working order or another unresolved trading obligation, here or
+ * on the Execution Bot; when clear, the Bot retires the account and its
+ * automations are stopped and disarmed for good, in this transaction
+ * (`accountRetirement.ts`). Nothing is closed or cancelled to allow it.
+ *
  * Kept afterwards: audit rows naming the account only by its uuid in `target`
  * (no email or name is stored there), and the anonymous membership and ledger
  * rows for settled money.
@@ -32,8 +38,21 @@ import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "../db/pool";
 import { membershipBlocksDeletion } from "./packages";
+import {
+  botTradingBlockers, platformTradingBlockers, retireOnBot, retirePlatformTrading, type TradingBlocker,
+} from "./accountRetirement";
 
-export type DeletionOutcome = "deleted" | "not_found" | "admin" | "membership_active";
+export type DeletionOutcome = "deleted" | "not_found" | "admin" | "membership_active" | "trading_open";
+
+/** OWNER17:ACCT-E: what still stops deletion, here and on the Execution Bot (empty = nothing). */
+export async function tradingBlockers(userId: string): Promise<TradingBlocker[]> {
+  const client = await pool.connect();
+  try {
+    return [...await platformTradingBlockers(client, userId), ...await botTradingBlockers(userId)];
+  } finally {
+    client.release();
+  }
+}
 
 /** A read-only look before asking for a credential, so a code is not spent on a refusal. */
 export async function deletionBlocked(userId: string): Promise<boolean> {
@@ -70,7 +89,10 @@ async function eraseShariahWork(client: PoolClient, userId: string): Promise<voi
   await client.query("SELECT set_config('shariah.erasing_account', '', true)");
 }
 
-export async function deleteAccount(userId: string): Promise<DeletionOutcome> {
+export async function deleteAccount(userId: string,
+  /** How the user confirmed, for the Bot's actor claim; `session` when the account has no credential. */
+  confirmedBy: { method: "totp" | "password" | "session"; at: string } = { method: "session", at: new Date().toISOString() },
+): Promise<DeletionOutcome> {
   const client = await pool.connect();
   let broken: Error | undefined;
   try {
@@ -80,6 +102,12 @@ export async function deleteAccount(userId: string): Promise<DeletionOutcome> {
     if (rows[0].role === "admin") { await client.query("ROLLBACK"); return "admin"; }
     await client.query("SELECT id FROM memberships WHERE user_id = $1 FOR UPDATE", [userId]);
     if (await membershipBlocksDeletion(client, userId)) { await client.query("ROLLBACK"); return "membership_active"; }
+    // OWNER17:ACCT-E: re-checked under lock (its automations too), then the Bot retires the account.
+    await client.query("SELECT id FROM deployments WHERE owner_user_id = $1 FOR UPDATE", [userId]);
+    if ((await platformTradingBlockers(client, userId)).length) { await client.query("ROLLBACK"); return "trading_open"; }
+    const bot = await retireOnBot(userId, confirmedBy);
+    if (!bot.ok) { await client.query("ROLLBACK"); return "trading_open"; }
+    await retirePlatformTrading(client, userId, bot.botIds);
     await client.query(
       `DELETE FROM memberships m WHERE m.user_id = $1
           AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.membership_id = m.id)`, [userId]);

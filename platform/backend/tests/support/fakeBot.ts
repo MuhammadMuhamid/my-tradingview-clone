@@ -128,6 +128,12 @@ export class FakeBot {
   limits = { maxTotalExposureQuote: 1000 as number | null, maxConcurrentTrades: 3 as number | null,
     maxDailyLossQuote: 50 as number | null, dailyLossWindowHours: 24 };
   readonly bots = new Map<string, { id: string; name: string; status: "active" | "paused" }>();
+  /** OWNER17 ACCT-E: per account, what still stops deletion; the bots it owns; whether it was retired. */
+  readonly deletionBlockers = new Map<string, { code: string; count: number; message: string }[]>();
+  readonly accountBotIds = new Map<string, string[]>();
+  readonly retiredAccounts = new Set<string>();
+  /** OWNER17 ACCT-E: personal limits per account (null = the installation's value). */
+  readonly accountLimits = new Map<string, Record<string, number | null>>();
   /** C9 state. `legacyStatus` makes C0 omit `entries` and `capabilities`, as a Bot before OD-3 does. */
   entries: FakeEntries = { paused: false, pausedAt: null, pausedBy: null, reason: null,
     workingEntryLimits: 0, unresolvedBuyIntents: 0 };
@@ -177,6 +183,10 @@ export class FakeBot {
     this.manualOrders.length = 0;
     this.archivedTrades.clear();
     this.archiveRefusals.clear();
+    this.deletionBlockers.clear();
+    this.accountBotIds.clear();
+    this.retiredAccounts.clear();
+    this.accountLimits.clear();
   }
 
   /** Requests that reached a command route (not C0/C3/C8 reads). */
@@ -393,6 +403,45 @@ export class FakeBot {
         const now = this.archivedTrades.get(id) ?? null;
         return { status: 200, body: { id, archived: now !== null, archivedAt: now,
           archivedBy: now ? "platform:actor" : null, changed: (was !== null) !== (now !== null) } };
+      });
+    }
+    // OWNER17 ACCT-E: the deletion check, the retirement and the personal limits, like the real Bot.
+    const signedAccount = this.requests.at(-1)?.account
+      ?? (actor as { platformUserId?: string } | undefined)?.platformUserId;
+    if (signedAccount && this.retiredAccounts.has(signedAccount)
+      && path !== `${base}/account/deletion-check` && path !== `${base}/account/retire`) {
+      return { status: 410, body: { error: "deleted", code: "account_deleted" } };
+    }
+    if (method === "GET" && path === `${base}/account/deletion-check` && signedAccount) {
+      const blockers = this.deletionBlockers.get(signedAccount) ?? [];
+      return { status: 200, body: { platformUserId: signedAccount, retired: this.retiredAccounts.has(signedAccount),
+        ready: blockers.length === 0, blockers } };
+    }
+    if (method === "POST" && path === `${base}/account/retire` && signedAccount) {
+      return this.command(requestId, "account_retire", `account:${signedAccount}`, params, actor, () => {
+        const blockers = this.deletionBlockers.get(signedAccount) ?? [];
+        if (blockers.length && !this.retiredAccounts.has(signedAccount)) {
+          return { status: 409, body: { code: "account_not_clear",
+            error: `This account can't be deleted yet: ${blockers.map((b) => b.message).join(" ")}` } };
+        }
+        const already = this.retiredAccounts.has(signedAccount);
+        this.retiredAccounts.add(signedAccount);
+        const botIds = this.accountBotIds.get(signedAccount) ?? [];
+        return { status: 200, body: { retired: true, alreadyRetired: already, botIds,
+          botsPaused: already ? 0 : botIds.length, exchangeAccountsErased: 0, enrollmentsRevoked: 0 } };
+      });
+    }
+    if (method === "PATCH" && path === `${base}/account/risk-limits` && signedAccount) {
+      return this.command(requestId, "account_risk_limits", `account:${signedAccount}`, params, actor, () => {
+        const own = { maxTotalExposureQuote: null, maxConcurrentTrades: null, maxDailyLossQuote: null,
+          ...this.accountLimits.get(signedAccount), ...params } as Record<string, number | null>;
+        this.accountLimits.set(signedAccount, own);
+        const installation = { maxTotalExposureQuote: this.limits.maxTotalExposureQuote,
+          maxConcurrentTrades: this.limits.maxConcurrentTrades, maxDailyLossQuote: this.limits.maxDailyLossQuote };
+        const effective = Object.fromEntries(Object.entries(installation)
+          .map(([k, v]) => [k, own[k] ?? v]));
+        return { status: 200, body: { limits: { own, effective, installation,
+          dailyLossWindowHours: this.limits.dailyLossWindowHours } } };
       });
     }
     const managed = this.manage.route(method, path, params, actor, requestId,

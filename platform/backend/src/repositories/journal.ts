@@ -43,8 +43,12 @@ const params = (filter: JournalReadFilter): unknown[] => [
   filter.from, filter.toExclusive, filter.symbol, filter.deploymentId,
   filter.strategyId, filter.limit, filter.ownerUserId, filter.ownsLegacy,
 ];
-/** OWNER17 ACCT-C: `$7` owner, `$8` whether ownerless legacy rows are the owner account's. */
-const OWNED = (d: string) => `(${d}.owner_user_id = $7::uuid OR (${d}.owner_user_id IS NULL AND $8::boolean))`;
+/**
+ * OWNER17 ACCT-C: `$7` owner, `$8` whether ownerless legacy rows are the owner account's.
+ * ACCT-E: a deleted account's automations (migration 086) are nobody's legacy rows.
+ */
+const OWNED = (d: string) => `(${d}.owner_user_id = $7::uuid OR (${d}.owner_user_id IS NULL `
+  + `AND ${d}.owner_deleted_at IS NULL AND $8::boolean))`;
 
 /** Platform-owned signed realization records. No Bot lookup is performed. */
 export async function listAutomatedRealizations(

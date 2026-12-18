@@ -315,6 +315,13 @@ export default function ProfilePage() {
                     anonymous reference, never your name or email. While a cohort is still running or owes you money,
                     the account can&apos;t be deleted yet.
                   </p>
+                  <p className="mt-2 text-[12px] text-ink-faint">
+                    Trading first: while you have an open position, a working order or a signal still being delivered,
+                    the account can&apos;t be deleted, and nothing is closed or cancelled for you. When it is deleted, your
+                    automations and Execution Bot bots are stopped for good, their webhook secrets stop working, your
+                    stored exchange API keys are erased, and your trade history stays as a record. Revoke the API key
+                    at your exchange too.
+                  </p>
                   <label className="mt-4 block text-[13px] text-ink-muted" htmlFor="confirm">Type DELETE to confirm</label>
                   <TextInput id="confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)}
                     autoComplete="off" className="mt-1.5 block w-full max-w-xs" />

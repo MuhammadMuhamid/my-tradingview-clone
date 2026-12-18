@@ -8,10 +8,15 @@
  * halt and pause are installation-wide, set by the operator, apply to every
  * account and override these; they are shown here read-only so the two are
  * never confused.
+ *
+ * OWNER17 ACCT-E: the account's personal risk limits sit here too. They gate
+ * only its own new entries against its own trades; reaching its daily-loss
+ * limit switches on its own halt (never the global one). The installation's
+ * emergency limits, set by the operator, still count every account together.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, CardHeader, Field, Loading, Notice, TextInput } from "@/components/ui";
-import { botControlApi, type BotAccountStatus } from "@/lib/api";
+import { botControlApi, type BotAccountLimits, type BotAccountStatus } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { StepUpDialog } from "./StepUpDialog";
 import { useBotCommands } from "./commandRunner";
@@ -26,8 +31,40 @@ export const PERSONAL_HALT_DELIVERIES =
 export const GLOBAL_HALT_NOTE =
   "The global halt and pause are set by the operator for the whole installation and apply to every account, "
   + "including yours, whatever your own switches say.";
+/** OWNER17 ACCT-E: exactly what each switch stops, so none is read as more than it enforces. */
+export const PERSONAL_LIMITS_NOTE =
+  "Your limits count only your own trades and gate only your own new BUYs; exits are never capped. When your "
+  + "daily loss reaches your limit, your own halt switches on (as above) and stays on until you resume it, which "
+  + "is refused while the loss is still at your limit. Like your halt, it does not stop 3Commas or other-webhook "
+  + "deliveries. Empty means the installation's value.";
+export const INSTALLATION_LIMITS_NOTE =
+  "The operator's emergency limits count every account's trades together; reaching the installation's daily-loss "
+  + "limit halts the Bot for everyone. The Bot's global halt does not stop 3Commas deliveries either; only the "
+  + "Platform halt on Operations (operator) stops every automation's signals, 3Commas included.";
 
-type Dialog = { kind: "halt" | "entries"; on: boolean } | null;
+type Dialog = { kind: "halt" | "entries"; on: boolean } | { kind: "limits"; on: true } | null;
+type LimitKey = keyof BotAccountLimits;
+const LIMIT_FIELDS: [LimitKey, string, string, boolean][] = [
+  ["maxTotalExposureQuote", "Max total exposure", "USDT", false],
+  ["maxConcurrentTrades", "Max open trades", "count", true],
+  ["maxDailyLossQuote", "Daily-loss limit", "USDT", false],
+];
+const usd = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+
+/** The changed personal limits, or the first problem. Empty = the installation's value (null). */
+export function personalLimitsPatch(own: BotAccountLimits, draft: Record<LimitKey, string>):
+  { patch: Partial<BotAccountLimits> } | { error: string } {
+  const patch: Partial<BotAccountLimits> = {};
+  for (const [key, label, , integer] of LIMIT_FIELDS) {
+    const raw = draft[key].trim();
+    const value = raw === "" ? null : Number(raw);
+    if (value !== null && (!Number.isFinite(value) || value <= 0 || (integer && !Number.isInteger(value)))) {
+      return { error: `${label} must be ${integer ? "a whole number" : "a number"} above 0, or empty for the installation's value.` };
+    }
+    if (value !== own[key]) patch[key] = value;
+  }
+  return { patch };
+}
 
 export function PersonalControlsCard({ disabledReason }: { disabledReason?: string | null }) {
   const [status, setStatus] = useState<BotAccountStatus | null>(null);
@@ -47,6 +84,15 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
   const off = disabledReason ?? null;
   const reasonOk = reason.trim().length >= 3 && reason.trim().length <= 200;
   const open = (kind: "halt" | "entries", on: boolean) => { setReason(""); setDialog({ kind, on }); };
+  const [draft, setDraft] = useState<Record<LimitKey, string> | null>(null);
+  const risk = status?.risk;
+  const checked = risk && draft ? personalLimitsPatch(risk.limits.own, draft) : null;
+  const limitsPatch = checked && "patch" in checked ? checked.patch : null;
+  const openLimits = () => {
+    if (!risk) return;
+    setDraft(Object.fromEntries(LIMIT_FIELDS.map(([k]) => [k, risk.limits.own[k] === null ? "" : String(risk.limits.own[k])])) as Record<LimitKey, string>);
+    setDialog({ kind: "limits", on: true });
+  };
 
   return (
     <Card>
@@ -80,6 +126,24 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
               <p className="mt-1 text-xs text-ink-muted">{GLOBAL_HALT_NOTE}</p>
             </div>
           </div>
+          {risk && <div className="rounded-md border border-border p-3" data-control="personal-limits">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-ink">Your risk limits{risk.latched ? <span className="font-normal text-down"> · daily-loss limit reached: your halt is on</span> : null}</h3>
+              <Button disabled={!!off} title={off ?? undefined} onClick={openLimits}>Edit my limits…</Button>
+            </div>
+            <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
+              {LIMIT_FIELDS.map(([key, label, unit]) => {
+                const value = risk.limits.effective[key];
+                const used = key === "maxTotalExposureQuote" ? risk.snapshot.openExposureQuote
+                  : key === "maxConcurrentTrades" ? risk.snapshot.openTrades : Math.max(0, -risk.snapshot.realisedPnlInWindow);
+                return <div key={key}><dt className="text-ink-muted">{label}{key === "maxDailyLossQuote" ? ` (rolling ${risk.limits.dailyLossWindowHours} h)` : ""}</dt>
+                  <dd className="tabular text-ink">{usd(used)} of {value === null ? "no limit" : `${usd(value)}${unit === "USDT" ? " USDT" : ""}`}
+                    <span className="text-ink-faint">{risk.limits.own[key] === null ? " · installation value" : " · yours"}</span></dd></div>;
+              })}
+            </dl>
+            <p className="mt-2 text-xs text-ink-muted">{PERSONAL_LIMITS_NOTE}</p>
+            <p className="mt-1 text-xs text-ink-faint">{INSTALLATION_LIMITS_NOTE}</p>
+          </div>}
           {(global?.halted || global?.entriesPaused) && <Notice tone="warn" role="status">
             The operator has {global.halted ? "halted the whole installation" : "paused new entries for the whole installation"}; that applies to your account too.
           </Notice>}
@@ -87,7 +151,31 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
         </>}
       </div>
 
-      {dialog && <StepUpDialog open tier="grant" autoSubmit allowsPassword={dialog.on} danger={dialog.on}
+      {dialog?.kind === "limits" && risk && <StepUpDialog open tier="fresh" autoSubmit title="Change my risk limits"
+        confirmLabel="Save my limits" canConfirm={!!limitsPatch && Object.keys(limitsPatch).length > 0}
+        onCancel={() => { setDialog(null); setDraft(null); }}
+        intro={<p>{PERSONAL_LIMITS_NOTE}</p>}
+        onConfirm={(credential) => {
+          const patch = limitsPatch ?? {};
+          return commands.run({
+            intent: `account_risk_limits:${JSON.stringify(patch)}`, label: "My risk limits",
+            send: (requestId) => botControlApi.setAccountRiskLimits(requestId, patch, credential),
+            describe: () => "Your limits are saved.",
+          });
+        }}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {LIMIT_FIELDS.map(([key, label, unit, integer]) => {
+            const cap = risk.limits.installation[key];
+            return <Field key={key} label={`${label} (${unit})`} help={cap === null ? "Empty: no limit of your own." : `Installation: ${usd(cap)}. Yours can be lower.`}>
+              <TextInput type="number" inputMode="decimal" min={0} step={integer ? 1 : "any"} className="w-40 tabular"
+                value={draft?.[key] ?? ""} onChange={(e) => setDraft((d) => d && { ...d, [key]: e.target.value })} />
+            </Field>;
+          })}
+        </div>
+        {checked && "error" in checked && <Notice tone="error">{checked.error}</Notice>}
+      </StepUpDialog>}
+
+      {dialog && dialog.kind !== "limits" && <StepUpDialog open tier="grant" autoSubmit allowsPassword={dialog.on} danger={dialog.on}
         title={dialog.kind === "halt" ? (dialog.on ? "Halt my trading" : "Resume my trading") : (dialog.on ? "Pause my new entries" : "Resume my new entries")}
         confirmLabel={dialog.on ? (dialog.kind === "halt" ? "Halt" : "Pause") : "Resume"}
         canConfirm={!dialog.on || reasonOk} onCancel={() => setDialog(null)}
