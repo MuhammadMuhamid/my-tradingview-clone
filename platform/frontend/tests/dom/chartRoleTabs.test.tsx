@@ -259,7 +259,7 @@ test("a network retry never offers admin controls before or after an ordinary ac
     await settle(6);
     // OWNER17 ACCT-C: once known, the ordinary account gets its own trading controls (never the tester).
     const strip = await openBottomPanel(chart.container);
-    assert.deepEqual(tabs(strip), ["Positions & Orders", "Pine Editor"], "after the ordinary account answered");
+    assert.deepEqual(tabs(strip), ["Positions & Orders", "Strategy Tester", "Pine Editor"], "after the ordinary account answered");
     assert.ok(tradePill(chart.container), "the account's own Trade ticket after it answered");
   } finally {
     release();

@@ -73,7 +73,8 @@ test("ACCT-A: a Standard account is offered all of Research — Optimize, Stress
   for (const href of ["/research", "/stress", "/optimizers", "/research?tab=optimize", "/research?tab=results"]) {
     assert.equal(ADMIN_ONLY_HREFS.has(href), false, href);
   }
-  assert.equal(row("/trading"), null, "trading stays the administrator's (account cleanup Lane C)");
+  // OWNER17:ACCT-C (account cleanup Lane C): Trading is every account's own now.
+  assert.ok(row("/trading"), "Trading is missing from a Standard account's menu");
 });
 
 test("a session that could not be read draws no admin-only tabs", async () => {
