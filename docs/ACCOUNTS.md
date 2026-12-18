@@ -5,18 +5,28 @@ had one sign-in and every row was that person's.
 
 ## 1. Who owns what
 
-- **The admin** is a fixed account (`00000000-0000-4000-8000-000000000001`).
-  It signs in with `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` from the server
-  environment, exactly as before, and owns every row that existed before 050.
-  Its password is changed in the environment, not in the app. It cannot be
-  deleted.
+- **One ordinary personal account type** (OWNER17, 2026-12-18). Every account
+  has the same pages and features, each on its own data; there are no
+  administrator or standard product tiers.
+- **The installation owner account** is the fixed built-in account
+  (`00000000-0000-4000-8000-000000000001`, `ORIGINAL_ADMIN_ID`). It signs in
+  with `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` from the server environment,
+  exactly as before, and owns every row that existed before 050. Its password is
+  changed in the environment, not in the app. It cannot be deleted. It also
+  keeps the Research repo's recipe leaderboards and best settings.
+- **The operator capability** (`role = 'admin'`) is infrastructure, not a
+  product tier: the installation-wide controls — the global Platform halt and
+  resume, the installation's emergency risk limits and runner (`/api/ops/*`,
+  `/api/bot/control/halt|resume|risk-limits`), the Screener's shared symbol list
+  and settings, and the shared Shariah list refresh.
 - **Users** sign up with email + password, or with Google. Each user's alerts,
   watchlists, chart layouts, drawings, pane studies, Pine scripts and push
   devices carry `user_id`; every repository query is scoped by it, and the
   owner always comes from the session (`userIdOf(req)` in
   `platform/backend/src/security/requestUser.ts`), never from a request body.
-- The shipped Pine **library** rows have no owner and are visible to everyone;
-  only the admin may edit them in place.
+- The shipped Pine **library** rows have no owner and are visible to everyone.
+  They are read-only built-ins for every account (OWNER17:ACCT-B); saving under
+  a library name makes the account's own copy.
 - Alert uniqueness is per user: every `ma_alerts_*` unique index and every
   `CONFLICT_TARGET` begins with `user_id`, so one user's upsert can never
   update another user's identical alert.
@@ -28,7 +38,7 @@ had one sign-in and every row was that person's.
 ### Deleting an account (updated 2026-11-09, OD-6, migration `054_account_deletion.sql`)
 
 `DELETE /api/auth/account` with `{confirm: "DELETE", credential?}` from the profile's
-Account section. Refused for the administrator and while `AUTH_ENABLED=false`. The
+Account section. Refused for the installation owner account and while `AUTH_ENABLED=false`. The
 credential is asked fresh every time: the authenticator code when two-factor is on,
 otherwise the password when the account has one. An account with neither (it only ever
 signed in through Google or GitHub) confirms by typing DELETE alone; the signed-in
@@ -112,19 +122,27 @@ Asking again finishes the deletion in either 503 case.
 `tests/accountDeletionTradingDb.test.ts` (Platform) and `tests/accountLifecycle.test.ts`
 (Bot) cover it.
 
-## 2. What an ordinary account may reach
+## 2. What every account may reach (updated 2026-12-18, OWNER17)
 
 Default-deny. `userMayReach` in `platform/backend/src/security/requestUser.ts`
-lists the user routes: the chart and its data, their own things, the
-screener (read + pattern analysis), the Shariah screen (read-only) and their own
-package statement (`/api/portfolio`; Packages are retired for now, so browsing and
-joining answer 410, [PACKAGES.md](PACKAGES.md)).
-Trading, deployments/webhooks, operations, the Bot page and its controls
-(`/api/bot/*`), research, optimizer, stress, journal, execution and scanner
-configuration are admin-only — they act on the owner's exchange account. A
-route added later is admin-only until listed. A Standard account has no
-exchange keys and cannot trade. That is an owner decision, and per-user keys or
-trading are not implemented.
+lists the routes every signed-in account reaches, each scoped to that account
+server-side: the chart and its data and its own things; the Screener (read +
+pattern analysis); Shariah research, decisions, adoption and Mode for its own
+decisions; Backtest, Optimize, Stress, research files and its own computers;
+and Trading — its **own** Execution Bot (bots, trades, exchange accounts,
+notifications), manual trading, automations, Journal and chart overlays. Every
+Bot call is signed for the session's account and the Bot answers only for that
+account's rows (another account's id is a 404, OWNER17:ACCT-C). Each account
+enrols its own exchange keys on the Bot's credential page (`/enroll`); keys
+never reach Trading Scene.
+
+On Operations every account has its **own** trading status, halt, entries
+pause and risk limits (`/api/bot/account/*`, OWNER17:ACCT-C/E); a personal halt
+does not stop 3Commas deliveries, which only the Platform halt stops. The
+installation-wide controls (§1, operator capability) stay out of this list.
+Packages and Members are retired for now: only an account's own recorded
+statement (`/api/portfolio`) is read; browsing and joining answer 410
+([PACKAGES.md](PACKAGES.md)). A route added later is unreachable until listed.
 
 **The gate checks the path the router dispatches on** (added 2026-11-09, G1).
 `canonicalRequestPath` mirrors the router:
@@ -136,8 +154,8 @@ trading are not implemented.
 The session gate, `PUBLIC_PATHS` and the sign-in rate limit all use that one
 path. An encoded slash (`%2F`), a malformed escape, or a target without a
 leading `/` is refused with 400. `userMayReachRoute` also refuses the
-admin-only exceptions by the route pattern the router actually matched. Before
-this, a Standard account reached `POST /api/layouts/sync-deployments` as
+admin-only exceptions by the route pattern the router actually matched (that
+list is empty since OWNER17:ACCT-C). Before this, an ordinary account reached `POST /api/layouts/sync-deployments` as
 `sync%2Ddeployments`, and encoded sign-in paths escaped the rate limit.
 
 **Shared on purpose, read-only:**
@@ -147,9 +165,9 @@ this, a Standard account reached `POST /api/layouts/sync-deployments` as
 - published Shariah decisions;
 - the shipped Pine library.
 
-Everything else a Standard account reaches is its own, scoped by `user_id`.
+Everything else an account reaches is its own, scoped by `user_id`.
 `platform/backend/tests/tenUserIsolationDb.test.ts` proves this against
-PostgreSQL. It signs in ten Standard accounts, the administrator, and
+PostgreSQL. It signs in ten ordinary accounts, the built-in account, and
 signed-out, stale-session and unverified sessions. It covers:
 
 - own create, read, update and delete;
@@ -157,26 +175,19 @@ signed-out, stale-session and unverified sessions. It covers:
 - creates and updates whose body names another owner;
 - paged alert events;
 - switching accounts and parallel use;
-- 28 administrator-only routes.
+- the installation-wide routes, and (since OWNER17) each account's own Bot,
+  trading, research and Shariah rows.
 
 `platform/backend/tests/sessionGatePathDb.test.ts` holds the gate to the real
 router over real HTTP.
-The frontend mirrors this (`ADMIN_ONLY_HREFS` in `platform/frontend/lib/navigation.ts`,
-and the API client refuses admin-only endpoints for a known ordinary account),
-but the backend is what enforces it. Since 2026-11-01 the chart workstation
-also hides, for a KNOWN ordinary account, the *Positions & Orders* and
-*Strategy Tester* tabs, the Trade button and the Automate / Strategy / Best
-config controls, and does not poll the manual-trading state
-(`platform/frontend/tests/dom/chartRoleTabs.test.tsx`). Typing the URL of an
-administrator page (`/trading`, `/journal`, `/bot`, `/research`, `/stress`,
-`/optimizers`, `/operations`) as a known ordinary account shows a short notice
-and a link to the chart instead of the page (`components/AdminOnlyPage.tsx`,
-`tests/dom/adminOnlyPages.test.tsx`); the Shariah screen is read-only for such
-an account, with every write control and the first-person operator copy
-removed (`tests/dom/shariahReadOnly.test.tsx`); the Profile page states what a
-Standard account provides.
+The frontend shows every account the same pages (`AccountPage`; the old
+`AdminOnlyPage` refusal and `ADMIN_ONLY_HREFS` role filter are gone): an account
+page says "Checking your account…" until the session is known, and only an
+account holding the operator capability is drawn the installation-wide
+controls (`useIsOperator`). The chart workstation's Trade, Positions & Orders,
+Strategy Tester and Automate controls are on the chart for every account.
 
-What an ordinary account may do with market history is bounded
+What any account may do with market history is bounded
 (`platform/backend/src/api/routes/data.ts`, added 2026-11-01): a backfill or
 coverage request is clamped to the newest 200,000 source bars — the same amount
 the candles read serves — and the response says so (`clamped`, `coveredFrom`,
@@ -188,9 +199,9 @@ and the browser waits its turn for up to 90 seconds before reporting it;
 requests under the threshold, such as a chart's default depth and tail repairs,
 take no slot.
 a Pine run (`POST /api/pine/run`) that would read more than 200,000 source bars
-including warm-up is refused with a sentence naming the limit. The admin is not
-bounded; an admin backfill deeper than that streams through `backfillRange` in
-bounded memory. Registering a symbol (`POST /api/symbols`,
+including warm-up is refused with a sentence naming the limit. The same bound
+applies to every account (OWNER17:ACCT-A removed the administrator's uncapped
+backfill with the account tiers). Registering a symbol (`POST /api/symbols`,
 or implicitly through a backfill) never trusts caller-supplied assets and never
 writes a pair the venue does not list (404 instead); a suffix-guessed row is
 written only when the exchange directory is unreachable and the quote asset
@@ -259,16 +270,15 @@ Added 2026-11-05 (migration `052_account_security.sql`). `/api/auth/me` reports
 `moneyFeaturesUnlocked` when an account has both a verified email and two-factor on.
 Joining a package cohort required both until Packages were retired (2026-12-18, [PACKAGES.md](PACKAGES.md));
 linking a provider from the profile requires a verified email (see below). The
-administrator counts as verified, because it has no email.
+built-in installation owner account counts as verified, because it has no email.
 
-**Bot commands need the administrator's two-factor** (added 2026-11-09). Every
+**Bot commands need your two-factor** (added 2026-11-09; every account's own since 2026-12-18). Every
 command on `/bot` that changes something asks for the authenticator code again,
 whether the session came from a password, Google or GitHub. With two-factor off,
 only Halt is accepted, with the password, so a halt is never blocked. An account
 with neither a password nor two-factor cannot confirm a Bot command
 (`platform/backend/src/api/routes/botControl.ts`; [OPERATIONS §1](OPERATIONS.md)).
-Turn two-factor on for the administrator before relying on Bot controls in
-Trading Scene. On an administrator account, starting setup, turning two-factor
+Turn two-factor on before relying on Bot controls in Trading Scene. On an administrator account, starting setup, turning two-factor
 on and turning it off each append an `admin_audit` row
 (`auth.2fa.setup_started`, `auth.2fa.enabled`, `auth.2fa.disabled`). Ordinary
 accounts are not recorded there.
@@ -345,7 +355,7 @@ must still pass its second factor.
 that started it: the callback links only for that same signed-in account at the same
 session version, so a link started before a sign-out-everywhere, a password change or
 a reclaim does nothing. Each round trip works once. Linking needs a verified email (the
-administrator counts as verified); an unverified account may link only a Google or
+built-in account counts as verified); an unverified account may link only a Google or
 GitHub account whose verified email is its own address, which then verifies it.
 Otherwise the browser returns to `/login` with a message saying so, and the profile
 says it beside the link buttons. Linking is not a sign-in: it issues no new session and
@@ -357,7 +367,7 @@ a primary, verified address, and a GitHub account without one is refused.
 **Sign-in history.** The newest 50 sign-ins per account, with method, address and browser,
 shown on the profile. Deleting an account deletes them.
 
-**Locked out of the administrator account.** Use a recovery code. If those are lost too,
+**Locked out of the built-in (installation owner) account.** Use a recovery code. If those are lost too,
 someone with access to the server runs the reset script (added 2026-11-09):
 
     cd platform/backend && npm run reset-admin-2fa -- --admin          # local
@@ -395,7 +405,7 @@ Everything stays off until these are set in `/opt/srtrend/deployment/.env`:
 
 ## When the session cannot be read
 
-A failed `/api/auth/me` read offers nothing of the administrator's, because the
-account is not known. It retries by itself (after 2, 5, 15, then every 30
+A failed `/api/auth/me` read offers no account page and no installation-wide
+control, because the account is not known. It retries by itself (after 2, 5, 15, then every 30
 seconds, and at once when the browser comes back online), and the chart says why
 its trading controls are hidden (`SessionCheckBanner`).

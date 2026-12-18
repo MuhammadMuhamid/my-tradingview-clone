@@ -802,7 +802,7 @@ export const PRIMARY_EXECUTION_VENUE = "BINANCE";
 
 const PREFERRED_QUOTES = ["USDT", "USDC", "FDUSD", "USD", "EUR", "BTC", "ETH", "BNB"];
 
-/** Lower is better. 0 exact ticker, 1 exact pair, 2 base asset, 3 ticker prefix, 4–7 the name, 8 anything else. */
+/** Lower is better. 0 exact ticker, 1 exact pair, 2 base asset, 3 ticker prefix, 4 an agreed name, 5–8 the name, 9 anything else. */
 /** Typed market names that mean a cash metal (the backend's NAME_ALIASES). */
 const METAL_NAMES: Readonly<Record<string, string>> = Object.freeze({
   GOLD: "XAU", SILVER: "XAG", PLATINUM: "XPT", PALLADIUM: "XPD",
@@ -830,7 +830,27 @@ export function nameRelevance(name: string | undefined, term: string, security =
   return words.includes(` ${q}`) ? 3 : null;
 }
 
-function textRelevance(row: SymbolSearchResult, term: string, typed: string): number {
+/**
+ * OWNER17 POLISH-01: the crypto base codes this answer itself names exactly as
+ * typed on at least two venues — the search route's `sharedCryptoNames` rule
+ * (MIN_NAMING_SOURCES), read from the rows. "Solana" is SOL on Coinbase, Gate.io
+ * and Kraken, so SOL leads HSDT ("Solana Company Class A Common Stock"); Gate.io's
+ * AAPLG, named "Apple" by one catalogue, stays level with Apple the company.
+ */
+function agreedNameCodes(rows: readonly SymbolSearchResult[], typed: string): ReadonlySet<string> {
+  const q = nameWords(typed);
+  if (q.length < 2) return new Set();
+  const venues = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const crypto = (row.instrumentType ?? "spot") === "spot" || row.instrumentType === "perpetual" || row.instrumentType === "future";
+    if (!crypto || row.underlyingReference || !row.name || nameWords(row.name) !== q) continue;
+    const code = row.baseAsset.toUpperCase();
+    venues.set(code, (venues.get(code) ?? new Set()).add((row.venueId ?? "").toUpperCase()));
+  }
+  return new Set([...venues].filter(([, seen]) => seen.size >= 2).map(([code]) => code));
+}
+
+function textRelevance(row: SymbolSearchResult, term: string, typed: string, agreed: ReadonlySet<string> = new Set()): number {
   const ticker = rowTicker(row).toUpperCase();
   const pair = `${row.baseAsset}${row.quoteAsset}`.toUpperCase();
   // DATA-06: "gold" means the gold price itself (OANDA XAU/USD), ahead of
@@ -841,9 +861,10 @@ function textRelevance(row: SymbolSearchResult, term: string, typed: string): nu
   if (pair === term && (row.instrumentType ?? "spot") === "spot") return 1;
   if (row.baseAsset.toUpperCase() === term) return 2;
   if (ticker.startsWith(term)) return 3;
+  if (agreed.has(row.baseAsset.toUpperCase())) return 4;
   // UX-01: then the instrument's name — "Apple" finds AAPL.
   const named = nameRelevance(row.name, typed, row.instrumentType === "stock" || row.instrumentType === "etf");
-  return named === null ? 8 : 4 + named;
+  return named === null ? 9 : 5 + named;
 }
 
 function venueRank(row: SymbolSearchResult): number {
@@ -881,14 +902,15 @@ export function rankSearchResults(
       .sort((a, b) => availabilityRank(a.row) - availabilityRank(b.row) || a.index - b.index)
       .map((entry) => entry.row);
   }
+  const agreed = agreedNameCodes(rows, term);
   return rows
-    .map((row, index) => ({ row, index, text: textRelevance(row, q, term) }))
+    .map((row, index) => ({ row, index, text: textRelevance(row, q, term, agreed) }))
     .sort((a, b) =>
       availabilityRank(a.row) - availabilityRank(b.row)
       || a.text - b.text
       // A name shared by several codes ("Apple": AAPL, then Gate's AAPLX)
       // reads in code order before venue or quote preferences split it.
-      || (a.text >= 4 && a.text < 8 ? a.row.baseAsset.localeCompare(b.row.baseAsset) : 0)
+      || (a.text >= 4 && a.text < 9 ? a.row.baseAsset.localeCompare(b.row.baseAsset) : 0)
       || venueRank(a.row) - venueRank(b.row)
       || productRank(a.row) - productRank(b.row)
       || quoteRank(a.row) - quoteRank(b.row)

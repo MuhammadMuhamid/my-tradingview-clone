@@ -127,20 +127,23 @@ export function needsYourConnection(p: MarketProviderHealth): boolean {
   return caps.candles?.support !== "supported" && caps.catalog?.support !== "supported";
 }
 
+/** Why a source is not answering here, in words; null when nothing is wrong with it. */
+function providerProblem(p: MarketProviderHealth): string | null {
+  const h = p.health;
+  if (h.state === "unavailable") {
+    return h.unavailable?.reason
+      ?? `no answer after ${h.consecutiveFailures} attempt${h.consecutiveFailures === 1 ? "" : "s"}`;
+  }
+  if (h.state === "rate_limited") return "rate limited for now";
+  if (h.consecutiveFailures > 0) return `${h.consecutiveFailures} failed request${h.consecutiveFailures === 1 ? "" : "s"} in a row`;
+  return null;
+}
+
 export function marketDataFromProviders(providers: readonly MarketProviderHealth[]): HealthItem {
   const source = "Market-data provider registry from /api/market/v1/providers";
   const needsConnection = providers.filter(needsYourConnection);
   const open = providers.filter((p) => !needsYourConnection(p));
-  const problem = (p: MarketProviderHealth): string | null => {
-    const h = p.health;
-    if (h.state === "unavailable") {
-      return h.unavailable?.reason
-        ?? `no answer after ${h.consecutiveFailures} attempt${h.consecutiveFailures === 1 ? "" : "s"}`;
-    }
-    if (h.state === "rate_limited") return "rate limited for now";
-    if (h.consecutiveFailures > 0) return `${h.consecutiveFailures} failed request${h.consecutiveFailures === 1 ? "" : "s"} in a row`;
-    return null;
-  };
+  const problem = providerProblem;
   const failing = open.filter((p) => problem(p) !== null);
   const answering = open.filter((p) => problem(p) === null && p.health.lastSuccessAt !== null);
   const facts: string[] = [];
@@ -623,6 +626,154 @@ function overviewFromItems(status: OpsStatus, items: HealthItem[]): OperationsOv
     };
   }
   return { status: "Healthy", tone: "positive", summary: "All configured subsystems with authoritative evidence are operational.", items };
+}
+
+/**
+ * OWNER17 NAV-02: "16 sources answering" is not "16 markets work here".
+ *
+ * A source ANSWERING is the registry's fact: it replied to a request from this
+ * server. Whether a FEATURE can use a market is each feature's own contract:
+ * the chart reads price history from any source that declares candles; the
+ * Screener scores one exchange's Spot pairs from one shared list; Alerts and
+ * Backtest/Optimize/Stress take crypto spot, U.S. stocks and ETFs, and OANDA
+ * FX and metals (backend `ALERT_MARKETS_WORDS` / `BACKTEST_MARKETS_WORDS`);
+ * Shariah researches exact spot listings on Binance (USDT pairs) and on every
+ * spot source whose catalogue is public (backend `spotResearchVenues`). Each
+ * row says what the feature supports, then which of ITS sources answer now —
+ * read from the registry and the Screener's health, no new health service.
+ */
+export interface FeatureSupportRow {
+  id: "chart-history" | "screener" | "alerts" | "shariah" | "research";
+  feature: string;
+  /** Which markets the feature can use at all: its own contract. */
+  supports: string;
+  /** What of that works from here right now. */
+  now: string;
+  tone: HealthTone;
+  status: string;
+}
+
+export const FEATURE_SUPPORT_NOTE = "A source answering means it replied to this server. It does not mean every "
+  + "feature can use it: each feature below works only on the markets it supports, and only while their source answers.";
+
+const isCryptoSpot = (p: MarketProviderHealth): boolean => /-spot$/.test(p.id);
+const isEquities = (p: MarketProviderHealth): boolean => p.id.startsWith("alpaca-");
+const isFx = (p: MarketProviderHealth): boolean => p.id.startsWith("oanda-");
+const hasHistory = (p: MarketProviderHealth): boolean => p.capabilities?.candles?.support === "supported";
+const answersNow = (p: MarketProviderHealth): boolean =>
+  !needsYourConnection(p) && providerProblem(p) === null && p.health.lastSuccessAt !== null;
+const shortName = (p: MarketProviderHealth): string => p.label.replace(/( Exchange)? Spot$/, "");
+
+/** "Answering now: …. Not answering here: Binance Spot (…)." over the sources one feature reads. */
+function sourcesNow(sources: readonly MarketProviderHealth[]): { now: string; tone: HealthTone; status: string } {
+  const ok = sources.filter(answersNow);
+  const down = sources.filter((p) => !needsYourConnection(p) && providerProblem(p) !== null);
+  const idle = sources.filter((p) => !needsYourConnection(p) && providerProblem(p) === null && p.health.lastSuccessAt === null);
+  const connect = sources.filter(needsYourConnection);
+  const parts: string[] = [];
+  if (ok.length > 0) parts.push(`Answering now: ${nameList(ok.map((p) => p.label))}.`);
+  if (down.length > 0) {
+    parts.push(`Not answering here: ${down.slice(0, 2).map((p) => `${p.label} (${providerProblem(p)!.replace(/\.$/, "")})`).join(", ")}`
+      + `${down.length > 2 ? ` and ${down.length - 2} more` : ""}.`);
+  }
+  if (idle.length > 0) parts.push(`Not asked yet: ${nameList(idle.map((p) => p.label))}.`);
+  if (connect.length > 0) parts.push(`Needs a connection first: ${nameList(connect.map((p) => p.label))}.`);
+  if (parts.length === 0) return { now: "No source for this feature is known to this server.", tone: "neutral", status: "Unknown" };
+  if (ok.length > 0 && down.length === 0) return { now: parts.join(" "), tone: "positive", status: "Works here" };
+  if (ok.length > 0) return { now: parts.join(" "), tone: "warning", status: "Partial" };
+  if (down.length > 0) return { now: parts.join(" "), tone: "critical", status: "Not here" };
+  return { now: parts.join(" "), tone: "neutral", status: "No recent evidence" };
+}
+
+/** "crypto spot (Coinbase, Kraken and 6 more), U.S. stocks and ETFs and OANDA FX and metals" */
+function kindsWords(sources: readonly MarketProviderHealth[]): string {
+  const crypto = sources.filter(isCryptoSpot);
+  const derivatives = sources.filter((p) => !isCryptoSpot(p) && !isEquities(p) && !isFx(p));
+  const parts: string[] = [];
+  if (crypto.length > 0) parts.push(`crypto spot (${nameList(crypto.map(shortName), 3)})`);
+  if (derivatives.length > 0) parts.push(`other crypto markets (${nameList(derivatives.map((p) => p.label), 2)})`);
+  if (sources.some(isEquities)) parts.push("U.S. stocks and ETFs");
+  if (sources.some(isFx)) parts.push("OANDA FX and metals");
+  if (parts.length <= 1) return parts[0] ?? "no market";
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+const SPOT_STOCKS_FX = "Crypto spot, U.S. stocks and ETFs, and OANDA FX and metals; not perpetuals, futures or indices.";
+
+function screenerSupport(evidence: ScannerEvidence): FeatureSupportRow {
+  const value = evidence.value as Partial<ScannerHealthContract> | undefined;
+  // The service's exchange id (SCREENER_EXCHANGE), in the venue's own name.
+  const names: Record<string, string> = { binance: "Binance", coinbaseexchange: "Coinbase", coinbase: "Coinbase", kraken: "Kraken" };
+  const exchange = value?.exchange
+    ? names[value.exchange.toLowerCase()] ?? `${value.exchange.charAt(0).toUpperCase()}${value.exchange.slice(1)}` : "One exchange";
+  const supports = `${exchange} Spot pairs on one shared list${value?.symbols ? ` (${value.symbols} pairs)` : ""}. `
+    + "Other sources answering here are not used by the Screener.";
+  const row = (now: string, tone: HealthTone, status: string): FeatureSupportRow =>
+    ({ id: "screener", feature: "Screener", supports, now, tone, status });
+  if (evidence.loading) return row("Reading the Screener's health…", "neutral", "Loading");
+  if (evidence.error) {
+    return evidence.error.toLowerCase().includes("not configured")
+      ? row("The Screener is not configured on this server.", "neutral", "Not configured")
+      : row(evidence.error, "critical", "Not here");
+  }
+  if (!value || value.ok !== true) return row("The Screener's health returned no recognized evidence.", "neutral", "Unknown");
+  if (value.data === "unavailable") return row(value.reason || "The Screener is running but has no market data.", "critical", "Not here");
+  const failing = scannerFailingSeriesFact(value);
+  if (value.data === "partial") {
+    return row(`${value.reason ?? "Some pairs have no data."}${failing ? ` ${failing}.` : ""}`, "warning", "Partial");
+  }
+  return row(`Scoring ${value.resolved ?? 0} pair${value.resolved === 1 ? "" : "s"}${value.unresolved ? `; ${value.unresolved} unresolved` : ""}.`,
+    value.unresolved ? "warning" : "positive", value.unresolved ? "Partial" : "Works here");
+}
+
+export function featureSupport(providers: readonly MarketProviderHealth[] | undefined,
+  scannerEvidence: ScannerEvidence): FeatureSupportRow[] {
+  const list = providers ?? [];
+  const known = providers !== undefined;
+  const pending = { now: "Reading the market-data registry…", tone: "neutral" as HealthTone, status: "Loading" };
+
+  // Chart history: every source that declares candles, plus the ones that answer without serving any.
+  const history = list.filter((p) => hasHistory(p) || needsYourConnection(p));
+  const chart = known ? sourcesNow(history) : pending;
+  const noHistory = list.filter((p) => !hasHistory(p) && !needsYourConnection(p) && answersNow(p));
+  const chartRow: FeatureSupportRow = {
+    id: "chart-history", feature: "Chart history",
+    supports: known ? `Price history from ${list.filter(hasHistory).length} source${list.filter(hasHistory).length === 1 ? "" : "s"}: `
+      + `${kindsWords(list.filter(hasHistory))}.` : "Every source that declares price history.",
+    now: noHistory.length > 0 ? `${chart.now} Answers, but serves no price history: ${nameList(noHistory.map((p) => p.label))}.` : chart.now,
+    tone: chart.tone, status: chart.status,
+  };
+
+  // Alerts and Research read the same kinds of market through the same market layer.
+  const spotStocksFx = list.filter((p) => (isCryptoSpot(p) || isEquities(p) || isFx(p)) && (hasHistory(p) || needsYourConnection(p)));
+  const markets = known ? sourcesNow(spotStocksFx) : pending;
+  const binance = list.find((p) => p.id === "binance-spot");
+  const binanceDown = binance !== undefined && providerProblem(binance) !== null;
+  const alertsRow: FeatureSupportRow = {
+    id: "alerts", feature: "Alerts",
+    supports: `${SPOT_STOCKS_FX} Binance Spot alerts are checked live; other markets when each bar closes.`,
+    now: `${markets.now}${binanceDown ? " Binance Spot alerts cannot be checked from here." : ""}`,
+    tone: markets.tone, status: markets.status,
+  };
+  const researchRow: FeatureSupportRow = {
+    id: "research", feature: "Backtest, Optimize, Stress",
+    supports: SPOT_STOCKS_FX, now: markets.now, tone: markets.tone, status: markets.status,
+  };
+
+  // Shariah: Binance Spot USDT (its own list) and every spot source with a public catalogue.
+  const shariahSources = list.filter((p) => p.id === "binance-spot"
+    || (isCryptoSpot(p) && p.access?.mode === "public"));
+  const shariah = known ? sourcesNow(shariahSources) : pending;
+  const listings = shariahSources.filter((p) => p.id !== "binance-spot").map(shortName);
+  const shariahRow: FeatureSupportRow = {
+    id: "shariah", feature: "Shariah research",
+    supports: `Exact spot listings on Binance (USDT pairs)${listings.length > 0 ? ` and on ${nameList(listings, 3)}` : ""}. `
+      + "Stocks, FX and derivatives cannot be researched yet.",
+    now: known ? `${shariah.now} Refreshing a market's list needs its source to answer; a stored list stays usable.` : shariah.now,
+    tone: shariah.tone, status: shariah.status,
+  };
+
+  return [chartRow, screenerSupport(scannerEvidence), alertsRow, shariahRow, researchRow];
 }
 
 export function formatTimestamp(value: string | number | null): string {

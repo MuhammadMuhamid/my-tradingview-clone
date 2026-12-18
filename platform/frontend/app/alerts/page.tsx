@@ -25,7 +25,8 @@ import { editsInPriceDialog, leavesFilteredView } from "@/lib/alertEditing";
 import { parseScannerAlertTarget } from "@/lib/spotScene";
 import { alertFeedBadge, alertGroupHeader, alertMarketName } from "@/lib/alerts";
 import { useResearchMarketsRead } from "@/components/research/MarketPicker";
-import { displayTicker } from "@/lib/instrument";
+import { displayTicker, displayVenue } from "@/lib/instrument";
+import { FindMarketButton } from "@/components/tv/FindMarketButton";
 import {
   ALERT_EVALUATOR_OFF_NOTICE, alertInventoryTitle, alertsPageDescription, alertStateLabel,
 } from "@/lib/evaluationState";
@@ -71,6 +72,8 @@ export default function AlertsPage() {
   }, [markets, symbolChosen]);
   /** What a new alert is armed on: a ticker upper-cased, a canonical id exactly as the server named it. */
   const newAlertSymbol = /^instrument:v1:/i.test(newSymbol.trim()) ? newSymbol.trim() : newSymbol.trim().toUpperCase();
+  /** A market chosen by search carries its venue; the field shows its ticker (UI contract) and this names where. */
+  const pickedVenue = /^instrument:v1:/i.test(newSymbol.trim()) ? displayVenue(newSymbol.trim()) : null;
   const onboardingDefault = markets?.defaultMarket && markets.defaultMarket.symbol === newSymbol
     ? markets.defaultMarket : null;
   const [search, setSearch] = useState("");
@@ -308,7 +311,8 @@ export default function AlertsPage() {
             <div className="flex shrink-0 items-center gap-2">
               <input
                 // The control shows a ticker, never a canonical id (UI contract).
-                value={onboardingDefault ? displayTicker(onboardingDefault.symbol) : newSymbol}
+                value={onboardingDefault ? displayTicker(onboardingDefault.symbol)
+                  : pickedVenue ? displayTicker(newSymbol) : newSymbol}
                 onChange={(e) => { setSymbolChosen(true); setNewSymbol(e.target.value.toUpperCase()); }}
                 placeholder="SYMBOL"
                 aria-label="Symbol for a new alert"
@@ -321,6 +325,13 @@ export default function AlertsPage() {
                   {onboardingDefault.label} · this server&apos;s default
                 </span>
               )}
+              {!onboardingDefault && pickedVenue && (
+                <span className="max-w-[120px] truncate text-[11px] text-ink-faint" data-alert-picked-venue>{pickedVenue}</span>
+              )}
+              {/* POLISH-01: the chart's name search — "Apple", "Solana" — rather than a ticker typed from memory. */}
+              <FindMarketButton current={newAlertSymbol} ariaLabel="Find a market for a new alert by name"
+                help="Search by ticker or name, for example Apple or Solana, or browse A to Z."
+                onPick={(symbol) => { setSymbolChosen(true); setNewSymbol(symbol); }} />
               <Button variant="primary" onClick={() => setPriceOpen(true)} disabled={!newSymbol.trim()}
                 className="shrink-0 whitespace-nowrap"
                 help="Notify me when this symbol's price crosses a level you type.">

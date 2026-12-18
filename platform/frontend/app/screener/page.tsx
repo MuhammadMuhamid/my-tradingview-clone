@@ -11,11 +11,30 @@ import { COLUMNS } from "@/lib/scanner/columns";
 import { api } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
 import { freshnessOf } from "@/lib/scanner/freshness";
-import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type SeriesSummary, type Snapshot } from "@/lib/scanner/types";
+import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type MarketIdentity, type SeriesSummary, type Snapshot } from "@/lib/scanner/types";
 import {
   screenerShariahIdentity, screenerShariahStatus, shariahApi, type ScreenerShariahStatus, type ShariahMode,
 } from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
+import { FindMarketButton } from "@/components/tv/FindMarketButton";
+import type { SymbolSearchResult } from "@/lib/api";
+import { displayTicker, displayVenue } from "@/lib/instrument";
+
+/**
+ * POLISH-01: what a market found by name means for the Screener's add field.
+ * The Screener scores Spot pairs on its ONE venue (Binance, or the venue the
+ * service reads instead), so a match there fills the field as BASE/QUOTE;
+ * anything else is said, never swapped for a pair on the Screener's venue.
+ */
+function screenerPick(row: SymbolSearchResult, symbol: string, market: MarketIdentity | undefined):
+  { pair: string } | { refusal: string } {
+  const venue = (row.venueId ?? "BINANCE").toUpperCase();
+  const home = (market?.venue ?? (market?.exchange === "binance" || !market ? "BINANCE" : market.exchange)).toUpperCase();
+  const homeLabel = market?.label ?? (home === "BINANCE" ? "Binance" : home);
+  if (venue === home && (row.instrumentType ?? "spot") === "spot") return { pair: `${row.baseAsset}/${row.quoteAsset}` };
+  const where = displayVenue(symbol) ?? row.venueId ?? "another venue";
+  return { refusal: `${displayTicker(symbol)} on ${where} is not a ${homeLabel} Spot pair; the Screener scores ${homeLabel} Spot pairs only.` };
+}
 
 /** "rate-limited by the exchange ×15, network error reaching the exchange ×2" */
 function failingWords(summary: SeriesSummary): string {
@@ -47,6 +66,8 @@ export default function ScannerPage() {
   const [presets, setPresets] = useState<string[]>([]);
   const [selectedPreset, setSelectedPreset] = useState("");
   const [newSymbol, setNewSymbol] = useState("");
+  /** Why a market found by name cannot be added here (POLISH-01); null when none. */
+  const [pickNote, setPickNote] = useState<string | null>(null);
   /** Exact listing identity (Binance pair or canonical id) -> this account's status (OWNER17 SH-01C). */
   const [shariahStatuses, setShariahStatuses] = useState<Map<string, ScreenerShariahStatus> | null>(null);
   const [shariahError, setShariahError] = useState<string | null>(null);
@@ -410,13 +431,20 @@ export default function ScannerPage() {
           {operator && <>
           <span className="flex items-center gap-1">
             <label className="sr-only" htmlFor="scanner-symbol">Add Spot symbol</label>
-            <input id="scanner-symbol" value={newSymbol} onChange={(event) => setNewSymbol(event.target.value)}
+            <input id="scanner-symbol" value={newSymbol} onChange={(event) => { setNewSymbol(event.target.value); setPickNote(null); }}
               placeholder="ADD/USDT" className="scanner-input w-28"
               data-help="Add a Spot pair to the Screener, written BASE/QUOTE, for example DOGE/USDT. The list is shared by everyone." />
             <button disabled={busy !== null || !newSymbol.trim()} className="scanner-control"
               onClick={() => void run("Adding symbol", () => api.addSymbol(newSymbol.trim()), () => setNewSymbol(""))}>
               Add
             </button>
+            <FindMarketButton className="h-7 px-2 text-xs" ariaLabel="Find a Spot pair to add by name"
+              help="Search by ticker or name, for example Solana, or browse A to Z. A pair on the Screener's exchange fills the field; press Add to add it."
+              onPick={(symbol, row) => {
+                const pick = screenerPick(row, symbol, snapshot?.market);
+                if ("pair" in pick) { setNewSymbol(pick.pair); setPickNote(null); } else setPickNote(pick.refusal);
+              }} />
+            {pickNote && <span role="status" className="text-xs text-ink-muted" data-screener-pick-note>{pickNote}</span>}
           </span>
 
           <span className="flex items-center gap-1">
