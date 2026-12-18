@@ -1,6 +1,12 @@
 /**
  * The chart workstation offers an ordinary account only what it can use.
  *
+ * OWNER17 ACCT-C supersedes part of what follows: Positions & Orders, the
+ * Trade ticket, the rail's Automations and order-ticket cells and the trading
+ * overlays are every signed-in account's OWN now (the server scopes each to
+ * the account). The Strategy Tester and the strategy list are unchanged here
+ * (Research lane). An unknown or unreadable session still gets none of it.
+ *
  * Positions & Orders, the Strategy Tester, the Trade ticket and the strategy
  * list are the administrator's: the server refuses everyone else with "This
  * part of the platform is available to the administrator only." The
@@ -84,28 +90,30 @@ const automationsCell = (container: HTMLElement): Element | null =>
 const ticketCell = (container: HTMLElement): Element | null =>
   container.querySelector('button[aria-label="Manual order"][aria-pressed]');
 
-test("an ordinary account sees the Pine Editor alone, and nothing it would be refused", async () => {
+test("ACCT-C: an ordinary account trades its own: Positions & Orders, Trade and the rail cells, no tester", async () => {
   await signIn("user");
   const chart = await mountChart();
   await settle();
   const strip = await openBottomPanel(chart.container);
 
-  assert.deepEqual(tabs(strip), ["Pine Editor"]);
-  assert.deepEqual(selected(strip), ["Pine Editor"]);
+  assert.deepEqual(tabs(strip), ["Positions & Orders", "Pine Editor"]);
   assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/,
     "the refusal is still reaching the screen");
-  assert.equal(tradePill(chart.container), null, "the Trade ticket is still offered");
-  assert.deepEqual(reads, [], "admin-only reads still start for an ordinary account");
+  assert.ok(tradePill(chart.container), "the account's own Trade ticket is offered");
+  assert.ok(automationsCell(chart.container), "the account's own Automations are offered");
+  assert.ok(ticketCell(chart.container), "the account's own order ticket is offered");
+  assert.ok(reads.includes("manualState"), "the account's own positions and orders are read");
+  assert.equal(reads.includes("listStrategies"), false, "the tester's strategy list is not read here");
 });
 
-test("a stored admin-only tab falls back to the editor for an ordinary account", async () => {
+test("a stored tester tab falls back to the editor for an ordinary account", async () => {
   await signIn("user");
   window.localStorage.setItem("tv.bottomTab", "tester");
   const chart = await mountChart();
   await settle();
   const strip = await openBottomPanel(chart.container);
 
-  assert.deepEqual(tabs(strip), ["Pine Editor"]);
+  assert.deepEqual(tabs(strip), ["Positions & Orders", "Pine Editor"]);
   assert.deepEqual(selected(strip), ["Pine Editor"]);
 });
 
@@ -167,7 +175,7 @@ test("an unknown session offers nothing admin-only, then the administrator gets 
     "the administrator's reads did not start once the role was known");
 });
 
-test("an unknown session that resolves to an ordinary account stays without admin-only controls", async () => {
+test("an unknown session that resolves to an ordinary account gets its own trading controls, never before", async () => {
   account("user");
   const release = server.hold("/api/auth/me");
   const chart = await mountChart();
@@ -180,19 +188,19 @@ test("an unknown session that resolves to an ordinary account stays without admi
 
   release();
   await settle(6);
-  assert.deepEqual(tabs(strip), ["Pine Editor"]);
-  assert.equal(tradePill(chart.container), null);
-  assert.equal(automationsCell(chart.container), null, "Automations for a known user");
-  assert.equal(ticketCell(chart.container), null, "the order ticket for a known user");
+  assert.deepEqual(tabs(strip), ["Positions & Orders", "Pine Editor"]);
+  assert.ok(tradePill(chart.container));
+  assert.ok(automationsCell(chart.container), "Automations for a known account");
+  assert.ok(ticketCell(chart.container), "the order ticket for a known account");
   assert.doesNotMatch(chart.container.textContent ?? "", /administrator only/);
-  assert.deepEqual(reads, [], "admin-only reads started for a user");
+  assert.equal(reads.includes("listStrategies"), false, "the tester's read started for a user");
 });
 
-test("the ⋯ row names what an ordinary account's strip holds: the history depth alone", async () => {
+test("ACCT-C: the ⋯ row names what an ordinary account's strip holds: history, its trades and automation", async () => {
   await signIn("user");
   const chart = await mountChart();
   await settle();
-  assert.equal(await stripToggleLabel(chart.container), "Price history");
+  assert.equal(await stripToggleLabel(chart.container), "Price history, my trades & automation");
 });
 
 /*
@@ -252,7 +260,10 @@ test("a network retry never offers admin controls before or after an ordinary ac
       assert.equal((await retried).user?.role, "user");
     });
     await settle(6);
-    await assertNothingAdminOnly(chart.container, "after the ordinary account answered");
+    // OWNER17 ACCT-C: once known, the ordinary account gets its own trading controls (never the tester).
+    const strip = await openBottomPanel(chart.container);
+    assert.deepEqual(tabs(strip), ["Positions & Orders", "Pine Editor"], "after the ordinary account answered");
+    assert.ok(tradePill(chart.container), "the account's own Trade ticket after it answered");
   } finally {
     release();
   }

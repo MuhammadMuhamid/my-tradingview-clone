@@ -98,7 +98,20 @@ export function botFixtures(opts: { trades?: (url: URL) => unknown; panel?: BotC
   server.routes.set("GET /api/bot/trades", (_body, url) => (opts.trades ?? (() => page([TRADE])))(url));
   server.routes.set("GET /api/bot/control/status", () => opts.panel ?? panel());
   server.routes.set("GET /api/bot/notifications", () => NOTIFICATIONS);
+  // OWNER17 ACCT-C: the account's own halt / pause card.
+  server.routes.set("GET /api/bot/account/status", () => ACCOUNT_STATUS);
 }
+
+/** OWNER17 ACCT-C: `GET /api/bot/account/status`, nothing halted or paused. */
+export const ACCOUNT_STATUS = {
+  platformUserId: "00000000-0000-4000-8000-000000000001", dryRun: false,
+  global: { halted: false, haltedReason: null, haltedAt: null, entriesPaused: false },
+  personal: { halted: false, haltedReason: null, haltedAt: null, entriesPaused: false,
+    entriesPausedReason: null, entriesPausedAt: null },
+  bots: { active: 1, paused: 0 }, exchangeAccounts: { testnet: 1, mainnet: 0 }, openTrades: 1,
+  shariahFloor: { mode: "off", policyVersion: null, source: "account" },
+  policy: "", time: "2026-12-18T00:00:00.000Z",
+};
 
 /** P-81: the opt-in card's status, off by default. */
 export const NOTIFICATIONS = { featureEnabled: true, botFeed: "yes", enabled: false, devices: 0, recent: [] };

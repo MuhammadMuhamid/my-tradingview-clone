@@ -15,8 +15,8 @@
  * to remove an account anything still uses.
  */
 import { useSearchParams } from "next/navigation";
+import { AccountPage } from "@/components/AdminOnlyPage";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, TextInput } from "@/components/ui";
 import { botControlApi, type BotControlPanel } from "@/lib/api";
 import { botManageApi, type ExchangeAccountView } from "@/lib/botManageApi";
@@ -218,5 +218,5 @@ function MainnetConfirm({ value, onChange }: { value: string; onChange: (v: stri
 }
 
 export default function AccountsPage() {
-  return <AdminOnlyPage title="Exchange accounts" width="narrow"><AccountsView /></AdminOnlyPage>;
+  return <AccountPage title="Exchange accounts" width="narrow"><AccountsView /></AccountPage>;
 }

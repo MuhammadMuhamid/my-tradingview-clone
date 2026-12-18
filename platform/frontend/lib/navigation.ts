@@ -204,7 +204,8 @@ export const PRODUCT_NAME = "Trading Scene";
  * so a user is never shown a page made only of "administrator only" errors.
  */
 export const ADMIN_ONLY_HREFS: ReadonlySet<string> = new Set([
-  "/trading", "/journal", "/bot", "/packages", "/stress", "/optimizers", "/operations",
+  // OWNER17:ACCT-C: /trading, /journal, /bot and /operations (a personal view) are every account's own.
+  "/packages", "/stress", "/optimizers",
   // A Standard account's /research IS its Optimize view with its own searches
   // listed under it; these two rows would be second and third links to it.
   "/research?tab=optimize", "/research?tab=results",
@@ -218,6 +219,16 @@ export const ADMIN_ONLY_HREFS: ReadonlySet<string> = new Set([
 
 export const isAdminOnlyPath = (path: string): boolean =>
   [...ADMIN_ONLY_HREFS].some((h) => path === h || path.startsWith(`${h}/`));
+
+/**
+ * OWNER17 ACCT-C: every account's own pages that wait for and report the
+ * session themselves (`AccountPage`, and Operations' personal view).
+ */
+const ACCOUNT_PAGE_HREFS: readonly string[] = ["/trading", "/journal", "/bot", "/operations"];
+
+/** Whether the page at `path` reports an unreadable session itself (so the frame does not say it twice). */
+export const pageReportsSession = (path: string): boolean =>
+  isAdminOnlyPath(path) || ACCOUNT_PAGE_HREFS.some((h) => path === h || path.startsWith(`${h}/`));
 
 /** A link list as this account may use it. */
 export function linksFor<T extends { href: string }>(links: readonly T[], isAdmin: boolean): T[] {

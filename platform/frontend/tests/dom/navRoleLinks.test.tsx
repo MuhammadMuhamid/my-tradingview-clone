@@ -43,11 +43,12 @@ const tabHrefs = (): string[] =>
 
 // ── Section tabs ────────────────────────────────────────────────────────────
 
-test("a Standard account on /journal sees no section tabs into the administrator's pages", async () => {
+// OWNER17 ACCT-C: Trading · Journal · Bot are every account's own; Packages stays the administrator's.
+test("a Standard account on /journal sees its own Trading tabs and none into the administrator's pages", async () => {
   account("user");
   render(<AppRoute path="/journal"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), [], "admin-only section tabs were drawn for a Standard account");
+  assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot"], "admin-only section tabs were drawn for a Standard account");
 });
 
 test("a Standard account on /research sees no section tabs either", async () => {
@@ -77,7 +78,8 @@ test("a session that could not be read draws no admin-only tabs", async () => {
   server.routes.set("GET /api/auth/me", () => new Response("down", { status: 500 }));
   render(<AppRoute path="/journal"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), []);
+  // OWNER17 ACCT-C: the account's own pages say themselves that the account could not be checked.
+  assert.deepEqual(tabHrefs().filter((h) => ADMIN_ONLY_HREFS.has(h)), []);
 });
 
 test("the administrator keeps the tabs, with the page's own tab current", async () => {
@@ -136,15 +138,16 @@ test("the Manual, for a Standard account, links nothing it would be refused and 
 
   assert.deepEqual(adminOnly(links()), [], "the Manual links a Standard account into a refusal");
   const marked = document.querySelectorAll("[data-admin-only-link]");
-  assert.ok(marked.length >= 15, `only ${marked.length} administrator destinations are marked`);
+  // OWNER17 ACCT-C: Trading, Journal, Bot and Operations are the account's own now, so fewer are marked.
+  assert.ok(marked.length >= 3, `only ${marked.length} administrator destinations are marked`);
   for (const el of marked) {
     assert.ok((el.textContent ?? "").includes(ADMINISTRATOR_MARK), "a marked destination does not say why");
     assert.match(el.querySelector("span")?.className ?? "", /text-ink-faint/);
   }
-  // The step still reads, with its marker; only the link is gone.
-  assert.ok(document.body.textContent?.includes(`Paper first ${ADMINISTRATOR_MARK}`));
+  // OWNER17 ACCT-C: "Paper first" (Automations) is the account's own, so it is a link now.
+  assert.equal(document.body.textContent?.includes(`Paper first ${ADMINISTRATOR_MARK}`), false);
   // Everything this account can use is still a link.
-  for (const href of ["/chart", "/alerts", "/screener", "/shariah"]) {
+  for (const href of ["/chart", "/alerts", "/screener", "/shariah", "/trading", "/journal", "/operations"]) {
     assert.ok(links().includes(href), `the Manual lost its link to ${href}`);
   }
 });

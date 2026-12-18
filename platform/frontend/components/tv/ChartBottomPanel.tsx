@@ -145,6 +145,8 @@ export interface ChartBottomPanelProps {
    * are not offered, and the panel is the Pine Editor alone.
    */
   admin: boolean;
+  /** OWNER17 ACCT-C: a signed-in account — Positions & Orders shows its own. Omitted = `admin`. */
+  canTrade?: boolean;
 }
 
 export type BottomTab = "trading" | "tester" | "pine";
@@ -156,8 +158,9 @@ const TABS = [["trading", "Positions & Orders"], ["tester", "Strategy Tester"], 
  * the editor without being overwritten, so nothing about the stored choice
  * has to be migrated and an ordinary account never lands on a refusal.
  */
-function shownTab(tab: BottomTab, admin: boolean): BottomTab {
-  return admin ? tab : "pine";
+function shownTab(tab: BottomTab, admin: boolean, canTrade: boolean = admin): BottomTab {
+  if (admin) return tab;
+  return tab === "trading" && canTrade ? tab : "pine";
 }
 
 export function ChartBottomPanel(props: ChartBottomPanelProps) {
@@ -324,7 +327,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    */
   if (collapsed) return null;
 
-  const shown = shownTab(tab, props.admin);
+  const shown = shownTab(tab, props.admin, props.canTrade);
   return (
     <div className="shrink-0 border-t border-border bg-surface">
       {/*
@@ -363,7 +366,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
       )}
       <div role="tablist" aria-label="Bottom workstation"
         className="flex items-center gap-1 border-b border-border px-2">
-        {TABS.filter(([id]) => shownTab(id, props.admin) === id).map(([id, label]) => (
+        {TABS.filter(([id]) => shownTab(id, props.admin, props.canTrade) === id).map(([id, label]) => (
           <button
             key={id}
             role="tab"

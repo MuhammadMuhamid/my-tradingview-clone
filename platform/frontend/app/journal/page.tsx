@@ -1,7 +1,7 @@
 "use client";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 
 import Link from "next/link";
+import { AccountPage } from "@/components/AdminOnlyPage";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, Card, Empty, ErrorNotice, Field, Loading, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
 import {
@@ -366,7 +366,7 @@ function JournalView() {
   );
 }
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
+/** OWNER17 ACCT-C: every signed-in account's own page (its own rows only, enforced by the backend and the Bot). */
 export default function JournalPage() {
-  return <AdminOnlyPage title="Journal" width="narrow"><JournalView /></AdminOnlyPage>;
+  return <AccountPage title="Journal" width="narrow"><JournalView /></AccountPage>;
 }

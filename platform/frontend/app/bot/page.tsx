@@ -1,10 +1,13 @@
 "use client";
 /**
- * The Bot: the administrator's operating surface for the separately deployed
- * execution Bot (BOT_CONTROL_CONTRACT v1.2).
+ * The Bot: every account's own operating surface for the separately deployed
+ * execution Bot (BOT_CONTROL_CONTRACT v1.2). OWNER17 ACCT-C: the bots, trades,
+ * exchange accounts and notifications shown are the signed-in account's own;
+ * the installation-wide controls (global halt, global entries pause, risk
+ * limits) are the operator's and are read-only for everyone else.
  *
- * Every command goes browser → this Platform's admin route → a signed request
- * → the Bot, with the credential re-entered each time (`StepUpDialog`). The
+ * Every command goes browser → this Platform's route → a request signed for
+ * this account → the Bot, with the credential re-entered each time (`StepUpDialog`). The
  * Bot keeps the exchange keys; nothing secret ever reaches this page.
  *
  * Three habits the page keeps:
@@ -16,8 +19,8 @@
  *     page says what each one blocks.
  */
 import Link from "next/link";
+import { AccountPage } from "@/components/AdminOnlyPage";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import {
   Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, Select, TextInput,
 } from "@/components/ui";
@@ -28,6 +31,7 @@ import {
 import { useSession } from "@/lib/session";
 import { signClass } from "@/lib/format";
 import { BotStatusStrip } from "@/components/bot/BotStatusStrip";
+import { PersonalControlsCard } from "@/components/bot/PersonalControlsCard";
 import { TradeCards, TradesTable, dollars, money, type TradeActions, type TradeTab } from "@/components/bot/BotTrades";
 import { RiskLimitsCard } from "@/components/bot/RiskLimitsCard";
 import { StepUpDialog } from "@/components/bot/StepUpDialog";
@@ -166,11 +170,15 @@ function BotView() {
 
   // ── can commands be sent at all? ─────────────────────────────────────────
   const authOff = session !== null && !session.authEnabled;
-  const isAdmin = session?.user?.role === "admin" || authOff;
+  // OWNER17 ACCT-C: the installation operator alone switches the GLOBAL controls; every
+  // account commands its own bots and trades and its own halt / pause.
+  const isOperator = session?.user?.role === "admin" || authOff;
   const channelOff = panel !== null && !panel.channel.configured;
   const commandsBlocked = authOff ? "Bot commands need sign-in to be turned on for this installation."
     : channelOff ? "Bot control channel not configured." : null;
-  const canCommand = isAdmin && commandsBlocked === null && panel !== null;
+  const canCommand = commandsBlocked === null && panel !== null;
+  const canOperate = isOperator && canCommand;
+  const operatorOnly = isOperator ? commandsBlocked : "Set by the operator for the whole installation.";
 
   const facts = panel?.facts ?? null;
   const halted = facts?.halt.halted ?? null;
@@ -189,7 +197,7 @@ function BotView() {
     partial: (trade) => { setPct(50); setDialog({ type: "partial", trade }); },
     closeBlocked: (trade) => closeBlockReason(trade, bots, trades?.rows ?? [], operatorExit),
     // Feature B: only a Bot that advertises `tradeArchive.v1` gets Archive controls.
-    ...(isAdmin && tradeArchive === "yes" ? { archive: (trade: BotViewTrade, archived: boolean) =>
+    ...(tradeArchive === "yes" ? { archive: (trade: BotViewTrade, archived: boolean) =>
       setDialog({ type: "archive", trade, archived }) } : {}),
   };
 
@@ -206,7 +214,7 @@ function BotView() {
       actions={<Button onClick={() => void loadAll({ tab, botId, page, showArchived })} disabled={loading}>
         {loading ? "Loading…" : "Refresh"}
       </Button>}>
-      {isAdmin && twoFactorOff && !authOff && <TwoFactorBanner />}
+      {twoFactorOff && !authOff && <TwoFactorBanner />}
 
       <OutcomeNotices outcomes={commands.outcomes} onRecheck={commands.recheck} onDismiss={commands.dismiss} />
 
@@ -224,10 +232,10 @@ function BotView() {
 
       {/* ── the two halt switches ────────────────────────────────────────── */}
       <Card>
-        <CardHeader title="Halt" right={isAdmin ? <div className="flex flex-wrap gap-2">
-          {halted !== false && <Button disabled={!canCommand} title={commandsBlocked ?? undefined}
+        <CardHeader title="Halt" right={isOperator ? <div className="flex flex-wrap gap-2">
+          {halted !== false && <Button disabled={!canOperate} title={commandsBlocked ?? undefined}
             onClick={() => setDialog({ type: "resume" })}>Resume Bot…</Button>}
-          <Button variant="danger" disabled={!canCommand} title={commandsBlocked ?? undefined}
+          <Button variant="danger" disabled={!canOperate} title={commandsBlocked ?? undefined}
             onClick={() => { setReason(""); setDialog({ type: "halt" }); }}>Halt Bot…</Button>
         </div> : undefined} />
         <div className="space-y-3 px-4 py-3">
@@ -251,12 +259,14 @@ function BotView() {
         </div>
       </Card>
 
-      <EntriesCard panel={panel} isAdmin={isAdmin} canCommand={canCommand} commandsBlocked={commandsBlocked}
+      <PersonalControlsCard disabledReason={commandsBlocked} />
+
+      <EntriesCard panel={panel} isAdmin={isOperator} canCommand={canOperate} commandsBlocked={commandsBlocked}
         twoFactorEnabled={!twoFactorOff} onChanged={refreshAfterCommand} />
 
-      {isAdmin && <ExecutionNotificationsCard />}
+      <ExecutionNotificationsCard />
 
-      <RiskLimitsCard risk={facts?.risk ?? null} disabled={!canCommand} disabledReason={commandsBlocked ?? undefined}
+      <RiskLimitsCard risk={facts?.risk ?? null} disabled={!canOperate} disabledReason={operatorOnly ?? undefined}
         onSubmit={(patch, credential) => commands.run({
           intent: `risk_limits:bot:${JSON.stringify(patch)}`, label: "Risk limits",
           send: (requestId) => botControlApi.setRiskLimits(requestId, patch, credential),
@@ -291,7 +301,7 @@ function BotView() {
         </div>
       </Card>}
 
-      {bots && <div id="bots" className="scroll-mt-4"><BotsCard bots={bots} isAdmin={isAdmin} canCommand={canCommand} commandsBlocked={commandsBlocked}
+      {bots && <div id="bots" className="scroll-mt-4"><BotsCard bots={bots} canCommand={canCommand} commandsBlocked={commandsBlocked}
         canManage={manageBots === "yes"} manageNote={capabilityNote(manageBots, "Creating and editing bots from Trading Scene")}
         onToggle={(bot) => setDialog({ type: "bot", bot, target: bot.status === "active" ? "paused" : "active" })} /></div>}
 
@@ -321,7 +331,7 @@ function BotView() {
           <span title={messageOf(tradesError)}>The trades could not be read from the Bot. Refresh to try again.</span>
         </Notice></div>}
         {!trades && !tradesError && <div className="p-3"><Loading>Reading trades…</Loading></div>}
-        {tab === "closed" && isAdmin && tradeArchive === "no" && <p className="px-4 pt-2 text-xs text-ink-faint">
+        {tab === "closed" && tradeArchive === "no" && <p className="px-4 pt-2 text-xs text-ink-faint">
           {capabilityNote(tradeArchive, "Archiving trades from Trading Scene")}</p>}
         {trades && (trades.rows.length === 0
           ? <Empty>{tab === "active" ? "No open trades."
@@ -466,7 +476,7 @@ function StartIntro({ bot, dryRun }: { bot: BotViewBot; dryRun: boolean | null }
   );
 }
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
+/** OWNER17 ACCT-C: every signed-in account's own page (its own rows only, enforced by the backend and the Bot). */
 export default function BotPage() {
-  return <AdminOnlyPage title="Bot" width="narrow"><BotView /></AdminOnlyPage>;
+  return <AccountPage title="Bot" width="narrow"><BotView /></AccountPage>;
 }

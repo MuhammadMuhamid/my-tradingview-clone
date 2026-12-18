@@ -1,8 +1,12 @@
 /**
  * The administrator's pages, opened by URL from an ordinary account.
  *
- * The navigation hides /trading, /journal, /research, /stress, /optimizers and
- * /operations from an ordinary account, but typing the address still drew the
+ * OWNER17 ACCT-C: /trading, /journal and /bot are every account's own now
+ * (`AccountPage`), and /operations is a personal view; what is below still
+ * holds for the remaining administrator pages and for every session state.
+ *
+ * The navigation hides /research, /stress and /optimizers from an ordinary
+ * account, but typing the address still drew the
  * whole page: the Journal's filter form, then "Could not load the Journal
  * evidence. Hover for the reason reported." — the reason ("available to the
  * administrator only") was a tooltip. The contract (§1.3) says an entitlement
@@ -58,38 +62,31 @@ test("the exact notice copy", () => {
   assert.equal(ADMIN_ONLY_PAGE_NOTICE, NOTICE);
 });
 
-test("an ordinary account opening /journal is told it is the administrator's page, and nothing is fetched", async () => {
+// OWNER17 ACCT-C supersedes "an ordinary account opening /journal or /trading is told it is the
+// administrator's page": both are every signed-in account's OWN (the backend filters each source to
+// the account). The session-state guarantees below are unchanged: an unknown, unreadable or
+// signed-out session mounts nothing and fetches nothing.
+test("ACCT-C: an ordinary account opens its own /journal: the form is drawn and its Journal is read", async () => {
   account("user");
   render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
   await settle(6);
 
-  assert.ok(screen.getByRole("heading", { level: 1, name: "Journal" }), "the page keeps its own title");
-  assert.equal(screen.getByRole("status").textContent, NOTICE);
-  assert.equal(document.querySelector("form"), null, "the filter form must not be drawn");
-  assert.equal(screen.queryByLabelText("From"), null);
-  assert.equal(screen.queryByRole("alert"), null, "no 'Could not load' failure for a limit that is known");
-  assert.equal(body().includes("Could not load"), false);
-  assert.deepEqual(pageCalls(), [], "the page asked the server for something");
-  const chart = screen.getByRole("button", { name: "Open the chart" }).closest("a");
-  assert.equal(chart?.getAttribute("href"), "/chart");
+  assert.ok(screen.getByRole("heading", { level: 1, name: "Journal" }));
+  assert.ok(document.querySelector("form"), "the filter form is drawn");
+  assert.equal(body().includes(NOTICE), false);
+  assert.ok(server.callsTo("/api/journal").length >= 1, "the account's own journal was read");
 });
 
-test("an ordinary account opening /trading is told the same, and nothing is fetched", async () => {
+test("ACCT-C: an ordinary account opens its own /trading: its automations are read and it may create one", async () => {
   account("user");
   tradingFixtures();
   render(<AppRoute path="/trading"><DeploymentsPage /></AppRoute>);
   await settle(6);
 
   assert.ok(screen.getByRole("heading", { level: 1, name: "Automations" }));
-  assert.equal(screen.getByRole("status").textContent, NOTICE);
-  assert.equal(screen.queryByRole("button", { name: "+ New automation" }), null,
-    "a control that would only be refused must not be offered");
-  assert.equal(document.querySelector("form"), null);
-  assert.deepEqual(pageCalls(), [], "the page asked the server for something");
-  assert.equal(server.callsTo("/api/deployments").length, 0);
-  assert.equal(server.callsTo("/api/ops/runner").length, 0);
-  const chart = screen.getByRole("button", { name: "Open the chart" }).closest("a");
-  assert.equal(chart?.getAttribute("href"), "/chart");
+  assert.ok(screen.getByRole("button", { name: "+ New automation" }));
+  assert.equal(body().includes(NOTICE), false);
+  assert.ok(server.callsTo("/api/deployments").length >= 1, "the account's own automations were read");
 });
 
 test("the administrator gets /journal as before", async () => {
@@ -217,7 +214,8 @@ test("an unknown session shows /journal as neutral, then the administrator gets 
   assert.ok(server.callsTo("/api/journal").length >= 1, "the journal was not read");
 });
 
-test("an unknown session shows /journal as neutral, then an ordinary account gets the notice", async () => {
+// OWNER17 ACCT-C: still neutral while unknown; once known, an ordinary account gets its OWN Journal.
+test("an unknown session shows /journal as neutral, then an ordinary account gets its own Journal", async () => {
   account("user");
   const release = server.hold("/api/auth/me");
   render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
@@ -226,8 +224,8 @@ test("an unknown session shows /journal as neutral, then an ordinary account get
 
   release();
   await settle(6);
-  assert.equal(screen.getByRole("status").textContent, NOTICE);
-  assert.equal(document.querySelector("form"), null);
+  assert.equal(body().includes(NOTICE), false);
+  assert.ok(document.querySelector("form"), "the account's own Journal form once it is known");
   assert.equal(body().includes("Checking your account…"), false);
-  assert.deepEqual(pageCalls(), [], "the page asked the server for something");
+  assert.ok(server.callsTo("/api/journal").length >= 1);
 });

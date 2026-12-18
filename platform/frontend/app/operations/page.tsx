@@ -1,5 +1,6 @@
 "use client";
 import { AdminOnlyPage } from "@/components/AdminOnlyPage";
+import { PersonalControlsCard } from "@/components/bot/PersonalControlsCard";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -819,7 +820,23 @@ function OperationsView() {
   );
 }
 
-/** An ordinary account is told this page is the administrator's; the page is not mounted. */
+/**
+ * OWNER17 ACCT-C: one Operations page. Every account sees its OWN trading status
+ * and its own halt / entries pause; the installation's global halt, risk
+ * limits, runner and feed health stay the operator's (mission §8.2, §3).
+ */
+const PERSONAL_OPERATIONS_DESCRIPTION =
+  "Your trading status and your own halt. The installation's global halt, risk limits and runner are set by the operator.";
+
+function PersonalOperationsView() {
+  return (
+    <PageShell>
+      <PageHeader title="Operations" description={PERSONAL_OPERATIONS_DESCRIPTION} />
+      <PersonalControlsCard />
+    </PageShell>
+  );
+}
+
 export default function OperationsPage() {
-  return <AdminOnlyPage title="Operations"><OperationsView /></AdminOnlyPage>;
+  return <AdminOnlyPage title="Operations" ordinary={<PersonalOperationsView />}><OperationsView /></AdminOnlyPage>;
 }

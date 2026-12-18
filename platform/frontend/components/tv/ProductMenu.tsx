@@ -606,7 +606,7 @@ export function ProductMenu(
                 <path d="M3 14h18M8 17h.01M12 17h.01" />
               </Glyph>
               {/* An ordinary account's panel is the editor alone (see ChartBottomPanel). */}
-              <span className="flex-1 truncate">{admin ? "Positions, tester and Pine editor" : "Pine editor"}</span>
+              <span className="flex-1 truncate">{admin ? "Positions, tester and Pine editor" : "Positions and Pine editor"}</span>
               {bottomPanelHint && (
                 <span aria-hidden="true" className="shrink-0 text-[13px] text-ink-faint">
                   {bottomPanelHint}

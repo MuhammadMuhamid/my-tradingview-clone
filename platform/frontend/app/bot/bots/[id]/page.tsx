@@ -11,9 +11,9 @@
  * origin, once, and this page only navigates there.
  */
 import Link from "next/link";
+import { AccountPage } from "@/components/AdminOnlyPage";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
 import { Button, Card, CardHeader, Loading, Notice, StatusBadge } from "@/components/ui";
 import { botControlApi, type BotControlPanel } from "@/lib/api";
 import { botManageApi, type BotDetail } from "@/lib/botManageApi";
@@ -220,5 +220,5 @@ function BotDetailView() {
 }
 
 export default function BotDetailPage() {
-  return <AdminOnlyPage title="Bot" width="narrow"><BotDetailView /></AdminOnlyPage>;
+  return <AccountPage title="Bot" width="narrow"><BotDetailView /></AccountPage>;
 }

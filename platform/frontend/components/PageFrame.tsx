@@ -34,7 +34,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { isAdminOnlyPath, linksFor, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
+import { linksFor, pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
 import { refreshSession, useIsAdmin, useSession } from "@/lib/session";
 import { recall, remember } from "@/lib/browserStorage";
 import { GLYPHS } from "@/components/tv/ProductMenu";
@@ -155,7 +155,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
 /** "We could not confirm your account. [Retry]" — at the top of the panel, never silently. */
 function SessionCheckNotice({ path }: { path: string }) {
   const session = useSession();
-  if (!session?.readFailed || isAdminOnlyPath(path)) return null;
+  if (!session?.readFailed || pageReportsSession(path)) return null;
   return (
     <div className="px-4 pt-3">
       <Notice tone="warn" role="alert">
