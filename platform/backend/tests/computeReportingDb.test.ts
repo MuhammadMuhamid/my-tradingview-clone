@@ -236,6 +236,18 @@ test("reporting on the account's own computers", async (t) => {
     assert.equal((await computers(ada)).devices[0]!.engineMatch, false);
     a = await activity(ada, id);
     assert.match(a.sentence, /"Ada's Mac" runs a different engine version/);
+    // OWNER17:CMP-09: a real runner's refused claim carries its report, so the computer is online;
+    // the search must still say it was refused, not that an online computer has not taken it yet.
+    const refusedOnline = await bearer(adaMac.token, "POST", "/api/compute/claim",
+      { engine: { code: "x", corrections: "y", merge: "z" }, report: reportBody() });
+    assert.equal(refusedOnline.statusCode, 409);
+    assert.equal((await computers(ada)).devices[0]!.online, true, "it reported with its refused claim");
+    a = await activity(ada, id);
+    assert.equal(a.stage, "waiting_computer");
+    assert.match(a.sentence, /"Ada's Mac" runs a different engine version/);
+    assert.doesNotMatch(a.sentence, /online but none has taken/);
+    assert.equal(a.etaMs, null);
+    await ageReports(120);
     // Bob: his own computer only, never Ada's; Ada's search is not found for him.
     const bobs = await computers(bob);
     assert.ok(bobs.devices.every((d) => d.id !== adaMac.id));

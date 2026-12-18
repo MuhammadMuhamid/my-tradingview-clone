@@ -70,4 +70,9 @@ test("every entry point we control starts node with --no-maglev or imports the m
   }
   const installer = readFileSync(path.join(PLATFORM, "scripts/install-launchd.sh"), "utf8");
   assert.match(installer, /--no-maglev/);
+  // OWNER17:CMP-09: a node the bench spawns for each configuration runs the engine too; execArgv is not inherited.
+  const bench = readFileSync(path.join(BACKEND, "scripts/bench_search_workers.ts"), "utf8");
+  const spawns = bench.match(/spawn\(process\.execPath, \[[^\]]*/g) ?? [];
+  assert.ok(spawns.length > 0, "the bench spawns its configurations");
+  for (const call of spawns) assert.match(call, /\["--no-maglev",/, `bench child: ${call}`);
 });

@@ -116,6 +116,12 @@ export async function searchActivity(
   const left = waiting + running.length;
 
   const online = computers.filter((c) => c.online);
+  /*
+   * OWNER17:CMP-09: a computer refused for its engine still reports (its claim
+   * carries a sample), so it is "online"; it can take nothing, so it is not
+   * counted as a computer that could take this search.
+   */
+  const usable = online.filter((c) => c.engineMatch !== false);
   let stage: SearchStage;
   let sentence: string;
   let stale: string | null = null;
@@ -166,7 +172,7 @@ export async function searchActivity(
     stage = "waiting_computer";
     if (run.strategy_id === null) {
       sentence = "Waiting: Pine search settings cannot run on your computers yet, and this server does not run research.";
-    } else if (online.length === 0) {
+    } else if (usable.length === 0) {
       const mismatched = computers.find((c) => c.authorized && c.engineMatch === false);
       sentence = mismatched
         ? `Waiting for a computer: "${mismatched.name}" runs a different engine version than this site and was refused. `
@@ -177,7 +183,7 @@ export async function searchActivity(
           : "Waiting for a computer: research runs only on computers you connect, and none is connected yet. "
             + "Connect one in Research → Computers.";
     } else {
-      sentence = `Waiting: ${plural(online.length, "computer")} of yours ${online.length === 1 ? "is" : "are"} online `
+      sentence = `Waiting: ${plural(usable.length, "computer")} of yours ${usable.length === 1 ? "is" : "are"} online `
         + `but none has taken this search yet (each takes one setting per lane; runs ahead of it go first). ${tally}.`;
     }
     if (requeued) sentence = `${requeued} ${sentence}`;

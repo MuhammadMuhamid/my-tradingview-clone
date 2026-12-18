@@ -297,7 +297,8 @@ const pct = (xs: number[], p: number): number => {
 async function runConfig(lanes: number, cacheMb: string, budget: number, variant: string): Promise<Record<string, unknown>> {
   const env = { ...process.env, DATABASE_URL: benchUrl().toString(), BACKTEST_MAX_CONCURRENT_RUNS: String(lanes),
     BACKTEST_FEED_CACHE_MB: cacheMb };
-  const proc = spawn(process.execPath, ["--env-file=tests/test.env", "--import", "tsx", "scripts/bench_search_workers.ts",
+  // OWNER17:CMP-09: the child runs the engine; a spawned node does not inherit the parent's --no-maglev (CMP-06 H1).
+  const proc = spawn(process.execPath, ["--no-maglev", "--env-file=tests/test.env", "--import", "tsx", "scripts/bench_search_workers.ts",
     "--child", "--budget", String(budget), "--variant", variant], { env, stdio: ["ignore", "pipe", "inherit"] });
   let out = "";
   const latencies: number[] = [];
