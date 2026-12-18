@@ -1,5 +1,18 @@
 import { recallJson, rememberJson } from "./browserStorage";
 import type { Candle } from "./types";
+import { canonicalDisplayParts } from "./instrument";
+
+/**
+ * Whether `/api/trading-overlays` can answer for this chart symbol: only
+ * Binance Spot execution evidence exists (a bare Binance ticker or a canonical
+ * Binance Spot id). Any other instrument is refused with a 400, so the chart
+ * does not ask and simply shows no evidence, as it did after the refusal.
+ */
+export function tradingOverlaysAvailableFor(symbol: string): boolean {
+  const parts = canonicalDisplayParts(symbol);
+  if (parts) return parts.venue === "BINANCE" && parts.type === "spot";
+  return /^[A-Z0-9]{5,20}$/.test(symbol.trim().toUpperCase());
+}
 
 export type TradingOverlaySource = "MANUAL" | "AUTOMATED" | "PAPER";
 export type TradingOverlayEnvironment = "REAL" | "PAPER" | "TESTNET" | "DRY_RUN" | "UNKNOWN";

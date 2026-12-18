@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   DEFAULT_OVERLAY_PREFERENCES, TradingOverlayCache, anchorTradingOverlays, compactOverlaySource,
   mergeOverlayResponses, overlayChartContextKey, overlayItemVisible, overlayRequestKey, requestedOverlayRange,
-  splitOverlayResponse, type TradingOverlayItem, type TradingOverlayResponse,
+  splitOverlayResponse, tradingOverlaysAvailableFor, type TradingOverlayItem, type TradingOverlayResponse,
 } from "../lib/tradingOverlays";
 import type { Candle } from "../lib/types";
 
@@ -98,4 +98,13 @@ test("history/current merge stays distinct and cache suppresses unchanged settle
   cache.set("second", history); cache.set("third", history);
   assert.equal(cache.get("same-range"), undefined);
   assert.equal(cache.size, 2);
+});
+
+test("OWNER17 console: overlays are asked only where the route answers (Binance Spot)", () => {
+  assert.equal(tradingOverlaysAvailableFor("BTCUSDT"), true);
+  assert.equal(tradingOverlaysAvailableFor("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot"), true);
+  assert.equal(tradingOverlaysAvailableFor("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), false);
+  assert.equal(tradingOverlaysAvailableFor("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual"), false);
+  assert.equal(tradingOverlaysAvailableFor("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), false);
+  assert.equal(tradingOverlaysAvailableFor(""), false);
 });
