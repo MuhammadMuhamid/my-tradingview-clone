@@ -63,8 +63,22 @@ export const DEFAULT_SOURCE_LABEL = "A Trading Scene account";
 const NOTICE = "Research shared by another account: scripts, settings and results with their assumptions and provenance. "
   + "Results in this file were computed by the source and are not reproduced by importing it; nothing in it runs on import.";
 
-export type ItemKind = "pine_script" | "strategy_config" | "backtest_result" | "search_result";
-export const ITEM_KINDS: readonly ItemKind[] = ["pine_script", "strategy_config", "backtest_result", "search_result"];
+export type ItemKind = "pine_script" | "strategy_config" | "backtest_result" | "search_result" | "stress_result" | "recipe_result";
+export const ITEM_KINDS: readonly ItemKind[] = ["pine_script", "strategy_config", "backtest_result", "search_result", "stress_result", "recipe_result"];
+/** OWNER17:SHARE-02: result kinds, and the kind each is kept as in `imported_research_results`. */
+type ResultKind = "backtest_result" | "search_result" | "stress_result" | "recipe_result";
+const RESULT_KINDS: readonly ItemKind[] = ["backtest_result", "search_result", "stress_result", "recipe_result"];
+const STORED_KIND: Record<ResultKind, ImportedKind> = {
+  backtest_result: "backtest", search_result: "search", stress_result: "stress", recipe_result: "recipe",
+};
+export type ImportedKind = "backtest" | "search" | "stress" | "recipe";
+const ITEM_KIND_OF: Record<ImportedKind, ResultKind> = {
+  backtest: "backtest_result", search: "search_result", stress: "stress_result", recipe: "recipe_result",
+};
+/** A Research-service run id (an account's own recipe run, SHARE-02). */
+const RECIPE_RUN = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
+const TREE = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+const RECIPE_KINDS = new Set(["search", "walk-forward", "holdout", "replay"]);
 
 export interface FirstSource { label: string; exportId: string | null; exportedAt: string | null }
 export interface ItemProvenance { exportedBy: string; origin: "created" | "imported"; originalSource: FirstSource | null }
@@ -280,6 +294,9 @@ export interface ExportSelection {
   backtests?: readonly string[];
   searches?: readonly string[];
   imported?: readonly string[];
+  /** SHARE-02: the account's own finished Stress analyses and recipe runs (recipe runs by their Research run id). */
+  stress?: readonly string[];
+  recipes?: readonly string[];
 }
 
 export interface ResearchFileDocument {
@@ -295,8 +312,8 @@ export interface ResearchFileDocument {
 interface ExportableEntry { id: string; title: string; detail: string | null; at: string | null }
 
 /** This account's own records that can go in a file, for choosing. */
-export async function listExportable(userId: string): Promise<Record<"pineScripts" | "configs" | "backtests" | "searches" | "imported", ExportableEntry[]>> {
-  const [pine, configs, backtests, searches, imported] = await Promise.all([
+export async function listExportable(userId: string): Promise<Record<"pineScripts" | "configs" | "backtests" | "searches" | "stress" | "recipes" | "imported", ExportableEntry[]>> {
+  const [pine, configs, backtests, searches, imported, stress, recipes] = await Promise.all([
     query<{ id: string; name: string; kind: string; updated_at: Date }>(
       "SELECT id, name, kind, updated_at FROM pine_scripts WHERE user_id = $1 ORDER BY lower(name)", [userId]),
     query<{ id: string; name: string; strategy_name: string; symbol: string | null; timeframe: string; updated_at: Date }>(
@@ -310,6 +327,8 @@ export async function listExportable(userId: string): Promise<Record<"pineScript
        WHERE r.owner_user_id = $1 AND r.status = 'done' ORDER BY r.created_at DESC LIMIT ${MAX_ITEMS}`, [userId]),
     query<{ id: string; title: string; kind: string; imported_at: Date }>(
       "SELECT id, title, kind, imported_at FROM imported_research_results WHERE owner_user_id = $1 ORDER BY imported_at DESC", [userId]),
+    query<StressDbRow>(`${STRESS_SQL} ORDER BY st.created_at DESC LIMIT ${MAX_ITEMS}`, [userId]),
+    query<RecipeDbRow>(`${RECIPE_SQL} ORDER BY q.created_at DESC LIMIT ${MAX_ITEMS}`, [userId]),
   ]);
   return {
     pineScripts: pine.rows.map((r) => ({ id: r.id, title: r.name, detail: r.kind, at: iso(r.updated_at) })),
@@ -317,8 +336,35 @@ export async function listExportable(userId: string): Promise<Record<"pineScript
       detail: `${r.symbol ?? "any market"} · ${r.timeframe}`, at: iso(r.updated_at) })),
     backtests: backtests.rows.map((r) => ({ id: r.id, title: backtestTitle(r), detail: null, at: iso(r.finished_at) })),
     searches: searches.rows.map((r) => ({ id: r.id, title: searchTitle(r), detail: null, at: iso(r.finished_at) })),
-    imported: imported.rows.map((r) => ({ id: r.id, title: r.title, detail: r.kind === "search" ? "search" : "backtest", at: iso(r.imported_at) })),
+    stress: stress.rows.map((r) => ({ id: r.id, title: stressTitle(r), detail: null, at: iso(r.finished_at) })),
+    recipes: recipes.rows.map((r) => ({ id: r.run_id, title: recipeTitle(r), detail: r.kind, at: iso(r.read_at) })),
+    imported: imported.rows.map((r) => ({ id: r.id, title: r.title, detail: r.kind, at: iso(r.imported_at) })),
   };
+}
+
+/** SHARE-02: the account's own finished Stress analyses. */
+interface StressDbRow {
+  id: string; strategy_key: string; strategy_name: string; symbol: string; timeframe: string; params: unknown;
+  initial_capital: number; commission_pct: number; slippage_ticks: number; benchmark_symbol: string; benchmark_interval: string;
+  discovery: unknown; windows: unknown; finished_at: Date | null;
+}
+const STRESS_SQL = `
+  SELECT st.id, s.key AS strategy_key, s.name AS strategy_name, st.symbol, st.timeframe, st.params, st.initial_capital::float8 AS initial_capital,
+         st.commission_pct::float8 AS commission_pct, st.slippage_ticks, st.benchmark_symbol, st.benchmark_interval, st.discovery, st.windows, st.finished_at
+    FROM stress_runs st JOIN strategies s ON s.id = st.strategy_id
+   WHERE st.owner_user_id = $1 AND st.status = 'done'`;
+function stressTitle(r: Pick<StressDbRow, "strategy_name" | "symbol" | "timeframe" | "benchmark_symbol">): string {
+  return `Stress · ${r.strategy_name} · ${r.symbol} ${r.timeframe} · when ${r.benchmark_symbol} was under stress`;
+}
+
+/** SHARE-02: the account's own recipe runs whose results this Platform kept (RES-02, never the owner's leaderboards). */
+interface RecipeDbRow { run_id: string; tree_id: string; kind: string; name: string | null; symbols: unknown; settings: unknown; results: unknown; read_at: Date }
+const RECIPE_SQL = `
+  SELECT q.run_id, q.tree_id, q.kind, q.name, q.symbols, q.settings, r.results, r.read_at
+    FROM research_recipe_runs q JOIN research_recipe_results r ON r.run_id = q.run_id
+   WHERE q.owner_user_id = $1 AND r.owner_user_id = $1 AND q.output_scope = 'run'`;
+function recipeTitle(r: Pick<RecipeDbRow, "name" | "tree_id" | "kind">): string {
+  return `Recipe · ${r.name ?? `${r.kind} ${r.tree_id}`}`.slice(0, 200);
 }
 
 interface BacktestDbRow {
@@ -506,6 +552,64 @@ function pineBody(r: { name: string; kind: string; source: string; revision: num
   } };
 }
 
+/** Strips identity-named keys (a window's backtest id) from an object tree, keeping the rest as is. */
+function withoutIdentity(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutIdentity);
+  if (!isRecord(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !IDENTITY_KEY.test(k) && !/^backtest_?id$/i.test(k)).map(([k, x]) => [k, withoutIdentity(x)]));
+}
+
+/** SHARE-02: a Stress analysis — its windows (with hindsight) and each window's own result. */
+async function stressBody(r: StressDbRow): Promise<Built> {
+  const { rows } = await query<{ id: string; start_time: Date; end_time: Date; metrics: unknown; status: string }>(
+    "SELECT id, start_time, end_time, metrics, status FROM backtests WHERE stress_run_id = $1", [r.id]);
+  const byId = new Map(rows.map((w) => [w.id, w]));
+  const windows = (Array.isArray(r.windows) ? r.windows : []).map((w) => {
+    const row = isRecord(w) && typeof w.backtestId === "string" ? byId.get(w.backtestId) : undefined;
+    return { ...(withoutIdentity(w) as Record<string, unknown>), result: row ? { status: row.status, metrics: row.metrics ?? null } : null };
+  });
+  const params = withoutSecretKeys(r.params);
+  const starts = rows.map((w) => w.start_time.getTime());
+  const ends = rows.map((w) => w.end_time.getTime());
+  return {
+    note: params.dropped.length > 0 ? `${params.dropped.length} setting(s) named like a credential were left out of "${stressTitle(r)}"` : null,
+    body: {
+      kind: "stress_result", title: stressTitle(r),
+      summary: {
+        engine: { type: "native", strategyKey: r.strategy_key, strategyName: r.strategy_name },
+        market: { symbol: r.symbol }, timeframe: r.timeframe,
+        startTime: starts.length > 0 ? new Date(Math.min(...starts)).toISOString() : null,
+        endTime: ends.length > 0 ? new Date(Math.max(...ends)).toISOString() : null,
+        assumptions: { initialCapital: r.initial_capital, commissionPct: r.commission_pct, slippageTicks: r.slippage_ticks },
+        params: params.value,
+        benchmark: { symbol: r.benchmark_symbol, interval: r.benchmark_interval },
+        methodology: "Stress windows are chosen with hindsight from the benchmark's own prices; they are not out-of-sample evidence.",
+        discovery: withoutIdentity(r.discovery),
+        windows,
+        finishedAt: iso(r.finished_at),
+      },
+    },
+  };
+}
+
+/** SHARE-02: an account's own recipe run, as this Platform kept it (bounded summary, RES-02). */
+function recipeBody(r: RecipeDbRow): Built {
+  return { note: null, body: {
+    kind: "recipe_result", title: recipeTitle(r),
+    summary: {
+      recipe: { treeId: r.tree_id, kind: r.kind, name: r.name },
+      symbols: Array.isArray(r.symbols) ? r.symbols : [],
+      settings: withoutSecretKeys(r.settings).value,
+      results: r.results,
+      methodology: r.kind === "search"
+        ? "Best setting per symbol, chosen and scored on the same dates (in-sample)."
+        : r.kind === "walk-forward" ? "Each fold trained on earlier data and tested on the data after it (out-of-sample)."
+          : "Saved settings re-tested on dates they were not chosen on.",
+      finishedAt: iso(r.read_at),
+    },
+  } };
+}
+
 function provenanceOf(label: string, importSource: unknown): ItemProvenance {
   if (isRecord(importSource)) {
     const first = isRecord(importSource.originalSource) ? importSource.originalSource as unknown as FirstSource : {
@@ -516,6 +620,12 @@ function provenanceOf(label: string, importSource: unknown): ItemProvenance {
     return { exportedBy: label, origin: "imported", originalSource: first };
   }
   return { exportedBy: label, origin: "created", originalSource: null };
+}
+
+function recipeIds(v: readonly string[] | undefined): string[] {
+  const list = [...new Set((v ?? []).map(String))];
+  if (list.some((id) => !RECIPE_RUN.test(id))) throw new ResearchFileError("Choose recipe runs by id.");
+  return list;
 }
 
 function ids(v: readonly string[] | undefined, what: string): string[] {
@@ -540,13 +650,15 @@ export async function buildResearchExport(input: {
     pine: all ? null : ids(sel.pineScripts, "scripts"), configs: all ? null : ids(sel.configs, "configs"),
     backtests: all ? null : ids(sel.backtests, "backtests"), searches: all ? null : ids(sel.searches, "searches"),
     imported: all ? null : ids(sel.imported, "imported results"),
+    stress: all ? null : ids(sel.stress, "Stress analyses"),
+    recipes: all ? null : recipeIds(sel.recipes),
   };
   const asked = Object.values(want).reduce((n, l) => n + (l?.length ?? 0), 0);
   if (!all && asked === 0) throw new ResearchFileError("Choose what to export, or export everything.");
   if (asked > MAX_ITEMS) throw new ResearchFileError(`At most ${MAX_ITEMS} items fit in one file. Export in smaller selections.`);
 
-  const owned = (l: string[] | null, sql: string, param: number) => l === null ? "" : ` AND ${sql} = ANY($${param}::uuid[])`;
-  const [pine, configs, backtests, searches, imported] = await Promise.all([
+  const owned = (l: string[] | null, sql: string, param: number, type = "uuid") => l === null ? "" : ` AND ${sql} = ANY($${param}::${type}[])`;
+  const [pine, configs, backtests, searches, imported, stress, recipes] = await Promise.all([
     query<{ id: string; name: string; kind: string; source: string; revision: number; import_source: unknown }>(
       `SELECT id, name, kind, source, revision, import_source FROM pine_scripts WHERE user_id = $1${owned(want.pine, "id", 2)} ORDER BY lower(name)`,
       want.pine ? [input.userId, want.pine] : [input.userId]),
@@ -564,6 +676,10 @@ export async function buildResearchExport(input: {
       `SELECT id, kind, title, summary, import_source FROM imported_research_results
         WHERE owner_user_id = $1${owned(want.imported, "id", 2)} ORDER BY imported_at`,
       want.imported ? [input.userId, want.imported] : [input.userId]),
+    query<StressDbRow>(`${STRESS_SQL}${owned(want.stress, "st.id", 2)} ORDER BY st.created_at`,
+      want.stress ? [input.userId, want.stress] : [input.userId]),
+    query<RecipeDbRow>(`${RECIPE_SQL}${owned(want.recipes, "q.run_id", 2, "text")} ORDER BY q.created_at`,
+      want.recipes ? [input.userId, want.recipes] : [input.userId]),
   ]);
   const missing = (l: string[] | null, rows: { id: string }[], what: string): string | null => {
     if (l === null) return null;
@@ -573,12 +689,14 @@ export async function buildResearchExport(input: {
   };
   const absent = [missing(want.pine, pine.rows, "script(s)"), missing(want.configs, configs.rows, "config(s)"),
     missing(want.backtests, backtests.rows, "backtest(s)"), missing(want.searches, searches.rows, "search(es)"),
-    missing(want.imported, imported.rows, "imported result(s)")].filter(Boolean);
+    missing(want.imported, imported.rows, "imported result(s)"), missing(want.stress, stress.rows, "Stress analysis(es)"),
+    missing(want.recipes, recipes.rows.map((r) => ({ id: r.run_id })), "recipe run(s)")].filter(Boolean);
   if (absent.length > 0) {
     throw new ResearchFileError(`Not yours to export: ${absent.join(", ")}. Only your own scripts and configs, `
-      + "your own finished backtests and searches, and results you imported can be shared.");
+      + "your own finished backtests, searches, Stress analyses and recipe runs, and results you imported can be shared.");
   }
-  const count = pine.rows.length + configs.rows.length + backtests.rows.length + searches.rows.length + imported.rows.length;
+  const count = pine.rows.length + configs.rows.length + backtests.rows.length + searches.rows.length + imported.rows.length
+    + stress.rows.length + recipes.rows.length;
   if (count === 0) throw new ResearchFileError("You have nothing to export yet.");
   if (count > MAX_ITEMS) throw new ResearchFileError(`You have ${count} items; at most ${MAX_ITEMS} fit in one file. Export in smaller selections.`);
 
@@ -593,9 +711,11 @@ export async function buildResearchExport(input: {
   }
   for (const r of backtests.rows) built.push({ ...(await backtestBody(r, input.includeOutput === true)), importSource: null });
   for (const r of searches.rows) built.push({ ...(await searchBody(r)), importSource: null });
+  for (const r of stress.rows) built.push({ ...(await stressBody(r)), importSource: null });
+  for (const r of recipes.rows) built.push({ ...recipeBody(r), importSource: null });
   for (const r of imported.rows) {
     built.push({ importSource: r.import_source, note: null,
-      body: { kind: r.kind === "search" ? "search_result" : "backtest_result", title: r.title, summary: r.summary } });
+      body: { kind: ITEM_KIND_OF[r.kind as ImportedKind] ?? "backtest_result", title: r.title, summary: r.summary } });
   }
   // Never write an item this product would not read back. Review L1: a record
   // chosen by name that cannot be shared is refused, in words; under "export
@@ -645,8 +765,13 @@ const ITEM_KEYS: Record<ItemKind, ReadonlySet<string>> = {
   strategy_config: new Set(["kind", "strategy", "name", "market", "timeframe", "params", "provenance", "digest"]),
   backtest_result: new Set(["kind", "title", "summary", "provenance", "digest"]),
   search_result: new Set(["kind", "title", "summary", "provenance", "digest"]),
+  stress_result: new Set(["kind", "title", "summary", "provenance", "digest"]),
+  recipe_result: new Set(["kind", "title", "summary", "provenance", "digest"]),
 };
-const SUMMARY_KEYS: Record<"backtest_result" | "search_result", ReadonlySet<string>> = {
+const SUMMARY_KEYS: Record<ResultKind, ReadonlySet<string>> = {
+  stress_result: new Set(["engine", "market", "timeframe", "startTime", "endTime", "assumptions", "params", "benchmark",
+    "methodology", "discovery", "windows", "finishedAt"]),
+  recipe_result: new Set(["recipe", "symbols", "settings", "results", "methodology", "finishedAt"]),
   backtest_result: new Set(["engine", "market", "timeframe", "startTime", "endTime", "assumptions", "params", "metrics",
     "segments", "executionTruth", "resultProvenance", "finishedAt", "output"]),
   search_result: new Set(["engine", "market", "timeframe", "startTime", "endTime", "assumptions", "baseParams", "varied",
@@ -725,16 +850,42 @@ function countOutput(raw: Record<string, unknown>): { trades: number; points: nu
   };
 }
 
-function parseSummary(kind: "backtest_result" | "search_result", raw: unknown, problems: string[]): Record<string, unknown> | null {
+/** SHARE-02: a recipe run's kept summary (backend `research/recipeResults.ts`). */
+function parseRecipeSummary(raw: Record<string, unknown>, problems: string[]): void {
+  const r = raw.recipe;
+  if (!isRecord(r) || typeof r.treeId !== "string" || !TREE.test(r.treeId) || typeof r.kind !== "string" || !RECIPE_KINDS.has(r.kind)) {
+    problems.push("summary.recipe must name a recipe and its kind");
+  } else {
+    unknownKeys(r, new Set(["treeId", "kind", "name"]), "summary.recipe", problems);
+    nameText(r.name, "summary.recipe.name", problems, 200, false);
+  }
+  if (!Array.isArray(raw.symbols) || raw.symbols.length > 50 || !raw.symbols.every((x) => typeof x === "string" && MARKET.test(x))) {
+    problems.push("summary.symbols must list at most 50 markets");
+  }
+  if (!isRecord(raw.settings)) problems.push("summary.settings must be an object");
+  const res = raw.results;
+  if (!isRecord(res) || res.kind !== (isRecord(r) ? r.kind : undefined) || res.provisional !== false) {
+    problems.push("summary.results must be the finished results of that recipe");
+  } else {
+    unknownKeys(res, new Set(["kind", "provisional", "readAt", "search", "folds", "retests"]), "summary.results", problems);
+    for (const k of ["search", "folds", "retests"]) {
+      if (res[k] !== undefined && (!Array.isArray(res[k]) || (res[k] as unknown[]).length > 2_000)) problems.push(`summary.results.${k} must be a list`);
+    }
+  }
+}
+
+function parseSummary(kind: ResultKind, raw: unknown, problems: string[]): Record<string, unknown> | null {
   if (!isRecord(raw)) { problems.push("summary is missing"); return null; }
   unknownKeys(raw, SUMMARY_KEYS[kind], "summary", problems);
+  if (kind === "recipe_result") { parseRecipeSummary(raw, problems); return raw; }
   const engine = raw.engine;
   if (!isRecord(engine) || (engine.type !== "native" && engine.type !== "pine")) problems.push("summary.engine must say native or pine");
   const market = raw.market;
   if (!isRecord(market) || typeof market.symbol !== "string" || !MARKET.test(market.symbol)) problems.push("summary.market must name its market");
   if (typeof raw.timeframe !== "string" || !isInterval(raw.timeframe)) problems.push("summary.timeframe is not a timeframe");
-  const start = stamp(raw.startTime, "summary.startTime", problems);
-  const end = stamp(raw.endTime, "summary.endTime", problems);
+  // A Stress analysis's span is its windows' (none: no window ran).
+  const start = stamp(raw.startTime, "summary.startTime", problems, kind !== "stress_result" || raw.startTime !== null);
+  const end = stamp(raw.endTime, "summary.endTime", problems, kind !== "stress_result" || raw.endTime !== null);
   if (start && end && Date.parse(start) >= Date.parse(end)) problems.push("summary.startTime must be before summary.endTime");
   if (!isRecord(raw.assumptions)) problems.push("summary.assumptions is missing (capital, fees, slippage)");
   else for (const k of ["initialCapital", "commissionPct", "slippageTicks"]) {
@@ -753,6 +904,10 @@ function parseSummary(kind: "backtest_result" | "search_result", raw: unknown, p
         if (Array.isArray(o.equityCurve) && o.equityCurve.length > MAX_EQUITY_POINTS_PER_RESULT) problems.push(`its equity curve has more than ${MAX_EQUITY_POINTS_PER_RESULT} points`);
       }
     }
+  } else if (kind === "stress_result") {
+    if (!isRecord(raw.benchmark) || typeof raw.benchmark.symbol !== "string" || !MARKET.test(raw.benchmark.symbol)) problems.push("summary.benchmark must name its market");
+    if (!Array.isArray(raw.windows) || raw.windows.length > 200) problems.push("summary.windows must list at most 200 windows");
+    if (!isRecord(raw.params)) problems.push("summary.params must be an object");
   } else {
     if (!Array.isArray(raw.varied)) problems.push("summary.varied must list the ranges searched");
     if (!Array.isArray(raw.best)) problems.push("summary.best must list the ranked settings");
@@ -774,7 +929,7 @@ function parseItem(raw: unknown, index: number): ParsedItem {
   if (statedDigest === null) problems.push("the item has no digest");
   else if (statedDigest !== digest) problems.push("the item was changed after it was exported (its digest does not match)");
   if (!kind) {
-    problems.push("the item is not a script, config, backtest or search");
+    problems.push("the item is not a script, config, backtest, search, Stress analysis or recipe run");
     return { index, kind, digest: statedDigest ?? digest, title, problems, provenance: null, body: null };
   }
   unknownKeys(raw, ITEM_KEYS[kind], "the item", problems);
@@ -807,7 +962,7 @@ function parseItem(raw: unknown, index: number): ParsedItem {
     }
   } else {
     const t = nameText(raw.title, "title", problems, 200);
-    const summary = parseSummary(kind, raw.summary, problems);
+    const summary = parseSummary(kind as ResultKind, raw.summary, problems);
     if (t && summary) body = { title: t, summary };
   }
   return { index, kind, digest: statedDigest ?? digest, title, problems, provenance,
@@ -927,7 +1082,7 @@ export async function classifyResearchFile(db: Db, parsed: ParsedFile, userId: s
   const items = parsed.items.map((p): PreviewItem => {
     const done = (category: ResearchCategory, reasons: string[], adoptAs: string | null): PreviewItem => {
       counts[category] += 1;
-      const isResult = p.kind === "backtest_result" || p.kind === "search_result";
+      const isResult = p.kind !== null && RESULT_KINDS.includes(p.kind);
       return { index: p.index, digest: p.digest, kind: p.kind, title: p.title, category, reasons,
         inBulk: category === "new", adoptAs, provenance: p.provenance,
         summary: isResult && p.body ? p.body.summary as Record<string, unknown> : null };
@@ -1071,7 +1226,7 @@ async function adoptWithin(db: Db, parsed: ParsedFile, userId: string, kinds: Re
     const caps: [ItemKind[], string, string, number, string][] = [
       [["pine_script"], "SELECT count(*)::int AS n FROM pine_scripts WHERE user_id = $1", "scripts", MAX_SCRIPTS_PER_ACCOUNT, "Delete some scripts"],
       [["strategy_config"], "SELECT count(*)::int AS n FROM strategy_configs WHERE owner_user_id = $1", "saved configs", MAX_CONFIGS_PER_ACCOUNT, "Delete some configs"],
-      [["backtest_result", "search_result"], "SELECT count(*)::int AS n FROM imported_research_results WHERE owner_user_id = $1",
+      [[...RESULT_KINDS], "SELECT count(*)::int AS n FROM imported_research_results WHERE owner_user_id = $1",
         "imported results", MAX_IMPORTED_RESULTS_PER_ACCOUNT, "Delete some imported results"],
     ];
     for (const [k, sql, what, max, fix] of caps) {
@@ -1116,7 +1271,7 @@ async function adoptWithin(db: Db, parsed: ParsedFile, userId: string, kinds: Re
         await db.query(
           `INSERT INTO imported_research_results (owner_user_id, kind, title, summary, import_source, export_id, item_digest)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [input.userId, p.kind === "search_result" ? "search" : "backtest", b.title, JSON.stringify(b.summary),
+          [input.userId, STORED_KIND[p.kind as ResultKind], b.title, JSON.stringify(b.summary),
             JSON.stringify(importSource), parsed.exportId, p.digest]);
       }
       result.adopted.push({ index: p.index, digest: p.digest, kind: p.kind, name: p.adoptAs });
@@ -1132,17 +1287,28 @@ async function adoptWithin(db: Db, parsed: ParsedFile, userId: string, kinds: Re
 // ── imported results ────────────────────────────────────────────────────────
 
 export interface ImportedResult {
-  id: string; kind: "backtest" | "search"; title: string; summary: Record<string, unknown>;
+  id: string; kind: ImportedKind; title: string; summary: Record<string, unknown>;
   source: { label: string; exportedBy: string | null; exportedAt: string | null; originalSource: FirstSource | null };
   importedAt: string;
-  /** Always false: an imported figure is the source's until this account runs it itself. */
+  /** Always false: an imported figure is the source's, whatever this account later runs itself. */
   reproducedHere: false;
+  /**
+   * SHARE-02: this account's own backtest started from these settings
+   * ("Reproduce here"), with its own state — independently computed here, and
+   * shown beside, never instead of, the imported figures. Null: none yet.
+   */
+  reproduction: { backtestId: string; status: string; metrics: unknown } | null;
+  /** Backtest results only: the ordinary own run "Reproduce here" prefills, or why it cannot. */
+  reproduce: { request: Record<string, unknown> | null; reason: string | null } | null;
 }
 
 export async function listImportedResults(userId: string): Promise<ImportedResult[]> {
-  const { rows } = await query<{ id: string; kind: "backtest" | "search"; title: string; summary: Record<string, unknown>;
-    import_source: Record<string, unknown>; imported_at: Date }>(
-    "SELECT id, kind, title, summary, import_source, imported_at FROM imported_research_results WHERE owner_user_id = $1 ORDER BY imported_at DESC",
+  const { rows } = await query<{ id: string; kind: ImportedKind; title: string; summary: Record<string, unknown>;
+    import_source: Record<string, unknown>; imported_at: Date; rb_id: string | null; rb_status: string | null; rb_metrics: unknown }>(
+    `SELECT i.id, i.kind, i.title, i.summary, i.import_source, i.imported_at, b.id AS rb_id, b.status AS rb_status, b.metrics AS rb_metrics
+       FROM imported_research_results i
+       LEFT JOIN backtests b ON b.id = i.reproduced_backtest_id AND b.owner_user_id = i.owner_user_id
+      WHERE i.owner_user_id = $1 ORDER BY i.imported_at DESC`,
     [userId]);
   return rows.map((r) => ({
     id: r.id, kind: r.kind, title: r.title, summary: r.summary,
@@ -1154,7 +1320,51 @@ export async function listImportedResults(userId: string): Promise<ImportedResul
     },
     importedAt: r.imported_at.toISOString(),
     reproducedHere: false,
+    reproduction: r.rb_id ? { backtestId: r.rb_id, status: r.rb_status ?? "queued", metrics: r.rb_metrics ?? null } : null,
+    reproduce: r.kind === "backtest" ? reproductionRequest(r.summary) : null,
   }));
+}
+
+/**
+ * SHARE-02 — the ordinary backtest request an imported backtest result's
+ * settings make (native strategies only): what "Reproduce here" prefills and
+ * the account then starts itself, through the ordinary route, with every
+ * limit and check of a backtest it typed in. Null with the reason when it
+ * cannot be reproduced here as is.
+ */
+export function reproductionRequest(summary: Record<string, unknown>): { request: Record<string, unknown> | null; reason: string | null } {
+  const engine = isRecord(summary.engine) ? summary.engine : {};
+  if (engine.type !== "native" || typeof engine.strategyKey !== "string") {
+    return { request: null, reason: "A Pine result is reproduced from the script: adopt the script, then backtest it from the Pine editor with these dates and costs." };
+  }
+  const market = isRecord(summary.market) ? summary.market : {};
+  const a = isRecord(summary.assumptions) ? summary.assumptions : {};
+  const symbol = typeof market.canonicalInstrument === "string" ? market.canonicalInstrument : market.symbol;
+  return {
+    request: {
+      strategyKey: engine.strategyKey, symbol, timeframe: summary.timeframe,
+      startTime: summary.startTime, endTime: summary.endTime, params: isRecord(summary.params) ? summary.params : {},
+      initialCapital: a.initialCapital, commissionPct: a.commissionPct, slippageTicks: a.slippageTicks,
+      ...(typeof a.holdoutFraction === "number" ? { holdoutFraction: a.holdoutFraction } : {}),
+    },
+    reason: null,
+  };
+}
+
+/**
+ * SHARE-02 — link the account's own backtest it started from an imported
+ * backtest result. Both must be the caller's own (another account's id reads
+ * as missing); an existing link is replaced only by another own backtest.
+ */
+export async function linkReproduction(userId: string, importedId: string, backtestId: string): Promise<boolean> {
+  if (!UUID.test(importedId) || !UUID.test(backtestId)) return false;
+  const res = await query(
+    `UPDATE imported_research_results i SET reproduced_backtest_id = b.id
+       FROM backtests b
+      WHERE i.id = $1 AND i.owner_user_id = $3 AND i.kind = 'backtest'
+        AND b.id = $2 AND b.owner_user_id = $3 AND b.optimization_run_id IS NULL AND b.stress_run_id IS NULL`,
+    [importedId, backtestId, userId]);
+  return (res.rowCount ?? 0) > 0;
 }
 
 /** Only the account's own imported result; another account's id reads as missing. */

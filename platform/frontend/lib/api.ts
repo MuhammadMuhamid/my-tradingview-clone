@@ -171,6 +171,8 @@ export interface PineScript {
    * account's own copy; it cannot be edited or deleted in place.
    */
   owned?: boolean;
+  /** OWNER17:SHARE-02: present only on a copy adopted from a shared research file (its source label). */
+  importedFrom?: string;
 }
 
 /** A shared built-in script: read-only for every account; copy it to change it. */

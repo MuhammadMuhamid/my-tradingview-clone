@@ -1355,6 +1355,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                           onClick={() => onUse(recipe, picked)}>Use in the form above</Button>
                       )}
                       {!ownResults && (
+                        /* accent-is-meaning: a link to this recipe's leaderboard, not a selection state */
                         <Link className="text-accent underline-offset-2 hover:underline" href={`/research?tab=results&tree=${encodeURIComponent(recipe.treeId)}`}>
                           This recipe&rsquo;s leaderboard →
                         </Link>

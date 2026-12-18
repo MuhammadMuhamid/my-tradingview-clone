@@ -707,8 +707,12 @@ test("research gateway: every account, own runs only, honest when Research is do
     const retested = (await as(standard, "GET", `/api/research/optimize/runs/${OWN_REPLAY}/results`)).json();
     assert.equal(retested.fromRun, OWN_SEARCH);
     assert.deepEqual(retested.results.retests[0].rows.map((r: { rank: number; retest: { netPct: number } }) => [r.rank, r.retest.netPct]), [[1, 2.5], [2, -1.5]]);
-    // The owner may not pass a search to re-test: its holdouts re-test its leaderboards, as before.
-    assert.equal((await as(admin, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: OWN_SEARCH })).statusCode, 422);
+    // Another account's search is not the owner's to re-test either (not found, before the service is asked);
+    // and the owner passes none of its own: its holdouts re-test its leaderboards, as before.
+    assert.equal((await as(admin, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: OWN_SEARCH })).statusCode, 404);
+    const ownerRetest = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: RUN });
+    assert.equal(ownerRetest.statusCode, 422, ownerRetest.body);
+    assert.match(ownerRetest.json().error, /re-tests the saved settings of your leaderboards/);
     fake.setNextId(RUN);
   });
 });

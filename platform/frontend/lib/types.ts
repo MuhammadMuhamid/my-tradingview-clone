@@ -129,6 +129,8 @@ export interface StrategyConfig {
   isDefault: boolean;
   createdAt: string;
   updatedAt: string;
+  /** OWNER17:SHARE-02: present only on a config adopted from a shared research file (its source label). */
+  importedFrom?: string;
 }
 
 export type BacktestStatus = "queued" | "running" | "done" | "error";

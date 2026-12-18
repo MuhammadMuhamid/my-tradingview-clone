@@ -13,7 +13,7 @@ import { userIdOf } from "../../security/requestUser";
 import { compilePineInWorker, PineBusyError } from "../../pine/runInWorker";
 import {
   MAX_FILE_BYTES, ResearchFileError, adoptResearchFile, buildResearchExport, deleteImportedResult, listExportable,
-  listImportedResults, parseAdoptRequest, previewResearchFile, type ExportSelection, type PineKindOf,
+  linkReproduction, listImportedResults, parseAdoptRequest, previewResearchFile, type ExportSelection, type PineKindOf,
 } from "../../research/researchFile";
 
 /** The kind a save would record: compiled off-thread, never run. A script with errors is kept as an indicator draft, as the editor does. */
@@ -47,7 +47,7 @@ export async function researchFileRoutes(app: FastifyInstance, opts: {
     else if (isRecord(body.select)) {
       const s = body.select;
       select = { pineScripts: list(s.pineScripts), configs: list(s.configs), backtests: list(s.backtests),
-        searches: list(s.searches), imported: list(s.imported) };
+        searches: list(s.searches), imported: list(s.imported), stress: list(s.stress), recipes: list(s.recipes) };
     } else return reply.code(400).send({ error: "Choose what to export (select), or export everything (select: \"all\")." });
     try {
       const { document, notes } = await buildResearchExport({
@@ -89,6 +89,19 @@ export async function researchFileRoutes(app: FastifyInstance, opts: {
 
   /** Results this account adopted: the source's figures, never reproduced here. */
   app.get("/api/research-files/imported", async (req) => ({ results: await listImportedResults(userIdOf(req)) }));
+
+  /**
+   * SHARE-02 "Reproduce here": after the account itself started an ordinary
+   * backtest from an imported result's settings (`POST /api/backtests`, the
+   * explicit click), link that own run to it. Both must be the caller's own.
+   */
+  app.post("/api/research-files/imported/:id/reproduction", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = isRecord(req.body) ? req.body : {};
+    if (typeof body.backtestId !== "string") return reply.code(400).send({ error: "Name your backtest that reproduces this result." });
+    if (!(await linkReproduction(userIdOf(req), id, body.backtestId))) return reply.code(404).send({ error: "imported result or backtest not found" });
+    return { linked: true };
+  });
 
   app.delete("/api/research-files/imported/:id", async (req, reply) => {
     const { id } = req.params as { id: string };

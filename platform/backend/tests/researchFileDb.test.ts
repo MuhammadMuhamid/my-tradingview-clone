@@ -383,4 +383,98 @@ test("research files: A exports its own work, B previews and adopts into B only"
     assert.equal(adopt.statusCode, 200, adopt.body.slice(0, 300));
     assert.equal(adopt.json().adopted.length, 4);
   });
+  await t.test("SHARE-02: Stress and recipe results travel as the source's; Reproduce here links B's own run; adopted copies are badged", async () => {
+    const stressRepo = await import("../src/repositories/stress");
+    const { rows: [strategy] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");
+    // A's own finished Stress analysis with one window, and A's own kept recipe run (RES-02, its own results).
+    const analysis = await stressRepo.createStressRun({
+      strategyId: strategy!.id, configId: null, sourceBacktestId: null, symbol: "BTCUSDT", timeframe: "1h", params: { atrLen: 14, ALERT_SECRET: "zzzzzzzzzzzzzzzzzzzz" },
+      initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, benchmarkSymbol: "BTCUSDT", benchmarkInterval: "1d",
+      discovery: { searched: { startMs: 0, endMs: 1 }, benchmark: { symbol: "BTCUSDT", interval: "1d" } } as never,
+      windows: [], ownerUserId: A,
+    });
+    const windowId = (await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks,
+         status, metrics, stress_run_id, owner_user_id)
+       VALUES ($1, 'BTCUSDT', '1h', '2026-02-01T00:00:00Z', '2026-02-10T00:00:00Z', '{}', 1000, 0.1, 2, 'done', '{"netProfitPct": -3.5}', $2, $3)
+       RETURNING id`, [strategy!.id, analysis.id, A])).rows[0]!.id;
+    await query("UPDATE stress_runs SET status = 'done', finished_at = now(), windows = $2 WHERE id = $1", [analysis.id, JSON.stringify([
+      { rank: 1, startMs: Date.parse("2026-02-01"), endMs: Date.parse("2026-02-10"), bars: 9, benchmarkReturnPct: -20, benchmarkDrawdownPct: 25,
+        benchmarkVolatilityPct: 4, selectedBy: { metric: "drawdown", value: 25 }, backtestId: windowId }])]);
+    const RECIPE = "bt-20261218T090000Z-0123456789ab";
+    await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings, output_scope)
+                 VALUES ($1, $2, true, 'optimizer1y15m', 'search', 'Optimize ma_rr_v9 15m · quick', '["SOLUSDT"]', '{"effort": "quick"}', 'run')`, [RECIPE, A]);
+    await query(`INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results) VALUES ($1, $2, 'search', 'completed', $3)`, [RECIPE, A,
+      JSON.stringify({ kind: "search", provisional: false, readAt: "2026-12-18T09:30:00.000Z",
+        search: [{ symbol: "SOLUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, inputs: { "Fast length": 20 } }] })]);
+
+    const items = (await call("a", "GET", "/api/research-files/items")).json();
+    assert.deepEqual(items.stress.map((x: { id: string }) => x.id), [analysis.id]);
+    assert.deepEqual(items.recipes.map((x: { id: string }) => x.id), [RECIPE]);
+    assert.deepEqual([(await call("b", "GET", "/api/research-files/items")).json().stress, (await call("b", "GET", "/api/research-files/items")).json().recipes], [[], []]);
+    // B cannot export them by id.
+    const theirs = await call("b", "POST", "/api/research-files/export", { select: { stress: [analysis.id], recipes: [RECIPE] } });
+    assert.equal(theirs.statusCode, 400, theirs.body);
+    assert.match(theirs.json().error, /Not yours to export: 1 chosen Stress analysis\(es\), 1 chosen recipe run\(s\)/);
+
+    const exp = await call("a", "POST", "/api/research-files/export", { select: { stress: [analysis.id], recipes: [RECIPE] }, label: "Alice research" });
+    assert.equal(exp.statusCode, 200, exp.body);
+    const doc = exp.json() as { items: Record<string, any>[] };
+    assert.deepEqual(doc.items.map((i) => i.kind).sort(), ["recipe_result", "stress_result"]);
+    const stress = doc.items.find((i) => i.kind === "stress_result")!;
+    assert.equal(stress.summary.windows[0].result.metrics.netProfitPct, -3.5, "each window's own result travels");
+    assert.equal(stress.summary.windows[0].backtestId, undefined, "no row id");
+    assert.equal(stress.summary.params.ALERT_SECRET, undefined, "no secret");
+    assert.match(stress.summary.methodology, /hindsight/);
+    assert.ok(!exp.body.includes(windowId) && !exp.body.includes(analysis.id) && !exp.body.includes(RECIPE), "no ids");
+    const recipe = doc.items.find((i) => i.kind === "recipe_result")!;
+    assert.deepEqual([recipe.summary.recipe.treeId, recipe.summary.results.search[0].score], ["optimizer1y15m", 12.5]);
+
+    const before = await workCount();
+    const adopt = await call("b", "POST", "/api/research-files/adopt", { document: doc, select: "all", copy: [] });
+    assert.equal(adopt.statusCode, 200, adopt.body);
+    assert.equal(adopt.json().adopted.length, 2);
+    assert.equal(await workCount(), before, "nothing was queued or run");
+    const imported = (await call("b", "GET", "/api/research-files/imported")).json().results as Record<string, any>[];
+    for (const kind of ["stress", "recipe"]) {
+      const r = imported.find((x) => x.kind === kind)!;
+      assert.equal(r.reproducedHere, false, `${kind}: the source's figures`);
+      assert.equal(r.reproduce, null, `${kind}: Reproduce here is offered for a backtest result`);
+    }
+    assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE owner_user_id = $1", [B])).rowCount, 0,
+      "an imported recipe result is never B's own recipe run (cannot be re-tested as one)");
+
+    // Reproduce here: the imported backtest result prefills an ordinary own run; B starts it itself, then links it.
+    const one = await call("a", "POST", "/api/research-files/export", { select: { backtests: [backtestId] }, label: "Alice research" });
+    assert.equal((await call("b", "POST", "/api/research-files/adopt", { document: one.json(), select: "all", copy: [] })).statusCode, 200);
+    const bt = ((await call("b", "GET", "/api/research-files/imported")).json().results as Record<string, any>[]).find((x) => x.kind === "backtest")!;
+    assert.deepEqual(bt.reproduce.request, {
+      strategyKey: "ma_rr_v9", symbol: "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot", timeframe: "1h",
+      startTime: "2026-01-01T00:00:00.000Z", endTime: "2026-06-01T00:00:00.000Z", params: { atrLen: 14 },
+      initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+    });
+    assert.equal(bt.reproduction, null);
+    const ownRun = async (owner: string) => (await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct, slippage_ticks, status, owner_user_id)
+       VALUES ($1, 'BTCUSDT', '1h', '2026-01-01', '2026-06-01', '{"atrLen": 14}', 1000, 0.1, 2, 'queued', $2) RETURNING id`, [strategy!.id, owner])).rows[0]!.id;
+    const bRun = await ownRun(B);
+    const aRun = await ownRun(A);
+    assert.equal((await call("b", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: aRun })).statusCode, 404, "not B's run");
+    assert.equal((await call("c", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: bRun })).statusCode, 404, "not C's import");
+    assert.equal((await call("b", "POST", `/api/research-files/imported/${bt.id}/reproduction`, { backtestId: bRun })).statusCode, 200);
+    const linked = ((await call("b", "GET", "/api/research-files/imported")).json().results as Record<string, any>[]).find((x) => x.id === bt.id)!;
+    assert.deepEqual([linked.reproducedHere, linked.reproduction.backtestId, linked.reproduction.status], [false, bRun, "queued"],
+      "the imported copy stays the source's; B's own run is linked beside it");
+    assert.equal(linked.summary.metrics.netProfitPct, 12.5, "the imported figures are never replaced");
+    await query("DELETE FROM backtests WHERE id = ANY($1::uuid[])", [[bRun, aRun]]);
+
+    // Badges: an adopted script/config says where it came from; one written here says nothing.
+    const { listScripts } = await import("../src/repositories/pineScripts");
+    const bScripts = await listScripts(B);
+    assert.ok(bScripts.some((x) => x.importedFrom === "Alice research"));
+    assert.ok((await listScripts(A)).filter((x) => x.owned).every((x) => x.importedFrom === undefined));
+    const strategiesRepo = await import("../src/repositories/strategies");
+    const bConfigs = await strategiesRepo.listConfigs(B);
+    assert.ok(bConfigs.length > 0 && bConfigs.every((x) => x.importedFrom === "Alice research"));
+  });
 });

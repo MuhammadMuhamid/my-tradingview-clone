@@ -76,7 +76,8 @@ export function RecipeRunResults({ runId }: { runId: string }) {
       </p>
       {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
       {r.search && r.search.length > 0 && (
-        <table data-recipe-results-search className="w-full text-left">
+        <div className="overflow-x-auto">
+        <table data-recipe-results-search className="w-full min-w-[560px] text-left">
           <caption className="pb-1 text-left text-ink-muted">Best setting per symbol (in-sample: chosen and scored on the same dates)</caption>
           <thead><tr className="text-ink-faint">
             <th className="px-2 py-1">Symbol</th><th className="px-2 py-1 text-right">Score</th><th className="px-2 py-1 text-right">Net</th>
@@ -93,9 +94,11 @@ export function RecipeRunResults({ runId }: { runId: string }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {r.folds && r.folds.length > 0 && (
-        <table data-recipe-results-folds className="w-full text-left">
+        <div className="overflow-x-auto">
+        <table data-recipe-results-folds className="w-full min-w-[560px] text-left">
           <caption className="pb-1 text-left text-ink-muted">Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)</caption>
           <thead><tr className="text-ink-faint">
             <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th><th className="px-2 py-1">Rule</th>
@@ -118,9 +121,11 @@ export function RecipeRunResults({ runId }: { runId: string }) {
               ))))}
           </tbody>
         </table>
+        </div>
       )}
       {r.retests && r.retests.length > 0 && (
-        <table data-recipe-results-retests className="w-full text-left">
+        <div className="overflow-x-auto">
+        <table data-recipe-results-retests className="w-full min-w-[560px] text-left">
           <caption className="pb-1 text-left text-ink-muted">Saved settings re-tested on dates they were not chosen on (first ten by in-sample rank)</caption>
           <thead><tr className="text-ink-faint">
             <th className="px-2 py-1">Symbol</th><th className="px-2 py-1 text-right">Rank</th><th className="px-2 py-1 text-right">In-sample net</th>
@@ -142,6 +147,7 @@ export function RecipeRunResults({ runId }: { runId: string }) {
               ))))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

@@ -17,16 +17,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Card, CardHeader, Checkbox, Notice, Select, TextInput } from "@/components/ui";
 import { fmtUtcStamp } from "@/lib/format";
+import Link from "next/link";
+import { api } from "@/lib/api";
 import { downloadJsonFile } from "@/lib/shariah";
 import {
   EXPORTABLE_GROUP_LABEL, MAX_RESEARCH_FILE_DISK_BYTES, RESEARCH_CATEGORY_LABEL, readResearchFileText, RESEARCH_KIND_LABEL, researchFilesApi, summaryFigure,
   type Exportable, type ExportableGroup, type ImportedResult, type ResearchCategory, type ResearchPreview, type ResearchPreviewItem,
 } from "@/lib/researchFiles";
 
-const GROUPS: ExportableGroup[] = ["pineScripts", "configs", "backtests", "searches", "imported"];
+const GROUPS: ExportableGroup[] = ["pineScripts", "configs", "backtests", "searches", "stress", "recipes", "imported"];
 const CATEGORY_ORDER: ResearchCategory[] = ["new", "conflict", "identical", "incompatible", "invalid"];
 const countLabel = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-const isResult = (i: ResearchPreviewItem): boolean => i.kind === "backtest_result" || i.kind === "search_result";
+const isResult = (i: ResearchPreviewItem): boolean =>
+  i.kind === "backtest_result" || i.kind === "search_result" || i.kind === "stress_result" || i.kind === "recipe_result";
 
 /** The plain facts a result was computed under, from the source's summary. Text only. */
 function Assumptions({ summary }: { summary: Record<string, unknown> }) {
@@ -44,6 +47,18 @@ function Assumptions({ summary }: { summary: Record<string, unknown> }) {
 }
 
 function Headline({ kind, summary }: { kind: string; summary: Record<string, unknown> }) {
+  // SHARE-02: a Stress analysis (hindsight windows) and a recipe run (its own kept results).
+  if (kind === "stress" || kind === "stress_result") {
+    const windows = Array.isArray((summary as { windows?: unknown }).windows) ? (summary as { windows: unknown[] }).windows.length : 0;
+    const benchmark = (summary as { benchmark?: { symbol?: unknown } }).benchmark?.symbol;
+    return <>Stress: {windows} window{windows === 1 ? "" : "s"} when {typeof benchmark === "string" ? benchmark : "the benchmark"} was under stress (chosen with hindsight, not out-of-sample)</>;
+  }
+  if (kind === "recipe" || kind === "recipe_result") {
+    const recipe = (summary as { recipe?: { kind?: unknown; treeId?: unknown } }).recipe ?? {};
+    return <>Recipe {String(recipe.kind ?? "run")} · {String(recipe.treeId ?? "")}
+      {(summary as { results?: { search?: unknown[] } }).results?.search?.length
+        ? <> · best score {summaryFigure(summary, ["results", "search", "0", "score"])}</> : null}</>;
+  }
   if (kind === "search" || kind === "search_result") {
     return <>Best in-sample {summaryFigure(summary, ["best", "0", "inSample", "netPct"], "%")} · final window{" "}
       {summaryFigure(summary, ["holdout", "netPct"], "%")} · {summaryFigure(summary, ["tested"])} settings tested</>;
@@ -84,7 +99,7 @@ export function ResearchFileExchange() {
     if (typeof window !== "undefined" && window.location.hash === "#research-files") anchor.current?.scrollIntoView?.();
   }, []);
 
-  const total = exportable ? GROUPS.reduce((n, g) => n + exportable[g].length, 0) : 0;
+  const total = exportable ? GROUPS.reduce((n, g) => n + (exportable[g] ?? []).length, 0) : 0;
   const chosenCount = GROUPS.reduce((n, g) => n + chosen[g].size, 0);
   const toggle = (set: Set<string>, value: string, on: boolean): Set<string> => {
     const next = new Set(set);
@@ -160,6 +175,31 @@ export function ResearchFileExchange() {
     }
   };
 
+  /*
+   * SHARE-02 "Reproduce here": an imported backtest result's settings, shown
+   * first; only the explicit click starts the ordinary own backtest (every
+   * limit and check of a backtest typed in), which is then linked beside the
+   * imported copy. The imported figures stay the source's.
+   */
+  const [reproducing, setReproducing] = useState<string | null>(null);
+  const reproduce = async (r: ImportedResult) => {
+    const request = r.reproduce?.request;
+    if (!request) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const run = await api.createBacktest(request as Parameters<typeof api.createBacktest>[0]);
+      await researchFilesApi.linkReproduction(r.id, run.id);
+      setReproducing(null);
+      setMessage({ tone: "success", text: "Your own backtest of these settings is queued. It is listed below the imported result once it runs." });
+      await load();
+    } catch (e) {
+      fail("Your backtest was not started.", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async (r: ImportedResult) => {
     setBusy(true);
     try {
@@ -201,11 +241,11 @@ export function ResearchFileExchange() {
           </div>
           {choosing && exportable && (
             <div className="rounded-md border border-border p-2">
-              {GROUPS.filter((g) => exportable[g].length > 0).map((g) => (
+              {GROUPS.filter((g) => (exportable[g] ?? []).length > 0).map((g) => (
                 <fieldset key={g} className="mb-2">
                   <legend className="font-medium text-ink">{EXPORTABLE_GROUP_LABEL[g]}</legend>
                   <ul className="max-h-40 space-y-1 overflow-auto" aria-label={`Your ${EXPORTABLE_GROUP_LABEL[g].toLowerCase()}`}>
-                    {exportable[g].map((e) => (
+                    {(exportable[g] ?? []).map((e) => (
                       <li key={e.id} className="flex items-center gap-2 text-ink">
                         <Checkbox checked={chosen[g].has(e.id)} label={`Export ${e.title}`}
                           onChange={(on) => setChosen((c) => ({ ...c, [g]: toggle(c[g], e.id, on) }))} />
@@ -336,8 +376,35 @@ export function ResearchFileExchange() {
                             {r.source.exportedAt && <>, shared {fmtUtcStamp(r.source.exportedAt)}</>}. Run it yourself to reproduce it.
                           </p>
                           <Assumptions summary={r.summary} />
+                          {r.reproduction && (
+                            <p data-reproduced-here className="text-ink">
+                              Independently reproduced here: your own backtest ({r.reproduction.status === "done"
+                                ? <>net {summaryFigure({ m: r.reproduction.metrics ?? {} }, ["m", "netProfitPct"], "%")}</> : r.reproduction.status})
+                              {" "}
+                              {/* accent-is-meaning: a link to the account's own reproduced backtest, not a selection state */}
+                              <Link className="text-accent underline-offset-2 hover:underline" href={`/research/${r.reproduction.backtestId}`}>Open it →</Link>
+                            </p>
+                          )}
+                          {r.reproduce?.reason && <p className="text-ink-faint">{r.reproduce.reason}</p>}
+                          {reproducing === r.id && r.reproduce?.request && (
+                            <div data-reproduce-confirm className="mt-1 space-y-1 rounded-md border border-border px-2 py-1">
+                              <p>Run this yourself, here, with the same settings: {String(r.reproduce.request.strategyKey)} on{" "}
+                                {String(r.reproduce.request.symbol)}, {String(r.reproduce.request.timeframe)},{" "}
+                                {fmtUtcStamp(String(r.reproduce.request.startTime))} to {fmtUtcStamp(String(r.reproduce.request.endTime))}, the
+                                capital, fee, slippage and inputs above. It is an ordinary backtest of your own.</p>
+                              <span className="flex gap-2">
+                                <Button disabled={busy} onClick={() => void reproduce(r)}>Run it here</Button>
+                                <Button disabled={busy} onClick={() => setReproducing(null)}>Cancel</Button>
+                              </span>
+                            </div>
+                          )}
                         </div>
-                        <Button disabled={busy} onClick={() => void remove(r)} label={`Delete ${r.title}`}>Delete</Button>
+                        <span className="flex gap-2">
+                          {r.reproduce?.request && reproducing !== r.id && (
+                            <Button disabled={busy} onClick={() => setReproducing(r.id)} label={`Reproduce ${r.title} here`}>Reproduce here</Button>
+                          )}
+                          <Button disabled={busy} onClick={() => void remove(r)} label={`Delete ${r.title}`}>Delete</Button>
+                        </span>
                       </div>
                     </li>
                   ))}
