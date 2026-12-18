@@ -19,7 +19,7 @@ import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
 import { isAdmin, userIdOf } from "../../security/requestUser";
-import { limitSource, limitsFor } from "../../optimizer/searchLimits";
+import { USER_ACTIVE_BACKTESTS, limitSource, limitsFor } from "../../optimizer/searchLimits";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -48,11 +48,12 @@ export const DEFAULT_INITIAL_CAPITAL = 1000;
  * the administrator's own backtest or Stress window never waits behind a
  * standard run; their search combinations can wait behind the runs below.
  * So the number waiting is capped: per account, a full several-markets batch
- * (a standard account's `batchMarkets`, default 20, which the form also
- * states); across every standard account, three such batches. Over either cap
- * is a 429 with the sentence; nothing is queued.
+ * (20); across every standard account, three such batches. Over either cap
+ * is a 429 with the sentence; nothing is queued. OWNER17:CMP-04 review LOW-2:
+ * its own setting, `SEARCH_USER_MAX_ACTIVE_BACKTESTS` (default 20), not tied
+ * to the batch size the forms allow.
  */
-export const USER_MAX_ACTIVE_BACKTESTS = limitsFor("user").batchMarkets;
+export const USER_MAX_ACTIVE_BACKTESTS = USER_ACTIVE_BACKTESTS;
 export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 3 * USER_MAX_ACTIVE_BACKTESTS;
 
 /**
@@ -260,7 +261,7 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
           [owner]);
         const busy = (active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS
           ? `This account already has ${active!.mine} backtests waiting or running (at most `
-            + `${USER_MAX_ACTIVE_BACKTESTS}, ${limitSource("user", "batchMarkets")}). Wait for one to finish, or cancel one, and try again.`
+            + `${USER_MAX_ACTIVE_BACKTESTS}, the limit the administrator sets for standard accounts). Wait for one to finish, or cancel one, and try again.`
           : (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
             ? "The server is busy with other accounts' backtests. Try again shortly."
             : null;

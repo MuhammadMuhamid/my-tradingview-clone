@@ -38,7 +38,7 @@ import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../
 import { isAdmin, userIdOf } from "../../security/requestUser";
 import type { UserRole } from "../../repositories/users";
 import {
-  MAX_QUEUED_COMBINATIONS, limitSource, limitsFor, roleOf, type LimitKey, type SearchLimits,
+  forPine, limitSource, limitsFor, queueRoom, roleOf, type LimitKey, type SearchLimits,
 } from "../../optimizer/searchLimits";
 import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
@@ -108,6 +108,8 @@ interface Validated {
   barsPerRun: number;
   /** Review F1: candles loaded across every feed — the most any one combination loads, and the whole search. */
   feedBarsPerRun: number; feedBarsTotal: number; feeds: FeedBarCost[];
+  /** OWNER17:CMP-04: the limits this search was checked against (a Pine search's carry the Pine ceiling). */
+  limits: SearchLimits;
 }
 
 const n = (x: number) => x.toLocaleString("en-US");
@@ -117,7 +119,11 @@ const feedList = (feeds: readonly FeedBarCost[]) =>
 type Check = { ok: true; value: Validated } | { ok: false; code: number; error: string };
 
 /** OWNER17:CMP-04: whose limits a request runs under. */
-export interface SearchAccount { role: UserRole; limits: SearchLimits }
+export interface SearchAccount {
+  role: UserRole; limits: SearchLimits;
+  /** Limits lowered by something other than the account's tier, with who set them (a Pine search's worker, review MEDIUM-2). */
+  capped?: Partial<Record<LimitKey, string>>;
+}
 /** Fail closed: a caller that names no account gets a standard account's limits. */
 const STANDARD = (): SearchAccount => ({ role: "user", limits: limitsFor("user") });
 export const accountOf = (req: FastifyRequest): SearchAccount => {
@@ -125,7 +131,9 @@ export const accountOf = (req: FastifyRequest): SearchAccount => {
   return { role, limits: limitsFor(role) };
 };
 /** "(the limit … sets …)": which limit refused, and who may change it. */
-const by = (a: SearchAccount, key: LimitKey) => limitSource(a.role, key);
+const by = (a: SearchAccount, key: LimitKey) => a.capped?.[key] ?? limitSource(a.role, key);
+/** The Pine worker's own ceiling, said when it is what refused. */
+const PINE_CEILING = "the Pine engine's memory and time limit for one setting on this server";
 
 /** The budget and the ranking rule of a search, native or Pine. */
 function searchShape(body: Body, account: SearchAccount): { budget: number; objective: Objective } | { error: string } {
@@ -282,7 +290,7 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
       commissionPct: market.commissionPct,
       slippageTicks: (body.slippageTicks as number | undefined) ?? DEFAULT_SLIPPAGE_TICKS,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
-      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
+      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds, limits: L,
     },
   };
 }
@@ -319,8 +327,13 @@ export const PINE_NO_TRADING_RULES = "This script has no trading rules (strategy
  * of the period can be scored on its own — the native search's rule.
  */
 async function validatePine(body: Body, nowMs: number, registry: ProviderRegistry, owner: string | null,
-  account: SearchAccount): Promise<Check> {
+  tier: SearchAccount): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
+  // Review MEDIUM-2: a Pine setting runs in the Pine worker, whose heap and time budget have their own ceiling.
+  const pine = forPine(tier.limits);
+  const account: SearchAccount = {
+    ...tier, limits: pine.limits, capped: Object.fromEntries(pine.capped.map((k) => [k, PINE_CEILING])),
+  };
   const L = account.limits;
   if (body.strategyKey !== undefined) return bad("Choose a built-in strategy or a Pine script, not both.");
   if (typeof body.pineScriptId !== "string" || !UUID_RE.test(body.pineScriptId) || owner === null) return bad("script not found", 404);
@@ -483,7 +496,7 @@ async function validatePine(body: Body, nowMs: number, registry: ProviderRegistr
       commissionPct: market.commissionPct,
       slippageTicks: effective.slippageTicks,
       holdoutFraction: (body.holdoutFraction as number | undefined) ?? DEFAULT_HOLDOUT_FRACTION,
-      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds,
+      barsPerRun, feedBarsPerRun, feedBarsTotal, feeds, limits: L,
     },
   };
 }
@@ -680,7 +693,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
     const v = checked.value;
     return {
       gridSize: v.plan.gridSize, total: v.plan.total, sampled: v.plan.sampled, seed: v.plan.seed,
-      barsPerRun: v.barsPerRun, budget: v.budget, maxBudget: account.limits.combinations, limits: account.limits,
+      barsPerRun: v.barsPerRun, budget: v.budget, maxBudget: v.limits.combinations, limits: v.limits,
       // Review F1: what the search really loads, every feed included.
       feedBarsPerRun: v.feedBarsPerRun, feedBarsTotal: v.feedBarsTotal,
       feeds: v.feeds,
@@ -696,7 +709,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
 
   app.post("/api/optimizer/runs", async (req, reply) => {
     const owner = userIdOf(req);
-    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, owner, accountOf(req));
+    const account = accountOf(req);
+    const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, owner, account);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
     const v = checked.value;
 
@@ -746,7 +760,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         `SELECT count(*)::int AS waiting FROM backtests
           WHERE optimization_run_id IS NOT NULL AND status IN ('queued', 'running')`);
       const waiting = queue[0]?.waiting ?? 0;
-      const room = MAX_QUEUED_COMBINATIONS - waiting;
+      // Review MEDIUM-1: the administrator's tier has room standard accounts can never fill.
+      const room = queueRoom(account.role, waiting);
       if (v.plan.total > room) return { waiting, room };
       const { rows: [parent] } = await runQuery<DbRun>(
         `INSERT INTO optimization_runs

@@ -119,8 +119,10 @@ async function main(): Promise<void> {
   {
     const limits = searchLimitsSummary();
     app.log.info({ admin: limits.admin, user: limits.user, queuedCombinations: limits.queuedCombinations,
+      userActiveBacktests: limits.userActiveBacktests,
       ceilings: limits.ceilings, machine: limits.machine, cores: limits.cores }, "search limits");
-    for (const note of limits.notes) app.log.warn({ setting: note.split("=")[0] }, note);
+    // Review LOW-5: the setting is the note's first word (a "raised to" note has no "=").
+    for (const note of limits.notes) app.log.warn({ setting: /^[A-Z0-9_]+/.exec(note)?.[0] ?? null }, note);
   }
 
   if (process.env.WORKER_ENABLED !== "false") {

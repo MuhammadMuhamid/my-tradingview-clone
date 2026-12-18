@@ -136,7 +136,7 @@ test("Optimize states this account's own limits: settings, varied settings, cand
   await settle(4);
   const stated = assertPresent(document.querySelector("[data-search-limits]"), "the account's limits beside the estimate");
   assert.equal(stated.textContent?.trim(), "Your account's limits: 1,500 settings per search; 2,000 chart bars and "
-    + "400,000 candles per setting; 50,000,000 candles per search.");
+    + "400,000 candles per setting; 4,000,000 chart bars and 50,000,000 candles per search.");
   fireEvent.change(screen.getByLabelText("Markets to search"), { target: { value: "several" } });
   await settle(4);
   assert.match(text(), /\D1 of at most 40 markets/);

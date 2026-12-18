@@ -14,10 +14,11 @@ import { Pool } from "pg";
 // Set BEFORE the resolver is imported: it reads the environment once, as at start-up.
 process.env.SEARCH_ADMIN_MAX_COMBINATIONS = "600";
 process.env.SEARCH_ADMIN_MAX_TOTAL_CANDLES = "100000000";
-process.env.SEARCH_USER_MAX_COMBINATIONS = "10";
+process.env.SEARCH_USER_MAX_COMBINATIONS = "500";
+process.env.SEARCH_USER_MAX_TOTAL_CANDLES = "100000000";
 process.env.SEARCH_USER_MAX_BARS_PER_SETTING = "2000";
 process.env.SEARCH_USER_MAX_VARIED_SETTINGS = "not-a-number";
-process.env.SEARCH_MAX_QUEUED_COMBINATIONS = "1000";
+// SEARCH_MAX_QUEUED_COMBINATIONS unset: 400, raised to the user tier's 500.
 
 const base = new URL(process.env.DATABASE_URL ?? "postgres://platform:platform@127.0.0.1:5433/platform_test");
 const target = `${base.pathname.replace(/^\//, "") || "platform_test"}_search_limits`;
@@ -94,24 +95,25 @@ test("search limits per account tier: stated, enforced, and the split unchanged"
     assert.equal(own.limits.barsPerSetting, 100_000, "not set: today's value");
     const std = await get("/api/optimizer/runs/limits", alice);
     assert.equal(std.account, "standard");
-    assert.equal(std.limits.combinations, 10);
+    assert.equal(std.limits.combinations, 500);
     assert.equal(std.limits.barsPerSetting, 2_000);
-    assert.equal(std.limits.totalCandles, 12_000_000, "the administrator's setting does not reach standard accounts");
+    assert.equal(std.limits.totalCandles, 100_000_000);
+    assert.equal(own.limits.barsPerSetting, 100_000, "the standard tier's 2,000 does not reach the administrator");
     assert.equal(std.limits.variedSettings, 4, "an invalid setting keeps today's value");
-    assert.equal(MAX_QUEUED_COMBINATIONS, 1000);
+    assert.equal(MAX_QUEUED_COMBINATIONS, 500);
 
     const preview = await post("/api/optimizer/runs/preview", request(), alice);
     assert.equal(preview.statusCode, 200, preview.body);
-    assert.equal(preview.json().maxBudget, 10);
-    assert.equal(preview.json().limits.combinations, 10);
+    assert.equal(preview.json().maxBudget, 500);
+    assert.equal(preview.json().limits.combinations, 500);
     assert.equal((await post("/api/optimizer/runs/preview", request())).json().maxBudget, 600);
   });
 
   await t.test("over the account's limit: refused with a sentence naming the limit", async () => {
-    const user = await post("/api/optimizer/runs", request({ budget: 11 }), alice);
+    const user = await post("/api/optimizer/runs", request({ budget: 501 }), alice);
     assert.equal(user.statusCode, 400);
-    assert.equal(user.json().error, "The budget must be a whole number of settings from 1 to 10: this account may "
-      + "test at most 10 settings in one search (the limit the administrator sets for standard accounts).");
+    assert.equal(user.json().error, "The budget must be a whole number of settings from 1 to 500: this account may "
+      + "test at most 500 settings in one search (the limit the administrator sets for standard accounts).");
     const owner = await post("/api/optimizer/runs/preview", request({ budget: 601 }));
     assert.equal(owner.statusCode, 400);
     assert.match(owner.json().error, /from 1 to 600: .* \(the administrator limit SEARCH_ADMIN_MAX_COMBINATIONS on this server\)/);
@@ -168,5 +170,30 @@ test("search limits per account tier: stated, enforced, and the split unchanged"
       [[small.json().run.id, large.json().run.id]]);
     assert.equal(rows.length, 1, JSON.stringify(rows));
     assert.equal(rows[0]!.n, 610);
+  });
+
+  await t.test("review MEDIUM-1: a standard account's full search never keeps the owner's largest search out", async () => {
+    await pool.query("DELETE FROM optimization_runs");
+    const newUser = async (name: string) => (await pool.query<{ id: string }>(
+      "INSERT INTO users (display_name, role) VALUES ($1, 'user') RETURNING id", [name])).rows[0]!.id;
+    const bob = await newUser("Bob");
+    const carol = await newUser("Carol");
+    const grid = [
+      { key: "rrRatio", values: Array.from({ length: 20 }, (_, i) => 1 + i / 4) },
+      { key: "rrSwingLb", values: Array.from({ length: 20 }, (_, i) => 5 + i) },
+      { key: "useRR", values: [true, false] },
+    ];
+    // Bob fills the whole room standard accounts share (500).
+    const full = await post("/api/optimizer/runs", request({ varied: grid, budget: 500 }), bob);
+    assert.equal(full.statusCode, 201, full.body);
+    const late = await post("/api/optimizer/runs", request({ varied: grid, budget: 1 }), carol);
+    assert.equal(late.statusCode, 429, "another standard account waits");
+    assert.match(late.json().error, /busy with other searches \(500 settings waiting\)/);
+    // The owner's 600-setting search (the administrator tier's most) is still admitted.
+    const owner = await post("/api/optimizer/runs", request({ varied: grid, budget: 600 }));
+    assert.equal(owner.statusCode, 201, owner.body);
+    const { rows: [q] } = await pool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM backtests WHERE optimization_run_id IS NOT NULL AND status IN ('queued', 'running')");
+    assert.equal(q!.n, 1100);
   });
 });

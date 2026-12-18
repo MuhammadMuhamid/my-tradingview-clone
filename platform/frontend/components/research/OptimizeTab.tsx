@@ -54,7 +54,7 @@ const POLL_MS = 2500;
 export function searchLimitsSentence(l: SearchLimits): string {
   const n = (x: number) => x.toLocaleString("en-US");
   return `Your account's limits: ${n(l.combinations)} settings per search; ${n(l.barsPerSetting)} chart bars and `
-    + `${n(l.candlesPerSetting)} candles per setting; ${n(l.totalCandles)} candles per search.`;
+    + `${n(l.candlesPerSetting)} candles per setting; ${n(l.totalBars)} chart bars and ${n(l.totalCandles)} candles per search.`;
 }
 
 /** "Rank by", in the words the form and the results use. In-sample only, every one. */
