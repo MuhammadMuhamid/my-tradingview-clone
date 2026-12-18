@@ -136,9 +136,12 @@ test("the asset panel shows the legacy decision beside this account's status and
   assert.ok(screen.getByText(/Adopted the legacy decision for AAA as your own \(decision #40, from legacy #12\)\./));
 });
 
-test("an ordinary account sees the reference and is offered no adoption control", async () => {
+// OWNER17:ACCT-B (rewritten from "offered no adoption control"): every account may adopt the shared
+// legacy reference deliberately — into its own account (the server scopes it; shariahAccountWritesDb).
+test("an ordinary account sees the reference and may adopt it deliberately into its own account", async () => {
   me("user");
   await mount();
   assert.ok(document.querySelector("[data-legacy-adoption]"));
-  assertAbsent(button("Adopt all as my decisions"), "the adoption control the server refuses");
+  assert.ok(button("Adopt all as my decisions"), "the account's own deliberate adoption");
+  assert.deepEqual(adoptions, [], "nothing is adopted without the click and the confirmation");
 });

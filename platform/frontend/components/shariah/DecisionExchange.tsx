@@ -2,8 +2,8 @@
 
 /**
  * OWNER17 SH-01 slice B2: share completed Shariah decisions with another
- * account, and adopt decisions another account shared. Every account exports
- * and previews; adopting is the administrator's for now (review F1).
+ * account, and adopt decisions another account shared. Every account exports,
+ * previews and adopts — into its own account only (OWNER17:ACCT-B).
  *
  * Export writes a file of this account's completed decisions (with their
  * evidence and where they came from). Import only PREVIEWS: every item is
@@ -15,7 +15,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import {
-  EXCHANGE_CATEGORY_LABEL, STANDARD_ADOPT_REFUSAL, countLabel, downloadJsonFile, shariahApi,
+  EXCHANGE_CATEGORY_LABEL, countLabel, downloadJsonFile, shariahApi,
   type ShariahExchangeCategory, type ShariahExchangePreview, type ShariahExchangePreviewItem,
   type ShariahExportableDecision,
 } from "@/lib/shariah";
@@ -88,9 +88,7 @@ function SourceGrounds({ item, exportId }: { item: ShariahExchangePreviewItem; e
 /** Recheck R1: the server's sentence when an adopt stopped after earlier decisions were already kept. */
 const PART_WAY = /Adopting stopped part-way/;
 
-export function DecisionExchange({ canAdopt, onDone, onChanged, onError }: {
-  /** Review F1: adopting is the administrator's for now; a standard account previews only. */
-  canAdopt: boolean;
+export function DecisionExchange({ onDone, onChanged, onError }: {
   onDone: (message: string) => Promise<void>;
   /** Re-reads what the page shows after a write that did not finish (recheck R1). */
   onChanged: () => Promise<void>;
@@ -241,9 +239,6 @@ export function DecisionExchange({ canAdopt, onDone, onChanged, onError }: {
             Import a file another account shared. You see each decision first; nothing becomes yours until you adopt it.
             A file&apos;s ELIGIBLE is the other account&apos;s decision, not a ruling: adopting makes it your own decision.
           </p>
-          {!canAdopt && <p className="text-ink" data-exchange-preview-only>
-            You can preview a file here. {STANDARD_ADOPT_REFUSAL}
-          </p>}
           <input ref={fileInput} type="file" accept="application/json,.json" aria-label="Choose a shared decisions file"
             disabled={busy} onChange={(e) => void chooseFile(e.target.files)} />
           {fileProblem && <p role="alert" className="text-down">{fileProblem}</p>}
@@ -265,7 +260,7 @@ export function DecisionExchange({ canAdopt, onDone, onChanged, onError }: {
                     <th scope="col" className="py-1 font-medium">Yours</th>
                     <th scope="col" className="py-1 font-medium">Result</th>
                     <th scope="col" className="py-1 font-medium">Why</th>
-                    {canAdopt && <th scope="col" className="py-1 font-medium">Your choice</th>}
+                    <th scope="col" className="py-1 font-medium">Your choice</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -280,7 +275,7 @@ export function DecisionExchange({ canAdopt, onDone, onChanged, onError }: {
                       <td className="py-1.5 pr-2">{i.mine?.classification ?? "—"}</td>
                       <td className="py-1.5 pr-2">{EXCHANGE_CATEGORY_LABEL[i.category]}</td>
                       <td className="py-1.5 pr-2">{i.reasons.join(" ")}<SourceGrounds item={i} exportId={preview.exportId} /></td>
-                      {canAdopt && <td className="py-1.5">
+                      <td className="py-1.5">
                         {i.category === "conflict" ? (
                           <Select aria-label={`Choice for ${listingName(i)}`} value={replace.has(i.digest) ? "replace" : "keep"}
                             onChange={(e) => setReplace((s) => toggle(s, i.digest, e.target.value === "replace"))}>
@@ -294,24 +289,22 @@ export function DecisionExchange({ canAdopt, onDone, onChanged, onError }: {
                             Adopt
                           </label>
                         ) : "—"}
-                      </td>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="flex flex-wrap gap-2">
-              {canAdopt && <>
-                <Button disabled={busy || chosenCount === 0} onClick={() => void adopt([...selected])}>
-                  Adopt selected ({chosenCount})
-                </Button>
-                <Button disabled={busy || bulk.length + replace.size === 0} onClick={() => setConfirmingAll(true)}>
-                  Adopt all ({bulk.length + replace.size})
-                </Button>
-              </>}
+              <Button disabled={busy || chosenCount === 0} onClick={() => void adopt([...selected])}>
+                Adopt selected ({chosenCount})
+              </Button>
+              <Button disabled={busy || bulk.length + replace.size === 0} onClick={() => setConfirmingAll(true)}>
+                Adopt all ({bulk.length + replace.size})
+              </Button>
               <Button disabled={busy} onClick={reset}>Discard this file</Button>
             </div>
-            {canAdopt && confirmingAll && (
+            {confirmingAll && (
               <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2" role="alert" data-exchange-confirm>
                 <p className="text-ink">
                   Adopt {countLabel(bulk.length + replace.size, "decision", "decisions")} as your own

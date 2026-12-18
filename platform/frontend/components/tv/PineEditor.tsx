@@ -3,7 +3,7 @@ import { equitySeriesLabel, type EquityAdjustment } from "@/lib/equityAdjustment
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { type Resolution } from "@/lib/resolution";
-import { ApiError, api, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
+import { ApiError, api, isBuiltinScript, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
 import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
 import { fmtDateTime, fmtNum, fmtPct, signClass } from "@/lib/format";
 import { Separator } from "@/components/ui";
@@ -64,6 +64,8 @@ export function PineEditor({
   const ask = useAsk();
   const [scripts, setScripts] = useState<PineScript[]>([]);
   const [scriptId, setScriptId] = useState<string | null>(null);
+  /** The open script is a shared built-in: Save makes this account's own copy; it cannot be deleted. */
+  const [builtin, setBuiltin] = useState(false);
   const [name, setName] = useState("My Strategy");
   const [source, setSource] = useState(PINE_TEMPLATE);
   /** The source as last saved or opened: a search runs the SAVED script, so edits must be saved first. */
@@ -117,6 +119,7 @@ export function PineEditor({
   useEffect(() => {
     if (!openScript) return;
     setScriptId(openScript.id);
+    setBuiltin(isBuiltinScript(openScript));
     setName(openScript.name);
     setSource(openScript.source);
     setSavedSource(openScript.id ? openScript.source : null);
@@ -285,14 +288,19 @@ export function PineEditor({
       if (savePlan.kind === "write") { next = savePlan.source; written = savePlan.changed; }
     }
     try {
-      const saved = scriptId
+      // A built-in is read-only for every account: saving it makes this account's own copy.
+      const copying = builtin;
+      const saved = scriptId && !copying
         ? await api.updatePineScript(scriptId, { name: clean, source: next })
         : await api.savePineScript(clean, next);
       setScriptId(saved.id);
+      setBuiltin(false);
       setSource(next);
       setSavedSource(next);
       if (written.length > 0) setFromSearch(false);
-      setStatus(written.length > 0
+      setStatus(copying
+        ? `Saved your own copy of “${saved.name}”; the built-in is unchanged`
+        : written.length > 0
         ? `Saved “${saved.name}” with ${inputValueList(written, params)} as its defaults`
         : `Saved “${saved.name}”`);
       await refresh();
@@ -304,6 +312,7 @@ export function PineEditor({
   const open = async (id: string) => {
     if (!id) {
       setScriptId(null);
+      setBuiltin(false);
       setName("My Strategy");
       setSource(PINE_TEMPLATE);
       setSavedSource(null);
@@ -312,6 +321,7 @@ export function PineEditor({
     try {
       const s = await api.getPineScript(id);
       setScriptId(s.id);
+      setBuiltin(isBuiltinScript(s));
       setName(s.name);
       setSource(s.source);
       setSavedSource(s.source);
@@ -324,7 +334,7 @@ export function PineEditor({
   };
 
   const remove = async () => {
-    if (!scriptId) return;
+    if (!scriptId || builtin) return;
     if (!await ask.confirm({
       title: `Delete “${name}”?`,
       body: "The script is removed from your library. Charts already running it keep the copy they have.",
@@ -391,7 +401,7 @@ export function PineEditor({
           >
             <option value="">+ New script</option>
             {scripts.map((s) => (
-              <option key={s.id} value={s.id}>{s.name} — {s.kind}</option>
+              <option key={s.id} value={s.id}>{s.name} — {s.kind}{isBuiltinScript(s) ? " (built-in)" : ""}</option>
             ))}
           </select>
           <input
@@ -401,9 +411,13 @@ export function PineEditor({
             className="h-7 w-40 shrink-0 rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
             placeholder="Script name"
           />
-          <button onClick={() => void save()} className={btn} title="⌘S">Save</button>
+          <button onClick={() => void save()} className={btn}
+            title={builtin ? "Built-in scripts are read-only: Save makes your own copy (⌘S)" : "⌘S"}>
+            {builtin ? "Save a copy" : "Save"}
+          </button>
           {/* Deleting a saved script is separated from Save, which sits beside it. */}
-          <button onClick={() => void remove()} disabled={!scriptId}
+          <button onClick={() => void remove()} disabled={!scriptId || builtin}
+            title={builtin ? "Built-in scripts cannot be deleted" : undefined}
             className={`${btn} hover:border-down/50 hover:bg-down/10 hover:text-down disabled:opacity-30`}>
             Delete
           </button>

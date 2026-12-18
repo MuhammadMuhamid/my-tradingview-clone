@@ -8,9 +8,9 @@
  *
  * It decides nothing. The list is the backend's catalog; the split preview uses
  * the backend's rule and the backend applies it again; every returned file is
- * validated server-side and kept as a draft; approval (administrators only)
- * hands each draft to the existing publication path. Nothing is published
- * until an administrator approves it here.
+ * validated server-side and kept as a draft; approval (by the account whose
+ * research it is) hands each draft to the existing publication path. Nothing
+ * is published until that account approves it here (OWNER17:ACCT-B).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Button, Card, CardHeader, Checkbox, Empty, Notice, Select, TextInput } from "@/components/ui";
@@ -32,7 +32,7 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 function readable(e: unknown): string {
   if (e instanceof ShariahBatchError) {
     if (e.status === 401) return "Your session has ended — sign in again.";
-    if (e.status === 403) return "Only an administrator can do this.";
+    if (e.status === 403) return "This account cannot do this here.";
     // A refresh failure names its market and says the list was not changed: keep that sentence.
     if (e.status >= 500 && !/Binance|list was not changed/.test(e.message)) return `The service did not answer. Try again shortly. (${e.message})`;
     return e.message;
@@ -75,9 +75,11 @@ function refreshSummary(r: ShariahCatalogRefresh, from: string): string {
   return `${parts.join(", ")}. Nothing was classified; statuses are unchanged.`;
 }
 
-export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
-  /** A known administrator. Anyone else gets a read-only list and no write controls. */
+export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode, onRegistryChanged }: {
+  /** A known signed-in account, working on its own research. Otherwise a read-only list and no write controls. */
   canManage: boolean;
+  /** Refreshing the shared listings catalogue is installation-wide (the installation operator's). */
+  canRefreshSharedList?: boolean;
   mode: ShariahMode | null;
   onRegistryChanged: () => Promise<void>;
 }) {
@@ -369,7 +371,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
       </ol>
       <p className="text-xs leading-5 text-ink-muted">
         Research happens outside Trading Scene (an AI assistant or a person). This page prepares the files, checks
-        what comes back, and — only when an administrator approves — records the decisions. Shariah Mode is{" "}
+        what comes back, and — only when you approve — records the decisions for your account. Shariah Mode is{" "}
         <span className="font-medium text-ink">{mode === "enforce" ? "ON" : mode === "off" ? "OFF" : "unknown"}</span>.
       </p>
 
@@ -398,7 +400,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               <span className="text-xs text-ink-faint">
                 Last refreshed: {catalogIsShown && catalog?.lastRefreshedAt ? fmtUtcStamp(catalog.lastRefreshedAt) : catalogIsShown ? "never" : "…"}
               </span>
-              {canManage && venue.supported && (
+              {canRefreshSharedList && venue.supported && (
                 <span data-help={listingMarket
                   ? `Reads every trading spot pair from ${venue.label} and stores the list. Other markets are not touched. Nothing is classified and no status changes.`
                   : "Reads every trading Binance Spot USDT pair from Binance and stores the list. Nothing is classified and no status changes."}>
@@ -434,9 +436,9 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             {catalogError && <Notice tone="error" role="alert">The asset list could not be read. {catalogError}</Notice>}
 
             {venue.supported && catalogIsShown && assets.length === 0 && (<>
-              <Empty>{canManage
+              <Empty>{canRefreshSharedList
                 ? `No assets yet. Select Refresh available assets to load the list from ${sourceName(venue)}.`
-                : `No assets yet. An administrator loads the list from ${sourceName(venue)} with Refresh available assets.`}</Empty>
+                : `No assets yet. The shared list from ${sourceName(venue)} is refreshed by whoever runs this server.`}</Empty>
               {!listingMarket && venues.some((v) => v.supported && v.id !== BINANCE_RESEARCH_VENUE_ID) && (
                 <p className="text-xs text-ink-muted">
                   If Binance refuses this server&rsquo;s location, choose another spot market above (for example{" "}
@@ -545,7 +547,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
           <CardHeader title={<span id="shariah-step-2-title">② Set up and export research files</span>} />
           <div className="flex flex-col gap-2 px-3 py-3 text-sm">
             {!canManage && (
-              <p className="text-xs text-ink-muted">Only an administrator can export research files on this installation.</p>
+              <p className="text-xs text-ink-muted">Sign in to export research files for your account.</p>
             )}
             {canManage && (<>
               <p className="text-xs text-ink-muted">
@@ -627,7 +629,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
 
             <div className="mt-2 border-t border-border pt-2">
               <div className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">Research batches</div>
-              {batches.length === 0 && <p className="text-xs text-ink-muted">{canManage ? "No batch yet." : "No research batch is shared with you."}</p>}
+              {batches.length === 0 && <p className="text-xs text-ink-muted">"No batch yet."</p>}
               {batches.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="shariah-batch" className="text-xs text-ink-muted">Working on</label>
@@ -713,7 +715,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
               </p>
             )}
             {batch && !canManage && (
-              <p className="text-xs text-ink-muted">Only an administrator can import results on this installation.</p>
+              <p className="text-xs text-ink-muted">Sign in to import results for your account.</p>
             )}
             {batch && batch.status === "closed" && (
               <p className="text-xs text-ink-muted">This batch is closed. Its approved decisions are under Screened assets.</p>
@@ -788,7 +790,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
         </Card>
       </section>
 
-      {/* ── ④ Review: approve or reject (administrators only) ──────────── */}
+      {/* ── ④ Review: approve or reject (this account's own batches) ───── */}
       {canManage && (
         <section id="shariah-step-4" aria-labelledby="shariah-step-4-title">
           <Card>
@@ -822,7 +824,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                     screening policy {currentDraft.policyVersion}.
                   </p>
                   <p className="mt-0.5">
-                    Approving changes what everyone on this installation may BUY when Shariah Mode is on.
+                    Approving changes what your account may BUY when your Shariah Mode is on.
                     {" "}{tally.ELIGIBLE} Eligible · {tally.EXCLUDED} Excluded · {tally.REVIEW} Needs review.
                     {" "}{countLabel(needingAck.length, "decision needs", "decisions need")} your acknowledgement. Selling or reducing a position is never blocked.
                   </p>
@@ -949,8 +951,8 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             <p className="text-xs text-ink-muted">
               Every approval and rejection made on this page through a research batch, newest first: who decided, when
               (UTC), which file and which reviewed version of the results. This list cannot be edited or deleted. It does
-              not include decisions published another way (the single-file import or a decision typed by an
-              administrator); every published decision, however it was made, is in that asset&apos;s Published decision
+              not include decisions published another way (the single-file import or a decision typed in by
+              hand); every published decision, however it was made, is in that asset&apos;s Published decision
               history under Screened assets.
             </p>
             <div className="flex flex-wrap gap-1" role="group" aria-label="History scope">

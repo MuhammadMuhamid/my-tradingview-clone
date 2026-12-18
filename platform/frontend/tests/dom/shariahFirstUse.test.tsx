@@ -313,14 +313,18 @@ test("the re-review horizon is the shared 34px Select", async () => {
 
 // ── A11: a reader without a decision is told so ─────────────────────────────
 
-test("an ordinary account sees 'No decision yet' for an unpublished asset, not 'recorded but not enforced'", async () => {
+// OWNER17:ACCT-B (rewritten): an ordinary account decides for itself, so for an unpublished asset it is
+// offered its own evidence and publish controls — and still never a claim that a decision exists.
+test("an ordinary account is offered its own publish controls for an unpublished asset, not 'recorded but not enforced'", async () => {
   me("user");
   await mount();
   fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
   await settle();
   fireEvent.click(screen.getByRole("button", { name: /^BTC/ }));
   await settle();
-  assert.ok(screen.getByText("No decision yet — evidence recorded by the administrator is shown for transparency."));
+  assert.ok(screen.getByText("Publish a decision"), "the account's own publish form");
+  assert.ok(button("Record evidence"), "the account's own evidence");
+  assertAbsent(screen.queryByText(/evidence recorded by the administrator/), "no administrator wording");
   assertAbsent(screen.queryByText(/recorded but not enforced/), "a claim that a decision exists");
 });
 

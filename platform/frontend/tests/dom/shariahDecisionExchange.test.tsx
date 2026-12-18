@@ -195,19 +195,23 @@ test("adopting one item sends exactly that item", async () => {
     select: [d("a")], replace: [] });
 });
 
-test("a standard account previews with the grounds, but sees the plain reason instead of adopt controls", async () => {
+// OWNER17:ACCT-B (rewritten from "a standard account ... sees the plain reason instead of adopt controls"):
+// one equal personal account type — an ordinary account previews AND adopts into its own account.
+test("an ordinary account previews and adopts exactly like any other account (into its own account)", async () => {
   me("user");
   await mount();
   await chooseFile();
-  assert.equal(previews.length, 1, "previewing is open to a standard account");
+  assert.equal(previews.length, 1, "previewing is open to every account");
   assert.equal(document.querySelectorAll("[data-exchange-row]").length, 6);
-  assert.match(document.querySelector("[data-exchange-preview-only]")?.textContent ?? "",
-    /You can preview a file here\. Adopting decisions into a standard account opens together with publishing for standard accounts\./);
-  assertAbsent(button(/^Adopt selected/), "no Adopt selected");
-  assertAbsent(button(/^Adopt all/), "no Adopt all");
-  assertAbsent(screen.queryByRole("checkbox", { name: "Adopt BINANCE BTC/USDT" }), "no per-item adopt");
-  assertAbsent(screen.queryByLabelText("Choice for BINANCE ETH/USDT"), "no conflict choice");
-  assert.ok(button("Discard this file"));
+  assertAbsent(document.querySelector("[data-exchange-preview-only]"), "no 'preview only' notice for any account");
+  assert.ok(button(/^Adopt selected/), "Adopt selected");
+  assert.ok(button(/^Adopt all/), "Adopt all");
+  assert.ok(screen.getByLabelText("Choice for BINANCE ETH/USDT"), "conflict choice");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Adopt COINBASE ADA/USD" }));
+  await settle();
+  fireEvent.click(button("Adopt selected (1)")!);
+  await settle(8);
+  assert.equal(adopts.length, 1, "the ordinary account's adopt reached the server (which scopes it to that account)");
 });
 
 test("review F2: each item shows the source's reason, policy, evidence and provenance; only http(s) links are anchors", async () => {

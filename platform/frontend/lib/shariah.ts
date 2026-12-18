@@ -801,10 +801,6 @@ export function formatUniverseSync(r: ShariahUniverseSyncResult): string {
 
 // ── OWNER17 SH-01 B2: sharing decisions between accounts ─────────────────────
 
-/** Review F1: the server's own refusal sentence, shown instead of the adopt controls to a standard account. */
-export const STANDARD_ADOPT_REFUSAL =
-  "Adopting decisions into a standard account opens together with publishing for standard accounts.";
-
 export interface ShariahExchangeListing { canonicalId: string; venue: string; base: string; quote: string }
 
 /** One of this account's completed decisions, as offered for export. */

@@ -1,15 +1,15 @@
 /*
  * The Shariah screen, as an ordinary account sees it.
  *
- * The backend lets a user READ `/api/shariah/*` and refuses every write with a
- * 403. The page used to render the whole operator surface to that user anyway
- * — Turn on, Sync universe, the batch review, Record evidence, Publish — every
- * one of them a control that appears to work and ends in a refusal, under a
- * header that said "every classification is published deliberately by you".
- * A known user now gets the read-only screen and a header that says who
- * decides; the administrator keeps everything. While the session is still
- * being read, or when it could not be read at all, nobody is offered a write
- * control: the read-only view is the neutral one (`sessionUnreadable` tests
+ * OWNER17:ACCT-B: one ordinary personal account type. Every signed-in account
+ * manages its OWN Shariah work — Mode, review horizon, evidence, decisions,
+ * imports, snapshots — and the server scopes each write to that account
+ * (backend tests/shariahAccountWritesDb). These tests used to prove a known
+ * user got a read-only screen under "managed by the administrator"; they now
+ * prove the ordinary account gets the same personal surface as any account,
+ * while the installation-wide "Refresh available assets" stays absent, and
+ * that while the session is still being read nobody is offered a write
+ * control (the read-only view is the neutral one; `sessionUnreadable` tests
  * the failed read).
  */
 import { after, beforeEach, test } from "node:test";
@@ -89,64 +89,45 @@ async function showAllAssets(): Promise<void> {
   await settle();
 }
 
-test("a user reads the screen and is offered no control the server refuses", async () => {
+test("an ordinary account gets its own full Shariah surface, and loading it writes nothing", async () => {
   me("user");
   await mount();
 
-  // The header says who decides, not "published deliberately by you".
-  assert.ok(screen.getByText(/Screening decisions and enforcement are managed by the administrator\. This screen shows the current universe and, for each asset, the published decision, its evidence and whether a BUY is allowed under the current mode\./));
-  assertAbsent(screen.queryByText(/published deliberately by you/), "the operator's first-person header");
-  assertAbsent(screen.queryByText(/^You publish evidence-backed/), "the operator's first-person explanation");
+  // The header is the account's own, as for any account; no administrator wording.
+  assert.ok(screen.getByText(/every classification is published deliberately by you, for your account/));
+  assert.ok(screen.getByText(/^You publish evidence-backed screening decisions for your own account/));
+  assertAbsent(screen.queryByText(/managed by the administrator/), "the old standard-account header");
+  assertAbsent(screen.queryByText(/administrator/i), "any administrator wording");
 
-  // Status view: what is enforced is read; nothing that changes it is offered.
-  for (const name of [/^Turn on$/, /^Turn off$/, /Sync universe/, /Create universe snapshot/, /needing review/]) {
-    assertAbsent(button(name), `the write control ${name}`);
-  }
-  assertAbsent(screen.queryByLabelText(/Days after which a settled decision is surfaced as due for re-review/),
-    "the re-review horizon selector");
-  assert.ok(screen.getByText("365 days"), "the horizon is stated");
+  // Status view: its own Mode and re-review horizon.
+  assert.ok(button(/^Turn off$/), "the account's own Mode control");
+  assert.ok(screen.getByLabelText(/Days after which a settled decision is surfaced as due for re-review/),
+    "the account's own re-review horizon");
   assert.ok(screen.getByText(/Your Shariah Mode: ON/));
   assert.ok(screen.getByText(/^Bot floor:/), "the Bot floor panel");
   assert.ok(screen.getByText(/Enforcement history — 1 change/));
-  assert.ok(screen.getByText("Universe at a glance"));
-  // A reader's controls say what they do for a reader: they show, they do not review.
-  assert.ok(button("Show unresolved"));
-  assert.ok(button(/^Show due today/));
-  assertAbsent(button(/^Review unresolved assets$/), "the operator's review wording");
+  assert.ok(button(/^Review unresolved assets$/));
 
-  // Universe view: the universe, its filter and search, and the snapshots.
+  // Screened assets: its own import, snapshots and decisions.
   fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
   await settle();
-  assertAbsent(screen.queryByText("Import one results file directly"), "the single-file import panel");
-  assertAbsent(button(/Download pack/), "the review-pack download");
-  assertAbsent(button(/Check results/), "the results check");
-  assertAbsent(button(/Select all shown/), "pack selection");
-  assert.equal(screen.queryAllByRole("checkbox", { name: /for the next review pack$/ }).length, 0);
-  assertAbsent(button(/Create universe snapshot/), "the snapshot control");
-  assert.ok(button("Filter the screening universe"), "the universe filter");
-  assert.ok(screen.getByPlaceholderText("Ticker or project name"), "the universe search");
+  assert.ok(screen.getByText("Import one results file directly"));
+  assert.ok(button(/Create universe snapshot/));
   assert.ok(screen.getByText("#7"), "the snapshots list");
-  assert.ok(button("Download snapshot 7 as JSON"), "a snapshot is a read");
-
-  // The asset panel: decision, BUY permission, evidence and history — no forms.
   await showAllAssets();
   fireEvent.click(screen.getByRole("button", { name: /^AAA/ }));
   await settle();
-  assert.ok(screen.getByText(/^Current reason:/));
-  assert.match(document.querySelector("[data-buy-permission]")?.textContent ?? "",
-    /Mode ON: a new BUY of AAAUSDT is allowed \(status ELIGIBLE\)\./);
+  assert.ok(screen.getByText("Publish a decision"));
+  assert.ok(button(/Record evidence/));
   assert.ok(screen.getByText("Protocol docs"), "cited evidence is shown");
-  assert.ok(screen.getByText("Published decision history"));
-  assert.ok(screen.getByText("Published after review."));
-  for (const name of [/Record evidence/, /Publish under/, /Correct draft decision/, /Confirm publication/]) {
-    assertAbsent(button(name), `the write control ${name}`);
-  }
-  assertAbsent(screen.queryByText("Publish a decision"), "the publish form");
-  assertAbsent(screen.queryByLabelText("URL"), "the evidence form");
-  assert.equal(screen.queryAllByRole("checkbox").length, 0, "nothing to select for a decision the user cannot publish");
+
+  // The shared listings catalogue is installation-wide: no refresh control for any personal account.
+  fireEvent.click(screen.getByRole("tab", { name: "Research" }));
+  await settle();
+  assertAbsent(button(/Refresh available assets/), "the installation-wide catalogue refresh");
 
   const writes = server.calls.filter((c) => c.path.startsWith("/api/shariah") && c.method !== "GET");
-  assert.deepEqual(writes.map((c) => `${c.method} ${c.path}`), [], "a user's screen attempted a write");
+  assert.deepEqual(writes.map((c) => `${c.method} ${c.path}`), [], "opening the screen attempted a write");
 });
 
 test("the administrator keeps the whole operator surface", async () => {
@@ -205,7 +186,7 @@ test("an unknown session shows the neutral read-only screen, then the administra
   assert.ok(screen.getByLabelText(/Days after which a settled decision is surfaced as due for re-review/));
 });
 
-test("an unknown session shows the neutral read-only screen, then an ordinary account stays read-only", async () => {
+test("an unknown session shows the neutral read-only screen, then an ordinary account gets its own controls", async () => {
   me("user");
   const release = server.hold("/api/auth/me");
   await mount();
@@ -213,11 +194,9 @@ test("an unknown session shows the neutral read-only screen, then an ordinary ac
 
   release();
   await settle();
-  assert.ok(screen.getByText(/Screening decisions and enforcement are managed by the administrator\./),
-    "the user's header once the role is known");
-  assert.ok(screen.getByText(/^The administrator publishes evidence-backed/), "the user's line once the role is known");
+  assert.ok(screen.getByText(/every classification is published deliberately by you, for your account/),
+    "the account's own header once the role is known");
   assertAbsent(screen.queryByText(/Screening decisions are published deliberately;/), "the role-free header after the answer");
-  assertAbsent(button(/^Turn off$/), "the mode control for a known user");
-  assertAbsent(button(/Sync universe/), "Sync for a known user");
-  assert.ok(screen.getByText("365 days"), "the horizon is stated, not offered");
+  assert.ok(button(/^Turn off$/), "the account's own Mode control");
+  assert.ok(screen.getByLabelText(/Days after which a settled decision is surfaced as due for re-review/));
 });

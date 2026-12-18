@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
-import { api, type PineScript } from "@/lib/api";
+import { api, isBuiltinScript, type PineScript } from "@/lib/api";
 import type { IndicatorsApi } from "@/lib/useIndicators";
 import type { NativeStudiesApi, NativeStudyRow } from "@/lib/useNativeStudies";
 import { sourceIssueMessage } from "@/lib/native/graph";
@@ -309,14 +309,15 @@ export function IndicatorsPanel({
                 >
                   <path d="M8.6 2.4l3 3L5 12H2V9l6.6-6.6Z" />
                 </RowButton>
-                <RowButton
+                {/* OWNER17:ACCT-B: a built-in is read-only for every account (copy it in the editor). */}
+                {!isBuiltinScript(s) && <RowButton
                   onClick={() => void removeFromLibrary(s)}
                   label={`Delete ${s.name} from the library`}
                   title="Delete from the library"
                   danger
                 >
                   <path d="M3 3l8 8M11 3l-8 8" />
-                </RowButton>
+                </RowButton>}
               </span>
             </div>
           ))}

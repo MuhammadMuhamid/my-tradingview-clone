@@ -274,7 +274,7 @@ test("Review states the impact, needs each acknowledgement, and approval sends e
   });
   await mount();
   assert.ok(screen.getByText(/2 classifications are waiting for your decision under\s+screening policy TS_SHARIAH_V1/));
-  assert.ok(screen.getByText(/Approving changes what everyone on this installation may BUY when Shariah Mode is on\./));
+  assert.ok(screen.getByText(/Approving changes what your account may BUY when your Shariah Mode is on\./));
   const review = button("Review and approve…") as HTMLButtonElement;
   assert.equal(review.disabled, true, "an unacknowledged ELIGIBLE blocks approval");
   fireEvent.click(screen.getByRole("checkbox", { name: /Acknowledge T000's unresolved uncertainties/ }));
@@ -288,19 +288,19 @@ test("Review states the impact, needs each acknowledgement, and approval sends e
   assert.ok(screen.getByText(/approved 2 classifications/));
 });
 
-test("a standard account reads the list and is offered no export, import or approval", async () => {
+// OWNER17:ACCT-B (rewritten from "a standard account ... is offered no export, import or approval"):
+// research is each account's own, so an ordinary account gets every step; only the installation-wide
+// catalogue refresh stays absent.
+test("an ordinary account gets every research step for its own research; the shared catalogue refresh stays absent", async () => {
   me("user");
   seed(true);
   await mount();
   const steps = within(screen.getByRole("list", { name: "Research steps" })).getAllByRole("listitem");
-  assert.equal(steps.length, 4, "no review step for a user; the history stays readable");
-  assertAbsent(screen.queryByRole("columnheader", { name: "Select" }), "Select column for a user");
-  assertAbsent(button("Refresh available assets"), "Refresh for a user");
-  assertAbsent(button("Create research files"), "export for a user");
-  assertAbsent(screen.queryByLabelText("Choose returned results files"), "import for a user");
-  assertAbsent(screen.queryByText(/waiting for your decision/), "approval for a user");
-  assertAbsent(button(/^Reject/), "rejection for a user");
-  assert.ok(screen.getByText("Only an administrator can export research files on this installation."));
+  assert.equal(steps.length, 5, "all five steps, review included");
+  assert.ok(screen.queryByRole("columnheader", { name: "Select" }), "the account selects its own assets");
+  assert.ok(screen.queryByLabelText("Choose returned results files"), "the account imports its own results");
+  assertAbsent(button("Refresh available assets"), "the installation-wide catalogue refresh");
+  assertAbsent(screen.queryByText(/administrator/i), "any administrator wording");
   // The list itself is readable, with plain status words and the code beside them.
   assert.ok(screen.getByText("Needs fresh research (relisted)"));
   assert.ok(screen.getAllByText("STALE").length > 0);
@@ -448,7 +448,7 @@ test("an older rejection of the same asset in another batch is shown to the appr
   const newer = screen.getByText(/A newer review of T000 was rejected on 2026-12-16 08:00 UTC by second@preview\.test in SB-2026-12-16-01: "Wrong issuer\."/);
   assert.match(newer.textContent ?? "", /approving this result will be refused/);
   assert.doesNotMatch(newer.textContent ?? "", /does not block/);
-  assert.ok(screen.getByText(/does not include decisions published another way \(the single-file import or a decision typed by an\s+administrator\)/));
+  assert.ok(screen.getByText(/does not include decisions published another way \(the single-file import or a decision typed in by\s+hand\)/));
 });
 
 // ── OWNER17 SH-01: Coinbase/Kraken listings while Binance refuses this server ──
