@@ -269,8 +269,9 @@ export function withJobState<T extends { id: string }>(row: T, states: Map<strin
  */
 async function beat(id: string): Promise<boolean> {
   const { rows } = await query<{ cancel_requested_at: Date | null }>(
+    // OWNER17:CMP-07: never a row one of the account's computers holds (its lease is its own beat).
     `UPDATE backtests SET heartbeat_at = now()
-      WHERE id = $1 AND status IN ('running', 'error')
+      WHERE id = $1 AND status IN ('running', 'error') AND compute_attempt_id IS NULL
       RETURNING cancel_requested_at`,
     [id],
   );

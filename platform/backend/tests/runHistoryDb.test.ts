@@ -193,7 +193,14 @@ test("run history: owned, every kind, exact market, reopenable; late writes refu
     assert.deepEqual(stressRows.map((r) => r.id), [legacyStress, adminStress], "its own, and one from before ownership");
     assert.deepEqual([stressRows[1]!.symbol, stressRows[1]!.timeframe, stressRows[1]!.startTime, stressRows[1]!.state],
       ["SOLUSDT", "1h", "2024-01-01T00:00:00.000Z", "waiting"]);
-    assert.match(admin.recipesNote ?? "", /could not be read/, "the Research service being down is said, not hidden");
+    assert.equal(admin.recipesNote, null, "no recipe run listed, so nothing to say about the Research service");
+    await query(`INSERT INTO research_recipe_runs (run_id, owner_user_id, tree_id, kind, symbols)
+                 VALUES ('bt-20261218T090000Z-0123456789ab', $1, 'optimizer1y15m', 'search', '["SOLUSDT"]')`, [ADMIN_USER_ID]);
+    const withRecipe = await history(null);
+    assert.match(withRecipe.recipesNote ?? "", /could not be read/, "the Research service being down is said, not hidden");
+    const recipe = withRecipe.runs.find((r) => r.kind === "recipe");
+    assert.equal(recipe?.state, "unknown", "listed, with its state unknown rather than guessed");
+    assert.ok(!(await history(alice)).runs.some((r) => r.kind === "recipe"), "the recipe gate is unchanged for an ordinary account");
     const { rows: [owner] } = await query<{ owner_user_id: string | null }>("SELECT owner_user_id FROM stress_runs WHERE id = $1", [adminStress]);
     assert.equal(owner?.owner_user_id, ADMIN_USER_ID, "the starter is recorded (migration 078)");
     // An ordinary account cannot open Stress today, so none is listed to it, not even by reference.

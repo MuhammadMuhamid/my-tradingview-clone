@@ -288,7 +288,8 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
     return {
       runs: page.map((r) => view(r, read.live)),
       next: rows.length > limit && last ? `${last.created_us}_${last.id}` : null,
-      recipesNote: read.note,
+      // Said only beside recipe runs it is about (a hosted server has no Research service to read).
+      recipesNote: page.some((r) => r.kind === "recipe") ? read.note : null,
     };
   });
 
