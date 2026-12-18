@@ -12,6 +12,7 @@ import LoginPage from "@/app/login/page";
 import OnboardingPage from "@/app/onboarding/page";
 import ProfilePage from "@/app/profile/page";
 import { resetSessionForTests } from "@/lib/session";
+import { INSTALLATION_CONTROLS_COPY, OWNER_UNDELETABLE_COPY } from "@/lib/accountCopy";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
@@ -131,12 +132,37 @@ test("the profile asks for the current password before changing it", async () =>
   assert.match(screen.getByRole("status").textContent ?? "", /other devices have been signed out/);
 });
 
-test("the administrator's account cannot be deleted from the profile", async () => {
-  me({ user: { ...USER, role: "admin", email: null, passwordManagedByServer: true, onboarded: true } });
+// OWNER17:LANE-D (§4.10) superseded "the administrator's account cannot be deleted": only the installation
+// owner account (ADMIN_USER_ID) stays; an account given the operator capability is deleted like any other.
+const OWNER_ID = "00000000-0000-4000-8000-000000000001";
+
+test("the installation owner account cannot be deleted from the profile", async () => {
+  me({ user: { ...USER, id: OWNER_ID, role: "admin", email: null, passwordManagedByServer: true, onboarded: true } });
   render(<AppRoute path="/profile"><ProfilePage /></AppRoute>);
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Account" }));
   await settle();
-  assert.ok(screen.getByText("The administrator account cannot be deleted."));
+  assert.ok(screen.getByText(OWNER_UNDELETABLE_COPY));
   assert.equal(screen.queryByRole("button", { name: "Delete my account" }), null);
+});
+
+test("an operator account that is not the installation owner is offered deletion like any account; no tier label", async () => {
+  me({ user: { ...USER, role: "admin", onboarded: true } });
+  render(<AppRoute path="/profile"><ProfilePage /></AppRoute>);
+  await settle();
+  const text = () => document.body.textContent ?? "";
+  assert.doesNotMatch(text(), /Account type|\bAdministrator\b|\bStandard\b/, "the profile still names an account tier");
+  assert.ok(text().includes(INSTALLATION_CONTROLS_COPY), "the operator capability is not said as what it adds");
+  fireEvent.click(screen.getByRole("button", { name: "Account" }));
+  await settle();
+  assert.equal(screen.queryByText(OWNER_UNDELETABLE_COPY), null);
+  assert.ok(screen.getByLabelText("Type DELETE to confirm"), "an operator account was refused deletion");
+});
+
+test("an ordinary account's profile names no tier and no installation controls", async () => {
+  me({ user: { ...USER, onboarded: true } });
+  render(<AppRoute path="/profile"><ProfilePage /></AppRoute>);
+  await settle();
+  assert.doesNotMatch(document.body.textContent ?? "", /Account type|\bAdministrator\b|\bStandard\b/);
+  assert.equal((document.body.textContent ?? "").includes(INSTALLATION_CONTROLS_COPY), false);
 });

@@ -146,7 +146,7 @@ test("MCP-03: extra abilities are off unless ticked, explained in plain words, a
   const box = (name: RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
   for (const a of ABILITIES) assert.equal(box(new RegExp(a.label)).checked, false, `${a.label} starts off`);
   assert.match(screen.getByTestId("ai-extra-abilities").textContent ?? "",
-    /None of these can place orders, run the Bot, start a live strategy or change administrator settings\./);
+    /None of these can place orders, run the Bot, start a live strategy or change installation-wide settings\./);
   assert.match(screen.getByTestId("ai-extra-abilities").textContent ?? "", /To allow more later, create a new connection/);
   fireEvent.click(box(/Run research/));
   await settle();

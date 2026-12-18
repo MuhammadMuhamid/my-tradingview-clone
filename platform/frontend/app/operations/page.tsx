@@ -1,5 +1,5 @@
 "use client";
-import { AdminOnlyPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { PersonalControlsCard } from "@/components/bot/PersonalControlsCard";
 
 import { useCallback, useEffect, useState } from "react";
@@ -838,5 +838,5 @@ function PersonalOperationsView() {
 }
 
 export default function OperationsPage() {
-  return <AdminOnlyPage title="Operations" ordinary={<PersonalOperationsView />}><OperationsView /></AdminOnlyPage>;
+  return <AccountPage title="Operations" operator={<OperationsView />}><PersonalOperationsView /></AccountPage>;
 }

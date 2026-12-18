@@ -59,7 +59,7 @@ import {
 } from "../../shariah/botEnforcement";
 import { isManualControlChannelConfigured } from "../../manualTrading/client";
 import { refuseOlderThanRejections, researchSelectedSymbols } from "../../shariah/researchBatch";
-import { userIdOf } from "../../security/requestUser";
+import { INSTALLATION_CONTROL_ONLY, userIdOf } from "../../security/requestUser";
 import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
 import {
   MAX_EXCHANGE_BYTES, ShariahExchangeError, adoptDecisionImport, buildDecisionExport,
@@ -118,7 +118,7 @@ async function resolveInstallationOperator(req: FastifyRequest, lookup: Operator
   const user = req.user;
   if (!user) return { status: 401, error: "not authenticated" };
   if (user.role !== "admin") {
-    return { status: 403, error: "This part of the platform is available to the administrator only." };
+    return { status: 403, error: INSTALLATION_CONTROL_ONLY };
   }
   return resolveAccountActor(req, lookup);
 }

@@ -92,12 +92,11 @@ const SECTIONS: readonly SectionSpec[] = [
  * information — every step has a full section below — but a competent trader
  * should be able to run the product from these six lines alone.
  */
-const QUICK_START: ReadonlyArray<{ step: string; where: string; href: string; adminOnly?: boolean }> = [
+const QUICK_START: ReadonlyArray<{ step: string; where: string; href: string }> = [
   { step: "Find a market", where: "Chart — press / for symbol search, or add it to the watchlist", href: "/chart" },
   { step: "Inspect it", where: "Chart — timeframe strip, Indicators, drawings; the feed badge says whether prices are live", href: "/chart" },
   { step: "Arm an alert", where: "Chart → Alert, or the bell beside a moving average. Alerts notify only; they never trade", href: "/alerts" },
   { step: "Paper first", where: "Trading → Automations → New automation → Paper. Simulated fills, no orders", href: "/trading" },
-  // The chart is everyone's, but its Trade ticket is the administrator's: a Standard account has no Trade button to follow.
   // OWNER17:ACCT-C: the chart's Trade ticket is every signed-in account's own (its own exchange accounts).
   { step: "Trade by hand when you mean to", where: "Chart → Trade. The ticket stages, you confirm, the execution bot sends", href: "/chart" },
   { step: "Review", where: "Chart → Positions & Orders for now; Trading → Journal for what accumulated", href: "/journal" },
@@ -231,12 +230,9 @@ function C({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * A link to the page it names — or, for an account that cannot open an
- * administrator-only page, the name marked "(administrator)" (`ManualLink`).
- */
-function A({ href, children, adminOnly }: { href: string; children: ReactNode; adminOnly?: boolean }) {
-  return <ManualLink href={href} adminOnly={adminOnly}>{children}</ManualLink>;
+/** A link to the page it names (`ManualLink`); every account can open each one. */
+function A({ href, children }: { href: string; children: ReactNode }) {
+  return <ManualLink href={href}>{children}</ManualLink>;
 }
 
 // ── The page ────────────────────────────────────────────────────────────────
@@ -267,7 +263,7 @@ export default function GettingStarted() {
             <li key={item.step} className="flex gap-2 rounded-md bg-surface-2/50 px-3 py-2">
               <span aria-hidden="true" className="tabular text-sm font-semibold text-accent">{i + 1}</span>
               <span className="min-w-0">
-                <A href={item.href} adminOnly={item.adminOnly}>{item.step}</A>
+                <A href={item.href}>{item.step}</A>
                 <span className="block text-xs leading-5 text-ink-muted">{item.where}</span>
               </span>
             </li>
@@ -316,7 +312,7 @@ export default function GettingStarted() {
                 ["Credentials", <>No trading key exists anywhere in this application. An operator may set read-only market-data keys (Alpaca, OANDA practice).</>],
                 ["Data", <>Public exchange endpoints for history, plus a live stream for the forming candle. Where Binance refuses this server&rsquo;s location, its markets say so and the other venues still work.</>],
                 ["Sign-in", <>On by default. The login screen says <C>You stay signed in on this device for 90 days</C>. An installation configured without authentication shows no <C>Sign out</C> control at all, rather than a button that does nothing.</>],
-                ["Navigation", <>The left rail: <C>Chart</C>, <C>Screener</C>, <C>Trading</C> (with <C>Automations</C>, <C>Journal</C> and <C>Bot</C> as tabs), <C>Alerts</C>, <C>Research</C>, <C>Operations</C> and <C>Shariah screening</C>. A Standard account sees Chart, Screener, Alerts and Shariah screening. This page is the <C>?</C> at the top right. Packages are retired for now.</>],
+                ["Navigation", <>The left rail: <C>Chart</C>, <C>Screener</C>, <C>Trading</C> (with <C>Automations</C>, <C>Journal</C> and <C>Bot</C> as tabs), <C>Alerts</C>, <C>Research</C>, <C>Operations</C> and <C>Shariah screening</C>. Every account has every one of them, each with its own data. This page is the <C>?</C> at the top right. Packages are retired for now.</>],
               ]}
             />
           </Section>
@@ -559,9 +555,9 @@ export default function GettingStarted() {
               screen every fifteen seconds while the tab is visible.
             </p>
             <p>
-              The symbol list, the checklist timeframes and the presets are shared:
-              the administrator changes them, and a Standard account sees them as{" "}
-              <C>Shared list · view only</C>. Filters and <C>More columns</C> change only
+              The symbol list, the checklist timeframes and the presets are shared by
+              the whole installation: its operator changes them, and every other account
+              sees them as <C>Shared list · view only</C>. Filters and <C>More columns</C> change only
               your own view. When the exchange cannot be read from where the service
               runs, the page says so once above the table and the rows read{" "}
               <C>not scored yet</C>; the Chart does not depend on the Screener.
@@ -771,7 +767,7 @@ export default function GettingStarted() {
             <p>
               Shariah Mode restricts <strong className="text-ink">new exposure</strong>{" "}
               to assets screened as eligible. It is a server-side setting with its console
-              at <A href="/shariah">Shariah</A> (tabs <C>Status</C> and <C>Screening &amp; publication</C>; a Standard account sees <C>Universe &amp; decisions</C>, read-only), and it is
+              at <A href="/shariah">Shariah</A> (tabs <C>Status</C> and <C>Screening &amp; publication</C>; each account screens, publishes and enforces its own decisions), and it is
               off by default. What follows describes how the software behaves; the
               screening methodology itself is a separate document and is not re-argued
               here.

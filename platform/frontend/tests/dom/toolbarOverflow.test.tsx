@@ -169,8 +169,11 @@ test("the secondary row is opened by name, and closes from itself", async () => 
   assert.equal(strip(container), null, "the strip closes from its own row");
 });
 
-test("an ordinary account's ⋯ row names the history depth alone — its strip has no overlays or automation", async () => {
-  const { container } = render(<Harness admin={false} />);
+// OWNER17:LANE-D superseded "an ordinary account's strip has no overlays, automation or Strategy" (the role
+// `admin` prop is gone). Every signed-in account has them (next test); only while the account is not
+// known yet (`canTrade` false) does the strip hold the history depth alone.
+test("while the account is not known yet, the ⋯ row names the history depth alone — no overlays or automation", async () => {
+  const { container } = render(<Harness canTrade={false} ownerResearch={false} />);
   fireEvent.click(more(container));
   await settle();
   const toggle = panel(container)!.querySelector<HTMLButtonElement>('button[aria-controls="chart-toolbar-more"]')!;
@@ -180,8 +183,8 @@ test("an ordinary account's ⋯ row names the history depth alone — its strip 
   const row = strip(container)!;
   assert.equal(row.getAttribute("aria-label"), "Price history");
   assert.match(row.textContent ?? "", /Price history.*2K/s);
-  assert.doesNotMatch(row.textContent ?? "", /Automate|Strategy|Apply best saved settings/, "an admin-only control is in a user's strip");
-  assert.equal(row.querySelector('[data-toolbar-control="overlays"]'), null, "overlays are the administrator's");
+  assert.doesNotMatch(row.textContent ?? "", /Automate|Strategy|Apply best saved settings/, "an account control flashed before the account was known");
+  assert.equal(row.querySelector('[data-toolbar-control="overlays"]'), null, "overlays flashed before the account was known");
 
   fireEvent.click(more(container));
   await settle();
@@ -192,6 +195,21 @@ test("an ordinary account's ⋯ row names the history depth alone — its strip 
   fireEvent.click(container.querySelector('button[aria-label="Hide price history"]')!);
   await settle();
   assert.equal(strip(container), null, "the strip closes from its own row");
+});
+
+// OWNER17:LANE-D regression: a signed-in account that is not the installation owner has the same strip —
+// overlays, Automate and the tester's Strategy are its own — without only the owner account's
+// Research-repo "Apply best saved settings" (owner decision; the server answers others "not found").
+test("a signed-in account that is not the installation owner has overlays, Automate and Strategy, not Apply best", async () => {
+  const { container } = render(<Harness canTrade ownerResearch={false} />);
+  fireEvent.click(more(container));
+  await settle();
+  const toggle = panel(container)!.querySelector<HTMLButtonElement>('button[aria-controls="chart-toolbar-more"]')!;
+  fireEvent.click(toggle);
+  await settle();
+  const row = strip(container)!;
+  assert.match(row.textContent ?? "", /Price history.*2K.*Automate.*Strategy/s);
+  assert.doesNotMatch(row.textContent ?? "", /Apply best saved settings/, "the owner account's Research results were offered to another account");
 });
 
 test("Escape is answered by the top layer only (B-23)", async () => {

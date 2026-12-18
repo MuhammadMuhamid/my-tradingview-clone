@@ -77,12 +77,18 @@ import { cleanSymbols } from "./watchlists";
 import {
   Refusal, clearStepUpCookie, hasPassword, resolveStepUp, revokeAllGrants, revokeThisGrant,
 } from "../../security/stepUp";
-import { deleteAccount, deletionBlocked } from "../../repositories/accountDeletion";
+import { deleteAccount, deletionBlocked, isUndeletable } from "../../repositories/accountDeletion";
 
 const MEMBERSHIP_ACTIVE = {
   code: "membership_active",
   error: "This account still has a seat in a package cohort that hasn't finished, or money there that hasn't "
     + "been settled. Withdraw or wait for the cohort to settle, then delete the account.",
+} as const;
+
+/** OWNER17:LANE-D (§4.10): only the installation owner account stays; every other account may be deleted. */
+const OWNER_UNDELETABLE = {
+  code: "installation_owner",
+  error: "This is the installation owner account, which everything from before accounts belongs to, so it cannot be deleted.",
 } as const;
 
 // Bound expensive checks across all client IPs without queueing passwords.
@@ -457,8 +463,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * Delete this account and everything it owns (OD-6). The administrator
-   * cannot be deleted, and nothing is deleted while sign-in is off.
+   * Delete this account and everything it owns (OD-6). Only the installation
+   * owner account (ADMIN_USER_ID) cannot be deleted; an account with the
+   * operator capability follows the same rule as any other (OWNER17:LANE-D).
+   * Nothing is deleted while sign-in is off.
    *
    * Body `{confirm: "DELETE", credential?}`. The credential is fresh every
    * time: the authenticator code when two-factor is on, otherwise the password
@@ -482,9 +490,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
     const account = await users.getUser(id);
     if (!account) return reply.code(404).send({ code: "not_found", error: "account not found" });
-    if (account.role === "admin") {
-      return reply.code(403).send({ code: "admin_account", error: "The administrator account cannot be deleted." });
-    }
+    if (isUndeletable(id)) return reply.code(403).send(OWNER_UNDELETABLE);
     if (await deletionBlocked(id)) return reply.code(409).send(MEMBERSHIP_ACTIVE);
     try {
       if (account.twoFactorEnabled || await hasPassword(account)) {
@@ -499,7 +505,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const outcome = await deleteAccount(id);
     forgetUser(id);
     if (outcome === "membership_active") return reply.code(409).send(MEMBERSHIP_ACTIVE);
-    if (outcome === "admin") return reply.code(403).send({ code: "admin_account", error: "The administrator account cannot be deleted." });
+    if (outcome === "installation_owner") return reply.code(403).send(OWNER_UNDELETABLE);
     if (outcome === "not_found") return reply.code(404).send({ code: "not_found", error: "account not found" });
     twoFactorLimiter.reset(id);
     stepUpLimiter.reset(id);

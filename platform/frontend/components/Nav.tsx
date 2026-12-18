@@ -3,8 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useStreamSummary } from "@/lib/navStatus";
-import { allNavLinks, isTabCurrent, linksFor, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
-import { useIsAdmin } from "@/lib/session";
+import { allNavLinks, isTabCurrent, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 
@@ -35,7 +34,6 @@ export const BARE_ROUTES = new Set(["/chart", "/login", "/signup", "/verify-emai
 
 export function Nav() {
   const path = usePathname() ?? "";
-  const admin = useIsAdmin();
   const activeTab = useRef<HTMLAnchorElement>(null);
   /*
    * The strip scrolls sideways on a phone, with its scrollbar hidden — so a
@@ -44,19 +42,15 @@ export function Nav() {
    */
   useEffect(() => {
     activeTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [path, admin]);
+  }, [path]);
   if (BARE_ROUTES.has(path)) return null;
 
   const primary = primaryFor(path);
   /*
-   * Only the tabs this account can use. A Standard account that typed
-   * /journal used to see "Trading · Automations · Journal" above the refusal,
-   * drawn as two live destinations that each led to another refusal. While the
-   * role is unknown or unreadable nothing admin-only is drawn, the same rule as
-   * the rail and the product menu.
+   * OWNER17:LANE-D: every account gets the same tabs — each page behind them
+   * is the account's own (the role filter that once hid them is gone).
    */
-  const sectionTabs = sectionTabsFor(path);
-  const tabs = sectionTabs ? linksFor(sectionTabs, admin) : null;
+  const tabs = sectionTabsFor(path);
   const showTabs = !!tabs && tabs.length > 1;
   const title = primary?.label
     ?? allNavLinks().find((l) => path === l.href || path.startsWith(`${l.href}/`))?.label

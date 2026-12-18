@@ -11,8 +11,12 @@
  *  (c) signed-out → 401, a stale (bumped-version) cookie → 401;
  *  (d) account switch on one client: B's response carries none of A's data;
  *  (e) ten users read and write their own in parallel with no contamination;
- *  (f) admin-only areas → 403 for a Standard user;
- *  (g) the admin's own scope, recorded from what the code does;
+ *  (f) OWNER17:LANE-D: the installation-wide controls (inventory §3) are
+ *      protected — every account without the operator capability is refused,
+ *      in the plain "installation-wide control" sentence;
+ *  (g) OWNER17:LANE-D: the operator capability reaches those controls and
+ *      NOTHING of any other account's — the owner account and a second
+ *      account given the capability alike;
  *  (h) OWNER17:ACCT-A: Research — backtests, searches, Stress analyses, recipe
  *      runs and saved strategy configs — is each account's own, the owner
  *      account included.
@@ -449,9 +453,13 @@ test("ten Standard users each see and control only their own data", async (t) =>
     assert.ok(results.every(Boolean), "a user did not see its own parallel write");
   });
 
-  // ── (f) admin-only areas → 403 for a Standard user ─────────────────────────
-  await t.test("(f) admin-only areas are 403 for a Standard user", async () => {
-    const adminOnly: [string, string][] = [
+  // ── (f) installation-wide controls are protected ──────────────────────────
+  // OWNER17:LANE-D superseded "(f) admin-only areas are 403 for a Standard user" (a product tier). What is
+  // left in this list is no account's own — global halt/risk limits, shared screener/data/Shariah-registry
+  // settings, retired Packages records — plus the two routes not opened yet (direct *-execution orders and
+  // backtest parity, which reads a deployment by id with no owner check).
+  await t.test("(f) installation-wide controls are refused to every account without the operator capability", async () => {
+    const installationWide: [string, string][] = [
       // OWNER17:ACCT-C: Trading (deployments, alerts, manual trading, Bot reads, Journal,
       // overlays, sync-deployments) left this list — each is the account's own, proven in (i);
       // the installation-wide Bot controls joined it.
@@ -467,9 +475,12 @@ test("ten Standard users each see and control only their own data", async (t) =>
     ];
     // OWNER17:ACCT-B: `PUT /api/shariah/mode` left this list — each account owns its Mode (proven two-account
     // in shariahAccountWritesDb); the installation-wide Shariah sync/refresh stay here.
-    const victim = users[6]!;
-    for (const [m, p] of adminOnly) {
-      assert.equal((await call(victim.cookie, m, p, {})).statusCode, 403, `Standard ${m} ${p} must be 403`);
+    const account = users[6]!;
+    for (const [m, p] of installationWide) {
+      const res = await call(account.cookie, m, p, {});
+      assert.equal(res.statusCode, 403, `${m} ${p} must be 403 for an ordinary account`);
+      assert.equal(res.json().code, "installation_control", `${m} ${p}: ${res.body}`);
+      assert.doesNotMatch(res.body, /administrator|standard/i, `${m} ${p} names an account tier`);
     }
   });
 
@@ -690,20 +701,38 @@ test("ten Standard users each see and control only their own data", async (t) =>
     assert.equal(await snapshot(), before, "the copy left the built-in untouched");
   });
 
-  // ── (g) admin scope: record what the admin actually sees ───────────────────
-  await t.test("(g) the admin reaches admin areas and its OWN owned data, not a user's", async () => {
-    // Admin passes the gate on an admin-only area (whatever the handler then says, not 403/401).
-    const ops = await call(adminCookie, "GET", "/api/ops/status");
-    assert.notEqual(ops.statusCode, 401);
-    assert.notEqual(ops.statusCode, 403);
-    // The admin's own layouts are the admin's — a user's layout id is still 404 for the admin
-    // through the per-owner route, because that route filters by the admin's id.
-    const aLayoutId = createdIds.get("layout")!.get(users[0]!.n);
-    const adminSeesUserLayout = await call(adminCookie, "GET", `/api/layouts/${aLayoutId}`);
-    assert.equal(adminSeesUserLayout.statusCode, 404, "the admin read a Standard user's layout through the per-owner route");
-    // But the admin CAN reach admin-only package member views (by design) — recorded, not asserted as a leak.
-    const audit = await call(adminCookie, "GET", "/api/admin/audit");
-    t.diagnostic(`admin scope: /api/ops/status=${ops.statusCode}, GET user layout=404 (own-scoped), /api/admin/audit=${audit.statusCode}`);
+  // ── (g) the operator capability: global controls, nobody else's objects ────
+  // OWNER17:LANE-D superseded "(g) the admin reaches admin areas … recorded, not asserted" (it only logged
+  // the admin's package views as "by design"). New regression, asserted: an account holding the operator
+  // capability — the installation owner account AND a second account given `role = 'admin'` — passes the
+  // gate on a global control, and still reaches NO other account's objects by id on any owned resource.
+  await t.test("(g) the operator capability reaches global controls and no other account's objects", async () => {
+    const promoted = await signUp(97);
+    await query("UPDATE users SET role = 'admin' WHERE id = $1", [promoted.id]);
+    forgetUser(promoted.id);
+    for (const [who, cookie] of [["owner account", adminCookie], ["second operator", promoted.cookie]] as const) {
+      const ops = await call(cookie, "GET", "/api/ops/status");
+      assert.ok(![401, 403].includes(ops.statusCode), `${who}: the global status was refused (${ops.statusCode})`);
+      const victim = users[0]!;
+      for (const r of resources) {
+        const id = createdIds.get(r.name)!.get(victim.n);
+        const before = (await r.listOwn(victim)).map((row) => row.id).sort();
+        const listed = (await r.listOwn({ ...victim, cookie } as User)).map((row) => row.id);
+        assert.ok(!listed.includes(id as string), `${who} lists ${victim.email}'s ${r.name}`);
+        for (const probe of r.probes(id, victim, { ...victim, cookie, n: -1 } as User)) {
+          const res = await probe.run();
+          assert.ok([403, 404, 409].includes(res.statusCode), `${who} ${r.name} ${probe.label}: ${res.statusCode} ${res.body}`);
+        }
+        assert.deepEqual((await r.listOwn(victim)).map((row) => row.id).sort(), before,
+          `${victim.email}'s ${r.name} changed after the ${who}'s probes`);
+      }
+      const layoutId = createdIds.get("layout")!.get(victim.n);
+      assert.equal((await call(cookie, "GET", `/api/layouts/${layoutId}`)).statusCode, 404, `${who} read a layout by id`);
+    }
+    // The owner account's own Research-repo results are not the second operator's (owner decision).
+    const board = await call(promoted.cookie, "GET", "/api/optimizer/trees");
+    assert.equal(board.statusCode, 404, board.body);
+    assert.equal(board.json().code, "owner_research");
   });
 
   // ── push: an alert owned by A delivers only to A's subscriptions ───────────

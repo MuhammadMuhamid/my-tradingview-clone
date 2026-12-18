@@ -19,7 +19,7 @@
  *     page says what each one blocks.
  */
 import Link from "next/link";
-import { AccountPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, Select, TextInput,
@@ -261,7 +261,7 @@ function BotView() {
 
       <PersonalControlsCard disabledReason={commandsBlocked} />
 
-      <EntriesCard panel={panel} isAdmin={isOperator} canCommand={canOperate} commandsBlocked={commandsBlocked}
+      <EntriesCard panel={panel} operator={isOperator} canCommand={canOperate} commandsBlocked={commandsBlocked}
         twoFactorEnabled={!twoFactorOff} onChanged={refreshAfterCommand} />
 
       <ExecutionNotificationsCard />

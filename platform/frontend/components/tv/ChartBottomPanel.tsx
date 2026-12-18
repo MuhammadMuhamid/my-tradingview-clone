@@ -140,14 +140,11 @@ export interface ChartBottomPanelProps {
   tradingSymbol: string;
   onOpenTicket: () => void;
   /**
-   * False for a KNOWN ordinary account. Positions & Orders reads the owner's
-   * trading account and is still the administrator's (account cleanup Lane C),
-   * so it is not offered. OWNER17:ACCT-A: the Strategy Tester is every
-   * account's (its backtests are the account's own, server-side).
+   * OWNER17 ACCT-C: a KNOWN signed-in account — Positions & Orders shows its
+   * own. False only while the session is still being read or could not be
+   * read. OWNER17:ACCT-A: the Strategy Tester is every account's.
    */
-  admin: boolean;
-  /** OWNER17 ACCT-C: a signed-in account — Positions & Orders shows its own. Omitted = `admin`. */
-  canTrade?: boolean;
+  canTrade: boolean;
 }
 
 export type BottomTab = "trading" | "tester" | "pine";
@@ -161,10 +158,10 @@ const TABS = [["trading", "Positions & Orders"], ["tester", "Strategy Tester"], 
  * stored choice has to be migrated and an ordinary account never lands on a
  * refusal.
  */
-function shownTab(tab: BottomTab, admin: boolean, canTrade: boolean = admin): BottomTab {
+function shownTab(tab: BottomTab, canTrade: boolean): BottomTab {
   // OWNER17:ACCT-A: the Strategy Tester is every account's. OWNER17:ACCT-C: Positions & Orders
   // is every signed-in account's own; only while the session is unknown does it fall back to the tester.
-  return tab === "trading" && !(admin || canTrade) ? "tester" : tab;
+  return tab === "trading" && !canTrade ? "tester" : tab;
 }
 
 export function ChartBottomPanel(props: ChartBottomPanelProps) {
@@ -331,7 +328,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    */
   if (collapsed) return null;
 
-  const shown = shownTab(tab, props.admin, props.canTrade);
+  const shown = shownTab(tab, props.canTrade);
   return (
     <div className="shrink-0 border-t border-border bg-surface">
       {/*
@@ -370,7 +367,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
       )}
       <div role="tablist" aria-label="Bottom workstation"
         className="flex items-center gap-1 border-b border-border px-2">
-        {TABS.filter(([id]) => shownTab(id, props.admin, props.canTrade) === id).map(([id, label]) => (
+        {TABS.filter(([id]) => shownTab(id, props.canTrade) === id).map(([id, label]) => (
           <button
             key={id}
             role="tab"

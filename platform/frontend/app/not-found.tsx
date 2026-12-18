@@ -1,19 +1,14 @@
 "use client";
 import Link from "next/link";
-import { allNavLinks, linksFor } from "@/lib/navigation";
-import { useIsAdmin } from "@/lib/session";
+import { allNavLinks } from "@/lib/navigation";
 
 /**
  * A mistyped or stale URL should offer a way on, not a bare 404.
  *
- * Only the destinations this account can open (Fable U-03): a Standard
- * account used to be offered Trading, Research and Operations here, each of
- * which then refused it. While the account is still being read, or could not
- * be read, the administrator's pages are left out — the same rule as the rail
- * and the menu.
+ * Every destination (OWNER17:LANE-D): one personal account type, so every
+ * account can open each of them and sees its own data there.
  */
 export default function NotFound() {
-  const admin = useIsAdmin();
   return (
     <div className="ts-app mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center gap-4 px-4 text-center">
       <h1 className="text-lg font-semibold text-ink">Page not found</h1>
@@ -25,7 +20,7 @@ export default function NotFound() {
         {/* Every destination the navigation has, from the same list the
             header renders — four of them used to be missing here, so a stale
             /journal link dead-ended. */}
-        {linksFor(allNavLinks(), admin).map(({ href, label }) => (
+        {allNavLinks().map(({ href, label }) => (
           <Link
             key={href}
             href={href}

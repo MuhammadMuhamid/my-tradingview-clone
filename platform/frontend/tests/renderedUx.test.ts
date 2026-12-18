@@ -325,20 +325,22 @@ test("the Research link says it only opens on the Mac that runs Research", () =>
 });
 
 test("the not-found page and the chart's product menu offer every destination the nav has", () => {
-  // The not-found page renders `allNavLinks()` through `linksFor`. The chart workspace,
+  // The not-found page renders `allNavLinks()`. The chart workspace,
   // which has no header bar at all after FC2-H3 and is also the manifest's
   // start_url, reaches the same set through `productMenuLinks()` plus
   // `SYSTEM_LINKS` — the split exists only so section tabs can be indented
   // under their destination. What may never happen is a destination existing
   // in one list and not the other, so that is asserted as set equality rather
   // than by grepping for a call.
-  // UX-01: it filters that list by role, like the menu (Fable U-03).
-  assert.match(read("app/not-found.tsx"), /linksFor\(allNavLinks\(\), admin\)\.map/);
+  // OWNER17:LANE-D superseded "it filters that list by role, like the menu (UX-01, Fable U-03)": one
+  // personal account type, so neither list is role-filtered (`linksFor` is gone) — no page is another tier's.
+  assert.match(read("app/not-found.tsx"), /\{allNavLinks\(\)\.map\(/);
   const menu = read("components/tv/ProductMenu.tsx");
-  // Both lists pass through `linksFor`, which hides the administrator's pages
-  // from an ordinary account and changes nothing for the admin.
   assert.match(menu, /productMenuLinks\(\)\.map/);
-  assert.match(menu, /linksFor\(SYSTEM_LINKS, admin\)\.map/);
+  assert.match(menu, /\{SYSTEM_LINKS\.map\(/);
+  for (const file of ["app/not-found.tsx", "components/tv/ProductMenu.tsx", "components/Nav.tsx", "components/PageFrame.tsx"]) {
+    assert.doesNotMatch(read(file), /linksFor|ADMIN_ONLY_HREFS|useIsAdmin/, `${file} filters destinations by role again`);
+  }
   assert.deepEqual(
     [...productMenuLinks().map((e) => e.link.href), ...SYSTEM_LINKS.map((l) => l.href)].sort(),
     allNavLinks().map((l) => l.href).sort(),

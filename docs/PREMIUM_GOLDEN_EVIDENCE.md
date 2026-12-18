@@ -52,5 +52,5 @@ geometry and behaviour, never pixels of market data.
 | layout menu | one row per count, every arrangement as an outline glyph in ink; the chosen one the inverted chip (W2A-15) | per-count rows of outline grids; re-measured 2026-10-11: outlines rgb(219), chosen cell rgb(242) with dark line work | DOM `advancedChart.test.tsx` + `chartToolbar.test.ts` |
 
 Screenshots for the final acceptance round are stored with the campaign
-evidence under `/Users/m/Desktop/Trading-Codex-V3/TradingView-Premium-Audit-20260918-final/`
+evidence under `<codex-v3-campaign>/TradingView-Premium-Audit-20260918-final/`
 (golden set recorded at final acceptance; see the campaign ledger).

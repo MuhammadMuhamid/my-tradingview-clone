@@ -195,7 +195,7 @@ function shortReason(raw: string): string {
   if (/\b401\b|not authenticated|unauthor/i.test(raw)) {
     return "Your session has ended — sign in again (you will return here).";
   }
-  if (/\b403\b|forbidden|administrator only/i.test(raw)) return "This account cannot do this here.";
+  if (/\b403\b|forbidden|administrator only|operator can use it/i.test(raw)) return "This account cannot do this here.";
   if (/\b(404|no route)/i.test(raw)) return "This environment does not serve it.";
   if (/\b(5\d\d|timeout|fetch failed|network)/i.test(raw)) return "The service did not answer. Try again shortly.";
   if (/reason|evidence|classification|categor|reviewed|retrieved|fresh|timestamp|must |required|invalid/i.test(raw) && !/\b(src|stack|SELECT|INSERT|UPDATE)\b/i.test(raw)) return raw;

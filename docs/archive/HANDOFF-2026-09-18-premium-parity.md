@@ -23,7 +23,7 @@ campaign is mid-flight.
 
 The full, blow-by-blow record — every finding, its evidence, its disposition —
 is the durable ledger at
-`/Users/m/Desktop/Trading-Codex-V3/FINAL_PREMIUM_PARITY_RECONCILIATION_STATE.md`.
+`<codex-v3-campaign>/FINAL_PREMIUM_PARITY_RECONCILIATION_STATE.md`.
 That file is the authority. This one is the summary.
 
 ---

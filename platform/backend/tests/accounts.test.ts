@@ -94,7 +94,7 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
   }
 });
 
-test("the gate: no cookie is 401, an account outside its reach is 403, the admin is not limited", async (t) => {
+test("the gate: no cookie is 401, an installation-wide control is 403 for an ordinary account, the operator is not limited", async (t) => {
   const previous = { authEnabled: config.authEnabled, sessionSecret: config.sessionSecret };
   config.authEnabled = true;
   config.sessionSecret = SECRET;
@@ -112,7 +112,10 @@ test("the gate: no cookie is 401, an account outside its reach is 403, the admin
   assert.equal((await app.inject({ method: "GET", url: "/api/ops/status" })).statusCode, 401);
   const userOps = await app.inject({ method: "GET", url: "/api/ops/status", headers: as(USER, 2) });
   assert.equal(userOps.statusCode, 403);
-  assert.match(userOps.json().error, /administrator/);
+  // OWNER17:LANE-D superseded "/administrator/" (a product tier): the refusal names the control as installation-wide.
+  assert.equal(userOps.json().code, "installation_control");
+  assert.match(userOps.json().error, /installation-wide control\. Only this installation's operator can use it/);
+  assert.doesNotMatch(userOps.body, /administrator|standard/i);
   // OWNER17 ACCT-C: automations are the account's own (an empty body is the route's 400);
   // an installation control is still the gate's 403.
   const userDeploy = await app.inject({ method: "POST", url: "/api/deployments", headers: as(USER, 2), payload: {} });

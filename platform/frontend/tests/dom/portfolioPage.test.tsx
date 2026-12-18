@@ -156,5 +156,5 @@ test("UXFIX-01 the header still names the page reached by its address, and an em
   const header = screen.getByRole("navigation", { name: "This page" });
   assert.match(header.textContent ?? "", /My packages/, "the header above /portfolio is blank");
   assert.ok(body().includes("Nothing was recorded for you in a package."));
-  assert.ok(body().includes("The amounts the administrator recorded for you in a package."));
+  assert.ok(body().includes("The amounts this installation's operator recorded for you in a package."));
 });

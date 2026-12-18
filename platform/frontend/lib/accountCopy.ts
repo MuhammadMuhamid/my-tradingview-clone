@@ -60,7 +60,7 @@ const KNOWN: Partial<Record<AccountRequest, Partial<Record<number, string>>>> = 
   account: {
     401: SIGNED_OUT,
     502: "The email couldn't be sent. Try again in a few minutes.",
-    503: "Email isn't set up on this server yet, so no email can be sent. The administrator can set it up.",
+    503: "Email isn't set up on this server yet, so no email can be sent. This installation's operator can set it up.",
   },
 };
 
@@ -107,3 +107,12 @@ export async function failedResponse(res: Response): Promise<ApiError> {
   const text = typeof body.error === "string" && body.error ? body.error : `${res.status} ${res.statusText}`.trim();
   return new ApiError(res.status, text);
 }
+
+/** OWNER17:LANE-D: what the operator capability adds — installation-wide controls, not more of the product. */
+export const INSTALLATION_CONTROLS_COPY =
+  "This account also runs this installation's shared controls: the global halt and risk limits, "
+  + "and the shared screener and Shariah registry settings. Everything else is the same for every account.";
+
+/** OWNER17:LANE-D (§4.10): the one account that stays. */
+export const OWNER_UNDELETABLE_COPY =
+  "This is the installation owner account — everything from before accounts belongs to it — so it cannot be deleted.";

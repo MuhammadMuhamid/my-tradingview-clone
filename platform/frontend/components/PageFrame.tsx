@@ -24,18 +24,17 @@
  *
  * ── When the account could not be read ─────────────────────────────────────
  *
- * An unreadable session is offered nothing of the administrator's
- * (`lib/session` `roleOf`), so Trading, Research and Operations leave the rail
- * and the menu. That used to happen in silence and read as the product having
- * lost them. The panel now says so at its top, with a Retry; the read also
- * retries by itself. Admin-only pages say it themselves (`AdminOnlyPage`), so
- * the notice is not drawn twice there.
+ * The rail is the same for every account (OWNER17:LANE-D). An unreadable
+ * session still cannot show the account's own things, so the panel says so at
+ * its top, with a Retry; the read also retries by itself. The account's own
+ * pages say it themselves (`AccountPage`), so the notice is not drawn twice
+ * there.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { linksFor, pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
-import { refreshSession, useIsAdmin, useSession } from "@/lib/session";
+import { pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
+import { refreshSession, useSession } from "@/lib/session";
 import { recall, remember } from "@/lib/browserStorage";
 import { GLYPHS } from "@/components/tv/ProductMenu";
 import { BARE_ROUTES } from "@/components/Nav";
@@ -50,7 +49,7 @@ export const RAIL_LABELS_QUERY = "(min-width: 1280px)";
 export const RAIL_PREFERENCE_KEY = "ts.rail.labels.v1";
 
 export const SESSION_CHECK_NOTICE =
-  "We could not confirm your account, so some sections are hidden until we can. Trying again automatically.";
+  "We could not confirm your account, so your own things may not show until we can. Trying again automatically.";
 
 function useWideViewport(): boolean {
   const [wide, setWide] = useState(false);
@@ -77,7 +76,6 @@ function useRailCollapsed(): [boolean, (next: boolean) => void] {
 
 export function PageFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "";
-  const admin = useIsAdmin();
   const wide = useWideViewport();
   const [collapsed, setCollapsed] = useRailCollapsed();
   const main = (className: string, notice?: ReactNode) => (
@@ -96,7 +94,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
       <nav aria-label="Destinations" data-rail-labels={labelled ? "on" : "off"}
         className={`hidden shrink-0 flex-col gap-0.5 bg-surface py-1 md:flex ${
           labelled ? "w-[184px] items-stretch px-1" : "w-[52px] items-center"}`}>
-        {linksFor(RAIL, admin).map((l) => {
+        {RAIL.map((l) => {
           const active = current === l.href || path === l.href || path.startsWith(`${l.href}/`);
           return (
             <Link

@@ -14,7 +14,6 @@ import { fireEvent, screen } from "@testing-library/react";
 import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import BotPage from "@/app/bot/page";
-import { ADMIN_ONLY_PAGE_NOTICE } from "@/components/AdminOnlyPage";
 import { resetSessionForTests } from "@/lib/session";
 import { account, botFixtures, failing, page, panel, SUMMARY, TRADE } from "./botFixtures";
 
@@ -22,6 +21,8 @@ beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
 
 const body = () => document.body.textContent ?? "";
+/** OWNER17:LANE-D: the retired page refusal ("This page is for the administrator…"); no account is shown it. */
+const RETIRED_PAGE_REFUSAL = "This page is for the administrator";
 const botCalls = () => server.calls.filter((c) => c.path.startsWith("/api/bot"));
 const DOWN = panel({ signed: { state: "UNREACHABLE", cause: null }, facts: null });
 
@@ -33,7 +34,7 @@ test("ACCT-C: an ordinary account opens its own Bot page with its own controls, 
   botFixtures();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  assert.equal(body().includes(ADMIN_ONLY_PAGE_NOTICE), false);
+  assert.equal(body().includes(RETIRED_PAGE_REFUSAL), false);
   assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
   assert.ok(screen.getAllByText("Trend bot", { selector: "span" }).length >= 1);
   assert.ok(screen.getAllByRole("button").some((b) => b.textContent === "Stop…"), "the account's own bot can be stopped");

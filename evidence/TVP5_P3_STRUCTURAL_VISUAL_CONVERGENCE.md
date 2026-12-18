@@ -14,7 +14,7 @@ Status: complete on `ui/codex-tradingview-feature-gap-closure-20260911`.
 
 After-state captures and concise reference mapping are outside Git at:
 
-`/Users/m/Desktop/Trading-Codex-V3/TradingView-Parity-After-RCodex-20260912/AFTER_SUMMARY.md`
+`<codex-v3-campaign>/TradingView-Parity-After-RCodex-20260912/AFTER_SUMMARY.md`
 
 Captures:
 
@@ -23,7 +23,7 @@ Captures:
 
 References inspected included the original shell, right rail/watchlist, symbol selector, drawing rail, context-menu, responsive, and measurement corpus under:
 
-`/Users/m/Desktop/Trading-Codex-V3/TradingView-Parity-Capture-20260911`
+`<codex-v3-campaign>/TradingView-Parity-Capture-20260911`
 
 ## Validation
 

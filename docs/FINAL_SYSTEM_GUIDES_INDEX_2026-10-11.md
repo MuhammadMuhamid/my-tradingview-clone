@@ -44,4 +44,4 @@ current security posture take precedence where behavior has since been hardened.
 | Bot (`v2-campaign/bot`) | `finalization/bot-halt-exits-20261011` | Executes: final Shariah/halt gate before Binance. This row records the branch at this acceptance; later promotion is in the hardening report. |
 
 The durable campaign ledger is outside the repository:
-`/Users/m/Desktop/Trading-Codex-V3/FINAL_PREMIUM_PARITY_RECONCILIATION_STATE.md`.
+`<codex-v3-campaign>/FINAL_PREMIUM_PARITY_RECONCILIATION_STATE.md`.

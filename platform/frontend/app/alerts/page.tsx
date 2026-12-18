@@ -30,7 +30,7 @@ import {
   ALERT_EVALUATOR_OFF_NOTICE, alertInventoryTitle, alertsPageDescription, alertStateLabel,
 } from "@/lib/evaluationState";
 import { useAlertEvaluatorOff } from "@/lib/useEvaluationState";
-import { useIsAdmin } from "@/lib/session";
+import { useIsOperator } from "@/lib/session";
 /**
  * Every alert across every coin, in one place.
  *
@@ -39,7 +39,7 @@ import { useIsAdmin } from "@/lib/session";
  * is armed, what fired, and whether it actually reached a phone.
  */
 export default function AlertsPage() {
-  const admin = useIsAdmin();
+  const operator = useIsOperator();
   const ask = useAsk();
   const [alerts, setAlerts] = useState<MaAlert[] | null>(null);
   const [events, setEvents] = useState<MaAlertEvent[]>([]);
@@ -258,7 +258,13 @@ export default function AlertsPage() {
             who reasonably assumes an alert is an alert.
           */}
           <p className="text-xs text-ink-faint">
-            {admin ? (<>
+            {/*
+              OWNER17:LANE-D: every account has its own automations, so every
+              account is pointed at them. Webhook delivery health is the
+              installation-wide Operations view (inventory §3), so only an
+              account holding the operator capability is pointed there.
+            */}
+            <>
               These notify only. Strategy automations that place orders live on{" "}
               {/* Inline, inside the sentence. The vertical padding still widens
                   the hit area towards the 24 CSS-pixel target the Phase 6 QA
@@ -267,14 +273,11 @@ export default function AlertsPage() {
                   dropped onto a padded line of its own. */}
               <a href="/trading" className="py-1.5 underline hover:text-ink">
                 Trading → Automations
-              </a>, and their delivery health is on{" "}
+              </a>{operator ? (<>, and their delivery health is on{" "}
               <a href="/operations" className="py-1.5 underline hover:text-ink">
                 Operations
-              </a>.
-            </>) : (
-              // An ordinary account has no automations to be pointed at.
-              <>These notify only. They never place an order.</>
-            )}
+              </a></>) : null}.
+            </>
           </p>
         </div>
         <div className="w-full sm:w-[320px]">

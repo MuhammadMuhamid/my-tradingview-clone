@@ -86,16 +86,16 @@ test("it is reachable from permanent navigation, and forces itself on nobody", (
   // The chart workspace has no header bar at all after FC2-H3, so its product
   // menu IS the site navigation there, at every width. It renders the shared
   // system list, which is where the manual lives.
-  // (Filtered by account role with `linksFor`; the manual is not admin-only.)
-  assert.match(read("components/tv/ProductMenu.tsx"), /linksFor\(SYSTEM_LINKS, admin\)\.map/,
+  // OWNER17:LANE-D: no role filter (`linksFor` is gone) — every account gets the whole list.
+  assert.match(read("components/tv/ProductMenu.tsx"), /\{SYSTEM_LINKS\.map\(/,
     "the chart's product menu must render the shared system list");
   assert.ok(SYSTEM_LINKS.some((l) => l.href === "/getting-started"),
     "the chart's product menu must offer Getting started");
   assert.ok(allNavLinks().some((l) => l.href === "/getting-started"));
   // A stale or mistyped URL should be able to reach it too: the not-found
   // page renders the same shared list.
-  // (Filtered by account role with `linksFor`, like the menu; the manual is not admin-only.)
-  assert.match(read("app/not-found.tsx"), /linksFor\(allNavLinks\(\), admin\)\.map/,
+  // OWNER17:LANE-D: unfiltered, like the menu.
+  assert.match(read("app/not-found.tsx"), /\{allNavLinks\(\)\.map\(/,
     "the not-found page must offer Getting started");
 
   // Nothing may send a user here who did not ask. The brief is explicit that

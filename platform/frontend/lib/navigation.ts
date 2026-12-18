@@ -59,7 +59,7 @@ export const PRIMARY_LINKS: readonly NavLink[] = [
 /** Operator and reference surfaces, under the System menu. */
 export const SYSTEM_LINKS: readonly NavLink[] = [
   { href: "/operations", label: "Operations", help: "Whether market data, signals and the Execution Bot are working, and the switches that halt trading." },
-  { href: "/shariah", label: "Shariah screening", help: "Which assets meet the Shariah screening policy, with the evidence for each decision. The administrator reviews and publishes the decisions." },
+  { href: "/shariah", label: "Shariah screening", help: "Which assets meet the Shariah screening policy, with the evidence for each decision. Each account reviews and publishes its own decisions." },
   { href: "/getting-started", label: "Manual", help: "How to do things in Trading Scene, and what its terms mean." },
 ];
 
@@ -198,24 +198,14 @@ export function isSystemPath(path: string): boolean {
 /** The product's one name. Strategy names belong beside strategies. */
 export const PRODUCT_NAME = "Trading Scene";
 
-/**
- * Destinations that act on the platform owner's exchange account, bots or
- * research jobs. The backend refuses them to ordinary accounts
- * (`backend/src/security/requestUser`); the navigation does not offer them,
- * so a user is never shown a page made only of "administrator only" errors.
- */
-export const ADMIN_ONLY_HREFS: ReadonlySet<string> = new Set<string>([
-  // OWNER17:ACCT-C: /trading, /journal, /bot and /operations (a personal view) are every account's own.
-]);
 /*
- * OWNER17:ACCT-A: Research (every tab), Stress and the /optimizers alias are
- * every account's — each run is the account's own server-side; the recipe
- * leaderboards are the installation owner account's and are left out by the
- * server, not by role.
+ * OWNER17:LANE-D: one personal account type. Every account is offered every
+ * destination above (the old role filter `linksFor` / `ADMIN_ONLY_HREFS` is
+ * gone): each page shows the account its OWN data, scoped server-side
+ * (ACCT-A Research/Stress, ACCT-B Shariah, ACCT-C Trading/Journal/Bot/a
+ * personal Operations view). What stays installation-wide is a control on a
+ * page, not a page (`useIsOperator`).
  */
-
-export const isAdminOnlyPath = (path: string): boolean =>
-  [...ADMIN_ONLY_HREFS].some((h) => path === h || path.startsWith(`${h}/`));
 
 /**
  * OWNER17 ACCT-C: every account's own pages that wait for and report the
@@ -225,9 +215,4 @@ const ACCOUNT_PAGE_HREFS: readonly string[] = ["/trading", "/journal", "/bot", "
 
 /** Whether the page at `path` reports an unreadable session itself (so the frame does not say it twice). */
 export const pageReportsSession = (path: string): boolean =>
-  isAdminOnlyPath(path) || ACCOUNT_PAGE_HREFS.some((h) => path === h || path.startsWith(`${h}/`));
-
-/** A link list as this account may use it. */
-export function linksFor<T extends { href: string }>(links: readonly T[], isAdmin: boolean): T[] {
-  return isAdmin ? [...links] : links.filter((l) => !ADMIN_ONLY_HREFS.has(l.href));
-}
+  ACCOUNT_PAGE_HREFS.some((h) => path === h || path.startsWith(`${h}/`));

@@ -39,7 +39,7 @@ import { equityExecutionRoutes } from "./routes/equityExecution";
 import { traditionalExecutionRoutes } from "./routes/traditionalExecution";
 import type { LiveRunner } from "../engine/liveRunner";
 import { SESSION_COOKIE, readCookie, sessionCookie } from "../security/session";
-import { DEV_ADMIN, canonicalRequestPath, userMayReachRoute } from "../security/requestUser";
+import { DEV_ADMIN, INSTALLATION_CONTROL_ONLY, canonicalRequestPath, userMayReachRoute } from "../security/requestUser";
 import { authenticate } from "./routes/auth";
 import { refuseCrossSiteWrites } from "../security/origin";
 import { aiTokenGate, hasBearer } from "../security/aiTokens";
@@ -162,9 +162,11 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
     if (PUBLIC_PATHS.has(path)) return;
     if (!session) return reply.code(401).send({ error: "not authenticated" });
 
-    // Default-deny for ordinary accounts: see security/requestUser.
+    // Default-deny: every account reaches its own things (`USER_ROUTES`, security/requestUser);
+    // what is left is installation-wide (global halt/risk limits, shared data and screener
+    // settings, retired Packages records), kept for the operator capability (`role = 'admin'`).
     if (session.user.role !== "admin" && !userMayReachRoute(req.method, path, req.routeOptions.url)) {
-      return reply.code(403).send({ error: "This part of the platform is available to the administrator only." });
+      return reply.code(403).send({ code: "installation_control", error: INSTALLATION_CONTROL_ONLY });
     }
   });
 

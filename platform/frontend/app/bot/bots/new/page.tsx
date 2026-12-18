@@ -9,7 +9,7 @@
  * stores it encrypted and the next step is "Link to deployment" (P-57).
  */
 import Link from "next/link";
-import { AccountPage } from "@/components/AdminOnlyPage";
+import { AccountPage } from "@/components/AccountPage";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, CardHeader, Loading, Notice } from "@/components/ui";
 import { botControlApi, type BotControlPanel } from "@/lib/api";

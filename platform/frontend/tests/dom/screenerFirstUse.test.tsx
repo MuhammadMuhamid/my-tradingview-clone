@@ -96,7 +96,9 @@ test("different exchange failures keep their individual reasons", async () => {
   assert.match(document.body.textContent ?? "", /could not be reached/);
 });
 
-test("a Standard account sees the shared list as view-only instead of controls the server refuses", async () => {
+// OWNER17:LANE-D: the screener's symbol list/settings are installation-wide (§3), so they stay the operator
+// capability's controls; every other account reads them as view-only.
+test("an account without the operator capability sees the shared list as view-only instead of controls the server refuses", async () => {
   as("user", [unresolved("NOPE/USDT", "404 unknown symbol")]);
   render(<ScannerPage />);
   await settle(8);
@@ -130,7 +132,7 @@ test("an expanded row offers Trade only to the account the chart opens a ticket 
   }
 });
 
-test("Run calibration is offered only to the administrator; Load stored stays for everyone", async () => {
+test("Run calibration (installation-wide) is offered only to the operator capability; Load stored stays for everyone", async () => {
   const { CalibrationPanel } = await import("@/components/scanner/CalibrationPanel");
   for (const role of ["user", "admin"] as const) {
     resetSessionForTests();
