@@ -86,7 +86,7 @@ import type { PoolClient } from "pg";
  */
 type OperatorLookup = (id: string) => Promise<{ email: string | null } | null>;
 
-type Operator = { identity: string } | { status: 401 | 403; error: string };
+type Operator = { identity: string } | { status: 401 | 403; error: string; code?: "installation_control" };
 
 /**
  * OWNER17:ACCT-B: who is acting on THEIR OWN account — any signed-in account
@@ -118,7 +118,8 @@ async function resolveInstallationOperator(req: FastifyRequest, lookup: Operator
   const user = req.user;
   if (!user) return { status: 401, error: "not authenticated" };
   if (user.role !== "admin") {
-    return { status: 403, error: INSTALLATION_CONTROL_ONLY };
+    // LANE-D review L3: the same body as the session gate's refusal.
+    return { status: 403, code: "installation_control", error: INSTALLATION_CONTROL_ONLY };
   }
   return resolveAccountActor(req, lookup);
 }
@@ -335,7 +336,7 @@ export async function shariahRoutes(
   app.post("/api/shariah/universe/sync", async (req, reply) => {
     // Installation-wide: the gate refuses it to personal accounts; this is the second line (review L2).
     const operator = await installationOperatorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     let exchangeSymbols: readonly BinanceSpotSymbolMeta[];
     try {
       exchangeSymbols = await readExchangeSymbols();
@@ -505,7 +506,7 @@ export async function shariahRoutes(
     const { assetId } = req.params as { assetId: string };
     if (!isDigits(assetId)) return reply.code(400).send({ error: "assetId must be numeric" });
     const operator = await accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const publishedBy = operator.identity;
 
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -557,7 +558,7 @@ export async function shariahRoutes(
    */
   app.post("/api/shariah/legacy/adopt", async (req, reply) => {
     const operator = await accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const b = (req.body ?? {}) as { assetIds?: unknown; all?: unknown };
     const assetIds = b.all === true && b.assetIds === undefined ? "all" as const
       : Array.isArray(b.assetIds) && b.assetIds.length > 0 && b.assetIds.length <= 5000
@@ -671,7 +672,7 @@ export async function shariahRoutes(
   /** Freezes THIS account's current decisions into a new immutable snapshot. */
   app.post("/api/shariah/snapshots", async (req, reply) => {
     const operator = await accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const createdBy = operator.identity;
     const client = await connect();
     try {
@@ -776,7 +777,7 @@ export async function shariahRoutes(
    */
   app.post("/api/shariah/review-results/preview", async (req, reply) => {
     const operator = await accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const client = await connect();
     try {
       const { parsed, counts } = await previewShariahReviewResults(client, req.body, userIdOf(req));
@@ -827,7 +828,7 @@ export async function shariahRoutes(
    */
   app.post("/api/shariah/review-results/import", async (req, reply) => {
     const operator = await accountActorOf(req);
-    if (!("identity" in operator)) return reply.code(operator.status).send({ error: operator.error });
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
     const publishedBy = operator.identity;
     let acknowledgedAssetIds: string[];
     try {

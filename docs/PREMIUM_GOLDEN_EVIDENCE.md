@@ -54,3 +54,5 @@ geometry and behaviour, never pixels of market data.
 Screenshots for the final acceptance round are stored with the campaign
 evidence under `<codex-v3-campaign>/TradingView-Premium-Audit-20260918-final/`
 (golden set recorded at final acceptance; see the campaign ledger).
+
+> Paths: `<codex-v3-campaign>` is the owner's private Codex V3 campaign folder (not in this repository).

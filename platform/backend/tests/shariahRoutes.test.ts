@@ -245,6 +245,19 @@ test("an administrator's account session publishes, imports and snapshots, attri
 
 // OWNER17:ACCT-B (rewritten): an ordinary account publishes as ITSELF (its own email, never the owner's);
 // a request with no session is still refused by the routes themselves and nothing is written.
+// LANE-D review L3: the in-route second lock answers with the gate's own body (code + sentence).
+test("the installation-wide registry sync, mounted without the gate, refuses an ordinary account with the gate's body", async (t) => {
+  withAuthOn(t);
+  const client = new AuditClient();
+  const app = await signedInApp(client);
+  t.after(() => app.close());
+  const sync = await app.inject({ method: "POST", url: "/api/shariah/universe/sync", headers: sessionFor(ORDINARY_USER), payload: {} });
+  assert.equal(sync.statusCode, 403, sync.body);
+  assert.equal(sync.json().code, "installation_control");
+  assert.match(sync.json().error, /installation-wide control\. Only this installation's operator can use it/);
+  assert.equal(client.calls.length, 0, "the refused sync touched the database");
+});
+
 test("an ordinary account's own publication is attributed to it; no session is refused by the routes and writes nothing", async (t) => {
   withAuthOn(t);
   const mine = new AuditClient();

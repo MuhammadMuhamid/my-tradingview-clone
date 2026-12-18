@@ -90,6 +90,24 @@ function nodeChildrenWithoutFlag(source: string): { nodeChildren: number; unflag
   const isNodeLiteral = (lit: string) => /^["'`]\s*(node|tsx|npx|.*\/node)\b/.test(lit);
   const unflagged: string[] = [];
   let nodeChildren = 0;
+  // LANE-D review L2(b): names bound to node:child_process (`import * as cp`, `import cp`, `require(...)`).
+  const cpBindings = new Set<string>();
+  for (const b of source.matchAll(/import\s+(?:\*\s+as\s+)?(\w+)\s+from\s+["'](?:node:)?child_process["']|(?:const|let|var)\s+(\w+)\s*=\s*require\(\s*["'](?:node:)?child_process["']\s*\)/g)) {
+    cpBindings.add((b[1] ?? b[2])!);
+  }
+  /** LANE-D review L2(a): the call's own text, from its name to its matching `)` — never a later call's. */
+  const callText = (start: number): string => {
+    let depth = 0;
+    let quote: string | null = null;
+    for (let i = source.indexOf("(", start); i < source.length; i += 1) {
+      const ch = source[i]!;
+      if (quote) { if (ch === "\\") i += 1; else if (ch === quote) quote = null; continue; }
+      if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+      else if (ch === "(") depth += 1;
+      else if (ch === ")" && --depth === 0) return source.slice(start, i + 1);
+    }
+    return source.slice(start);
+  };
   const check = (where: string, window: string) => {
     nodeChildren += 1;
     if (!window.includes("--no-maglev")) unflagged.push(where);
@@ -97,8 +115,12 @@ function nodeChildrenWithoutFlag(source: string): { nodeChildren: number; unflag
   for (const m of source.matchAll(CALL)) {
     const [, kind, rawCmd] = m;
     const cmd = rawCmd!.trim();
-    if (kind === "exec" && source[m.index! - 1] === ".") continue; // RegExp#exec, not child_process
-    const window = source.slice(m.index!, m.index! + 400);
+    // `x.exec(` is RegExp#exec unless `x` is a child_process binding (`cp.exec("node …")`).
+    if (kind === "exec" && source[m.index! - 1] === ".") {
+      const receiver = /(\w+)\.$/.exec(source.slice(Math.max(0, m.index! - 64), m.index!))?.[1];
+      if (!receiver || !cpBindings.has(receiver)) continue;
+    }
+    const window = callText(m.index!);
     const at = `${kind}(${cmd}) at offset ${m.index}`;
     if (kind === "fork" || cmd === "process.execPath" || cmd === "process.argv[0]") { check(at, window); continue; }
     if (/^["'`]/.test(cmd)) { if (isNodeLiteral(cmd)) check(at, window); continue; }
@@ -128,9 +150,17 @@ test("the bench pin catches a node child started any other way (CMP-09 LOW-3)", 
     `execSync("node x.ts");`,
     `function run(bin: string) { return execFileSync(bin, []); }\nrun("node");`,
     `execFileSync(someCommand(), []);`,
+    // LANE-D review L2(a): an unflagged call followed closely by a flagged one.
+    `spawn(process.execPath, ["x.ts"]); spawn(process.execPath, ["--no-maglev", "y.ts"]);`,
+    // LANE-D review L2(b): namespace calls of child_process.
+    `import * as cp from "node:child_process";\ncp.exec("node x.ts");`,
+    `const child_process = require("child_process");\nchild_process.exec("node x.ts");`,
+    `import cp from "child_process";\ncp.execFileSync(process.execPath, ["x.ts"]);`,
   ]) {
     assert.ok(nodeChildrenWithoutFlag(`${flagged}\n${bad}`).unflagged.length > 0, `not caught: ${bad}`);
   }
+  // RegExp#exec is not a child process, and a flagged namespace call passes.
+  assert.deepEqual(nodeChildrenWithoutFlag(`${flagged}\nconst m = /x/.exec("node");\nimport * as cp from "node:child_process";\ncp.exec("node --no-maglev x.ts");`).unflagged, []);
   // A non-node helper (the bench's own sysctl/vm_stat wrapper) passes.
   const helper = `function sh(cmd: string, a: string[]) { return execFileSync(cmd, a); }\nsh("sysctl", ["vm.swapusage"]); sh("vm_stat", []);`;
   assert.deepEqual(nodeChildrenWithoutFlag(`${flagged}\n${helper}`).unflagged, []);

@@ -729,6 +729,29 @@ test("ten Standard users each see and control only their own data", async (t) =>
       const layoutId = createdIds.get("layout")!.get(victim.n);
       assert.equal((await call(cookie, "GET", `/api/layouts/${layoutId}`)).statusCode, 404, `${who} read a layout by id`);
     }
+    // LANE-D review M1: backtest-versus-live parity pairs the caller's own backtest with a deployment; the
+    // deployment (its live signal list) must be the caller's own too — a second operator included.
+    const { rows: [strategy] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");
+    const { rows: [ownBacktest] } = await query<{ id: string }>(
+      `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
+         slippage_ticks, status, owner_user_id)
+       VALUES ($1, 'BTCUSDT', '15m', '2025-01-01', '2025-02-01', '{}', 1000, 0.1, 2, 'done', $2) RETURNING id`,
+      [strategy!.id, promoted.id]);
+    const deploy = async (cookie: string) => {
+      const res = await call(cookie, "POST", "/api/deployments",
+        { strategyKey: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "15m", delivery: "paper", buyQuoteQty: 10 });
+      assert.equal(res.statusCode, 201, res.body);
+      return (res.json() as { id: string }).id;
+    };
+    const ownDeployment = await deploy(promoted.cookie);
+    const foreignDeployment = await deploy(users[4]!.cookie);
+    const parity = (dep: string) => call(promoted.cookie, "GET", `/api/backtests/${ownBacktest!.id}/parity?deploymentId=${dep}`);
+    const own = await parity(ownDeployment);
+    assert.equal(own.statusCode, 200, `the operator's own pair: ${own.body}`);
+    const foreign = await parity(foreignDeployment);
+    assert.equal(foreign.statusCode, 404, `the operator read another account's deployment through parity: ${foreign.body}`);
+    assert.equal(foreign.json().error, "deployment not found");
+
     // The owner account's own Research-repo results are not the second operator's (owner decision).
     const board = await call(promoted.cookie, "GET", "/api/optimizer/trees");
     assert.equal(board.statusCode, 404, board.body);

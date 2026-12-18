@@ -153,3 +153,5 @@ Fable/Opus should inspect the final canonical campaign state, perform live visua
 and interaction acceptance, and adjudicate the queued inherited items. Preserve
 the tested engine, fail-closed workflow and Bot exit contracts. Engineering
 readiness is not full release approval; main remains deliberately unpromoted.
+
+> Paths: `<codex-v3-campaign>` is the owner's private Codex V3 campaign folder (not in this repository).

@@ -34,3 +34,4 @@ References inspected included the original shell, right rail/watchlist, symbol s
 - `npm run build` — passed.
 - `git diff --check` — passed.
 
+> Paths: `<codex-v3-campaign>` is the owner's private Codex V3 campaign folder (not in this repository).
