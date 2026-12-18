@@ -10,8 +10,10 @@
  *
  * The canonical identity is now the engine's SOURCE: sha256 over every
  * `src/engine/**\/*.ts` file (path relative to `engine/`, `/`-separated, and
- * the text with CRLF read as LF, so a Windows checkout says the same). It
- * changes with any change to engine code, as before.
+ * the text with CRLF read as LF, so a Windows checkout says the same), plus
+ * the files outside `engine/` that the simulation also loads and that change
+ * results (`ENGINE_EXTRA_FILES`: the TA functions and the market types — review
+ * R1 follow-up). It changes with any change to that code.
  *
  *  - Run from source, a thread hashes the `.ts` files it loads.
  *  - `npm run build` writes `dist/engine/engine-identity.json`: that source
@@ -39,10 +41,24 @@ export interface EngineIdentityRecord {
   compiledFiles: number;
 }
 
-/** sha256 over the files of `root` (recursively) with this extension, in a fixed order. */
+/**
+ * Files outside `engine/` (relative to it, without extension) that the native
+ * simulation loads and whose code changes results. Pinned by a test, so adding
+ * an engine dependency without listing it here fails loudly.
+ */
+export const ENGINE_EXTRA_FILES: readonly string[] = Object.freeze(["../ta/core", "../types/market"]);
+
+/** sha256 over the files of `root` (recursively) with this extension, plus ENGINE_EXTRA_FILES, in a fixed order. */
 export function engineTreeHash(root: string, extension: ".ts" | ".js"): { hash: string; files: number } {
   const hash = createHash("sha256");
   let files = 0;
+  for (const extra of ENGINE_EXTRA_FILES) {
+    const file = join(root, `${extra}${extension}`);
+    // A missing extra file is part of the identity too (it can only differ from a complete tree).
+    const text = existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n/g, "\n") : "\u0000missing";
+    hash.update(`extra:${extra}`).update("\0").update(text).update("\0");
+    files += 1;
+  }
   const walk = (dir: string, rel: string): void => {
     const entries = readdirSync(join(root, dir), { withFileTypes: true })
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

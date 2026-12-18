@@ -80,3 +80,51 @@ test("the source identity is the same on a checkout with CRLF line endings, and 
     rmSync(b, { recursive: true, force: true });
   }
 });
+
+test("the engine identity covers every non-engine file the native simulation imports (pinned)", async () => {
+  // Static walk of runtime imports (type-only imports erased) from the simulation's entry points.
+  const { ENGINE_EXTRA_FILES } = await import("../src/engine/engineIdentity");
+  const { existsSync: exists } = await import("node:fs");
+  const src = path.join(BACKEND, "src");
+  const seen = new Set<string>(); const outside = new Set<string>();
+  const resolveSpec = (from: string, spec: string): string | null => {
+    const p = path.resolve(path.dirname(from), spec);
+    for (const c of [`${p}.ts`, path.join(p, "index.ts")]) if (exists(c)) return c;
+    return null;
+  };
+  const walk = (file: string): void => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    // Comments stripped first: prose such as "must not import the database ... from" is not an import.
+    const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const re = /^\s*(import|export)\s([^;]*?)from\s+["'](\.[^"']+)["']|import\(\s*["'](\.[^"']+)["']/gm;
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      if (m[1] === "import" && /^type\s/.test(m[2] ?? "")) continue;
+      const target = resolveSpec(file, (m[3] ?? m[4])!);
+      if (!target) continue;
+      if (!target.startsWith(path.join(src, "engine") + path.sep)) outside.add(path.relative(path.join(src, "engine"), target).replace(/\.ts$/, "").split(path.sep).join("/"));
+      walk(target);
+    }
+  };
+  walk(path.join(src, "engine/nativeRun.ts"));
+  walk(path.join(src, "engine/native.worker.ts"));
+  assert.deepStrictEqual([...outside].sort(), [...ENGINE_EXTRA_FILES].sort(),
+    "a non-engine file the simulation loads must be listed in ENGINE_EXTRA_FILES (it changes results)");
+});
+
+test("changing a TA function changes the engine identity (review R1 follow-up)", () => {
+  const before = engineTreeHash(path.join(BACKEND, "src/engine"), ".ts").hash;
+  const scratch = mkdtempSync(path.join(tmpdir(), "engine-id-"));
+  try {
+    mkdirSync(path.join(scratch, "engine")); mkdirSync(path.join(scratch, "ta")); mkdirSync(path.join(scratch, "types"));
+    const copy = (rel: string): void => writeFileSync(path.join(scratch, rel), readFileSync(path.join(BACKEND, "src", rel)));
+    copy("ta/core.ts"); copy("types/market.ts");
+    writeFileSync(path.join(scratch, "engine/a.ts"), "export const a = 1;\n");
+    const base = engineTreeHash(path.join(scratch, "engine"), ".ts").hash;
+    appendFileSync(path.join(scratch, "ta/core.ts"), "\n// a TA change\n");
+    assert.notEqual(engineTreeHash(path.join(scratch, "engine"), ".ts").hash, base, "a TA change must change the identity");
+    unlinkSync(path.join(scratch, "types/market.ts"));
+    assert.notEqual(engineTreeHash(path.join(scratch, "engine"), ".ts").hash, base, "a missing extra file must change it too");
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  assert.equal(engineTreeHash(path.join(BACKEND, "src/engine"), ".ts").hash, before, "the real tree is untouched");
+});
