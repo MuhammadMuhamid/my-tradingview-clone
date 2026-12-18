@@ -385,6 +385,11 @@ export function StrategyTester({
             Run {run.id.slice(0, 8)}
           </Link>
         )}
+        {/* accent-is-meaning: a link to the account's run history (OWNER17:CMP-07), not a selection state */}
+        <Link href="/research?tab=results" title="Every run you started, from the chart or Research, on any device"
+          className="text-xs text-accent underline-offset-2 hover:underline">
+          All runs
+        </Link>
         {run?.finishedAt && (() => {
           // When this result was computed: a run reattached later may predate bars on the chart.
           const stamp = fmtUtcStamp(run.finishedAt);

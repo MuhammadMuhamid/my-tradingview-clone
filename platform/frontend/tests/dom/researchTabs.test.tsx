@@ -338,8 +338,9 @@ test("an ordinary account lands on Optimize: its own searches, Backtest beside i
   window.history.replaceState(null, "", `/research?run=${RUN_ID}`);
   await mount();
   await settle(6);
-  // RESFIN-01: Backtest is theirs too (own runs); Stress and Results (recipes) stay the administrator's.
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize"]);
+  // RESFIN-01: Backtest is theirs too (own runs); Stress and the recipes stay the administrator's.
+  // OWNER17:CMP-07: Results is the account's own run history, so every account has it.
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Results"]);
   assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
   assert.match(document.querySelector("[data-user-optimize-note]")?.textContent ?? "", /Your searches are private to you/);
   assert.equal(screen.getByRole("combobox", { name: "Strategy to optimize" }).textContent, "MA + R:R v9",
