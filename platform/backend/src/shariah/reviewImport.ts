@@ -58,7 +58,7 @@ export async function evidenceRoomWithin(db: ShariahDbClient, userId: string): P
 
 export function evidenceCapMessage(adding: number): string {
   return `This would add ${adding} evidence notes, more than your account has room for: one account can keep at most `
-    + `${MAX_EVIDENCE_PER_ACCOUNT}. Nothing from it was stored.`;
+    + `${MAX_EVIDENCE_PER_ACCOUNT}. These notes and their decisions were not stored.`;
 }
 
 /** A rejected import. Carries every problem found, so one round trip fixes the file. */

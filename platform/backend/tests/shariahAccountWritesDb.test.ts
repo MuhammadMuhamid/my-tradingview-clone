@@ -404,12 +404,12 @@ test("OWNER17:ACCT-B: two ordinary accounts each own their Shariah work through 
     const capImport = await call(A.cookie, "POST", "/api/shariah/review-results/import", reviewDoc,
       { "x-shariah-review-receipt": capPreview.json().reviewReceipt });
     assert.equal(capImport.statusCode, 400, capImport.body);
-    assert.match(capImport.json().error, new RegExp(`at most ${MAX_EVIDENCE_PER_ACCOUNT}\\. Nothing from it was stored`));
+    assert.match(capImport.json().error, new RegExp(`at most ${MAX_EVIDENCE_PER_ACCOUNT}\\. These notes and their decisions were not stored`));
     const bFile = (await call(B.cookie, "GET", "/api/shariah/exchange/export?all=true")).json();
     assert.ok(bFile.items.some((i: { evidence: unknown[] }) => i.evidence.length > 0), "B's file carries evidence");
     const capAdopt = await call(A.cookie, "POST", "/api/shariah/exchange/adopt", { document: bFile, select: "all" });
     assert.equal(capAdopt.statusCode, 409, capAdopt.body);
-    assert.match(capAdopt.json().error, new RegExp(`at most ${MAX_EVIDENCE_PER_ACCOUNT}\\. Nothing from it was stored`));
+    assert.match(capAdopt.json().error, new RegExp(`at most ${MAX_EVIDENCE_PER_ACCOUNT}\\. These notes and their decisions were not stored`));
     assert.equal(await aEvidence(), MAX_EVIDENCE_PER_ACCOUNT, "no evidence stored past the cap");
     assert.equal(await publicationsOf(A), aPublications, "no decision published by a refused import or adopt");
     assert.equal(await recordOf(A, ids.XRP!), null);
