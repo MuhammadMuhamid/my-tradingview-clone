@@ -278,6 +278,10 @@ test("the Journal route labels manual rows from their own account and order id",
 });
 
 test("ACCT-C: the Journal is every account's own: an ordinary account passes the gate", async (t) => {
+  // This test reads the suite's database through the real route (deleted-owner columns, migration 086):
+  // bring it to this build's schema itself instead of relying on an earlier test file having done so.
+  const { migrate } = await import("../src/db/migrate");
+  await migrate();
   const SECRET = "journal-gate-test-secret-000000000000000000";
   const USER = "22222222-2222-4222-8222-222222222222";
   const previous = { authEnabled: config.authEnabled, sessionSecret: config.sessionSecret,
