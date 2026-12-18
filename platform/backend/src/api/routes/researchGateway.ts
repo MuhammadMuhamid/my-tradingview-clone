@@ -874,6 +874,11 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
        * (`recordUnownedRecipeRuns`: started_in_platform = false) gets its real
        * starter here. Recording never stops a run the service already
        * created; the run is then unrecorded, i.e. the owner account's.
+       * RES-02 recheck M1: a concurrent backfill records another account's
+       * still-unrecorded run-scope run as nobody's (owner NULL,
+       * started_in_platform true); `id` was created by the controller in THIS
+       * request, so such a row can only be that backfill and is taken over
+       * here. Recorded means exactly one row now names this account.
        */
       const recorded = await query(
         `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings, output_scope, parent_run_id)
@@ -881,13 +886,17 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
          ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, started_in_platform = true,
            symbols = EXCLUDED.symbols, settings = EXCLUDED.settings, output_scope = EXCLUDED.output_scope,
            parent_run_id = EXCLUDED.parent_run_id
-         WHERE NOT research_recipe_runs.started_in_platform`,
+         WHERE NOT research_recipe_runs.started_in_platform OR research_recipe_runs.owner_user_id IS NULL`,
         [id, me, tree.id, kind, name, JSON.stringify(symbols), JSON.stringify({
           ...(body.effort !== undefined ? { effort: body.effort } : {}),
           ...(workers ? { workers: workers.effective } : {}),
           ...(control.algorithmOptions ?? {}),
         }), owner ? "tree" : "run", fromRun],
-      ).then(() => true, (error: Error) => { req.log.error({ runId: id, err: error.message }, "recipe run owner not recorded"); return false; });
+      ).then((r) => {
+        if (r.rowCount === 1) return true;
+        req.log.error({ runId: id }, "recipe run owner not recorded (an existing record names someone else)");
+        return false;
+      }, (error: Error) => { req.log.error({ runId: id, err: error.message }, "recipe run owner not recorded"); return false; });
       /*
        * Review L2: another account's run that could not be recorded as its own
        * is not started: it stays "created" in the Research service, read as
