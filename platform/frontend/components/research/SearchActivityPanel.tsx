@@ -27,11 +27,32 @@ export function duration(ms: number): string {
 
 export const ago = (iso: string, nowMs: number): string => `${duration(Math.max(0, nowMs - Date.parse(iso)))} ago`;
 
-/** A computer's sample in words: CPU, memory free, lanes in use. */
+/**
+ * A computer's sample in words: CPU, memory, lanes in use. OWNER17:CMP-11:
+ * memory available, memory pressure and swap as its operating system measured
+ * them; a computer that did not report one (an older runner, or a system with
+ * no source, e.g. Windows) says "not reported" — nothing is estimated.
+ */
 export function sampleWords(s: ComputerSample): string {
   const gb = (mb: number) => (mb / 1024).toFixed(mb < 10 * 1024 ? 1 : 0);
-  return `CPU ${Math.round(s.cpuPct)} % of ${s.cores} cores · memory ${gb(s.memFreeMb)} of ${gb(s.memTotalMb)} GB free`
+  const memory = s.memAvailableMb !== undefined
+    ? `memory ${gb(s.memAvailableMb)} of ${gb(s.memTotalMb)} GB available`
+    : `memory ${gb(s.memFreeMb)} of ${gb(s.memTotalMb)} GB free`;
+  const pressure = s.memPressure ? `memory pressure ${s.memPressure}` : "memory pressure not reported";
+  const swap = s.swapUsedMb !== undefined && s.swapTotalMb !== undefined
+    ? (s.swapTotalMb === 0 ? "no swap" : `swap ${gb(s.swapUsedMb)} of ${gb(s.swapTotalMb)} GB used`)
+    : "swap not reported";
+  return `CPU ${Math.round(s.cpuPct)} % of ${s.cores} cores · ${memory} · ${pressure} · ${swap}`
     + ` · ${s.busyLanes} of ${s.lanes} lane${s.lanes === 1 ? "" : "s"} busy`;
+}
+
+/** OWNER17:CMP-11: where the pressure level came from, for the sample's tooltip. */
+export function pressureSource(s: ComputerSample): string | undefined {
+  if (s.memPressureFrom === "macos") return "Memory pressure: the macOS kernel's own level";
+  if (s.memPressureFrom === "linux-psi") {
+    return `Memory pressure: Linux pressure-stall information${s.memStallPct !== undefined ? ` (tasks waited for memory ${s.memStallPct} % of the last 10 s)` : ""}`;
+  }
+  return undefined;
 }
 
 const STAGE_LABEL: Record<SearchActivity["stage"], string> = {
@@ -72,13 +93,13 @@ export function SearchActivityPanel({ activity: a, active, nowMs = Date.now() }:
       {(a.server || working.length > 0 || a.mode === "devices") && (
         <ul data-activity-computers className="space-y-1 text-xs">
           {a.server && (
-            <li data-activity-server>
+            <li data-activity-server title={pressureSource(a.server.sample)}>
               <span className="font-medium">This server</span>
               {` · working on ${a.server.working} of ${a.server.lanes} lanes · ${sampleWords(a.server.sample)}`}
             </li>
           )}
           {working.map((c) => (
-            <li key={c.id} data-activity-computer={c.name}>
+            <li key={c.id} data-activity-computer={c.name} title={c.online && c.sample ? pressureSource(c.sample) : undefined}>
               <span className="font-medium">{c.name}</span>
               {" · "}
               {c.online ? "online" : c.authorized ? `offline${c.lastSeenAt ? `, last seen ${ago(c.lastSeenAt, nowMs)}` : ""}` : "disconnected"}
@@ -87,6 +108,7 @@ export function SearchActivityPanel({ activity: a, active, nowMs = Date.now() }:
               {c.finished > 0 && ` · finished ${c.finished} here`}
               {c.engineMatch === false && " · refused: a different engine version"}
               {c.online && c.sample && c.reportedAt && ` · ${sampleWords(c.sample)} (measured ${ago(c.reportedAt, nowMs)})`}
+              {c.online && c.sample?.memPressure === "critical" && " · taking no new settings until its memory pressure eases"}
             </li>
           ))}
           {a.mode === "devices" && (
