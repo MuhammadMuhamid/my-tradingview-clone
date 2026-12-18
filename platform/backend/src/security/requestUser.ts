@@ -158,6 +158,10 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/compute\/devices$/],
   ["POST", /^\/api\/compute\/devices$/],
   ["DELETE", /^\/api\/compute\/devices\/[^/]+$/],
+  // OWNER17:CMP-07: the account's own run history (routes/runHistory.ts),
+  // scoped to the account; it lists only runs the account can already open.
+  ["GET", /^\/api\/runs$/],
+  ["GET", /^\/api\/runs\/(backtest|search|stress|recipe)\/[^/]+$/],
 ];
 
 /** Admin-only paths that a broader user pattern above would otherwise match. */

@@ -608,6 +608,12 @@ async function settle(run: DbRun, kids: readonly DbChild[]): Promise<DbRun> {
   return rows[0] ?? run;
 }
 
+/** OWNER17:CMP-07: settle one search from its children, for the run history's read. */
+export async function settleSearch(id: string): Promise<void> {
+  const { rows: [run] } = await query<DbRun>("SELECT * FROM optimization_runs WHERE id = $1", [id]);
+  if (run) await settle(run, await children(id));
+}
+
 /**
  * Why a search that ranked nothing ended, in words. Combinations that were
  * interrupted (the server or its worker stopped) are not "failed": saying the

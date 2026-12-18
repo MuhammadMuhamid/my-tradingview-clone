@@ -34,6 +34,7 @@ import { targetReturn, type TargetReturn } from "../../engine/stressTarget";
 import { isUuid, parseStressRunSettings } from "./stressRequest";
 import { paramsProblem, sizingProblem } from "../backtestRequest";
 import { backtestVisibleTo } from "../optimizationOwnership";
+import { userIdOf } from "../../security/requestUser";
 import { engineDefaultParams, feedNeeds } from "../../engine/backtester";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
 import {
@@ -391,6 +392,8 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
         discovery: stressProvenance(benchmarkRecord(benchmark, interval), candles, config,
           benchmarkCoverage(candles, interval, startMs, endMs, benchmark)),
         windows: [],
+        // OWNER17:CMP-07: recorded for the account's run history; the routes' scoping is unchanged.
+        ownerUserId: userIdOf(req),
       }, runQuery);
       const windows: stressRepo.StressRunWindow[] = [];
       for (const window of discovered) {

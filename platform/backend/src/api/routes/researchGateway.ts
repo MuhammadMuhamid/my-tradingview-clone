@@ -47,7 +47,7 @@
  *                              controller's BACKTESTER_SERVICE_TOKEN when that
  *                              is set
  */
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as strategies from "../../repositories/strategies";
 import { treeById } from "../../optimizer/registry";
 import { countsFor } from "../../optimizer/resultsIndex";
@@ -55,6 +55,8 @@ import * as candleRepo from "../../repositories/candles";
 import { knownMarketDataReach, marketDataReach, type MarketDataReach } from "../../data/marketDataReach";
 import type { Interval } from "../../types/market";
 import { isHostedControlOnly } from "../../compute/executionMode";
+import { query } from "../../db/pool";
+import { userIdOf } from "../../security/requestUser";
 
 export const RESEARCH_UNAVAILABLE =
   "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
@@ -417,6 +419,45 @@ function recipeMarketId(s: string): boolean {
     && !/^instrument:v1:BINANCE:/.test(s);
 }
 
+/**
+ * OWNER17:CMP-07 — who started each recipe run (migration 078,
+ * `research_recipe_runs`). The Research service keeps no account, so the
+ * Platform records the starter here; status and results stay in the service.
+ */
+export const isRecipeRunId = (id: string): boolean => RUN_ID.test(id);
+
+/** The controller's runs of the kinds this page starts, newest first (throws when it cannot be read). */
+export async function listRecipeRuns(timeoutMs = 5_000): Promise<ReturnType<typeof toRun>[]> {
+  const { runs } = await controller<{ runs: ControllerRun[] }>("/api/runs", { timeoutMs });
+  return runs.filter((r) => isRecipeKind(r.kind) && RUN_ID.test(r.id)).map(toRun);
+}
+
+/**
+ * A run the service has that Trading Scene did not record (started in the
+ * Research app itself, or before 078) is recorded with no owner: the
+ * pre-ownership rule every other run table uses. An owned record is never changed.
+ */
+export async function recordUnownedRecipeRuns(runs: readonly ReturnType<typeof toRun>[]): Promise<void> {
+  if (runs.length === 0) return;
+  await query(
+    `INSERT INTO research_recipe_runs (run_id, tree_id, kind, name, created_at)
+     SELECT r.id, COALESCE(r.tree, ''), r.kind, r.name, COALESCE(r.created_at, now())
+       FROM jsonb_to_recordset($1::jsonb) AS r(id text, tree text, kind text, name text, created_at timestamptz)
+     ON CONFLICT (run_id) DO NOTHING`,
+    [JSON.stringify(runs.map((r) => ({ id: r.id, tree: r.treeId, kind: r.kind, name: r.name,
+      created_at: Number.isFinite(Date.parse(r.createdAt)) ? r.createdAt : null })))]);
+}
+
+/** Recipe run ids recorded to an account other than this request's: read as "not found". */
+async function othersRecipeRuns(req: FastifyRequest, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await query<{ run_id: string }>(
+    `SELECT run_id FROM research_recipe_runs
+      WHERE run_id = ANY($1::text[]) AND owner_user_id IS NOT NULL AND owner_user_id <> $2`,
+    [ids, userIdOf(req)]);
+  return new Set(rows.map((r) => r.run_id));
+}
+
 export async function researchGatewayRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Every Platform strategy, each with the search recipes that exist for it.
@@ -456,10 +497,13 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
   });
 
   /** Recent recipe runs (the kinds this page can start), newest first, with measured progress. */
-  app.get("/api/research/optimize/runs", async (_req, reply) => {
+  app.get("/api/research/optimize/runs", async (req, reply) => {
     try {
       const { runs } = await controller<{ runs: ControllerRun[] }>("/api/runs");
-      return { runs: runs.filter((r) => isRecipeKind(r.kind)).slice(0, 20).map(toRun) };
+      // OWNER17:CMP-07: a run another account started is not listed.
+      const recipes = runs.filter((r) => isRecipeKind(r.kind));
+      const hidden = await othersRecipeRuns(req, recipes.map((r) => r.id));
+      return { runs: recipes.filter((r) => !hidden.has(r.id)).slice(0, 20).map(toRun) };
     } catch (error) { return fail(reply, error); }
   });
 
@@ -589,6 +633,23 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
         },
       });
       const id = created.manifest.id;
+      /*
+       * OWNER17:CMP-07: who started it and what was asked, for the account's
+       * run history. A record made unowned by a concurrent history read
+       * (`recordUnownedRecipeRuns`) gets its owner here. Recording never
+       * stops a run the service already created; the run is then unowned.
+       */
+      await query(
+        `INSERT INTO research_recipe_runs (run_id, owner_user_id, tree_id, kind, name, symbols, settings)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, symbols = EXCLUDED.symbols,
+           settings = EXCLUDED.settings WHERE research_recipe_runs.owner_user_id IS NULL`,
+        [id, userIdOf(req), tree.id, kind, name, JSON.stringify(symbols), JSON.stringify({
+          ...(body.effort !== undefined ? { effort: body.effort } : {}),
+          ...(workers ? { workers: workers.effective } : {}),
+          ...(control.algorithmOptions ?? {}),
+        })],
+      ).catch((error: Error) => req.log.error({ runId: id, err: error.message }, "recipe run owner not recorded"));
       let queued = false;
       try {
         await controller(`/api/runs/${id}/start`, { method: "POST", body: {}, timeoutMs: 60_000 });
@@ -609,6 +670,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
   app.get("/api/research/optimize/runs/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    if ((await othersRecipeRuns(req, [id])).size > 0) return reply.code(404).send({ error: "optimization run not found" });
     try {
       const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
       return {
@@ -622,6 +684,8 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
   app.post("/api/research/optimize/runs/:id/stop", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    // OWNER17:CMP-07: another account's run is not this account's to stop.
+    if ((await othersRecipeRuns(req, [id])).size > 0) return reply.code(404).send({ error: "optimization run not found" });
     try {
       const current = await controller<ControllerStatus>(`/api/runs/${id}/status`);
       if (current.state === "created") {
