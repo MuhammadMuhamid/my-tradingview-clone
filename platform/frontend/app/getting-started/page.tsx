@@ -98,7 +98,8 @@ const QUICK_START: ReadonlyArray<{ step: string; where: string; href: string; ad
   { step: "Arm an alert", where: "Chart → Alert, or the bell beside a moving average. Alerts notify only; they never trade", href: "/alerts" },
   { step: "Paper first", where: "Trading → Automations → New automation → Paper. Simulated fills, no orders", href: "/trading" },
   // The chart is everyone's, but its Trade ticket is the administrator's: a Standard account has no Trade button to follow.
-  { step: "Trade by hand when you mean to", where: "Chart → Trade. The ticket stages, you confirm, the execution bot sends", href: "/chart", adminOnly: true },
+  // OWNER17:ACCT-C: the chart's Trade ticket is every signed-in account's own (its own exchange accounts).
+  { step: "Trade by hand when you mean to", where: "Chart → Trade. The ticket stages, you confirm, the execution bot sends", href: "/chart" },
   { step: "Review", where: "Chart → Positions & Orders for now; Trading → Journal for what accumulated", href: "/journal" },
 ];
 
