@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { nativeEngineFingerprint, nativeEngineIdentity } from "../src/engine/nativeRun";
 import { ENGINE_IDENTITY_FILE, engineCodeIdentity, engineTreeHash } from "../src/engine/engineIdentity";
+import { pineEngineFingerprint } from "../src/pine/pineIdentity";
 
 const BACKEND = path.resolve(__dirname, "..");
 const out = path.join(BACKEND, `.engine-identity-build-${process.pid}`);
@@ -26,6 +27,9 @@ function build(): void {
     { cwd: BACKEND, stdio: "pipe" });
   // The build script's last step, as package.json runs it.
   execFileSync(process.execPath, [path.join(out, "engine/engineIdentity.js"), "--write", "src/engine", path.join(out, "engine")],
+    { cwd: BACKEND, stdio: "pipe" });
+  // OWNER17:CMP-10: and the Pine engine's record (package.json "build").
+  execFileSync(process.execPath, [path.join(out, "engine/engineIdentity.js"), "--write", "src/pine", path.join(out, "pine")],
     { cwd: BACKEND, stdio: "pipe" });
 }
 
@@ -50,6 +54,11 @@ test("a built engine and the same engine run from source state one identity, in 
   assert.deepStrictEqual(built.main, fromSource, "the built server's identity is the source run's");
   assert.deepStrictEqual(built.worker, fromSource, "and so is a built worker thread's (the CMP-02 per-thread check)");
   assert.equal(built.fingerprint, nativeEngineFingerprint());
+  // OWNER17:CMP-10: the built Pine engine states the source run's Pine identity too (a computer may run Pine settings).
+  const builtPine = execFileSync(process.execPath, ["--no-maglev", "-e",
+    `console.log(require(${JSON.stringify(path.join(out, "pine/pineIdentity.js"))}).pineEngineFingerprint())`],
+  { cwd: BACKEND, encoding: "utf8" }).trim();
+  assert.equal(builtPine, pineEngineFingerprint(), "the built Pine engine's identity is the source run's");
 
   // A built engine file changed after the build: no longer vouched for; equals no source identity.
   appendFileSync(path.join(out, "engine/metrics.js"), "\n// edited after the build\n");

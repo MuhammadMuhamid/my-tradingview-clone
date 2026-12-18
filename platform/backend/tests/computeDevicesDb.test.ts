@@ -204,22 +204,21 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal((await read(ada, id)).status, "queued", "still waiting: nothing here claimed it");
   });
 
-  await t.test("what no computer can run yet is refused at the request, not queued to wait for ever", async () => {
+  /*
+   * OWNER17:CMP-10 supersedes CMP-06's refusals: Pine searches and Stress now
+   * run on the account's computers (computeWorkloadsDb.test.ts), so the
+   * request is checked as anywhere else — never refused for "hosted control only".
+   */
+  await t.test("CMP-10: Pine searches and Stress are no longer refused for hosted control only", async () => {
     const pine = await call(ada.cookie, "POST", "/api/optimizer/runs", { pineScriptId: "00000000-0000-4000-8000-000000000003",
       symbol: "SIMUSDT", timeframe: "1h", varied: [] });
-    assert.equal(pine.statusCode, 409, pine.body);
-    assert.equal((pine.json() as { error: string }).error, mode.PINE_SEARCH_NOT_ON_DEVICES);
+    assert.notEqual(pine.statusCode, 409, pine.body);
+    assert.doesNotMatch(pine.body, /hosted control only|hosted_control_only/);
     const preview = await call(ada.cookie, "POST", "/api/optimizer/runs/preview", { pineScriptId: "00000000-0000-4000-8000-000000000003" });
-    assert.equal(preview.statusCode, 409, "the preview says so before the person sets anything up");
-    // Stress is the administrator's today; the boundary refuses before any discovery read either way.
-    const stressRoutes = (await import("../src/api/routes/stress")).stressRoutes;
-    const Fastify = (await import("fastify")).default;
-    const bare = Fastify({ logger: false });
-    await bare.register(stressRoutes);
-    const stress = await bare.inject({ method: "POST", url: "/api/stress/runs", payload: {} });
-    await bare.close();
-    assert.equal(stress.statusCode, 409, stress.body);
-    assert.equal((stress.json() as { error: string }).error, mode.STRESS_NOT_ON_DEVICES);
+    assert.notEqual(preview.statusCode, 409, preview.body);
+    const stress = await call(ada.cookie, "POST", "/api/stress/runs", {});
+    assert.notEqual(stress.statusCode, 409, stress.body);
+    assert.doesNotMatch(stress.body, /hosted_control_only/);
   });
 
   await t.test("a computer on a different engine is refused before it is given anything", async () => {
@@ -484,11 +483,15 @@ test("hosted control with the account's own computers", async (t) => {
       { id: adaMac.id, userId: ada.id, name: adaMac.name, sessionVersion: account!.session_version }, recorder), null);
     const row = await read(ada, id);
     assert.equal(row.status, "error");
-    assert.match(row.error ?? "", /a run on your computers may simulate at most 100,000/);
+    // OWNER17:CMP-10 superseded "a run on your computers may simulate at most 100,000" (a search setting's bound):
+    // one run on a computer has the single-run read bound this server uses for its own reads.
+    assert.match(row.error ?? "", /a run on your computers may load at most [\d,]+ \(the limit SEARCH_MAX_CANDLES_PER_BACKTEST set on this server, which reads the data\)/);
     assert.deepStrictEqual(said, ["backtest claimed by a computer", "claim refused before its data was read: too large"],
       "nothing was read for it (prepareNativeRun logs every read)");
     assert.ok(deviceJobs.MAX_CLAIM_INPUT_BYTES >= deviceJobs.CLAIM_LIMITS.candlesPerSetting * 7 * 8 * 4 / 3,
       "the size bound holds a whole per-setting candle budget as Float64 columns in base64");
+    const { CANDLES_PER_BACKTEST } = await import("../src/optimizer/searchLimits");
+    assert.ok(deviceJobs.MAX_CLAIM_INPUT_BYTES >= CANDLES_PER_BACKTEST * 7 * 8 * 4 / 3, "and a whole single-run budget (CMP-10)");
   });
 
   await t.test("review M3: an account prepares at most a few claims at once; another account is not held", async () => {
@@ -554,14 +557,25 @@ test("hosted control with the account's own computers", async (t) => {
   });
 
   // OWNER17:ACCT-A recheck N2: what no computer claim would take is refused at submission, in words.
-  await t.test("hosted control only: a run larger than a computer's claim is refused when it is submitted", async () => {
+  /*
+   * OWNER17:CMP-10 supersedes "a run on your computers may simulate at most
+   * 100,000 bars" (a search setting's limit applied to a single run): one run
+   * on a computer now has the same single-run bound as on a server that runs
+   * research itself, so a 120-day 1m run is accepted; one over that bound is
+   * still refused at submission, and nothing is queued.
+   */
+  await t.test("hosted control only: one run has the single-run bound (not a search setting's); over it, refused at submission", async () => {
+    await clearQueue();
+    const end = Date.parse(String(simBacktestBody().endTime));
+    const accepted = await call(ada.cookie, "POST", "/api/backtests",
+      simBacktestBody({ timeframe: "1m", startTime: new Date(end - 120 * 86_400_000).toISOString() }));
+    assert.equal(accepted.statusCode, 201, accepted.body);
     await clearQueue();
     const before = (await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests")).rows[0]!.n;
-    const end = Date.parse(String(simBacktestBody().endTime));
     const res = await call(ada.cookie, "POST", "/api/backtests",
-      simBacktestBody({ timeframe: "1m", startTime: new Date(end - 120 * 86_400_000).toISOString() }));
+      simBacktestBody({ timeframe: "1m", startTime: new Date(end - 1500 * 86_400_000).toISOString() }));
     assert.equal(res.statusCode, 400, res.body);
-    assert.match((res.json() as { error: string }).error, /a run on your computers may simulate at most 100,000\. Shorten the period/);
+    assert.match((res.json() as { error: string }).error, /allows at most [\d,]+ \(the limit SEARCH_MAX_CANDLES_PER_BACKTEST set on this server\)/);
     assert.equal((await query<{ n: number }>("SELECT count(*)::int AS n FROM backtests")).rows[0]!.n, before, "nothing was queued");
   });
 
