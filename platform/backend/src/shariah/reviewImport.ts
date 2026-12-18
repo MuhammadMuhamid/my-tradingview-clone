@@ -46,6 +46,21 @@ import {
 } from "./publication";
 import type { ShariahDbClient } from "./sync";
 
+/** Evidence notes one account may hold in total (POST /evidence, decision-file adopt, review import). */
+export const MAX_EVIDENCE_PER_ACCOUNT = 5000;
+
+/** How many more evidence notes this account may store, read on the caller's (transaction) connection. */
+export async function evidenceRoomWithin(db: ShariahDbClient, userId: string): Promise<number> {
+  const { rows } = await db.query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM shariah_evidence WHERE created_by_user = $1::uuid", [userId]);
+  return Math.max(0, MAX_EVIDENCE_PER_ACCOUNT - (rows[0]?.n ?? 0));
+}
+
+export function evidenceCapMessage(adding: number): string {
+  return `This would add ${adding} evidence notes, more than your account has room for: one account can keep at most `
+    + `${MAX_EVIDENCE_PER_ACCOUNT}. Nothing from it was stored.`;
+}
+
 /** A rejected import. Carries every problem found, so one round trip fixes the file. */
 export class ShariahReviewImportError extends Error {
   readonly issues: ReviewImportIssue[];
@@ -713,6 +728,10 @@ export async function importShariahReviewResultsWithin(
   const currentRegistry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId), options.ownerUserId);
   validateAgainstRegistry(parsed, currentRegistry);
   await options.checkReviewedRegistry?.(currentRegistry, parsed);
+  const adding = parsed.results.reduce((n, r) => n + r.evidence.length, 0);
+  if (adding > 0 && adding > await evidenceRoomWithin(db, options.ownerUserId)) {
+    throw new ShariahReviewImportError([{ index: null, assetId: null, baseAsset: null, message: evidenceCapMessage(adding) }]);
+  }
   for (const result of parsed.results) {
     const evidenceIds: string[] = [];
     for (const entry of result.evidence) {

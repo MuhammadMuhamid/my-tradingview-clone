@@ -41,6 +41,7 @@ import {
 import {
   ShariahReviewImportError, importShariahReviewResults, parseAcknowledgedAssetIds,
   previewShariahReviewResults, requiresUncertaintyAcknowledgement,
+  MAX_EVIDENCE_PER_ACCOUNT,
 } from "../../shariah/reviewImport";
 import {
   getShariahMode, isShariahMode, ownsInstallationFloor, setShariahMode, type ShariahMode,
@@ -144,8 +145,8 @@ const isDigits = (v: string): boolean => /^[0-9]+$/.test(v);
  * own writes are bounded (the same plain-refusal pattern as AI connections and
  * Pine runs). Generous for real research; a loop cannot grow them without end.
  */
-/** Evidence notes one account may hold in total. */
-export const MAX_EVIDENCE_PER_ACCOUNT = 5000;
+/** Evidence notes one account may hold in total (shared with decision-file adopt and review import). */
+export { MAX_EVIDENCE_PER_ACCOUNT } from "../../shariah/reviewImport";
 /** Snapshots one account may freeze in any 24 hours. */
 export const MAX_SNAPSHOTS_PER_ACCOUNT_PER_DAY = 24;
 
