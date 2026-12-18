@@ -29,6 +29,19 @@ export const isOwner = (account: { email: string | null; emailVerified: boolean;
   !!config.ownerEmail && account.role === "admin" && account.emailVerified
   && account.email !== null && normaliseEmail(account.email) === config.ownerEmail;
 
+/**
+ * The installation owner account: the built-in account migration 050 gave
+ * every pre-account row (ADMIN_USER_ID), or the configured owner account
+ * (`isOwner`). Ownership, not a product tier: it owns what only the
+ * installation has — legacy deployments (SH-01 B1) and the Research repo's own
+ * leaderboards (OWNER17:ACCT-A, owner decision 2026-12-18).
+ */
+export async function isInstallationOwner(userId: string): Promise<boolean> {
+  if (userId === ADMIN_USER_ID) return true;
+  const account = await getUser(userId);
+  return !!account && isOwner(account);
+}
+
 export interface UserRow {
   id: string;
   email: string | null;

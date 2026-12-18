@@ -36,9 +36,11 @@
  * helper work unit is the Binance-only full3y1h replay, so every run started
  * here uses this computer, and the page says why.
  *
- * Admin only: `/api/research/*` is not in `security/requestUser.ts`'s list of
- * routes an ordinary account may reach, so the session gate refuses it before
- * this code runs.
+ * OWNER17:ACCT-A: every account reaches the recipe routes (`security/requestUser.ts`
+ * lists exactly them); each recipe run is its starter's (`research_recipe_runs`,
+ * 078), and another account's run is "not found" on list, read and stop. A run
+ * the Research app itself started belongs to the installation owner account,
+ * whose Research app it is (migration 083 and `recordUnownedRecipeRuns`).
  *
  * Config (names only; both optional):
  *   RESEARCH_CONTROLLER_URL    default http://127.0.0.1:8765 (the controller
@@ -57,6 +59,7 @@ import type { Interval } from "../../types/market";
 import { isHostedControlOnly } from "../../compute/executionMode";
 import { query } from "../../db/pool";
 import { userIdOf } from "../../security/requestUser";
+import { ADMIN_USER_ID } from "../../repositories/users";
 
 export const RESEARCH_UNAVAILABLE =
   "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
@@ -434,33 +437,36 @@ export async function listRecipeRuns(timeoutMs = 5_000): Promise<ReturnType<type
 
 /**
  * A run the service has that Trading Scene did not record (started in the
- * Research app itself, or before 078) is recorded with no owner: the
- * pre-ownership rule every other run table uses. An owned record is never changed.
+ * Research app itself, or before 078) is recorded as the installation owner
+ * account's (OWNER17:ACCT-A: the Research app is the owner's; before, it was
+ * recorded unowned and read as "the administrator's"), with
+ * started_in_platform = false. An existing record is never changed.
  */
 export async function recordUnownedRecipeRuns(runs: readonly ReturnType<typeof toRun>[]): Promise<void> {
   if (runs.length === 0) return;
   await query(
-    `INSERT INTO research_recipe_runs (run_id, tree_id, kind, name, created_at)
-     SELECT r.id, COALESCE(r.tree, ''), r.kind, r.name, COALESCE(r.created_at, now())
+    `INSERT INTO research_recipe_runs (run_id, owner_user_id, tree_id, kind, name, created_at)
+     SELECT r.id, (SELECT id FROM users WHERE id = $2), COALESCE(r.tree, ''), r.kind, r.name, COALESCE(r.created_at, now())
        FROM jsonb_to_recordset($1::jsonb) AS r(id text, tree text, kind text, name text, created_at timestamptz)
      ON CONFLICT (run_id) DO NOTHING`,
     [JSON.stringify(runs.map((r) => ({ id: r.id, tree: r.treeId, kind: r.kind, name: r.name,
-      created_at: Number.isFinite(Date.parse(r.createdAt)) ? r.createdAt : null })))]);
+      created_at: Number.isFinite(Date.parse(r.createdAt)) ? r.createdAt : null }))), ADMIN_USER_ID]);
 }
 
 /**
  * Recipe run ids that are not this request's account's, read as "not found":
- * recorded to another account, or started here by an account since deleted
- * (nobody's — never adopted, mission §8.1).
+ * recorded to another account; started here by an account since deleted
+ * (owner NULL: nobody's — never adopted, mission §8.1); or not recorded at all
+ * and the caller is not the installation owner account (an unrecorded run is
+ * the Research app's, i.e. the owner's, until a list records it).
  */
 async function othersRecipeRuns(req: FastifyRequest, ids: readonly string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
-  const { rows } = await query<{ run_id: string }>(
-    `SELECT run_id FROM research_recipe_runs
-      WHERE run_id = ANY($1::text[])
-        AND ((owner_user_id IS NOT NULL AND owner_user_id <> $2) OR (owner_user_id IS NULL AND started_in_platform))`,
-    [ids, userIdOf(req)]);
-  return new Set(rows.map((r) => r.run_id));
+  const me = userIdOf(req);
+  const { rows } = await query<{ run_id: string; owner_user_id: string | null }>(
+    "SELECT run_id, owner_user_id FROM research_recipe_runs WHERE run_id = ANY($1::text[])", [ids]);
+  const owners = new Map(rows.map((r) => [r.run_id, r.owner_user_id]));
+  return new Set(ids.filter((id) => (owners.has(id) ? owners.get(id) !== me : me !== ADMIN_USER_ID)));
 }
 
 export async function researchGatewayRoutes(app: FastifyInstance): Promise<void> {
@@ -640,16 +646,17 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       const id = created.manifest.id;
       /*
        * OWNER17:CMP-07: who started it and what was asked, for the account's
-       * run history. A record made unowned by a concurrent history read
-       * (`recordUnownedRecipeRuns`) gets its owner here. Recording never
-       * stops a run the service already created; the run is then unowned.
+       * run history. A record a concurrent history read made first
+       * (`recordUnownedRecipeRuns`: started_in_platform = false) gets its real
+       * starter here. Recording never stops a run the service already
+       * created; the run is then unrecorded, i.e. the owner account's.
        */
       await query(
         `INSERT INTO research_recipe_runs (run_id, owner_user_id, started_in_platform, tree_id, kind, name, symbols, settings)
          VALUES ($1, $2, true, $3, $4, $5, $6, $7)
          ON CONFLICT (run_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, started_in_platform = true,
            symbols = EXCLUDED.symbols, settings = EXCLUDED.settings
-         WHERE research_recipe_runs.owner_user_id IS NULL AND NOT research_recipe_runs.started_in_platform`,
+         WHERE NOT research_recipe_runs.started_in_platform`,
         [id, userIdOf(req), tree.id, kind, name, JSON.stringify(symbols), JSON.stringify({
           ...(body.effort !== undefined ? { effort: body.effort } : {}),
           ...(workers ? { workers: workers.effective } : {}),

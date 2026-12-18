@@ -17,6 +17,13 @@
  *   claimed by the same worker. If they did not, their numbers could not be
  *   compared with the development and holdout numbers they exist to be
  *   compared against.
+ *
+ * OWNER17:ACCT-A: an analysis belongs to the account that started it
+ * (`stress_runs.owner_user_id`, 078/083), and so does each of its window
+ * backtests. Every read, the cancel and the benchmark are scoped to that
+ * owner; another account's analysis is "not found", by any id. Its windows
+ * count against the account's waiting-backtest cap and each has a backtest's
+ * cost bounds (`routes/backtests.ts`), the same for every account.
  */
 import type { FastifyInstance } from "fastify";
 import * as backtests from "../../repositories/backtests";
@@ -38,7 +45,7 @@ import { userIdOf } from "../../security/requestUser";
 import { engineDefaultParams, feedNeeds } from "../../engine/backtester";
 import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
 import {
-  DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
+  DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS, activeBacktestsProblem, runCostProblem,
 } from "./backtests";
 import { canonicalInstrumentId } from "../../market/model";
 import type { StrategyParams } from "../../types/strategy";
@@ -267,7 +274,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
    * scientific content of the feature.
    */
   app.post("/api/stress/runs", async (req, reply) => {
-    // OWNER17:CMP-06: its windows have no owning account, so no computer may take them; refused, not queued for ever.
+    // OWNER17:CMP-06: a computer does not run Stress windows yet; refused, not queued for ever.
     if (isHostedControlOnly()) return reply.code(409).send({ code: "hosted_control_only", error: STRESS_NOT_ON_DEVICES });
     const body = (req.body ?? {}) as DiscoveryBody & Record<string, unknown>;
 
@@ -285,6 +292,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
     if (!parsed.ok) return reply.code(parsed.code).send({ error: parsed.error });
     const settings = parsed.value;
 
+    const owner = userIdOf(req);
     const strategy = await strategies.getStrategyByKey(settings.strategyKey);
     if (!strategy) return reply.code(404).send({ error: "strategy not found" });
     /*
@@ -302,7 +310,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
     let symbol = settings.symbol;
     let timeframe = settings.timeframe;
     if (settings.configId) {
-      const config_ = await strategies.getConfig(settings.configId);
+      const config_ = await strategies.getConfig(settings.configId, owner);
       if (!config_) return reply.code(404).send({ error: "config not found" });
       baseParams = config_.params;
       symbol = symbol ?? config_.symbol ?? undefined;
@@ -364,6 +372,12 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
       });
     }
 
+    // ACCT-A: each window is one backtest, with a backtest's cost bounds, for every account.
+    for (const window of discovered) {
+      const cost = runCostProblem(settings.strategyKey, params, symbol, timeframe, window.startMs, window.endMs);
+      if (cost) return reply.code(400).send({ error: `A stress window: ${cost}` });
+    }
+
     const initialCapital = settings.initialCapital ?? DEFAULT_INITIAL_CAPITAL;
     const commissionPct = market.commissionPct;
     const slippageTicks = settings.slippageTicks ?? DEFAULT_SLIPPAGE_TICKS;
@@ -381,6 +395,12 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
     const runQuery: typeof query = (text, values) => client.query(text, values);
     try {
       await client.query("BEGIN");
+      // ACCT-A: its windows wait like the account's own backtests, under the same caps.
+      const busy = await activeBacktestsProblem(runQuery, owner, discovered.length);
+      if (busy) {
+        await client.query("ROLLBACK");
+        return reply.code(429).header("retry-after", "30").send({ error: busy });
+      }
       const coordinator = await stressRepo.createStressRun({
         strategyId: strategy.id,
         configId: settings.configId ?? null,
@@ -392,8 +412,8 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
         discovery: stressProvenance(benchmarkRecord(benchmark, interval), candles, config,
           benchmarkCoverage(candles, interval, startMs, endMs, benchmark)),
         windows: [],
-        // OWNER17:CMP-07: recorded for the account's run history; the routes' scoping is unchanged.
-        ownerUserId: userIdOf(req),
+        // OWNER17:CMP-07 / ACCT-A: the analysis's owner; every route below is scoped to it.
+        ownerUserId: owner,
       }, runQuery);
       const windows: stressRepo.StressRunWindow[] = [];
       for (const window of discovered) {
@@ -407,6 +427,8 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
           params,
           initialCapital, commissionPct, slippageTicks,
         }, runQuery);
+        // ACCT-A: a window inherits its analysis's owner, written before COMMIT so no worker sees it unowned.
+        await runQuery("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [run.id, owner]);
         // The window's measured `integrity` (span, missing bars, status) is
         // stored with it, so the result can say which windows crossed a gap.
         windows.push({ ...window, backtestId: run.id });
@@ -428,10 +450,10 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
    * saying "Running" about runs whose every window had finished, until
    * someone happened to open each one.
    */
-  app.get("/api/stress/runs", async () => {
+  app.get("/api/stress/runs", async (req) => {
     // X-11: an interrupted window settles its analysis instead of holding it open.
     await sweepStaleRuns();
-    const rows = await stressRepo.listStressRuns();
+    const rows = await stressRepo.listStressRuns(userIdOf(req));
     const settled = await Promise.all(rows.map((row) => stressRepo.settleStressRun(row)));
     const states = await jobStates(settled.flatMap((r) => r.windows.map((w) => w.backtestId)));
     return settled.map((run) => explainEnding(run, states));
@@ -443,7 +465,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
     // Not a uuid cannot name a row; asking Postgres anyway was a 500.
     if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
     await sweepStaleRuns();
-    const found = await stressRepo.getStressRun(id);
+    const found = await stressRepo.getOwnedStressRun(id, userIdOf(req));
     if (!found) return reply.code(404).send({ error: "stress run not found" });
     const run = await stressRepo.settleStressRun(found);
     const children = await stressRepo.stressRunBacktests(run);
@@ -480,7 +502,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
   app.post("/api/stress/runs/:id/cancel", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
-    const found = await stressRepo.getStressRun(id);
+    const found = await stressRepo.getOwnedStressRun(id, userIdOf(req));
     if (!found) return reply.code(404).send({ error: "stress run not found" });
     if (found.status !== "running") {
       return reply.code(409).send({ error: "This stress analysis has already ended, so there is nothing to cancel." });
@@ -498,7 +520,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
   app.get("/api/stress/runs/:id/benchmark", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
-    const run = await stressRepo.getStressRun(id);
+    const run = await stressRepo.getOwnedStressRun(id, userIdOf(req));
     if (!run) return reply.code(404).send({ error: "stress run not found" });
     const { benchmark, searched } = run.discovery;
     let candles: Candle[] = [];

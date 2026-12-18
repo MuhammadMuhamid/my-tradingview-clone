@@ -29,6 +29,13 @@ import {
 import { countsFor, scanRanked, type RankedRecord } from "../../optimizer/resultsIndex";
 import { researchGatewayRoutes } from "./researchGateway";
 import { optimizerRunRoutes } from "./optimizerRuns";
+import * as users from "../../repositories/users";
+import { userIdOf } from "../../security/requestUser";
+
+/** OWNER17:ACCT-A: what another account is told about the owner's recipe leaderboards. */
+export const OWNER_RESEARCH_ONLY =
+  "Recipe leaderboards are this installation owner's own Research results, so they are not shared with other accounts. "
+  + "Your own runs are under Research → Results.";
 
 /**
  * RESFIN-01: an exact Platform market id, as the Research trees name their
@@ -177,6 +184,23 @@ export async function optimizerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(researchGatewayRoutes);
   // RES-01: "Find better settings" on the native engine (optimizerRuns.ts).
   await app.register(optimizerRunRoutes);
+
+  /*
+   * OWNER17:ACCT-A (owner decision 2026-12-18): the recipe trees, their
+   * leaderboards and best settings are the Research repo's own results
+   * (`OPTIMIZER_DASHBOARD_DIR`, the trees' result files), which have no
+   * account. They are the installation owner's research and stay the owner
+   * account's (`users.isInstallationOwner`): every other account reads them as
+   * "not found", with a code the page uses to leave them out. Sharing comes
+   * later through export/import (mission §8.3), never by opening these.
+   */
+  const OWNER_RESEARCH_ROUTES: ReadonlySet<string> = new Set(
+    ["/api/optimizer/trees", "/api/optimizer/leaderboard", "/api/optimizer/best/:symbol"]);
+  app.addHook("preHandler", async (req, reply) => {
+    if (!OWNER_RESEARCH_ROUTES.has(req.routeOptions.url ?? "")) return;
+    if (await users.isInstallationOwner(userIdOf(req))) return;
+    return reply.code(404).send({ code: "owner_research", error: OWNER_RESEARCH_ONLY });
+  });
 
   /**
    * Every tree the application can reach, with the cost model and the

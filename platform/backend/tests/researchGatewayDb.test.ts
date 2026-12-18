@@ -1,7 +1,14 @@
 /**
- * RES-01 — the Research gateway and the native search are administrator-only,
- * say plainly when the Research service is not running, and relay to the
- * existing controller with only what a recipe allows.
+ * RES-01 — the Research gateway says plainly when the Research service is not
+ * running, and relays to the existing controller with only what a recipe
+ * allows.
+ *
+ * OWNER17:ACCT-A superseded policy: the gateway was administrator-only (a
+ * standard account got 403 on every recipe route). Rewritten as: every account
+ * reaches the recipe routes and sees, reads and stops only its OWN recipe runs
+ * (a run the Research app itself started is the installation owner account's);
+ * the recipe trees/leaderboards stay the owner account's (owner decision
+ * 2026-12-18), refused in the route; backtest-versus-live parity stays gated.
  *
  * Real server, real session gate, real PostgreSQL (own database). The Research
  * controller is a small stand-in on a loopback port that answers the same
@@ -114,7 +121,7 @@ function fakeController(token: string) {
   };
 }
 
-test("research gateway: admin only, honest when Research is down, relays recipes", async (t) => {
+test("research gateway: every account, own runs only, honest when Research is down, relays recipes", async (t) => {
   const skip = await prepare();
   if (skip && !process.env.CI) { t.skip(skip); return; }
   assert.equal(skip, null, skip ?? "");
@@ -179,17 +186,37 @@ test("research gateway: admin only, honest when Research is down, relays recipes
   const as = (cookie: string, method: "GET" | "POST", url: string, payload?: object) =>
     app.inject({ method, url, headers: { cookie }, ...(payload ? { payload } : {}) });
 
-  await t.test("a standard account is refused every research route", async () => {
+  await t.test("ACCT-A: every account reaches the recipe routes; the owner's leaderboards and parity are not theirs", async () => {
     for (const [method, url] of [
-      ["GET", "/api/research/optimize/recipes"], ["GET", "/api/research/optimize/runs"],
-      ["POST", "/api/research/optimize/runs"], ["POST", `/api/research/optimize/runs/${RUN}/stop`],
-      ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/leaderboard"],
-      ["GET", "/api/backtests/00000000-0000-4000-8000-000000000001/parity"],
+      ["GET", "/api/research/optimize/recipes"], ["GET", "/api/research/optimize/runs"], ["POST", "/api/research/optimize/runs"],
     ] as const) {
       const res = await as(standard, method, url, method === "POST" ? {} : undefined);
-      assert.equal(res.statusCode, 403, `${method} ${url}: ${res.body}`);
+      assert.notEqual(res.statusCode, 403, `${method} ${url}: ${res.body}`);
+      assert.notEqual(res.statusCode, 401, `${method} ${url}: ${res.body}`);
     }
-    // RESFIN-01: the Backtest routes are reachable now, but only for the account's own runs.
+    assert.equal((await as(standard, "POST", "/api/research/optimize/runs", {})).json().error, "Choose a recipe to run.");
+    // A run the account did not start (here: one the controller has, not yet recorded — the owner's Research app's).
+    assert.equal((await as(standard, "GET", `/api/research/optimize/runs/${RUN}`)).statusCode, 404);
+    assert.equal((await as(standard, "POST", `/api/research/optimize/runs/${RUN}/stop`, {})).statusCode, 404);
+    // The Research repo's own trees and leaderboards: the installation owner account's only, refused in the route.
+    for (const url of ["/api/optimizer/trees", "/api/optimizer/leaderboard", "/api/optimizer/best/SOLUSDT"]) {
+      const res = await as(standard, "GET", url);
+      assert.equal(res.statusCode, 404, `${url}: ${res.body}`);
+      assert.equal(res.json().code, "owner_research");
+    }
+    assert.equal((await as(admin, "GET", "/api/optimizer/trees")).statusCode, 200, "the owner account reads its own leaderboards");
+    // A promoted administrator that is not the installation owner account is refused too: ownership, not a role tier.
+    const { query } = await import("../src/db/pool");
+    const { forgetUser } = await import("../src/security/requestUser");
+    const me = (await as(standard, "GET", "/api/auth/me")).json().user.id as string;
+    await query("UPDATE users SET role = 'admin' WHERE id = $1", [me]);
+    forgetUser(me);
+    assert.equal((await as(standard, "GET", "/api/optimizer/trees")).json().code, "owner_research");
+    await query("UPDATE users SET role = 'user' WHERE id = $1", [me]);
+    forgetUser(me);
+    // Backtest-versus-live parity reads the bot's deployments (account cleanup Lane C).
+    assert.equal((await as(standard, "GET", "/api/backtests/00000000-0000-4000-8000-000000000001/parity")).statusCode, 403);
+    // RESFIN-01: the Backtest routes are reachable, but only for the account's own runs.
     const cancel = await as(standard, "POST", "/api/backtests/00000000-0000-4000-8000-000000000001/cancel", {});
     assert.equal(cancel.statusCode, 404, cancel.body);
   });
@@ -435,17 +462,21 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.deepEqual(runs[1]!.progress, { completed: null, total: null }, "no measurement is not a zero");
   });
 
-  await t.test("CMP-01: a standard account is refused the new controls too", async () => {
+  await t.test("ACCT-A (supersedes CMP-01 'a standard account is refused'): every account has the same controls", async () => {
     fake.calls.length = 0;
     for (const payload of [
       { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick", workers: "maximum" },
-      { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], folds: ["f1"] },
       { treeId: "full3y1h", symbols: ["SOLUSDT"], topN: 1 },
     ]) {
       const r = await as(standard, "POST", "/api/research/optimize/runs", payload);
-      assert.equal(r.statusCode, 403, r.body);
+      assert.notEqual(r.statusCode, 403, r.body);
     }
-    assert.equal(fake.calls.length, 0, "nothing reached the controller");
+    assert.ok(fake.calls.some((c) => c.method === "POST" && c.path === "/api/runs"), "the account's run reached the controller");
+    // The stand-in controller answers every create with the same id; a record started here earlier keeps its starter.
+    const { query } = await import("../src/db/pool");
+    const { rows: [rec] } = await query<{ owner_user_id: string }>("SELECT owner_user_id FROM research_recipe_runs WHERE run_id = $1", [RUN]);
+    const { rows: [owner] } = await query<{ id: string }>("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1");
+    assert.equal(rec?.owner_user_id, owner!.id, "another account's start never re-owns a recorded run");
   });
 
   await t.test("CMP-07: a recipe run records who started it; it is in that account's run history and nobody else's", async () => {
@@ -463,7 +494,7 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     const recipes = (mine.json().runs as { kind: string; id: string; state: string; recipe: { treeId: string }; symbols: string[];
       progress: unknown; where: string }[]).filter((r) => r.kind === "recipe");
     assert.deepEqual(recipes.map((r) => r.id), [RUN, "bt-20261214T110000Z-0123456789ac"],
-      "the started run, and a run started in the Research app itself (recorded unowned); never a kind this page cannot start");
+      "the started run, and a run started in the Research app itself (the owner account's, ACCT-A); never a kind this page cannot start");
     assert.deepEqual([recipes[0]!.state, recipes[0]!.recipe.treeId, recipes[0]!.symbols, recipes[0]!.progress, recipes[0]!.where],
       ["running", "optimizer1y15m", ["SOLUSDT"], { done: 120, finished: 120, total: 400 }, null],
       "review L1: where a recipe ran is not reported yet, so it is not claimed to be this server");
@@ -472,7 +503,7 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.equal(one.statusCode, 200, one.body);
     assert.equal(one.json().run.state, "running");
 
-    // A standard account: the recipe routes stay the administrator's, so none is listed and the reference is not found.
+    // Another account: none of the owner's recipe runs is listed, and the reference is not found.
     const theirs = await as(standard, "GET", "/api/runs");
     assert.equal(theirs.statusCode, 200, theirs.body);
     assert.deepEqual((theirs.json().runs as { kind: string }[]).filter((r) => r.kind === "recipe"), []);
@@ -489,6 +520,10 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.ok(!fake.calls.some((c) => c.path.startsWith(`/api/runs/${RUN}/`)), "nothing about it reached the controller");
     assert.equal((await as(admin, "GET", `/api/runs/recipe/${RUN}`)).statusCode, 404);
     assert.ok(!((await as(admin, "GET", "/api/runs")).json().runs as { id: string }[]).some((r) => r.id === RUN));
+    // ACCT-A: and the account it is recorded to reads it, lists it and finds it in its history.
+    assert.equal((await as(standard, "GET", `/api/research/optimize/runs/${RUN}`)).statusCode, 200);
+    assert.ok(((await as(standard, "GET", "/api/research/optimize/runs")).json().runs as { id: string }[]).some((r) => r.id === RUN));
+    assert.equal((await as(standard, "GET", `/api/runs/recipe/${RUN}`)).statusCode, 200);
     // Review M1: started here by an account since deleted — nobody's. Hidden everywhere, never re-recorded as pre-ownership.
     await query("UPDATE research_recipe_runs SET owner_user_id = NULL WHERE run_id = $1", [RUN]);
     assert.ok(!((await as(admin, "GET", "/api/runs")).json().runs as { id: string }[]).some((r) => r.id === RUN));
@@ -505,9 +540,12 @@ test("research gateway: admin only, honest when Research is down, relays recipes
   await t.test("CMP-07 review L3: a recipe run nobody has listed yet can be read by its reference", async () => {
     const WF = "bt-20261214T110000Z-0123456789ac";
     await (await import("../src/db/pool")).query("DELETE FROM research_recipe_runs WHERE run_id = $1", [WF]);
+    assert.equal((await as(standard, "GET", `/api/research/optimize/runs/${WF}`)).statusCode, 404,
+      "ACCT-A: an unrecorded run is the Research app's, i.e. the owner account's");
     const res = await as(admin, "GET", `/api/runs/recipe/${WF}`);
     assert.equal(res.statusCode, 200, res.body);
     assert.equal(res.json().run.state, "done");
+    assert.equal((await as(standard, "GET", `/api/runs/recipe/${WF}`)).statusCode, 404);
   });
 
   await t.test("CMP-07 review L2: failing to record an unlisted run does not hide the states read from the service", async () => {

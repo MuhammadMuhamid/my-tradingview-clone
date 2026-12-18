@@ -118,12 +118,11 @@ async function main(): Promise<void> {
   }
   if (!config.acceptLegacyAdminSession) app.log.info("pre-accounts admin cookies are refused (LEGACY_ADMIN_SESSION=reject)");
 
-  // OWNER17:CMP-04: each account tier's search/backtest limits, and any setting ignored or lowered, stated once.
+  // OWNER17:CMP-04 / ACCT-A: the one search/backtest limit set, and any setting ignored, lowered or deprecated, stated once.
   {
     const limits = searchLimitsSummary();
-    app.log.info({ admin: limits.admin, user: limits.user, queuedCombinations: limits.queuedCombinations,
-      adminQueueReserve: limits.adminQueueReserve,
-      userActiveBacktests: limits.userActiveBacktests,
+    app.log.info({ limits: limits.limits, queuedCombinations: limits.queuedCombinations,
+      activeBacktests: limits.activeBacktests,
       ceilings: limits.ceilings, machine: limits.machine, cores: limits.cores }, "search limits");
     // Review LOW-5: the setting is the note's first word (a "raised to" note has no "=").
     for (const note of limits.notes) app.log.warn({ setting: /^[A-Z0-9_]+/.exec(note)?.[0] ?? null }, note);

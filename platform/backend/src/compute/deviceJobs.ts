@@ -77,7 +77,7 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
  * (provider downloads, folding, hashing, encoding), inside the computer's
  * request. So each claim is bounded, the same for every account:
  *  - before anything is read, by a search setting's per-setting bounds
- *    (`limitsFor("user")`: chart bars and candles over every feed, warm-up
+ *    (`limitsFor()`: chart bars and candles over every feed, warm-up
  *    included — the arithmetic the request checks use, `feedBarCosts`);
  *  - after, by the size of what would be handed over (`MAX_CLAIM_INPUT_BYTES`:
  *    that many candles as 7 Float64 columns in base64, plus room for the rest);
@@ -85,7 +85,7 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
  *    prepared at once (default 2), whatever number of computers or lanes it runs.
  * A run over a bound ends in words; it would never fit.
  */
-export const CLAIM_LIMITS = limitsFor("user");
+export const CLAIM_LIMITS = limitsFor();
 export const MAX_CLAIM_INPUT_BYTES = Math.ceil(CLAIM_LIMITS.candlesPerSetting * 7 * 8 * 4 / 3) + 8 * 1024 * 1024;
 export const CLAIMS_PER_ACCOUNT = envInt("COMPUTE_CLAIMS_PER_ACCOUNT", 2, 1, 16);
 const claimsInFlight = new Map<string, number>();

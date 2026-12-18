@@ -7,9 +7,16 @@
  * standard account reach exactly the own-run routes (parity stays the
  * administrator's); a standard account queues, lists, reads, cancels and
  * deletes its own run; another account (the administrator included) gets 404
- * for it and never sees it listed; saved configs are refused; a search
- * setting's cost bounds and the waiting-run caps are enforced (429, nothing
- * queued); the administrator is not limited.
+ * for it and never sees it listed; a saved config is only its owner's; a
+ * search setting's cost bounds and the waiting-run caps are enforced (429,
+ * nothing queued).
+ *
+ * OWNER17:ACCT-A superseded policy: the administrator was not limited, a
+ * pre-ownership row was the administrator's, saved configs were refused, and
+ * the worker claimed the administrator's runs first. Rewritten as: the owner
+ * account gets exactly the same bounds, caps and turn as any account; an
+ * unowned row is nobody's; a config is its owner's; Stress windows go first by
+ * kind and accounts take turns.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -126,7 +133,7 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal((await call("GET", `/api/backtests/${aliceRun}`, alice)).statusCode, 200, "still there for its owner");
   });
 
-  await t.test("the administrator's runs stay the administrator's", async () => {
+  await t.test("ACCT-A: the owner account's runs are its own; an unowned row is nobody's", async () => {
     const own = await call("POST", "/api/backtests", undefined, body());
     assert.equal(own.statusCode, 201, own.body);
     const legacy = await pool.query<{ id: string }>(
@@ -136,59 +143,71 @@ test("standard-account backtests: own, private, bounded", async (t) => {
               slippage_ticks, 'done' FROM backtests WHERE id = $1 RETURNING id`, [own.json().id]);
     const legacyId = legacy.rows[0]!.id;
     const adminList = ((await call("GET", "/api/backtests")).json() as { id: string }[]).map((r) => r.id);
-    assert.ok(adminList.includes(own.json().id) && adminList.includes(legacyId), "own and pre-ownership rows");
-    assert.equal((await call("GET", `/api/backtests/${legacyId}`, alice)).statusCode, 404, "a pre-ownership row is the administrator's");
+    assert.ok(adminList.includes(own.json().id), "its own row");
+    // Migration 083 gave every known pre-ownership row its owner; a row with none is nobody's, for every account.
+    assert.ok(!adminList.includes(legacyId), "an unowned row is not the administrator's any more");
+    for (const as of [alice, undefined]) assert.equal((await call("GET", `/api/backtests/${legacyId}`, as)).statusCode, 404);
     assert.equal((await call("GET", `/api/backtests/${own.json().id}`, bob)).statusCode, 404);
     assert.ok(!((await call("GET", "/api/backtests", bob)).json() as { id: string }[]).length, "Bob has none");
+    await pool.query("DELETE FROM backtests WHERE id = $1", [legacyId]);
     await worker.processNextBacktest(QUIET, fake);
   });
 
-  await t.test("a saved config is the administrator's", async () => {
-    const r = await call("POST", "/api/backtests", alice, body({ configId: "00000000-0000-4000-8000-0000000000aa" }));
-    assert.equal(r.statusCode, 403);
-    assert.match(r.json().error, /administrator's/);
+  await t.test("ACCT-A: a saved config is its owner's — another account's reads as not found", async () => {
+    const strategies = await import("../src/repositories/strategies");
+    const strategy = (await strategies.getStrategyByKey("ma_rr_v9"))!;
+    const bobs = await strategies.createConfig({ ownerUserId: bob, strategyId: strategy.id, name: "Bob's preset",
+      timeframe: "1h", params: { qty_cash: 500, qty_pct_equity: 0 } });
+    for (const as of [alice, undefined]) {
+      const r = await call("POST", "/api/backtests", as, body({ configId: bobs.id }));
+      assert.equal(r.statusCode, 404, r.body);
+      assert.equal(r.json().error, "config not found");
+    }
+    const mine = await call("POST", "/api/backtests", bob, body({ configId: bobs.id }));
+    assert.equal(mine.statusCode, 201, mine.body);
+    await call("POST", `/api/backtests/${mine.json().id}/cancel`, bob, {});
+    assert.equal((await call("POST", "/api/backtests", alice, body({ configId: "00000000-0000-4000-8000-0000000000aa" }))).statusCode, 404);
   });
 
-  await t.test("a standard account gets a search setting's cost bounds; the administrator does not", async () => {
+  await t.test("ACCT-A: every account gets a search setting's cost bounds, the owner account included", async () => {
     const long = body({ timeframe: "1m", startTime: new Date(end - 120 * DAY).toISOString() });
-    const refused = await call("POST", "/api/backtests", alice, long);
-    assert.equal(refused.statusCode, 400, refused.body);
-    assert.match(refused.json().error, /at most 100,000/);
     const fine = body({ timeframe: "1d", startTime: "2018-01-01T00:00:00Z",
       params: { qty_cash: 500, qty_pct_equity: 0, useMaTrend: true, ma1_tf: "1" } });
-    const feeds = await call("POST", "/api/backtests", alice, fine);
-    assert.equal(feeds.statusCode, 400, feeds.body);
-    assert.match(feeds.json().error, /candles across the timeframes .*warm-up included/);
     const before = (await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n;
-    const admin = await call("POST", "/api/backtests", undefined, long);
-    assert.equal(admin.statusCode, 201, `the administrator is not capped: ${admin.body}`);
-    assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n, before + 1);
-    await call("POST", `/api/backtests/${admin.json().id}/cancel`, undefined, {});
+    for (const as of [alice, undefined]) {
+      const refused = await call("POST", "/api/backtests", as, long);
+      assert.equal(refused.statusCode, 400, refused.body);
+      assert.match(refused.json().error, /at most 100,000 \(the limit SEARCH_MAX_BARS_PER_SETTING set on this server\)/);
+      const feeds = await call("POST", "/api/backtests", as, fine);
+      assert.equal(feeds.statusCode, 400, feeds.body);
+      assert.match(feeds.json().error, /candles across the timeframes .*warm-up included/);
+    }
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM backtests")).rows[0].n, before, "nothing was queued");
   });
 
-  await t.test("waiting runs are capped per account and across standard accounts", async () => {
-    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+  await t.test("waiting runs are capped per account and across every account, the owner account included", async () => {
+    const cap = routes.ACCOUNT_MAX_ACTIVE_BACKTESTS;
     for (let i = 0; i < cap; i += 1) {
       const r = await call("POST", "/api/backtests", bob, body());
       assert.equal(r.statusCode, 201, `run ${i + 1}: ${r.body}`);
     }
     const count = async (owner: string) => (await pool.query(
       "SELECT count(*)::int AS n FROM backtests WHERE owner_user_id = $1", [owner])).rows[0].n as number;
+    const bobBefore = await count(bob);
     const over = await call("POST", "/api/backtests", bob, body());
     assert.equal(over.statusCode, 429);
-    assert.match(over.json().error, new RegExp(`already has ${cap} backtests waiting or running`));
-    assert.equal(await count(bob), cap, "nothing was queued");
+    assert.match(over.json().error, new RegExp(`already has ${cap} backtests waiting or running \\(at most ${cap}, the limit SEARCH_MAX_ACTIVE_BACKTESTS set on this server\\)`));
+    assert.equal(await count(bob), bobBefore, "nothing was queued");
     // Two at once at the edge: the lock lets exactly one through.
-    await pool.query("DELETE FROM backtests WHERE id = (SELECT id FROM backtests WHERE owner_user_id = $1 LIMIT 1)", [bob]);
+    await pool.query("DELETE FROM backtests WHERE id = (SELECT id FROM backtests WHERE owner_user_id = $1 AND status = 'queued' LIMIT 1)", [bob]);
     const race = await Promise.all([call("POST", "/api/backtests", bob, body()), call("POST", "/api/backtests", bob, body())]);
     assert.deepEqual(race.map((r) => r.statusCode).sort(), [201, 429]);
-    assert.equal(await count(bob), cap);
     // A finished run frees its place.
     await pool.query("UPDATE backtests SET status = 'done' WHERE id = (SELECT id FROM backtests WHERE owner_user_id = $1 AND status = 'queued' LIMIT 1)", [bob]);
     assert.equal((await call("POST", "/api/backtests", bob, body())).statusCode, 201);
 
-    // Server-wide: fill the remaining room with other standard accounts.
-    const room = routes.SERVER_MAX_USER_ACTIVE_BACKTESTS - cap;
+    // Server-wide: fill the remaining room with other accounts.
+    const room = routes.SERVER_MAX_ACTIVE_BACKTESTS - cap;
     let filled = 0;
     while (filled < room) {
       const someone = await newUser(`Filler ${filled}`);
@@ -197,38 +216,43 @@ test("standard-account backtests: own, private, bounded", async (t) => {
       }
       filled += Math.min(cap, room - filled);
     }
-    const busy = await call("POST", "/api/backtests", alice, body());
-    assert.equal(busy.statusCode, 429);
-    assert.match(busy.json().error, /server is busy with other accounts' backtests/);
-    const admin = await call("POST", "/api/backtests", undefined, body());
-    assert.equal(admin.statusCode, 201, "the administrator is not held by the standard accounts' cap");
+    for (const as of [alice, undefined]) {
+      const busy = await call("POST", "/api/backtests", as, body());
+      assert.equal(busy.statusCode, 429, `${as ?? "the owner account"} is held by the shared cap like any account`);
+      assert.match(busy.json().error, /server is busy with other accounts' backtests/);
+    }
   });
 
-  await t.test("review F1: the administrator's run (and an unowned one) is claimed before standard runs, which keep FIFO", async () => {
-    // State left by the cap test: 60 standard runs queued, then one admin run queued after them.
-    const order = async () => (await pool.query<{ id: string; owner_user_id: string | null }>(
-      "SELECT id, owner_user_id FROM backtests WHERE status = 'queued' ORDER BY created_at, id")).rows;
-    const queuedBefore = await order();
-    const adminRun = queuedBefore.at(-1)!;
-    assert.equal(adminRun.owner_user_id, "00000000-0000-4000-8000-000000000001", "the last queued run is the administrator's");
-    assert.ok(queuedBefore.length > 60, `${queuedBefore.length} runs waiting`);
-    // An unowned (Stress-window-like) row queued after everything.
-    const unowned = (await pool.query<{ id: string }>(
+  await t.test("ACCT-A (supersedes review F1): Stress windows first by kind, then accounts take turns, each in its own order", async () => {
+    await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running')");
+    const ann = await newUser("Ann"), dan = await newUser("Dan");
+    const queued: Record<string, string[]> = { ann: [], dan: [] };
+    for (let i = 0; i < 3; i += 1) queued.ann!.push((await call("POST", "/api/backtests", ann, body())).json().id);
+    for (let i = 0; i < 2; i += 1) queued.dan!.push((await call("POST", "/api/backtests", dan, body())).json().id);
+    // A Stress window of Dan's analysis, queued after everything.
+    const stressRepo = await import("../src/repositories/stress");
+    const { rows: [src] } = await pool.query<{ strategy_id: number }>("SELECT strategy_id FROM backtests WHERE id = $1", [queued.dan![0]]);
+    const analysis = await stressRepo.createStressRun({
+      strategyId: src!.strategy_id, configId: null, sourceBacktestId: null, symbol: "BTCUSDT", timeframe: "1h",
+      params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, benchmarkSymbol: "BTCUSDT",
+      benchmarkInterval: "1d", discovery: {} as never, windows: [], ownerUserId: dan,
+    });
+    const window = (await pool.query<{ id: string }>(
       `INSERT INTO backtests (strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital,
-         commission_pct, slippage_ticks, status)
+         commission_pct, slippage_ticks, status, stress_run_id, owner_user_id)
        SELECT strategy_id, symbol, timeframe, start_time, end_time, params, initial_capital, commission_pct,
-              slippage_ticks, 'queued' FROM backtests WHERE id = $1 RETURNING id`, [adminRun.id])).rows[0]!.id;
+              slippage_ticks, 'queued', $2, $3 FROM backtests WHERE id = $1 RETURNING id`, [queued.dan![0], analysis.id, dan])).rows[0]!.id;
     const claimed: string[] = [];
     const record = async (job: { id: string }) => { claimed.push(job.id); return fake(); };
-    for (let i = 0; i < 4; i += 1) await worker.processNextBacktest(QUIET, record as never);
-    assert.deepEqual(claimed.slice(0, 2), [adminRun.id, unowned], "admin and unowned first, in their own order");
-    const standard = queuedBefore.filter((r) => r.owner_user_id !== null && r.id !== adminRun.id).map((r) => r.id);
-    assert.deepEqual(claimed.slice(2), standard.slice(0, 2), "then standard runs, oldest first");
+    for (let i = 0; i < 6; i += 1) await worker.processNextBacktest(QUIET, record as never);
+    const [a1, a2, a3] = queued.ann!, [d1, d2] = queued.dan!;
+    // Plain FIFO would be a1 a2 a3 d1 d2: Ann's whole queue before Dan's first.
+    assert.deepEqual(claimed, [window, a1, d1, a2, d2, a3], "window, then the accounts in turn");
   });
 
   await t.test("review L1: a run left running by a dead worker does not hold a place under the cap", async () => {
     const carol = await newUser("Carol");
-    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+    const cap = routes.ACCOUNT_MAX_ACTIVE_BACKTESTS;
     await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running') AND owner_user_id <> $1", [carol]);
     for (let i = 0; i < cap; i += 1) assert.equal((await call("POST", "/api/backtests", carol, body())).statusCode, 201);
     // One of them was claimed by a worker that then died long ago.
@@ -238,19 +262,18 @@ test("standard-account backtests: own, private, bounded", async (t) => {
     assert.equal(r.statusCode, 201, `the stale run is swept before counting: ${r.body}`);
   });
 
-  await t.test("OWNER17:CMP-06 recheck R2: on a server that runs research (local), the owner's 20-market batch is accepted while another backtest waits, and again back to back", async () => {
+  await t.test("ACCT-A (supersedes CMP-06 recheck R2's owner exemption): on a local server the owner account has the same 20 waiting as any account", async () => {
     const mode = await import("../src/compute/executionMode");
     assert.equal(mode.computeExecution(), "local", "this file runs the server as a local install");
-    const cap = routes.USER_MAX_ACTIVE_BACKTESTS;
+    const cap = routes.ACCOUNT_MAX_ACTIVE_BACKTESTS;
     await pool.query("DELETE FROM backtests WHERE status IN ('queued', 'running')");
-    assert.equal((await call("POST", "/api/backtests", undefined, body())).statusCode, 201, "one already waiting");
-    for (let batch = 0; batch < 2; batch += 1) {
-      for (let i = 0; i < cap; i += 1) {
-        const r = await call("POST", "/api/backtests", undefined, body());
-        assert.equal(r.statusCode, 201, `batch ${batch + 1}, market ${i + 1}: ${r.body}`);
-      }
+    for (let i = 0; i < cap; i += 1) {
+      const r = await call("POST", "/api/backtests", undefined, body());
+      assert.equal(r.statusCode, 201, `market ${i + 1}: ${r.body}`);
     }
-    // A standard account is still held to its 20 and the shared 60, as at 9ccf338 (asserted above).
+    const over = await call("POST", "/api/backtests", undefined, body());
+    assert.equal(over.statusCode, 429, over.body);
+    assert.match(over.json().error, new RegExp(`already has ${cap} backtests waiting or running`));
   });
 
   await t.test("deleting the account deletes its runs", async () => {

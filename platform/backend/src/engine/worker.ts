@@ -230,7 +230,7 @@ export function computeWaitingSentence(r: { status: string; strategy_id: number 
       + "Cancel the search, or run it on a Trading Scene installed on your own computer.";
   }
   if (!r.owner_known) {
-    return "Waiting: this run has no owning account (a Stress window, or a run from before accounts), so none of "
+    return "Waiting: this run has no owning account, so none of "
       + "your computers may take it, and this server does not run research.";
   }
   // A queued row's stage is only ever this server's note on why it waits again

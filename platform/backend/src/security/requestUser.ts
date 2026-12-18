@@ -139,8 +139,7 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/portfolio$/],
   // Research → Optimize: their own settings searches (RES-01). Simulation only,
   // scoped to the account in `api/optimizationOwnership.ts`, one running search
-  // per account and a hard combination cap. The GA trees, recipes and Stress
-  // routes stay the administrator's.
+  // per account and a hard combination cap.
   ["*", /^\/api\/optimizer\/runs(\/|$)/],
   // Research → Backtest: their own single backtests (RESFIN-01). Simulation
   // only, scoped to the account (`backtests.owner_user_id`, migration 072),
@@ -162,6 +161,22 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   // scoped to the account; it lists only runs the account can already open.
   ["GET", /^\/api\/runs$/],
   ["GET", /^\/api\/runs\/(backtest|search|stress|recipe)\/[^/]+$/],
+  // OWNER17:ACCT-A: Research and Stress are every account's, each scoped to
+  // the account server-side (routes/stress.ts, researchGateway.ts,
+  // strategies.ts; two-account tests stressOwnershipDb, tenUserIsolationDb).
+  // The recipe trees/leaderboards/best are the installation owner account's
+  // (routes/optimizer.ts refuses every other account in the route).
+  ["GET", /^\/api\/stress\/runs(\/[^/]+(\/benchmark)?)?$/],
+  ["POST", /^\/api\/stress\/(windows|runs)$/],
+  ["POST", /^\/api\/stress\/runs\/[^/]+\/cancel$/],
+  ["GET", /^\/api\/research\/optimize\/(recipes|runs)$/],
+  ["POST", /^\/api\/research\/optimize\/runs$/],
+  ["GET", /^\/api\/research\/optimize\/runs\/[^/]+$/],
+  ["POST", /^\/api\/research\/optimize\/runs\/[^/]+\/stop$/],
+  ["GET", /^\/api\/strategies$/],
+  ["*", /^\/api\/strategies\/[^/]+\/configs$/],
+  ["*", /^\/api\/configs\/[^/]+$/],
+  ["GET", /^\/api\/optimizer\/(trees|leaderboard|best\/[^/]+)$/],
 ];
 
 /** Admin-only paths that a broader user pattern above would otherwise match. */

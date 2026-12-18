@@ -58,11 +58,18 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
   t.after(() => app.close());
 
   const { rows: [strategy] } = await query<{ id: number }>("SELECT id FROM strategies WHERE key = 'ma_rr_v9'");
-  const queue = () => repo.createBacktest({
-    strategyId: strategy!.id, symbol: "BTCUSDT", timeframe: "1h",
-    startTime: Date.parse("2025-01-01T00:00:00Z"), endTime: Date.parse("2025-02-01T00:00:00Z"),
-    params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
-  });
+  // The routes here run as the built-in owner account (no session: AUTH_ENABLED=false). OWNER17:ACCT-A: a run is
+  // read only by its owner, so each row is the owner account's, as the Backtest route writes it.
+  const { ADMIN_USER_ID } = await import("../src/repositories/users");
+  const queue = async () => {
+    const row = await repo.createBacktest({
+      strategyId: strategy!.id, symbol: "BTCUSDT", timeframe: "1h",
+      startTime: Date.parse("2025-01-01T00:00:00Z"), endTime: Date.parse("2025-02-01T00:00:00Z"),
+      params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+    });
+    await query("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [row.id, ADMIN_USER_ID]);
+    return row;
+  };
   // Only one queued row at a time, so the worker claims the one the step means.
   const clearQueue = () => query("UPDATE backtests SET status = 'done' WHERE status IN ('queued', 'running')");
   const output = {
@@ -329,7 +336,7 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
       strategyId: strategy!.id, configId: null, sourceBacktestId: null, symbol: "BTCUSDT", timeframe: "1h",
       params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
       benchmarkSymbol: "BTCUSDT", benchmarkInterval: "1h",
-      discovery: { schemaVersion: "stress-discovery.v2" } as never, windows: [],
+      discovery: { schemaVersion: "stress-discovery.v2" } as never, windows: [], ownerUserId: ADMIN_USER_ID,
     });
     const windows = [];
     for (let i = 0; i < 2; i++) {
@@ -339,6 +346,7 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
         endTime: Date.parse("2025-01-02T00:00:00Z") + i * 86_400_000,
         params: {}, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
       });
+      await query("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [child.id, ADMIN_USER_ID]);
       windows.push({
         rank: i + 1, startMs: Date.parse(child.startTime), endMs: Date.parse(child.endTime), bars: 24,
         benchmarkReturnPct: -5, benchmarkDrawdownPct: 6, benchmarkVolatilityPct: 1,

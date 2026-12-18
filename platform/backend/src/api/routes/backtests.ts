@@ -19,8 +19,8 @@ import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
 import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
 import { isHostedControlOnly } from "../../compute/executionMode";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
-import { isAdmin, userIdOf } from "../../security/requestUser";
-import { USER_ACTIVE_BACKTESTS, limitSource, limitsFor } from "../../optimizer/searchLimits";
+import { userIdOf } from "../../security/requestUser";
+import { ACTIVE_BACKTESTS, ACTIVE_BACKTESTS_ENV, limitSource, limitsFor } from "../../optimizer/searchLimits";
 
 /**
  * Cost model applied when the caller does not state one.
@@ -37,35 +37,56 @@ export const DEFAULT_SLIPPAGE_TICKS = 2;
 export const DEFAULT_INITIAL_CAPITAL = 1000;
 
 /**
- * RESFIN-01: what a standard account's own backtests may cost. The
- * administrator is not limited (as for history reads, `api/historyAdmission.ts`).
+ * RESFIN-01, made one rule for every account by OWNER17:ACCT-A: what an
+ * account's own backtests may cost. There is no administrator exemption.
  *
  * One backtest is one setting of a search, so it gets exactly a search
- * setting's bounds for a standard account (`limitsFor("user")`,
- * `optimizer/searchLimits.ts`: `barsPerSetting` chart bars and
- * `candlesPerSetting` candles over every feed, warm-up included). The worker claims ordinary
- * backtests BEFORE search combinations, and a standard account's after the
- * administrator's and unowned ones (`repositories/backtests.claimNextQueued`):
- * the administrator's own backtest or Stress window never waits behind a
- * standard run; their search combinations can wait behind the runs below.
- * So the number waiting is capped: per account, a full several-markets batch
- * (20); across every standard account, three such batches. Over either cap
- * is a 429 with the sentence; nothing is queued. OWNER17:CMP-04 review LOW-2:
- * its own setting, `SEARCH_USER_MAX_ACTIVE_BACKTESTS` (default 20), not tied
- * to the batch size the forms allow.
+ * setting's bounds (`limitsFor()`, `optimizer/searchLimits.ts`:
+ * `barsPerSetting` chart bars and `candlesPerSetting` candles over every
+ * feed, warm-up included). The worker claims ordinary backtests BEFORE search
+ * combinations, Stress windows first (by kind, not by account), then each
+ * account in turn (`repositories/backtests.claimNextQueued`). So the number
+ * waiting is capped: per account, a full several-markets batch (20, Stress
+ * windows included); on a server that runs research itself, three such
+ * batches across every account. Over either cap is a 429 with the sentence;
+ * nothing is queued. OWNER17:CMP-04 review LOW-2: its own setting,
+ * `SEARCH_MAX_ACTIVE_BACKTESTS` (default 20), not tied to the batch size.
  *
  * OWNER17:CMP-06 review M1 / recheck R2: on a hosted-control-only server
  * (COMPUTE_EXECUTION=devices) the shared cap is dropped. There runs wait for
  * THEIR account's own computer, so a few accounts whose computers are off
  * would fill a shared cap and refuse every other account while this server
- * computes nothing; each standard account keeps its own 20. A server that runs
- * research itself (local) keeps both caps exactly as before. The
- * administrator's exemption is unchanged in both modes: it is existing
- * admin/standard cleanup debt, retired with the rest at account unification —
- * not a split this change adds.
+ * computes nothing; each account keeps its own 20.
  */
-export const USER_MAX_ACTIVE_BACKTESTS = USER_ACTIVE_BACKTESTS;
-export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 3 * USER_MAX_ACTIVE_BACKTESTS;
+export const ACCOUNT_MAX_ACTIVE_BACKTESTS = ACTIVE_BACKTESTS;
+export const SERVER_MAX_ACTIVE_BACKTESTS = 3 * ACCOUNT_MAX_ACTIVE_BACKTESTS;
+
+/**
+ * Inside the caller's transaction: take the queue lock, then the refusal
+ * sentence when `adding` more runs would put the account over its cap (or,
+ * on a server that runs research, every account over the shared one), else
+ * null. The Backtest and Stress routes both queue through it.
+ */
+export async function activeBacktestsProblem(runQuery: typeof query, owner: string, adding = 1): Promise<string | null> {
+  // Hosted control only: the account's own lock and cap; a server that runs research: one shared lock too.
+  const shared = !isHostedControlOnly();
+  if (shared) await runQuery("SELECT pg_advisory_xact_lock(hashtext('user_backtests_queue'))");
+  else await runQuery("SELECT pg_advisory_xact_lock(hashtext('account_backtests_queue'), hashtext($1::text))", [owner]);
+  const { rows: [active] } = await runQuery<{ mine: number; all: number }>(
+    `SELECT count(*) FILTER (WHERE b.owner_user_id = $1)::int AS mine, count(*)::int AS all
+       FROM backtests b
+      WHERE b.optimization_run_id IS NULL AND b.status IN ('queued', 'running') AND b.owner_user_id IS NOT NULL
+        ${shared ? "" : "AND b.owner_user_id = $1"}`,
+    [owner]);
+  const mine = active?.mine ?? 0;
+  if (mine + adding > ACCOUNT_MAX_ACTIVE_BACKTESTS) {
+    return `This account already has ${mine} backtests waiting or running (at most ${ACCOUNT_MAX_ACTIVE_BACKTESTS}`
+      + `${adding > 1 ? `, and this adds ${adding}` : ""}, the limit ${ACTIVE_BACKTESTS_ENV} set on this server). `
+      + "Wait for one to finish, or cancel one, and try again.";
+  }
+  if (shared && (active?.all ?? 0) + adding > SERVER_MAX_ACTIVE_BACKTESTS) return "The server is busy with other accounts' backtests. Try again shortly.";
+  return null;
+}
 
 /**
  * The Backtest list: every run except the combinations of an optimization.
@@ -75,8 +96,8 @@ export const SERVER_MAX_USER_ACTIVE_BACKTESTS = 3 * USER_MAX_ACTIVE_BACKTESTS;
  * read through their search (`/api/optimizer/runs/:id`), which ranks them.
  * Stress windows stay listed, marked, as before.
  *
- * RESFIN-01: only the reader's own runs (a row from before ownership, or a
- * Stress window, is the administrator's) — the same rule as searches.
+ * RESFIN-01: only the reader's own runs (a Stress window is its analysis's
+ * owner's, ACCT-A) — the same rule as searches.
  */
 async function listOrdinaryBacktests(req: FastifyRequest, symbol?: string, limit = 50) {
   const own = ownedBy(req, 1);
@@ -90,21 +111,21 @@ async function listOrdinaryBacktests(req: FastifyRequest, symbol?: string, limit
 }
 
 /**
- * RESFIN-01: a standard account's run over a search setting's bounds, as the
- * sentence that refuses it, or null. The same arithmetic as the search's own
+ * RESFIN-01: a run over a search setting's bounds (every account's, ACCT-A),
+ * as the sentence that refuses it, or null. The same arithmetic as the search's own
  * check (`optimizerRuns.ts` validate): chart bars over the window, and every
  * feed the engine will load with its warm-up (`feedBarCosts`).
  */
-function userRunCostProblem(
+export function runCostProblem(
   strategyKey: string, params: StrategyParams, symbol: string, timeframe: Interval,
   startMs: number, endMs: number,
 ): string | null {
   const n = (v: number) => v.toLocaleString("en-US");
-  const limits = limitsFor("user");
+  const limits = limitsFor();
   const bars = Math.ceil((endMs - startMs) / INTERVAL_MS[timeframe]);
   if (bars > limits.barsPerSetting) {
     return `This period is ${n(bars)} ${timeframe} bars; a backtest from your account allows at most `
-      + `${n(limits.barsPerSetting)} (${limitSource("user", "barsPerSetting")}). Shorten the period or use a longer timeframe.`;
+      + `${n(limits.barsPerSetting)} (${limitSource("barsPerSetting")}). Shorten the period or use a longer timeframe.`;
   }
   let feeds: ReturnType<typeof feedBarCosts>;
   try { feeds = feedBarCosts(strategyKey, params, symbol, timeframe, startMs, endMs); } catch {
@@ -114,7 +135,7 @@ function userRunCostProblem(
   if (!Number.isFinite(loaded)) return "These settings require an invalid amount of price history.";
   if (loaded > limits.candlesPerSetting) {
     return `This run would load ${n(loaded)} candles across the timeframes this strategy reads, warm-up included; `
-      + `a backtest from your account allows at most ${n(limits.candlesPerSetting)} (${limitSource("user", "candlesPerSetting")}). `
+      + `a backtest from your account allows at most ${n(limits.candlesPerSetting)} (${limitSource("candlesPerSetting")}). `
       + "Choose a shorter period or settings that use coarser timeframes.";
   }
   return null;
@@ -160,11 +181,6 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       return reply.code(400).send({ error: "strategyKey is required" });
     }
     const owner = userIdOf(req);
-    const admin = isAdmin(req);
-    // Saved strategy configs are the administrator's (`/api/configs` is admin-only).
-    if (body.configId && !admin) {
-      return reply.code(403).send({ error: "Saved strategy configs are the administrator's. Choose the strategy and its settings on the form." });
-    }
     /*
      * The numbers and the dates first, before any lookup: they need no
      * database to judge, and a refusal for a negative capital should not wait
@@ -197,7 +213,8 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     let symbol = body.symbol;
     let timeframe = body.timeframe;
     if (body.configId) {
-      const config = await strategies.getConfig(body.configId);
+      // ACCT-A: the caller's own saved config only; another account's reads as missing.
+      const config = await strategies.getConfig(body.configId, owner);
       if (!config) return reply.code(404).send({ error: "config not found" });
       baseParams = config.params;
       symbol = symbol ?? config.symbol ?? undefined;
@@ -234,10 +251,8 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
     if (mergedProblem) return reply.code(400).send({ error: mergedProblem });
     const mergedSizing = sizingProblem(params, initialCapital, defaults);
     if (mergedSizing) return reply.code(400).send({ error: mergedSizing });
-    if (!admin) {
-      const costProblem = userRunCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime);
-      if (costProblem) return reply.code(400).send({ error: costProblem });
-    }
+    const costProblem = runCostProblem(strategy.key, params, symbol, timeframe, startTime, endTime);
+    if (costProblem) return reply.code(400).send({ error: costProblem });
 
     const request: BacktestRequest = {
       strategyId: strategy.id,
@@ -253,37 +268,20 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       holdoutFraction: body.holdoutFraction,
     };
     /*
-     * The row, its owner and (for a standard account) the queue caps in one
-     * transaction: the worker cannot claim it before its owner is written, and
-     * two requests at once cannot both slip under a cap.
+     * The row, its owner and the queue caps in one transaction: the worker
+     * cannot claim it before its owner is written, and two requests at once
+     * cannot both slip under a cap.
      */
     // Review L1: a run left `running` by a dead worker must not hold a place under the caps.
-    if (!admin) await sweepStaleRuns();
+    await sweepStaleRuns();
     const client = await pool.connect();
     const runQuery: typeof query = (text, values) => client.query(text, values);
     try {
       await client.query("BEGIN");
-      if (!admin) {
-        // Hosted control only: the account's own lock and cap; a server that runs research: as before.
-        const shared = !isHostedControlOnly();
-        if (shared) await runQuery("SELECT pg_advisory_xact_lock(hashtext('user_backtests_queue'))");
-        else await runQuery("SELECT pg_advisory_xact_lock(hashtext('account_backtests_queue'), hashtext($1::text))", [owner]);
-        const { rows: [active] } = await runQuery<{ mine: number; all: number }>(
-          `SELECT count(*) FILTER (WHERE b.owner_user_id = $1)::int AS mine, count(*)::int AS all
-             FROM backtests b JOIN users u ON u.id = b.owner_user_id
-            WHERE b.optimization_run_id IS NULL AND b.status IN ('queued', 'running') AND u.role <> 'admin'
-              ${shared ? "" : "AND b.owner_user_id = $1"}`,
-          [owner]);
-        const busy = (active?.mine ?? 0) >= USER_MAX_ACTIVE_BACKTESTS
-          ? `This account already has ${active!.mine} backtests waiting or running (at most `
-            + `${USER_MAX_ACTIVE_BACKTESTS}, the limit the administrator sets for standard accounts). Wait for one to finish, or cancel one, and try again.`
-          : shared && (active?.all ?? 0) >= SERVER_MAX_USER_ACTIVE_BACKTESTS
-            ? "The server is busy with other accounts' backtests. Try again shortly."
-            : null;
-        if (busy) {
-          await client.query("ROLLBACK");
-          return reply.code(429).header("retry-after", "30").send({ error: busy });
-        }
+      const busy = await activeBacktestsProblem(runQuery, owner);
+      if (busy) {
+        await client.query("ROLLBACK");
+        return reply.code(429).header("retry-after", "30").send({ error: busy });
       }
       const created = await backtests.createBacktest(request, runQuery);
       await runQuery("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [created.id, owner]);

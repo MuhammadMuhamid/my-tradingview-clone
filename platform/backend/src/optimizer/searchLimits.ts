@@ -1,23 +1,31 @@
 /**
- * OWNER17:CMP-04 — what one account's searches and backtests may cost.
+ * OWNER17:CMP-04, retired into ONE limit set by OWNER17:ACCT-A — what any
+ * account's searches and backtests may cost.
  *
- * ONE resolver: (role, and later a Compute Helper device) → effective limits.
- * Every route that used the fixed constants in `gridSearch.ts` reads its
- * account's limits from here (`limitsFor`), and the UI reads the same object
- * from `GET /api/optimizer/runs/limits`.
+ * ONE resolver: (the server's limit set, and later a computer's own ceiling)
+ * → effective limits. Every account has the same limits: there is no
+ * administrator or standard tier. Every route that used the fixed constants
+ * in `gridSearch.ts` reads them from here (`limitsFor`), and the UI reads the
+ * same object from `GET /api/optimizer/runs/limits`.
  *
  * ── Defaults are today's values (fail closed) ───────────────────────────
  *
- * Unset, both tiers are exactly the limits this server always had
- * (`TODAY`): 200 settings per search, 100,000 chart bars and 300,000 candles
- * per setting, 4,000,000 bars and 12,000,000 candles per search, 4 settings
- * varied with 20 values each, 20 markets per batch. Nothing gets looser
- * unless the owner sets it.
+ * Unset, the limits are exactly what this server always had (`TODAY`): 200
+ * settings per search, 100,000 chart bars and 300,000 candles per setting,
+ * 4,000,000 bars and 12,000,000 candles per search, 4 settings varied with
+ * 20 values each, 20 markets per batch, 20 backtests waiting per account.
+ * Nothing gets looser unless the owner sets it.
  *
- * ── The owner raises a tier by environment (`.env.example`) ─────────────
+ * ── The owner changes a limit by environment (`.env.example`) ───────────
  *
- *   SEARCH_ADMIN_<LIMIT>  the administrator (owner) account
- *   SEARCH_USER_<LIMIT>   every standard (invited) account
+ *   SEARCH_<LIMIT>   e.g. SEARCH_MAX_COMBINATIONS — for every account.
+ *
+ * The CMP-04 tier names `SEARCH_ADMIN_<LIMIT>` and `SEARCH_USER_<LIMIT>` (and
+ * `SEARCH_USER_MAX_ACTIVE_BACKTESTS`) are DEPRECATED ALIASES, read only when
+ * the new name is unset: one of them alone is used as is; both set, the
+ * STRICTER (smaller) applies to every account. The start-up log says which
+ * old name was read and what to rename it to; with the new name set, an old
+ * one is ignored and the log says so.
  *
  * A value that is not a whole number of at least 1 (unset, empty, text, NaN,
  * zero, negative) is ignored: that limit keeps its default. A value above the
@@ -54,22 +62,20 @@
  * machine input that is not a positive finite number is replaced by a safe
  * minimum (review LOW-1), so a ceiling is always a finite number.
  *
- * ── The search queue (review MEDIUM-1) ───────────────────────────────────
+ * ── The search queue ─────────────────────────────────────────────────────
  *
- * Standard accounts' searches are admitted while every search setting waiting
- * (all accounts) stays within `SEARCH_MAX_QUEUED_COMBINATIONS` (400 by
- * default, raised to at least the user tier's settings per search). An
- * administrator's search may use that room PLUS its own tier's settings per
- * search, so standard accounts' queued work can never keep the owner's largest
- * permitted search out (claiming already serves the administrator first).
- * That reserve exists only once a tier's settings per search is raised above
- * today's 200: unconfigured, every account shares exactly the 400 it always
- * did (fail-closed defaults).
+ * A search is admitted while every search setting waiting (all accounts)
+ * stays within `SEARCH_MAX_QUEUED_COMBINATIONS` (400 by default, raised to at
+ * least the settings per search, so a permitted search can ever start). The
+ * same room for every account; each account has one running search at a time
+ * (migration 063), and the worker takes searches in turn by when each last
+ * started a setting (`repositories/backtests.claimNextQueued`), so no account's
+ * search waits behind another's whole queue.
  *
  * ── A device ceiling later (CMP-05/06) ──────────────────────────────────
  *
- * `limitsFor(role, device)` takes an optional per-device ceiling and returns
- * the smaller of the two for each limit. Nothing passes one yet.
+ * `limitsFor(device)` takes an optional per-device ceiling and returns the
+ * smaller of the two for each limit. Nothing passes one yet.
  *
  * Pine's own time, memory and sandbox limits (`pine/runInWorker.ts`,
  * `pine/interpreter.ts`, `api/routes/pine.ts`) are not here and unchanged.
@@ -79,7 +85,6 @@
 import os from "node:os";
 import v8 from "node:v8";
 import { envInt, workerBudget } from "../pine/runInWorker";
-import type { UserRole } from "../repositories/users";
 
 export interface SearchLimits {
   /** Settings (combinations) one search may test. */
@@ -96,13 +101,13 @@ export interface SearchLimits {
   candlesPerSetting: number;
   /** Candles a whole search may load. */
   totalCandles: number;
-  /** Markets in one several-markets batch; a standard account's waiting backtests too. */
+  /** Markets in one several-markets batch. */
   batchMarkets: number;
 }
 
 export type LimitKey = keyof SearchLimits;
 
-/** The limits this server always had. Both tiers start here. */
+/** The limits this server always had: every account's, unless the owner changes one. */
 export const TODAY: Readonly<SearchLimits> = Object.freeze({
   combinations: 200,
   variedSettings: 4,
@@ -117,7 +122,7 @@ export const TODAY: Readonly<SearchLimits> = Object.freeze({
 /** Settings of every account's searches waiting or running at once, server-wide (review F2). */
 export const TODAY_QUEUED_COMBINATIONS = 400;
 
-/** The environment suffix of each limit: SEARCH_ADMIN_<suffix>, SEARCH_USER_<suffix>. */
+/** The environment suffix of each limit: SEARCH_<suffix> (deprecated: SEARCH_ADMIN_<suffix>, SEARCH_USER_<suffix>). */
 export const ENV_SUFFIX: Readonly<Record<LimitKey, string>> = Object.freeze({
   combinations: "MAX_COMBINATIONS",
   variedSettings: "MAX_VARIED_SETTINGS",
@@ -130,16 +135,21 @@ export const ENV_SUFFIX: Readonly<Record<LimitKey, string>> = Object.freeze({
 });
 export const QUEUED_ENV = "SEARCH_MAX_QUEUED_COMBINATIONS";
 /**
- * A standard account's backtests waiting or running at once (RESFIN-01: 20,
- * and three times that across every standard account). Its own setting,
- * separate from the batch size (review LOW-2).
+ * An account's own backtests waiting or running at once (RESFIN-01: 20, and
+ * three times that across every account on a server that runs research
+ * itself). Its own setting, separate from the batch size (review LOW-2).
  */
-export const TODAY_USER_ACTIVE_BACKTESTS = 20;
-export const ACTIVE_BACKTESTS_ENV = "SEARCH_USER_MAX_ACTIVE_BACKTESTS";
+export const TODAY_ACTIVE_BACKTESTS = 20;
+export const ACTIVE_BACKTESTS_ENV = "SEARCH_MAX_ACTIVE_BACKTESTS";
+/** CMP-04's name for it, read as a deprecated alias. */
+export const DEPRECATED_ACTIVE_BACKTESTS_ENV = "SEARCH_USER_MAX_ACTIVE_BACKTESTS";
 
 const KEYS = Object.keys(TODAY) as LimitKey[];
-const ROLES: readonly UserRole[] = ["admin", "user"];
-export const envName = (role: UserRole, key: LimitKey): string => `SEARCH_${role.toUpperCase()}_${ENV_SUFFIX[key]}`;
+/** The one setting name of a limit. */
+export const envName = (key: LimitKey): string => `SEARCH_${ENV_SUFFIX[key]}`;
+/** CMP-04's tier names of a limit, read only as deprecated aliases (see the header). */
+export const deprecatedEnvNames = (key: LimitKey): readonly string[] =>
+  [`SEARCH_ADMIN_${ENV_SUFFIX[key]}`, `SEARCH_USER_${ENV_SUFFIX[key]}`];
 
 /** What the ceilings are derived from. */
 export interface Machine {
@@ -187,7 +197,7 @@ export interface Ceilings extends SearchLimits {
   queuedCombinations: number;
   /** Candles (and chart bars) one PINE search setting may load. */
   pineCandlesPerSetting: number;
-  /** A standard account's backtests waiting or running. */
+  /** An account's backtests waiting or running. */
   activeBacktests: number;
 }
 
@@ -219,44 +229,39 @@ export function ceilingsFor(machine: Machine): Ceilings {
     ...c,
     queuedCombinations: Math.max(TODAY_QUEUED_COMBINATIONS, 2 * c.combinations),
     pineCandlesPerSetting: Math.max(TODAY.candlesPerSetting, Math.floor(pine)),
-    activeBacktests: Math.max(TODAY_USER_ACTIVE_BACKTESTS, 100),
+    activeBacktests: Math.max(TODAY_ACTIVE_BACKTESTS, 100),
   };
 }
 
 export interface Resolved {
-  admin: SearchLimits;
-  user: SearchLimits;
+  /** Every account's limits. */
+  limits: SearchLimits;
   /**
-   * Server-wide room for search settings waiting, all accounts: a standard
-   * account's search is admitted within it; at least the user tier's
-   * settings per search, so a permitted search can ever start. An
-   * administrator's search gets this plus `adminQueueReserve` (`queueRoom`).
+   * Server-wide room for search settings waiting, all accounts; at least the
+   * settings per search, so a permitted search can ever start.
    */
   queuedCombinations: number;
-  /**
-   * Room only an administrator's search may use: the admin tier's settings per
-   * search once either tier is raised above today's, else 0 (as at 973fd49).
-   */
-  adminQueueReserve: number;
-  /** A standard account's backtests waiting or running (three times that across all of them). */
-  userActiveBacktests: number;
+  /** An account's backtests waiting or running (three times that across all of them on a server that runs research). */
+  activeBacktests: number;
   ceilings: Ceilings;
-  /** One sentence per setting that was ignored or lowered, for the start-up log. */
+  /** One sentence per setting that was ignored, lowered or read under a deprecated name, for the start-up log. */
   notes: string[];
 }
 
-/** A limit from the environment: a whole number ≥ 1, at most `ceiling`; otherwise the default. */
-function readLimit(env: NodeJS.ProcessEnv, name: string, fallback: number, ceiling: number, notes: string[]): number {
-  const raw = env[name];
-  if (raw === undefined || raw.trim() === "") return fallback;
+const isSet = (env: NodeJS.ProcessEnv, name: string): boolean => env[name] !== undefined && env[name]!.trim() !== "";
+
+/** A limit from the environment: a whole number ≥ 1, at most `ceiling`; null when unset or not valid (noted). */
+function parseLimit(env: NodeJS.ProcessEnv, name: string, fallback: number, ceiling: number, notes: string[]): number | null {
+  if (!isSet(env, name)) return null;
+  const raw = env[name]!;
   const n = Number(raw.trim());
   if (!Number.isFinite(n) || n < 1) {
     notes.push(`${name}=${JSON.stringify(raw)} is not a whole number of at least 1; using the default ${fallback}.`);
-    return fallback;
+    return null;
   }
   const whole = Math.floor(n);
   // A ceiling that is not a finite number never lets a value through unclamped (review LOW-1).
-  if (!Number.isFinite(ceiling)) return fallback;
+  if (!Number.isFinite(ceiling)) return null;
   if (whole > ceiling) {
     notes.push(`${name}=${whole} is above this machine's ceiling; using ${ceiling}.`);
     return ceiling;
@@ -264,33 +269,48 @@ function readLimit(env: NodeJS.ProcessEnv, name: string, fallback: number, ceili
   return whole;
 }
 
-/** Pure: the environment and the machine → both tiers. */
+/**
+ * One limit: its own name; else the deprecated names (one alone as is, both:
+ * the stricter); else the default. Always within the ceiling.
+ */
+function readSetting(
+  env: NodeJS.ProcessEnv, name: string, deprecated: readonly string[], fallback: number, ceiling: number, notes: string[],
+): number {
+  const old = deprecated.filter((d) => isSet(env, d));
+  if (isSet(env, name)) {
+    if (old.length > 0) notes.push(`${old.join(" and ")} ${old.length > 1 ? "are" : "is"} a deprecated name, ignored because ${name} is set.`);
+    return parseLimit(env, name, fallback, ceiling, notes) ?? fallback;
+  }
+  const values = old.map((d) => parseLimit(env, d, fallback, ceiling, notes)).filter((v): v is number => v !== null);
+  if (values.length === 0) return fallback;
+  const value = Math.min(...values);
+  notes.push(`${old.join(" and ")}: deprecated name${old.length > 1 ? "s" : ""} (one limit set applies to every account); `
+    + `using ${value}${values.length > 1 ? ", the stricter" : ""} for every account. Rename to ${name}.`);
+  return value;
+}
+
+/** Pure: the environment and the machine → the one limit set. */
 export function resolveSearchLimits(env: NodeJS.ProcessEnv, machine: Machine): Resolved {
   const ceilings = ceilingsFor(machine);
   const notes: string[] = [];
-  const tier = (role: UserRole): SearchLimits => Object.fromEntries(KEYS.map((key) =>
-    [key, readLimit(env, envName(role, key), TODAY[key], ceilings[key], notes)])) as unknown as SearchLimits;
-  const admin = tier("admin");
-  const user = tier("user");
-  const configured = readLimit(env, QUEUED_ENV, TODAY_QUEUED_COMBINATIONS, ceilings.queuedCombinations, notes);
-  const queuedCombinations = Math.max(configured, user.combinations);
+  const limits = Object.fromEntries(KEYS.map((key) =>
+    [key, readSetting(env, envName(key), deprecatedEnvNames(key), TODAY[key], ceilings[key], notes)])) as unknown as SearchLimits;
+  const configured = readSetting(env, QUEUED_ENV, [], TODAY_QUEUED_COMBINATIONS, ceilings.queuedCombinations, notes);
+  const queuedCombinations = Math.max(configured, limits.combinations);
   if (queuedCombinations > configured) {
-    notes.push(`${QUEUED_ENV} raised to ${queuedCombinations} so a standard account's largest permitted search fits the queue.`);
+    notes.push(`${QUEUED_ENV} raised to ${queuedCombinations} so the largest permitted search fits the queue.`);
   }
-  const userActiveBacktests = readLimit(env, ACTIVE_BACKTESTS_ENV, TODAY_USER_ACTIVE_BACKTESTS, ceilings.activeBacktests, notes);
-  const raised = admin.combinations > TODAY.combinations || user.combinations > TODAY.combinations;
-  const adminQueueReserve = raised ? admin.combinations : 0;
-  return { admin, user, queuedCombinations, adminQueueReserve, userActiveBacktests, ceilings, notes };
+  const activeBacktests = readSetting(env, ACTIVE_BACKTESTS_ENV, [DEPRECATED_ACTIVE_BACKTESTS_ENV],
+    TODAY_ACTIVE_BACKTESTS, ceilings.activeBacktests, notes);
+  return { limits, queuedCombinations, activeBacktests, ceilings, notes };
 }
 
 /**
- * Search settings an account's new search may add to the queue now, given
- * every search setting already waiting or running (review MEDIUM-1). A
- * standard account shares `queuedCombinations`; an administrator also has
- * its own tier's room on top, which standard accounts can never fill.
+ * Search settings a new search may add to the queue now, given every search
+ * setting already waiting or running. The same for every account.
  */
-export function queueRoom(role: UserRole, waiting: number, resolved: Resolved = RESOLVED): number {
-  return resolved.queuedCombinations + (role === "admin" ? resolved.adminQueueReserve : 0) - waiting;
+export function queueRoom(waiting: number, resolved: Resolved = RESOLVED): number {
+  return resolved.queuedCombinations - waiting;
 }
 
 /**
@@ -319,38 +339,31 @@ const RESOLVED = resolveSearchLimits(process.env, thisMachine());
 
 /**
  * A Compute Helper device's own ceiling (CMP-05/06). Each limit it names is
- * the most a job on that device may use; the account's tier still applies.
+ * the most a job on that device may use; the server's limit set still applies.
  */
 export type DeviceCeiling = Partial<SearchLimits>;
 
-/** The effective limits for an account of this role (and, later, on this device). */
-export function limitsFor(role: UserRole, device?: DeviceCeiling, resolved: Resolved = RESOLVED): SearchLimits {
-  const tier = resolved[ROLES.includes(role) ? role : "user"];
-  if (!device) return { ...tier };
+/** The effective limits for any account (and, later, on this device). */
+export function limitsFor(device?: DeviceCeiling, resolved: Resolved = RESOLVED): SearchLimits {
+  const set = resolved.limits;
+  if (!device) return { ...set };
   return Object.fromEntries(KEYS.map((key) => {
     const d = device[key];
-    return [key, typeof d === "number" && Number.isFinite(d) && d >= 1 ? Math.min(tier[key], Math.floor(d)) : tier[key]];
+    return [key, typeof d === "number" && Number.isFinite(d) && d >= 1 ? Math.min(set[key], Math.floor(d)) : set[key]];
   })) as unknown as SearchLimits;
 }
 
-/** Server-wide room for standard accounts' search settings waiting or running (an administrator has more: `queueRoom`). */
+/** Server-wide room for search settings waiting or running. */
 export const MAX_QUEUED_COMBINATIONS = RESOLVED.queuedCombinations;
-/** A standard account's backtests waiting or running at once. */
-export const USER_ACTIVE_BACKTESTS = RESOLVED.userActiveBacktests;
+/** An account's backtests waiting or running at once. */
+export const ACTIVE_BACKTESTS = RESOLVED.activeBacktests;
 
 /** What the start-up log states, once. */
 export function searchLimitsSummary(resolved: Resolved = RESOLVED): Resolved & { machine: Machine; cores: number } {
   return { ...resolved, machine: thisMachine(), cores: os.availableParallelism() };
 }
 
-/**
- * Who sets a limit, said after a refusal: the owner reads the setting to
- * change; a standard account reads that the administrator decides.
- */
-export function limitSource(role: UserRole, key: LimitKey): string {
-  return role === "admin"
-    ? `the administrator limit ${envName("admin", key)} on this server`
-    : "the limit the administrator sets for standard accounts";
+/** Which limit refused, said after a refusal: the same words for every account. */
+export function limitSource(key: LimitKey): string {
+  return `the limit ${envName(key)} set on this server`;
 }
-
-export const roleOf = (admin: boolean): UserRole => (admin ? "admin" : "user");

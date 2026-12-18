@@ -14,14 +14,13 @@
  * simulation is the existing worker running ordinary backtest rows; this route
  * only validates, queues, and reads back.
  *
- * RES-01: an ordinary account may run a search (`security/requestUser.ts`
- * lists `/api/optimizer/runs`; every other `/api/optimizer` route stays
- * admin-only). A run belongs to the account that started it: every read and
+ * RES-01: every account may run a search (`security/requestUser.ts` lists
+ * `/api/optimizer/runs`). A run belongs to the account that started it: every read and
  * the cancel are scoped to `owner_user_id`, and another account's run is a
  * 404 — the same answer as an id that does not exist. One running search per
  * account, within that account's limits (`optimizer/searchLimits.ts`,
- * OWNER17:CMP-04: settings, bars and candles per search; today's values
- * unless the owner raised a tier).
+ * OWNER17:CMP-04 / ACCT-A: settings, bars and candles per search, one limit
+ * set for every account; today's values unless the owner changed one).
  */
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -35,10 +34,9 @@ import { checkBacktestMarket, spotFeedsProblem } from "../backtestMarket";
 import { researchMarkets } from "../researchMarkets";
 import { SEARCH_WARMUP_MARGIN_FRACTION, searchWarmupFloors, type ResolvedSpotMarket } from "../../engine/marketSource";
 import { DEFAULT_HOLDOUT_FRACTION, splitWindows, type WindowSplit } from "../../engine/holdout";
-import { isAdmin, userIdOf } from "../../security/requestUser";
-import type { UserRole } from "../../repositories/users";
+import { userIdOf } from "../../security/requestUser";
 import {
-  forPine, limitSource, limitsFor, queueRoom, roleOf, type LimitKey, type SearchLimits,
+  forPine, limitSource, limitsFor, queueRoom, type LimitKey, type SearchLimits,
 } from "../../optimizer/searchLimits";
 import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
@@ -120,20 +118,19 @@ const feedList = (feeds: readonly FeedBarCost[]) =>
 
 type Check = { ok: true; value: Validated } | { ok: false; code: number; error: string };
 
-/** OWNER17:CMP-04: whose limits a request runs under. */
+/**
+ * OWNER17:CMP-04 / ACCT-A: the limits a request runs under — the server's one
+ * limit set, the same for every account.
+ */
 export interface SearchAccount {
-  role: UserRole; limits: SearchLimits;
-  /** Limits lowered by something other than the account's tier, with who set them (a Pine search's worker, review MEDIUM-2). */
+  limits: SearchLimits;
+  /** Limits lowered by something other than the limit set, with who set them (a Pine search's worker, review MEDIUM-2). */
   capped?: Partial<Record<LimitKey, string>>;
 }
-/** Fail closed: a caller that names no account gets a standard account's limits. */
-const STANDARD = (): SearchAccount => ({ role: "user", limits: limitsFor("user") });
-export const accountOf = (req: FastifyRequest): SearchAccount => {
-  const role = roleOf(isAdmin(req));
-  return { role, limits: limitsFor(role) };
-};
-/** "(the limit … sets …)": which limit refused, and who may change it. */
-const by = (a: SearchAccount, key: LimitKey) => a.capped?.[key] ?? limitSource(a.role, key);
+const LIMIT_SET = (): SearchAccount => ({ limits: limitsFor() });
+export const accountOf = (_req: FastifyRequest): SearchAccount => LIMIT_SET();
+/** "(the limit … set on this server)": which limit refused. */
+const by = (a: SearchAccount, key: LimitKey) => a.capped?.[key] ?? limitSource(key);
 /** The Pine worker's own ceiling, said when it is what refused. */
 const PINE_CEILING = "the Pine engine's memory and time limit for one setting on this server";
 
@@ -170,7 +167,7 @@ function searchShape(body: Body, account: SearchAccount): { budget: number; obje
 }
 
 export async function validate(body: Body, nowMs = Date.now(), registry: ProviderRegistry = providerRegistry,
-  owner: string | null = null, account: SearchAccount = STANDARD()): Promise<Check> {
+  owner: string | null = null, account: SearchAccount = LIMIT_SET()): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
   const L = account.limits;
   // OWNER17:CMP-06: no computer can run a Pine setting yet; refused here rather than queued to wait for ever.
@@ -331,12 +328,12 @@ export const PINE_NO_TRADING_RULES = "This script has no trading rules (strategy
  * of the period can be scored on its own — the native search's rule.
  */
 async function validatePine(body: Body, nowMs: number, registry: ProviderRegistry, owner: string | null,
-  tier: SearchAccount): Promise<Check> {
+  base: SearchAccount): Promise<Check> {
   const bad = (error: string, code = 400): Check => ({ ok: false, code, error });
   // Review MEDIUM-2: a Pine setting runs in the Pine worker, whose heap and time budget have their own ceiling.
-  const pine = forPine(tier.limits);
+  const pine = forPine(base.limits);
   const account: SearchAccount = {
-    ...tier, limits: pine.limits, capped: Object.fromEntries(pine.capped.map((k) => [k, PINE_CEILING])),
+    ...base, limits: pine.limits, capped: Object.fromEntries(pine.capped.map((k) => [k, PINE_CEILING])),
   };
   const L = account.limits;
   if (body.strategyKey !== undefined) return bad("Choose a built-in strategy or a Pine script, not both.");
@@ -681,7 +678,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
   /**
    * Whether the native engine's price source answers this server. Here, not
    * under `/api/backtests`, because an ordinary account reaches this prefix;
-   * the Backtest form (administrator) reads it too. Nothing in it is private.
+   * the Backtest form reads it too. Nothing in it is private.
    */
   app.get("/api/optimizer/runs/data-source", async () => marketDataReach());
 
@@ -697,8 +694,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
    * of fixed numbers. The same object every check below enforces.
    */
   app.get("/api/optimizer/runs/limits", async (req) => {
-    const account = accountOf(req);
-    return { account: account.role === "admin" ? "administrator" : "standard", limits: account.limits };
+    // ACCT-A: one limit set for every account; no tier is named.
+    return { limits: accountOf(req).limits };
   });
 
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
@@ -775,8 +772,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         `SELECT count(*)::int AS waiting FROM backtests
           WHERE optimization_run_id IS NOT NULL AND status IN ('queued', 'running')`);
       const waiting = queue[0]?.waiting ?? 0;
-      // Review MEDIUM-1: the administrator's tier has room standard accounts can never fill.
-      const room = queueRoom(account.role, waiting);
+      const room = queueRoom(waiting);
       if (v.plan.total > room) return { waiting, room };
       const { rows: [parent] } = await runQuery<DbRun>(
         `INSERT INTO optimization_runs
