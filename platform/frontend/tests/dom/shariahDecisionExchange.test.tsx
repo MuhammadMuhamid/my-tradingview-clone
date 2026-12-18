@@ -55,8 +55,10 @@ const PREVIEW = {
     row("SOL", "COINBASE", "USDT", "duplicate", "ELIGIBLE", null, ["Your decision is already ELIGIBLE."], "ELIGIBLE", 1),
     row("ETH", "BINANCE", "USDT", "conflict", "EXCLUDED", "EXCLUDED",
       ["Your decision is REVIEW; this file says EXCLUDED. Choose to keep yours or replace it."], "REVIEW", 2),
+    // Superseded (owner decision 2026-12-18, SH-QUOTE): the server no longer gives a quote-currency reason; the
+    // remaining review-only reason for a listing is that its venue no longer lists it.
     row("ADA", "COINBASE", "USD", "incompatible", "ELIGIBLE", "REVIEW",
-      ["TS_SHARIAH_V1 does not cover USD-quoted pairs, so it can be kept only as REVIEW (research evidence), never for buying."], null, 3),
+      ["COINBASE no longer lists ADA/USD; it can be kept only as REVIEW."], null, 3),
     row("DOT", "KRAKEN", "USDT", "incompatible", "ELIGIBLE", null,
       ["This installation does not list KRAKEN DOT/USDT, so there is nothing to attach it to."], null, 4),
     row("LTC", "BINANCE", "USDT", "invalid", "ELIGIBLE", null, ["the item was changed after it was exported (its digest does not match)"], null, 5),
@@ -142,7 +144,7 @@ test("importing previews every item with its category and reason, and adopts not
     /From “Alice research”, exported .*: 1 new for you, 2 listing not covered, 1 differs from yours, 1 same as yours, 1 not valid\./);
   const rows = [...document.querySelectorAll("[data-exchange-row]")].map((r) => r.getAttribute("data-exchange-row"));
   assert.deepEqual(rows, ["addition", "duplicate", "conflict", "incompatible", "incompatible", "invalid"]);
-  assert.match(screen.getByText("COINBASE ADA/USD").closest("tr")!.textContent ?? "", /ELIGIBLE \(kept as REVIEW\).*does not cover USD-quoted pairs/);
+  assert.match(screen.getByText("COINBASE ADA/USD").closest("tr")!.textContent ?? "", /ELIGIBLE \(kept as REVIEW\).*no longer lists ADA\/USD/);
   assert.match(screen.getByText("BINANCE LTC/USDT").closest("tr")!.textContent ?? "", /Not valid.*changed after it was exported/);
   // Only adoptable items get a checkbox; the conflict gets its own choice, defaulting to keep.
   assert.ok(screen.getByRole("checkbox", { name: "Adopt BINANCE BTC/USDT" }));
