@@ -1,0 +1,232 @@
+"use client";
+/**
+ * OWNER17:CMP-07 — every run this account started, of every kind, in one list.
+ *
+ * Read from `GET /api/runs`, which reads the stores that already hold each run
+ * (backtests, settings searches, Stress analyses, Research recipes); nothing
+ * is kept in the browser. So the list is the same after a reload, after
+ * closing the browser, and on another device signed in to the same account.
+ * Each row reopens the page that already shows that kind of run, by the run's
+ * own id: the page reads the run's market, timeframe and settings from the
+ * server, never from what the chart or form currently shows.
+ *
+ * No estimate of time or percentage: progress is the server's own count of
+ * finished settings or windows, and only where it has one (CMP-08 owns the
+ * fuller reporting).
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Button, Card, CardHeader, Empty, StatusBadge } from "@/components/ui";
+import { researchApi, type RunHistoryItem, type RunState } from "@/lib/api";
+import { describeAction } from "@/lib/errorCopy";
+import { fmtAgo, fmtDate, UTC_DATE_NOTE } from "@/lib/format";
+import { marketLabel } from "@/lib/researchMarkets";
+
+const POLL_MS = 5_000;
+const linkCls = "text-accent underline-offset-2 hover:underline";
+
+/** The state in words, and the badge colour it borrows. */
+export const STATE_WORDS: Record<RunState, { label: string; badge: string }> = {
+  waiting: { label: "Waiting", badge: "queued" },
+  running: { label: "Running", badge: "running" },
+  cancelling: { label: "Stopping", badge: "pending" },
+  done: { label: "Finished", badge: "done" },
+  failed: { label: "Failed", badge: "error" },
+  cancelled: { label: "Cancelled", badge: "canceled" },
+  interrupted: { label: "Interrupted", badge: "stopped" },
+  stopped: { label: "Stopped", badge: "stopped" },
+  unknown: { label: "Unknown", badge: "pending" },
+};
+
+const ACTIVE: ReadonlySet<RunState> = new Set(["waiting", "running", "cancelling"]);
+
+export function kindWords(r: RunHistoryItem): string {
+  if (r.kind === "backtest") return "Backtest";
+  if (r.kind === "stress") return "Stress";
+  if (r.kind === "search") return r.script ? "Search (Pine)" : "Search";
+  return `Recipe · ${r.recipe?.kind ?? "run"}`;
+}
+
+export function whatRan(r: RunHistoryItem): string {
+  return r.strategy?.name ?? r.script?.name ?? r.recipe?.name ?? r.recipe?.treeId ?? "—";
+}
+
+export function marketWords(r: RunHistoryItem): string {
+  if (r.symbol) return marketLabel(r.symbol);
+  const list = r.symbols ?? [];
+  if (list.length === 0) return "—";
+  const shown = list.slice(0, 3).map(marketLabel).join(", ");
+  return list.length > 3 ? `${shown} +${list.length - 3}` : shown;
+}
+
+export function whereWords(r: RunHistoryItem): string {
+  if (r.where === "device") return r.device ? `On your computer "${r.device}"` : "On your computer";
+  if (r.where === "both") return "On this server and your computers";
+  if (r.where === "server") return "On this server";
+  // Review L1: the Research service does not report which computers a recipe ran on yet (CMP-08).
+  if (r.kind === "recipe") return "Not reported yet";
+  return "Not started";
+}
+
+function progressWords(r: RunHistoryItem): string | null {
+  const p = r.progress;
+  if (!p || p.total === null) return p?.done !== null && p?.done !== undefined ? `${p.done} done` : null;
+  const unit = r.kind === "stress" ? "windows" : r.kind === "search" ? "settings" : "units";
+  return `${p.finished ?? 0} of ${p.total} ${unit} finished`;
+}
+
+/** The page that already shows this kind of run, by its id. */
+export function reopenHref(r: RunHistoryItem): string {
+  if (r.kind === "backtest") return `/research/${encodeURIComponent(r.id)}`;
+  if (r.kind === "stress") return `/stress?run=${encodeURIComponent(r.id)}`;
+  if (r.kind === "search") return `/research?tab=optimize&run=${encodeURIComponent(r.id)}`;
+  return "/research?tab=optimize";
+}
+
+export function RunHistory({ onOpenSearch, onOpenRecipe }: {
+  /** Open a search in this page's Optimize tab (a link to the same page would not remount it). */
+  onOpenSearch?: (id: string) => void;
+  /** Recipe runs are followed in Optimize's recipe section. */
+  onOpenRecipe?: () => void;
+}) {
+  const [runs, setRuns] = useState<RunHistoryItem[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+
+  /** The newest page, merged over what is shown (older pages already read stay). */
+  const readFirst = useCallback(async () => {
+    try {
+      const page = await researchApi.runHistory();
+      if (!live.current) return;
+      setRuns((shown) => {
+        /*
+         * Older pages already read stay below the fresh first page. Review L5:
+         * a row created in the same millisecond as the page's last row is kept
+         * too (deduplicated by its reference), never dropped from view.
+         */
+        const fresh = new Set(page.runs.map((r) => `${r.kind}:${r.id}`));
+        const lastMs = Date.parse(page.runs[page.runs.length - 1]?.createdAt ?? "");
+        const older = (shown ?? []).filter((r) => !fresh.has(`${r.kind}:${r.id}`) && Date.parse(r.createdAt) <= lastMs);
+        return [...page.runs, ...older];
+      });
+      setNext((n) => n ?? page.next);
+      setNote(page.recipesNote);
+      setFailed(null);
+    } catch (e) {
+      if (live.current) setFailed(describeAction(e, "read your runs").headline);
+    }
+  }, []);
+
+  useEffect(() => { void readFirst(); }, [readFirst]);
+
+  // Follow the runs that are still going, from the server's state only.
+  const active = (runs ?? []).some((r) => ACTIVE.has(r.state));
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setInterval(() => void readFirst(), POLL_MS);
+    return () => window.clearInterval(t);
+  }, [active, readFirst]);
+
+  const loadOlder = async () => {
+    if (!next) return;
+    setMore(true);
+    try {
+      const page = await researchApi.runHistory(next);
+      if (!live.current) return;
+      setRuns((shown) => {
+        const seen = new Set((shown ?? []).map((r) => `${r.kind}:${r.id}`));
+        return [...(shown ?? []), ...page.runs.filter((r) => !seen.has(`${r.kind}:${r.id}`))];
+      });
+      setNext(page.next);
+    } catch (e) {
+      if (live.current) setFailed(describeAction(e, "read older runs").headline);
+    } finally {
+      if (live.current) setMore(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader title="Run history" right={
+        <span className="text-xs text-ink-faint">Saved on the server: the same on every device you sign in on.</span>
+      } />
+      {note && <p data-recipes-note className="border-b border-border px-4 py-2 text-xs text-ink-muted">{note}</p>}
+      {failed && runs === null ? (
+        <div role="alert" className="px-4 py-6 text-sm text-down">
+          {failed} This is not a statement that you have no runs.
+        </div>
+      ) : runs === null ? (
+        <div role="status" className="px-4 py-6 text-sm text-ink-faint">Loading your runs…</div>
+      ) : runs.length === 0 ? (
+        <Empty>No runs yet. Backtests, searches and analyses you start appear here, wherever you start them.</Empty>
+      ) : (
+        <div className="relative overflow-x-auto">
+          <table className="w-full min-w-[980px] text-sm tabular" aria-label="Run history">
+            <thead>
+              <tr className="border-b border-border text-left text-xs text-ink-muted">
+                <th className="px-4 py-2 font-medium">Kind</th>
+                <th className="px-4 py-2 font-medium">Strategy or script</th>
+                <th className="px-4 py-2 font-medium">Market</th>
+                <th className="px-4 py-2 font-medium">TF</th>
+                <th className="px-4 py-2 font-medium" title={UTC_DATE_NOTE}>Dates (UTC)</th>
+                <th className="px-4 py-2 font-medium">Status</th>
+                <th className="px-4 py-2 font-medium">Last update</th>
+                <th className="px-4 py-2 font-medium">Where it ran</th>
+                <th className="px-4 py-2 font-medium"><span className="sr-only">Reopen</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((r) => {
+                const words = STATE_WORDS[r.state] ?? STATE_WORDS.unknown;
+                const progress = progressWords(r);
+                const label = `${kindWords(r)} ${whatRan(r)} ${marketWords(r)} ${r.timeframe ?? ""} from ${fmtDate(r.createdAt)}`;
+                return (
+                  <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className="border-b border-border/50">
+                    <td className="px-4 py-2 text-ink-muted">{kindWords(r)}</td>
+                    <td className="px-4 py-2">{whatRan(r)}</td>
+                    <td className="px-4 py-2 font-medium">{marketWords(r)}</td>
+                    <td className="px-4 py-2 text-ink-muted">{r.timeframe ?? "—"}</td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {r.startTime && r.endTime ? `${fmtDate(r.startTime)} → ${fmtDate(r.endTime)}` : "—"}
+                    </td>
+                    <td className="px-4 py-2">
+                      <StatusBadge status={words.badge} label={words.label} />
+                      {progress && <div className="mt-1 text-xs text-ink-faint">{progress}</div>}
+                      {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped") && (
+                        <div className="mt-1 max-w-[260px] truncate text-xs text-ink-muted" title={r.reason}>{r.reason}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-ink-faint" title={r.updatedAt ?? undefined}>{r.updatedAt ? fmtAgo(r.updatedAt) : "—"}</td>
+                    <td className="px-4 py-2 text-ink-muted">{whereWords(r)}</td>
+                    <td className="px-4 py-2 text-right">
+                      {r.kind === "search" && onOpenSearch ? (
+                        /* accent-is-meaning: a link-styled control that reopens this run, not a selection */
+                        <button type="button" className={linkCls} aria-label={`Reopen ${label}`} onClick={() => onOpenSearch(r.id)}>Reopen</button>
+                      ) : r.kind === "recipe" && onOpenRecipe ? (
+                        /* accent-is-meaning: a link-styled control that opens Optimize's recipe runs */
+                        <button type="button" className={linkCls} aria-label={`Reopen ${label}`} onClick={onOpenRecipe}>Reopen</button>
+                      ) : (
+                        /* accent-is-meaning: a link to this run's own page */
+                        <Link className={linkCls} aria-label={`Reopen ${label}`} href={reopenHref(r)}>Reopen</Link>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {failed && <p role="alert" className="px-4 py-2 text-xs text-down">{failed}</p>}
+          {next && (
+            <div className="px-4 py-2">
+              <Button variant="ghost" disabled={more} onClick={() => void loadOlder()}>{more ? "Loading…" : "Show older runs"}</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}

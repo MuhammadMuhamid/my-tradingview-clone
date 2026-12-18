@@ -2676,7 +2676,49 @@ export const researchApi = {
       "/api/research/optimize/runs", { method: "POST", body: JSON.stringify(body) }),
   stopRecipe: (id: string) =>
     req<{ id: string; state: string; stopReason: string | null }>(`/api/research/optimize/runs/${id}/stop`, { method: "POST", body: "{}" }),
+
+  /** OWNER17:CMP-07: the account's runs of every kind, newest first (`before` = the previous page's `next`). */
+  runHistory: (before?: string | null, limit?: number) => {
+    const q = new URLSearchParams();
+    if (before) q.set("before", before);
+    if (limit !== undefined) q.set("limit", String(limit));
+    const qs = q.toString();
+    return req<RunHistoryPage>(`/api/runs${qs ? `?${qs}` : ""}`);
+  },
+  /** OWNER17:CMP-07: one run by its canonical reference; another account's is a 404. */
+  runByRef: (ref: RunRef) => req<{ run: RunHistoryItem; recipesNote: string | null }>(
+    `/api/runs/${encodeURIComponent(ref.kind)}/${encodeURIComponent(ref.id)}`),
 };
+
+/** OWNER17:CMP-07: a run's canonical reference: its kind and the id in the store that already holds it. */
+export type RunKind = "backtest" | "search" | "stress" | "recipe";
+export interface RunRef { kind: RunKind; id: string }
+export type RunState =
+  | "waiting" | "running" | "cancelling" | "done" | "failed" | "cancelled" | "interrupted" | "stopped" | "unknown";
+
+/** One row of the account's run history (`GET /api/runs`). */
+export interface RunHistoryItem {
+  ref: RunRef;
+  kind: RunKind;
+  id: string;
+  createdAt: string;
+  updatedAt: string | null;
+  strategy: { id: number; key: string | null; name: string | null } | null;
+  script: { id: string | null; name: string | null } | null;
+  recipe: { treeId: string | null; kind: string | null; name: string | null; settings: Record<string, unknown> } | null;
+  symbol: string | null;
+  symbols: string[] | null;
+  timeframe: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  state: RunState;
+  reason: string | null;
+  where: "server" | "device" | "both" | null;
+  device: string | null;
+  progress: { done: number | null; finished: number | null; total: number | null } | null;
+}
+
+export interface RunHistoryPage { runs: RunHistoryItem[]; next: string | null; recipesNote: string | null }
 
 // ── MCP-03: Connected applications — extra abilities (appended) ─────────────
 

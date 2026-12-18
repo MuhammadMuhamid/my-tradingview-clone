@@ -447,4 +447,94 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     }
     assert.equal(fake.calls.length, 0, "nothing reached the controller");
   });
+
+  await t.test("CMP-07: a recipe run records who started it; it is in that account's run history and nobody else's", async () => {
+    const { query } = await import("../src/db/pool");
+    const { rows: [rec] } = await query<{ owner_user_id: string | null; tree_id: string; kind: string; symbols: string[]; settings: object }>(
+      "SELECT owner_user_id, tree_id, kind, symbols, settings FROM research_recipe_runs WHERE run_id = $1", [RUN]);
+    const { rows: [owner] } = await query<{ id: string }>("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1");
+    assert.equal(rec?.owner_user_id, owner!.id, "the starter is recorded from the session");
+    // The first start is the record; later starts of the same controller id never change its owner.
+    assert.deepEqual([rec!.tree_id, rec!.kind, rec!.symbols, rec!.settings], ["optimizer1y15m", "search", ["SOLUSDT"], { effort: "quick" }]);
+
+    fake.setState("running");
+    const mine = await as(admin, "GET", "/api/runs");
+    assert.equal(mine.statusCode, 200, mine.body);
+    const recipes = (mine.json().runs as { kind: string; id: string; state: string; recipe: { treeId: string }; symbols: string[];
+      progress: unknown; where: string }[]).filter((r) => r.kind === "recipe");
+    assert.deepEqual(recipes.map((r) => r.id), [RUN, "bt-20261214T110000Z-0123456789ac"],
+      "the started run, and a run started in the Research app itself (recorded unowned); never a kind this page cannot start");
+    assert.deepEqual([recipes[0]!.state, recipes[0]!.recipe.treeId, recipes[0]!.symbols, recipes[0]!.progress, recipes[0]!.where],
+      ["running", "optimizer1y15m", ["SOLUSDT"], { done: 120, finished: 120, total: 400 }, null],
+      "review L1: where a recipe ran is not reported yet, so it is not claimed to be this server");
+    assert.equal(recipes[1]!.state, "done");
+    const one = await as(admin, "GET", `/api/runs/recipe/${RUN}`);
+    assert.equal(one.statusCode, 200, one.body);
+    assert.equal(one.json().run.state, "running");
+
+    // A standard account: the recipe routes stay the administrator's, so none is listed and the reference is not found.
+    const theirs = await as(standard, "GET", "/api/runs");
+    assert.equal(theirs.statusCode, 200, theirs.body);
+    assert.deepEqual((theirs.json().runs as { kind: string }[]).filter((r) => r.kind === "recipe"), []);
+    assert.equal((await as(standard, "GET", `/api/runs/recipe/${RUN}`)).statusCode, 404);
+
+    // A run recorded to another account: not listed, not readable, not stoppable here.
+    const { rows: [other] } = await query<{ id: string }>("SELECT id FROM users WHERE role <> 'admin' LIMIT 1");
+    await query("UPDATE research_recipe_runs SET owner_user_id = $2 WHERE run_id = $1", [RUN, other!.id]);
+    fake.calls.length = 0;
+    const listed = await as(admin, "GET", "/api/research/optimize/runs");
+    assert.ok(!(listed.json().runs as { id: string }[]).some((r) => r.id === RUN));
+    assert.equal((await as(admin, "GET", `/api/research/optimize/runs/${RUN}`)).statusCode, 404);
+    assert.equal((await as(admin, "POST", `/api/research/optimize/runs/${RUN}/stop`)).statusCode, 404);
+    assert.ok(!fake.calls.some((c) => c.path.startsWith(`/api/runs/${RUN}/`)), "nothing about it reached the controller");
+    assert.equal((await as(admin, "GET", `/api/runs/recipe/${RUN}`)).statusCode, 404);
+    assert.ok(!((await as(admin, "GET", "/api/runs")).json().runs as { id: string }[]).some((r) => r.id === RUN));
+    // Review M1: started here by an account since deleted — nobody's. Hidden everywhere, never re-recorded as pre-ownership.
+    await query("UPDATE research_recipe_runs SET owner_user_id = NULL WHERE run_id = $1", [RUN]);
+    assert.ok(!((await as(admin, "GET", "/api/runs")).json().runs as { id: string }[]).some((r) => r.id === RUN));
+    assert.ok(!((await as(admin, "GET", "/api/research/optimize/runs")).json().runs as { id: string }[]).some((r) => r.id === RUN));
+    assert.equal((await as(admin, "GET", `/api/research/optimize/runs/${RUN}`)).statusCode, 404);
+    assert.equal((await as(admin, "POST", `/api/research/optimize/runs/${RUN}/stop`)).statusCode, 404);
+    assert.equal((await as(admin, "GET", `/api/runs/recipe/${RUN}`)).statusCode, 404);
+    const { rows: [orphan] } = await query<{ owner_user_id: string | null; started_in_platform: boolean }>(
+      "SELECT owner_user_id, started_in_platform FROM research_recipe_runs WHERE run_id = $1", [RUN]);
+    assert.deepEqual(orphan, { owner_user_id: null, started_in_platform: true }, "the list's backfill did not adopt it");
+    await query("UPDATE research_recipe_runs SET owner_user_id = $2 WHERE run_id = $1", [RUN, owner!.id]);
+  });
+
+  await t.test("CMP-07 review L3: a recipe run nobody has listed yet can be read by its reference", async () => {
+    const WF = "bt-20261214T110000Z-0123456789ac";
+    await (await import("../src/db/pool")).query("DELETE FROM research_recipe_runs WHERE run_id = $1", [WF]);
+    const res = await as(admin, "GET", `/api/runs/recipe/${WF}`);
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().run.state, "done");
+  });
+
+  await t.test("CMP-07 review L2: failing to record an unlisted run does not hide the states read from the service", async () => {
+    const { query } = await import("../src/db/pool");
+    const WF = "bt-20261214T110000Z-0123456789ac";
+    await query("DELETE FROM research_recipe_runs WHERE run_id = $1", [WF]);
+    await query(`ALTER TABLE research_recipe_runs ADD CONSTRAINT cmp07_refuse_wf CHECK (run_id <> '${WF}')`);
+    try {
+      fake.setState("running");
+      const res = await as(admin, "GET", "/api/runs");
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(res.json().recipesNote, null, "the service WAS read; nothing says otherwise");
+      const mine = (res.json().runs as { id: string; state: string }[]).find((r) => r.id === RUN);
+      assert.equal(mine?.state, "running", "the live state stands");
+    } finally {
+      await query("ALTER TABLE research_recipe_runs DROP CONSTRAINT cmp07_refuse_wf");
+    }
+  });
+
+  await t.test("CMP-07: the Research service down leaves recipe runs listed with an unknown state, said in words", async () => {
+    const env = process.env.RESEARCH_CONTROLLER_TOKEN;
+    process.env.RESEARCH_CONTROLLER_TOKEN = "wrong";
+    const res = await as(admin, "GET", "/api/runs");
+    process.env.RESEARCH_CONTROLLER_TOKEN = env;
+    assert.equal(res.statusCode, 200, res.body);
+    assert.match(res.json().recipesNote, /could not be read/);
+    const recipes = (res.json().runs as { kind: string; state: string }[]).filter((r) => r.kind === "recipe");
+    assert.ok(recipes.length > 0 && recipes.every((r) => r.state === "unknown"));
+  });
 });

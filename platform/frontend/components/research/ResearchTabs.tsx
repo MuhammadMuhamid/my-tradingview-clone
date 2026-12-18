@@ -21,7 +21,7 @@ export const TAB_PURPOSE: Record<ResearchTab, string> = {
   backtest: "Test one set of settings: replays it over past prices, including fees, to see what would have happened.",
   optimize: "Find better settings: tries many settings and ranks them. The top one is partly luck, because many were compared.",
   stress: "Test in the worst market periods: runs the settings on the market's worst stretches, chosen with hindsight. It shows fragility, not expected results.",
-  results: "Everything you have run: searches, backtests and the research recipes' leaderboards.",
+  results: "Everything you have run, wherever you started it: backtests, searches, stress analyses and research recipes, with their results.",
 };
 
 export function isResearchTab(v: string | null | undefined): v is ResearchTab {
@@ -54,7 +54,7 @@ export function useResearchTab(
 
 export function ResearchTabs({ value, onChange, tabs = RESEARCH_TABS }: {
   value: ResearchTab; onChange: (t: ResearchTab) => void;
-  /** RESFIN-01: a standard account has Backtest and Optimize only. */
+  /** RESFIN-01 / OWNER17:CMP-07: a standard account has Backtest, Optimize and Results. */
   tabs?: readonly ResearchTab[];
 }) {
   return (

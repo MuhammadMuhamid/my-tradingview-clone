@@ -641,6 +641,10 @@ export function PineEditor({
             {!(scriptId && savedSource === source) && (
               <p className="mt-1 text-[11px] text-ink-faint">Save the script first: a search runs the saved version.</p>
             )}
+            {/* accent-is-meaning: a link to the account's run history (OWNER17:CMP-07), where this script's searches are listed */}
+            <a className="mt-1 block text-[11px] text-accent underline-offset-2 hover:underline" href="/research?tab=results">
+              Your searches and runs
+            </a>
           </div>
         )}
       </div>

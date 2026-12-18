@@ -40,7 +40,7 @@
  * was.
  */
 import type { FastifyBaseLogger } from "fastify";
-import { query } from "../db/pool";
+import { pool, query } from "../db/pool";
 import * as backtestRepo from "../repositories/backtests";
 import type { BacktestRow } from "../types/backtest";
 import { executeBacktest, nativeEngineFingerprint, type ExecuteOptions } from "./backtester";
@@ -269,20 +269,86 @@ export function withJobState<T extends { id: string }>(row: T, states: Map<strin
  */
 async function beat(id: string): Promise<boolean> {
   const { rows } = await query<{ cancel_requested_at: Date | null }>(
+    // OWNER17:CMP-07: never a row one of the account's computers holds (its lease is its own beat).
     `UPDATE backtests SET heartbeat_at = now()
-      WHERE id = $1 AND status IN ('running', 'error')
+      WHERE id = $1 AND status IN ('running', 'error') AND compute_attempt_id IS NULL
       RETURNING cancel_requested_at`,
     [id],
   );
   return rows[0]?.cancel_requested_at != null;
 }
 
-async function endCancelled(id: string): Promise<void> {
-  await query(
+/**
+ * OWNER17:CMP-07 — the rows an in-process lane may still write its ending to.
+ *
+ * A lane claims a queued row (SKIP LOCKED) and is its only in-process writer.
+ * It may end the row while the row is still `running`, or after a sweep marked
+ * it interrupted (the run was alive after all: its real result is kept). It
+ * may NOT write over a row that ended another way since — finished, cancelled
+ * or failed — nor over a row one of the account's computers holds or ran
+ * (`compute_device_id`: kept after a computer's result, cleared only when a
+ * lost computer's row goes back to the queue). A refused write changes
+ * nothing: the newer state stands.
+ */
+export const IN_PROCESS_OWNS = `compute_attempt_id IS NULL AND compute_device_id IS NULL
+  AND (status = 'running' OR (status = 'error' AND end_reason = 'interrupted'))`;
+
+async function endCancelled(id: string): Promise<boolean> {
+  const { rows } = await query(
     `UPDATE backtests SET status = 'error', end_reason = 'cancelled', error = $2, finished_at = now()
-      WHERE id = $1 AND status IN ('running', 'error')`,
+      WHERE id = $1 AND ${IN_PROCESS_OWNS} RETURNING id`,
     [id, CANCELLED_RUNNING_MESSAGE],
   );
+  return rows.length > 0;
+}
+
+/** An in-process ending that is not a result: written only while the row is still the lane's. */
+async function endInProcess(id: string, error: string, endReason: EndReason | null): Promise<boolean> {
+  const { rows } = await query(
+    `UPDATE backtests SET status = 'error', end_reason = $3, error = $2, finished_at = now()
+      WHERE id = $1 AND ${IN_PROCESS_OWNS} RETURNING id`,
+    [id, error, endReason],
+  );
+  return rows.length > 0;
+}
+
+export type InProcessFinish = "finished" | "cancelled" | "superseded";
+
+/**
+ * OWNER17:CMP-07: write an in-process result only onto a row that is still the
+ * lane's (`IN_PROCESS_OWNS`), with the row locked so a cancel, a computer's
+ * claim or a second writer cannot land between the check and the write. A
+ * cancel asked for before the write wins (nothing is saved, as a cancel
+ * promises); a row that ended another way keeps its newer state.
+ */
+export async function finishInProcess(
+  id: string, output: Parameters<typeof backtestRepo.finishBacktest>[1],
+): Promise<InProcessFinish> {
+  const client = await pool.connect();
+  const sql = (text: string, params?: unknown[]) => client.query(text, params);
+  try {
+    await client.query("BEGIN");
+    const { rows: [row] } = await client.query<{ ours: boolean; cancel: boolean }>(
+      `SELECT (${IN_PROCESS_OWNS}) AS ours, cancel_requested_at IS NOT NULL AS cancel
+         FROM backtests WHERE id = $1 FOR UPDATE`, [id]);
+    if (!row?.ours) { await client.query("ROLLBACK"); return "superseded"; }
+    if (row.cancel) {
+      await sql(`UPDATE backtests SET status = 'error', end_reason = 'cancelled', error = $2, finished_at = now()
+                  WHERE id = $1`, [id, CANCELLED_RUNNING_MESSAGE]);
+      await client.query("COMMIT");
+      return "cancelled";
+    }
+    await backtestRepo.finishBacktest(id, output, sql);
+    // A run swept as interrupted that did finish keeps its real result.
+    await sql("UPDATE backtests SET end_reason = NULL, error = NULL WHERE id = $1 AND end_reason IS NOT NULL", [id]);
+    await client.query("COMMIT");
+    return "finished";
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 type Execute = (
@@ -374,12 +440,13 @@ export async function processNextBacktest(
       log.info({ backtestId: job.id }, "backtest cancelled");
       return true;
     }
-    await backtestRepo.finishBacktest(job.id, output);
-    // A run swept as interrupted that did finish keeps its real result.
-    await query(
-      "UPDATE backtests SET end_reason = NULL, error = NULL WHERE id = $1 AND status = 'done' AND end_reason IS NOT NULL",
-      [job.id],
-    );
+    // OWNER17:CMP-07: written only while the row is still this lane's; a cancel that landed first wins.
+    const written = await finishInProcess(job.id, output);
+    if (written !== "finished") {
+      log.info({ backtestId: job.id, outcome: written }, written === "cancelled"
+        ? "backtest cancelled" : "backtest result not written: the run ended another way meanwhile");
+      return true;
+    }
     log.info(
       // OWNER17:CMP-03: the feed cache's size and use, with every finished run.
       { backtestId: job.id, trades: output.metrics.totalTrades, netPct: output.metrics.netProfitPct,
@@ -398,18 +465,12 @@ export async function processNextBacktest(
        * fingerprint — describe. Nothing was computed or saved; a search's
        * combination says so in the search's own words.
        */
-      await query(
-        `UPDATE backtests SET status = 'error', end_reason = 'interrupted', error = $2, finished_at = now()
-          WHERE id = $1`,
-        [job.id, job.optimizationRunId ? ENGINE_CHANGED_MESSAGE : err.message],
-      );
+      await endInProcess(job.id, job.optimizationRunId ? ENGINE_CHANGED_MESSAGE : err.message, "interrupted");
       log.error({ backtestId: job.id }, "backtest not run: the engine on disk is not the one this server started with");
     } else {
       const message = (err as Error).message;
-      await query(
-        "UPDATE backtests SET status = 'error', error = $2, end_reason = NULL, finished_at = now() WHERE id = $1",
-        [job.id, message],
-      );
+      // OWNER17:CMP-07: a late failure never turns a finished, cancelled or computer-held run into an error.
+      await endInProcess(job.id, message, null);
       log.error({ backtestId: job.id, err: message }, "backtest failed");
     }
   } finally {

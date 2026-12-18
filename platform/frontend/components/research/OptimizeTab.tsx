@@ -395,6 +395,20 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, admin = 
     return () => { live = false; clearTimeout(t); };
   }, [body, parsed, checkingMarkets]);
 
+  /*
+   * OWNER17:CMP-07: the open search is named in the address (`?run=`), so a
+   * reload, a closed-and-reopened browser or a copied link opens the same
+   * search, read from the server with its own market and settings.
+   */
+  useEffect(() => {
+    if (!runId) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("run") === runId) return;
+    url.searchParams.set("tab", "optimize");
+    url.searchParams.set("run", runId);
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, [runId]);
+
   // Follow the run that is open, while it runs.
   useEffect(() => {
     if (!runId) return;

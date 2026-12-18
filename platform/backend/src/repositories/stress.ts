@@ -99,20 +99,22 @@ export async function createStressRun(input: {
   benchmarkInterval: Interval;
   discovery: StressProvenance;
   windows: StressRunWindow[];
+  /** OWNER17:CMP-07: the account that started it (migration 078); null = unowned, as before. */
+  ownerUserId?: string | null;
 }, runQuery: typeof query = query): Promise<StressRunRow> {
   const { rows } = await runQuery<DbStressRun>(
     `INSERT INTO stress_runs
        (strategy_id, config_id, symbol, timeframe, params, initial_capital,
         commission_pct, slippage_ticks, benchmark_symbol, benchmark_interval,
-        discovery, windows, source_backtest_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        discovery, windows, source_backtest_id, owner_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      RETURNING *`,
     [
       input.strategyId, input.configId, input.symbol, input.timeframe,
       JSON.stringify(input.params), input.initialCapital, input.commissionPct,
       input.slippageTicks, input.benchmarkSymbol, input.benchmarkInterval,
       JSON.stringify(input.discovery), JSON.stringify(input.windows),
-      input.sourceBacktestId,
+      input.sourceBacktestId, input.ownerUserId ?? null,
     ],
   );
   return toRow(rows[0]!);

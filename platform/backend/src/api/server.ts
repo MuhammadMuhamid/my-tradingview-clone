@@ -45,6 +45,7 @@ import { refuseCrossSiteWrites } from "../security/origin";
 import { aiTokenGate, hasBearer } from "../security/aiTokens";
 import { aiConnectionRoutes } from "./routes/aiConnections";
 import { computeRoutes } from "./routes/compute";
+import { runHistoryRoutes } from "./routes/runHistory";
 
 /** Reachable without a session: health probes and the sign-in flows themselves. */
 const PUBLIC_PATHS = new Set([
@@ -227,6 +228,7 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.addHook("onRequest", refuseCrossSiteWrites);
   app.register(aiConnectionRoutes);
   app.register(computeRoutes);
+  app.register(runHistoryRoutes);
   app.register(marketLiveRoutes);
 
   return app;

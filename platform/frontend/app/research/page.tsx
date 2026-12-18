@@ -27,6 +27,7 @@ import { useSessionRole } from "@/lib/session";
 import { OptimizeTab } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
+import { RunHistory } from "@/components/research/RunHistory";
 import { BacktestBatchResults } from "@/components/research/BatchResults";
 import {
   BACKTEST_BATCH_KEY, backtestBatchToSave, parseSavedBacktestBatch, type BacktestBatchRow,
@@ -38,8 +39,12 @@ const COMPARE_MAX = 2;
 
 const STATUSES = ["done", "error", "running", "queued"] as const;
 
-/** RESFIN-01: a standard account's tabs. Stress and the recipes stay the administrator's. */
-const STANDARD_TABS: readonly ResearchTab[] = ["backtest", "optimize"];
+/**
+ * RESFIN-01: a standard account's tabs. Stress and the recipes stay the
+ * administrator's (existing gate, retired at account unification).
+ * OWNER17:CMP-07: Results — the account's own run history — is every account's.
+ */
+const STANDARD_TABS: readonly ResearchTab[] = ["backtest", "optimize", "results"];
 
 /**
  * Research. `standard`: an ordinary account (RESFIN-01) — its own backtests
@@ -425,11 +430,17 @@ function BacktestsView({ standard = false }: { standard?: boolean }) {
 
       {tab === "stress" && !standard && <StressPanel strategies={strategies} />}
 
-      {tab === "results" && !standard && (<>
-        <SearchesList strategies={strategies} onOpen={(id) => { setOpenSearch(id); chooseTab("optimize"); }} />
+      {/*
+        OWNER17:CMP-07: every run the account started, of every kind, from the
+        server (the same on reload and on another device). The searches list
+        it replaces here stays under Optimize for a standard account.
+      */}
+      {tab === "results" && (<>
+        <RunHistory onOpenSearch={(id) => { setOpenSearch(id); chooseTab("optimize"); window.scrollTo?.({ top: 0 }); }}
+          onOpenRecipe={standard ? undefined : () => chooseTab("optimize")} />
         {runsCard}
         {compare}
-        <RecipeLeaderboards embedded initialTree={leaderTree} />
+        {!standard && <RecipeLeaderboards embedded initialTree={leaderTree} />}
       </>)}
     </PageShell>
   );
