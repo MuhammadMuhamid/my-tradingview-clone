@@ -347,7 +347,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     if (typeof body.treeId !== "string" || !TREE_ID.test(body.treeId)) {
       return reply.code(400).send({ error: "Choose a recipe to run." });
     }
-    if (body.effort !== undefined && (typeof body.effort !== "string" || !(body.effort in EFFORT))) {
+    if (body.effort !== undefined && (typeof body.effort !== "string" || !Object.hasOwn(EFFORT, body.effort))) {
       return reply.code(400).send({ error: "Effort must be Quick, Standard or Thorough." });
     }
     if (body.workers !== undefined && !(PROFILES as readonly unknown[]).includes(body.workers)

@@ -1240,7 +1240,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                       ? current.state === "created"
                         ? "Waiting — another research run is using this computer; this one starts after it. "
                         : `Running — ${measuredProgress(current)}Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
-                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${kind === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is in the Research app. "}`}
+                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${(current.kind ?? kind) === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is in the Research app. "}`}
                     {live && <Button variant="ghost" label="Stop this recipe run" onClick={() => void stop()}>Stop</Button>}
                   </p>
                 )}

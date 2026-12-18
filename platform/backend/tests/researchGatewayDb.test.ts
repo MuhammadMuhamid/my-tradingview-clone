@@ -262,6 +262,11 @@ test("research gateway: admin only, honest when Research is down, relays recipes
     assert.match(outside.json().error, /DOGEUSDT/);
     const effort = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "max" });
     assert.equal(effort.statusCode, 400);
+    // Review CMP-01 LOW 1: an inherited object name is not an effort.
+    for (const inherited of ["toString", "constructor", "__proto__"]) {
+      const r = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: inherited });
+      assert.equal(r.statusCode, 400, inherited);
+    }
   });
 
   await t.test("RESFIN-01: a search recipe runs on an exact market id off Binance; a Binance id, a near miss or a replay is refused", async () => {
