@@ -200,8 +200,6 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
   }, [assets, filter, search]);
   useEffect(() => { setRowLimit(ROW_PAGE); }, [venueId, filter, search]);
   const rendered = shown.slice(0, rowLimit);
-  const uncoveredQuotes = [...new Set(assets.filter((a) => a.quoteCovered === false).map((a) => a.quoteAsset ?? ""))]
-    .filter(Boolean).sort();
   const toggle = (base: string, on: boolean) => setSelected((prev) => {
     const next = new Set(prev);
     if (on) next.add(base); else next.delete(base);
@@ -449,13 +447,6 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
             </>)}
 
             {venue.supported && assets.length > 0 && (<>
-              {uncoveredQuotes.length > 0 && (
-                <Notice tone="info" role="status">
-                  Every pair here can be researched. The screening policy {catalog?.policyVersion ?? "TS_SHARIAH_V1"} does not yet
-                  cover pairs quoted in {uncoveredQuotes.length > 6 ? `${uncoveredQuotes.slice(0, 6).join(", ")} and others` : uncoveredQuotes.join(", ")},
-                  so buying them is refused while Shariah Mode is on, whatever the research finds. Selling is never blocked.
-                </Notice>
-              )}
               <div role="group" aria-label="Quick selectors" className="flex flex-wrap gap-1">
                 {SHARIAH_QUICK_FILTERS.map((f) => (
                   <span key={f.value} data-help={f.help}>
@@ -512,7 +503,7 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
                             {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
                           </td>
-                          <td className="px-2 py-1" {...(a.note ? { "data-help": a.note } : {})}>
+                          <td className="px-2 py-1">
                             <span className="text-ink">{status.label}</span>
                             <span className="ml-1 text-[11px] text-ink-faint">{status.code}</span>
                             {a.dueForReReview && <span className="ml-1 text-[11px] text-warn">due for re-review</span>}
@@ -999,11 +990,6 @@ export function ResearchWorkflow({ canManage, mode, onRegistryChanged }: {
                           {/* The exact listing (venue, pair, quote), never the ticker alone. */}
                           <span className="font-medium">{d.listing?.pair ?? d.baseAsset}</span>
                           {d.listing && <span className="block text-[11px] text-ink-faint">{d.listing.venue}</span>}
-                          {d.listing && !d.listing.quoteCovered && (
-                            <span className="block text-[11px] text-warn">
-                              {d.listing.quoteAsset} quote not covered by the policy: buying stays refused
-                            </span>
-                          )}
                         </td>
                         <td className="py-1 pr-2 text-ink-muted">{d.classification}</td>
                         <td className="py-1 pr-2 text-ink-muted">{d.fileId}</td>

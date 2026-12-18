@@ -171,7 +171,11 @@ test("OWNER17 SH-01: an exact listing's decision answers only for that listing â
   assert.equal(binanceOnly.allowed, false);
 });
 
-test("OWNER17 SH-01 review F1: a published ELIGIBLE on a quote TS_SHARIAH_V1 does not name (USD, USDC) never clears a BUY", async () => {
+// Superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+// This test used to prove a published ELIGIBLE on a USD/USDC listing read REVIEW and refused the BUY
+// ("does not yet cover USD-quoted pairs"). It now proves the listing's own ELIGIBLE clears the BUY
+// for any spot quote, with provenance kept, while SELL and Mode OFF are unchanged.
+test("OWNER17 SH-01 review F1 (superseded 2026-12-18): a published ELIGIBLE clears a BUY whatever the quote (USD, USDC, EUR)", async () => {
   // LABELLED FIXTURE: the lookup claims ELIGIBLE for every listing, as a published decision would.
   const registry = (mode: "enforce" | "off"): ShariahGateDeps => ({
     readMode: async () => mode,
@@ -179,13 +183,14 @@ test("OWNER17 SH-01 review F1: a published ELIGIBLE on a quote TS_SHARIAH_V1 doe
     lookupListing: async (id) => ({ assetId: "901", baseAsset: "SOL", symbol: `SOL-${id.split(":")[5]}`,
       effectiveStatus: "ELIGIBLE", currentPublicationId: "78" }),
   });
-  for (const quote of ["USD", "USDC"]) {
+  for (const quote of ["USD", "USDC", "EUR"]) {
     const id = `instrument:v1:COINBASE:spot:SOL:${quote}:${quote}:spot`;
     const buy = await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY", userId: GATE_ACCOUNT }, registry("enforce"));
-    assert.equal(buy.allowed, false, `${quote} cleared a BUY`);
-    assert.equal(buy.context.effectiveStatus, "REVIEW");
+    assert.equal(buy.allowed, true, `${quote}: the listing's own ELIGIBLE was refused`);
+    assert.equal(buy.context.effectiveStatus, "ELIGIBLE");
     assert.deepEqual([buy.context.assetId, buy.context.publicationId], ["901", "78"], "provenance is kept");
-    assert.match(buy.reason ?? "", new RegExp(`does not yet cover ${quote}-quoted pairs, so buying is refused while Shariah Mode is on\\. Selling is never blocked`));
+    assert.equal(buy.reason, null);
+    assert.equal("uncoveredQuote" in buy, false, "the gate no longer reports a quote");
     assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "SELL", userId: GATE_ACCOUNT },
       registry("enforce"))).allowed, true);
     assert.equal((await evaluateShariahGate({ symbol: `SOL-${quote}`, canonicalInstrumentId: id, venue: "coinbase", side: "BUY", userId: GATE_ACCOUNT },

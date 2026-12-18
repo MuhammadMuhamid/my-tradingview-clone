@@ -9,8 +9,9 @@
  *     eligible (no inheritance), and a Coinbase listing with no registry row
  *     has no identity at all (assetId null), never a ticker match;
  *   - per account: A's decision is never B's status;
- *   - quote rule: a listing quoted in USD is reported `uncoveredQuote: "USD"`
- *     and is never ELIGIBLE, whatever was published; Binance never carries it;
+ *   - quote currency: a USD-quoted listing the account published ELIGIBLE reads
+ *     ELIGIBLE and buyAllowed (the old "never ELIGIBLE, `uncoveredQuote: USD`"
+ *     rule was superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON);
  *   - bulk and single answers agree; the bulk read is bounded and deduplicated.
  *
  * FIXTURES ONLY. Every classification below is a LABELLED TEST FIXTURE
@@ -77,7 +78,7 @@ async function shariahApp(): Promise<FastifyInstance> {
 }
 
 type Status = {
-  symbol: string; mode: string; buyAllowed: boolean; uncoveredQuote: string | null;
+  symbol: string; mode: string; buyAllowed: boolean;
   shariah: { assetId: string | null; effectiveStatus: string; publicationId: string | null };
 };
 
@@ -136,15 +137,17 @@ test("OWNER17 SH-01C: exact-listing Shariah status, per account, single and bulk
     const binancePublication = await publish("a", solBinance, "ELIGIBLE");
     const a = await bulk("a", ALL);
     assert.deepEqual([a.SOLUSDT!.shariah.assetId, a.SOLUSDT!.shariah.effectiveStatus, a.SOLUSDT!.buyAllowed,
-      a.SOLUSDT!.shariah.publicationId, a.SOLUSDT!.uncoveredQuote], [solBinance, "ELIGIBLE", true, binancePublication, null]);
+      a.SOLUSDT!.shariah.publicationId], [solBinance, "ELIGIBLE", true, binancePublication]);
     const cb = a[SOL_CB_USDT]!;
-    assert.deepEqual([cb.shariah.assetId, cb.shariah.effectiveStatus, cb.buyAllowed, cb.shariah.publicationId, cb.uncoveredQuote],
-      [solCbUsdt, "REVIEW", false, null, null], "the Coinbase listing is its own, undecided identity");
+    assert.deepEqual([cb.shariah.assetId, cb.shariah.effectiveStatus, cb.buyAllowed, cb.shariah.publicationId],
+      [solCbUsdt, "REVIEW", false, null], "the Coinbase listing is its own, undecided identity");
     const unknown = a[ETH_CB_USDT]!;
     assert.deepEqual([unknown.shariah.assetId, unknown.shariah.effectiveStatus, unknown.buyAllowed], [null, "REVIEW", false],
       "a listing with no registry row has no identity — never a ticker match");
-    assert.equal(a[SOL_CB_USD]!.uncoveredQuote, "USD");
-    assert.equal(a[SOL_CB_USD]!.shariah.assetId, solCbUsd);
+    // Was `uncoveredQuote: "USD"` (superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON): no answer carries a quote flag now.
+    for (const id of ALL) assert.equal("uncoveredQuote" in a[id]!, false, id);
+    assert.deepEqual([a[SOL_CB_USD]!.shariah.assetId, a[SOL_CB_USD]!.shariah.effectiveStatus, a[SOL_CB_USD]!.buyAllowed],
+      [solCbUsd, "REVIEW", false], "Binance SOL's ELIGIBLE does not reach Coinbase SOL-USD either");
   });
 
   await t.test("A's listing decision is A's status only; B sees its own (none)", async () => {
@@ -163,13 +166,18 @@ test("OWNER17 SH-01C: exact-listing Shariah status, per account, single and bulk
     assert.equal((await bulk("a", [SOL_CB_USDT]))[SOL_CB_USDT]!.shariah.effectiveStatus, "ELIGIBLE");
   });
 
-  await t.test("a USD-quoted listing is never ELIGIBLE, even when published so; the quote is reported", async () => {
+  // This subtest used to prove "a USD-quoted listing is never ELIGIBLE, even when published so; the quote
+  // is reported" (REVIEW, buyAllowed false, uncoveredQuote "USD"). That rule is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+  await t.test("a USD-quoted listing the account published ELIGIBLE is ELIGIBLE (superseded 2026-12-18: was never ELIGIBLE)", async () => {
     const publication = await publish("a", solCbUsd, "ELIGIBLE");
     const usd = (await bulk("a", [SOL_CB_USD]))[SOL_CB_USD]!;
-    assert.deepEqual([usd.shariah.effectiveStatus, usd.buyAllowed, usd.uncoveredQuote, usd.shariah.publicationId],
-      ["REVIEW", false, "USD", publication]);
-    // Binance never reports an uncovered quote (its behaviour is unchanged).
-    assert.equal((await bulk("a", ["BTCUSDC"])).BTCUSDC!.uncoveredQuote, null);
+    assert.deepEqual([usd.shariah.effectiveStatus, usd.buyAllowed, usd.shariah.publicationId, "uncoveredQuote" in usd],
+      ["ELIGIBLE", true, publication, false]);
+    // B's status for the same listing is still B's own (none).
+    assert.equal((await bulk("b", [SOL_CB_USD]))[SOL_CB_USD]!.buyAllowed, false);
+    // Binance BTCUSDC has no recorded listing identity: still not buyable, and no quote flag.
+    const usdc = (await bulk("a", ["BTCUSDC"])).BTCUSDC!;
+    assert.deepEqual([usdc.buyAllowed, "uncoveredQuote" in usdc], [false, false]);
   });
 
   await t.test("bulk answers equal single answers; the read is deduplicated and bounded", async () => {

@@ -16,9 +16,9 @@
  *    (venue, base, quote), never this installation's registry ids, and it is
  *    matched to that exact listing only — no ticker similarity, no other venue,
  *    no other quote. A listing this registry does not hold cannot be adopted.
- *    A listing whose quote `TS_SHARIAH_V1` does not cover, or that its venue
- *    no longer lists, is adopted only as REVIEW (research evidence), never as
- *    something that can clear a BUY.
+ *    A listing its venue no longer lists is adopted only as REVIEW (research
+ *    evidence), never as something that can clear a BUY. The quote currency
+ *    itself restricts nothing (owner decision 2026-12-18).
  * 3. PROVENANCE IS RECORDED, NOT TRUSTED. Each item carries who decided (a
  *    non-identifying label the exporter chose — never an email, account id
  *    or another account's row id), how, when, and its first source when it was
@@ -35,7 +35,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ShariahDbClient } from "./sync";
 import {
-  TS_SHARIAH_V1, isClassification, isProhibitedCategory, policyCoversQuote,
+  TS_SHARIAH_V1, isClassification, isProhibitedCategory,
   type Classification, type PolicyVersion,
 } from "./policy";
 import { ShariahPublicationError, publishShariahDecisionWithin } from "./publication";
@@ -666,17 +666,13 @@ export async function classifyDecisionImport(db: ShariahDbClient, parsed: Parsed
     const item = p.item;
     const listing = item.listing;
     const found = registry.get(listing.canonicalId);
-    const coverage = policyCoversQuote(listing.quote) ? null
-      : `${TS_SHARIAH_V1} does not cover ${listing.quote}-quoted pairs, so it can be kept only as REVIEW (research evidence), never for buying.`;
     if (!found) {
-      return done("incompatible", [`This installation does not list ${listing.venue} ${listing.base}/${listing.quote}, so there is nothing to attach it to.`,
-        ...(coverage ? [coverage] : [])], null);
+      return done("incompatible", [`This installation does not list ${listing.venue} ${listing.base}/${listing.quote}, so there is nothing to attach it to.`], null);
     }
     base.assetId = found.assetId;
     // Why this item may be recorded only as REVIEW, if it may.
     const reviewOnly: string[] = [];
     const staleNotes: string[] = [];
-    if (coverage) reviewOnly.push(coverage);
     if (!found.available) reviewOnly.push(`${listing.venue} no longer lists ${listing.base}/${listing.quote}; it can be kept only as REVIEW.`);
     const reactivated = found.reactivatedAt ? Date.parse(found.reactivatedAt) : NaN;
     const relisted = Number.isFinite(reactivated) && reactivated > Date.parse(item.reviewedAt);

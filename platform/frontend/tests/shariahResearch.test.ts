@@ -60,11 +60,13 @@ test("plain status words, with the code kept as secondary text", () => {
   assert.deepEqual(researchStatusLabel({ lifecycle: "STALE", effectiveStatus: "REVIEW" }), { label: "Needs fresh research (relisted)", code: "STALE" });
   assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "REVIEW" }), { label: "Needs review", code: "REVIEW" });
   assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "ELIGIBLE" }), { label: "Eligible", code: "ELIGIBLE" });
-  // OWNER17 SH-01 B1 (review residual b): an uncovered quote never hides EXCLUDED.
-  assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "EXCLUDED", quoteCovered: false, quoteAsset: "USD" }),
-    { label: "Excluded", code: "EXCLUDED · USD quote not covered" });
-  assert.deepEqual(researchStatusLabel({ lifecycle: "SCREENED", effectiveStatus: "REVIEW", quoteCovered: false, quoteAsset: "USD" }),
-    { label: "Researched; buying refused", code: "USD quote not covered" });
+  // OWNER17 SH-01 B1 (review residual b) and review F1 are superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+  // A USD-quoted listing used to read "Researched; buying refused" / "EXCLUDED · USD quote not covered";
+  // it now reads exactly like any other listing (an older server's `quoteCovered: false` is ignored).
+  const usdListing = { lifecycle: "SCREENED" as const, quoteAsset: "USD", quoteCovered: false };
+  assert.deepEqual(researchStatusLabel({ ...usdListing, effectiveStatus: "EXCLUDED" as const }), { label: "Excluded", code: "EXCLUDED" });
+  assert.deepEqual(researchStatusLabel({ ...usdListing, effectiveStatus: "REVIEW" as const }), { label: "Needs review", code: "REVIEW" });
+  assert.deepEqual(researchStatusLabel({ ...usdListing, effectiveStatus: "ELIGIBLE" as const }), { label: "Eligible", code: "ELIGIBLE" });
 });
 
 test("chosen files: non-JSON and two copies of one file are caught before upload", () => {

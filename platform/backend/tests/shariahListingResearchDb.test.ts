@@ -210,16 +210,17 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(res.statusCode, 200, res.body);
     const body = res.json();
     assert.deepEqual(body.venue, { id: "coinbase-spot", label: "Coinbase — Spot" });
-    assert.deepEqual(body.assets.map((a: { key: string; pair: string; symbol: string; assetId: unknown; lifecycle: unknown; quoteCovered: boolean }) =>
-      [a.key, a.pair, a.symbol, a.assetId, a.lifecycle, a.quoteCovered]), [
-      [ADA_CB, "ADA/USD", "ADA-USD", null, null, false],
-      [SOLD_CB, "SOL/USD", "SOL-USD", null, null, false],
-      [SOLC_CB, "SOL/USDC", "SOL-USDC", null, null, false],
-      [SOL_CB, "SOL/USDT", "SOL-USDT", null, null, true],
+    assert.deepEqual(body.assets.map((a: { key: string; pair: string; symbol: string; assetId: unknown; lifecycle: unknown }) =>
+      [a.key, a.pair, a.symbol, a.assetId, a.lifecycle]), [
+      [ADA_CB, "ADA/USD", "ADA-USD", null, null],
+      [SOLD_CB, "SOL/USD", "SOL-USD", null, null],
+      [SOLC_CB, "SOL/USDC", "SOL-USDC", null, null],
+      [SOL_CB, "SOL/USDT", "SOL-USDT", null, null],
     ]);
-    assert.equal(body.assets[1].note, "The screening policy TS_SHARIAH_V1 does not yet cover USD-quoted pairs, so buying is " +
-      "refused while Shariah Mode is on. Selling is never blocked.");
-    assert.equal(body.assets[3].note, null);
+    // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    // These rows used to carry `quoteCovered: false` and a "does not yet cover USD-quoted pairs" note;
+    // no row carries either now, whatever its quote.
+    for (const a of body.assets) assert.deepEqual(["quoteCovered" in a, "note" in a], [false, false], a.pair);
     assert.ok(body.lastRefreshedAt);
     // The Binance list is untouched by the Coinbase refresh (still empty: Binance refused).
     const binance = (await app.inject({ url: "/api/shariah/catalog", headers: as })).json();
@@ -249,11 +250,15 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.deepEqual(cbFile.venue, { id: "coinbase-spot", label: "Coinbase — Spot" });
     const sol = cbFile.assets.find((a) => a.assetId === solId)!;
     assert.deepEqual(sol.listing, { venue: "Coinbase", market: "Spot", instrumentClass: "crypto asset (spot)",
-      pair: "SOL/USDT", symbol: "SOL-USDT", instrumentId: SOL_CB, quoteCoveredByPolicy: true });
-    assert.equal(cbFile.assets.find((a) => a.assetId === soldId)!.listing.quoteCoveredByPolicy, false);
-    // Review F2: the unchanged premises are explained, not contradicted; the uncovered quote is said once.
+      pair: "SOL/USDT", symbol: "SOL-USDT", instrumentId: SOL_CB });
+    // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    // The USD listing used to carry `quoteCoveredByPolicy: false` and the file a "names only USDT ... buying
+    // them stays refused" instruction; neither exists now.
+    assert.deepEqual(cbFile.assets.find((a) => a.assetId === soldId)!.listing, { venue: "Coinbase", market: "Spot",
+      instrumentClass: "crypto asset (spot)", pair: "SOL/USD", symbol: "SOL-USD", instrumentId: SOLD_CB });
+    // Review F2: the unchanged premises are explained, not contradicted.
     assert.ok(cbFile.instructions.some((i) => /^`policy\.premises` describe the policy's original scope \(Binance Spot, USDT as the quote asset\)\. They do not change your task/.test(i)));
-    assert.ok(cbFile.instructions.some((i) => /^TS_SHARIAH_V1 names only USDT as the quote asset\. Listings here quoted in USD .*buying them stays refused while Shariah Mode is on/.test(i)));
+    assert.ok(!cbFile.instructions.some((i) => /names only USDT|buying them stays refused/.test(i)));
     assert.equal(sol.listedOnVenue, true);
     assert.equal(sol.binanceAvailable, undefined, "a Coinbase listing is not described by a Binance flag");
     assert.ok(cbFile.instructions.some((i) => /listing on Coinbase — Spot, not on Binance/.test(i)));
@@ -323,11 +328,12 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
       [[adaId, "REVIEW", "ADA"], [solId, "ELIGIBLE", "SOL"], [soldId, "ELIGIBLE", "SOL"]].sort());
     const history = (await app.inject({ url: `/api/shariah/research-decisions?batchId=${cbBatch}`, headers: as })).json();
     assert.equal(history.decisions.length, 3);
-    // Review F1: the USD listing's published ELIGIBLE is kept as research, but reads REVIEW.
+    // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    // The USD listing's published ELIGIBLE used to read REVIEW with `quoteCovered: false`; it now reads ELIGIBLE.
     const usd = (await app.inject({ url: `/api/shariah/assets/${soldId}`, headers: as })).json();
     assert.equal(usd.asset.classification, "ELIGIBLE");
-    assert.equal(usd.asset.effectiveStatus, "REVIEW");
-    assert.equal(usd.asset.listing.quoteCovered, false);
+    assert.equal(usd.asset.effectiveStatus, "ELIGIBLE");
+    assert.equal("quoteCovered" in usd.asset.listing, false);
     assert.equal(usd.publications.length, 1);
     // The asset page reads the listing.
     const detail = (await app.inject({ url: `/api/shariah/assets/${solId}`, headers: as })).json();
@@ -338,15 +344,15 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     const cb = (await app.inject({ url: "/api/shariah/catalog?venue=coinbase-spot", headers: as })).json();
     assert.equal(cb.assets.find((a: { key: string }) => a.key === SOL_CB).effectiveStatus, "ELIGIBLE");
     const usdRow = cb.assets.find((a: { key: string }) => a.key === SOLD_CB);
-    assert.equal(usdRow.effectiveStatus, "REVIEW");
-    assert.equal(usdRow.note, "Researched; the screening policy TS_SHARIAH_V1 does not yet cover USD-quoted pairs, so buying " +
-      "is refused while Shariah Mode is on. Selling is never blocked.");
+    // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON (was REVIEW + "does not yet cover USD-quoted pairs").
+    assert.equal(usdRow.effectiveStatus, "ELIGIBLE");
+    assert.equal("note" in usdRow, false);
     assert.equal(cb.assets.find((a: { key: string }) => a.key === SOLC_CB).assetId, null);
     const kr = (await app.inject({ url: "/api/shariah/catalog?venue=kraken-spot", headers: as })).json();
     assert.equal(kr.assets.find((a: { key: string }) => a.key === SOL_KR).lifecycle, "UNSCREENED");
   });
 
-  await t.test("enforcement, Mode ON: the Coinbase fixture decision unlocks Coinbase SOL-USDT and nothing else", async () => {
+  await t.test("enforcement, Mode ON: the Coinbase fixture decisions unlock their own exact listings (SOL-USDT, SOL-USD) and nothing else", async () => {
     // A published ELIGIBLE fixture on Binance SOL too: it must not unlock Coinbase SOL-USDC or Kraken SOL/USDT.
     const client = await pool.connect();
     try {
@@ -370,14 +376,16 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal(String(cb.context.assetId), await idOf(SOL_CB));
     assert.equal(cb.context.publicationId !== null, true);
     assert.equal(await allowed({ symbol: SOL_CB, side: "BUY", userId: GATE_ACCOUNT }), true, "the status read by canonical id agrees");
-    // Review F1: SOL-USD carries a published ELIGIBLE fixture, but TS_SHARIAH_V1 does not name USD: refused, SELL allowed.
+    // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+    // SOL-USD carries its own published ELIGIBLE fixture: it used to be refused (USD not named by the
+    // policy); the account's own ELIGIBLE for this exact listing now clears the BUY.
     const usd = await evaluateShariahGate(routed(SOLD_CB, "coinbase", "SOL-USD"), enforcing);
-    assert.equal(usd.allowed, false, "a USD-quoted listing cleared a BUY under TS_SHARIAH_V1");
-    assert.equal(usd.context.effectiveStatus, "REVIEW");
+    assert.equal(usd.allowed, true, "the account's own ELIGIBLE for SOL-USD was refused");
+    assert.equal(usd.context.effectiveStatus, "ELIGIBLE");
     assert.equal(String(usd.context.assetId), await idOf(SOLD_CB));
     assert.ok(usd.context.publicationId !== null, "provenance is kept");
-    assert.match(usd.reason ?? "", /does not yet cover USD-quoted pairs, so buying is refused while Shariah Mode is on\. Selling is never blocked/);
-    assert.equal(await allowed({ symbol: SOLD_CB, side: "BUY", userId: GATE_ACCOUNT }), false, "the status read agrees");
+    assert.equal(usd.reason, null);
+    assert.equal(await allowed({ symbol: SOLD_CB, side: "BUY", userId: GATE_ACCOUNT }), true, "the status read agrees");
     // Same coin elsewhere: refused (fail closed), never inherited.
     assert.equal(await allowed(routed(SOL_KR, "kraken", "SOL/USDT")), false, "Kraken SOL/USDT inherited Coinbase");
     assert.equal(await allowed(routed(SOLC_CB, "coinbase", "SOL-USDC")), false, "another quote inherited SOL-USDT");

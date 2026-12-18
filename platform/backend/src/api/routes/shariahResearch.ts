@@ -13,7 +13,7 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
-import { TS_SHARIAH_V1, policyCoversQuote, uncoveredQuoteNote } from "../../shariah/policy";
+import { TS_SHARIAH_V1 } from "../../shariah/policy";
 import {
   RESEARCH_VENUE, listCatalog, listVenueCatalog, refreshCatalog, refreshVenueCatalog, researchVenueOptions,
   spotResearchVenue, tradingUsdtListings, venueSpotListings, type SpotResearchVenue,
@@ -197,11 +197,7 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       .filter((l) => l.status === "TRADING" || l.assetId !== null)
       .map((l) => {
         const asset = l.assetId ? byId.get(l.assetId) ?? null : null;
-        const quoteCovered = policyCoversQuote(l.quoteAsset);
         return {
-          // Review F1: research is allowed on every listing; BUY eligibility only where the policy names the quote.
-          quoteCovered,
-          note: quoteCovered ? null : uncoveredQuoteNote(l.quoteAsset, asset?.lifecycle === "SCREENED"),
           key: l.instrumentId,
           baseAsset: l.baseAsset,
           quoteAsset: l.quoteAsset,

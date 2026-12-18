@@ -19,7 +19,7 @@
  *   and a status change is therefore never able to sell anything: the only
  *   effect of an asset going EXCLUDED is that the next BUY is refused.
  * - FAIL CLOSED ON IDENTITY. A symbol with no resolvable registry identity
- *   (non-USDT quote, unknown base asset, asset absent from the registry) is
+ *   (a listing with no recorded identity, unknown base asset, asset absent from the registry) is
  *   `REVIEW`, not "unclassified, therefore fine". UNSCREENED and STALE have
  *   already collapsed to REVIEW in policy.ts `effectiveShariahStatus`; this
  *   module never re-derives that mapping.
@@ -33,7 +33,7 @@
  *   owning account) reads no decisions at all, so it is REVIEW everywhere.
  */
 import {
-  TS_SHARIAH_V1, quoteScopedStatus, uncoveredQuoteNote, policyCoversQuote, type Classification, type PolicyVersion,
+  TS_SHARIAH_V1, type Classification, type PolicyVersion,
 } from "./policy";
 import { getShariahMode, type ShariahMode } from "./mode";
 import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../market/model";
@@ -69,13 +69,6 @@ export interface ShariahGateDecision {
   /** Operator-readable refusal. Null when allowed. */
   reason: string | null;
   context: ShariahRequestContext;
-  /**
-   * OWNER17 SH-01C: the quote of the exact non-Binance listing this intent
-   * names when TS_SHARIAH_V1 does not cover it (it names USDT only), whether or
-   * not the listing has a registry identity yet; null otherwise (and always for
-   * Binance). For status displays only — NOT part of the signed context.
-   */
-  uncoveredQuote: string | null;
 }
 
 /** Raised by `assertShariahExposureAllowed`. Carries the signed context for logging. */
@@ -118,25 +111,25 @@ function screenedBaseOfIntent(intent: ShariahSpotIntent): string | null {
  * decision on Coinbase SOL-USD never answers for Kraken SOL/USD or Binance
  * SOLUSDT, and theirs never answer for it.
  */
-function listingInstrumentOf(canonical: string | null): { instrumentId: string; venue: string; quote: string } | null {
+function listingInstrumentOf(canonical: string | null): { instrumentId: string; venue: string } | null {
   const m = /^instrument:v1:([A-Z][A-Z0-9_]{1,23}):spot:([A-Z0-9][A-Z0-9._-]{0,31}):([A-Z0-9][A-Z0-9._-]{0,31}):([A-Z0-9][A-Z0-9._-]{0,31}):spot$/
     .exec(canonical ?? "");
   if (!m || m[1] === "BINANCE" || m[3] !== m[4]) return null;
-  return { instrumentId: canonical!, venue: m[1]!, quote: m[3]! };
+  return { instrumentId: canonical!, venue: m[1]! };
 }
 
 const compactSymbol = (symbol: string): string => symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-function listingOfIntent(intent: ShariahSpotIntent): { instrumentId: string; quote: string; venueSymbol: string | null } | null {
+function listingOfIntent(intent: ShariahSpotIntent): { instrumentId: string; venueSymbol: string | null } | null {
   if (intent.canonicalInstrumentId === undefined) {
     // A bare canonical id names its venue itself (the status read, a chart row).
     const listing = listingInstrumentOf(normalizeCanonicalInstrumentId(intent.symbol));
-    return listing ? { instrumentId: listing.instrumentId, quote: listing.quote, venueSymbol: null } : null;
+    return listing ? { instrumentId: listing.instrumentId, venueSymbol: null } : null;
   }
   const listing = listingInstrumentOf(normalizeCanonicalInstrumentId(intent.canonicalInstrumentId));
   // The routed venue must be the listing's own venue; otherwise unclassified.
   if (!listing || String(intent.venue).toUpperCase() !== listing.venue) return null;
-  return { instrumentId: listing.instrumentId, quote: listing.quote, venueSymbol: String(intent.symbol ?? "") };
+  return { instrumentId: listing.instrumentId, venueSymbol: String(intent.symbol ?? "") };
 }
 
 /** Normalises the many spellings the call sites use ("buy", "BUY", "Sell"). */
@@ -164,13 +157,8 @@ export function decideSpotExposure(input: {
   return { allowed: false, reason: null };
 }
 
-function refusalReason(context: ShariahRequestContext, symbol: string, uncoveredQuote: string | null = null): string {
+function refusalReason(context: ShariahRequestContext, symbol: string): string {
   const name = context.baseAsset ?? symbol;
-  if (uncoveredQuote !== null && context.assetId !== null && context.effectiveStatus !== "EXCLUDED") {
-    return `Shariah Mode is on and ${name}/${uncoveredQuote} is quoted in ${uncoveredQuote}. ` +
-      `${uncoveredQuoteNote(uncoveredQuote, context.publicationId !== null)} New exposure is blocked; ` +
-      "selling or reducing an existing position is still allowed.";
-  }
   if (context.assetId === null) {
     return `Shariah Mode is on and ${symbol} has no Shariah registry identity ` +
       "(a decision covers one exact listing — venue, pair and type — and none is recorded for this one). " +
@@ -237,21 +225,15 @@ export async function evaluateShariahGate(
   const mode = await readMode(userId);
   const baseAsset = screenedBaseOfIntent(intent);
   let asset: Awaited<ReturnType<typeof lookup>> = baseAsset ? await lookup(baseAsset, userId) : null;
-  let uncoveredQuote: string | null = null;
-  let listingQuoteNotCovered: string | null = null;
   if (!baseAsset) {
+    // The listing's own decision, whatever its quote currency (owner decision 2026-12-18).
     const listing = listingOfIntent(intent);
-    if (listing && !policyCoversQuote(listing.quote)) listingQuoteNotCovered = listing.quote;
     const found = listing ? await lookupListing(listing.instrumentId, userId) : null;
     // The routed venue symbol must be this listing's own; a mismatch is unclassified.
     asset = found && (listing!.venueSymbol === null || compactSymbol(listing!.venueSymbol) === compactSymbol(found.symbol))
       ? { assetId: found.assetId, baseAsset: found.baseAsset,
-        // Review F1: a quote TS_SHARIAH_V1 does not name is never ELIGIBLE, whatever was
-        // published for the base asset (also for injected lookups). Provenance is kept.
-        effectiveStatus: quoteScopedStatus(found.effectiveStatus, listing!.quote),
-        currentPublicationId: found.currentPublicationId }
+        effectiveStatus: found.effectiveStatus, currentPublicationId: found.currentPublicationId }
       : null;
-    if (asset && !policyCoversQuote(listing!.quote)) uncoveredQuote = listing!.quote;
   }
 
   const context: ShariahRequestContext = {
@@ -274,9 +256,8 @@ export async function evaluateShariahGate(
           `applies to ${String(intent.symbol).toUpperCase()} (decisions belong to one account; there is no ` +
           "installation-wide answer). New exposure is blocked until an administrator assigns the automation " +
           "to their account. Selling or reducing an existing position is still allowed."
-        : refusalReason(context, String(intent.symbol).toUpperCase(), uncoveredQuote),
+        : refusalReason(context, String(intent.symbol).toUpperCase()),
     context,
-    uncoveredQuote: listingQuoteNotCovered,
   };
 }
 

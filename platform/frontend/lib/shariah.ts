@@ -505,12 +505,6 @@ export interface ShariahSymbolStatus {
   buyAllowed: boolean;
   buyBlockedReason: string | null;
   sellAllowed: true;
-  /**
-   * OWNER17 SH-01C: set to the quote (USD, USDC, …) when this is an exact
-   * non-Binance listing whose quote TS_SHARIAH_V1 does not yet cover, so
-   * buying it is refused under Shariah Mode. Absent on older servers.
-   */
-  uncoveredQuote?: string | null;
 }
 
 // ── Shariah Mode, and whether the executing side agrees ─────────────────────
@@ -1062,21 +1056,18 @@ export function screenerShariahIdentity(
   return exact && exact.startsWith("instrument:v1:") ? exact : null;
 }
 
-/** The Screener's Shariah column value. "NOT COVERED": the policy does not cover this pair's quote yet. */
-export type ScreenerShariahStatus = ShariahClassification | "UNKNOWN" | "NOT COVERED";
+/** The Screener's Shariah column value. */
+export type ScreenerShariahStatus = ShariahClassification | "UNKNOWN";
 
 /**
- * The gate's answer as one Screener value. An EXCLUDED decision is shown as
- * such; otherwise a quote the policy does not cover reads NOT COVERED (buying
- * refused under Shariah Mode whatever was researched); a listing with no
- * registry identity reads UNKNOWN; anything else is its effective status
- * (UNSCREENED and STALE already read REVIEW).
+ * The gate's answer as one Screener value: a listing with no registry
+ * identity reads UNKNOWN; anything else is its effective status (UNSCREENED
+ * and STALE already read REVIEW). The quote currency plays no part (owner
+ * decision 2026-12-18).
  */
 export function screenerShariahStatus(status: ShariahSymbolStatus | undefined): ScreenerShariahStatus {
   if (!status) return "UNKNOWN";
   const { assetId, effectiveStatus } = status.shariah;
-  if (assetId !== null && effectiveStatus === "EXCLUDED") return "EXCLUDED";
-  if (status.uncoveredQuote) return "NOT COVERED";
   return assetId === null ? "UNKNOWN" : effectiveStatus;
 }
 
@@ -1115,13 +1106,6 @@ export interface ShariahCatalogAsset {
   pair?: string;
   quoteAsset?: string;
   instrumentId?: string;
-  /**
-   * OWNER17 SH-01 review F1: false when TS_SHARIAH_V1 does not name this
-   * listing's quote (it names USDT only). Such a listing can be researched,
-   * but buying it is refused while Shariah Mode is on; `note` says so.
-   */
-  quoteCovered?: boolean;
-  note?: string | null;
   baseAsset: string;
   symbol: string;
   /** Binance currently lists it as a trading USDT pair. */
@@ -1179,17 +1163,8 @@ export function matchesQuickFilter(asset: ShariahCatalogAsset, filter: ShariahQu
 }
 
 /** Plain-language status first; the code stays as secondary text (Fable §6.6 vocabulary). */
-export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">
-  & Partial<Pick<ShariahCatalogAsset, "quoteCovered" | "quoteAsset">>):
+export function researchStatusLabel(asset: Pick<ShariahCatalogAsset, "lifecycle" | "effectiveStatus">):
   { label: string; code: string } {
-  // Review F1: a researched listing whose quote the policy does not cover is never shown as "needs review".
-  // OWNER17 SH-01 B1 (review residual b): an EXCLUDED decision is still shown as Excluded.
-  if (asset.quoteCovered === false && asset.lifecycle === "SCREENED" && asset.effectiveStatus === "EXCLUDED") {
-    return { label: "Excluded", code: `EXCLUDED · ${asset.quoteAsset ?? "this"} quote not covered` };
-  }
-  if (asset.quoteCovered === false && asset.lifecycle === "SCREENED") {
-    return { label: "Researched; buying refused", code: `${asset.quoteAsset ?? "this"} quote not covered` };
-  }
   if (asset.lifecycle === null) return { label: "Not researched", code: "not in registry" };
   if (asset.lifecycle === "UNSCREENED") return { label: "Not researched", code: "UNSCREENED" };
   if (asset.lifecycle === "STALE") return { label: "Needs fresh research (relisted)", code: "STALE" };
@@ -1319,7 +1294,7 @@ export interface ShariahResearchDecision {
    * OWNER17 SH-01 B1 (review residual a): the exact listing decided. Optional
    * so an older backend that omits it reads as the base ticker alone.
    */
-  listing?: { venue: string; pair: string; quoteAsset: string; quoteCovered: boolean };
+  listing?: { venue: string; pair: string; quoteAsset: string };
 }
 
 export interface ShariahRejectResult {

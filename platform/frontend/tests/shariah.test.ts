@@ -278,7 +278,10 @@ test("SH-01C: a Screener row's Shariah identity is its exact listing, and the ga
   assert.equal(screenerShariahStatus(answer(null, "REVIEW")), "UNKNOWN");
   assert.equal(screenerShariahStatus(answer("1", "ELIGIBLE")), "ELIGIBLE");
   assert.equal(screenerShariahStatus(answer("1", "REVIEW")), "REVIEW");
-  assert.equal(screenerShariahStatus(answer("1", "REVIEW", "USD")), "NOT COVERED");
-  assert.equal(screenerShariahStatus(answer(null, "REVIEW", "USD")), "NOT COVERED");
+  // NOT COVERED is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
+  // An `uncoveredQuote` (sent only by an older server) used to read NOT COVERED; the gate's own status is shown now.
+  assert.equal(screenerShariahStatus(answer("1", "ELIGIBLE", "USD")), "ELIGIBLE");
+  assert.equal(screenerShariahStatus(answer("1", "REVIEW", "USD")), "REVIEW");
+  assert.equal(screenerShariahStatus(answer(null, "REVIEW", "USD")), "UNKNOWN");
   assert.equal(screenerShariahStatus(answer("1", "EXCLUDED", "USD")), "EXCLUDED");
 });

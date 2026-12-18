@@ -67,8 +67,7 @@ export const COLUMNS: ColumnSpec[] = [
   { id: "shariah", group: "Symbol", slot: null, indicator: null, header: "Shariah",
     title: "Your TS_SHARIAH_V1 status for this exact listing (venue and pair; another venue's "
          + "decision never applies). UNSCREENED and STALE read as REVIEW; UNKNOWN means this "
-         + "listing has no Shariah registry identity yet; NOT COVERED means the policy does not "
-         + "yet cover this pair's quote currency (USDT only), so buying is refused under Shariah Mode. "
+         + "listing has no Shariah registry identity yet. "
          + "Filter to ELIGIBLE to see only what Shariah Mode would let you buy.",
     kind: "category", accessor: (r) => r.shariah ?? null },
 
@@ -251,7 +250,7 @@ export const COLUMNS: ColumnSpec[] = [
 ];
 
 export const CATEGORY_OPTIONS: Record<string, string[]> = {
-  shariah: ["ELIGIBLE", "REVIEW", "EXCLUDED", "NOT COVERED", "UNKNOWN"],
+  shariah: ["ELIGIBLE", "REVIEW", "EXCLUDED", "UNKNOWN"],
   mtf_bias: ["bull", "bear", "none"],
   mtf_setup: ["bull", "bear"],
   ema_1h_stack: ["bull", "bear", "mixed"],
