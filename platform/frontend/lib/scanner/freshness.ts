@@ -8,7 +8,7 @@ import type { RowFreshness, ScreenerRow } from "./types";
  */
 export function freshnessOf(row: ScreenerRow): RowFreshness | null {
   if (row.state === "unresolved") return null;
-  if (row.freshness) return row.freshness;
+  if (row.freshness) return closedSession(row, row.freshness);
   const stale = Object.values(row.series ?? {}).filter((series) => series.stale).map((series) => series.timeframe);
   return {
     state: stale.length ? "stale" : "current",
@@ -19,8 +19,27 @@ export function freshnessOf(row: ScreenerRow): RowFreshness | null {
   };
 }
 
+/**
+ * R20-02: a session market (stock, ETF, FX, metal on an account's own list)
+ * stops printing bars when its session closes, so after the close every
+ * series is "older than two of its bars" without anything being wrong. When
+ * the Platform says the session is closed now and no read failed, the row
+ * says "closed" with the session's own reason, not "stale". A failed read
+ * stays "failed": a closed market does not excuse a broken feed.
+ */
+function closedSession(row: ScreenerRow, freshness: RowFreshness): RowFreshness {
+  const session = row.market?.session;
+  if (freshness.state !== "stale" || !session || session.open !== false || freshness.failed_timeframes.length) {
+    return freshness;
+  }
+  return { ...freshness, state: "closed",
+    reason: `Market closed${session.reason ? ` (${session.reason})` : ""}; the values are from the last session's bars.` };
+}
+
+/** Current, or a closed session's latest values (nothing newer exists to read). */
 export function isCurrent(row: ScreenerRow): boolean {
-  return freshnessOf(row)?.state === "current";
+  const state = freshnessOf(row)?.state;
+  return state === "current" || state === "closed";
 }
 
 /**

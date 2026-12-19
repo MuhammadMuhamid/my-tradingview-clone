@@ -1093,6 +1093,10 @@ select:not([multiple]):not([size]) {
 .scanner-control {
   @apply inline-flex min-h-[34px] items-center rounded-md border border-control-border px-2.5 text-sm text-ink-muted transition-colors hover:bg-state-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50;
 }
+/* R20-02: a view chooser's current choice is the neutral selected chip, declared by aria-pressed. */
+.scanner-control[aria-pressed="true"] {
+  @apply bg-state-active text-ink;
+}
 .scanner-input {
   @apply min-h-[34px] rounded-md border border-control-border bg-transparent px-2.5 text-sm text-ink outline-none focus:border-accent;
 }

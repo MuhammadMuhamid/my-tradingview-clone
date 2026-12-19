@@ -1,4 +1,4 @@
-import type { Calibration, Snapshot } from "./types";
+import type { Calibration, PersonalScreener, ScreenerPreferences, Snapshot } from "./types";
 import type { PatternAnalysis, PatternCatalog } from "../candleOverlay";
 import type { Candle } from "../types";
 import type { ClassicalAnalysis, ClassicalCatalog } from "../classicalPatterns";
@@ -49,6 +49,12 @@ export const api = {
     id: string; label: string; semantic: string }>; note: string }>(
     `/api/market/v1/screener/schema?category=${encodeURIComponent(category)}`),
   screener: () => request<Snapshot>("/api/scanner"),
+  /** R20-02: this account's own Screener list and view. */
+  preferences: () => request<ScreenerPreferences>("/api/scanner/preferences"),
+  setPreferences: (change: Partial<ScreenerPreferences>) => request<ScreenerPreferences>("/api/scanner/preferences", {
+    method: "PUT", body: JSON.stringify(change),
+  }),
+  mine: (refresh = false) => request<PersonalScreener>(`/api/scanner/mine${refresh ? "?refresh=1" : ""}`),
   health: () => request<Record<string, unknown>>("/api/scanner/health"),
   patternCatalog: () => request<PatternCatalog>("/api/scanner/patterns/catalog"),
   analyzePatterns: (input: {

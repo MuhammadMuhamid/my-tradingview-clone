@@ -9,7 +9,7 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import ScannerPage from "@/app/screener/page";
 import { loadSession, resetSessionForTests } from "@/lib/session";
@@ -109,7 +109,9 @@ test("an account without the operator capability sees the shared list as view-on
   assert.equal(screen.queryByRole("combobox", { name: "Screener preset" }), null);
   assert.match(document.body.textContent ?? "", /Shared list · view only/);
   assert.match(document.body.textContent ?? "", /Checklist timeframes 1h · 15m · 5m/);
-  // Their own view controls stay.
+  // Their own view controls stay: the view chooser (R20-02), and the checklist grid's More columns.
+  fireEvent.click(within(screen.getByRole("group", { name: "Screener view" })).getByRole("button", { name: "Strategy checklist" }));
+  await settle(4);
   assert.ok(screen.getByRole("button", { name: "More columns" }));
   assert.ok(screen.getByRole("button", { name: /^Filters/ }));
 });

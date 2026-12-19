@@ -1,4 +1,32 @@
-import type { IndicatorKey, ScreenerRow } from "./types";
+import { canonicalDisplayParts, displayTicker, instrumentTypeLabel } from "../instrument";
+import type { IndicatorKey, ScreenerColumnSet, ScreenerRow } from "./types";
+
+/**
+ * R20-02: the row's ticker. An account's own list carries the exact canonical
+ * id (shown as its ticker, never the id); the shared list keeps its pair.
+ */
+export function rowTicker(row: ScreenerRow): string {
+  const id = row.market?.instrument_id;
+  return id ? displayTicker(id) : row.symbol.replace("/USDT", "");
+}
+
+/**
+ * The row's accessible and unresolved-row name: an own-list row's ticker, the
+ * shared list's full pair (BTC/USDT — the visible cell drops "/USDT").
+ */
+export function rowName(row: ScreenerRow): string {
+  return row.market?.instrument_id ? rowTicker(row) : row.symbol;
+}
+
+/** R20-02: "Kraken · SPOT", "Nasdaq · STOCK", "OANDA OTC FX · FX". */
+export function rowMarketLabel(row: ScreenerRow): string | null {
+  const market = row.market;
+  if (!market) return null;
+  const venue = market.label ?? market.exchange;
+  const parts = market.instrument_id ? canonicalDisplayParts(market.instrument_id) : null;
+  if (parts) return `${venue} · ${instrumentTypeLabel(parts.type)}`;
+  return market.spot ? `${venue} · SPOT` : venue;
+}
 
 export type CellKind =
   | "number" | "signed" | "int" | "category" | "bool" | "text" | "price" | "adaptive";
@@ -58,12 +86,25 @@ const SLOTS = ["1h", "15m", "5m"] as const;
 export const COLUMNS: ColumnSpec[] = [
   // --- Symbol (sticky) ---------------------------------------------
   { id: "symbol", group: "Symbol", slot: null, indicator: null, header: "Symbol",
-    kind: "text", accessor: (r) => r.symbol },
+    kind: "text", accessor: (r) => rowTicker(r) },
+  { id: "market", group: "Symbol", slot: null, indicator: null, header: "Market",
+    title: "The exact venue and market type the row was scored from.",
+    kind: "text", hiddenByDefault: true, accessor: (r) => rowMarketLabel(r) },
   { id: "price", group: "Symbol", slot: null, indicator: null, header: "Price",
     kind: "price", accessor: (r) => r.price },
   { id: "change_24h", group: "Symbol", slot: null, indicator: null, header: "24h %",
     title: "Change over the last 24 hours of closed bars",
     kind: "signed", digits: 2, saturateAt: 8, accessor: (r) => r.change_24h_pct },
+  { id: "change_7d", group: "Symbol", slot: null, indicator: null, header: "7d %",
+    title: "Change over the last 7 days of closed bars. Blank when the loaded history is shorter.",
+    kind: "signed", digits: 2, saturateAt: 15, hiddenByDefault: true, accessor: (r) => r.change_7d_pct ?? null },
+  { id: "change_30d", group: "Symbol", slot: null, indicator: null, header: "30d %",
+    title: "Change over the last 30 days of closed bars. Blank when the loaded history is shorter.",
+    kind: "signed", digits: 2, saturateAt: 30, hiddenByDefault: true, accessor: (r) => r.change_30d_pct ?? null },
+  { id: "turnover_24h", group: "Symbol", slot: null, indicator: null, header: "24h value",
+    title: "Value traded over the last 24 hours of closed bars (price × volume, in the quote currency). "
+         + "Blank where the market's prices carry no traded volume (FX, metals).",
+    kind: "adaptive", hiddenByDefault: true, accessor: (r) => r.turnover_24h ?? null },
   { id: "shariah", group: "Symbol", slot: null, indicator: null, header: "Shariah",
     title: "Your TS_SHARIAH_V1 status for this exact listing (venue and pair; another venue's "
          + "decision never applies). UNSCREENED and STALE read as REVIEW; UNKNOWN means this "
@@ -248,6 +289,29 @@ export const COLUMNS: ColumnSpec[] = [
     accessor: m(slot, "pivots", "nearest"),
   })),
 ];
+
+/**
+ * R20-02: purpose-specific views over the SAME rows (no extra data). Overview
+ * is the default for an account that never chose; Checklist is the full
+ * expert grid exactly as before (its groups, More columns and collapses).
+ */
+export const COLUMN_SETS: Record<Exclude<ScreenerColumnSet, "checklist">, readonly string[]> = {
+  overview: ["symbol", "market", "price", "change_24h", "turnover_24h", "shariah", "mtf_bias"],
+  performance: ["symbol", "market", "price", "change_24h", "change_7d", "change_30d", "turnover_24h", "shariah"],
+  technicals: ["symbol", "price", "shariah", "mtf_bias", "rsi_1h", "rsi_state_1h", "macd_1h", "ema_1h_200",
+    "ema_1h_stack", "adx_5m", "st_1h", "vwap_5m_bias", "candles_top", "classical_top"],
+};
+
+export const COLUMN_SET_LABELS: Record<ScreenerColumnSet, string> = {
+  overview: "Overview", performance: "Performance", technicals: "Technicals", checklist: "Strategy checklist",
+};
+
+/** The columns a view shows, in table order. */
+export function columnsFor(set: ScreenerColumnSet, hiddenGroups: ReadonlySet<string>, showExtras: boolean): ColumnSpec[] {
+  if (set === "checklist") return COLUMNS.filter((s) => !hiddenGroups.has(s.group) && (showExtras || !s.hiddenByDefault));
+  const ids = new Set(COLUMN_SETS[set]);
+  return COLUMNS.filter((s) => ids.has(s.id));
+}
 
 export const CATEGORY_OPTIONS: Record<string, string[]> = {
   shariah: ["ELIGIBLE", "REVIEW", "EXCLUDED", "UNKNOWN"],

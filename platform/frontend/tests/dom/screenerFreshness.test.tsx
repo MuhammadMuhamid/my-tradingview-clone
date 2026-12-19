@@ -71,6 +71,8 @@ function serve(rows: ScreenerRow[]): void {
     unverified_symbols: [], rows, compute_ms: 1,
   }) as unknown as Snapshot);
   server.routes.set("GET /api/scanner/presets", () => ({ presets: {} }));
+  // R20-02: these rows are ranked by the Strategy checklist's Bull % (an account's saved checklist view).
+  server.routes.set("GET /api/scanner/preferences", () => ({ watchlistId: null, columnSet: "checklist" }));
 }
 
 const order = () => [...document.querySelectorAll("tr[data-row-freshness]")]

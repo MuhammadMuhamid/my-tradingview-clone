@@ -119,7 +119,23 @@ test("DATA-06: a Coinbase Screener row opens its own Coinbase chart, never a Bin
   // Kraken's Platform listing keeps Kraken's own codes (XBT): no guessed link.
   const kraken = spotRow({ symbol: "BTC/USD", market: { ...coinbase.market!, exchange: "kraken", venue: "KRAKEN" } });
   assert.deepEqual(scannerActionHrefs(kraken), { chart: null, alert: null, trade: null });
-  // Only a spot id, on an allowlisted venue, is accepted from a link.
-  assert.equal(parseScannerChartTarget("?source=scanner&symbol=instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual"), null);
-  assert.equal(parseScannerChartTarget("?source=scanner&symbol=instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot"), null);
+  // R20-02: a link names any exact canonical instrument (an own-list row's); malformed ids are refused.
+  const perp = "instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual";
+  assert.deepEqual(parseScannerChartTarget(`?source=scanner&symbol=${encodeURIComponent(perp)}`), { symbol: perp, panel: null });
+  for (const bad of ["instrument:v1:BYBIT:spot:BTC:USDT:USDT:cash", "instrument:v1:", "instrument:v1:x:spot:BTC"]) {
+    assert.equal(parseScannerChartTarget(`?source=scanner&symbol=${encodeURIComponent(bad)}`), null, bad);
+  }
+});
+
+test("R20-02: an own-list row opens the exact instrument it was scored from, chart only", () => {
+  for (const id of ["instrument:v1:KRAKEN:spot:XBT:USD:USD:spot", "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash",
+    "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash"]) {
+    const row = spotRow({ symbol: id, market: {
+      exchange: "KRAKEN", venue: "KRAKEN", label: "Kraken", market_type: "spot", contract_type: null,
+      linear: false, spot: true, instrument_id: id } });
+    assert.equal(platformSpotSymbol(row), id);
+    assert.deepEqual(scannerActionHrefs(row), { chart: `/chart?source=scanner&symbol=${encodeURIComponent(id)}`, alert: null, trade: null });
+    assert.deepEqual(parseScannerChartTarget(`?source=scanner&symbol=${encodeURIComponent(id)}`), { symbol: id, panel: null });
+    assert.equal(platformSpotSymbol({ ...row, state: "unresolved" }), null);
+  }
 });

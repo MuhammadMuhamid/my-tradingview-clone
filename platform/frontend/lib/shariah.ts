@@ -1059,6 +1059,11 @@ export function binanceScreenerPair(symbol: string, market: { exchange: string; 
 export function screenerShariahIdentity(
   row: ScreenerRow, snapshot: { exchange: string; market: MarketIdentity },
 ): string | null {
+  // R20-02: an own-list row names its exact instrument itself, on any venue.
+  if (row.market?.instrument_id) {
+    const exact = platformSpotSymbol(row);
+    return exact && exact.startsWith("instrument:v1:") ? exact : null;
+  }
   if (snapshot.exchange.toLowerCase() === "binance") {
     return binanceScreenerPair(row.symbol, snapshot.market)
       ? binanceScreenerPair(row.symbol, row.market ?? snapshot.market) : null;
