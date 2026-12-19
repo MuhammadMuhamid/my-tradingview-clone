@@ -82,7 +82,10 @@ test("Research has five task tabs, each with its purpose, and Backtest shows its
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
   assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % also scored on its own \(validation window\) · 1,000 starting balance in the market's quote currency\. Change$/);
-  assertPresent(screen.queryByRole("link", { name: "Advanced research" }), "the Research app stays linked as Advanced research");
+  // R20-03: each kind of research has one place inside Research; no loopback link on the Backtest tab.
+  const map = assertPresent(document.querySelector("[data-research-map]"), "where each kind of research lives");
+  assert.equal(map.querySelector("a"), null, "no link out of Trading Scene here");
+  assert.doesNotMatch(map.textContent ?? "", /this Mac only|127\.0\.0\.1/);
 
   fireEvent.click(screen.getByRole("tab", { name: "Stress" }));
   await settle(4);
@@ -189,7 +192,7 @@ test("a running search shows real progress, Cancel, and the in-sample / later sp
 
 test("Advanced recipes: an honest sentence when Research is not running, and for a strategy with no recipe", async () => {
   serve();
-  const DOWN = "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
+  const DOWN = "Research recipes need the Research service, which is not running. Backtest, Optimize's own settings search and Stress work without it.";
   server.routes.set("GET /api/research/optimize/recipes", () => new Response(JSON.stringify({ error: DOWN, code: "research_unavailable" }), {
     status: 503, headers: { "content-type": "application/json" } }));
   await mount();
@@ -200,6 +203,31 @@ test("Advanced recipes: an honest sentence when Research is not running, and for
   fireEvent(details, new window.Event("toggle"));
   await settle(6);
   assert.equal(document.querySelector("[data-recipes-unavailable]")?.textContent, DOWN);
+});
+
+test("R20-03: the Backtest tab's recipe link opens Optimize's recipe section; the technical monitor is optional and from the server's config", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => ({ controller: "http://research.local:9911", strategies: [
+    { key: "ma_rr_v9", name: "MA + R:R v9", recipes: [], unavailable: "No recipe." },
+  ] }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "research recipes under Optimize" }));
+  await settle(8);
+  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
+  assert.equal(window.location.hash, "#research-recipes");
+  const details = assertPresent(document.getElementById("research-recipes"), "the recipe section") as HTMLDetailsElement;
+  assert.equal(details.open, true, "the recipe section opens on arrival");
+  const monitor = screen.getByRole("link", { name: "Research service technical monitor" });
+  assert.equal(monitor.getAttribute("href"), "http://research.local:9911", "the address is the server's configured one");
+  assert.match(monitor.closest("[data-technical-monitor]")?.textContent ?? "", /Optional diagnostic: .*no recipe needs it/);
+
+  window.history.replaceState(null, "", "/research");
+  cleanup();
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Computers" }));
+  await settle(4);
+  assert.equal(screen.getByRole("tab", { name: "Computers" }).getAttribute("aria-selected"), "true");
 });
 
 test("a strategy with no recipe says so, and Find better settings still works for it", async () => {

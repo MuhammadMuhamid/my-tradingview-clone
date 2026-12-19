@@ -315,13 +315,17 @@ test("a backtest result can be opened without a mouse", () => {
   assert.match(list, /onClick=\{\(e\) => e\.stopPropagation\(\)\}/);
 });
 
-test("the Research link says it only opens on the Mac that runs Research", () => {
-  // The Research controller is loopback-only by design. The link is kept, with
-  // its port and target; the visible sentence says where it works.
+test("Research names where recipes and computers live, and hard-codes no Research service address", () => {
+  // R20-03: recipes start from Optimize's recipe section and run on the
+  // account's computers; the Research service's own page is an optional
+  // diagnostic whose address comes from the server's configuration.
   const list = read("app/research/page.tsx");
-  assert.match(list, /href="http:\/\/127\.0\.0\.1:8765" target="_blank" rel="noreferrer"/);
-  assert.match(list, /on this Mac only/);
-  assert.match(list, /Opening this link starts no service or download\./);
+  assert.doesNotMatch(list, /127\.0\.0\.1|:8765/);
+  assert.match(list, /research recipes under Optimize/);
+  const optimize = read("components/research/OptimizeTab.tsx");
+  assert.doesNotMatch(optimize, /127\.0\.0\.1|:8765/);
+  assert.match(optimize, /href=\{loaded\.controller\}/);
+  assert.match(optimize, /nothing on this page starts a service or a download\./);
 });
 
 test("the not-found page and the chart's product menu offer every destination the nav has", () => {

@@ -1020,6 +1020,9 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentP
 
 // ── Advanced research recipes (the Research service's fixed GA trees) ──────
 
+/** R20-03: the recipe section's address; `#research-recipes` opens it (the Backtest tab links here). */
+export const RECIPES_ANCHOR = "research-recipes";
+
 const EFFORTS = [["quick", "Quick"], ["standard", "Standard"], ["thorough", "Thorough"]] as const;
 const KIND_LABEL: Record<ResearchRecipeKind, string> = {
   search: "Search", "walk-forward": "Walk-forward", holdout: "Holdout", replay: "Replay",
@@ -1059,7 +1062,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   onUse?: (recipe: ResearchRecipe, picked: readonly string[]) => void;
 }) {
   const [state, setState] = useState<
-    { strategies: ResearchRecipeStrategy[]; resources: ResearchResources | null; helpers: ResearchHelpers | null } | { unavailable: string } | null
+    { strategies: ResearchRecipeStrategy[]; resources: ResearchResources | null; helpers: ResearchHelpers | null; controller: string | null } | { unavailable: string } | null
   >(null);
   const [treeId, setTreeId] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -1081,7 +1084,11 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   const [fromRun, setFromRun] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const asked = useRef(false);
-  const [open, setOpen] = useState(mine !== null);
+  const [open, setOpen] = useState(() => mine !== null
+    || (typeof window !== "undefined" && window.location.hash === `#${RECIPES_ANCHOR}`));
+  useEffect(() => {
+    if (window.location.hash === `#${RECIPES_ANCHOR}`) document.getElementById(RECIPES_ANCHOR)?.scrollIntoView?.({ block: "start" });
+  }, []);
   useEffect(() => {
     if (!mine) return;
     const url = new URL(window.location.href);
@@ -1095,7 +1102,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     if (!open || asked.current) return;
     asked.current = true;
     researchApi.recipes()
-      .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null }))
+      .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null, controller: r.controller || null }))
       .catch((e) => setState({ unavailable: e instanceof ApiError && (e.status === 503 || e.status === 409)
         ? e.detail : describeAction(e, "reach the Research service").headline }));
     researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {});
@@ -1204,14 +1211,20 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
 
   return (
     <Card>
-      <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <details id={RECIPES_ANCHOR} open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
         <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-ink">
           Advanced research recipes
           <span className="ml-2 text-xs font-normal text-ink-faint">search, walk-forward, holdout and replay recipes run by the Research service</span>
         </summary>
         <div className="space-y-3 border-t border-border p-4 text-sm">
           {!state ? <p role="status" className="text-ink-faint">Asking the Research service…</p>
-            : "unavailable" in state ? <p role="status" data-recipes-unavailable className="text-ink-muted">{state.unavailable}</p>
+            : "unavailable" in state ? (<>
+              <p role="status" data-recipes-unavailable className="text-ink-muted">{state.unavailable}</p>
+              <p className="text-xs text-ink-faint">
+                Recipes start here and run on the Research service. To start it, open a terminal in the Research checkout
+                on the computer that runs it and run <code>python3 -m backtester</code>; nothing on this page starts a service or a download.
+              </p>
+            </>)
             : !entry || entry.recipes.length === 0 ? (
               <p role="status" data-no-recipe className="text-ink-muted">
                 {entry?.unavailable ?? "No research recipe exists for this strategy yet."}
@@ -1219,8 +1232,8 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
             ) : recipe && (
               <>
                 <p className="text-ink-muted">
-                  A recipe tests fixed lists of values over fixed dates. Changing dates or ranges needs an advanced recipe
-                  in the Research app.
+                  A recipe tests fixed lists of values over fixed dates; you start it, follow it and read its results here.
+                  Changing a recipe&apos;s dates or ranges is done in the Research service itself.
                 </p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <Field label="Recipe">
@@ -1369,7 +1382,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                       ? current.state === "created"
                         ? "Waiting — another research run is using this computer; this one starts after it. "
                         : `Running — ${measuredProgress(current)}Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
-                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${current.resultsScope === "run" ? "" : (current.kind ?? kind) === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is in the Research app. "}`}
+                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${current.resultsScope === "run" ? "" : (current.kind ?? kind) === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is kept in the Research service's own records (shown on its technical monitor below). "}`}
                     {live && <Button variant="ghost" label="Stop this recipe run" onClick={() => void stop()}>Stop</Button>}
                   </p>
                 )}
@@ -1397,6 +1410,14 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
               {!current && <p className="text-xs text-ink-muted">Recipe run {mine}</p>}
               <RecipeRunResults key={mine} runId={mine} />
             </div>
+          )}
+          {loaded?.controller && (
+            <p data-technical-monitor className="text-xs text-ink-faint">
+              Optional diagnostic:{" "}
+              {/* accent-is-meaning: a link's colour; nothing is "selected". */}
+              <a className="text-accent underline" href={loaded.controller} target="_blank" rel="noreferrer">Research service technical monitor</a>
+              {" "}(the same runs and telemetry; it opens only in a browser on the computer that runs the service, and no recipe needs it).
+            </p>
           )}
         </div>
       </details>

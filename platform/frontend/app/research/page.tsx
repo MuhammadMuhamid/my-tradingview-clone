@@ -21,7 +21,7 @@ import {
 import type { JobFields } from "@/lib/api";
 import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
 import { ResearchTabs, useResearchTab } from "@/components/research/ResearchTabs";
-import { OptimizeTab } from "@/components/research/OptimizeTab";
+import { OptimizeTab, RECIPES_ANCHOR } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
 import { RunHistory } from "@/components/research/RunHistory";
@@ -382,12 +382,23 @@ function BacktestsView() {
         had just started among the others; the result page waits for a queued
         run itself, and the list is one Back away.
       */}
-      <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+      {/*
+        R20-03: where each kind of research lives, inside Research. Recipes
+        (walk-forward, holdout, replay) start from Optimize's recipe section and
+        run on the account's computers (Computers); the Research service's own
+        page is an optional diagnostic offered there, from the server's config,
+        never a step a run needs.
+      */}
+      <section data-research-map className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+            Backtest tests one set of settings; Optimize tries many. Walk-forward, holdout and replay checks are{" "}
             {/* accent-is-meaning: a link's colour; nothing is "selected". */}
-            Backtest tests one set of settings; Optimize tries many. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Advanced research</a> (fixed recipes, walk-forward, Compute Helper) opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
-            <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
-              <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
-            </details>
+            <button type="button" className="text-accent underline" onClick={() => {
+              const url = new URL(window.location.href);
+              url.hash = RECIPES_ANCHOR;
+              window.history.replaceState(window.history.state, "", url.toString());
+              chooseTab("optimize");
+            }}>research recipes under Optimize</button>; the computers that run them are under{" "}
+            <button type="button" className="text-accent underline" onClick={() => chooseTab("computers")}>Computers</button>.
           </section>
       <div id="new-backtest" />
           <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
