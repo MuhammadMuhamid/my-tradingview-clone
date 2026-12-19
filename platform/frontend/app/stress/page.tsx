@@ -17,6 +17,7 @@ import type {
   StressRunDetail, StressWindow, SymbolInfo,
 } from "@/lib/types";
 import { displayTicker } from "@/lib/instrument";
+import { runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
 import { fmtNum, fmtPct, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
   benchmarkSource, discoveryCompleteness, exposureNote, integritySummary, qualifiedBy, shortRunId,
@@ -901,12 +902,12 @@ function StressWorkspace() {
                 onClick={() => void api.getStressRun(r.id).then(showRun)
                   .catch((e) => setErr(describeFailure(e, "That stress run")))}
                 className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-left text-sm hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                <span className="font-medium text-ink">
+                <span className="font-medium text-ink" title={runSymbolTitle(r.symbol)}>
                   {strategyNameById(r.strategyId) ? `${strategyNameById(r.strategyId)} · ` : ""}
-                  {displayTicker(r.symbol)} · {r.timeframe}
+                  {runSymbolLabel(r.symbol)} · {r.timeframe}
                 </span>
                 <span className="text-ink-muted">
-                  vs {displayTicker(r.benchmarkSymbol)} {r.benchmarkInterval} ·{" "}
+                  vs {runSymbolLabel(r.benchmarkSymbol)} {r.benchmarkInterval} ·{" "}
                   {r.discovery.config.method.replace(/_/g, " ")} ·{" "}
                   {r.windows.length} window{r.windows.length === 1 ? "" : "s"} ·{" "}
                   {r.sourceBacktestId

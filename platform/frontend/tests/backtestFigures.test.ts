@@ -13,6 +13,7 @@ import {
   compareRuns, deleteBlocked, olderEngineNotice, olderEngineTitle, orderSizeHint, profitFactorText,
   profitFactorTone, refusedSettingsNotice, rerunRequest, runFailure, runFormProblem, runMatches,
   runSettings, tradeFigures, tradeNetPct, validationFractionOf, winRateText,
+  friendlyIds, idsTitle, runSymbolLabel, runSymbolTitle,
 } from "../lib/backtestFigures";
 import type { Backtest, BacktestMetrics, Strategy } from "../lib/types";
 
@@ -362,4 +363,21 @@ test("HVBO-4 the list filter matches symbol, strategy and status; delete is refu
   assert.match(deleteBlocked(run({ status: "running" })) ?? "", /running/);
   assert.match(deleteBlocked(run({ stressRunId: "s1" })) ?? "", /stress analysis/);
   assert.equal(deleteBlocked(run({ status: "queued" })), null, "a queued run may be withdrawn");
+});
+
+test("R20-03: a run's market and a server-written title say ticker · venue; the canonical id stays in the tooltip", () => {
+  const id = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  assert.equal(runSymbolLabel(id), "BTCUSD · Coinbase");
+  assert.equal(runSymbolTitle(id), id);
+  assert.equal(runSymbolLabel("SOLUSDT"), "SOLUSDT");
+  assert.equal(runSymbolTitle("SOLUSDT"), undefined);
+  const title = `Backtest · MA + R:R · ${id} 15m · 2026-09-20 to 2026-12-19`;
+  assert.equal(friendlyIds(title), "Backtest · MA + R:R · BTCUSD · Coinbase 15m · 2026-09-20 to 2026-12-19");
+  assert.equal(idsTitle(title), title);
+  assert.equal(idsTitle("Backtest · MA · ETHUSDT 4h"), undefined, "nothing to explain, no tooltip");
+  assert.equal(friendlyIds("instrument:v1:nonsense"), "instrument:v1:nonsense", "an unreadable id is left as written");
+  // The list filter finds a run by the words it shows.
+  const r = { symbol: id, timeframe: "15m", status: "done" } as const;
+  assert.equal(runMatches(r, null, "coinbase", "all"), true);
+  assert.equal(runMatches(r, null, "btcusd", "all"), true);
 });

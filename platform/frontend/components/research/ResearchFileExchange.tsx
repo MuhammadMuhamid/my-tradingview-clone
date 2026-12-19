@@ -17,6 +17,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Card, CardHeader, Checkbox, Notice, Select, TextInput } from "@/components/ui";
 import { fmtUtcStamp } from "@/lib/format";
+import { friendlyIds, idsTitle, runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { downloadJsonFile } from "@/lib/shariah";
@@ -37,7 +38,9 @@ function Assumptions({ summary }: { summary: Record<string, unknown> }) {
   const engine = s.engine ?? {};
   return (
     <p className="text-ink-faint">
-      {s.market?.symbol ?? "market not stated"} · {s.timeframe ?? "?"} · {s.startTime ? fmtUtcStamp(s.startTime) : "?"} to{" "}
+      <span title={typeof s.market?.symbol === "string" ? runSymbolTitle(s.market.symbol) : undefined}>
+        {typeof s.market?.symbol === "string" ? runSymbolLabel(s.market.symbol) : "market not stated"}
+      </span> · {s.timeframe ?? "?"} · {s.startTime ? fmtUtcStamp(s.startTime) : "?"} to{" "}
       {s.endTime ? fmtUtcStamp(s.endTime) : "?"} · capital {summaryFigure(summary, ["assumptions", "initialCapital"])} · fee{" "}
       {summaryFigure(summary, ["assumptions", "commissionPct"], "%")} · slippage {summaryFigure(summary, ["assumptions", "slippageTicks"])} ticks ·{" "}
       {engine.type === "pine" ? `Pine script ${engine.pine?.name ?? ""}`.trim() : engine.strategyName ?? engine.strategyKey ?? "strategy"}
@@ -51,7 +54,7 @@ function Headline({ kind, summary }: { kind: string; summary: Record<string, unk
   if (kind === "stress" || kind === "stress_result") {
     const windows = Array.isArray((summary as { windows?: unknown }).windows) ? (summary as { windows: unknown[] }).windows.length : 0;
     const benchmark = (summary as { benchmark?: { symbol?: unknown } }).benchmark?.symbol;
-    return <>Stress: {windows} window{windows === 1 ? "" : "s"} when {typeof benchmark === "string" ? benchmark : "the benchmark"} was under stress (chosen with hindsight, not out-of-sample)</>;
+    return <>Stress: {windows} window{windows === 1 ? "" : "s"} when {typeof benchmark === "string" ? runSymbolLabel(benchmark) : "the benchmark"} was under stress (chosen with hindsight, not out-of-sample)</>;
   }
   if (kind === "recipe" || kind === "recipe_result") {
     const recipe = (summary as { recipe?: { kind?: unknown; treeId?: unknown } }).recipe ?? {};
@@ -247,9 +250,9 @@ export function ResearchFileExchange() {
                   <ul className="max-h-40 space-y-1 overflow-auto" aria-label={`Your ${EXPORTABLE_GROUP_LABEL[g].toLowerCase()}`}>
                     {(exportable[g] ?? []).map((e) => (
                       <li key={e.id} className="flex items-center gap-2 text-ink">
-                        <Checkbox checked={chosen[g].has(e.id)} label={`Export ${e.title}`}
+                        <Checkbox checked={chosen[g].has(e.id)} label={`Export ${friendlyIds(e.title)}`}
                           onChange={(on) => setChosen((c) => ({ ...c, [g]: toggle(c[g], e.id, on) }))} />
-                        <span>{e.title}{e.detail ? <span className="text-ink-faint"> · {e.detail}</span> : null}</span>
+                        <span title={idsTitle(`${e.title}${e.detail ? ` · ${e.detail}` : ""}`)}>{friendlyIds(e.title)}{e.detail ? <span className="text-ink-faint"> · {friendlyIds(e.detail)}</span> : null}</span>
                       </li>
                     ))}
                   </ul>
@@ -293,8 +296,8 @@ export function ResearchFileExchange() {
                 <tbody>
                   {items.map((i) => (
                     <tr key={`${i.index}-${i.digest}`} className="border-t border-border align-top" data-research-row={i.category}>
-                      <td className="py-1.5 pr-2 text-ink">
-                        {i.title}
+                      <td className="py-1.5 pr-2 text-ink" title={idsTitle(i.title)}>
+                        {friendlyIds(i.title)}
                         {i.summary && isResult(i) && (
                           <>
                             <div><Headline kind={i.kind ?? ""} summary={i.summary} /> · <span data-not-reproduced>{NOT_REPRODUCED}</span></div>
@@ -315,14 +318,14 @@ export function ResearchFileExchange() {
                       </td>
                       <td className="py-1.5">
                         {i.category === "conflict" ? (
-                          <Select aria-label={`Choice for ${i.title}`} value={copy.has(i.digest) ? "copy" : "keep"}
+                          <Select aria-label={`Choice for ${friendlyIds(i.title)}`} value={copy.has(i.digest) ? "copy" : "keep"}
                             onChange={(e) => setCopy((s) => toggle(s, i.digest, e.target.value === "copy"))}>
                             <option value="keep">Keep mine</option>
                             <option value="copy">Add as &ldquo;{i.adoptAs}&rdquo;</option>
                           </Select>
                         ) : i.category === "new" ? (
                           <label className="flex items-center gap-1">
-                            <Checkbox checked={selected.has(i.digest)} label={`Adopt ${i.title}`}
+                            <Checkbox checked={selected.has(i.digest)} label={`Adopt ${friendlyIds(i.title)}`}
                               onChange={(on) => setSelected((s) => toggle(s, i.digest, on))} />
                             Adopt
                           </label>
@@ -369,7 +372,7 @@ export function ResearchFileExchange() {
                     <li key={r.id} className="rounded-md border border-border px-3 py-2" data-imported-result>
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-ink">{r.title}</p>
+                          <p className="text-ink" title={idsTitle(r.title)}>{friendlyIds(r.title)}</p>
                           <p><Headline kind={r.kind} summary={r.summary} /></p>
                           <p className="text-warn" data-not-reproduced>
                             {NOT_REPRODUCED}: computed by &ldquo;{r.source.label}&rdquo;
@@ -389,7 +392,7 @@ export function ResearchFileExchange() {
                           {reproducing === r.id && r.reproduce?.request && (
                             <div data-reproduce-confirm className="mt-1 space-y-1 rounded-md border border-border px-2 py-1">
                               <p>Run this yourself, here, with the same settings: {String(r.reproduce.request.strategyKey)} on{" "}
-                                {String(r.reproduce.request.symbol)}, {String(r.reproduce.request.timeframe)},{" "}
+                                {runSymbolLabel(String(r.reproduce.request.symbol))}, {String(r.reproduce.request.timeframe)},{" "}
                                 {fmtUtcStamp(String(r.reproduce.request.startTime))} to {fmtUtcStamp(String(r.reproduce.request.endTime))}, the
                                 capital, fee, slippage and inputs above. It is an ordinary backtest of your own.</p>
                               <span className="flex gap-2">
@@ -401,9 +404,9 @@ export function ResearchFileExchange() {
                         </div>
                         <span className="flex gap-2">
                           {r.reproduce?.request && reproducing !== r.id && (
-                            <Button disabled={busy} onClick={() => setReproducing(r.id)} label={`Reproduce ${r.title} here`}>Reproduce here</Button>
+                            <Button disabled={busy} onClick={() => setReproducing(r.id)} label={`Reproduce ${friendlyIds(r.title)} here`}>Reproduce here</Button>
                           )}
-                          <Button disabled={busy} onClick={() => void remove(r)} label={`Delete ${r.title}`}>Delete</Button>
+                          <Button disabled={busy} onClick={() => void remove(r)} label={`Delete ${friendlyIds(r.title)}`}>Delete</Button>
                         </span>
                       </div>
                     </li>

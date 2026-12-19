@@ -14,7 +14,7 @@ import { api } from "@/lib/api";
 import type { Backtest, Strategy, SymbolInfo } from "@/lib/types";
 import { fmtPct, fmtDate, fmtAgo, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
-  runSymbolLabel,
+  runSymbolLabel, runSymbolTitle,
   deleteBlocked, olderEngineTitle, profitFactorText, profitFactorTone, refusedSettingsNotice, runFailure,
   runMatches, strategyFor, tradeFigures, winRateText,
 } from "@/lib/backtestFigures";
@@ -259,18 +259,18 @@ function BacktestsView() {
                         {clickable && (
                           <Checkbox checked={isPicked}
                             disabled={!isPicked && picked.length >= COMPARE_MAX}
-                            label={`Compare ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                            label={`Compare ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                             onChange={(on) => setPicked((p) => on ? [...p, r.id].slice(-COMPARE_MAX) : p.filter((x) => x !== r.id))} />
                         )}
                       </td>
-                      <td className="px-4 py-2 font-medium">
+                      <td className="px-4 py-2 font-medium" title={runSymbolTitle(r.symbol)}>
                         {clickable ? (
                           <Link href={`/research/${r.id}`}
                             onClick={(e) => e.stopPropagation()}
                             className="rounded text-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                            {r.symbol}
+                            {runSymbolLabel(r.symbol)}
                           </Link>
-                        ) : r.symbol}
+                        ) : runSymbolLabel(r.symbol)}
                         {/*
                           A stress window is an ordinary backtest row, chosen
                           with hindsight. Unmarked, it reads as one more quick
@@ -323,10 +323,10 @@ function BacktestsView() {
                       <td className="px-4 py-2 text-right">{f ? winRateText(f) : "—"}</td>
                       <td className="px-4 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
                       <td className="px-4 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                        <CancelRunButton run={r} label={`Cancel ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                        <CancelRunButton run={r} label={`Cancel ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           onChanged={(row) => setRows((all) => all.map((x) => (x.id === row.id ? row : x)))} />
                         <Button variant="ghost" disabled={blocked !== null || deleting === r.id}
-                          label={`Delete ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                          label={`Delete ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           title={blocked ?? "Delete this run and its trades"}
                           onClick={() => void remove(r)}>
                           {deleting === r.id ? "Deleting…" : "Delete"}

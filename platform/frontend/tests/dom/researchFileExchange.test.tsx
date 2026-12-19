@@ -172,6 +172,20 @@ test("imported results are shown as the source's, and are deleted only on reques
   assertAbsent(document.querySelector("[data-imported-result]"), "the deleted result is gone");
 });
 
+test("R20-03: an imported result and the export list name a market as ticker · venue, the id only in the tooltip", async () => {
+  const ID = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  imported = [{ id: "11111111-2222-4333-8444-555555555555", kind: "backtest", title: `Backtest · MA + R:R · ${ID} 15m`,
+    summary: { ...SUMMARY, market: { symbol: ID } },
+    source: { label: "Carol desk", exportedBy: "Carol desk", exportedAt: "2026-12-10T00:00:00.000Z", originalSource: null },
+    importedAt: "2026-12-11T00:00:00.000Z", reproducedHere: false }];
+  await mount();
+  const item = document.querySelector("[data-imported-result]")!;
+  assert.doesNotMatch(item.textContent ?? "", /instrument:v1/);
+  assert.match(item.textContent ?? "", /Backtest · MA \+ R:R · BTCUSD · Coinbase 15m/);
+  assert.equal(item.querySelector("p[title]")?.getAttribute("title"), `Backtest · MA + R:R · ${ID} 15m`);
+  assert.ok(button("Delete Backtest · MA + R:R · BTCUSD · Coinbase 15m"));
+});
+
 test("a file that is not JSON is refused before anything is sent", async () => {
   await mount();
   const input = screen.getByLabelText("Choose a shared research file") as HTMLInputElement;

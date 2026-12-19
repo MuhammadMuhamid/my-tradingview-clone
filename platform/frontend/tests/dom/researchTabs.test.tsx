@@ -230,6 +230,16 @@ test("R20-03: the Backtest tab's recipe link opens Optimize's recipe section; th
   assert.equal(screen.getByRole("tab", { name: "Computers" }).getAttribute("aria-selected"), "true");
 });
 
+test("R20-03: the backtest list names a market as ticker · venue; the canonical id is the tooltip", async () => {
+  const ID = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
+  serve([row({ symbol: ID, timeframe: "15m" })]);
+  await mount();
+  const link = screen.getByRole("link", { name: "BTCUSD · Coinbase" });
+  assert.equal(link.closest("td")?.getAttribute("title"), ID);
+  assert.doesNotMatch(link.closest("tr")?.textContent ?? "", /instrument:v1/);
+  assertPresent(screen.queryByRole("button", { name: /^Delete BTCUSD · Coinbase 15m run from/ }), "the delete button says the friendly name");
+});
+
 test("a strategy with no recipe says so, and Find better settings still works for it", async () => {
   serve();
   const NONE = "Research recipes are not available for MSB + Supertrend yet: no recipe exists. Find better settings above works for every strategy, and you can still backtest it.";
