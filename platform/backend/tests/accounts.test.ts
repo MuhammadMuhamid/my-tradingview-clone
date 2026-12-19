@@ -57,7 +57,7 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     // OWNER17:ACCT-A (was admin-only): Stress, recipes, the strategy catalog and their own configs, each scoped
     // in its route (stressOwnershipDb, researchGatewayDb, tenUserIsolationDb (h)); the owner's leaderboards are
     // reachable at the gate and refused in the route to every account but the installation owner's.
-    ["POST", "/api/stress/runs"], ["GET", "/api/strategies"], ["PATCH", "/api/configs/x"],
+    ["POST", "/api/stress/runs"], ["DELETE", "/api/stress/runs/x"], ["GET", "/api/strategies"], ["PATCH", "/api/configs/x"],
     ["GET", "/api/optimizer/leaderboard"], ["GET", "/api/optimizer/trees"], ["GET", "/api/optimizer/best/BTCUSDT"],
     ["GET", "/api/research/optimize/recipes"], ["POST", "/api/research/optimize/runs"],
   ] as const) {
@@ -87,7 +87,7 @@ test("an ordinary account reaches the chart and its own things, nothing that mov
     ["PUT", "/api/shariah/universe"], ["POST", "/api/shariah/assets/1/publications/2"],
     ["POST", "/api/symbols/x"], ["PATCH", "/api/symbols/BTCUSDT"],
     ["POST", "/api/data/sync-filters"], ["GET", "/api/some-route-added-later"],
-    ["GET", "/api/optimizer/runsx"], ["DELETE", "/api/stress/runs/x"], ["GET", "/api/research/jobs"],
+    ["GET", "/api/optimizer/runsx"], ["DELETE", "/api/stress/runs/x/benchmark"], ["GET", "/api/research/jobs"],
     ["POST", "/api/optimizer/trees"], ["PATCH", "/api/backtests/x"],
   ] as const) {
     assert.ok(!userMayReach(method, path), `${method} ${path} must be admin-only`);
