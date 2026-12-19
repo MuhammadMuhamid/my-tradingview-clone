@@ -287,7 +287,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
       <Card>
         <CardHeader title="Bot status" right={panel ? <span className="text-xs text-ink-faint">Read {new Date(panel.readAt).toLocaleTimeString()}</span> : undefined} />
         <div className="px-4 py-3">
-          {panel ? <BotStatusStrip panel={panel} />
+          {panel ? <BotStatusStrip panel={panel} floorScope="account" />
             : panelError ? <Notice tone="error" role="alert"><span title={messageOf(panelError)}>The Bot's status could not be read. Refresh to try again.</span></Notice>
               : <Loading>Reading the Bot's status…</Loading>}
         </div>

@@ -110,25 +110,25 @@ test("a Kraken row says Kraken and offers no chart it cannot name exactly", asyn
  */
 type Answer = { assetId: string | null; effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED" };
 const asked: string[][] = [];
-function serveShariah(answers: Record<string, Answer>): void {
+function serveShariah(answers: Record<string, Answer>, mode: "enforce" | "off" = "enforce"): void {
   asked.length = 0;
   server.routes.set("GET /api/shariah/status", (_body, url) => {
     const symbols = (url.searchParams.get("symbols") ?? "").split(",");
     asked.push(symbols);
     return {
-      mode: "enforce", policyVersion: "TS_SHARIAH_V1",
+      mode, policyVersion: "TS_SHARIAH_V1",
       statuses: symbols.map((symbol) => {
         const a = answers[symbol] ?? { assetId: null, effectiveStatus: "REVIEW" };
         return {
-          symbol, mode: "enforce",
-          shariah: { mode: "enforce", policyVersion: "TS_SHARIAH_V1", assetId: a.assetId, baseAsset: null,
+          symbol, mode,
+          shariah: { mode, policyVersion: mode === "enforce" ? "TS_SHARIAH_V1" : null, assetId: a.assetId, baseAsset: null,
             effectiveStatus: a.effectiveStatus, publicationId: null },
-          buyAllowed: a.effectiveStatus === "ELIGIBLE", buyBlockedReason: null, sellAllowed: true,
+          buyAllowed: mode === "off" || a.effectiveStatus === "ELIGIBLE", buyBlockedReason: null, sellAllowed: true,
         };
       }),
     };
   });
-  server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1" }));
+  server.routes.set("GET /api/shariah/mode", () => ({ mode, policyVersion: "TS_SHARIAH_V1" }));
 }
 
 const shariahCells = () => Object.fromEntries(
@@ -157,15 +157,32 @@ test("Coinbase rows show their own exact listing's status â€” never Binance's â€
 
   // One bulk read, by exact canonical identities only.
   assert.deepEqual(asked.flat().sort(), [CB("ADA", "USDT"), CB("BTC", "USD"), CB("ETH", "USDT"), CB("SOL", "USDT")]);
+  assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
+  // R20-09: under Shariah Mode the Screener opens on the eligible universe.
+  assert.deepEqual([...symbolRows()].sort(), ["BTC/USD", "SOL/USDT"]);
+  assert.match(document.body.textContent ?? "", /Screener rows are research, never a trade authorization\./);
+  // "Show all statuses" is the explicit research view, and is labelled as such.
+  fireEvent.click(screen.getByRole("button", { name: "Show all statuses" }));
+  await settle(2);
   assert.deepEqual(shariahCells(), {
     "SOL/USDT": "ELIGIBLE", "ETH/USDT": "REVIEW", "BTC/USD": "ELIGIBLE", "ADA/USDT": "UNKNOWN",
   });
-  assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
+  assert.ok(document.querySelector("[data-screener-shariah-research]"), "the all-status view is labelled research");
   const toggle = screen.getByRole("button", { name: "Shariah-eligible only" });
   assert.equal(toggle.hasAttribute("disabled"), false);
   fireEvent.click(toggle);
   await settle(2);
   assert.deepEqual([...symbolRows()].sort(), ["BTC/USD", "SOL/USDT"]);
+});
+
+test("R20-09: Shariah Mode OFF keeps every status in view (no eligible default)", async () => {
+  serve(COINBASE, [row(COINBASE, "SOL/USDT", 150), row(COINBASE, "ETH/USDT", 3_000)]);
+  serveShariah({ [CB("SOL", "USDT")]: { assetId: "10", effectiveStatus: "ELIGIBLE" } }, "off");
+  render(<ScannerPage />);
+  await settle(8);
+  assert.deepEqual(shariahCells(), { "SOL/USDT": "ELIGIBLE", "ETH/USDT": "UNKNOWN" });
+  assert.ok(screen.getByRole("button", { name: "Shariah-eligible only" }));
+  assert.equal(document.querySelector("[data-screener-shariah-research]"), null);
 });
 
 // Was "an EXCLUDED decision on an uncovered quote still reads EXCLUDED"; the "uncovered quote" is
@@ -175,6 +192,9 @@ test("a USD-quoted listing reads its own decision: EXCLUDED is EXCLUDED", async 
   serveShariah({ [CB("SOL", "USD")]: { assetId: "12", effectiveStatus: "EXCLUDED" } });
   render(<ScannerPage />);
   await settle(8);
+  // R20-09: the eligible default hides it; the research view shows its own decision.
+  fireEvent.click(screen.getByRole("button", { name: "Show all statuses" }));
+  await settle(2);
   assert.deepEqual(shariahCells(), { "SOL/USD": "EXCLUDED" });
 });
 
@@ -202,8 +222,12 @@ test("on Binance the Shariah-eligible toggle still filters by the account's deci
   render(<ScannerPage />);
   await settle(8);
   assert.deepEqual(asked.flat().sort(), ["BTCUSDT", "ETHUSDT"], "Binance rows are read by their Spot USDT pair, as before");
-  assert.deepEqual(shariahCells(), { "BTC/USDT": "ELIGIBLE", "ETH/USDT": "UNKNOWN", "BTC/USDC": "UNKNOWN" });
   assert.equal(document.querySelector("[data-screener-shariah-venue]"), null);
+  // R20-09: opens on the eligible universe under Shariah Mode.
+  assert.deepEqual(symbolRows(), ["BTC/USDT"]);
+  fireEvent.click(screen.getByRole("button", { name: "Show all statuses" }));
+  await settle(2);
+  assert.deepEqual(shariahCells(), { "BTC/USDT": "ELIGIBLE", "ETH/USDT": "UNKNOWN", "BTC/USDC": "UNKNOWN" });
   fireEvent.click(screen.getByRole("button", { name: "Shariah-eligible only" }));
   await settle(2);
   assert.deepEqual(symbolRows(), ["BTC/USDT"]);

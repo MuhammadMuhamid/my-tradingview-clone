@@ -506,7 +506,17 @@ export interface ShariahSymbolStatus {
   buyAllowed: boolean;
   buyBlockedReason: string | null;
   sellAllowed: true;
+  /**
+   * R20-09: set when the instrument's canonical type settled the status (no
+   * account decision exists or is needed): conventional derivatives are
+   * EXCLUDED; indices, FX/metal contracts and stocks/funds are REVIEW.
+   * Absent from an older backend.
+   */
+  instrumentRule?: ShariahInstrumentRule | null;
 }
+
+export type ShariahInstrumentRule =
+  | "conventional_derivative" | "reference_index" | "fx_metal_contract_unresolved" | "equity_fund_unassessed";
 
 // ── Shariah Mode, and whether the executing side agrees ─────────────────────
 
@@ -1084,6 +1094,8 @@ export type ScreenerShariahStatus = ShariahClassification | "UNKNOWN";
  */
 export function screenerShariahStatus(status: ShariahSymbolStatus | undefined): ScreenerShariahStatus {
   if (!status) return "UNKNOWN";
+  // R20-09: a conventional derivative is EXCLUDED by its type, with no registry decision.
+  if (status.instrumentRule === "conventional_derivative") return "EXCLUDED";
   const { assetId, effectiveStatus } = status.shariah;
   return assetId === null ? "UNKNOWN" : effectiveStatus;
 }

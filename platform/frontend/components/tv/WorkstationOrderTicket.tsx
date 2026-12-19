@@ -27,19 +27,21 @@ export function WorkstationOrderTicket({ instrument }: { instrument: string }) {
   /*
    * OWNER17 SH-01C: a spot listing's Shariah status is the gate's answer for
    * THIS exact listing and this account — never the Binance pair's or another
-   * venue's. Other instrument types are outside the spot policy and are
-   * refused by the server's scope rule instead.
+   * venue's. R20-09: every other type asks the same gate too, which answers
+   * by instrument type (a conventional derivative is EXCLUDED; an index, FX
+   * pair, metal, stock or fund is REVIEW), so the ticket labels it under
+   * Shariah Mode instead of staying silent. The chart itself stays usable.
    */
-  const spot = identity?.type === "spot";
   const [shariah, setShariah] = useState<ShariahSymbolStatus | null>(null);
+  const known = identity !== null;
   useEffect(() => {
     setShariah(null);
-    if (!spot) return;
+    if (!known) return;
     let current = true;
     void shariahApi.status(instrument).then((status) => { if (current) setShariah(status); })
       .catch(() => { if (current) setShariah(null); });
     return () => { current = false; };
-  }, [instrument, spot]);
+  }, [instrument, known]);
   if (!identity) return null;
   const item = metadata?.instrument;
   const continuous = identity.type === "continuous_future";
@@ -78,8 +80,8 @@ export function WorkstationOrderTicket({ instrument }: { instrument: string }) {
       <dt className="text-ink-faint">Orders</dt><dd className="text-ink-muted">Not placed from this ticket</dd>
       <dt className="text-ink-faint">Provider sandbox</dt><dd data-ticket-sandbox className="text-ink-muted">{sandboxLine}</dd>
     </dl>
-    {spot && <div className="mt-3"><ShariahBuyNotice status={shariah}
-      href={shariah?.shariah.assetId ? `/shariah?asset=${encodeURIComponent(shariah.shariah.assetId)}` : "/shariah?view=screening"} /></div>}
+    <div className="mt-3 empty:hidden"><ShariahBuyNotice status={shariah}
+      href={shariah?.shariah.assetId ? `/shariah?asset=${encodeURIComponent(shariah.shariah.assetId)}` : "/shariah?view=screening"} /></div>
     {blocker ? <p role="alert" className="mt-3 rounded border border-warn/40 bg-warn/10 p-2 text-xs leading-5 text-warn">{blocker} No request was sent to Bot.</p>
       : item && <div className="mt-3 rounded border border-border bg-surface-2/50 p-2 text-xs leading-5 text-ink-muted">
         <p className="font-medium text-ink">The provider lists a sandbox, but this ticket does not place orders.</p>

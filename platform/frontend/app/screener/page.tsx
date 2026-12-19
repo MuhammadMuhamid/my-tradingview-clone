@@ -425,6 +425,20 @@ export default function ScannerPage() {
    */
   const shariahVenueAssessed = !snapshot || !onStarter || snapshot.exchange.toLowerCase() === "binance"
     || shariahIdentities.length > 0;
+  /*
+   * R20-09: under Shariah Mode the Screener opens on the eligible universe
+   * (once per visit, and only where rows can be matched to a decision — an
+   * unassessed venue would just empty the table). "Show all statuses" stays
+   * one click away as the explicit research view; a row is never a trade
+   * authorization either way, and the server gate decides every BUY.
+   */
+  const shariahDefaultApplied = useRef(false);
+  useEffect(() => {
+    if (shariahDefaultApplied.current || shariahMode !== "enforce" || !shariahStatuses || !shariahVenueAssessed) return;
+    shariahDefaultApplied.current = true;
+    setFilters((old) => old.categorical.shariah
+      ? old : { ...old, categorical: { ...old.categorical, shariah: ["ELIGIBLE"] } });
+  }, [shariahMode, shariahStatuses, shariahVenueAssessed]);
   const categoryLabel = WORKSTATION_CATEGORIES.find((item) => item.id === category)?.label ?? category;
   const listName = ownList ? ownList.universe.name
     : lists.find((item) => item.id === ownListId)?.name ?? "Your list";
@@ -748,6 +762,7 @@ export default function ScannerPage() {
             <span>
               Shariah Mode is {shariahMode === "enforce" ? <span className="text-up">ON</span> : "OFF"}
               {shariahMode === "enforce" ? " — only ELIGIBLE assets can be bought." : ""}
+              {" "}Screener rows are research, never a trade authorization.
             </span>
             <button
               className="scanner-control"
@@ -764,6 +779,10 @@ export default function ScannerPage() {
               {filters.categorical.shariah?.length === 1 && filters.categorical.shariah[0] === "ELIGIBLE"
                 ? "Show all statuses" : "Shariah-eligible only"}
             </button>
+            {shariahMode === "enforce" && shariahVenueAssessed && !(filters.categorical.shariah?.length === 1
+              && filters.categorical.shariah[0] === "ELIGIBLE") && (
+              <span data-screener-shariah-research>Showing every status for research.</span>
+            )}
             {!shariahVenueAssessed && (
               <span id="screener-shariah-venue" data-screener-shariah-venue>
                 Shariah decisions cover exact listings; {marketLabel} rows cannot be matched to one yet, so they are unassessed (UNKNOWN).
