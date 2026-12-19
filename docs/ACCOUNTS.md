@@ -342,8 +342,13 @@ account links a provider only from Profile while signed in. If someone registere
 your address and never verified it, nobody can take it back by signing in. Someone
 with access to the server releases it:
 
-    cd platform/backend && npm run release-unverified-email -- <email>                 # local
-    docker exec -i <backend> node dist/scripts/releaseUnverifiedEmail.js <email>         # deployed
+    cd platform/backend && npm run release-unverified-email -- <email>                 # local: shows what it holds
+    cd platform/backend && npm run release-unverified-email -- <email> --yes           # then deletes it
+    docker exec -i <backend> node dist/scripts/releaseUnverifiedEmail.js <email> [--yes] # deployed
+
+Without `--yes` it changes nothing and prints what the account holds (created, last
+sign-in, watchlists, scripts, backtests, alerts): where mail is not configured every
+password account is unverified, so check it is really not the address owner's.
 
 It refuses unless the email was never verified, no Google/GitHub identity is linked,
 two-factor is off and it is not the installation owner's account. It deletes that
