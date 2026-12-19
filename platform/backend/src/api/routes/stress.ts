@@ -545,7 +545,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
       return reply.code(409).send({ error: "This stress analysis is still running. Cancel it first; it can be deleted once it has ended." });
     }
     if (await stressRepo.deleteOwnedStressRun(id, userIdOf(req))) return reply.code(204).send();
-    return reply.code(409).send({ error: "This stress analysis changed state while it was being deleted. Try again." });
+    return reply.code(409).send({ error: "This stress analysis is still finishing (a window has not stopped yet). Try again in a moment, once it shows as ended." });
   });
 
   app.get("/api/stress/runs/:id/benchmark", async (req, reply) => {

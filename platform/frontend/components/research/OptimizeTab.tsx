@@ -823,7 +823,10 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
                     {" "}&ldquo;Most settings to test&rdquo; ({preview.budget.toLocaleString("en-US")}) is a ceiling, not a target.
                   </p>
                 )}
-                {/* R20-03: every part of the dates, its role and its exact bounds. */}
+                {/* R20-03: every part of the dates, its role and its planned bounds. Review LOW-1: the
+                    run splits the bars it actually covered (first to last simulated bar), so on a session
+                    market or partial history the applied bounds can differ slightly; the result shows them. */}
+                <p className="mt-1 text-ink-muted">Planned split of your dates (the result shows the split applied to the bars the run covered):</p>
                 <ul data-optimize-segments className="mt-1 space-y-0.5 text-ink-muted">
                   <li data-segment="in-sample"><span className="text-ink">Ranked on</span> (first part, in-sample):{" "}
                     {fmtUtcStamp(segments.inSample.start)} → {fmtUtcStamp(segments.inSample.end)}. {preview.objectiveText}</li>
@@ -840,7 +843,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
                 */}
                 <details data-optimize-cost className="mt-1 text-ink-muted">
                   <summary className="cursor-pointer select-none">
-                    Data and work: up to {preview.feedBarsPerRun.toLocaleString("en-US")} candles per setting × {preview.total.toLocaleString("en-US")} = {preview.feedBarsTotal.toLocaleString("en-US")}
+                    Data and work: up to {preview.feedBarsPerRun.toLocaleString("en-US")} candles per setting, {preview.feedBarsTotal.toLocaleString("en-US")} in total over {preview.total.toLocaleString("en-US")} setting{preview.total === 1 ? "" : "s"}
                   </summary>
                   <div className="mt-1 space-y-1 text-xs">
                     <p>

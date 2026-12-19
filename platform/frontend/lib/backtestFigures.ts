@@ -300,7 +300,11 @@ export function runSymbolLabel(symbol: string): string {
  * are stored as written, so this is done where they are shown.
  */
 export function friendlyIds(text: string): string {
-  return text.replace(/instrument:v1:[^\s,·()]+/gi, (id) => (canonicalDisplayParts(id) ? marketLabel(id) : id));
+  // Review LOW-2: punctuation ending a sentence ("… on instrument:v1:…:spot.") is not part of the id.
+  return text.replace(/instrument:v1:[^\s,·()]+/gi, (match) => {
+    const [, id, tail] = /^(.*?)([.;:]*)$/.exec(match)!;
+    return canonicalDisplayParts(id!) ? marketLabel(id!) + tail : match;
+  });
 }
 
 /** The original text, for a tooltip (the expert detail), when `friendlyIds` changed it. */

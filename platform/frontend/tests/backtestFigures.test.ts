@@ -376,6 +376,9 @@ test("R20-03: a run's market and a server-written title say ticker · venue; the
   assert.equal(idsTitle(title), title);
   assert.equal(idsTitle("Backtest · MA · ETHUSDT 4h"), undefined, "nothing to explain, no tooltip");
   assert.equal(friendlyIds("instrument:v1:nonsense"), "instrument:v1:nonsense", "an unreadable id is left as written");
+  // Review LOW-2: an id ending a sentence or clause is still read; the punctuation stays.
+  assert.equal(friendlyIds(`Ran on ${id}.`), "Ran on BTCUSD · Coinbase.");
+  assert.equal(friendlyIds(`${id}; then stopped`), "BTCUSD · Coinbase; then stopped");
   // The list filter finds a run by the words it shows.
   const r = { symbol: id, timeframe: "15m", status: "done" } as const;
   assert.equal(runMatches(r, null, "coinbase", "all"), true);

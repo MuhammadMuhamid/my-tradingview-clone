@@ -109,7 +109,7 @@ test("Optimize states the exact count and the plan before running, with the caut
   assert.match(review.textContent ?? "", /6 settings will be tested on MA \+ R:R v9/);
   // R20-03: what the estimate counts, in an expandable line; the per-setting candles name every timeframe read.
   const cost = assertPresent(review.querySelector("details[data-optimize-cost]"), "the estimate's details");
-  assert.match(cost.querySelector("summary")?.textContent ?? "", /^Data and work: up to 18,000 candles per setting × 6 = 108,000$/);
+  assert.match(cost.querySelector("summary")?.textContent ?? "", /^Data and work: up to 18,000 candles per setting, 108,000 in total over 6 settings$/);
   assert.match(cost.textContent ?? "", /Each setting simulates 2,160 \w+ chart bars, and reads every timeframe the strategy uses, warm-up before the start included: 1m 18,000 = 18,000 candles\./);
   assert.match(cost.textContent ?? "", /read from the venue once and reused .* not that many downloads\./);
   // 6 combinations under a ceiling of 50: all are tested, said in words.
