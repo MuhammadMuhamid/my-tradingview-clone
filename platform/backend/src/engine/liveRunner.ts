@@ -44,7 +44,7 @@ import { evaluateMtfLeanBar, type MtfLeanDecision, type MtfLeanStep } from "./mt
 import { INTERVAL_MS } from "../types/market";
 import { deliversLiveOrders } from "../types/deployments";
 import { applyPaperSignal } from "./paperBroker";
-import { evaluateShariahGate, type ShariahGateDeps, type ShariahGateDecision } from "../shariah/gate";
+import { evaluateShariahGate, signableContext, type ShariahGateDeps, type ShariahGateDecision } from "../shariah/gate";
 import * as paperRepo from "../repositories/paperFills";
 
 /**
@@ -741,9 +741,10 @@ export class LiveRunner {
      * authentication is the webhook secret, so the block is signed separately —
      * see `withShariahEvidence`.
      */
-    if (shariah) {
+    const signed = shariah ? signableContext(shariah) : null;
+    if (signed) {
       built = withShariahEvidence(built,
-        { symbol: dep.symbol, side: decision.action, context: shariah.context });
+        { symbol: dep.symbol, side: decision.action, context: signed });
     }
 
     /*

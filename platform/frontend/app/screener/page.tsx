@@ -16,7 +16,7 @@ import {
   type ScreenerPreferences, type SeriesSummary, type Snapshot,
 } from "@/lib/scanner/types";
 import {
-  screenerShariahIdentity, screenerShariahStatus, shariahApi, type ScreenerShariahStatus, type ShariahMode,
+  screenerShariahIdentity, screenerShariahStatus, shariahApi, type ShariahMode, type ShariahSymbolStatus,
 } from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
 import { FindMarketButton } from "@/components/tv/FindMarketButton";
@@ -87,7 +87,7 @@ export default function ScannerPage() {
   /** Why a market found by name cannot be added here (POLISH-01); null when none. */
   const [pickNote, setPickNote] = useState<string | null>(null);
   /** Exact listing identity (Binance pair or canonical id) -> this account's status (OWNER17 SH-01C). */
-  const [shariahStatuses, setShariahStatuses] = useState<Map<string, ScreenerShariahStatus> | null>(null);
+  const [shariahStatuses, setShariahStatuses] = useState<Map<string, ShariahSymbolStatus> | null>(null);
   const [shariahError, setShariahError] = useState<string | null>(null);
   const [shariahMode, setShariahMode] = useState<ShariahMode | null>(null);
   const [category, setCategory] = useState<WorkstationCategory>("crypto_spot");
@@ -164,7 +164,7 @@ export default function ScannerPage() {
         ids.length ? shariahApi.statuses(ids) : Promise.resolve([]), shariahApi.mode()]);
       // A newer set of rows was asked for meanwhile: its answer wins.
       if (!current()) return;
-      setShariahStatuses(new Map(statuses.map((status) => [status.symbol, screenerShariahStatus(status)])));
+      setShariahStatuses(new Map(statuses.map((status) => [status.symbol, status])));
       setShariahMode(mode.mode);
       setShariahError(null);
     } catch (e) {
@@ -411,7 +411,8 @@ export default function ScannerPage() {
       ...viewSnapshot,
       rows: viewSnapshot.rows.map((row) => {
         const identity = screenerShariahIdentity(row, viewSnapshot);
-        return { ...row, shariah: (identity && shariahStatuses.get(identity)) || ("UNKNOWN" as const) };
+        const status = identity ? shariahStatuses.get(identity) : undefined;
+        return { ...row, shariah: screenerShariahStatus(status), shariah_reason: status?.buyBlockedReason ?? null };
       }),
     };
   }, [viewSnapshot, shariahStatuses]);
@@ -432,6 +433,13 @@ export default function ScannerPage() {
    * one click away as the explicit research view; a row is never a trade
    * authorization either way, and the server gate decides every BUY.
    */
+  const eligibleOnly = filters.categorical.shariah?.length === 1 && filters.categorical.shariah[0] === "ELIGIBLE";
+  const toggleEligibleOnly = () => setFilters((old) => {
+    const showingEligibleOnly = old.categorical.shariah?.length === 1 && old.categorical.shariah[0] === "ELIGIBLE";
+    const next = { ...old.categorical };
+    if (showingEligibleOnly) delete next.shariah; else next.shariah = ["ELIGIBLE"];
+    return { ...old, categorical: next };
+  });
   const shariahDefaultApplied = useRef(false);
   useEffect(() => {
     if (shariahDefaultApplied.current || shariahMode !== "enforce" || !shariahStatuses || !shariahVenueAssessed) return;
@@ -768,19 +776,11 @@ export default function ScannerPage() {
               className="scanner-control"
               disabled={!shariahVenueAssessed}
               aria-describedby={shariahVenueAssessed ? undefined : "screener-shariah-venue"}
-              onClick={() => setFilters((old) => {
-                const showingEligibleOnly = old.categorical.shariah?.length === 1
-                  && old.categorical.shariah[0] === "ELIGIBLE";
-                const next = { ...old.categorical };
-                if (showingEligibleOnly) delete next.shariah; else next.shariah = ["ELIGIBLE"];
-                return { ...old, categorical: next };
-              })}
+              onClick={toggleEligibleOnly}
             >
-              {filters.categorical.shariah?.length === 1 && filters.categorical.shariah[0] === "ELIGIBLE"
-                ? "Show all statuses" : "Shariah-eligible only"}
+              {eligibleOnly ? "Show all statuses" : "Shariah-eligible only"}
             </button>
-            {shariahMode === "enforce" && shariahVenueAssessed && !(filters.categorical.shariah?.length === 1
-              && filters.categorical.shariah[0] === "ELIGIBLE") && (
+            {shariahMode === "enforce" && shariahVenueAssessed && !eligibleOnly && (
               <span data-screener-shariah-research>Showing every status for research.</span>
             )}
             {!shariahVenueAssessed && (
@@ -845,7 +845,13 @@ export default function ScannerPage() {
             showExtras={showExtras} onToggleGroup={toggleGroup}
             onTimeframeChange={changeIndicatorTimeframe} busy={busy !== null} columnSet={columnSet}
             onRemoveSymbol={!onStarter ? removeFromOwnList : operator ? removeSymbol : undefined}
-            causeShownAbove={state.exchangeWide} />
+            causeShownAbove={state.exchangeWide}
+            emptyNote={eligibleOnly ? (
+              <p className="mt-2 flex flex-wrap items-center gap-2" data-screener-empty-shariah>
+                <span>The Shariah-eligible view is on{shariahMode === "enforce" ? " (Shariah Mode is ON)" : ""}, and no market here is ELIGIBLE for you.</span>
+                <button className="scanner-control" onClick={toggleEligibleOnly}>Show all statuses</button>
+              </p>
+            ) : undefined} />
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-sm text-ink-muted">
             <div className="text-center">

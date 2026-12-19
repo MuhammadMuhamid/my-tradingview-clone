@@ -108,7 +108,8 @@ test("a Kraken row says Kraken and offers no chart it cannot name exactly", asyn
  * ELIGIBLE only where the fixture says so. Anything not listed has no
  * registry identity. Every request's identities are recorded.
  */
-type Answer = { assetId: string | null; effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED" };
+type Answer = { assetId: string | null; effectiveStatus: "ELIGIBLE" | "REVIEW" | "EXCLUDED";
+  instrumentRule?: string; reason?: string };
 const asked: string[][] = [];
 function serveShariah(answers: Record<string, Answer>, mode: "enforce" | "off" = "enforce"): void {
   asked.length = 0;
@@ -123,7 +124,8 @@ function serveShariah(answers: Record<string, Answer>, mode: "enforce" | "off" =
           symbol, mode,
           shariah: { mode, policyVersion: mode === "enforce" ? "TS_SHARIAH_V1" : null, assetId: a.assetId, baseAsset: null,
             effectiveStatus: a.effectiveStatus, publicationId: null },
-          buyAllowed: mode === "off" || a.effectiveStatus === "ELIGIBLE", buyBlockedReason: null, sellAllowed: true,
+          buyAllowed: mode === "off" || a.effectiveStatus === "ELIGIBLE", buyBlockedReason: a.reason ?? null, sellAllowed: true,
+          instrumentRule: a.instrumentRule ?? null,
         };
       }),
     };
@@ -193,7 +195,8 @@ test("a USD-quoted listing reads its own decision: EXCLUDED is EXCLUDED", async 
   render(<ScannerPage />);
   await settle(8);
   // R20-09: the eligible default hides it; the research view shows its own decision.
-  fireEvent.click(screen.getByRole("button", { name: "Show all statuses" }));
+  // (The empty table offers the same button — review LOW-1 — so take the header's.)
+  fireEvent.click(screen.getAllByRole("button", { name: "Show all statuses" })[0]!);
   await settle(2);
   assert.deepEqual(shariahCells(), { "SOL/USD": "EXCLUDED" });
 });
@@ -231,4 +234,34 @@ test("on Binance the Shariah-eligible toggle still filters by the account's deci
   fireEvent.click(screen.getByRole("button", { name: "Shariah-eligible only" }));
   await settle(2);
   assert.deepEqual(symbolRows(), ["BTC/USDT"]);
+});
+
+test("review LOW-1: an eligible-only view that is empty names the Shariah filter and offers Show all statuses there", async () => {
+  serve(COINBASE, [row(COINBASE, "ETH/USDT", 3_000), row(COINBASE, "ADA/USDT", 1)]);
+  serveShariah({ [CB("ETH", "USDT")]: { assetId: "11", effectiveStatus: "REVIEW" } });
+  render(<ScannerPage />);
+  await settle(8);
+  assert.deepEqual(symbolRows(), []);
+  const empty = document.querySelector("[data-screener-empty-shariah]");
+  assert.ok(empty, "the empty state must say the Shariah filter is why");
+  assert.match(empty!.textContent ?? "", /Shariah-eligible/);
+  fireEvent.click(within(empty as HTMLElement).getByRole("button", { name: "Show all statuses" }));
+  await settle(2);
+  assert.deepEqual([...symbolRows()].sort(), ["ADA/USDT", "ETH/USDT"]);
+});
+
+test("review LOW-2: a row the gate answers by instrument type reads that status, with the gate's reason on hover", async () => {
+  // Labelled fixture: the gate's typed answer (as for a stock/FX/metal/derivative listing) keyed to a row identity.
+  serve(COINBASE, [row(COINBASE, "SOL/USDT", 150), row(COINBASE, "ADA/USDT", 1)]);
+  serveShariah({
+    [CB("SOL", "USDT")]: { assetId: null, effectiveStatus: "EXCLUDED", instrumentRule: "conventional_derivative",
+      reason: "Shariah Mode is on and this is a perpetual contract (fixture)." },
+  });
+  render(<ScannerPage />);
+  await settle(8);
+  fireEvent.click(screen.getAllByRole("button", { name: "Show all statuses" })[0]!);
+  await settle(2);
+  assert.deepEqual(shariahCells(), { "SOL/USDT": "EXCLUDED", "ADA/USDT": "UNKNOWN" });
+  const cell = screen.getByRole("row", { name: /^SOL\/USDT,/ }).querySelector("td[title^='Shariah —']");
+  assert.match(cell?.getAttribute("title") ?? "", /perpetual contract \(fixture\)/);
 });

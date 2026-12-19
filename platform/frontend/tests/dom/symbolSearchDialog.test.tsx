@@ -725,3 +725,41 @@ test("review F4: typing clears Load more, so a page of the last query is never a
     await settle();
   }
 });
+
+test("R20-09 under Shariah Mode the gate's buyable markets lead, the rest stay listed and marked", async () => {
+  // Labelled fixture answers: only LINK/USDT is ELIGIBLE; every other row is refused with a reason.
+  const statusAsked: string[] = [];
+  server.routes.set("GET /api/shariah/mode", () => ({ mode: "enforce", policyVersion: "TS_SHARIAH_V1" }));
+  server.routes.set("GET /api/shariah/status", (_body, url: URL) => {
+    const symbols = (url.searchParams.get("symbols") ?? "").split(",");
+    statusAsked.push(...symbols);
+    return { mode: "enforce", policyVersion: "TS_SHARIAH_V1", statuses: symbols.map((symbol) => {
+      const ok = symbol.includes(":LINK:");
+      return { symbol, mode: "enforce", buyAllowed: ok, sellAllowed: true, instrumentRule: null,
+        buyBlockedReason: ok ? null : "Shariah Mode is on and this is not ELIGIBLE (fixture).",
+        shariah: { mode: "enforce", policyVersion: "TS_SHARIAH_V1", assetId: ok ? "1" : null, baseAsset: null,
+          effectiveStatus: ok ? "ELIGIBLE" : "REVIEW", publicationId: null } };
+    }) };
+  });
+  const view = render(<SymbolSearch open current={CURRENT} onClose={() => {}} onSelect={() => {}} />);
+  await settle();
+  await advance(220);
+  const dialog = view.baseElement.querySelector<HTMLElement>('[role="dialog"][aria-label="Symbol search"]')!;
+  fireEvent.change(dialog.querySelector<HTMLInputElement>("input")!, { target: { value: "USDT" } });
+  await advance(220);
+  await settle(4);
+  const rows = rowsOf(dialog);
+  const tickers = rows.map((row) => row.textContent ?? "");
+  assert.ok(rows.length >= 5, `the fixture search must list several markets: ${tickers.join(" | ")}`);
+  assert.ok(statusAsked.some((s) => s.includes(":LINK:")), "statuses are read through the existing bulk status route");
+  assert.equal(rows[0]!.getAttribute("aria-current"), "true", "the chart's own instrument keeps its lead");
+  assert.match(tickers[1]!, /LINKUSDT/, "the eligible market comes next");
+  assert.equal(rows[1]!.querySelector("[data-row-shariah]"), null, "an eligible row is not marked");
+  for (const row of rows.slice(2)) {
+    const mark = row.querySelector("[data-row-shariah]");
+    assert.ok(mark, `every other row is marked, never hidden: ${row.textContent}`);
+    assert.match(mark!.textContent ?? "", /Shariah REVIEW · no new buys/);
+    assert.match(mark!.getAttribute("title") ?? "", /fixture/);
+  }
+  // The rest keep the search's own order: proven on `eligibleFirst` in tests/shariah.test.ts (stable partition).
+});

@@ -88,12 +88,12 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
     // an intent or reaching the Bot boundary.
     let shariah: ShariahRequestContext | undefined;
     try {
-      shariah = await assertShariahExposureAllowed(
+      shariah = (await assertShariahExposureAllowed(
         // OWNER17 SH-01 B1: the signed-in account's own Mode and decisions.
         { symbol: command.venueSymbol, canonicalInstrumentId: command.canonicalInstrumentId, venue, side: command.side,
           userId: userIdOf(req) },
         shariahDeps,
-      );
+      )) ?? undefined;
     } catch (error) {
       // No screening read may trap a Spot exit. Healthy provenance is kept;
       // unavailable provenance is omitted, never turned into an approval.

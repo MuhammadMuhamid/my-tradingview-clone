@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type SymbolSearchResult } from "@/lib/api";
 import { shortReason } from "@/lib/errorCopy";
 import { CaretGlyph } from "@/components/ui";
@@ -13,6 +13,7 @@ import {
   type SearchAssetClass, type SearchExpiry, type SearchInstrumentType, type SearchIntent,
 } from "@/lib/symbolSearch";
 import { displayTicker, storedSymbol } from "@/lib/instrument";
+import { eligibleFirst, shariahApi, type ShariahMode, type ShariahSymbolStatus } from "@/lib/shariah";
 
 /**
  * The symbol dialog.
@@ -153,6 +154,9 @@ const TITLES: Readonly<Record<SymbolSearchMode, string>> = Object.freeze({
   symbol: "Symbol search", compare: "Compare symbol",
 });
 
+/** The identity a search row's Shariah status is read by: its exact canonical id, else its Binance pair. */
+const shariahKey = (row: SymbolSearchResult): string => row.canonicalId ?? row.symbol;
+
 export function SymbolSearch({
   open, current, mode = "symbol", seed, onClose, onSelect, onSymbolAdded, registers = true,
 }: {
@@ -236,6 +240,40 @@ export function SymbolSearch({
   /** The rows and their kind as of the last render, for the search effect (UX-02). */
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  /*
+   * R20-09: under this account's Shariah Mode the list leads with what the
+   * server gate would let it buy and marks every other row (never hides one:
+   * charts and analysis stay open for all). The gate's own status read, the
+   * same one the Screener and ticket use; nothing is decided here.
+   */
+  const [shariahMode, setShariahMode] = useState<ShariahMode | null>(null);
+  const [shariahStatuses, setShariahStatuses] = useState<ReadonlyMap<string, ShariahSymbolStatus>>(new Map());
+  const shariahAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    shariahAsked.current = new Set();
+    setShariahStatuses(new Map());
+    void shariahApi.mode().then((m) => { if (live) setShariahMode(m.mode); }).catch(() => { if (live) setShariahMode(null); });
+    return () => { live = false; };
+  }, [open]);
+  useEffect(() => {
+    if (!open || shariahMode !== "enforce") return;
+    const keys = [...new Set(rows.map(shariahKey))].filter((k) => !shariahAsked.current.has(k));
+    if (keys.length === 0) return;
+    keys.forEach((k) => shariahAsked.current.add(k));
+    void shariahApi.statuses(keys).then((answers) => setShariahStatuses((old) => {
+      const next = new Map(old);
+      for (const answer of answers) next.set(answer.symbol, answer);
+      return next;
+    })).catch(() => {
+      // Review R20-09 recheck LOW-1: a failed read is asked again on the next rows change, not left unmarked.
+      keys.forEach((k) => shariahAsked.current.delete(k));
+    });
+  }, [open, shariahMode, rows]);
+  const shown = useMemo(() => shariahMode === "enforce"
+    ? eligibleFirst(rows, shariahKey, shariahStatuses, (r) => (r.canonicalId ?? r.symbol) === current)
+    : rows, [rows, shariahMode, shariahStatuses, current]);
   const startListRef = useRef(startList);
   startListRef.current = startList;
   /** Runs the debounced search immediately, cancelling the timer. */
@@ -583,7 +621,7 @@ export function SymbolSearch({
         || target.matches?.("[data-idx]") === true;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setCursor((c) => moveCursor(c, e.key === "ArrowDown" ? 1 : -1, rows.length));
+        setCursor((c) => moveCursor(c, e.key === "ArrowDown" ? 1 : -1, shown.length));
         return;
       }
       if (e.key === "Enter") {
@@ -598,7 +636,7 @@ export function SymbolSearch({
           flushSearch.current?.();
           return;
         }
-        const row = rowAtCursor(rows, cursor);
+        const row = rowAtCursor(shown, cursor);
         if (row) { claim(e); void choose(row); }
         return;
       }
@@ -623,7 +661,7 @@ export function SymbolSearch({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
     // `intentVersion` is a deliberate re-subscribe trigger, not a value read.
-  }, [open, rows, intentVersion, term, quote, venue, type, expiry, chip, cursor, choose, onClose, bumpIntent]);
+  }, [open, shown, intentVersion, term, quote, venue, type, expiry, chip, cursor, choose, onClose, bumpIntent]);
 
   /*
    * A pointer anywhere else dismisses an open filter menu, before that click
@@ -956,8 +994,9 @@ export function SymbolSearch({
               {startList === "recent" ? "Recent symbols" : "Your symbols"}
             </div>
           )}
-          {rows.map((r, i) => {
+          {shown.map((r, i) => {
             const isCurrent = (r.canonicalId ?? r.symbol) === current;
+            const shariah = shariahMode === "enforce" ? shariahStatuses.get(shariahKey(r)) : undefined;
             const venueLabel = venues.find((v) => v.id === r.venueId)?.label ?? r.venueId ?? SEARCH_VENUE;
             const description = rowDescription(r);
             const ticker = rowTicker(r);
@@ -1023,6 +1062,13 @@ export function SymbolSearch({
                   {availability.state !== "available" && (
                     <span data-row-availability={availability.state} className="ml-2 text-[13px] text-ink-faint">
                       {availability.text}
+                    </span>
+                  )}
+                  {/* R20-09: what Shariah Mode would refuse to BUY, in text; the chart still opens. */}
+                  {shariah && !shariah.buyAllowed && (
+                    <span data-row-shariah={shariah.shariah.effectiveStatus} className="ml-2 text-[13px] text-warn"
+                      title={shariah.buyBlockedReason ?? undefined}>
+                      Shariah {shariah.shariah.effectiveStatus} · no new buys
                     </span>
                   )}
                 </span>

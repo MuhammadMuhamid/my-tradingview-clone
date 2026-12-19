@@ -1094,10 +1094,27 @@ export type ScreenerShariahStatus = ShariahClassification | "UNKNOWN";
  */
 export function screenerShariahStatus(status: ShariahSymbolStatus | undefined): ScreenerShariahStatus {
   if (!status) return "UNKNOWN";
-  // R20-09: a conventional derivative is EXCLUDED by its type, with no registry decision.
-  if (status.instrumentRule === "conventional_derivative") return "EXCLUDED";
+  // R20-09: a type rule is the gate's own answer (derivative EXCLUDED; index, FX/metal,
+  // stock/fund REVIEW) with no registry decision — read it as the ticket does.
+  if (status.instrumentRule) return status.shariah.effectiveStatus;
   const { assetId, effectiveStatus } = status.shariah;
   return assetId === null ? "UNKNOWN" : effectiveStatus;
+}
+
+/**
+ * R20-09: symbol search under Shariah Mode lists the markets the gate would
+ * let this account buy first, and keeps every other row (marked, never
+ * hidden). A stable partition: the pinned row (the chart's own instrument)
+ * keeps its lead, and within each group the search's own order (relevance or
+ * A–Z) is unchanged. A row with no answer yet stays with the others.
+ */
+export function eligibleFirst<T>(
+  rows: readonly T[], keyOf: (row: T) => string,
+  statuses: ReadonlyMap<string, Pick<ShariahSymbolStatus, "buyAllowed">>, pinned: (row: T) => boolean,
+): T[] {
+  const rank = (row: T) => pinned(row) ? 0 : statuses.get(keyOf(row))?.buyAllowed ? 1 : 2;
+  return rows.map((row, i) => ({ row, i, r: rank(row) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.row);
 }
 
 // ── Research workflow (SHARIAH-01): ① choose ② export ③ import ④ approve ──────

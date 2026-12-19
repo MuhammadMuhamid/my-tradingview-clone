@@ -24,7 +24,7 @@ import { config as appConfig } from "../../config";
 import * as liveSafety from "../../repositories/liveSafety";
 import * as paperRepo from "../../repositories/paperFills";
 import { PAPER_COMMISSION_PCT, summarisePaper } from "../../engine/paperBroker";
-import { evaluateShariahGate, type ShariahGateDeps, type ShariahGateDecision } from "../../shariah/gate";
+import { evaluateShariahGate, signableContext, type ShariahGateDeps, type ShariahGateDecision } from "../../shariah/gate";
 
 const DELIVERY_MODES: DeliveryMode[] = ["3commas", "custom", "off", "paper"];
 
@@ -477,8 +477,9 @@ export function deploymentRoutes(
       // Same reasoning as LiveRunner: the gate above decided, and the decision
       // has to travel with the order so the receiver can apply it too.
       const payload = buildPayload(dep, ctx);
-      const built = shariah ? withShariahEvidence(payload,
-        { symbol: dep.symbol, side: body.action, context: shariah.context }) : payload;
+      const signed = shariah ? signableContext(shariah) : null;
+      const built = signed ? withShariahEvidence(payload,
+        { symbol: dep.symbol, side: body.action, context: signed }) : payload;
       if (built.dedupeKey && await alertRepo.dedupeKeyExists(dep.id, built.dedupeKey)) {
         return reply.code(409).send({ error: "duplicate test signal" });
       }

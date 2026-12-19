@@ -36,6 +36,8 @@ interface Props {
    * instead of repeating the full sentence 36 times.
    */
   causeShownAbove?: boolean;
+  /** R20-09: shown under the empty-filter line when the page knows why (e.g. the Shariah eligible-only view). */
+  emptyNote?: React.ReactNode;
   /** R20-02: which view; "checklist" is the full expert grid (the default before views existed). */
   columnSet?: ScreenerColumnSet;
 }
@@ -71,6 +73,7 @@ export function ScreenerTable({
   onRemoveSymbol,
   causeShownAbove = false,
   columnSet = "checklist",
+  emptyNote,
 }: Props) {
   const grid = columnSet === "checklist";
   // The MTF checklist is why this screen exists now, so it leads the sort.
@@ -375,9 +378,10 @@ export function ScreenerTable({
       </table>
 
       {displayRows.length === 0 && (
-        <p className="p-6 text-sm text-ink-muted">
-          No rows match the active filters.
-        </p>
+        <div className="p-6 text-sm text-ink-muted">
+          <p>No rows match the active filters.</p>
+          {emptyNote}
+        </div>
       )}
     </div>
   );
