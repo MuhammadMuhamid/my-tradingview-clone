@@ -54,7 +54,9 @@ const ERRORS: Record<string, string> = {
   invite_expired: "That invitation code has expired.",
   invite_unknown: "That invitation code wasn't found. Check it was typed exactly as you were given it.",
   invite_account_exists: "That Google account, or its email address, already has a Trading Scene account, so your invitation code was not used. Sign in to that account the way you usually do; to use this Google account with it, link Google from your Profile once you're signed in.",
-  // REVIEW-O17-INVITE-01 H1: invite-only installations never join an account by its email.
+  // Owner decision 9 (was REVIEW-O17-INVITE-01 H1, invite-only): no installation joins a Google/GitHub
+  // identity to an existing account by its email; the owner links it from Profile. There is no
+  // password reset by email, so "ask this installation's operator" is the only recovery to offer.
   google_link_from_profile: "An account with this email already exists, and this Google account isn't linked to it. Sign in the way you usually do, then link Google from your Profile. If you can't sign in, ask this installation's operator.",
   github_link_from_profile: "An account with this email already exists, and this GitHub account isn't linked to it. Sign in the way you usually do, then link GitHub from your Profile. If you can't sign in, ask this installation's operator.",
   invite_closed: "Invitations are not being accepted right now. Your invitation code was not used.",

@@ -320,7 +320,7 @@ test("account security", async (t) => {
     }
   });
 
-  await t.test("GitHub: a verified account joins and keeps its second factor; an unverified one loses a squatter's", async () => {
+  await t.test("GitHub: a new address makes a verified account; an existing account is never joined by its email (decision 9)", async () => {
     Object.assign(config, { githubClientId: "id", githubClientSecret: "secret" });
     const realFetch = globalThis.fetch;
     let identity = { id: 7, email: "" };
@@ -348,26 +348,31 @@ test("account security", async (t) => {
     assert.equal((await me(session(created)!)).emailVerified, true);
     assert.equal((await me(session(created)!)).githubLinked, true);
 
-    // Someone who never proved the address: their password goes.
+    // An unverified registration of that address is not reclaimed: refused, and it keeps its password and session.
     const squatter = await signUp("victim@example.com");
     identity = { id: 101, email: "victim@example.com" };
-    const joined = await signInWithGithub();
-    assert.equal((await call(null, "POST", "/api/auth/login", { email: "victim@example.com", password: "correct horse battery" })).statusCode, 401);
-    assert.equal((await call(squatter.cookie, "GET", "/api/watchlists")).statusCode, 401, "their session ends");
-    assert.equal((await me(session(joined)!)).emailVerified, true);
+    const refusedUnverified = await signInWithGithub();
+    assert.equal(refusedUnverified.headers.location, "/login?error=github_link_from_profile");
+    assert.equal(session(refusedUnverified), null);
+    assert.equal((await call(null, "POST", "/api/auth/login", { email: "victim@example.com", password: "correct horse battery" })).statusCode, 200);
+    assert.equal((await call(squatter.cookie, "GET", "/api/watchlists")).statusCode, 200, "no account changed");
+    assert.equal((await me(squatter.cookie)).githubLinked, false);
 
-    // A verified account keeps its password, and must pass its second factor.
+    // A verified account with two-factor on is not joined either, and no second-factor step is offered.
     const owner = await signUp("owner-gh@example.com");
     await verify("owner-gh@example.com");
     const { secret } = await enable2fa(owner.cookie);
     identity = { id: 102, email: "owner-gh@example.com" };
     const second = await signInWithGithub();
-    assert.match(second.headers.location as string, /^\/login\?step=2fa/);
+    assert.equal(second.headers.location, "/login?error=github_link_from_profile");
     assert.equal(session(second), null);
-    const proof = pending(second);
-    const done = await call(proof, "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+    assert.equal(pending(second), null);
+    // Its own sign-in still asks for, and passes, the second factor.
+    const own = await call(null, "POST", "/api/auth/login", { email: "owner-gh@example.com", password: "correct horse battery" });
+    assert.equal(own.json().twoFactorRequired, true);
+    const done = await call(pending(own), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
     assert.equal(done.statusCode, 200, done.body);
-    assert.equal((await call(null, "POST", "/api/auth/login", { email: "owner-gh@example.com", password: "correct horse battery" })).json().twoFactorRequired, true);
+    assert.equal(done.json().user.githubLinked, false, "nothing was linked by email");
 
     // The administrator is never joined by email.
     await query("UPDATE users SET email = 'admin-gh@example.com' WHERE id = $1", [ADMIN_USER_ID]);

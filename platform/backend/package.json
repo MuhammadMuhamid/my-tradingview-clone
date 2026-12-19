@@ -15,6 +15,7 @@
     "test": "node --no-maglev --env-file=tests/test.env --import tsx --test tests/*.test.ts tests/*.test.mjs",
     "hash-password": "tsx src/security/session.ts",
     "reset-admin-2fa": "tsx src/scripts/resetAdmin2fa.ts",
+    "release-unverified-email": "tsx src/scripts/releaseUnverifiedEmail.ts",
     "set-role": "tsx src/scripts/setRole.ts",
     "invitations": "tsx src/scripts/invitations.ts",
     "lint": "eslint src tests scripts --max-warnings=0",

@@ -1,11 +1,13 @@
 /**
- * Provider links (Google, GitHub) against the account-takeover defect A1, through
- * the real API and session gate against a real PostgreSQL. Both providers are
- * faked by replacing global fetch, as `accountSecurityDb.test.ts` does.
+ * Provider links (Google, GitHub), through the real API and session gate against
+ * a real PostgreSQL. Both providers are faked by replacing global fetch, as
+ * `accountSecurityDb.test.ts` does.
  *
- * A1: an unverified squatter linked their OWN GitHub from the squatted account;
- * the real owner's Google sign-in reclaimed the account but kept that GitHub id,
- * so the squatter could sign straight back in.
+ * Owner decision 9 (2026-12-20): an existing account is never joined or
+ * reclaimed by a provider identity's matching email, in any mode. An existing
+ * account gets a provider only through "Link Google/GitHub" from a signed-in
+ * Profile. (This file used to pin the A1 reclaim defect and the reclaim itself;
+ * the reclaim is gone, so those cases now assert the refusal.)
  *
  * Runs in its OWN database, for the reason `accountsDb.test.ts` gives.
  */
@@ -36,7 +38,7 @@ async function prepare(): Promise<string | null> {
 
 type Res = { statusCode: number; body: string; headers: Record<string, unknown>; json: () => unknown };
 
-test("provider links and the unverified-account reclaim", async (t) => {
+test("provider links; no joining or reclaiming by email", async (t) => {
   const skip = await prepare();
   if (skip && !process.env.CI) { t.skip(skip); return; }
   assert.equal(skip, null, skip ?? "");
@@ -184,94 +186,49 @@ test("provider links and the unverified-account reclaim", async (t) => {
     return { secret, cookie: session(enabled)! };
   };
 
-  // ── 1. A1 exactly, and its mirror ──────────────────────────────────────────
+  // ── 1. No joining or reclaiming by email (owner decision 9, 2026-12-20) ────
+  //
+  // Previously (A1 / "reclaim") a provider sign-in whose verified email matched
+  // an UNVERIFIED account took that account back, and matched a VERIFIED one
+  // joined it. Now neither happens in any mode: the identity is refused with
+  // `<kind>_link_from_profile`, no session is issued, nothing is written.
 
-  await t.test("A1: a GitHub link made by an unverified squatter does not survive the owner's Google sign-in", async () => {
-    const squatter = await signUp("victim1@example.com");
-    github = { id: 900, email: "attacker@evil.test" };
-    await oauth("github", squatter.cookie, "link");
-    // An account poisoned before the fix already carries the link: make sure it does either way.
-    await query("UPDATE users SET github_id = '900' WHERE id = $1", [squatter.id]);
-
-    google = { sub: "google-sub-victim1", email: "victim1@example.com" };
-    const owner = await oauth("google", null);
-    const ownerCookie = session(owner);
-    assert.ok(ownerCookie, owner.headers.location as string);
-    assert.equal((await me(ownerCookie)).user?.id, squatter.id, "the owner has the account");
-    const after = await row(squatter.id);
-    assert.equal(after.github_id, null, "the squatter's GitHub id is gone");
-    assert.equal(after.google_sub, "google-sub-victim1");
-    assert.equal((await me(ownerCookie)).user?.githubLinked, false);
-
-    github = { id: 900, email: "attacker@evil.test" };
-    const back = await withSignupsClosed(() => oauth("github", null));
-    assert.equal(session(back), null, "the attacker gets no session");
-    assert.match(String(back.headers.location), /error=/);
-    assert.equal((await row(squatter.id)).github_id, null);
-  });
-
-  await t.test("A1 mirror: a Google link made by an unverified squatter does not survive the owner's GitHub sign-in", async () => {
-    const squatter = await signUp("victim1b@example.com");
-    google = { sub: "google-sub-attacker", email: "attacker@evil.test" };
-    await oauth("google", squatter.cookie, "link");
-    await query("UPDATE users SET google_sub = 'google-sub-attacker' WHERE id = $1", [squatter.id]);
-
-    github = { id: 911, email: "victim1b@example.com" };
-    const owner = await oauth("github", null);
-    const ownerCookie = session(owner);
-    assert.ok(ownerCookie, owner.headers.location as string);
-    assert.equal((await me(ownerCookie)).user?.id, squatter.id);
-    const after = await row(squatter.id);
-    assert.equal(after.google_sub, null, "the squatter's Google id is gone");
-    assert.equal(after.github_id, "911");
-
-    google = { sub: "google-sub-attacker", email: "attacker@evil.test" };
-    const back = await withSignupsClosed(() => oauth("google", null));
-    assert.equal(session(back), null, "the attacker gets no session");
-    assert.equal((await row(squatter.id)).google_sub, null);
-  });
-
-  // ── 2. Everything the squatter set up goes ─────────────────────────────────
-
-  await t.test("a reclaim clears password, 2FA, recovery codes, both providers, devices, links and avatar", async () => {
+  await t.test("owner decision 9: a provider sign-in never reclaims an unverified account by its email; nothing on it changes", async () => {
     const squatter = await signUp("victim2@example.com");
-    const verificationMail = [...inbox].reverse().find((m) => m.to === "victim2@example.com")!;
     assert.equal((await call(squatter.cookie, "PATCH", "/api/auth/profile", { avatarUrl: "https://evil.test/track.png" })).statusCode, 200);
     await saveSubscription(squatter.id, { endpoint: "https://fcm.googleapis.com/fcm/send/squatter-phone", p256dh: "p", auth: "a" });
-    await query(`UPDATE users SET google_sub = 'google-sub-squatter2', totp_secret_enc = 'enc:fake',
-                   totp_enabled_at = now(), totp_last_step = 42 WHERE id = $1`, [squatter.id]);
-    await query("INSERT INTO totp_recovery_codes (code_hash, user_id) VALUES ('rc-a', $1), ('rc-b', $1)", [squatter.id]);
-    // With 2FA on, the squatter's password gives a pending proof; it must die too.
-    const proofRes = await call(null, "POST", "/api/auth/login", { email: "victim2@example.com", password: "correct horse battery" });
-    assert.equal((proofRes.json() as { twoFactorRequired?: boolean }).twoFactorRequired, true);
-    const proof = pending(proofRes)!;
+    // An account poisoned before the A1 fix may still carry its own provider link.
+    await query("UPDATE users SET google_sub = 'google-sub-squatter2' WHERE id = $1", [squatter.id]);
     const before = await row(squatter.id);
+    const logins = await count("login_events", squatter.id);
+    const tokens = await count("email_verification_tokens", squatter.id);
 
-    github = { id: 501, email: "victim2@example.com", avatar: "https://avatars.githubusercontent.com/u/501" };
-    const owner = await oauth("github", null);
-    const ownerCookie = session(owner);
-    assert.ok(ownerCookie, owner.headers.location as string);
+    for (const [provider, set] of [
+      ["github", () => { github = { id: 501, email: "victim2@example.com", avatar: "https://avatars.githubusercontent.com/u/501" }; }],
+      ["google", () => { google = { sub: "google-sub-victim2", email: "VICTIM2@example.com" }; }],
+    ] as const) {
+      set();
+      const refused = await oauth(provider, null);
+      assert.equal(String(refused.headers.location), `/login?error=${provider}_link_from_profile`, provider);
+      assert.equal(session(refused), null, `${provider}: no session`);
+      assert.equal(pending(refused), null, `${provider}: no second-factor step either`);
+    }
+    // Signups closed changes nothing: still the Profile-link answer, not "closed".
+    github = { id: 501, email: "victim2@example.com" };
+    const closed = await withSignupsClosed(() => oauth("github", null));
+    assert.equal(String(closed.headers.location), "/login?error=github_link_from_profile");
 
-    const after = await row(squatter.id);
-    assert.equal(after.password_hash, null, "password");
-    assert.equal(after.totp_secret_enc, null, "TOTP secret");
-    assert.equal(after.totp_enabled_at, null, "TOTP enabled");
-    assert.equal(Number(after.totp_last_step), 0, "TOTP step");
-    assert.equal(after.google_sub, null, "the other provider");
-    assert.equal(after.github_id, "501", "the provider in use");
-    assert.equal(after.avatar_url, "https://avatars.githubusercontent.com/u/501", "the squatter's avatar");
-    assert.ok(after.email_verified_at, "verified");
-    assert.ok(after.session_version > before.session_version, "sessions revoked");
-    assert.equal(await count("totp_recovery_codes", squatter.id), 0, "recovery codes");
-    assert.equal(await count("push_subscriptions", squatter.id), 0, "push devices");
-    assert.equal(await count("email_verification_tokens", squatter.id), 0, "verification links");
+    assert.deepEqual(await row(squatter.id), before, "no account changed: password, links, 2FA, avatar, version");
+    assert.equal(await count("login_events", squatter.id), logins, "no sign-in recorded");
+    assert.equal(await count("push_subscriptions", squatter.id), 1, "devices untouched");
+    assert.equal(await count("email_verification_tokens", squatter.id), tokens, "verification links untouched");
+    assert.equal((await call(squatter.cookie, "GET", "/api/watchlists")).statusCode, 200, "the registrant's session carries on");
+    assert.equal((await query("SELECT 1 FROM users WHERE github_id = '501' OR google_sub = 'google-sub-victim2'")).rowCount, 0,
+      "the provider identities were linked nowhere");
+  });
 
-    assert.equal((await call(squatter.cookie, "GET", "/api/watchlists")).statusCode, 401, "the squatter's session");
-    assert.equal((await call(proof, "POST", "/api/auth/2fa/login", { code: "123456" })).statusCode, 401, "the pending proof");
-    assert.equal((await call(null, "POST", "/api/auth/login", { email: "victim2@example.com", password: "correct horse battery" })).statusCode, 401);
-    assert.equal((await call(null, "POST", "/api/auth/email/verify", { token: tokenFrom(verificationMail.text) })).statusCode, 400,
-      "the squatter's verification link is dead");
-    assert.equal((await me(ownerCookie)).user?.id, squatter.id);
+  await t.test("owner decision 9: the users repository no longer offers a join-by-email path", async () => {
+    assert.equal((users as unknown as Record<string, unknown>).joinProviderByEmail, undefined);
   });
 
   // ── 3. Link mode needs a verified email ────────────────────────────────────
@@ -364,13 +321,23 @@ test("provider links and the unverified-account reclaim", async (t) => {
 
   // ── 5. A verified user keeps both links ────────────────────────────────────
 
-  await t.test("a verified user who linked GitHub keeps both links when signing in with Google", async () => {
+  await t.test("a verified account is not joined by its email; linked from Profile it keeps both links and signs in with each", async () => {
     const k = await verifiedUser("keeper5@example.com");
     github = { id: 500, email: "keeper5-gh@example.com" };
     await oauth("github", k.cookie, "link");
     assert.equal((await row(k.id)).github_id, "500");
 
+    // Owner decision 9: the matching verified email no longer joins Google to it.
     google = { sub: "google-sub-keeper5", email: "keeper5@example.com" };
+    const before = await row(k.id);
+    const refused = await oauth("google", null);
+    assert.equal(String(refused.headers.location), "/login?error=google_link_from_profile");
+    assert.equal(session(refused), null, "no session");
+    assert.deepEqual(await row(k.id), before, "nothing linked, nothing changed");
+
+    // The explicit link from the signed-in Profile still works, then Google signs in.
+    const linked = await oauth("google", k.cookie, "link");
+    assert.doesNotMatch(String(linked.headers.location), /error=/);
     const g = await oauth("google", null);
     assert.equal((await me(session(g)!)).user?.id, k.id);
     const after = await row(k.id);
@@ -398,12 +365,19 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.notEqual(otherId, alice.id);
     assert.notEqual(otherId, bob.id);
 
-    // Alice links a GitHub account whose email is Bob's: only Alice gets it.
+    // Alice links a GitHub account whose email is Bob's: only Alice gets it,
+    // and signing in with it is always Alice, never Bob (two-account isolation).
+    const bobBefore = await row(bob.id);
     github = { id: 601, email: "BOB6@example.com" };
     await oauth("github", alice.cookie, "link");
     assert.equal((await row(alice.id)).github_id, "601");
     assert.equal((await row(bob.id)).github_id, null);
     assert.equal((await me(session(await oauth("github", null))!)).user?.id, alice.id);
+    assert.deepEqual(await row(bob.id), bobBefore, "Bob's account is untouched");
+    // Bob's own Google, with his address, is not joined to Bob either: he links it himself.
+    google = { sub: "google-sub-bob6", email: "bob6@example.com" };
+    assert.equal(String((await oauth("google", null)).headers.location), "/login?error=google_link_from_profile");
+    assert.deepEqual(await row(bob.id), bobBefore);
 
     // Bob can't take that GitHub id.
     const taken = await oauth("github", bob.cookie, "link");
@@ -416,7 +390,8 @@ test("provider links and the unverified-account reclaim", async (t) => {
 
   await t.test("a duplicate callback or a replayed state is refused", async () => {
     const r = await verifiedUser("replay7@example.com");
-    github = { id: 700, email: "replay7@example.com" };
+    // A brand-new account (an address nobody has), so the first callback signs in.
+    github = { id: 700, email: "replay7-gh@example.com" };
     const started = await begin("github", null);
     const first = await finish("github", started, null);
     assert.ok(session(first), first.headers.location as string);
@@ -456,16 +431,22 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.match(String(byId.headers.location), /^\/login\?step=2fa/);
     assert.equal(session(byId), null);
 
+    twoFactorLimiter.reset(f.id);
+    const byIdDone = await call(pending(byId), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+    assert.equal(byIdDone.statusCode, 200, byIdDone.body);
+    assert.equal(claims(session(byIdDone))?.id, f.id, "the already-linked identity signs in after the code");
+
+    // Owner decision 9: a Google identity with the account's email is not
+    // joined, and gets no second-factor step to finish a join with.
     google = { sub: "google-sub-factor8", email: "factor8@example.com" };
     const byEmail = await oauth("google", null);
-    assert.match(String(byEmail.headers.location), /^\/login\?step=2fa/);
+    assert.equal(String(byEmail.headers.location), "/login?error=google_link_from_profile");
     assert.equal(session(byEmail), null);
-    twoFactorLimiter.reset(f.id);
-    const done = await call(pending(byEmail), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
-    assert.equal(done.statusCode, 200, done.body);
+    assert.equal(pending(byEmail), null);
+    assert.equal((await row(f.id)).google_sub, null);
   });
 
-  await t.test("REVIEW-O17-INVITE-01 M1: joining by email never replaces an identity already linked", async () => {
+  await t.test("REVIEW-O17-INVITE-01 M1 + decision 9: an identity already linked is never replaced by email", async () => {
     const g = await verifiedUser("m1-google@example.com");
     await query("UPDATE users SET google_sub = 'g-own-m1' WHERE id = $1", [g.id]);
     const gh = await verifiedUser("m1-github@example.com");
@@ -475,72 +456,40 @@ test("provider links and the unverified-account reclaim", async (t) => {
 
     google = { sub: "g-other-m1", email: "m1-google@example.com" };
     const viaGoogle = await oauth("google", null);
-    assert.match(String(viaGoogle.headers.location), /error=google_already_linked/);
+    assert.equal(String(viaGoogle.headers.location), "/login?error=google_link_from_profile");
     assert.equal(session(viaGoogle), null);
     github = { id: 5151, email: "m1-github@example.com" };
     const viaGithub = await oauth("github", null);
-    assert.match(String(viaGithub.headers.location), /error=github_already_linked/);
+    assert.equal(String(viaGithub.headers.location), "/login?error=github_link_from_profile");
     assert.equal(session(viaGithub), null);
     assert.deepEqual(await row(g.id), beforeG, "the linked Google identity stays");
     assert.deepEqual(await row(gh.id), beforeGh, "the linked GitHub identity stays");
-    // Under the row lock too, for a caller that skips the route's check.
-    await assert.rejects(users.joinProviderByEmail(g.id, { kind: "google", providerId: "g-other-m1", email: "m1-google@example.com", avatarUrl: null }),
-      (err: Error) => err.name === "ProviderOccupiedError");
-    assert.deepEqual(await row(g.id), beforeG);
   });
 
-  await t.test("REVIEW-O17-INVITE-01 M1: on a two-factor account a link by email is written only after the second factor", async () => {
-    const f = await verifiedUser("m1-factor@example.com");
-    const { secret } = await enable2fa(f.cookie, f.id);
-    google = { sub: "g-m1-factor", email: "m1-factor@example.com" };
-    const first = await oauth("google", null);
-    assert.match(String(first.headers.location), /^\/login\?step=2fa/);
-    assert.equal(session(first), null);
-    assert.equal((await row(f.id)).google_sub, null, "nothing is linked before the second factor");
-
-    twoFactorLimiter.reset(f.id);
-    const wrong = await call(pending(first), "POST", "/api/auth/2fa/login", { code: "000000" });
-    assert.equal(wrong.statusCode, 401);
-    assert.equal((await row(f.id)).google_sub, null, "nor after a wrong one");
-
-    twoFactorLimiter.reset(f.id);
-    const done = await call(pending(first), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
-    assert.equal(done.statusCode, 200, done.body);
-    assert.ok(session(done));
-    assert.equal((await row(f.id)).google_sub, "g-m1-factor", "linked once the second factor passed");
-    assert.equal((done.json() as { user: { googleLinked: boolean } }).user.googleLinked, true);
-
-    // A forged pending join cannot be made without the server's secret, and a
-    // held one dies with the session version (sign out everywhere).
-    google = { sub: "g-m1-factor-2", email: "m1-factor@example.com" };
-    await query("UPDATE users SET google_sub = NULL WHERE id = $1", [f.id]);
-    const held = await oauth("google", null);
-    await query("UPDATE users SET session_version = session_version + 1 WHERE id = $1", [f.id]);
-    twoFactorLimiter.reset(f.id);
-    const late = await call(pending(held), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
-    assert.equal(late.statusCode, 401);
-    assert.equal((await row(f.id)).google_sub, null);
-  });
-
-  await t.test("INVITE-01 follow-up: a join sealed in open mode is refused if the installation turned invite-only meanwhile", async () => {
+  await t.test("decision 9: a join sealed into a second-factor step before the change is refused in every mode", async () => {
+    const { sealPendingSignIn } = await import("../src/security/twoFactor");
     const f = await verifiedUser("m1-switch@example.com");
     const { secret } = await enable2fa(f.cookie, f.id);
-    google = { sub: "g-m1-switch", email: "m1-switch@example.com" };
-    const started = await oauth("google", null);
-    assert.match(String(started.headers.location), /^\/login\?step=2fa/);
     const before = await row(f.id);
-    config.inviteOnly = true;
-    config.allowSignups = false;
-    try {
-      twoFactorLimiter.reset(f.id);
-      const refused = await call(pending(started), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
-      assert.equal(refused.statusCode, 403, refused.body);
-      assert.equal((refused.json() as { code: string }).code, "google_link_from_profile");
-      assert.equal(session(refused), null, "no session");
-      assert.deepEqual(await row(f.id), before, "nothing written, the code not spent");
-    } finally {
-      config.inviteOnly = false;
-      config.allowSignups = true;
+    // What the callback used to seal for a verified two-factor account matched by email.
+    const legacy = () => `srtrend_2fa=${sealPendingSignIn({
+      userId: f.id, version: before.session_version, method: "google",
+      join: { kind: "google", providerId: "g-m1-switch", email: "m1-switch@example.com", avatarUrl: null },
+    }, config.sessionSecret)}`;
+    for (const inviteOnly of [false, true]) {
+      config.inviteOnly = inviteOnly;
+      config.allowSignups = !inviteOnly;
+      try {
+        twoFactorLimiter.reset(f.id);
+        const refused = await call(legacy(), "POST", "/api/auth/2fa/login", { code: nextCode(secret) });
+        assert.equal(refused.statusCode, 403, refused.body);
+        assert.equal((refused.json() as { code: string }).code, "google_link_from_profile");
+        assert.equal(session(refused), null, "no session");
+        assert.deepEqual(await row(f.id), before, "nothing written, the code not spent");
+      } finally {
+        config.inviteOnly = false;
+        config.allowSignups = true;
+      }
     }
     // The account's own sign-in (no join) still passes its second factor in either mode.
     const own = await call(null, "POST", "/api/auth/login", { email: "m1-switch@example.com", password: "correct horse battery" });
@@ -671,32 +620,12 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.equal((await row(p.id)).github_id, "3301");
   });
 
-  // ── 9. Atomic reclaim ──────────────────────────────────────────────────────
-
-  await t.test("a reclaim that hits a unique conflict rolls back completely", async () => {
-    const x = await verifiedUser("holder9@example.com");
-    await query("UPDATE users SET github_id = 'gh-900-taken' WHERE id = $1", [x.id]);
-    const y = await signUp("victim9@example.com");
-    await query("UPDATE users SET google_sub = 'google-sub-y9', totp_secret_enc = 'enc:y', totp_enabled_at = now() WHERE id = $1", [y.id]);
-    await saveSubscription(y.id, { endpoint: "https://fcm.googleapis.com/fcm/send/y9", p256dh: "p", auth: "a" });
-    const before = await row(y.id);
-
-    const join = (users as unknown as Record<string, unknown>).joinProviderByEmail as
-      ((id: string, input: object) => Promise<unknown>) | undefined;
-    assert.equal(typeof join, "function", "users.joinProviderByEmail exists");
-    await assert.rejects(join!(y.id, { kind: "github", providerId: "gh-900-taken", email: "victim9@example.com", avatarUrl: null }),
-      (err: Error) => err.name === "ProviderInUseError" || err.constructor.name === "ProviderInUseError");
-    assert.deepEqual(await row(y.id), before, "nothing changed on the account");
-    assert.equal(await count("push_subscriptions", y.id), 1);
-    assert.equal((await row(x.id)).github_id, "gh-900-taken");
-  });
-
   // ── 10. Password change is compare-and-set ─────────────────────────────────
 
   await t.test("a password change under a session version that has moved on is refused with 401", async () => {
     const p = await signUp("stale10@example.com");
     // Warm the gate's short cache, then move the version on underneath it: the
-    // window a concurrent reclaim or sign-out-everywhere lands in mid-request.
+    // window a concurrent sign-out-everywhere lands in mid-request.
     assert.equal((await me(p.cookie)).authenticated, true);
     await query("UPDATE users SET session_version = session_version + 1 WHERE id = $1", [p.id]);
     const before = await row(p.id);
@@ -715,31 +644,5 @@ test("provider links and the unverified-account reclaim", async (t) => {
     assert.equal(await cas!(p.id, { expectedVersion: after.session_version, expectedHash: "scrypt$00$00", newHash: hashPassword("x".repeat(9)) }), null,
       "a hash that changed underneath is refused");
     assert.equal((await row(p.id)).password_hash, before.password_hash);
-  });
-
-  // ── 11. The owner after a reclaim ──────────────────────────────────────────
-
-  await t.test("the legitimate owner can sign in and use the account after a reclaim", async () => {
-    const squatter = await signUp("victim11@example.com");
-    await query("UPDATE users SET github_id = '1100' WHERE id = $1", [squatter.id]);
-    google = { sub: "google-sub-victim11", email: "victim11@example.com" };
-    const signedIn = await oauth("google", null);
-    const owner = session(signedIn)!;
-    assert.ok(owner);
-    assert.equal((await call(owner, "GET", "/api/watchlists")).statusCode, 200);
-    // REVIEW-AUTHX-01 H1: a first password needs the recent Google sign-in, which the owner just did.
-    const marker = cookiesOf(signedIn).map((c) => /^(srtrend_reauth=[^;]+)/.exec(c)?.[1]).find(Boolean)!;
-    assert.ok(marker);
-    const pw = await call(`${owner}; ${marker}`, "POST", "/api/auth/password", { newPassword: "owner's own password" });
-    assert.equal(pw.statusCode, 200, pw.body);
-    const afterPw = session(pw)!;
-    assert.equal((await me(afterPw)).user?.hasPassword, true);
-    assert.equal((await call(null, "POST", "/api/auth/login", { email: "victim11@example.com", password: "owner's own password" })).statusCode, 200);
-    const again = await oauth("google", null);
-    assert.equal((await me(session(again)!)).user?.id, squatter.id);
-    // Verified now, so the owner can protect the account with two-factor.
-    twoFactorLimiter.reset(squatter.id);
-    const setup = await call(afterPw, "POST", "/api/auth/2fa/setup", { password: "owner's own password" });
-    assert.equal(setup.statusCode, 200, setup.body);
   });
 });

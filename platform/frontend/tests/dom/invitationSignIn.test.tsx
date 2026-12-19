@@ -74,15 +74,20 @@ test("coming back from Google with a refused invitation shows why, on the code s
   assert.match(said, /link Google from your Profile/, "it leads to the Profile link, not to a sign-in that joins by email");
 });
 
-test("REVIEW H1: an unlinked Google or GitHub identity matching an account's email is sent to Profile linking", async () => {
-  me(true);
-  for (const kind of ["google", "github"] as const) {
-    const page = render(<AppRoute path="/login" query={`error=${kind}_link_from_profile`}><LoginPage /></AppRoute>);
-    await settle();
-    const label = kind === "google" ? "Google" : "GitHub";
-    assert.match(screen.getByRole("alert").textContent ?? "",
-      new RegExp(`isn't linked to it\\. Sign in the way you usually do, then link ${label} from your Profile\\.`));
-    page.unmount();
+test("REVIEW H1 / decision 9: an unlinked Google or GitHub identity matching an account's email is sent to Profile linking, in any mode", async () => {
+  for (const inviteOnly of [true, false]) {
+    me(inviteOnly);
+    for (const kind of ["google", "github"] as const) {
+      const page = render(<AppRoute path="/login" query={`error=${kind}_link_from_profile`}><LoginPage /></AppRoute>);
+      await settle();
+      const label = kind === "google" ? "Google" : "GitHub";
+      const said = screen.getByRole("alert").textContent ?? "";
+      assert.match(said,
+        new RegExp(`isn't linked to it\\. Sign in the way you usually do, then link ${label} from your Profile\\.`));
+      // There is no password reset by email: the only recovery offered is the operator.
+      assert.match(said, /If you can't sign in, ask this installation's operator\./);
+      page.unmount();
+    }
   }
 });
 
