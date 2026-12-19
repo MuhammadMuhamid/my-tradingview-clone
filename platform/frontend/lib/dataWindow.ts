@@ -81,12 +81,14 @@ export function dataWindowStudies(
  * `fmtPriceDelta` text, so the two never disagree about the same bar.
  */
 export function dataWindowSeriesRows(
-  candles: readonly Candle[], candle: Candle | null
+  candles: readonly Candle[], candle: Candle | null,
+  /** R20-10: `Tick volume` where the bar's volume is a tick count (OANDA FX, metals). */
+  volumeLabel = "Volume",
 ): DataWindowRow[] {
   if (!candle) {
     return [
       { id: "change", label: "Change", value: "—" },
-      { id: "volume", label: "Volume", value: "—" },
+      { id: "volume", label: volumeLabel, value: "—" },
     ];
   }
   const index = candles.indexOf(candle);
@@ -103,7 +105,7 @@ export function dataWindowSeriesRows(
     },
     {
       id: "volume",
-      label: "Volume",
+      label: volumeLabel,
       value: Number.isFinite(candle.volume)
         ? candle.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })
         : "—",

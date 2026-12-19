@@ -160,6 +160,13 @@ export interface ChartSettings {
   /** The bar's volume. */
   statusVolume: boolean;
   /**
+   * R20-10: draw the volume histogram for a market whose bar volume is a tick
+   * count (OANDA FX and metals — `volumeIsTickCount`). Off by default: a count
+   * of price updates is not traded volume and is not drawn as if it were.
+   * Labelled `Tick volume` wherever it is shown. No effect on other markets.
+   */
+  tickVolume: boolean;
+  /**
    * R6 SL-3: the instrument's 24h change, which the quote contract carries.
    *
    * Off by default, as the reference's `Last day change values` is. When the
@@ -485,6 +492,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
    * changed is which way it points before anybody has chosen.
    */
   statusVolume: false,
+  tickVolume: false,
   // The reference's `Last day change values` is off before anybody chooses.
   statusDayChange: false,
   statusIndicatorTitles: true,
@@ -753,6 +761,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     statusOhlc: bool(value.statusOhlc, true),
     statusBarChange: bool(value.statusBarChange, true),
     statusVolume: bool(value.statusVolume, false),
+    tickVolume: bool(value.tickVolume, false),
     statusDayChange: bool(value.statusDayChange, false),
     // SL-1: the single switch seeds all three, so a user who had the legend
     // off does not find titles and inputs back.

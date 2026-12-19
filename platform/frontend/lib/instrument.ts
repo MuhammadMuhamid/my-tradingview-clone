@@ -139,6 +139,19 @@ export function marketCalendarFor(raw: string): CalendarConvention {
   return { timeZone: "UTC", dayStartMinutes: 0 };
 }
 
+/**
+ * R20-10: whether a bar's `volume` is a TICK COUNT rather than traded volume.
+ *
+ * OANDA prices FX and metals from quotes; the figure its candles carry is how
+ * many price updates the bar had. The Screener already treats these markets as
+ * having no traded volume (backend `NO_TRADED_VOLUME`: fx_pair, commodity), and
+ * the chart must not present the count as traded volume either.
+ */
+export function volumeIsTickCount(raw: string): boolean {
+  const parts = canonicalDisplayParts(raw);
+  return parts?.type === "fx_pair" || parts?.type === "commodity";
+}
+
 export function isTraditionalInstrumentId(raw: string): boolean {
   const parts = canonicalDisplayParts(raw);
   return parts?.type === "fx_pair" || parts?.type === "continuous_future" || parts?.type === "index" ||

@@ -75,6 +75,7 @@ import {
   PRICE_SCALE_MODES, priceScaleModeLabel, type PriceScaleMode, type PriceScaleState,
 } from "@/lib/priceScale";
 import { CHART_TIME_ZONES } from "@/lib/chartClock";
+import { volumeIsTickCount } from "@/lib/instrument";
 
 /** The `Title` dropdown writes one of the three forms and nothing else. */
 function statusTitleForm(value: string): StatusTitleForm {
@@ -165,9 +166,9 @@ export function ChartSettingsModal(props: {
   /**
    * The pane's instrument.
    *
-   * R6 S-1 deleted the INSTRUMENT block this used to print, so nothing in the
-   * dialog reads it any more. The prop stays because the call site passes it
-   * and the watermark row will want it back when the apply site lands.
+   * R6 S-1 deleted the INSTRUMENT block this used to print. R20-10 reads it
+   * again for one fact: whether the market's bar volume is a tick count, which
+   * offers the `Tick volume` row.
    */
   symbol: string;
   interval: Resolution;
@@ -671,6 +672,19 @@ export function ChartSettingsModal(props: {
                   onChange={(v) => set("timeZone", v as ChartSettings["timeZone"])}
                   options={CHART_TIME_ZONES.map((zone) => ({ value: zone.value, label: zone.label }))} />
               </FieldRow>
+              {/*
+                R20-10: OANDA FX and metals report how many price updates a bar
+                had, not traded volume — so the histogram is off for them until
+                asked for, and is called what it is.
+              */}
+              {volumeIsTickCount(props.symbol) && (
+                <>
+                  <Section>Volume</Section>
+                  <CheckRow label="Tick volume" checked={settings.tickVolume}
+                    onChange={(v) => set("tickVolume", v)}
+                    note="This market reports price updates per bar, not traded volume." />
+                </>
+              )}
             </>
           )}
 

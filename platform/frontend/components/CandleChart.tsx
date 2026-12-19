@@ -25,7 +25,7 @@ import { describeStreamState } from "@/lib/marketStream";
 import {
   canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, instrumentMark,
   isCanonicalInstrumentId,
-  marketOpen,
+  marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useBookQuote } from "@/lib/useBookQuote";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
@@ -1414,6 +1414,13 @@ export function CandleChart({
    * have drifted again the moment a field was added.
    */
   const settings = chartSettings ?? DEFAULT_CHART_SETTINGS;
+  /*
+   * R20-10: OANDA FX and metals carry a tick COUNT where other markets carry
+   * traded volume. It is not drawn unless the user asked for it (`tickVolume`),
+   * and wherever it is shown it is called tick volume.
+   */
+  const tickCountVolume = volumeIsTickCount(heldSymbol);
+  const volumeHidden = tickCountVolume && !settings.tickVolume;
   /* Read out so the precision effect can depend on the value rather than on
      the whole settings object, which changes identity on every keystroke. */
   const precision = settings.precision;
@@ -3085,7 +3092,7 @@ export function CandleChart({
      * unrelated ranges, which is the other half of the collapsed viewport F-1
      * set out to fix. A range bar is not a time bar either.
      */
-    if (isSyntheticTimeBase(kind)) {
+    if (isSyntheticTimeBase(kind) || volumeHidden) {
       if (volumeDrawnRef.current) {
         vol.setData([]);
         volumeDrawnRef.current = false;
@@ -3279,7 +3286,7 @@ export function CandleChart({
   }, [candles, heldSymbol, heldInterval, latestLegend, legendAtCanonical, barColors, chartReady,
     marketTrades, priceTick, interval, settings.rangeTicks, settings.rangeAuto, transformSettings,
     volumeBarColor, settings.colorBarsBasedOnPreviousClose, settings.upColor, settings.downColor,
-    chartType]);
+    chartType, volumeHidden]);
 
 
   /**
@@ -4880,7 +4887,7 @@ export function CandleChart({
         reference does wrap its values under the title in a genuinely narrow
         pane, as a group; the row below does the same.
       */}
-      <div className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
+      <div data-legend-column="" className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
       {/*
         The pane's identity and its own controls, when a pane supplied them.
 
@@ -5069,7 +5076,7 @@ export function CandleChart({
                   </span>
                 )}
                 {legend.volume !== null && settings.statusVolume && (
-                  <span className="hidden xl:inline">Vol <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
+                  <span className="hidden xl:inline">{tickCountVolume ? "Tick vol" : "Vol"} <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
                 )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
