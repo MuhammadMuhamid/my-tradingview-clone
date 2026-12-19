@@ -35,8 +35,8 @@ test("each environment's known results are visually and numerically separate", (
 test("every row and every grouped line names its environment", () => {
   // The Manual claimed a per-row REAL/PAPER badge that the page never drew.
   assert.match(page, /<EnvironmentBadge environment=\{row\.environment\} \/>/);
-  assert.match(page, /\{item\.bucket\} · \{item\.source\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
-  assert.match(page, /\{item\.symbol\} · \{item\.source\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
+  assert.match(page, /\{item\.bucket\} · \{SOURCE_LABEL\[item\.source\]\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
+  assert.match(page, /\{item\.symbol\} · \{SOURCE_LABEL\[item\.source\]\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
   // The words are the chart chip's own (tests/executionEnvironment.test.ts).
   assert.match(page, /\.\.\.EXECUTION_ENVIRONMENT_LABEL, PAPER: "PAPER"/);
   assert.match(api, /export type JournalEnvironment = "REAL" \| "TESTNET" \| "DRY_RUN" \| "PAPER" \| "UNKNOWN";/);
@@ -52,7 +52,8 @@ test("unknown economics are explicit and never styled as profit or loss", () => 
 
 test("Journal provides bounded filters, period summaries, provenance, and Timeline access", () => {
   for (const label of ["From", "Through", "Source", "Symbol", "Summary"]) {
-    assert.match(page, new RegExp(`label="${label}"`));
+    // R20-06: the date fields name their zone, e.g. `From (UTC date)`.
+    assert.match(page, new RegExp(`label="${label}(?: \\(UTC date\\))?"`));
   }
   assert.match(page, /Daily/); assert.match(page, /Weekly/); assert.match(page, /Monthly/);
   assert.match(page, /Per symbol/);
