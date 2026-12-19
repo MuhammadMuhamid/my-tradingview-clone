@@ -203,7 +203,9 @@ test("an eligible Binance ticker cannot clear another venue, quote, or mismatche
     const response = await app.inject({ method: "POST", url: "/api/spot-execution/v1/orders", payload: { ...command, ...over } });
     assert.equal(response.statusCode, 403, response.body);
     assert.equal(response.json().shariah.assetId, null);
-    assert.equal(response.json().shariah.effectiveStatus, "REVIEW");
+    // R20-09: a perpetual id is EXCLUDED by its type (owner policy), never cleared by the spot verdict.
+    assert.equal(response.json().shariah.effectiveStatus,
+      String(over.canonicalInstrumentId).includes(":perpetual:") ? "EXCLUDED" : "REVIEW");
   }
   assert.deepEqual(calls, []);
   const supported = await app.inject({ method: "POST", url: "/api/spot-execution/v1/orders", payload: { ...command, canonicalInstrumentId: binance } });

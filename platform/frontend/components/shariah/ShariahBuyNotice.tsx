@@ -18,6 +18,7 @@ export function ShariahBuyNotice({ status, href }: { status: ShariahSymbolStatus
         : "border-warn/30 bg-warn/10 text-warn"}`}>
       <span className="font-semibold">
         Shariah {status.shariah.effectiveStatus}
+        {status.instrumentRule === "conventional_derivative" ? " · by instrument type" : ""}
       </span>
       {status.buyBlockedReason
         ? <span className="block text-ink-muted">{status.buyBlockedReason}</span>
@@ -25,7 +26,8 @@ export function ShariahBuyNotice({ status, href }: { status: ShariahSymbolStatus
             New exposure is allowed under {status.shariah.policyVersion}.
           </span>}
       {/* accent-is-meaning: the blocked BUY recovery action is a link. */}
-      {!status.buyAllowed && <a className="mt-1 block text-accent underline" href={href}>{status.shariah.effectiveStatus === "EXCLUDED" ? "View decision and evidence" : status.shariah.assetId === null ? "Resolve screening identity / open Shariah status" : "Review asset / start fresh research"}</a>}
+      {/* R20-09: a type rule has no decision or research to open. */}
+      {!status.buyAllowed && !status.instrumentRule && <a className="mt-1 block text-accent underline" href={href}>{status.shariah.effectiveStatus === "EXCLUDED" ? "View decision and evidence" : status.shariah.assetId === null ? "Resolve screening identity / open Shariah status" : "Review asset / start fresh research"}</a>}
     </div>
   );
 }

@@ -570,7 +570,7 @@ export default function GettingStarted() {
               rows={[
                 ["Columns", <>Grouped and collapsible: <C>Symbol</C>, <C>Strategy</C>, <C>EMA</C>, <C>RSI</C>, <C>MACD</C>, <C>VFI</C>, <C>ADX</C>, <C>VWAP</C>, <C>Candles</C>, <C>Supertrend</C>, <C>S&amp;R</C> and <C>Pivots</C>. <C>More columns</C> reveals the rest.</>],
                 ["What the percentages are", <>The page states it in its own footer: checklist percentages are the share of conditions currently passing, <strong className="text-ink">not probabilities</strong>, and the Confluence Score is not a probability either.</>],
-                ["Shariah column", <><C>ELIGIBLE</C>, <C>REVIEW</C>, <C>EXCLUDED</C>, or <C>UNKNOWN</C> for an asset that is not in the screened registry. <C>Shariah-eligible only</C> filters to what Shariah Mode would let you buy.</>],
+                ["Shariah column", <><C>ELIGIBLE</C>, <C>REVIEW</C>, <C>EXCLUDED</C>, or <C>UNKNOWN</C> for an asset that is not in the screened registry. <C>Shariah-eligible only</C> filters to what Shariah Mode would let you buy; with Shariah Mode on the Screener opens that way, and <C>Show all statuses</C> is the research view.</>],
                 ["Unresolved rows", <>A symbol that does not resolve to an exact active Spot market on that exchange stays <C>unresolved</C> rather than being substituted with something similar, and its Spot actions are unavailable.</>],
                 ["Stale cells", <>Marked, with the reason on hover: the source bar is older than twice its own timeframe.</>],
               ]}
@@ -787,6 +787,14 @@ export default function GettingStarted() {
                   enforcing, a buy requires <C>ELIGIBLE</C>. <C>REVIEW</C>,{" "}
                   <C>EXCLUDED</C> and an asset whose identity cannot be resolved all
                   block it. Absence of a classification fails closed.
+                </li>
+                <li>
+                  <strong className="text-ink">Derivatives — excluded by type.</strong> Conventional
+                  perpetuals, futures, options, CFDs and leveraged derivative products are{" "}
+                  <C>EXCLUDED</C> from new exposure automatically, with no research decision; opening a
+                  short counts as new exposure. Indices are benchmarks only; FX pairs, metals, stocks and
+                  funds stay <C>REVIEW</C> until a policy covers their contract or methodology. Charts,
+                  watchlists, analysis and research stay available for all of them.
                 </li>
                 <li>
                   <strong className="text-ink">SELL / exit — never gated.</strong> In

@@ -1067,6 +1067,8 @@ export async function shariahRoutes(
       buyAllowed: decision.allowed,
       buyBlockedReason: decision.reason,
       sellAllowed: true,
+      // R20-09: set when the instrument's type settled the status (no decision was read).
+      instrumentRule: decision.instrumentRule,
     });
     /*
      * OWNER17 SH-01C: many listings in one read (the Screener's rows), each

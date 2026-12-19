@@ -288,4 +288,9 @@ test("SH-01C: a Screener row's Shariah identity is its exact listing, and the ga
   assert.equal(screenerShariahStatus(answer("1", "REVIEW", "USD")), "REVIEW");
   assert.equal(screenerShariahStatus(answer(null, "REVIEW", "USD")), "UNKNOWN");
   assert.equal(screenerShariahStatus(answer("1", "EXCLUDED", "USD")), "EXCLUDED");
+  // R20-09: a conventional derivative is EXCLUDED by its type (no registry identity);
+  // other type rules (index, FX/metal, stock/fund) stay UNKNOWN — unassessed, never approved.
+  assert.equal(screenerShariahStatus({ ...answer(null, "EXCLUDED"), instrumentRule: "conventional_derivative" }), "EXCLUDED");
+  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "fx_metal_contract_unresolved" }), "UNKNOWN");
+  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "equity_fund_unassessed" }), "UNKNOWN");
 });

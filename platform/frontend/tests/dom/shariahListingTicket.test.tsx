@@ -1,8 +1,8 @@
 /**
  * OWNER17 SH-01C — the chart's order ticket for an exact non-Binance spot
  * listing shows the server gate's Shariah answer for THAT listing (asked by
- * its canonical id), the same block the Binance manual panel shows. Other
- * instrument types never ask. Decisions below are labelled fixtures.
+ * its canonical id), the same block the Binance manual panel shows. R20-09:
+ * other instrument types ask the same gate, which answers by type. Decisions below are labelled fixtures.
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -52,10 +52,32 @@ test("an ELIGIBLE listing says new exposure is allowed; Mode off shows nothing",
   assert.equal(document.querySelector("[data-shariah-buy-notice]"), null);
 });
 
-test("a perpetual ticket never asks for a spot Shariah status", async () => {
-  serve({ mode: "enforce", assetId: null, status: "REVIEW", reason: "x" });
+test("R20-09: a perpetual ticket asks the same gate and shows EXCLUDED by instrument type, with no research link", async () => {
+  const PERP = "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual";
+  asked.length = 0;
+  server.routes.set("GET /api/shariah/status", (_body, url) => {
+    const symbol = url.searchParams.get("symbol")!;
+    asked.push(symbol);
+    return {
+      symbol: symbol.toUpperCase(), mode: "enforce",
+      shariah: { mode: "enforce", policyVersion: "TS_SHARIAH_V1", assetId: null, baseAsset: null,
+        effectiveStatus: "EXCLUDED", publicationId: null },
+      buyAllowed: false, sellAllowed: true, instrumentRule: "conventional_derivative",
+      buyBlockedReason: "Shariah Mode is on and BTC/USDT on BINANCE is a perpetual contract (fixture).",
+    };
+  });
+  render(<WorkstationOrderTicket instrument={PERP} />);
+  await settle(6);
+  assert.deepEqual(asked, [PERP]);
+  const notice = document.querySelector("[data-shariah-buy-notice]");
+  assert.match(notice?.textContent ?? "", /Shariah EXCLUDED · by instrument type/);
+  assert.match(notice?.textContent ?? "", /perpetual contract \(fixture\)/);
+  assert.equal(notice?.querySelector("a"), null, "a type rule has no decision or research to open");
+});
+
+test("a perpetual ticket under Mode OFF shows no Shariah notice", async () => {
+  serve({ mode: "off", assetId: null, status: "EXCLUDED", reason: null });
   render(<WorkstationOrderTicket instrument="instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual" />);
   await settle(6);
-  assert.deepEqual(asked, []);
   assert.equal(document.querySelector("[data-shariah-buy-notice]"), null);
 });

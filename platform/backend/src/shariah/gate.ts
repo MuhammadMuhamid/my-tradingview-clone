@@ -69,6 +69,11 @@ export interface ShariahGateDecision {
   /** Operator-readable refusal. Null when allowed. */
   reason: string | null;
   context: ShariahRequestContext;
+  /**
+   * R20-09: set when the instrument's canonical type decided the status (no
+   * account decision was read). Not part of the signed wire block.
+   */
+  instrumentRule: InstrumentRule | null;
 }
 
 /** Raised by `assertShariahExposureAllowed`. Carries the signed context for logging. */
@@ -130,6 +135,80 @@ function listingOfIntent(intent: ShariahSpotIntent): { instrumentId: string; ven
   // The routed venue must be the listing's own venue; otherwise unclassified.
   if (!listing || String(intent.venue).toUpperCase() !== listing.venue) return null;
   return { instrumentId: listing.instrumentId, venueSymbol: String(intent.symbol ?? "") };
+}
+
+/**
+ * R20-09 (owner policy, mission V5 constraint 4): what an instrument's
+ * CANONICAL TYPE alone already settles, before any account decision is read.
+ *
+ * - `conventional_derivative` — perpetuals, dated futures and continuous
+ *   futures (options, CFDs and leveraged derivative products are not in the
+ *   catalogue; if one is ever added it belongs here). Automatically EXCLUDED
+ *   from new exposure under Shariah Mode; no research pack is needed or used.
+ * - `reference_index` — viewable and usable as an analytical benchmark, never a
+ *   tradable spot asset.
+ * - `fx_metal_contract_unresolved` — FX pairs and metals: price series are
+ *   research data; the trading contract's settlement/possession/leverage/
+ *   interest policy is unresolved, and physical gold's status is never borrowed
+ *   for a broker contract. REVIEW: no new exposure under Shariah Mode.
+ * - `equity_fund_unassessed` — stocks and funds (index ETFs included) have no
+ *   adopted screening profile yet (R20-08). REVIEW, never auto-excluded and
+ *   never auto-approved: a fund structure needs identification first.
+ *
+ * Spot (and any legacy bare ticker) returns null: its answer is the account's
+ * own decision for that exact listing, below. Nothing here is a ruling of the
+ * app's own; it is the owner's adopted product policy, applied by type.
+ */
+export type InstrumentRule =
+  | "conventional_derivative" | "reference_index" | "fx_metal_contract_unresolved" | "equity_fund_unassessed";
+
+const RULE_OF_TYPE: Record<string, InstrumentRule> = {
+  perpetual: "conventional_derivative", future: "conventional_derivative", continuous_future: "conventional_derivative",
+  index: "reference_index", fx_pair: "fx_metal_contract_unresolved", commodity: "fx_metal_contract_unresolved",
+  stock: "equity_fund_unassessed", etf: "equity_fund_unassessed",
+};
+
+const TYPE_WORDS: Record<string, string> = {
+  perpetual: "a perpetual contract", future: "a dated futures contract", continuous_future: "a continuous futures series",
+  index: "a reference index", fx_pair: "an FX pair", commodity: "a metal/commodity contract",
+  stock: "a stock", etf: "a fund (ETF)",
+};
+
+/** The rule an instrument's canonical type settles, or null for spot / a bare legacy ticker. */
+export function instrumentRuleOf(symbol: string): { rule: InstrumentRule; type: string } | null {
+  const canonical = normalizeCanonicalInstrumentId(symbol);
+  const type = canonical?.split(":")[3] ?? "";
+  const rule = RULE_OF_TYPE[type];
+  return rule ? { rule, type } : null;
+}
+
+/** A canonical id as a person reads it ("BTCUSDT perpetual on BINANCE"), never the raw id. */
+function displayOf(symbol: string): string {
+  const canonical = normalizeCanonicalInstrumentId(symbol);
+  if (!canonical) return String(symbol).toUpperCase();
+  const [, , venue, , base, quote] = canonical.split(":");
+  return `${base}/${quote} on ${venue}`;
+}
+
+function instrumentRuleReason(rule: InstrumentRule, type: string, symbol: string): string {
+  const what = `${symbol} is ${TYPE_WORDS[type] ?? "this instrument type"}`;
+  const tail = " Charts, analysis, watchlists and research on it stay available. " +
+    "Closing or reducing an existing position is still allowed.";
+  switch (rule) {
+    case "conventional_derivative":
+      return `Shariah Mode is on and ${what}. Conventional derivatives (perpetuals, futures, options, CFDs ` +
+        "and leveraged derivative products) are automatically excluded from new exposure by instrument type; " +
+        "no research decision is involved." + tail;
+    case "reference_index":
+      return `Shariah Mode is on and ${what}: a benchmark for charts and analysis, not a tradable spot asset.` + tail;
+    case "fx_metal_contract_unresolved":
+      return `Shariah Mode is on and ${what}. Its price series is research data, but the trading contract's ` +
+        "settlement, possession, leverage and interest terms have no adopted Shariah policy (a metal's physical " +
+        "status is not the contract's), so new exposure is blocked." + tail;
+    case "equity_fund_unassessed":
+      return `Shariah Mode is on and ${what} with no adopted stock/fund screening methodology yet, so it is ` +
+        "unassessed and new exposure is blocked. Nothing is approved by ticker." + tail;
+  }
 }
 
 /** Normalises the many spellings the call sites use ("buy", "BUY", "Sell"). */
@@ -223,6 +302,22 @@ export async function evaluateShariahGate(
 
   const userId = intent.userId;
   const mode = await readMode(userId);
+  /*
+   * R20-09: a non-spot canonical type is settled by the owner's adopted type
+   * policy before (and instead of) any account decision. No decision of any
+   * account, cached or replayed, can make a perpetual ELIGIBLE.
+   */
+  const typed = instrumentRuleOf(intent.canonicalInstrumentId ?? intent.symbol);
+  if (typed) {
+    const context: ShariahRequestContext = {
+      mode, policyVersion: mode === "enforce" ? TS_SHARIAH_V1 : null, assetId: null, baseAsset: null,
+      effectiveStatus: typed.rule === "conventional_derivative" ? "EXCLUDED" : "REVIEW", publicationId: null,
+    };
+    const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus: context.effectiveStatus });
+    const shown = displayOf(intent.canonicalInstrumentId ?? intent.symbol);
+    return { allowed: decision.allowed, context, instrumentRule: typed.rule,
+      reason: decision.allowed ? null : instrumentRuleReason(typed.rule, typed.type, shown) };
+  }
   const baseAsset = screenedBaseOfIntent(intent);
   let asset: Awaited<ReturnType<typeof lookup>> = baseAsset ? await lookup(baseAsset, userId) : null;
   if (!baseAsset) {
@@ -249,6 +344,7 @@ export async function evaluateShariahGate(
 
   const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus: context.effectiveStatus });
   return {
+    instrumentRule: null,
     allowed: decision.allowed,
     reason: decision.allowed ? null
       : userId === null
@@ -281,15 +377,24 @@ export async function evaluateShariahGate(
  * refusal says exactly that, and names the two honest ways out: trade it with
  * Shariah Mode off, or wait for a policy version that covers it.
  *
+ * R20-09 (owner policy, mission V5): for conventional DERIVATIVES the answer
+ * is no longer "nothing here knows". The owner adopted automatic exclusion of
+ * conventional futures, perpetuals, options, CFDs and leveraged derivatives
+ * from new exposure by instrument type, so their refusal says EXCLUDED and
+ * names that rule. Equities and FX/metals keep the "no finding" refusal.
+ *
  * SELL is never gated, here as everywhere. An operator must always be able to
- * get out of a position, whatever the scope and whatever the mode.
+ * get out of a position, whatever the scope and whatever the mode. Callers
+ * pass "SELL" only for a position-REDUCING intent: a sell that opens a short
+ * is new exposure and is passed as "BUY" (derivatives: not reduceOnly /
+ * closePosition; equities: OPEN_SHORT).
  */
 export type ExposureScope = "spot" | "derivative" | "equity" | "traditional";
 
 const SCOPE_DESCRIPTION: Record<Exclude<ExposureScope, "spot">, string> = {
   derivative: "derivatives, leverage or short exposure",
   equity: "equities",
-  traditional: "foreign exchange or traditional futures",
+  traditional: "foreign exchange or metals trading contracts",
 };
 
 /** True only for the asset class this policy version has a finding about. */
@@ -338,6 +443,16 @@ export async function assertShariahScopeAllowed(
     effectiveStatus: "REVIEW",
     publicationId: null,
   };
+  if (intent.scope === "derivative") {
+    // R20-09 (owner policy): excluded by instrument type, not "unknown".
+    throw new ShariahExposureBlockedError(
+      "Shariah Mode is on. Conventional derivatives (perpetuals, futures, options, CFDs and leveraged "
+      + "derivative products) are automatically excluded from new exposure by instrument type, so opening or "
+      + "increasing a position, long or short, is refused; no research decision is involved. Charts and "
+      + "analysis stay available. Closing or reducing an existing position is never blocked.",
+      { ...context, effectiveStatus: "EXCLUDED" },
+    );
+  }
   throw new ShariahExposureBlockedError(
     `Shariah Mode is on. ${TS_SHARIAH_V1} screens Binance Spot crypto assets and makes `
     + `no finding about ${SCOPE_DESCRIPTION[intent.scope as Exclude<ExposureScope, "spot">]}, `

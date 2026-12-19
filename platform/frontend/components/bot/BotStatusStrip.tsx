@@ -31,7 +31,28 @@ function Item({ label, value, tone = "ink", detail, help }: {
 const usd = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })} USDT`;
 const UNKNOWN = "Unknown (status not read)";
 
-export function BotStatusStrip({ panel }: { panel: BotControlPanel }) {
+/*
+ * R20-09: the Shariah floor line names its SCOPE. /bot reads the Bot's floor
+ * for the signed-in account (C0 named for the account); Operations reads the
+ * installation-wide floor. Neither is the account's Shariah Mode itself, and
+ * an account the Bot has not yet been told about is enforced (fail closed),
+ * so "Enforced" here beside "Mode OFF" on the Shariah page is not a
+ * contradiction. Wording only: no enforcement is changed.
+ */
+const FLOOR_SCOPE = {
+  account: "The Bot's floor for this account's own bots and orders. Until the Bot has been told this "
+    + "account's Shariah Mode it enforces (fail closed), so it can read Enforced while the Shariah page "
+    + "shows Mode OFF; saving the Mode there updates it. It never lowers the installation-wide floor.",
+  installation: "Installation-wide floor: covers Bot orders that carry no account's decision (direct webhooks, "
+    + "unassigned automations) and follows the installation owner's Shariah Mode. Each account's own Mode is "
+    + "on its Shariah page and may differ.",
+} as const;
+
+export function BotStatusStrip({ panel, floorScope = "installation" }: {
+  panel: BotControlPanel;
+  /** Which Bot floor `panel` was read for: the signed-in account's (/bot) or the installation's (Operations). */
+  floorScope?: keyof typeof FLOOR_SCOPE;
+}) {
   const facts = panel.facts;
   const signedTone: Tone = panel.signed.state === "CONNECTED" ? "ink"
     : panel.signed.state === "NOT_CONFIGURED" ? "warn" : "down";
@@ -75,7 +96,8 @@ export function BotStatusStrip({ panel }: { panel: BotControlPanel }) {
       <Item label="Shariah floor"
         value={!facts ? UNKNOWN : facts.shariahFloor.mode === "enforce"
           ? `Enforced${facts.shariahFloor.policyVersion ? ` (policy ${facts.shariahFloor.policyVersion})` : ""}` : "Off"}
-        tone={facts ? "ink" : "warn"} />
+        tone={facts ? "ink" : "warn"} detail={facts ? FLOOR_SCOPE[floorScope] : undefined}
+        help="The Execution Bot's own Shariah check on orders it receives, kept by the Bot separately from the Platform's Shariah Mode." />
       <Item label="TP/SL protection"
         value={!facts ? UNKNOWN : facts.halt.halted ? "NOT being checked (Bot halted)" : `Checked every ${facts.protection.intervalSec}s`}
         tone={!facts ? "warn" : facts.halt.halted ? "down" : "ink"}

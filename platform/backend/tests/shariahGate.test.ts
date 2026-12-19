@@ -160,7 +160,8 @@ test("OWNER17 SH-01: an exact listing's decision answers only for that listing â
     const refused = await buy(symbol, id, venue);
     assert.equal(refused.allowed, false, `${id} via ${venue}/${symbol} inherited Coinbase SOL-USDT`);
     assert.equal(refused.context.assetId, null);
-    assert.equal(refused.context.effectiveStatus, "REVIEW");
+    // R20-09: a perpetual is EXCLUDED by its type (owner policy); every other mismatch is REVIEW.
+    assert.equal(refused.context.effectiveStatus, id.includes(":perpetual:") ? "EXCLUDED" : "REVIEW");
     assert.equal((await evaluateShariahGate({ symbol, canonicalInstrumentId: id, venue, side: "SELL", userId: GATE_ACCOUNT }, registry)).allowed, true);
   }
   assert.equal((await buy("SOLUSDT")).allowed, false, "Binance SOLUSDT never reads a listing decision");
@@ -313,8 +314,12 @@ test("a scope the policy does not rule on is refused, not cleared by a spot verd
     assert.equal(policyCoversScope(scope), false, `${scope} is outside this policy version`);
     await assert.rejects(
       () => assertShariahScopeAllowed({ scope, side: "BUY", userId: GATE_ACCOUNT }, enforcing),
+      // R20-09: derivatives are excluded by type (owner policy); the others remain "no finding".
       (error: unknown) => error instanceof ShariahExposureBlockedError
-        && /makes\s*no finding about/.test((error as Error).message),
+        && (scope === "derivative"
+          ? /automatically excluded from new exposure by instrument type/.test((error as Error).message)
+            && error.context.effectiveStatus === "EXCLUDED"
+          : /makes\s*no finding about/.test((error as Error).message)),
       `opening ${scope} exposure while enforcing must be refused`,
     );
     /*
