@@ -19,9 +19,10 @@ import { FindMarketButton } from "@/components/tv/FindMarketButton";
 import type { SymbolSearchResult } from "@/lib/api";
 import { displayTicker, displayVenue } from "@/lib/instrument";
 import { fmtUtcStamp } from "@/lib/format";
+import { recall, remember } from "@/lib/browserStorage";
 import {
-  BINANCE_RESEARCH_VENUE_ID, MAX_ASSETS_PER_FILE, SHARIAH_QUICK_FILTERS, ShariahBatchError, catalogKeyOf, countLabel,
-  matchesQuickFilter,
+  BINANCE_RESEARCH_VENUE_ID, MAX_ASSETS_PER_FILE, RESEARCH_VENUE_STORAGE_KEY, SHARIAH_QUICK_FILTERS, ShariahBatchError,
+  catalogKeyOf, countLabel, defaultResearchVenue, matchesQuickFilter, subjectCount,
   MAX_RESULT_FILE_BYTES, previewSplit, readChosenResultFiles, researchStatusLabel, shariahResearchApi, splitLabel,
   type ShariahApproveResult, type ShariahBatchDetail, type ShariahBatchDraft, type ShariahBatchFileState,
   type ShariahBatchSummary, type ShariahCatalog, type ShariahCatalogRefresh, type ShariahImportedFile,
@@ -95,7 +96,10 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
   /** What the name search found, said beside the list (POLISH-01); null when nothing was looked up. */
   const [findNote, setFindNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [venueId, setVenueId] = useState(SUPPORTED_VENUE.id);
+  /** Null until the market list arrives and the opening market is chosen (R20-07: `defaultResearchVenue`). */
+  const [venueId, setVenueId] = useState<string | null>(null);
+  /** Said when the page opened on another market than the first one listed, and why. */
+  const [venueNote, setVenueNote] = useState<string | null>(null);
   const [fields, setFields] = useState<ReadonlySet<string>>(() => new Set());
   const [rowLimit, setRowLimit] = useState(ROW_PAGE);
 
@@ -189,6 +193,24 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
 
   const venues = catalog?.venues ?? [SUPPORTED_VENUE];
   const venue = venues.find((v) => v.id === venueId) ?? venues[0] ?? SUPPORTED_VENUE;
+  /*
+   * R20-07: open on a market that actually holds a list here — once, when the
+   * list of markets first arrives. The reader's own earlier choice (remembered
+   * for their account) always wins; a choice made on this page is never
+   * replaced afterwards, whatever a later refresh reports.
+   */
+  useEffect(() => {
+    if (venueId !== null || !catalog) return;
+    const first = catalog.venues.find((v) => v.supported);
+    const opening = defaultResearchVenue(catalog.venues, recall(RESEARCH_VENUE_STORAGE_KEY)) ?? first ?? SUPPORTED_VENUE;
+    setVenueId(opening.id);
+    if (first && opening.id !== first.id && recall(RESEARCH_VENUE_STORAGE_KEY) !== opening.id) {
+      setVenueNote(`Showing ${opening.label}: ${first.label} has no list on this server yet. Choose any market above.`);
+    }
+  }, [catalog, venueId]);
+  const chooseVenue = (id: string) => {
+    setVenueId(id); remember(RESEARCH_VENUE_STORAGE_KEY, id); setVenueNote(null);
+  };
   // Rows belong to the market they were read for; an older server names no market (Binance).
   const catalogVenueId = catalog?.venue?.id ?? BINANCE_RESEARCH_VENUE_ID;
   const catalogIsShown = catalog !== null && catalogVenueId === venue.id;
@@ -207,6 +229,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
   }, [assets, filter, search]);
   useEffect(() => { setRowLimit(ROW_PAGE); }, [venueId, filter, search]);
   const rendered = shown.slice(0, rowLimit);
+  /** R20-07: distinct research subjects (an asset's pairs on this market count once). */
+  const shownSubjects = useMemo(() => subjectCount(shown), [shown]);
   /*
    * POLISH-01: a market found by name (the chart's search: "Solana" finds SOL)
    * is matched to THIS market's list by its exact listing — the canonical id,
@@ -254,7 +278,10 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
   // ── ② export ────────────────────────────────────────────────────────────
 
   const selectedAssets = assets.filter((a) => selected.has(catalogKeyOf(a)));
-  const split = previewSplit(selected.size, splitBy === "files"
+  // R20-07: a market's pairs of one asset are ONE research subject; files are split by subject.
+  const selectedSubjects = subjectCount(selectedAssets);
+  const grouping = selectedSubjects < selectedAssets.length;
+  const split = previewSplit(selectedSubjects, splitBy === "files"
     ? { fileCount: Number(fileCount) } : { maxPerFile: Number(maxPerFile) });
   const alreadyOut = selectedAssets.filter((a) => a.openBatch !== null);
   const alreadyOutBatches = [...new Set(alreadyOut.map((a) => a.openBatch!.batchId))];
@@ -309,7 +336,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
       }
     }
     setUploadReports(reports);
-    await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog()]);
+    await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(venue.id)]);
     setUploading(false);
   };
 
@@ -327,6 +354,19 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
   const unacknowledged = needingAck.filter((r) => !checkedIds.has(r.assetId));
   const tally = { ELIGIBLE: 0, EXCLUDED: 0, REVIEW: 0 };
   for (const r of draftResults) tally[r.classification] += 1;
+  /*
+   * R20-07: one research subject's single result is shown once, with every
+   * listing it would be recorded for; acknowledging it covers those listings,
+   * and any one listing can still be rejected on its own.
+   */
+  const draftSubjects = (() => {
+    const out = new Map<string, typeof draftResults>();
+    for (const r of draftResults) {
+      const key = r.subjectAssetId ?? r.assetId;
+      out.set(key, [...(out.get(key) ?? []), r]);
+    }
+    return [...out.values()];
+  })();
 
   const approve = async () => {
     if (!currentDraft || !activeBatchId || !confirming || uploading || approving || rejecting || unacknowledged.length > 0 || marked.length > 0) return;
@@ -336,7 +376,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
       setApproveResult(result);
       setConfirmedRevision(null);
       setAcknowledgements(null);
-      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), onRegistryChanged(), loadDecisions()]);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(venue.id), onRegistryChanged(), loadDecisions()]);
     } catch (e) {
       setApproveError(readable(e));
       if (e instanceof ShariahBatchError && e.status === 409) {
@@ -360,7 +400,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
       const result = await shariahResearchApi.reject(activeBatchId, currentDraft.revision, marked.map((r) => r.assetId), rejectNote.trim());
       setRejectResult(result);
       setRejectMarks(null); setRejectNote(""); setConfirmedRevision(null); setAcknowledgements(null);
-      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(), loadDecisions()]);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(venue.id), loadDecisions()]);
     } catch (e) {
       setRejectError(readable(e));
       if (e instanceof ShariahBatchError && e.status === 409) {
@@ -376,7 +416,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
     if (!activeBatchId) return;
     try {
       await shariahResearchApi.close(activeBatchId);
-      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog()]);
+      await Promise.all([loadBatch(activeBatchId), loadBatches(), loadCatalog(venue.id)]);
     } catch (e) { setBatchError(readable(e)); }
   };
 
@@ -413,7 +453,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               {/* UX-02: capped at the card's width — the longest option ("… — not available") made it 522px on a 390px phone. */}
               <span className="min-w-0 max-w-full" data-help="The market whose listings are researched, grouped by kind of instrument. Choosing one that is not available shows why. Choosing a market is not a methodology choice.">
                 <Select id="shariah-exchange" aria-label="Exchange or market" className="max-w-full" value={venue.id}
-                  onChange={(e) => { setVenueId(e.target.value); setSelected(new Set()); setRefreshResult(null); setSearch(""); setFindNote(null); }}>
+                  onChange={(e) => { chooseVenue(e.target.value); setSelected(new Set()); setRefreshResult(null); setSearch(""); setFindNote(null); }}>
                   {venueGroups(venues).map(([group, list]) => (
                     <optgroup key={group} label={group}>
                       {list.map((v) => (
@@ -440,9 +480,9 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             </div>
             {venue.supported ? (
               <p className="text-xs text-ink-muted">
-                {venue.classLabel ?? "Crypto assets (spot)"}: each asset is researched as one exact listing (for example
+                {venue.classLabel ?? "Crypto assets (spot)"}: each decision is recorded for one exact listing (for example
                 {listingMarket ? ` SOL/USD on ${venue.label}` : " BTC/USDT on Binance Spot"}), identified by its asset number, never by its ticker alone.
-                {listingMarket ? " A decision here never applies to the same coin on another market or another pair." : ""} Other
+                {listingMarket ? " An asset's pairs on this market (SOL/USD, SOL/EUR, …) are researched once, together, as one research subject; each pair gets its decision only when you approve it, and you can reject any one. A decision never applies to the same coin on another market." : ""} Other
                 markets in the list explain why they are not available yet. The screening policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"}.
               </p>
             ) : (
@@ -456,6 +496,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                 </span>
               </Notice>
             )}
+            {venueNote && <p role="status" className="text-xs text-ink-muted" data-shariah-venue-note>{venueNote}</p>}
             {refreshResult && (
               <Notice tone={refreshResult.ok ? "success" : "error"} role={refreshResult.ok ? "status" : "alert"}>
                 {refreshResult.text}
@@ -497,7 +538,9 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                   onPick={showFound} />
                 {findNote && <span role="status" className="text-xs text-ink-muted" data-shariah-find-note>{findNote}</span>}
                 <span className="text-xs text-ink-faint">
-                  {countLabel(shown.length, "asset shown", "assets shown")}
+                  {shownSubjects < shown.length
+                    ? `${countLabel(shown.length, "listing shown", "listings shown")} · ${countLabel(shownSubjects, "research subject", "research subjects")}`
+                    : countLabel(shown.length, "asset shown", "assets shown")}
                   {shown.length > rendered.length ? ` · listing the first ${rendered.length}` : ""}
                 </span>
                 {canManage && (
@@ -535,6 +578,10 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                           <td className="px-2 py-1 font-medium text-ink">
                             {name}
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
+                            {a.identityChecks && a.identityChecks.length > 0 && (
+                              <span className="ml-2 text-[11px] font-normal text-warn" data-help={a.identityChecks.join(" ")}
+                                data-shariah-identity-check>check identity</span>
+                            )}
                             {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
                           </td>
                           <td className="px-2 py-1">
@@ -565,7 +612,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
           {canManage && selected.size > 0 && (
             <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-2 text-sm"
               role="status" aria-live="polite">
-              <span><span className="font-semibold text-ink">{countLabel(selected.size, "asset", "assets")}</span> selected</span>
+              <span><span className="font-semibold text-ink">{countLabel(selected.size, grouping ? "listing" : "asset", grouping ? "listings" : "assets")}</span> selected
+                {grouping ? ` · ${countLabel(selectedSubjects, "research subject", "research subjects")}` : ""}</span>
               <Button className="h-7 px-2 text-xs" onClick={() => setSelected(new Set())}>Clear</Button>
               <a href="#shariah-step-2" className="ml-auto text-xs text-ink underline">Export research files…</a>
             </div>
@@ -583,7 +631,9 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             )}
             {canManage && (<>
               <p className="text-xs text-ink-muted">
-                {countLabel(selected.size, "asset", "assets")} selected. One file holds at most {MAX_ASSETS_PER_FILE} assets.
+                {countLabel(selected.size, grouping ? "listing" : "asset", grouping ? "listings" : "assets")} selected
+                {grouping ? ` — ${countLabel(selectedSubjects, "research subject", "research subjects")}, each researched once for all its pairs` : ""}.
+                One file holds at most {MAX_ASSETS_PER_FILE} {listingMarket ? "research subjects" : "assets"}.
                 Exporting changes no status; it records which assets went out, so they are not handed out twice by accident.
               </p>
               <div className="flex flex-wrap items-center gap-3">
@@ -609,10 +659,12 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                 <p id="shariah-fields-help" className="text-xs text-ink-muted">
                   Always included (the screening policy needs every one of these, so they cannot be switched off):{" "}
                   {requiredFields.length > 0 ? requiredFields.join("; ") : "the six policy answers, the classification, the reason and the sources"}.
+                  {" "}Facts that matter to the decision are always required, with sources, whatever is ticked below.
                 </p>
                 {optionalFields.length > 0 && (<>
                   <p className="mt-1 text-xs text-ink-muted">
                     Also ask for these (optional). They help you review; they are not part of the classification and are not published.
+                    One that cannot be found comes back empty, which on its own never makes a result &ldquo;Needs review&rdquo;.
                   </p>
                   <div role="group" aria-label="Optional research fields" className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
                     {optionalFields.map((f) => (
@@ -632,8 +684,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               {selected.size > 0 && (
                 <p role="status" className={split.ok ? "text-ink" : "text-warn"}>
                   {split.ok
-                    ? `Split: ${countLabel(split.sizes.length, "file", "files")} — ${splitLabel(split.sizes)}`
-                    : split.error}
+                    ? `Split: ${countLabel(split.sizes.length, "file", "files")} — ${splitLabel(split.sizes)}${grouping ? " research subjects" : ""}`
+                    : grouping ? split.error.replace(/\basset(s?)\b/g, "research subject$1") : split.error}
                 </p>
               )}
               {alreadyOut.length > 0 && (
@@ -669,7 +721,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                     onChange={(e) => setActiveBatchId(e.target.value || null)}>
                     {batches.map((b) => (
                       <option key={b.batchId} value={b.batchId}>
-                        {b.batchId} — {b.assetCount} assets, {b.counts.outstanding} not returned, {b.counts.returned} returned, {b.counts.approved} approved{b.counts.rejected ? `, ${b.counts.rejected} rejected` : ""}{b.status === "closed" ? " (closed)" : ""}
+                        {b.batchId} — {b.subjectCount !== undefined && b.subjectCount < b.assetCount ? `${b.subjectCount} research subjects, ${b.assetCount} listings` : `${b.assetCount} assets`}, {b.counts.outstanding} not returned, {b.counts.returned} returned, {b.counts.approved} approved{b.counts.rejected ? `, ${b.counts.rejected} rejected` : ""}{b.status === "closed" ? " (closed)" : ""}
                       </option>
                     ))}
                   </Select>
@@ -679,7 +731,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                 <div className="mt-2 flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-ink">{batch.batchId}</span>
-                    <span className="text-xs text-ink-faint">{countLabel(batch.fileCount, "file", "files")} · {batch.assetCount} assets · created {fmtUtcStamp(batch.createdAt)} by {batch.createdBy}</span>
+                    <span className="text-xs text-ink-faint">{countLabel(batch.fileCount, "file", "files")} · {batch.subjectCount !== undefined && batch.subjectCount < batch.assetCount
+                      ? `${batch.subjectCount} research subjects · ${batch.assetCount} listings` : `${batch.assetCount} assets`} · created {fmtUtcStamp(batch.createdAt)} by {batch.createdBy}</span>
                     <span data-help="One ZIP with every file, READ_ME_FIRST.txt, AI_RESEARCH_INSTRUCTIONS.md (a ready-to-paste prompt) and RETURN_TEMPLATE.json.">
                       <Button variant="primary" disabled={downloading} onClick={() => void download(() => shariahResearchApi.downloadZip(batch.batchId))}>
                         Download all (ZIP)
@@ -853,7 +906,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                 <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs">
                   <p className="font-semibold text-ink">
                     {countLabel(draftResults.length, "classification is", "classifications are")} waiting for your decision under
-                    screening policy {currentDraft.policyVersion}.
+                    screening policy {currentDraft.policyVersion}
+                    {draftSubjects.length < draftResults.length ? ` (${countLabel(draftSubjects.length, "research subject", "research subjects")}; each result is recorded for every listing shown under it)` : ""}.
                   </p>
                   <p className="mt-0.5">
                     Approving changes what your account may BUY when your Shariah Mode is on.
@@ -867,35 +921,35 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                   </p>
                 </div>
                 <div role="group" aria-label="Decisions to review" className="max-h-[520px] overflow-y-auto text-[11px] text-ink-muted">
-                  {draftResults.map((r) => (
+                  {draftSubjects.map((group) => { const r = group[0]!; return (
                     <div key={r.assetId} data-review-asset={r.baseAsset}>
                       <ul><PreviewRow result={r} notInLastPack={false}
-                        acknowledged={checkedIds.has(r.assetId)}
+                        acknowledged={group.every((g) => checkedIds.has(g.assetId))}
                         onAcknowledge={(on) => {
                           const revision = currentDraft.revision;
                           setAcknowledgements((prev) => {
                             const ids = new Set(prev?.revision === revision ? prev.ids : []);
-                            if (on) ids.add(r.assetId); else ids.delete(r.assetId);
+                            for (const g of group) if (on) ids.add(g.assetId); else ids.delete(g.assetId);
                             return { revision, ids };
                           });
                         }}
                         disabled={approving || rejecting} /></ul>
-                      {r.rejectedElsewhere && r.rejectedElsewhere.length > 0 && (
-                        <div className="mb-1 ml-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1 text-[11px] text-ink" role="note">
+                      {group.map((g) => g.rejectedElsewhere && g.rejectedElsewhere.length > 0 && (
+                        <div key={g.assetId} className="mb-1 ml-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1 text-[11px] text-ink" role="note">
                           {/* `blocks` is the server's own rule: a rejection at or after this batch's export refuses approval. */}
-                          {r.rejectedElsewhere.map((x, i) => x.blocks ? (
+                          {g.rejectedElsewhere.map((x, i) => x.blocks ? (
                             <span key={i} className="block text-warn">
-                              A newer review of {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                              A newer review of {group.length > 1 ? g.listing?.pair ?? g.baseAsset : g.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
                               {" "}It was recorded after this batch was exported, so approving this result will be refused. Export the asset again in a new batch if it needs another review.
                             </span>
                           ) : (
                             <span key={i} className="block">
-                              Earlier research for {r.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
+                              Earlier research for {group.length > 1 ? g.listing?.pair ?? g.baseAsset : g.baseAsset} was rejected on {fmtUtcStamp(x.decidedAt)} by {x.decidedBy} in {x.batchId}: &quot;{x.note}&quot;.
                               <span className="text-ink-muted"> That rejection is older than this batch, so it does not block this result. Check this research addresses it.</span>
                             </span>
                           ))}
                         </div>
-                      )}
+                      ))}
                       {r.additionalFields && Object.keys(r.additionalFields).length > 0 && (
                         <dl className="mb-1 ml-2 grid grid-cols-[auto_1fr] gap-x-2 text-[11px]">
                           {(currentDraft.researchFields ?? []).filter((f) => f.key in r.additionalFields!).map((f) => (
@@ -906,27 +960,36 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                           ))}
                         </dl>
                       )}
-                      <label className="mb-2 ml-2 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-ink">
-                        <Checkbox checked={markedIds.has(r.assetId)} label={`Reject ${r.baseAsset}`}
-                          disabled={approving || rejecting}
-                          onChange={(on) => {
-                            const revision = currentDraft.revision;
-                            setConfirmedRevision(null);
-                            setRejectMarks((prev) => {
-                              const ids = new Set(prev?.revision === revision ? prev.ids : []);
-                              if (on) ids.add(r.assetId); else ids.delete(r.assetId);
-                              return { revision, ids };
-                            });
-                          }} />
-                        <span>Reject this classification</span>
-                      </label>
+                      {group.length > 1 && (
+                        <p className="mb-1 ml-2 text-[11px] text-ink-muted" data-subject-listings>
+                          One research subject: this result is recorded for each of these {group.length} listings
+                          {r.listing ? ` on ${r.listing.venue}` : ""} when you approve. Tick a listing to reject it alone.
+                        </p>
+                      )}
+                      {group.map((g) => (
+                        <label key={g.assetId} className="mb-2 ml-2 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-ink">
+                          <Checkbox checked={markedIds.has(g.assetId)}
+                            label={group.length > 1 ? `Reject ${g.listing?.pair ?? g.baseAsset}` : `Reject ${g.baseAsset}`}
+                            disabled={approving || rejecting}
+                            onChange={(on) => {
+                              const revision = currentDraft.revision;
+                              setConfirmedRevision(null);
+                              setRejectMarks((prev) => {
+                                const ids = new Set(prev?.revision === revision ? prev.ids : []);
+                                if (on) ids.add(g.assetId); else ids.delete(g.assetId);
+                                return { revision, ids };
+                              });
+                            }} />
+                          <span>{group.length > 1 ? <>Reject for <b className="font-medium">{g.listing?.pair ?? g.baseAsset}</b></> : "Reject this classification"}</span>
+                        </label>
+                      ))}
                     </div>
-                  ))}
+                  ); })}
                 </div>
                 {marked.length > 0 && (
                   <div role="group" aria-label="Reject classifications" className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-xs">
                     <p className="font-medium text-ink">
-                      Reject {marked.map((r) => r.baseAsset).join(", ")}: not published, no status changes.
+                      Reject {marked.map((r) => r.listing && draftSubjects.some((g) => g.length > 1 && g.includes(r)) ? r.listing.pair : r.baseAsset).join(", ")}: not published, no status changes.
                     </p>
                     <label htmlFor="shariah-reject-note" className="text-ink-muted">Why (kept in the decision history)</label>
                     <TextInput id="shariah-reject-note" aria-label="Why these are rejected" value={rejectNote} maxLength={1000}
@@ -951,7 +1014,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                     )}
                     {marked.length === 0 && unacknowledged.length > 0 && (
                       <span className="ml-2 text-xs text-warn">
-                        Acknowledge {unacknowledged.map((r) => r.baseAsset).join(", ")} first.
+                        Acknowledge {[...new Set(unacknowledged.map((r) => r.baseAsset))].join(", ")} first.
                       </span>
                     )}
                   </span>
