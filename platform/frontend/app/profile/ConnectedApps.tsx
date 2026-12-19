@@ -353,7 +353,7 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                 {STATUS_TEXT[c.status] && <p className="mt-1 text-[12px] text-down">{STATUS_TEXT[c.status]}</p>}
                 <details className="mt-1 text-[12px] text-ink-faint">
                   <summary className="cursor-pointer hover:text-ink">Exact permissions</summary>
-                  <p className="mt-1 break-words font-mono">{c.scopes.join(", ")}</p>
+                  <p className="mt-1 break-words">{c.scopes.join(", ")}</p>
                 </details>
               </li>
             ))}
