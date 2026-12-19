@@ -107,8 +107,9 @@ export const COLUMNS: ColumnSpec[] = [
     kind: "adaptive", hiddenByDefault: true, accessor: (r) => r.turnover_24h ?? null },
   { id: "shariah", group: "Symbol", slot: null, indicator: null, header: "Shariah",
     title: "Your TS_SHARIAH_V1 status for this exact listing (venue and pair; another venue's "
-         + "decision never applies). UNSCREENED and STALE read as REVIEW; UNKNOWN means this "
-         + "listing has no Shariah registry identity yet. "
+         + "decision never applies). UNSCREENED and STALE read as REVIEW; conventional derivatives "
+         + "read EXCLUDED and indices, FX, metals, stocks and funds REVIEW by instrument type; UNKNOWN "
+         + "means this listing has no Shariah registry identity yet. "
          + "Filter to ELIGIBLE to see only what Shariah Mode would let you buy.",
     kind: "category", accessor: (r) => r.shariah ?? null },
 

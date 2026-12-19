@@ -89,6 +89,7 @@ export function Cell({ spec, row, series }: Props) {
 
   const title = [
     `${spec.header}${spec.title ? ` — ${spec.title}` : ""}`,
+    spec.id === "shariah" && row.shariah_reason ? row.shariah_reason : null,
     typeof raw === "number" ? `raw MACD line ${fmtAdaptive(raw)}` : null,
     series ? `timeframe ${series.timeframe}` : null,
     series ? `source bar closed ${fmtTime(series.last_close_ts)}` : null,

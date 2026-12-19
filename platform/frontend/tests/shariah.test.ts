@@ -288,9 +288,22 @@ test("SH-01C: a Screener row's Shariah identity is its exact listing, and the ga
   assert.equal(screenerShariahStatus(answer("1", "REVIEW", "USD")), "REVIEW");
   assert.equal(screenerShariahStatus(answer(null, "REVIEW", "USD")), "UNKNOWN");
   assert.equal(screenerShariahStatus(answer("1", "EXCLUDED", "USD")), "EXCLUDED");
-  // R20-09: a conventional derivative is EXCLUDED by its type (no registry identity);
-  // other type rules (index, FX/metal, stock/fund) stay UNKNOWN — unassessed, never approved.
+  // R20-09 (+ review LOW-2): a type rule is the gate's own answer, so the Screener reads it
+  // exactly as the ticket does — EXCLUDED for a derivative, REVIEW for index/FX/metal/stock/fund.
+  // UNKNOWN stays only for no answer, or no identity and no rule.
   assert.equal(screenerShariahStatus({ ...answer(null, "EXCLUDED"), instrumentRule: "conventional_derivative" }), "EXCLUDED");
-  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "fx_metal_contract_unresolved" }), "UNKNOWN");
-  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "equity_fund_unassessed" }), "UNKNOWN");
+  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "fx_metal_contract_unresolved" }), "REVIEW");
+  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "equity_fund_unassessed" }), "REVIEW");
+  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: "reference_index" }), "REVIEW");
+  assert.equal(screenerShariahStatus({ ...answer(null, "REVIEW"), instrumentRule: null }), "UNKNOWN");
+});
+
+test("R20-09 search: under Shariah Mode eligible markets come first, order otherwise kept, nothing hidden", async () => {
+  const { eligibleFirst } = await import("../lib/shariah");
+  const st = (_symbol: string, buyAllowed: boolean) => ({ buyAllowed });
+  const statuses = new Map([["A", st("A", false)], ["B", st("B", true)], ["C", st("C", false)], ["D", st("D", true)]]);
+  const rows = ["CUR", "A", "B", "X", "C", "D"];
+  // The pinned row (the chart's own instrument) keeps its lead; unanswered rows keep their place among the others.
+  assert.deepEqual(eligibleFirst(rows, (r) => r, statuses, (r) => r === "CUR"), ["CUR", "B", "D", "A", "X", "C"]);
+  assert.deepEqual(eligibleFirst(rows, (r) => r, new Map(), () => false), rows, "no answers: order unchanged");
 });

@@ -262,6 +262,8 @@ export interface ScreenerRow {
    * identity, which is not the same thing as permitted.
    */
   shariah?: "ELIGIBLE" | "EXCLUDED" | "REVIEW" | "UNKNOWN";
+  /** The gate's own reason for a refused BUY (Mode ON), shown on the Shariah cell's hover. */
+  shariah_reason?: string | null;
 }
 
 export interface IndicatorSpec {
