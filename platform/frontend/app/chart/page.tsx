@@ -129,7 +129,7 @@ import { datasetKey } from "@/lib/liveDataset";
 import { useCandleHistory } from "@/lib/useCandleHistory";
 import { useLivePrice } from "@/lib/useLivePrice";
 import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
-import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker } from "@/lib/instrument";
+import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker, volumeIsTickCount } from "@/lib/instrument";
 import { useBookQuote } from "@/lib/useBookQuote";
 import { alertCapability } from "@/lib/workstation";
 import { paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
@@ -2149,7 +2149,8 @@ export default function TvWorkspace() {
         ["Open", dataWindowCandle?.open], ["High", dataWindowCandle?.high],
         ["Low", dataWindowCandle?.low], ["Close", dataWindowCandle?.close],
       ] as const).map(([label, value]) => ({ label, value: fmtPrice(value) })),
-      series: dataWindowSeriesRows(visibleCandles, dataWindowCandle),
+      series: dataWindowSeriesRows(visibleCandles, dataWindowCandle,
+        volumeIsTickCount(symbol) ? "Tick volume" : "Volume"),
       studies: dataWindowStudies(dataWindowOverlays, dataWindowTime),
     },
   };

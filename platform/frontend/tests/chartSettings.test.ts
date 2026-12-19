@@ -158,9 +158,16 @@ test("THE LINES TAB HAS LINE CONTROLS, AND EVERY ONE REACHES THE ENGINE", () => 
     /gridVertColor: next\.color/, /gridVertStyle: next\.style/,
     /gridHorzColor: next\.color/, /gridHorzStyle: next\.style/,
   ]) assert.match(dialog, control);
+  /*
+   * R20-10: the colour reaches the lines through `canvas`, which is the
+   * user's pinned colour first, then the near-black tone's, then the theme's
+   * (`tests/dom/chartCanvasTone.test.tsx` drives it on a real chart).
+   */
   for (const engine of [
-    /visible: settings\.gridVertical,\s*\.\.\.\(settings\.gridVertColor \? \{ color: settings\.gridVertColor \} : \{\}\),\s*style: lineStyleOf\(settings\.gridVertStyle\),/,
-    /visible: settings\.gridHorizontal,\s*\.\.\.\(settings\.gridHorzColor \? \{ color: settings\.gridHorzColor \} : \{\}\),\s*style: lineStyleOf\(settings\.gridHorzStyle\),/,
+    /visible: settings\.gridVertical,\s*color: canvas\.gridVert,\s*style: lineStyleOf\(settings\.gridVertStyle\),/,
+    /visible: settings\.gridHorizontal,\s*color: canvas\.gridHorz,\s*style: lineStyleOf\(settings\.gridHorzStyle\),/,
+    /gridVert: settings\.gridVertColor \|\| black\?\.grid \|\| themeGrid/,
+    /gridHorz: settings\.gridHorzColor \|\| black\?\.grid \|\| themeGrid/,
   ]) assert.match(chart, engine,
     "each direction's colour and style reach its own set of grid lines");
 });
@@ -675,7 +682,10 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
     ["wickDownColor", "CandleChart", /wickDownColor: candleWicks \? wickDownColor : clear/],
 
     // Canvas.
-    ["backgroundColor", "CandleChart", /const ground = settings\.backgroundColor \|\| "rgba\(0,0,0,0\)"/],
+    // R20-10: through `canvas` — the pinned colour first, then the near-black tone's.
+    ["backgroundColor", "CandleChart", /ground: settings\.backgroundColor \|\| black\?\.ground \|\| ""/],
+    ["backgroundColor", "CandleChart", /const ground = canvas\.ground \|\| "rgba\(0,0,0,0\)"/],
+    ["canvasTone", "CandleChart", /settings\.canvasTone === "black" \? nearBlackCanvas\(\) : null/],
     ["watermarkMode", "CandleChart", /visible: settings\.watermarkMode === "replay" \? replaying : settings\.watermark/],
     ["watermarkColor", "CandleChart", /color: settings\.watermarkColor \|\| chartWatermarkColor\(\)/],
     ["scaleTextColor", "CandleChart", /settings\.scaleTextColor \? \{ textColor: settings\.scaleTextColor \}/],
@@ -828,7 +838,10 @@ test("R6b-13/14/19 — the reach rows are applied to the STUDY PANES, not only t
   for (const prop of [
     "dateFormat={settings.dateFormat}",
     "timeFormat24h={settings.timeFormat24h}",
-    "backgroundColor={settings.backgroundColor}",
+    // R20-10: the pane gets the same resolved canvas as the price pane.
+    "backgroundColor={canvas.ground}",
+    "gridVertColor={canvas.gridVert}",
+    "gridHorzColor={canvas.gridHorz}",
     "backgroundGradient={settings.backgroundGradient}",
     "gridVertical={settings.gridVertical}",
     "gridHorizontal={settings.gridHorizontal}",

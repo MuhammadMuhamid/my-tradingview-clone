@@ -178,17 +178,25 @@ export function sectionTabsFor(path: string): readonly NavLink[] | null {
  * `allNavLinks()` and this must offer the same set. `tests/renderedUx` asserts
  * exactly that, which is what stops a destination being added to one list and
  * silently missing from the workspace.
+ *
+ * R20-10: a destination WITH section tabs is a GROUP — its name is the group's
+ * heading (`group`) and every one of its tabs is a row, the first included, so
+ * `Trading` reads `Automations · Journal · Execution Bot` and `Research` reads
+ * `Backtest · Optimize · Stress · Results · Computers` under their headings.
+ * The same hrefs as before (the first tab IS the destination's own page), so
+ * nothing is added or duplicated. Destinations without tabs (Chart, Screener,
+ * Alerts) come first, ungrouped: they are where a day is spent.
  */
-export function productMenuLinks(): { link: NavLink; nested: boolean }[] {
-  const out: { link: NavLink; nested: boolean }[] = [];
+export function productMenuLinks(): { link: NavLink; nested: boolean; group?: string }[] {
+  const single: { link: NavLink; nested: boolean; group?: string }[] = [];
+  const grouped: { link: NavLink; nested: boolean; group?: string }[] = [];
   for (const primary of PRIMARY_LINKS) {
-    out.push({ link: primary, nested: false });
-    for (const tab of SECTION_TABS[primary.href] ?? []) {
-      if (tab.href === primary.href) continue;
-      out.push({ link: tab, nested: true });
-    }
+    const tabs = SECTION_TABS[primary.href] ?? [];
+    if (tabs.length === 0) { single.push({ link: primary, nested: false }); continue; }
+    if (!tabs.some((tab) => tab.href === primary.href)) grouped.push({ link: primary, nested: true, group: primary.label });
+    for (const tab of tabs) grouped.push({ link: tab, nested: true, group: primary.label });
   }
-  return out;
+  return [...single, ...grouped];
 }
 
 export function isSystemPath(path: string): boolean {

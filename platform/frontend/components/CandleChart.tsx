@@ -25,13 +25,15 @@ import { describeStreamState } from "@/lib/marketStream";
 import {
   canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, instrumentMark,
   isCanonicalInstrumentId,
-  marketOpen,
+  marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useBookQuote } from "@/lib/useBookQuote";
+import { spreadOf } from "@/lib/manualSizing";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
-  baseChartOptions, CHART_ACCENT, CHART_CAUTION, CHART_DOWN, CHART_UP, chartMuted, volumePalette,
+  baseChartOptions, CHART_ACCENT, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
+  nearBlackCanvas, volumePalette,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -1414,6 +1416,29 @@ export function CandleChart({
    * have drifted again the moment a field was added.
    */
   const settings = chartSettings ?? DEFAULT_CHART_SETTINGS;
+  /*
+   * R20-10: OANDA FX and metals carry a tick COUNT where other markets carry
+   * traded volume. It is not drawn unless the user asked for it (`tickVolume`),
+   * and wherever it is shown it is called tick volume.
+   */
+  const tickCountVolume = volumeIsTickCount(heldSymbol);
+  const volumeHidden = tickCountVolume && !settings.tickVolume;
+  /*
+   * R20-10: the canvas the user asked for. A pinned background or grid colour
+   * wins; otherwise the near-black tone's (dark theme only), otherwise the
+   * theme's. The grid is always stated so that leaving the near-black tone
+   * puts the theme's grid back rather than keeping the last one drawn.
+   */
+  const canvas = useMemo(() => {
+    const black = settings.canvasTone === "black" ? nearBlackCanvas() : null;
+    const themeGrid = chartGridColor();
+    return {
+      ground: settings.backgroundColor || black?.ground || "",
+      gridVert: settings.gridVertColor || black?.grid || themeGrid,
+      gridHorz: settings.gridHorzColor || black?.grid || themeGrid,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick IS the input
+  }, [settings.canvasTone, settings.backgroundColor, settings.gridVertColor, settings.gridHorzColor, themeTick]);
   /* Read out so the precision effect can depend on the value rather than on
      the whole settings object, which changes identity on every keystroke. */
   const precision = settings.precision;
@@ -1565,8 +1590,11 @@ export function CandleChart({
    * answered. A canonical instrument has no browser book stream, and a pane
    * under replay is not showing the market, so neither subscribes.
    */
+  /* R20-10: the status line's bid/ask readout reads the same quote. */
+  const quoteFeed = live && !isCanonicalInstrumentId(symbol);
   const bookQuote = useBookQuote(
-    settings.bidAskLines === "line" && live && !isCanonicalInstrumentId(symbol) ? symbol : "");
+    (settings.bidAskLines === "line" && live && !isCanonicalInstrumentId(symbol))
+      || (settings.statusBidAsk && quoteFeed) ? symbol : "");
   /*
    * R6 SL-3: the instrument's 24h change, for the status line's last row.
    *
@@ -1762,12 +1790,12 @@ export function CandleChart({
       grid: {
         vertLines: {
           visible: settings.gridVertical,
-          ...(settings.gridVertColor ? { color: settings.gridVertColor } : {}),
+          color: canvas.gridVert,
           style: lineStyleOf(settings.gridVertStyle),
         },
         horzLines: {
           visible: settings.gridHorizontal,
-          ...(settings.gridHorzColor ? { color: settings.gridHorzColor } : {}),
+          color: canvas.gridHorz,
           style: lineStyleOf(settings.gridHorzStyle),
         },
       },
@@ -1901,8 +1929,8 @@ export function CandleChart({
   }, [
     settings.gridVertical, settings.gridHorizontal, settings.showCrosshair,
     settings.scaleFontSize, settings.scalePlacement, settings.rightOffsetBars,
-    settings.timeFormat24h, settings.gridVertColor, settings.gridVertStyle,
-    settings.gridHorzColor, settings.gridHorzStyle,
+    settings.timeFormat24h, canvas.gridVert, settings.gridVertStyle,
+    canvas.gridHorz, settings.gridHorzStyle,
     settings.crosshairColor, settings.crosshairWidth, settings.crosshairStyle,
     settings.watermark, settings.watermarkMode, settings.watermarkColor, replaying,
     settings.scaleTextColor, settings.scaleLineColor, settings.dayOfWeekOnLabels,
@@ -2185,7 +2213,7 @@ export function CandleChart({
        * gradient with the pane showing through beneath it, so the two
        * controls in that row compose instead of one cancelling the other.
        */
-      const ground = settings.backgroundColor || "rgba(0,0,0,0)";
+      const ground = canvas.ground || "rgba(0,0,0,0)";
       /*
        * R6b-18: the gradient has two wells and both ends are real.
        *
@@ -2196,7 +2224,7 @@ export function CandleChart({
        * is the reference's own second well.
        */
       const gradient = resolveBackgroundGradient(
-        settings.backgroundColor, settings.backgroundColor2);
+        canvas.ground, settings.backgroundColor2);
       chart.applyOptions({
         layout: settings.backgroundGradient
           ? {
@@ -2211,7 +2239,7 @@ export function CandleChart({
     } catch { /* disposed */ }
     // The theme rewrites `layout.background`; the user's choice goes back on top.
   }, [
-    settings.backgroundGradient, settings.backgroundColor, settings.backgroundColor2,
+    settings.backgroundGradient, canvas.ground, settings.backgroundColor2,
     chartReady, themeTick,
   ]);
 
@@ -3085,7 +3113,7 @@ export function CandleChart({
      * unrelated ranges, which is the other half of the collapsed viewport F-1
      * set out to fix. A range bar is not a time bar either.
      */
-    if (isSyntheticTimeBase(kind)) {
+    if (isSyntheticTimeBase(kind) || volumeHidden) {
       if (volumeDrawnRef.current) {
         vol.setData([]);
         volumeDrawnRef.current = false;
@@ -3279,7 +3307,7 @@ export function CandleChart({
   }, [candles, heldSymbol, heldInterval, latestLegend, legendAtCanonical, barColors, chartReady,
     marketTrades, priceTick, interval, settings.rangeTicks, settings.rangeAuto, transformSettings,
     volumeBarColor, settings.colorBarsBasedOnPreviousClose, settings.upColor, settings.downColor,
-    chartType]);
+    chartType, volumeHidden]);
 
 
   /**
@@ -3427,7 +3455,7 @@ export function CandleChart({
    */
   useEffect(() => {
     const series = seriesRef.current;
-    if (!series || !bookQuote) return;
+    if (!series || !bookQuote || settings.bidAskLines !== "line") return;
     const drawn = [
       { price: bookQuote.bid, color: settings.bidColor, title: "Bid" },
       { price: bookQuote.ask, color: settings.askColor, title: "Ask" },
@@ -3440,7 +3468,7 @@ export function CandleChart({
       title: level.title,
     }));
     return () => { for (const line of drawn) series.removePriceLine(line); };
-  }, [bookQuote, settings.bidColor, settings.askColor, chartReady]);
+  }, [bookQuote, settings.bidColor, settings.askColor, settings.bidAskLines, chartReady]);
 
   /** Auxiliary levels backed by the loaded candles, never fabricated values. */
   useEffect(() => {
@@ -4880,7 +4908,7 @@ export function CandleChart({
         reference does wrap its values under the title in a genuinely narrow
         pane, as a group; the row below does the same.
       */}
-      <div className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
+      <div data-legend-column="" className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
       {/*
         The pane's identity and its own controls, when a pane supplied them.
 
@@ -5069,7 +5097,15 @@ export function CandleChart({
                   </span>
                 )}
                 {legend.volume !== null && settings.statusVolume && (
-                  <span className="hidden xl:inline">Vol <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
+                  <span className="hidden xl:inline">{tickCountVolume ? "Tick vol" : "Vol"} <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
+                )}
+                {settings.statusBidAsk && quoteFeed && (
+                  /*
+                    R20-10: the live best bid and ask and the spread between
+                    them — a quote, not a trade, so it is labelled and never
+                    filled in from the candles. No quote, no numbers.
+                  */
+                  <BidAskReadout quote={bookQuote} format={fmtPrice} />
                 )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
@@ -5505,14 +5541,14 @@ export function CandleChart({
                 timeFormat24h={settings.timeFormat24h}
                 timeZone={settings.timeZone}
                 intervalMs={crosshairIntervalMs(interval)}
-                backgroundColor={settings.backgroundColor}
+                backgroundColor={canvas.ground}
                 backgroundColor2={settings.backgroundColor2}
                 backgroundGradient={settings.backgroundGradient}
                 gridVertical={settings.gridVertical}
-                gridVertColor={settings.gridVertColor}
+                gridVertColor={canvas.gridVert}
                 gridVertStyle={settings.gridVertStyle}
                 gridHorizontal={settings.gridHorizontal}
-                gridHorzColor={settings.gridHorzColor}
+                gridHorzColor={canvas.gridHorz}
                 gridHorzStyle={settings.gridHorzStyle}
                 showCrosshair={settings.showCrosshair}
                 crosshairColor={settings.crosshairColor}
@@ -5768,3 +5804,36 @@ function InstrumentLogo({ symbol }: { symbol: string }) {
 }
 
 export { INTERVAL_MS };
+
+/**
+ * R20-10: `Bid 62,817.10 · 0.01 · Ask 62,817.11` in the status line.
+ *
+ * The quote is Binance's public best bid/ask (`useBookQuote`), the same feed
+ * the bid/ask price lines and the order ticket read; it is null whenever that
+ * stream is not live, and then the readout says `No live quote` rather than
+ * showing a stale or invented pair. Source and age are its tooltip.
+ */
+export function BidAskReadout({ quote, format, now = Date.now() }: {
+  quote: { bid: number; ask: number; at: number } | null;
+  format: (price: number) => string;
+  now?: number;
+}) {
+  if (!quote) {
+    return (
+      <span data-bid-ask="none" className="hidden sm:inline text-ink-faint"
+        title="Binance best bid and ask: the quote stream is not live right now.">
+        No live quote
+      </span>
+    );
+  }
+  const spread = spreadOf(quote);
+  const age = Math.max(0, Math.round((now - quote.at) / 1000));
+  return (
+    <span data-bid-ask="live" className="hidden sm:inline"
+      title={`Best bid and ask from Binance (public book ticker), ${age === 0 ? "just now" : `${age}s ago`}. A quote, not a trade.`}>
+      <span className="text-ink">Bid</span> <span className="text-down">{format(quote.bid)}</span>
+      {spread && <span className="text-ink-faint"> · {format(spread.absolute)} · </span>}
+      <span className="text-ink">Ask</span> <span className="text-up">{format(quote.ask)}</span>
+    </span>
+  );
+}

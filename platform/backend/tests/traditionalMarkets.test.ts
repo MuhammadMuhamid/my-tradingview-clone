@@ -8,7 +8,7 @@ import { canonicalInstrumentId, effectiveListingStatus, normalizeCanonicalInstru
 import fs from "node:fs";
 import path from "node:path";
 import {
-  createIbkrFuturesPaperAdapter, ibkrFuturesPaperAdapter, oandaFxPracticeAdapter, type FutureSpec,
+  createIbkrFuturesPaperAdapter, ibkrFuturesPaperAdapter, oandaFxPracticeAdapter, oandaMetalInstrument, type FutureSpec,
 } from "../src/market/officialTraditionalAdapters";
 import { ProviderRegistry } from "../src/market/registry";
 import { assertTraditionalResearchSemantics, buildContinuousSeries, cmeGlobexSessionOpen,
@@ -261,4 +261,41 @@ test("Platform boundary derives FX side basis and rejects caller/provider assert
       payload: { ...order, priceBasis: "MID" } });
     assert.equal(asserted.statusCode, 400); assert.match(asserted.body, /provider-derived/); assert.equal(calls, 1);
   } finally { config.traditionalPaperExecutionEnabled = old; await app.close(); }
+});
+
+test("R20-10: type=commodity reaches OANDA's spot metals beside the exchange commodity futures", async () => {
+  /*
+   * A journey found no OANDA XAU/USD under type=commodity while a name search
+   * found it. The filter is by asset class, and OANDA's metals ARE commodity
+   * (`oandaMetalInstrument`): they are in the set, by code, by name and on
+   * the unfiltered browse — where the browse is ordered A–Z by base, so a page
+   * of exchange futures (CL, GC, HG, …) comes before XAU and a first page may
+   * not reach it. Paging (`nextOffset`) does.
+   */
+  const metals = [oandaMetalInstrument("XAU_USD", "XAU", "USD", 0.001), oandaMetalInstrument("XAG_USD", "XAG", "USD", 0.00001)];
+  const registry = new ProviderRegistry();
+  registry.register({ ...oandaFxPracticeAdapter, catalog: { ...oandaFxPracticeAdapter.catalog,
+    list: async () => [...await oandaFxPracticeAdapter.catalog.list(), ...metals] } });
+  registry.register(IBKR_FIXTURE);
+  const app = Fastify(); await app.register(marketCatalogRoutesFor(registry)); await app.ready();
+  const symbols = async (query: string): Promise<string[]> =>
+    (await app.inject({ url: `/api/market/v1/search?${query}` })).json().results
+      .map((r: { providerSymbol: string }) => r.providerSymbol);
+  try {
+    for (const q of ["XAU", "gold", "XAUUSD"]) {
+      const found = await symbols(`q=${q}&type=commodity`);
+      assert.equal(found[0], "XAU_USD", `type=commodity q=${q}: ${found.join(", ")}`);
+    }
+    // The whole browse, paged, holds both metals; an FX pair never appears.
+    const all: string[] = [];
+    for (let offset: number | null = 0; offset !== null;) {
+      const page: { results: { providerSymbol: string }[]; nextOffset: number | null } = (await app.inject({ url: `/api/market/v1/search?type=commodity&expiry=all&limit=200&offset=${offset}` })).json();
+      all.push(...page.results.map((r) => r.providerSymbol));
+      offset = page.nextOffset;
+    }
+    assert.ok(all.includes("XAU_USD") && all.includes("XAG_USD"), all.join(", "));
+    assert.equal(all.includes("EUR_USD"), false, "an FX pair is not a commodity");
+    // And the asset-class filter the workstation's chips use agrees.
+    assert.ok((await symbols("assetClass=commodity&q=XAU")).includes("XAU_USD"));
+  } finally { await app.close(); }
 });

@@ -112,20 +112,27 @@ test("JOURNEYS-C: /stress, which has no tabs of its own, keeps the Research stri
 
 // ── The product menu's nested rows (B11) ────────────────────────────────────
 
-test("the menu indents a section tab under its destination", async () => {
+// R20-10 superseded the 16px indent: a destination with tabs is a labelled GROUP
+// (`role="group"` named by its heading), its own page the group's first row.
+test("the menu groups a section tab under its destination's heading", async () => {
   account("admin");
   render(<AppRoute path="/alerts"><Nav /></AppRoute>);
   await settle(6);
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
   const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
-  for (const nested of ["/journal", "/bot", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
-    assert.equal(row(nested)?.getAttribute("data-nested"), "true", `${nested} is not marked nested`);
-    assert.match(row(nested)?.className ?? "", /\bpl-5\b/, `${nested} is drawn flush`);
+  const groupOf = (href: string): string | null =>
+    row(href)?.closest('[role="group"]')?.getAttribute("data-menu-group") ?? null;
+  for (const href of ["/trading", "/journal", "/bot"]) {
+    assert.equal(groupOf(href), "Trading", `${href} is not under Trading`);
+    assert.equal(row(href)?.getAttribute("data-nested"), "true");
   }
-  for (const top of ["/chart", "/trading", "/research"]) {
-    assert.equal(row(top)?.getAttribute("data-nested"), null, `${top} is a destination, not a tab`);
-    assert.match(row(top)?.className ?? "", /\bpl-1\b/);
+  for (const href of ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]) {
+    assert.equal(groupOf(href), "Research", `${href} is not under Research`);
+  }
+  for (const top of ["/chart", "/screener", "/alerts"]) {
+    assert.equal(groupOf(top), null, `${top} is a destination of its own`);
+    assert.equal(row(top)?.getAttribute("data-nested"), null);
   }
   for (const retired of ["/packages", "/portfolio", "/members"]) {
     assert.equal(row(retired), null, `${retired} is retired (§8.4) but still offered`);

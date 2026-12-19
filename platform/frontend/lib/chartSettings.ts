@@ -80,6 +80,9 @@ export type StatusTitleForm = "ticker" | "symbol" | "description";
 /** The three `Title` options, in the reference's order. */
 export const STATUS_TITLE_FORMS: readonly StatusTitleForm[] = ["ticker", "symbol", "description"];
 
+/** R20-10: the dark theme's chart canvas — the theme's own, or near-black. */
+export type CanvasTone = "theme" | "black";
+
 export interface ChartSettings {
   // ── Series appearance (the reference's "Symbol" tab) ──────────────────────
   /** Candle bodies are filled; off draws them hollow. */
@@ -159,6 +162,20 @@ export interface ChartSettings {
   statusBarChange: boolean;
   /** The bar's volume. */
   statusVolume: boolean;
+  /**
+   * R20-10: draw the volume histogram for a market whose bar volume is a tick
+   * count (OANDA FX and metals — `volumeIsTickCount`). Off by default: a count
+   * of price updates is not traded volume and is not drawn as if it were.
+   * Labelled `Tick volume` wherever it is shown. No effect on other markets.
+   */
+  tickVolume: boolean;
+  /**
+   * R20-10: the best bid, the spread and the best ask in the status line, from
+   * the same authorised feed the bid/ask price lines read (Binance's public
+   * `@bookTicker`). Off by default. Never derived from candles: with no quote
+   * the readout says so. Markets without a browser quote feed show nothing.
+   */
+  statusBidAsk: boolean;
   /**
    * R6 SL-3: the instrument's 24h change, which the quote contract carries.
    *
@@ -313,6 +330,13 @@ export interface ChartSettings {
   watermarkMode: WatermarkMode;
   /** R6 C-2: the watermark's colour; `""` is the theme's own. */
   watermarkColor: string;
+  /**
+   * R20-10: the chart canvas's tone in the DARK theme. `theme` is the canvas
+   * every chart had; `black` is a near-black ground with a quieter grid
+   * (`--ts-chart-black-*`). A colour the user pinned (background, grid) still
+   * wins, and the light theme ignores it.
+   */
+  canvasTone: CanvasTone;
   /** Solid ground, or the reference's vertical gradient. */
   backgroundGradient: boolean;
   /** R6 C-2: the ground's colour; `""` is the theme's own. */
@@ -485,6 +509,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
    * changed is which way it points before anybody has chosen.
    */
   statusVolume: false,
+  tickVolume: false,
+  statusBidAsk: false,
   // The reference's `Last day change values` is off before anybody chooses.
   statusDayChange: false,
   statusIndicatorTitles: true,
@@ -543,6 +569,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   watermarkMode: "hidden",
   watermarkColor: "",
   backgroundGradient: false,
+  canvasTone: "theme",
   backgroundColor: "",
   backgroundColor2: "",
   scaleFontSize: 12,
@@ -753,6 +780,8 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     statusOhlc: bool(value.statusOhlc, true),
     statusBarChange: bool(value.statusBarChange, true),
     statusVolume: bool(value.statusVolume, false),
+    tickVolume: bool(value.tickVolume, false),
+    statusBidAsk: bool(value.statusBidAsk, false),
     statusDayChange: bool(value.statusDayChange, false),
     // SL-1: the single switch seeds all three, so a user who had the legend
     // off does not find titles and inputs back.
@@ -813,6 +842,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     watermarkMode,
     watermark: watermarkMode === "symbol",
     watermarkColor: hex(value.watermarkColor, ""),
+    canvasTone: value.canvasTone === "black" ? "black" : "theme",
     backgroundGradient: bool(value.backgroundGradient, false),
     backgroundColor: hex(value.backgroundColor, ""),
     backgroundColor2: hex(value.backgroundColor2, ""),

@@ -75,7 +75,8 @@ test("/stress lights Stress only, and every tab explains itself on hover", async
   await settle();
   const rows = [...document.querySelectorAll('a[role="menuitem"][data-nested="true"]')].map((a) => a.getAttribute("href"));
   assert.deepEqual(rows.filter((h) => h?.startsWith("/research") || h === "/stress"),
-    ["/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
+    // R20-10: Research is a group whose first row is its own page (Backtest).
+    ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
 });
 
 test("a tab for a page's ?tab= is never current from a pathname", () => {

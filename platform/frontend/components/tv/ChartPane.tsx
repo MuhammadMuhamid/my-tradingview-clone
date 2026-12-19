@@ -78,6 +78,7 @@ import {
 } from "@/lib/patternPresentation";
 import { usePatternAnalysis, type CandleOverlayState } from "@/lib/useCandleOverlay";
 import { PatternOverlayControls } from "@/components/tv/PatternOverlayControls";
+import { useDockClearance } from "@/lib/dockClearance";
 import {
   classicalMarkers, classicalNotice, classicalOverlays,
 } from "@/lib/classicalPatterns";
@@ -1098,6 +1099,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const occurrenceRequest = occurrence?.kind === "candles" ? patternAnalysis : classicalAnalysis;
   const occurrenceFound = !!occurrenceResult?.patterns.length;
   const locatedOccurrence = useRef<PatternOccurrenceTarget | null>(null);
+  const plotBoxRef = useRef<HTMLDivElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const dockTopPx = useDockClearance(plotBoxRef, dockRef, !replayActive && active
+    && !!(props.candleOverlay?.enabled || props.classicalOverlay?.enabled));
   const onLocateOccurrence = props.onLocateScannerOccurrence;
   useEffect(() => {
     if (!occurrence) { locatedOccurrence.current = null; return; }
@@ -1392,7 +1397,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1">
+      <div ref={plotBoxRef} className="relative min-h-0 flex-1">
         {/*
           LIVE-01: a server-relayed feed's (stocks/ETFs, FX) own state, in the
           same top-right chip slot as the notice below. Plain streaming is not
@@ -1406,6 +1411,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             <div
               role="status"
               title={words.detail}
+              data-pane-top-chip=""
               className={`pointer-events-auto absolute bottom-2 right-2 z-20 flex max-w-[calc(100%-1rem)] items-center
                 gap-1.5 rounded border px-1.5 py-0.5 text-[11px] backdrop-blur-sm sm:bottom-auto sm:top-2 ${
                 words.tone === "error" ? "border-down/30 bg-down/10 text-down"
@@ -1440,6 +1446,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
               legend is permanent and this is not, so this is the one that
               moves out of its way.
             */
+            data-pane-top-chip=""
             className="pointer-events-auto absolute bottom-2 right-2 z-20 flex items-center gap-1.5
               rounded border border-warn/40 bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn
               backdrop-blur-sm sm:bottom-auto sm:top-2"
@@ -1476,7 +1483,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
         )}
         {!replayActive && active
           && (props.candleOverlay?.enabled || props.classicalOverlay?.enabled) && (
-          <div className="absolute right-2 top-2 z-20 flex max-h-[calc(100%-1rem)]
+          /*
+            R20-10: the dock starts below whatever it would cover — the legend's
+            OHLC readout, the relay chip — measured by `useDockClearance`; it is
+            never shrunk or dropped to make room.
+          */
+          <div ref={dockRef} data-pattern-dock="" style={{ top: dockTopPx, maxHeight: `calc(100% - ${dockTopPx + 8}px)` }}
+            className="absolute right-2 z-20 flex
             max-w-[calc(100%-1rem)] flex-col items-end gap-2 overflow-y-auto">
             {occurrenceMessage && (
               <div className="w-72 max-w-full">
