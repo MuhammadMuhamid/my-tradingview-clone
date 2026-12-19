@@ -3335,6 +3335,7 @@ export default function TvWorkspace() {
           requestedRange={bestRange}
           onTrades={setTrades}
           onOpenTrade={setOpenTrade}
+          onJumpTo={(time) => goToPaneTime(workspace.activePaneId, time)}
           startTime={pineStartTime}
           endTime={pineEndTime}
           indicatorCount={activeIndicatorList.length}

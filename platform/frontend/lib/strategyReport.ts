@@ -77,6 +77,15 @@ export function reportCurrency(symbol: string): string | null {
   return parts?.quote ?? null;
 }
 
+/**
+ * A run's currency: the account currency its provenance recorded (a stock or
+ * FX run states one), else the instrument's quote currency.
+ */
+export function runCurrency(bt: Pick<Backtest, "symbol" | "resultProvenance">): string | null {
+  const recorded = (bt.resultProvenance as { accountCurrency?: unknown } | null | undefined)?.accountCurrency;
+  return typeof recorded === "string" && /^[A-Z]{3,5}$/.test(recorded) ? recorded : reportCurrency(bt.symbol);
+}
+
 // ── Finite-number guards ────────────────────────────────────────────────────
 
 const finite = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);

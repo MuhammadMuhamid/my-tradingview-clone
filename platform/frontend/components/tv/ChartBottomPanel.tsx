@@ -105,6 +105,8 @@ export interface ChartBottomPanelProps {
   requestedRange: { start: string; end: string; nonce: number; run?: boolean } | null;
   onTrades: (trades: Trade[]) => void;
   onOpenTrade: (trade: OpenTrade | null) => void;
+  /** R20-03A: scroll the focused pane to a trade (the tester's trade list). */
+  onJumpTo?: (timeMs: number) => void;
 
   /** Pine run window, which follows the workspace replay horizon. */
   startTime: string;
@@ -478,6 +480,9 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           requestedRange={props.requestedRange}
           onTrades={props.onTrades}
           onOpenTrade={props.onOpenTrade}
+          // R20-03A: a result fills the dragged / maximized height, like the editor.
+          height={height}
+          {...(props.onJumpTo ? { onJumpTo: props.onJumpTo } : {})}
         />
       ) : (
         // TVP8: the dragged height, not a literal 380.

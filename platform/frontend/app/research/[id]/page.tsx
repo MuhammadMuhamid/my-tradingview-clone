@@ -8,7 +8,7 @@ import {
 } from "@/components/ui";
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
-import { EquityCurve, type EquityView } from "@/components/EquityCurve";
+import { AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, useReportModel } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
@@ -25,10 +25,26 @@ function BacktestDetailView() {
   const router = useRouter();
   const [bt, setBt] = useState<(Backtest & JobFields) | null>(null);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
-  const [equityView, setEquityView] = useState<EquityView>("equity");
   const [trades, setTrades] = useState<Trade[]>([]);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [tab, setTab] = useState<"chart" | "trades">("chart");
+  /** R20-03A: a trade row's "Chart" scrolls the price chart to it. */
+  const [goTo, setGoTo] = useState<{ time: number; signal: number } | null>(null);
+  const [pendingJump, setPendingJump] = useState<number | null>(null);
+  /*
+   * The price chart mounts when its tab opens, and a chart treats the `goTo`
+   * it mounted with as already done. So the jump is asked for once the chart
+   * is on screen, as a new signal.
+   */
+  useEffect(() => {
+    if (tab !== "chart" || pendingJump === null) return;
+    const timer = window.setTimeout(() => {
+      setGoTo((g) => ({ time: pendingJump, signal: (g?.signal ?? 0) + 1 }));
+      setPendingJump(null);
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [tab, pendingJump]);
+  const model = useReportModel(bt?.status === "done" ? bt : null, trades);
   const [err, setErr] = useState<string | null>(null);
   /** What Copy link / Export last did, said once, politely. */
   const [shareNote, setShareNote] = useState<string | null>(null);
@@ -225,7 +241,12 @@ function BacktestDetailView() {
             </>
           ) : (
             <>
-              {bt.metrics && <Metrics m={bt.metrics} initialCapital={bt.initialCapital} />}
+              {bt.metrics && <Metrics m={bt.metrics} initialCapital={bt.initialCapital}
+                currency={model?.currency ?? null} drawdown={model?.marked ?? null}
+                breakevens={trades.length > 0 ? model?.stats.breakevens ?? null : null} />}
+              {/* R20-03A: every recorded and derived figure, one disclosure away; a mismatch is said. */}
+              {bt.metrics && model && <AllMetrics bt={{ ...bt, metrics: bt.metrics }} model={model} />}
+              {model && <ReconcileNotice checks={model.checks} />}
 
               <RunWindows segments={bt.segments} execution={bt.executionTruth}
                 initialCapital={bt.initialCapital} stressRunId={bt.stressRunId} />
@@ -250,24 +271,17 @@ function BacktestDetailView() {
           )}
 
           <Card>
-            <CardHeader
-              title={equityView === "equity" ? "Equity curve" : "Drawdown"}
-              right={
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-ink-faint">initial {bt.initialCapital}</span>
-                  <div role="group" aria-label="Curve" className="flex">
-                    <Button variant="ghost" pressed={equityView === "equity"} onClick={() => setEquityView("equity")}>Equity</Button>
-                    <Button variant="ghost" pressed={equityView === "drawdown"} onClick={() => setEquityView("drawdown")}>Drawdown</Button>
-                  </div>
-                </div>
-              }
-            />
             <div className="p-2">
-              {bt.equityCurve && bt.equityCurve.length > 0
-                ? <EquityCurve points={bt.equityCurve} initialCapital={bt.initialCapital}
-                    view={equityView}
-                    split={bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null} />
-                : <div className="py-10 text-center text-ink-faint">No equity data</div>}
+              {model ? (
+                <ReportCurves bt={bt} model={model}
+                  split={bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null}
+                  loadCandles={() => Promise.resolve(candles)}
+                  title={(view) => (
+                    <h2 className="px-2 text-sm font-semibold text-ink">
+                      {view === "equity" ? "Equity curve" : view === "realized" ? "Realized P&L" : "Drawdown"}
+                    </h2>
+                  )} />
+              ) : <div className="py-10 text-center text-ink-faint">No equity data</div>}
               {bt.stressRunId === null && bt.segments?.available && bt.equityCurve && bt.equityCurve.length > 0 && (
                 <p className="px-1 pt-1 text-xs text-ink-faint">
                   The shaded band is the validation window ({Math.round(bt.segments.holdoutFraction * 100)}% of the
@@ -277,6 +291,13 @@ function BacktestDetailView() {
               )}
             </div>
           </Card>
+
+          {model && !refused && (
+            <Card>
+              <CardHeader title="Trade analysis" />
+              <div className="p-3"><ReportAnalysis model={model} trades={trades} /></div>
+            </Card>
+          )}
 
           <Card>
             <CardHeader
@@ -327,11 +348,12 @@ function BacktestDetailView() {
                 )}
                 {candles.length > 0
                   ? <CandleChart symbol={bt.symbol} interval={bt.timeframe} candles={candles} trades={trades}
-                      priceLines={openLines} live={false} />
+                      priceLines={openLines} live={false} goTo={goTo} />
                   : <div className="py-10 text-center text-ink-faint">No candle data</div>}
               </div>
             ) : (
-              <TradeList trades={trades} />
+              <TradeList trades={trades} commissionPct={bt.commissionPct}
+                onJump={(t) => { setTab("chart"); setPendingJump(t.entryTime); }} />
             )}
           </Card>
         </>
