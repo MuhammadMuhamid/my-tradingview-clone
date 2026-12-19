@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  patternBarsNote,
   CANDLESTICK_PATTERNS, CHART_PATTERNS, isGroupOn, isPatternOn, parsePatternChartLink,
   patternBlockReason, patternSource, patternChartQuery, patternEntries, searchPatterns, setCandlePatternOn,
   setGroupOn, setPatternOn, type CandleSwitchState, type PatternEntry,
@@ -225,4 +226,12 @@ test("a palette pattern switches the pattern on, or opens Indicators where it li
   runCommand(command, { ...base, pattern: (kind, id) => calls.push(`pattern:${kind}:${id}`) });
   runCommand(command, base);
   assert.deepEqual(calls, ["pattern:candles:engulfing_bullish", "action:indicators"]);
+});
+
+test("R20-01 review: a session market's pattern panel says what bars were read", () => {
+  assert.equal(patternBarsNote(undefined), null);
+  assert.equal(patternBarsNote({ bars: "contiguous", session_gaps: 0 }), null);
+  assert.equal(patternBarsNote({ bars: "session", session_gaps: 0 }), "Session market: these bars have no breaks.");
+  assert.match(patternBarsNote({ bars: "session", session_gaps: 1 })!, /^Session market: 1 break between bars \(market closures, or hours with no trades\)/);
+  assert.match(patternBarsNote({ bars: "session", session_gaps: 1200 })!, /1,200 breaks/);
 });

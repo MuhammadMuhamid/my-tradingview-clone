@@ -10,7 +10,8 @@ const SLOTS = new Set(["1h", "15m", "5m"]);
 const ASSET = /^[A-Z0-9]{1,20}$/;
 const PRESET = /^[A-Za-z0-9_. -]{1,80}$/;
 // R20-01: a pair (BTCUSDT, EURUSD) or a stock/ETF ticker (F, BRK.B).
-const PATTERN_SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,29}$/;
+// Base (stock/ETF) or base+quote, from canonical tokens of up to 32 characters each (market/model.ts TOKEN).
+const PATTERN_SYMBOL = /^[A-Z0-9][A-Z0-9._-]{0,63}$/;
 
 function record(value: unknown, label = "request body"): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {

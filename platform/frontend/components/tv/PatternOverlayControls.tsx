@@ -4,7 +4,7 @@ import type { CandleOverlayState, PatternAnalysisState } from "@/lib/useCandleOv
 import { patternExportCsv, patternExportJson } from "@/lib/candleOverlay";
 import { api as platformApi } from "@/lib/api";
 import { isInterval } from "@/lib/types";
-import { requestPatternManager } from "@/lib/patternLibrary";
+import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
 import { PATTERN_VIEW_LABEL, viewFor, type PatternTally } from "@/lib/patternPresentation";
 import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
 
@@ -82,6 +82,9 @@ export function PatternOverlayControls(props: {
                     error instanceof Error ? error.message : "Could not arm alert"));
               }}>Alert</button>
           )} />
+        {patternBarsNote(props.result.analysis?.source) && (
+          <p data-pattern-bars className="text-[11px] leading-4 text-ink-muted">{patternBarsNote(props.result.analysis?.source)}</p>
+        )}
         <PatternViewEmpty view={view} shown={props.shown ?? 0}
           total={props.result.analysis?.patterns.length ?? 0} loading={props.result.loading} />
         {alertStatus && <p role="status" aria-live="polite">{alertStatus}</p>}

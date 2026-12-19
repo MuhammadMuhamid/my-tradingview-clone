@@ -1269,6 +1269,12 @@ export function CandleChart({
     overlayFailureKey.current = key;
     onOverlayFailuresRef.current?.(all);
   }, []);
+  /*
+   * Review: the failures live in the parent, so an unmounted chart (error
+   * boundary reset, loading remount) withdraws them; a remounted chart reports
+   * its own afresh.
+   */
+  useEffect(() => () => onOverlayFailuresRef.current?.([]), []);
   const paneChartRefs = useRef<Map<string, IChartApi>>(new Map());
   const datasetKeyRef = useRef<string | null>(null);
   const candlesRef = useRef<Candle[]>([]);
@@ -3599,6 +3605,8 @@ export function CandleChart({
         chart.removeSeries(entry.api);
         overlayRefs.current.delete(id);
       }
+      // Nothing is drawn under Renko, so nothing has failed to draw.
+      reportOverlayFailures("price", []);
       return;
     }
     // Clip to the loaded candle window, so a script run over more history than

@@ -49,6 +49,23 @@ test("a refused overlay is left out and named; the chart and its other overlays 
       onOverlayFailures={(list) => reports.push(list)} />);
     await settle(3);
     assert.deepEqual(reports[reports.length - 1], []);
+
+    // Review: failures withdrawn on unmount (error-boundary reset, loading remount) and under Renko.
+    view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false}
+      overlays={[good, bad]} onOverlayFailures={(list) => reports.push(list)} />);
+    await settle(3);
+    assert.equal(reports[reports.length - 1]!.length, 1);
+    view.unmount();
+    assert.deepEqual(reports[reports.length - 1], [], "an unmounted chart withdraws its failures");
+    const renko = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false}
+      overlays={[good, bad]} onOverlayFailures={(list) => reports.push(list)} />);
+    await settle(3);
+    assert.equal(reports[reports.length - 1]!.length, 1);
+    renko.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartType="renko"
+      overlays={[good, bad]} onOverlayFailures={(list) => reports.push(list)} />);
+    await settle(3);
+    assert.deepEqual(reports[reports.length - 1], [], "nothing is drawn under Renko, so nothing failed");
+    renko.unmount();
   } finally {
     window.removeEventListener("error", onError);
   }

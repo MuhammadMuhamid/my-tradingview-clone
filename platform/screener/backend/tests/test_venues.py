@@ -250,6 +250,7 @@ def _strip(result: dict) -> dict:
     {"venue": "GATEIO", "market_type": "perpetual", "symbol": "BTCUSDT"},
     {"venue": "OKX", "market_type": "spot", "symbol": "BTCUSDT"},
     {"venue": "BRK", "market_type": "stock", "symbol": "BRK.B"},
+    {"venue": "NYSE", "market_type": "stock", "symbol": "FOO_A"},
 ])
 def test_same_bars_give_the_same_detections_whatever_the_market(coinbase_client, path, identity):
     """Owner R20-01: detectors are venue-neutral over the same valid OHLC bars."""

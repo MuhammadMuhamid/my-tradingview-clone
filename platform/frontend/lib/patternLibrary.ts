@@ -306,6 +306,20 @@ export function patternSource(symbol: string): string | null {
  * Both reasons are the ones `ChartPane` already enforces: analysis runs only
  * for a compatible instrument type (`patternSource`) and never during a Replay.
  */
+/**
+ * R20-01 review: what bars a session market's analysis actually read. Stocks,
+ * ETFs, FX and metals have breaks between bars (closures, or hours with no
+ * trades); the detectors read the bars in order across them, as a chart does.
+ * Says so instead of leaving a gap count only in the API response.
+ */
+export function patternBarsNote(source: { bars?: "contiguous" | "session"; session_gaps?: number } | undefined): string | null {
+  if (source?.bars !== "session") return null;
+  const gaps = source.session_gaps ?? 0;
+  if (gaps === 0) return "Session market: these bars have no breaks.";
+  return `Session market: ${gaps.toLocaleString()} ${gaps === 1 ? "break" : "breaks"} between bars `
+    + "(market closures, or hours with no trades). Patterns read the bars in order across them.";
+}
+
 export function patternBlockReason(symbol: string, replayActive: boolean): string | null {
   if (patternSource(symbol) === null) {
     const parts = canonicalDisplayParts(symbol);

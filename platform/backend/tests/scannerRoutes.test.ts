@@ -116,6 +116,9 @@ test("pattern analysis boundary is explicit, compatible market types only, and b
     { ...body, venue: "NASDAQ", market_type: "stock", symbol: "AAPL" },
     { ...body, venue: "NYSE", market_type: "stock", symbol: "BRK.B" },
     { ...body, venue: "ARCA", market_type: "etf", symbol: "SPY" },
+    // Review: any canonical token (underscore, up to 32 characters) the chart can carry.
+    { ...body, venue: "NYSE", market_type: "stock", symbol: "FOO_A" },
+    { ...body, venue: "OANDA", market_type: "fx_pair", symbol: `${"A".repeat(32)}${"B".repeat(32)}` },
   ]) {
     assert.deepEqual(patternAnalysisRequest(other), other);
   }

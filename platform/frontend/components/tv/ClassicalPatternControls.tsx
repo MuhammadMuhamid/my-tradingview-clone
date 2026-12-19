@@ -4,7 +4,7 @@ import { classicalExportCsv, classicalExportJson } from "@/lib/classicalPatterns
 import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
-import { requestPatternManager } from "@/lib/patternLibrary";
+import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
 import { PATTERN_VIEW_LABEL, type PatternTally } from "@/lib/patternPresentation";
 import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
 import { Checkbox } from "@/components/ui";
@@ -110,6 +110,9 @@ export function ClassicalPatternControls(props: {
           selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
           allLabel="All 16 catalog patterns"
           trailing={(pattern) => <span className="text-[10px] text-ink-faint">{pattern.direction}</span>} />
+        {patternBarsNote(props.result.analysis?.source) && (
+          <p data-pattern-bars className="text-[11px] leading-4 text-ink-muted">{patternBarsNote(props.result.analysis?.source)}</p>
+        )}
         <PatternViewEmpty view={props.overlay.view} shown={props.shown ?? 0} total={counts.total}
           loading={props.result.loading} />
         {props.result.error && <p role="alert" className="text-down">{props.result.error}</p>}

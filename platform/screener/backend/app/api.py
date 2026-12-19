@@ -52,7 +52,7 @@ def _analysis_duration_ms(value: str) -> int:
 PATTERN_MARKET_TYPES = frozenset({"spot", "perpetual", "stock", "etf", "fx_pair", "commodity"})
 PATTERN_CONTINUOUS_TYPES = frozenset({"spot", "perpetual"})
 _PATTERN_VENUE = re.compile(r"^[A-Z][A-Z0-9_]{1,23}$")
-_PATTERN_SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,29}$")
+_PATTERN_SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,63}$")  # base or base+quote of canonical tokens (<=32 each)
 
 
 def _pattern_source(payload: dict[str, Any]) -> tuple[str, str, str]:
