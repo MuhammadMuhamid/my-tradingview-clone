@@ -8,7 +8,9 @@ import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
 import { fmtDateTime, fmtNum, fmtPct, signClass } from "@/lib/format";
 import { Separator } from "@/components/ui";
 import { displayTicker } from "@/lib/instrument";
-import { pineMarketNotes } from "@/lib/backtestFigures";
+import {
+  drawdownText, pineMarketNotes, profitFactorText, profitFactorTone, tradeFigures, winRateText,
+} from "@/lib/backtestFigures";
 import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 import { isInterval } from "@/lib/types";
 import { changedInputs, inputValueList, writePineDefaults, type PineRunSettings } from "@/lib/pineSearch";
@@ -632,14 +634,23 @@ export function PineEditor({
               Strategy result
             </div>
             <dl className="space-y-1 text-xs">
-              {[
-                ["Net profit", fmtPct(m.netProfitPct), signClass(m.netProfitPct)],
-                ["Max drawdown", `${fmtNum(m.maxDrawdownPct)}%`, "text-ink"],
-                ["Trades", String(m.totalTrades), "text-ink"],
-                ["Win rate", `${fmtNum(m.winRatePct, 1)}%`, "text-ink"],
-                ["Profit factor", m.profitFactor === null ? "∞" : fmtNum(m.profitFactor),
-                  m.profitFactor === null || m.profitFactor >= 1 ? "text-up" : "text-down"],
-              ].map(([label, value, cls]) => (
+              {/*
+                R20-03A: the same reading rules as the strategy report — one
+                population (entries where recorded), no ∞ or win rate for a run
+                that took nothing.
+              */}
+              {(() => {
+                const f = tradeFigures(m);
+                const tone = profitFactorTone(f);
+                return [
+                  ["Net profit", fmtPct(m.netProfitPct), signClass(m.netProfitPct)],
+                  ["Max drawdown", drawdownText(m.maxDrawdownPct, (n) => fmtNum(n)), "text-ink"],
+                  [f.basis === "entries" ? "Trades (entries)" : "Trades", String(f.count), "text-ink"],
+                  ["Win rate", winRateText(f), "text-ink"],
+                  ["Profit factor", profitFactorText(f),
+                    tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-ink-muted"],
+                ];
+              })().map(([label, value, cls]) => (
                 <div key={label} className="flex justify-between gap-2">
                   <dt className="text-ink-muted">{label}</dt>
                   <dd className={`tabular ${cls}`}>{value}</dd>

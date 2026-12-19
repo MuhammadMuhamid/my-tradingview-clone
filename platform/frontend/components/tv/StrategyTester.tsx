@@ -5,8 +5,12 @@ import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
 import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
-import { EquityCurve } from "@/components/EquityCurve";
 import { TradeList } from "@/components/TradeList";
+import { Metrics } from "@/components/Metrics";
+import { breakevensAmongLosses } from "@/lib/strategyReport";
+import {
+  AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, RunAssumptions, useReportModel,
+} from "@/components/report/StrategyReport";
 import { Separator, StatusBadge } from "@/components/ui";
 import { api, researchApi } from "@/lib/api";
 import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
@@ -44,18 +48,6 @@ function sameParams(a: StrategyParams, b: StrategyParams): boolean {
   return keys.length === Object.keys(y).length && keys.every((k) => k in y && x[k] === y[k]);
 }
 
-function Stat({ label, value, valueClass = "text-ink", sub }: {
-  label: string; value: string; valueClass?: string; sub?: string;
-}) {
-  return (
-    <div>
-      <div className="text-xs text-ink-muted">{label}</div>
-      <div className={`mt-0.5 text-[15px] font-semibold leading-5 tabular ${valueClass}`}>{value}</div>
-      {sub && <div className="text-xs text-ink-faint tabular">{sub}</div>}
-    </div>
-  );
-}
-
 /**
  * TradingView-style Strategy Tester bottom panel: strategy picker + settings
  * gear + date range + Run; Overview (key stats + cumulative equity) and
@@ -64,7 +56,7 @@ function Stat({ label, value, valueClass = "text-ink", sub }: {
  */
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
-  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment,
+  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo,
 }: {
   symbol: string;
   /** OWNER17 CH-01: the series the chart draws for a stock/ETF (undefined elsewhere). */
@@ -80,8 +72,12 @@ export function StrategyTester({
   onTrades: (trades: Trade[]) => void;
   /** Running position from the finished run, so the chart can draw SL/TP lines. */
   onOpenTrade?: (openTrade: OpenTrade | null) => void;
+  /** R20-03A: the bottom panel's dragged / maximized height, which a result fills. */
+  height?: number;
+  /** R20-03A: scroll the focused chart to a time (a trade row's "Chart"). */
+  onJumpTo?: (timeMs: number) => void;
 }) {
-  const [tab, setTab] = useState<"overview" | "trades">("overview");
+  const [tab, setTab] = useState<"overview" | "analysis" | "trades">("overview");
   const [start, setStart] = useState(DEFAULT_START);
   const [end, setEnd] = useState(isoDaysAgo(0));
   const [run, setRun] = useState<Backtest | null>(null);
@@ -172,6 +168,8 @@ export function StrategyTester({
 
   /** Show a server run: its dates, and once finished its trades on the chart. */
   const show = async (found: Backtest, token: number) => {
+    // Never pair this run's figures with the previous run's rows (review LOW-1).
+    if (found.id !== run?.id) setTrades([]);
     setRun(found);
     setStart(found.startTime.slice(0, 10));
     setEnd(found.endTime.slice(0, 10));
@@ -315,7 +313,25 @@ export function StrategyTester({
   }, [requestedRange, strategy]);
 
   const m = run?.metrics ?? null;
-  const readAdjustment = (run?.resultProvenance as { adjustmentMode?: unknown } | null | undefined)?.adjustmentMode;
+  /*
+   * R20-03A: the report reads the run as recorded. Changing the chart's
+   * settings afterwards does not re-run it; it is said, and Run backtest is
+   * the deliberate way to test the new ones (a new run, a new identity).
+   */
+  const model = useReportModel(run?.status === "done" ? run : null, trades);
+  const settingsDiffer = (() => {
+    if (!run || run.status !== "done" || !strategy || backtestTimeframe === null || backtestSymbol === null) return false;
+    const wanted = requestFor(strategy.key, backtestSymbol, backtestTimeframe, start, end);
+    return !sameParams(run.params, wanted.params) || run.initialCapital !== wanted.initialCapital
+      || run.slippageTicks !== wanted.slippageTicks
+      || ("commissionPct" in wanted && run.commissionPct !== wanted.commissionPct)
+      || run.startTime.slice(0, 10) !== start || run.endTime.slice(0, 10) !== end;
+  })();
+  /** The run's own bars over its own window, for the buy-and-hold line — fetched only when asked for. */
+  const loadRunCandles = run ? () => api.candlesRange(run.symbol, run.timeframe,
+    Date.parse(run.startTime), Date.parse(run.endTime), 200000, undefined, "backtest",
+    isEquityAdjustment(readAdjustmentOf(run)) ? readAdjustmentOf(run) as EquityAdjustment : "raw") : undefined;
+  const readAdjustment = run ? readAdjustmentOf(run) : undefined;
   const series = isEquityAdjustment(readAdjustment) ? strategySeriesNote(readAdjustment, chartAdjustment) : null;
   const running = run !== null && (run.status === "queued" || run.status === "running");
   /* FC2-M3: `.ts-date` is the design-system date field; see app/globals.css. */
@@ -366,6 +382,21 @@ export function StrategyTester({
         <span aria-hidden="true" className="text-xs text-ink-faint">&rarr;</span>
         <input type="date" value={end} aria-label="Backtest end date"
           onChange={(e) => setEnd(e.target.value)} className={inputBox} />
+        {/*
+          R20-03A: date presets for the NEXT run. They only fill the two
+          fields; nothing runs until Run backtest, and a shown result keeps
+          its own dates (said below when they differ).
+        */}
+        <div role="group" aria-label="Backtest range presets" className="flex">
+          {([[7, "7D"], [30, "30D"], [90, "90D"], [365, "1Y"]] as const).map(([days, label]) => (
+            <button key={label} type="button" title={`Last ${days} days, to today (UTC)`}
+              onClick={() => { setStart(isoDaysAgo(days)); setEnd(isoDaysAgo(0)); }}
+              data-active={start === isoDaysAgo(days) && end === isoDaysAgo(0) ? "true" : undefined}
+              className="tvc-control flex h-7 items-center rounded px-1.5 text-xs text-ink-muted hover:text-ink">
+              {label}
+            </button>
+          ))}
+        </div>
         <button
           onClick={() => void launch()}
           disabled={running || !strategy || backtestTimeframe === null || backtestSymbol === null}
@@ -402,7 +433,7 @@ export function StrategyTester({
         })()}
         {err && <span className="text-xs text-down" title={err.detail || undefined}>{err.headline}</span>}
         <div className="ml-auto flex gap-1" role="tablist" aria-label="Strategy tester results">
-          {(["overview", "trades"] as const).map((t) => (
+          {(["overview", "analysis", "trades"] as const).map((t) => (
             <button
               key={t}
               role="tab"
@@ -412,7 +443,7 @@ export function StrategyTester({
                 tab === t ? "text-ink" : "text-ink-muted hover:text-ink"
               }`}
             >
-              {t === "trades" ? `List of trades${trades.length ? ` (${trades.length})` : ""}` : "Overview"}
+              {t === "trades" ? `List of trades${trades.length ? ` (${trades.length})` : ""}` : t === "analysis" ? "Analysis" : "Overview"}
             </button>
           ))}
         </div>
@@ -426,25 +457,21 @@ export function StrategyTester({
         that had never run one gave a third of the screen to an empty box
         while the candles above it were squeezed into what was left.
       */}
-      <div className={`overflow-y-auto ${
-          tab === "overview" && !m ? "py-6" : "h-[220px] sm:h-[280px]"
-        }`}>
+      <div className={`overflow-y-auto ${tab === "overview" && !m ? "py-6" : height ? "" : "h-[220px] sm:h-[280px]"}`}
+        style={height && !(tab === "overview" && !m) ? { height: Math.max(140, height - 44) } : undefined}>
           {tab === "overview" ? (
-            m ? (
-              <div className="flex h-full flex-col gap-2 px-4 py-3">
-                <div className="flex flex-nowrap gap-x-8 overflow-x-auto whitespace-nowrap pb-1 [&>div]:shrink-0">
-                  <Stat label="Total P&L" value={fmtPct(m.netProfitPct)} valueClass={signClass(m.netProfitPct)}
-                    sub={`${fmtNum(m.netProfit)} USDT`} />
-                  <Stat label="Max drawdown" value={`${fmtNum(m.maxDrawdownPct)}%`}
-                    valueClass={m.maxDrawdownPct < 20 ? "text-ink" : "text-down"} />
-                  <Stat label="Profitable trades" value={`${fmtNum(m.winRatePct, 1)}%`}
-                    sub={`${m.winningTrades}/${m.totalTrades}`} />
-                  <Stat label="Profit factor" value={m.profitFactor === null ? "∞" : fmtNum(m.profitFactor)}
-                    valueClass={m.profitFactor === null || m.profitFactor >= 1 ? "text-up" : "text-down"} />
-                  <Stat label="Avg trade" value={fmtPct(m.avgTradePct)} valueClass={signClass(m.avgTradePct)}
-                    sub={`${fmtNum(m.avgBarsInTrade, 0)} bars avg`} />
-                  <Stat label="Commission" value={fmtNum(m.commissionPaid)} valueClass="text-ink-muted" />
-                </div>
+            m && run ? (
+              <div className="flex flex-col gap-2 px-4 py-3">
+                <RunAssumptions bt={run} strategies={strategies} />
+                {settingsDiffer && (
+                  <p className="text-xs text-warn" data-settings-differ>
+                    Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run.
+                  </p>
+                )}
+                <Metrics m={m} initialCapital={run.initialCapital} compact
+                  currency={model?.currency ?? null} drawdown={model?.marked ?? null}
+                  breakevens={trades.length > 0 && model ? breakevensAmongLosses(m, model.stats) : null} />
+                {model && <ReconcileNotice checks={model.checks} />}
                 {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
                 {series && (
                   <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
@@ -462,17 +489,17 @@ export function StrategyTester({
                     <span className="text-ink-muted">TP <span className="text-up">{m.openTrade.target === null ? "—" : fmtPrice(m.openTrade.target)}</span></span>
                     <span className="text-ink-muted">Unrealized{" "}
                       <span className={signClass(m.openTrade.unrealizedPnlPct)}>
-                        {fmtPct(m.openTrade.unrealizedPnlPct)} ({fmtNum(m.openTrade.unrealizedPnl)} USDT)
+                        {fmtPct(m.openTrade.unrealizedPnlPct)} ({fmtNum(m.openTrade.unrealizedPnl)}{model?.currency ? ` ${model.currency}` : ""})
                       </span>
                     </span>
                     <span className="text-ink-faint">{fmtNum(m.openTrade.barsHeld, 0)} bars held</span>
                   </div>
                 )}
-                <div className="min-h-0 flex-1">
-                  {run?.equityCurve && run.equityCurve.length > 0 && (
-                    <EquityCurve points={run.equityCurve} initialCapital={run.initialCapital} className="h-[180px]" />
-                  )}
-                </div>
+                {model && (
+                  <ReportCurves key={run.id} bt={run} model={model} loadCandles={loadRunCandles}
+                    className={height && height > 520 ? "h-[300px]" : "h-[180px]"} />
+                )}
+                {model && <AllMetrics key={run.id} bt={{ ...run, metrics: m }} model={model} />}
               </div>
             ) : (
               <div className="flex items-center justify-center px-4 text-center text-sm text-ink-faint">
@@ -481,10 +508,21 @@ export function StrategyTester({
                   : "Configure the date range and hit “Run backtest” to see results here."}
               </div>
             )
+          ) : tab === "analysis" ? (
+            model ? <div className="px-4 py-3"><ReportAnalysis key={run!.id} model={model} trades={trades} /></div>
+              : <div className="px-4 py-6 text-center text-sm text-ink-faint">
+                  {running ? "Backtest running — the analysis appears when it finishes." : "Run a backtest to analyse its trades."}
+                </div>
           ) : (
-            <TradeList trades={trades} />
+            <TradeList trades={trades} commissionPct={run?.commissionPct ?? null}
+              {...(onJumpTo ? { onJump: (t: Trade) => onJumpTo(t.entryTime) } : {})} />
           )}
       </div>
     </div>
   );
+}
+
+/** The adjustment a run's bars were read at (its provenance). */
+function readAdjustmentOf(run: Backtest): unknown {
+  return (run.resultProvenance as { adjustmentMode?: unknown } | null | undefined)?.adjustmentMode;
 }

@@ -1,17 +1,18 @@
 import type { BacktestMetrics } from "@/lib/types";
+import type { MarkedDrawdown } from "@/lib/strategyReport";
 import { fmtNum, fmtPct, signClass } from "@/lib/format";
 import {
   drawdownText,
   LOW_SAMPLE_RUN, avgIsLegMean, profitFactorText, profitFactorTone, tradeFigures, unitOf, winRateText,
 } from "@/lib/backtestFigures";
 
-function Tile({ label, value, valueClass = "text-ink", sub, title }: {
-  label: string; value: string; valueClass?: string; sub?: string; title?: string;
+function Tile({ label, value, valueClass = "text-ink", sub, title, compact = false }: {
+  label: string; value: string; valueClass?: string; sub?: string; title?: string; compact?: boolean;
 }) {
   return (
-    <div className="rounded-md border border-border bg-surface px-4 py-3" title={title}>
+    <div className={compact ? "shrink-0" : "rounded-md border border-border bg-surface px-4 py-3"} title={title}>
       <div className="text-xs text-ink-muted">{label}</div>
-      <div className={`mt-1 text-xl font-semibold tabular ${valueClass}`}>{value}</div>
+      <div className={`${compact ? "mt-0.5 text-[15px] leading-5" : "mt-1 text-xl"} font-semibold tabular ${valueClass}`}>{value}</div>
       {sub && <div className="mt-0.5 text-xs text-ink-faint tabular">{sub}</div>}
     </div>
   );
@@ -35,56 +36,103 @@ function Tile({ label, value, valueClass = "text-ink", sub, title }: {
  * the last part of this same simulation, not a withheld one; saying so here is
  * what stops a reader taking the headline for a development-only figure.
  */
-export function Metrics({ m, initialCapital }: { m: BacktestMetrics; initialCapital: number }) {
+export function Metrics({ m, initialCapital, currency = null, drawdown = null, breakevens = null, compact = false }: {
+  m: BacktestMetrics;
+  initialCapital: number;
+  /** R20-03A: the quote currency every amount is in (`reportCurrency`); null prints no unit. */
+  currency?: string | null;
+  /** R20-03A: the marked drawdown read off the stored curve, for its currency amount. */
+  drawdown?: MarkedDrawdown | null;
+  /** R20-03A: breakevens the stored headline counted as losses (`breakevensAmongLosses`). */
+  breakevens?: number | null;
+  /** The chart tester's one-row form of the same tiles. */
+  compact?: boolean;
+}) {
   const f = tradeFigures(m);
   const unit = unitOf(f.basis);
   const tone = profitFactorTone(f);
   const pf = f.profitFactor;
+  const cur = currency ? ` ${currency}` : "";
+  /*
+   * R20-03A: breakevens are said, and taken out of the losses they were
+   * counted among — only when the rows are entries, the same population.
+   */
+  const be = breakevens !== null && breakevens > 0 && f.basis === "entries" && breakevens <= f.losses ? breakevens : 0;
+  /*
+   * The amount is the deepest STORED point's; when the stored curve is
+   * sampled and shallower than the headline, no amount is printed beside a
+   * percentage it does not belong to.
+   */
+  const ddAmount = drawdown && !drawdown.sampled && drawdown.amount !== null && drawdown.amount > 0
+    ? `${fmtNum(drawdown.amount)}${cur}` : undefined;
+  const tiles = (
+    <>
+      <Tile
+        compact={compact}
+        label={compact ? "Total P&L" : "Net profit"}
+        value={fmtPct(m.netProfitPct)}
+        valueClass={signClass(m.netProfitPct)}
+        sub={`${fmtNum(m.netProfit)}${cur} / ${fmtNum(initialCapital, 0)}`}
+        title="Closed trades, net of commission, slippage and spread, over the initial capital. An open position is not included."
+      />
+      <Tile
+        compact={compact}
+        label="Max drawdown"
+        value={drawdownText(m.maxDrawdownPct, (n) => fmtNum(n))}
+        valueClass={m.maxDrawdownPct < 20 ? "text-ink" : "text-down"}
+        {...(ddAmount ? { sub: ddAmount } : {})}
+        title="Marked equity (open positions at each bar's low), peak to trough, as a share of the peak. Every bar, before the stored curve was sampled."
+      />
+      <Tile
+        compact={compact}
+        label="Win rate"
+        value={winRateText(f)}
+        sub={be > 0 ? `${f.wins}W / ${f.losses - be}L / ${be}BE ${unit}` : `${f.wins}W / ${f.losses}L ${unit}`}
+        {...(be > 0 ? { title: `${be} ${be === 1 ? "entry" : "entries"} closed at exactly zero net P&L — neither won nor lost; the win rate counts them in its denominator.` } : {})}
+      />
+      <Tile
+        compact={compact}
+        label="Profit factor"
+        value={profitFactorText(f)}
+        valueClass={tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-ink-muted"}
+        sub={f.count === 0 ? "no trades"
+          : pf === null ? "no losing trades" : pf < 1.3 ? "below 1.3 bar" : pf >= 1.5 ? "good" : ""}
+      />
+      <Tile
+        compact={compact}
+        label={f.basis === "entries" ? "Trades (entries)" : "Trades (exit legs)"}
+        value={String(f.count)}
+        valueClass={f.count >= LOW_SAMPLE_RUN ? "text-ink" : "text-ink-muted"}
+        sub={f.count < LOW_SAMPLE_RUN ? `< ${LOW_SAMPLE_RUN} = low sample` : `avg ${fmtNum(m.avgBarsPerEntry ?? m.avgBarsInTrade, 0)} bars`}
+        title={f.basis === "entries"
+          ? `${f.count} entries closed as ${f.legs} exit legs — a partial take-profit closes one entry as several. The trade list has one row per leg.`
+          : "This run was recorded before entries were counted separately, so its trades are exit legs."}
+      />
+      <Tile
+        compact={compact}
+        label={f.basis === "entries" && !avgIsLegMean(m) ? "Avg entry" : "Avg trade"}
+        value={fmtPct(f.avgPct)}
+        valueClass={signClass(f.avgPct)}
+        sub={`comm ${fmtNum(m.commissionPaid)}${cur}`}
+        {...(avgIsLegMean(m) ? { title: "Per exit leg: this run did not record a per-entry mean." } : {})}
+      />
+    </>
+  );
+  if (compact) {
+    return (
+      <section aria-label="Headline metrics"
+        className="flex flex-nowrap gap-x-8 overflow-x-auto whitespace-nowrap pb-1">
+        {tiles}
+      </section>
+    );
+  }
   return (
     <section aria-label="Headline metrics" className="space-y-1.5">
       <p className="text-xs text-ink-faint">
         Whole window, including the validation window. Trade figures are per {unit === "entries" ? "entry" : "exit leg"}.
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Tile
-          label="Net profit"
-          value={fmtPct(m.netProfitPct)}
-          valueClass={signClass(m.netProfitPct)}
-          sub={`${fmtNum(m.netProfit)} / ${fmtNum(initialCapital, 0)}`}
-        />
-        <Tile
-          label="Profit factor"
-          value={profitFactorText(f)}
-          valueClass={tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-ink-muted"}
-          sub={f.count === 0 ? "no trades"
-            : pf !== null && pf < 1.3 ? "below 1.3 bar" : pf !== null && pf >= 1.5 ? "good" : ""}
-        />
-        <Tile
-          label="Max drawdown"
-          value={drawdownText(m.maxDrawdownPct, (n) => fmtNum(n))}
-          valueClass={m.maxDrawdownPct < 20 ? "text-ink" : "text-down"}
-        />
-        <Tile
-          label="Win rate"
-          value={winRateText(f)}
-          sub={`${f.wins}W / ${f.losses}L ${unit}`}
-        />
-        <Tile
-          label={f.basis === "entries" ? "Trades (entries)" : "Trades (exit legs)"}
-          value={String(f.count)}
-          valueClass={f.count >= LOW_SAMPLE_RUN ? "text-ink" : "text-ink-muted"}
-          sub={f.count < LOW_SAMPLE_RUN ? `< ${LOW_SAMPLE_RUN} = low sample` : `avg ${fmtNum(m.avgBarsPerEntry ?? m.avgBarsInTrade, 0)} bars`}
-          title={f.basis === "entries"
-            ? `${f.count} entries closed as ${f.legs} exit legs — a partial take-profit closes one entry as several. The trade list has one row per leg.`
-            : "This run was recorded before entries were counted separately, so its trades are exit legs."}
-        />
-        <Tile
-          label={f.basis === "entries" && !avgIsLegMean(m) ? "Avg entry" : "Avg trade"}
-          value={fmtPct(f.avgPct)}
-          valueClass={signClass(f.avgPct)}
-          sub={`comm ${fmtNum(m.commissionPaid)}`}
-          {...(avgIsLegMean(m) ? { title: "Per exit leg: this run did not record a per-entry mean." } : {})}
-        />
+        {tiles}
       </div>
     </section>
   );

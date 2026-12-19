@@ -1,11 +1,30 @@
 import type { Trade } from "@/lib/types";
-import { fmtPrice, fmtPct, fmtNum, fmtDateTime, signClass } from "@/lib/format";
+import { fmtPrice, fmtPct, fmtNum, fmtDateTime, fmtQty, signClass } from "@/lib/format";
 import { tradeNetPct } from "@/lib/backtestFigures";
+import { tradeFees } from "@/lib/tradeExport";
+import { durationText } from "@/lib/strategyReport";
 
-export function TradeList({ trades }: { trades: Trade[] }) {
+/**
+ * One row per exit LEG, the run's own records.
+ *
+ * R20-03A: size, commission, holding time and the bar-based run-up / adverse
+ * excursion are added AFTER the original columns (whose order other surfaces
+ * and tests read). A side column appears only when the run has a short — a
+ * long-only run does not carry a column that is "long" on every row. The
+ * excursions are the engine's own: the highest high / lowest low of the bars
+ * held, as % of entry, so a within-bar order is not known (said on hover).
+ */
+export function TradeList({ trades, commissionPct = null, onJump }: {
+  trades: Trade[];
+  /** The run's commission % per fill, for the per-leg commission column. */
+  commissionPct?: number | null;
+  /** Show a trade on the chart (scrolls to its entry). */
+  onJump?: (t: Trade) => void;
+}) {
   if (trades.length === 0) {
     return <div className="px-4 py-8 text-center text-sm text-ink-faint">No trades in this backtest.</div>;
   }
+  const hasShort = trades.some((t) => t.direction === "short");
   return (
     <div className="overflow-x-auto">
       {/*
@@ -14,7 +33,7 @@ export function TradeList({ trades }: { trades: Trade[] }) {
         width is what actually engages the scroll container it sits in, so the
         columns stay readable and the page itself never scrolls sideways.
       */}
-      <table className="w-full min-w-[760px] text-sm tabular">
+      <table className="w-full min-w-[1080px] text-sm tabular">
         <thead>
           <tr className="border-b border-border text-left text-xs text-ink-muted">
             <th className="px-3 py-2 font-medium">#</th>
@@ -33,6 +52,17 @@ export function TradeList({ trades }: { trades: Trade[] }) {
             </th>
             <th className="px-3 py-2 font-medium text-right">P/L</th>
             <th className="px-3 py-2 font-medium text-right">Cumulative</th>
+            <th className="px-3 py-2 font-medium text-right">Size</th>
+            {commissionPct !== null && (
+              <th className="px-3 py-2 font-medium text-right" title="Commission on this leg's entry share and its exit, from the fills">Commission</th>
+            )}
+            <th className="px-3 py-2 font-medium text-right">Held</th>
+            <th className="px-3 py-2 font-medium text-right"
+              title="Bar-based: the best high while held, % above entry. Within a bar the order of high and low is not known.">Run-up</th>
+            <th className="px-3 py-2 font-medium text-right"
+              title="Bar-based: the worst low while held, % below entry. Within a bar the order of high and low is not known.">Adverse</th>
+            {hasShort && <th className="px-3 py-2 font-medium">Side</th>}
+            {onJump && <th className="px-3 py-2 font-medium"><span className="sr-only">Chart</span></th>}
           </tr>
         </thead>
         <tbody>
@@ -58,6 +88,22 @@ export function TradeList({ trades }: { trades: Trade[] }) {
               </td>
               <td className={`px-3 py-1.5 text-right ${signClass(t.pnl)}`}>{fmtNum(t.pnl)}</td>
               <td className={`px-3 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted">{fmtQty(t.qty)}</td>
+              {commissionPct !== null && (
+                <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>
+              )}
+              <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : durationText(t.exitTime! - t.entryTime)}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted">{t.runUpPct === null ? "—" : `${fmtNum(t.runUpPct)}%`}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted">{t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
+              {hasShort && <td className="px-3 py-1.5 capitalize text-ink-muted">{t.direction}</td>}
+              {onJump && (
+                <td className="px-3 py-1.5">
+                  <button type="button" onClick={() => onJump(t)} aria-label={`Show trade ${t.tradeNo} on the chart`}
+                    className="rounded text-xs text-accent underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                    Chart
+                  </button>
+                </td>
+              )}
             </tr>
             );
           })}

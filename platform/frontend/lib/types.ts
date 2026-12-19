@@ -168,6 +168,10 @@ export interface BacktestMetrics {
   avgBarsPerEntry?: number;
   legWinRatePct?: number;
   legProfitFactor?: number | null;
+  /** Exit-reason tallies per entry, as the engine records them (absent on older rows). */
+  slEntries?: number;
+  slLossRatePct?: number;
+  tpEntries?: number;
   /** Position still running at the end of the window; never counted above. */
   openTrade?: OpenTrade | null;
 }
