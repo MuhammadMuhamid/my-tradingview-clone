@@ -142,7 +142,10 @@ export async function traditionalExecutionRoutes(app: FastifyInstance, dependenc
      * `derivativeExecution.ts` both have — it needs the Bot's schema to accept
      * the field too, so it is recorded for the owner rather than done here.
      */
-    await assertShariahScopeAllowed({ scope: "traditional", side, userId: userIdOf(req) }, shariahDeps);
+    // R20-09: a futures contract is a conventional derivative (excluded by type);
+    // an FX pair or metal is a contract whose policy is unresolved.
+    await assertShariahScopeAllowed({ scope: instrument.futures ? "derivative" : "traditional", side,
+      userId: userIdOf(req) }, shariahDeps);
     const claim = await claimIntent({ deploymentId, dedupeKey, action: side === "BUY" ? "buy" : "sell", barTime });
     if (!claim.claimed) return reply.code(409).send({ error: "this Platform X5 intent was already attempted; no retry was sent" });
     const platformIntent = { id: `x5_platform_intent_${claim.intent.id}`, dedupeKey,

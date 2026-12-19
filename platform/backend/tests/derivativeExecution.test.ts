@@ -121,8 +121,12 @@ test("X3B refuses a new derivative position while enforcing, rather than clearin
     const response = await app.inject({ method: "POST", url: "/api/derivative-execution/v1/orders", payload: short });
     assert.equal(response.statusCode, 403, response.body);
     const body = JSON.parse(response.body) as { error: string; shariah: { mode: string; policyVersion: string | null } };
-    assert.match(body.error, /makes\s*no finding about derivatives, leverage or short exposure/,
-      "the refusal must say the policy is silent, not that the instrument is impermissible");
+    // R20-09 (owner policy, mission V5 constraint 4): conventional derivatives are now
+    // automatically excluded by instrument type, so the refusal says so — still never
+    // cleared by the spot verdict, and a SHORT (SELL that opens) is new exposure.
+    assert.match(body.error, /automatically excluded from new exposure by instrument type/);
+    assert.match(body.error, /long or short/);
+    assert.equal((body.shariah as { effectiveStatus?: string }).effectiveStatus, "EXCLUDED");
     assert.match(body.error, /Closing or reducing an existing position is never blocked/,
       "an operator must be told they can still get out");
     assert.equal(body.shariah.mode, "enforce");
