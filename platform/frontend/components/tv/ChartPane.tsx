@@ -89,6 +89,7 @@ import { Notice } from "@/components/ui";
 import { PaneErrorBoundary } from "@/components/tv/PaneErrorBoundary";
 import type { OverlayFailure } from "@/lib/chartSeries";
 import { findPattern, patternSource, type PatternOccurrenceTarget } from "@/lib/patternLibrary";
+import { patternProvenance } from "@/lib/scanner/api";
 import { timeAnchoredVisualsTruthful } from "@/lib/chartType";
 import type { MaAlert } from "@/lib/api";
 import { tradesThroughHorizon } from "@/lib/tradeChartTransforms";
@@ -1036,9 +1037,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * null for anything the engines cannot serve — perpetuals, stocks, FX, other
    * venues — so the overlay stays off rather than asking for the impossible.
    */
-  // DATA-06: any allowlisted spot venue (`patternSource`), its venue carried with the bars.
+  // DATA-06 / R20-01: any compatible chart (`patternSource`), its venue and type carried with the bars.
   const patternTicker = useMemo(() => patternSource(pane.symbol), [pane.symbol]);
-  const patternPair = patternTicker?.replace(/^[A-Z0-9_]+:/, "") ?? null;
+  const patternPair = patternTicker ? patternProvenance(patternTicker).symbol : null;
   const occurrenceThrough = occurrence?.through ?? occurrence?.at;
   const occurrenceBarsReady = useMemo(() => !occurrence || (holdingRequested
     && visibleCandles.some((bar) => bar.openTime === occurrence.at && bar.closeTime <= Date.now())

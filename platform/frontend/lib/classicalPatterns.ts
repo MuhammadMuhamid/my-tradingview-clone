@@ -81,8 +81,10 @@ export interface ClassicalAnalysis extends Omit<ClassicalCatalog, "patterns"> {
   input_end_open_time: number | null;
   patterns: ClassicalOccurrence[];
   source: {
-    venue: "BINANCE"; market_type: "spot"; symbol: string; timeframe: string;
+    venue: string; market_type: string; symbol: string; timeframe: string;
     ohlc: string; as_of: number; closed_bars_analyzed: number; forming_bars_excluded: number;
+    /** R20-01: "contiguous" (24x7) or "session" bars; session breaks spanned, never filled. */
+    bars?: "contiguous" | "session"; session_gaps?: number;
   };
 }
 

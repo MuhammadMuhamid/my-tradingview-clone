@@ -9,7 +9,8 @@ const INDICATORS = new Set([
 const SLOTS = new Set(["1h", "15m", "5m"]);
 const ASSET = /^[A-Z0-9]{1,20}$/;
 const PRESET = /^[A-Za-z0-9_. -]{1,80}$/;
-const PATTERN_SYMBOL = /^[A-Z0-9]{3,30}$/;
+// R20-01: a pair (BTCUSDT, EURUSD) or a stock/ETF ticker (F, BRK.B).
+const PATTERN_SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,29}$/;
 
 function record(value: unknown, label = "request body"): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -75,12 +76,17 @@ function preset(value: string): string {
 }
 
 /**
- * Canonical venues whose SPOT crypto bars the pattern detectors analyze: the
- * Scanner's own venues plus Binance.US. 24x7 markets only — the detectors need
- * one contiguous UTC bar grid, which stock/ETF sessions and the FX weekend
- * break. Must equal PATTERN_SPOT_VENUES in screener/backend/app/api.py.
+ * R20-01 (owner, 2026-12-18): the market types whose OHLC time bars the
+ * pattern detectors analyze, on any canonical venue. Crypto spot and
+ * perpetuals are one contiguous 24x7 grid (a missing bar is refused); the
+ * others are session markets, analyzed over their charted bars with session
+ * breaks counted and never filled. Must equal PATTERN_MARKET_TYPES in
+ * screener/backend/app/api.py and frontend/lib/patternLibrary.ts.
  */
-export const PATTERN_SPOT_VENUES: ReadonlySet<string> = new Set(["BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"]);
+export const PATTERN_MARKET_TYPES: ReadonlySet<string> = new Set([
+  "spot", "perpetual", "stock", "etf", "fx_pair", "commodity",
+]);
+const PATTERN_VENUE = /^[A-Z][A-Z0-9_]{1,23}$/;
 
 const PATTERN_CONSUMER = "candlestick pattern analysis";
 
@@ -90,12 +96,13 @@ export function patternAnalysisRequest(value: unknown): Record<string, unknown> 
   exactKeys(body, new Set([
     "venue", "market_type", "symbol", "timeframe", "as_of", "candles", "settings",
   ]), "pattern analysis");
-  if (typeof body.venue !== "string" || !PATTERN_SPOT_VENUES.has(body.venue) || body.market_type !== "spot") {
+  if (typeof body.venue !== "string" || !PATTERN_VENUE.test(body.venue)
+    || typeof body.market_type !== "string" || !PATTERN_MARKET_TYPES.has(body.market_type)) {
     throw new ScannerServiceError(
-      `pattern analysis requires spot provenance on ${[...PATTERN_SPOT_VENUES].join(", ")}`, 400);
+      `pattern analysis requires a venue and one of these market types: ${[...PATTERN_MARKET_TYPES].join(", ")}`, 400);
   }
   if (typeof body.symbol !== "string" || !PATTERN_SYMBOL.test(body.symbol)) {
-    throw new ScannerServiceError("invalid Spot pair symbol", 400);
+    throw new ScannerServiceError("invalid instrument symbol", 400);
   }
   if (typeof body.timeframe !== "string" || parseResolution(body.timeframe) === null) {
     throw new ScannerServiceError("invalid chart timeframe", 400);
