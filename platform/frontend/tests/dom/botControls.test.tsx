@@ -14,6 +14,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import BotPage from "@/app/bot/page";
+import BotsPage from "@/app/bot/bots/page";
 import { resetSessionForTests } from "@/lib/session";
 import { setCommandPollingForTests } from "@/components/bot/commandRunner";
 import { BOT_APPEARANCE_KEY } from "@/components/bot/classicAppearance";
@@ -263,7 +264,7 @@ test("Start confirms the target state and shows the unresolved-intent count", as
     return json(200, { status: "succeeded", requestId: sent.requestId,
       result: { id: BOT.id, name: BOT.name, status: "active", changed: true, unresolvedIntents: 3 } });
   });
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>); // R20-06: Start/Stop live on Execution Bot → Bots
   await settle(6);
   // The bots are a table and phone cards, both in the document.
   fireEvent.click(screen.getAllByRole("button", { name: "Start Trend bot" })[0]!);

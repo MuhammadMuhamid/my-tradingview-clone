@@ -191,3 +191,38 @@ test("review F1: a finished weekly bar short of trading days says so in the lege
   assert.equal(whole.container.querySelector("[data-partial-bar]"), null, "a whole week carries no note");
   whole.unmount();
 });
+
+/*
+ * R20-01 (owner, 2026-12-18): W failed to load and the daily bars stayed on
+ * screen under the "1W" legend. While W loads, the daily bars are a labelled
+ * preview; once the load has FAILED they are not drawn at all.
+ */
+test("R20-01: a failed 1W load never leaves the daily bars drawn under 1W", async () => {
+  server.setDefaultCandles(compactSeries(400, { intervalMs: 86_400_000 }));
+  type Candles = (symbol: string, url: URL) => Response;
+  const fixture = server as unknown as { candlesResponse: Candles };
+  const real = fixture.candlesResponse;
+  // Every 1W read fails the way the provider did (HTTP 400 relayed as 502); other intervals are untouched.
+  fixture.candlesResponse = function (this: unknown, symbol, url) {
+    if (url.searchParams.get("interval") === "1W") {
+      return new Response(JSON.stringify({ error: "official provider returned HTTP 400" }),
+        { status: 502, headers: { "content-type": "application/json" } });
+    }
+    return real.call(this, symbol, url);
+  };
+  try {
+    const chart = await mountChart();
+    const loaded = () => /([\d,]+) bars loaded/.exec(
+      chart.pane(0).querySelector<HTMLElement>("[title*='bars loaded']")?.getAttribute("title") ?? "")?.[1] ?? "0";
+    assert.equal(loaded(), "400", "the daily chart holds its 400 bars");
+    fireEvent.click(chart.container.querySelector<HTMLElement>('button[aria-label^="Chart interval"]')!);
+    await settle();
+    fireEvent.click(chart.container.querySelector<HTMLElement>('[role="menu"] button[role="menuitemradio"][data-resolution="1W"]')!);
+    await settle(8);
+    assert.ok(chart.pane(0).querySelector('[data-chart-failure-action="change-symbol"]'),
+      "the failed 1W load is reported in the pane");
+    assert.notEqual(loaded(), "400", "the 400 daily bars are not presented as the 1W chart");
+  } finally {
+    fixture.candlesResponse = real;
+  }
+});

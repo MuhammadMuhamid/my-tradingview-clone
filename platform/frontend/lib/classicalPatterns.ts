@@ -81,8 +81,10 @@ export interface ClassicalAnalysis extends Omit<ClassicalCatalog, "patterns"> {
   input_end_open_time: number | null;
   patterns: ClassicalOccurrence[];
   source: {
-    venue: "BINANCE"; market_type: "spot"; symbol: string; timeframe: string;
+    venue: string; market_type: string; symbol: string; timeframe: string;
     ohlc: string; as_of: number; closed_bars_analyzed: number; forming_bars_excluded: number;
+    /** R20-01: "contiguous" (24x7) or "session" bars; session breaks spanned, never filled. */
+    bars?: "contiguous" | "session"; session_gaps?: number;
   };
 }
 
@@ -99,6 +101,32 @@ function lineData(boundary: ClassicalBoundary, known: ReadonlySet<number>) {
     .filter((point) => known.has(point.open_time))
     .map((point) => ({ time: Math.floor(point.open_time / 1000), value: point.price }));
   return points.length === 2 && points[0]!.time < points[1]!.time ? points : [];
+}
+
+/**
+ * R20-01: an anchor path as line series the chart library can draw.
+ *
+ * A line series needs strictly ascending times. The detector's zig-zag may
+ * legitimately use ONE outside bar as two consecutive anchors — its high and
+ * its low (owner crash, Coinbase BTC/USDT 4h, a Double Top whose first peak
+ * and trough are both the 11 Sep 2026 12:00 bar). That step is vertical: it is
+ * the bar's own high-to-low range, which the candle already draws. The path is
+ * therefore split at that bar into separate runs — no time is invented, no
+ * anchor moved or dropped from the result, nothing reordered — and a run of a
+ * single point (nothing to draw) is left out.
+ */
+export function ascendingRuns<T extends { time: number }>(points: readonly T[]): T[][] {
+  const runs: T[][] = [];
+  let run: T[] = [];
+  for (const point of points) {
+    if (run.length > 0 && point.time <= run[run.length - 1]!.time) {
+      runs.push(run);
+      run = [];
+    }
+    run.push(point);
+  }
+  runs.push(run);
+  return runs.filter((item) => item.length >= 2);
 }
 
 /** Draw only server-returned points that exactly belong to this source window. */
@@ -118,11 +146,12 @@ export function classicalOverlays(
     const anchors = pattern.anchors
       .filter((anchor) => known.has(anchor.open_time))
       .map((anchor) => ({ time: Math.floor(anchor.open_time / 1000), value: anchor.price }));
-    if (anchors.length >= 2) overlays.push({
-      id: `classical:${pattern.occurrence_id}:price`,
+    ascendingRuns(anchors).forEach((run, part) => overlays.push({
+      id: part === 0 ? `classical:${pattern.occurrence_id}:price`
+        : `classical:${pattern.occurrence_id}:price:${part + 1}`,
       title: `${pattern.name} · ${pattern.status}`,
-      color, width: 2, paneId: "price", data: anchors,
-    });
+      color, width: 2, paneId: "price", data: run,
+    }));
     for (const [side, boundary] of Object.entries(pattern.boundaries)) {
       if (!boundary) continue;
       const data = lineData(boundary, known);

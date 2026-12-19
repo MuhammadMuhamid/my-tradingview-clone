@@ -160,7 +160,7 @@ def test_pattern_analysis_excludes_forming_bar_and_preserves_provenance(client):
         "venue": "BINANCE", "market_type": "spot", "symbol": "BTCUSDT",
         "timeframe": "1h", "ohlc": "caller_supplied_binance_spot",
         "as_of": request["as_of"], "closed_bars_analyzed": 89,
-        "forming_bars_excluded": 1,
+        "forming_bars_excluded": 1, "bars": "contiguous", "session_gaps": 0,
     }
     assert body["settings"]["bar_duration_ms"] == 3_600_000
     assert body["input_end_open_time"] == request["candles"][-2]["open_time"]
@@ -186,10 +186,10 @@ def test_classical_analysis_excludes_forming_bar_and_preserves_causal_provenance
 
 
 @pytest.mark.parametrize("patch", [
-    # DATA-06: COINBASE/KRAKEN spot are now accepted with their own provenance
-    # (tests/test_venues.py); a venue outside the allowlist still is not.
-    {"venue": "BYBIT"},
-    {"venue": "OANDA"},
+    # R20-01: any canonical venue and compatible market type is accepted
+    # (tests/test_venues.py); an unknown type or a malformed identity is not.
+    {"venue": "B"},
+    {"market_type": "index"},
     {"market_type": "future"},
     {"symbol": "BTC/USDT"},
     {"timeframe": "calendar"},

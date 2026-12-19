@@ -86,7 +86,10 @@ import {
 } from "@/lib/useClassicalPatterns";
 import { ClassicalPatternControls } from "@/components/tv/ClassicalPatternControls";
 import { Notice } from "@/components/ui";
+import { PaneErrorBoundary } from "@/components/tv/PaneErrorBoundary";
+import type { OverlayFailure } from "@/lib/chartSeries";
 import { findPattern, patternSource, type PatternOccurrenceTarget } from "@/lib/patternLibrary";
+import { patternProvenance } from "@/lib/scanner/api";
 import { timeAnchoredVisualsTruthful } from "@/lib/chartType";
 import type { MaAlert } from "@/lib/api";
 import { tradesThroughHorizon } from "@/lib/tradeChartTransforms";
@@ -440,7 +443,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * mislabel B-03 removed for symbols, so it is not drawn either.
    */
   const heldForeign = history.dataset.symbol.toUpperCase() !== pane.symbol.toUpperCase()
-    || history.dataset.adjustment !== adjustment;
+    || history.dataset.adjustment !== adjustment
+    /*
+     * R20-01 (owner, 2026-12-18): the previous interval's bars are a labelled
+     * preview only WHILE the new interval loads ("showing … 1d until it
+     * arrives"). Once that load has failed they were left on screen under the
+     * new interval's name — daily bars under a "1W" legend. Not drawn then:
+     * the failure and its Try again are what the pane shows.
+     */
+    || (history.dataset.interval !== pane.interval && history.errorLevel === "error");
   const visibleCandles = useMemo(
     () => (heldForeign ? NO_CANDLES : replayCandles(history.candles, replay)),
     [heldForeign, history.candles, replay]);
@@ -1034,9 +1045,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * null for anything the engines cannot serve — perpetuals, stocks, FX, other
    * venues — so the overlay stays off rather than asking for the impossible.
    */
-  // DATA-06: any allowlisted spot venue (`patternSource`), its venue carried with the bars.
+  // DATA-06 / R20-01: any compatible chart (`patternSource`), its venue and type carried with the bars.
   const patternTicker = useMemo(() => patternSource(pane.symbol), [pane.symbol]);
-  const patternPair = patternTicker?.replace(/^[A-Z0-9_]+:/, "") ?? null;
+  const patternPair = patternTicker ? patternProvenance(patternTicker).symbol : null;
   const occurrenceThrough = occurrence?.through ?? occurrence?.at;
   const occurrenceBarsReady = useMemo(() => !occurrence || (holdingRequested
     && visibleCandles.some((bar) => bar.openTime === occurrence.at && bar.closeTime <= Date.now())
@@ -1144,6 +1155,12 @@ function ChartPaneImpl(props: ChartPaneProps) {
     [candlesInView]);
   const chartTallyInView = useMemo(() => tallyPatterns(chartPatternsViewed), [chartPatternsViewed]);
 
+  /* R20-01: overlays the chart library refused on its last pass (see CandleChart). */
+  const [overlayFailures, setOverlayFailures] = useState<OverlayFailure[]>([]);
+  /* A new instrument or interval is a fresh attempt after a pane display error. */
+  const paneErrorResetKey = [pane.symbol, pane.interval].join("|");
+  const failedOwners = useMemo(
+    () => [...new Set(overlayFailures.map((item) => item.owner))], [overlayFailures]);
   const classicalDrawingOverlays = useMemo(() => {
     if (replayActive || !props.classicalOverlay?.enabled) return [];
     return classicalOverlays(
@@ -1431,6 +1448,32 @@ function ChartPaneImpl(props: ChartPaneProps) {
             <span>Delayed</span>
           </div>
         )}
+        {overlayFailures.length > 0 && (
+          /*
+            R20-01: what the chart left out, named by its owner. The rest of
+            the chart is drawn; a pattern family can be switched off here.
+          */
+          <div className="absolute bottom-10 left-2 z-20 w-80 max-w-[calc(100%-1rem)]">
+            <Notice tone="warn" role="alert">
+              <span className="block">
+                {failedOwners.join(", ")}: {overlayFailures.length === 1 ? "one line" : `${overlayFailures.length} lines`} could
+                not be drawn and {overlayFailures.length === 1 ? "was" : "were"} left out. The rest of the chart is shown.
+              </span>
+              {props.classicalOverlay?.enabled && overlayFailures.some((item) => item.id.startsWith("classical:")) && (
+                <button type="button" onClick={() => props.classicalOverlay?.setEnabled(false)}
+                  className="tvc-control mt-1 rounded border border-border px-2 py-0.5 text-xs text-ink">
+                  Turn off chart patterns
+                </button>
+              )}
+              <details className="mt-1 text-xs">
+                <summary className="cursor-pointer">Details</summary>
+                <span className="block whitespace-pre-wrap break-words">
+                  {overlayFailures.map((item) => `${item.owner}: ${item.message}`).join("\n")}
+                </span>
+              </details>
+            </Notice>
+          </div>
+        )}
         {!replayActive && active
           && (props.candleOverlay?.enabled || props.classicalOverlay?.enabled) && (
           <div className="absolute right-2 top-2 z-20 flex max-h-[calc(100%-1rem)]
@@ -1502,7 +1545,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
           </div>
         ) : (
           <>
+          <PaneErrorBoundary
+            resetKey={paneErrorResetKey}
+            onDisablePatterns={props.candleOverlay?.enabled || props.classicalOverlay?.enabled
+              ? () => { props.candleOverlay?.setEnabled(false); props.classicalOverlay?.setEnabled(false); }
+              : undefined}>
           <CandleChart
+            onOverlayFailures={setOverlayFailures}
             symbol={pane.symbol}
             interval={pane.interval}
             /* So the chart knows its shorter array is a Replay horizon. */
@@ -1643,6 +1692,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             indicatorAlertFor={studyAlertFor}
             hiddenStudies={hiddenStudies}
           />
+          </PaneErrorBoundary>
           {/*
             The picker and the settings menu belong to the pane, not to the visible status line.
             Mounting them inside PaneLegend made the toolbar route disappear

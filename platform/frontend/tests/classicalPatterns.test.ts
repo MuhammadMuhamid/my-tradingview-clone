@@ -127,3 +127,47 @@ test("Research CSV repeats causal provenance and lifecycle fields", () => {
   assert.match(csv, /"trading-scene-classical-patterns","1.1.0","abc"/);
   assert.match(csv, /"predictive_claim"/);
 });
+
+/*
+ * R20-01 (owner crash 2026-12-18, Coinbase BTC/USDT 4h): the detector used one
+ * outside bar as both the first peak and the trough of a Double Top, so the
+ * anchor path held two points at one time and the chart library asserted
+ * "data must be asc ordered by time" — the whole route went down.
+ */
+test("an anchor path through one bar's high and low is split, never re-timed or dropped", () => {
+  const base = analysis.patterns[0]!;
+  const outside: ClassicalAnalysis = { ...analysis, patterns: [{ ...base, anchors: [
+    { ...base.anchors[0]!, index: 1, open_time: HOUR, price: 112, kind: "high" },
+    { ...base.anchors[1]!, index: 1, open_time: HOUR, price: 88, kind: "low" },
+    { ...base.anchors[2]!, index: 5, open_time: 5 * HOUR, price: 111, kind: "high" },
+  ] }] };
+  const overlays = classicalOverlays(outside, candles, null, false);
+  const paths = overlays.filter((item) => item.id.includes(":price"));
+  // The vertical high→low step is the bar's own range; the drawable leg is low → second top.
+  assert.deepEqual(paths.map((item) => item.id), ["classical:double-1:price"]);
+  assert.deepEqual(paths[0]!.data, [{ time: 3600, value: 88 }, { time: 18000, value: 111 }]);
+  for (const overlay of overlays) {
+    for (let i = 1; i < overlay.data.length; i += 1) {
+      assert.ok(overlay.data[i]!.time > overlay.data[i - 1]!.time, `${overlay.id} strictly ascending`);
+    }
+  }
+  // The result itself is untouched: three anchors, same times and prices.
+  assert.deepEqual(outside.patterns[0]!.anchors.map((a) => [a.open_time, a.price]),
+    [[HOUR, 112], [HOUR, 88], [5 * HOUR, 111]]);
+});
+
+test("a same-time step in the middle of a path yields two drawable runs", () => {
+  const base = analysis.patterns[0]!;
+  const a = base.anchors[0]!;
+  const mid: ClassicalAnalysis = { ...analysis, patterns: [{ ...base, anchors: [
+    { ...a, open_time: HOUR, price: 110, kind: "high" },
+    { ...a, open_time: 3 * HOUR, price: 112, kind: "high" },
+    { ...a, open_time: 3 * HOUR, price: 90, kind: "low" },
+    { ...a, open_time: 5 * HOUR, price: 108, kind: "high" },
+  ] }] };
+  const paths = classicalOverlays(mid, candles, null, false).filter((item) => item.id.includes(":price"));
+  assert.deepEqual(paths.map((item) => [item.id, item.data.map((p) => p.time)]), [
+    ["classical:double-1:price", [3600, 10800]],
+    ["classical:double-1:price:2", [10800, 18000]],
+  ]);
+});

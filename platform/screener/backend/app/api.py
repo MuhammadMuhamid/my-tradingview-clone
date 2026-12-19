@@ -41,14 +41,18 @@ def _analysis_duration_ms(value: str) -> int:
     return duration
 
 
-#: Canonical Platform venues whose SPOT crypto bars the pattern detectors may
-#: analyze: the Scanner's own venues (exchange.SPOT_EXCHANGES) plus Binance.US.
-#: All trade 24x7, so their bars form the contiguous UTC grid both detectors
-#: require (`_validated_pattern_rows`). Stocks/ETFs and OTC FX are not listed:
-#: their session gaps (nights, weekends) break that grid, and bridging them
-#: would change what "N bars back" means to every detector. Must equal the
-#: Platform's PATTERN_SPOT_VENUES (backend/src/api/routes/scanner.ts).
-PATTERN_SPOT_VENUES = frozenset({"BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"})
+#: R20-01 (owner, 2026-12-18): market types whose OHLC time bars the pattern
+#: detectors analyze, on any canonical venue. The detectors read bar sequences;
+#: the only market difference they need is continuity. Crypto spot and
+#: perpetuals trade 24x7, so their bars must form one contiguous UTC grid (a
+#: gap is a data hole and is refused, as before). Stocks, ETFs, FX and metals
+#: have sessions: their bars are analyzed in charted order, session breaks are
+#: counted and reported, never filled. Must equal the Platform's
+#: PATTERN_MARKET_TYPES (backend/src/api/routes/scanner.ts).
+PATTERN_MARKET_TYPES = frozenset({"spot", "perpetual", "stock", "etf", "fx_pair", "commodity"})
+PATTERN_CONTINUOUS_TYPES = frozenset({"spot", "perpetual"})
+_PATTERN_VENUE = re.compile(r"^[A-Z][A-Z0-9_]{1,23}$")
+_PATTERN_SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9._\-]{0,63}$")  # base or base+quote of canonical tokens (<=32 each)
 
 
 def _pattern_source(payload: dict[str, Any]) -> tuple[str, str, str]:
@@ -58,23 +62,32 @@ def _pattern_source(payload: dict[str, Any]) -> tuple[str, str, str]:
     if extra:
         raise ValueError(f"unsupported field: {sorted(extra)[0]}")
     venue = str(payload.get("venue", "")).upper()
-    if venue not in PATTERN_SPOT_VENUES:
-        raise ValueError(f"venue must be one of {', '.join(sorted(PATTERN_SPOT_VENUES))}")
-    if payload.get("market_type") != "spot":
-        raise ValueError("market_type must be spot")
+    if not _PATTERN_VENUE.fullmatch(venue):
+        raise ValueError("venue must be a canonical venue id")
+    market_type = payload.get("market_type")
+    if market_type not in PATTERN_MARKET_TYPES:
+        raise ValueError(f"market_type must be one of {', '.join(sorted(PATTERN_MARKET_TYPES))}")
     symbol = str(payload.get("symbol", "")).upper()
-    if not symbol.isalnum() or not 3 <= len(symbol) <= 30:
-        raise ValueError("symbol must be an alphanumeric Spot pair symbol")
-    return venue, "spot", symbol
+    if not _PATTERN_SYMBOL.fullmatch(symbol):
+        raise ValueError("symbol must be an instrument symbol")
+    return venue, market_type, symbol
 
 
-def _validated_pattern_rows(source: Any, step: int, as_of: int) -> tuple[list[dict], int]:
-    """Validate one exact, contiguous UTC grid shared by both pattern APIs."""
+def _validated_pattern_rows(source: Any, step: int, as_of: int,
+                            contiguous: bool = True) -> tuple[list[dict], int, int]:
+    """Validate the bars shared by both pattern APIs.
+
+    `contiguous` (24x7 markets): one exact UTC grid, no missing bar. Otherwise
+    (session markets): strictly ascending bars of the declared duration that
+    never overlap; a longer interval between two bars is a session break,
+    counted, never filled. Returns (rows, forming bars excluded, session gaps).
+    """
     if not isinstance(source, list) or not 1 <= len(source) <= 2_000:
         raise ValueError("candles must contain between 1 and 2000 bars")
     rows: list[dict[str, float | int]] = []
     previous: int | None = None
     excluded = 0
+    gaps = 0
     for raw in source:
         if not isinstance(raw, dict):
             raise ValueError("each candle must be an object")
@@ -83,10 +96,16 @@ def _validated_pattern_rows(source: Any, step: int, as_of: int) -> tuple[list[di
             raise ValueError("each candle requires exactly open_time, open, high, low, close, close_time")
         opened = int(raw["open_time"])
         closed = int(raw["close_time"])
-        if opened % step != 0:
-            raise ValueError("candle open_time is off the declared UTC timeframe grid")
-        if previous is not None and opened != previous + step:
-            raise ValueError("candle open_time values must be contiguous at the declared timeframe")
+        if contiguous:
+            if opened % step != 0:
+                raise ValueError("candle open_time is off the declared UTC timeframe grid")
+            if previous is not None and opened != previous + step:
+                raise ValueError("candle open_time values must be contiguous at the declared timeframe")
+        elif previous is not None:
+            if opened < previous + step:
+                raise ValueError("candle open_time values must ascend without overlapping bars")
+            if opened > previous + step:
+                gaps += 1
         previous = opened
         if closed != opened + step - 1:
             raise ValueError("close_time does not match timeframe")
@@ -103,7 +122,7 @@ def _validated_pattern_rows(source: Any, step: int, as_of: int) -> tuple[list[di
             "ts": opened, "open": opened_price, "high": high,
             "low": low, "close": close,
         })
-    return rows, excluded
+    return rows, excluded, gaps
 
 log = logging.getLogger(__name__)
 
@@ -230,10 +249,10 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.post("/api/patterns/analyze")
     async def analyze_patterns(payload: dict[str, Any] = Body(...)) -> dict:
-        """Analyze caller-supplied, completed Spot OHLC bars from an allowlisted venue.
+        """Analyze caller-supplied, completed OHLC bars of a compatible market type.
 
-        This endpoint deliberately does not fetch and does not accept a generic
-        exchange identity: `venue` must be in `PATTERN_SPOT_VENUES` and is
+        This endpoint deliberately does not fetch: `venue`, `market_type` (one of
+        `PATTERN_MARKET_TYPES`) and `symbol` are the bars' provenance and are
         echoed back exactly. Its result is suitable for annotations and exports:
         every occurrence names the exact source-bar open and confirmation time.
         """
@@ -244,8 +263,9 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             as_of = int(payload.get("as_of"))
             if as_of <= 0:
                 raise ValueError("as_of must be a positive Unix time in milliseconds")
-            rows, excluded = _validated_pattern_rows(
-                payload.get("candles"), step, as_of,
+            contiguous = market_type in PATTERN_CONTINUOUS_TYPES
+            rows, excluded, gaps = _validated_pattern_rows(
+                payload.get("candles"), step, as_of, contiguous,
             )
 
             settings = payload.get("settings")
@@ -260,6 +280,8 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
                     "timeframe": timeframe, "ohlc": f"caller_supplied_{venue.lower()}_{market_type}",
                     "as_of": as_of, "closed_bars_analyzed": len(rows),
                     "forming_bars_excluded": excluded,
+                    "bars": "contiguous" if contiguous else "session",
+                    "session_gaps": gaps,
                 },
             }
         except (TypeError, ValueError, OverflowError) as exc:
@@ -285,7 +307,7 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
 
     @app.post("/api/classical-patterns/analyze")
     async def analyze_classical_patterns(payload: dict[str, Any] = Body(...)) -> dict:
-        """Analyze only completed caller-supplied Spot OHLC bars from an allowlisted venue."""
+        """Analyze only completed caller-supplied OHLC bars of a compatible market type."""
         try:
             venue, market_type, symbol = _pattern_source(payload)
             timeframe = str(payload.get("timeframe", ""))
@@ -293,8 +315,9 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             as_of = int(payload.get("as_of"))
             if as_of <= 0:
                 raise ValueError("as_of must be a positive Unix time in milliseconds")
-            rows, excluded = _validated_pattern_rows(
-                payload.get("candles"), step, as_of,
+            contiguous = market_type in PATTERN_CONTINUOUS_TYPES
+            rows, excluded, gaps = _validated_pattern_rows(
+                payload.get("candles"), step, as_of, contiguous,
             )
             settings = payload.get("settings")
             if settings is not None and not isinstance(settings, dict):
@@ -309,6 +332,8 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
                     "timeframe": timeframe, "ohlc": f"caller_supplied_{venue.lower()}_{market_type}",
                     "as_of": as_of, "closed_bars_analyzed": len(rows),
                     "forming_bars_excluded": excluded,
+                    "bars": "contiguous" if contiguous else "session",
+                    "session_gaps": gaps,
                 },
             }
         except (TypeError, ValueError, OverflowError) as exc:

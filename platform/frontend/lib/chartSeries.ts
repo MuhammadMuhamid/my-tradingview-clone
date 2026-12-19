@@ -552,3 +552,19 @@ function sameTransformedBar(a: TransformedBar, b: TransformedBar): boolean {
   return a.openTime === b.openTime && a.open === b.open && a.high === b.high &&
     a.low === b.low && a.close === b.close;
 }
+
+/** R20-01: an overlay the chart library refused, and why. */
+export interface OverlayFailure {
+  id: string;
+  /** The study or pattern family that owns it (its legend row), else its own title. */
+  owner: string;
+  message: string;
+}
+
+export function overlayFailure(overlay: ChartOverlay, error: unknown): OverlayFailure {
+  return {
+    id: overlay.id,
+    owner: overlay.instanceTitle ?? overlay.title ?? overlay.id,
+    message: error instanceof Error ? error.message : String(error),
+  };
+}

@@ -8,8 +8,8 @@ import {
   type WhitespaceData,
 } from "lightweight-charts";
 import {
-  canUpdateTail, planSeriesMutation, plotValueAt, studyPriceFormat,
-  type ChartDecoration, type ChartOverlay, type ChartPoint,
+  canUpdateTail, overlayFailure, planSeriesMutation, plotValueAt, studyPriceFormat,
+  type ChartDecoration, type ChartOverlay, type ChartPoint, type OverlayFailure,
 } from "@/lib/chartSeries";
 import { baseChartOptions, subscribeChartTheme } from "@/lib/chartTheme";
 import {
@@ -184,6 +184,7 @@ export function IndicatorPane({
   showTitles = true, showInputs = true, showValues = true,
   legendBackground = true, legendBackgroundOpacity = 60,
   onContextMenu,
+  onOverlayFailures,
 }: {
   id: string;
   title: string;
@@ -327,6 +328,8 @@ export function IndicatorPane({
     x: number; y: number; drawingId: string | null; price: number | null;
     region: "plot" | "axis" | "time";
   }) => void;
+  /** R20-01: this pane's plots the chart library refused on the last pass. */
+  onOverlayFailures?: (paneId: string, failures: OverlayFailure[]) => void;
   /**
    * ── R6b-H: the Status-line tab's three indicator rows reach HERE too ─────
    *
@@ -361,6 +364,10 @@ export function IndicatorPane({
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef(new Map<string, SeriesEntry>());
+  const onOverlayFailuresRef = useRef(onOverlayFailures);
+  onOverlayFailuresRef.current = onOverlayFailures;
+  // A removed study pane takes its reported failures with it.
+  useEffect(() => () => onOverlayFailuresRef.current?.(id, []), [id]);
   /**
    * The chart normally supplies the height. The local fallback keeps this
    * component usable on its own, and stops the pane count moving a height the
@@ -461,6 +468,7 @@ export function IndicatorPane({
     const chart = chartRef.current;
     if (!chart) return;
     const wanted = new Map(overlays.map((overlay) => [overlay.id, overlay]));
+    const failures: OverlayFailure[] = [];
     for (const [overlayId, entry] of seriesRef.current) {
       const overlay = wanted.get(overlayId);
       if (!overlay || seriesKind(overlay) !== entry.kind) {
@@ -469,6 +477,7 @@ export function IndicatorPane({
       }
     }
     for (const overlay of overlays) {
+      try {
       const kind = seriesKind(overlay);
       let entry = seriesRef.current.get(overlay.id);
       /*
@@ -552,7 +561,18 @@ export function IndicatorPane({
       const plan = planSeriesMutation(entry.data, points);
       if (plan === "replace") replaceData(entry, points);
       else if (plan === "update") updateData(entry, points);
+      } catch (error) {
+        // R20-01: the same containment as the price pane — this plot is left
+        // out and named; the pane, the chart and the route stay up.
+        const failed = seriesRef.current.get(overlay.id);
+        if (failed) {
+          try { chart.removeSeries(failed.api); } catch { /* already gone */ }
+          seriesRef.current.delete(overlay.id);
+        }
+        failures.push(overlayFailure(overlay, error));
+      }
     }
+    onOverlayFailuresRef.current?.(id, failures);
     onReady(id, chart);
     // `lastValue` is read when a series is CREATED; the effect below re-applies
     // it to series that already exist.

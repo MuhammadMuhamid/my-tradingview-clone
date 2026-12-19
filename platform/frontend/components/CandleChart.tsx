@@ -52,6 +52,7 @@ import type { Drawing, DrawingTool } from "@/lib/drawings";
 import {
   canUpdateTail, groupChartOverlays, planColoredCandleMutation, planOhlcMutation,
   planSeriesMutation,
+  overlayFailure, type OverlayFailure,
   type ChartBarColor, type ChartDecoration, type ChartOverlay, type ChartPoint,
   type ChartProfileDecoration,
 } from "@/lib/chartSeries";
@@ -163,7 +164,7 @@ function crosshairIntervalMs(interval: Resolution): number | undefined {
   try { return resolutionMs(interval); } catch { return undefined; }
 }
 
-export type { ChartOverlay } from "@/lib/chartSeries";
+export type { ChartOverlay, OverlayFailure } from "@/lib/chartSeries";
 
 /** How long after a press, move or wheel a study pane still counts as being moved by a person. */
 const PANE_GESTURE_GRACE_MS = 1_000;
@@ -896,6 +897,7 @@ export function CandleChart({
   onAxisAlert,
   replayStrip,
   onAnnotationSelect,
+  onOverlayFailures,
   compact = false,
   rangeRowTarget,
   identity,
@@ -1025,6 +1027,11 @@ export function CandleChart({
   replayStrip?: ReactNode;
   /** Select a read-only marker or price line by its stable evidence identity. */
   onAnnotationSelect?: (id: string) => void;
+  /**
+   * R20-01: the overlays the chart library refused to draw on the last pass
+   * (empty when every overlay drew). Each failed overlay is left out alone.
+   */
+  onOverlayFailures?: (failures: OverlayFailure[]) => void;
   // ── pane synchronisation (split view) ──
   /** Bar time under this chart's crosshair, or null when the pointer leaves. */
   onCrosshairMove?: (time: number | null) => void;
@@ -1248,6 +1255,26 @@ export function CandleChart({
    */
   const volHeadRef = useRef<number | null>(null);
   const overlayRefs = useRef<Map<string, OverlaySeriesEntry>>(new Map());
+  /* R20-01: refused overlays per source (price pane, each study pane). */
+  const overlayFailuresRef = useRef(new Map<string, OverlayFailure[]>());
+  const overlayFailureKey = useRef("");
+  const onOverlayFailuresRef = useRef(onOverlayFailures);
+  onOverlayFailuresRef.current = onOverlayFailures;
+  const reportOverlayFailures = useCallback((source: string, failures: OverlayFailure[]) => {
+    if (failures.length > 0) overlayFailuresRef.current.set(source, failures);
+    else overlayFailuresRef.current.delete(source);
+    const all = [...overlayFailuresRef.current.values()].flat();
+    const key = all.map((item) => `${item.id}\u0000${item.message}`).join("\u0001");
+    if (key === overlayFailureKey.current) return;
+    overlayFailureKey.current = key;
+    onOverlayFailuresRef.current?.(all);
+  }, []);
+  /*
+   * Review: the failures live in the parent, so an unmounted chart (error
+   * boundary reset, loading remount) withdraws them; a remounted chart reports
+   * its own afresh.
+   */
+  useEffect(() => () => onOverlayFailuresRef.current?.([]), []);
   const paneChartRefs = useRef<Map<string, IChartApi>>(new Map());
   const datasetKeyRef = useRef<string | null>(null);
   const candlesRef = useRef<Candle[]>([]);
@@ -3578,6 +3605,8 @@ export function CandleChart({
         chart.removeSeries(entry.api);
         overlayRefs.current.delete(id);
       }
+      // Nothing is drawn under Renko, so nothing has failed to draw.
+      reportOverlayFailures("price", []);
       return;
     }
     // Clip to the loaded candle window, so a script run over more history than
@@ -3609,7 +3638,16 @@ export function CandleChart({
         overlayRefs.current.delete(id);
       }
     }
+    const failures: OverlayFailure[] = [];
     for (const overlay of want.values()) {
+      /*
+       * R20-01: one study, pattern or drawing overlay the chart library
+       * refuses (it asserts on data it cannot draw) is left out and REPORTED,
+       * instead of unmounting the whole route. The candles, the other
+       * overlays and the navigation stay; the owner of the failed overlay is
+       * named by the pane with a way to switch it off.
+       */
+      try {
       const kind = overlaySeriesKind(overlay);
       let entry = overlayRefs.current.get(overlay.id);
       const precision = overlay.precision;
@@ -3750,7 +3788,16 @@ export function CandleChart({
       const plan = planSeriesMutation(entry.data, points);
       if (plan === "replace") replaceOverlayData(entry, points);
       else if (plan === "update") updateOverlayData(entry, points);
+      } catch (error) {
+        const failed = overlayRefs.current.get(overlay.id);
+        if (failed) {
+          try { chart.removeSeries(failed.api); } catch { /* already gone */ }
+          overlayRefs.current.delete(overlay.id);
+        }
+        failures.push(overlayFailure(overlay, error));
+      }
     }
+    reportOverlayFailures("price", failures);
   }, [groupedOverlays.price, chartReady, candles, compact, timeAnchored,
     settings.indicatorLastValue, settings.scalePlacement, scale.mode]);
 
@@ -5414,6 +5461,7 @@ export function CandleChart({
               <IndicatorPane
                 key={pane.id}
                 id={pane.id}
+                onOverlayFailures={reportOverlayFailures}
                 title={pane.title}
                 params={pane.params}
                 overlays={pane.overlays}

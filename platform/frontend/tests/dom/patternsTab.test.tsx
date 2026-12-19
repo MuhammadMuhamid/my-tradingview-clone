@@ -28,7 +28,7 @@ beforeEach(() => {
 after(closeBrowser);
 
 const BINANCE = "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot";
-const BYBIT = "instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot";
+const SPX_INDEX = "instrument:v1:CBOE_INDEX:index:SPX:USD:USD:cash";
 
 /** The two catalogs as the Screener service shapes them. */
 function serveCatalogs(): void {
@@ -214,12 +214,12 @@ test("pattern service not running: said in words, and nothing can be switched on
   assert.equal(sw("Show all chart patterns").hasAttribute("disabled"), true);
 });
 
-test("unsupported venue: the tab says which market and why", async () => {
-  render(<Workspace symbol={BYBIT} />);
+test("R20-01: an index chart (no compatible bars here) says why; a Bybit spot chart now runs patterns", async () => {
+  render(<Workspace symbol={SPX_INDEX} />);
   await settle(4);
   await openPatternsTab();
   assert.equal(within(dialog()).getByRole("status").textContent,
-    "Patterns work on crypto spot symbols from Binance, Coinbase or Kraken. This chart is on Bybit.");
+    "Patterns are not yet available on index charts. They run on crypto, stock, ETF, FX and metals charts.");
   assert.equal(sw("Engulfing - Bullish").hasAttribute("disabled"), true);
 });
 

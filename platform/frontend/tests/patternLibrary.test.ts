@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  patternBarsNote,
   CANDLESTICK_PATTERNS, CHART_PATTERNS, isGroupOn, isPatternOn, parsePatternChartLink,
   patternBlockReason, patternSource, patternChartQuery, patternEntries, searchPatterns, setCandlePatternOn,
   setGroupOn, setPatternOn, type CandleSwitchState, type PatternEntry,
@@ -141,27 +142,33 @@ test("a bearish pattern switched on is let through a bullish-only direction filt
 test("the reason a chart cannot show patterns is said in words", () => {
   assert.equal(patternBlockReason("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot", false), null);
   assert.equal(patternBlockReason("BTCUSDT", false), null);
-  assert.equal(patternBlockReason("instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot", false),
-    "Patterns work on crypto spot symbols from Binance, Coinbase or Kraken. This chart is on Bybit.");
-  assert.match(patternBlockReason("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual", false)!,
-    /This chart is on Binance perpetual\.$/);
   assert.equal(patternBlockReason("BTCUSDT", true), "Patterns are not shown during Bar Replay.");
-  // DATA-06: reachable spot venues run patterns too; stocks and FX do not (session gaps).
-  assert.equal(patternBlockReason("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", false), null);
-  assert.equal(patternBlockReason("instrument:v1:KRAKEN:spot:ETH:USD:USD:spot", false), null);
-  assert.match(patternBlockReason("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", false)!, /This chart is on /);
-  assert.match(patternBlockReason("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", false)!, /This chart is on /);
+  // R20-01 (owner): every compatible chart runs patterns — any crypto venue, perpetuals, stocks, ETFs, FX, metals.
+  for (const id of [
+    "instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "instrument:v1:KRAKEN:spot:ETH:USD:USD:spot",
+    "instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot", "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual",
+    "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", "instrument:v1:OANDA:commodity:XAU:USD:USD:cash",
+    "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", "instrument:v1:ARCA:etf:SPY:USD:USD:cash",
+  ]) assert.equal(patternBlockReason(id, false), null, id);
+  assert.equal(patternBlockReason("instrument:v1:CBOE_INDEX:index:SPX:USD:USD:cash", false),
+    "Patterns are not yet available on index charts. They run on crypto, stock, ETF, FX and metals charts.");
 });
 
-test("pattern requests carry the chart's own venue, never Binance for Coinbase bars", () => {
+test("pattern requests carry the chart's own venue and type, never Binance for Coinbase bars", () => {
   assert.equal(patternSource("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), "COINBASE:BTCUSD");
   assert.equal(patternSource("instrument:v1:KRAKEN:spot:ETH:USD:USD:spot"), "KRAKEN:ETHUSD");
   assert.equal(patternSource("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot"), "BTCUSDT");
   assert.equal(patternSource("BTCUSDT"), "BTCUSDT");
-  assert.equal(patternSource("instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual"), null);
-  assert.equal(patternSource("instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot"), null);
+  assert.equal(patternSource("instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot"), "BYBIT:BTCUSDT");
+  // A perpetual is never cached or sent as its spot pair.
+  assert.equal(patternSource("instrument:v1:COINBASE:perpetual:BTC:USD:USD:perpetual"), "COINBASE:BTCUSD:perpetual");
+  assert.equal(patternSource("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), "NASDAQ:AAPL:stock");
+  assert.equal(patternSource("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash"), "OANDA:EURUSD:fx_pair");
+  assert.equal(patternSource("instrument:v1:CBOE_INDEX:index:SPX:USD:USD:cash"), null);
   assert.deepEqual(patternProvenance("COINBASE:BTCUSD"), { venue: "COINBASE", market_type: "spot", symbol: "BTCUSD" });
   assert.deepEqual(patternProvenance("BTCUSDT"), { venue: "BINANCE", market_type: "spot", symbol: "BTCUSDT" });
+  assert.deepEqual(patternProvenance("NASDAQ:AAPL:stock"), { venue: "NASDAQ", market_type: "stock", symbol: "AAPL" });
+  assert.deepEqual(patternProvenance("COINBASE:BTCUSD:perpetual"), { venue: "COINBASE", market_type: "perpetual", symbol: "BTCUSD" });
 });
 
 test("a Screener link carries timeframe, overlay, pattern and bar — and reads back", () => {
@@ -219,4 +226,12 @@ test("a palette pattern switches the pattern on, or opens Indicators where it li
   runCommand(command, { ...base, pattern: (kind, id) => calls.push(`pattern:${kind}:${id}`) });
   runCommand(command, base);
   assert.deepEqual(calls, ["pattern:candles:engulfing_bullish", "action:indicators"]);
+});
+
+test("R20-01 review: a session market's pattern panel says what bars were read", () => {
+  assert.equal(patternBarsNote(undefined), null);
+  assert.equal(patternBarsNote({ bars: "contiguous", session_gaps: 0 }), null);
+  assert.equal(patternBarsNote({ bars: "session", session_gaps: 0 }), "Session market: these bars have no breaks.");
+  assert.match(patternBarsNote({ bars: "session", session_gaps: 1 })!, /^Session market: 1 break between bars \(market closures, or hours with no trades\)/);
+  assert.match(patternBarsNote({ bars: "session", session_gaps: 1200 })!, /1,200 breaks/);
 });

@@ -12,6 +12,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import BotPage from "@/app/bot/page";
+import BotsPage from "@/app/bot/bots/page";
 import { resetSessionForTests } from "@/lib/session";
 import { setCommandPollingForTests } from "@/components/bot/commandRunner";
 import { setBotPollMsForTests } from "@/components/bot/polling";
@@ -144,7 +145,7 @@ test("bots: columns, the open-trade cap, filter chips, and Edit only with bots.v
   account("admin");
   botFixtures({ panel: capPanel(ALL_CAPS) });
   server.routes.set("GET /api/bot/bots", () => [BOT, stopped]);
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>); // R20-06: the bots are Execution Bot → Bots
   await settle(6);
   const table = document.querySelector('[data-bots-layout="desktop"]') as HTMLElement;
   const row = table.querySelector(`[data-bot-row="${stopped.id}"]`) as HTMLElement;
@@ -163,7 +164,7 @@ test("bots: an older Bot (no bots.v1) offers no Create or Edit, and says why", a
   account("admin");
   botFixtures({ panel: capPanel(["entries.v1"]) });
   server.routes.set("GET /api/bot/bots", () => []);
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>); // R20-06: the bots are Execution Bot → Bots
   await settle(6);
   assert.ok(body().includes("No bots yet."));
   assert.equal(screen.queryByRole("link", { name: /Create/ }), null);
@@ -174,7 +175,7 @@ test("bots: with bots.v1 the empty state offers Create", async () => {
   account("admin");
   botFixtures({ panel: capPanel(ALL_CAPS) });
   server.routes.set("GET /api/bot/bots", () => []);
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>); // R20-06: the bots are Execution Bot → Bots
   await settle(6);
   assert.equal(screen.getByRole("link", { name: "Create a signal bot" }).getAttribute("href"), "/bot/bots/new");
 });
@@ -183,7 +184,7 @@ test("Start shows the pairs, the size and the guards, NO STOP LOSS in capitals",
   account("admin");
   botFixtures({ panel: capPanel(ALL_CAPS) });
   server.routes.set("GET /api/bot/bots", () => [{ ...BOT, status: "paused", stopLossPct: null, exitEnabled: false }]);
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>); // R20-06: the bots are Execution Bot → Bots
   await settle(6);
   fireEvent.click(screen.getAllByRole("button", { name: "Start Trend bot" })[0]!);
   await settle(2);

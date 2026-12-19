@@ -263,24 +263,39 @@ export function searchPatterns(list: readonly PatternEntry[], query: string): Pa
 /* ── Where patterns can run ─────────────────────────────────────────────── */
 
 /**
- * Venues whose SPOT crypto bars the pattern detectors analyze. Must equal
- * PATTERN_SPOT_VENUES in backend/src/api/routes/scanner.ts and the Scanner's
- * app/api.py. 24x7 markets only: the detectors need one contiguous UTC grid.
+ * R20-01 (owner, 2026-12-18): the detectors are venue-neutral over valid OHLC
+ * time bars, so patterns run on every chart type whose bars they can read —
+ * crypto spot and perpetuals on any venue, stocks, ETFs, FX and metals. They
+ * used to be refused outside Binance/Coinbase/Kraken spot ("this chart is on
+ * Nasdaq").
+ *
+ * The one real difference is continuity. Crypto spot and perpetual bars form
+ * one 24x7 grid, and a missing bar there is a data hole the service refuses.
+ * Session markets have nights, weekends and holidays: their bars are
+ * analyzed in charted order, nothing is filled in, and the service reports how
+ * many session gaps the window spans. Must equal PATTERN_MARKET_TYPES in
+ * backend/src/api/routes/scanner.ts and screener/backend/app/api.py.
  */
-export const PATTERN_SPOT_VENUES: readonly string[] = ["BINANCE", "BINANCE_US", "COINBASE", "KRAKEN"];
+export const PATTERN_MARKET_TYPES: readonly string[] = ["spot", "perpetual", "stock", "etf", "fx_pair", "commodity"];
 
 /**
  * What the pattern detectors are told this chart is: `VENUE:PAIR` for a
- * canonical spot instrument on an allowlisted venue, the bare pair for a
- * legacy Binance Spot ticker, or null when patterns cannot run on it. The
- * venue travels with the bars, so Coinbase bars are never analyzed as Binance.
+ * canonical spot instrument (the bare pair for Binance Spot and a legacy
+ * Binance ticker, as before), `VENUE:SYMBOL:type` for any other compatible
+ * type, or null when patterns cannot run on it. The venue and type travel with
+ * the bars, so Coinbase bars are never analyzed as Binance and a perpetual is
+ * never cached as its spot pair.
  */
 export function patternSource(symbol: string): string | null {
   const parts = canonicalDisplayParts(symbol);
   if (parts) {
-    if (parts.type !== "spot" || !PATTERN_SPOT_VENUES.includes(parts.venue)) return null;
-    const pair = `${parts.base}${parts.quote}`;
-    return parts.venue === "BINANCE" ? pair : `${parts.venue}:${pair}`;
+    if (!PATTERN_MARKET_TYPES.includes(parts.type)) return null;
+    if (parts.type === "spot") {
+      const pair = `${parts.base}${parts.quote}`;
+      return parts.venue === "BINANCE" ? pair : `${parts.venue}:${pair}`;
+    }
+    const name = parts.type === "stock" || parts.type === "etf" ? parts.base : `${parts.base}${parts.quote}`;
+    return `${parts.venue}:${name}:${parts.type}`;
   }
   return legacyBinanceSpotTicker(symbol);
 }
@@ -288,18 +303,30 @@ export function patternSource(symbol: string): string | null {
 /**
  * Why patterns cannot be shown on this chart, or null when they can.
  *
- * Both reasons are the ones `ChartPane` already enforces silently: analysis
- * runs only for a spot instrument on an allowlisted venue (`patternSource`)
- * and never during a Replay.
+ * Both reasons are the ones `ChartPane` already enforces: analysis runs only
+ * for a compatible instrument type (`patternSource`) and never during a Replay.
  */
+/**
+ * R20-01 review: what bars a session market's analysis actually read. Stocks,
+ * ETFs, FX and metals have breaks between bars (closures, or hours with no
+ * trades); the detectors read the bars in order across them, as a chart does.
+ * Says so instead of leaving a gap count only in the API response.
+ */
+export function patternBarsNote(source: { bars?: "contiguous" | "session"; session_gaps?: number } | undefined): string | null {
+  if (source?.bars !== "session") return null;
+  const gaps = source.session_gaps ?? 0;
+  if (gaps === 0) return "Session market: these bars have no breaks.";
+  return `Session market: ${gaps.toLocaleString()} ${gaps === 1 ? "break" : "breaks"} between bars `
+    + "(market closures, or hours with no trades). Patterns read the bars in order across them.";
+}
+
 export function patternBlockReason(symbol: string, replayActive: boolean): string | null {
   if (patternSource(symbol) === null) {
     const parts = canonicalDisplayParts(symbol);
-    const venue = displayVenue(symbol) ?? parts?.venue ?? "another market";
-    const market = parts && parts.type !== "spot"
-      ? `${venue} ${parts.type === "perpetual" ? "perpetual" : parts.type.replace(/_/g, " ")}`
-      : venue;
-    return `Patterns work on crypto spot symbols from Binance, Coinbase or Kraken. This chart is on ${market}.`;
+    if (parts && (parts.type === "index" || parts.type === "future" || parts.type === "continuous_future")) {
+      return `Patterns are not yet available on ${parts.type === "index" ? "index" : "futures"} charts. They run on crypto, stock, ETF, FX and metals charts.`;
+    }
+    return "Patterns are not available on this chart. They run on crypto, stock, ETF, FX and metals charts.";
   }
   if (replayActive) return "Patterns are not shown during Bar Replay.";
   return null;

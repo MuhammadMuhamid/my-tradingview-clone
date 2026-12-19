@@ -91,7 +91,7 @@ test("Scanner unavailable maps to a bounded 503 without exposing an internal URL
   );
 });
 
-test("pattern analysis boundary is explicit, Spot-only, and bounded", async (t) => {
+test("pattern analysis boundary is explicit, compatible market types only, and bounded", async (t) => {
   const body = {
     venue: "BINANCE", market_type: "spot", symbol: "BTCUSDT", timeframe: "45m",
     as_of: 4_500_000,
@@ -106,12 +106,29 @@ test("pattern analysis boundary is explicit, Spot-only, and bounded", async (t) 
     const other = { ...body, venue, symbol: "BTCUSD" };
     assert.deepEqual(patternAnalysisRequest(other), other);
   }
-  for (const invalid of [
+  // R20-01: every compatible market type on any canonical venue (session markets included).
+  for (const other of [
     { ...body, venue: "BYBIT" },
-    { ...body, venue: "OANDA" },
-    { ...body, venue: "NASDAQ", market_type: "stock" },
+    { ...body, venue: "OKX", market_type: "spot" },
+    { ...body, venue: "GATEIO", market_type: "perpetual" },
+    { ...body, venue: "OANDA", market_type: "fx_pair", symbol: "EURUSD" },
+    { ...body, venue: "OANDA", market_type: "commodity", symbol: "XAUUSD" },
+    { ...body, venue: "NASDAQ", market_type: "stock", symbol: "AAPL" },
+    { ...body, venue: "NYSE", market_type: "stock", symbol: "BRK.B" },
+    { ...body, venue: "ARCA", market_type: "etf", symbol: "SPY" },
+    // Review: any canonical token (underscore, up to 32 characters) the chart can carry.
+    { ...body, venue: "NYSE", market_type: "stock", symbol: "FOO_A" },
+    { ...body, venue: "OANDA", market_type: "fx_pair", symbol: `${"A".repeat(32)}${"B".repeat(32)}` },
+  ]) {
+    assert.deepEqual(patternAnalysisRequest(other), other);
+  }
+  for (const invalid of [
     { ...body, venue: "coinbase" },
+    { ...body, venue: "" },
     { ...body, market_type: "future" },
+    { ...body, market_type: "index" },
+    { ...body, market_type: "continuous_future" },
+    { ...body, symbol: "BTC/USDT" },
     { ...body, timeframe: "1w" },
     { ...body, candles: [] },
     { ...body, extra: true },

@@ -29,12 +29,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /**
  * The pattern detectors' provenance for a request symbol: `VENUE:PAIR`
  * (`COINBASE:BTCUSD`, from `patternSource` in lib/patternLibrary) or a bare
- * Binance Spot pair (`BTCUSDT`), which is how the boundary was first defined.
- * The backend and the Scanner refuse any venue outside their allowlist.
+ * Binance Spot pair (`BTCUSDT`), which is how the boundary was first defined,
+ * or `VENUE:SYMBOL:type` for another compatible market type (R20-01). The
+ * backend and the Scanner refuse any market type outside their list.
  */
-export function patternProvenance(symbol: string): { venue: string; market_type: "spot"; symbol: string } {
-  const match = /^([A-Z][A-Z0-9_]{1,23}):(.+)$/.exec(symbol);
-  return match ? { venue: match[1]!, market_type: "spot", symbol: match[2]! }
+export function patternProvenance(symbol: string): { venue: string; market_type: string; symbol: string } {
+  // R20-01: `VENUE:SYMBOL:type` for a non-spot compatible chart (`patternSource`).
+  const match = /^([A-Z][A-Z0-9_]{1,23}):([^:]+?)(?::([a-z_]{3,20}))?$/.exec(symbol);
+  return match ? { venue: match[1]!, market_type: match[3] ?? "spot", symbol: match[2]! }
     : { venue: "BINANCE", market_type: "spot", symbol };
 }
 

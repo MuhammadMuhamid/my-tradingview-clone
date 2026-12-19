@@ -763,6 +763,17 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       requestedStartMs = calendarReadStart(plan, requestedStartMs, calendar);
     }
     let startMs = requestedStartMs;
+    /*
+     * R20-01 (owner, 2026-12-18, Coinbase BTC/USDT 1W): a chart asks for its
+     * pane's 10,000 bars at every interval, and 10,000 WEEKS (or months) of a
+     * calendar interval reached back to the 19th century — Coinbase answered
+     * HTTP 400 to the pre-1970 start (1W) and the monthly range "needs 667
+     * pages; maximum is 512" (1M), so W and M failed while D worked. No
+     * provider holds a bar before the Unix epoch, so the read starts there at
+     * the earliest: the same answer, "every bar there is", that a 10,000-bar
+     * daily request already gets. Nothing is truncated by this.
+     */
+    if (Number.isFinite(startMs) && startMs < 0 && Number.isFinite(endMs) && endMs >= 0) startMs = 0;
     // Finite is not enough: past the Date range (|t| > 8.64e15) `from += step`
     // stops advancing in float arithmetic and a provider's page loop
     // (`klineWindows`) never ends, whatever the bar bound below says.

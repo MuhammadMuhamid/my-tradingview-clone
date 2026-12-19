@@ -4,7 +4,7 @@ Binance answers HTTP 451 from some hosts (the US preview among them), so the
 Screener was empty there. The market is now an allowlisted Spot exchange
 (Coinbase by default; Binance and Kraken by SCREENER_EXCHANGE), every row and
 the snapshot name the venue the numbers were computed from, and the pattern
-detectors accept caller-supplied Spot bars from any allowlisted venue.
+detectors accept caller-supplied bars of any compatible market type (R20-01).
 No network: a fake feed with the venue's own exchange id.
 """
 
@@ -227,9 +227,90 @@ def test_pattern_analysis_runs_on_coinbase_spot_and_echoes_its_provenance(coinba
 
 @pytest.mark.parametrize("path", ["/api/patterns/analyze", "/api/classical-patterns/analyze"])
 @pytest.mark.parametrize("override", [
-    {"venue": "FTX"}, {"venue": "BYBIT"}, {"venue": "OANDA"}, {"venue": "NASDAQ"},
-    {"market_type": "perpetual"},
+    {"market_type": "future"}, {"market_type": "index"}, {"market_type": "continuous_future"},
+    {"market_type": "SPOT"}, {"venue": ""}, {"venue": "1BAD"}, {"symbol": "BTC/USD"}, {"symbol": ""},
 ])
-def test_pattern_analysis_refuses_unlisted_venues_and_non_spot_markets(coinbase_client, path, override):
+def test_pattern_analysis_refuses_unknown_market_types_and_malformed_identity(coinbase_client, path, override):
     response = coinbase_client.post(path, json=_pattern_body(coinbase_client.feed, **override))
     assert response.status_code == 422
+
+
+# ── R20-01: compatible markets beyond crypto spot ─────────────────────────────
+
+def _strip(result: dict) -> dict:
+    return {k: v for k, v in result.items() if k != "source"}
+
+
+@pytest.mark.parametrize("path", ["/api/patterns/analyze", "/api/classical-patterns/analyze"])
+@pytest.mark.parametrize("identity", [
+    {"venue": "NASDAQ", "market_type": "stock", "symbol": "AAPL"},
+    {"venue": "ARCA", "market_type": "etf", "symbol": "SPY"},
+    {"venue": "OANDA", "market_type": "fx_pair", "symbol": "EURUSD"},
+    {"venue": "OANDA", "market_type": "commodity", "symbol": "XAUUSD"},
+    {"venue": "GATEIO", "market_type": "perpetual", "symbol": "BTCUSDT"},
+    {"venue": "OKX", "market_type": "spot", "symbol": "BTCUSDT"},
+    {"venue": "BRK", "market_type": "stock", "symbol": "BRK.B"},
+    {"venue": "NYSE", "market_type": "stock", "symbol": "FOO_A"},
+])
+def test_same_bars_give_the_same_detections_whatever_the_market(coinbase_client, path, identity):
+    """Owner R20-01: detectors are venue-neutral over the same valid OHLC bars."""
+    reference = coinbase_client.post(path, json=_pattern_body(coinbase_client.feed))
+    other = coinbase_client.post(path, json=_pattern_body(coinbase_client.feed, **identity))
+    assert reference.status_code == 200 and other.status_code == 200, other.text
+    assert _strip(other.json()) == _strip(reference.json())
+    source = other.json()["source"]
+    assert (source["venue"], source["market_type"], source["symbol"]) == (
+        identity["venue"], identity["market_type"], identity["symbol"])
+    assert source["bars"] == ("contiguous" if identity["market_type"] in {"spot", "perpetual"} else "session")
+    assert source["session_gaps"] == 0
+
+
+def _gapped(feed: FakeFeed, **overrides):
+    """The same bars with three session breaks (bars removed, nothing re-timed)."""
+    body = _pattern_body(feed, **overrides)
+    body["candles"] = [c for i, c in enumerate(body["candles"]) if i not in {20, 21, 50, 70, 71, 72}]
+    return body
+
+
+@pytest.mark.parametrize("path", ["/api/patterns/analyze", "/api/classical-patterns/analyze"])
+def test_session_markets_span_session_breaks_and_say_how_many(coinbase_client, path):
+    body = _gapped(coinbase_client.feed, venue="NASDAQ", market_type="stock", symbol="AAPL")
+    response = coinbase_client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    source = response.json()["source"]
+    assert source["bars"] == "session"
+    assert source["session_gaps"] == 3
+    assert source["closed_bars_analyzed"] == len(body["candles"]) - 1
+    # Every reported bar is one of the bars sent: nothing was filled in.
+    sent = {c["open_time"] for c in body["candles"]}
+    for hit in response.json()["patterns"]:
+        assert hit.get("open_time", hit.get("detected_open_time")) in sent
+
+
+@pytest.mark.parametrize("path", ["/api/patterns/analyze", "/api/classical-patterns/analyze"])
+@pytest.mark.parametrize("market_type", ["spot", "perpetual"])
+def test_a_gap_in_24x7_bars_is_still_a_refused_data_hole(coinbase_client, path, market_type):
+    response = coinbase_client.post(path, json=_gapped(coinbase_client.feed, market_type=market_type))
+    assert response.status_code == 422
+    assert "contiguous" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("path", ["/api/patterns/analyze", "/api/classical-patterns/analyze"])
+def test_session_bars_off_the_utc_hour_are_accepted_but_never_overlapping_or_out_of_order(coinbase_client, path):
+    """US equities open at 13:30/14:30 UTC: their hourly bars sit off the UTC hour."""
+    body = _pattern_body(coinbase_client.feed, venue="NASDAQ", market_type="stock", symbol="AAPL")
+    for c in body["candles"]:
+        c["open_time"] += 30 * 60_000
+        c["close_time"] += 30 * 60_000
+    body["as_of"] += 30 * 60_000
+    assert coinbase_client.post(path, json=body).status_code == 200
+    overlap = _pattern_body(coinbase_client.feed, venue="NASDAQ", market_type="stock", symbol="AAPL")
+    overlap["candles"][10]["open_time"] -= 60_000
+    overlap["candles"][10]["close_time"] -= 60_000
+    assert coinbase_client.post(path, json=overlap).status_code == 422
+    backwards = _pattern_body(coinbase_client.feed, venue="NASDAQ", market_type="stock", symbol="AAPL")
+    backwards["candles"][10], backwards["candles"][11] = backwards["candles"][11], backwards["candles"][10]
+    assert coinbase_client.post(path, json=backwards).status_code == 422
+    duplicate = _pattern_body(coinbase_client.feed, venue="NASDAQ", market_type="stock", symbol="AAPL")
+    duplicate["candles"][11] = dict(duplicate["candles"][10])
+    assert coinbase_client.post(path, json=duplicate).status_code == 422

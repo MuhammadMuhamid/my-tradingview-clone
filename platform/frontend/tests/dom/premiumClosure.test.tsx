@@ -84,7 +84,7 @@ test("a switched-on overlay asks the engine for a symbol that engine accepts", a
    * — on every symbol, Scanner running or not, while the pane blamed the
    * instrument. The route's own rule is the assertion.
    */
-  const PATTERN_SYMBOL = /^[A-Z0-9]{3,30}$/;
+  const PATTERN_SYMBOL = /^[A-Z0-9][A-Z0-9._-]{0,63}$/; // R20-01: the route's current rule
   // A returning user whose pane holds the canonical id, which is what the
   // symbol search writes and therefore what the product actually runs on.
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(

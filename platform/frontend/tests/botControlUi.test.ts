@@ -79,7 +79,7 @@ test("request ids are well-formed and fresh, and an intent keeps its id only whi
 
 test("'Nothing was changed' is said in exactly one place: C8's no-record branch", () => {
   const sources = ["components/bot/commandRunner.ts", "components/bot/botCopy.ts", "components/bot/StepUpDialog.tsx",
-    "components/bot/RiskLimitsCard.tsx", "components/bot/BotTrades.tsx", "components/bot/BotStatusStrip.tsx", "app/bot/page.tsx"];
+    "components/bot/RiskLimitsCard.tsx", "components/bot/BotTrades.tsx", "components/bot/BotStatusStrip.tsx", "app/bot/page.tsx", "components/bot/BotView.tsx"];
   const hits = sources.flatMap((file) => (code(file).match(/Nothing was changed/g) ?? []).map(() => file));
   assert.deepEqual(hits, ["components/bot/commandRunner.ts"]);
   assert.match(code("components/bot/commandRunner.ts"), /verdict\.state === "not_found"[\s\S]{0,200}Nothing was changed/);
@@ -139,7 +139,9 @@ test("classic appearance: one scoped, dark-only token block after the light bloc
     }
   };
   pages("app/bot");
-  for (const route of botRoutes) assert.match(read(route), /<BotShell\b/, `${route} renders inside the Bot frame`);
+  for (const route of botRoutes) assert.match(read(route), /<BotShell\b|<BotView\b/, `${route} renders inside the Bot frame`);
+  // R20-06: /bot and /bot/bots share BotView, which is framed by BotShell.
+  assert.match(read("components/bot/BotView.tsx"), /<BotShell\b/, "BotView renders inside the Bot frame");
 });
 
 test("OD-7: 'Close from the Trade panel' names the position, and the link only prefills", async () => {
