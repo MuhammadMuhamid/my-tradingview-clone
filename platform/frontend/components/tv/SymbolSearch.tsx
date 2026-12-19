@@ -266,7 +266,10 @@ export function SymbolSearch({
       const next = new Map(old);
       for (const answer of answers) next.set(answer.symbol, answer);
       return next;
-    })).catch(() => {});
+    })).catch(() => {
+      // Review R20-09 recheck LOW-1: a failed read is asked again on the next rows change, not left unmarked.
+      keys.forEach((k) => shariahAsked.current.delete(k));
+    });
   }, [open, shariahMode, rows]);
   const shown = useMemo(() => shariahMode === "enforce"
     ? eligibleFirst(rows, shariahKey, shariahStatuses, (r) => (r.canonicalId ?? r.symbol) === current)
