@@ -229,7 +229,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
      * administrator never mounts it.
      */
     <BotShell section={overview ? "overview" : "bots"} classic={classic} title="Execution Bot"
-      description="Operate the execution Bot: its halt, new entries, risk limits, bots and strategy trades. Exchange keys stay on the Bot. Refreshes every 15 seconds while this tab is open."
+      description="Your bots, trades and controls on the execution Bot, then the installation-wide switches. Exchange keys stay on the Bot. Refreshes every 15 seconds while this tab is open."
       actions={<Button onClick={() => void loadAll({ tab, botId, page, showArchived })} disabled={loading}>
         {loading ? "Loading…" : "Refresh"}
       </Button>}>
@@ -239,7 +239,50 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
 
       {commandsBlocked && <Notice tone="warn">{commandsBlocked} The controls below are off; everything is still shown.</Notice>}
 
+      {off && <Notice>
+        The Bot&apos;s read-only views are off on this installation (manual trading connection). Status, halt and limits below still work.
+      </Notice>}
+      {!!unreachable && <Notice tone="error" role="alert">
+        <span title={messageOf(overviewError)}>
+          Bot unreachable. The figures below may be out of date, or missing. Open trades keep running on the Bot.
+        </span>
+      </Notice>}
+      {loading && !summary && !overviewError && <Loading>Reading the Bot…</Loading>}
+
+      {overview && summary && <Card>
+        <CardHeader title="Overview" right={<div className="flex flex-wrap gap-1.5">
+          {(facts?.dryRun ?? summary.mode.dryRun) && <Pill tone="warn">Dry run (simulated)</Pill>}
+          {facts ? <Pill tone={facts.exchange.routing === "MAINNET" ? "down" : facts.exchange.routing === "MIXED" ? "warn" : "neutral"}>
+            {routingLabel(facts.exchange.routing)}</Pill>
+            : <span title={`The per-account routing could not be read. The Bot's process default is ${summary.mode.binanceTestnet ? "testnet" : "mainnet"}.`}>
+              <Pill tone="warn">Routing unknown</Pill></span>}
+        </div>} />
+        <div className="grid grid-cols-2 divide-border sm:grid-cols-3 lg:grid-cols-6">
+          <Figure label="Open P&L" value={money(summary.stats.upnl)} className={signClass(summary.stats.upnl)} />
+          <Figure label="Realized P&L" value={money(summary.stats.totalRealizedPnl)} className={signClass(summary.stats.totalRealizedPnl)} />
+          <Figure label="Realized today" value={money(summary.stats.todayPnl)} className={signClass(summary.stats.todayPnl)} />
+          <Figure label="In open trades" value={dollars(summary.stats.locked)} />
+          <Figure label="Trades" value={`${summary.stats.activeCount} open · ${summary.stats.closedCount} closed`} />
+          <Figure label="Bots" value={`${summary.stats.activeBotCount} active · ${summary.stats.stoppedBotCount} stopped`} />
+        </div>
+      </Card>}
+
+      {/*
+        R20-06: this account first — its activity, its own halt / pause /
+        limits and its notifications — then, under their own heading, the
+        installation-wide status and switches the operator holds.
+      */}
       {overview && <>
+      <PersonalControlsCard disabledReason={commandsBlocked} />
+      <ExecutionNotificationsCard />
+      <section aria-labelledby="bot-installation-heading" data-bot-installation className="space-y-4">
+      <div className="border-t border-border pt-4">
+        <h2 id="bot-installation-heading" className="text-sm font-semibold text-ink">Whole installation</h2>
+        <p className="mt-1 text-xs text-ink-muted">
+          {isOperator ? "You operate these switches for every account on this installation."
+            : "Set by the operator for every account, including yours. Shown read-only."}
+        </p>
+      </div>
       {/* ── status ───────────────────────────────────────────────────────── */}
       <Card>
         <CardHeader title="Bot status" right={panel ? <span className="text-xs text-ink-faint">Read {new Date(panel.readAt).toLocaleTimeString()}</span> : undefined} />
@@ -280,12 +323,8 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
         </div>
       </Card>
 
-      <PersonalControlsCard disabledReason={commandsBlocked} />
-
       <EntriesCard panel={panel} operator={isOperator} canCommand={canOperate} commandsBlocked={commandsBlocked}
         twoFactorEnabled={!twoFactorOff} onChanged={refreshAfterCommand} />
-
-      <ExecutionNotificationsCard />
 
       <RiskLimitsCard risk={facts?.risk ?? null} disabled={!canOperate} disabledReason={operatorOnly ?? undefined}
         onSubmit={(patch, credential) => commands.run({
@@ -293,36 +332,10 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
           send: (requestId) => botControlApi.setRiskLimits(requestId, patch, credential),
           describe: (result) => `Limits saved.${result.latched === true ? " The daily-loss latch is still set; resume separately." : ""}`,
         })} />
-
+      </section>
       </>}
 
-      {off && <Notice>
-        The Bot&apos;s read-only views are off on this installation (manual trading connection). Status, halt and limits above still work.
-      </Notice>}
-      {!!unreachable && <Notice tone="error" role="alert">
-        <span title={messageOf(overviewError)}>
-          Bot unreachable. The figures below may be out of date, or missing. Open trades keep running on the Bot.
-        </span>
-      </Notice>}
-      {loading && !summary && !overviewError && <Loading>Reading the Bot…</Loading>}
 
-      {overview && summary && <Card>
-        <CardHeader title="Overview" right={<div className="flex flex-wrap gap-1.5">
-          {(facts?.dryRun ?? summary.mode.dryRun) && <Pill tone="warn">Dry run (simulated)</Pill>}
-          {facts ? <Pill tone={facts.exchange.routing === "MAINNET" ? "down" : facts.exchange.routing === "MIXED" ? "warn" : "neutral"}>
-            {routingLabel(facts.exchange.routing)}</Pill>
-            : <span title={`The per-account routing could not be read. The Bot's process default is ${summary.mode.binanceTestnet ? "testnet" : "mainnet"}.`}>
-              <Pill tone="warn">Routing unknown</Pill></span>}
-        </div>} />
-        <div className="grid grid-cols-2 divide-border sm:grid-cols-3 lg:grid-cols-6">
-          <Figure label="Open P&L" value={money(summary.stats.upnl)} className={signClass(summary.stats.upnl)} />
-          <Figure label="Realized P&L" value={money(summary.stats.totalRealizedPnl)} className={signClass(summary.stats.totalRealizedPnl)} />
-          <Figure label="Realized today" value={money(summary.stats.todayPnl)} className={signClass(summary.stats.todayPnl)} />
-          <Figure label="In open trades" value={dollars(summary.stats.locked)} />
-          <Figure label="Trades" value={`${summary.stats.activeCount} open · ${summary.stats.closedCount} closed`} />
-          <Figure label="Bots" value={`${summary.stats.activeBotCount} active · ${summary.stats.stoppedBotCount} stopped`} />
-        </div>
-      </Card>}
 
       {!overview && bots && <div id="bots"><BotsCard bots={bots} canCommand={canCommand} commandsBlocked={commandsBlocked}
         canManage={manageBots === "yes"} manageNote={capabilityNote(manageBots, "Creating and editing bots from Trading Scene")}
@@ -376,10 +389,16 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
 
       <footer className="space-y-2 border-t border-border pt-3 text-xs text-ink-faint">
         <label className="flex flex-wrap items-center gap-2 text-sm text-ink">
-          <Checkbox checked={classic} onChange={setClassic} label="Classic Bot appearance" disabled={lightTheme} />
-          <span>Classic Bot appearance</span>
+          <Checkbox checked={classic} onChange={setClassic} label="Classic Bot colours" disabled={lightTheme} />
+          <span>Classic Bot colours</span>
+          {/*
+            R20-06: only a colour scheme (navy and teal, `classicAppearance.ts`).
+            The standalone Classic dashboard is retired (C2); nothing here
+            restores it.
+          */}
           <span className="text-xs text-ink-faint">
-            {lightTheme ? "Dark theme only: no effect in the light theme. Your choice is kept." : "(this page, dark theme only)"}
+            {lightTheme ? "Dark theme only: no effect in the light theme. Your choice is kept."
+              : "Navy and teal on this page, dark theme only. Colours only; the retired standalone Bot app is not restored."}
           </span>
         </label>
         <p>{RECOVERY_NOTE}</p>

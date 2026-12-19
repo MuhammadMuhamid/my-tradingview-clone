@@ -76,11 +76,16 @@ export function ExecutionNotificationsCard() {
       <CardHeader title="Execution notifications" />
       <div className="space-y-3 px-4 pb-4 text-sm">
         <p className="text-ink-muted">
-          A push notification for every <strong className="text-ink">confirmed</strong> Bot BUY or SELL: strategy,
-          TP/SL, partial and manual fills. Each one shows the symbol, quantity, price and environment
-          (REAL, TESTNET, DRY RUN or UNKNOWN). Submitted, rejected or unknown orders are never announced.
-          A manual order that fills in pieces sends one notification per fill.
+          A push notification for every <strong className="text-ink">confirmed</strong> Bot BUY or SELL.
         </p>
+        <details className="text-xs text-ink-muted">
+          <summary className="cursor-pointer hover:text-ink">What is announced</summary>
+          <p className="mt-1">
+            Strategy, TP/SL, partial and manual fills. Each one shows the symbol, quantity, price and environment
+            (REAL, TESTNET, DRY RUN or UNKNOWN). Submitted, rejected or unknown orders are never announced.
+            A manual order that fills in pieces sends one notification per fill.
+          </p>
+        </details>
         {feedNote && <Notice tone="warn">{feedNote}</Notice>}
         {error && <Notice tone="error"><span title={error.detail || undefined}>{error.headline}</span></Notice>}
         {status && (
