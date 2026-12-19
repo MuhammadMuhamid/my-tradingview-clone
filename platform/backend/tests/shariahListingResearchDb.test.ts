@@ -110,9 +110,11 @@ const ADA_CB = "instrument:v1:COINBASE:spot:ADA:USD:USD:spot";
 const SOL_KR = "instrument:v1:KRAKEN:spot:SOL:USDT:USDT:spot";
 const SOL_BN = "instrument:v1:BINANCE:spot:SOL:USDT:USDT:spot";
 
-type PackAsset = { assetId: string; baseAsset: string; listing: Record<string, unknown>; listedOnVenue?: boolean; binanceAvailable?: boolean };
-type PackFile = { batchId: string; fileId: string; venue: { id: string; label: string }; instructions: string[];
-  policy: { premises: string[] }; assets: PackAsset[] };
+/** R20-07: a V2 file entry is one research subject with the exact listings it maps. */
+type PackListing = Record<string, unknown> & { assetId: string; pair: string; listedOnVenue?: boolean; binanceAvailable?: boolean };
+type PackAsset = { assetId: string; baseAsset: string; listings: PackListing[]; identity: { basis: string; checks: string[] } };
+type PackFile = { format: string; batchId: string; fileId: string; venue: { id: string; label: string }; instructions: string[];
+  policy: { premises: string[] }; assets: PackAsset[]; assetCount: number; listingCount: number };
 
 const FIXTURE_AT = "2026-12-17T10:00:00.000Z";
 function answers() {
@@ -253,7 +255,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
   const idOf = async (instrumentId: string) => String((await query<{ asset_id: string }>(
     "SELECT asset_id FROM shariah_asset_listing_mappings WHERE instrument_id = $1", [instrumentId])).rows[0]?.asset_id ?? "");
 
-  await t.test("② export: a Coinbase batch carries each exact listing; the policy text is unchanged", async () => {
+  await t.test("② export: a Coinbase batch researches SOL once for its two listings; premises name the actual venue", async () => {
     const created = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as,
       payload: { venue: "coinbase-spot", instrumentIds: [SOL_CB, SOLD_CB, ADA_CB], fileCount: 1 } });
     assert.equal(created.statusCode, 201, created.body);
@@ -268,22 +270,28 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     assert.equal((await query("SELECT count(*)::int AS n FROM shariah_asset_binance_mappings WHERE base_asset = 'SOL'")).rows[0]!.n, 0);
 
     cbFile = JSON.parse((await app.inject({ url: `/api/shariah/research-batches/${cbBatch}/files/1`, headers: as })).body);
+    assert.equal(cbFile.format, "TS_SHARIAH_REVIEW_PACK_V2");
     assert.deepEqual(cbFile.venue, { id: "coinbase-spot", label: "Coinbase — Spot" });
-    const sol = cbFile.assets.find((a) => a.assetId === solId)!;
-    assert.deepEqual(sol.listing, { venue: "Coinbase", market: "Spot", instrumentClass: "crypto asset (spot)",
+    // R20-07: SOL/USDT and SOL/USD are one research subject (the same Coinbase asset), keyed by its first listing.
+    assert.deepEqual([cbFile.assetCount, cbFile.listingCount], [2, 3]);
+    assert.deepEqual(cbFile.assets.map((a) => [a.baseAsset, a.assetId]), [["ADA", await idOf(ADA_CB)], ["SOL", solId]]);
+    const sol = cbFile.assets.find((a) => a.baseAsset === "SOL")!;
+    assert.deepEqual(sol.listings.map((l) => [l.assetId, l.pair]), [[solId, "SOL/USDT"], [soldId, "SOL/USD"]]);
+    const { assetId: _id, lifecycle: _l, classification: _c, effectiveStatus: _e, policyVersion: _p, priorPublication: _pp,
+      listedOnVenue, ...identity } = sol.listings[0]!;
+    assert.deepEqual(identity, { venue: "Coinbase", market: "Spot", instrumentClass: "crypto asset (spot)",
       pair: "SOL/USDT", symbol: "SOL-USDT", instrumentId: SOL_CB });
+    assert.equal(listedOnVenue, true);
+    assert.equal(sol.listings[0]!.binanceAvailable, undefined, "a Coinbase listing is not described by a Binance flag");
+    assert.match(sol.identity.basis, /2 exact listings of SOL on Coinbase — Spot/);
+    assert.deepEqual(sol.identity.checks, []);
     // Review F1 is superseded by owner decision 2026-12-18: quote currency no longer restricts ELIGIBLE under Mode ON.
-    // The USD listing used to carry `quoteCoveredByPolicy: false` and the file a "names only USDT ... buying
-    // them stays refused" instruction; neither exists now.
-    assert.deepEqual(cbFile.assets.find((a) => a.assetId === soldId)!.listing, { venue: "Coinbase", market: "Spot",
-      instrumentClass: "crypto asset (spot)", pair: "SOL/USD", symbol: "SOL-USD", instrumentId: SOLD_CB });
-    // Review F2: the unchanged premises are explained, not contradicted.
-    assert.ok(cbFile.instructions.some((i) => /^`policy\.premises` describe the policy's original scope \(Binance Spot, USDT as the quote asset\)\. They do not change your task/.test(i)));
     assert.ok(!cbFile.instructions.some((i) => /names only USDT|buying them stays refused/.test(i)));
-    assert.equal(sol.listedOnVenue, true);
-    assert.equal(sol.binanceAvailable, undefined, "a Coinbase listing is not described by a Binance flag");
-    assert.ok(cbFile.instructions.some((i) => /listing on Coinbase — Spot, not on Binance/.test(i)));
-    assert.ok(cbFile.policy.premises.includes("Venue is Binance Spot."), "TS_SHARIAH_V1 text is unchanged");
+    // R20-07: the premises name the actual venue; the USDT premise is scoped; the old "original scope" disclaimer is gone.
+    assert.equal(cbFile.policy.premises[0], "Venue: Coinbase — Spot. Every listing in this file is a spot listing on that venue.");
+    assert.ok(!JSON.stringify(cbFile.policy.premises).includes("Binance"));
+    assert.ok(cbFile.policy.premises.some((p) => /SH-QUOTE/.test(p) && /neither it nor this file is a ruling on any other quote asset/.test(p)));
+    assert.ok(!cbFile.instructions.some((i) => /original scope|not on Binance/.test(i)));
 
     // Selecting the same listing again is "already out"; the Binance SOL ticker is not.
     const again = await app.inject({ method: "POST", url: "/api/shariah/research-batches", headers: as,
@@ -317,7 +325,7 @@ test("OWNER17 SH-01: exact Coinbase/Kraken listings through the five-step workfl
     // The download ZIP's read-me names the venue.
     const zip = await app.inject({ url: `/api/shariah/research-batches/${cbBatch}/download`, headers: as });
     assert.equal(zip.statusCode, 200);
-    assert.match(zip.rawPayload.toString("utf8"), /exact Coinbase — Spot listings/);
+    assert.match(zip.rawPayload.toString("utf8"), /2 research subject\(s\) — one underlying asset each, researched once — covering 3 exact Coinbase — Spot listing\(s\)/);
   });
 
   await t.test("Kraken SOL/USDT is selected into its own batch and stays its own unresearched asset", async () => {

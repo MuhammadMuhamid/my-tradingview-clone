@@ -17,7 +17,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { TS_SHARIAH_V1 } from "../../shariah/policy";
 import {
-  RESEARCH_VENUE, listCatalog, listVenueCatalog, refreshCatalog, refreshVenueCatalog, researchVenueOptions,
+  CATALOG_VENUE, RESEARCH_VENUE, listCatalog, listVenueCatalog, refreshCatalog, refreshVenueCatalog, researchVenueOptions,
   spotResearchVenue, tradingUsdtListings, venueSpotListings, type SpotResearchVenue,
 } from "../../shariah/catalog";
 import {
@@ -25,7 +25,8 @@ import {
   getBatchDraft, getBatchFileText, importBatchResultFile, listBatches, listDecisions, openAssignments,
   parseBaseAssetSelection, parseInstrumentSelection, rejectBatchResults, type BatchViewer, type ReviewPackContextLoader,
 } from "../../shariah/researchBatch";
-import { OPTIONAL_RESEARCH_FIELDS, REQUIRED_RESEARCH_FIELDS } from "../../shariah/researchFields";
+import { OFFERED_OPTIONAL_RESEARCH_FIELDS, REQUIRED_RESEARCH_FIELDS_V2 } from "../../shariah/researchFields";
+import { identityChecks } from "../../shariah/researchSubjects";
 import { decisionAgeDays, isDueForReReview, type ShariahReviewPolicy } from "../../shariah/freshness";
 import type { BinanceSpotSymbolMeta } from "../../shariah/sync";
 import type { AllocationRequest } from "../../shariah/allocation";
@@ -151,6 +152,27 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
   };
 
   /**
+   * R20-07: every market option, each researchable one with how many listings
+   * its stored list holds now — so the page can open on a market that
+   * actually has a list on this server (Binance refuses some locations)
+   * instead of an empty one. A count is what is stored, not a reachability
+   * claim; choosing a market stays the reader's.
+   */
+  async function venueOptions(client: PoolClient) {
+    const { rows } = await client.query<{ venue: string; listed: number }>(
+      "SELECT venue, count(*) FILTER (WHERE status = 'TRADING')::int AS listed FROM shariah_venue_listings GROUP BY venue");
+    const listed = new Map(rows.map((r) => [r.venue, Number(r.listed)]));
+    return researchVenueOptions().map((v) => v.supported
+      ? { ...v, listedCount: listed.get(v.id === RESEARCH_VENUE.id ? CATALOG_VENUE : v.id) ?? 0 } : v);
+  }
+
+  /** R20-07: what the page offers to ask for — required decision facts, and optional metadata only. */
+  const researchFields = {
+    required: REQUIRED_RESEARCH_FIELDS_V2,
+    optional: OFFERED_OPTIONAL_RESEARCH_FIELDS.map((f) => ({ key: f.key, label: f.label })),
+  };
+
+  /**
    * ① The selection list: every listed Binance Spot USDT asset, plus every
    * registry asset (so a delisted, already-researched one stays visible),
    * with its status, last research and whether it is already out.
@@ -163,8 +185,9 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       if (!venue) return reply.code(400).send({ error: "That market cannot be researched here. Choose one from the list." });
       return venueCatalog(viewer, venue);
     }
-    const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
-      [await listCatalog(client), await openAssignments(client, viewer)] as const);
+    const [{ listings, lastRefreshedAt }, assignments, venues] = await withClient(async (client) =>
+      [await listCatalog(client), await openAssignments(client, viewer), await venueOptions(client)] as const);
+    const listedBases = new Set(listings.filter((l) => l.status === "TRADING").map((l) => l.baseAsset));
     const [registry, reviewPolicy, tracked] = await Promise.all([
       deps.listAllAssets(viewer.userId), deps.getReviewPolicy(viewer.userId), deps.trackedSymbols(),
     ]);
@@ -179,8 +202,12 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     const assets = [...bases].sort().map((base) => {
       const listing = listingOf.get(base) ?? null;
       const asset = byBase.get(base) ?? null;
+      const checks = identityChecks(base, listedBases);
       return {
         key: base,
+        // R20-07: the research subject this listing belongs to (one per USDT pair here).
+        subjectKey: `BINANCE:${base}`,
+        ...(checks.length > 0 ? { identityChecks: checks } : {}),
         baseAsset: base,
         quoteAsset: "USDT",
         pair: `${base}/USDT`,
@@ -201,11 +228,8 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     return {
       policyVersion: TS_SHARIAH_V1,
       venue: RESEARCH_VENUE,
-      venues: researchVenueOptions(),
-      researchFields: {
-        required: REQUIRED_RESEARCH_FIELDS,
-        optional: OPTIONAL_RESEARCH_FIELDS.map((f) => ({ key: f.key, label: f.label })),
-      },
+      venues,
+      researchFields,
       lastRefreshedAt,
       assets,
     };
@@ -217,8 +241,9 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
    * listing's OWN registry state and nothing borrowed from another venue.
    */
   async function venueCatalog(viewer: BatchViewer, venue: SpotResearchVenue) {
-    const [{ listings, lastRefreshedAt }, assignments] = await withClient(async (client) =>
-      [await listVenueCatalog(client, venue), await openAssignments(client, viewer)] as const);
+    const [{ listings, lastRefreshedAt }, assignments, venues] = await withClient(async (client) =>
+      [await listVenueCatalog(client, venue), await openAssignments(client, viewer), await venueOptions(client)] as const);
+    const listedBases = new Set(listings.filter((l) => l.status === "TRADING").map((l) => l.baseAsset));
     const [registry, reviewPolicy] = await Promise.all([deps.listListingAssets(venue.venueId, viewer.userId), deps.getReviewPolicy(viewer.userId)]);
     const byId = new Map(registry.map((a) => [String(a.assetId), a]));
     const now = Date.now();
@@ -226,8 +251,12 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
       .filter((l) => l.status === "TRADING" || l.assetId !== null)
       .map((l) => {
         const asset = l.assetId ? byId.get(l.assetId) ?? null : null;
+        const checks = identityChecks(l.baseAsset, listedBases);
         return {
           key: l.instrumentId,
+          // R20-07: one research subject per asset of this venue — its pairs across quotes are researched together.
+          subjectKey: `${venue.venueId}:${l.baseAsset}`,
+          ...(checks.length > 0 ? { identityChecks: checks } : {}),
           baseAsset: l.baseAsset,
           quoteAsset: l.quoteAsset,
           pair: `${l.baseAsset}/${l.quoteAsset}`,
@@ -248,11 +277,8 @@ export async function shariahResearchRoutes(app: FastifyInstance, deps: ShariahR
     return {
       policyVersion: TS_SHARIAH_V1,
       venue: { id: venue.id, label: venue.label },
-      venues: researchVenueOptions(),
-      researchFields: {
-        required: REQUIRED_RESEARCH_FIELDS,
-        optional: OPTIONAL_RESEARCH_FIELDS.map((f) => ({ key: f.key, label: f.label })),
-      },
+      venues,
+      researchFields,
       lastRefreshedAt,
       assets,
     };

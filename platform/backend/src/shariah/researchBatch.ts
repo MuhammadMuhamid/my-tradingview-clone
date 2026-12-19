@@ -29,9 +29,17 @@
 import { createHash } from "node:crypto";
 import { TS_SHARIAH_V1 } from "./policy";
 import {
-  REVIEW_PACK_FORMAT, REVIEW_RESULTS_FORMAT, buildReviewPack, needsReview,
+  INSTRUCTIONS_V2, MAX_REVIEW_BATCH_SIZE, REVIEW_PACK_FORMAT, REVIEW_PACK_FORMAT_V2, REVIEW_RESULTS_FORMAT,
+  RESULT_CONTRACT_REQUIRED_V2, TS_SHARIAH_V1_RESEARCH_QUESTIONS_R2, buildReviewPack, needsReview, packPremisesV2,
+  resultExampleV2,
   type ReviewPackPriorEvidence, type ReviewPackPriorPublication, type ReviewPackSource,
 } from "./reviewPack";
+import {
+  CLASSIFICATIONS, PROHIBITED_CATEGORIES, TS_SHARIAH_V1_INTERPRETATION_RULES,
+} from "./policy";
+import {
+  expandSubjectResults, groupResearchSubjects, identityChecks, type ResearchSubject, type SubjectMembers,
+} from "./researchSubjects";
 import {
   ShariahReviewImportError, importShariahReviewResultsWithin, loadImportRegistry, lockImportMappings, parseReviewResults,
   requiresUncertaintyAcknowledgement, validateAgainstRegistry,
@@ -46,7 +54,7 @@ import { upsertListingMapping, upsertMapping, type ShariahDbClient } from "./syn
 import { venueRegistry } from "../market/venues";
 import { buildZip } from "./zip";
 import {
-  REQUIRED_RESEARCH_FIELDS, parseResearchFieldSelection, researchFieldOf, stripAdditionalFields,
+  REQUIRED_RESEARCH_FIELDS, REQUIRED_RESEARCH_FIELDS_V2, parseResearchFieldSelection, researchFieldOf, stripAdditionalFields,
   type AdditionalFields, type ResearchFieldOption,
 } from "./researchFields";
 import type { Classification, Lifecycle, PolicyVersion } from "./policy";
@@ -145,7 +153,13 @@ function listingReviewReason(asset: BatchFileAsset, venue: string, pair: string,
   return fallback;
 }
 
-/** One file of a batch, as the document handed out. Pure. */
+/**
+ * One file of a batch in the V1 layout (one entry per exact listing), as
+ * batches exported before R20-07 were written. New batches use
+ * `buildBatchFileV2`; this stays so the bytes of an earlier V1 batch can be
+ * reproduced exactly (tests, recovery). A stored V1 file is never rebuilt —
+ * its exported text is kept and served as it was. Pure.
+ */
 export function buildBatchFile(input: {
   batchId: string; fileNo: number; fileCount: number; generatedAt: string;
   needsReviewTotal: number; assets: readonly BatchFileAsset[];
@@ -248,6 +262,148 @@ export function listingIdentity(baseAsset: string) {
   };
 }
 
+// ── R20-07: the V2 file — one research subject per confirmed underlying asset ──
+
+const pairOfAsset = (a: BatchFileAsset): string => `${a.baseAsset}/${a.venueListing?.quoteAsset ?? CATALOG_QUOTE}`;
+const listJoin = (xs: readonly string[]): string =>
+  xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+
+function subjectReviewReason(members: readonly BatchFileAsset[], venueLabel: string): string {
+  const pairs = (xs: readonly BatchFileAsset[]) => listJoin(xs.map(pairOfAsset));
+  const stale = members.filter((m) => m.lifecycle === "STALE");
+  if (stale.length > 0) {
+    return `STALE — ${pairs(stale)} on ${venueLabel} reappeared after being unavailable, so the previous published ` +
+      "decision may describe a DIFFERENT project reusing the ticker. The prior decision is void. A FULL FRESH SCREENING " +
+      "is required; do not reconfirm or copy the previous classification.";
+  }
+  const unscreened = members.filter((m) => m.lifecycle === "UNSCREENED");
+  if (unscreened.length > 0) {
+    const rest = unscreened.length < members.length
+      ? " Other listings of this asset already carry a decision of this account; it is context only." : "";
+    return `UNSCREENED — ${pairs(unscreened)} on ${venueLabel} ${unscreened.length === 1 ? "has" : "have"} never been screened.${rest}`;
+  }
+  if (members.some((m) => m.effectiveStatus === "REVIEW")) {
+    return "REVIEW — a previous screening concluded the evidence was insufficient, conflicting or " +
+      "materially ambiguous. New or better sources may now settle it.";
+  }
+  return "Included by explicit request; this asset already carries a settled published classification.";
+}
+
+/** One subject entry of a V2 file: the asset, researched once, and every exact listing it maps. */
+function subjectEntry(subject: ResearchSubject<BatchFileAsset>, venue: BatchVenue, listedBases: ReadonlySet<string>) {
+  const members = subject.members;
+  const stale = members.filter((m) => m.lifecycle === "STALE" && m.updatedAt);
+  const staleSince = stale.length === 0 ? null
+    : stale.map((m) => m.updatedAt!).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+  const evidence = new Map<string, ReviewPackPriorEvidence>();
+  for (const m of members) for (const e of m.priorEvidence) if (!evidence.has(e.evidenceId)) evidence.set(e.evidenceId, e);
+  return {
+    assetId: subject.key,
+    baseAsset: subject.baseAsset,
+    projectName: members.find((m) => m.projectName)?.projectName ?? null,
+    reviewReason: subjectReviewReason(members, venue.label),
+    requiresFullFreshScreening: members.some((m) => m.lifecycle === "STALE"),
+    staleSince,
+    identity: {
+      basis: members.length === 1
+        ? `One exact listing on ${venue.label}.`
+        : `${members.length} exact listings of ${subject.baseAsset} on ${venue.label}: the same venue asset, differing only in quote currency.`,
+      checks: identityChecks(subject.baseAsset, listedBases),
+    },
+    listings: members.map((m) => ({
+      assetId: String(m.assetId),
+      ...(m.venueListing
+        ? venueListingIdentity(m.venueListing.venueId, m.baseAsset, m.venueListing.quoteAsset, m.venueListing.symbol, m.venueListing.instrumentId)
+        : listingIdentity(m.baseAsset)),
+      listedOnVenue: m.binanceAvailable,
+      lifecycle: m.lifecycle,
+      classification: m.classification,
+      effectiveStatus: m.effectiveStatus,
+      policyVersion: m.policyVersion,
+      priorPublication: m.priorPublication ?? null,
+    })),
+    priorEvidence: [...evidence.values()],
+  };
+}
+
+/**
+ * One file of a batch in `TS_SHARIAH_REVIEW_PACK_V2` (R20-07). Pure. The
+ * policy block is TS_SHARIAH_V1's own lists verbatim; the premises name the
+ * actual venue; each `assets` entry is one research subject. The results
+ * contract is the unchanged V1 one: one result per entry, keyed by its
+ * `assetId`.
+ */
+export function buildBatchFileV2(input: {
+  batchId: string; fileNo: number; fileCount: number; generatedAt: string; needsReviewTotal: number;
+  subjects: readonly ResearchSubject<BatchFileAsset>[];
+  venue: BatchVenue;
+  /** The base assets the venue lists, for the identity checks (`researchSubjects.ts`). */
+  listedBases: ReadonlySet<string>;
+  researchFields?: readonly string[];
+}) {
+  const fileId = fileIdOf(input.batchId, input.fileNo);
+  const optional = (input.researchFields ?? []).map((k) => researchFieldOf(k)).filter((f): f is ResearchFieldOption => f !== null);
+  const example = resultExampleV2(input.generatedAt) as { results: Array<Record<string, unknown>> } & Record<string, unknown>;
+  const exampleWithFields = optional.length === 0 ? example : {
+    ...example,
+    results: example.results.map((r) => ({ ...r, additionalFields: Object.fromEntries(optional.map((f) => [f.key, `<${f.label}, or null>`])) })),
+  };
+  return {
+    format: REVIEW_PACK_FORMAT_V2,
+    policyVersion: TS_SHARIAH_V1,
+    batchId: input.batchId,
+    fileId,
+    fileNo: input.fileNo,
+    fileCount: input.fileCount,
+    venue: { id: input.venue.id, label: input.venue.label },
+    ...(optional.length === 0 ? {} : { researchFields: {
+      required: REQUIRED_RESEARCH_FIELDS_V2,
+      optional: optional.map((f) => ({ key: f.key, label: f.label, question: f.question })),
+    } }),
+    generatedAt: input.generatedAt,
+    /** Research subjects in this file: one result each. */
+    assetCount: input.subjects.length,
+    /** Exact listings those subjects map. */
+    listingCount: input.subjects.reduce((n, s) => n + s.members.length, 0),
+    needsReviewTotal: input.needsReviewTotal,
+    policy: {
+      version: TS_SHARIAH_V1,
+      premises: packPremisesV2(input.venue.label),
+      questions: TS_SHARIAH_V1_RESEARCH_QUESTIONS_R2,
+      prohibitedCategories: PROHIBITED_CATEGORIES,
+      interpretationRules: TS_SHARIAH_V1_INTERPRETATION_RULES,
+      classifications: CLASSIFICATIONS,
+    },
+    instructions: [
+      ...INSTRUCTIONS_V2,
+      `This is file ${input.fileNo} of ${input.fileCount} in research batch ${input.batchId}. Return exactly ONE results document for THIS file only.`,
+      `Copy "batchId": "${input.batchId}" and "fileId": "${fileId}" verbatim to the top level of your results document.`,
+      "Answer every subject in `assets` and no other. Do not add, drop, merge, split or rename subjects.",
+      "Answer only from sources you cite. When something material to the decision cannot be established from a source, say it is unknown and use REVIEW — do not guess.",
+      ...(optional.length === 0 ? [] : [
+        `This batch also asks for ${optional.length} optional research field(s), listed in \`researchFields.optional\`. ` +
+          "Put them in each result under `additionalFields`, one key per field: text, or null when it cannot be established from a source. " +
+          "They are context for the reviewer only. A null optional field is normal and is never by itself a reason for REVIEW; " +
+          "any fact that matters to the decision belongs in the required answers, with its source, whether or not a related optional field was asked for.",
+      ]),
+    ],
+    resultContract: {
+      format: REVIEW_RESULTS_FORMAT,
+      policyVersion: TS_SHARIAH_V1,
+      required: [
+        `batchId (top level) — copy "${input.batchId}" verbatim`,
+        `fileId (top level) — copy "${fileId}" verbatim`,
+        ...RESULT_CONTRACT_REQUIRED_V2,
+        ...(optional.length === 0 ? [] : [
+          `additionalFields (per result) — an object with exactly these keys: ${optional.map((f) => f.key).join(", ")}; each value is text or null`,
+        ]),
+      ],
+      example: { batchId: input.batchId, fileId, ...exampleWithFields },
+    },
+    assets: input.subjects.map((s) => subjectEntry(s, input.venue, input.listedBases)),
+  };
+}
+
 export const serializeFile = (document: unknown): string => `${JSON.stringify(document, null, 2)}\n`;
 
 // ── creating a batch ───────────────────────────────────────────────────────
@@ -305,9 +461,12 @@ export interface CreateBatchInput {
 
 export interface CreatedBatch {
   batchId: string;
+  /** Exact listings exported. */
   assetCount: number;
+  /** R20-07: research subjects (one result each) those listings form. */
+  subjectCount: number;
   fileCount: number;
-  files: Array<{ fileNo: number; fileId: string; assetCount: number; sha256: string }>;
+  files: Array<{ fileNo: number; fileId: string; assetCount: number; subjectCount: number; sha256: string }>;
   addedToRegistry: string[];
   researchFields: string[];
 }
@@ -531,9 +690,11 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
   } catch (error) {
     throw new ResearchBatchError((error as Error).message, 400);
   }
-  // The split is checked before anything is written or locked.
-  const allocation = allocateFiles(keys.length, input.split);
-  if (!allocation.ok) throw new ResearchBatchError(allocation.error, 400);
+  // The split is checked before anything is written or locked (and again per
+  // research subject below, once the listings are grouped).
+  // Only "too many per file" can still change: grouped listings may fit.
+  const precheck = allocateFiles(keys.length, input.split);
+  if (!precheck.ok && !precheck.tooLarge) throw new ResearchBatchError(precheck.error, 400);
 
   await db.query("BEGIN");
   try {
@@ -551,9 +712,25 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
     const { now, sources, addedToRegistry, needsReviewTotal, venue } = resolved;
 
     const context = await input.loadContext(sources.map((s) => s.assetId), input.viewer.userId);
+    // R20-07: one research subject per venue asset (its listings across quotes);
+    // the split is by subject, so a subject is never spread over two files.
+    const subjects = groupResearchSubjects((sources as BatchFileAsset[]).map((s): BatchFileAsset => ({
+      ...s,
+      priorPublication: context.publications.get(s.assetId) ?? null,
+      priorEvidence: context.evidence.get(s.assetId) ?? [],
+    })));
+    const allocation = allocateFiles(subjects.length, input.split);
+    if (!allocation.ok && subjects.length === keys.length) throw new ResearchBatchError(allocation.error, 400);
+    if (!allocation.ok) {
+      throw new ResearchBatchError(`Your ${keys.length} listings are ${subjects.length} research subject${subjects.length === 1 ? "" : "s"} ` +
+        `(each asset's pairs on one market are researched together). ${allocation.error.replace(/\basset(s?)\b/g, "subject$1")}`, 400);
+    }
+    const listedBases = new Set((await db.query<{ base_asset: string }>(
+      "SELECT DISTINCT base_asset FROM shariah_venue_listings WHERE venue = $1 AND status = 'TRADING'",
+      [listingVenue ? listingVenue.id : CATALOG_VENUE])).rows.map((r) => r.base_asset));
     const batchId = await nextBatchId(db, now);
     const generatedAt = now.toISOString();
-    const chunks = splitBySizes(sources as BatchFileAsset[], allocation.sizes);
+    const chunks = splitBySizes(subjects, allocation.sizes);
 
     await db.query(
       `INSERT INTO shariah_research_batches
@@ -564,28 +741,27 @@ export async function createResearchBatch(db: ShariahDbClient, input: CreateBatc
     const files: CreatedBatch["files"] = [];
     for (let i = 0; i < chunks.length; i += 1) {
       const fileNo = i + 1;
-      const assets: BatchFileAsset[] = chunks[i]!.map((s) => ({
-        ...s,
-        priorPublication: context.publications.get(s.assetId) ?? null,
-        priorEvidence: context.evidence.get(s.assetId) ?? [],
-      }));
-      const text = serializeFile(buildBatchFile({
-        batchId, fileNo, fileCount: chunks.length, generatedAt, needsReviewTotal, assets, researchFields,
-        ...(listingVenue ? { venue } : {}),
+      const fileSubjects = chunks[i]!;
+      const listings = fileSubjects.flatMap((s) => s.members.map((m) => ({ ...m, subjectKey: s.key })));
+      const text = serializeFile(buildBatchFileV2({
+        batchId, fileNo, fileCount: chunks.length, generatedAt, needsReviewTotal, subjects: fileSubjects,
+        venue, listedBases, researchFields,
       }));
       const hash = sha256(text);
       await db.query(
         `INSERT INTO shariah_research_batch_files (batch_id, file_no, file_id, asset_count, pack_text, pack_sha256)
          VALUES ($1, $2, $3, $4, $5, $6)`,
-        [batchId, fileNo, fileIdOf(batchId, fileNo), assets.length, text, hash]);
+        // The file's own count is its results (subjects), within the importer's per-file limit.
+        [batchId, fileNo, fileIdOf(batchId, fileNo), fileSubjects.length, text, hash]);
       await db.query(
-        `INSERT INTO shariah_research_batch_assets (batch_id, file_no, asset_id, base_asset)
-         SELECT $1, $2, a.asset_id, a.base_asset FROM unnest($3::bigint[], $4::text[]) AS a(asset_id, base_asset)`,
-        [batchId, fileNo, assets.map((a) => a.assetId), assets.map((a) => a.baseAsset)]);
-      files.push({ fileNo, fileId: fileIdOf(batchId, fileNo), assetCount: assets.length, sha256: hash });
+        `INSERT INTO shariah_research_batch_assets (batch_id, file_no, asset_id, base_asset, subject_asset_id)
+         SELECT $1, $2, a.asset_id, a.base_asset, a.subject_asset_id
+           FROM unnest($3::bigint[], $4::text[], $5::bigint[]) AS a(asset_id, base_asset, subject_asset_id)`,
+        [batchId, fileNo, listings.map((a) => a.assetId), listings.map((a) => a.baseAsset), listings.map((a) => a.subjectKey)]);
+      files.push({ fileNo, fileId: fileIdOf(batchId, fileNo), assetCount: listings.length, subjectCount: fileSubjects.length, sha256: hash });
     }
     await db.query("COMMIT");
-    return { batchId, assetCount: sources.length, fileCount: chunks.length, files, addedToRegistry, researchFields };
+    return { batchId, assetCount: sources.length, subjectCount: subjects.length, fileCount: chunks.length, files, addedToRegistry, researchFields };
   } catch (error) {
     await db.query("ROLLBACK");
     throw error;
@@ -610,7 +786,30 @@ interface FileRow {
   last_issues: BatchIssue[] | null; last_attempt_at: unknown; approved_at: unknown; approved_by: string | null;
 }
 
-interface AssetRow { batch_id: string; file_no: number; asset_id: string; base_asset: string; state: string }
+interface AssetRow {
+  batch_id: string; file_no: number; asset_id: string; base_asset: string; state: string;
+  /** R20-07: the research subject this listing belongs to; null in a V1 (per-listing) batch. */
+  subject_asset_id: string | null;
+}
+
+/**
+ * Subject key → its listing ids (ascending, the key first), from the batch's
+ * own export rows. Empty for a V1 batch: each listing is its own result, as
+ * it was when that batch was exported.
+ */
+export function subjectMembersOf(rows: readonly Pick<AssetRow, "asset_id" | "subject_asset_id">[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const r of [...rows].sort((a, b) => Number(a.asset_id) - Number(b.asset_id))) {
+    if (r.subject_asset_id === null || r.subject_asset_id === undefined) continue;
+    const key = String(r.subject_asset_id);
+    out.set(key, [...(out.get(key) ?? []), String(r.asset_id)]);
+  }
+  return out;
+}
+
+/** The rows a returned file answers: one per research subject (V2), or one per listing (V1). */
+const answerRows = (rows: readonly AssetRow[]): AssetRow[] =>
+  rows.filter((r) => r.subject_asset_id === null || r.subject_asset_id === undefined || String(r.subject_asset_id) === String(r.asset_id));
 
 export interface BatchIssue { assetId: string | null; baseAsset: string | null; message: string }
 
@@ -648,12 +847,13 @@ const visibleWhere = (viewer: BatchViewer): { sql: string; params: unknown[] } =
 
 export async function listBatches(db: ShariahDbClient, viewer: BatchViewer) {
   const where = visibleWhere(viewer);
-  const { rows } = await db.query<BatchRow & { outstanding: string; returned: string; approved: string; rejected: string }>(
+  const { rows } = await db.query<BatchRow & { outstanding: string; returned: string; approved: string; rejected: string; subjects: string }>(
     `SELECT b.*,
             count(*) FILTER (WHERE ba.state = 'outstanding') AS outstanding,
             count(*) FILTER (WHERE ba.state = 'returned') AS returned,
             count(*) FILTER (WHERE ba.state = 'approved') AS approved,
-            count(*) FILTER (WHERE ba.state = 'rejected') AS rejected
+            count(*) FILTER (WHERE ba.state = 'rejected') AS rejected,
+            count(DISTINCT coalesce(ba.subject_asset_id, ba.asset_id)) AS subjects
        FROM shariah_research_batches b
        JOIN shariah_research_batch_assets ba ON ba.batch_id = b.batch_id
        ${where.sql}
@@ -664,6 +864,7 @@ export async function listBatches(db: ShariahDbClient, viewer: BatchViewer) {
     createdBy: b.created_by,
     status: b.status,
     assetCount: Number(b.asset_count),
+    subjectCount: Number(b.subjects),
     fileCount: Number(b.file_count),
     researchFields: fieldOptionsOf(b),
     counts: { outstanding: Number(b.outstanding), returned: Number(b.returned), approved: Number(b.approved), rejected: Number(b.rejected) },
@@ -684,13 +885,16 @@ export async function getBatchDetail(db: ShariahDbClient, batchId: string, viewe
     venue: batchVenueOf(batch.venue),
     policyVersion: batch.policy_version,
     assetCount: Number(batch.asset_count),
+    subjectCount: answerRows(assets).length,
     fileCount: Number(batch.file_count),
     researchFields: fieldOptionsOf(batch),
     files: files.map((f) => ({
       fileNo: Number(f.file_no),
       fileId: f.file_id,
       fileName: fileNameOf(batch.batch_id, Number(f.file_no)),
-      assetCount: Number(f.asset_count),
+      // Listings in the file; `subjectCount` is how many results it takes (equal in a V1 file).
+      assetCount: assets.filter((a) => Number(a.file_no) === Number(f.file_no)).length,
+      subjectCount: answerRows(assets.filter((a) => Number(a.file_no) === Number(f.file_no))).length,
       sha256: f.pack_sha256,
       state: fileState(f, assets.filter((a) => Number(a.file_no) === Number(f.file_no)).every((a) => a.state === "rejected")),
       returnedAt: f.returned_at ? iso(f.returned_at) : null,
@@ -698,7 +902,8 @@ export async function getBatchDetail(db: ShariahDbClient, batchId: string, viewe
       lastAttemptAt: f.last_attempt_at ? iso(f.last_attempt_at) : null,
       lastIssues: f.last_issues ?? [],
       assets: assets.filter((a) => Number(a.file_no) === Number(f.file_no))
-        .map((a) => ({ assetId: String(a.asset_id), baseAsset: a.base_asset, state: a.state })),
+        .map((a) => ({ assetId: String(a.asset_id), baseAsset: a.base_asset, state: a.state,
+          subjectAssetId: a.subject_asset_id === null ? null : String(a.subject_asset_id) })),
     })),
   };
 }
@@ -717,14 +922,21 @@ export async function getBatchFileText(
 // ── the ZIP: every file plus the three documents ───────────────────────────
 
 export function readMeFirst(batchId: string, files: ReadonlyArray<{ name: string; assetCount: number; sha256: string }>,
-  venue?: BatchVenue): string {
-  const what = venue && venue.id !== RESEARCH_VENUE.id
-    ? `exact ${venue.label} listings (each pair is its own asset)` : "Binance Spot USDT base assets";
+  venue?: BatchVenue,
+  /** R20-07: a V2 batch's research subjects and listings. Absent: a V1 batch, described as it was exported. */
+  grouped?: { subjects: number; listings: number }): string {
+  const subjectCount = grouped?.subjects;
+  const listings = grouped?.listings ?? files.reduce((a, f) => a + f.assetCount, 0);
+  const label = venue?.label ?? RESEARCH_VENUE.label;
+  const what = subjectCount !== undefined
+    ? `${subjectCount} research subject(s) — one underlying asset each, researched once — covering ${listings} exact ${label} listing(s)`
+    : `${listings} ${venue && venue.id !== RESEARCH_VENUE.id
+      ? `exact ${venue.label} listings (each pair is its own asset)` : "Binance Spot USDT base assets"}`;
   return [
     `Trading Scene — Shariah research batch ${batchId}`,
     "",
     "WHAT THIS IS",
-    `${files.length} research file(s) listing ${files.reduce((a, f) => a + f.assetCount, 0)} ${what} to research under screening policy ${TS_SHARIAH_V1}.`,
+    `${files.length} research file(s) listing ${what} to research under screening policy ${TS_SHARIAH_V1}.`,
     "Trading Scene does not issue religious rulings. Nothing in these files is a classification.",
     "",
     "WHAT TO DO",
@@ -733,6 +945,9 @@ export function readMeFirst(batchId: string, files: ReadonlyArray<{ name: string
     "3. Save each answer as a .json file. RETURN_TEMPLATE.json shows the shape.",
     "4. In Trading Scene, open Shariah > Research > 3 Import results and choose all returned files at once (any order).",
     "5. Review them under 4 Approve. Nothing changes until you approve.",
+    ...(subjectCount !== undefined ? [
+      "   Approving a subject's result records it for each of its listings; you can still reject any single listing first.",
+    ] : []),
     "",
     "WHAT NOT TO DO",
     "- Do not edit the research files, merge them, or move assets between them.",
@@ -740,7 +955,7 @@ export function readMeFirst(batchId: string, files: ReadonlyArray<{ name: string
     "- Do not accept an answer that cites no sources. An AI statement is not evidence.",
     "",
     "FILES (sha256)",
-    ...files.map((f) => `${f.name}  ${f.assetCount} assets  ${f.sha256}`),
+    ...files.map((f) => `${f.name}  ${f.assetCount} ${grouped ? "research subjects" : "assets"}  ${f.sha256}`),
     "",
   ].join("\n");
 }
@@ -798,6 +1013,10 @@ export function returnTemplate(batchId: string, researchFields: readonly string[
 
 export async function buildBatchZip(db: ShariahDbClient, batchId: string, viewer: BatchViewer): Promise<{ name: string; zip: Buffer }> {
   const batch = await loadVisibleBatch(db, batchId, viewer);
+  const assetRows = (await db.query<AssetRow>(
+    "SELECT * FROM shariah_research_batch_assets WHERE batch_id = $1", [batchId])).rows;
+  const grouped = assetRows.some((a) => a.subject_asset_id !== null)
+    ? { subjects: answerRows(assetRows).length, listings: assetRows.length } : undefined;
   const { rows } = await db.query<{ file_no: number; pack_text: string; pack_sha256: string; asset_count: number }>(
     "SELECT file_no, pack_text, pack_sha256, asset_count FROM shariah_research_batch_files WHERE batch_id = $1 ORDER BY file_no",
     [batchId]);
@@ -805,7 +1024,7 @@ export async function buildBatchZip(db: ShariahDbClient, batchId: string, viewer
     name: fileNameOf(batchId, Number(r.file_no)), text: r.pack_text, sha256: r.pack_sha256, assetCount: Number(r.asset_count),
   }));
   const zip = buildZip([
-    { name: "READ_ME_FIRST.txt", data: readMeFirst(batchId, files, batchVenueOf(batch.venue)) },
+    { name: "READ_ME_FIRST.txt", data: readMeFirst(batchId, files, batchVenueOf(batch.venue), grouped) },
     { name: "AI_RESEARCH_INSTRUCTIONS.md", data: aiResearchInstructions(batchId) },
     { name: "RETURN_TEMPLATE.json", data: returnTemplate(batchId, fieldsOf(batch)) },
     ...files.map((f) => ({ name: f.name, data: f.text })),
@@ -1056,6 +1275,8 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
   const assets = (await db.query<AssetRow>(
     "SELECT * FROM shariah_research_batch_assets WHERE batch_id = $1", [batch.batch_id])).rows;
   const fileOfAsset = new Map(assets.map((a) => [String(a.asset_id), Number(a.file_no)]));
+  // R20-07: a V2 file answers one result per research subject; V1, one per listing.
+  const members = subjectMembersOf(assets);
 
   const envelope = splitEnvelope(input.document);
   let fileNo: number | null = null;
@@ -1092,7 +1313,7 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
     // V1 compatibility: no batch id, so match the file by its assets.
     const answered = new Set(parsed.results.map((r) => r.assetId));
     const candidate = files.find((f) => {
-      const own = assets.filter((a) => Number(a.file_no) === Number(f.file_no)).map((a) => String(a.asset_id));
+      const own = answerRows(assets.filter((a) => Number(a.file_no) === Number(f.file_no))).map((a) => String(a.asset_id));
       return own.length === answered.size && own.every((id) => answered.has(id));
     });
     if (!candidate) {
@@ -1123,11 +1344,16 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
       "To research these assets again, select them and export a new batch.") });
   }
   const rejectedHere = own.filter((a) => a.state === "rejected").map((a) => a.base_asset);
-  const expected = new Map(own.map((a) => [String(a.asset_id), a.base_asset]));
+  const expected = new Map(answerRows(own).map((a) => [String(a.asset_id), a.base_asset]));
   const issues: BatchIssue[] = [...extra.issues.map(plainIssue)];
   for (const r of parsed.results) {
     const exportedAs = expected.get(r.assetId);
-    if (exportedAs === undefined) {
+    const subjectKey = assets.find((a) => String(a.asset_id) === r.assetId)?.subject_asset_id;
+    if (exportedAs === undefined && subjectKey !== null && subjectKey !== undefined && String(subjectKey) !== r.assetId) {
+      // R20-07: a listing id where its subject's id belongs.
+      issues.push({ assetId: r.assetId, baseAsset: r.baseAsset, message: `Asset ${r.assetId} is one listing of the research ` +
+        `subject ${subjectKey} (${r.baseAsset}). Answer each subject once, using the subject's assetId ${subjectKey}.` });
+    } else if (exportedAs === undefined) {
       const other = fileOfAsset.get(r.assetId);
       issues.push({ assetId: r.assetId, baseAsset: r.baseAsset, message: other !== undefined
         ? `${r.baseAsset} belongs to ${fileIdOf(batch.batch_id, other)}, not ${fileId}. Each asset is answered only in its own file.`
@@ -1144,10 +1370,15 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
     }
   }
 
+  // R20-07: from here each subject result is checked once per listing it
+  // maps — identity, STALE evidence and "changed since export" are per exact
+  // listing, exactly as for a V1 file.
+  const perListing = members.size === 0 ? parsed
+    : { ...parsed, results: expandSubjectResults(parsed.results, parsed.results, members).parsed };
   // The registry checks the existing import applies (identity, STALE evidence) …
-  const registry = await loadImportRegistry(db, parsed.results.map((r) => r.assetId), input.viewer.userId);
+  const registry = await loadImportRegistry(db, perListing.results.map((r) => r.assetId), input.viewer.userId);
   try {
-    validateAgainstRegistry(parsed, registry);
+    validateAgainstRegistry(perListing, registry);
   } catch (error) {
     if (!(error instanceof ShariahReviewImportError)) throw error;
     issues.push(...error.issues.map(plainIssue));
@@ -1156,8 +1387,8 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
   // published. An approved file's own publications are newer than the export
   // by definition; it is answered below ("Already approved").
   if (!file.approved_at) {
-    issues.push(...changedSinceExport(parsed.results, registry, batch.created_at,
-      await rejectionsElsewhere(db, parsed.results.map((r) => r.assetId), batch.batch_id, batch.created_by_user)));
+    issues.push(...changedSinceExport(perListing.results, registry, batch.created_at,
+      await rejectionsElsewhere(db, perListing.results.map((r) => r.assetId), batch.batch_id, batch.created_by_user)));
   }
 
   if (issues.length > 0) {
@@ -1188,7 +1419,7 @@ async function importBatchResultFileWithin(db: ShariahDbClient, input: ImportBat
     [batch.batch_id, fileNo]);
   return report({ fileNo, fileId, status: "ready", legacy: notice !== null,
     notice: [notice, replaced ? "This replaced the earlier upload of this file." : null,
-      rejectedHere.length > 0 ? `${rejectedHere.join(", ")} ${rejectedHere.length === 1 ? "was" : "were"} rejected earlier and stay rejected; this upload does not reopen ${rejectedHere.length === 1 ? "it" : "them"}.` : null,
+      rejectedHere.length > 0 ? `${[...new Set(rejectedHere)].join(", ")} ${rejectedHere.length === 1 ? "was" : "were"} rejected earlier and stay rejected; this upload does not reopen ${rejectedHere.length === 1 ? "it" : "them"}.` : null,
     ].filter(Boolean).join(" ") || null });
 }
 
@@ -1206,12 +1437,45 @@ async function recordAttempt(
 
 // ── the draft, for the approval screen ─────────────────────────────────────
 
-/** A stored (already validated) returned file: the V1 document, its parse, and the extra fields by result. */
-function draftDocument(resultText: string, researchFields: readonly string[]): {
+/**
+ * A stored (already validated) returned file: the V1 document, its parse, and
+ * the extra fields by result. R20-07: in a V2 batch each subject result is
+ * expanded to one result per mapped listing (`members`), so approval,
+ * rejection and history stay per exact listing. The document is not
+ * re-parsed after expansion (a file of up to 100 subjects may map more than
+ * 100 listings); approval publishes it in parts the importer accepts.
+ */
+function draftDocument(resultText: string, researchFields: readonly string[], members: SubjectMembers = new Map()): {
   v1: Record<string, unknown>; parsed: ParsedReviewResults; extras: Array<AdditionalFields | null>;
 } {
   const extra = stripAdditionalFields(splitEnvelope(JSON.parse(resultText) as Record<string, unknown>).v1, researchFields);
-  return { v1: extra.v1, parsed: parseReviewResults(extra.v1), extras: extra.extras };
+  const parsed = parseReviewResults(extra.v1);
+  if (members.size === 0) return { v1: extra.v1, parsed, extras: extra.extras };
+  const x = expandSubjectResults(extra.v1.results as unknown[], parsed.results, members);
+  return {
+    v1: { ...extra.v1, results: x.raw },
+    parsed: { ...parsed, results: x.parsed },
+    extras: x.sourceIndex.map((i) => extra.extras[i] ?? null),
+  };
+}
+
+interface ListingRow { asset_id: string; subject_asset_id: string | null; base_asset: string; venue: string | null; quote_asset: string | null }
+
+/** The batch's listings with their exact venue/pair, and its subject mapping (empty for V1). */
+async function batchListings(db: ShariahDbClient, batchId: string): Promise<{
+  members: Map<string, string[]>; listingOf: Map<string, { venue: string; pair: string }>;
+}> {
+  const { rows } = await db.query<ListingRow>(
+    `SELECT ba.asset_id, ba.subject_asset_id, ba.base_asset, l.venue, l.quote_asset
+       FROM shariah_research_batch_assets ba
+       LEFT JOIN shariah_asset_listing_mappings l ON l.asset_id = ba.asset_id
+      WHERE ba.batch_id = $1`, [batchId]);
+  return {
+    members: subjectMembersOf(rows),
+    listingOf: new Map(rows.map((r) => [String(r.asset_id), r.venue
+      ? { venue: venueName(r.venue), pair: `${r.base_asset}/${r.quote_asset}` }
+      : { venue: venueName("BINANCE"), pair: `${r.base_asset}/${CATALOG_QUOTE}` }])),
+  };
 }
 
 async function rejectedAssetIds(db: ShariahDbClient, batchId: string): Promise<Set<string>> {
@@ -1246,7 +1510,9 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
   const batch = await loadVisibleBatch(db, batchId, viewer);
   const rows = batch.status === "open" ? await readyDrafts(db, batch.batch_id) : [];
   const rejected = await rejectedAssetIds(db, batch.batch_id);
-  const docs = rows.map((f) => ({ f, d: draftDocument(f.result_text!, fieldsOf(batch)) }));
+  const { members, listingOf } = await batchListings(db, batch.batch_id);
+  const subjectOf = new Map([...members].flatMap(([key, ids]) => ids.map((id) => [id, key] as const)));
+  const docs = rows.map((f) => ({ f, d: draftDocument(f.result_text!, fieldsOf(batch), members) }));
   const elsewhere = await rejectionsElsewhere(db, docs.flatMap(({ d }) => d.parsed.results.map((r) => r.assetId)), batch.batch_id,
     batch.created_by_user);
   return {
@@ -1264,6 +1530,9 @@ export async function getBatchDraft(db: ShariahDbClient, batchId: string, viewer
           .filter(({ r }) => !rejected.has(r.assetId))
           .map(({ r, fields }) => ({
             assetId: r.assetId, baseAsset: r.baseAsset, classification: r.classification,
+            // R20-07: the exact listing, and the research subject whose one result it carries.
+            listing: listingOf.get(r.assetId) ?? null,
+            subjectAssetId: subjectOf.get(r.assetId) ?? r.assetId,
             reason: r.reason, answers: r.answers, prohibitedCategories: r.prohibitedCategories,
             evidenceCount: r.evidence.length, evidence: r.evidence,
             unresolvedUncertainties: r.unresolvedUncertainties,
@@ -1344,8 +1613,9 @@ export async function approveBatch(db: ShariahDbClient, input: {
     }
     if (chosen.length === 0) throw new ResearchBatchError("There is no returned file ready to approve.", 400);
 
+    const { members } = await batchListings(db, batch.batch_id);
     const docs = chosen.map((f) => {
-      const d = draftDocument(f.result_text!, fieldsOf(batch));
+      const d = draftDocument(f.result_text!, fieldsOf(batch), members);
       const keep = d.parsed.results.map((r) => !rejected.has(r.assetId));
       const rawResults = d.v1.results as unknown[];
       return {
@@ -1375,19 +1645,28 @@ export async function approveBatch(db: ShariahDbClient, input: {
       const at = (input.now ?? new Date()).toISOString();
       await db.query("SAVEPOINT approve_file");
       try {
-        const summary = await importShariahReviewResultsWithin(db, {
-          document,
-          publishedBy: input.publishedBy,
-          ownerUserId: input.viewer.userId,
-          acknowledgedAssetIds: acks,
-          checkReviewedRegistry: (registry) => {
-            // Re-checked under the mapping locks: a relisting, another
-            // publication or another batch's rejection may have happened
-            // after the draft was uploaded.
-            const changed = changedSinceExport(results, registry, batch.created_at, rejections);
-            if (changed.length > 0) throw new ShariahPublicationError(changed.map((i) => i.message).join(" "));
-          },
-        });
+        // R20-07: a V2 file's subjects may map more listings than one import
+        // carries; it is published in parts, all inside this file's savepoint.
+        const parts: ReviewImportSummary[] = [];
+        const raw = document.results as unknown[];
+        for (let at = 0; at < raw.length; at += MAX_REVIEW_BATCH_SIZE) {
+          const part = raw.slice(at, at + MAX_REVIEW_BATCH_SIZE);
+          const partIds = new Set(results.slice(at, at + MAX_REVIEW_BATCH_SIZE).map((r) => r.assetId));
+          parts.push(await importShariahReviewResultsWithin(db, {
+            document: { ...document, results: part },
+            publishedBy: input.publishedBy,
+            ownerUserId: input.viewer.userId,
+            acknowledgedAssetIds: acks.filter((id) => partIds.has(id)),
+            checkReviewedRegistry: (registry) => {
+              // Re-checked under the mapping locks: a relisting, another
+              // publication or another batch's rejection may have happened
+              // after the draft was uploaded.
+              const changed = changedSinceExport(results, registry, batch.created_at, rejections);
+              if (changed.length > 0) throw new ShariahPublicationError(changed.map((i) => i.message).join(" "));
+            },
+          }));
+        }
+        const summary = mergeSummaries(parts);
         await db.query(
           `UPDATE shariah_research_batch_files SET approved_at = $3, approved_by = $4
             WHERE batch_id = $1 AND file_no = $2`,
@@ -1418,6 +1697,18 @@ export async function approveBatch(db: ShariahDbClient, input: {
     }
     return { batchId: batch.batch_id, outcomes, status: await closeIfDecided(db, batch.batch_id) };
   });
+}
+
+function mergeSummaries(parts: readonly ReviewImportSummary[]): ReviewImportSummary {
+  if (parts.length === 1) return parts[0]!;
+  const counts = { ELIGIBLE: 0, EXCLUDED: 0, REVIEW: 0 };
+  for (const p of parts) for (const k of Object.keys(counts) as Array<keyof typeof counts>) counts[k] += p.counts[k];
+  return {
+    ...parts[0]!,
+    importedCount: parts.reduce((n, p) => n + p.importedCount, 0),
+    counts,
+    outcomes: parts.flatMap((p) => p.outcomes),
+  };
 }
 
 // ── rejection: decline to publish a returned classification ────────────────
@@ -1454,8 +1745,9 @@ export async function rejectBatchResults(db: ShariahDbClient, input: {
       throw new ResearchBatchError("The results changed after review. Review the current drafts before rejecting.", 409);
     }
     const waiting = new Map<string, { file: FileRow; result: ParsedReviewResults["results"][number] }>();
+    const { members } = await batchListings(db, batch.batch_id);
     for (const f of rows) {
-      for (const r of draftDocument(f.result_text!, fieldsOf(batch)).parsed.results) {
+      for (const r of draftDocument(f.result_text!, fieldsOf(batch), members).parsed.results) {
         if (!rejected.has(r.assetId)) waiting.set(r.assetId, { file: f, result: r });
       }
     }

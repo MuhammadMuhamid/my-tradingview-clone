@@ -169,15 +169,17 @@ test("SHARIAH-02: research fields, reject path and decision history on real Post
     }
     const f1 = files[0]! as unknown as {
       researchFields: { required: string[]; optional: Array<{ key: string }> };
-      assets: Array<{ baseAsset: string; listing: { instrumentId: string; pair: string } }>;
+      // R20-07: a V2 file — each entry is one research subject with its exact listings.
+      assets: Array<{ baseAsset: string; listings: Array<{ instrumentId: string; pair: string }> }>;
       resultContract: { required: string[] };
     };
     assert.deepEqual(f1.researchFields.optional.map((f) => f.key), ["instrumentType", "officialWebsite"]);
     assert.ok(f1.researchFields.required.length >= 6);
     assert.ok(f1.resultContract.required.some((line) => line.startsWith("additionalFields")));
     const a0 = f1.assets[0]!;
-    assert.equal(a0.listing.instrumentId, `instrument:v1:BINANCE:spot:${a0.baseAsset}:USDT:USDT:spot`);
-    assert.equal(a0.listing.pair, `${a0.baseAsset}/USDT`);
+    assert.equal(a0.listings.length, 1, "Binance Spot USDT: one listing per subject");
+    assert.equal(a0.listings[0]!.instrumentId, `instrument:v1:BINANCE:spot:${a0.baseAsset}:USDT:USDT:spot`);
+    assert.equal(a0.listings[0]!.pair, `${a0.baseAsset}/USDT`);
     const detail = (await app.inject({ url: `/api/shariah/research-batches/${batchId}`, headers: as("admin") })).json();
     assert.deepEqual(detail.researchFields.map((f: { key: string }) => f.key), ["instrumentType", "officialWebsite"]);
     const zip = (await app.inject({ url: `/api/shariah/research-batches/${batchId}/download`, headers: as("admin") })).rawPayload.toString("latin1");
