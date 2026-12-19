@@ -13,25 +13,19 @@ import { PageHeader, PageShell } from "@/components/ui";
 import { LOCAL_TIME_NOTE } from "@/lib/format";
 import { useClassicBotAppearance } from "./classicAppearance";
 
-export type BotSection = "overview" | "new" | "bot" | "accounts";
+export type BotSection = "overview" | "bots" | "new" | "bot" | "accounts";
 
 /**
  * BOTUNIFY-01: the Execution Bot's own tabs, Overview · Bots · Exchange
  * accounts, drawn with the header's section-tab grammar (`tvc-control`,
- * `aria-pressed`, `aria-current`) so no new primitive is needed. The bot list
- * lives on the Overview (with its start/stop confirmations), so "Bots" opens
- * it there and is the current tab on a bot's create and edit pages.
+ * `aria-pressed`, `aria-current`) so no new primitive is needed. R20-06:
+ * "Bots" is its own view, /bot/bots (it was the `/bot#bots` anchor, which
+ * left Overview selected), and stays current on a bot's create and edit pages.
  */
 export const BOT_TABS: { href: string; label: string; sections: BotSection[] }[] = [
   { href: "/bot", label: "Overview", sections: ["overview"] },
-  { href: "/bot#bots", label: "Bots", sections: ["new", "bot"] },
+  { href: "/bot/bots", label: "Bots", sections: ["bots", "new", "bot"] },
   { href: "/bot/accounts", label: "Exchange accounts", sections: ["accounts"] },
-];
-
-/** Related places outside the Execution Bot, kept one click away. */
-const RELATED: { href: string; label: string }[] = [
-  { href: "/journal", label: "Journal" },
-  { href: "/operations", label: "Operations" },
 ];
 
 export function BotShell({ section, title, description, actions, leading, children, classic: controlled }: {
@@ -63,15 +57,9 @@ export function BotShell({ section, title, description, actions, leading, childr
                 );
               })}
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 text-sm">
-              {RELATED.map((link) => (
-                <Link key={link.href} href={link.href}
-                  className="inline-flex min-h-11 items-center text-ink-muted underline underline-offset-2 hover:text-ink sm:min-h-0">
-                  {link.label}
-                </Link>
-              ))}
-              <span className="text-xs text-ink-faint">{LOCAL_TIME_NOTE}</span>
-            </div>
+            {/* R20-06: Journal is the Trading header's tab and Operations the System
+                menu's; the duplicate links that sat here are gone (owner, 2026-12-18). */}
+            <span className="text-xs text-ink-faint">{LOCAL_TIME_NOTE}</span>
           </nav>
         </header>
         {children}

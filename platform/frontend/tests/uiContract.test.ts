@@ -1103,7 +1103,9 @@ test("CONTRACT — every page renders inside the shared grammar", () => {
       // The account screens' frame carries `ts-app` itself.
       || /<AuthShell\b/.test(src)
       // The Bot section's frame renders `PageShell` (components/bot/BotShell.tsx).
-      || /<BotShell\b/.test(src);
+      || /<BotShell\b/.test(src)
+      // R20-06: /bot and /bot/bots render `BotView`, whose frame is `BotShell` (pinned in botControlUi).
+      || /<BotView\b/.test(src);
     if (!inside) offenders.push(route);
   }
   assert.deepEqual(offenders, [],

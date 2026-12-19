@@ -14,6 +14,8 @@ import { fireEvent, screen } from "@testing-library/react";
 import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import BotPage from "@/app/bot/page";
+import BotsPage from "@/app/bot/bots/page";
+import { legacyBotsTarget } from "@/components/bot/BotView";
 import { resetSessionForTests } from "@/lib/session";
 import { account, botFixtures, failing, page, panel, SUMMARY, TRADE } from "./botFixtures";
 
@@ -36,13 +38,18 @@ test("ACCT-C: an ordinary account opens its own Bot page with its own controls, 
   await settle(6);
   assert.equal(body().includes(RETIRED_PAGE_REFUSAL), false);
   assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
-  assert.ok(screen.getAllByText("Trend bot", { selector: "span" }).length >= 1);
-  assert.ok(screen.getAllByRole("button").some((b) => b.textContent === "Stop…"), "the account's own bot can be stopped");
   assert.ok(screen.getByRole("button", { name: "Halt my trading…" }));
   assert.ok(screen.queryByRole("button", { name: /Halt Bot/ }) === null);
   assert.ok(screen.queryByRole("button", { name: /Pause new entries/ }) === null);
   assert.equal((screen.getByRole("button", { name: "Edit limits…" }) as HTMLButtonElement).disabled, true);
   assert.ok(botCalls().length > 0 && botCalls().every((c) => c.method === "GET"));
+  // R20-06: its own bots are on Execution Bot → Bots.
+  document.body.innerHTML = "";
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>);
+  await settle(6);
+  assert.ok(screen.getAllByText("Trend bot", { selector: "span" }).length >= 1);
+  assert.ok(screen.getAllByRole("button").some((b) => b.textContent === "Stop…"), "the account's own bot can be stopped");
+  assert.ok(botCalls().every((c) => c.method === "GET"));
 });
 
 test("the administrator sees the mode, the bots, open trades and an order id", async () => {
@@ -54,10 +61,15 @@ test("the administrator sees the mode, the bots, open trades and an order id", a
   // Dry run is the Bot's own simulation, never the Platform's PAPER.
   assert.ok(screen.getAllByText("Dry run (simulated)").length >= 1);
   assert.equal(body().includes("Paper simulation"), false);
+  assert.ok(screen.getAllByText("BTCUSDT").length >= 1);
+  assert.ok(screen.getAllByText("order-77").length >= 1);
+  // R20-06: the bots themselves are on Execution Bot → Bots, with the same trades below them.
+  document.body.innerHTML = "";
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>);
+  await settle(6);
   assert.ok(screen.getAllByText("Trend bot", { selector: "span" }).length >= 1);
   assert.ok(body().includes("Testnet account (testnet)"));
   assert.ok(body().includes("Stop loss 3%"));
-  assert.ok(screen.getAllByText("BTCUSDT").length >= 1);
   assert.ok(screen.getAllByText("order-77").length >= 1);
 });
 
@@ -74,11 +86,22 @@ test("the page offers exactly these controls, and opening it sends only reads", 
     "All (1)", "Active (1)", "Stopped (0)"];
   const names = screen.getAllByRole("button").map((b) => b.textContent ?? "");
   for (const name of names) assert.ok(allowed.includes(name), `unexpected control: ${name}`);
-  for (const name of ["Halt Bot…", "Resume Bot…", "Edit limits…", "Stop…", "Close…", "Partial…"]) {
+  for (const name of ["Halt Bot…", "Resume Bot…", "Edit limits…", "Close…", "Partial…"]) {
     assert.ok(names.includes(name), `missing control: ${name}`);
   }
   // The classic appearance is a checkbox, not a command.
   assert.ok(screen.getByRole("checkbox", { name: "Classic Bot appearance" }));
+  assert.ok(botCalls().every((c) => c.method === "GET"));
+  // R20-06: the Bots view offers the same vocabulary, with the bots' Start/Stop and filter chips.
+  document.body.innerHTML = "";
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>);
+  await settle(6);
+  const botNames = screen.getAllByRole("button").map((b) => b.textContent ?? "");
+  for (const name of botNames) assert.ok(allowed.includes(name), `unexpected control on Bots: ${name}`);
+  for (const name of ["Stop…", "Close…", "Partial…", "All (1)"]) {
+    assert.ok(botNames.includes(name), `missing control on Bots: ${name}`);
+  }
+  assert.ok(!botNames.includes("Halt Bot…") && !botNames.includes("Edit limits…"), "halts and limits stay on the Overview");
   assert.ok(botCalls().every((c) => c.method === "GET"));
 });
 
@@ -169,10 +192,19 @@ test("no control channel: everything is shown and every command is off", async (
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
   assert.ok(body().includes("Bot control channel not configured."));
-  for (const name of ["Halt Bot…", "Edit limits…", "Stop…", "Close…"]) {
+  for (const name of ["Halt Bot…", "Edit limits…", "Close…"]) {
     for (const button of screen.getAllByRole("button", { name: new RegExp(`^${name.replace("…", "")}`) })) {
       assert.equal((button as HTMLButtonElement).disabled, true, name);
     }
+  }
+  document.body.innerHTML = "";
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>);
+  await settle(6);
+  assert.ok(body().includes("Bot control channel not configured."));
+  for (const name of ["Stop…", "Close…"]) {
+    const buttons = screen.getAllByRole("button", { name: new RegExp(`^${name.replace("…", "")}`) });
+    assert.ok(buttons.length > 0, name);
+    for (const button of buttons) assert.equal((button as HTMLButtonElement).disabled, true, name);
   }
 });
 
@@ -191,6 +223,11 @@ test("nothing yet is an empty state in each section", async () => {
   botFixtures({ trades: () => page([]) });
   server.routes.set("GET /api/bot/bots", () => []);
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  assert.ok(body().includes("No open trades."));
+  assert.ok(!body().includes("No bots yet."), "the bot list is the Bots view's, not the Overview's");
+  document.body.innerHTML = "";
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>);
   await settle(6);
   assert.ok(body().includes("No bots yet."));
   assert.ok(body().includes("No open trades."));
@@ -221,13 +258,17 @@ test("the history tab asks for closed trades and pages through them, with no act
   assert.ok(body().includes("Page 2 of 2"));
 });
 
-test("the page links to the Journal and Operations, and states the recovery path", async () => {
+test("R20-06: no duplicate Journal/Operations links in the Bot's tab row; the Platform halt still points to Operations; the recovery path is stated", async () => {
   account("admin");
   botFixtures();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  assert.equal(screen.getByRole("link", { name: "Journal" }).getAttribute("href"), "/journal");
-  assert.ok(screen.getAllByRole("link", { name: "Operations" }).every((a) => a.getAttribute("href") === "/operations"));
+  // Journal is the Trading header's tab and Operations the System menu's (owner, 2026-12-18).
+  const nav = screen.getByRole("navigation", { name: "Execution Bot" });
+  assert.equal(nav.querySelector('a[href="/journal"], a[href="/operations"]'), null);
+  const operations = screen.getAllByRole("link", { name: "Operations" });
+  assert.ok(operations.length >= 1 && operations.every((a) => a.getAttribute("href") === "/operations"),
+    "the Platform halt's own switch is still one click away");
   assert.ok(body().includes("If Trading Scene cannot reach the Bot, the Bot keeps running"));
   assert.ok(body().includes("break-glass command"), "the Platform-independent controls are named (C2 review O1)");
   // OWNER17:C2: the Classic dashboard is gone, so the note never offers it as a fallback.
@@ -242,8 +283,26 @@ test("BOTUNIFY-01: Execution Bot tabs Overview · Bots · Exchange accounts; no 
   const nav = screen.getByRole("navigation", { name: "Execution Bot" });
   const tabs = Array.from(nav.querySelectorAll("a[aria-pressed]")).map((a) =>
     [a.textContent, a.getAttribute("href"), a.getAttribute("aria-pressed")]);
-  assert.deepEqual(tabs, [["Overview", "/bot", "true"], ["Bots", "/bot#bots", "false"], ["Exchange accounts", "/bot/accounts", "false"]]);
+  assert.deepEqual(tabs, [["Overview", "/bot", "true"], ["Bots", "/bot/bots", "false"], ["Exchange accounts", "/bot/accounts", "false"]]);
   assert.equal(nav.querySelector('a[aria-current="page"]')?.textContent, "Overview");
-  assert.ok(document.getElementById("bots")?.textContent?.includes("Trend bot"), "the Bots tab lands on the bot list");
   assert.ok(!/classic dashboard|own dashboard|5180/i.test(body()), "no way into a second dashboard");
+});
+
+test("R20-06: Bots is its own selected view with the bot list, and the overview's sections are not repeated there", async () => {
+  account("admin");
+  botFixtures();
+  render(<AppRoute path="/bot/bots"><BotsPage /></AppRoute>);
+  await settle(6);
+  const nav = screen.getByRole("navigation", { name: "Execution Bot" });
+  assert.equal(nav.querySelector('a[aria-current="page"]')?.textContent, "Bots");
+  assert.equal(nav.querySelector('a[href="/bot"]')?.getAttribute("aria-pressed"), "false");
+  assert.ok(document.getElementById("bots")?.textContent?.includes("Trend bot"), "the selected view IS the bot list");
+  assert.equal(screen.queryByRole("button", { name: "Halt Bot…" }), null);
+  assert.ok(screen.getByRole("button", { name: "Open trades" }), "the bots' trades are below them");
+});
+
+test("R20-06: an old /bot#bots link lands on /bot/bots", () => {
+  assert.equal(legacyBotsTarget("#bots"), "/bot/bots");
+  assert.equal(legacyBotsTarget(""), null);
+  assert.equal(legacyBotsTarget("#accounts"), null);
 });
