@@ -1,0 +1,119 @@
+"""R20-02: rows for an account's own universe, scored from Platform-supplied bars.
+
+The same indicator, strategy, pivot and score code as the shared table: given
+the very bars the table used, the numbers are identical. Nothing is fetched or
+stored for these rows.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from .test_venues import coinbase_client  # noqa: F401  (fixture)
+
+KEY = "instrument:v1:KRAKEN:spot:BTC:USD:USD:spot"
+MARKET = {"venue": "KRAKEN", "market_type": "spot", "symbol": "BTCUSD", "label": "Kraken"}
+
+
+def _series(svc, symbol: str, fetched_at: int) -> dict:
+    out = {}
+    for tf in svc.config.active_timeframes():
+        df = svc.cache.get(symbol, tf)
+        out[tf] = {"fetched_at": fetched_at, "bars": [
+            [int(r.ts), r.open, r.high, r.low, r.close, r.volume] for r in df.itertuples()]}
+    return out
+
+
+def _same(a, b) -> bool:
+    if isinstance(a, float) and isinstance(b, float):
+        return (math.isnan(a) and math.isnan(b)) or math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def test_supplied_bars_score_exactly_like_the_shared_table(coinbase_client):
+    svc = coinbase_client.app.state.service
+    table = next(r for r in coinbase_client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USD")
+    fetched = max(s["fetched_at"] for s in table["series"].values())
+    response = coinbase_client.post("/api/screener/rows", json={
+        "items": [{"key": KEY, "market": MARKET, "volume": True, "series": _series(svc, "BTC/USD", fetched)}]})
+    assert response.status_code == 200, response.text
+    row = response.json()["rows"][0]
+    assert row["symbol"] == KEY and row["state"] == table["state"] == "ok"
+    for field in ("price", "change_24h_pct", "indicators", "score", "strategy", "mtf", "pivots"):
+        if field == "strategy":
+            # Series provenance differs only in identity; the evaluation is the same.
+            a = {k: v for k, v in row[field].items() if k != "series"}
+            b = {k: v for k, v in table[field].items() if k != "series"}
+            assert _same(a, b), field
+        else:
+            assert _same(row[field], table[field]), field
+    assert row["market"]["venue"] == "KRAKEN" and row["market"]["instrument_id"] == KEY
+    assert row["market"]["symbol"] == "BTCUSD"
+
+
+def test_a_market_without_traded_volume_refuses_volume_indicators_by_name(coinbase_client):
+    svc = coinbase_client.app.state.service
+    series = _series(svc, "BTC/USD", 1)
+    fx = {"venue": "OANDA", "market_type": "fx_pair", "symbol": "EURUSD", "label": "OANDA"}
+    response = coinbase_client.post("/api/screener/rows", json={"items": [
+        {"key": "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", "market": fx, "volume": False, "series": series}]})
+    assert response.status_code == 200, response.text
+    row = response.json()["rows"][0]
+    assert "vfi" not in row["indicators"]
+    assert row["errors"]["vfi"] == "needs traded volume; this market's prices carry none"
+    # OHLC-only indicators still run on the same bars.
+    assert {"ema", "rsi", "macd", "adx", "supertrend"} <= set(row["indicators"])
+    assert row["state"] == "partial"
+    # The strategy names the volume rules it could not evaluate instead of failing them silently.
+    unavailable = {name for slot in row["strategy"]["series"].values() for name in slot["unavailable"]}
+    assert {"vfi", "vwap"} <= unavailable
+    assert row["score"] is not None
+
+
+def test_session_breaks_are_kept_and_forming_bars_dropped(coinbase_client):
+    svc = coinbase_client.app.state.service
+    series = _series(svc, "BTC/USD", 1)
+    tf = svc.config.active_timeframes()[0]
+    bars = series[tf]["bars"]
+    series[tf]["bars"] = bars[:100] + bars[110:]          # a session break: nothing re-timed or filled
+    as_of = bars[-1][0] + 1                               # the newest bar is still forming
+    stock = {"venue": "NASDAQ", "market_type": "stock", "symbol": "AAPL", "label": "Nasdaq", "omits_empty_bars": True}
+    response = coinbase_client.post("/api/screener/rows", json={"as_of": as_of, "items": [
+        {"key": "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", "market": stock, "volume": True, "series": series}]})
+    assert response.status_code == 200, response.text
+    row = response.json()["rows"][0]
+    assert row["series"][tf]["bars"] == len(bars) - 10 - 1
+    assert row["series"][tf]["last_bar_ts"] == bars[-2][0]
+
+
+@pytest.mark.parametrize("mutate, message", [
+    (lambda b: b.update(items=[]), "items must hold"),
+    (lambda b: b.update(items=[{**b["items"][0], "key": "BTCUSD"}]), "canonical instrument id"),
+    (lambda b: b["items"][0]["market"].update(market_type="index"), "not supported"),
+    (lambda b: b["items"][0]["market"].update(venue="kraken"), "venue is invalid"),
+    (lambda b: b["items"][0]["series"].update({"1w": {"bars": []}}), "timeframes"),
+    (lambda b: b["items"][0]["series"][next(iter(b["items"][0]["series"]))]["bars"].reverse(), "ascend"),
+    (lambda b: b["items"][0]["series"][next(iter(b["items"][0]["series"]))]["bars"][5].__setitem__(2, 1e-9), "OHLC"),
+])
+def test_malformed_supplied_rows_are_refused(coinbase_client, mutate, message):
+    svc = coinbase_client.app.state.service
+    body = {"items": [{"key": KEY, "market": dict(MARKET), "volume": True, "series": _series(svc, "BTC/USD", 1)}]}
+    mutate(body)
+    response = coinbase_client.post("/api/screener/rows", json=body)
+    assert response.status_code == 400 and message in response.text, response.text
+
+
+def test_failed_series_is_reported_not_scored(coinbase_client):
+    svc = coinbase_client.app.state.service
+    series = {tf: {"failure": "Needs your connection", "fetched_at": None} for tf in svc.config.active_timeframes()}
+    response = coinbase_client.post("/api/screener/rows", json={
+        "items": [{"key": KEY, "market": MARKET, "volume": True, "series": series}]})
+    row = response.json()["rows"][0]
+    assert row["state"] == "no_data" and row["score"] is None
+    assert all(s["stale"] and s["failure"] for s in row["series"].values())

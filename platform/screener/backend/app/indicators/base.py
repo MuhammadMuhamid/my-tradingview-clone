@@ -28,6 +28,23 @@ class InsufficientData(ValueError):
         self.got = got
 
 
+class MissingInput(ValueError):
+    """R20-02: the series lacks an input this indicator needs (e.g. traded volume).
+
+    Distinct from InsufficientData: more bars would not help. The message is
+    plain user-facing text.
+    """
+
+
+NO_VOLUME = "needs traded volume; this market's prices carry none"
+
+
+def require_volume(df: pd.DataFrame) -> None:
+    """Refuse a volume-weighted calculation on a series with no traded volume (all NaN)."""
+    if len(df) and df["volume"].isna().all():
+        raise MissingInput(NO_VOLUME)
+
+
 def require_bars(df: pd.DataFrame, needed: int) -> None:
     if len(df) < needed:
         raise InsufficientData(needed, len(df))

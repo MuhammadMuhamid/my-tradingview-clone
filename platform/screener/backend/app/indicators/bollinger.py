@@ -21,7 +21,7 @@ from __future__ import annotations
 import pandas as pd
 
 from .. import ta
-from .base import clean, require_bars
+from .base import clean, require_bars, require_volume
 
 DEFAULTS = {"length": 20, "ma_type": "SMA", "source": "close", "mult": 2.0}
 
@@ -38,6 +38,7 @@ def _ma(src: pd.Series, length: int, kind: str, df: pd.DataFrame) -> pd.Series:
         return src.rolling(length, min_periods=length).apply(
             lambda w: (w * weights.values).sum() / weights.sum(), raw=True)
     if kind == "VWMA":
+        require_volume(df)
         vol = df["volume"].astype("float64")
         return ta.sma(src * vol, length) / ta.sma(vol, length)
     raise ValueError(f"unknown Bollinger basis MA type: {kind!r}")

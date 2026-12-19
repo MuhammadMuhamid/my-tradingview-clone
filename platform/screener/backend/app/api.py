@@ -12,6 +12,7 @@ import asyncio
 import logging
 import math
 import re
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -21,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import auth
 from .config import ConfigError
-from .service import ScreenerService
+from .service import FrameCache, ScreenerService
 from .timeframes import SUPPORTED, duration_ms
 from .indicators import candles as candle_patterns
 from .indicators import classical as classical_patterns
@@ -126,6 +127,87 @@ def _validated_pattern_rows(source: Any, step: int, as_of: int,
 
 log = logging.getLogger(__name__)
 
+#: R20-02: one account's own universe, scored from Platform-supplied bars.
+SCREENER_ROWS_MAX_ITEMS = 40
+_INSTRUMENT_KEY = re.compile(r"^instrument:v1:[A-Za-z0-9_.:-]{1,150}$")
+_SCREENER_MARKET_TYPES = {"spot", "perpetual", "stock", "etf", "fx_pair", "commodity"}
+
+
+def _screener_frame(raw: Any, step: int, as_of: int, volume: bool) -> pd.DataFrame:
+    """Closed bars `[open_time, open, high, low, close, volume]`, oldest first.
+
+    Ascending without overlap (a session break is a longer interval, never
+    filled); positive finite OHLC whose high/low bound open/close; a bar still
+    forming at `as_of` is dropped. `volume=False` (a market whose prices carry
+    no traded volume) blanks the column, so volume indicators refuse it.
+    """
+    if not isinstance(raw, list) or len(raw) > 2_000:
+        raise ValueError("bars must be a list of at most 2000 bars")
+    rows: list[tuple] = []
+    previous: int | None = None
+    for bar in raw:
+        if not isinstance(bar, list) or len(bar) != 6:
+            raise ValueError("each bar is [open_time, open, high, low, close, volume]")
+        opened = int(bar[0])
+        if previous is not None and opened < previous + step:
+            raise ValueError("bar open times must ascend without overlapping bars")
+        previous = opened
+        o, h, lo, c = (float(v) for v in bar[1:5])
+        if not all(math.isfinite(v) and v > 0 for v in (o, h, lo, c)) or h < max(o, c) or lo > min(o, c):
+            raise ValueError("invalid OHLC values")
+        v = float(bar[5]) if bar[5] is not None else math.nan
+        if volume and not (math.isfinite(v) and v >= 0):
+            raise ValueError("volume must be finite and non-negative")
+        if opened + step > as_of:
+            continue
+        rows.append((opened, o, h, lo, c, v if volume else math.nan))
+    df = pd.DataFrame(rows, columns=["ts", "open", "high", "low", "close", "volume"])
+    df["ts"] = df["ts"].astype("int64")
+    return df
+
+
+def _screener_item(svc: ScreenerService, item: Any, as_of: int) -> tuple[str, dict, FrameCache]:
+    if not isinstance(item, dict):
+        raise ValueError("each item must be an object")
+    key = item.get("key")
+    if not isinstance(key, str) or not _INSTRUMENT_KEY.fullmatch(key):
+        raise ValueError("item key must be a canonical instrument id")
+    market = item.get("market") or {}
+    venue, market_type = market.get("venue"), market.get("market_type")
+    symbol, label = market.get("symbol"), market.get("label")
+    if not isinstance(venue, str) or not _PATTERN_VENUE.fullmatch(venue):
+        raise ValueError("market venue is invalid")
+    if market_type not in _SCREENER_MARKET_TYPES:
+        raise ValueError("market type is not supported by the screener")
+    if not isinstance(symbol, str) or not 1 <= len(symbol) <= 64:
+        raise ValueError("market symbol is invalid")
+    if not isinstance(label, str) or not 1 <= len(label) <= 80:
+        raise ValueError("market label is invalid")
+    volume = item.get("volume") is True
+    timeframes = set(svc.config.active_timeframes())
+    series = item.get("series")
+    if not isinstance(series, dict) or not set(series) <= timeframes:
+        raise ValueError(f"series must be keyed by the screener's timeframes: {sorted(timeframes)}")
+    frames: dict[str, pd.DataFrame] = {}
+    fetched: dict[str, int | None] = {}
+    failures: dict[str, str] = {}
+    for tf, block in series.items():
+        if not isinstance(block, dict):
+            raise ValueError("each series must be an object")
+        fetched[tf] = int(block["fetched_at"]) if isinstance(block.get("fetched_at"), (int, float)) else None
+        if isinstance(block.get("failure"), str):
+            failures[tf] = block["failure"][:200]
+            continue
+        frames[tf] = _screener_frame(block.get("bars"), duration_ms(tf), as_of, volume)
+    identity = {
+        "exchange": venue, "venue": venue, "label": label, "market_type": market_type,
+        "contract_type": "perpetual" if market_type == "perpetual" else None, "linear": market_type == "perpetual",
+        "spot": market_type == "spot", "history_limit_bars": None,
+        "instrument_id": key, "symbol": symbol, "native_symbol": symbol, "volume": volume,
+    }
+    cache = FrameCache(venue, frames, fetched, failures, svc.cache.fetch_bars, market.get("omits_empty_bars") is True)
+    return key, identity, cache
+
 
 def create_app(service: ScreenerService | None = None, schedule: bool = True) -> FastAPI:
     svc = service or ScreenerService()
@@ -191,6 +273,34 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
         # snapshot is rebuilt only when bars advance, so its own copy can be
         # minutes old.
         return await asyncio.to_thread(svc.serve_snapshot)
+
+    @app.get("/api/screener/requirements")
+    async def screener_requirements() -> dict:
+        """R20-02: what a Platform-supplied row needs: timeframes and bars per series."""
+        return {"timeframes": svc.config.active_timeframes(), "bars": svc.cache.fetch_bars,
+                "max_items": SCREENER_ROWS_MAX_ITEMS}
+
+    @app.post("/api/screener/rows")
+    async def screener_rows(payload: dict[str, Any] = Body(...)) -> dict:
+        """R20-02: rows for one account's own universe, from bars the Platform read.
+
+        The same indicators, strategy and score as the shared table; this
+        service fetches nothing and stores nothing for these rows.
+        """
+        items = payload.get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= SCREENER_ROWS_MAX_ITEMS:
+            raise HTTPException(400, f"items must hold 1 to {SCREENER_ROWS_MAX_ITEMS} instruments")
+        as_of = payload.get("as_of")
+        as_of = int(as_of) if isinstance(as_of, (int, float)) and as_of > 0 else int(time.time() * 1000)
+        try:
+            parsed = [_screener_item(svc, item, as_of) for item in items]
+        except (ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        def build() -> list[dict]:
+            return [svc.frame_row(key, identity, cache).to_json() for key, identity, cache in parsed]
+
+        return {"timeframes": svc.config.active_timeframes(), "rows": await asyncio.to_thread(build)}
 
     @app.get("/api/strategy")
     async def strategy_view() -> dict:

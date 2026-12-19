@@ -8,6 +8,7 @@ so a user hammering the sort control cannot rate-limit the exchange.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import threading
@@ -19,7 +20,7 @@ from typing import Any
 import pandas as pd
 
 from . import calibration as calib
-from .cache import CandleCache, SeriesStatus, data_through, now_ms, quiet_since, series_is_stale
+from .cache import CandleCache, SeriesFailure, SeriesStatus, data_through, now_ms, quiet_since, series_is_stale
 from .config import CONFIG_DIR, ConfigStore
 from .exchange import (
     SPOT_EXCHANGES, CcxtFeed, MarketFeed, SymbolResolution, history_cap_for, resolve_symbols, venue_for,
@@ -27,9 +28,9 @@ from .exchange import (
 from . import strategy as strat
 from .indicators import REGISTRY, STRATEGY_EXTRAS
 from .indicators import pivots as pivots_mod
-from .indicators.base import InsufficientData
+from .indicators.base import InsufficientData, MissingInput
 from .scoring import compute as compute_score
-from .store import OhlcvStore
+from .store import COLUMNS, OhlcvStore
 from .timeframes import duration_ms
 
 log = logging.getLogger(__name__)
@@ -187,6 +188,49 @@ class ScreenerRow:
             "errors": self.errors,
             "note": self.note,
         }
+
+
+class FrameCache:
+    """R20-02: CandleCache's read side over bars the Platform supplied.
+
+    One instrument's closed bars per timeframe, already read through the
+    Platform's own market path (any reachable venue, stocks, ETFs, FX). The
+    row, strategy and pivot code reads it exactly as it reads the ccxt cache,
+    so every number comes from the same calculation; nothing here fetches.
+    """
+
+    def __init__(self, venue: str, frames: dict[str, pd.DataFrame], fetched_at: dict[str, int | None],
+                 failures: dict[str, str], fetch_bars: int, omits_empty_bars: bool) -> None:
+        self.exchange_id = venue
+        self.frames = frames
+        self.fetched_at = fetched_at
+        self.series_failures = failures
+        self.fetch_bars = fetch_bars
+        self.omits_empty_bars = omits_empty_bars
+        self.failures: dict[tuple[str, str], SeriesFailure] = {}
+
+    def get(self, symbol: str, timeframe: str, bars: int | None = None) -> pd.DataFrame:
+        df = self.frames.get(timeframe)
+        if df is None:
+            return pd.DataFrame({c: pd.Series(dtype="int64" if c == "ts" else "float64") for c in COLUMNS})
+        return df.tail(bars or self.fetch_bars).reset_index(drop=True)
+
+    def failure(self, symbol: str, timeframe: str) -> SeriesFailure | None:
+        reason = self.series_failures.get(timeframe)
+        if reason is None:
+            return None
+        at = self.fetched_at.get(timeframe) or now_ms()
+        return SeriesFailure(kind="error", detail=reason, at=at, attempts=1, retry_at=at)
+
+    def status(self, symbol: str, timeframe: str, error: str | None = None) -> SeriesStatus:
+        df = self.get(symbol, timeframe)
+        last_bar_ts = int(df["ts"].iloc[-1]) if len(df) else None
+        return SeriesStatus(
+            symbol=symbol, timeframe=timeframe, bars=len(df), last_bar_ts=last_bar_ts,
+            last_close_ts=None if last_bar_ts is None else last_bar_ts + duration_ms(timeframe),
+            fetched_at=self.fetched_at.get(timeframe), error=error,
+            failure=self.failure(symbol, timeframe), omits_empty_bars=self.omits_empty_bars,
+        )
 
 
 class ScreenerService:
@@ -553,7 +597,7 @@ class ScreenerService:
                     # DataFrame, so the owning service supplies it explicitly.
                     params = {**params, "bar_duration_ms": duration_ms(tf)}
                 row.indicators[name] = REGISTRY[name].compute(df, params)
-            except InsufficientData as exc:
+            except (InsufficientData, MissingInput) as exc:
                 row.errors[name] = str(exc)
             except Exception as exc:  # one bad indicator must not blank the row
                 log.exception("%s failed on %s %s", name, symbol, tf)
@@ -591,6 +635,19 @@ class ScreenerService:
         if row.errors:
             row.state = "partial" if row.indicators else "no_data"
         return row
+
+    def frame_row(self, key: str, market: dict[str, Any], cache: FrameCache) -> ScreenerRow:
+        """R20-02: one row from Platform-supplied bars, through the same build_row.
+
+        A shallow view of this service with the cache and identity swapped:
+        the shared indicator, strategy and scoring settings apply unchanged, and
+        nothing touches this service's own cache, store or symbol list.
+        """
+        view = copy.copy(self)
+        view.cache = cache
+        view.resolution = SymbolResolution(native={key: market.get("symbol", key)})
+        view.market_identity = lambda symbol: {**market, "config_symbol": key}  # type: ignore[method-assign]
+        return view.build_row(key)
 
     def rows(self) -> list[ScreenerRow]:
         return [self.build_row(s) for s in self.config.doc["symbols"]]
@@ -731,6 +788,10 @@ class ScreenerService:
                 ctx[name] = None
                 if unavailable is not None:
                     unavailable[name] = f"too few closed bars (needs {exc.needed}, has {exc.got})"
+            except MissingInput as exc:
+                ctx[name] = None
+                if unavailable is not None:
+                    unavailable[name] = str(exc)
             except Exception:
                 log.exception("strategy indicator %s failed on %s %s", name, symbol, timeframe)
                 ctx[name] = None

@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from .. import ta
-from .base import clean, require_bars
+from .base import clean, require_bars, require_volume
 
 DEFAULTS = {
     "length": 130,
@@ -80,6 +80,7 @@ def series(df: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
 
 
 def compute(df: pd.DataFrame, params: dict | None = None) -> dict:
+    require_volume(df)
     p = {**DEFAULTS, **(params or {})}
     # rolling sum over `length` bars, on top of a `length`-bar SMA shifted by one.
     require_bars(df, 2 * int(p["length"]) + int(p["signalLength"]) + 2)
