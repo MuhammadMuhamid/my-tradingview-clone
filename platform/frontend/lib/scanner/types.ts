@@ -19,12 +19,23 @@ export interface MarketIdentity {
   label?: string;
   /** Set when the venue serves no deeper history (Kraken: 720 bars). */
   history_limit_bars?: number | null;
-  market_type: "spot";
-  contract_type: null;
+  /** "spot" on the shared list; R20-02: an account's own list also scores perpetual, stock, etf, fx_pair, commodity. */
+  market_type: string;
+  contract_type: string | null;
   linear: boolean;
-  spot: true;
+  spot: boolean;
   config_symbol?: string;
   native_symbol?: string | null;
+  /** R20-02 (own list): the exact canonical instrument the row was scored from. */
+  instrument_id?: string;
+  /** R20-02 (own list): plain ticker (AAPL, BTCUSDT, EURUSD). */
+  symbol?: string;
+  base?: string;
+  quote?: string;
+  /** R20-02: false where the market's prices carry no traded volume (FX, metals). */
+  volume?: boolean;
+  /** R20-02: the market's trading session now, for session markets. */
+  session?: { open: boolean; reason?: string };
 }
 
 /** The latest failed read of one series, kept until a read succeeds (SCR-01). */
@@ -62,7 +73,12 @@ export interface SeriesInfo {
  * shows its last valid values and is never ranked with current rows.
  */
 export interface RowFreshness {
-  state: "current" | "stale" | "failed";
+  /**
+   * R20-02: "closed" is never sent by the service; the page derives it for a
+   * session market (stock, ETF, FX, metal) whose session is closed now and
+   * whose data only stopped at that close (see `freshnessOf`).
+   */
+  state: "current" | "stale" | "failed" | "closed";
   /** Oldest `data_through` among the row's series. */
   as_of: number | null;
   stale_timeframes: string[];
@@ -223,6 +239,10 @@ export interface ScreenerRow {
   state: "ok" | "partial" | "unresolved" | "no_data";
   price: number | null;
   change_24h_pct: number | null;
+  /** R20-02 Performance (absent from older Screener builds). */
+  change_7d_pct?: number | null;
+  change_30d_pct?: number | null;
+  turnover_24h?: number | null;
   indicators: Partial<Record<IndicatorKey, IndicatorResult>>;
   series: Record<string, SeriesInfo>;
   errors: Record<string, string>;
@@ -280,3 +300,24 @@ export interface Snapshot {
   series_summary?: SeriesSummary;
   freshness?: { current_rows: number; stale_rows: number; snapshot_computed_at: number; rule: string };
 }
+
+/** R20-02: the Screener views an account can choose. */
+export type ScreenerColumnSet = "overview" | "performance" | "technicals" | "checklist";
+
+export interface ScreenerPreferences {
+  /** One of the account's own watchlists; null = the shared starter list. */
+  watchlistId: string | null;
+  columnSet: ScreenerColumnSet;
+}
+
+/** R20-02: the account's own list, scored. `kind: "starter"` = use the shared table. */
+export type PersonalScreener =
+  | { universe: { kind: "starter" }; preferences: ScreenerPreferences }
+  | {
+    universe: { kind: "watchlist"; id: string; name: string; markets: number; listed: number };
+    preferences: ScreenerPreferences;
+    computedAt: number;
+    timeframes: string[];
+    rows: ScreenerRow[];
+    skipped: Array<{ symbol: string; reason: string }>;
+  };

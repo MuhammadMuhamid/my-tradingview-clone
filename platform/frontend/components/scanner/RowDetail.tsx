@@ -5,6 +5,7 @@ import { CalibrationPanel } from "./CalibrationPanel";
 import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/scanner/format";
 import { scannerActionHrefs } from "@/lib/spotScene";
+import { rowMarketLabel, rowName } from "@/lib/scanner/columns";
 import { useCanTrade } from "@/lib/session";
 import { patternChartQuery } from "@/lib/patternLibrary";
 import type { CandlePattern, RowScore, ScreenerRow, SrLevel } from "@/lib/scanner/types";
@@ -157,9 +158,13 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
       through: typeof through === "number" ? through : null });
     return actions.chart && query ? actions.chart + query : null;
   };
-  const marketLabel = row.market?.spot
-    ? `${row.market.label ?? (row.market.exchange === "binance" ? "Binance" : row.market.exchange)} Spot`
-    : "market identity unavailable";
+  // R20-02: an own-list row names its exact market (Kraken · SPOT, Nasdaq · STOCK); never its canonical id.
+  const own = Boolean(row.market?.instrument_id);
+  const marketLabel = own ? rowMarketLabel(row) ?? "market identity unavailable"
+    : row.market?.spot
+      ? `${row.market.label ?? (row.market.exchange === "binance" ? "Binance" : row.market.exchange)} Spot`
+      : "market identity unavailable";
+  const name = rowName(row);
   const linkClass = "inline-flex h-7 items-center rounded border border-border px-2 text-xs text-ink hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
   return (
@@ -171,12 +176,12 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
         <div className="sticky left-0 grid w-[min(1180px,100vw)] gap-6 px-4 py-3 md:grid-cols-3">
           <section className="min-w-0 md:col-span-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="mr-1 text-xs font-semibold">{row.symbol} · {marketLabel}</span>
+              <span className="mr-1 text-xs font-semibold">{name} · {marketLabel}</span>
               {chartHref && <Link href={chartHref} className={linkClass}>Open Chart</Link>}
               {actions.alert && <Link href={actions.alert} className={linkClass}>Create Alert</Link>}
               {actions.trade && canTrade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
               {!actions.chart && (
-                <button disabled title={`No chart instrument matches ${row.symbol} on ${marketLabel} exactly`}
+                <button disabled title={`No chart instrument matches ${name} on ${marketLabel} exactly`}
                   className={`${linkClass} cursor-not-allowed text-ink-muted opacity-60`}>
                   Spot actions unavailable
                 </button>
@@ -188,12 +193,12 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
               {onRemove && (
                 <button disabled={busy} onClick={() => onRemove(row.symbol)}
                   className="ml-auto rounded border border-border px-2 py-1 text-xs text-down hover:bg-state-hover disabled:opacity-50">
-                  Remove symbol
+                  {own ? "Remove from list" : "Remove symbol"}
                 </button>
               )}
             </div>
             <p className="mt-1 text-[10px] text-ink-muted">
-              {actions.chart ? `Chart opens this exact ${marketLabel} pair. ` : ""}
+              {actions.chart ? own ? "Chart opens this exact market. " : `Chart opens this exact ${marketLabel} pair. ` : ""}
               {!actions.alert ? ""
                 : canTrade ? "Alert and Trade only prefill their existing review flows; neither action saves, arms, sizes, or submits anything."
                 : "Alert only prefills the alert dialog; it saves and arms nothing until you confirm."}

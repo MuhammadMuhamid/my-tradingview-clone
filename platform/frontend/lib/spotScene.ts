@@ -1,4 +1,5 @@
 import type { ScreenerRow } from "@/lib/scanner/types";
+import { isCanonicalInstrumentId } from "@/lib/instrument";
 
 const PLATFORM_SYMBOL = /^[A-Z0-9]{2,24}$/;
 const SCANNER_SYMBOL = /^([A-Z0-9]{1,20})\/([A-Z0-9]{1,20})$/;
@@ -9,7 +10,6 @@ const SCANNER_SYMBOL = /^([A-Z0-9]{1,20})\/([A-Z0-9]{1,20})$/;
  * for bitcoin), so a ccxt `BTC/USD` cannot be named without guessing.
  */
 const CANONICAL_CHART_VENUES: Readonly<Record<string, string>> = { coinbaseexchange: "COINBASE" };
-const CANONICAL_SPOT_ID = /^instrument:v1:(COINBASE):spot:([A-Z0-9]{1,20}):([A-Z0-9]{1,20}):\3:spot$/;
 
 export interface ScannerActionHrefs {
   chart: string | null;
@@ -24,6 +24,10 @@ export interface ScannerActionHrefs {
  */
 export function platformSpotSymbol(row: ScreenerRow): string | null {
   const market = row.market;
+  // R20-02: a row of the account's own list names its exact instrument.
+  if (market?.instrument_id) {
+    return row.state !== "unresolved" && isCanonicalInstrumentId(market.instrument_id) ? market.instrument_id : null;
+  }
   if (!market || row.state === "unresolved" || !market.spot) return null;
   const canonicalVenue = CANONICAL_CHART_VENUES[market.exchange];
   if (market.exchange !== "binance" && !canonicalVenue) return null;
@@ -42,7 +46,7 @@ export function scannerActionHrefs(row: ScreenerRow): ScannerActionHrefs {
   const query = `source=scanner&symbol=${encodeURIComponent(symbol)}`;
   // Alerts and the Trade panel stay on their existing Binance Spot workflow;
   // another venue's row opens its own chart only.
-  if (CANONICAL_SPOT_ID.test(symbol)) return { chart: `/chart?${query}`, alert: null, trade: null };
+  if (isCanonicalInstrumentId(symbol)) return { chart: `/chart?${query}`, alert: null, trade: null };
   return {
     chart: `/chart?${query}`,
     alert: `/alerts?${query}&create=level`,
@@ -53,7 +57,8 @@ export function scannerActionHrefs(row: ScreenerRow): ScannerActionHrefs {
 /** The link's symbol: a compact Binance pair (upper-cased) or an exact canonical spot id. */
 function scannerSymbol(params: URLSearchParams): string | null {
   const raw = params.get("symbol") ?? "";
-  if (CANONICAL_SPOT_ID.test(raw)) return raw;
+  // R20-02: any exact canonical instrument (an own-list row: Kraken, Nasdaq, OANDA…).
+  if (isCanonicalInstrumentId(raw)) return raw;
   const symbol = raw.toUpperCase();
   return PLATFORM_SYMBOL.test(symbol) ? symbol : null;
 }
@@ -94,7 +99,7 @@ export function parseScannerChartTarget(search: string): {
   if (panel !== null && panel !== "manual") return null;
   const symbol = scannerSymbol(params)!;
   // The Trade panel prefill is a Binance Spot workflow only.
-  if (panel === "manual" && CANONICAL_SPOT_ID.test(symbol)) return null;
+  if (panel === "manual" && isCanonicalInstrumentId(symbol)) return null;
   const target = { symbol, panel: panel as "manual" | null };
   const accountId = params.get("account");
   const positionId = params.get("position") ?? "";
@@ -127,5 +132,5 @@ export function parseScannerAlertTarget(search: string): { symbol: string } | nu
   const params = scannerTarget(search);
   if (!params || params.get("create") !== "level") return null;
   const symbol = scannerSymbol(params)!;
-  return CANONICAL_SPOT_ID.test(symbol) ? null : { symbol };
+  return isCanonicalInstrumentId(symbol) ? null : { symbol };
 }

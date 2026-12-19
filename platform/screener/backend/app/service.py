@@ -154,6 +154,14 @@ class ScreenerRow:
     market: dict[str, Any] = field(default_factory=dict)
     price: float | None = None
     change_24h_pct: float | None = None
+    #: R20-02 Performance: change over 7 and 30 days, from the longest cached
+    #: series (time-based: the last close at or before that many days ago);
+    #: None when the series does not reach back that far.
+    change_7d_pct: float | None = None
+    change_30d_pct: float | None = None
+    #: Value traded over the last 24 h of closed bars (close x volume, quote
+    #: currency); None where the market carries no traded volume.
+    turnover_24h: float | None = None
     indicators: dict[str, Any] = field(default_factory=dict)
     series: dict[str, RowSeries] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
@@ -178,6 +186,9 @@ class ScreenerRow:
             "state": self.state,
             "price": self.price,
             "change_24h_pct": self.change_24h_pct,
+            "change_7d_pct": self.change_7d_pct,
+            "change_30d_pct": self.change_30d_pct,
+            "turnover_24h": self.turnover_24h,
             "indicators": self.indicators,
             "score": self.score,
             "empirical": self.empirical,
@@ -549,6 +560,37 @@ class ScreenerService:
             return price, ((price / earlier) - 1.0) * 100.0 if earlier else None
         return None, None
 
+    def _performance(self, symbol: str, tfs: list[str]) -> tuple[float | None, float | None, float | None]:
+        """R20-02: 7d / 30d change from the longest series, and 24h value traded.
+
+        Read from bars already cached for the row; nothing is fetched. A change
+        is None when the series does not reach back that far; turnover is None
+        when the series carries no traded volume.
+        """
+        if not tfs:
+            return None, None, None
+        df = self.cache.get(symbol, tfs[-1])
+        if len(df) < 2:
+            return None, None, None
+        last_close_ts = int(df["ts"].iloc[-1]) + duration_ms(tfs[-1])
+        price = float(df["close"].iloc[-1])
+
+        def change(days: int) -> float | None:
+            cutoff = last_close_ts - days * DAY_MS
+            closes = df["ts"] + duration_ms(tfs[-1])
+            earlier = df.loc[closes <= cutoff, "close"]
+            if earlier.empty or int(df["ts"].iloc[0]) + duration_ms(tfs[-1]) > cutoff:
+                return None
+            base = float(earlier.iloc[-1])
+            return ((price / base) - 1.0) * 100.0 if base else None
+
+        turnover = None
+        short = self.cache.get(symbol, tfs[0])
+        if len(short) and not short["volume"].isna().all():
+            recent = short[short["ts"] + duration_ms(tfs[0]) > int(short["ts"].iloc[-1]) + duration_ms(tfs[0]) - DAY_MS]
+            turnover = float((recent["close"] * recent["volume"]).sum())
+        return change(7), change(30), turnover
+
     def build_row(self, symbol: str) -> ScreenerRow:
         if symbol in self.resolution.unresolved:
             return ScreenerRow(
@@ -561,6 +603,7 @@ class ScreenerService:
 
         row = ScreenerRow(symbol=symbol, state="ok", market=self.market_identity(symbol))
         row.price, row.change_24h_pct = self._price_and_change(symbol, tfs)
+        row.change_7d_pct, row.change_30d_pct, row.turnover_24h = self._performance(symbol, tfs)
 
         frames: dict[str, pd.DataFrame] = {}
         for tf in tfs:

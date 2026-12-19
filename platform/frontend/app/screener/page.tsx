@@ -1,24 +1,42 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, Notice } from "@/components/ui";
 import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
-import { COLUMNS } from "@/lib/scanner/columns";
+import { COLUMNS, COLUMN_SET_LABELS } from "@/lib/scanner/columns";
 import { api } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
-import { freshnessOf } from "@/lib/scanner/freshness";
-import { INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type MarketIdentity, type SeriesSummary, type Snapshot } from "@/lib/scanner/types";
+import { freshnessOf, isCurrent } from "@/lib/scanner/freshness";
+import {
+  INDICATOR_KEYS, TIMEFRAMES, type IndicatorKey, type MarketIdentity, type PersonalScreener, type ScreenerColumnSet,
+  type ScreenerPreferences, type SeriesSummary, type Snapshot,
+} from "@/lib/scanner/types";
 import {
   screenerShariahIdentity, screenerShariahStatus, shariahApi, type ScreenerShariahStatus, type ShariahMode,
 } from "@/lib/shariah";
 import { WORKSTATION_CATEGORIES, type WorkstationCategory } from "@/lib/workstation";
 import { FindMarketButton } from "@/components/tv/FindMarketButton";
-import type { SymbolSearchResult } from "@/lib/api";
-import { displayTicker, displayVenue } from "@/lib/instrument";
+import {
+  api as platformApi, isStaleRevision, revisionedApi, WATCHLISTS_CHANGED_EVENT, type ServerWatchlist, type SymbolSearchResult,
+} from "@/lib/api";
+import { canonicalizeLegacySpotSymbol, displayTicker, displayVenue } from "@/lib/instrument";
+
+/** R20-02: the server's own default, used when the account's choice cannot be read. */
+const DEFAULT_PREFERENCES: ScreenerPreferences = { watchlistId: null, columnSet: "overview" };
+const VIEWS: readonly ScreenerColumnSet[] = ["overview", "performance", "technicals", "checklist"];
+/** An own list is re-scored at most this often while the page is visible (the server caches 60 s). */
+const OWN_LIST_POLL_MS = 120_000;
+const NEW_LIST = "__new";
+type OwnScan = Extract<PersonalScreener, { rows: unknown }>;
+
+/** The same identity rule the server's own-list scan uses (canonical id, or a legacy Binance pair). */
+function sameListEntry(entry: string, key: string): boolean {
+  return (canonicalizeLegacySpotSymbol(entry) ?? entry).toLowerCase() === key.toLowerCase();
+}
 
 /**
  * POLISH-01: what a market found by name means for the Screener's add field.
@@ -75,6 +93,23 @@ export default function ScannerPage() {
   const [category, setCategory] = useState<WorkstationCategory>("crypto_spot");
   const [categoryFields, setCategoryFields] = useState<Array<{ id: string; label: string; semantic: string }>>([]);
   const spotCategory = category === "crypto_spot";
+  /*
+   * R20-02: the account's own list and view. `preferences` is null until read
+   * (the table waits, so a saved Strategy checklist never flashes Overview).
+   */
+  const [preferences, setPreferences] = useState<ScreenerPreferences | null>(null);
+  const [lists, setLists] = useState<ServerWatchlist[]>([]);
+  const [mine, setMine] = useState<PersonalScreener | null>(null);
+  const [mineError, setMineError] = useState<string | null>(null);
+  /** Outcome of the last own-list action (added, already listed, could not save). */
+  const [listNote, setListNote] = useState<string | null>(null);
+  const mineSeq = useRef(0);
+  const ownListId = preferences?.watchlistId ?? null;
+  const ownListRef = useRef<string | null>(null);
+  ownListRef.current = ownListId;
+  /** Whether the shared table is what is shown (its 15-second poll runs only then). */
+  const starterShownRef = useRef(true);
+  const columnSet = preferences?.columnSet ?? DEFAULT_PREFERENCES.columnSet;
 
   const load = useCallback(async () => {
     try {
@@ -85,6 +120,26 @@ export default function ScannerPage() {
     }
   }, []);
 
+  /*
+   * R20-02: what the table shows. On an own list: the shared snapshot's
+   * settings (strategy, indicator timeframes, scoring) with the list's own
+   * scored rows — the same calculation, never a second scanner. A list the
+   * server no longer finds falls back to the starter list, said once.
+   */
+  const ownList: OwnScan | null = ownListId && mine?.universe.kind === "watchlist"
+    && mine.preferences.watchlistId === ownListId ? mine as OwnScan : null;
+  const ownListGone = Boolean(ownListId && mine?.universe.kind === "starter");
+  const onStarter = !ownListId || ownListGone;
+  starterShownRef.current = onStarter;
+  const viewSnapshot = useMemo<Snapshot | null>(() => {
+    if (onStarter) return snapshot;
+    if (!snapshot || !ownList) return null;
+    return {
+      ...snapshot, rows: ownList.rows, last_refresh_at: ownList.computedAt, last_refresh_error: null,
+      unverified_symbols: [], series_summary: undefined, freshness: undefined,
+    };
+  }, [onStarter, snapshot, ownList]);
+
   /**
    * The scanner service knows nothing about Shariah, so the status is joined in
    * here rather than pushed into that service. OWNER17 SH-01C: each row is read
@@ -93,9 +148,9 @@ export default function ScannerPage() {
    * decision and never a Binance one. Read when the set of rows changes, not
    * per 15-second refresh: classifications change on publication, not on ticks.
    */
-  const shariahIdentities = useMemo(() => [...new Set((snapshot?.rows ?? [])
-    .map((row) => screenerShariahIdentity(row, snapshot!))
-    .filter((id): id is string => id !== null))].sort().join(","), [snapshot]);
+  const shariahIdentities = useMemo(() => [...new Set((viewSnapshot?.rows ?? [])
+    .map((row) => screenerShariahIdentity(row, viewSnapshot!))
+    .filter((id): id is string => id !== null))].sort().join(","), [viewSnapshot]);
   const loadShariah = useCallback(async (identities: string, current: () => boolean) => {
     try {
       const ids = identities ? identities.split(",") : [];
@@ -131,10 +186,51 @@ export default function ScannerPage() {
     void load();
     void loadPresets();
     const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
+      // The shared table's 15-second poll is for the shared list; an own list has its own (below).
+      if (document.visibilityState === "visible" && starterShownRef.current) void load();
     }, 15_000);
     return () => window.clearInterval(id);
   }, [load, loadPresets]);
+
+  const loadLists = useCallback(async () => {
+    try { setLists(await platformApi.listWatchlists()); } catch { /* the chooser keeps what it had */ }
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    void api.preferences().then((value) => { if (current) setPreferences(value); },
+      () => { if (current) setPreferences(DEFAULT_PREFERENCES); });
+    void loadLists();
+    const onChanged = () => void loadLists();
+    window.addEventListener(WATCHLISTS_CHANGED_EVENT, onChanged);
+    return () => { current = false; window.removeEventListener(WATCHLISTS_CHANGED_EVENT, onChanged); };
+  }, [loadLists]);
+
+  /** The own list, scored by the server (bounded, cached; `refresh` asks for a new scan). */
+  const loadMine = useCallback(async (refresh = false) => {
+    const token = ++mineSeq.current;
+    try {
+      const next = await api.mine(refresh);
+      if (token !== mineSeq.current) return;
+      // The stored choice changed elsewhere (another tab): follow it rather than wait for a list never scanned.
+      if (next.preferences.watchlistId !== ownListRef.current) setPreferences(next.preferences);
+      setMine(next);
+      setMineError(null);
+    } catch (nextError) {
+      if (token !== mineSeq.current) return;
+      setMineError(message(nextError));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ownListId) { mineSeq.current += 1; setMine(null); setMineError(null); return; }
+    setMine(null);
+    void loadMine();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadMine();
+    }, OWN_LIST_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [ownListId, loadMine]);
 
   useEffect(() => {
     let current = true;
@@ -184,13 +280,97 @@ export default function ScannerPage() {
     });
   };
 
+
+  /** R20-02: save one preference change; the page follows the server's stored answer. */
+  const savePreferences = async (change: Partial<ScreenerPreferences>) => {
+    /*
+     * A view applies at once. A LIST applies only once stored: the server scans
+     * the stored list (review M1), so switching before the save confirms would
+     * scan the old one — and an unsaved list could not be scanned at all.
+     */
+    const listChange = change.watchlistId !== undefined;
+    if (!listChange) setPreferences((old) => ({ ...(old ?? DEFAULT_PREFERENCES), ...change }));
+    try {
+      setPreferences(await api.setPreferences(change));
+      setListNote(null);
+    } catch (nextError) {
+      setListNote(listChange
+        ? `Your list choice could not be saved, so the Screener stays on its current list. ${shortReason(message(nextError))}`
+        : `Your choice could not be saved, so it lasts only until you leave this page. ${shortReason(message(nextError))}`);
+    }
+  };
+
+  const chooseList = async (value: string) => {
+    setListNote(null);
+    if (value !== NEW_LIST) { await savePreferences({ watchlistId: value || null }); return; }
+    const name = (await ask.promptFor({
+      title: "New Screener list", label: "List name", placeholder: "For example: US tech, FX majors",
+      confirmLabel: "Create",
+    }))?.trim();
+    if (!name) return;
+    setBusy("Creating list");
+    try {
+      // Read the lists now: a list of this name may exist (made in another tab), and saving by name would empty it.
+      const current = await platformApi.listWatchlists();
+      setLists(current);
+      if (current.some((item) => item.name.trim().toUpperCase() === name.toUpperCase())) {
+        setListNote(`You already have a list called ${name}. Choose it from the list menu.`);
+        return;
+      }
+      const created = await platformApi.upsertWatchlist({ name, symbols: [] });
+      await loadLists();
+      window.dispatchEvent(new window.Event(WATCHLISTS_CHANGED_EVENT));
+      await savePreferences({ watchlistId: created.id });
+    } catch (nextError) {
+      setListNote(`The list could not be created. ${shortReason(message(nextError))}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Change this account's own list (at the revision just read, so a change made elsewhere is not undone). */
+  const editOwnList = async (label: string, edit: (row: ServerWatchlist) => string[] | string) => {
+    if (!ownListId) return;
+    setBusy(label);
+    setListNote(null);
+    try {
+      const row = (await platformApi.listWatchlists()).find((item) => item.id === ownListId);
+      if (!row) { setListNote("That list no longer exists."); return; }
+      const next = edit(row);
+      if (typeof next === "string") { setListNote(next); return; }
+      await revisionedApi.updateWatchlist(row.id, { symbols: next }, row.revision);
+      await loadLists();
+      window.dispatchEvent(new window.Event(WATCHLISTS_CHANGED_EVENT));
+      await loadMine(true);
+    } catch (nextError) {
+      setListNote(isStaleRevision(nextError) ? "This list changed elsewhere; it has been reloaded. Try again."
+        : `The list could not be changed. ${shortReason(message(nextError))}`);
+      void loadLists();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const addToOwnList = (symbol: string) => void editOwnList("Adding market", (row) =>
+    row.symbols.some((entry) => sameListEntry(entry, canonicalizeLegacySpotSymbol(symbol) ?? symbol))
+      ? `${displayTicker(symbol)} is already on ${row.name}.` : [...row.symbols, symbol]);
+  const removeFromOwnList = (key: string) => {
+    void ask.confirm({
+      title: `Remove ${displayTicker(key)} from ${listName}?`,
+      body: "Only your list changes. The market stays on your other lists and on the chart.",
+      confirmLabel: "Remove", tone: "danger",
+    }).then((ok) => {
+      if (ok) void editOwnList("Removing market", (row) => row.symbols.filter((entry) => !sameListEntry(entry, key)));
+    });
+  };
+
   const state = useMemo(() => {
-    const rows = snapshot?.rows ?? [];
+    const rows = viewSnapshot?.rows ?? [];
     return {
       partial: rows.filter((row) => row.state === "partial" || row.state === "no_data").length,
       unresolved: rows.filter((row) => row.state === "unresolved").length,
       // SCR-01: the service's per-row freshness, evaluated when served (stale or failed).
-      stale: rows.filter((row) => { const f = freshnessOf(row); return f !== null && f.state !== "current"; }).length,
+      // R20-02: a closed session's latest values are not stale (isCurrent).
+      stale: rows.filter((row) => freshnessOf(row) !== null && !isCurrent(row)).length,
       /*
        * Whether ANY row actually resolved against the exchange.
        *
@@ -213,22 +393,22 @@ export default function ScannerPage() {
       firstNote: rows[0]?.note ?? null,
       total: rows.length,
     };
-  }, [snapshot]);
+  }, [viewSnapshot]);
   /**
    * The snapshot the table renders, with the Shariah status joined onto each
    * row by its exact listing identity. A row with no exact identity, or no
    * answer, reads UNKNOWN — never another venue's classification.
    */
   const shariahSnapshot = useMemo(() => {
-    if (!snapshot || !shariahStatuses) return snapshot;
+    if (!viewSnapshot || !shariahStatuses) return viewSnapshot;
     return {
-      ...snapshot,
-      rows: snapshot.rows.map((row) => {
-        const identity = screenerShariahIdentity(row, snapshot);
+      ...viewSnapshot,
+      rows: viewSnapshot.rows.map((row) => {
+        const identity = screenerShariahIdentity(row, viewSnapshot);
         return { ...row, shariah: (identity && shariahStatuses.get(identity)) || ("UNKNOWN" as const) };
       }),
     };
-  }, [snapshot, shariahStatuses]);
+  }, [viewSnapshot, shariahStatuses]);
 
   /*
    * DATA-06 / SH-01C: Shariah decisions belong to one exact listing (a ticker
@@ -237,10 +417,15 @@ export default function ScannerPage() {
    * "eligible only" toggle would just empty the table; it is disabled and says
    * why instead. No ruling is borrowed.
    */
-  const shariahVenueAssessed = !snapshot || snapshot.exchange.toLowerCase() === "binance"
+  const shariahVenueAssessed = !snapshot || !onStarter || snapshot.exchange.toLowerCase() === "binance"
     || shariahIdentities.length > 0;
   const categoryLabel = WORKSTATION_CATEGORIES.find((item) => item.id === category)?.label ?? category;
-  const marketLabel = spotCategory
+  const listName = ownList ? ownList.universe.name
+    : lists.find((item) => item.id === ownListId)?.name ?? "Your list";
+  const starterLabel = snapshot?.market.spot
+    ? `${snapshot.market.label ?? (snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange)} Spot`
+    : "Crypto Spot";
+  const marketLabel = spotCategory && !onStarter ? listName : spotCategory
     ? snapshot?.market.spot
       ? `${snapshot.market.label ?? (snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange)} Spot`
       // Before the snapshot names its venue: say only what is known.
@@ -324,9 +509,10 @@ export default function ScannerPage() {
               unavailable" banner insisting it was still loading.
             */}
             <p className="mt-0.5 text-[11px] text-ink-muted">
-              {spotCategory ? "Exact Spot instruments" : "Separate market semantics"} · {!spotCategory
+              {spotCategory && !onStarter ? "Your list · exact markets on any venue" : spotCategory ? "Exact Spot instruments" : "Separate market semantics"} · {!spotCategory
                 ? "no compatible compute snapshot installed"
                 : error ? "market identity unknown"
+                  : !onStarter ? ownList ? "scored from your own market data" : mineError ? "your list could not be scored" : "scoring your list…"
                   : !snapshot ? "market identity loading"
                     : !state.resolvedAny
                       ? state.total === 0
@@ -344,6 +530,27 @@ export default function ScannerPage() {
               {WORKSTATION_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </label>
+          {spotCategory && <>
+            <label className="flex items-center gap-1 text-ink-muted"
+              data-help="Which markets the Screener scores for you. The starter list is shared by everyone; your own lists are your watchlists and can hold stocks, ETFs, FX, metals and crypto on any venue the chart reads.">
+              <span>List</span>
+              <select aria-label="Screener list" className="scanner-select max-w-[14rem]" disabled={preferences === null || busy !== null}
+                value={onStarter ? "" : ownListId ?? ""} onChange={(event) => void chooseList(event.target.value)}>
+                <option value="">Starter · {starterLabel}</option>
+                {lists.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.symbols.length})</option>)}
+                <option value={NEW_LIST}>New list…</option>
+              </select>
+            </label>
+            <span role="group" aria-label="Screener view" className="flex items-center gap-1">
+              {VIEWS.map((view) => (
+                <button key={view} className="scanner-control" aria-pressed={columnSet === view}
+                  disabled={preferences === null}
+                  onClick={() => { if (columnSet !== view) void savePreferences({ columnSet: view }); }}>
+                  {COLUMN_SET_LABELS[view]}
+                </button>
+              ))}
+            </span>
+          </>}
           {!spotCategory && (
             <span role="status" className="rounded border border-warn/40 bg-warn/10 px-2 py-1 text-warn">
               {categoryLabel} fields are category-specific; this installed compute service has no compatible snapshot.
@@ -351,9 +558,13 @@ export default function ScannerPage() {
           )}
           {spotCategory && <>
           <span className="text-ink-muted">
-            {snapshot
-              ? `${snapshot.rows.length} symbols · refreshed ${fmtAge(snapshot.last_refresh_at)}`
-              : error ? "No snapshot loaded" : "Loading cached snapshot…"}
+            {!onStarter
+              ? ownList
+                ? `${ownList.rows.length} market${ownList.rows.length === 1 ? "" : "s"} · scored ${fmtAge(ownList.computedAt)}`
+                : mineError ? "Not scored" : "Scoring…"
+              : snapshot
+                ? `${snapshot.rows.length} symbols · refreshed ${fmtAge(snapshot.last_refresh_at)}`
+                : error ? "No snapshot loaded" : "Loading cached snapshot…"}
           </span>
           {state.partial > 0 && <span className="text-warn">Partial/no data {state.partial}</span>}
           {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
@@ -368,7 +579,17 @@ export default function ScannerPage() {
             </span>
           )}
 
-          {operator && (
+          {!onStarter && <>
+            <button disabled={busy !== null} onClick={() => void loadMine(true)} className="scanner-control"
+              data-help="Score your list again from the latest closed bars. It is also rescored every two minutes while this page is open.">
+              Refresh
+            </button>
+            <FindMarketButton className="h-7 px-2 text-xs" label="Add market…" ariaLabel={`Add a market to ${listName} by name`}
+              help="Search by ticker or name (Apple, EUR/USD, Solana) on any venue, then pick one to add it to this list."
+              onPick={(symbol) => addToOwnList(symbol)} />
+          </>}
+
+          {operator && onStarter && (
             <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}
               className="scanner-control" data-tooltip="Refresh"
               data-help="Ask the screening service for bars that closed since the last refresh. The table also reloads by itself every 15 seconds.">
@@ -376,14 +597,14 @@ export default function ScannerPage() {
             </button>
           )}
 
-          {snapshot?.strategy.enabled && !operator && (
+          {snapshot?.strategy.enabled && (!operator || !onStarter) && (
             <span className="text-ink-muted"
               data-help="The checklist scores each symbol on these three timeframes. They are shared settings, chosen by this installation's operator.">
               Checklist timeframes {(["1h", "15m", "5m"] as const)
                 .map((slot) => snapshot.strategy.timeframes[slot] ?? slot).join(" · ")}
             </span>
           )}
-          {snapshot?.strategy.enabled && operator && (
+          {snapshot?.strategy.enabled && operator && onStarter && (
             <span className="flex items-center gap-1"
               data-help="The checklist scores each symbol on three timeframes: a higher one for trend, a middle one and a lower one for timing. Changing one rescores every row for everyone using the Screener.">
               <span className="text-ink-muted">Checklist timeframes</span>
@@ -400,7 +621,7 @@ export default function ScannerPage() {
             </span>
           )}
 
-          {operator && <details className="relative">
+          {operator && onStarter && <details className="relative">
             <summary className="scanner-control cursor-pointer list-none" data-tooltip="Indicator timeframes"
               data-help="The timeframe each single-timeframe column (EMA, RSI, MACD and the rest) is calculated on. Shared: a change applies for everyone.">
               Indicator timeframes
@@ -419,16 +640,16 @@ export default function ScannerPage() {
             </div>
           </details>}
 
-          <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
+          {columnSet === "checklist" && <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
             data-help="Show or hide the secondary columns each group keeps folded. Only your view changes.">
             {showExtras ? "Fewer columns" : "More columns"}
-          </button>
+          </button>}
           <button onClick={() => setShowFilters((value) => !value)} className="scanner-control"
             data-help="Hide rows that do not meet conditions you set, for example RSI below 30. Only your view changes.">
             Filters{countActive(filters) ? ` (${countActive(filters)})` : ""}
           </button>
 
-          {operator && <>
+          {operator && onStarter && <>
           <span className="flex items-center gap-1">
             <label className="sr-only" htmlFor="scanner-symbol">Add Spot symbol</label>
             <input id="scanner-symbol" value={newSymbol} onChange={(event) => { setNewSymbol(event.target.value); setPickNote(null); }}
@@ -477,7 +698,7 @@ export default function ScannerPage() {
             }}>Delete</button>
           </span>
           </>}
-          {!operator && (
+          {!operator && onStarter && (
             <span className="text-ink-faint"
               data-help="The symbol list, timeframes and presets are shared by the whole installation and set by its operator. Filters and columns are yours to change.">
               Shared list · view only
@@ -486,6 +707,28 @@ export default function ScannerPage() {
           </>}
         </div>
 
+        {spotCategory && listNote && <p role="status" className="mt-1 text-xs text-ink-muted" data-screener-list-note>{listNote}</p>}
+        {spotCategory && ownListGone && (
+          <p role="status" className="mt-1 text-xs text-warn">
+            Your chosen list no longer exists, so the starter list is shown. Choose another list or make a new one.
+          </p>
+        )}
+        {spotCategory && !onStarter && mineError && (
+          <p role="alert" title={mineError} className="mt-1 text-xs text-down">
+            Your list could not be scored. {shortReason(mineError)}{" "}
+            <button className="underline" onClick={() => void loadMine(true)}>Try again</button>
+          </p>
+        )}
+        {spotCategory && ownList && ownList.skipped.length > 0 && (
+          <details className="mt-1 text-xs text-ink-muted" data-screener-skipped>
+            <summary className="cursor-pointer">{ownList.skipped.length} on this list {ownList.skipped.length === 1 ? "is" : "are"} not scored</summary>
+            <ul className="mt-1 space-y-0.5">
+              {ownList.skipped.map((item) => (
+                <li key={item.symbol}>{displayTicker(item.symbol)}: {item.reason}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         {spotCategory && !shariahStatuses && shariahError && (
           <p role="alert" className="mt-1 text-xs text-warn">
             Shariah classifications could not be read, so the status column and Shariah Mode are
@@ -557,21 +800,30 @@ export default function ScannerPage() {
         {!spotCategory ? (
           <div className="grid flex-1 place-items-center p-6 text-center">
             <div><p className="text-sm font-medium text-ink">No {categoryLabel} snapshot on this installation</p>
-              <p className="mt-2 max-w-lg text-xs leading-5 text-ink-muted">The workstation keeps separate field contracts for each market category. It does not reuse Spot volume, 24×7 sessions or crypto indicators where those semantics do not apply.</p>
+              <p className="mt-2 max-w-lg text-xs leading-5 text-ink-muted">The shared starter list is crypto Spot only. To screen {categoryLabel.toLowerCase()} markets, put them on one of your own lists: choose Crypto Spot, then a list (or “New list…”) under List, and add markets by name. Each market is scored on its own sessions; measures that need traded volume are left blank where the market has none.</p>
+              <Button className="mt-3" onClick={() => setCategory("crypto_spot")}>Open my lists</Button>
               {categoryFields.length > 0 && <div aria-label={`${categoryLabel} field contract`} className="mt-4 flex max-w-lg flex-wrap justify-center gap-1.5">
                 {categoryFields.map((field) => <span key={field.id} title={field.semantic}
                   className="rounded border border-border bg-surface px-2 py-1 text-[11px] text-ink-muted">{field.label}</span>)}
               </div>}</div>
           </div>
-        ) : shariahSnapshot ? (
+        ) : preferences !== null && !onStarter && ownList && ownList.rows.length === 0 ? (
+          <div className="grid flex-1 place-items-center p-6 text-center text-sm text-ink-muted" data-screener-empty-list>
+            <div>
+              <p className="font-medium text-ink">{listName} has no market the Screener can score yet.</p>
+              <p className="mt-2 max-w-md text-xs leading-5">Add stocks, ETFs, FX, metals or crypto by name with “Add market…”. Up to 30 markets are scored per list.</p>
+            </div>
+          </div>
+        ) : preferences !== null && shariahSnapshot ? (
           <ScreenerTable snapshot={shariahSnapshot} filters={filters} hiddenGroups={hiddenGroups}
             showExtras={showExtras} onToggleGroup={toggleGroup}
-            onTimeframeChange={changeIndicatorTimeframe} busy={busy !== null}
-            onRemoveSymbol={operator ? removeSymbol : undefined} causeShownAbove={state.exchangeWide} />
+            onTimeframeChange={changeIndicatorTimeframe} busy={busy !== null} columnSet={columnSet}
+            onRemoveSymbol={!onStarter ? removeFromOwnList : operator ? removeSymbol : undefined}
+            causeShownAbove={state.exchangeWide} />
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-sm text-ink-muted">
             <div className="text-center">
-              <p>{error ? "Screener service unavailable." : "Loading the Screener…"}</p>
+              <p>{error ? "Screener service unavailable." : !onStarter && mineError ? "Your list could not be scored." : "Loading the Screener…"}</p>
               {error && <button className="scanner-control mt-3" onClick={() => void load()}>Retry</button>}
             </div>
           </div>

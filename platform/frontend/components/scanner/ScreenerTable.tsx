@@ -11,9 +11,9 @@ import {
 } from "@tanstack/react-table";
 import { Fragment, useMemo, useState } from "react";
 
-import { COLUMNS, GROUPS, GROUP_INDICATOR, type GroupName } from "@/lib/scanner/columns";
+import { COLUMNS, GROUPS, GROUP_INDICATOR, columnsFor, rowMarketLabel, rowName, rowTicker, type GroupName } from "@/lib/scanner/columns";
 import { TIMEFRAMES } from "@/lib/scanner/types";
-import type { IndicatorKey, RowFreshness, ScreenerRow, Snapshot } from "@/lib/scanner/types";
+import type { IndicatorKey, RowFreshness, ScreenerColumnSet, ScreenerRow, Snapshot } from "@/lib/scanner/types";
 import { currentFirst, freshnessOf } from "@/lib/scanner/freshness";
 import { fmtTime } from "@/lib/scanner/format";
 import { Cell } from "./Cell";
@@ -36,10 +36,15 @@ interface Props {
    * instead of repeating the full sentence 36 times.
    */
   causeShownAbove?: boolean;
+  /** R20-02: which view; "checklist" is the full expert grid (the default before views existed). */
+  columnSet?: ScreenerColumnSet;
 }
 
 /** The full freshness sentence a not-current row's marker carries. */
 function freshnessWords(freshness: RowFreshness): string {
+  if (freshness.state === "closed") {
+    return `${freshness.reason ?? "Market closed."}${freshness.as_of ? ` Last bar ${fmtTime(freshness.as_of)}.` : ""}`;
+  }
   const head = freshness.state === "failed" ? "Latest read failed" : "Stale";
   const asOf = freshness.as_of ? ` as of ${fmtTime(freshness.as_of)}` : "";
   return `${head} — last valid data${asOf}. ${freshness.reason ?? ""}`.trim();
@@ -65,18 +70,17 @@ export function ScreenerTable({
   busy,
   onRemoveSymbol,
   causeShownAbove = false,
+  columnSet = "checklist",
 }: Props) {
+  const grid = columnSet === "checklist";
   // The MTF checklist is why this screen exists now, so it leads the sort.
   // Confluence Score remains one click away in its own group header.
   const [sorting, setSorting] = useState<SortingState>([{ id: "mtf_bull_pct", desc: true }]);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const specs = useMemo(
-    () =>
-      COLUMNS.filter(
-        (s) => !hiddenGroups.has(s.group) && (showExtras || !s.hiddenByDefault),
-      ),
-    [hiddenGroups, showExtras],
+    () => columnsFor(columnSet, hiddenGroups, showExtras),
+    [columnSet, hiddenGroups, showExtras],
   );
 
   /** Which timeframe each single-timeframe indicator's values came from. */
@@ -126,17 +130,27 @@ export function ScreenerTable({
     [specs, seriesFor],
   );
 
+  /*
+   * A sort on a column this view does not show is dropped (Overview has no Bull %).
+   * Memoized: a new array every render is a new sort every render, and the
+   * table's row model (and its auto-reset state updates) then never settles.
+   */
+  const viewSorting = useMemo(
+    () => sorting.filter((sort) => specs.some((spec) => spec.id === sort.id)),
+    [sorting, specs],
+  );
   const table = useReactTable({
     data: rows,
     columns,
-    state: { sorting },
+    state: { sorting: viewSorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getRowId: (row) => row.symbol,
   });
 
-  const visibleGroups = GROUPS;
+  // A view (Overview, Performance, Technicals) is one flat set: no group collapse.
+  const visibleGroups = grid ? GROUPS : [];
   const colCount = specs.length;
   /*
    * SCR-01: a stale or failed row is never ranked with current rows. The
@@ -156,7 +170,7 @@ export function ScreenerTable({
           <tr>
             {visibleGroups.map((group) => {
               const groupSpecs = specs.filter((s) => s.group === group);
-              const hidden = hiddenGroups.has(group);
+              const hidden = grid && hiddenGroups.has(group);
               const indicator = GROUP_INDICATOR[group as GroupName];
               if (hidden) {
                 return (
@@ -264,7 +278,9 @@ export function ScreenerTable({
             const data = row.original;
             const isOpen = expanded === data.symbol;
             const freshness = freshnessOf(data);
+            // A closed session's row is ranked as current but still carries its (neutral) marker.
             const notCurrent = freshness !== null && freshness.state !== "current";
+            const closed = freshness?.state === "closed";
             const divider = data.symbol === firstNotCurrent ? (
               <tr key={`${data.symbol}-not-current`} data-screener-not-current>
                 <td colSpan={colCount} className="border-t border-warn/40 bg-warn/5 text-[11px] text-warn">
@@ -278,7 +294,7 @@ export function ScreenerTable({
             if (data.state === "unresolved") {
               return (
                 <tr key={data.symbol} className="text-ink-muted">
-                  <td className="sticky-col">{data.symbol}</td>
+                  <td className="sticky-col">{rowName(data)}</td>
                   {/*
                     The note is the tooltip, verbatim — a failure that is
                     summarised and then thrown away cannot be reported to
@@ -311,7 +327,7 @@ export function ScreenerTable({
                   tabIndex={0}
                   aria-expanded={isOpen}
                   data-row-freshness={freshness?.state}
-                  aria-label={`${data.symbol}, ${data.state}${notCurrent ? `, ${freshness!.state}: ${freshness!.reason ?? "not current"}` : ""}. ${isOpen ? "Collapse" : "Expand"} details`}
+                  aria-label={`${rowName(data)}, ${data.state}${notCurrent ? `, ${freshness!.state}: ${freshness!.reason ?? "not current"}` : ""}. ${isOpen ? "Collapse" : "Expand"} details`}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -324,16 +340,18 @@ export function ScreenerTable({
                     if (spec.id === "symbol") {
                       return (
                         <td key={cell.id} className="sticky-col font-medium"
-                          title={data.market?.spot ? `${data.symbol} · ${data.market.label ?? data.market.exchange} Spot` : data.symbol}>
+                          title={data.market?.instrument_id ? `${rowTicker(data)} · ${rowMarketLabel(data)}`
+                            : data.market?.spot ? `${data.symbol} · ${data.market.label ?? data.market.exchange} Spot` : data.symbol}>
                           <span className="mr-1 text-ink-muted">
                             {isOpen ? "−" : "+"}
                           </span>
-                          {data.symbol.replace("/USDT", "")}
+                          {rowTicker(data)}
                           {notCurrent && (
                             /* Visible short state; the reason on the shared help bubble
                                (hover, long press or keyboard focus) and to screen readers. */
                             <span data-row-freshness-marker={freshness!.state} tabIndex={0}
-                              className="ml-1 rounded border border-warn/50 px-1 text-[10px] font-normal uppercase text-warn"
+                              className={`ml-1 rounded border px-1 text-[10px] font-normal uppercase ${closed
+                                ? "border-border-strong text-ink-muted" : "border-warn/50 text-warn"}`}
                               data-help={freshnessWords(freshness!)} aria-label={freshnessWords(freshness!)}>
                               {freshness!.state}
                             </span>
