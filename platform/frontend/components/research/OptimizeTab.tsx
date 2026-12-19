@@ -31,7 +31,7 @@ import { RecipeRunResults } from "@/components/research/RecipeRunResults";
 import { describeAction } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaField } from "@/lib/paramSchema";
 import { displayTicker } from "@/lib/instrument";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, fmtUtcStamp } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
@@ -599,7 +599,18 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
   const startMs = new Date(start).getTime();
   // The server fixes the end at the last closed bar; show the range it will actually run.
   const endMs = preview?.endTime ? Date.parse(preview.endTime) : new Date(`${end}T23:59:59Z`).getTime();
-  const splitMs = startMs + ((endMs - startMs) * (1 - HOLDOUT_FRACTION)) / 2;
+  /*
+   * R20-03: the three parts every setting is scored on — the server's split
+   * (engine/holdout.splitWindows), or the same arithmetic for an older server.
+   */
+  const holdoutStartMs = endMs - Math.floor((endMs - startMs) * HOLDOUT_FRACTION);
+  const localSplitMs = startMs + Math.floor((holdoutStartMs - startMs) / 2);
+  const segments = preview?.segments ?? {
+    inSample: { start: new Date(startMs).toISOString(), end: new Date(localSplitMs).toISOString() },
+    outOfSample: { start: new Date(localSplitMs).toISOString(), end: new Date(holdoutStartMs).toISOString() },
+    holdout: { start: new Date(holdoutStartMs).toISOString(), end: new Date(endMs).toISOString() },
+  };
+  const holdoutPct = Math.round((preview?.holdoutFraction ?? HOLDOUT_FRACTION) * 100);
 
   return (
     <div className="space-y-4">
@@ -806,15 +817,46 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
                     {feeWords}.
                   </p>
                 )}
-                <p className="mt-1 text-ink-muted">
-                  Estimated price history including warm-up across all feeds: {preview.feedBarsTotal.toLocaleString("en-US")} candles in total,
-                  up to {preview.feedBarsPerRun.toLocaleString("en-US")} per setting.
-                  {(preview.limits ?? limits) && <span data-search-limits>{" "}
-                    {searchLimitsSentence((preview.limits ?? limits)!)}</span>}
-                </p>
-                <p className="mt-1 text-ink-muted">
-                  {preview.objectiveText} First part (ranked on): {fmtDate(startMs)} → {fmtDate(splitMs)}.
-                </p>
+                {!preview.sampled && preview.budget > preview.gridSize && (
+                  <p data-optimize-budget className="mt-1 text-ink-muted">
+                    Your values make {preview.gridSize.toLocaleString("en-US")} combination{preview.gridSize === 1 ? "" : "s"}, so all of them are tested;
+                    {" "}&ldquo;Most settings to test&rdquo; ({preview.budget.toLocaleString("en-US")}) is a ceiling, not a target.
+                  </p>
+                )}
+                {/* R20-03: every part of the dates, its role and its exact bounds. */}
+                <ul data-optimize-segments className="mt-1 space-y-0.5 text-ink-muted">
+                  <li data-segment="in-sample"><span className="text-ink">Ranked on</span> (first part, in-sample):{" "}
+                    {fmtUtcStamp(segments.inSample.start)} → {fmtUtcStamp(segments.inSample.end)}. {preview.objectiveText}</li>
+                  <li data-segment="out-of-sample"><span className="text-ink">Checked on</span> (later part, out-of-sample; shown beside each setting, never used to rank):{" "}
+                    {fmtUtcStamp(segments.outOfSample.start)} → {fmtUtcStamp(segments.outOfSample.end)}.</li>
+                  <li data-segment="holdout"><span className="text-ink">Final holdout</span> (the last {holdoutPct} %, what a Backtest calls its validation window; opened once, for the top-ranked setting, when the search completes):{" "}
+                    {fmtUtcStamp(segments.holdout.start)} → {fmtUtcStamp(segments.holdout.end)}.</li>
+                </ul>
+                {/*
+                  R20-03: what the estimate counts. The candles per setting are
+                  every timeframe the strategy reads (with warm-up), not just the
+                  chart's bars; the total is that × the settings — evaluation
+                  work, which the limit counts — not separate downloads.
+                */}
+                <details data-optimize-cost className="mt-1 text-ink-muted">
+                  <summary className="cursor-pointer select-none">
+                    Data and work: up to {preview.feedBarsPerRun.toLocaleString("en-US")} candles per setting × {preview.total.toLocaleString("en-US")} = {preview.feedBarsTotal.toLocaleString("en-US")}
+                  </summary>
+                  <div className="mt-1 space-y-1 text-xs">
+                    <p>
+                      Each setting simulates {preview.barsPerRun.toLocaleString("en-US")} {timeframe} chart bars, and reads every timeframe the strategy uses, warm-up before the start included:{" "}
+                      {preview.feeds.map((f) => `${f.interval} ${f.bars.toLocaleString("en-US")}`).join(" · ")}
+                      {" "}= {preview.feedBarsPerRun.toLocaleString("en-US")} candles.
+                    </p>
+                    <p>
+                      Settings that read the same timeframes share those candles: they are read from the venue once and reused from
+                      Trading Scene&rsquo;s candle store, and a computer of yours keeps the columns it was already sent. The total,{" "}
+                      {preview.feedBarsTotal.toLocaleString("en-US")}, is the evaluation work (candles simulated over all settings) that the
+                      search limit counts, not that many downloads.
+                    </p>
+                    {(preview.limits ?? limits) && <p data-search-limits>{searchLimitsSentence((preview.limits ?? limits)!)}</p>}
+                  </div>
+                </details>
               </>
             )}
           </div>

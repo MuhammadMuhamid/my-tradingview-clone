@@ -107,12 +107,44 @@ test("Optimize states the exact count and the plan before running, with the caut
   await settle(4);
   const review = assertPresent(document.querySelector("[data-optimize-review]"), "the review");
   assert.match(review.textContent ?? "", /6 settings will be tested on MA \+ R:R v9/);
-  assert.match(review.textContent ?? "", /108,000 candles in total,\s+up to 18,000 per setting/);
+  // R20-03: what the estimate counts, in an expandable line; the per-setting candles name every timeframe read.
+  const cost = assertPresent(review.querySelector("details[data-optimize-cost]"), "the estimate's details");
+  assert.match(cost.querySelector("summary")?.textContent ?? "", /^Data and work: up to 18,000 candles per setting × 6 = 108,000$/);
+  assert.match(cost.textContent ?? "", /Each setting simulates 2,160 \w+ chart bars, and reads every timeframe the strategy uses, warm-up before the start included: 1m 18,000 = 18,000 candles\./);
+  assert.match(cost.textContent ?? "", /read from the venue once and reused .* not that many downloads\./);
+  // 6 combinations under a ceiling of 50: all are tested, said in words.
+  assert.match(review.querySelector("[data-optimize-budget]")?.textContent ?? "", /make 6 combinations, so all of them are tested; “Most settings to test” \(50\) is a ceiling, not a target\./);
+  // Every part of the dates, its role and exact bounds.
+  const parts = [...review.querySelectorAll("[data-optimize-segments] li")].map((li) => li.textContent ?? "");
+  assert.equal(parts.length, 3);
+  assert.match(parts[0]!, /^Ranked on \(first part, in-sample\): \d{4}-\d\d-\d\d \d\d:\d\d UTC → \d{4}-\d\d-\d\d \d\d:\d\d UTC\. Overall score/);
+  assert.match(parts[1]!, /^Checked on \(later part, out-of-sample; shown beside each setting, never used to rank\)/);
+  assert.match(parts[2]!, /^Final holdout \(the last 20 %, what a Backtest calls its validation window; opened once, for the top-ranked setting, when the search completes\)/);
   assertPresent(screen.queryByRole("button", { name: "Test 6 settings" }), "the button names the count");
   const sent = server.callsTo("/api/optimizer/runs/preview").at(-1)!.body as { varied: { key: string; values: unknown[] }[]; budget: number };
   assert.equal(sent.budget, 50);
   assert.ok(sent.varied.some((v) => v.key === "rrRatio"));
   assert.doesNotMatch(text(), /profitable|winning/i);
+});
+
+test("R20-03: the review shows the server's own split of the dates, to the minute", async () => {
+  serve();
+  const preview = server.routes.get("POST /api/optimizer/runs/preview")!;
+  server.routes.set("POST /api/optimizer/runs/preview", async (body, url) => ({
+    ...(await preview(body, url) as object), holdoutFraction: 0.2, segments: {
+      inSample: { start: "2026-09-20T00:00:00.000Z", end: "2026-10-26T00:00:00.000Z" },
+      outOfSample: { start: "2026-10-26T00:00:00.000Z", end: "2026-12-01T00:00:00.000Z" },
+      holdout: { start: "2026-12-01T00:00:00.000Z", end: "2026-12-18T23:59:59.999Z" },
+    } }));
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  await settle(6);
+  await new Promise((r) => setTimeout(r, 350));
+  await settle(4);
+  const parts = [...document.querySelectorAll("[data-optimize-segments] li")].map((li) => li.textContent ?? "");
+  assert.match(parts[0]!, /: 2026-09-20 00:00 UTC → 2026-10-26 00:00 UTC\./);
+  assert.match(parts[1]!, /: 2026-10-26 00:00 UTC → 2026-12-01 00:00 UTC\.$/);
+  assert.match(parts[2]!, /: 2026-12-01 00:00 UTC → 2026-12-18 23:59 UTC\.$/);
 });
 
 /* OWNER17:CMP-04 / ACCT-A: the form states the limits set on this server (one set, every account), never a fixed 200. */

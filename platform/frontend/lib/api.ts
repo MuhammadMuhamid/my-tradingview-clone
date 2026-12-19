@@ -2509,6 +2509,9 @@ export interface OptimizationPreview {
   limits?: SearchLimits;
   /** The range every combination will run; the end is fixed at the last closed bar. */
   startTime?: string; endTime?: string;
+  /** R20-03: the engine's split of that range (absent from older servers). */
+  holdoutFraction?: number;
+  segments?: Record<"inSample" | "outOfSample" | "holdout", { start: string; end: string }>;
   /** RESBT-01: the commission every setting is charged, and where the prices come from. */
   commissionPct?: number | null;
   dataSource?: { venueId: string; venueLabel: string; providerId: string; providerLabel: string; providerSymbol: string };

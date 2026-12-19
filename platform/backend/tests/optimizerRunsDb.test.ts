@@ -110,6 +110,20 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     assert.ok(preview.json().feedBarsPerRun > preview.json().barsPerRun);
     assert.equal(preview.json().feedBarsTotal, preview.json().feedBarsPerRun * 6);
     assert.match(preview.json().objectiveText, /^Overall score = in-sample net result %/);
+    // R20-03: the parts the form names are the engine's own split of the range the run will use.
+    const { splitWindows } = await import("../src/engine/holdout");
+    const p = preview.json();
+    const split = splitWindows({ startMs: Date.parse(p.startTime), endMs: Date.parse(p.endTime) }, { holdoutFraction: 0.2 });
+    const iso = (ms: number) => new Date(ms).toISOString();
+    assert.equal(p.holdoutFraction, 0.2);
+    assert.deepEqual(p.segments, {
+      inSample: { start: p.startTime, end: iso(split.inSample.endMs) },
+      outOfSample: { start: iso(split.outOfSample.startMs), end: iso(split.holdout.startMs) },
+      holdout: { start: iso(split.holdout.startMs), end: p.endTime },
+    });
+    const span = Date.parse(p.endTime) - Date.parse(p.startTime);
+    assert.ok(Math.abs((Date.parse(p.segments.holdout.start) - Date.parse(p.startTime)) / span - 0.8) < 1e-6, "the holdout is the last 20 %");
+    assert.ok(Math.abs((Date.parse(p.segments.inSample.end) - Date.parse(p.startTime)) / span - 0.4) < 1e-6, "ranked on the first 40 %");
 
     const big = await post("/api/optimizer/runs/preview", request({
       varied: [{ key: "rrRatio", values: Array.from({ length: 20 }, (_, i) => 1 + i / 4) },
