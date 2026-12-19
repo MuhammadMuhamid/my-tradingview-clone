@@ -129,9 +129,25 @@ export async function scanPersonal(items: PersonalItem[], skipped: Skipped[], de
   return { computedAt, timeframes: scored.timeframes, rows, skipped };
 }
 
-/** One scan per account in flight; a recent scan is reused. Keyed by account and list contents. */
+/** Whether any market's read failed in this scan (kept briefly, so "Try again" can try again). */
+function hasFailedRead(scan: PersonalScan): boolean {
+  return scan.rows.some((row) => Object.values((row.series ?? {}) as Record<string, { failure?: unknown }>)
+    .some((series) => series && series.failure));
+}
+
+/**
+ * One scan per account in flight; a recent scan is reused. Keyed by account and list contents.
+ *
+ * Review M3: a request for a DIFFERENT list (or a new revision) while a scan is
+ * running waits for that scan to finish before starting its own, so switching
+ * lists back and forth never stacks overlapping scans for one account.
+ * Review L4: a scan in which some read failed is reused only for the short
+ * refresh window, not the full TTL.
+ */
 export class PersonalScanCache {
-  private readonly entries = new Map<string, { key: string; at: number; settled: boolean; scan: Promise<PersonalScan> }>();
+  private readonly entries = new Map<string, {
+    key: string; at: number; settled: boolean; ttl: number; scan: Promise<PersonalScan>;
+  }>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -140,13 +156,17 @@ export class PersonalScanCache {
     const age = entry ? this.now() - entry.at : Infinity;
     // A scan still running is always joined, never started twice.
     const reusable = entry && entry.key === key && (!entry.settled
-      || age < (refresh ? PERSONAL_SCREENER_MIN_REFRESH_MS : PERSONAL_SCREENER_TTL_MS));
+      || age < Math.min(entry.ttl, refresh ? PERSONAL_SCREENER_MIN_REFRESH_MS : PERSONAL_SCREENER_TTL_MS));
     if (reusable) return entry.scan;
-    const fresh = { key, at: this.now(), settled: false, scan: run() };
+    const scan = entry && !entry.settled ? entry.scan.then(() => undefined, () => undefined).then(run) : run();
+    const fresh = { key, at: this.now(), settled: false, ttl: PERSONAL_SCREENER_TTL_MS, scan };
     this.entries.set(userId, fresh);
-    fresh.scan.then(() => { fresh.settled = true; fresh.at = this.now(); },
-      // A failed scan is not kept: the next request tries again.
-      () => { if (this.entries.get(userId) === fresh) this.entries.delete(userId); });
+    fresh.scan.then((scan) => {
+      fresh.settled = true; fresh.at = this.now();
+      if (hasFailedRead(scan)) fresh.ttl = PERSONAL_SCREENER_MIN_REFRESH_MS;
+    },
+    // A failed scan is not kept: the next request tries again.
+    () => { if (this.entries.get(userId) === fresh) this.entries.delete(userId); });
     return fresh.scan;
   }
 }

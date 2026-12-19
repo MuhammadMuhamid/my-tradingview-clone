@@ -211,7 +211,9 @@ export async function scannerRoutes(app: FastifyInstance): Promise<void> {
     const candles = async (item: PersonalItem, tf: string, bars: number): Promise<CandleRead> => {
       const basis = item.marketType === "fx_pair" || item.marketType === "commodity" ? "&priceBasis=mid" : "";
       try {
-        const response = await read(`/api/market/v1/candles/${encodeURIComponent(item.id)}?interval=${tf}` +
+        // Review L5: the screener names a week "1w" (ccxt); the Platform's interval is "1W".
+        const interval = tf.replace(/^(\d+)w$/, "$1W");
+        const response = await read(`/api/market/v1/candles/${encodeURIComponent(item.id)}?interval=${interval}` +
           `&limit=${bars}&format=compact&session=regular&adjustment=raw&purpose=chart${basis}`);
         if (response.status === 200 && Array.isArray(response.body.bars)) {
           return { bars: response.body.bars as number[][], fetchedAt: Date.now() };

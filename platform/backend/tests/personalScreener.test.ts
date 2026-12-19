@@ -108,6 +108,36 @@ test("one scan per account in flight; a recent one is reused; a changed list or 
   assert.equal(runs, 5); release(); await refreshed;
 });
 
+test("review M3: another list asked for while a scan runs waits for it — never two scans at once for one account", async () => {
+  const cache = new PersonalScanCache(() => 0);
+  let running = 0, peak = 0, runs = 0;
+  const releases: Array<() => void> = [];
+  const run = () => { runs++; running++; peak = Math.max(peak, running);
+    return new Promise<PersonalScan>((resolve) => { releases.push(() => { running--; resolve({ computedAt: 0, timeframes: [], rows: [], skipped: [] }); }); }); };
+  const a = cache.get("u", "list:A", false, run);
+  const b = cache.get("u", "list:B", false, run);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(runs, 1, "list B did not start while list A was scanning");
+  releases.shift()!(); await a;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(runs, 2);
+  releases.shift()!(); await b;
+  assert.equal(peak, 1);
+});
+
+test("review L4: a scan with a failed read is reused only for the short refresh window", async () => {
+  let now = 0;
+  const cache = new PersonalScanCache(() => now);
+  let runs = 0;
+  const failed = { computedAt: 0, timeframes: ["5m"], skipped: [],
+    rows: [{ symbol: "k", series: { "5m": { failure: { reason: "the fetch failed" } } } }] } as unknown as PersonalScan;
+  await cache.get("u", "k", false, async () => { runs++; return failed; });
+  await new Promise((resolve) => setImmediate(resolve));
+  now = PERSONAL_SCREENER_MIN_REFRESH_MS + 1;
+  await cache.get("u", "k", false, async () => { runs++; return failed; });
+  assert.equal(runs, 2, "the failed reads were tried again before the full TTL");
+});
+
 test("a failed scan is not kept", async () => {
   const cache = new PersonalScanCache(() => 0);
   let runs = 0;

@@ -201,7 +201,12 @@ def _screener_item(svc: ScreenerService, item: Any, as_of: int) -> tuple[str, di
         if isinstance(block.get("failure"), str):
             failures[tf] = block["failure"][:200]
             continue
-        frames[tf] = _screener_frame(block.get("bars"), duration_ms(tf), as_of, volume)
+        try:
+            frames[tf] = _screener_frame(block.get("bars"), duration_ms(tf), as_of, volume)
+        except ValueError as exc:
+            # R20-02 review M2: bars that break the contract are refused for THIS
+            # series only (named on its row), not for every market in the scan.
+            failures[tf] = f"bars refused: {exc}"[:200]
     identity = {
         "exchange": venue, "venue": venue, "label": label, "market_type": market_type,
         "contract_type": "perpetual" if market_type == "perpetual" else None, "linear": market_type == "perpetual",

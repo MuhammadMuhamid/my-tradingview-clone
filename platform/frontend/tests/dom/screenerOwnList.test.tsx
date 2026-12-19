@@ -270,3 +270,34 @@ test("list chooser: back to the starter list is saved; a new list never reuses a
   assert.deepEqual(stored.puts.at(-1), { watchlistId: null });
   assert.deepEqual(rowNames(), ["BTC/USD"]);
 });
+
+test("review M1: a chosen list is scanned only after it is stored; a list that cannot be stored is not switched to", async () => {
+  user("user");
+  server.watchlists.set("wl-1", { id: "wl-1", name: "Mine", symbols: [AAPL], position: 0,
+    updatedAt: new Date().toISOString(), revision: "1" } as never);
+  const stored = serve({ watchlistId: null, columnSet: "overview" });
+  server.routes.set("GET /api/scanner/mine", () => ({
+    universe: stored.prefs.watchlistId ? { kind: "watchlist", id: "wl-1", name: "Mine", markets: 1, listed: 1 } : { kind: "starter" },
+    preferences: stored.prefs, computedAt: Date.now(), timeframes: ["1h"],
+    rows: stored.prefs.watchlistId ? [ownRow(AAPL, "NASDAQ", "Nasdaq", "stock", "AAPL", 228.4)] : [], skipped: [],
+  }));
+  render(<ScannerPage />);
+  await settle(8);
+  assert.deepEqual(rowNames(), ["BTC/USD"]);
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Screener list" }), { target: { value: "wl-1" } });
+  await settle(8);
+  const order = server.calls.filter((c) => /\/api\/scanner\/(preferences|mine)/.test(c.path) && c.method !== "GET"
+    || c.path.startsWith("/api/scanner/mine")).map((c) => `${c.method} ${c.path.replace(/\?.*$/, "")}`);
+  assert.deepEqual(order, ["PUT /api/scanner/preferences", "GET /api/scanner/mine"], "the scan was asked for before the choice was stored");
+  assert.deepEqual(rowNames(), ["AAPL"]);
+
+  // The store refuses: the page stays on its list and says so.
+  server.routes.set("PUT /api/scanner/preferences", () => new Response(JSON.stringify({ error: "the database did not answer" }),
+    { status: 503, headers: { "content-type": "application/json" } }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Screener list" }), { target: { value: "" } });
+  await settle(8);
+  assert.equal((screen.getByRole("combobox", { name: "Screener list" }) as HTMLSelectElement).value, "wl-1");
+  assert.deepEqual(rowNames(), ["AAPL"]);
+  assert.match(document.querySelector("[data-screener-list-note]")?.textContent ?? "", /could not be saved, so the Screener stays on its current list/);
+});

@@ -107,6 +107,8 @@ export default function ScannerPage() {
   const ownListId = preferences?.watchlistId ?? null;
   const ownListRef = useRef<string | null>(null);
   ownListRef.current = ownListId;
+  /** Whether the shared table is what is shown (its 15-second poll runs only then). */
+  const starterShownRef = useRef(true);
   const columnSet = preferences?.columnSet ?? DEFAULT_PREFERENCES.columnSet;
 
   const load = useCallback(async () => {
@@ -128,6 +130,7 @@ export default function ScannerPage() {
     && mine.preferences.watchlistId === ownListId ? mine as OwnScan : null;
   const ownListGone = Boolean(ownListId && mine?.universe.kind === "starter");
   const onStarter = !ownListId || ownListGone;
+  starterShownRef.current = onStarter;
   const viewSnapshot = useMemo<Snapshot | null>(() => {
     if (onStarter) return snapshot;
     if (!snapshot || !ownList) return null;
@@ -184,7 +187,7 @@ export default function ScannerPage() {
     void loadPresets();
     const id = window.setInterval(() => {
       // The shared table's 15-second poll is for the shared list; an own list has its own (below).
-      if (document.visibilityState === "visible" && ownListRef.current === null) void load();
+      if (document.visibilityState === "visible" && starterShownRef.current) void load();
     }, 15_000);
     return () => window.clearInterval(id);
   }, [load, loadPresets]);
@@ -209,6 +212,8 @@ export default function ScannerPage() {
     try {
       const next = await api.mine(refresh);
       if (token !== mineSeq.current) return;
+      // The stored choice changed elsewhere (another tab): follow it rather than wait for a list never scanned.
+      if (next.preferences.watchlistId !== ownListRef.current) setPreferences(next.preferences);
       setMine(next);
       setMineError(null);
     } catch (nextError) {
@@ -278,12 +283,20 @@ export default function ScannerPage() {
 
   /** R20-02: save one preference change; the page follows the server's stored answer. */
   const savePreferences = async (change: Partial<ScreenerPreferences>) => {
-    setPreferences((old) => ({ ...(old ?? DEFAULT_PREFERENCES), ...change }));
+    /*
+     * A view applies at once. A LIST applies only once stored: the server scans
+     * the stored list (review M1), so switching before the save confirms would
+     * scan the old one — and an unsaved list could not be scanned at all.
+     */
+    const listChange = change.watchlistId !== undefined;
+    if (!listChange) setPreferences((old) => ({ ...(old ?? DEFAULT_PREFERENCES), ...change }));
     try {
       setPreferences(await api.setPreferences(change));
       setListNote(null);
     } catch (nextError) {
-      setListNote(`Your choice could not be saved, so it lasts only until you leave this page. ${shortReason(message(nextError))}`);
+      setListNote(listChange
+        ? `Your list choice could not be saved, so the Screener stays on its current list. ${shortReason(message(nextError))}`
+        : `Your choice could not be saved, so it lasts only until you leave this page. ${shortReason(message(nextError))}`);
     }
   };
 

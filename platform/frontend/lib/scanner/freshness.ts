@@ -27,9 +27,18 @@ export function freshnessOf(row: ScreenerRow): RowFreshness | null {
  * says "closed" with the session's own reason, not "stale". A failed read
  * stays "failed": a closed market does not excuse a broken feed.
  */
-function closedSession(row: ScreenerRow, freshness: RowFreshness): RowFreshness {
+/**
+ * The longest a closed session plausibly lasts (a weekend plus a holiday).
+ * The Platform states open/closed, not when the market closed, so data older
+ * than this is called stale even while closed: a feed that stopped before the
+ * close must not hide behind it (review L2).
+ */
+export const CLOSED_SESSION_MAX_MS = 4 * 24 * 3_600_000;
+
+function closedSession(row: ScreenerRow, freshness: RowFreshness, now = Date.now()): RowFreshness {
   const session = row.market?.session;
-  if (freshness.state !== "stale" || !session || session.open !== false || freshness.failed_timeframes.length) {
+  if (freshness.state !== "stale" || !session || session.open !== false || freshness.failed_timeframes.length
+    || freshness.as_of === null || now - freshness.as_of > CLOSED_SESSION_MAX_MS) {
     return freshness;
   }
   return { ...freshness, state: "closed",

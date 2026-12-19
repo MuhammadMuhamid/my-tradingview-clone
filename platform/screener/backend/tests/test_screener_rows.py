@@ -98,8 +98,6 @@ def test_session_breaks_are_kept_and_forming_bars_dropped(coinbase_client):
     (lambda b: b["items"][0]["market"].update(market_type="index"), "not supported"),
     (lambda b: b["items"][0]["market"].update(venue="kraken"), "venue is invalid"),
     (lambda b: b["items"][0]["series"].update({"1w": {"bars": []}}), "timeframes"),
-    (lambda b: b["items"][0]["series"][next(iter(b["items"][0]["series"]))]["bars"].reverse(), "ascend"),
-    (lambda b: b["items"][0]["series"][next(iter(b["items"][0]["series"]))]["bars"][5].__setitem__(2, 1e-9), "OHLC"),
 ])
 def test_malformed_supplied_rows_are_refused(coinbase_client, mutate, message):
     svc = coinbase_client.app.state.service
@@ -107,6 +105,29 @@ def test_malformed_supplied_rows_are_refused(coinbase_client, mutate, message):
     mutate(body)
     response = coinbase_client.post("/api/screener/rows", json=body)
     assert response.status_code == 400 and message in response.text, response.text
+
+
+@pytest.mark.parametrize("mutate, message", [
+    (lambda bars: bars.reverse(), "ascend"),
+    (lambda bars: bars[5].__setitem__(2, 1e-9), "OHLC"),
+])
+def test_malformed_bars_are_refused_for_that_series_only(coinbase_client, mutate, message):
+    """Review M2: one market's bad bars never fail the other markets of the scan."""
+    svc = coinbase_client.app.state.service
+    bad = _series(svc, "BTC/USD", 1)
+    tf = next(iter(bad))
+    mutate(bad[tf]["bars"])
+    other = "instrument:v1:KRAKEN:spot:ETH:USD:USD:spot"
+    response = coinbase_client.post("/api/screener/rows", json={"items": [
+        {"key": KEY, "market": dict(MARKET), "volume": True, "series": bad},
+        {"key": other, "market": {**MARKET, "symbol": "ETHUSD"}, "volume": True, "series": _series(svc, "BTC/USD", 1)},
+    ]})
+    assert response.status_code == 200, response.text
+    rows = {r["symbol"]: r for r in response.json()["rows"]}
+    refused = rows[KEY]["series"][tf]
+    assert refused["stale"] and message in refused["failure"]["detail"], refused
+    assert all(not s.get("failure") for s in rows[other]["series"].values())
+    assert rows[other]["score"] is not None
 
 
 def test_failed_series_is_reported_not_scored(coinbase_client):

@@ -112,6 +112,19 @@ test("an account's Screener list and view are its own, validated, and fall back 
   }
   assert.equal((await call(null, "GET", "/api/scanner/preferences")).statusCode, 401);
 
+  // Review L1: two quick changes of different fields both stick (no read-modify-write loss).
+  await Promise.all([
+    call(a.cookie, "PUT", "/api/scanner/preferences", { columnSet: "checklist" }),
+    call(a.cookie, "PUT", "/api/scanner/preferences", { watchlistId: null }),
+  ]);
+  assert.deepEqual((await call(a.cookie, "GET", "/api/scanner/preferences")).json(), { watchlistId: null, columnSet: "checklist" });
+  assert.equal((await call(a.cookie, "PUT", "/api/scanner/preferences", { columnSet: "technicals" })).statusCode, 200);
+  // A refused list leaves the stored view untouched.
+  assert.equal((await call(a.cookie, "PUT", "/api/scanner/preferences", { watchlistId: listId, columnSet: "overview" })).statusCode, 200);
+  assert.equal((await call(b.cookie, "PUT", "/api/scanner/preferences", { watchlistId: listId, columnSet: "checklist" })).statusCode, 404);
+  assert.deepEqual((await call(b.cookie, "GET", "/api/scanner/preferences")).json(), { watchlistId: null, columnSet: "performance" });
+  assert.equal((await call(a.cookie, "PUT", "/api/scanner/preferences", { columnSet: "technicals" })).statusCode, 200);
+
   // Back to the starter list explicitly, then again by deleting the list.
   assert.equal((await call(a.cookie, "PUT", "/api/scanner/preferences", { watchlistId: null })).statusCode, 200);
   assert.equal((await call(a.cookie, "PUT", "/api/scanner/preferences", { watchlistId: listId })).statusCode, 200);
