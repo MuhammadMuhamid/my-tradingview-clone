@@ -65,6 +65,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   // OWNER17:CMP-07: an account's Stress analyses (and, through stress_run_id,
   // their window backtests) go with it, like its backtests and searches.
   "strategy_configs.owner_user_id": "c", // OWNER17:ACCT-A (083): a saved config goes with its account
+  // R20-02 (091): an account's own Screener list and view choice go with it.
+  "screener_preferences.user_id": "c",
   "stress_runs.owner_user_id": "c",
   // OWNER17:CMP-07: a recipe run started here keeps its record with no owner
   // and started_in_platform = true: nobody's, hidden from every account.
@@ -271,6 +273,9 @@ test("account deletion", async (t) => {
                  INSERT INTO shariah_account_records (user_id, asset_id) SELECT $1, asset_id FROM a`, [full.id]);
     await query("INSERT INTO shariah_account_modes (user_id, mode) VALUES ($1, 'enforce')", [full.id]);
     await query("INSERT INTO shariah_account_review_policies (user_id, review_max_age_days) VALUES ($1, 90)", [full.id]);
+    // R20-02 (091): the account's own Screener list choice and view.
+    await query(`WITH w AS (INSERT INTO watchlists (user_id, name, symbols) VALUES ($1, 'Deletion screener list', '{}') RETURNING id)
+      INSERT INTO screener_preferences (user_id, watchlist_id, column_set) SELECT $1, id, 'checklist' FROM w`, [full.id]);
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.
     const membership = await packages.addMember(full.id, settledCohort, ADMIN_USER_ID);
