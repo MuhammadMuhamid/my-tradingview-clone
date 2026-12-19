@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type TraditionalInstrumentResponse } from "@/lib/api";
-import { canonicalDisplayParts, instrumentTypeLabel } from "@/lib/instrument";
+import { canonicalDisplayParts, displayTicker, displayVenue, instrumentTypeLabel } from "@/lib/instrument";
 import { shariahApi, type ShariahSymbolStatus } from "@/lib/shariah";
 import { ShariahBuyNotice } from "@/components/shariah/ShariahBuyNotice";
 
@@ -45,34 +45,58 @@ export function WorkstationOrderTicket({ instrument }: { instrument: string }) {
   const continuous = identity.type === "continuous_future";
   const reference = identity.type === "index";
   const expired = item?.listing.status === "delisted" || (identity.expiry ? Date.parse(identity.expiry) < Date.now() : false);
-  const sandbox = item?.execution.availability.paper === true || item?.execution.availability.testnet === true;
-  const cryptoContract = item?.identity.assetClass === "crypto";
-  const environment = identity.type === "fx_pair" ? "OANDA PRACTICE"
-    : identity.type === "stock" || identity.type === "etf" ? "ALPACA PAPER"
-      : identity.type === "spot" || identity.type === "perpetual" || (identity.type === "future" && cryptoContract)
-        ? `${identity.venue} PAPER / TESTNET`
-        : identity.type === "future" ? "IBKR PAPER / PROVIDER SANDBOX" : "READ ONLY";
-  const blocker = error ? `Capability could not be verified: ${error}`
+  const availability = item?.execution.availability;
+  const sandbox = availability?.paper === true || availability?.testnet === true;
+  /*
+   * R20-05: what the PROVIDER lists for this exact instrument, in its own
+   * words. The badge used to be derived from the instrument type
+   * ("COINBASE PAPER / TESTNET") and so contradicted a provider that lists
+   * no sandbox at all. This ticket never sends an order whatever the answer,
+   * so its mode is "View only" and the provider's list is a fact beside it.
+   */
+  const listed = availability
+    ? (["paper", "testnet", "live"] as const).filter((key) => availability[key])
+      .map((key) => ({ paper: "Paper", testnet: "Testnet", live: "Live" })[key])
+    : [];
+  const sandboxLine = error ? "Could not be checked" : !item ? "Checking…"
+    : listed.length ? listed.join(", ") : "None listed";
+  const blocker = error ? "Capability could not be verified."
     : reference ? "Reference indices are not orderable instruments."
     : continuous ? "Continuous futures are research series; choose a specific contract."
       : expired ? "This contract/listing is expired or delisted."
-        : item && !sandbox ? "The provider reports no paper/demo/testnet capability for this instrument." : null;
-  return <aside className="flex h-full w-[85vw] max-w-[294px] shrink-0 flex-col border-l border-border bg-surface p-4 md:w-[294px]">
+        : item && !sandbox ? "The provider reports no paper, demo or testnet capability for this instrument." : null;
+  const venue = displayVenue(instrument) ?? identity.venue;
+  const kind = instrumentTypeLabel(identity.type);
+  return <aside data-order-ticket className="flex h-full w-[85vw] max-w-[294px] shrink-0 flex-col border-l border-border bg-surface p-4 md:w-[294px]">
     <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-ink">Order ticket</h2>
-      <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-bold text-accent">{environment}</span></div>
-    <p className="mt-2 text-xs font-medium text-ink">{identity.venue}:{identity.base}/{identity.quote} · {instrumentTypeLabel(identity.type)}</p>
-    <p className="mt-1 break-all text-[10px] text-ink-faint">{instrument}</p>
+      <span data-ticket-mode className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${error
+        ? "border-warn/40 text-warn" : "border-border text-ink-muted"}`}>{error ? "Unverified" : "View only"}</span></div>
+    <p data-ticket-instrument className="mt-2 text-xs text-ink">
+      <span className="font-semibold">{displayTicker(instrument)}</span>
+      <span className="text-ink-muted"> · {venue} · {kind[0]}{kind.slice(1).toLowerCase()}</span></p>
+    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px] leading-4">
+      <dt className="text-ink-faint">Orders</dt><dd className="text-ink-muted">Not placed from this ticket</dd>
+      <dt className="text-ink-faint">Provider sandbox</dt><dd data-ticket-sandbox className="text-ink-muted">{sandboxLine}</dd>
+    </dl>
     {spot && <div className="mt-3"><ShariahBuyNotice status={shariah}
       href={shariah?.shariah.assetId ? `/shariah?asset=${encodeURIComponent(shariah.shariah.assetId)}` : "/shariah?view=screening"} /></div>}
     {blocker ? <p role="alert" className="mt-3 rounded border border-warn/40 bg-warn/10 p-2 text-xs leading-5 text-warn">{blocker} No request was sent to Bot.</p>
-      : <div className="mt-3 rounded border border-border bg-surface-2/50 p-2 text-xs leading-5 text-ink-muted">
-        <p className="font-medium text-ink">Sandbox capability {item ? (sandbox ? "available" : "unavailable") : "loading…"}</p>
+      : item && <div className="mt-3 rounded border border-border bg-surface-2/50 p-2 text-xs leading-5 text-ink-muted">
+        <p className="font-medium text-ink">The provider lists a sandbox, but this ticket does not place orders.</p>
         <p>{identity.type === "fx_pair" ? "Buy uses ask; sell uses bid. Market/limit only while the provider session is open."
           : identity.type === "stock" || identity.type === "etf" ? "Regular-session market/limit; extended hours requires an eligible limit order."
             : identity.type === "future" ? "Whole contracts, valid tick, active contract and open exchange session required."
               : identity.type === "spot" ? "Base/quote quantity, order type and tick/lot rules must match the selected sandbox provider."
               : "Order type, quantity unit, margin mode, leverage and reduce-only must match provider capability."}</p>
       </div>}
-    <p className="mt-auto border-t border-border pt-3 text-[10px] leading-4 text-ink-faint">Canonical X3-X5 order routes accept only durable deployment-owned identities. Ad-hoc production activation is intentionally unavailable.</p>
+    <div className="mt-auto border-t border-border pt-3 text-[10px] leading-4 text-ink-faint">
+      <p>Manual chart orders are available for Binance Spot through the Execution Bot (paper/testnet accounts only). For other markets this ticket shows capability only; a market-data connection does not make an instrument tradable.</p>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-ink-muted hover:text-ink">Technical details</summary>
+        <p className="mt-1 break-all">{instrument}</p>
+        {error && <p className="mt-1 break-words">Catalogue answer: {error}</p>}
+        <p className="mt-1">Canonical X3-X5 order routes accept only durable deployment-owned identities. Ad-hoc production activation is intentionally unavailable.</p>
+      </details>
+    </div>
   </aside>;
 }
