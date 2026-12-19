@@ -130,7 +130,9 @@ export default function ScannerPage() {
     && mine.preferences.watchlistId === ownListId ? mine as OwnScan : null;
   const ownListGone = Boolean(ownListId && mine?.universe.kind === "starter");
   const onStarter = !ownListId || ownListGone;
-  starterShownRef.current = onStarter;
+  // The shared table's 15-second poll runs on the starter list, and also while no shared
+  // snapshot is held at all: an own list borrows its settings and cannot show rows without it.
+  starterShownRef.current = onStarter || snapshot === null;
   const viewSnapshot = useMemo<Snapshot | null>(() => {
     if (onStarter) return snapshot;
     if (!snapshot || !ownList) return null;
@@ -139,6 +141,10 @@ export default function ScannerPage() {
       unverified_symbols: [], series_summary: undefined, freshness: undefined,
     };
   }, [onStarter, snapshot, ownList]);
+
+  // An own list's scan arrived but the shared settings never did (service still building): ask again now.
+  const ownScanned = ownList !== null;
+  useEffect(() => { if (ownScanned && snapshot === null) void load(); }, [ownScanned, snapshot, load]);
 
   /**
    * The scanner service knows nothing about Shariah, so the status is joined in
@@ -440,7 +446,8 @@ export default function ScannerPage() {
    * help. It used to render the whole toolbar over a blank table with the
    * same failure written in two places.
    */
-  const unavailable = spotCategory && snapshot === null && error !== null;
+  // On an own list the full-page state is only for when its scan failed too (it borrows the shared settings).
+  const unavailable = spotCategory && snapshot === null && error !== null && (onStarter || mineError !== null);
   if (unavailable) {
     const unconfigured = /not configured/i.test(error);
     return (

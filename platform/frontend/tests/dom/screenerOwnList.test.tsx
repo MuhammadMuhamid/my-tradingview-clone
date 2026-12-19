@@ -301,3 +301,25 @@ test("review M1: a chosen list is scanned only after it is stored; a list that c
   assert.deepEqual(rowNames(), ["AAPL"]);
   assert.match(document.querySelector("[data-screener-list-note]")?.textContent ?? "", /could not be saved, so the Screener stays on its current list/);
 });
+
+test("an own list still shows its rows when the shared table was not ready at first (retried, not stuck)", async () => {
+  user("user");
+  server.watchlists.set("wl-1", { id: "wl-1", name: "Mine", symbols: [AAPL], position: 0,
+    updatedAt: new Date().toISOString(), revision: "1" } as never);
+  serve({ watchlistId: "wl-1", columnSet: "overview" });
+  const shared = server.routes.get("GET /api/scanner")!;
+  let sharedCalls = 0;
+  server.routes.set("GET /api/scanner", (body, url) => (++sharedCalls === 1
+    ? new Response(JSON.stringify({ error: "The screening service is still building its table." }),
+      { status: 503, headers: { "content-type": "application/json" } })
+    : shared(body, url)));
+  server.routes.set("GET /api/scanner/mine", () => ({
+    universe: { kind: "watchlist", id: "wl-1", name: "Mine", markets: 1, listed: 1 },
+    preferences: { watchlistId: "wl-1", columnSet: "overview" }, computedAt: Date.now(), timeframes: ["1h"],
+    rows: [ownRow(AAPL, "NASDAQ", "Nasdaq", "stock", "AAPL", 228.4)], skipped: [],
+  }));
+  render(<ScannerPage />);
+  await settle(12);
+  assert.ok(sharedCalls >= 2, "the shared table was never asked for again");
+  assert.deepEqual(rowNames(), ["AAPL"]);
+});
