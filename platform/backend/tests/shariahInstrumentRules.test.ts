@@ -182,3 +182,23 @@ test("X5: a futures BUY is refused as an excluded derivative; FX keeps its unres
     assert.equal(res.json().shariah.effectiveStatus, "EXCLUDED");
   } finally { config.traditionalPaperExecutionEnabled = old; await app.close(); }
 });
+
+test("review MEDIUM-2: a typed-instrument SELL under enforce conveys NO block (never a half decision)", async () => {
+  const { assertShariahExposureAllowed, signableContext } = await import("../src/shariah/gate");
+  const deps = everythingEligible({ [A]: "enforce", [B]: "off" });
+  // Enforce + typed SELL: allowed, and nothing to sign (assetId null under enforce would be refused by the Bot).
+  assert.equal(await assertShariahExposureAllowed({ symbol: PERP, side: "SELL", userId: A }, deps), null);
+  const sell = await evaluateShariahGate({ symbol: PERP, side: "SELL", userId: A }, deps);
+  assert.equal(sell.allowed, true);
+  assert.equal(signableContext(sell), null);
+  // Unchanged elsewhere: a spot decision and a Mode-off typed answer still travel.
+  const spot = await evaluateShariahGate({ symbol: "BTCUSDT", side: "SELL", userId: A }, deps);
+  assert.deepEqual(signableContext(spot), spot.context);
+  const off = await evaluateShariahGate({ symbol: PERP, side: "BUY", userId: B }, deps);
+  assert.deepEqual(signableContext(off), off.context);
+  // Every signing site goes through signableContext.
+  for (const rel of ["engine/liveRunner.ts", "api/routes/deployments.ts"]) {
+    const source = fs.readFileSync(path.join(__dirname, "..", "src", rel), "utf8");
+    assert.doesNotMatch(source, /context: shariah\.context/, `${rel} signs the raw context`);
+  }
+});

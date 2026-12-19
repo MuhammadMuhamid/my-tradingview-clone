@@ -464,17 +464,30 @@ export async function assertShariahScopeAllowed(
 }
 
 /**
+ * The block to sign onto an outbound request, or null when there is nothing
+ * to convey (review R20-09 MEDIUM-2). A typed-instrument answer under
+ * enforcement names no asset (`assetId: null`), and the Bot reads `enforce`
+ * as a promise that a complete asset decision follows — so, exactly as
+ * `assertShariahScopeAllowed` does, it produces a refusal or SILENCE, never a
+ * half decision. Only a typed SELL can reach here allowed under enforcement
+ * (a typed BUY is refused), so this changes no reachable spot behaviour.
+ */
+export function signableContext(decision: ShariahGateDecision): ShariahRequestContext | null {
+  return decision.instrumentRule !== null && decision.context.mode === "enforce" ? null : decision.context;
+}
+
+/**
  * The call every new-exposure path makes. Throws `ShariahExposureBlockedError`
  * with an operator-readable reason when refused; returns the context to sign
- * onto the outbound request when allowed.
+ * onto the outbound request when allowed (null: nothing to sign, see above).
  */
 export async function assertShariahExposureAllowed(
   intent: ShariahSpotIntent,
   deps: ShariahGateDeps = {}
-): Promise<ShariahRequestContext> {
+): Promise<ShariahRequestContext | null> {
   const decision = await evaluateShariahGate(intent, deps);
   if (!decision.allowed) {
     throw new ShariahExposureBlockedError(decision.reason ?? "blocked by Shariah Mode", decision.context);
   }
-  return decision.context;
+  return signableContext(decision);
 }

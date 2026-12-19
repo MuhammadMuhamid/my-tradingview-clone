@@ -250,13 +250,13 @@ export async function manualTradingRoutes(
 
     let context: ShariahRequestContext | undefined;
     try {
-      context = await assertShariahExposureAllowed(
+      context = (await assertShariahExposureAllowed(
         { symbol: target.venueId === "BINANCE" && target.instrumentType === "spot" ? String(command.symbol ?? "") : "",
           side: gatedSide(command),
           // OWNER17 SH-01 B1: the signed-in account's own Mode and decisions.
           userId: userIdOf(req) },
         shariahDeps
-      );
+      )) ?? undefined;
     } catch (error) {
       // Healthy exits keep their provenance, but screening availability is
       // never permission to SELL. If the read fails, send no decision rather
