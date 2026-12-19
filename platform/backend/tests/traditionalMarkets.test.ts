@@ -289,8 +289,8 @@ test("R20-10: type=commodity reaches OANDA's spot metals beside the exchange com
     // The whole browse, paged, holds both metals; an FX pair never appears.
     const all: string[] = [];
     for (let offset: number | null = 0; offset !== null;) {
-      const page = (await app.inject({ url: `/api/market/v1/search?type=commodity&expiry=all&limit=200&offset=${offset}` })).json();
-      all.push(...page.results.map((r: { providerSymbol: string }) => r.providerSymbol));
+      const page: { results: { providerSymbol: string }[]; nextOffset: number | null } = (await app.inject({ url: `/api/market/v1/search?type=commodity&expiry=all&limit=200&offset=${offset}` })).json();
+      all.push(...page.results.map((r) => r.providerSymbol));
       offset = page.nextOffset;
     }
     assert.ok(all.includes("XAU_USD") && all.includes("XAG_USD"), all.join(", "));
