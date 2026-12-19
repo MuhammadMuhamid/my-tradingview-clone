@@ -771,9 +771,12 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
      * pages; maximum is 512" (1M), so W and M failed while D worked. No
      * provider holds a bar before the Unix epoch, so the read starts there at
      * the earliest: the same answer, "every bar there is", that a 10,000-bar
-     * daily request already gets. Nothing is truncated by this.
+     * daily request already gets. Nothing is truncated by this. Only a start
+     * DERIVED from the bar count is floored: an explicit `from` is the
+     * caller's own range and is still validated (and refused) as given.
      */
-    if (Number.isFinite(startMs) && startMs < 0 && Number.isFinite(endMs) && endMs >= 0) startMs = 0;
+    if (query.from === undefined && Number.isFinite(startMs) && startMs < 0
+      && Number.isFinite(endMs) && endMs >= 0) startMs = 0;
     // Finite is not enough: past the Date range (|t| > 8.64e15) `from += step`
     // stops advancing in float arithmetic and a provider's page loop
     // (`klineWindows`) never ends, whatever the bar bound below says.

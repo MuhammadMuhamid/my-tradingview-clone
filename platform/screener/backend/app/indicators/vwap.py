@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .. import ta
-from .base import clean, require_bars
+from .base import clean, require_bars, require_volume
 
 DEFAULTS = {"anchor": "Daily", "source": "hlc3", "atr_length": 14, "bands": [1.0, 2.0]}
 
@@ -49,6 +49,7 @@ def series(df: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
 
 
 def compute(df: pd.DataFrame, params: dict | None = None) -> dict:
+    require_volume(df)
     p = {**DEFAULTS, **(params or {})}
     require_bars(df, int(p["atr_length"]) + 2)
 
