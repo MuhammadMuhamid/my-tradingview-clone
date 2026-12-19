@@ -534,7 +534,9 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   assert.doesNotMatch(usdRow.textContent ?? "", /not covered|buying refused/);
   assert.equal(usdRow.querySelector("[data-help]"), null);
   assert.doesNotMatch(document.body.textContent ?? "", /does not yet\s+cover|quote not covered/);
-  assert.ok(screen.getByText(/A decision here never applies to the same coin on another market or another pair/));
+  // R20-07: an asset's pairs on one market are researched together, but each pair is still decided (and can be
+  // rejected) on its own; a decision never crosses markets. (Was: "never applies to … another pair".)
+  assert.ok(screen.getByText(/A decision never applies to the same coin on another market/));
   fireEvent.click(button("Refresh available assets")!);
   await settle(4);
   assert.deepEqual(refreshes.at(-1), { venue: "coinbase-spot" });
@@ -616,4 +618,117 @@ test("OWNER17 SH-01 B1: the decision history names the exact listing (venue, pai
   assert.match(rows[0]!, /SOL\/USD\s*Coinbase/);
   assert.match(rows[1]!, /SOL\/USDT\s*Binance/);
   for (const r of rows) assert.doesNotMatch(r, /not covered|stays refused/);
+});
+
+// ── R20-07: research subjects, the opening market, per-listing review ────────
+
+test("R20-07: the page opens on a market that has a list, counts research subjects beside listings, and remembers a choice", async () => {
+  const venues = [
+    { ...VENUES[0], listedCount: 0 },
+    { id: "coinbase-spot", label: "Coinbase — Spot", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT, venueId: "COINBASE", listedCount: 5 },
+    { id: "kraken-spot", label: "Kraken — Spot", supported: true, reason: null, instrumentClass: "crypto_spot", classLabel: SPOT, venueId: "KRAKEN", listedCount: 0 },
+  ];
+  const listing = (base: string, quote: string, over: Partial<ShariahCatalogAsset> = {}): ShariahCatalogAsset => {
+    const key = `instrument:v1:COINBASE:spot:${base}:${quote}:${quote}:spot`;
+    return { ...row(base), key, pair: `${base}/${quote}`, quoteAsset: quote, instrumentId: key, symbol: `${base}-${quote}`,
+      subjectKey: `COINBASE:${base}`, ...over };
+  };
+  const coinbase = [listing("BTC", "USD"), listing("WBTC", "USD", { identityChecks: ["WBTC may be a wrapped, bridged or liquid-staking form of BTC."] }),
+    listing("XRP", "EUR"), listing("XRP", "USD"), listing("XRP", "USDT")];
+  const asked: string[] = [];
+  server.routes.set("GET /api/shariah/catalog", (_body, url) => {
+    const venue = url.searchParams.get("venue");
+    asked.push(venue ?? "binance");
+    const chosen = venues.find((v) => v.id === venue) ?? venues[0]!;
+    return { policyVersion: "TS_SHARIAH_V1", venue: { id: chosen.id, label: chosen.label }, venues, researchFields: RESEARCH_FIELDS,
+      lastRefreshedAt: null, assets: venue === "coinbase-spot" ? coinbase : [] };
+  });
+  const sent: { body: Record<string, unknown> | null } = { body: null };
+  server.routes.set("POST /api/shariah/research-batches", (body) => {
+    sent.body = body as Record<string, unknown>;
+    return { batchId: BATCH, assetCount: 4, subjectCount: 2, fileCount: 1, files: [], addedToRegistry: [] };
+  });
+  await mount();
+  const select = () => screen.getByRole("combobox", { name: "Exchange or market" }) as HTMLSelectElement;
+  // Binance's list is empty here; the page opens on Coinbase, says why, and Binance stays one choice away.
+  assert.equal(select().value, "coinbase-spot");
+  assert.deepEqual(asked, ["binance", "coinbase-spot"]);
+  assert.match(document.querySelector("[data-shariah-venue-note]")?.textContent ?? "",
+    /Showing Coinbase — Spot: Binance — Spot, USDT pairs has no list on this server yet/);
+  assert.match(document.body.textContent ?? "", /5 listings shown · 3 research subjects/);
+  const region = screen.getByRole("region", { name: "Available assets" });
+  const wbtc = within(region).getByRole("checkbox", { name: "Select WBTC/USD" }).closest("tr")!;
+  assert.equal(wbtc.querySelector("[data-shariah-identity-check]")?.getAttribute("data-help"), "WBTC may be a wrapped, bridged or liquid-staking form of BTC.");
+
+  // Three XRP pairs and WBTC: 4 listings, 2 research subjects; the split is by subject.
+  for (const name of ["Select XRP/EUR", "Select XRP/USD", "Select XRP/USDT", "Select WBTC/USD"]) {
+    fireEvent.click(within(region).getByRole("checkbox", { name }));
+  }
+  fireEvent.change(screen.getByRole("textbox", { name: "Number of files" }), { target: { value: "2" } });
+  await settle();
+  assert.match(document.body.textContent ?? "", /4 listings selected · 2 research subjects/);
+  assert.ok(screen.getByText("Split: 2 files — 1 · 1 research subjects"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Number of files" }), { target: { value: "3" } });
+  await settle();
+  assert.ok(screen.getByText("You selected 2 research subjects; you cannot make 3 files."));
+
+  // An explicit choice is remembered and wins over the default next time, even with an empty list.
+  fireEvent.change(select(), { target: { value: "kraken-spot" } });
+  await settle(4);
+  assertAbsent(document.querySelector("[data-shariah-venue-note]"), "the opening note stays after the reader chose");
+  resetSessionForTests();
+  const { cleanup } = await import("@testing-library/react");
+  cleanup();
+  await mount();
+  assert.equal(select().value, "kraken-spot", "the reader's own choice was replaced by the default");
+  assertAbsent(document.querySelector("[data-shariah-venue-note]"), "no note: this is the reader's own choice");
+});
+
+test("R20-07: a research subject's one result is reviewed once for its listings; one listing is rejected alone", async () => {
+  seed(true);
+  const path = `/api/shariah/research-batches/${BATCH}`;
+  server.routes.set(`GET ${path}`, () => batchDetail(["ready"]));
+  const result = (assetId: string, quote: string) => ({
+    assetId, baseAsset: "XRP", subjectAssetId: "21", listing: { venue: "Coinbase", pair: `XRP/${quote}` },
+    classification: "ELIGIBLE", reason: "LABELLED FIXTURE.", answers: {}, prohibitedCategories: [], evidenceCount: 1,
+    evidence: [{ url: "https://example.invalid/fixture", title: "Fixture", publisher: "Fixture", retrievedAt: "2026-12-19T00:00:00.000Z", note: "Fixture" }],
+    unresolvedUncertainties: ["Fixture uncertainty"], requiresAcknowledgement: true, additionalFields: null,
+  });
+  let pending = [result("21", "USD"), result("22", "EUR"), result("23", "USDT")];
+  let revision = "c".repeat(64);
+  server.routes.set(`GET ${path}/draft`, () => ({ batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision, researchFields: [],
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-19T00:00:00.000Z", results: pending }] }));
+  let rejected: unknown = null;
+  server.routes.set(`POST ${path}/reject`, (body) => {
+    rejected = body;
+    pending = pending.filter((r) => r.assetId !== "22");
+    revision = "d".repeat(64);
+    return { batchId: BATCH, status: "open", rejected: [{ assetId: "22", baseAsset: "XRP", fileId: `${BATCH}-F1` }] };
+  });
+  let approved: unknown = null;
+  server.routes.set(`POST ${path}/approve`, (body) => {
+    approved = body;
+    return { batchId: BATCH, status: "closed", outcomes: [{ fileNo: 1, fileId: `${BATCH}-F1`, ok: true,
+      summary: { importedCount: 2, counts: { ELIGIBLE: 2, EXCLUDED: 0, REVIEW: 0 } } }] };
+  });
+  await mount();
+  const review = screen.getByRole("group", { name: "Decisions to review" });
+  assert.equal(review.querySelectorAll("[data-review-asset]").length, 1, "one subject, reviewed once");
+  assert.match(review.textContent ?? "", /recorded for each of these 3 listings on Coinbase/);
+  assert.match(document.body.textContent ?? "", /3 classifications are waiting for your decision under\s+screening policy TS_SHARIAH_V1\s+\(1 research subject;/);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Reject XRP/EUR" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Why these are rejected" }), { target: { value: "LABELLED FIXTURE: identity exception." } });
+  await settle();
+  assert.match(document.body.textContent ?? "", /Reject XRP\/EUR: not published/);
+  fireEvent.click(button("Reject 1 classification")!);
+  await settle(8);
+  assert.deepEqual(rejected, { revision: "c".repeat(64), assetIds: ["22"], note: "LABELLED FIXTURE: identity exception." });
+  // One acknowledgement covers the subject's remaining listings.
+  fireEvent.click(screen.getByRole("checkbox", { name: /Acknowledge XRP/ }));
+  await settle();
+  fireEvent.click(button("Review and approve…")!);
+  await settle();
+  fireEvent.click(button("Approve 2 classifications")!);
+  await settle(6);
+  assert.deepEqual(approved, { revision: "d".repeat(64), acknowledgedAssetIds: ["21", "23"] });
 });

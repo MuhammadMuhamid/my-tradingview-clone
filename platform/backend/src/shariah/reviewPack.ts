@@ -60,6 +60,67 @@ export const TS_SHARIAH_V1_PREMISES = [
   "The unique underlying BASE ASSET is screened once, not each XYZUSDT pair.",
 ] as const;
 
+// ── R20-07: the research-batch pack, revision 2 ──────────────────────────────
+//
+// `TS_SHARIAH_REVIEW_PACK_V2` is the file a research batch exports from R20-07
+// on. The screening policy is unchanged — still TS_SHARIAH_V1, its prohibited
+// categories, interpretation rules and classifications, verbatim — and so is
+// the results contract (`TS_SHARIAH_REVIEW_RESULTS_V1`, one result per entry
+// in `assets`, the same six answer keys). What changes is only how the file
+// describes its own scope, which V1 got wrong for any venue but Binance:
+//
+// - the premises name the batch's ACTUAL venue instead of "Binance Spot";
+// - the USDT premise is scoped to what it is (TS_SHARIAH_V1 accepts USDT as a
+//   quote asset; the quote of a listing is not researched under owner decision
+//   SH-QUOTE) and is no longer readable as a ruling on every quote asset;
+// - each entry in `assets` is one research SUBJECT (researchSubjects.ts) with
+//   the exact listings it maps, so one asset is researched once, not once per
+//   quote;
+// - the six questions spell out the decision-relevant facts the four policy
+//   questions already need (instrument structure, use of proceeds, revenue
+//   model, lending/yield/staking mechanics). The answer keys do not change.
+//
+// A V1 file already exported keeps its stored bytes and is imported under its
+// own (per-listing) meaning; nothing here reinterprets it.
+
+export const REVIEW_PACK_FORMAT_V2 = "TS_SHARIAH_REVIEW_PACK_V2" as const;
+
+/**
+ * The same six answers (keys `project` … `evidenceSufficiency`), each naming
+ * the decision-relevant facts it must cover. Asking for facts adds no rule,
+ * category or threshold: TS_SHARIAH_V1's questions 1-4 already turn on what
+ * the token is, what it represents and whether its own activity or structure
+ * involves a prohibited category.
+ */
+export const TS_SHARIAH_V1_RESEARCH_QUESTIONS_R2 = [
+  "What exactly is this asset? Name the project and the instrument type (native coin, utility or governance token, " +
+    "stablecoin, wrapped or bridged token, liquid-staking token, tokenised security, leveraged or other derivative token), " +
+    "and say whether holding it is genuine spot ownership or a synthetic, leveraged or derivative exposure.",
+  "What does the token actually do — its real use and purpose?",
+  "What rights, ownership or economic exposure does holding it give, and how are funds the project raised used?",
+  "What are the project's core/material activities, and how does it materially earn revenue?",
+  "Is there factual evidence of any TS_SHARIAH_V1 prohibited category in the project's own activities, financing or " +
+    "exposure — including lending, borrowing, interest, yield or staking mechanics that are part of owning or using the " +
+    "token? Investigate such mechanics; a label alone decides nothing.",
+  "Is the evidence sufficient and unambiguous? Say what remains uncertain.",
+] as const;
+
+/** The premises of a V2 file, naming its actual venue. */
+export function packPremisesV2(venueLabel: string): string[] {
+  return [
+    `Venue: ${venueLabel}. Every listing in this file is a spot listing on that venue.`,
+    "Spot cryptocurrency trading is accepted as permissible in principle under TS_SHARIAH_V1; do not re-litigate it. " +
+      "That premise is about owning the asset itself: it does not settle a token whose economics are synthetic, " +
+      "leveraged or derivative — describe such a structure in the answers.",
+    "The quote asset of a listing (USD, EUR, USDT, USDC, BTC, …) is not researched in this file: under the recorded " +
+      "owner decision SH-QUOTE (2026-12-18) the quote currency does not restrict a TS_SHARIAH_V1 decision. " +
+      "TS_SHARIAH_V1 accepts USDT as a quote asset; that premise is about USDT as a quote only, and neither it nor this " +
+      "file is a ruling on any other quote asset. A stablecoin listed as a BASE asset is researched like any other asset.",
+    "Each entry in `assets` is one research subject: one underlying asset on this venue, researched once. Its `listings` " +
+      "are the exact pairs of that same venue asset, which differ only in quote currency.",
+  ];
+}
+
 /** Prior published decision, as context. Never an answer to copy forward. */
 export interface ReviewPackPriorPublication {
   publicationId: string;
@@ -355,6 +416,68 @@ const RESULT_EXAMPLE = {
     },
   ],
 };
+
+/** R20-07: the general instructions of a V2 file (the batch adds its own file-specific lines). */
+export const INSTRUCTIONS_V2: readonly string[] = [
+  "Research each entry in `assets` — one research subject — ONCE, using public web sources, and answer the six questions in `policy.questions` for it.",
+  INSTRUCTIONS[1]!, INSTRUCTIONS[2]!, INSTRUCTIONS[3]!, INSTRUCTIONS[4]!, INSTRUCTIONS[5]!,
+  INSTRUCTIONS[6]!, INSTRUCTIONS[7]!, INSTRUCTIONS[8]!,
+  "A subject with `requiresFullFreshScreening: true` includes a listing that was relisted after being unavailable, so it may now be a different project: " +
+    "screen it from scratch. Its prior publications are context only, and evidence retrieved before its `staleSince` is rejected on import.",
+  INSTRUCTIONS[10]!,
+  "A subject's `listings` are the exact pairs of ONE asset on this venue. Research the asset once; do not research the quote currency. " +
+    "Where a subject has `identity.checks` (it may be a wrapped, bridged, liquid-staking or leveraged form of another asset), research THIS token's " +
+    "own structure and do not reuse another asset's answer; if its economics differ materially and are unclear, answer REVIEW.",
+  `Return ONLY one JSON document in the ${REVIEW_RESULTS_FORMAT} shape shown in \`resultContract\`. No prose, no markdown fence, no commentary, no extra fields.`,
+  "Return exactly one result per entry in `assets` — one per research subject, not one per listing — using its `assetId` and `baseAsset` verbatim.",
+];
+
+export const RESULT_CONTRACT_REQUIRED_V2: readonly string[] = [
+  "assetId — the research subject's assetId, copied verbatim from this file",
+  "baseAsset — copied verbatim from this file",
+  ...RESULT_CONTRACT_REQUIRED.slice(2, 9),
+  "researchCompletedAt (top level) — ISO-8601 timestamp when you finished this research; must not be later than now",
+  "packGeneratedAt (top level, optional) — copied verbatim from this file's generatedAt",
+];
+
+/**
+ * The V2 example: shape only. Its times are placeholders to replace and its
+ * source is a placeholder to replace with a page actually read — never a
+ * date or a link that could be copied into a real answer (V1's example
+ * carried fixed 2026-09-02 times and an example.com "source").
+ */
+export function resultExampleV2(generatedAt: string): Record<string, unknown> {
+  return {
+    format: REVIEW_RESULTS_FORMAT,
+    policyVersion: TS_SHARIAH_V1,
+    researchCompletedAt: "<ISO-8601 time you finished, e.g. 2026-12-19T15:30:00Z>",
+    packGeneratedAt: generatedAt,
+    results: [{
+      assetId: "<the subject's assetId>",
+      baseAsset: "<the subject's baseAsset>",
+      policyVersion: TS_SHARIAH_V1,
+      classification: "ELIGIBLE | EXCLUDED | REVIEW",
+      answers: {
+        project: "<answer to policy.questions[0]>",
+        tokenFunction: "<answer to policy.questions[1]>",
+        rightsExposure: "<answer to policy.questions[2]>",
+        coreActivities: "<answer to policy.questions[3]>",
+        prohibitedEvidence: "<answer to policy.questions[4]>",
+        evidenceSufficiency: "<answer to policy.questions[5]>",
+      },
+      reason: "<the decision in your own words, grounded in the cited sources>",
+      prohibitedCategories: [],
+      evidence: [{
+        url: "<https:// link to a page you actually read>",
+        title: "<page title>",
+        publisher: "<who published it>",
+        retrievedAt: "<ISO-8601 time you read it>",
+        note: "<what this source establishes>",
+      }],
+      unresolvedUncertainties: [],
+    }],
+  };
+}
 
 export interface BuildReviewPackOptions {
   generatedAt: string;

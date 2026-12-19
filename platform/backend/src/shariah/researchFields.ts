@@ -38,6 +38,30 @@ export const REQUIRED_RESEARCH_FIELDS: readonly string[] = [
   "Anything that could not be settled",
 ];
 
+/**
+ * R20-07: what a `TS_SHARIAH_REVIEW_PACK_V2` file always asks (the same six
+ * answer keys, each naming the decision facts it must cover — reviewPack.ts
+ * `TS_SHARIAH_V1_RESEARCH_QUESTIONS_R2`).
+ */
+export const REQUIRED_RESEARCH_FIELDS_V2: readonly string[] = [
+  "What the asset is: project, instrument type, and whether it is genuine spot ownership or a synthetic, leveraged or derivative exposure",
+  "What the token actually does",
+  "What rights or economic exposure it gives, and how raised funds are used",
+  "The project's core activities and how it earns money",
+  "Evidence of any prohibited category, including lending, borrowing, interest, yield or staking mechanics",
+  "Whether the evidence is sufficient, and what remains uncertain",
+  "Classification (Eligible, Excluded or Needs review) and the reason",
+  "Sources: link, title, publisher and date read",
+];
+
+/**
+ * Optional fields whose facts the V2 required answers already ask for. They
+ * stay valid keys (a V1 batch that asked for them is read back unchanged, and
+ * an older client may still send them) but the page no longer offers them as
+ * "optional": decision-relevant facts are never optional.
+ */
+export const DECISION_FACT_FIELD_KEYS: ReadonlySet<string> = new Set(["instrumentType", "revenueModel", "yieldFeatures"]);
+
 export const OPTIONAL_RESEARCH_FIELDS: readonly ResearchFieldOption[] = [
   { key: "instrumentType", label: "What kind of instrument it is",
     question: "What kind of instrument is this token: a native coin, a utility or governance token, a stablecoin, a wrapped or bridged asset, a tokenised security, a derivative, or something else?" },
@@ -56,6 +80,10 @@ export const OPTIONAL_RESEARCH_FIELDS: readonly ResearchFieldOption[] = [
   { key: "supply", label: "Supply and how new tokens are created",
     question: "Total and circulating supply, and how new tokens are created or destroyed." },
 ];
+
+/** The optional fields the page offers for a new export: metadata only. */
+export const OFFERED_OPTIONAL_RESEARCH_FIELDS: readonly ResearchFieldOption[] =
+  OPTIONAL_RESEARCH_FIELDS.filter((f) => !DECISION_FACT_FIELD_KEYS.has(f.key));
 
 const BY_KEY = new Map(OPTIONAL_RESEARCH_FIELDS.map((f) => [f.key, f]));
 export const MAX_FIELD_ANSWER = 2000;

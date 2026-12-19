@@ -22,7 +22,7 @@ export type AllocationRequest = { fileCount: number } | { maxPerFile: number };
 
 export type AllocationResult =
   | { ok: true; sizes: number[] }
-  | { ok: false; error: string };
+  | { ok: false; error: string; /** Only the per-file limit was exceeded (the request itself is well formed). */ tooLarge?: true };
 
 const whole = (n: unknown): number | null =>
   typeof n === "number" && Number.isInteger(n) ? n : null;
@@ -56,6 +56,7 @@ export function allocateFiles(assetCount: number, request: AllocationRequest): A
     return {
       ok: false,
       error: `One file can hold at most ${MAX_REVIEW_BATCH_SIZE} assets. Use at least ${minimum} files for ${n} assets.`,
+      tooLarge: true,
     };
   }
   return { ok: true, sizes };

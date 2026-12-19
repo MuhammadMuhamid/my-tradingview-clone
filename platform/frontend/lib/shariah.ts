@@ -1103,7 +1103,32 @@ export interface ShariahResearchVenue {
   classLabel?: string;
   /** OWNER17 SH-01: the market-data venue (COINBASE, KRAKEN) of a researchable spot market other than Binance. */
   venueId?: string;
+  /**
+   * R20-07: how many listings this market's stored list holds now (researchable
+   * markets only). A stored count, not a reachability claim. Absent on older servers.
+   */
+  listedCount?: number;
 }
+
+/**
+ * R20-07: the market the research page opens on.
+ *
+ * The reader's own earlier explicit choice always wins while that market is
+ * still offered — even if its list is empty. Without one, the first
+ * researchable market (in the server's order) that actually holds a list on
+ * this server; Binance first when it has one. When no market reports a count
+ * (an older server) or none has a list, the server's first researchable
+ * market, as before. Never a market that cannot be researched.
+ */
+export function defaultResearchVenue(venues: readonly ShariahResearchVenue[], stored: string | null): ShariahResearchVenue | null {
+  const supported = venues.filter((v) => v.supported);
+  const chosen = stored ? supported.find((v) => v.id === stored) : undefined;
+  if (chosen) return chosen;
+  return supported.find((v) => (v.listedCount ?? 0) > 0) ?? supported[0] ?? null;
+}
+
+/** Where the reader's explicit market choice is remembered (per account: `ts.` keys follow the signed-in account). */
+export const RESEARCH_VENUE_STORAGE_KEY = "ts.shariah.researchVenue";
 
 /** The Binance Spot USDT market: its legacy catalog, selected by base ticker. */
 export const BINANCE_RESEARCH_VENUE_ID = "binance-spot-usdt";
@@ -1139,7 +1164,22 @@ export interface ShariahCatalogAsset {
   tracked: boolean;
   /** Out for research in an open batch you can see, and not yet approved. */
   openBatch: { batchId: string; fileNo: number; state: string } | null;
+  /**
+   * R20-07: the research subject this listing belongs to — one per asset of a
+   * market; its pairs across quotes share it and are researched together.
+   */
+  subjectKey?: string;
+  /** R20-07: a possible wrapped, liquid-staking or leveraged form of another listed asset: researched on its own. */
+  identityChecks?: string[];
 }
+
+/** The research subject of a row; an older server groups nothing (each row its own). */
+export const subjectKeyOf = (asset: Pick<ShariahCatalogAsset, "subjectKey" | "key" | "baseAsset">): string =>
+  asset.subjectKey ?? catalogKeyOf(asset);
+
+/** Distinct research subjects among these rows. */
+export const subjectCount = (assets: readonly Pick<ShariahCatalogAsset, "subjectKey" | "key" | "baseAsset">[]): number =>
+  new Set(assets.map(subjectKeyOf)).size;
 
 export interface ShariahCatalog {
   policyVersion: string;
@@ -1159,7 +1199,7 @@ export interface ShariahCatalogRefresh {
 export type ShariahQuickFilter = "all" | "not-researched" | "due" | "not-exported" | "tracked";
 
 export const SHARIAH_QUICK_FILTERS: ReadonlyArray<{ value: ShariahQuickFilter; label: string; help: string }> = [
-  { value: "all", label: "All listed", help: "Every Binance Spot USDT asset in the list, plus assets already in the registry." },
+  { value: "all", label: "All listed", help: "Every listing in this market's list, plus listings already in the registry." },
   { value: "not-researched", label: "Not yet researched", help: "Assets with no published decision yet." },
   { value: "due", label: "Due for re-review", help: "Decisions older than the re-review interval, and assets relisted on Binance that need fresh research. Their current status still stands until a new decision is approved." },
   { value: "not-exported", label: "Not yet exported", help: "Assets that are not already out for research in an open batch." },
@@ -1233,6 +1273,8 @@ export interface ShariahBatchSummary {
   createdBy: string;
   status: "open" | "closed";
   assetCount: number;
+  /** R20-07: research subjects (one result each); absent on older servers. */
+  subjectCount?: number;
   fileCount: number;
   counts: { outstanding: number; returned: number; approved: number; rejected?: number };
   researchFields?: ShariahResearchFieldOption[];
@@ -1249,10 +1291,11 @@ export interface ShariahBatchDetail {
   status: "open" | "closed";
   policyVersion: string;
   assetCount: number;
+  subjectCount?: number;
   fileCount: number;
   researchFields?: ShariahResearchFieldOption[];
   files: Array<{
-    fileNo: number; fileId: string; fileName: string; assetCount: number; sha256: string;
+    fileNo: number; fileId: string; fileName: string; assetCount: number; subjectCount?: number; sha256: string;
     state: ShariahBatchFileState; returnedAt: string | null; approvedAt: string | null;
     lastAttemptAt: string | null; lastIssues: ShariahBatchIssue[];
     assets: Array<{ assetId: string; baseAsset: string; state: string }>;
@@ -1286,6 +1329,10 @@ export interface ShariahBatchDraft {
   files: Array<{ fileNo: number; fileId: string; researchCompletedAt: string;
     results: Array<ShariahImportPreviewResult & {
       additionalFields?: Record<string, string | null> | null;
+      /** R20-07: the exact listing this row would record a decision for. */
+      listing?: { venue: string; pair: string } | null;
+      /** R20-07: the research subject whose one result this listing carries (its own id when ungrouped). */
+      subjectAssetId?: string;
       /** Rejections of this asset in OTHER batches, newest first (an older one does not block; a newer one already refused the file). */
       /** `blocks`: recorded at or after this batch's export, so the server refuses approving this result. */
       rejectedElsewhere?: Array<{ batchId: string; decidedAt: string; decidedBy: string; note: string; blocks?: boolean }>;
