@@ -138,6 +138,7 @@ test("Range's synthetic ordering key never escapes to another pane", async () =>
   assert.doesNotMatch(stripped, /transform !== null && transform !== "heikinAshi"/,
     "a branch still decides synthetic-vs-canonical by transform; Range answers that wrongly");
   // And the volume omission is keyed on the same predicate, so Range gets it.
-  assert.match(stripped, /if \(isSyntheticTimeBase\(kind\)\)/,
+  // R20-10: the same branch also omits volume for tick-count markets (FX/metals, `|| volumeHidden`); the predicate still leads it.
+  assert.match(stripped, /if \(isSyntheticTimeBase\(kind\)(?: \|\| [A-Za-z]+)?\)/,
     "the volume histogram must be omitted for every synthetic time base, Range included");
 });
