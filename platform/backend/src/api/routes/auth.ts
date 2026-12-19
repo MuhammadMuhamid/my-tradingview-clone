@@ -8,33 +8,27 @@
  * admin account that owns everything created before accounts existed. Its
  * password lives in the environment, so it is changed there, not here.
  *
- * ── Linking Google to an existing account ──────────────────────────────────
+ * ── A Google / GitHub sign-in is never joined to an account by email ────────
  *
- * A Google sign-in whose verified email matches an existing UNVERIFIED account
- * takes that account back for the Google user. Emails are not verified at
- * password sign-up, so someone could register a victim's address first and
- * wait; when the victim later signs in with Google, nothing the squatter set up
- * may survive: password, two-factor secret and recovery codes, BOTH provider
- * links (the squatter may have linked their own GitHub or Google), push
- * devices, the avatar, outstanding verification links and every session — in
- * one transaction (`users.joinProviderByEmail`). The owner sets a new password
- * from their profile if they want one.
+ * Owner decision 9 (2026-12-20), in EVERY mode (open sign-up, invite-only,
+ * sign-ups closed): a Google or GitHub identity signs in to the account it is
+ * already linked to, or — only when no account has its verified email and new
+ * accounts are allowed — makes a new one. An identity not yet linked whose
+ * email matches an existing account (verified or not, the admin included) is
+ * refused with `<kind>_link_from_profile` (`<kind>_link_admin` for the admin):
+ * no session, no second-factor step, nothing written. The account's owner signs
+ * in the way they usually do and links it from Profile (below).
  *
- * The admin is never joined by email: linking Google to it takes an explicit
- * "Link Google" from a signed-in admin session.
+ * This replaces the earlier open-mode behaviour, kept here as history: a
+ * matching VERIFIED account was joined (after its second factor), and a
+ * matching UNVERIFIED one was "reclaimed" for the provider's user, wiping what
+ * its registrant had set up. Both are gone, along with the repository function
+ * that did them. A two-factor step sealed with a join before the change is
+ * refused at `/api/auth/2fa/login` (`accountSecurity.ts`).
  *
- * GitHub follows the same rules. An account whose email is ALREADY verified has
- * no squatter to remove, so it keeps its password, its other links and its
- * two-factor setup, and still has to pass that second factor — and the new
- * link is written only once it has (REVIEW-O17-INVITE-01 M1; carried in the
- * sealed pending sign-in). Joining never REPLACES an identity of the same kind
- * already linked: that is `<kind>_already_linked`.
- *
- * Invite-only (ALLOW_SIGNUPS=invite, REVIEW-O17-INVITE-01 H1): nothing above
- * happens. An identity not yet linked whose email matches an account is
- * refused (`<kind>_link_from_profile`): the owner signs in as usual and links
- * it from Profile. Whether open mode should join by email at all is an owner
- * decision (recorded in the campaign report).
+ * There is no password reset by email: someone whose address was registered by
+ * somebody else (an unverified account) cannot take it back here; the
+ * installation's operator has to (the login page says so).
  *
  * ── "Link Google / GitHub" from the profile ────────────────────────────────
  *
@@ -761,8 +755,9 @@ function claimState(state: OAuthState, now = Date.now()): boolean {
 }
 
 /**
- * Who a provider's identity is, by its id, then by email. The email is one the
- * provider has verified, which is the only reason joining by it is safe.
+ * Who a provider's identity is: the account it is linked to (by its id), or a
+ * new account for an address no account has. A matching email never joins or
+ * reclaims an account (owner decision 9; see the top of this file).
  */
 async function finishProviderSignIn(
   req: FastifyRequest, reply: FastifyReply, kind: "google" | "github",
@@ -842,56 +837,21 @@ async function finishProviderSignIn(
   if (!account) {
     const byEmail = await users.getUserByEmail(identity.email);
     if (byEmail && byEmail.role === "admin") return fail(`${kind}_link_admin`);
-    // REVIEW-O17-INVITE-01 H1 (mission §8.2: no takeover by matching email):
-    // on an invite-only installation an identity not yet linked is never
-    // joined to, nor reclaims, an account by its email. The account's owner
-    // signs in as usual and links it from Profile (`?mode=link`).
-    if (byEmail && config.inviteOnly) return fail(`${kind}_link_from_profile`);
-    // M1: never REPLACE an identity of this kind already linked to the account.
-    if (byEmail?.emailVerified && (kind === "google" ? byEmail.googleLinked : byEmail.githubLinked)) {
-      return fail(`${kind}_already_linked`);
-    }
-    // M1: on a verified account with two-factor on, the link is written only
-    // after the second factor passes (`/api/auth/2fa/login`), never before.
-    if (byEmail?.emailVerified && byEmail.twoFactorEnabled) {
-      setSessionCookies(reply, [
-        clearOauthCookie(config.cookieSecure, cookiePath),
-        pendingCookie(sealPendingSignIn({
-          userId: byEmail.id, version: byEmail.sessionVersion, method: kind,
-          join: { kind, providerId: identity.id, email: identity.email, avatarUrl: identity.picture },
-        }, config.sessionSecret), config.cookieSecure),
-      ]);
-      return reply.redirect(`/login?step=2fa&next=${encodeURIComponent(state.next)}`);
-    }
-    if (byEmail) {
-      // See "Linking Google" at the top: an unverified account is taken back,
-      // with nothing its registrant set up surviving; a verified one is joined.
-      let joined;
-      try {
-        joined = await users.joinProviderByEmail(byEmail.id, {
-          kind, providerId: identity.id, email: identity.email, avatarUrl: identity.picture,
-        });
-      } catch (err) {
-        if (err instanceof users.ProviderInUseError) return fail(`${kind}_in_use`);
-        if (err instanceof users.ProviderOccupiedError) return fail(`${kind}_already_linked`);
-        throw err;
-      }
-      if (!joined) return fail(`${kind}_failed`);
-      account = joined.user;
-      forgetUser(account.id);
-    } else {
-      if (!config.allowSignups) return fail(config.inviteOnly ? "invite_required" : "signups_closed");
-      try {
-        account = await users.createUser({
-          email: identity.email, displayName: identity.name || identity.email.split("@")[0]!,
-          ...(kind === "google" ? { googleSub: identity.id } : { githubId: identity.id }),
-          avatarUrl: identity.picture, emailVerified: true,
-        });
-      } catch (err) {
-        // A simultaneous first sign-in got there first; trying again finds it.
-        if (err instanceof users.EmailTakenError) return fail(`${kind}_failed`);
-        throw err;
-      }
+    // Owner decision 9 (mission §8.2: no takeover by matching email), every
+    // mode: an identity not yet linked never joins, nor reclaims, an account
+    // by its email. The account's owner links it from Profile (`?mode=link`).
+    if (byEmail) return fail(`${kind}_link_from_profile`);
+    if (!config.allowSignups) return fail(config.inviteOnly ? "invite_required" : "signups_closed");
+    try {
+      account = await users.createUser({
+        email: identity.email, displayName: identity.name || identity.email.split("@")[0]!,
+        ...(kind === "google" ? { googleSub: identity.id } : { githubId: identity.id }),
+        avatarUrl: identity.picture, emailVerified: true,
+      });
+    } catch (err) {
+      // A simultaneous first sign-in got there first; trying again finds it.
+      if (err instanceof users.EmailTakenError) return fail(`${kind}_failed`);
+      throw err;
     }
   }
 

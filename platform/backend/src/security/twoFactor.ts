@@ -90,9 +90,11 @@ const PENDING_PATH = "/api/auth/2fa";
 export type SignInMethod = "password" | "google" | "github";
 
 /**
- * REVIEW-O17-INVITE-01 M1: a provider identity joined to a verified account
- * by its email is written only after that account's second factor passes —
- * carried here, sealed, until `/api/auth/2fa/login` succeeds.
+ * A provider identity an OLDER server sealed into the second-factor step to be
+ * joined to the account by its email (REVIEW-O17-INVITE-01 M1). Owner decision
+ * 9 removed joining by email: nothing seals one now, and `/api/auth/2fa/login`
+ * refuses one that is still in a browser. Still parsed, so such a cookie is
+ * recognised and refused rather than read as a plain sign-in for the account.
  */
 export interface PendingJoin {
   kind: "google" | "github";

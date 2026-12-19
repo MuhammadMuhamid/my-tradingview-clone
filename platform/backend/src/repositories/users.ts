@@ -174,15 +174,6 @@ export async function createUser(input: {
 
 export type ProviderKind = "google" | "github";
 
-/**
- * REVIEW-O17-INVITE-01 M1: the account found by email already has a DIFFERENT
- * identity of this kind linked. Joining by email never replaces it (the same
- * rule as `linkProviderForSession`'s `occupied`).
- */
-export class ProviderOccupiedError extends Error {
-  constructor() { super("This account is already linked to a different identity of that kind."); this.name = "ProviderOccupiedError"; }
-}
-
 /** The provider id is already on another account (a unique index said so). */
 export class ProviderInUseError extends Error {
   constructor() { super("That sign-in is already linked to another account."); this.name = "ProviderInUseError"; }
@@ -210,62 +201,10 @@ async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promi
 const lockUser = async (client: PoolClient, id: string): Promise<DbUser | null> =>
   (await client.query<DbUser>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id])).rows[0] ?? null;
 
-/**
- * A provider sign-in whose verified email matches this account, and no account
- * carries the provider id yet. Re-checked under the row lock.
- *
- * - Verified account: the provider id is attached and nothing else changes.
- * - UNVERIFIED account: whoever registered the address never proved it, and the
- *   provider just did, so the account is taken back for the provider's user and
- *   nothing the registrant set up survives: password, two-factor secret and
- *   recovery codes, BOTH provider links (a squatter may have linked their own),
- *   push devices, the avatar, outstanding verification links, every session and
- *   every step-up grant.
- *   The provider in use is then the only way in, and the email counts as verified.
- *
- * `null` when the account is gone, is the admin (never joined by email), or no
- * longer has this address — or, with `verifiedOnly` (a join finished after the
- * second factor), is no longer verified. A unique-index conflict rolls
- * everything back and throws `ProviderInUseError`; a verified account with a
- * DIFFERENT identity of this kind already linked throws `ProviderOccupiedError`
- * and nothing changes (REVIEW-O17-INVITE-01 M1).
- */
-export async function joinProviderByEmail(id: string, input: {
-  kind: ProviderKind; providerId: string; email: string; avatarUrl: string | null;
-}, opts: { verifiedOnly?: boolean } = {}): Promise<{ user: UserRow; reclaimed: boolean } | null> {
-  return inTransaction(async (client) => {
-    const row = await lockUser(client, id);
-    if (!row || row.role === "admin" || row.email !== normaliseEmail(input.email)) return null;
-    if (opts.verifiedOnly && !row.email_verified_at) return null;
-    const column = input.kind === "google" ? "google_sub" : "github_id";
-    if (row.email_verified_at) {
-      const linked = input.kind === "google" ? row.google_sub : row.github_id;
-      if (linked !== null && linked !== undefined && String(linked) !== input.providerId) throw new ProviderOccupiedError();
-      const { rows } = await client.query<DbUser>(
-        `UPDATE users SET ${column} = $2, avatar_url = COALESCE(avatar_url, $3) WHERE id = $1 RETURNING *`,
-        [id, input.providerId, input.avatarUrl]);
-      return { user: toRow(rows[0]!), reclaimed: false };
-    }
-    await client.query("DELETE FROM totp_recovery_codes WHERE user_id = $1", [id]);
-    // The squatter's step-up grants too (OD-2); the version bump below would
-    // also end them, this makes it explicit.
-    await client.query("DELETE FROM step_up_grants WHERE user_id = $1", [id]);
-    await client.query("DELETE FROM push_subscriptions WHERE user_id = $1", [id]);
-    await client.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [id]);
-    const { rows } = await client.query<DbUser>(
-      `UPDATE users SET
-         password_hash = NULL,
-         totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0,
-         google_sub = CASE WHEN $2::text = 'google' THEN $3::text END,
-         github_id = CASE WHEN $2::text = 'github' THEN $3::text END,
-         avatar_url = $4,
-         email_verified_at = now(),
-         session_version = session_version + 1
-       WHERE id = $1 RETURNING *`,
-      [id, input.kind, input.providerId, input.avatarUrl]);
-    return { user: toRow(rows[0]!), reclaimed: true };
-  });
-}
+// Owner decision 9 (2026-12-20): there is deliberately no "join a provider to
+// an account by its email" here (the former `joinProviderByEmail`, which also
+// reclaimed unverified accounts). An existing account gets a provider only
+// through `linkProviderForSession` below.
 
 /**
  * "Link Google/GitHub" from a signed-in session, finished at the callback.

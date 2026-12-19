@@ -504,16 +504,6 @@ test("step-up grants", async (t) => {
     standard = session(changed)!;
   });
 
-  await t.test("a reclaim of an unverified account deletes the registrant's grants", async () => {
-    const squatter = await users.createUser({ email: "reclaim@example.com", displayName: "s", passwordHash: hashPassword("pw pw pw pw") });
-    await query("UPDATE users SET totp_enabled_at = now() WHERE id = $1", [squatter.id]);
-    assert.ok(await grantsRepo.mintGrant(squatter.id, sha256("squatter-handle"), 300_000));
-    const joined = await users.joinProviderByEmail(squatter.id,
-      { kind: "google", providerId: "g-reclaim", email: "reclaim@example.com", avatarUrl: null });
-    assert.equal(joined?.reclaimed, true);
-    assert.equal((await grantRows(squatter.id)).length, 0);
-  });
-
   await t.test("turning two-factor off deletes every grant and clears the cookie", async () => {
     const grant = await mint();
     const off = await call(jar(admin, grant), "POST", "/api/auth/2fa/disable", { password: ADMIN_PASSWORD, code: await freshCode() });

@@ -3,8 +3,8 @@
  *
  * GitHub issues no ID token, so who signed in comes from its API, read over TLS
  * with the token its token endpoint just gave this server. Only a primary,
- * verified address is accepted: the account joins by email, so an unverified one
- * could claim someone else's account. The token isn't kept past the callback.
+ * verified address is accepted: a new account is made with it, so an unverified
+ * one could register someone else's address. The token isn't kept past the callback.
  */
 import { createHash } from "node:crypto";
 import type { OAuthState } from "./google";
