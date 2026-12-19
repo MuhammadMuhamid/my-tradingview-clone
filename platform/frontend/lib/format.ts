@@ -26,10 +26,18 @@ export function fmtQty(n: number | null | undefined): string {
 
 export function fmtPrice(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
-  // Adaptive precision: more decimals for small-priced coins.
-  const abs = Math.abs(n);
-  const digits = abs >= 100 ? 2 : abs >= 1 ? 4 : 6;
+  const digits = magnitudePriceDigits(n);
   return n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/**
+ * Adaptive precision by magnitude (more decimals for small prices) — the legend's
+ * rule. R20: also the chart axis's when the instrument publishes no tick (OANDA FX
+ * at 1.0665 read "1.07" on every axis row while the legend said 1.0665).
+ */
+export function magnitudePriceDigits(n: number): number {
+  const abs = Math.abs(n);
+  return abs >= 100 ? 2 : abs >= 1 ? 4 : 6;
 }
 
 /**
