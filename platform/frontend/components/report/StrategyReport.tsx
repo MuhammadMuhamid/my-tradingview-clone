@@ -17,7 +17,7 @@ import { LOW_SAMPLE_WINDOW, runSettings } from "@/lib/backtestFigures";
 import {
   annualizedReturnPct, buyAndHold, defaultPeriod, durationText, entriesOf, markedDrawdown, MIN_ANNUALIZE_DAYS,
   MAX_PERIOD_ROWS, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
-  reconcile, returnHistogram, runCurrency, streaks, timeBuckets, tradeStats,
+  reconcile, reportWindow, returnHistogram, runCurrency, streaks, timeBuckets, tradeStats,
   type Benchmark, type GroupRow, type MarkedDrawdown, type Period, type ReconcileCheck, type ReportEntry,
   type SeriesPoint, type TimeBucket, type TradeStats,
 } from "@/lib/strategyReport";
@@ -39,8 +39,8 @@ export interface ReportModel {
 export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): ReportModel | null {
   return useMemo(() => {
     if (!bt || !bt.metrics) return null;
-    const startMs = Date.parse(bt.startTime);
-    const endMs = Date.parse(bt.endTime);
+    // What ran, not what was asked for (review M1); the requested dates stay a label.
+    const { startMs, endMs } = reportWindow(bt);
     const entries = entriesOf(trades, Number.isFinite(bt.commissionPct) ? bt.commissionPct : null);
     const realized = realizedSeries(trades, startMs);
     return {
@@ -139,7 +139,8 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
 
   const m = model.marked;
   const note = view === "equity"
-    ? `Marked equity in ${cur ?? "the quote currency"}: capital + realized P&L + any open position at each bar's close, one point per stored bar.`
+    ? `Marked equity in ${cur ?? "the quote currency"}: capital + realized P&L + any open position at each bar's close.`
+      + (curve.length >= 1500 ? ` The stored curve holds ${curve.length.toLocaleString()} points, not every bar; figures measured on every bar (the headline drawdown) can be deeper than what is drawn.` : "")
     : view === "realized"
       ? `Cumulative realized P&L in ${cur ?? "the quote currency"}: closed legs, net of costs, a step at each exit. Open positions are not included.`
       : m && m.sampled
@@ -175,10 +176,11 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
       {bench.state === "on" && bench.data && (
         <p className="px-1 text-xs text-ink-muted" data-benchmark-note>
           Buy & hold: <span className={signClass(bench.data.netPct)}>{fmtPct(bench.data.netPct)}</span>{" "}
-          ({money(bench.data.net, cur)}) — the same capital bought at the first bar&apos;s open and sold at the last close,
-          paying {bt.commissionPct}% each way; no slippage or spread.
+          ({money(bench.data.net, cur)}) — the same capital bought at the first bar&apos;s open ({day(bench.data.firstBarTime)})
+          and sold at the last close ({day(bench.data.lastBarTime)}), paying {bt.commissionPct}% each way; no slippage or spread.
           {view !== "equity" && " Drawn on the Equity view."}
-          {bench.data.partial && ` The candles start ${day(bench.data.firstBarTime)}, after the run's start, so it covers less of the window.`}
+          {bench.data.partial && ` The candles start ${day(bench.data.firstBarTime)}, after the run's first bar, so it covers less of the window.`}
+          {bench.data.partialEnd && ` The candles end ${day(bench.data.lastBarTime)}, before the run's last bar, so it covers less of the window.`}
         </p>
       )}
       {bench.state === "none" && <p className="px-1 text-xs text-ink-faint">No candles in this run&apos;s window to compare with.</p>}
@@ -224,11 +226,11 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
               <Row label="Open position (unrealized)" value={`${money(m.openTrade.unrealizedPnl, cur)} · ${fmtPct(m.openTrade.unrealizedPnlPct)}`}
                 valueClass={signClass(m.openTrade.unrealizedPnl)} note="marked at the last close; not in the net P&L" />
             )}
-            <Row label="Max drawdown (marked)" value={`−${fmtNum(m.maxDrawdownPct)}%${dd && !dd.sampled && dd.amount > 0 ? ` · ${money(dd.amount, cur)}` : ""}`}
+            <Row label="Max drawdown (marked)" value={`−${fmtNum(m.maxDrawdownPct)}%${dd && !dd.sampled && dd.amount !== null && dd.amount > 0 ? ` · ${money(dd.amount, cur)}` : ""}`}
               note={dd && dd.troughTime !== null
                 ? `${dd.sampled ? "deepest stored point " : ""}${day(dd.peakTime)} → ${day(dd.troughTime)}, ${dd.recoveredTime !== null ? `recovered ${day(dd.recoveredTime)}` : "not recovered by the end"}`
                 : "peak-to-trough of marked equity, % of the peak"} />
-            <Row label="Max drawdown (closed trades)" value={rdd.amount > 0 ? `−${fmtNum(rdd.pct)}% · ${money(rdd.amount, cur)}` : "none"}
+            <Row label="Max drawdown (closed trades)" value={rdd.amount !== null && rdd.amount > 0 ? `−${fmtNum(rdd.pct)}% · ${money(rdd.amount, cur)}` : "none"}
               note={rdd.troughTime !== null ? `realized equity, ${day(rdd.peakTime)} → ${day(rdd.troughTime)}` : "realized equity never fell below a previous peak"} />
             <Row label="Entries / exit legs" value={`${s.entries} / ${bt.metrics.totalTrades}`} />
             <Row label="Wins / losses / breakevens" value={none ? "—" : `${s.wins} / ${s.losses} / ${s.breakevens}`}
@@ -243,7 +245,7 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
             <Row label="Avg holding time" value={durationText(s.avgHoldMs)}
               note={none ? "no closed entries" : `wins ${durationText(s.avgHoldWinMs)} · losses ${durationText(s.avgHoldLossMs)}`} />
             <Row label="Annualized return" value={ann === null ? "—" : fmtPct(ann)}
-              note={ann === null ? (days < MIN_ANNUALIZE_DAYS ? `not meaningful under ${MIN_ANNUALIZE_DAYS} days (this window: ${Math.floor(days)})` : "not defined: the account did not survive") : "compounded over the window"} />
+              note={ann === null ? (days < MIN_ANNUALIZE_DAYS ? `not meaningful under ${MIN_ANNUALIZE_DAYS} days (bars covered: ${Math.floor(days)} days)` : "not defined: the account did not survive") : "compounded over the window"} />
             {m.legWinRatePct !== undefined && <Row label="Win rate per exit leg" value={`${fmtNum(m.legWinRatePct, 1)}%`} />}
             {m.legProfitFactor !== undefined && <Row label="Profit factor per exit leg" value={m.legProfitFactor === null ? "no losing legs" : fmtNum(m.legProfitFactor)} />}
             {m.slEntries !== undefined && <Row label="Entries stopped out" value={`${m.slEntries}${m.slLossRatePct !== undefined ? ` · ${fmtNum(m.slLossRatePct, 1)}% at a loss` : ""}`} />}

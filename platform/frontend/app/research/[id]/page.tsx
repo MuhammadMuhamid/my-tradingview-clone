@@ -8,6 +8,7 @@ import {
 } from "@/components/ui";
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
+import { breakevensAmongLosses } from "@/lib/strategyReport";
 import { AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, useReportModel } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
@@ -71,6 +72,8 @@ function BacktestDetailView() {
   useEffect(() => {
     let live = true;
     let timer: number | undefined;
+    // Another run's id: nothing of the previous run is paired with this one (review LOW-1).
+    setTrades([]); setCandles([]);
 
     const load = async (): Promise<void> => {
       try {
@@ -243,9 +246,9 @@ function BacktestDetailView() {
             <>
               {bt.metrics && <Metrics m={bt.metrics} initialCapital={bt.initialCapital}
                 currency={model?.currency ?? null} drawdown={model?.marked ?? null}
-                breakevens={trades.length > 0 ? model?.stats.breakevens ?? null : null} />}
+                breakevens={trades.length > 0 && model ? breakevensAmongLosses(bt.metrics, model.stats) : null} />}
               {/* R20-03A: every recorded and derived figure, one disclosure away; a mismatch is said. */}
-              {bt.metrics && model && <AllMetrics bt={{ ...bt, metrics: bt.metrics }} model={model} />}
+              {bt.metrics && model && <AllMetrics key={bt.id} bt={{ ...bt, metrics: bt.metrics }} model={model} />}
               {model && <ReconcileNotice checks={model.checks} />}
 
               <RunWindows segments={bt.segments} execution={bt.executionTruth}
@@ -273,7 +276,7 @@ function BacktestDetailView() {
           <Card>
             <div className="p-2">
               {model ? (
-                <ReportCurves bt={bt} model={model}
+                <ReportCurves key={bt.id} bt={bt} model={model}
                   split={bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null}
                   loadCandles={() => Promise.resolve(candles)}
                   title={(view) => (
@@ -295,7 +298,7 @@ function BacktestDetailView() {
           {model && !refused && (
             <Card>
               <CardHeader title="Trade analysis" />
-              <div className="p-3"><ReportAnalysis model={model} trades={trades} /></div>
+              <div className="p-3"><ReportAnalysis key={bt.id} model={model} trades={trades} /></div>
             </Card>
           )}
 

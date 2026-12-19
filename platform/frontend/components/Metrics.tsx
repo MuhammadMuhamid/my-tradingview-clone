@@ -43,7 +43,7 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
   currency?: string | null;
   /** R20-03A: the marked drawdown read off the stored curve, for its currency amount. */
   drawdown?: MarkedDrawdown | null;
-  /** R20-03A: entries whose net P&L is zero, from the trade rows (counted as losses in `m`). */
+  /** R20-03A: breakevens the stored headline counted as losses (`breakevensAmongLosses`). */
   breakevens?: number | null;
   /** The chart tester's one-row form of the same tiles. */
   compact?: boolean;
@@ -63,7 +63,8 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
    * sampled and shallower than the headline, no amount is printed beside a
    * percentage it does not belong to.
    */
-  const ddAmount = drawdown && !drawdown.sampled && drawdown.amount > 0 ? `${fmtNum(drawdown.amount)}${cur}` : undefined;
+  const ddAmount = drawdown && !drawdown.sampled && drawdown.amount !== null && drawdown.amount > 0
+    ? `${fmtNum(drawdown.amount)}${cur}` : undefined;
   const tiles = (
     <>
       <Tile

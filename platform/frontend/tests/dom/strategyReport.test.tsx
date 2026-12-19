@@ -199,3 +199,34 @@ test("the tester reads the run as recorded: compact report, analysis, settings t
   fireEvent.click(screen.getByRole("button", { name: "Show trade 2 on the chart" }));
   assert.deepEqual(jumps, [TRADES[1]!.entryTime]);
 });
+
+test("REVIEW M1: periods and the realized curve follow the bars that ran, not a longer request", async () => {
+  const requestedStart = T0 - 400 * DAY;
+  await openPage(run({
+    startTime: new Date(requestedStart).toISOString(),
+    executionTruth: {
+      requested: { startMs: requestedStart, endMs: T0 + 10 * DAY },
+      covered: { startMs: T0, endMs: T0 + 10 * DAY },
+      barsProcessed: 240, sizing: { mode: "fixed_cash", value: 100 }, fillTiming: "next_bar_open",
+    },
+  }), TRADES);
+  assert.match(metricRow("Annualized return"), /not meaningful under 365 days \(bars covered: 10 days\)/,
+    "410 requested days are not used to annualize 10 days of bars");
+  fireEvent.click(screen.getByRole("tab", { name: "Periodic" }));
+  const panel = screen.getByRole("tabpanel");
+  assert.equal(within(panel).getByRole("button", { name: "Daily" }).getAttribute("aria-pressed"), "true",
+    "the period follows a 10-day covered span");
+  assertPresent(within(panel).queryByText("2026-01-05"), "the first row is the first covered day");
+  assertAbsent(within(panel).queryByText("2024-12-01"), "no rows before data existed");
+});
+
+test("REVIEW M2: a stored curve without lows claims no drawdown amount", async () => {
+  const curve = Array.from({ length: 11 }, (_, i) => ({ t: T0 + i * DAY, equity: 1000 + Math.min(i, 6), drawdownPct: i === 4 ? 0.3 : 0 }));
+  await openPage(run({ equityCurve: curve }), TRADES);
+  const tile = screen.getByText("Max drawdown").parentElement!;
+  assert.doesNotMatch(tile.textContent ?? "", /USDT/, "no low on record: the trough, and the amount, are unknown");
+  const withLow = curve.map((p, i) => (i === 4 ? { ...p, low: 1004 * (1 - 0.003) } : p));
+  resetBrowser();
+  await openPage(run({ equityCurve: withLow as never }), TRADES);
+  assert.match(screen.getByText("Max drawdown").parentElement!.textContent ?? "", /3\.01 USDT/, "with the low stored, the exact amount");
+});

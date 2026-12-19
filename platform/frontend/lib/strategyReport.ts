@@ -22,7 +22,9 @@
  *  Marked equity  The stored curve: initial capital + realized net + the
  *                 open position marked at each bar's CLOSE (`broker.equityAt`).
  *                 One point per bar, at the bar's open time; the stored curve
- *                 is downsampled to about two thousand points.
+ *                 holds at most about two thousand points. Newer runs keep
+ *                 each bucket's extremes; older ones were every Nth bar, so
+ *                 nothing here assumes which — it compares with the headline.
  *  Marked DD      Per stored point, (running peak of close-marked equity −
  *                 min(close-marked, LOW-marked equity)) / running peak. The %
  *                 denominator is that running peak. The headline
@@ -43,6 +45,8 @@
  *                 closes one entry as several legs.
  *  Time buckets   Every date bucket (day/week/month/…, hour, weekday) is UTC,
  *                 the zone a run's window is defined in. Weeks start Monday.
+ *  Window         What RAN (`reportWindow`): the covered bars, else the stored
+ *                 curve's first/last point; the requested dates are a label.
  *  Annualized     Only over a window of at least `MIN_ANNUALIZE_DAYS`; a
  *                 shorter one would extrapolate a few months into a yearly
  *                 rate, so it is reported as not meaningful instead.
@@ -53,6 +57,7 @@
 import type { Backtest, BacktestMetrics, Candle, EquityPoint, Trade } from "./types";
 import { canonicalDisplayParts, canonicalizeLegacySpotSymbol } from "./instrument";
 import { tradeFees } from "./tradeExport";
+import { tradeFigures } from "./backtestFigures";
 
 export const DAY_MS = 86_400_000;
 /** |net| ≤ this × entry notional is a breakeven (floating-point noise, not "small"). */
@@ -67,14 +72,16 @@ export const MAX_DRAWN_POINTS = 2000;
 // ── Currency ────────────────────────────────────────────────────────────────
 
 /**
- * The currency every money figure of a run is in: the instrument's quote
- * currency (USDT for SOLUSDT, USD for a U.S. stock). Null when the symbol does
+ * The currency every money figure of a run is in: the instrument's
+ * settlement currency (USDT for SOLUSDT, USD for a U.S. stock). Null when the symbol does
  * not say — then amounts are printed without a unit rather than with a guess.
  */
 export function reportCurrency(symbol: string): string | null {
   const canonical = canonicalizeLegacySpotSymbol(symbol);
   const parts = canonical ? canonicalDisplayParts(canonical) : canonicalDisplayParts(symbol);
-  return parts?.quote ?? null;
+  // The settlement asset is what P&L is paid in (an inverse or USDC-settled
+  // derivative differs from its quote); for spot and cash it IS the quote.
+  return parts?.settlement ?? parts?.quote ?? null;
 }
 
 /**
@@ -84,6 +91,23 @@ export function reportCurrency(symbol: string): string | null {
 export function runCurrency(bt: Pick<Backtest, "symbol" | "resultProvenance">): string | null {
   const recorded = (bt.resultProvenance as { accountCurrency?: unknown } | null | undefined)?.accountCurrency;
   return typeof recorded === "string" && /^[A-Z]{3,5}$/.test(recorded) ? recorded : reportCurrency(bt.symbol);
+}
+
+/**
+ * The window a run's figures cover: the bars it actually simulated
+ * (`executionTruth.covered`), else its stored curve's first and last point,
+ * else — an old row with neither — the requested dates. A market whose
+ * history starts later than the request ran over less than was asked for,
+ * and annualizing, period rows and the realized curve's start follow what ran.
+ */
+export function reportWindow(bt: Pick<Backtest, "startTime" | "endTime" | "executionTruth" | "equityCurve">): { startMs: number; endMs: number } {
+  const covered = bt.executionTruth?.covered;
+  if (covered && Number.isFinite(covered.startMs) && Number.isFinite(covered.endMs) && covered.endMs >= covered.startMs) {
+    return { startMs: covered.startMs, endMs: covered.endMs };
+  }
+  const curve = bt.equityCurve;
+  if (curve && curve.length > 0) return { startMs: curve[0]!.t, endMs: curve[curve.length - 1]!.t };
+  return { startMs: Date.parse(bt.startTime), endMs: Date.parse(bt.endTime) };
 }
 
 // ── Finite-number guards ────────────────────────────────────────────────────
@@ -318,8 +342,8 @@ export function realizedSeries(trades: readonly Trade[], startMs: number): Serie
 export interface DrawdownFigure {
   /** Peak-to-trough, % of the peak; 0 when there was none. */
   pct: number;
-  /** Peak-to-trough in currency. */
-  amount: number;
+  /** Peak-to-trough in currency; null when the stored data cannot say it exactly. */
+  amount: number | null;
   peakTime: number | null;
   troughTime: number | null;
   /** First time back at or above the peak; null when not recovered by the end. */
@@ -340,7 +364,7 @@ export function realizedDrawdown(series: readonly SeriesPoint[], initialCapital:
       continue;
     }
     const amount = peak - eq;
-    if (amount > worst.amount) {
+    if (amount > (worst.amount ?? 0)) {
       worst = { pct: peak > 0 ? (amount / peak) * 100 : 0, amount, peakTime: peakT, troughTime: p.t, recoveredTime: null };
     }
   }
@@ -357,8 +381,11 @@ export interface MarkedDrawdown extends DrawdownFigure {
 /**
  * The marked drawdown, read from the stored curve with the engine's own
  * per-point figure. The currency amount comes from the deepest point's own
- * trough and stored percentage — peak = trough / (1 − dd%) — so it does not
- * depend on whether the peak itself survived downsampling.
+ * trough (its stored LOW-marked equity) and stored percentage — peak =
+ * trough / (1 − dd%) — so it does not depend on whether the peak survived
+ * downsampling. A point without a stored low (runs recorded before some
+ * strategies wrote it) had its % measured from a low that is not on record,
+ * so its trough — and the amount — is unknown: null, not a guess.
  */
 export function markedDrawdown(curve: readonly EquityPoint[] | null, headlinePct: number): MarkedDrawdown | null {
   if (!curve || curve.length === 0) return null;
@@ -369,13 +396,14 @@ export function markedDrawdown(curve: readonly EquityPoint[] | null, headlinePct
   }
   if (at < 0) return null;
   const p = curve[at]! as EquityPoint & { low?: number };
-  const trough = Math.min(p.equity, finite(p.low) ? p.low : p.equity);
   const pct = Math.abs(p.drawdownPct);
-  const peak = pct < 100 ? trough / (1 - pct / 100) : null;
-  const amount = peak === null || !Number.isFinite(peak) ? 0 : Math.max(0, peak - trough);
+  const trough = finite(p.low) ? Math.min(p.equity, p.low) : null;
+  const peak = trough !== null && pct < 100 ? trough / (1 - pct / 100) : null;
+  const amount = pct === 0 ? 0 : peak === null || trough === null || !Number.isFinite(peak) ? null : Math.max(0, peak - trough);
   let peakTime: number | null = null;
   let recoveredTime: number | null = null;
   if (pct > 0 && peak !== null) {
+    // Peak/recovery times only where the peak is known exactly (a stored low).
     const eps = Math.abs(peak) * 1e-9;
     for (let i = at; i >= 0; i--) if (curve[i]!.equity >= peak - eps) { peakTime = curve[i]!.t; break; }
     for (let i = at + 1; i < curve.length; i++) if (curve[i]!.equity >= peak - eps) { recoveredTime = curve[i]!.t; break; }
@@ -592,9 +620,14 @@ export interface Benchmark {
   netPct: number;
   firstBarTime: number;
   lastBarTime: number;
-  /** The candles start more than one bar after the run's start. */
+  /** The candles start later than the run's window does (beyond a session gap). */
   partial: boolean;
+  /** The candles end earlier than the run's window does (beyond a session gap). */
+  partialEnd: boolean;
 }
+
+/** A weekend plus a holiday: no missing data is claimed inside this. */
+const SESSION_GAP_MS = 4 * DAY_MS;
 
 /**
  * Buy and hold over the run's own window, with the run's capital and
@@ -616,10 +649,12 @@ export function buyAndHold(
   const last = bars[bars.length - 1]!;
   const net = qty * last.close * (1 - fee) - initialCapital;
   const step = bars.length > 1 ? bars[1]!.openTime - bars[0]!.openTime : DAY_MS;
+  const tolerance = Math.max(1.5 * step, SESSION_GAP_MS);
   return {
     points, net, netPct: (net / initialCapital) * 100,
     firstBarTime: bars[0]!.openTime, lastBarTime: last.openTime,
-    partial: bars[0]!.openTime - startMs > step,
+    partial: bars[0]!.openTime - startMs > tolerance,
+    partialEnd: endMs - last.openTime > tolerance,
   };
 }
 
@@ -652,8 +687,14 @@ export function reconcile(
       detail: `last cumulative ${lastCum.toFixed(2)}; net ${m.netProfit.toFixed(2)}` });
   }
   if (m.entries !== undefined) {
-    const n = entriesOf(trades, null).length;
+    const es = entriesOf(trades, null);
+    const n = es.length;
     checks.push({ label: "Entries", ok: n === m.entries, detail: `${n} entries in the rows; the run recorded ${m.entries}` });
+    // The engine counts net > 0 a win; the report's breakevens sit between, so a stored win may be one of them.
+    const s = tradeStats(es);
+    const storedWins = tradeFigures(m).wins;
+    checks.push({ label: "Winning entries", ok: storedWins >= s.wins && storedWins <= s.wins + s.breakevens,
+      detail: `${s.wins} winning entries in the rows (${s.breakevens} breakeven); the run recorded ${storedWins}` });
   }
   const curve = bt.equityCurve;
   if (curve && curve.length > 0 && !m.openTrade) {
@@ -663,4 +704,17 @@ export function reconcile(
       detail: `curve ends at ${end.toFixed(2)}; capital + net is ${want.toFixed(2)}` });
   }
   return checks;
+}
+
+/**
+ * How many of the report's breakevens the stored headline counted among its
+ * LOSSES (it counts net ≤ 0 a loss, net > 0 a win). A breakeven inside the
+ * tolerance with a tiny positive P&L was a stored win and is not taken out of
+ * the losses. Entries basis only; a leg-based headline is left as recorded.
+ */
+export function breakevensAmongLosses(m: BacktestMetrics, stats: TradeStats): number {
+  const f = tradeFigures(m);
+  if (f.basis !== "entries") return 0;
+  const storedAsWins = Math.max(0, f.wins - stats.wins);
+  return Math.max(0, Math.min(f.losses, stats.breakevens - storedAsWins));
 }

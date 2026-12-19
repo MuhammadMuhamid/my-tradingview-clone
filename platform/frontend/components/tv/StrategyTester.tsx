@@ -7,6 +7,7 @@ import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution"
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { TradeList } from "@/components/TradeList";
 import { Metrics } from "@/components/Metrics";
+import { breakevensAmongLosses } from "@/lib/strategyReport";
 import {
   AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, RunAssumptions, useReportModel,
 } from "@/components/report/StrategyReport";
@@ -167,6 +168,8 @@ export function StrategyTester({
 
   /** Show a server run: its dates, and once finished its trades on the chart. */
   const show = async (found: Backtest, token: number) => {
+    // Never pair this run's figures with the previous run's rows (review LOW-1).
+    if (found.id !== run?.id) setTrades([]);
     setRun(found);
     setStart(found.startTime.slice(0, 10));
     setEnd(found.endTime.slice(0, 10));
@@ -467,7 +470,7 @@ export function StrategyTester({
                 )}
                 <Metrics m={m} initialCapital={run.initialCapital} compact
                   currency={model?.currency ?? null} drawdown={model?.marked ?? null}
-                  breakevens={trades.length > 0 ? model?.stats.breakevens ?? null : null} />
+                  breakevens={trades.length > 0 && model ? breakevensAmongLosses(m, model.stats) : null} />
                 {model && <ReconcileNotice checks={model.checks} />}
                 {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
                 {series && (
@@ -493,10 +496,10 @@ export function StrategyTester({
                   </div>
                 )}
                 {model && (
-                  <ReportCurves bt={run} model={model} loadCandles={loadRunCandles}
+                  <ReportCurves key={run.id} bt={run} model={model} loadCandles={loadRunCandles}
                     className={height && height > 520 ? "h-[300px]" : "h-[180px]"} />
                 )}
-                {model && <AllMetrics bt={{ ...run, metrics: m }} model={model} />}
+                {model && <AllMetrics key={run.id} bt={{ ...run, metrics: m }} model={model} />}
               </div>
             ) : (
               <div className="flex items-center justify-center px-4 text-center text-sm text-ink-faint">
@@ -506,7 +509,7 @@ export function StrategyTester({
               </div>
             )
           ) : tab === "analysis" ? (
-            model ? <div className="px-4 py-3"><ReportAnalysis model={model} trades={trades} /></div>
+            model ? <div className="px-4 py-3"><ReportAnalysis key={run!.id} model={model} trades={trades} /></div>
               : <div className="px-4 py-6 text-center text-sm text-ink-faint">
                   {running ? "Backtest running — the analysis appears when it finishes." : "Run a backtest to analyse its trades."}
                 </div>

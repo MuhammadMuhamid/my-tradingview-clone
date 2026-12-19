@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import {
   annualizedReturnPct, buyAndHold, DAY_MS, defaultPeriod, downsampleExtrema, durationText, entriesOf,
   markedDrawdown, outcomeOf, periodic, periodStart, pnlByExitReason, pnlBySide, realizedDrawdown,
-  realizedSeries, reconcile, reportCurrency, returnHistogram, streaks, timeBuckets, tradeStats,
+  realizedSeries, reconcile, reportCurrency, reportWindow, returnHistogram, streaks, timeBuckets, tradeStats,
+  breakevensAmongLosses,
 } from "../lib/strategyReport";
 import { tradesCsv } from "../lib/tradeExport";
 import type { BacktestMetrics, EquityPoint, Trade } from "../lib/types";
@@ -117,7 +118,7 @@ test("a known peak-to-trough: marked drawdown in % and currency, and the closed-
   ];
   const m = markedDrawdown(curve, 20)!;
   assert.equal(m.pct, 20);
-  assert.ok(Math.abs(m.amount - 220) < 1e-9, "peak 1100 − trough at the bar's low 880");
+  assert.ok(Math.abs(m.amount! - 220) < 1e-9, "peak 1100 − trough at the bar's low 880");
   assert.equal(m.peakTime, T0 + H);
   assert.equal(m.troughTime, T0 + 2 * H);
   assert.equal(m.recoveredTime, T0 + 4 * H);
@@ -217,7 +218,8 @@ test("buy and hold uses the run's capital and fee, opens at the first open, mark
   assert.ok(Math.abs(b.points[1]!.value - qty * 110) < 1e-9);
   assert.ok(Math.abs(b.net - (qty * 110 * 0.999 - 1000)) < 1e-9);
   assert.equal(b.partial, false);
-  assert.equal(buyAndHold(bars, T0 - 10 * H, T0 + 2 * H, 1000, 0)!.partial, true);
+  assert.equal(buyAndHold(bars, T0 - 10 * H, T0 + 2 * H, 1000, 0)!.partial, false, "hours before the first bar are a session gap, not missing data");
+  assert.equal(buyAndHold(bars, T0 - 10 * DAY_MS, T0 + 2 * H, 1000, 0)!.partial, true);
   assert.equal(buyAndHold([], T0, T0 + H, 1000, 0), null);
 });
 
@@ -232,7 +234,7 @@ test("figures reconcile: metrics vs trade rows vs curve vs stored totals vs CSV 
   const bt = {
     initialCapital: 1000,
     equityCurve: [{ t: T0, equity: 1000, drawdownPct: 0 }, { t: T0 + 3 * H, equity: 1000 + net, drawdownPct: 0 }],
-    metrics: metrics({ netProfit: net, totalTrades: 2, entries: 2 }),
+    metrics: metrics({ netProfit: net, totalTrades: 2, entries: 2, winningEntries: 1, losingEntries: 1, entryWinRatePct: 50 }),
   };
   const checks = reconcile(bt, trades);
   assert.ok(checks.length >= 4);
@@ -257,4 +259,53 @@ test("currency is the instrument's quote; durations read as words", () => {
   assert.equal(durationText(3 * DAY_MS + 4 * H), "3d 4h");
   assert.equal(durationText(40 * 60_000), "40m");
   assert.equal(durationText(null), "—");
+});
+
+// ── Review R20-03A fixes ────────────────────────────────────────────────────
+
+test("REVIEW M1: the report's window is what ran (covered, else the curve), not what was requested", () => {
+  const requested = { startTime: "2020-01-01T00:00:00.000Z", endTime: "2025-01-01T00:00:00.000Z" };
+  const covered = { startMs: Date.parse("2024-07-01T00:00:00Z"), endMs: Date.parse("2025-01-01T00:00:00Z") };
+  assert.deepEqual(reportWindow({ ...requested, executionTruth: { covered } as never, equityCurve: null }), covered);
+  const curve = [{ t: covered.startMs, equity: 1, drawdownPct: 0 }, { t: covered.endMs, equity: 1, drawdownPct: 0 }];
+  assert.deepEqual(reportWindow({ ...requested, executionTruth: null, equityCurve: curve }), covered);
+  assert.deepEqual(reportWindow({ ...requested, executionTruth: null, equityCurve: [] }),
+    { startMs: Date.parse(requested.startTime), endMs: Date.parse(requested.endTime) });
+  // Six months that ran are not annualized as five years.
+  const w = reportWindow({ ...requested, executionTruth: { covered } as never, equityCurve: null });
+  assert.equal(annualizedReturnPct(200, 1000, w.startMs, w.endMs), null);
+});
+
+test("REVIEW M2: without a stored low the trough is unknown, so no currency amount is claimed", () => {
+  const curve = [
+    { t: T0, equity: 10000, drawdownPct: 0 },
+    { t: T0 + H, equity: 9000, drawdownPct: 15 }, // measured from a low of 8500 that was not stored
+    { t: T0 + 2 * H, equity: 10000, drawdownPct: 0 },
+  ];
+  const m = markedDrawdown(curve, 15)!;
+  assert.equal(m.pct, 15);
+  assert.equal(m.amount, null);
+  // With the low stored the amount is exact: 10000 − 8500.
+  const withLow = markedDrawdown([curve[0]!, { ...curve[1]!, low: 8500 } as EquityPoint, curve[2]!], 15)!;
+  assert.ok(Math.abs(withLow.amount! - 1500) < 1e-9);
+});
+
+test("REVIEW LOW: wins/losses reconcile; breakevens among stored losses; settlement currency; benchmark edges", () => {
+  const trades = [leg({ tradeNo: 1, exitPrice: 101, pnl: 1 }), leg({ tradeNo: 2, entryTime: T0 + 2 * H, exitTime: T0 + 3 * H, pnl: 0 })];
+  const base = { initialCapital: 1000, equityCurve: null };
+  const ok = reconcile({ ...base, metrics: metrics({ netProfit: 1, totalTrades: 2, entries: 2, winningEntries: 1, losingEntries: 1, entryWinRatePct: 50 }) }, trades);
+  assert.ok(ok.every((c) => c.ok), JSON.stringify(ok));
+  const bad = reconcile({ ...base, metrics: metrics({ netProfit: 1, totalTrades: 2, entries: 2, winningEntries: 0, losingEntries: 2, entryWinRatePct: 0 }) }, trades);
+  assert.ok(bad.some((c) => !c.ok && c.label === "Winning entries"));
+  const stats = tradeStats(entriesOf(trades, 0));
+  assert.equal(breakevensAmongLosses(metrics({ entries: 2, winningEntries: 1, losingEntries: 1, entryWinRatePct: 50 }), stats), 1);
+  // A tiny positive P&L the engine counted as a WIN is not subtracted from the losses.
+  assert.equal(breakevensAmongLosses(metrics({ entries: 2, winningEntries: 2, losingEntries: 0, entryWinRatePct: 100 }), stats), 0);
+  assert.equal(reportCurrency("instrument:v1:BINANCE:perpetual:BTC:USD:USDC:perpetual"), "USDC");
+  // A daily stock series starting after a weekend is not "partial"; a missing month is.
+  const fri = Date.parse("2026-01-09T00:00:00Z");
+  const bars = [{ openTime: fri + 3 * DAY_MS, open: 10, close: 11 }, { openTime: fri + 4 * DAY_MS, open: 11, close: 12 }];
+  assert.equal(buyAndHold(bars, fri + DAY_MS, fri + 4 * DAY_MS, 1000, 0)!.partial, false);
+  assert.equal(buyAndHold(bars, fri - 30 * DAY_MS, fri + 4 * DAY_MS, 1000, 0)!.partial, true);
+  assert.equal(buyAndHold(bars, fri + 3 * DAY_MS, fri + 40 * DAY_MS, 1000, 0)!.partialEnd, true);
 });
