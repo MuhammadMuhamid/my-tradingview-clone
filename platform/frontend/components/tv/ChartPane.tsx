@@ -443,7 +443,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * mislabel B-03 removed for symbols, so it is not drawn either.
    */
   const heldForeign = history.dataset.symbol.toUpperCase() !== pane.symbol.toUpperCase()
-    || history.dataset.adjustment !== adjustment;
+    || history.dataset.adjustment !== adjustment
+    /*
+     * R20-01 (owner, 2026-12-18): the previous interval's bars are a labelled
+     * preview only WHILE the new interval loads ("showing … 1d until it
+     * arrives"). Once that load has failed they were left on screen under the
+     * new interval's name — daily bars under a "1W" legend. Not drawn then:
+     * the failure and its Try again are what the pane shows.
+     */
+    || (history.dataset.interval !== pane.interval && history.errorLevel === "error");
   const visibleCandles = useMemo(
     () => (heldForeign ? NO_CANDLES : replayCandles(history.candles, replay)),
     [heldForeign, history.candles, replay]);

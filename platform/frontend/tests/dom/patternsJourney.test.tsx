@@ -13,7 +13,8 @@ const CLASSICAL_PATH = "/api/scanner/classical-patterns/analyze";
 const SELECTED = "1234567890abcdef0123";
 const LOOKALIKE = "abcdef01231234567890";
 const HOUR = 3_600_000;
-const BYBIT = "instrument:v1:BYBIT:spot:BTC:USDT:USDT:spot";
+// R20-01b: every spot venue, stocks, ETFs, FX and metals now run patterns; an index chart is still refused.
+const SPX_INDEX = "instrument:v1:CBOE_INDEX:index:SPX:USD:USD:cash";
 const hours = compactSeries(300, { intervalMs: HOUR });
 const at = hours[60]![0];
 const through = hours[75]![0];
@@ -109,14 +110,14 @@ test("palette enables the named chart pattern, not the entire catalog", async ()
 });
 
 test("blocked palette command opens Patterns with its venue reason and does not enable the overlay", async () => {
-  saveWorkspace(createWorkspace({ symbol: BYBIT, interval: "15m" }));
-  server.setCandles(BYBIT, "15m", compactSeries(300));
+  saveWorkspace(createWorkspace({ symbol: SPX_INDEX, interval: "15m" }));
+  server.setCandles(SPX_INDEX, "15m", compactSeries(300));
   await mountChart();
   // "hammer" also finds TA-09's TA-Lib Hammer study (a native study, listed first):
   // choose the pattern row itself, as with "Head and shoulders" above.
   await runPalette("hammer", "Hammer - Bullish");
   assert.equal(dialog().getByRole("tab", { name: "Patterns" }).getAttribute("aria-selected"), "true");
-  assert.match(dialog().getByRole("status").textContent!, /This chart is on Bybit/);
+  assert.match(dialog().getByRole("status").textContent!, /not yet available on index charts/);
   assert.equal(checked("Hammer - Bullish"), "false");
   assert.equal(server.calls.filter((c) => c.path === CANDLE_PATH).length, 0);
 });

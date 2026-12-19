@@ -261,3 +261,61 @@ test("F6: pattern analysis on calendar bars is refused in a plain sentence", () 
     && /^Candlestick pattern analysis cannot run on 1W \(1 week\) bars: .*pick 1D or shorter$/.test(err.message));
   assert.doesNotThrow(() => patternAnalysisRequest({ ...body, timeframe: "1d" }));
 });
+
+/*
+ * R20-01 (owner, 2026-12-18 16:31 ET): Coinbase BTC/USDT D worked, W showed
+ * "Price history could not be loaded". The chart asks for its pane's 10,000
+ * bars at every interval: 10,000 weeks reached back before 1970 and Coinbase
+ * answered HTTP 400; 10,000 months "needs 667 pages; maximum is 512".
+ */
+test("R20-01: a 10,000-bar W/M/12M chart read starts at the Unix epoch, never before; the weekly fold is exact", async (t) => {
+  const registry = new ProviderRegistry();
+  const listedFrom = Date.UTC(2021, 4, 1);
+  const asked: Array<[number, number]> = [];
+  registry.register(createOfficialSpotAdapter(coinbase, {
+    list: async () => [listing],
+    candles: async (_symbol, interval, startMs, endMs) => {
+      asked.push([startMs, endMs]);
+      // A real exchange refuses a pre-1970 start (the owner's HTTP 400).
+      if (startMs < 0) throw new Error("official provider returned HTTP 400");
+      const step = INTERVAL_MS[interval];
+      const rows: Candle[] = [];
+      for (let t = Math.max(listedFrom, Math.ceil(startMs / step) * step); t <= endMs; t += step) {
+        const d = (t - listedFrom) / step;
+        rows.push({ symbol: listing.symbol, interval, openTime: t, closeTime: t + step - 1,
+          open: 100 + d, high: 110 + d + (d % 7), low: 90 + d - (d % 5), close: 101 + d, volume: 1 + (d % 3) });
+      }
+      return rows;
+    },
+    tickers: async () => [],
+  }));
+  const app = Fastify({ logger: false });
+  app.decorateRequest("user", null);
+  await app.register(marketCatalogRoutesFor(registry, { now: () => T }));
+  t.after(() => app.close());
+  for (const interval of ["1W", "1M", "12M"]) {
+    asked.length = 0;
+    const res = await app.inject({ url: `/api/market/v1/candles/${encodeURIComponent(COINBASE)}` +
+      `?interval=${interval}&to=${T}&limit=10000&format=compact` });
+    assert.equal(res.statusCode, 200, `${interval}: ${res.body}`);
+    assert.ok(asked.length > 0 && asked.every(([from]) => from >= 0), `${interval}: no pre-1970 provider read`);
+    assert.ok(fromCompact(res.json() as CompactCandles).length > 0, `${interval}: bars served`);
+  }
+  // The weekly bars are the exact fold of the daily bars: first open, max high, min low, last close, summed volume.
+  const weekly = fromCompact((await app.inject({ url: `/api/market/v1/candles/${encodeURIComponent(COINBASE)}` +
+    `?interval=1W&to=${T}&limit=10000&format=compact` })).json() as CompactCandles);
+  const daily = fromCompact((await app.inject({ url: `/api/market/v1/candles/${encodeURIComponent(COINBASE)}` +
+    `?interval=1d&to=${T}&limit=10000&format=compact` })).json() as CompactCandles);
+  const sample = weekly.filter((w) => w.openTime >= Date.UTC(2026, 0, 1) && w.openTime + 7 * DAY <= T).slice(0, 5);
+  assert.equal(sample.length, 5);
+  for (const week of sample) {
+    const days = daily.filter((d) => d.openTime >= week.openTime && d.openTime < week.openTime + 7 * DAY);
+    assert.equal(days.length, 7);
+    assert.equal(new Date(week.openTime).getUTCDay(), 1, "a week opens on Monday 00:00 UTC");
+    assert.equal(week.open, days[0]!.open);
+    assert.equal(week.high, Math.max(...days.map((d) => d.high)));
+    assert.equal(week.low, Math.min(...days.map((d) => d.low)));
+    assert.equal(week.close, days[6]!.close);
+    assert.equal(week.volume, days.reduce((sum, d) => sum + d.volume, 0));
+  }
+});
