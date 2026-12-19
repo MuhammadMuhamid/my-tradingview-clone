@@ -135,7 +135,7 @@ export default function ProfilePage() {
   const since = new Date(user.createdAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
   return (
-    <div className="ts-app min-h-screen bg-surface text-ink">
+    <div className="ts-app min-h-screen shrink-0 bg-surface text-ink">
       <header className="flex h-12 items-center gap-3 border-b border-border px-4">
         <Link href="/chart" className="flex items-center gap-2" aria-label={`${PRODUCT_NAME} chart`}>
           <ProductMark size={22} />

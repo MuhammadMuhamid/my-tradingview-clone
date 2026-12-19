@@ -19,7 +19,7 @@ export function ProductMark({ size = 28 }: { size?: number }) {
 
 export function AuthShell({ children, width = 400 }: { children: ReactNode; width?: number }) {
   return (
-    <div className="ts-app flex min-h-screen flex-col items-center bg-surface px-4 py-10 sm:py-16">
+    <div className="ts-app flex min-h-screen shrink-0 flex-col items-center bg-surface px-4 py-10 sm:py-16">
       <a href="/chart" className="mb-8 flex items-center gap-2 text-ink" aria-label={PRODUCT_NAME}>
         <ProductMark />
         <span className="text-[18px] font-semibold tracking-tight">{PRODUCT_NAME}</span>
