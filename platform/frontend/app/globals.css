@@ -135,6 +135,14 @@
   --ts-chart-label: #3d3d3d;
   --ts-chart-muted: #3a3a3a;
   /*
+   * R20-10: the optional NEAR-BLACK chart canvas (Chart settings → Canvas →
+   * Near-black). A darker ground than --ts-surface and a quieter grid, for
+   * the dark theme only — the light theme keeps its own canvas, so these are
+   * not restated in the light block and are never read there.
+   */
+  --ts-chart-black-ground: #050505;
+  --ts-chart-black-grid: #171717;
+  /*
    * How much of the direction colour survives in a volume bar.
    *
    * Volume is drawn UNDER the price series, so it has to recede. On the dark

@@ -283,6 +283,29 @@ export function chartWatermarkColor(alpha = 0.06): string {
   return `rgba(${rgb}, ${alpha})`;
 }
 
+/** The theme's own grid colour, read now (`--ts-chart-grid`). */
+export function chartGridColor(): string {
+  return cssToken("--ts-chart-grid", CHART_GRID);
+}
+
+/** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-chart-black-*`. */
+export const CHART_BLACK_GROUND = "#050505";
+export const CHART_BLACK_GRID = "#171717";
+
+/**
+ * The near-black canvas's ground and grid, or null where it does not apply.
+ *
+ * Dark theme only: on the light theme the option changes nothing, so a user
+ * who chose it and switches theme keeps the light canvas they had.
+ */
+export function nearBlackCanvas(): { ground: string; grid: string } | null {
+  if (typeof document === "undefined" || document.documentElement.dataset.theme === "light") return null;
+  return {
+    ground: cssToken("--ts-chart-black-ground", CHART_BLACK_GROUND),
+    grid: cssToken("--ts-chart-black-grid", CHART_BLACK_GRID),
+  };
+}
+
 /**
  * Width reserved for the price axis in every pane.
  *

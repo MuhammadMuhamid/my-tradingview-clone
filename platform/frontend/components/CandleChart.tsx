@@ -31,7 +31,8 @@ import { useBookQuote } from "@/lib/useBookQuote";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
-  baseChartOptions, CHART_ACCENT, CHART_CAUTION, CHART_DOWN, CHART_UP, chartMuted, volumePalette,
+  baseChartOptions, CHART_ACCENT, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
+  nearBlackCanvas, volumePalette,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -1421,6 +1422,22 @@ export function CandleChart({
    */
   const tickCountVolume = volumeIsTickCount(heldSymbol);
   const volumeHidden = tickCountVolume && !settings.tickVolume;
+  /*
+   * R20-10: the canvas the user asked for. A pinned background or grid colour
+   * wins; otherwise the near-black tone's (dark theme only), otherwise the
+   * theme's. The grid is always stated so that leaving the near-black tone
+   * puts the theme's grid back rather than keeping the last one drawn.
+   */
+  const canvas = useMemo(() => {
+    const black = settings.canvasTone === "black" ? nearBlackCanvas() : null;
+    const themeGrid = chartGridColor();
+    return {
+      ground: settings.backgroundColor || black?.ground || "",
+      gridVert: settings.gridVertColor || black?.grid || themeGrid,
+      gridHorz: settings.gridHorzColor || black?.grid || themeGrid,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick IS the input
+  }, [settings.canvasTone, settings.backgroundColor, settings.gridVertColor, settings.gridHorzColor, themeTick]);
   /* Read out so the precision effect can depend on the value rather than on
      the whole settings object, which changes identity on every keystroke. */
   const precision = settings.precision;
@@ -1769,12 +1786,12 @@ export function CandleChart({
       grid: {
         vertLines: {
           visible: settings.gridVertical,
-          ...(settings.gridVertColor ? { color: settings.gridVertColor } : {}),
+          color: canvas.gridVert,
           style: lineStyleOf(settings.gridVertStyle),
         },
         horzLines: {
           visible: settings.gridHorizontal,
-          ...(settings.gridHorzColor ? { color: settings.gridHorzColor } : {}),
+          color: canvas.gridHorz,
           style: lineStyleOf(settings.gridHorzStyle),
         },
       },
@@ -1908,8 +1925,8 @@ export function CandleChart({
   }, [
     settings.gridVertical, settings.gridHorizontal, settings.showCrosshair,
     settings.scaleFontSize, settings.scalePlacement, settings.rightOffsetBars,
-    settings.timeFormat24h, settings.gridVertColor, settings.gridVertStyle,
-    settings.gridHorzColor, settings.gridHorzStyle,
+    settings.timeFormat24h, canvas.gridVert, settings.gridVertStyle,
+    canvas.gridHorz, settings.gridHorzStyle,
     settings.crosshairColor, settings.crosshairWidth, settings.crosshairStyle,
     settings.watermark, settings.watermarkMode, settings.watermarkColor, replaying,
     settings.scaleTextColor, settings.scaleLineColor, settings.dayOfWeekOnLabels,
@@ -2192,7 +2209,7 @@ export function CandleChart({
        * gradient with the pane showing through beneath it, so the two
        * controls in that row compose instead of one cancelling the other.
        */
-      const ground = settings.backgroundColor || "rgba(0,0,0,0)";
+      const ground = canvas.ground || "rgba(0,0,0,0)";
       /*
        * R6b-18: the gradient has two wells and both ends are real.
        *
@@ -2203,7 +2220,7 @@ export function CandleChart({
        * is the reference's own second well.
        */
       const gradient = resolveBackgroundGradient(
-        settings.backgroundColor, settings.backgroundColor2);
+        canvas.ground, settings.backgroundColor2);
       chart.applyOptions({
         layout: settings.backgroundGradient
           ? {
@@ -2218,7 +2235,7 @@ export function CandleChart({
     } catch { /* disposed */ }
     // The theme rewrites `layout.background`; the user's choice goes back on top.
   }, [
-    settings.backgroundGradient, settings.backgroundColor, settings.backgroundColor2,
+    settings.backgroundGradient, canvas.ground, settings.backgroundColor2,
     chartReady, themeTick,
   ]);
 
@@ -5512,14 +5529,14 @@ export function CandleChart({
                 timeFormat24h={settings.timeFormat24h}
                 timeZone={settings.timeZone}
                 intervalMs={crosshairIntervalMs(interval)}
-                backgroundColor={settings.backgroundColor}
+                backgroundColor={canvas.ground}
                 backgroundColor2={settings.backgroundColor2}
                 backgroundGradient={settings.backgroundGradient}
                 gridVertical={settings.gridVertical}
-                gridVertColor={settings.gridVertColor}
+                gridVertColor={canvas.gridVert}
                 gridVertStyle={settings.gridVertStyle}
                 gridHorizontal={settings.gridHorizontal}
-                gridHorzColor={settings.gridHorzColor}
+                gridHorzColor={canvas.gridHorz}
                 gridHorzStyle={settings.gridHorzStyle}
                 showCrosshair={settings.showCrosshair}
                 crosshairColor={settings.crosshairColor}

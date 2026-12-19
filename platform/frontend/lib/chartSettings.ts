@@ -80,6 +80,9 @@ export type StatusTitleForm = "ticker" | "symbol" | "description";
 /** The three `Title` options, in the reference's order. */
 export const STATUS_TITLE_FORMS: readonly StatusTitleForm[] = ["ticker", "symbol", "description"];
 
+/** R20-10: the dark theme's chart canvas — the theme's own, or near-black. */
+export type CanvasTone = "theme" | "black";
+
 export interface ChartSettings {
   // ── Series appearance (the reference's "Symbol" tab) ──────────────────────
   /** Candle bodies are filled; off draws them hollow. */
@@ -320,6 +323,13 @@ export interface ChartSettings {
   watermarkMode: WatermarkMode;
   /** R6 C-2: the watermark's colour; `""` is the theme's own. */
   watermarkColor: string;
+  /**
+   * R20-10: the chart canvas's tone in the DARK theme. `theme` is the canvas
+   * every chart had; `black` is a near-black ground with a quieter grid
+   * (`--ts-chart-black-*`). A colour the user pinned (background, grid) still
+   * wins, and the light theme ignores it.
+   */
+  canvasTone: CanvasTone;
   /** Solid ground, or the reference's vertical gradient. */
   backgroundGradient: boolean;
   /** R6 C-2: the ground's colour; `""` is the theme's own. */
@@ -551,6 +561,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   watermarkMode: "hidden",
   watermarkColor: "",
   backgroundGradient: false,
+  canvasTone: "theme",
   backgroundColor: "",
   backgroundColor2: "",
   scaleFontSize: 12,
@@ -822,6 +833,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     watermarkMode,
     watermark: watermarkMode === "symbol",
     watermarkColor: hex(value.watermarkColor, ""),
+    canvasTone: value.canvasTone === "black" ? "black" : "theme",
     backgroundGradient: bool(value.backgroundGradient, false),
     backgroundColor: hex(value.backgroundColor, ""),
     backgroundColor2: hex(value.backgroundColor2, ""),

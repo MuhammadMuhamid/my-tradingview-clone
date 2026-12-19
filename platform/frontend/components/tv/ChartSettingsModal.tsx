@@ -912,6 +912,25 @@ export function ChartSettingsModal(props: {
           {tab === "canvas" && (
             <>
               <Section>Chart basic styles</Section>
+              {/*
+                R20-10: a near-black canvas with a quieter grid, beside the
+                theme's own. Choosing it turns a solid grid dotted (and back),
+                visibly in the rows below, so it stays the user's to change.
+              */}
+              <FieldRow label="Canvas" note="Near-black applies in the dark theme; the light theme keeps its canvas.">
+                <Dropdown value={settings.canvasTone} label="Canvas" width={150}
+                  onChange={(v) => {
+                    const black = v === "black";
+                    const from = black ? "solid" : "dotted";
+                    const to = black ? "dotted" : "solid";
+                    setMany({
+                      canvasTone: black ? "black" : "theme",
+                      ...(settings.gridVertStyle === from ? { gridVertStyle: to } : {}),
+                      ...(settings.gridHorzStyle === from ? { gridHorzStyle: to } : {}),
+                    });
+                  }}
+                  options={[{ value: "theme", label: "Theme" }, { value: "black", label: "Near-black" }]} />
+              </FieldRow>
               <FieldRow label="Background">
                 <Dropdown value={settings.backgroundGradient ? "gradient" : "solid"}
                   label="Background" width={150}
