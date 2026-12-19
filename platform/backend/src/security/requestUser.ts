@@ -132,6 +132,8 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   // The screener, read-only, and pattern analysis (pure computation).
   ["GET", /^\/api\/scanner(\/|$)/],
   ["POST", /^\/api\/scanner\/(patterns|classical-patterns)\/analyze$/],
+  // R20-02: the account's OWN Screener list and view (routes/scanner.ts, `userIdOf`).
+  ["PUT", /^\/api\/scanner\/preferences$/],
   // Shariah: reads, and the account's OWN writes (OWNER17:ACCT-B). Each write
   // acts only on the session's account (routes/shariah*.ts, `userIdOf`),
   // proven per route in tests/shariahAccountWritesDb.test.ts. The shared

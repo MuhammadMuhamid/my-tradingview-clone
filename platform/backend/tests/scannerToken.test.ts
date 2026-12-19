@@ -122,6 +122,10 @@ const SCANNER_ROUTES: ReadonlyArray<[string, string, string, boolean]> = [
   ["POST", "/api/scanner/presets", "/api/scanner/presets", false],
   ["POST", "/api/scanner/presets/:name/load", "/api/scanner/presets/x/load", false],
   ["DELETE", "/api/scanner/presets/:name", "/api/scanner/presets/x", false],
+  // R20-02: the account's OWN list and view (screenerPreferencesDb.test.ts proves the ownership).
+  ["GET", "/api/scanner/preferences", "/api/scanner/preferences", true],
+  ["PUT", "/api/scanner/preferences", "/api/scanner/preferences", true],
+  ["GET", "/api/scanner/mine", "/api/scanner/mine", true],
 ];
 
 test("scanner routes are unchanged and standard users reach only the read/analyze ones", async (t) => {

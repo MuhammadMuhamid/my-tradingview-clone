@@ -1,6 +1,12 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { ScannerServiceError, scannerRequest } from "../../scanner/client";
 import { calendarRefusal, parseResolution } from "../../data/resolution";
+import { userIdOf } from "../../security/requestUser";
+import { listWatchlists } from "../../repositories/watchlists";
+import {
+  SCREENER_COLUMN_SETS, getScreenerPreferences, setScreenerPreferences, type ScreenerColumnSet,
+} from "../../repositories/screenerPreferences";
+import { PersonalScanCache, personalUniverse, scanPersonal, type CandleRead, type PersonalItem } from "../../scanner/personal";
 
 const TIMEFRAMES = new Set(["5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w"]);
 const INDICATORS = new Set([
@@ -140,8 +146,99 @@ async function send<T>(reply: FastifyReply, action: () => Promise<T>) {
   }
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** R20-02: validate an account's Screener choice; `watchlistId: null` is the shared starter list. */
+export function screenerPreferencesChange(body: unknown): { watchlistId?: string | null; columnSet?: ScreenerColumnSet } {
+  const source = record(body);
+  exactKeys(source, new Set(["watchlistId", "columnSet"]), "screener preferences");
+  const change: { watchlistId?: string | null; columnSet?: ScreenerColumnSet } = {};
+  if (source.watchlistId !== undefined) {
+    if (source.watchlistId !== null && (typeof source.watchlistId !== "string" || !UUID.test(source.watchlistId))) {
+      throw new ScannerServiceError("watchlistId must be one of your lists, or null for the starter list", 400);
+    }
+    change.watchlistId = source.watchlistId as string | null;
+  }
+  if (source.columnSet !== undefined) {
+    if (!SCREENER_COLUMN_SETS.includes(source.columnSet as ScreenerColumnSet)) {
+      throw new ScannerServiceError(`columnSet must be one of ${SCREENER_COLUMN_SETS.join(", ")}`, 400);
+    }
+    change.columnSet = source.columnSet as ScreenerColumnSet;
+  }
+  return change;
+}
+
 /** Explicit operation list: this is intentionally not a generic HTTP proxy. */
 export async function scannerRoutes(app: FastifyInstance): Promise<void> {
+  /*
+   * R20-02: each account's own Screener list and view. The list is one of the
+   * account's watchlists; its markets' bars are read through the Platform's
+   * own candle and session routes AS THIS ACCOUNT (same providers, calendars,
+   * cache and connections), then scored by the screener service.
+   */
+  const personalScans = new PersonalScanCache();
+  let requirementsCache: { at: number; value: Promise<{ timeframes: string[]; bars: number }> } | null = null;
+  const requirements = () => {
+    if (!requirementsCache || Date.now() - requirementsCache.at > 60_000) {
+      const value = scannerRequest<{ timeframes: string[]; bars: number }>({ method: "GET", path: "/api/screener/requirements" });
+      requirementsCache = { at: Date.now(), value };
+      value.catch(() => { requirementsCache = null; });
+    }
+    return requirementsCache.value;
+  };
+
+  app.get("/api/scanner/preferences", async (req) => getScreenerPreferences(userIdOf(req)));
+  app.put("/api/scanner/preferences", (req, reply) => send(reply, async () => {
+    const stored = await setScreenerPreferences(userIdOf(req), screenerPreferencesChange(req.body));
+    if (!stored) throw new ScannerServiceError("watchlist not found", 404);
+    return stored;
+  }));
+
+  app.get("/api/scanner/mine", (req, reply) => send(reply, async () => {
+    const userId = userIdOf(req);
+    const preferences = await getScreenerPreferences(userId);
+    if (!preferences.watchlistId) return { universe: { kind: "starter" }, preferences };
+    const list = (await listWatchlists(userId)).find((item) => item.id === preferences.watchlistId);
+    if (!list) return { universe: { kind: "starter" }, preferences };
+    const { items, skipped } = personalUniverse(list.symbols);
+    const refresh = (req.query as { refresh?: string }).refresh === "1";
+    const headers = { ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+      ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) };
+    const read = async (url: string) => {
+      const response = await app.inject({ method: "GET", url, headers });
+      return { status: response.statusCode, body: response.json() as Record<string, unknown> };
+    };
+    const candles = async (item: PersonalItem, tf: string, bars: number): Promise<CandleRead> => {
+      const basis = item.marketType === "fx_pair" || item.marketType === "commodity" ? "&priceBasis=mid" : "";
+      try {
+        const response = await read(`/api/market/v1/candles/${encodeURIComponent(item.id)}?interval=${tf}` +
+          `&limit=${bars}&format=compact&session=regular&adjustment=raw&purpose=chart${basis}`);
+        if (response.status === 200 && Array.isArray(response.body.bars)) {
+          return { bars: response.body.bars as number[][], fetchedAt: Date.now() };
+        }
+        const error = typeof response.body.error === "string" && response.status < 500 ? response.body.error
+          : "The market data service did not answer.";
+        return { failure: error };
+      } catch { return { failure: "The market data service did not answer." }; }
+    };
+    const session = async (item: PersonalItem) => {
+      try {
+        const response = await read(`/api/market/v1/session/${encodeURIComponent(item.id)}`);
+        return response.status === 200 && typeof response.body.open === "boolean"
+          ? { open: response.body.open, ...(typeof response.body.reason === "string" ? { reason: response.body.reason } : {}) }
+          : null;
+      } catch { return null; }
+    };
+    const scan = await personalScans.get(userId, `${list.id}:${list.revision}`, refresh, () => scanPersonal(items, skipped, {
+      requirements, candles, session, now: Date.now,
+      rows: (body) => scannerRequest({ method: "POST", path: "/api/screener/rows", body }, { timeoutMs: 60_000 }),
+    }));
+    return {
+      universe: { kind: "watchlist", id: list.id, name: list.name, markets: items.length, listed: list.symbols.length },
+      preferences, computedAt: scan.computedAt, timeframes: scan.timeframes, rows: scan.rows, skipped: scan.skipped,
+    };
+  }));
+
   app.get("/api/scanner", (_req, reply) => send(reply,
     () => scannerRequest({ method: "GET", path: "/api/screener" })));
   app.get("/api/scanner/health", (_req, reply) => send(reply,
