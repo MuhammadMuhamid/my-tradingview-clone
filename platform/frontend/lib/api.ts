@@ -2167,6 +2167,8 @@ export const api = {
     sourceBacktestId?: string;
   }) => req<StressRun>("/api/stress/runs", { method: "POST", body: JSON.stringify(body) }),
   listStressRuns: () => req<StressRun[]>("/api/stress/runs"),
+  /** R20-03: delete one's own ended analysis with its windows (204; 409 while it runs; 404 for anyone else's). */
+  deleteStressRun: (id: string) => req<void>(`/api/stress/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   getStressRun: (id: string) =>
     req<StressRunDetail>(`/api/stress/runs/${encodeURIComponent(id)}`),
   /** The benchmark over the period a run searched — read once per opened run, not polled. */

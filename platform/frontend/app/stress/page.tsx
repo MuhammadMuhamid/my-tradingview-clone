@@ -9,7 +9,7 @@ import {
 import { StressBenchmarkChart } from "@/components/StressBenchmarkChart";
 import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { marketNote, marketRefusal } from "@/lib/researchMarkets";
-import { CancelStressButton } from "@/components/research/jobState";
+import { CancelStressButton, DeleteStressButton } from "@/components/research/jobState";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { api } from "@/lib/api";
 import type {
@@ -898,10 +898,11 @@ function StressWorkspace() {
         ) : (
           <div className="divide-y divide-border/50">
             {runs.map((r) => (
-              <button key={r.id} type="button"
+              <div key={r.id} className="flex items-center gap-2 pr-2">
+              <button type="button"
                 onClick={() => void api.getStressRun(r.id).then(showRun)
                   .catch((e) => setErr(describeFailure(e, "That stress run")))}
-                className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-left text-sm hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-left text-sm hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                 <span className="font-medium text-ink" title={runSymbolTitle(r.symbol)}>
                   {strategyNameById(r.strategyId) ? `${strategyNameById(r.strategyId)} · ` : ""}
                   {runSymbolLabel(r.symbol)} · {r.timeframe}
@@ -918,6 +919,14 @@ function StressWorkspace() {
                 <StatusBadge status={r.status} />
                 <span className="ml-auto text-xs text-ink-faint">{day(Date.parse(r.createdAt))}</span>
               </button>
+              {/* R20-03: one's own ended analysis can be deleted, with its windows. */}
+              <DeleteStressButton id={r.id} running={r.status === "running"} windows={r.windows.length}
+                label={`${runSymbolLabel(r.symbol)} ${r.timeframe} stress analysis from ${day(Date.parse(r.createdAt))}`}
+                onDeleted={(id) => {
+                  setRuns((all) => all.filter((x) => x.id !== id));
+                  if (openIdRef.current === id) { openIdRef.current = null; setOpen(null); writeAddress({ run: null }); }
+                }} />
+              </div>
             ))}
           </div>
         )}

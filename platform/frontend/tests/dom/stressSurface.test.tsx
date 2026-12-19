@@ -14,7 +14,7 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import StressPage from "@/app/stress/page";
@@ -413,6 +413,38 @@ test("a finished run stops saying Running in the list without a reload", async (
   await advance(2700);
   assert.ok(listed >= 2, "the list was never read again");
   assert.doesNotMatch(list(), /running/i);
+});
+
+test("R20-03: one's own ended analysis is deleted after asking; a running one is refused until cancelled", async () => {
+  const OTHER = "6b0e2c9a-1111-4222-8333-944455556666";
+  let listed = [stressRun("done"), { ...stressRun("running"), id: OTHER }];
+  server.routes.set("GET /api/stress/runs", () => listed);
+  server.routes.set(`DELETE /api/stress/runs/${RUN_ID}`, () => { listed = listed.filter((r) => r.id !== RUN_ID); return new Response(null, { status: 204 }); });
+  server.routes.set(`DELETE /api/stress/runs/${OTHER}`, () => new Response(
+    JSON.stringify({ error: "This stress analysis is still running. Cancel it first; it can be deleted once it has ended." }),
+    { status: 409, headers: { "content-type": "application/json" } }));
+  render(<AppRoute path="/stress"><StressPage /></AppRoute>);
+  await settle(6);
+  const deletes = () => screen.queryAllByRole("button", { name: /^Delete SOLUSDT 1h stress analysis from / });
+  assert.equal(deletes().length, 2);
+  assert.equal((deletes()[1] as HTMLButtonElement).disabled, true, "a running analysis cannot be deleted");
+  assert.match(deletes()[1]!.getAttribute("title") ?? "", /Cancel it first/);
+
+  // Cancelling the question sends nothing.
+  fireEvent.click(deletes()[0]!);
+  await settle();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  await settle();
+  assert.equal(server.callsTo(`/api/stress/runs/${RUN_ID}`).filter((c) => c.method === "DELETE").length, 0);
+
+  fireEvent.click(deletes()[0]!);
+  await settle();
+  const dialog = screen.getByRole("dialog");
+  assert.match(dialog.textContent ?? "", /Its 2 windows and every trade they recorded are removed\. This cannot be undone\./);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete analysis" }));
+  await settle(4);
+  assert.equal(server.callsTo(`/api/stress/runs/${RUN_ID}`).filter((c) => c.method === "DELETE").length, 1);
+  assert.equal(deletes().length, 1, "the deleted analysis leaves the list");
 });
 
 // ── C-06: whose settings a result stressed ──────────────────────────────────

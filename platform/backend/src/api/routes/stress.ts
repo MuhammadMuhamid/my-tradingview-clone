@@ -527,6 +527,27 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
     return reply.code(run.status === "running" ? 202 : 200).send({ ...explainEnding(run, states), stopping });
   });
 
+  /**
+   * R20-03: delete one's own stress analysis once it has ended, with its
+   * windows — as deleting a backtest (HVBO-4): 204 when gone; 404 for no such
+   * analysis or another account's; 409, with the sentence, while it is still
+   * waiting or running (cancel it first). A window is never deleted on its own.
+   */
+  app.delete("/api/stress/runs/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });
+    await sweepStaleRuns();
+    const found = await stressRepo.getOwnedStressRun(id, userIdOf(req));
+    if (!found) return reply.code(404).send({ error: "stress run not found" });
+    // Settle first, as a read does: an analysis whose windows have all ended is no longer running.
+    const run = await stressRepo.settleStressRun(found);
+    if (run.status === "running") {
+      return reply.code(409).send({ error: "This stress analysis is still running. Cancel it first; it can be deleted once it has ended." });
+    }
+    if (await stressRepo.deleteOwnedStressRun(id, userIdOf(req))) return reply.code(204).send();
+    return reply.code(409).send({ error: "This stress analysis changed state while it was being deleted. Try again." });
+  });
+
   app.get("/api/stress/runs/:id/benchmark", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!isUuid(id)) return reply.code(404).send({ error: "stress run not found" });

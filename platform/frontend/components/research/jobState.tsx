@@ -8,6 +8,7 @@
  */
 import { useState } from "react";
 import { Button } from "@/components/ui";
+import { useAsk } from "@/components/AskDialog";
 import { ApiError, api, researchApi, type JobFields } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
 import type { Backtest } from "@/lib/types";
@@ -131,6 +132,48 @@ export function CancelRunButton({ run, label, onChanged }: {
 }
 
 /** Cancel for a whole stress analysis: every window not yet finished stops; finished ones are kept. */
+/**
+ * R20-03: delete one's own stress analysis, as a backtest is deleted (HVBO-4):
+ * asked first, refused in words while it is still running (cancel it first),
+ * and an analysis that no longer exists is simply gone. Its windows go with
+ * it; a window is never deleted on its own.
+ */
+export function DeleteStressButton({ id, running, windows, label, onDeleted }: {
+  id: string; running: boolean; windows: number;
+  /** What the analysis is, for the question and the button's accessible name. */
+  label: string;
+  onDeleted: (id: string) => void;
+}) {
+  const ask = useAsk();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const blocked = running ? "Still running. Cancel it first; it can be deleted once it has ended." : null;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button variant="ghost" disabled={blocked !== null || busy} label={`Delete ${label}`}
+        title={blocked ?? "Delete this stress analysis and its windows"}
+        onClick={async () => {
+          const ok = await ask.confirm({
+            title: "Delete this stress analysis?",
+            body: `${label}. Its ${windows} window${windows === 1 ? "" : "s"} and every trade they recorded are removed. This cannot be undone.`,
+            confirmLabel: "Delete analysis",
+            tone: "danger",
+          });
+          if (!ok) return;
+          setBusy(true); setErr(null);
+          try { await api.deleteStressRun(id); onDeleted(id); }
+          catch (e) {
+            if (e instanceof ApiError && e.status === 404) { onDeleted(id); return; }
+            setErr(e instanceof ApiError && e.status === 409 ? `Could not delete it. ${e.detail}` : describeAction(e, "delete the stress analysis").headline);
+          } finally { setBusy(false); }
+        }}>
+        {busy ? "Deleting…" : "Delete"}
+      </Button>
+      {err && <span role="alert" className="text-xs text-down">{err}</span>}
+    </span>
+  );
+}
+
 export function CancelStressButton({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
