@@ -416,7 +416,9 @@ export function operationsRoutes(
       const deliveryWindowHours = 24;
       const delivery = summariseDelivery(
         await liveSafety.listDeliveryOutcomes(deliveryWindowHours),
-        { now: Date.now(), windowHours: deliveryWindowHours }
+        { now: Date.now(), windowHours: deliveryWindowHours,
+          activeDelivering: active.filter((d) => d.delivery === "custom" || d.delivery === "3commas").length,
+          runnerEnabled: config.liveRunnerEnabled }
       );
       /*
        * U1: `bot` keeps its single-connection shape, now fed by the signed

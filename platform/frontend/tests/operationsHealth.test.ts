@@ -130,6 +130,22 @@ test("unknown and unconfigured evidence never becomes healthy", () => {
   assert.equal(item(result, "scanner").status, "Not configured");
 });
 
+test("R20-06: a deliberately disabled runner, no alerts and no Screener service are not 'Attention'", () => {
+  const value = status();
+  value.emitter.liveRunnerEnabled = false;
+  value.alertRunner = {
+    state: "not_configured", active: 0, recent: 0, stale: 0, withoutEvidence: 0,
+    lastEvaluatedAt: null, reason: "No active notification alerts are configured.",
+  };
+  value.delivery.state = "idle";
+  const result = buildOperationsOverview(value, { error: "Scanner service is not configured" });
+  for (const id of ["live-runner", "alerts", "scanner", "delivery"] as const) {
+    assert.equal(item(result, id).impact, "neutral", id);
+  }
+  assert.notEqual(result.status, "Attention");
+  assert.notEqual(result.tone, "warning");
+});
+
 test("mixed subsystem evidence elevates the worst proven state", () => {
   const value = status();
   value.delivery.state = "failing";
