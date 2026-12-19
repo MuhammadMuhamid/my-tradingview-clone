@@ -225,6 +225,9 @@ test("REVIEW M2: a stored curve without lows claims no drawdown amount", async (
   await openPage(run({ equityCurve: curve }), TRADES);
   const tile = screen.getByText("Max drawdown").parentElement!;
   assert.doesNotMatch(tile.textContent ?? "", /USDT/, "no low on record: the trough, and the amount, are unknown");
+  // Recheck: equity came back (1004 → 1006), so "not recovered" would be false; with no lows on record it is unknown.
+  assert.match(document.body.textContent ?? "", /peak and recovery not on record for this run/);
+  assert.doesNotMatch(document.body.textContent ?? "", /not recovered by the end/);
   const withLow = curve.map((p, i) => (i === 4 ? { ...p, low: 1004 * (1 - 0.003) } : p));
   resetBrowser();
   await openPage(run({ equityCurve: withLow as never }), TRADES);

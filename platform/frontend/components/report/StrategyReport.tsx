@@ -140,7 +140,9 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
   const m = model.marked;
   const note = view === "equity"
     ? `Marked equity in ${cur ?? "the quote currency"}: capital + realized P&L + any open position at each bar's close.`
-      + (curve.length >= 1500 ? ` The stored curve holds ${curve.length.toLocaleString()} points, not every bar; figures measured on every bar (the headline drawdown) can be deeper than what is drawn.` : "")
+      // Recheck LOW-5: said only when the stored curve demonstrably misses depth the run measured
+      // (an older run stored every Nth point; newer runs keep each bucket's peak and trough).
+      + (m && m.sampled ? ` The stored curve holds ${curve.length.toLocaleString()} points, not every bar; its deepest point is shallower than the headline drawdown, which was measured on every bar.` : "")
     : view === "realized"
       ? `Cumulative realized P&L in ${cur ?? "the quote currency"}: closed legs, net of costs, a step at each exit. Open positions are not included.`
       : m && m.sampled
@@ -228,7 +230,10 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
             )}
             <Row label="Max drawdown (marked)" value={`−${fmtNum(m.maxDrawdownPct)}%${dd && !dd.sampled && dd.amount !== null && dd.amount > 0 ? ` · ${money(dd.amount, cur)}` : ""}`}
               note={dd && dd.troughTime !== null
-                ? `${dd.sampled ? "deepest stored point " : ""}${day(dd.peakTime)} → ${day(dd.troughTime)}, ${dd.recoveredTime !== null ? `recovered ${day(dd.recoveredTime)}` : "not recovered by the end"}`
+                ? dd.peakTime === null
+                  // Recheck: no intrabar lows on record for this run — the peak and any recovery are unknown, not absent.
+                  ? `deepest stored point ${day(dd.troughTime)}; peak and recovery not on record for this run`
+                  : `${dd.sampled ? "deepest stored point " : ""}${day(dd.peakTime)} → ${day(dd.troughTime)}, ${dd.recoveredTime !== null ? `recovered ${day(dd.recoveredTime)}` : "not recovered by the end"}`
                 : "peak-to-trough of marked equity, % of the peak"} />
             <Row label="Max drawdown (closed trades)" value={rdd.amount !== null && rdd.amount > 0 ? `−${fmtNum(rdd.pct)}% · ${money(rdd.amount, cur)}` : "none"}
               note={rdd.troughTime !== null ? `realized equity, ${day(rdd.peakTime)} → ${day(rdd.troughTime)}` : "realized equity never fell below a previous peak"} />
