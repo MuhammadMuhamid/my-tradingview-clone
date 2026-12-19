@@ -313,7 +313,8 @@ function scanner(evidence: ScannerEvidence): HealthItem {
     const unconfigured = evidence.error.toLowerCase().includes("not configured");
     return {
       id: "scanner", name: "Screener", status: unconfigured ? "Not configured" : "Unavailable",
-      tone: unconfigured ? "neutral" : "critical", impact: unconfigured ? "attention" : "degraded",
+      // R20-06: a service this installation does not run is a setting, not a problem to attend to.
+      tone: unconfigured ? "neutral" : "critical", impact: unconfigured ? "neutral" : "degraded",
       summary: evidence.error, facts: [], source: "/api/scanner/health",
     };
   }

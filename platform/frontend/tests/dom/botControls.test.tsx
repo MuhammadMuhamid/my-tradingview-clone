@@ -303,7 +303,7 @@ test("risk limits: units, the latch warnings, and only the changed field is sent
 test("classic appearance: off by default, remembered, and scoped to this page's body", async () => {
   await open();
   assert.ok(document.querySelector("[data-bot-appearance]") === null, "nobody gets it without opting in");
-  const box = screen.getByRole("checkbox", { name: "Classic Bot appearance" }) as HTMLInputElement;
+  const box = screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement;
   assert.equal(box.checked, false);
   fireEvent.click(box);
   await settle(1);
@@ -318,8 +318,8 @@ test("classic appearance: off by default, remembered, and scoped to this page's 
   cleanup();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  assert.equal((screen.getByRole("checkbox", { name: "Classic Bot appearance" }) as HTMLInputElement).checked, true);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Classic Bot appearance" }));
+  assert.equal((screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement).checked, true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Classic Bot colours" }));
   await settle(1);
   assert.ok(document.querySelector("[data-bot-appearance]") === null);
   assert.equal(window.localStorage.getItem(BOT_APPEARANCE_KEY), null);
@@ -331,7 +331,7 @@ test("classic appearance survives a browser that refuses storage", async () => {
   proto.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
   try {
     await open();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Classic Bot appearance" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Classic Bot colours" }));
     await settle(1);
     assert.ok(document.querySelector('[data-bot-appearance="classic"]'), "applies for this visit");
   } finally {

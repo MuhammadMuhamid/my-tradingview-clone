@@ -175,7 +175,7 @@ test("classic appearance in the light theme: says it does nothing there, and kee
   botFixtures();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  const box = screen.getByRole("checkbox", { name: "Classic Bot appearance" }) as HTMLInputElement;
+  const box = screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement;
   assert.equal(box.disabled, true);
   assert.equal(box.checked, true, "the choice is kept");
   assert.ok(body().includes("Dark theme only: no effect in the light theme. Your choice is kept."));
@@ -183,7 +183,7 @@ test("classic appearance in the light theme: says it does nothing there, and kee
 
   document.documentElement.dataset.theme = "dark";
   await settle(2);
-  assert.equal((screen.getByRole("checkbox", { name: "Classic Bot appearance" }) as HTMLInputElement).disabled, false);
+  assert.equal((screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement).disabled, false);
 });
 
 test("H2: the /bot server HTML hydrates without a mismatch, even with the classic preference stored", async () => {

@@ -143,6 +143,8 @@ the neutral rule bends, and only for the person who asked:
 - dark theme only: `:root:not([data-theme="light"]) [data-bot-appearance="classic"]`
   in `globals.css`, after the light block;
 - token overrides only, no second styling framework;
+- labelled **Classic Bot colours** (R20-06, 2026-12-19): it is a colour scheme
+  only; the standalone Classic dashboard is retired (C2) and is not restored;
 - the Bot's own muted grey is 4.0:1 on its panel, below WCAG AA, so muted and
   faint are lifted to the Platform's contrast (7.9:1 and 6.0:1).
 

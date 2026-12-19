@@ -29,7 +29,7 @@ type Access = "look" | "edit";
 
 const ACCESS: { id: Access; label: string; help: string }[] = [
   { id: "look", label: "Look only",
-    help: "It can see market data, your charts and the studies on them, your drawings, watchlists and alert settings, and your scripts, and check scripts. It cannot change anything." },
+    help: "It can see market data, your charts and the studies on them, your drawings, watchlists and alert settings, and your scripts, and check scripts. On its own it cannot change anything; extra abilities you tick below are added on top." },
   { id: "edit", label: "Look and edit my charts",
     help: "Also add or remove studies on your chart panes and save your own scripts. Each change can be undone from the app." },
 ];
@@ -42,6 +42,17 @@ const accessLabel = (scopes: string[], abilities: AiConnectionAbility[] | null):
   const extra = (abilities ?? []).filter((a) => scopes.includes(a.scope)).map((a) => a.label);
   return extra.length ? `${presetLabel(scopes)} + ${extra.join(", ")}` : presetLabel(scopes);
 };
+
+/*
+ * R20-06: what a set of scopes can DO, from the scopes themselves, so a
+ * "Look only" base never reads as read-only when a write was ticked on top.
+ * Writes are `…:write`; `research:run` starts work but changes no saved data.
+ */
+export function grantEffect(scopes: readonly string[]): "changes" | "runs" | "read" {
+  if (scopes.some((scope) => scope.endsWith(":write"))) return "changes";
+  return scopes.some((scope) => scope.endsWith(":run")) ? "runs" : "read";
+}
+const EFFECT_TEXT = { changes: "can change your data", runs: "can start and cancel research runs", read: "read only" } as const;
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -248,6 +259,25 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                 </p>
               </fieldset>
             )}
+            {(() => {
+              /*
+                R20-06: one sentence for what this connection will be able to
+                change, from the base choice and the ticked abilities together.
+              */
+              const changes = [
+                ...(access === "edit" ? ["studies on your chart panes and your own scripts"] : []),
+                ...(abilities ?? []).filter((a) => extra.includes(a.scope) && a.scope.endsWith(":write")).map((a) => a.label),
+              ];
+              const runs = (abilities ?? []).filter((a) => extra.includes(a.scope) && a.scope.endsWith(":run")).map((a) => a.label);
+              return (
+                <p className="mt-4 rounded-md border border-border px-3 py-2 text-[13px]" data-testid="ai-grant-summary" aria-live="polite">
+                  {changes.length === 0
+                    ? "This connection will only look: it cannot change anything."
+                    : `This connection will be able to change: ${changes.join(", ")}.`}
+                  {runs.length > 0 && ` It may also: ${runs.join(", ")}.`}
+                </p>
+              );
+            })()}
             <div className="mt-4">
               {askWith === "code" && (
                 <OneTimeCodeInput id="ai-code" label="6-digit code from your authenticator app" value={code}
@@ -303,7 +333,9 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-medium">{c.name}</span>
                     <span className="text-ink-faint">
-                      {accessLabel(c.scopes, abilities)} · created {day(c.createdAt)} · {lastUsed(c.lastUsedAt)} · until {day(c.expiresAt)}
+                      {accessLabel(c.scopes, abilities)} · <span data-grant-effect={grantEffect(c.scopes)}
+                        className={grantEffect(c.scopes) === "changes" ? "text-ink" : undefined}>{EFFECT_TEXT[grantEffect(c.scopes)]}</span>
+                      {" "}· created {day(c.createdAt)} · {lastUsed(c.lastUsedAt)} · until {day(c.expiresAt)}
                     </span>
                     <span className="flex-1" />
                     <button type="button" className="text-ink-muted underline hover:text-ink"
@@ -319,6 +351,10 @@ export function ConnectedApps({ twoFactorEnabled, hasPassword }: { twoFactorEnab
                   </div>
                 )}
                 {STATUS_TEXT[c.status] && <p className="mt-1 text-[12px] text-down">{STATUS_TEXT[c.status]}</p>}
+                <details className="mt-1 text-[12px] text-ink-faint">
+                  <summary className="cursor-pointer hover:text-ink">Exact permissions</summary>
+                  <p className="mt-1 break-words">{c.scopes.join(", ")}</p>
+                </details>
               </li>
             ))}
           </ul>

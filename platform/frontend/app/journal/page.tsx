@@ -39,6 +39,17 @@ const sourceStyle: Record<JournalSource, string> = {
 };
 
 /*
+ * R20-06: the reader's words for the backend's enums. The enum values are the
+ * API contract and filter values; they are never printed as page copy.
+ */
+const SOURCE_LABEL: Record<JournalSource, string> = {
+  MANUAL: "Manual order", AUTOMATED: "Automation", PAPER: "Paper automation",
+};
+const KIND_LABEL: Record<JournalRow["kind"], string> = {
+  ACTIVITY: "Activity", REALIZATION: "Realization", CLOSED_TRADE: "Closed trade",
+};
+
+/*
  * Which money a row is about. The backend decides it from the row's own
  * evidence (journal/environment): REAL only on proof, UNKNOWN otherwise. The
  * words and colours are the chart chip's own (lib/executionEnvironment):
@@ -152,14 +163,14 @@ function JournalItem({ row }: { row: JournalRow }) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sourceStyle[row.source]}`}>
-              {row.source}
+              {SOURCE_LABEL[row.source]}
             </span>
             <EnvironmentBadge environment={row.environment} />
             <span className="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">
-              {row.kind.replaceAll("_", " ")}
+              {KIND_LABEL[row.kind] ?? row.kind}
             </span>
             {row.evidenceState === "INCOMPLETE" && <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-ink-muted">
-              INCOMPLETE
+              Incomplete evidence
             </span>}
           </div>
           <h3 id={`${row.id}-title`} className="mt-1.5 text-sm font-semibold text-ink">
@@ -259,11 +270,11 @@ function JournalView() {
 
       <Card>
         <form onSubmit={submit} className="grid min-w-0 grid-cols-1 gap-3 p-3 sm:grid-cols-3 lg:grid-cols-6 lg:items-end">
-          <Field label="From"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
-          <Field label="Through"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
+          <Field label="From (UTC date)"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
+          <Field label="Through (UTC date)"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
           <Field label="Source"><Select className="min-h-11 min-w-0 w-full" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>
-            <option value="">All sources</option><option value="MANUAL">Manual</option>
-            <option value="AUTOMATED">Automated</option><option value="PAPER">Paper</option>
+            <option value="">All sources</option><option value="MANUAL">Manual orders</option>
+            <option value="AUTOMATED">Automations</option><option value="PAPER">Paper automations</option>
           </Select></Field>
           <Field label="Symbol"><TextInput className="min-h-11 min-w-0 w-full" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="All symbols" maxLength={20} /></Field>
           <Field label="Summary"><Select className="min-h-11 min-w-0 w-full" value={period} onChange={(event) => setPeriod(event.target.value as typeof period)}>
@@ -341,7 +352,7 @@ function JournalView() {
             {period === "day" ? "Daily" : period === "week" ? "Weekly" : "Monthly"} realized outcomes
           </h2></div><div className="divide-y divide-border">
             {data.summary.byPeriod.slice(0, 12).map((item) => <div key={`${item.bucket}-${item.source}-${item.environment}`} className="flex items-center justify-between gap-3 px-4 py-2 text-xs">
-              <span className="text-ink-muted">{item.bucket} · {item.source} · {ENVIRONMENT_LABEL[item.environment]}</span>
+              <span className="text-ink-muted">{item.bucket} · {SOURCE_LABEL[item.source]} · {ENVIRONMENT_LABEL[item.environment]}</span>
               <span className={`tabular ${item.summary.knownRealizedRows ? signClass(item.summary.knownRealizedPnl) : "text-ink-muted"}`}>
                 {item.summary.knownRealizedRows ? money(item.summary.knownRealizedPnl) : "Unknown"}
               </span>
@@ -349,7 +360,7 @@ function JournalView() {
           </div></Card>
           <Card><div className="border-b border-border px-4 py-3"><h2 className="text-sm font-semibold text-ink">Per symbol</h2></div>
             <div className="divide-y divide-border">{data.summary.bySymbol.slice(0, 12).map((item) => <div key={`${item.symbol}-${item.source}-${item.environment}`} className="flex items-center justify-between gap-3 px-4 py-2 text-xs">
-              <span className="text-ink-muted">{item.symbol} · {item.source} · {ENVIRONMENT_LABEL[item.environment]}</span>
+              <span className="text-ink-muted">{item.symbol} · {SOURCE_LABEL[item.source]} · {ENVIRONMENT_LABEL[item.environment]}</span>
               <span className={`tabular ${item.summary.knownRealizedRows ? signClass(item.summary.knownRealizedPnl) : "text-ink-muted"}`}>
                 {item.summary.knownRealizedRows ? money(item.summary.knownRealizedPnl) : "Unknown"}
               </span>

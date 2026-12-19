@@ -54,7 +54,15 @@ export const FAILING_RATE = 0.5;
 
 export function summariseDelivery(
   rows: readonly DeliveryRow[],
-  opts: { now: number; windowHours: number }
+  opts: {
+    now: number; windowHours: number;
+    /*
+     * R20-06: what COULD have fired. With no active automation delivering to
+     * a webhook, or with the live runner off, an empty window is the setting,
+     * not "a quiet market". Absent means unknown, and the old sentence stands.
+     */
+    activeDelivering?: number; runnerEnabled?: boolean;
+  }
 ): DeliveryHealth {
   const counts: Record<DeliveryStatus, number> = {
     pending: 0, sent: 0, failed: 0, skipped: 0, blocked: 0,
@@ -101,7 +109,11 @@ export function summariseDelivery(
       "Delivery is working but not reliably.";
   } else if (total === 0) {
     state = "idle";
-    summary = `No alerts fired in the last ${opts.windowHours}h. This is normal in a quiet market.`;
+    summary = opts.activeDelivering === 0
+      ? `No active automation delivers to a webhook, so nothing was sent in the last ${opts.windowHours}h.`
+      : opts.runnerEnabled === false
+        ? `The live runner is off on this installation, so no signal was produced or sent in the last ${opts.windowHours}h.`
+        : `No alerts fired in the last ${opts.windowHours}h. This is normal in a quiet market.`;
   } else {
     state = "healthy";
     summary =

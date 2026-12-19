@@ -31,6 +31,19 @@ test("a quiet market is IDLE, not broken", () => {
   assert.equal(health.total, 0);
 });
 
+test("R20-06: an empty window is never called a quiet market when nothing could have fired", () => {
+  const none = summariseDelivery([], { ...opts, activeDelivering: 0, runnerEnabled: true });
+  assert.equal(none.state, "idle");
+  assert.doesNotMatch(none.summary, /quiet market/);
+  assert.match(none.summary, /No active automation delivers to a webhook/);
+  const off = summariseDelivery([], { ...opts, activeDelivering: 2, runnerEnabled: false });
+  assert.equal(off.state, "idle");
+  assert.doesNotMatch(off.summary, /quiet market/);
+  assert.match(off.summary, /live runner is off/);
+  const armed = summariseDelivery([], { ...opts, activeDelivering: 1, runnerEnabled: true });
+  assert.match(armed.summary, /normal in a quiet market/);
+});
+
 test("everything delivered is HEALTHY, and the refused and skipped are counted separately", () => {
   const health = summariseDelivery([
     row(), row(), row({ status: "blocked", sentAt: null }), row({ status: "skipped", sentAt: null }),

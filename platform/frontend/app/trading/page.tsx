@@ -201,7 +201,7 @@ function AutomationsView() {
 
       {runnerOff(runner) && (
         <div data-runner-off>
-          <Notice tone="warn" role="status">{RUNNER_OFF_NOTICE}</Notice>
+          <Notice tone="info" role="status">{RUNNER_OFF_NOTICE}</Notice>
         </div>
       )}
       <StaleNotice state={freshness} />

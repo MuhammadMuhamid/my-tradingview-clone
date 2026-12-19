@@ -73,7 +73,7 @@ test("create a Look-only connection with the password; the key and commands are 
   fireEvent.click(screen.getByRole("button", { name: "Done — I saved the key" }));
   await settle(3);
   assert.ok(!(document.body.textContent ?? "").includes(TOKEN), "and then never again");
-  assert.match(document.body.textContent ?? "", /Look only · created/);
+  assert.match(document.body.textContent ?? "", /Look only · read only · created/);
   assert.equal(window.localStorage.length === 0 || !JSON.stringify({ ...window.localStorage }).includes(TOKEN), true);
 });
 
@@ -164,5 +164,34 @@ test("MCP-03: extra abilities are off unless ticked, explained in plain words, a
   assert.deepEqual(sent, { name: "Claude Code", access: "look", extra: ["research:read", "research:run"], credential: { password: "pw" } });
   fireEvent.click(screen.getByRole("button", { name: "Done — I saved the key" }));
   await settle(3);
-  assert.match(document.body.textContent ?? "", /Look only \+ See my research results, Run research · created/);
+  assert.match(document.body.textContent ?? "", /Look only \+ See my research results, Run research · can start and cancel research runs · created/);
+});
+
+test("R20-06: a Look-only base with a ticked write says it can change data, and the exact scopes are listed", async () => {
+  me();
+  const ABILITIES = [
+    { scope: "drawings:write", label: "Draw on my charts", help: "Add, change and delete drawings on your charts.", needs: [] },
+    { scope: "research:read", label: "See my research results", help: "Read your backtest and optimization results.", needs: [] },
+  ];
+  const made = { ...CONNECTION, scopes: [...CONNECTION.scopes, "drawings:write"] };
+  server.routes.set("GET /api/auth/ai-connections/abilities", () => ({ extra: ABILITIES }));
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: [made] }));
+  await open();
+  const summary = () => screen.getByTestId("ai-grant-summary").textContent ?? "";
+  assert.equal(summary(), "This connection will only look: it cannot change anything.");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Draw on my charts/ }));
+  await settle();
+  assert.equal(summary(), "This connection will be able to change: Draw on my charts.");
+  fireEvent.click(screen.getByRole("checkbox", { name: /See my research results/ }));
+  await settle();
+  assert.equal(summary(), "This connection will be able to change: Draw on my charts.", "a read ability changes nothing");
+  fireEvent.click(screen.getByLabelText(/Look and edit my charts/));
+  await settle();
+  assert.match(summary(), /able to change: studies on your chart panes and your own scripts, Draw on my charts\./);
+  // The existing connection: base, extra, effect and exact scopes.
+  assert.match(document.body.textContent ?? "", /Look only \+ Draw on my charts · can change your data · created/);
+  assert.equal(document.querySelector("[data-grant-effect]")?.getAttribute("data-grant-effect"), "changes");
+  const exact = [...document.querySelectorAll("details")].find((d) => /Exact permissions/.test(d.textContent ?? ""));
+  assert.ok(exact);
+  assert.match(exact!.textContent ?? "", /market:read, workspace:read, scripts:read, drawings:write/);
 });

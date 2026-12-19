@@ -109,7 +109,7 @@ test("the operator gets the same /journal as every account", async () => {
 
   assert.ok(screen.getByRole("heading", { level: 1, name: "Journal" }));
   assert.ok(document.querySelector("form"), "the filter form is drawn");
-  assert.ok(screen.getByLabelText("From"));
+  assert.ok(screen.getByLabelText("From (UTC date)"));
   assert.equal(body().includes(NOTICE), false);
   assert.ok(server.callsTo("/api/journal").length >= 1, "the journal was not read");
 });

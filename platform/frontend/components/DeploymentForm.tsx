@@ -1,15 +1,20 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card, CardHeader, Button, Field, TextInput, Select } from "@/components/ui";
 import { ParamForm } from "@/components/ParamForm";
-import { api } from "@/lib/api";
+import { api, automationApi } from "@/lib/api";
 import { shortReason } from "@/lib/errorCopy";
 import { defaultParamsFor } from "@/lib/paramSchema";
-
-/** The only strategy this form can deploy. */
-const DEPLOYED_STRATEGY = "ma_rr_v9";
+import { CRYPTO_SPOT, DEFAULT_VENUE } from "@/lib/instrument";
 import { deliversLiveOrders } from "@/lib/types";
-import type { DeliveryMode, Interval, StrategyParams, SymbolInfo } from "@/lib/types";
+import type { DeliveryMode, Interval, Strategy, StrategyConfig, StrategyParams, SymbolInfo } from "@/lib/types";
+
+/**
+ * The strategy a new automation starts on, and the only one offered if the
+ * server's list of automatable strategies cannot be read (the form deployed
+ * this key alone before R20-05).
+ */
+const DEFAULT_STRATEGY = "ma_rr_v9";
 
 const INTERVALS: Interval[] = ["1m", "5m", "15m", "1h", "4h"];
 
@@ -19,7 +24,42 @@ export function DeploymentForm({
   symbols: SymbolInfo[];
   onCreated: () => void;
 }) {
-  const [symbol, setSymbol] = useState(symbols[0]?.symbol ?? "SOLUSDT");
+  /*
+   * R20-05: the strategy runner evaluates closed bars from Binance Spot market
+   * data (`liveRunner` subscribes to Binance klines), so only Binance Spot
+   * rows are offered. A canonical row on another venue or a derivative would
+   * be accepted by the table and then watched on the wrong feed.
+   */
+  const runnable = useMemo(() => symbols.filter((s) => (s.venue ?? DEFAULT_VENUE) === DEFAULT_VENUE
+    && (s.assetClass ?? CRYPTO_SPOT) === CRYPTO_SPOT), [symbols]);
+  const [symbol, setSymbol] = useState(runnable[0]?.symbol ?? "SOLUSDT");
+  const quote = runnable.find((s) => s.symbol === symbol)?.quoteAsset || "quote currency";
+  /*
+   * R20-05: the strategy is a choice. The server answers which strategies
+   * have a live evaluator (`/api/deployments/automatable-strategies`, the
+   * runner's own map); research-only strategies and Pine scripts are never
+   * offered. A saved settings file of the chosen strategy may prefill the
+   * parameters, timeframe and symbol; it never activates anything.
+   */
+  const [strategyKey, setStrategyKey] = useState(DEFAULT_STRATEGY);
+  const [automatable, setAutomatable] = useState<string[]>([DEFAULT_STRATEGY]);
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [configs, setConfigs] = useState<StrategyConfig[]>([]);
+  const [configId, setConfigId] = useState("");
+  useEffect(() => {
+    let current = true;
+    automationApi.automatableStrategies()
+      .then((r) => { if (current && r.keys.length) setAutomatable(r.keys); }).catch(() => undefined);
+    api.listStrategies().then((list) => { if (current) setStrategies(list); }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
+  useEffect(() => {
+    let current = true;
+    setConfigs([]);
+    api.listConfigs(strategyKey).then((list) => { if (current) setConfigs(list); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [strategyKey]);
+  const strategyName = (key: string) => strategies.find((s) => s.key === key)?.name ?? key;
   const [timeframe, setTimeframe] = useState<Interval>("5m");
   /*
    * Paper first. The page's own empty state says "Start with Paper", and the
@@ -32,12 +72,21 @@ export function DeploymentForm({
   const [secret, setSecret] = useState("");
   const [botUuid, setBotUuid] = useState("");
   const [buyQuoteQty, setBuyQuoteQty] = useState(800);
-  /*
-   * This form deploys `ma_rr_v9` and nothing else — the key is hard-coded in
-   * the request below — so naming it here rather than relying on the param
-   * form's old built-in default keeps the two from drifting apart silently.
-   */
-  const [params, setParams] = useState<StrategyParams>(defaultParamsFor(DEPLOYED_STRATEGY));
+  // The chosen strategy's own defaults, never another strategy's.
+  const [params, setParams] = useState<StrategyParams>(defaultParamsFor(DEFAULT_STRATEGY));
+  const chooseStrategy = (key: string) => {
+    setStrategyKey(key);
+    setConfigId("");
+    setParams(defaultParamsFor(key));
+  };
+  const chooseConfig = (id: string) => {
+    setConfigId(id);
+    const config = configs.find((c) => c.id === id);
+    if (!config) { setParams(defaultParamsFor(strategyKey)); return; }
+    setParams({ ...defaultParamsFor(strategyKey), ...config.params });
+    if (INTERVALS.includes(config.timeframe)) setTimeframe(config.timeframe);
+    if (config.symbol && runnable.some((s) => s.symbol === config.symbol)) setSymbol(config.symbol);
+  };
   const [showParams, setShowParams] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -47,7 +96,8 @@ export function DeploymentForm({
     setErr(null);
     try {
       await api.createDeployment({
-        strategyKey: DEPLOYED_STRATEGY,
+        strategyKey,
+        configId: configId || undefined,
         symbol, timeframe, params, delivery,
         webhookUrl: deliversLiveOrders(delivery) ? webhookUrl || undefined : undefined,
         secret: deliversLiveOrders(delivery) ? secret || undefined : undefined,
@@ -66,10 +116,23 @@ export function DeploymentForm({
     <Card>
       <CardHeader title="New automation" />
       <div className="space-y-4 p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Strategy" help="Only strategies with a live evaluator. Pine scripts and research-only strategies can be backtested, not automated.">
+            <Select value={strategyKey} onChange={(e) => chooseStrategy(e.target.value)}>
+              {automatable.map((key) => <option key={key} value={key}>{strategyName(key)}</option>)}
+            </Select>
+          </Field>
+          <Field label="Saved settings" help="Prefills parameters, timeframe and symbol. Nothing starts until you activate it.">
+            <Select value={configId} onChange={(e) => chooseConfig(e.target.value)}>
+              <option value="">Strategy defaults</option>
+              {configs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+          </Field>
+        </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          <Field label="Symbol">
+          <Field label="Symbol" help="Closed bars from Binance Spot market data">
             <Select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-              {symbols.map((s) => <option key={s.symbol} value={s.symbol}>{s.symbol}</option>)}
+              {runnable.map((s) => <option key={s.symbol} value={s.symbol}>{s.symbol}</option>)}
             </Select>
           </Field>
           <Field label="Timeframe">
@@ -85,7 +148,7 @@ export function DeploymentForm({
               <option value="off">Off (log only — no orders, no simulation)</option>
             </Select>
           </Field>
-          <Field label="Buy size (quote USDT)">
+          <Field label={`Buy size (${quote})`}>
             <TextInput type="number" value={buyQuoteQty} onChange={(e) => setBuyQuoteQty(parseFloat(e.target.value || "0"))} />
           </Field>
         </div>
@@ -111,7 +174,7 @@ export function DeploymentForm({
           <button onClick={() => setShowParams((s) => !s)} className="text-xs font-medium uppercase tracking-wide text-ink-faint hover:text-ink">
             {showParams ? "− Hide" : "+ Configure"} strategy parameters
           </button>
-          {showParams && <div className="mt-2"><ParamForm strategyKey={DEPLOYED_STRATEGY} value={params} onChange={setParams} /></div>}
+          {showParams && <div className="mt-2"><ParamForm strategyKey={strategyKey} value={params} onChange={setParams} /></div>}
         </div>
 
         {/* REV-UX-01: the cause is the tooltip; the sentence is the reader's. */}

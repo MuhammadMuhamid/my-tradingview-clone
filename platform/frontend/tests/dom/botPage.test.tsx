@@ -90,7 +90,7 @@ test("the page offers exactly these controls, and opening it sends only reads", 
     assert.ok(names.includes(name), `missing control: ${name}`);
   }
   // The classic appearance is a checkbox, not a command.
-  assert.ok(screen.getByRole("checkbox", { name: "Classic Bot appearance" }));
+  assert.ok(screen.getByRole("checkbox", { name: "Classic Bot colours" }));
   assert.ok(botCalls().every((c) => c.method === "GET"));
   // R20-06: the Bots view offers the same vocabulary, with the bots' Start/Stop and filter chips.
   document.body.innerHTML = "";

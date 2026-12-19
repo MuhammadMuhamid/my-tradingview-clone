@@ -142,11 +142,16 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
                     <span className="text-ink-faint">{risk.limits.own[key] === null ? " · installation value" : " · yours"}</span></dd></div>;
               })}
             </dl>
-            <p className="mt-2 text-xs text-ink-muted">{PERSONAL_LIMITS_NOTE}</p>
-            <p className="mt-1 text-xs text-ink-faint">{INSTALLATION_LIMITS_NOTE}</p>
+            {/* R20-06: the full rules sit one click away; the limits dialog states them again before any change. */}
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer text-ink-muted hover:text-ink">How your limits and the installation&apos;s limits work</summary>
+              <p className="mt-1 text-ink-muted">{PERSONAL_LIMITS_NOTE}</p>
+              <p className="mt-1 text-ink-faint">{INSTALLATION_LIMITS_NOTE}</p>
+            </details>
           </div>}
           {(global?.halted || global?.entriesPaused) && <Notice tone="warn" role="status">
             The operator has {global.halted ? "halted the whole installation" : "paused new entries for the whole installation"}; that applies to your account too.
+            {global.halted ? " TP/SL protection is NOT being checked while the Bot is halted." : " Exits and TP/SL protection keep working."}
           </Notice>}
           {status.dryRun && <Notice>The Bot is in dry run: nothing reaches an exchange.</Notice>}
         </>}

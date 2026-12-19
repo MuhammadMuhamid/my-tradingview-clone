@@ -226,9 +226,20 @@ test("a non-empty real card still names the unproven rows it does not count", as
 
 test("grouped daily and per-symbol lines name the environment", async () => {
   await openJournal();
-  for (const line of ["2026-11-04 · AUTOMATED · REAL", "2026-11-04 · AUTOMATED · TESTNET",
-    "2026-11-04 · AUTOMATED · DRY RUN", "2026-11-04 · AUTOMATED · UNKNOWN",
-    "ADAUSDT · AUTOMATED · TESTNET", "BTCUSDT · AUTOMATED · REAL"]) {
+  // R20-06: the source is the reader's word ("Automation"), never the enum.
+  for (const line of ["2026-11-04 · Automation · REAL", "2026-11-04 · Automation · TESTNET",
+    "2026-11-04 · Automation · DRY RUN", "2026-11-04 · Automation · UNKNOWN",
+    "ADAUSDT · Automation · TESTNET", "BTCUSDT · Automation · REAL"]) {
     assert.ok(screen.getByText(line), line);
   }
+});
+
+test("R20-06: rows and filters use readable labels; the date fields name the UTC day they filter by", async () => {
+  await openJournal();
+  const text = document.body.textContent ?? "";
+  assert.doesNotMatch(text, /\bAUTOMATED\b|\bCLOSED_TRADE\b|\bCLOSED TRADE\b|\bINCOMPLETE\b/, "no raw enum in page copy");
+  assert.ok(screen.getAllByText("Incomplete evidence").length > 0);
+  assert.ok(screen.getByLabelText(/^From \(UTC date\)/));
+  assert.ok(screen.getByLabelText(/^Through \(UTC date\)/));
+  assert.match(text, /The From \/ Through filter is inclusive and uses the UTC date/);
 });
