@@ -5,8 +5,8 @@
  * - Unknown is never reported as success, and "Nothing was changed" only
  *   follows C8's "no such command" (F8).
  * - Request ids: one per intent, reused only while the outcome is unknown (F6e).
- * - "Classic Bot appearance" is opt-in, /bot-only and dark-only, and does not
- *   disturb the light-theme parse.
+ * - The Classic Bot appearance is retired (owner decision 10): no token block,
+ *   no setter, no switch; every /bot route is framed by the standard shell.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -100,36 +100,26 @@ test("a risk-limit change sends only what changed; empty is no limit; bounds are
   }
 });
 
-test("classic appearance: one scoped, dark-only token block after the light block, set only by /bot", () => {
+test("the Classic Bot appearance is retired: no token block, no setter, no switch, no stored-choice reader", () => {
   const css = read("app/globals.css");
-  const light = css.indexOf(':root[data-theme="light"]');
-  const lightEnd = css.indexOf("\n}", light);
-  const selector = ':root:not([data-theme="light"]) [data-bot-appearance="classic"] {';
-  const classic = css.indexOf(selector);
-  assert.ok(classic > lightEnd, "after the light block, so the theme parse is untouched");
-  assert.equal(css.split("data-bot-appearance").length - 1, 1, "one block, one selector");
-  const block = css.slice(classic, css.indexOf("\n}", classic));
-  // Each colour comes with the -rgb triple Tailwind reads.
-  for (const name of ["bg", "surface", "surface-2", "line", "ink", "ink-muted", "ink-faint", "accent", "positive", "negative", "caution"]) {
-    assert.match(block, new RegExp(`--ts-${name}: #`), name);
-    assert.match(block, new RegExp(`--ts-${name}-rgb: \\d+ \\d+ \\d+;`), `${name}-rgb`);
-  }
-  // The dark block (everything before the light one) keeps the neutral palette.
-  assert.ok(!css.slice(0, light).includes("#0b0f14"));
+  assert.ok(!css.includes("data-bot-appearance"), "no Classic token block");
+  assert.ok(!css.includes("#0b0f14") && !css.includes("#00d1c1"), "no navy surface or teal accent anywhere");
 
-  const setters: string[] = [];
+  const offenders: string[] = [];
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
       const rel = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(rel);
-      else if (/\.tsx?$/.test(entry.name) && /data-bot-appearance=\{/.test(read(rel))) setters.push(rel);
+      else if (/\.tsx?$/.test(entry.name) && /data-bot-appearance|Classic Bot colours|classicAppearance/.test(code(rel))) offenders.push(rel);
     }
   };
   ["app", "components", "lib"].forEach(walk);
-  // 2026-11-09 parity: the one setter is the Bot section's shared frame, so the
-  // preference reaches every /bot route (overview, bot form, accounts) and nothing else.
-  assert.deepEqual(setters, ["components/bot/BotShell.tsx"], "no other page can turn it on");
-  assert.match(read("components/bot/BotShell.tsx"), /data-bot-appearance=\{classic \? "classic" : undefined\}/, "absent unless opted in");
+  assert.deepEqual(offenders, [], "nothing sets, offers or reads the Classic appearance");
+  assert.ok(!fs.existsSync(path.join(ROOT, "components/bot/classicAppearance.ts")));
+  // The stored choice is only ever removed, never read.
+  const shell = code("components/bot/BotShell.tsx");
+  assert.match(shell, /forget\(RETIRED_CLASSIC_APPEARANCE_KEY\)/);
+  assert.ok(!/recall\(/.test(shell));
   const botRoutes: string[] = [];
   const pages = (dir: string) => {
     for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {

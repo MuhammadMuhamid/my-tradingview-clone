@@ -115,7 +115,7 @@ function AccountsView() {
       : "The link was issued but cannot be shown again (it is used once). Start again.";
 
   return (
-    <BotShell section="accounts" title="Exchange accounts"
+    <BotShell section="accounts" title="Execution Bot"
       description="The Binance accounts the Bot trades with. Keys are kept, encrypted, by the Bot only.">
       {twoFactorOff && !authOff && <TwoFactorBanner />}
       {landing && <Notice tone={landing.tone} role={landing.tone === "error" ? "alert" : "status"} onDismiss={() => setLanding(null)}>{landing.text}</Notice>}
@@ -222,5 +222,5 @@ function MainnetConfirm({ value, onChange }: { value: string; onChange: (v: stri
 }
 
 export default function AccountsPage() {
-  return <AccountPage title="Exchange accounts" width="narrow"><AccountsView /></AccountPage>;
+  return <AccountPage title="Execution Bot" width="narrow"><AccountsView /></AccountPage>;
 }

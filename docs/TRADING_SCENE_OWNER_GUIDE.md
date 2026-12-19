@@ -269,8 +269,9 @@ keys stay on the Bot.
   - *Start…* / *Stop…* per bot. After a start, the page shows how many unresolved signals the
     Bot reports for that bot;
   - *Close* and *Partial* (1–99 %) on **strategy** trades;
-  - the trades filter and *Refresh*;
-  - opt-in *Classic Bot appearance*.
+  - the trades filter and *Refresh*.
+  - The page uses the product's own dark and light appearance; the former opt-in *Classic Bot
+    colours* were retired on 2026-12-20 (owner decision 10) and a stored choice is ignored.
 - **Confirmation (step-up):** every command that changes something opens a dialog that asks again
   for the credential.
   - With two-factor on, it asks for the authenticator code. This holds for password, Google and

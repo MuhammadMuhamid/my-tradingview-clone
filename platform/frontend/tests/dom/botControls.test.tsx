@@ -17,7 +17,6 @@ import BotPage from "@/app/bot/page";
 import BotsPage from "@/app/bot/bots/page";
 import { resetSessionForTests } from "@/lib/session";
 import { setCommandPollingForTests } from "@/components/bot/commandRunner";
-import { BOT_APPEARANCE_KEY } from "@/components/bot/classicAppearance";
 import { HALT_SCOPE_TEXT, LOSS_LIMIT_WARNING } from "@/components/bot/botCopy";
 import {
   account, BOT, botFixtures, enterCode, json, MANUAL_TRADE, MANUAL_TRADE_ID, page, panel, TRADE, TRADE_ID,
@@ -298,45 +297,6 @@ test("risk limits: units, the latch warnings, and only the changed field is sent
   assert.deepEqual(Object.keys(s).sort(), ["credential", "maxDailyLossQuote", "requestId"]);
   assert.equal(s.maxDailyLossQuote, null);
   assert.ok(body().includes("The daily-loss latch is still set; resume separately."));
-});
-
-test("classic appearance: off by default, remembered, and scoped to this page's body", async () => {
-  await open();
-  assert.ok(document.querySelector("[data-bot-appearance]") === null, "nobody gets it without opting in");
-  const box = screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement;
-  assert.equal(box.checked, false);
-  fireEvent.click(box);
-  await settle(1);
-  const wrapper = document.querySelector('[data-bot-appearance="classic"]');
-  assert.ok(wrapper);
-  assert.ok(wrapper !== document.documentElement);
-  assert.ok(wrapper !== document.body);
-  assert.equal(document.documentElement.getAttribute("data-bot-appearance"), null);
-  assert.ok(wrapper.contains(screen.getByRole("heading", { level: 1, name: "Execution Bot" })));
-  assert.equal(window.localStorage.getItem(BOT_APPEARANCE_KEY), "classic");
-
-  cleanup();
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
-  await settle(6);
-  assert.equal((screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement).checked, true);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Classic Bot colours" }));
-  await settle(1);
-  assert.ok(document.querySelector("[data-bot-appearance]") === null);
-  assert.equal(window.localStorage.getItem(BOT_APPEARANCE_KEY), null);
-});
-
-test("classic appearance survives a browser that refuses storage", async () => {
-  const proto = Object.getPrototypeOf(window.localStorage) as Storage;
-  const original = proto.setItem;
-  proto.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
-  try {
-    await open();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Classic Bot colours" }));
-    await settle(1);
-    assert.ok(document.querySelector('[data-bot-appearance="classic"]'), "applies for this visit");
-  } finally {
-    proto.setItem = original;
-  }
 });
 
 test("390 px: trades are cards with P&L and actions, not a side-scrolling table", async () => {

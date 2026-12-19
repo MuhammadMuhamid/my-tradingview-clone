@@ -35,7 +35,6 @@ import { TradeCards, TradesTable, dollars, money, type TradeActions, type TradeT
 import { RiskLimitsCard } from "@/components/bot/RiskLimitsCard";
 import { StepUpDialog } from "@/components/bot/StepUpDialog";
 import { useBotCommands } from "@/components/bot/commandRunner";
-import { useClassicBotAppearance, useLightTheme } from "@/components/bot/classicAppearance";
 import {
   BOT_HALT_BLOCKS, HALT_SCOPE_TEXT, PLATFORM_HALT_BLOCKS, RECOVERY_NOTE, archiveIntro, routingLabel, tradePanelHref,
 } from "@/components/bot/botCopy";
@@ -108,8 +107,6 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
     if (target) window.location.replace(target);
   }, [shown]);
   const overview = shown === "overview";
-  const [classic, setClassic] = useClassicBotAppearance();
-  const lightTheme = useLightTheme();
   const [summary, setSummary] = useState<BotSummary | null>(null);
   const [bots, setBots] = useState<BotViewBot[] | null>(null);
   const [trades, setTrades] = useState<BotTradesPage | null>(null);
@@ -223,13 +220,8 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
   const pctValid = Number.isInteger(pct) && pct >= 1 && pct <= 99;
 
   return (
-    /*
-     * The classic preference recolours this wrapper and nothing outside it: the
-     * Nav keeps the Platform skin, and an account that is not the
-     * administrator never mounts it.
-     */
-    <BotShell section={overview ? "overview" : "bots"} classic={classic} title="Execution Bot"
-      description="Your bots, trades and controls on the execution Bot, then the installation-wide switches. Exchange keys stay on the Bot. Refreshes every 15 seconds while this tab is open."
+    <BotShell section={overview ? "overview" : "bots"} title="Execution Bot"
+      description="Your bots, trades and controls, then the installation-wide switches. Exchange keys stay on the Bot; this page refreshes every 15 seconds while open."
       actions={<Button onClick={() => void loadAll({ tab, botId, page, showArchived })} disabled={loading}>
         {loading ? "Loading…" : "Refresh"}
       </Button>}>
@@ -250,7 +242,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
       {loading && !summary && !overviewError && <Loading>Reading the Bot…</Loading>}
 
       {overview && summary && <Card>
-        <CardHeader title="Overview" right={<div className="flex flex-wrap gap-1.5">
+        <CardHeader title="Summary" right={<div className="flex flex-wrap gap-1.5">
           {(facts?.dryRun ?? summary.mode.dryRun) && <Pill tone="warn">Dry run (simulated)</Pill>}
           {facts ? <Pill tone={facts.exchange.routing === "MAINNET" ? "down" : facts.exchange.routing === "MIXED" ? "warn" : "neutral"}>
             {routingLabel(facts.exchange.routing)}</Pill>
@@ -387,23 +379,10 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
         </div>}
       </Card>}
 
-      <footer className="space-y-2 border-t border-border pt-3 text-xs text-ink-faint">
-        <label className="flex flex-wrap items-center gap-2 text-sm text-ink">
-          <Checkbox checked={classic} onChange={setClassic} label="Classic Bot colours" disabled={lightTheme} />
-          <span>Classic Bot colours</span>
-          {/*
-            R20-06: only a colour scheme (navy and teal, `classicAppearance.ts`).
-            The standalone Classic dashboard is retired (C2); nothing here
-            restores it.
-          */}
-          <span className="text-xs text-ink-faint">
-            {lightTheme ? "Dark theme only: no effect in the light theme. Your choice is kept."
-              : "Navy and teal on this page, dark theme only. Colours only; the retired standalone Bot app is not restored."}
-          </span>
-        </label>
+      <footer className="space-y-1 border-t border-border pt-3 text-xs text-ink-faint">
         <p>{RECOVERY_NOTE}</p>
         {trades && trades.rows.length > 0 && <p>{trades.total} {tab === "active" ? "open" : "closed"} trade{trades.total === 1 ? "" : "s"} ·
-          P&amp;L is net of the fees the Bot recorded from the fills · refreshed every 15 seconds while this tab is open.</p>}
+          P&amp;L is net of the fees the Bot recorded from the fills.</p>}
       </footer>
 
       {/* ── dialogs ──────────────────────────────────────────────────────── */}

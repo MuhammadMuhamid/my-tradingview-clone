@@ -26,7 +26,9 @@ import BotPage from "@/app/bot/page";
 import OperationsPage from "@/app/operations/page";
 import { resetSessionForTests } from "@/lib/session";
 import { setCommandPollingForTests } from "@/components/bot/commandRunner";
-import { BOT_APPEARANCE_KEY } from "@/components/bot/classicAppearance";
+import { RETIRED_CLASSIC_APPEARANCE_KEY } from "@/components/bot/BotShell";
+import BotsPage from "@/app/bot/bots/page";
+import AccountsPage from "@/app/bot/accounts/page";
 import { account, botFixtures, enterCode, json, page, panel, TRADE, TRADE_ID } from "./botFixtures";
 
 beforeEach(() => {
@@ -168,26 +170,50 @@ test("D-5: nor in the Operations Bot panel", async () => {
   assert.deepEqual(unanchoredSrOnly(card), []);
 });
 
-test("classic appearance in the light theme: says it does nothing there, and keeps the stored choice", async () => {
-  window.localStorage.setItem(BOT_APPEARANCE_KEY, "classic");
-  document.documentElement.dataset.theme = "light";
-  account("admin");
-  botFixtures();
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
-  await settle(6);
-  const box = screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement;
-  assert.equal(box.disabled, true);
-  assert.equal(box.checked, true, "the choice is kept");
-  assert.ok(body().includes("Dark theme only: no effect in the light theme. Your choice is kept."));
-  assert.equal(window.localStorage.getItem(BOT_APPEARANCE_KEY), "classic");
-
-  document.documentElement.dataset.theme = "dark";
-  await settle(2);
-  assert.equal((screen.getByRole("checkbox", { name: "Classic Bot colours" }) as HTMLInputElement).disabled, false);
+test("owner decision 10: a stored Classic choice no longer changes the appearance, and nothing else is lost", async () => {
+  const kept: Record<string, string> = {
+    "trading-scene-theme": "dark", "tv.watchlist.notes.v1": "{\"BTCUSDT\":\"note\"}", "other-app.key": "x",
+  };
+  for (const theme of ["dark", "light"] as const) {
+    window.localStorage.setItem(RETIRED_CLASSIC_APPEARANCE_KEY, "classic");
+    for (const [k, v] of Object.entries(kept)) window.localStorage.setItem(k, v);
+    document.documentElement.dataset.theme = theme;
+    account("admin");
+    botFixtures();
+    render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+    await settle(6);
+    assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
+    assert.equal(document.querySelector("[data-bot-appearance]"), null, `${theme}: no Classic wrapper`);
+    assert.equal(screen.queryByRole("checkbox", { name: /classic/i }), null, `${theme}: no appearance switch`);
+    assert.ok(!/Classic Bot colours|navy and teal/i.test(body()));
+    assert.equal(window.localStorage.getItem(RETIRED_CLASSIC_APPEARANCE_KEY), null, "the retired key alone is removed");
+    for (const [k, v] of Object.entries(kept)) assert.equal(window.localStorage.getItem(k), v, `${k} is untouched`);
+    assert.equal(document.documentElement.dataset.theme, theme, "the product theme is not changed");
+    document.body.innerHTML = "";
+  }
 });
 
-test("H2: the /bot server HTML hydrates without a mismatch, even with the classic preference stored", async () => {
-  window.localStorage.setItem(BOT_APPEARANCE_KEY, "classic");
+test("owner decision 10: /bot, /bot/bots and /bot/accounts share one heading and one tab row", async () => {
+  account("admin");
+  botFixtures();
+  for (const [path, Page, current] of [["/bot", BotPage, "Overview"], ["/bot/bots", BotsPage, "Bots"],
+    ["/bot/accounts", AccountsPage, "Exchange accounts"]] as const) {
+    render(<AppRoute path={path}><Page /></AppRoute>);
+    await settle(6);
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    assert.deepEqual(h1s.map((h) => h.textContent), ["Execution Bot"], `${path}: one primary heading`);
+    const navs = screen.getAllByRole("navigation", { name: "Execution Bot" });
+    assert.equal(navs.length, 1, `${path}: one tab row`);
+    assert.equal(navs[0]!.querySelector('a[aria-current="page"]')?.textContent, current);
+    // No heading repeats a tab's or the page's own name.
+    const h2s = screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    for (const name of ["Execution Bot", "Overview", "Bots", "Exchange accounts"]) assert.ok(!h2s.includes(name), `${path}: ${name} twice`);
+    document.body.innerHTML = "";
+  }
+});
+
+test("H2: the /bot server HTML hydrates without a mismatch, even with the retired classic preference stored", async () => {
+  window.localStorage.setItem(RETIRED_CLASSIC_APPEARANCE_KEY, "classic");
   account("admin");
   botFixtures();
   const tree = <AppRoute path="/bot"><BotPage /></AppRoute>;
@@ -202,7 +228,7 @@ test("H2: the /bot server HTML hydrates without a mismatch, even with the classi
   });
   await settle(8);
   assert.deepEqual(errors, [], "no hydration mismatch");
-  assert.ok(container.querySelector('[data-bot-appearance="classic"]'), "the stored preference applies after hydration");
+  assert.equal(container.querySelector("[data-bot-appearance]"), null, "the retired preference changes nothing");
   await act(async () => { root?.unmount(); });
   container.remove();
 });

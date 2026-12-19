@@ -32,7 +32,7 @@ test("an ordinary account sees its own activity and controls before the read-onl
   const installation = document.querySelector("[data-bot-installation]")!;
   assert.ok(installation, "the installation-wide controls are their own section");
   assert.ok(screen.getByRole("heading", { level: 2, name: "Whole installation" }));
-  assert.ok(before(screen.getByRole("heading", { name: "Overview" }), own), "activity first");
+  assert.ok(before(screen.getByRole("heading", { name: "Summary" }), own), "activity first");
   assert.ok(before(own, installation), "own controls before the installation's");
   assert.match(installation.textContent ?? "", /Set by the operator for every account, including yours\. Shown read-only\./);
   // Status, both halts and their scope stay inside the installation section.
@@ -72,13 +72,4 @@ test("an installation halt is stated with its TP/SL consequence beside the perso
   assert.ok(notice);
   assert.match(notice!.textContent ?? "", /TP\/SL protection is NOT being checked/);
   assert.ok(!(document.querySelector("[data-bot-installation]")!.contains(notice!)), "it sits with the personal controls");
-});
-
-test("the appearance choice is labelled as colours, not as the retired Classic app", async () => {
-  account("admin");
-  botFixtures();
-  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
-  await settle(6);
-  assert.ok(screen.getByRole("checkbox", { name: "Classic Bot colours" }));
-  assert.match(document.body.textContent ?? "", /Colours only; the retired standalone Bot app is not restored\./);
 });
