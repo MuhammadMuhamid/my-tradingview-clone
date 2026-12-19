@@ -339,7 +339,6 @@ export function entryFigures(legs: readonly ClosedLeg[]): EntryFigures {
   return entryFiguresOf(groupByEntry(legs));
 }
 
-/** Downsample the equity curve for storage/charting, keeping first/last points. */
 /**
  * The stored (display) equity curve, at most about `maxPoints` points.
  *
