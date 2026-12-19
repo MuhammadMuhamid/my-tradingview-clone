@@ -61,7 +61,7 @@
 import { useEdgeClamp } from "@/lib/useEdgeClamp";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { useOpsHealth, useStreamSummary } from "@/lib/navStatus";
 import { productMenuLinks, PRODUCT_NAME, SYSTEM_LINKS } from "@/lib/navigation";
@@ -239,18 +239,22 @@ export function ProductMenu(
   const shortcutHint = useShortcutHint();
   const bottomPanelHint = useShortcutHint("bottom-panel");
   const rail = variant === "rail";
+  const menuId = useId();
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent): void => {
+    // Pointer, pen and touch alike (a touch does not always send mousedown).
+    const onDown = (e: PointerEvent | MouseEvent): void => {
       if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const onEsc = (e: KeyboardEvent): void => {
       if (e.key === "Escape") { setOpen(false); buttonRef.current?.focus(); }
     };
+    window.addEventListener("pointerdown", onDown);
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onEsc);
     return () => {
+      window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onEsc);
     };
@@ -317,7 +321,17 @@ export function ProductMenu(
   const initial = (username?.trim()?.[0] ?? PRODUCT_NAME[0]!).toUpperCase();
 
   return (
-    <div ref={boxRef} className="relative shrink-0">
+    <div ref={boxRef} className="relative shrink-0"
+      /*
+        R20-10: Tab past the last row (or Shift+Tab past the trigger) leaves
+        the menu, and the menu closes behind it rather than staying open over
+        the chart. Only a move to a known element outside counts: a row that
+        unmounts (Retry) sends focus nowhere and must not close it.
+      */
+      onBlur={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (open && next && !boxRef.current?.contains(next)) setOpen(false);
+      }}>
       {rail ? (
         /*
           TV's cell exactly: 52 wide, 38 tall, an avatar and nothing else. No
@@ -433,7 +447,11 @@ export function ProductMenu(
             `.tvc-menu`'s own 6px of top padding, so every one of those numbers
             was six low and the first row landed at 59.
           */
-          className={`absolute z-50 w-[260px] tvc-menu ${
+          /*
+            R20-10: never taller than the window — the grouped list scrolls
+            inside the menu instead of running off the bottom at 900px.
+          */
+          className={`absolute z-50 w-[260px] max-h-[calc(100dvh-8px)] overflow-y-auto overscroll-contain tvc-menu ${
             rail ? "left-[53px] top-0 !pt-0" : "left-0 top-full"
           }`}
         >
@@ -471,14 +489,21 @@ export function ProductMenu(
 
           {account && (
             <>
+              {/*
+                R20-10: the account is READ, not guessed at. The name and the
+                address wrap instead of ending in an ellipsis (a long address
+                breaks anywhere), and the whole identity is the row's tooltip.
+              */}
               <Link href="/profile" role="menuitem" onClick={() => setOpen(false)}
+                title={[account.displayName, account.email, "Profile settings"].filter(Boolean).join("\n")}
                 className="tvc-menu-row h-auto gap-2.5 py-2 pl-2.5 pr-2.5 text-left">
                 <Avatar name={account.displayName} url={account.avatarUrl} size={32} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium text-ink">{account.displayName}</span>
-                  <span className="block truncate text-[12px] text-ink-faint">
-                    {account.email ? `${account.email} · ` : ""}Profile settings
-                  </span>
+                  <span data-account-name className="block text-[14px] font-medium leading-5 text-ink [overflow-wrap:anywhere]">{account.displayName}</span>
+                  {account.email && (
+                    <span data-account-email className="block text-[12px] leading-4 text-ink-faint [overflow-wrap:anywhere]">{account.email}</span>
+                  )}
+                  <span className="block text-[12px] leading-4 text-ink-faint">Profile settings</span>
                 </span>
               </Link>
               <Spacer />
@@ -516,27 +541,35 @@ export function ProductMenu(
             </>
           )}
 
-          {productMenuLinks().map(({ link, nested }) => (
+          {/*
+            R20-10: Chart, Screener and Alerts first; then each destination
+            with tabs as a labelled group — Trading (Automations, Journal,
+            Execution Bot), Research (Backtest, Optimize, Stress, Results,
+            Computers) — so the purpose of every row is on the screen, not
+            implied by an indent. Same routes as before (`productMenuLinks`).
+          */}
+          {menuGroups(productMenuLinks().map(({ link, nested, group }) => ({ group, row: (
             <MenuLink key={link.href} href={link.href} path={path} nested={nested} onDone={() => setOpen(false)}>
               {link.label}
             </MenuLink>
-          ))}
+          ) })), menuId)}
 
           <Spacer />
 
+          {/* Operations and Shariah; the Manual opens the help group below. */}
           {SYSTEM_LINKS.map((l) => (
-            <MenuLink
-              key={l.href}
-              href={l.href}
-              path={path}
-              onDone={() => { if (l.href === HELP_HREF) markManualSeen(); setOpen(false); }}
-              note={l.href === HELP_HREF && firstRun ? "Start here" : undefined}
-            >
-              {l.label}
-            </MenuLink>
+            <Fragment key={l.href}>
+              {l.href === HELP_HREF && <Spacer />}
+              <MenuLink
+                href={l.href}
+                path={path}
+                onDone={() => { if (l.href === HELP_HREF) markManualSeen(); setOpen(false); }}
+                note={l.href === HELP_HREF && firstRun ? "Start here" : undefined}
+              >
+                {l.label}
+              </MenuLink>
+            </Fragment>
           ))}
-
-          <Spacer />
 
           {/*
             The theme lives with the other shell controls, not floating over the
@@ -577,7 +610,7 @@ export function ProductMenu(
                 <rect x="3" y="6" width="18" height="12" rx="2" />
                 <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
               </Glyph>
-              <span className="flex-1 truncate">Keyboard shortcuts</span>
+              <span className={ROW_LABEL}>Keyboard shortcuts</span>
               <span aria-hidden="true" className="shrink-0 text-[13px] text-ink-faint">
                 {shortcutHint}
               </span>
@@ -596,7 +629,7 @@ export function ProductMenu(
                 <path d="M3 14h18M8 17h.01M12 17h.01" />
               </Glyph>
               {/* OWNER17 ACCT-A/ACCT-C: every account's panel holds its positions, the tester and the editor. */}
-              <span className="flex-1 truncate">Positions, tester and Pine editor</span>
+              <span className={ROW_LABEL}>Positions, tester and Pine editor</span>
               {bottomPanelHint && (
                 <span aria-hidden="true" className="shrink-0 text-[13px] text-ink-faint">
                   {bottomPanelHint}
@@ -628,6 +661,41 @@ export function ProductMenu(
       )}
     </div>
   );
+}
+
+/**
+ * R20-10: a row's label WRAPS rather than ending in an ellipsis — "Positions,
+ * tester and P…" hid the one word that says what the row opens. Rows are a
+ * 40px minimum (`.tvc-menu-row`), so a second line grows the row.
+ */
+const ROW_LABEL = "min-w-0 flex-1 py-1 leading-[18px] [overflow-wrap:anywhere]";
+
+/**
+ * Rows in order, with each run that shares a `group` drawn under a heading
+ * (`.tvc-menu-heading`) inside a `role="group"` the heading names.
+ */
+function menuGroups(
+  rows: readonly { group?: string; row: React.ReactNode }[], idBase: string,
+): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const group = rows[i]!.group;
+    if (!group) { out.push(rows[i]!.row); i += 1; continue; }
+    const members: React.ReactNode[] = [];
+    while (i < rows.length && rows[i]!.group === group) { members.push(rows[i]!.row); i += 1; }
+    const headingId = `${idBase}-${group.toLowerCase()}`;
+    out.push(
+      <Fragment key={`group:${group}`}>
+        <Spacer />
+        <div role="group" aria-labelledby={headingId} data-menu-group={group}>
+          <div id={headingId} className="tvc-menu-heading">{group}</div>
+          {members}
+        </div>
+      </Fragment>,
+    );
+  }
+  return out;
 }
 
 /**
@@ -701,8 +769,9 @@ function MenuLink(
     onDone: () => void; note?: string;
     /**
      * A section tab under its destination (Journal under Trading, Stress and
-     * Optimize, Stress and Results under Research). `productMenuLinks` always said so;
-     * the row drew flush, so the menu read as eleven peers. 16px more inset.
+     * Optimize, Stress and Results under Research). R20-10: said by the
+     * group's heading now (`menuGroups`), not by a 16px indent; kept as
+     * `data-nested` for anything that reads it.
      */
     nested?: boolean;
   },
@@ -715,10 +784,10 @@ function MenuLink(
       aria-current={current ? "page" : undefined}
       onClick={onDone}
       data-nested={nested ? "true" : undefined}
-      className={`tvc-menu-row gap-1 ${nested ? "pl-5" : "pl-1"} pr-2.5 text-[14px] font-normal text-ink`}
+      className="tvc-menu-row gap-1 pl-1 pr-2.5 text-[14px] font-normal text-ink"
     >
       <Glyph>{GLYPHS[href] ?? GLYPHS.fallback}</Glyph>
-      <span className="flex-1 truncate">{children}</span>
+      <span className={ROW_LABEL}>{children}</span>
       {/*
         R1b-04: the note is a NOTE. Accent blue on a row of a grey menu was the
         only colour in the list, and it was carrying "Start here", which is
