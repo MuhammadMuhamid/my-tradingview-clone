@@ -84,116 +84,68 @@ test("no route signs a scope result onto an outbound request", () => {
   }
 });
 
-test("X5 never gates SELL, because a SELL may be the only way out", async () => {
+test("X5 v2 gates on the position effect: every opening refused while enforcing, both exits cleared unread", async () => {
   /*
-   * X5 has no position-effect field, so a SELL here is ambiguous: it may open a
-   * short, and it may be the only way to flatten a long. It was briefly gated
-   * on both sides on the reasoning that every X5 order opens exposure — wrong
-   * at the venue, because the Bot submits to OANDA practice with
-   * `positionFill: "DEFAULT"` (`services/traditionalExecution/adapters.ts`),
-   * which on a netted account reduces the opposing position first. Gating it
-   * trapped the operator, which `gate.ts` says can never happen and whose own
-   * refusal text promised it could not.
-   *
-   * The known cost is an asymmetry — a genuinely new short is not refused —
-   * and that is the lesser wrong. Never trapping someone in a position
-   * outranks refusing every way into one.
+   * R21-X5 (owner decision 5; REVIEW-R20-09 MEDIUM-1). X5 v1 had only a side,
+   * so SELL had to stay ungated (it might be the only way out of a long) and a
+   * genuinely new short passed under Mode ON, while a BUY that covered a short
+   * was refused. v2 carries `positionEffect`: an OPEN_SHORT SELL is now
+   * refused like an OPEN_LONG BUY, and COVER_SHORT (a BUY) is an exit that is
+   * never refused. The Bot verifies the effect against the provider position
+   * and sends exits reduce-only, so a declared exit cannot fill as new exposure.
    */
   const source = fs.readFileSync(path.join(ROUTES, "traditionalExecution.ts"), "utf8");
   assert.doesNotMatch(source, /scope: "traditional", side: "BUY"/,
-    "X5 must pass the wire side through; hard-coding BUY gates the only exit it has");
-
+    "X5 must gate on the effect; hard-coding BUY gates the exits");
+  const fixedClock = () => Date.UTC(2026, 8, 16, 15, 0, 0); // Wednesday 15:00 UTC: FX and Globex both open.
+  const order = (side: "BUY" | "SELL", positionEffect?: string) => ({
+    method: "POST" as const, url: "/api/traditional-execution/v1/orders",
+    payload: { deploymentId: "00000000-0000-4000-8000-000000000010",
+      dedupeKey: `x5:eurusd:${positionEffect ?? side}:1788678000000`, barTime: 1_788_678_000_000,
+      canonicalInstrumentId: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash",
+      side, ...(positionEffect ? { positionEffect } : {}), quantity: "1000", orderType: "MARKET" },
+  });
   const old = config.traditionalPaperExecutionEnabled;
   config.traditionalPaperExecutionEnabled = true;
   const app = Fastify();
   await app.register(async (child) => traditionalExecutionRoutes(child, {
-    shariah: enforcing,
-    /*
-     * A fixed clock, inside an open FX session.
-     *
-     * The route asks `oandaFxSessionOpen(now())` before it reaches the Shariah
-     * gate, and this test did not inject `now`, so it used the real one: it
-     * passed on a weekday and returned 422 "provider/exchange session is
-     * closed" every Friday evening through Sunday. A safety test that only
-     * holds five days a week is a safety test that will one day be believed on
-     * the wrong day. Wednesday 15:00 UTC is inside both the FX and the Globex
-     * session by any reading of the rules in `market/traditionalMarkets`.
-     */
-    now: () => Date.UTC(2026, 8, 16, 15, 0, 0),
+    shariah: enforcing, now: fixedClock,
     botRequest: async () => { throw new Error("the Bot must never be contacted for a refused order"); },
     claimIntent: async () => { throw new Error("a refused order must not claim an intent"); },
     resolveIntent: async () => {},
   }));
   try {
-    // BUY is refused: the policy makes no finding about FX or futures.
-    {
-      const side = "BUY" as const;
-      const response = await app.inject({
-        method: "POST", url: "/api/traditional-execution/v1/orders",
-        payload: {
-          deploymentId: "00000000-0000-4000-8000-000000000010",
-          dedupeKey: `x5:eurusd:${side}:1788678000000`,
-          barTime: 1_788_678_000_000,
-          canonicalInstrumentId: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash",
-          side, quantity: "1000", orderType: "MARKET",
-        },
-      });
-      assert.equal(response.statusCode, 403, response.body);
-      const body = JSON.parse(response.body) as { error: string };
-      assert.match(body.error, /makes\s*no finding about/,
-        "a BUY must be refused because the policy is silent about this asset class");
+    // Both openings are refused while enforcing — the OPEN_SHORT SELL is the v1 gap.
+    for (const [side, effect] of [["BUY", "OPEN_LONG"], ["SELL", "OPEN_SHORT"]] as const) {
+      const response = await app.inject(order(side, effect));
+      assert.equal(response.statusCode, 403, `${effect}: ${response.body}`);
+      assert.match(JSON.parse(response.body).error, /makes\s*no finding about/);
     }
-    // SELL reaches the gate and is cleared: it may be the only way out.
-    {
-      /*
-       * The mode is never even READ for a SELL — `assertShariahScopeAllowed`
-       * short-circuits on the side before it consults anything. That is
-       * stronger than "cleared": there is no state, no failure and no
-       * misconfiguration that can make an exit refusable.
-       */
+    // v1 side-only orders and a side that contradicts the effect are refused before the gate.
+    for (const [side, effect, reason] of [["SELL", undefined, /positionEffect is required/],
+      ["BUY", "CLOSE_LONG", /side does not match positionEffect/], ["SELL", "REDUCE_LONG", /positionEffect must be/]] as const) {
+      const response = await app.inject(order(side, effect));
+      assert.equal(response.statusCode, 422, response.body); assert.match(response.body, reason);
+    }
+  } finally { await app.close(); }
+  try {
+    // Both exits clear — and the mode is never even read for them.
+    for (const [side, effect] of [["SELL", "CLOSE_LONG"], ["BUY", "COVER_SHORT"]] as const) {
       let modeWasRead = false;
       const exitApp = Fastify();
       await exitApp.register(async (child) => traditionalExecutionRoutes(child, {
-        shariah: { readMode: async () => { modeWasRead = true; return "enforce" as const; } },
-        // The same fixed, session-open clock as the BUY half above.
-        now: () => Date.UTC(2026, 8, 16, 15, 0, 0),
+        shariah: { readMode: async () => { modeWasRead = true; return "enforce" as const; } }, now: fixedClock,
         botRequest: async () => ({ status: "FILLED" }),
         claimIntent: async () => { throw new Error("stop after the gate"); },
         resolveIntent: async () => {},
       }));
       try {
-        const response = await exitApp.inject({
-          method: "POST", url: "/api/traditional-execution/v1/orders",
-          payload: {
-            deploymentId: "00000000-0000-4000-8000-000000000010",
-            dedupeKey: "x5:eurusd:SELL:1788678000000",
-            barTime: 1_788_678_000_000,
-            canonicalInstrumentId: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash",
-            side: "SELL", quantity: "1000", orderType: "MARKET",
-          },
-        });
-        /*
-         * An EXACT status, not `notEqual(403)`.
-         *
-         * `notEqual` was satisfied by anything that was not a 403 — a 400 from
-         * a renamed field, a 404 from a moved route, a 500. It was in fact
-         * passing on a 422 "session is closed" for most of every week, which
-         * means the claim "an exit is never refusable" was unproven on the one
-         * route whose own comments admit is the weakest: X5 has no
-         * `positionEffect`, so this SELL is its only representable exit.
-         *
-         * `claimIntent` throws deliberately, to stop the request one step past
-         * the gate. Reaching that throw is the proof the gate cleared it, and
-         * it is a 500 only because the test put the wall there.
-         */
-        assert.equal(response.statusCode, 500,
-          `a SELL did not reach the intent claim, so the gate did not clear it: ${response.body}`);
-        assert.doesNotMatch(response.body, /makes\s*no finding about/);
-        assert.doesNotMatch(response.body, /session is closed/,
-          "the session gate answered before the Shariah gate; this test proves nothing then");
+        const response = await exitApp.inject(order(side, effect));
+        // An EXACT status: reaching the claim wall (a 500 the test put there) proves the gate cleared it.
+        assert.equal(response.statusCode, 500, `${effect} did not reach the intent claim: ${response.body}`);
+        assert.doesNotMatch(response.body, /makes\s*no finding about|session is closed/);
       } finally { await exitApp.close(); }
-      assert.equal(modeWasRead, false,
-        "an exit consulted the mode; it must short-circuit before anything that could fail");
+      assert.equal(modeWasRead, false, `${effect} consulted the mode; an exit must short-circuit before anything that could fail`);
     }
-  } finally { config.traditionalPaperExecutionEnabled = old; await app.close(); }
+  } finally { config.traditionalPaperExecutionEnabled = old; }
 });
