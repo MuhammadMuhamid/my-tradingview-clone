@@ -314,3 +314,20 @@ def test_session_bars_off_the_utc_hour_are_accepted_but_never_overlapping_or_out
     duplicate = _pattern_body(coinbase_client.feed, venue="NASDAQ", market_type="stock", symbol="AAPL")
     duplicate["candles"][11] = dict(duplicate["candles"][10])
     assert coinbase_client.post(path, json=duplicate).status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/api/patterns/analyze", "/api/classical-patterns/analyze"])
+def test_a_flat_bar_is_real_data_and_an_inverted_bar_is_refused(coinbase_client, path):
+    """R20-01 (owner browser run): SPY's first daily bar and an OANDA Sunday bar are open=high=low=close."""
+    body = _pattern_body(coinbase_client.feed, venue="ARCA", market_type="etf", symbol="SPY")
+    flat = body["candles"][0]["close"]
+    body["candles"][0].update(open=flat, high=flat, low=flat, close=flat)
+    body["candles"][40].update(open=body["candles"][40]["close"], high=body["candles"][40]["close"],
+                               low=body["candles"][40]["close"])
+    response = coinbase_client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    inverted = _pattern_body(coinbase_client.feed, venue="ARCA", market_type="etf", symbol="SPY")
+    c = inverted["candles"][40]
+    c["high"], c["low"] = c["low"], c["high"]
+    response = coinbase_client.post(path, json=inverted)
+    assert response.status_code == 422 and "geometry" in response.json()["detail"]
