@@ -78,7 +78,7 @@ import { ADMIN_USER_ID, isInstallationOwner } from "../../repositories/users";
 import { allResultFiles, MAX_RESULT_FILES, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
 
 export const RESEARCH_UNAVAILABLE =
-  "Optimization needs the Research service, which is not running. Backtest and Stress work without it.";
+  "Research recipes need the Research service, which is not running. Backtest, Optimize's own settings search and Stress work without it.";
 
 /** Effort → evaluations per symbol, the search recipe's own budget unit. Quick is the recipe default. */
 export const EFFORT = { quick: 50, standard: 200, thorough: 1000 } as const;

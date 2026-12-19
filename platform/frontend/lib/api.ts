@@ -2167,6 +2167,8 @@ export const api = {
     sourceBacktestId?: string;
   }) => req<StressRun>("/api/stress/runs", { method: "POST", body: JSON.stringify(body) }),
   listStressRuns: () => req<StressRun[]>("/api/stress/runs"),
+  /** R20-03: delete one's own ended analysis with its windows (204; 409 while it runs; 404 for anyone else's). */
+  deleteStressRun: (id: string) => req<void>(`/api/stress/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   getStressRun: (id: string) =>
     req<StressRunDetail>(`/api/stress/runs/${encodeURIComponent(id)}`),
   /** The benchmark over the period a run searched — read once per opened run, not polled. */
@@ -2507,6 +2509,9 @@ export interface OptimizationPreview {
   limits?: SearchLimits;
   /** The range every combination will run; the end is fixed at the last closed bar. */
   startTime?: string; endTime?: string;
+  /** R20-03: the engine's split of that range (absent from older servers). */
+  holdoutFraction?: number;
+  segments?: Record<"inSample" | "outOfSample" | "holdout", { start: string; end: string }>;
   /** RESBT-01: the commission every setting is charged, and where the prices come from. */
   commissionPct?: number | null;
   dataSource?: { venueId: string; venueLabel: string; providerId: string; providerLabel: string; providerSymbol: string };

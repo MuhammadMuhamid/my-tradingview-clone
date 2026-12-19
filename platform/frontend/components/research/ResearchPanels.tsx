@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, CardHeader, Empty, StatusBadge } from "@/components/ui";
 import { api, researchApi, type OptimizationProgress, type OptimizationRun } from "@/lib/api";
-import { displayTicker } from "@/lib/instrument";
+import { runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
 import { fmtAgo, fmtDate } from "@/lib/format";
 import type { Strategy, StressRun } from "@/lib/types";
 
@@ -44,8 +44,8 @@ export function StressPanel({ strategies }: { strategies: Strategy[] }) {
               {runs.slice(0, 10).map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2">
                   <StatusBadge status={r.status} />
-                  <Link className={linkCls} href={`/stress?run=${encodeURIComponent(r.id)}`}>
-                    {name(r.strategyId)} · {displayTicker(r.symbol)} {r.timeframe}
+                  <Link className={linkCls} href={`/stress?run=${encodeURIComponent(r.id)}`} title={runSymbolTitle(r.symbol)}>
+                    {name(r.strategyId)} · {runSymbolLabel(r.symbol)} {r.timeframe}
                   </Link>
                   <span className="text-xs text-ink-faint">{r.windows.length} windows · {fmtAgo(r.createdAt)}</span>
                   {r.status === "error" && r.error && <span className="text-xs text-ink-muted">{r.error}</span>}
@@ -76,8 +76,8 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2">
                 <StatusBadge status={r.status} />
-                <button type="button" className={linkCls} onClick={() => onOpen(r.id)}>
-                  {name(r)} · {displayTicker(r.symbol)} {r.timeframe}
+                <button type="button" className={linkCls} onClick={() => onOpen(r.id)} title={runSymbolTitle(r.symbol)}>
+                  {name(r)} · {runSymbolLabel(r.symbol)} {r.timeframe}
                 </button>
                 <span className="text-xs text-ink-faint">
                   {fmtDate(r.startTime)} → {fmtDate(r.endTime)} · tested {r.progress.done} of {r.progress.total} · {fmtAgo(r.createdAt)}

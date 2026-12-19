@@ -696,6 +696,13 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
     return { limits: accountOf(req).limits };
   });
 
+  /** R20-03: `engine/holdout.splitWindows` over the run's own range, the split every combination is scored with. */
+  const previewSegments = (v: Validated) => {
+    const split = splitWindows({ startMs: v.startMs, endMs: v.endMs }, { holdoutFraction: v.holdoutFraction });
+    const iso = (w: { startMs: number; endMs: number }) => ({ start: new Date(w.startMs).toISOString(), end: new Date(w.endMs).toISOString() });
+    return { inSample: iso(split.inSample), outOfSample: iso(split.outOfSample), holdout: iso(split.holdout) };
+  };
+
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
     const account = accountOf(req);
     const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, userIdOf(req), account);
@@ -709,6 +716,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       feeds: v.feeds,
       objectiveText: objectiveText(v.objective),
       startTime: new Date(v.startMs).toISOString(), endTime: new Date(v.endMs).toISOString(),
+      // R20-03: the three parts of the dates every setting is scored on, exactly as the engine splits them.
+      holdoutFraction: v.holdoutFraction, segments: previewSegments(v),
       // RESBT-01: where the prices come from and the commission every setting is charged.
       symbol: v.symbol, dataSource: dataSourceOf(v),
       // PINEOPT-01: a Pine search is charged the script's declared commission unless the request states one.

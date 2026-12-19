@@ -9,7 +9,8 @@
  * Ben cannot list, read, cancel, draw the benchmark of, or open a window of it
  * by any id (404, the same as no such id); a body naming another owner is
  * ignored; a row with no owner is nobody's (the owner account included);
- * windows count against the account's waiting-backtest cap.
+ * windows count against the account's waiting-backtest cap; only Ann deletes
+ * her analysis, only once it has ended, and its windows go with it (R20-03).
  *
  * Supersedes: Stress was the administrator's, and its list/get/cancel/benchmark
  * read every analysis whoever started it (stress.ts before ACCT-A).
@@ -45,10 +46,10 @@ test("the gate: every account reaches the Stress routes", async () => {
   const { userMayReach } = await import("../src/security/requestUser");
   for (const [method, path] of [
     ["POST", "/api/stress/windows"], ["POST", "/api/stress/runs"], ["GET", "/api/stress/runs"], ["GET", "/api/stress/runs/x"],
-    ["POST", "/api/stress/runs/x/cancel"], ["GET", "/api/stress/runs/x/benchmark"],
+    ["POST", "/api/stress/runs/x/cancel"], ["GET", "/api/stress/runs/x/benchmark"], ["DELETE", "/api/stress/runs/x"],
   ] as const) assert.ok(userMayReach(method, path), `${method} ${path}`);
   for (const [method, path] of [
-    ["DELETE", "/api/stress/runs/x"], ["PATCH", "/api/stress/runs/x"], ["GET", "/api/stress/runs/x/y"], ["GET", "/api/stressx"],
+    ["DELETE", "/api/stress/runs/x/benchmark"], ["DELETE", "/api/stress/runs"], ["PATCH", "/api/stress/runs/x"], ["GET", "/api/stress/runs/x/y"], ["GET", "/api/stressx"],
   ] as const) assert.ok(!userMayReach(method, path), `${method} ${path} is no route`);
 });
 
@@ -177,5 +178,36 @@ test("Stress analyses and their windows are each the starter's own", async (t) =
     // Ann, with only her two windows waiting, is not held by Ben's queue.
     const annAgain = await call("POST", "/api/stress/runs", ann, request({ topN: 1 }));
     assert.equal(annAgain.statusCode, 201, annAgain.body);
+  });
+
+  await t.test("R20-03: only the starter deletes an ended analysis, with its windows; a waiting one is refused", async () => {
+    const count = async (sql: string, args: unknown[]) => (await query<{ n: number }>(sql, args)).rows[0]!.n;
+    const survives = async () => {
+      assert.equal(await count("SELECT count(*)::int AS n FROM stress_runs WHERE id = $1", [analysis]), 1);
+      assert.equal(await count("SELECT count(*)::int AS n FROM backtests WHERE id = ANY($1::uuid[])", [windows]), 2);
+    };
+    // Still waiting: refused in words, for Ann; not found, for Ben.
+    const waiting = await call("DELETE", `/api/stress/runs/${analysis}`, ann);
+    assert.equal(waiting.statusCode, 409, waiting.body);
+    assert.match(waiting.json().error, /still running\. Cancel it first/);
+    assert.equal((await call("DELETE", `/api/stress/runs/${analysis}`, ben)).statusCode, 404);
+    await survives();
+    // Ended (cancelled): Ben still cannot, and nothing of Ann's moves.
+    assert.equal((await call("POST", `/api/stress/runs/${analysis}/cancel`, ann, {})).statusCode, 200);
+    assert.equal((await call("DELETE", `/api/stress/runs/${analysis}`, ben)).statusCode, 404);
+    assert.equal((await call("DELETE", "/api/stress/runs/not-a-uuid", ann)).statusCode, 404);
+    await survives();
+    // A window is still not deleted on its own.
+    assert.equal((await call("DELETE", `/api/backtests/${windows[0]}`, ann)).statusCode, 409);
+    // Ann deletes the ended analysis; its windows (and their trades) go with it.
+    const gone = await call("DELETE", `/api/stress/runs/${analysis}`, ann);
+    assert.equal(gone.statusCode, 204, gone.body);
+    assert.equal(await count("SELECT count(*)::int AS n FROM stress_runs WHERE id = $1", [analysis]), 0);
+    assert.equal(await count("SELECT count(*)::int AS n FROM backtests WHERE id = ANY($1::uuid[])", [windows]), 0);
+    assert.equal((await call("GET", `/api/stress/runs/${analysis}`, ann)).statusCode, 404);
+    assert.equal((await call("DELETE", `/api/stress/runs/${analysis}`, ann)).statusCode, 404);
+    assert.ok(!((await call("GET", "/api/stress/runs", ann)).json() as { id: string }[]).some((r) => r.id === analysis));
+    // Ben's own analyses are untouched.
+    assert.ok(((await call("GET", "/api/stress/runs", ben)).json() as unknown[]).length > 0);
   });
 });

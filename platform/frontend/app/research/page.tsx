@@ -14,14 +14,14 @@ import { api } from "@/lib/api";
 import type { Backtest, Strategy, SymbolInfo } from "@/lib/types";
 import { fmtPct, fmtDate, fmtAgo, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
-  runSymbolLabel,
+  runSymbolLabel, runSymbolTitle,
   deleteBlocked, olderEngineTitle, profitFactorText, profitFactorTone, refusedSettingsNotice, runFailure,
   runMatches, strategyFor, tradeFigures, winRateText,
 } from "@/lib/backtestFigures";
 import type { JobFields } from "@/lib/api";
 import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
 import { ResearchTabs, useResearchTab } from "@/components/research/ResearchTabs";
-import { OptimizeTab } from "@/components/research/OptimizeTab";
+import { OptimizeTab, RECIPES_ANCHOR } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
 import { RunHistory } from "@/components/research/RunHistory";
@@ -259,18 +259,18 @@ function BacktestsView() {
                         {clickable && (
                           <Checkbox checked={isPicked}
                             disabled={!isPicked && picked.length >= COMPARE_MAX}
-                            label={`Compare ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                            label={`Compare ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                             onChange={(on) => setPicked((p) => on ? [...p, r.id].slice(-COMPARE_MAX) : p.filter((x) => x !== r.id))} />
                         )}
                       </td>
-                      <td className="px-4 py-2 font-medium">
+                      <td className="px-4 py-2 font-medium" title={runSymbolTitle(r.symbol)}>
                         {clickable ? (
                           <Link href={`/research/${r.id}`}
                             onClick={(e) => e.stopPropagation()}
                             className="rounded text-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                            {r.symbol}
+                            {runSymbolLabel(r.symbol)}
                           </Link>
-                        ) : r.symbol}
+                        ) : runSymbolLabel(r.symbol)}
                         {/*
                           A stress window is an ordinary backtest row, chosen
                           with hindsight. Unmarked, it reads as one more quick
@@ -323,10 +323,10 @@ function BacktestsView() {
                       <td className="px-4 py-2 text-right">{f ? winRateText(f) : "—"}</td>
                       <td className="px-4 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
                       <td className="px-4 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                        <CancelRunButton run={r} label={`Cancel ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                        <CancelRunButton run={r} label={`Cancel ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           onChanged={(row) => setRows((all) => all.map((x) => (x.id === row.id ? row : x)))} />
                         <Button variant="ghost" disabled={blocked !== null || deleting === r.id}
-                          label={`Delete ${r.symbol} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
+                          label={`Delete ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           title={blocked ?? "Delete this run and its trades"}
                           onClick={() => void remove(r)}>
                           {deleting === r.id ? "Deleting…" : "Delete"}
@@ -382,12 +382,23 @@ function BacktestsView() {
         had just started among the others; the result page waits for a queued
         run itself, and the list is one Back away.
       */}
-      <section className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+      {/*
+        R20-03: where each kind of research lives, inside Research. Recipes
+        (walk-forward, holdout, replay) start from Optimize's recipe section and
+        run on the account's computers (Computers); the Research service's own
+        page is an optional diagnostic offered there, from the server's config,
+        never a step a run needs.
+      */}
+      <section data-research-map className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+            Backtest tests one set of settings; Optimize tries many. Walk-forward, holdout and replay checks are{" "}
             {/* accent-is-meaning: a link's colour; nothing is "selected". */}
-            Backtest tests one set of settings; Optimize tries many. <a className="text-accent underline" href="http://127.0.0.1:8765" target="_blank" rel="noreferrer">Advanced research</a> (fixed recipes, walk-forward, Compute Helper) opens the Research app on this Mac only (it listens on this computer's loopback address, so the link does not work from another computer).
-            <details className="mt-1"><summary className="cursor-pointer">Research is not running?</summary>
-              <p>On the Mac that runs Research, open a terminal in the Research checkout and run <code>python3 -m backtester</code>, then reopen the link from a browser on that same Mac. Both checkouts and the prepared market data must be available. Opening this link starts no service or download.</p>
-            </details>
+            <button type="button" className="text-accent underline" onClick={() => {
+              const url = new URL(window.location.href);
+              url.hash = RECIPES_ANCHOR;
+              window.history.replaceState(window.history.state, "", url.toString());
+              chooseTab("optimize");
+            }}>research recipes under Optimize</button>; the computers that run them are under{" "}
+            <button type="button" className="text-accent underline" onClick={() => chooseTab("computers")}>Computers</button>.
           </section>
       <div id="new-backtest" />
           <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}

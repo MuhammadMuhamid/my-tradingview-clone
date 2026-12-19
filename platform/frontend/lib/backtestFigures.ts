@@ -19,6 +19,7 @@ import {
 import type { Backtest, BacktestMetrics, Strategy, StrategyParams, Trade } from "./types";
 import { ENGINE_ORDER_SIZE, groupsFor } from "./paramSchema";
 import { marketLabel } from "./researchMarkets";
+import { canonicalDisplayParts } from "./instrument";
 import type { PineStrategyMarket } from "./api";
 
 // ── One denominator per row ─────────────────────────────────────────────────
@@ -293,6 +294,29 @@ export function runSymbolLabel(symbol: string): string {
   return /^instrument:v1:/i.test(symbol) ? marketLabel(symbol) : symbol;
 }
 
+/**
+ * R20-03: a server-written title or detail (an export list, an imported
+ * result) with every canonical id in it said as `BTCUSD · Coinbase`. Titles
+ * are stored as written, so this is done where they are shown.
+ */
+export function friendlyIds(text: string): string {
+  // Review LOW-2: punctuation ending a sentence ("… on instrument:v1:…:spot.") is not part of the id.
+  return text.replace(/instrument:v1:[^\s,·()]+/gi, (match) => {
+    const [, id, tail] = /^(.*?)([.;:]*)$/.exec(match)!;
+    return canonicalDisplayParts(id!) ? marketLabel(id!) + tail : match;
+  });
+}
+
+/** The original text, for a tooltip (the expert detail), when `friendlyIds` changed it. */
+export function idsTitle(text: string): string | undefined {
+  return friendlyIds(text) === text ? undefined : text;
+}
+
+/** The canonical id, for a tooltip (the expert detail), when the label above summarises one. */
+export function runSymbolTitle(symbol: string): string | undefined {
+  return /^instrument:v1:/i.test(symbol) ? symbol : undefined;
+}
+
 /** Max drawdown as a loss: `-12.34%`, and `0.00%` (not `-0.00%`) when there was none to two places. */
 export function drawdownText(pct: number, format: (n: number) => string = (n) => n.toFixed(2)): string {
   const text = format(pct);
@@ -409,7 +433,7 @@ export function runMatches(
   if (status !== "all" && r.status !== status) return false;
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = [r.symbol, r.timeframe, r.status, strategy?.name ?? "", strategy?.key ?? ""]
+  const hay = [r.symbol, runSymbolLabel(r.symbol), r.timeframe, r.status, strategy?.name ?? "", strategy?.key ?? ""]
     .join(" ").toLowerCase();
   return words.every((w) => hay.includes(w));
 }

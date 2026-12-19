@@ -141,6 +141,24 @@ export async function getOwnedStressRun(id: string, ownerUserId: string): Promis
   return rows[0] ? toRow(rows[0]) : null;
 }
 
+/**
+ * R20-03: delete one account's own ENDED analysis, and with it its windows
+ * (their backtests and trades, by the existing ON DELETE CASCADE). One
+ * statement, so the refusal and the delete cannot race the worker: nothing is
+ * deleted while the analysis or any of its windows is still waiting or
+ * running, nor anyone else's (nor an ownerless row). Returns the id, or null.
+ */
+export async function deleteOwnedStressRun(id: string, ownerUserId: string): Promise<string | null> {
+  const { rows } = await query<{ id: string }>(
+    `DELETE FROM stress_runs s
+      WHERE s.id = $1 AND s.owner_user_id = $2 AND s.status <> 'running'
+        AND NOT EXISTS (SELECT 1 FROM backtests b WHERE b.stress_run_id = s.id AND b.status IN ('queued', 'running'))
+      RETURNING s.id`,
+    [id, ownerUserId],
+  );
+  return rows[0]?.id ?? null;
+}
+
 /** The per-window backtests, in window order. */
 export async function stressRunBacktests(run: StressRunRow): Promise<Map<string, BacktestRow>> {
   const ids = run.windows.map((w) => w.backtestId);

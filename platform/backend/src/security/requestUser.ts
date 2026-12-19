@@ -184,6 +184,8 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/stress\/runs(\/[^/]+(\/benchmark)?)?$/],
   ["POST", /^\/api\/stress\/(windows|runs)$/],
   ["POST", /^\/api\/stress\/runs\/[^/]+\/cancel$/],
+  // R20-03: delete one's own ended analysis (routes/stress.ts; stressOwnershipDb).
+  ["DELETE", /^\/api\/stress\/runs\/[^/]+$/],
   ["GET", /^\/api\/research\/optimize\/(recipes|runs)$/],
   ["POST", /^\/api\/research\/optimize\/runs$/],
   ["GET", /^\/api\/research\/optimize\/runs\/[^/]+(\/results)?$/],

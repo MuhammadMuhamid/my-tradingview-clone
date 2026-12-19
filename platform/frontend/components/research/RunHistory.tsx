@@ -197,7 +197,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                   <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className="border-b border-border/50">
                     <td className="px-4 py-2 text-ink-muted">{kindWords(r)}</td>
                     <td className="px-4 py-2">{whatRan(r)}</td>
-                    <td className="px-4 py-2 font-medium">{marketWords(r)}</td>
+                    <td className="px-4 py-2 font-medium" title={[r.symbol, ...(r.symbols ?? [])].filter((s): s is string => !!s && /^instrument:v1:/i.test(s)).join(", ") || undefined}>{marketWords(r)}</td>
                     <td className="px-4 py-2 text-ink-muted">{r.timeframe ?? "—"}</td>
                     <td className="px-4 py-2 text-ink-muted">
                       {r.startTime && r.endTime ? `${fmtDate(r.startTime)} → ${fmtDate(r.endTime)}` : "—"}
