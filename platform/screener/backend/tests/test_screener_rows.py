@@ -143,3 +143,17 @@ def test_no_traded_volume_means_no_turnover(coinbase_client):
         {"key": "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", "market": fx, "volume": False,
          "series": _series(svc, "BTC/USD", 1)}]}).json()["rows"][0]
     assert row["turnover_24h"] is None and row["change_7d_pct"] is not None
+
+
+def test_rows_carry_the_shared_freshness_rule(coinbase_client):
+    svc = coinbase_client.app.state.service
+    series = _series(svc, "BTC/USD", 1)
+    newest = max(block["bars"][-1][0] for block in series.values())
+    current = coinbase_client.post("/api/screener/rows", json={"as_of": newest + 60_000, "items": [
+        {"key": KEY, "market": MARKET, "volume": True, "series": series}]}).json()["rows"][0]
+    assert current["freshness"]["state"] == "current", current["freshness"]
+    fetched = newest + 60_000
+    series = _series(svc, "BTC/USD", fetched)
+    later = coinbase_client.post("/api/screener/rows", json={"as_of": fetched + 10 * 86_400_000, "items": [
+        {"key": KEY, "market": MARKET, "volume": True, "series": series}]}).json()["rows"][0]
+    assert later["freshness"]["state"] == "stale" and later["freshness"]["reason"]
