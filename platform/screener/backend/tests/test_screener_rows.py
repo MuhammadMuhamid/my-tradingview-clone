@@ -117,3 +117,29 @@ def test_failed_series_is_reported_not_scored(coinbase_client):
     row = response.json()["rows"][0]
     assert row["state"] == "no_data" and row["score"] is None
     assert all(s["stale"] and s["failure"] for s in row["series"].values())
+
+
+def test_performance_is_read_from_the_longest_series_and_volume(coinbase_client):
+    svc = coinbase_client.app.state.service
+    tfs = svc.config.active_timeframes()
+    row = next(r for r in coinbase_client.get("/api/screener").json()["rows"] if r["symbol"] == "BTC/USD")
+    df = svc.cache.get("BTC/USD", tfs[-1])
+    step = df["ts"].iloc[1] - df["ts"].iloc[0]
+    last_close = int(df["ts"].iloc[-1]) + step
+    earlier = df[df["ts"] + step <= last_close - 7 * 86_400_000]["close"].iloc[-1]
+    assert math.isclose(row["change_7d_pct"], (df["close"].iloc[-1] / earlier - 1) * 100, rel_tol=1e-12)
+    span_days = (last_close - int(df["ts"].iloc[0]) - step) / 86_400_000
+    assert (row["change_30d_pct"] is None) == (span_days < 30)
+    short = svc.cache.get("BTC/USD", tfs[0])
+    s_step = short["ts"].iloc[1] - short["ts"].iloc[0]
+    recent = short[short["ts"] + s_step > int(short["ts"].iloc[-1]) + s_step - 86_400_000]
+    assert math.isclose(row["turnover_24h"], float((recent["close"] * recent["volume"]).sum()), rel_tol=1e-12)
+
+
+def test_no_traded_volume_means_no_turnover(coinbase_client):
+    svc = coinbase_client.app.state.service
+    fx = {"venue": "OANDA", "market_type": "fx_pair", "symbol": "EURUSD", "label": "OANDA"}
+    row = coinbase_client.post("/api/screener/rows", json={"items": [
+        {"key": "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash", "market": fx, "volume": False,
+         "series": _series(svc, "BTC/USD", 1)}]}).json()["rows"][0]
+    assert row["turnover_24h"] is None and row["change_7d_pct"] is not None
