@@ -222,6 +222,26 @@ test("a running search shows real progress, Cancel, and the in-sample / later sp
   assert.match(text(), /partly luck/);
 });
 
+test("a search's own link without a tab (/research?run=…, as before Research had tabs) opens it under Optimize", async () => {
+  serve();
+  const RUN = "5b1c2d3e-0000-4000-8000-00000000beef";
+  server.routes.set(`GET /api/optimizer/runs/${RUN}`, () => ({
+    run: { id: RUN, strategyId: 1, symbol: "SOLUSDT", timeframe: "15m", startTime: "2026-01-01T00:00:00Z", endTime: "2026-04-01T00:00:00Z",
+      varied: [{ key: "rrRatio", values: [1, 2, 3] }], objectiveText: "Overall score = …", budget: 50, gridSize: 3, total: 3,
+      sampled: false, seed: null, holdoutFraction: 0.2, initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2,
+      status: "running", error: null, createdAt: "2026-12-14T10:00:00Z", finishedAt: null },
+    progress: { total: 3, done: 2, failed: 0, cancelled: 0, interrupted: 0, running: 1, waiting: 0, finished: 2 },
+    caution: "", rows: [{ rank: 1, backtestId: "b1", settings: { rrRatio: 2 }, inSample: { netPct: 4, worstDropPct: 1, trades: 12, profitFactor: 1.3 },
+      outOfSample: { netPct: -1, trades: 8 }, score: 3, unscored: null, fewTrades: true }],
+  }));
+  window.history.replaceState(null, "", `/research?run=${RUN}`);
+  await mount();
+  await settle(4);
+  assert.equal(screen.getByRole("tab", { name: /^Optimize/ }).getAttribute("aria-selected"), "true");
+  assert.ok(screen.getByRole("table", { name: "Tested settings, ranked" }), "the search is shown");
+  assert.match(window.location.search, /tab=optimize/);
+});
+
 test("Advanced recipes: an honest sentence when Research is not running, and for a strategy with no recipe", async () => {
   serve();
   const DOWN = "Research recipes need the Research service, which is not running. Backtest, Optimize's own settings search and Stress work without it.";

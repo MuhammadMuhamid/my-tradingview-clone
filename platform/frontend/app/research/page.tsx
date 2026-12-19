@@ -127,6 +127,8 @@ function BacktestsView() {
     refresh();
     const query = new URLSearchParams(window.location.search);
     setOpenSearch(query.get("run"));
+    // A search's own link (`?run=` without `?tab=`, as before Research had tabs) opens it under Optimize.
+    if (query.get("run") && !query.get("tab")) chooseTab("optimize");
     setLeaderTree(query.get("tree"));
     const from = query.get("from");
     // An unreadable source run leaves the form on its defaults, which is what
