@@ -70,7 +70,7 @@ export function alertsPageDescription(evaluatorOff: boolean): string {
 /* ── Strategy automations ────────────────────────────────────────────────── */
 
 export const RUNNER_OFF_NOTICE =
-  "Runner off on this install — nothing is evaluated. Active automations are kept as you set them and start acting on bar closes once the strategy runner is turned on.";
+  "The strategy runner is off on this installation — an installation setting, not a fault — so nothing is evaluated. Automations keep their settings and start acting on closed bars once the runner is turned on.";
 
 export const RUNNER_OFF_ROW = "Runner off on this install — nothing is evaluated";
 
