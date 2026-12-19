@@ -340,14 +340,34 @@ export function entryFigures(legs: readonly ClosedLeg[]): EntryFigures {
 }
 
 /** Downsample the equity curve for storage/charting, keeping first/last points. */
+/**
+ * The stored (display) equity curve, at most about `maxPoints` points.
+ *
+ * R20-03A (owner V5: "preserve extrema when downsampling"): this used to keep
+ * every Nth point, so a trough between two kept points vanished and a report
+ * drawn from the stored curve could show a shallower drawdown than the run's
+ * own (full-curve) figure. Now each bucket keeps, in time order, its highest
+ * equity, its lowest point (by intrabar low) and its deepest drawdown, plus the
+ * first and last points. Every metric is still computed from the FULL curve
+ * before this (nativeRun, the Pine worker); only what is stored changes.
+ */
 export function downsampleEquity(curve: EquityPoint[], maxPoints = 2000): EquityPoint[] {
   if (curve.length <= maxPoints) return curve;
-  const step = Math.ceil(curve.length / maxPoints);
-  const out: EquityPoint[] = [];
-  for (let i = 0; i < curve.length; i += step) out.push(curve[i]!);
-  const last = curve[curve.length - 1]!;
-  if (out[out.length - 1] !== last) out.push(last);
-  return out;
+  // Up to three points per bucket: size the buckets so the total stays within maxPoints.
+  const step = Math.ceil(curve.length / Math.max(1, Math.floor((maxPoints - 2) / 3)));
+  const keep = new Set<number>([0, curve.length - 1]);
+  for (let start = 0; start < curve.length; start += step) {
+    const end = Math.min(curve.length, start + step);
+    let hi = start, lo = start, dd = start;
+    for (let i = start + 1; i < end; i++) {
+      const p = curve[i]!;
+      if (p.equity > curve[hi]!.equity) hi = i;
+      if ((p.low ?? p.equity) < (curve[lo]!.low ?? curve[lo]!.equity)) lo = i;
+      if (p.drawdownPct > curve[dd]!.drawdownPct) dd = i;
+    }
+    keep.add(hi); keep.add(lo); keep.add(dd);
+  }
+  return [...keep].sort((a, b) => a - b).map((i) => curve[i]!);
 }
 
 export function toTradeRecords(closed: ClosedLeg[]): TradeRecord[] {
