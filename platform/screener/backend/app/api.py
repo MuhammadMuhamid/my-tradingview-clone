@@ -114,7 +114,10 @@ def _validated_pattern_rows(source: Any, step: int, as_of: int,
         if not all(math.isfinite(value) and value > 0 for value in values):
             raise ValueError("OHLC values must be finite and positive")
         opened_price, high, low, close = values
-        if high < max(opened_price, close) or low > min(opened_price, close) or high <= low:
+        # R20-01: a flat bar (open = high = low = close: one trade, a quiet
+        # session open) is real data; only an inverted bar is malformed. The
+        # candle detector skips a zero-range bar itself (candles._valid).
+        if high < max(opened_price, close) or low > min(opened_price, close) or high < low:
             raise ValueError("invalid OHLC geometry")
         if closed > as_of:
             excluded += 1
