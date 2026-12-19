@@ -332,6 +332,18 @@ Both `.tv-workstation` and `.ts-app` are inside this grammar — see the
 `:is(…)` guards in `globals.css`. A button must not hover differently
 depending on which page it is on.
 
+### The product menu (R20-10)
+
+The top-left account cell's menu offers every destination once: Chart ·
+Screener · Alerts; then **Trading** (Automations, Journal, Execution Bot) and
+**Research** (Backtest, Optimize, Stress, Results, Computers) as `role="group"`
+sections under a `.tvc-menu-heading`; Operations · Shariah screening; the
+Manual with the theme, shortcuts and Positions/tester/Pine rows; Sign out.
+Labels and the account identity WRAP — an ellipsis may not hide the word that
+says what a row opens, and the account row's tooltip carries name and address.
+The menu scrolls inside the window and closes on Escape (focus back to the
+cell), a press outside (pointer or touch) and a Tab out of it.
+
 ### Focus
 
 `:focus-visible` only, 2px accent outline, 1px offset inside the workstation.
@@ -705,6 +717,29 @@ recorded below in §7c once finalised, and are not to be "tidied" back.
   single occurrence's name is printed only where it has room and not in the
   pane's estimated top 76px header band; zooming in splits groups and the
   names return.
+- **The pattern dock covers nothing permanent** (R20-10). The candle/chart
+  pattern panels sit at the pane's top-right, but start just below whatever
+  they would overlap there — the legend's OHLC line, a wrapped readout, the
+  relay's `Market closed` chip — measured (`useDockClearance`); a legend
+  that ends left of the dock leaves it at the top. Neither the readout nor
+  the panels is hidden or shrunk to make room.
+- **Tick counts are not traded volume** (R20-10). OANDA FX and metals
+  (`volumeIsTickCount`: fx_pair, commodity) carry a tick count in the bar's
+  volume. The histogram is empty for them unless the pane's `Tick volume`
+  setting (Symbol tab, offered only for them, off by default) is on, and the
+  legend and Data window call it `Tick vol` / `Tick volume`. Crypto and stock
+  volume is unchanged.
+- **Near-black canvas is a choice, not a restyle** (R20-10). Chart settings →
+  Canvas → `Theme` (default, every saved preference) or `Near-black`: the
+  `--ts-chart-black-ground` / `--ts-chart-black-grid` tokens, dark theme
+  only. A pinned background or grid colour wins; choosing it turns a solid
+  grid dotted in the same dialog (and back). Price and study panes get the
+  same resolved canvas.
+- **Bid and ask are a quote, from a quote feed** (R20-10). The Status line's
+  optional `Bid and ask` (off by default; offered where the bid/ask lines
+  are) reads the same Binance book ticker as those lines and the ticket:
+  `Bid · spread · Ask`, source and age in the tooltip, `No live quote` when
+  the stream is not live — never derived from candles.
 - **A legend collapses by ROWS, not plots** (CH-04). It opens collapsed past
   six price-pane legend rows — study instances — rather than six plots, so a
   chart pattern's many plots, or one Bollinger study's three, do not collapse
@@ -1062,6 +1097,11 @@ from being lost — §9 has the test:
 | a right-click on a legend row is the legend's display menu; the study's own menu is its `⋯` | `tests/dom/legendStudyActions.test.tsx` |
 | candle and chart patterns are one legend row per kind with grouped counts, no per-plot/target rows; Recent (completed bars) / Active (requested as awaiting) / All views (no Active for candles); per-pattern choices and targets (off by default) persist per pane, and a Screener link's scoping never does; overlapping markers group by drawn spacing, every group keeps its count, names avoid the header band | `tests/patternPresentation.test.ts`, `tests/chartAnnotations.test.ts`, `tests/dom/patternPresentation.test.tsx`, `tests/dom/panePatternSettings.test.tsx`, `tests/dom/classicalPatternControls.test.tsx` |
 | a selected drawing paints one handle per anchor; every deselection route leaves none | `tests/dom/drawingHandles.test.tsx` |
+| the pattern dock starts below the legend line / top-right chip it would cover, and only those | `tests/dockClearance.test.ts`, `tests/dom/patternDockClearance.test.tsx` |
+| FX and metals draw no tick-count histogram unless `Tick volume` is on; the row is offered only for them | `tests/dom/tickVolume.test.tsx` |
+| the near-black canvas: default theme canvas for saved preferences, pinned colours win, light untouched, solid ↔ dotted grid | `tests/dom/chartCanvasTone.test.tsx`, `tests/chartSettings.test.ts` |
+| the bid/ask readout is a labelled quote or `No live quote`, offered only with a feed | `tests/dom/bidAskReadout.test.tsx` |
+| the product menu groups Trading and Research, offers every route once, wraps the identity, closes on Escape / outside / Tab out | `tests/dom/productMenuGroups.test.tsx`, `tests/dom/navRoleLinks.test.tsx` |
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |
 | Classic Bot appearance is opt-in, `/bot`-only and dark-only, and never moves the dark/light token blocks | `tests/botControlUi.test.ts`, `tests/dom/botControls.test.tsx` |

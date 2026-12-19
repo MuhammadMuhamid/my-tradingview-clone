@@ -750,6 +750,11 @@ export function ChartSettingsModal(props: {
                 onChange={(v) => set("statusVolume", v)} />
               <CheckRow label="Last day change values" checked={settings.statusDayChange}
                 disabled={statusOff} onChange={(v) => set("statusDayChange", v)} />
+              {/* R20-10: offered where the chart has a live book feed, like the bid/ask lines. */}
+              {hasBidAsk && (
+                <CheckRow label="Bid and ask" checked={settings.statusBidAsk} disabled={statusOff}
+                  onChange={(v) => set("statusBidAsk", v)} />
+              )}
 
               <Section>Indicators</Section>
               {/*

@@ -28,6 +28,7 @@ import {
   marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useBookQuote } from "@/lib/useBookQuote";
+import { spreadOf } from "@/lib/manualSizing";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
@@ -1589,8 +1590,11 @@ export function CandleChart({
    * answered. A canonical instrument has no browser book stream, and a pane
    * under replay is not showing the market, so neither subscribes.
    */
+  /* R20-10: the status line's bid/ask readout reads the same quote. */
+  const quoteFeed = live && !isCanonicalInstrumentId(symbol);
   const bookQuote = useBookQuote(
-    settings.bidAskLines === "line" && live && !isCanonicalInstrumentId(symbol) ? symbol : "");
+    (settings.bidAskLines === "line" && live && !isCanonicalInstrumentId(symbol))
+      || (settings.statusBidAsk && quoteFeed) ? symbol : "");
   /*
    * R6 SL-3: the instrument's 24h change, for the status line's last row.
    *
@@ -3451,7 +3455,7 @@ export function CandleChart({
    */
   useEffect(() => {
     const series = seriesRef.current;
-    if (!series || !bookQuote) return;
+    if (!series || !bookQuote || settings.bidAskLines !== "line") return;
     const drawn = [
       { price: bookQuote.bid, color: settings.bidColor, title: "Bid" },
       { price: bookQuote.ask, color: settings.askColor, title: "Ask" },
@@ -3464,7 +3468,7 @@ export function CandleChart({
       title: level.title,
     }));
     return () => { for (const line of drawn) series.removePriceLine(line); };
-  }, [bookQuote, settings.bidColor, settings.askColor, chartReady]);
+  }, [bookQuote, settings.bidColor, settings.askColor, settings.bidAskLines, chartReady]);
 
   /** Auxiliary levels backed by the loaded candles, never fabricated values. */
   useEffect(() => {
@@ -5095,6 +5099,14 @@ export function CandleChart({
                 {legend.volume !== null && settings.statusVolume && (
                   <span className="hidden xl:inline">{tickCountVolume ? "Tick vol" : "Vol"} <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
                 )}
+                {settings.statusBidAsk && quoteFeed && (
+                  /*
+                    R20-10: the live best bid and ask and the spread between
+                    them — a quote, not a trade, so it is labelled and never
+                    filled in from the candles. No quote, no numbers.
+                  */
+                  <BidAskReadout quote={bookQuote} format={fmtPrice} />
+                )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
                   <span data-partial-bar className="text-warn"
@@ -5792,3 +5804,36 @@ function InstrumentLogo({ symbol }: { symbol: string }) {
 }
 
 export { INTERVAL_MS };
+
+/**
+ * R20-10: `Bid 62,817.10 · 0.01 · Ask 62,817.11` in the status line.
+ *
+ * The quote is Binance's public best bid/ask (`useBookQuote`), the same feed
+ * the bid/ask price lines and the order ticket read; it is null whenever that
+ * stream is not live, and then the readout says `No live quote` rather than
+ * showing a stale or invented pair. Source and age are its tooltip.
+ */
+export function BidAskReadout({ quote, format, now = Date.now() }: {
+  quote: { bid: number; ask: number; at: number } | null;
+  format: (price: number) => string;
+  now?: number;
+}) {
+  if (!quote) {
+    return (
+      <span data-bid-ask="none" className="hidden sm:inline text-ink-faint"
+        title="Binance best bid and ask: the quote stream is not live right now.">
+        No live quote
+      </span>
+    );
+  }
+  const spread = spreadOf(quote);
+  const age = Math.max(0, Math.round((now - quote.at) / 1000));
+  return (
+    <span data-bid-ask="live" className="hidden sm:inline"
+      title={`Best bid and ask from Binance (public book ticker), ${age === 0 ? "just now" : `${age}s ago`}. A quote, not a trade.`}>
+      <span className="text-ink">Bid</span> <span className="text-down">{format(quote.bid)}</span>
+      {spread && <span className="text-ink-faint"> · {format(spread.absolute)} · </span>}
+      <span className="text-ink">Ask</span> <span className="text-up">{format(quote.ask)}</span>
+    </span>
+  );
+}

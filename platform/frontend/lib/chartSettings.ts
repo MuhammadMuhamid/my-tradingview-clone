@@ -170,6 +170,13 @@ export interface ChartSettings {
    */
   tickVolume: boolean;
   /**
+   * R20-10: the best bid, the spread and the best ask in the status line, from
+   * the same authorised feed the bid/ask price lines read (Binance's public
+   * `@bookTicker`). Off by default. Never derived from candles: with no quote
+   * the readout says so. Markets without a browser quote feed show nothing.
+   */
+  statusBidAsk: boolean;
+  /**
    * R6 SL-3: the instrument's 24h change, which the quote contract carries.
    *
    * Off by default, as the reference's `Last day change values` is. When the
@@ -503,6 +510,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
    */
   statusVolume: false,
   tickVolume: false,
+  statusBidAsk: false,
   // The reference's `Last day change values` is off before anybody chooses.
   statusDayChange: false,
   statusIndicatorTitles: true,
@@ -773,6 +781,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     statusBarChange: bool(value.statusBarChange, true),
     statusVolume: bool(value.statusVolume, false),
     tickVolume: bool(value.tickVolume, false),
+    statusBidAsk: bool(value.statusBidAsk, false),
     statusDayChange: bool(value.statusDayChange, false),
     // SL-1: the single switch seeds all three, so a user who had the legend
     // off does not find titles and inputs back.
