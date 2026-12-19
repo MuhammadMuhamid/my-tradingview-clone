@@ -1,0 +1,657 @@
+/**
+ * R20-03A — the ONE derivation module behind the strategy report.
+ *
+ * The chart's Strategy Tester and the Research run page show the same stored
+ * run, so they read it through these pure functions and nothing else. Nothing
+ * here simulates, re-runs or re-prices a strategy: every figure is derived
+ * from what the run recorded — its trade rows (one row per exit LEG), its
+ * stored equity curve and its headline metrics.
+ *
+ * ── Definitions (the financial-correctness gate) ───────────────────────────
+ *
+ *  Realized P&L   A closed leg's `pnl`, as the engine booked it: price move ×
+ *                 quantity minus its exit fee and its pro-rata share of the
+ *                 entry fee (`engine/broker.ts closeLeg`). NET of costs. The
+ *                 headline `netProfit` is the sum over closed legs; an open
+ *                 position is never in it.
+ *  Costs          Commission is the run's `commissionPct` of each fill's
+ *                 notional, entry and exit. Slippage and spread are already in
+ *                 the fill prices, so they are inside `pnl`, not beside it.
+ *                 The per-trade fee shown here is `tradeFees` (commission
+ *                 only, from the fill prices), labelled as commission.
+ *  Marked equity  The stored curve: initial capital + realized net + the
+ *                 open position marked at each bar's CLOSE (`broker.equityAt`).
+ *                 One point per bar, at the bar's open time; the stored curve
+ *                 is downsampled to about two thousand points.
+ *  Marked DD      Per stored point, (running peak of close-marked equity −
+ *                 min(close-marked, LOW-marked equity)) / running peak. The %
+ *                 denominator is that running peak. The headline
+ *                 `maxDrawdownPct` is the worst over EVERY bar, computed before
+ *                 downsampling; the deepest STORED point can be shallower, and
+ *                 `markedDrawdown` says so rather than presenting it as equal.
+ *  Closed-trade DD  Peak-to-trough of initial capital + cumulative realized
+ *                 P&L, ordered by exit time; the % denominator is that
+ *                 realized-equity peak. It ignores open positions, so it is a
+ *                 different (usually smaller) figure, named separately.
+ *  Breakeven      An ENTRY whose net P&L is within `BREAKEVEN_REL_TOLERANCE` ×
+ *                 its entry notional of zero (floating-point noise only). A
+ *                 trade that lost only its fees is a LOSS, not a breakeven.
+ *                 The stored headline counts an exactly-zero entry as a loss;
+ *                 the report shows it as a breakeven and says so.
+ *  Entries        Legs grouped by side and entry time, as the engine groups
+ *                 them by entry bar (`groupByEntry`); a partial take-profit
+ *                 closes one entry as several legs.
+ *  Time buckets   Every date bucket (day/week/month/…, hour, weekday) is UTC,
+ *                 the zone a run's window is defined in. Weeks start Monday.
+ *  Annualized     Only over a window of at least `MIN_ANNUALIZE_DAYS`; a
+ *                 shorter one would extrapolate a few months into a yearly
+ *                 rate, so it is reported as not meaningful instead.
+ *
+ * No function returns NaN or ±Infinity as a figure: an undefined ratio is
+ * null, and the components print it as a dash with a reason.
+ */
+import type { Backtest, BacktestMetrics, Candle, EquityPoint, Trade } from "./types";
+import { canonicalDisplayParts, canonicalizeLegacySpotSymbol } from "./instrument";
+import { tradeFees } from "./tradeExport";
+
+export const DAY_MS = 86_400_000;
+/** |net| ≤ this × entry notional is a breakeven (floating-point noise, not "small"). */
+export const BREAKEVEN_REL_TOLERANCE = 1e-9;
+/** Annualized figures need at least this many days of window. */
+export const MIN_ANNUALIZE_DAYS = 365;
+/** A streak needs at least two closed entries to mean anything. */
+export const MIN_STREAK_ENTRIES = 2;
+/** At most this many points are drawn per series; extrema are kept. */
+export const MAX_DRAWN_POINTS = 2000;
+
+// ── Currency ────────────────────────────────────────────────────────────────
+
+/**
+ * The currency every money figure of a run is in: the instrument's quote
+ * currency (USDT for SOLUSDT, USD for a U.S. stock). Null when the symbol does
+ * not say — then amounts are printed without a unit rather than with a guess.
+ */
+export function reportCurrency(symbol: string): string | null {
+  const canonical = canonicalizeLegacySpotSymbol(symbol);
+  const parts = canonical ? canonicalDisplayParts(canonical) : canonicalDisplayParts(symbol);
+  return parts?.quote ?? null;
+}
+
+// ── Finite-number guards ────────────────────────────────────────────────────
+
+const finite = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
+/** a / b, or null when it is not a finite number. */
+export function ratio(a: number, b: number): number | null {
+  if (!finite(a) || !finite(b) || b === 0) return null;
+  const r = a / b;
+  return Number.isFinite(r) ? r : null;
+}
+
+// ── Entries ─────────────────────────────────────────────────────────────────
+
+export type Outcome = "win" | "loss" | "breakeven";
+
+export interface ReportEntry {
+  side: "long" | "short";
+  entryTime: number;
+  /** The last leg's exit. */
+  exitTime: number;
+  /** Quantity-weighted fill prices. */
+  entryPrice: number;
+  exitPrice: number;
+  qty: number;
+  /** Net of costs. */
+  netPnl: number;
+  /** Commission estimated from the fills (`tradeFees`); null without a rate. */
+  fees: number | null;
+  notional: number;
+  /** Net P&L over entry notional, %; null when the notional is zero. */
+  returnPct: number | null;
+  outcome: Outcome;
+  legs: number;
+  exitReasons: string[];
+  /** Bar-based best/worst move while held, % of entry (engine's run-up / drawdown). */
+  runUpPct: number | null;
+  adversePct: number | null;
+}
+
+export function outcomeOf(netPnl: number, notional: number): Outcome {
+  const tol = BREAKEVEN_REL_TOLERANCE * Math.max(Math.abs(notional), 1);
+  if (netPnl > tol) return "win";
+  if (netPnl < -tol) return "loss";
+  return "breakeven";
+}
+
+/** A leg with both an exit and a booked P&L. */
+export function isClosedLeg(t: Trade): t is Trade & { exitTime: number; exitPrice: number; pnl: number } {
+  return t.exitTime !== null && t.exitPrice !== null && finite(t.pnl);
+}
+
+const maxOf = (a: number | null, b: number | null): number | null =>
+  a === null ? b : b === null ? a : Math.max(a, b);
+
+/** Closed legs grouped into entries, ordered by exit time (then entry time). */
+export function entriesOf(trades: readonly Trade[], commissionPct: number | null): ReportEntry[] {
+  const groups = new Map<string, ReportEntry & { qtyEntry: number; qtyExit: number }>();
+  for (const t of trades) {
+    if (!isClosedLeg(t)) continue;
+    const key = `${t.direction}|${t.entryTime}`;
+    const qty = Math.abs(t.qty);
+    const fee = commissionPct === null ? null : tradeFees(t, commissionPct);
+    const g = groups.get(key);
+    if (!g) {
+      groups.set(key, {
+        side: t.direction, entryTime: t.entryTime, exitTime: t.exitTime,
+        entryPrice: t.entryPrice, exitPrice: t.exitPrice, qty, netPnl: t.pnl, fees: fee,
+        notional: t.entryPrice * qty, returnPct: null, outcome: "breakeven", legs: 1,
+        exitReasons: t.exitReason ? [t.exitReason] : [],
+        runUpPct: finite(t.runUpPct) ? t.runUpPct : null,
+        adversePct: finite(t.drawdownPct) ? t.drawdownPct : null,
+        qtyEntry: t.entryPrice * qty, qtyExit: t.exitPrice * qty,
+      });
+      continue;
+    }
+    g.exitTime = Math.max(g.exitTime, t.exitTime);
+    g.qty += qty;
+    g.netPnl += t.pnl;
+    g.fees = g.fees === null || fee === null ? null : g.fees + fee;
+    g.notional += t.entryPrice * qty;
+    g.qtyEntry += t.entryPrice * qty;
+    g.qtyExit += t.exitPrice * qty;
+    g.legs += 1;
+    if (t.exitReason && !g.exitReasons.includes(t.exitReason)) g.exitReasons.push(t.exitReason);
+    g.runUpPct = maxOf(g.runUpPct, finite(t.runUpPct) ? t.runUpPct : null);
+    g.adversePct = maxOf(g.adversePct, finite(t.drawdownPct) ? t.drawdownPct : null);
+  }
+  const out: ReportEntry[] = [];
+  for (const g of groups.values()) {
+    const { qtyEntry, qtyExit, ...e } = g;
+    e.entryPrice = e.qty > 0 ? qtyEntry / e.qty : e.entryPrice;
+    e.exitPrice = e.qty > 0 ? qtyExit / e.qty : e.exitPrice;
+    const r = ratio(e.netPnl, e.notional);
+    e.returnPct = r === null ? null : r * 100;
+    e.outcome = outcomeOf(e.netPnl, e.notional);
+    out.push(e);
+  }
+  return out.sort((a, b) => a.exitTime - b.exitTime || a.entryTime - b.entryTime);
+}
+
+// ── Trade statistics ────────────────────────────────────────────────────────
+
+export interface TradeStats {
+  entries: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  /** Over decided + breakeven entries; null with no closed entry. */
+  winRatePct: number | null;
+  grossProfit: number;
+  /** Positive number. */
+  grossLoss: number;
+  net: number;
+  /** Null when nothing lost (no finite factor) or nothing closed. */
+  profitFactor: number | null;
+  fees: number | null;
+  avgWin: number | null;
+  avgLoss: number | null;
+  avgWinPct: number | null;
+  avgLossPct: number | null;
+  largestWin: number | null;
+  largestLoss: number | null;
+  /** Mean net P&L per entry. */
+  expectancy: number | null;
+  /** avg win / |avg loss|. */
+  winLossRatio: number | null;
+  avgHoldMs: number | null;
+  avgHoldWinMs: number | null;
+  avgHoldLossMs: number | null;
+  sides: ("long" | "short")[];
+}
+
+const mean = (xs: readonly number[]): number | null => (xs.length === 0 ? null : xs.reduce((s, x) => s + x, 0) / xs.length);
+
+export function tradeStats(entries: readonly ReportEntry[]): TradeStats {
+  const wins = entries.filter((e) => e.outcome === "win");
+  const losses = entries.filter((e) => e.outcome === "loss");
+  const grossProfit = wins.reduce((s, e) => s + e.netPnl, 0);
+  const grossLoss = -losses.reduce((s, e) => s + e.netPnl, 0);
+  const net = entries.reduce((s, e) => s + e.netPnl, 0);
+  const pct = (xs: ReportEntry[]): number[] => xs.map((e) => e.returnPct).filter(finite);
+  const hold = (xs: ReportEntry[]): number | null => mean(xs.map((e) => e.exitTime - e.entryTime));
+  const avgWin = mean(wins.map((e) => e.netPnl));
+  const avgLoss = mean(losses.map((e) => e.netPnl));
+  const fees = entries.some((e) => e.fees === null) ? null : entries.reduce((s, e) => s + (e.fees ?? 0), 0);
+  return {
+    entries: entries.length,
+    wins: wins.length,
+    losses: losses.length,
+    breakevens: entries.length - wins.length - losses.length,
+    winRatePct: entries.length === 0 ? null : (wins.length / entries.length) * 100,
+    grossProfit,
+    grossLoss,
+    net,
+    profitFactor: grossLoss > 0 ? ratio(grossProfit, grossLoss) : null,
+    fees: entries.length === 0 ? null : fees,
+    avgWin,
+    avgLoss,
+    avgWinPct: mean(pct(wins)),
+    avgLossPct: mean(pct(losses)),
+    largestWin: wins.length ? Math.max(...wins.map((e) => e.netPnl)) : null,
+    largestLoss: losses.length ? Math.min(...losses.map((e) => e.netPnl)) : null,
+    expectancy: mean(entries.map((e) => e.netPnl)),
+    winLossRatio: avgWin !== null && avgLoss !== null ? ratio(avgWin, Math.abs(avgLoss)) : null,
+    avgHoldMs: hold([...entries]),
+    avgHoldWinMs: hold(wins),
+    avgHoldLossMs: hold(losses),
+    sides: [...new Set(entries.map((e) => e.side))],
+  };
+}
+
+/** A duration in words: `3d 4h`, `5h 12m`, `40m`. */
+export function durationText(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms) || ms < 0) return "—";
+  const m = Math.round(ms / 60_000);
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  const min = m % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${min}m`;
+  return `${min}m`;
+}
+
+// ── Curves ──────────────────────────────────────────────────────────────────
+
+export interface SeriesPoint { t: number; value: number }
+
+/**
+ * At most `max` points, keeping the first, the last, and every bucket's
+ * highest AND lowest point — a peak or a trough is never sampled away. No
+ * point is invented or interpolated; output times are a subset of the input's.
+ */
+export function downsampleExtrema(points: readonly SeriesPoint[], max = MAX_DRAWN_POINTS): SeriesPoint[] {
+  if (points.length <= max || max < 4) return [...points];
+  const buckets = Math.max(1, Math.floor((max - 2) / 2));
+  const size = (points.length - 2) / buckets;
+  const out: SeriesPoint[] = [points[0]!];
+  for (let b = 0; b < buckets; b++) {
+    const from = 1 + Math.floor(b * size);
+    const to = Math.min(points.length - 1, 1 + Math.floor((b + 1) * size));
+    if (from >= to) continue;
+    let lo = from, hi = from;
+    for (let i = from; i < to; i++) {
+      if (points[i]!.value < points[lo]!.value) lo = i;
+      if (points[i]!.value > points[hi]!.value) hi = i;
+    }
+    for (const i of lo === hi ? [lo] : [Math.min(lo, hi), Math.max(lo, hi)]) out.push(points[i]!);
+  }
+  out.push(points[points.length - 1]!);
+  return out;
+}
+
+/**
+ * Cumulative realized P&L, a step at every exit (legs exiting at the same time
+ * are one step). Starts at zero at the window's start; never interpolated.
+ */
+export function realizedSeries(trades: readonly Trade[], startMs: number): SeriesPoint[] {
+  const closed = trades.filter(isClosedLeg).sort((a, b) => a.exitTime - b.exitTime);
+  const out: SeriesPoint[] = [{ t: startMs, value: 0 }];
+  let cum = 0;
+  for (const t of closed) {
+    cum += t.pnl;
+    const last = out[out.length - 1]!;
+    // Same exit time (or, defensively, an exit before the window start): one step.
+    if (t.exitTime <= last.t) last.value = cum;
+    else out.push({ t: t.exitTime, value: cum });
+  }
+  return out;
+}
+
+export interface DrawdownFigure {
+  /** Peak-to-trough, % of the peak; 0 when there was none. */
+  pct: number;
+  /** Peak-to-trough in currency. */
+  amount: number;
+  peakTime: number | null;
+  troughTime: number | null;
+  /** First time back at or above the peak; null when not recovered by the end. */
+  recoveredTime: number | null;
+}
+
+/** Closed-trade drawdown of initial capital + cumulative realized P&L. */
+export function realizedDrawdown(series: readonly SeriesPoint[], initialCapital: number): DrawdownFigure {
+  let peak = initialCapital;
+  let peakT: number | null = series[0]?.t ?? null;
+  let worst: DrawdownFigure = { pct: 0, amount: 0, peakTime: null, troughTime: null, recoveredTime: null };
+  for (const p of series) {
+    const eq = initialCapital + p.value;
+    if (eq >= peak) {
+      // Back at the peak the worst drawdown fell from: that is its recovery.
+      if (worst.troughTime !== null && worst.recoveredTime === null && worst.peakTime === peakT) worst.recoveredTime = p.t;
+      peak = eq; peakT = p.t;
+      continue;
+    }
+    const amount = peak - eq;
+    if (amount > worst.amount) {
+      worst = { pct: peak > 0 ? (amount / peak) * 100 : 0, amount, peakTime: peakT, troughTime: p.t, recoveredTime: null };
+    }
+  }
+  return worst;
+}
+
+export interface MarkedDrawdown extends DrawdownFigure {
+  /** The run's headline figure, over every bar. */
+  headlinePct: number;
+  /** True when the stored (downsampled) curve's deepest point is shallower than the headline. */
+  sampled: boolean;
+}
+
+/**
+ * The marked drawdown, read from the stored curve with the engine's own
+ * per-point figure. The currency amount comes from the deepest point's own
+ * trough and stored percentage — peak = trough / (1 − dd%) — so it does not
+ * depend on whether the peak itself survived downsampling.
+ */
+export function markedDrawdown(curve: readonly EquityPoint[] | null, headlinePct: number): MarkedDrawdown | null {
+  if (!curve || curve.length === 0) return null;
+  let at = -1;
+  for (let i = 0; i < curve.length; i++) {
+    const d = curve[i]!.drawdownPct;
+    if (finite(d) && (at < 0 || d > curve[at]!.drawdownPct)) at = i;
+  }
+  if (at < 0) return null;
+  const p = curve[at]! as EquityPoint & { low?: number };
+  const trough = Math.min(p.equity, finite(p.low) ? p.low : p.equity);
+  const pct = Math.abs(p.drawdownPct);
+  const peak = pct < 100 ? trough / (1 - pct / 100) : null;
+  const amount = peak === null || !Number.isFinite(peak) ? 0 : Math.max(0, peak - trough);
+  let peakTime: number | null = null;
+  let recoveredTime: number | null = null;
+  if (pct > 0 && peak !== null) {
+    const eps = Math.abs(peak) * 1e-9;
+    for (let i = at; i >= 0; i--) if (curve[i]!.equity >= peak - eps) { peakTime = curve[i]!.t; break; }
+    for (let i = at + 1; i < curve.length; i++) if (curve[i]!.equity >= peak - eps) { recoveredTime = curve[i]!.t; break; }
+  }
+  return {
+    pct, amount, peakTime, troughTime: pct > 0 ? p.t : null, recoveredTime,
+    headlinePct: headlinePct,
+    sampled: headlinePct - pct > 0.005,
+  };
+}
+
+// ── Annualized return ───────────────────────────────────────────────────────
+
+/**
+ * Compound annual rate of the headline net profit, or null when the window is
+ * shorter than `MIN_ANNUALIZE_DAYS` or the account did not survive.
+ */
+export function annualizedReturnPct(netProfit: number, initialCapital: number, startMs: number, endMs: number): number | null {
+  const days = (endMs - startMs) / DAY_MS;
+  if (!finite(days) || days < MIN_ANNUALIZE_DAYS || !(initialCapital > 0)) return null;
+  const growth = (initialCapital + netProfit) / initialCapital;
+  if (!(growth > 0)) return null;
+  const r = (growth ** (365.25 / days) - 1) * 100;
+  return Number.isFinite(r) ? r : null;
+}
+
+// ── Distribution ────────────────────────────────────────────────────────────
+
+export interface HistogramBin { from: number; to: number; win: number; loss: number; breakeven: number }
+
+function niceWidth(raw: number): number {
+  if (!(raw > 0)) return 0.1;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * p) return m * p;
+  return 10 * p;
+}
+
+/** Net-return histogram over entries, bins aligned on zero, ≤ ~16 bins. */
+export function returnHistogram(entries: readonly ReportEntry[]): { width: number; bins: HistogramBin[] } | null {
+  const xs = entries.filter((e) => e.returnPct !== null);
+  if (xs.length === 0) return null;
+  const vals = xs.map((e) => e.returnPct!);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const width = Math.max(0.01, niceWidth((hi - lo) / 12));
+  const first = Math.floor(lo / width), last = Math.floor(hi / width);
+  const bins: HistogramBin[] = [];
+  for (let k = first; k <= last; k++) bins.push({ from: k * width, to: (k + 1) * width, win: 0, loss: 0, breakeven: 0 });
+  for (const e of xs) {
+    const k = Math.min(last, Math.floor(e.returnPct! / width)) - first;
+    bins[k]![e.outcome] += 1;
+  }
+  return { width, bins };
+}
+
+// ── Streaks ─────────────────────────────────────────────────────────────────
+
+export interface Streak { count: number; amount: number; from: number; to: number }
+export interface Streaks { longestWin: Streak | null; longestLoss: Streak | null }
+
+/**
+ * Longest runs of consecutive winning / losing entries, in exit order. A
+ * breakeven ENDS a streak of either kind (it is neither). Ties keep the first.
+ */
+export function streaks(entries: readonly ReportEntry[]): Streaks | null {
+  if (entries.length < MIN_STREAK_ENTRIES) return null;
+  let longestWin: Streak | null = null, longestLoss: Streak | null = null;
+  let cur: (Streak & { kind: Outcome }) | null = null;
+  const close = (): void => {
+    if (!cur) return;
+    if (cur.kind === "win" && cur.count > (longestWin?.count ?? 0)) longestWin = { count: cur.count, amount: cur.amount, from: cur.from, to: cur.to };
+    if (cur.kind === "loss" && cur.count > (longestLoss?.count ?? 0)) longestLoss = { count: cur.count, amount: cur.amount, from: cur.from, to: cur.to };
+  };
+  for (const e of entries) {
+    if (cur && cur.kind === e.outcome && e.outcome !== "breakeven") {
+      cur.count += 1; cur.amount += e.netPnl; cur.to = e.exitTime;
+    } else {
+      close();
+      cur = { kind: e.outcome, count: 1, amount: e.netPnl, from: e.exitTime, to: e.exitTime };
+    }
+  }
+  close();
+  return { longestWin, longestLoss };
+}
+
+// ── Groupings ───────────────────────────────────────────────────────────────
+
+export interface GroupRow { key: string; label: string; count: number; win: number; loss: number; breakeven: number; net: number }
+
+function tally(rows: Map<string, GroupRow>, key: string, label: string, outcome: Outcome, net: number): void {
+  const r = rows.get(key) ?? { key, label, count: 0, win: 0, loss: 0, breakeven: 0, net: 0 };
+  r.count += 1; r[outcome] += 1; r.net += net;
+  rows.set(key, r);
+}
+
+/**
+ * Realized P&L by exit reason, over LEGS (each leg has its own reason; the
+ * engine does not record which signal opened an entry, so "by signal" is by
+ * the signal that CLOSED the leg).
+ */
+export function pnlByExitReason(trades: readonly Trade[]): GroupRow[] {
+  const rows = new Map<string, GroupRow>();
+  for (const t of trades) {
+    if (!isClosedLeg(t)) continue;
+    const reason = t.exitReason?.trim() || "unlabelled";
+    tally(rows, reason, reason, outcomeOf(t.pnl, t.entryPrice * Math.abs(t.qty)), t.pnl);
+  }
+  return [...rows.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+}
+
+export function pnlBySide(entries: readonly ReportEntry[]): GroupRow[] {
+  const rows = new Map<string, GroupRow>();
+  for (const e of entries) tally(rows, e.side, e.side === "long" ? "Long" : "Short", e.outcome, e.netPnl);
+  return [...rows.values()];
+}
+
+export type Period = "day" | "week" | "month" | "quarter" | "year";
+export const PERIODS: readonly Period[] = ["day", "week", "month", "quarter", "year"];
+/** More rows than this and a period is not offered. */
+export const MAX_PERIOD_ROWS = 400;
+
+/** The UTC start of the period containing `ms`. Weeks start Monday 00:00 UTC. */
+export function periodStart(ms: number, period: Period): number {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  switch (period) {
+    case "day": return Date.UTC(y, m, d.getUTCDate());
+    case "week": return Date.UTC(y, m, d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    case "month": return Date.UTC(y, m, 1);
+    case "quarter": return Date.UTC(y, m - (m % 3), 1);
+    case "year": return Date.UTC(y, 0, 1);
+  }
+}
+
+function nextPeriod(start: number, period: Period): number {
+  const d = new Date(start);
+  const y = d.getUTCFullYear(), m = d.getUTCMonth(), day = d.getUTCDate();
+  switch (period) {
+    case "day": return Date.UTC(y, m, day + 1);
+    case "week": return Date.UTC(y, m, day + 7);
+    case "month": return Date.UTC(y, m + 1, 1);
+    case "quarter": return Date.UTC(y, m + 3, 1);
+    case "year": return Date.UTC(y + 1, 0, 1);
+  }
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+export function periodLabel(start: number, period: Period): string {
+  const d = new Date(start);
+  const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  switch (period) {
+    case "day": return d.toISOString().slice(0, 10);
+    case "week": return `wk of ${d.toISOString().slice(0, 10)}`;
+    case "month": return `${MONTHS[m]} ${y}`;
+    case "quarter": return `Q${Math.floor(m / 3) + 1} ${y}`;
+    case "year": return String(y);
+  }
+}
+
+/** How many periods the window spans. */
+export function periodCount(fromMs: number, toMs: number, period: Period): number {
+  let n = 0;
+  for (let s = periodStart(fromMs, period); s <= toMs && n <= MAX_PERIOD_ROWS; s = nextPeriod(s, period)) n++;
+  return n;
+}
+
+/** The coarsest-useful default: about a dozen to a few dozen rows. */
+export function defaultPeriod(fromMs: number, toMs: number): Period {
+  const days = (toMs - fromMs) / DAY_MS;
+  return days <= 31 ? "day" : days <= 180 ? "week" : days <= 3 * 365 ? "month" : days <= 10 * 365 ? "quarter" : "year";
+}
+
+/**
+ * Realized P&L per UTC period, by EXIT time, for every period of the window —
+ * a period with no exit is a row with count 0 (its realized P&L is zero, and
+ * is shown as no exits rather than as a result).
+ */
+export function periodic(entries: readonly ReportEntry[], period: Period, fromMs: number, toMs: number): (GroupRow & { start: number })[] {
+  const rows = new Map<string, GroupRow & { start: number }>();
+  for (let s = periodStart(fromMs, period), n = 0; s <= toMs && n < MAX_PERIOD_ROWS; s = nextPeriod(s, period), n++) {
+    rows.set(String(s), { key: String(s), start: s, label: periodLabel(s, period), count: 0, win: 0, loss: 0, breakeven: 0, net: 0 });
+  }
+  for (const e of entries) {
+    const s = periodStart(e.exitTime, period);
+    const r = rows.get(String(s));
+    if (r) { r.count += 1; r[e.outcome] += 1; r.net += e.netPnl; }
+  }
+  return [...rows.values()];
+}
+
+export type TimeBucket = "hour" | "weekday" | "month";
+
+/** Outcomes by UTC hour / weekday / month of the entry or the exit. Every bucket is listed. */
+export function timeBuckets(entries: readonly ReportEntry[], bucket: TimeBucket, basis: "entry" | "exit"): GroupRow[] {
+  const keys = bucket === "hour" ? Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`)
+    : bucket === "weekday" ? WEEKDAYS : MONTHS;
+  const rows = new Map<string, GroupRow>(keys.map((k) => [k, { key: k, label: k, count: 0, win: 0, loss: 0, breakeven: 0, net: 0 }]));
+  for (const e of entries) {
+    const d = new Date(basis === "entry" ? e.entryTime : e.exitTime);
+    const k = bucket === "hour" ? keys[d.getUTCHours()]! : bucket === "weekday" ? keys[(d.getUTCDay() + 6) % 7]! : keys[d.getUTCMonth()]!;
+    const r = rows.get(k)!;
+    r.count += 1; r[e.outcome] += 1; r.net += e.netPnl;
+  }
+  return [...rows.values()];
+}
+
+// ── Benchmark ───────────────────────────────────────────────────────────────
+
+export interface Benchmark {
+  /** Marked value of the same initial capital held from the first bar. */
+  points: SeriesPoint[];
+  net: number;
+  netPct: number;
+  firstBarTime: number;
+  lastBarTime: number;
+  /** The candles start more than one bar after the run's start. */
+  partial: boolean;
+}
+
+/**
+ * Buy and hold over the run's own window, with the run's capital and
+ * commission: buy at the first bar's OPEN (paying one commission), mark at
+ * each bar's CLOSE on that bar's open time — the strategy curve's own
+ * convention — and sell at the last close paying a second commission in the
+ * final figure. Slippage and spread are not applied (said beside it).
+ * Long only; null when no candle falls in the window.
+ */
+export function buyAndHold(
+  candles: readonly Pick<Candle, "openTime" | "open" | "close">[],
+  startMs: number, endMs: number, initialCapital: number, commissionPct: number,
+): Benchmark | null {
+  const bars = candles.filter((c) => c.openTime >= startMs && c.openTime <= endMs && c.open > 0 && c.close > 0);
+  if (bars.length === 0 || !(initialCapital > 0)) return null;
+  const fee = Math.max(0, commissionPct) / 100;
+  const qty = initialCapital / (bars[0]!.open * (1 + fee));
+  const points = bars.map((c) => ({ t: c.openTime, value: qty * c.close }));
+  const last = bars[bars.length - 1]!;
+  const net = qty * last.close * (1 - fee) - initialCapital;
+  const step = bars.length > 1 ? bars[1]!.openTime - bars[0]!.openTime : DAY_MS;
+  return {
+    points, net, netPct: (net / initialCapital) * 100,
+    firstBarTime: bars[0]!.openTime, lastBarTime: last.openTime,
+    partial: bars[0]!.openTime - startMs > step,
+  };
+}
+
+// ── Reconciliation ──────────────────────────────────────────────────────────
+
+export interface ReconcileCheck { label: string; ok: boolean; detail: string }
+
+/**
+ * The report's figures against the run's stored totals. Every check that can
+ * be made is listed; a failure is shown on the report rather than smoothed
+ * over (an old run whose trade rows were cut short, for instance).
+ */
+export function reconcile(
+  bt: Pick<Backtest, "initialCapital" | "equityCurve"> & { metrics: BacktestMetrics },
+  trades: readonly Trade[],
+): ReconcileCheck[] {
+  const m = bt.metrics;
+  const closed = trades.filter(isClosedLeg);
+  const sum = closed.reduce((s, t) => s + t.pnl, 0);
+  const tol = Math.max(1e-6, Math.abs(bt.initialCapital) * 1e-9, Math.abs(m.netProfit) * 1e-9);
+  const checks: ReconcileCheck[] = [
+    { label: "Closed trade rows", ok: closed.length === m.totalTrades,
+      detail: `${closed.length} closed rows; the run recorded ${m.totalTrades} closed legs` },
+    { label: "Net P&L", ok: Math.abs(sum - m.netProfit) <= tol,
+      detail: `trade rows sum to ${sum.toFixed(2)}; the run recorded ${m.netProfit.toFixed(2)}` },
+  ];
+  const lastCum = [...closed].sort((a, b) => a.exitTime - b.exitTime || a.tradeNo - b.tradeNo).at(-1)?.cumProfit;
+  if (finite(lastCum)) {
+    checks.push({ label: "Cumulative column", ok: Math.abs(lastCum - m.netProfit) <= tol,
+      detail: `last cumulative ${lastCum.toFixed(2)}; net ${m.netProfit.toFixed(2)}` });
+  }
+  if (m.entries !== undefined) {
+    const n = entriesOf(trades, null).length;
+    checks.push({ label: "Entries", ok: n === m.entries, detail: `${n} entries in the rows; the run recorded ${m.entries}` });
+  }
+  const curve = bt.equityCurve;
+  if (curve && curve.length > 0 && !m.openTrade) {
+    const end = curve[curve.length - 1]!.equity;
+    const want = bt.initialCapital + m.netProfit;
+    checks.push({ label: "Final equity", ok: Math.abs(end - want) <= Math.max(tol, Math.abs(want) * 1e-9),
+      detail: `curve ends at ${end.toFixed(2)}; capital + net is ${want.toFixed(2)}` });
+  }
+  return checks;
+}
