@@ -58,14 +58,18 @@ export const ORIGINAL_ADMIN_ID = "00000000-0000-4000-8000-000000000001";
 /** Keys this app writes. Anything else on the origin is not ours to move. */
 const APP_PREFIXES = ["tv.", "tv-", "srtrend.", "ts.", "trading-scene-", "optimizer-"];
 
-/** App keys that describe the DEVICE, not the person: they stay for everyone. */
+/**
+ * App keys that describe the DEVICE, not the person: they stay for everyone.
+ * `trading-scene-bot-appearance` is the retired Classic Bot colours choice
+ * (owner decision 10): never vaulted, removed by the Bot pages on a visit.
+ */
 const DEVICE_KEYS = new Set(["trading-scene-bot-appearance"]);
 
 /**
  * Whether `key` holds account data that must not be seen by another account.
  *
- * Display preferences (anything with "theme" in its name, the Bot's classic
- * look) stay with the device, as they always have. Keys this app did not write
+ * Display preferences (anything with "theme" in its name, the retired Bot
+ * appearance key) stay with the device, as they always have. Keys this app did not write
  * are left exactly where they are.
  */
 export function isAccountScopedKey(key: string): boolean {

@@ -130,23 +130,18 @@ something in this product:
 **Accent is never "this one is selected."** That is what the two state
 neutrals are for.
 
-### Documented exception: Classic Bot appearance
+### Retired: Classic Bot appearance (owner decision 10, 2026-12-20)
 
-At the owner's request (WS-BOTCMD, 2026-11-09), an administrator may tick
-**Classic Bot appearance** on `/bot`. It recolours that page's body with the
-standalone Bot dashboard's navy surfaces and teal accent. It is the one place
-the neutral rule bends, and only for the person who asked:
-
-- opt-in per browser (one localStorage key), **off by default**;
-- the `/bot` body only — the Nav, dialogs (portalled outside it) and every
-  other page keep the neutral tokens;
-- dark theme only: `:root:not([data-theme="light"]) [data-bot-appearance="classic"]`
-  in `globals.css`, after the light block;
-- token overrides only, no second styling framework;
-- labelled **Classic Bot colours** (R20-06, 2026-12-19): it is a colour scheme
-  only; the standalone Classic dashboard is retired (C2) and is not restored;
-- the Bot's own muted grey is 4.0:1 on its panel, below WCAG AA, so muted and
-  faint are lifted to the Platform's contrast (7.9:1 and 6.0:1).
+The opt-in "Classic Bot colours" scheme (navy surfaces, teal accent on `/bot`,
+WS-BOTCMD 2026-11-09 → R20-06) is **retired**, with no exception left to the
+neutral rule. `/bot`, `/bot/bots`, `/bot/accounts` and a bot's form are
+ordinary internal pages: the standard `PageShell` on the app shell's surface,
+the dark and light tokens every page uses, one `h1` ("Execution Bot", or the
+bot's name on its form) and one tab row (`BotShell`). There is no appearance
+switch and no Bot-only token block; do not add one, and do not restore the
+standalone Classic dashboard (C2). A browser that chose the old scheme still
+holds `trading-scene-bot-appearance`; it is never read, and the Bot pages
+remove exactly that key on a visit.
 
 ---
 
@@ -1104,7 +1099,7 @@ from being lost — §9 has the test:
 | the product menu groups Trading and Research, offers every route once, wraps the identity, closes on Escape / outside / Tab out | `tests/dom/productMenuGroups.test.tsx`, `tests/dom/navRoleLinks.test.tsx` |
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |
-| Classic Bot appearance is opt-in, `/bot`-only and dark-only, and never moves the dark/light token blocks | `tests/botControlUi.test.ts`, `tests/dom/botControls.test.tsx` |
+| the Classic Bot appearance is retired: no token block, setter or switch; a stored choice changes nothing and only its own key is removed; the Bot routes share one `h1` and one tab row | `tests/botControlUi.test.ts`, `tests/dom/botPageTruth.test.tsx` |
 | a stock legend names its series in one control (shared `Dropdown`, neutral selected row); crypto/FX have none; the choice is per pane, saved, and reaches every read of the pane's bars; results name the series they read | `tests/dom/equitySeriesControl.test.tsx`, `tests/equityAdjustment.test.ts`, `backend/tests/equityAdjustmentSeries.test.ts` |
 | a backtest result counts one population (entries) per row and names it; the last window is "Validation", never "frozen"; a failed run leads with the reader's sentence and keeps the engine's words behind a disclosure; a run can be reproduced from its page | `tests/dom/researchResult.test.tsx`, `tests/backtestFigures.test.ts` |
 | the Research forms state THIS account's search limits as the server reports them (settings per search, varied settings, candles per setting, markets per batch), never a fixed 200 / 4 / 20; until it answers, no number is stated and the batch keeps its default cap | `tests/dom/researchTabs.test.tsx`, `tests/marketBatch.test.ts`, `backend/tests/searchLimitsDb.test.ts` |
