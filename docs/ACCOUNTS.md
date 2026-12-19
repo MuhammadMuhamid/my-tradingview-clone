@@ -334,6 +334,23 @@ the compare-and-set password change), `platform/backend/tests/twoFactor.test.ts`
 database — nothing of one is visible to or changeable by the other),
 `platform/frontend/tests/dom/accountPages.test.tsx`.
 
+### An address registered by someone else (never verified)
+
+Owner decision 2026-12-20 (item 9): signing in with Google or GitHub never joins,
+merges or reclaims an existing account because the email matches; an existing
+account links a provider only from Profile while signed in. If someone registered
+your address and never verified it, nobody can take it back by signing in. Someone
+with access to the server releases it:
+
+    cd platform/backend && npm run release-unverified-email -- <email>                 # local
+    docker exec -i <backend> node dist/scripts/releaseUnverifiedEmail.js <email>         # deployed
+
+It refuses unless the email was never verified, no Google/GitHub identity is linked,
+two-factor is off and it is not the installation owner's account. It deletes that
+registration through the ordinary account-deletion path (refused while trading is
+open) and appends an `admin_audit` row `auth.unverified_email.released`. The real
+owner then registers or signs in with the address.
+
 ## 7. Email verification, two-factor sign-in and GitHub
 
 Added 2026-11-05 (migration `052_account_security.sql`). `/api/auth/me` reports
