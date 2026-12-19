@@ -40,6 +40,7 @@ import {
   createDisposalGuard, useChartMeasuring, useDetachChartObserver,
 } from "@/lib/chartLifecycle";
 import { autoPriceDigits, fmtPrice, fmtPriceAt, fmtPriceDelta } from "@/lib/format";
+import { autoAxisDigits } from "@/lib/priceTick";
 import { DrawingCanvas } from "@/components/tv/DrawingCanvas";
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { PineDrawingLayer, PineTables } from "@/components/tv/PineDrawingLayer";
@@ -2867,6 +2868,7 @@ export function CandleChart({
    * does, and `minMove` follows from it so the axis does not offer steps it
    * cannot label.
    */
+  const fallbackDigits = autoAxisDigits(null, candles.length ? candles[candles.length - 1]!.close : null, heldSymbol);
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
@@ -2882,10 +2884,11 @@ export function CandleChart({
          * series would have derived for itself from the data.
          */
         const tick = priceTick && priceTick > 0 ? priceTick : null;
-        const digits = autoPriceDigits(tick);
+        // No published tick (a venue outside the symbols table): the legend's magnitude rule, not a flat 2.
+        const digits = tick !== null ? autoAxisDigits(tick, null, heldSymbol) : fallbackDigits;
         axisDigitsRef.current = digits;
         series.applyOptions({
-          priceFormat: { type: "price", precision: digits, minMove: tick ?? 0.01 },
+          priceFormat: { type: "price", precision: digits, minMove: tick ?? 1 / 10 ** digits },
         });
         return;
       }
@@ -2895,7 +2898,7 @@ export function CandleChart({
         priceFormat: { type: "price", precision: digits, minMove: 1 / 10 ** digits },
       });
     } catch { /* the series went away between render and effect */ }
-  }, [precision, chartType, chartReady, priceTick]);
+  }, [precision, chartType, chartReady, priceTick, fallbackDigits]);
 
   /*
    * ── B-08 / B-03 / B-22: how a newly drawn dataset is framed — ONE place ──
