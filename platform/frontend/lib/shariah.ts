@@ -563,10 +563,83 @@ export interface ShariahSymbolStatus {
    * Absent from an older backend.
    */
   instrumentRule?: ShariahInstrumentRule | null;
+  /** R20-08: the account's stock methodology and its evaluation, when it answered for a stock. */
+  equity?: EquityGateAnswer | null;
 }
 
 export type ShariahInstrumentRule =
-  | "conventional_derivative" | "reference_index" | "fx_metal_contract_unresolved" | "equity_fund_unassessed";
+  | "conventional_derivative" | "reference_index" | "fx_metal_contract_unresolved" | "equity_fund_unassessed"
+  | "equity_methodology";
+
+// ── R20-08: personal stock-screening methodology (AAOIFI SS 21) ────────────
+
+export type EquityMethodologyId = "AAOIFI_SS21_TS1";
+
+export interface EquityMethodologyProfile {
+  id: EquityMethodologyId;
+  label: string;
+  shortLabel: string;
+  implementationVersion: string;
+  standard: string;
+  sourceUrl: string;
+  statusUrl: string;
+  availability: "available_with_stated_interpretations";
+  description: string;
+  disclaimer: string;
+  conditions: string[];
+  interpretations: string[];
+  effect: string;
+  openQuestions: string[];
+}
+
+export interface EquityConditionResult {
+  key: string;
+  section: string;
+  outcome: "PASS" | "FAIL" | "REVIEW";
+  inequality: string | null;
+  reason: string;
+}
+
+export interface EquityEvaluation {
+  methodology: EquityMethodologyId;
+  implementationVersion: string;
+  status: ShariahClassification;
+  conditions: EquityConditionResult[];
+  summary: string;
+  purificationPerShare: string | null;
+  evaluatedAt: string;
+}
+
+export interface EquityGateAnswer {
+  methodology: EquityMethodologyId;
+  label: string;
+  implementationVersion: string;
+  sourceUrl: string;
+  factSetId: string | null;
+  evaluation: EquityEvaluation;
+}
+
+export interface EquityMethodologyState {
+  selected: EquityMethodologyId | null;
+  profiles: EquityMethodologyProfile[];
+  changes: { from: string | null; to: string | null; changedBy: string; changedAt: string }[];
+}
+
+export interface EquityFactSet {
+  factSetId: string;
+  instrumentId: string;
+  /** The original imported document (TS_EQUITY_FACTS_V1), exportable as-is. */
+  facts: { security: { instrumentId: string; issuerName: string; ticker: string };
+    financials: { balanceSheetDate: string; currency: string } } & Record<string, unknown>;
+  factsSha256: string;
+  sourceLabel: string | null;
+  importedBy: string; importedAt: string;
+  adoptedBy: string | null; adoptedAt: string | null;
+  supersededAt: string | null;
+  state: "imported" | "adopted" | "superseded";
+  /** The document evaluated under AAOIFI SS 21 (preview; only the adopted one is in force, once selected). */
+  preview: EquityEvaluation;
+}
 
 // ── Shariah Mode, and whether the executing side agrees ─────────────────────
 
@@ -981,6 +1054,20 @@ export const shariahApi = {
   /** OWNER17 SH-01 B1: adopt legacy decisions as this account's own — chosen ones, or every adoptable one. */
   adoptLegacy: (body: { assetIds: string[] } | { all: true }) =>
     req<ShariahLegacyAdoption>("/api/shariah/legacy/adopt", { method: "POST", body: JSON.stringify(body) }),
+
+  /** R20-08: this account's stock methodology, its equity facts, import and explicit adoption. */
+  equityMethodology: () => req<EquityMethodologyState>("/api/shariah/equity-methodology"),
+  setEquityMethodology: (methodology: EquityMethodologyId | null) =>
+    req<{ selected: EquityMethodologyId | null; previous: EquityMethodologyId | null }>("/api/shariah/equity-methodology", {
+      method: "PUT", body: JSON.stringify({ methodology, confirm: true }),
+    }),
+  equityFacts: () => req<{ selected: EquityMethodologyId | null; factSets: EquityFactSet[] }>("/api/shariah/equity-facts"),
+  importEquityFacts: (facts: unknown, sourceLabel?: string) =>
+    req<{ factSet: EquityFactSet }>("/api/shariah/equity-facts/import", {
+      method: "POST", body: JSON.stringify({ facts, ...(sourceLabel ? { sourceLabel } : {}) }),
+    }),
+  adoptEquityFacts: (factSetId: string) =>
+    req<{ factSet: EquityFactSet }>(`/api/shariah/equity-facts/${encodeURIComponent(factSetId)}/adopt`, { method: "POST" }),
 
   /** R21 item 4: this account's cross-venue reuse picture, and an explicit per-listing adoption. */
   crossVenue: () => req<CrossVenueOverview>("/api/shariah/cross-venue"),
