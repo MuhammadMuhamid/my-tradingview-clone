@@ -918,6 +918,7 @@ export function CandleChart({
   priceScale, onPriceScaleChange, resetSignal, goTo, drawingStyleFocusSignal, onDrawingSettings, paneActive,
   chartSettings,
   marketClosed = false,
+  marketStatus,
   market,
 }: {
   symbol: string;
@@ -929,6 +930,12 @@ export function CandleChart({
    * instead of counting down to a bar the market will not trade.
    */
   marketClosed?: boolean;
+  /**
+   * R23 S2: the status line's market mark, from the pane's real session and
+   * feed — `open`, `closed`, `delayed` (stale tail / stream notice) — or null
+   * when neither is known. Absent: the old instrument-type rule (24/7 crypto).
+   */
+  marketStatus?: "open" | "closed" | "delayed" | null;
   /**
    * What `candles` actually are, when that can differ from `symbol` and
    * `interval`: a pane keeps the previous window on screen while the next one
@@ -1454,6 +1461,17 @@ export function CandleChart({
      the whole settings object, which changes identity on every keystroke. */
   const precision = settings.precision;
   /*
+   * R23 A4: the status line prints the instrument's price the way its axis
+   * does — the published tick's decimals (SOL 59.76, not 59.7600), an explicit
+   * Precision choice when pinned, else the magnitude rule. Display only.
+   */
+  const lastCloseForDigits = candles.length ? candles[candles.length - 1]!.close : null;
+  const legendDigits = precision !== "auto" ? precision
+    : priceTick !== null && priceTick !== undefined && priceTick > 0 ? autoPriceDigits(priceTick)
+      : autoAxisDigits(null, lastCloseForDigits, heldSymbol);
+  const priceText = useCallback((n: number | null | undefined) => fmtPriceAt(n, legendDigits), [legendDigits]);
+  const deltaText = (delta: number, reference: number) => fmtPriceDelta(delta, reference, true, legendDigits);
+  /*
    * ── TVP8 F-03-R, and A8 ───────────────────────────────────────────────────
    *
    * The last-price plate is drawn by ONE object — `BarCountdownPrimitive`,
@@ -1607,12 +1625,13 @@ export function CandleChart({
    */
   const quoteFeed = market !== undefined && !replaying && quoteSupported(symbol);
   const showBidAsk = settings.showStatusLine && settings.statusBidAsk && quoteFeed;
+  const tradeSide = !replaying && settings.showStatusLine && settings.statusBuySell ? market?.onTradeSide : undefined;
+  /* R23 A3: Buy/Sell are quote controls — they carry the bid and ask whenever a current one exists. */
   const chartQuote = useChartQuote(symbol, {
-    enabled: quoteFeed && (settings.bidAskLines === "line" || showBidAsk),
+    enabled: quoteFeed && (settings.bidAskLines === "line" || showBidAsk || tradeSide !== undefined),
     relay: { quote: market?.relayQuote ?? null, status: market?.relayStatus ?? null },
   });
   const bookQuote = chartQuote.quote;
-  const tradeSide = !replaying && settings.showStatusLine && settings.statusBuySell ? market?.onTradeSide : undefined;
   /*
    * R6 SL-3: the instrument's 24h change, for the status line's last row.
    *
@@ -2886,7 +2905,7 @@ export function CandleChart({
    * does, and `minMove` follows from it so the axis does not offer steps it
    * cannot label.
    */
-  const fallbackDigits = autoAxisDigits(null, candles.length ? candles[candles.length - 1]!.close : null, heldSymbol);
+  const fallbackDigits = autoAxisDigits(null, lastCloseForDigits, heldSymbol);
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
@@ -4991,18 +5010,22 @@ export function CandleChart({
           own title (`PaneLegend`'s `titleVisible`).
         */}
         {settings.showStatusLine ? <>{identity}</> : null}
-        {settings.showStatusLine && settings.statusSymbol && settings.statusMarketStatus
-          && marketOpen(symbol) === true && (
-          <span
-            data-market-status="open"
-            title="This market is open"
-            className="flex h-4 w-4 shrink-0 items-center justify-center self-center"
-          >
-            <span aria-hidden="true"
-              className="h-2 w-2 rounded-full bg-[var(--ts-positive-strong)]" />
-            <span className="sr-only">Market open</span>
-          </span>
-        )}
+        {settings.showStatusLine && settings.statusSymbol && settings.statusMarketStatus && (() => {
+          /* R23 S2: open / closed / delayed from the pane's session and feed; nothing when unknown. */
+          const status = marketStatus !== undefined ? marketStatus : marketOpen(symbol) === true ? "open" : null;
+          if (status === null || replaying) return null;
+          const text = status === "open" ? "Market open" : status === "closed" ? "Market closed"
+            : "Data delayed — the newest bar is older than this interval or the stream is not live";
+          const tone = status === "open" ? "bg-[var(--ts-positive-strong)]"
+            : status === "closed" ? "bg-ink-faint" : "bg-warn";
+          return (
+            <span data-market-status={status} title={text}
+              className="flex h-4 w-4 shrink-0 items-center justify-center self-center">
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${tone}`} />
+              <span className="sr-only">{text}</span>
+            </span>
+          );
+        })()}
         {settings.showStatusLine && legend && (
           <div
             style={legendPlate ? { backgroundColor: legendPlate } : undefined}
@@ -5064,10 +5087,10 @@ export function CandleChart({
                   means anything off this chart.
                 */}
                 <span className={legend.brick.direction > 0 ? "text-up" : "text-down"}>
-                  {legend.brick.direction > 0 ? "▲" : "▼"} {fmtPrice(legend.open)} → {fmtPrice(legend.close)}
+                  {legend.brick.direction > 0 ? "▲" : "▼"} {priceText(legend.open)} → {priceText(legend.close)}
                 </span>
                 <span className="hidden sm:inline">
-                  {legend.kind === "pointFigureColumn" ? "box" : "size"} <span className="text-ink">{fmtPrice(legend.brick.size)}</span>
+                  {legend.kind === "pointFigureColumn" ? "box" : "size"} <span className="text-ink">{priceText(legend.brick.size)}</span>
                 </span>
                 <span className="hidden lg:inline">
                   from <span className="text-ink">
@@ -5093,15 +5116,15 @@ export function CandleChart({
                 */}
                 {settings.statusOhlc && (
                   <>
-                    <span className="hidden sm:inline text-ink">O<span className={px}>{fmtPrice(legend.open)}</span></span>
-                    <span className="hidden sm:inline text-ink">H<span className={px}>{fmtPrice(legend.high)}</span></span>
-                    <span className="hidden sm:inline text-ink">L<span className={px}>{fmtPrice(legend.low)}</span></span>
-                    <span className="text-ink">C<span className={px}>{fmtPrice(legend.close)}</span></span>
+                    <span className="hidden sm:inline text-ink">O<span className={px}>{priceText(legend.open)}</span></span>
+                    <span className="hidden sm:inline text-ink">H<span className={px}>{priceText(legend.high)}</span></span>
+                    <span className="hidden sm:inline text-ink">L<span className={px}>{priceText(legend.low)}</span></span>
+                    <span className="text-ink">C<span className={px}>{priceText(legend.close)}</span></span>
                   </>
                 )}
                 {settings.statusBarChange && (
                   <span className={chgUp ? "text-up" : "text-down"}>
-                    {fmtPriceDelta(legend.chg, legend.close)} ({chgUp ? "+" : ""}{legend.chgPct.toFixed(2)}%)
+                    {deltaText(legend.chg, legend.close)} ({chgUp ? "+" : ""}{legend.chgPct.toFixed(2)}%)
                   </span>
                 )}
                 {/*
@@ -5117,7 +5140,7 @@ export function CandleChart({
                     className={`hidden sm:inline ${dayChange.chgPct >= 0 ? "text-up" : "text-down"}`}
                     title="Change over the last 24 hours"
                   >
-                    24h {fmtPriceDelta(dayChange.chg, dayChange.last)}
+                    24h {deltaText(dayChange.chg, dayChange.last)}
                     {" "}({dayChange.chgPct >= 0 ? "+" : ""}{dayChange.chgPct.toFixed(2)}%)
                   </span>
                 )}
@@ -5131,7 +5154,7 @@ export function CandleChart({
                     in from the candles. No quote, no numbers. With Buy/Sell
                     on, the two prices ride on those buttons instead.
                   */
-                  <BidAskReadout quote={bookQuote} reason={chartQuote.reason} format={fmtPrice} />
+                  <BidAskReadout quote={bookQuote} reason={chartQuote.reason} format={priceText} />
                 )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
@@ -5155,7 +5178,7 @@ export function CandleChart({
         */}
         {tradeSide && (
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
-            quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
+            quote={bookQuote} reason={chartQuote.reason} showQuote={quoteFeed} format={priceText} />
         )}
       </div>
       {/*

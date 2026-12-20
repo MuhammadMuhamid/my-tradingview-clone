@@ -5,7 +5,7 @@ import { patternExportCsv, patternExportJson } from "@/lib/candleOverlay";
 import { api as platformApi } from "@/lib/api";
 import { isInterval } from "@/lib/types";
 import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
-import { PATTERN_VIEW_LABEL, viewFor, type PatternTally } from "@/lib/patternPresentation";
+import { patternCountsText, viewFor, type PatternTally } from "@/lib/patternPresentation";
 import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
 
 function download(name: string, content: string, type: string): void {
@@ -38,19 +38,25 @@ export function PatternOverlayControls(props: {
   // R22-03: a chip as wide as what it says until opened; muted when nothing was found.
   const total = props.result.analysis?.patterns.length ?? 0;
   const empty = !props.result.loading && !props.result.error && total === 0;
+  const countsText = patternCountsText({ total, shown: props.shown ?? 0, view });
   return (
     <details name="chart-pattern-controls" data-pattern-dock-empty={empty ? "" : undefined}
       className={`w-auto max-w-full overflow-auto rounded border border-border text-xs text-ink open:w-72 ${empty
         ? "bg-surface/80" : "bg-surface/95 shadow-xl"}`}>
-      <summary className={`flex min-h-11 cursor-pointer select-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
+      {/* R23 A6: a count only for what is drawn; the meaning of the numbers on demand. */}
+      <summary title={countsText} className={`flex min-h-11 cursor-pointer select-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
         empty ? "text-ink-muted" : ""}`}>
-        <span>Candle patterns · {total}</span>
-        <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
-          {props.result.loading ? "analyzing…" : props.result.error ? "could not analyze"
-            : empty ? "none found" : `${PATTERN_VIEW_LABEL[view]} · ${props.shown ?? 0} shown`}
-        </span>
+        <span>Candle patterns{(props.shown ?? 0) > 0 ? ` · ${props.shown}` : ""}</span>
+        {(props.result.loading || props.result.error || empty) && (
+          <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
+            {props.result.loading ? "analyzing…" : props.result.error ? "could not analyze" : "none found"}
+          </span>
+        )}
       </summary>
       <div className="space-y-2 border-t border-border p-2">
+        {!props.result.loading && !props.result.error && !empty && (
+          <p data-pattern-counts className="text-[11px] leading-4 text-ink">{countsText}</p>
+        )}
         <p className="text-[11px] text-ink-muted">
           Confirmed bar-close formations. Fit describes geometry, not expected return.
         </p>

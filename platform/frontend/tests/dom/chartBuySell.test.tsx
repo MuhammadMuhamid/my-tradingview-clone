@@ -18,7 +18,7 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { closeBrowser, FakeSocket, render, resetBrowser, server, settle } from "./harness/env";
 import { idFor } from "./harness/market";
 import { mountChart } from "./harness/chart";
@@ -111,7 +111,19 @@ function Probe({ symbol, relay }: { symbol: string; relay?: { quote: RelayQuote 
 const readout = (): HTMLElement => document.querySelector<HTMLElement>("[data-bid-ask]")!;
 const venueSockets = () => FakeSocket.opened.filter((socket) => socket.url.includes("fixture.invalid"));
 
+/** R23 A3: the venue's REST ticker snapshot (through this app's server), set per test. */
+function snapshotTicker(values: Record<string, number>, quoteObservedAt?: number, observedAt = Date.now()) {
+  server.routes.set("GET /api/market/v1/tickers", (_body, url) => ({
+    contractVersion: "market.v1", errors: [], missing: [],
+    providers: [{ providerId: "coinbase-spot", observations: (url.searchParams.get("instruments") ?? "").split(",").map((id) => ({
+      canonicalInstrumentId: id, providerSymbol: "X", observedAt, values,
+      ...(quoteObservedAt !== undefined ? { quoteObservedAt } : {}),
+      freshness: { state: "fresh", ageMs: 0 } })) }],
+  }));
+}
+
 test("Coinbase: the venue's own ticker bid/ask, one shared socket for two readers, and no quote from a last trade", async () => {
+  snapshotTicker({ last: 77010.5 });   // the snapshot has no book either: only the stream can quote here
   render(<><Probe symbol={BTC_CB} /><Probe symbol={BTC_CB} /></>);
   await settle(6);
   assert.equal(readout().getAttribute("data-bid-ask"), "none");
@@ -133,6 +145,56 @@ test("Coinbase: the venue's own ticker bid/ask, one shared socket for two reader
     time: new Date().toISOString() }));
   await settle(2);
   assert.equal(readout().getAttribute("data-bid-ask"), "none", "a crossed book is not shown as a spread");
+});
+
+test("R23 A3: a silent trade stream is backed by the venue's book snapshot, with the BOOK's time — never a last trade, never one-sided", async () => {
+  const now = Date.now();
+  // Coinbase's /ticker: bid/ask are the book as of the response; `time` is a trade 3 minutes old.
+  snapshotTicker({ last: 59.99, bid: 59.98, ask: 59.99, mid: 59.985 }, now - 500, now - 180_000);
+  render(<Probe symbol={BTC_CB} />);
+  await settle(6);
+  assert.equal(readout().getAttribute("data-bid-ask"), "live", "the book is current although no trade printed");
+  assert.equal(readout().textContent, "Bid 59.98 · 0.01 · Ask 59.99");
+  assert.match(readout().title, /Coinbase Exchange \(book snapshot\)/);
+  const asked = server.calls.filter((c) => c.path.startsWith("/api/market/v1/tickers")).length;
+  assert.equal(asked, 1, "one snapshot read on subscribe, not one per render");
+  cleanup();
+
+  // A backend without the book's own time: the trade time stands, so an old one is shown stale, never live.
+  snapshotTicker({ last: 59.99, bid: 59.98, ask: 59.99 }, undefined, now - 180_000);
+  render(<Probe symbol={BTC_CB} />);
+  await settle(6);
+  assert.equal(readout().getAttribute("data-bid-ask"), "stale");
+  cleanup();
+
+  // One side only, or crossed: no quote is made up.
+  snapshotTicker({ last: 59.99, bid: 59.98 }, now);
+  render(<Probe symbol={BTC_CB} />);
+  await settle(6);
+  assert.equal(readout().getAttribute("data-bid-ask"), "none");
+  cleanup();
+  snapshotTicker({ last: 59.99, bid: 60.5, ask: 59.99 }, now);
+  render(<Probe symbol={BTC_CB} />);
+  await settle(6);
+  assert.equal(readout().getAttribute("data-bid-ask"), "none");
+});
+
+test("R23 A3: Sell/Buy are quote controls — the current bid and ask ride on them in their own action colours", () => {
+  const now = Date.now();
+  const quote = { bid: 59.7, ask: 59.71, at: now, source: "Coinbase Exchange" };
+  render(<ChartTradeButtons symbol={BTC_CB} onSide={() => {}} quote={quote} showQuote format={fmt} now={now} />);
+  const sell = document.querySelector<HTMLElement>("[data-trade-side=SELL]")!;
+  const buy = document.querySelector<HTMLElement>("[data-trade-side=BUY]")!;
+  assert.equal(sell.querySelector("[data-trade-price]")!.textContent, "59.70");
+  assert.equal(buy.querySelector("[data-trade-price]")!.textContent, "59.71");
+  assert.equal(document.querySelector("[data-trade-spread]")!.textContent, "0.01");
+  assert.match(sell.className, /text-down/, "SELL is the sell red");
+  assert.match(buy.className, /text-accent/, "BUY is the action blue, not the candle colour");
+  assert.doesNotMatch(buy.className, /text-up/);
+  assert.equal(buy.getAttribute("aria-label"), "Buy BTCUSD at 59.71");
+  const mode = document.querySelector<HTMLElement>("[data-trade-mode]")!;
+  assert.equal(mode.textContent, "Paper");
+  assert.match(mode.className, /border-warn/, "one unmistakable mode badge, as the ticket draws it");
 });
 
 test("review LOW-2: a frame without both sides never wipes a valid quote; LOW-1: a new market never shows the last one's", async () => {
@@ -169,6 +231,7 @@ test("review LOW-2: a frame without both sides never wipes a valid quote; LOW-1:
 });
 
 test("a venue whose stream has no bid/ask says so; a U.S. stock has no quote feed and asks for none", async () => {
+  snapshotTicker({ last: 77050 });
   const view = render(<Probe symbol={BTC_PERP} />);
   await settle(6);
   const socket = venueSockets()[0]!;

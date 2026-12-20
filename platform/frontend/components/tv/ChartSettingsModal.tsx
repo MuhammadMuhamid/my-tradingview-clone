@@ -756,14 +756,19 @@ export function ChartSettingsModal(props: {
               <CheckRow label="Last day change values" checked={settings.statusDayChange}
                 disabled={statusOff} onChange={(v) => set("statusDayChange", v)} />
               {/* R20-10: offered where the chart has a quote feed, like the bid/ask lines. */}
+              {/* R23 A3: with Buy/Sell on, the bid and ask ride on those buttons, so this
+                  separate readout would change nothing — said, not silently inert. */}
               {hasBidAsk && (
-                <CheckRow label="Bid and ask" checked={settings.statusBidAsk} disabled={statusOff}
-                  onChange={(v) => set("statusBidAsk", v)} />
+                <CheckRow label="Bid and ask" checked={settings.statusBidAsk}
+                  disabled={statusOff || (hasBuySell && settings.statusBuySell)}
+                  onChange={(v) => set("statusBidAsk", v)}
+                  note={hasBuySell && settings.statusBuySell ? "Shown on the Buy/Sell buttons while they are on." : undefined} />
               )}
               {/* R22-02: each opens the existing order ticket with that side chosen; never submits. */}
               {hasBuySell && (
                 <CheckRow label="Buy/sell buttons" checked={settings.statusBuySell} disabled={statusOff}
-                  onChange={(v) => set("statusBuySell", v)} />
+                  onChange={(v) => set("statusBuySell", v)}
+                  note="Sell at the bid, Buy at the ask, with the spread; each opens the order ticket — nothing is sent from the chart." />
               )}
 
               <Section>Indicators</Section>

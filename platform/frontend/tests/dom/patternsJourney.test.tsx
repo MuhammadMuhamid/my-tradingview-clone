@@ -71,9 +71,11 @@ test("Indicators search, right-click, and both dock managers share the pane’s 
   assert.equal(screen.getByRole("menuitemcheckbox", { name: "Candlestick patterns" }).getAttribute("aria-checked"), "true");
   await chooseMenuItem("Chart patterns");
 
-  for (const name of [/^Candle patterns ·/, /^Chart patterns ·/]) {
-    const dock = within(screen.getByText(name).closest("details")!);
-    fireEvent.click(dock.getByText(name));
+  // R23 A6: the chip reads "<Kind> patterns" (plus a count only for what is drawn).
+  for (const name of [/^Candle patterns( · \d+)?$/, /^Chart patterns( · \d+)?$/]) {
+    const summary = [...document.querySelectorAll("details > summary")].find((el) => name.test(el.firstElementChild?.textContent ?? ""))!;
+    const dock = within(summary.closest("details")!);
+    fireEvent.click(summary);
     fireEvent.click(dock.getByRole("button", { name: "Manage in Indicators" }));
     await settle(4);
     assert.equal(dialog().getByRole("tab", { name: "Patterns" }).getAttribute("aria-selected"), "true");
@@ -130,7 +132,7 @@ test("a candlestick link locates the exact bar inside the real chart range and h
   link("candles", "hammer_bullish", `&at=${at}&through=${through}`);
   const chart = await mountChart();
   await screen.findByText(/^Screener selection: Hammer - Bullish/);
-  assert.ok(screen.getByText(/^Candle patterns · 1$/));
+  assert.ok(screen.getByText(/^Candle patterns · 1$/), "the one selected bar is drawn");
   const { from, to } = priceView(chart.container);
   assert.ok(from <= at / 1000 && to >= at / 1000, `selected bar ${at / 1000} is outside ${from}…${to}`);
   assert.ok(to < hours[hours.length - 1]![0] / 1000, "Go to moved away from the latest candle");
@@ -147,6 +149,17 @@ test("a candlestick link locates the exact bar inside the real chart range and h
   assert.equal(checked("Hammer - Bullish"), "true");
   assert.equal(checked("Doji"), "false");
 });
+
+/** R23 A6: the classical dock's explanation of its numbers (its summary's tooltip). */
+async function waitForDockTitle(pattern: RegExp): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    const summary = [...document.querySelectorAll("details > summary")]
+      .find((el) => /^Chart patterns/.test(el.firstElementChild?.textContent ?? ""));
+    if (summary && pattern.test(summary.getAttribute("title") ?? "")) return;
+    await settle();
+  }
+  assert.fail(`no Chart patterns dock titled ${pattern}`);
+}
 
 function doubleTop(id: string) {
   return { occurrence_id: id, id: "double_top", name: "Double Top", status: "reached",
@@ -167,7 +180,7 @@ test("a classical link uses the exact stable occurrence, then dismissal restores
   assert.deepEqual(req.settings, { include_developing: true, status_filter: "all" });
   assert.equal(req.candles.at(-1)?.open_time, through);
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  await screen.findByText(/^Chart patterns · 2$/);
+  await waitForDockTitle(/^2 found in the loaded bars/);
   assert.equal(screen.queryByText(/^Screener selection:/), null);
 });
 
@@ -176,7 +189,7 @@ test("classical same-type, same-bar lookalike cannot stand in for a missing occu
   link("classical", "double_top", `&at=${at}&occurrence=${SELECTED}&through=${through}`);
   const chart = await mountChart();
   await screen.findByText(/selected Screener occurrence was not found/);
-  assert.ok(screen.getByText(/^Chart patterns · 0$/));
+  assert.ok(screen.getByText(/^Chart patterns$/), "nothing drawn: no count on the chip");
   // The view stays on the latest candle: a missing hit must not trigger Go to.
   assert.ok(priceView(chart.container).to >= hours[hours.length - 1]![0] / 1000,
     "missing hit must not trigger Go to");

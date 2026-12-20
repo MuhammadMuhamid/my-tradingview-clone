@@ -89,10 +89,14 @@ test("CH-04: one legend row per kind, grouped name × count; no per-plot or per-
   assert.equal(titles.some((t) => /^Target|upper$|lower$/.test(t)), false,
     "no boundary or target gets a legend row of its own");
   // The panels say what was detected and what is shown, by kind.
-  assert.match(screen.getByText(/^Candle patterns · \d+$/).textContent ?? "", /· (399|400)$/);
-  assert.ok(screen.getByText(/Recent · 13[234] shown/));
-  assert.ok(screen.getByText(/^Chart patterns · 3$/));
-  assert.ok(screen.getByText(/Active · 1 shown · 1 awaiting/));
+  // R23 A6: the chip counts what is drawn; the totals are explained on demand (its tooltip).
+  const summaryTitle = (kind: RegExp) => [...document.querySelectorAll("details > summary")]
+    .find((el) => kind.test(el.firstElementChild?.textContent ?? ""))?.getAttribute("title") ?? "";
+  assert.match(screen.getByText(/^Candle patterns · \d+$/).textContent ?? "", /· 13[234]$/);
+  assert.match(summaryTitle(/^Candle patterns/), /^(399|400) found in the loaded bars · 13[234] drawn in the Recent view/);
+  assert.ok(screen.getByText(/^Chart patterns · 1$/));
+  assert.equal(summaryTitle(/^Chart patterns/),
+    "3 found in the loaded bars · 1 drawn in the Active view with the patterns switched on · 1 awaiting a breakout or invalidation");
 });
 
 test("CH-04: views and per-pattern choices change what is drawn, and survive a reload", async () => {

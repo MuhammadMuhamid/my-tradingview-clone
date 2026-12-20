@@ -53,6 +53,8 @@ export interface TickerObservation {
   providerSymbol: string;
   observedAt: number;
   values: Partial<Record<"last" | "bid" | "ask" | "mid" | "mark" | "index", number>>;
+  /** R23 A3: the best bid/ask's own observation time, when it differs from `observedAt` (a last-trade time). */
+  quoteObservedAt?: number;
 }
 
 export type QuantityUnit = "contracts" | "base" | "quote" | "usd";

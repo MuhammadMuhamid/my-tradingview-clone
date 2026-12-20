@@ -28,6 +28,11 @@ export interface NormalizedSpotTicker {
   last: number;
   bid?: number;
   ask?: number;
+  /**
+   * R23 A3: when the venue's best bid/ask is a CURRENT book read whose `time`
+   * names the last trade instead (Coinbase `/ticker`), the book's own time.
+   */
+  quoteObservedAt?: number;
 }
 
 export interface OfficialSpotDependencies {
@@ -192,7 +197,9 @@ export function createOfficialSpotAdapter(definition: OfficialSpotDefinition,
           if (Number.isFinite(row.ask)) values.ask = row.ask;
           if (values.bid !== undefined && values.ask !== undefined) values.mid = (values.bid + values.ask) / 2;
           return [{ canonicalInstrumentId: id, providerSymbol: row.symbol,
-            observedAt: row.observedAt, values }];
+            observedAt: row.observedAt, values,
+            ...(values.mid !== undefined && Number.isFinite(row.quoteObservedAt)
+              ? { quoteObservedAt: row.quoteObservedAt } : {}) }];
         });
       },
     },
@@ -539,7 +546,9 @@ export function officialSpotProductionDependencies(id: string): OfficialSpotDepe
           .map((r) => candle(symbol, interval, number(r[0]) * 1000, r[3], r[2], r[1], r[4], r[5])) }),
       tickers: async (symbols, signal) => mapBounded(symbols, async (symbol) => {
         const r = await json(`https://api.exchange.coinbase.com/products/${encodeURIComponent(symbol)}/ticker`, {}, signal) as Record<string, unknown>;
-        return { symbol, observedAt: Date.parse(String(r.time)), last: number(r.price), bid: number(r.bid), ask: number(r.ask) };
+        // `time` is the last trade's; bid/ask are the book as of this response (R23 A3).
+        return { symbol, observedAt: Date.parse(String(r.time)), last: number(r.price), bid: number(r.bid), ask: number(r.ask),
+          quoteObservedAt: Date.now() };
       }),
     };
   }

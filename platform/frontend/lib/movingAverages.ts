@@ -174,7 +174,8 @@ export const MA_INSTANCE_ID = "moving-averages";
 export const MA_INSTANCE_TITLE = "Moving averages";
 
 /** Turn the visible lines into chart overlays for the given candles. */
-export function buildMaOverlays(candles: Candle[], lines: MaLine[]): ChartOverlay[] {
+/** `digits`: the instrument's own (R23 A4: from its published tick); else the magnitude rule. */
+export function buildMaOverlays(candles: Candle[], lines: MaLine[], digits?: number | null): ChartOverlay[] {
   if (candles.length === 0) return [];
   const closes = candles.map((c) => c.close);
   /*
@@ -184,7 +185,7 @@ export function buildMaOverlays(candles: Candle[], lines: MaLine[]): ChartOverla
    * beside `216.9878` — three different precisions for three prices of the
    * same instrument, which is noise, not information.
    */
-  const precision = pricePrecision(closes[closes.length - 1] ?? 0);
+  const precision = digits ?? pricePrecision(closes[closes.length - 1] ?? 0);
   // Chart times are seconds; candle openTime is epoch milliseconds.
   const times = candles.map((c) => Math.floor(c.openTime / 1000));
 

@@ -33,6 +33,7 @@ import {
 import { changedSuffix, quoteDigits } from "@/lib/format";
 import { fitDecimals, fontOf, numericMeasurer } from "@/lib/fitNumeric";
 import { resolvePriceTick } from "@/lib/priceTick";
+import { usePriceTicks } from "@/lib/instrumentTick";
 import { averageVolume30D, performance as periodPerformance } from "@/lib/instrumentStats";
 import { useInstrumentStats } from "@/lib/useInstrumentStats";
 import { CaretGlyph } from "@/components/ui";
@@ -761,6 +762,14 @@ export function Watchlist({
       .map((name) => bySymbol.get(name))
       .filter((s): s is SymbolInfo => Boolean(s));
   }, [manualSymbols, visibleSymbolNames, tickers, sort]);
+  /*
+   * R23 A4: a listing outside the Binance table (a Coinbase or OANDA row)
+   * is priced to its venue's published tick, the same one its chart uses.
+   */
+  const listingSymbols = useMemo(
+    () => visibleSymbols.filter((s) => resolvePriceTick(symbols, s.symbol) === null).map((s) => s.symbol),
+    [visibleSymbols, symbols]);
+  const listingTick = usePriceTicks(listingSymbols);
 
   /** The sections, in first-appearance order. A sort applies inside them. */
   /*
@@ -1541,7 +1550,7 @@ export function Watchlist({
                  * `Last` and `Chg` share them, which is what the reference
                  * does and what stops one row reading `1.387 / 0.0367`.
                  */
-                const tick = resolvePriceTick(symbols, s.symbol);
+                const tick = resolvePriceTick(symbols, s.symbol) ?? listingTick(s.symbol);
                 const digits = t ? quoteDigits(t.last, tick) : 2;
                 const ticker = displayTicker(s.symbol);
                 const name = displayName(s.symbol);
@@ -1802,7 +1811,7 @@ export function Watchlist({
             classLabel={groupOf(selectedDetails.info)}
             quote24h={selectedDetails.ticker}
             market={marketLine(selectedDetails.info, selectedDetails.ticker)}
-            priceTick={resolvePriceTick(symbols, selectedDetails.info.symbol)}
+            priceTick={resolvePriceTick(symbols, selectedDetails.info.symbol) ?? listingTick(selectedDetails.info.symbol)}
             daily={derivedStats}
             onEdit={() => onAddAlert?.(selectedDetails.info.symbol)}
             onMenu={(at) => openRowMenu(at, selectedDetails.info.symbol)}

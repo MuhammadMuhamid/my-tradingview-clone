@@ -456,6 +456,8 @@ export interface Ticker24h {
 export interface MarketTickerResponse {
   providers: Array<{ providerId: string; observations: Array<{
     canonicalInstrumentId: string; providerSymbol: string; observedAt: number;
+    /** R23 A3: the bid/ask's own time when `observedAt` is the last trade's (Coinbase). */
+    quoteObservedAt?: number;
     values: { last?: number; bid?: number; ask?: number; mid?: number; mark?: number; index?: number };
     freshness: { state: "fresh" | "stale"; ageMs: number };
   }> }>;

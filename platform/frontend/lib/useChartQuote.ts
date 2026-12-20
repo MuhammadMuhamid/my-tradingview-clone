@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import {
-  providerQuoteLabel, quoteRoute, validQuote, type ChartQuote,
+  providerQuoteLabel, QUOTE_STALE_MS, quoteRoute, validQuote, type ChartQuote,
 } from "./chartQuote";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
 import { describeRelayStatus, isRelayDescriptor, type RelayQuote, type RelayStatus } from "./marketStream";
@@ -69,6 +69,9 @@ export function useChartQuote(symbol: string, options: {
   }, [enabled, route, binance.quote, binanceStatus, binanceRefused, relayQuote, relayStatus, ticker]);
 }
 
+/** How often a silent ticker stream is backed by the venue's snapshot (R23 A3). */
+const SNAPSHOT_MS = 10_000;
+
 const WAITING: ChartQuoteState = { quote: null, reason: "Waiting for the venue's first quote…" };
 
 /**
@@ -94,11 +97,41 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
       });
     let stopped = false;
     let release: (() => void) | null = null;
+    let poll: number | null = null;
+    /** The newest quote time held, from either source — an older answer never replaces a newer one. */
+    let lastQuoteAt = 0;
     const controller = new AbortController();
     void api.marketStream(instrument, "ticker", "1m", controller.signal).then((config) => {
       if (stopped) return;
       if (isRelayDescriptor(config)) { set({ quote: null, reason: "This market's quote is not streamed here." }); return; }
       const source = providerQuoteLabel(config.providerId);
+      /*
+       * R23 A3: a venue's ticker CHANNEL speaks only when a trade prints, so a
+       * thin pair (Coinbase SOL/USDT) could sit on "Waiting for the first
+       * quote" for minutes while its book was live. An absent trade is not an
+       * absent book: while the stream has said nothing for half the staleness
+       * bound, read the venue's own ticker snapshot through this app's server
+       * (one bounded request per 10 s per pane, only while
+       * the quote is shown). Its bid/ask carry their own observation time; a
+       * snapshot without both sides, or crossed, changes nothing.
+       */
+      const snapshot = async (): Promise<void> => {
+        if (stopped || Date.now() - lastQuoteAt < QUOTE_STALE_MS / 2) return;
+        if (typeof document !== "undefined" && document.hidden) return;
+        try {
+          const body = await api.marketTickers([instrument], controller.signal);
+          const row = body.providers.flatMap((provider) => provider.observations)
+            .find((item) => item.canonicalInstrumentId === instrument);
+          const pair = row ? validQuote(row.values.bid, row.values.ask) : null;
+          if (!row || !pair || stopped) return;
+          const at = Math.min(row.quoteObservedAt ?? row.observedAt, Date.now());
+          if (at <= lastQuoteAt) return;
+          lastQuoteAt = at;
+          set({ quote: { ...pair, at, source: `${source} (book snapshot)` }, reason: null });
+        } catch { /* the stream's own state still speaks; nothing invented */ }
+      };
+      void snapshot();
+      poll = window.setInterval(() => { void snapshot(); }, SNAPSHOT_MS);
       release = subscribeCanonicalMarket(config, "ticker", "1m", {
         onState: (stream) => {
           if (stream.status === "reconnecting" || stream.status === "stale") {
@@ -109,7 +142,9 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
           if (event.kind !== "ticker" || stopped) return;
           const pair = validQuote(event.bid, event.ask);
           if (pair) {
-            set({ quote: { ...pair, at: Math.min(event.observedAt, Date.now()), source }, reason: null });
+            const at = Math.min(event.observedAt, Date.now());
+            lastQuoteAt = Math.max(lastQuoteAt, at);
+            set({ quote: { ...pair, at, source }, reason: null });
             return;
           }
           // Both sides present but unusable (crossed, zero): the venue's book has moved, so no quote.
@@ -125,7 +160,7 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
       if (stopped || controller.signal.aborted) return;
       set({ quote: null, reason: "This venue offers no quote stream for this market here." });
     });
-    return () => { stopped = true; controller.abort(); release?.(); };
+    return () => { stopped = true; controller.abort(); release?.(); if (poll !== null) window.clearInterval(poll); };
   }, [instrument]);
   if (!instrument) return OFF;
   return held?.instrument === instrument ? held.state : WAITING;

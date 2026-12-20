@@ -170,6 +170,8 @@ export interface NativeStudiesContext {
    * rebuilt when the bars land.
    */
   pending?: boolean;
+  /** R23 A4: the instrument's decimals (its published tick) for price-scaled studies. */
+  priceDigits?: number | null;
 }
 
 /** The legend's words for a study whose bars have not arrived yet. */
@@ -284,8 +286,8 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
   }, [list, scope]);
 
   const precision = useMemo(
-    () => pricePrecision(ctx.candles[ctx.candles.length - 1]?.close ?? 0),
-    [ctx.candles]);
+    () => ctx.priceDigits ?? pricePrecision(ctx.candles[ctx.candles.length - 1]?.close ?? 0),
+    [ctx.candles, ctx.priceDigits]);
   const viewport = useMemo<Viewport>(() => {
     const requested = ctx.viewport ?? DEFAULT_VIEWPORT;
     const visibleBars = Math.max(1, Math.ceil(requested.visibleBars));
