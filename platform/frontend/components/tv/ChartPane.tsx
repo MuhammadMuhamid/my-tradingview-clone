@@ -1717,7 +1717,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 compare={compare}
                 dense={!showIdentityDetail}
                 /* R6 SL-2: the Status-line tab's `Title` dropdown. */
-                titleForm={(pane.chartSettings?.statusTitle) === "symbol" ? "symbol" : "ticker"}
+                titleForm={pane.chartSettings?.statusTitle === "symbol" || pane.chartSettings?.statusTitle === "description"
+                  ? pane.chartSettings.statusTitle : "ticker"}
+                formatPrice={instrumentDigits !== null ? (price: number) => fmtPriceAt(price, instrumentDigits) : undefined}
                 /* B-17: `Title` off hides the title, never the comparison chip. */
                 titleVisible={(pane.chartSettings ?? userDefaultChartSettings()).statusSymbol !== false}
                 onOpenSymbolSearch={props.onOpenSymbolSearch}

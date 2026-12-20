@@ -222,8 +222,11 @@ export function CommandPalette({
                     aria-selected={at === cursor}
                     onMouseMove={() => { if (at !== cursor) setCursor(at); }}
                     onClick={() => choose(command)}
-                    className={`tvc-menu-row flex cursor-pointer items-center gap-2 px-3 text-sm ${
-                      at === cursor ? "bg-state-active text-ink" : "text-ink-muted"}`}
+                    /* The keyboard cursor is the HOVER grey, as the reference's palette draws it —
+                       not the inverted chip a picker uses for "the value you are on" (R23 S3). */
+                    className={`mx-1.5 flex min-h-[var(--ts-workstation-menu-row-height,36px)] cursor-pointer items-center gap-2
+                      rounded-[var(--ts-workstation-radius,4px)] px-2 text-sm ${
+                      at === cursor ? "bg-state-hover text-ink" : "text-ink-muted"}`}
                   >
                     <button
                       type="button"
@@ -241,7 +244,7 @@ export function CommandPalette({
                         <path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6.1L12 16.8 6.7 19.7l1.1-6.1L3.4 9.4l6-.8z" />
                       </svg>
                     </button>
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-ink" data-command-icon>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center" data-command-icon>
                       {command.kind === "drawing" && command.icon
                         ? <Icon name={command.icon} size={22} /> : <KindGlyph kind={command.kind} />}
                     </span>

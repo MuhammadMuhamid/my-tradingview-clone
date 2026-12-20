@@ -42,6 +42,7 @@ import {
 } from "@/lib/chartLifecycle";
 import { autoPriceDigits, fmtPrice, fmtPriceAt, fmtPriceDelta } from "@/lib/format";
 import { autoAxisDigits } from "@/lib/priceTick";
+import { previousDayClose } from "@/lib/documentTitle";
 import { DrawingCanvas } from "@/components/tv/DrawingCanvas";
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { PineDrawingLayer, PineTables } from "@/components/tv/PineDrawingLayer";
@@ -1656,9 +1657,22 @@ export function CandleChart({
    */
   const dayChange = useMemo(() => {
     const row = dayTickers[symbol] ?? dayTickers[symbol.toUpperCase()];
-    return row && row.changeKnown !== false && Number.isFinite(row.chgPct)
-      ? { chg: row.chg, chgPct: row.chgPct, last: row.last } : null;
-  }, [dayTickers, symbol]);
+    if (row && row.changeKnown !== false && Number.isFinite(row.chgPct)) {
+      return { chg: row.chg, chgPct: row.chgPct, last: row.last, basis: "24h" as const };
+    }
+    /*
+     * R23 S2: most feeds publish no 24h open (every venue but Binance here),
+     * so the row printed nothing anywhere else. Its defined fallback is the
+     * tab title's basis: the newest loaded close against the previous UTC
+     * day's last close in the loaded bars — labelled `1D`, explained in its
+     * tooltip, and absent on W/M bars or a window holding one day.
+     */
+    if (!settings.showStatusLine || !settings.statusDayChange) return null;
+    const previous = previousDayClose(candles, interval);
+    const last = candles.length ? candles[candles.length - 1]!.close : null;
+    if (previous === null || last === null || !Number.isFinite(last)) return null;
+    return { chg: last - previous, chgPct: ((last - previous) / previous) * 100, last, basis: "1D" as const };
+  }, [dayTickers, symbol, settings.showStatusLine, settings.statusDayChange, candles, interval]);
   const applyScale = useCallback((next: PriceScaleState) => {
     setOwnPriceScale(next);
     onPriceScaleChange?.(next);
@@ -5137,10 +5151,12 @@ export function CandleChart({
                 */}
                 {settings.statusDayChange && dayChange !== null && (
                   <span
+                    data-day-change={dayChange.basis}
                     className={`hidden sm:inline ${dayChange.chgPct >= 0 ? "text-up" : "text-down"}`}
-                    title="Change over the last 24 hours"
+                    title={dayChange.basis === "24h" ? "Change over the last 24 hours, from the venue's 24h ticker"
+                      : "Change since the previous UTC day's last close in the loaded bars (the tab title's basis)"}
                   >
-                    24h {deltaText(dayChange.chg, dayChange.last)}
+                    {dayChange.basis} {deltaText(dayChange.chg, dayChange.last)}
                     {" "}({dayChange.chgPct >= 0 ? "+" : ""}{dayChange.chgPct.toFixed(2)}%)
                   </span>
                 )}

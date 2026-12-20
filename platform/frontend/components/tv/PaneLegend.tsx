@@ -128,6 +128,8 @@ export interface PaneLegendProps {
    * Compare button as the one route back. Defaults to on.
    */
   titleVisible?: boolean;
+  /** R23 A4: the instrument's own price format (its tick), for the bare last close. */
+  formatPrice?: (price: number) => string;
 
   onOpenSymbolSearch: (paneId: string) => void;
   onInterval: (paneId: string, interval: Resolution) => void;
@@ -343,7 +345,7 @@ export function PaneLegend(props: PaneLegendProps) {
               ? "This window is behind the market — the tail refresh could not reach the current bar."
               : undefined}
           >
-            {fmtPrice(props.lastClose)}
+            {(props.formatPrice ?? fmtPrice)(props.lastClose)}
           </span>
         )}
         {props.pendingInterval ? (
