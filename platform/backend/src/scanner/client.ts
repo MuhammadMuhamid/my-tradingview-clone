@@ -3,7 +3,16 @@ import { config } from "../config";
 export type ScannerMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
 export class ScannerServiceError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  /** R22: why the service could not be reached (an error name/code only — never a body or URL), for the log. */
+  constructor(message: string, readonly status: number, readonly reachFailure?: string) { super(message); }
+}
+
+/** R22: the transport failure's name and code (e.g. "TimeoutError", "TypeError:UND_ERR_SOCKET"). */
+function reachFailureOf(error: unknown): string {
+  const e = error as { name?: unknown; cause?: { code?: unknown; name?: unknown } } | null;
+  const name = typeof e?.name === "string" ? e.name : "Error";
+  const code = typeof e?.cause?.code === "string" ? e.cause.code : typeof e?.cause?.name === "string" ? e.cause.name : "";
+  return code ? `${name}:${code}` : name;
 }
 
 function upstreamMessage(body: unknown, fallback: string): string {
@@ -55,8 +64,8 @@ export async function scannerRequest<T>(input: {
       ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
       signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
     });
-  } catch {
-    throw new ScannerServiceError("Scanner service is unavailable", 503);
+  } catch (error) {
+    throw new ScannerServiceError("Scanner service is unavailable", 503, reachFailureOf(error));
   }
 
   let payload: unknown = null;

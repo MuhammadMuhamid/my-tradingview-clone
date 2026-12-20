@@ -141,7 +141,11 @@ export function patternAnalysisRequest(value: unknown): Record<string, unknown> 
 async function send<T>(reply: FastifyReply, action: () => Promise<T>) {
   try { return await action(); }
   catch (error) {
-    if (error instanceof ScannerServiceError) return reply.code(error.status).send({ error: error.message });
+    if (error instanceof ScannerServiceError) {
+      // R22: an unreachable service is logged with its transport cause (observed once under load as a 503 at ~5 s).
+      if (error.reachFailure) reply.log.warn({ scannerReachFailure: error.reachFailure }, "screener service unreachable");
+      return reply.code(error.status).send({ error: error.message });
+    }
     throw error;
   }
 }

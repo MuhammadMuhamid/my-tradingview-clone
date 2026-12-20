@@ -145,3 +145,12 @@ test("scanner routes are unchanged and standard users reach only the read/analyz
     assert.equal(userMayReach(method, path), allowed, `${method} ${path}`);
   }
 });
+
+test("R22: an unreachable screener keeps its public 503 sentence and carries only the transport cause for the log", async () => {
+  const socket = Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET", message: "other side closed" } });
+  const fetchImpl = (async () => { throw socket; }) as unknown as typeof fetch;
+  await assert.rejects(
+    scannerRequest({ method: "POST", path: "/api/screener/rows", body: {} }, { baseUrl: "http://scanner:8000", fetchImpl }),
+    (error: unknown) => error instanceof ScannerServiceError && error.status === 503
+      && error.message === "Scanner service is unavailable" && error.reachFailure === "TypeError:UND_ERR_SOCKET");
+});
