@@ -109,3 +109,15 @@ test("UXFIX-01 the Bot facts a newcomer cannot decode carry a plain explanation"
   assert.ok(text.includes("nothing reaches an exchange"), "dry run does not say what it means");
   assert.ok(!text.includes("PAPER mode"), "the Platform's internal mode name is still page copy");
 });
+
+// R22-05: each health row reads as its sentence and status; the per-source diagnostics are one click away, not lost.
+test("R22-05: Operational health shows each row's sentence first and keeps its diagnostics in a disclosure", async () => {
+  await show(ops(panel({}, { halted: false, dryRun: true })));
+  const db = document.querySelector("[data-health-details='database']") as HTMLDetailsElement;
+  assert.ok(db, "the database row has its details");
+  assert.equal(db.open, false);
+  assert.match(db.querySelector("summary")!.textContent ?? "", /^Details and evidence source$/);
+  assert.match(db.textContent ?? "", /1\/1 migrations applied/, "the facts are kept, inside the disclosure");
+  const row = db.parentElement!;
+  assert.match(row.querySelector("p")!.textContent ?? "", /Database is reachable/);
+});

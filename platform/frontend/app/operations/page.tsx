@@ -537,11 +537,12 @@ function OperationsView() {
               </div>
               <div className="min-w-0">
                 <p className="text-sm text-ink">{item.summary}</p>
-                {item.facts.length > 0 && (
-                  <p className="mt-0.5 text-xs text-ink-faint">{item.facts.join(" · ")}</p>
-                )}
-                <details className="mt-1 text-xs text-ink-faint">
-                  <summary className="w-fit cursor-pointer rounded text-ink-muted hover:text-ink">Evidence source</summary>
+                {/* R22-05: the sentence and status first; the per-source diagnostics and their evidence one click away. */}
+                <details className="mt-1 text-xs text-ink-faint" data-health-details={item.id}>
+                  <summary className="w-fit cursor-pointer rounded text-ink-muted hover:text-ink">
+                    {item.facts.length > 0 ? "Details and evidence source" : "Evidence source"}
+                  </summary>
+                  {item.facts.length > 0 && <p className="mt-1">{item.facts.join(" · ")}</p>}
                   <p className="mt-1">{item.source}</p>
                 </details>
               </div>

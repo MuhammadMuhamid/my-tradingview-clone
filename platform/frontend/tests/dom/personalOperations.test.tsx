@@ -227,9 +227,10 @@ test("NAV-02: every account's Operations separates a source answering from a fea
   const row = (id: string) => card.querySelector(`[data-feature='${id}']`)?.textContent ?? "";
   assert.match(row("chart-history"), /Answering now: Coinbase Exchange Spot, Kraken Spot\./);
   assert.match(row("chart-history"), /Not answering here: Binance Spot/);
-  // Coinbase and Kraken answering does not make the Screener work.
-  assert.match(row("screener"), /Binance Spot pairs on one shared list/);
-  assert.match(row("screener"), /Other sources answering here are not used by the Screener\./);
+  // R22-05: the starter list is the installation's one exchange; own lists are personal and reach other venues.
+  assert.match(row("screener"), /Shared starter list: Binance Spot/);
+  assert.match(row("screener"), /Your own lists can also hold stocks, ETFs, FX, metals and crypto/);
+  assert.doesNotMatch(row("screener"), /one shared list|not used by the Screener/);
   assert.match(row("screener"), /Not here/);
   assert.match(row("alerts"), /not perpetuals, futures or indices/);
   assert.match(row("shariah"), /Exact spot listings on Binance \(USDT pairs\) and on Coinbase, Kraken\./);

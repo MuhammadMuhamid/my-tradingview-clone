@@ -162,6 +162,9 @@ test("Research → Computers: online and offline computers, refused engine, a sa
   assert.match(old.textContent ?? "", /refused: it runs a different engine version than this site/);
   assert.equal(old.querySelector("[data-computer-sample]"), null);
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /This site does not run research itself/);
+  // R22-05: hosted, recipes go to the account's own computers; no sentence says they run only on the installation computer.
+  assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /Research recipes also run on your own connected computers/);
+  assert.doesNotMatch(document.querySelector("[data-computers-panel]")!.textContent ?? "", /installation computer|installed on/);
   cleanup();
 });
 
@@ -213,6 +216,9 @@ test("disconnect asks first, then says what happened to the runs it held", async
   render(<ComputersPanel />);
   await settle();
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /runs research on the computer it is installed on/);
+  // R22-05: local installation, recipes stay on the installation computer — said only in this mode.
+  assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /research recipes run on the installation computer\./);
+  assert.doesNotMatch(document.querySelector("[data-computers-mode]")!.textContent ?? "", /your own connected computers/);
   fireEvent.click(screen.getByRole("button", { name: "Disconnect Ada's Mac" }));
   fireEvent.click(screen.getByRole("button", { name: "Disconnect now" }));
   await settle();

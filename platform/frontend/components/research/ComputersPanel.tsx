@@ -144,14 +144,17 @@ export function ComputersPanel() {
         <p className="text-[13px] text-ink-muted">
           Backtests, settings searches (built-in strategies and Pine) and Stress analyses run on computers you connect to
           your account — they call this site, open no port, and can only run your research: never place orders, see
-          exchange keys or another person&apos;s work. Research recipes still run only on the computer Trading Scene is
-          installed on.
+          exchange keys or another person&apos;s work.
         </p>
+        {/* R22-05: where research recipes run depends on this server's mode (COMPUTE_EXECUTION), read from the list. */}
         {list && (
           <p className="mt-2 text-[13px] text-ink-muted" data-computers-mode={list.mode}>
             {list.mode === "devices"
-              ? "This site does not run research itself. Until one of your computers is online, your runs wait (they are never sent anywhere else)."
-              : "This Trading Scene runs research on the computer it is installed on. Computers you connect here also take your runs."}
+              ? "This site does not run research itself. Research recipes also run on your own connected computers, on the "
+                + "Research service there and with that computer's own saved prices. Until one of your computers is online, "
+                + "your runs wait (they are never sent anywhere else)."
+              : "This Trading Scene runs research on the computer it is installed on. Computers you connect here also take "
+                + "your backtests, searches and Stress analyses; research recipes run on the installation computer."}
           </p>
         )}
 

@@ -19,6 +19,7 @@
  *     page says what each one blocks.
  */
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, Select, TextInput,
@@ -70,6 +71,25 @@ function Pill({ children, tone }: { children: string; tone: "warn" | "down" | "n
   const skin = tone === "warn" ? "border-warn/30 bg-warn/10 text-warn"
     : tone === "down" ? "border-down/30 bg-down/10 text-down" : "border-border bg-surface-2 text-ink-muted";
   return <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${skin}`}>{children}</span>;
+}
+
+/**
+ * R22-05: the operator sees the installation's status and switches in full. An ordinary account (read-only there)
+ * gets them one click away behind a one-line state, opened by itself whenever something needs attention (a halt,
+ * a latch, or a status that could not be read). The account's own view of the global halt/pause stays in "Your trading".
+ */
+function InstallationScope({ operator, attention, summary, children }: {
+  operator: boolean; attention: boolean; summary: string; children: ReactNode;
+}) {
+  if (operator) return <>{children}</>;
+  return (
+    <details open={attention || undefined} data-installation-details className="group">
+      <summary className="cursor-pointer text-sm text-ink-muted hover:text-ink">
+        Installation status, halts and emergency limits <span className="text-ink-faint">· {summary}</span>
+      </summary>
+      <div className="mt-3 space-y-4">{children}</div>
+    </details>
+  );
 }
 
 type Dialog =
@@ -228,6 +248,52 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
 
   const pctValid = Number.isInteger(pct) && pct >= 1 && pct <= 99;
 
+  // R22-05: one trades card, shown with the account's own activity on the overview (before the installation section).
+  const tradesCard = !off && <Card>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div role="group" aria-label="Trades" className="flex gap-1">
+            {(["active", "closed"] as const).map((value) => (
+              <Button key={value} pressed={tab === value} variant="ghost"
+                onClick={() => showTrades({ tab: value })} className="min-h-11 sm:min-h-0">
+                {value === "active" ? "Open trades" : "Trade history"}
+              </Button>
+            ))}
+          </div>
+          {tab === "closed" && tradeArchive === "yes" && <label className="flex items-center gap-2 text-xs text-ink-muted">
+            <Checkbox checked={showArchived} onChange={(value) => showTrades({ showArchived: value })} label="Show archived" />
+            <span>Show archived</span>
+          </label>}
+          {bots && bots.length > 1 && <label className="flex items-center gap-2 text-xs text-ink-muted">
+            Bot
+            <Select className="min-h-11 sm:min-h-0" value={botId} onChange={(event) => showTrades({ botId: event.target.value })}>
+              <option value="">All bots</option>
+              {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+            </Select>
+          </label>}
+        </div>
+        {!!tradesError && !unreachable && <div className="p-3"><Notice tone="error" role="alert">
+          <span title={messageOf(tradesError)}>The trades could not be read from the Bot. Refresh to try again.</span>
+        </Notice></div>}
+        {!trades && !tradesError && <div className="p-3"><Loading>Reading trades…</Loading></div>}
+        {tab === "closed" && tradeArchive === "no" && <p className="px-4 pt-2 text-xs text-ink-faint">
+          {capabilityNote(tradeArchive, "Archiving trades from Trading Scene")}</p>}
+        {trades && (trades.rows.length === 0
+          ? <Empty>{tab === "active" ? "No open trades."
+            : tradeArchive === "yes" && !showArchived ? "No closed trades to show. Archived trades are hidden; turn on Show archived to see them."
+              : "No closed trades yet."}</Empty>
+          : <>
+            {tab === "closed" && <HistorySummary rows={trades.rows} total={trades.total}
+              archivedHidden={tradeArchive === "yes" && !showArchived} />}
+            <TradesTable tab={tab} rows={trades.rows} actions={tradeActions} />
+            <TradeCards tab={tab} rows={trades.rows} actions={tradeActions} />
+          </>)}
+        {trades && trades.total > trades.pageSize && <div className="flex items-center justify-between border-t border-border px-3 py-2 sm:px-4">
+          <Button variant="ghost" disabled={page <= 1} onClick={() => showTrades({ page: page - 1 })} className="min-h-11 sm:min-h-0">Previous</Button>
+          <span className="text-xs text-ink-faint">Page {page} of {lastPage}</span>
+          <Button variant="ghost" disabled={page >= lastPage} onClick={() => showTrades({ page: page + 1 })} className="min-h-11 sm:min-h-0">Next</Button>
+        </div>}
+      </Card>;
+
   return (
     <BotShell section={overview ? "overview" : "bots"} title="Execution Bot"
       description="Your bots, trades and controls, then the installation-wide switches. Exchange keys stay on the Bot; this page refreshes every 15 seconds while open."
@@ -275,6 +341,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
       */}
       {overview && <>
       <PersonalControlsCard disabledReason={commandsBlocked} />
+      {tradesCard}
       <ExecutionNotificationsCard />
       <section aria-labelledby="bot-installation-heading" data-bot-installation className="space-y-4">
       <div className="border-t border-border pt-4">
@@ -284,6 +351,8 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
             : "Set by the operator for every account, including yours. Shown read-only."}
         </p>
       </div>
+      <InstallationScope operator={isOperator} attention={!!panelError || halted === true || panel?.platformHalt?.halted === true || facts?.risk.latched === true}
+        summary={`Bot ${halted === null ? "halt unknown" : halted ? "halted" : "not halted"} · Platform ${panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "halt unknown"}${facts ? ` · ${facts.dryRun ? "dry run" : "live orders"}` : ""}`}>
       {/* ── status ───────────────────────────────────────────────────────── */}
       <Card>
         <CardHeader title="Bot status" right={panel ? <span className="text-xs text-ink-faint">Read {new Date(panel.readAt).toLocaleTimeString()}</span> : undefined} />
@@ -333,6 +402,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
           send: (requestId) => botControlApi.setRiskLimits(requestId, patch, credential),
           describe: (result) => `Limits saved.${result.latched === true ? " The daily-loss latch is still set; resume separately." : ""}`,
         })} />
+      </InstallationScope>
       </section>
       </>}
 
@@ -343,50 +413,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
         onToggle={(bot) => setDialog({ type: "bot", bot, target: bot.status === "active" ? "paused" : "active" })} /></div>}
       {!overview && !bots && loading && <Loading>Reading your bots…</Loading>}
 
-      {!off && <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div role="group" aria-label="Trades" className="flex gap-1">
-            {(["active", "closed"] as const).map((value) => (
-              <Button key={value} pressed={tab === value} variant="ghost"
-                onClick={() => showTrades({ tab: value })} className="min-h-11 sm:min-h-0">
-                {value === "active" ? "Open trades" : "Trade history"}
-              </Button>
-            ))}
-          </div>
-          {tab === "closed" && tradeArchive === "yes" && <label className="flex items-center gap-2 text-xs text-ink-muted">
-            <Checkbox checked={showArchived} onChange={(value) => showTrades({ showArchived: value })} label="Show archived" />
-            <span>Show archived</span>
-          </label>}
-          {bots && bots.length > 1 && <label className="flex items-center gap-2 text-xs text-ink-muted">
-            Bot
-            <Select className="min-h-11 sm:min-h-0" value={botId} onChange={(event) => showTrades({ botId: event.target.value })}>
-              <option value="">All bots</option>
-              {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-            </Select>
-          </label>}
-        </div>
-        {!!tradesError && !unreachable && <div className="p-3"><Notice tone="error" role="alert">
-          <span title={messageOf(tradesError)}>The trades could not be read from the Bot. Refresh to try again.</span>
-        </Notice></div>}
-        {!trades && !tradesError && <div className="p-3"><Loading>Reading trades…</Loading></div>}
-        {tab === "closed" && tradeArchive === "no" && <p className="px-4 pt-2 text-xs text-ink-faint">
-          {capabilityNote(tradeArchive, "Archiving trades from Trading Scene")}</p>}
-        {trades && (trades.rows.length === 0
-          ? <Empty>{tab === "active" ? "No open trades."
-            : tradeArchive === "yes" && !showArchived ? "No closed trades to show. Archived trades are hidden; turn on Show archived to see them."
-              : "No closed trades yet."}</Empty>
-          : <>
-            {tab === "closed" && <HistorySummary rows={trades.rows} total={trades.total}
-              archivedHidden={tradeArchive === "yes" && !showArchived} />}
-            <TradesTable tab={tab} rows={trades.rows} actions={tradeActions} />
-            <TradeCards tab={tab} rows={trades.rows} actions={tradeActions} />
-          </>)}
-        {trades && trades.total > trades.pageSize && <div className="flex items-center justify-between border-t border-border px-3 py-2 sm:px-4">
-          <Button variant="ghost" disabled={page <= 1} onClick={() => showTrades({ page: page - 1 })} className="min-h-11 sm:min-h-0">Previous</Button>
-          <span className="text-xs text-ink-faint">Page {page} of {lastPage}</span>
-          <Button variant="ghost" disabled={page >= lastPage} onClick={() => showTrades({ page: page + 1 })} className="min-h-11 sm:min-h-0">Next</Button>
-        </div>}
-      </Card>}
+      {!overview && tradesCard}
 
       <footer className="space-y-1 border-t border-border pt-3 text-xs text-ink-faint">
         <p>{RECOVERY_NOTE}</p>
