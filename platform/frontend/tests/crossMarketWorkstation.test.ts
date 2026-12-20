@@ -51,7 +51,8 @@ test("large mixed watchlists cap live canonical subscriptions and retain shared 
   assert.equal(canonicalCandleStreamSupported(FX, "8h"), false);
   assert.equal(canonicalCandleStreamSupported(CONTINUOUS, "15m"), false);
   assert.equal(canonicalCandleStreamSupported("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "15m"), false);
-  assert.equal(canonicalCandleStreamSupported("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "5m"), true);
+  // R24: Coinbase Exchange's public feed has no candle channel at any interval.
+  assert.equal(canonicalCandleStreamSupported("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "5m"), false);
   assert.equal(canonicalCandleStreamSupported(PERP, "15m"), true);
   const source = fs.readFileSync(path.join(ROOT, "lib", "useWatchlistTickers.ts"), "utf8");
   assert.match(source, /directCanonical\.slice\(0, MAX_CANONICAL_WATCHLIST_STREAMS\)/);

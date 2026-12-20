@@ -28,7 +28,7 @@ import {
   marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useChartQuote } from "@/lib/useChartQuote";
-import { QUOTE_STALE_MS, quoteSupported } from "@/lib/chartQuote";
+import { QUOTE_STALE_MS, quoteRoute, quoteSupported } from "@/lib/chartQuote";
 import { BidAskReadout, ChartTradeButtons, type ChartMarketContext } from "@/components/tv/ChartQuoteTrade";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
@@ -1652,6 +1652,18 @@ export function CandleChart({
     relay: { quote: market?.relayQuote ?? null, status: market?.relayStatus ?? null },
   });
   const bookQuote = chartQuote.quote;
+  /*
+   * R24 C: the quote ROW under the symbol/OHLC line — Sell (bid) · spread ·
+   * Buy (ask). Present whenever the status line's Buy/Sell (with an order
+   * route) or Bid and ask is on; its presence never depends on the quote
+   * itself, so a stale feed or a symbol switch cannot shift the legend.
+   */
+  const quoteRow = settings.showStatusLine && !replaying && market !== undefined
+    && (tradeSide !== undefined || settings.statusBidAsk);
+  const quoteReason = chartQuote.reason ?? (quoteFeed ? null : (() => {
+    const route = quoteRoute(symbol);
+    return route.kind === "none" ? route.reason : null;
+  })());
   /*
    * R6 SL-3: the instrument's 24h change, for the status line's last row.
    *
@@ -5201,15 +5213,6 @@ export function CandleChart({
                 {legend.volume !== null && settings.statusVolume && (
                   <span className="hidden xl:inline">{tickCountVolume ? "Tick vol" : "Vol"} <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
                 )}
-                {showBidAsk && !tradeSide && (
-                  /*
-                    R20-10: the best bid and ask and the spread between them —
-                    a quote, not a trade, so it is labelled and never filled
-                    in from the candles. No quote, no numbers. With Buy/Sell
-                    on, the two prices ride on those buttons instead.
-                  */
-                  <BidAskReadout quote={bookQuote} reason={chartQuote.reason} format={priceText} />
-                )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
                   <span data-partial-bar className="text-warn"
@@ -5221,20 +5224,19 @@ export function CandleChart({
             )}
           </div>
         )}
-        {/*
-          R22-02: Sell and Buy. Each opens the existing order ticket with that
-          side chosen; neither submits. Prices ride on them only with the
-          Status line's `Bid and ask` on, and only from a current quote.
-          R22-03: on the status line itself, after the values, rather than a
-          row of their own under it — that row cost every pane ~20px over the
-          candles. A pane too narrow for both wraps them under the values, as
-          a group, like the values under the title.
-        */}
-        {tradeSide && (
-          <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
-            quote={bookQuote} reason={chartQuote.reason} showQuote={quoteFeed} format={priceText} />
-        )}
       </div>
+      {/*
+        R24 C: the quote row, on its own line directly under the symbol/OHLC
+        line and above the indicator legends — out of the OHLC text run, where
+        it used to wrap and push the values about. A fixed-height slot, so a
+        missing, stale or arriving quote never moves what is below it.
+      */}
+      {quoteRow && (
+        <div data-quote-row="" className="flex h-[36px] max-w-full items-center">
+          <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
+            quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
+        </div>
+      )}
       {/*
         FC2-M4: one line per series, with the explanation behind it.
 

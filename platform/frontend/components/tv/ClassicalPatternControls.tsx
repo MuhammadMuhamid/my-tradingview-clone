@@ -1,12 +1,14 @@
 "use client";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { classicalExportCsv, classicalExportJson } from "@/lib/classicalPatterns";
 import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
 import { patternCountsText, type PatternTally } from "@/lib/patternPresentation";
-import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
+import {
+  PatternChoiceRows, PatternPanelHeader, PatternViewChoice, PatternViewEmpty, usePanelDismiss,
+} from "@/components/tv/PatternChoices";
 import { Checkbox } from "@/components/ui";
 
 function download(name: string, content: string, type: string): void {
@@ -25,9 +27,11 @@ export function ClassicalPatternControls(props: {
   tally?: readonly PatternTally[];
   /** How many the chart is showing after the view and the choices. */
   shown?: number;
+  /** Closes the panel (Escape, the close button, a click outside, Done). */
+  onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const panelRef = usePanelDismiss(props.onClose);
   const searchId = useId();
   const catalog = useMemo(() => props.overlay.catalog?.patterns ?? [], [props.overlay.catalog]);
   const shown = useMemo(() => {
@@ -44,30 +48,20 @@ export function ClassicalPatternControls(props: {
   }, [props.result.analysis]);
   const safe = `${props.symbol.replace(/[^A-Za-z0-9]/g, "")}-${props.timeframe}-classical-patterns`;
   /*
-   * R22-03: closed, the dock is a chip as wide as what it says, not a 320px
-   * panel over the top-right of the plot; it widens only when opened. With
-   * nothing found it says so in two words and steps back (no shadow, muted).
+   * R24 C: no permanent chip on the plot. This is the CONTEXTUAL panel the
+   * legend row's settings (or the Indicators dialog) opens; the scan state and
+   * the counts live here, never on the default plot.
    */
   const empty = !props.result.loading && !props.result.error && counts.total === 0;
   const countsText = patternCountsText({ total: counts.total, shown: props.shown ?? 0,
     view: props.overlay.view, awaiting: counts.awaiting });
   return (
-    <details ref={detailsRef} name="chart-pattern-controls" data-pattern-dock-empty={empty ? "" : undefined}
-      className={`fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh]
-        overflow-auto rounded-md border border-border bg-surface text-base text-ink shadow-2xl
-        sm:static sm:w-auto sm:max-w-full sm:rounded sm:text-xs sm:open:w-80 ${empty
-          ? "sm:bg-surface/80 sm:shadow-none" : "sm:bg-surface/95 sm:shadow-xl"}`}>
-      {/* R23 A6: the chip says what is DRAWN (a count only when there is one) or why nothing
-          can be; what 23 / 0 / 8 mean is explained on demand (tooltip, first line inside). */}
-      <summary title={countsText} className={`flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
-        empty ? "text-ink-muted" : ""}`}>
-        <span>Chart patterns{(props.shown ?? 0) > 0 ? ` · ${props.shown}` : ""}</span>
-        {(props.result.loading || props.result.error || empty) && (
-          <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
-            {props.result.loading ? "scanning…" : props.result.error ? "could not scan" : "none found"}
-          </span>
-        )}
-      </summary>
+    <section ref={panelRef} role="dialog" aria-label="Chart patterns settings" data-pattern-panel="chart"
+      data-pattern-dock-empty={empty ? "" : undefined}
+      className="tvc-popover pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh]
+        overflow-auto text-base text-ink sm:static sm:w-80 sm:max-w-full sm:text-xs">
+      <PatternPanelHeader title="Chart patterns" onClose={props.onClose} status={props.result.loading ? "scanning…"
+        : props.result.error ? "could not scan" : empty ? "none found" : null} warn={!!props.result.error} />
       <div className="space-y-2 border-t border-border p-2">
         {!props.result.loading && !props.result.error && !empty && (
           <p data-pattern-counts className="text-[11px] leading-4 text-ink">{countsText}</p>
@@ -98,7 +92,7 @@ export function ClassicalPatternControls(props: {
                 ? props.overlay.status : "all"}
               onChange={(event) => props.overlay.setStatus(
                 event.target.value as "all" | "formed" | "emerging")}
-              className="h-11 w-full rounded border border-border bg-bg px-2">
+              className="h-11 w-full rounded border border-border bg-bg px-2 sm:h-8">
               <option value="all">All</option>
               <option value="formed">Formed</option>
               <option value="emerging">Forming</option>
@@ -106,14 +100,14 @@ export function ClassicalPatternControls(props: {
           </label>
           <div className="space-y-1 text-ink-muted">
             <span>Visibility</span>
-            <label className="flex min-h-11 items-center gap-2.5 rounded border border-border px-2 text-ink">
+            <label className="flex min-h-11 items-center gap-2.5 rounded border border-border px-2 text-ink sm:min-h-8">
               <Checkbox label="Measured targets" checked={props.overlay.showTargets}
                 onChange={props.overlay.setShowTargets} />
               Measured targets
             </label>
           </div>
         </div>
-        <label className="flex min-h-11 items-center gap-2.5">
+        <label className="flex min-h-11 items-center gap-2.5 sm:min-h-7">
           <Checkbox label="Include emerging anchors (when available)" checked={props.overlay.includeDeveloping}
             onChange={(checked) => props.overlay.setIncludeDeveloping(checked)} />
           Include emerging anchors (when available)
@@ -121,7 +115,7 @@ export function ClassicalPatternControls(props: {
         <label htmlFor={searchId} className="sr-only">Search classical chart patterns</label>
         <input id={searchId} type="search" value={query}
           onChange={(event) => setQuery(event.target.value)} placeholder="Search 16 patterns"
-          className="h-11 w-full rounded border border-border bg-bg px-2" />
+          className="h-11 w-full rounded border border-border bg-bg px-2 sm:h-8" />
         <PatternChoiceRows kind="chart" catalog={catalog} shown={shown} tally={props.tally ?? []}
           selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
           allLabel="All 16 catalog patterns"
@@ -137,17 +131,17 @@ export function ClassicalPatternControls(props: {
         )}
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!props.result.analysis}
-            className="min-h-11 rounded border border-border px-2 disabled:opacity-40"
+            className="min-h-11 rounded border border-border px-2 disabled:opacity-40 sm:min-h-7"
             onClick={() => props.result.analysis && download(
               `${safe}.json`, classicalExportJson(props.result.analysis), "application/json")}>Export JSON</button>
           <button type="button" disabled={!props.result.analysis}
-            className="min-h-11 rounded border border-border px-2 disabled:opacity-40"
+            className="min-h-11 rounded border border-border px-2 disabled:opacity-40 sm:min-h-7"
             onClick={() => props.result.analysis && download(
               `${safe}.csv`, classicalExportCsv(props.result.analysis), "text/csv")}>Export CSV</button>
           <button type="button" className="ml-auto min-h-11 rounded bg-accent px-4 font-medium text-white sm:hidden"
-            onClick={() => detailsRef.current?.removeAttribute("open")}>Done</button>
+            onClick={props.onClose}>Done</button>
         </div>
       </div>
-    </details>
+    </section>
   );
 }

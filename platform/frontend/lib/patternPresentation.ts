@@ -204,28 +204,31 @@ export const patternLegendId = (kind: PatternKind): string => `pattern-legend:${
  * not series, and the row must exist even when no geometry is drawable.
  */
 export function patternLegendOverlays(
-  kind: PatternKind, tally: readonly PatternTally[], geometry: readonly ChartOverlay[] = [],
-  state: PatternLegendState = "ready",
+  kind: PatternKind, geometry: readonly ChartOverlay[] = [],
 ): ChartOverlay[] {
   /*
-   * R23 A6: no permanent "Chart patterns  none in view" row. A legend row is
-   * for something DRAWN (or a scan in progress / a scan that could not run);
-   * an analysis that ran and drew nothing says so in its dock, on demand.
+   * R24 C (owner): the default plot carries NO pattern diagnostics — no
+   * counts, no "none in view", no scanning/unavailable text, no chip. An
+   * enabled kind has one ordinary study row: its title and its verbs (eye,
+   * settings → the details panel, remove). Counts, scan state and errors are
+   * that panel's, on demand.
    */
-  if (state === "ready" && tally.length === 0 && geometry.length === 0) return [];
   const id = patternLegendId(kind);
-  // The title is the kind alone: the panel's summary already carries the
-  // detector's total, and the row says what is DRAWN, pattern by pattern.
   const title = PATTERN_KIND_TITLE[kind];
-  const params = patternLegendText(tally, 3, state);
   const member = (overlay: ChartOverlay): ChartOverlay => ({
-    ...overlay, instanceId: id, instanceTitle: title, instanceParams: params,
+    ...overlay, instanceId: id, instanceTitle: title, instanceParams: "",
     statusValueVisible: false, priceScaleLabelVisible: false,
   });
   return [
     member({ id, title, color: PATTERN_LEGEND_COLOR, paneId: "price", data: [] }),
     ...geometry.map(member),
   ];
+}
+
+/** Which pattern kind a legend instance id names, if it is a pattern row. */
+export function patternKindOfLegend(instanceId: string): PatternKind | null {
+  return instanceId === patternLegendId("candle") ? "candle"
+    : instanceId === patternLegendId("chart") ? "chart" : null;
 }
 
 /* ── scale-aware markers ───────────────────────────────────────────────── */

@@ -64,17 +64,24 @@ test("the pattern overlays are one right-click away, and the menu reads their st
 
   await chooseMenuItem("Candlestick patterns");
   await settle();
+  // R24 C (owner): no permanent pattern chip; details on demand from the legend row.
+  // Choosing the row adds the study's legend row; its settings verb opens the overlay's own controls.
+  assert.equal(chart.container.querySelector("[data-pattern-dock]"), null, "nothing parked on the plot");
+  fireEvent.click(screen.getByRole("button", { name: "Candle patterns settings" }));
+  await settle();
   assert.ok(screen.getByRole("group", { name: "Visible candlestick patterns" }),
-    "choosing the row must mount the overlay's own controls on the pane");
+    "choosing the row must make the overlay's own controls reachable on the pane");
+  fireEvent.click(screen.getByRole("button", { name: "Close candle patterns settings" }));
+  await settle();
 
   await rightClickAt(chart.plot, PLOT.x, PLOT.y);
   assert.equal(checkedRow("Candlestick patterns"), "true", "the row must read the overlay's state back");
   await chooseMenuItem("Chart patterns");
   await settle();
-  // R23 A6: the chip reads "Chart patterns" (a count only for what is drawn).
-  assert.ok([...document.querySelectorAll("details > summary")]
-    .some((el) => /^Chart patterns( · \d+)?$/.test(el.firstElementChild?.textContent ?? "")),
-    "choosing the row must mount the classical overlay's own controls on the pane");
+  fireEvent.click(screen.getByRole("button", { name: "Chart patterns settings" }));
+  await settle();
+  assert.ok(screen.getByRole("group", { name: "Visible classical chart patterns" }),
+    "choosing the row must make the classical overlay's own controls reachable on the pane");
 });
 
 test("a switched-on overlay asks the engine for a symbol that engine accepts", async () => {

@@ -58,7 +58,10 @@ test("Sell and Buy name the side and the instrument, say the ticket's mode, and 
   const sell = screen.getByRole("button", { name: "Sell BTCUSD" });
   const buy = screen.getByRole("button", { name: "Buy BTCUSD" });
   assert.match(sell.title, /Nothing is sent until you place the order there/);
-  assert.equal(document.querySelector("[data-trade-mode]")?.textContent, "Paper");
+  // R24 C: the mode is said on the ticket and in each side's description, not as a badge per quote.
+  assert.match(sell.title, /PAPER order ticket/);
+  assert.equal(document.querySelector("[data-trade-mode]")?.getAttribute("data-trade-mode"), "Paper");
+  assert.equal(document.body.textContent?.includes("Paper"), false, "no PAPER badge beside the quote");
   fireEvent.click(sell); fireEvent.click(buy); fireEvent.click(buy);
   assert.deepEqual(sides, [[BTC_CB, "SELL"], [BTC_CB, "BUY"], [BTC_CB, "BUY"]]);
   assert.equal(server.calls.filter((c) => c.method !== "GET").length, 0, "a side click sends nothing");
@@ -73,10 +76,11 @@ test("a view-only market shows both sides disabled with the reason; Binance Spot
   assert.match(sell.title, /Derivatives are view only/);
   fireEvent.click(sell);
   assert.deepEqual(sides, []);
-  assert.equal(document.querySelector("[data-trade-mode]")?.textContent, "View only");
+  assert.equal(document.querySelector("[data-trade-mode]")?.getAttribute("data-trade-mode"), "View only");
   view.unmount();
   render(<ChartTradeButtons symbol="SOLUSDT" onSide={() => {}} botMode="Dry run" quote={null} showQuote={false} format={fmt} />);
-  assert.equal(document.querySelector("[data-trade-mode]")?.textContent, "Dry run");
+  assert.equal(document.querySelector("[data-trade-mode]")?.getAttribute("data-trade-mode"), "Dry run");
+  assert.match(screen.getByRole("button", { name: "Buy SOLUSDT" }).title, /Dry run order ticket/);
 });
 
 test("with Bid and ask on, a current quote rides on the sides; a stale or missing one never does", () => {
@@ -91,12 +95,19 @@ test("with Bid and ask on, a current quote rides on the sides; a stale or missin
   view.rerender(<ChartTradeButtons symbol={BTC_CB} onSide={() => {}} quote={quote} showQuote format={fmt} now={now + 60_000} />);
   assert.equal(priceOf("SELL"), undefined);
   assert.equal(document.querySelector("[data-trade-spread]"), null);
-  assert.equal(document.querySelector("[data-bid-ask]")?.getAttribute("data-bid-ask"), "stale");
+  // R24 C: a stale quote is a compact status with its age; its last prices and time are on hover/focus only.
+  const stale = document.querySelector<HTMLElement>("[data-bid-ask]")!;
+  assert.equal(stale.getAttribute("data-bid-ask"), "stale");
+  assert.equal(stale.textContent, "Stale 62s");
+  assert.equal(stale.tabIndex, 0, "its reason is reachable by keyboard");
+  assert.match(stale.getAttribute("data-help") ?? "", /Last bid 100\.10 \/ ask 100\.30 from Coinbase Exchange/);
   view.rerender(<ChartTradeButtons symbol={BTC_CB} onSide={() => {}} quote={null} reason="Waiting (fixture)."
     showQuote format={fmt} now={now} />);
   const none = document.querySelector<HTMLElement>("[data-bid-ask]")!;
-  assert.equal(none.textContent, "No live quote");
-  assert.equal(none.title, "Waiting (fixture).");
+  assert.equal(none.textContent, "No quote");
+  assert.equal(none.getAttribute("data-help"), "Waiting (fixture).");
+  // The sides keep their size: a dash where the price would be, never a price from elsewhere.
+  assert.equal(document.querySelector("[data-trade-side=BUY]")?.textContent, "—Buy");
   view.rerender(<ChartTradeButtons symbol={BTC_CB} onSide={() => {}} quote={quote} showQuote={false} format={fmt} now={now} />);
   assert.equal(priceOf("BUY"), undefined, "Bid and ask off: plain sides, no quote anywhere");
   assert.equal(document.querySelector("[data-bid-ask]"), null);
@@ -225,13 +236,15 @@ test("R23 A3: Sell/Buy are quote controls — the current bid and ask ride on th
   assert.equal(sell.querySelector("[data-trade-price]")!.textContent, "59.70");
   assert.equal(buy.querySelector("[data-trade-price]")!.textContent, "59.71");
   assert.equal(document.querySelector("[data-trade-spread]")!.textContent, "0.01");
-  assert.match(sell.className, /text-down/, "SELL is the sell red");
-  assert.match(buy.className, /text-accent/, "BUY is the action blue, not the candle colour");
-  assert.doesNotMatch(buy.className, /text-up/);
+  assert.match(sell.className, /border-sell/, "SELL is the sell red");
+  assert.match(sell.innerHTML, /text-sell/);
+  assert.match(buy.className, /border-buy/, "BUY is the action blue, not the candle colour");
+  assert.match(buy.innerHTML, /text-buy/);
+  assert.doesNotMatch(buy.className, /text-up|border-up/);
   assert.equal(buy.getAttribute("aria-label"), "Buy BTCUSD at 59.71");
-  const mode = document.querySelector<HTMLElement>("[data-trade-mode]")!;
-  assert.equal(mode.textContent, "Paper");
-  assert.match(mode.className, /border-warn/, "one unmistakable mode badge, as the ticket draws it");
+  // R24 C: the order is Sell · spread · Buy, as one row.
+  const row = document.querySelector<HTMLElement>("[data-chart-trade]")!;
+  assert.equal(row.textContent, "59.70Sell0.0159.71Buy");
 });
 
 test("review LOW-2: a frame without both sides never wipes a valid quote; LOW-1: a new market never shows the last one's", async () => {

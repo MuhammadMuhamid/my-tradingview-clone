@@ -1126,3 +1126,22 @@ select:not([multiple]):not([size]) {
 }
 .scanner-workspace table.dense td.row-detail,
 .scanner-workspace table.dense td.row-detail * { white-space: normal; }
+
+/*
+ * ── R24 chart lane: a dialog PANEL is never a ring target ─────────────────
+ *
+ * `Modal` focuses its panel (`tabIndex=-1`) on open so Tab starts inside it;
+ * after a keyboard open (`?`, Enter) that programmatic focus matched the rule
+ * above and the whole dialog wore a 2px accent frame until something else was
+ * focused — the "permanent outline" on Chart settings / Keyboard shortcuts.
+ * Like a menu panel (rule above), the panel itself is not a control; every
+ * focusable control INSIDE it keeps its ring.
+ *
+ * A dialog's own search field (`data-dialog-search`: the command palette's,
+ * the shortcuts sheet's) is focused on every open, as the symbol search is,
+ * and is framed by its row rather than ringed — the caret says where focus is.
+ */
+:is(.tv-workstation, .ts-app) [role="dialog"]:focus-visible,
+:is(.tv-workstation, .ts-app) [role="dialog"] input[data-dialog-search]:focus-visible {
+  outline: none;
+}

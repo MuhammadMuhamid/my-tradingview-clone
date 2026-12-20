@@ -556,6 +556,18 @@ export function DrawingCanvas({
     return { time, price: magnetRef.current === "strong" || bestPx <= 24 ? best : Number(price) };
   }, [chart, series, candles, logicalToTime, mapping, times]);
 
+  /*
+   * R24 D: a freehand sample is where the pointer IS — between bars too, to
+   * the second, and never pulled by the magnet. Bar-snapping a brush turned
+   * every sample inside one bar into a vertical step (a staircase stroke).
+   * `toPx` already draws a time between two bars between them.
+   */
+  const toFreeAnchor = useCallback((x: number, y: number): Anchor => {
+    const logical = chart?.timeScale().coordinateToLogical(x) ?? 0;
+    const price = series?.coordinateToPrice(y) ?? 0;
+    return { time: Math.round(logicalToTime(logical as number)), price: Number(price) };
+  }, [chart, series, logicalToTime]);
+
   // ── hit testing ───────────────────────────────────────────────────────────
   const hitTest = useCallback((p: Pt): { id: string; handle: number | null } | null => {
     const list = drawingsRef.current;
@@ -836,7 +848,7 @@ export function DrawingCanvas({
       const draft = draftRef.current;
 
       if (t === "brush" || t === "highlighter") {
-        draftRef.current = { tool: t, points: [anchor] };
+        draftRef.current = { tool: t, points: [toFreeAnchor(p.x, p.y)] };
         return;
       }
       if (need === 0) { // path: click to add, double-click to finish
@@ -886,7 +898,11 @@ export function DrawingCanvas({
       // Freehand brush records while the button is held.
       const draft = draftRef.current;
       if ((draft?.tool === "brush" || draft?.tool === "highlighter") && e.buttons === 1) {
-        draft.points.push(previewRef.current);
+        const sample = toFreeAnchor(p.x, p.y);
+        const prev = draft.points[draft.points.length - 1];
+        // A held, unmoving pointer adds nothing; a move adds exactly where it is.
+        if (!prev || prev.time !== sample.time || prev.price !== sample.price) draft.points.push(sample);
+        previewRef.current = sample;
         e.stopPropagation();
         return;
       }
@@ -1090,7 +1106,7 @@ export function DrawingCanvas({
       window.removeEventListener("mouseup", onUp, true);
       container.style.cursor = "";
     };
-  }, [container, chart, series, hitTest, toAnchor, toPx, commit, onOpenSettings]);
+  }, [container, chart, series, hitTest, toAnchor, toFreeAnchor, toPx, commit, onOpenSettings]);
 
   // Escape cancels, Delete removes the selection — in the FOCUSED pane only.
   /*
@@ -1224,9 +1240,16 @@ export function DrawingCanvas({
         ? draft.points
         : [...draft.points, previewRef.current];
       if (pts.length >= 1) {
+        /*
+         * R24 D: a freehand stroke being drawn is the stroke itself — solid,
+         * in its own style, with no marks at its samples — so what is under
+         * the pointer while the button is held is what release will keep.
+         * Click-placed tools keep the dashed preview of a shape not yet made.
+         */
+        const freehand = STROKE_TOOLS.has(draft.tool);
         drawOne(
           ctx,
-          { id: "draft", tool: draft.tool, points: pts, style: { ...style, dashed: true } },
+          { id: "draft", tool: draft.tool, points: pts, style: freehand ? style : { ...style, dashed: true } },
           toPx, plotW, plotH, false, false, candles
         );
       }
@@ -2460,7 +2483,21 @@ export function drawOne(
       if (d.tool === "highlighter") { ctx.save(); ctx.globalAlpha = 0.28; ctx.lineWidth = Math.max(8, d.style.width * 3); }
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
-      for (let i = 1; i < q.length; i++) ctx.lineTo(q[i]!.x, q[i]!.y);
+      if (STROKE_TOOLS.has(d.tool) && q.length > 2) {
+        /*
+         * R24 D: a freehand stroke is drawn as one smooth curve through its
+         * samples (quadratic segments between sample midpoints), so pointer
+         * sampling never shows as corners. The samples themselves — the
+         * stored geometry — are unchanged and still pass through both ends.
+         */
+        for (let i = 1; i < q.length - 1; i++) {
+          const mid = { x: (q[i]!.x + q[i + 1]!.x) / 2, y: (q[i]!.y + q[i + 1]!.y) / 2 };
+          ctx.quadraticCurveTo(q[i]!.x, q[i]!.y, mid.x, mid.y);
+        }
+        ctx.lineTo(q[q.length - 1]!.x, q[q.length - 1]!.y);
+      } else {
+        for (let i = 1; i < q.length; i++) ctx.lineTo(q[i]!.x, q[i]!.y);
+      }
       ctx.stroke();
       if (d.tool === "highlighter") ctx.restore();
       break;
