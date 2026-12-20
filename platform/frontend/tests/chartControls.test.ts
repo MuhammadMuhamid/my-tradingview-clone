@@ -588,8 +588,9 @@ test("SHORTCUTS — the replay horizon is the newest bar a shortcut can reach", 
   // Nothing in the module consults a clock, which is why the above holds.
   assert.equal(code(read("lib/rangeShortcuts.ts")).includes("Date.now("), false);
 
-  // …and the chart builds the window from the candles it was handed.
-  assert.match(CHART, /loadedWindow\(candles, resolutionMs\(interval\)\)/);
+  // …and the chart builds the window from the candles it was handed, at THEIR
+  // interval (R22-01: a held window's own, while another interval loads).
+  assert.match(CHART, /loadedWindow\(candles, resolutionMs\(heldInterval\)\)/);
 });
 
 test("SHORTCUTS — the library's snap-to-bars does not un-press the button", () => {
@@ -1007,7 +1008,7 @@ test("LEGEND — Renko prints a brick, not a fabricated time candle", () => {
   }
   // So the readout is direction, open → close, size, and the canonical time.
   assert.match(CHART, /legend\.kind === "renkoBrick" \|\| legend\.kind === "pointFigureColumn"/);
-  assert.match(CHART, /fmtChartBarTime\(legend\.brick\.sourceOpenTime, resolutionMs\(interval\), settings\.timeZone\)/);
+  assert.match(CHART, /fmtChartBarTime\(legend\.brick\.sourceOpenTime, resolutionMs\(heldInterval\), settings\.timeZone\)/);
   // And it carries no volume: a brick is not a bar and has no traded size.
   const build = CHART.slice(CHART.indexOf("if (!isRenkoBrick(bar)) return null;"));
   assert.match(build.slice(0, 400), /volume: null/);

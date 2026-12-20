@@ -161,3 +161,29 @@ test("R22-01: a load that returns no bars says so instead of leaving a blank plo
   assert.match(note.textContent ?? "", /No \S+ \S+ bars were returned/);
   assert.ok(note.querySelector('[data-chart-failure-action="retry"]'), "and can be retried");
 });
+
+/** 5m bars with three zero-volume flat bars (the venue's own "no trades") at 100–102. */
+function fiveMinuteWithFlats() {
+  const bars = compactSeries(2_880, { intervalMs: 5 * 60_000, base: 60 });
+  for (const i of [100, 101, 102]) { const [t, , , , c] = bars[i]!; bars[i] = [t, c, c, c, c, 0]; }
+  return bars;
+}
+
+test("R22-01: zero-volume flat bars are drawn bars, never reported as missing", async () => {
+  server.setCandles("SOLUSDT", "5m", fiveMinuteWithFlats());
+  const chart = await mountChart();
+  await pick(chart, "5m");
+  assert.equal(barsDrawn(chart), 2_880);
+  assert.equal(chart.pane(0).querySelector("[data-legend-missing-bars]"), null);
+});
+
+test("R22-01: slots the provider sent no bar for are named in the legend, not silently closed up", async () => {
+  const bars = fiveMinuteWithFlats();
+  server.setCandles("SOLUSDT", "5m", [...bars.slice(0, 500), ...bars.slice(503)]);
+  const chart = await mountChart();
+  await pick(chart, "5m");
+  const note = chart.pane(0).querySelector<HTMLElement>("[data-legend-missing-bars]");
+  assert.ok(note, "the hole is disclosed");
+  assert.equal(note.getAttribute("data-legend-missing-bars"), "3");
+  assert.match(note.getAttribute("title") ?? "", /no bar from the provider, and none is filled in/);
+});

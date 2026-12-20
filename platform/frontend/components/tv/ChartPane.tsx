@@ -28,7 +28,7 @@
  */
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { resolutionMs, type Resolution } from "@/lib/resolution";
+import { isCalendarResolution, resolutionMs, type Resolution } from "@/lib/resolution";
 import { CandleChart, type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import type { PaneAction } from "@/components/tv/IndicatorPane";
 import { useIndicators, type IndicatorsApi } from "@/lib/useIndicators";
@@ -121,8 +121,9 @@ import type { LegendStudyAlert } from "@/lib/menuPayloads";
 import { type Candle, type Trade } from "@/lib/types";
 import { useVolumeProfileRefinement } from "@/lib/useVolumeProfileRefinement";
 import {
-  displaySymbol, displayTicker, isCanonicalInstrumentId,
+  canonicalDisplayParts, displaySymbol, displayTicker, isCanonicalInstrumentId,
 } from "@/lib/instrument";
+import { missingSlots } from "@/lib/historyFreshness";
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
@@ -484,6 +485,18 @@ function ChartPaneImpl(props: ChartPaneProps) {
    */
   const emptyWindow = !history.loading && history.errorLevel !== "error" && holdingRequested
     && !replayActive && history.candles.length === 0;
+  /*
+   * R22-01: slots with NO bar inside a continuous (24/7 crypto) window. On an
+   * index time axis they vanish without a trace, so a hole in the provider's
+   * data looked like a quiet market; a zero-volume flat bar (the venue's own
+   * "no trades") is a bar and is not counted. Session markets' closures are
+   * not holes and are not asked about.
+   */
+  const continuousMarket = ((parts) => !parts || parts.type === "spot" || parts.type === "perpetual")(
+    canonicalDisplayParts(pane.symbol));
+  const gapSlots = useMemo(() => (holdingRequested && continuousMarket && !isCalendarResolution(pane.interval)
+    ? missingSlots(visibleCandles, pane.interval) : 0),
+  [holdingRequested, continuousMarket, pane.interval, visibleCandles]);
 
   /*
    * ── this pane's own BUILT-IN studies ──
@@ -1643,6 +1656,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 symbol={pane.symbol}
                 interval={shownInterval}
                 pendingInterval={history.loading ? pendingInterval : null}
+                missingBars={gapSlots}
                 equityAdjustment={paneEquityAdjustment(pane)}
                 onEquityAdjustment={props.onEquityAdjustment}
                 drawingSeriesMismatch={drawingMismatch}
