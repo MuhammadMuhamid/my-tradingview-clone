@@ -1,7 +1,7 @@
 /** R23 §4: analysis workspace links and per-market section selection (pure). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { analysisHref, analysisSections, marketKind, parseAnalysisLink, returnTarget } from "../lib/analysis/workspace";
+import { analysisHref, analysisSections, marketKind, parseAnalysisLink, recordedOrigin, returnTarget } from "../lib/analysis/workspace";
 
 test("sections per market type", () => {
   assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), ["technicals", "seasonality", "asset", "derivatives"]);
@@ -27,4 +27,21 @@ test("links round-trip; anything malformed is dropped, not guessed", () => {
   assert.deepEqual(returnTarget("screener"), { href: "/screener", label: "Screener" });
   assert.deepEqual(returnTarget("watchlist"), { href: "/chart", label: "Chart" });
   assert.deepEqual(returnTarget(null), { href: "/chart", label: "Chart" });
+});
+
+test("a recorded origin is used only for the same origin, its own page, and while fresh", () => {
+  const store = new Map<string, string>();
+  (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+    getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  const put = (v: unknown) => store.set("ts.analysis.origin.v1", JSON.stringify(v));
+  put({ from: "screener", path: "/screener?view=mine", at: 1_000 });
+  assert.equal(recordedOrigin("screener", 2_000), "/screener?view=mine");
+  assert.equal(recordedOrigin("chart", 2_000), null, "another origin");
+  assert.equal(recordedOrigin("screener", 1_000 + 31 * 60_000), null, "stale");
+  put({ from: "chart", path: "//evil.example/chart", at: 1_000 });
+  assert.equal(recordedOrigin("chart", 2_000), null, "never an off-site path");
+  put({ from: "chart", path: "/alerts", at: 1_000 });
+  assert.equal(recordedOrigin("chart", 2_000), null, "not the origin's page");
+  delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  assert.equal(recordedOrigin("chart", 2_000), null, "no storage");
 });

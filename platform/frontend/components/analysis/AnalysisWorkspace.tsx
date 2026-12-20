@@ -16,7 +16,7 @@ import {
   canonicalDisplayParts, displayName, displayTicker, displayVenue, instrumentTypeLabel,
 } from "@/lib/instrument";
 import {
-  SECTION_LABEL, SECTION_PURPOSE, analysisSections, returnTarget,
+  SECTION_LABEL, SECTION_PURPOSE, analysisSections, recordedOrigin, returnTarget,
   type AnalysisLink, type AnalysisSection,
 } from "@/lib/analysis/workspace";
 import { PageHeader, PageShell } from "@/components/ui";
@@ -55,23 +55,20 @@ export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
 
   /*
    * Back returns to the page that opened this one with its own state: the
-   * browser's history entry when that page is the previous entry (the chart
-   * restores its saved workspace; the Screener its saved view), else a plain
-   * link there.
+   * browser's own back when an entry link in this tab recorded that page as
+   * it navigated here (the chart restores its saved workspace, the Screener
+   * its saved view and scroll), else a plain link to the recorded page or the
+   * origin's page.
    */
-  const [canGoBack, setCanGoBack] = useState(false);
-  useEffect(() => {
-    try {
-      const ref = document.referrer ? new URL(document.referrer) : null;
-      setCanGoBack(!!ref && ref.origin === window.location.origin && ref.pathname === back.href && window.history.length > 1);
-    } catch { setCanGoBack(false); }
-  }, [back.href]);
+  const [origin, setOrigin] = useState<string | null>(null);
+  useEffect(() => { setOrigin(recordedOrigin(link.from)); }, [link.from]);
+  const canGoBack = origin !== null && window.history.length > 1;
 
   return (
     <PageShell aria-label="Instrument analysis">
       <PageHeader
         leading={
-          <Link href={back.href} data-analysis-back
+          <Link href={origin ?? back.href} data-analysis-back
             onClick={(e) => { if (canGoBack) { e.preventDefault(); router.back(); } }}
             className="tvc-control flex h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-[13px] text-ink"
             aria-label={`Back to ${back.label}`}>
@@ -95,7 +92,7 @@ export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
         ) : undefined}
       />
       <div>
-        <div role="tablist" aria-label="Analysis sections" className="flex flex-wrap gap-0.5 overflow-x-auto border-b border-border">
+        <div role="tablist" aria-label="Analysis sections" className="flex gap-0.5 overflow-x-auto border-b border-border">
           {sections.map((s) => (
             <button key={s} type="button" role="tab" id={`analysis-tab-${s}`}
               aria-selected={section === s} aria-controls={`analysis-panel-${s}`} aria-pressed={section === s}

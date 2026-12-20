@@ -5,7 +5,7 @@ import { CalibrationPanel } from "./CalibrationPanel";
 import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/scanner/format";
 import { platformSpotSymbol, scannerActionHrefs } from "@/lib/spotScene";
-import { analysisHref } from "@/lib/analysis/workspace";
+import { analysisHref, rememberAnalysisOrigin } from "@/lib/analysis/workspace";
 import { rowMarketLabel, rowName } from "@/lib/scanner/columns";
 import { useCanTrade } from "@/lib/session";
 import { patternChartQuery } from "@/lib/patternLibrary";
@@ -181,7 +181,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
               <span className="mr-1 text-xs font-semibold">{name} · {marketLabel}</span>
               {chartHref && <Link href={chartHref} className={linkClass}>Open Chart</Link>}
               {/* R23 §4: the same exact listing the chart would open, in the read-only analysis workspace. */}
-              {actions.chart && analysisSymbol && <Link href={analysisHref(analysisSymbol, "screener")} className={linkClass}>Analysis</Link>}
+              {actions.chart && analysisSymbol && <Link href={analysisHref(analysisSymbol, "screener")} onClick={() => rememberAnalysisOrigin("screener")} className={linkClass}>Analysis</Link>}
               {actions.alert && <Link href={actions.alert} className={linkClass}>Create Alert</Link>}
               {actions.trade && canTrade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
               {!actions.chart && (

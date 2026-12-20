@@ -8,7 +8,7 @@ import type { Resolution } from "@/lib/resolution";
 import { displaySymbol } from "@/lib/instrument";
 import { TechnicalsView } from "@/components/technicals/TechnicalsView";
 import Link from "next/link";
-import { analysisHref } from "@/lib/analysis/workspace";
+import { analysisHref, rememberAnalysisOrigin } from "@/lib/analysis/workspace";
 
 export function TechnicalsPanel({ symbol, interval }: { symbol: string; interval: Resolution }) {
   return (
@@ -22,7 +22,7 @@ export function TechnicalsPanel({ symbol, interval }: { symbol: string; interval
           <p className="truncate text-[10px] text-ink-faint">Technical Ratings (26 inputs) and standard pivots</p>
         </div>
         {/* R23 §4: the whole read-only analysis workspace for this pane's listing; Back returns here. */}
-        <Link href={analysisHref(symbol, "chart", interval)} data-open-analysis
+        <Link href={analysisHref(symbol, "chart", interval)} data-open-analysis onClick={() => rememberAnalysisOrigin("chart")}
           data-tooltip="Open the analysis workspace — technicals, seasonality and, where available, fundamentals"
           className="tvc-control flex h-7 shrink-0 items-center rounded-md border border-border px-2 text-[11px] text-ink">
           Full analysis

@@ -17,7 +17,7 @@ import AnalysisPage from "@/app/analysis/page";
 import { TechnicalsPanel } from "@/components/tv/TechnicalsPanel";
 import { WatchlistDetails } from "@/components/tv/WatchlistDetails";
 import { RowDetail } from "@/components/scanner/RowDetail";
-import { analysisHref, parseAnalysisLink } from "@/lib/analysis/workspace";
+import { analysisHref, parseAnalysisLink, rememberAnalysisOrigin } from "@/lib/analysis/workspace";
 import { clearTechnicalsMemo } from "@/lib/useTechnicals";
 import { clearSeasonalityMemo } from "@/components/analysis/SeasonalityView";
 import { clearSectionMemo } from "@/components/analysis/useSectionLoad";
@@ -168,14 +168,23 @@ test("a link without a market explains instead of guessing", async () => {
   assert.match(document.body.textContent!, /does not name a market/);
 });
 
-test("Back uses the browser history when the origin page is the previous entry", async () => {
-  Object.defineProperty(document, "referrer", { value: `${window.location.origin}/chart`, configurable: true });
-  window.history.pushState(null, "", "/chart");
+test("Back is the browser's back when an entry link in this tab recorded the origin; else a link", async () => {
+  window.history.replaceState(null, "", "/screener?view=mine");
+  rememberAnalysisOrigin("screener");
+  window.history.pushState(null, "", "/analysis");
+  open(new URLSearchParams({ symbol: AAPL, from: "screener" }).toString());
+  await settle(4);
+  const link = screen.getByRole("link", { name: "Back to Screener" });
+  assert.equal(link.getAttribute("href"), "/screener?view=mine", "the exact page that opened it");
+  fireEvent.click(link);
+  assert.deepEqual(back, ["back"]);
+  // A different origin recorded (or none): a plain link, no history step.
+  sessionStorage.clear();
+  back.length = 0;
   open(new URLSearchParams({ symbol: BTC, from: "chart" }).toString());
   await settle(4);
-  fireEvent.click(screen.getByRole("link", { name: "Back to Chart" }));
-  assert.deepEqual(back, ["back"]);
-  Object.defineProperty(document, "referrer", { value: "", configurable: true });
+  const plain = screen.getAllByRole("link", { name: "Back to Chart" }).at(-1)!;
+  assert.equal(plain.getAttribute("href"), "/chart");
 });
 
 // ── entry points ──────────────────────────────────────────────────────────

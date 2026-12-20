@@ -63,6 +63,33 @@ export function parseAnalysisLink(search: string): AnalysisLink | null {
   };
 }
 
+const ORIGIN_KEY = "ts.analysis.origin.v1";
+const ORIGIN_TTL_MS = 30 * 60_000;
+
+/**
+ * Called by an entry link as it navigates: which page (exact path and query)
+ * opened the workspace in THIS tab. Session-only, nothing about the account.
+ */
+export function rememberAnalysisOrigin(from: AnalysisOrigin): void {
+  try {
+    sessionStorage.setItem(ORIGIN_KEY, JSON.stringify({ from, path: `${window.location.pathname}${window.location.search}`, at: Date.now() }));
+  } catch { /* storage unavailable: Back falls back to a plain link */ }
+}
+
+/**
+ * The page this tab came from, when an entry link recorded it moments ago for
+ * the same origin — then Back can be the browser's own back (scroll and page
+ * state restored). Null when the workspace was opened any other way.
+ */
+export function recordedOrigin(from: AnalysisOrigin | null, now = Date.now()): string | null {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(ORIGIN_KEY) ?? "null") as { from?: string; path?: string; at?: number } | null;
+    if (!raw || raw.from !== from || typeof raw.path !== "string" || !raw.path.startsWith("/") || raw.path.startsWith("//")) return null;
+    if (typeof raw.at !== "number" || now - raw.at > ORIGIN_TTL_MS) return null;
+    return raw.path.split("?")[0] === returnTarget(from).href ? raw.path : null;
+  } catch { return null; }
+}
+
 /** Where Back goes: the chart for the chart and its watchlist, else the Screener. */
 export function returnTarget(from: AnalysisOrigin | null): { href: string; label: string } {
   return from === "screener" ? { href: "/screener", label: "Screener" } : { href: "/chart", label: "Chart" };

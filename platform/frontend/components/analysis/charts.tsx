@@ -68,7 +68,7 @@ export function MiniLineChart({ points, label, format, height = 180, color = "va
   const x = (t: number) => PAD.left + ((t - t0) / (t1 - t0 || 1)) * plotW;
   const y = (v: number) => PAD.top + (1 - (v - yMin) / (yMax - yMin)) * plotH;
   const path = points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
-  const ticks = niceTicks(yMin, yMax, 3);
+  const ticks = niceTicks(yMin, yMax, 4);
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
   const pick = (clientX: number, box: DOMRect) => {
     const t = t0 + ((clientX - box.left - PAD.left) / plotW) * (t1 - t0);

@@ -82,7 +82,12 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
                     <td className="px-2 py-1 text-ink-muted">{id.settlementAsset}</td>
                     <td className="px-2 py-1 text-right tabular text-ink">{quote?.prices.mark ? fmtPrice(quote.prices.mark) : "—"}</td>
                     <td className="px-2 py-1 text-right tabular text-ink">{quote?.funding ? `${signedPct(quote.funding.rate, 4)} / ${hours(quote.funding.intervalMs)}` : "—"}</td>
-                    <td className="px-2 py-1 text-right tabular text-ink">{oi ? `${compact(oi.value)} ${unitLabel(oi.unit, id.baseAsset, id.settlementAsset)}` : "—"}</td>
+                    <td className="px-2 py-1 text-right tabular text-ink"
+                      title={oi?.converted ? `${compact(oi.value)} ${unitLabel(oi.unit, id.baseAsset, id.settlementAsset)} as reported; the venue states the ${unitLabel(oi.converted.unit, id.baseAsset, id.settlementAsset)} equivalent` : undefined}>
+                      {!oi ? "—" : oi.converted
+                        ? `${compact(oi.converted.value)} ${unitLabel(oi.converted.unit, id.baseAsset, id.settlementAsset)}`
+                        : `${compact(oi.value)} ${unitLabel(oi.unit, id.baseAsset, id.settlementAsset)}`}
+                    </td>
                     <td className="px-2 py-1 text-right tabular text-ink">{quote?.basis ? signedPct(quote.basis.rate, 3) : "—"}</td>
                     <td className="px-2 py-1 text-right tabular text-ink-faint">{quote ? new Date(quote.observedAt).toISOString().slice(11, 19) + " UTC" : "no quote"}</td>
                   </tr>

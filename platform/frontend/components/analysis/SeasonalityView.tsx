@@ -55,7 +55,11 @@ function useDailyBars(symbol: string): [Load, () => void] {
   return [state, () => setAttempt((n) => n + 1)];
 }
 
-const pct = (v: number | null, digits = 1) => v === null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}%`;
+const pct = (v: number | null, digits = 1) => {
+  if (v === null) return "—";
+  const text = Math.abs(v).toFixed(digits);
+  return Number(text) === 0 ? `${text}%` : `${v > 0 ? "+" : "−"}${text}%`;
+};
 const SLOTS = ["var(--ts-viz-1)", "var(--ts-viz-2)", "var(--ts-viz-3)"];
 const MAX_HIGHLIGHT = SLOTS.length;
 
@@ -72,10 +76,14 @@ function yearNote(y: YearPath): string | null {
   return parts.length ? parts.join(", ") : null;
 }
 
-/** Diverging cell fill: positive / negative token, strength by magnitude (capped at ±20 %). */
-function cellStyle(cell: MonthCell): React.CSSProperties | undefined {
+/**
+ * Diverging cell fill: positive / negative token, strength by magnitude
+ * relative to this listing's own typical month (90th percentile of |return|),
+ * so a currency's ±2 % months and a coin's ±30 % months both read.
+ */
+function cellStyle(cell: MonthCell, cap: number): React.CSSProperties | undefined {
   if (cell.returnPct === null) return undefined;
-  const a = Math.min(1, Math.abs(cell.returnPct) / 20) * (cell.status === "partial" ? 0.22 : 0.45) + 0.06;
+  const a = Math.min(1, Math.abs(cell.returnPct) / cap) * (cell.status === "partial" ? 0.22 : 0.45) + 0.06;
   return { background: `rgb(var(${cell.returnPct >= 0 ? "--ts-positive-rgb" : "--ts-negative-rgb"}) / ${a.toFixed(3)})` };
 }
 
@@ -172,7 +180,9 @@ function PathChart({ years, picked }: { years: YearPath[]; picked: Array<{ year:
   const [hover, setHover] = useState<number | null>(null);
   const height = 300;
   const shown = years.filter((y) => y.points.length > 0);
-  const all = shown.flatMap((y) => y.points.map((p) => p.pct));
+  // The scale fits the HIGHLIGHTED years (one outlier year must not flatten the rest); grey years are clipped to the plot.
+  const focus = shown.filter((yr) => picked.some((p) => p.year === yr.year));
+  const all = (focus.length ? focus : shown).flatMap((y) => y.points.map((p) => p.pct));
   const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
   const span = hi - lo || 1;
   const yMin = lo - span * 0.05, yMax = hi + span * 0.05;
@@ -217,9 +227,12 @@ function PathChart({ years, picked }: { years: YearPath[]; picked: Array<{ year:
             {w < 520 ? MONTHS[m]!.slice(0, 1) : MONTHS[m]}
           </text>
         ))}
-        {shown.filter((yr) => !picked.some((p) => p.year === yr.year)).map((yr) => (
-          <path key={yr.year} d={path(yr)} fill="none" stroke="var(--ts-ink-faint)" strokeOpacity={0.35} strokeWidth={1} />
-        ))}
+        <clipPath id="seasonality-plot"><rect x={CP.left} y={CP.top} width={plotW} height={plotH} /></clipPath>
+        <g clipPath="url(#seasonality-plot)">
+          {shown.filter((yr) => !picked.some((p) => p.year === yr.year)).map((yr) => (
+            <path key={yr.year} d={path(yr)} fill="none" stroke="var(--ts-ink-faint)" strokeOpacity={0.35} strokeWidth={1} />
+          ))}
+        </g>
         {highlighted.map((h) => (
           <path key={h.year} d={path(h.path)} fill="none" stroke={SLOTS[h.slot]} strokeWidth={2} strokeLinejoin="round"
             strokeDasharray={h.path.flags.length ? "5 3" : undefined} data-year={h.year} />
@@ -245,19 +258,23 @@ function PathChart({ years, picked }: { years: YearPath[]; picked: Array<{ year:
           ))}
         </div>
       )}
-      <p className="mt-1 text-[11px] text-ink-faint">Dashed: a part-year (starts late, ends early, or in progress). Grey: other years.</p>
+      <p className="mt-1 text-[11px] text-ink-faint">Dashed: a part-year (starts late, ends early, or in progress). Grey: other years, cut at the edge of the scale, which fits the highlighted years.</p>
     </div>
   );
 }
 
 function MonthTable({ model }: { model: Seasonality }): ReactNode {
   const years = [...new Set(model.cells.map((c) => c.year))].sort((a, b) => b - a);
+  const excluded = model.cells.filter((c) => c.status === "excluded");
+  const sizes = model.cells.filter((c) => c.status === "complete" && c.returnPct !== null)
+    .map((c) => Math.abs(c.returnPct!)).sort((a, b) => a - b);
+  const cap = Math.max(1, sizes[Math.floor(sizes.length * 0.9)] ?? 10);
   const cell = (year: number, month: number) => model.cells.find((c) => c.year === year && c.month === month);
   const yearPath = (year: number) => model.years.find((y) => y.year === year);
   const stat = (label: string, value: (m: Seasonality["stats"][number]) => string, title: string) => (
     <tr className="border-t border-border">
       <th scope="row" title={title} className="sticky left-0 bg-surface px-2 py-1 text-left font-medium text-ink-muted">{label}</th>
-      {model.stats.map((m) => <td key={m.month} className="px-1.5 py-1 text-right tabular text-ink">{value(m)}</td>)}
+      {model.stats.map((m) => <td key={m.month} className="whitespace-nowrap px-1.5 py-1 text-right tabular text-ink">{value(m)}</td>)}
       <td />
     </tr>
   );
@@ -284,7 +301,7 @@ function MonthTable({ model }: { model: Seasonality }): ReactNode {
                     if (!c) return <td key={m} className="px-1.5 py-1" />;
                     const label = c.status === "excluded" ? "—" : `${pct(c.returnPct)}${c.status === "partial" ? "*" : ""}`;
                     return (
-                      <td key={m} style={cellStyle(c)} data-status={c.status}
+                      <td key={m} style={cellStyle(c, cap)} data-status={c.status}
                         title={c.reason ?? `${MONTHS[m]} ${year}: ${pct(c.returnPct, 2)}`}
                         className={`px-1.5 py-1 text-right tabular ${c.status === "excluded" ? "text-ink-faint" : "text-ink"} ${c.status === "partial" ? "italic" : ""}`}>
                         {label}
@@ -309,7 +326,13 @@ function MonthTable({ model }: { model: Seasonality }): ReactNode {
           </tfoot>
         </table>
       </div>
-      <p className="mt-1 text-[11px] text-ink-faint">* month in progress (not in the statistics). — excluded: hover for the reason. Statistics use complete months only.</p>
+      <p className="mt-1 text-[11px] text-ink-faint">* month in progress (not in the statistics). Statistics use complete months only.</p>
+      {excluded.length > 0 && (
+        <ul className="mt-1 space-y-0.5 text-[11px] text-ink-faint" aria-label="Excluded months">
+          {excluded.slice(0, 6).map((c) => <li key={`${c.year}-${c.month}`}>— {MONTHS[c.month]} {c.year}: {c.reason}</li>)}
+          {excluded.length > 6 && <li>… and {excluded.length - 6} more (hover a — for its reason).</li>}
+        </ul>
+      )}
     </section>
   );
 }
