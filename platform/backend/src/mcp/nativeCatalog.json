@@ -925,6 +925,34 @@
     "description": "Volume traded at each price across the bars currently on screen, with its point of control and value area. Recomputed as you pan and zoom."
   },
   {
+    "id": "periodic_vp",
+    "name": "Periodic Volume Profile",
+    "aliases": [
+      "periodic volume profile",
+      "session volume profile",
+      "daily volume profile",
+      "weekly volume profile",
+      "monthly volume profile",
+      "PVP"
+    ],
+    "category": "volume",
+    "overlay": true,
+    "description": "A volume profile for every day, week or month (UTC), each with its own point of control and value area. Estimated from the chart's bars."
+  },
+  {
+    "id": "auto_anchored_vp",
+    "name": "Auto Anchored Volume Profile",
+    "aliases": [
+      "auto anchored volume profile",
+      "anchored volume profile",
+      "auto volume profile",
+      "AAVP"
+    ],
+    "category": "volume",
+    "overlay": true,
+    "description": "A volume profile from the highest high, lowest low or highest-volume bar of the latest N bars to now. The anchor moves with new bars. Estimated from the chart's bars."
+  },
+  {
     "id": "twap",
     "name": "TWAP",
     "aliases": [

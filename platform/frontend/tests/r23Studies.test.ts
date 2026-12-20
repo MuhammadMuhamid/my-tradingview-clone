@@ -14,6 +14,10 @@ import {
   volume24hStudy, vwapAutoAnchoredStudy,
 } from "../lib/native/batches/r23Studies";
 import { ratingHistory } from "../lib/technicals/ratings";
+import { periodSlices } from "../lib/native/profile";
+import { computeVolumeProfile } from "../lib/volumeProfile";
+import { profileSettingsFrom } from "../lib/native/profile";
+import { defaultParams } from "../lib/native/registry";
 import type { Candle } from "../lib/types";
 
 const H = 3_600_000;
@@ -170,4 +174,47 @@ test("bounded new studies: a bar's value does not depend on later bars", () => {
   }
   const v = rollingVolume24h(b, H);
   assert.deepEqual(rollingVolume24h(b.slice(0, 200), H), v.slice(0, 200));
+});
+
+test("Periodic Volume Profile: one profile per UTC day, each its own POC/VA, sized to its period", () => {
+  const def = studyById("periodic_vp")!;
+  const b = bars(24 * 5 + 7); // five whole UTC days and part of a sixth
+  const params = { ...defaultParams(def), maxProfiles: 3 };
+  const out = def.compute({ candles: b, params, interval: "1h" });
+  assert.equal(out.profiles!.length, 3, "newest three periods only");
+  assert.ok(out.profiles!.every((p) => p.fitToRange === true));
+  const days = periodSlices(b, "1d");
+  assert.equal(days.length, 6);
+  assert.deepEqual(days.map((d) => d.length), [24, 24, 24, 24, 24, 7]);
+  const last = computeVolumeProfile(days[5]!, profileSettingsFrom(params), "1h", "chart");
+  assert.equal(out.profiles![2]!.profile.poc, last.poc);
+  assert.equal(out.plots.poc![b.length - 1], last.poc);
+  assert.ok(Number.isNaN(out.plots.poc![0]!), "periods beyond the newest three carry no levels");
+  const weeks = periodSlices(b, "1w");
+  assert.ok(weeks.every((w) => w.length > 0));
+  const none = def.compute({ candles: b.map((x) => ({ ...x, volume: 0 })), params, interval: "1h" });
+  assert.match(none.unavailable!, /no traded volume/);
+});
+
+test("Auto Anchored Volume Profile starts at the anchor bar", () => {
+  const def = studyById("auto_anchored_vp")!;
+  const b = bars(300);
+  const params = { ...defaultParams(def), anchor: "lowestLow", length: 120 };
+  const out = def.compute({ candles: b, params, interval: "1h" });
+  const lows = b.slice(-120).map((x) => x.low);
+  const anchor = b.length - 120 + lows.indexOf(Math.min(...lows));
+  assert.equal(out.profiles![0]!.profile.from, b[anchor]!.openTime);
+  assert.equal(out.profiles![0]!.profile.bars, b.length - anchor);
+});
+
+test("a profile on a tick-count instrument says it measures tick volume", () => {
+  const def = studyById("vrvp")!;
+  const fx = bars(200).map((x) => ({ ...x, symbol: "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash" }));
+  const out = runNativeStudy(def, newNativeStudy(def, "vp"), fx, "1h", 5);
+  const deco = out.decorations.find((d) => d.kind === "profile") as { basisNotice: string } | undefined;
+  assert.ok(deco);
+  assert.match(deco.basisNotice, /tick volume/);
+  const spot = runNativeStudy(def, newNativeStudy(def, "vp"), bars(200), "1h", 5);
+  const plain = spot.decorations.find((d) => d.kind === "profile") as { basisNotice: string };
+  assert.doesNotMatch(plain.basisNotice, /tick volume/);
 });

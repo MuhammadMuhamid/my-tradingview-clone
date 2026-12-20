@@ -282,6 +282,8 @@ export interface NativeProfileOutput {
   showPoc: boolean;
   showRange: boolean;
   colors: ChartProfileDecoration["colors"];
+  /** Size rows against this profile's own time span (one profile per period). */
+  fitToRange?: boolean;
 }
 
 export interface NativeComputeOutput {

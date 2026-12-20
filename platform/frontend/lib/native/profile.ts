@@ -47,6 +47,7 @@ import {
 import type { NativeStudyDef } from "./registry";
 import { ACCENT, AMBER, DOWN, MUTED, UP, bool, num, str } from "./shared";
 import type { Candle } from "@/lib/types";
+import { periodBounds } from "./levels";
 
 /** Shared by the study and the drawing, so both draw the same profile. */
 export const PROFILE_COLORS = {
@@ -206,4 +207,145 @@ const visibleRangeProfile: NativeStudyDef = {
   },
 };
 
-export const PROFILE_STUDIES: readonly NativeStudyDef[] = [visibleRangeProfile];
+// ── R23 B2: periodic and auto-anchored profiles ────────────────────────────
+
+/** UTC calendar periods a periodic profile can be cut into. */
+const PROFILE_PERIODS = [
+  { value: "1d", label: "Day (UTC)" },
+  { value: "1w", label: "Week (ISO, UTC)" },
+  { value: "1M", label: "Month (UTC)" },
+] as const;
+
+/** The same inputs, drawn from the left of each range by default (one profile per period). */
+const LEFT_PROFILE_INPUTS = PROFILE_INPUTS.map((input) =>
+  input.key === "side" ? { ...input, defval: "left" } : input.key === "width" ? { ...input, defval: 70 } : input);
+
+const MAX_PERIOD_PROFILES = 30;
+
+/** Contiguous slices of `candles`, one per UTC calendar period, oldest first. */
+export function periodSlices(candles: readonly Candle[], period: string): Candle[][] {
+  const out: Candle[][] = [];
+  let end = -Infinity;
+  for (const c of candles) {
+    if (c.openTime >= end) {
+      out.push([]);
+      end = periodBounds(c.openTime, period).end;
+    }
+    out[out.length - 1]!.push(c);
+  }
+  return out;
+}
+
+function noVolume(candles: readonly Candle[]): boolean {
+  return candles.length > 0 && candles.every((c) => !(c.volume > 0));
+}
+
+const NO_VOLUME = "This instrument reports no traded volume, so there is nothing to profile.";
+
+/**
+ * One volume profile per UTC day, week or month, each inside its own period
+ * and sized to it, from the chart's own bars (an estimate: a bar's volume is
+ * spread over its range, which the basis notice says). The newest periods
+ * only, bounded. The forming period is profiled from the bars it has so far.
+ */
+const periodicProfile: NativeStudyDef = {
+  id: "periodic_vp",
+  name: "Periodic Volume Profile",
+  aliases: ["periodic volume profile", "session volume profile", "daily volume profile", "weekly volume profile",
+    "monthly volume profile", "PVP"],
+  category: "volume",
+  overlay: true,
+  description: "A volume profile for every day, week or month (UTC), each with its own point of control and value area. Estimated from the chart's bars.",
+  inputs: [
+    { kind: "select", key: "period", title: "Period", defval: "1d", options: PROFILE_PERIODS },
+    { kind: "number", key: "maxProfiles", title: "Periods profiled (newest)", defval: 10, min: 1, max: MAX_PERIOD_PROFILES, integer: true },
+    ...LEFT_PROFILE_INPUTS,
+  ],
+  plots: PROFILE_PLOTS,
+  precision: null,
+  warmup: () => 0,
+  // Periods are calendar facts: a window starting mid-period would profile half of it.
+  unbounded: true,
+  compute: ({ candles, params, interval }) => {
+    const empty = candles.map(() => Number.NaN);
+    if (noVolume(candles)) return { plots: { poc: empty, vah: empty.slice(), val: empty.slice() }, unavailable: NO_VOLUME };
+    const settings = profileSettingsFrom(params);
+    const presentation = profilePresentationFrom(params);
+    const slices = periodSlices(candles, str(params, "period", "1d"))
+      .slice(-Math.max(1, Math.min(MAX_PERIOD_PROFILES, num(params, "maxProfiles", 10))));
+    const poc = empty.slice(), vah = empty.slice(), val = empty.slice();
+    const index = new Map(candles.map((c, i) => [c.openTime, i]));
+    const profiles = [];
+    for (const slice of slices) {
+      const profile = computeVolumeProfile(slice, settings, interval, "chart");
+      if (profile.rows.length === 0) continue;
+      for (const c of slice) {
+        const i = index.get(c.openTime)!;
+        poc[i] = profile.poc ?? Number.NaN;
+        vah[i] = profile.valueAreaHigh ?? Number.NaN;
+        val[i] = profile.valueAreaLow ?? Number.NaN;
+      }
+      profiles.push({
+        id: `p${slice[0]!.openTime}`, profile, ...presentation, showRange: false,
+        colors: { ...PROFILE_COLORS }, fitToRange: true,
+      });
+    }
+    return { plots: { poc, vah, val }, profiles };
+  },
+};
+
+/**
+ * Highest high / lowest low / highest volume bar among the latest N — the
+ * anchor VWAP Auto Anchored uses — as a profile from that bar to the newest.
+ */
+export function autoProfileAnchor(candles: readonly Candle[], mode: string, length: number): number {
+  const n = candles.length;
+  let best = -1;
+  const key = (c: Candle) => (mode === "lowestLow" ? -c.low : mode === "highestVolume" ? c.volume : c.high);
+  for (let i = Math.max(0, n - length); i < n; i++) {
+    if (!Number.isFinite(key(candles[i]!))) continue;
+    if (best < 0 || key(candles[i]!) > key(candles[best]!)) best = i;
+  }
+  return best;
+}
+
+const autoAnchoredProfile: NativeStudyDef = {
+  id: "auto_anchored_vp",
+  name: "Auto Anchored Volume Profile",
+  aliases: ["auto anchored volume profile", "anchored volume profile", "auto volume profile", "AAVP"],
+  category: "volume",
+  overlay: true,
+  description: "A volume profile from the highest high, lowest low or highest-volume bar of the latest N bars to now. The anchor moves with new bars. Estimated from the chart's bars.",
+  inputs: [
+    {
+      kind: "select", key: "anchor", title: "Anchor", defval: "highestHigh",
+      options: [
+        { value: "highestHigh", label: "Highest High" },
+        { value: "lowestLow", label: "Lowest Low" },
+        { value: "highestVolume", label: "Highest Volume" },
+      ],
+    },
+    { kind: "number", key: "length", title: "Length (bars)", defval: 100, min: 2, max: 5000, integer: true },
+    ...LEFT_PROFILE_INPUTS,
+  ],
+  plots: PROFILE_PLOTS,
+  precision: null,
+  warmup: () => 0,
+  unbounded: true,
+  compute: ({ candles, params, interval }) => {
+    const empty = candles.map(() => Number.NaN);
+    if (noVolume(candles)) return { plots: { poc: empty, vah: empty.slice(), val: empty.slice() }, unavailable: NO_VOLUME };
+    const anchor = autoProfileAnchor(candles, str(params, "anchor", "highestHigh"), num(params, "length", 100));
+    const range = anchor >= 0 ? candles.slice(anchor) : [];
+    const profile = computeVolumeProfile(range, profileSettingsFrom(params), interval, "chart");
+    return {
+      plots: profileLevelPlots(candles, profile),
+      profiles: profile.rows.length === 0 ? [] : [{
+        id: "vp", profile, ...profilePresentationFrom(params), showRange: true,
+        colors: { ...PROFILE_COLORS }, fitToRange: true,
+      }],
+    };
+  },
+};
+
+export const PROFILE_STUDIES: readonly NativeStudyDef[] = [visibleRangeProfile, periodicProfile, autoAnchoredProfile];

@@ -670,6 +670,8 @@ test("a path-dependent study is computed over the whole series, not a window", (
     // (a calendar window, not a bar count) and VWAP Auto Anchored (its anchor
     // is chosen from the newest bars).
     "technical_ratings", "gaps", "volume_24h", "vwap_auto_anchored",
+    // R23 B2: a profile per calendar period, and one from an anchor chosen in the newest bars.
+    "periodic_vp", "auto_anchored_vp",
   ].sort());
   for (const def of unbounded) {
     assert.equal(computeWindow(series, def.warmup(defaultParams(def)),

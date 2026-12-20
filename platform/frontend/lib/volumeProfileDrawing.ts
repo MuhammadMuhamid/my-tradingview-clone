@@ -34,6 +34,7 @@ import { drawingVisibleOnTimeframe, type Drawing } from "@/lib/drawings";
 import { PROFILE_COLORS } from "@/lib/native/profile";
 import { resolutionMs, type Resolution } from "@/lib/resolution";
 import type { Candle } from "@/lib/types";
+import { volumeIsTickCount } from "@/lib/instrument";
 import {
   barsInRange, computeVolumeProfile, normalizeProfileSettings, profileBasisNotice,
   type VolumeProfile,
@@ -156,7 +157,7 @@ export function fixedRangeDecorations(
       title: "Fixed Range Volume Profile",
       basis: profile.basis,
       sourceInterval: profile.sourceInterval,
-      basisNotice: profileBasisNotice(profile),
+      basisNotice: profileBasisNotice(profile, { tickVolume: volumeIsTickCount(candles[0]?.symbol ?? "") }),
       from: Math.floor(profile.from / 1000),
       to: Math.floor((profile.to + step) / 1000),
       rows: profile.rows,

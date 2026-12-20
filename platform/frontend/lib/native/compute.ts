@@ -41,6 +41,7 @@ import type { PineDrawings } from "@/lib/api";
 import { PRICE_PANE_ID } from "@/lib/chartSeries";
 import { type Candle } from "@/lib/types";
 import { profileBasisNotice } from "@/lib/volumeProfile";
+import { volumeIsTickCount } from "@/lib/instrument";
 import {
   defaultParams, normalizeParams, type NativeParams, type NativeStudyDef, type PlotDef,
 } from "./registry";
@@ -541,7 +542,8 @@ export function runNativeStudy(
       colors: output.colors,
       basis: profile.basis,
       sourceInterval: profile.sourceInterval,
-      basisNotice: profileBasisNotice(profile),
+      basisNotice: profileBasisNotice(profile, { tickVolume: volumeIsTickCount(candles[0]?.symbol ?? "") }),
+      ...(output.fitToRange ? { fitToRange: true } : {}),
     });
   }
   for (const fill of def.fills ?? []) {

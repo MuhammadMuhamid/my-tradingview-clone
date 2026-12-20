@@ -25,6 +25,7 @@ import { ACCENT, AMBER, DOWN, MUTED, UP, VIOLET, bool, num, ohlcv, resolveSource
 import { anchoredVwap, roc, sma } from "@/lib/ta/core";
 import { ratingHistory, categoryOf, type RatingCategory } from "@/lib/technicals/ratings";
 import { barsInRange } from "@/lib/volumeProfile";
+import { autoProfileAnchor } from "@/lib/native/profile";
 import { resolutionMs } from "@/lib/resolution";
 
 const int = (key: string, title: string, defval: number, min = 1, max = 5000) =>
@@ -337,22 +338,9 @@ export const visibleAveragePriceStudy: NativeStudyDef = {
 /**
  * The anchor bar among the LATEST `length` bars, as TradingView's help
  * (43000652199) describes VWAP Auto Anchored's Highest High / Lowest Low /
- * Highest Volume anchors. The first such bar wins a tie. −1 when none.
+ * Highest Volume anchors — shared with the Auto Anchored Volume Profile.
  */
-export function autoAnchorIndex(candles: readonly Candle[], mode: string, length: number): number {
-  const n = candles.length;
-  let best = -1;
-  for (let i = Math.max(0, n - length); i < n; i++) {
-    const c = candles[i]!;
-    const v = mode === "lowestLow" ? -c.low : mode === "highestVolume" ? c.volume : c.high;
-    if (!Number.isFinite(v)) continue;
-    if (best < 0) { best = i; continue; }
-    const b = candles[best]!;
-    const bv = mode === "lowestLow" ? -b.low : mode === "highestVolume" ? b.volume : b.high;
-    if (v > bv) best = i;
-  }
-  return best;
-}
+export const autoAnchorIndex = autoProfileAnchor;
 
 export const vwapAutoAnchoredStudy: NativeStudyDef = {
   id: "vwap_auto_anchored",
