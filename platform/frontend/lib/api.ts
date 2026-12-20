@@ -2046,6 +2046,9 @@ export const api = {
   /** Open or closed now (CH-03b): `open` null when the calendar is not known yet. */
   marketSession: (instrument: string, signal?: AbortSignal) => req<{ open: boolean | null; reason?: string; at: number }>(
     `/api/market/v1/session/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** R23 G1: the catalogue row for display facts (price tick); a recognised venue refusal comes back as a 200 `{unavailable}`. */
+  instrumentCatalogRow: (instrument: string, signal?: AbortSignal) => req<unknown>(
+    `/api/market/v1/instrument/${encodeURIComponent(instrument)}?refusal=body`, signal ? { signal } : undefined),
   instrumentProvider: (instrument: string, signal?: AbortSignal) => req<{ providerId?: string }>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   equityInstrument: (instrument: string, signal?: AbortSignal) => req<EquityInstrumentResponse>(

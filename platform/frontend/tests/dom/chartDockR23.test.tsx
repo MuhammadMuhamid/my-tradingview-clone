@@ -41,8 +41,10 @@ test("a collapsed panel is a compact dock that names its views, and each opens t
   await settle();
   const bar = dock();
   assert.ok(bar, "the collapsed workstation leaves no way to find the tester without a chord");
-  const labels = within(bar).getAllByRole("button").map((b) => b.textContent?.trim()).filter(Boolean);
+  // R23 G1: each view button carries its full name (>= sm) and a one-word name for narrow screens.
+  const labels = within(bar).getAllByRole("button").map((b) => (b.querySelector("[data-tab-full]") ?? b).textContent?.trim()).filter(Boolean);
   assert.deepEqual(labels, ["Positions & Orders", "Strategy Tester", "Pine Editor"]);
+  assert.deepEqual([...bar.querySelectorAll("[data-tab-short]")].map((el) => el.textContent), ["Positions", "Tester", "Editor"]);
   assert.equal(strip(), null, "collapsed: no tab strip and no view body");
 
   fireEvent.click(within(bar).getByRole("button", { name: "Open Strategy Tester" }));

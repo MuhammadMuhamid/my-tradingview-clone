@@ -57,9 +57,28 @@ export function createTickStore(sources: TickSources): TickStore {
   };
   const resolve = (symbol: string): Promise<number | null> => slot(() => resolveNow(symbol));
   const resolveNow = async (symbol: string): Promise<number | null> => {
-    if (isCanonicalInstrumentId(symbol)) return tickFromInstrument(await sources.instrument(symbol));
-    symbols ??= sources.listSymbols().catch((error) => { symbols = null; throw error; });
-    const rows = await symbols;
+    const table = (): Promise<readonly SymbolRow[]> =>
+      (symbols ??= sources.listSymbols().catch((error) => { symbols = null; throw error; }));
+    if (isCanonicalInstrumentId(symbol)) {
+      /*
+       * R23 G1: the venue's published tick first; when the catalogue has none
+       * (a refused venue answers {unavailable}) or fails, the symbols table's
+       * row for EXACTLY this canonical id — what the pane used before A4, so
+       * Kagi / P&F / Range keep their tick. Never another venue's row by
+       * base/quote. No local row: a failed read stays a failure (asked again).
+       */
+      let published: number | null = null;
+      let failure: unknown = null;
+      try { published = tickFromInstrument(await sources.instrument(symbol)); } catch (error) { failure = error; }
+      if (published !== null) return published;
+      const local = await table().then(
+        (rows) => rows.find((row) => row.canonicalId?.toUpperCase() === symbol.toUpperCase())?.priceTick ?? null,
+        () => null);
+      if (local !== null && local > 0) return local;
+      if (failure !== null) throw failure;
+      return null;
+    }
+    const rows = await table();
     const own = resolvePriceTick(rows, symbol);
     if (own !== null) return own;
     const row = rows.find((item) => item.symbol.toUpperCase() === symbol.toUpperCase());
@@ -86,7 +105,8 @@ export function createTickStore(sources: TickSources): TickStore {
 
 const store = createTickStore({
   listSymbols: () => api.listSymbols(),
-  instrument: (id) => api.instrumentProvider(id),
+  // R23 G1: a refused venue (Binance from this host) answers 200 {unavailable}: no tick, magnitude rule, no console error.
+  instrument: (id) => api.instrumentCatalogRow(id),
 });
 
 /** The page-wide store (exported for tests and non-React callers). */

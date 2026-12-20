@@ -913,7 +913,13 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     } catch (error) {
       // R22: a location refusal is a fact about this installation, said typed (X-08), as the candles route does.
       if (error instanceof ProviderUnavailableError) {
-        return reply.code(422).send({ error: error.reason, unavailable: { kind: error.kind, reason: error.reason } });
+        // R23 G1: a caller that only needs catalogue facts for display (the price-tick store, for every
+        // watchlist row) opts in (`refusal=body`) to receive the recognised refusal as a 200 with the same
+        // typed reason — as /api/symbols/tickers does (R22-01) — so an expected refusal is not a red
+        // network error on every chart load. Any other caller keeps the typed 422.
+        const unavailable = { kind: error.kind, reason: error.reason };
+        if ((req.query as { refusal?: string }).refusal === "body") return reply.code(200).send({ unavailable });
+        return reply.code(422).send({ error: error.reason, unavailable });
       }
       return reply.code(502).send({ error: safeError(error) });
     }

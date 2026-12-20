@@ -59,9 +59,15 @@ test("rendered controls report the canonical analysis from reviewed real OHLC", 
   const analysis = realExactBarFixture.analysis as unknown as PatternAnalysis;
   render(<PatternOverlayControls overlay={overlay()} result={{
     analysis, loading: false, error: null,
-  }} symbol="BTCUSDT" timeframe="15m" />);
-  assert.match(screen.getByText(/Candle patterns/).textContent ?? "", /2/);
-  fireEvent.click(screen.getByText(/Candle patterns/));
+  }} symbol="BTCUSDT" timeframe="15m" shown={1} />);
+  // R23 A6 (O23-CHARTWS): the chip counts only what is DRAWN; the canonical analysis's
+  // found count is stated on demand (tooltip, then the first line of the opened dock).
+  const chip = screen.getByText(/^Candle patterns/);
+  assert.equal(chip.textContent, "Candle patterns · 1");
+  const summary = chip.closest("summary")!;
+  assert.match(summary.title, /^2 found in the loaded bars · 1 drawn in the /);
+  fireEvent.click(chip);
+  assert.match(document.querySelector("[data-pattern-counts]")?.textContent ?? "", /^2 found in the loaded bars/);
   assert.equal(screen.getByRole("button", { name: "Export JSON" }).hasAttribute("disabled"), false);
   assert.equal(screen.getByRole("button", { name: "Export CSV" }).hasAttribute("disabled"), false);
   assert.match(screen.getByText(/Confirmed bar-close formations/).textContent ?? "", /not expected return/);

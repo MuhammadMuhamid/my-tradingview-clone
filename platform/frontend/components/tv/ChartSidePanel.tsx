@@ -403,18 +403,6 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M9.2 9.2h9.6M9.2 13.2h6" />
         </svg>
       </button>
-      <button
-        onClick={() => props.onPanel((p) => (p === "technicals" ? null : "technicals"))}
-        className={railBtn(props.panel === "technicals")}
-        data-tooltip="Technicals — ratings and pivots for this market"
-        data-help="The public 26-input Technical Ratings (moving averages and oscillators) and standard pivot levels, by timeframe. Conditions, not advice."
-        aria-label="Technicals"
-        aria-pressed={props.panel === "technicals"}
-      >
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
-          <path d="M5 19a9 9 0 0 1 18 0" /><path d="M14 19l4-5" /><circle cx="14" cy="19" r="1" />
-        </svg>
-      </button>
       {canTrade && (
       <button
         onClick={() => props.onPanel((p) => (p === "alerts" ? null : "alerts"))}
@@ -496,6 +484,20 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
           <rect x="4" y="4" width="20" height="20" rx="1.5" />
           <path d="M11 4v20M18 4v20M4 11h20M4 18h20" />
+        </svg>
+      </button>
+      {/* R23 C1 Technicals sits with the analysis cells, after the contracted Watchlist /
+          Automations / Object tree order (UI contract §7d; waveD D-03). */}
+      <button
+        onClick={() => props.onPanel((p) => (p === "technicals" ? null : "technicals"))}
+        className={railBtn(props.panel === "technicals")}
+        data-tooltip="Technicals — ratings and pivots for this market"
+        data-help="The public 26-input Technical Ratings (moving averages and oscillators) and standard pivot levels, by timeframe. Conditions, not advice."
+        aria-label="Technicals"
+        aria-pressed={props.panel === "technicals"}
+      >
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
+          <path d="M5 19a9 9 0 0 1 18 0" /><path d="M14 19l4-5" /><circle cx="14" cy="19" r="1" />
         </svg>
       </button>
       {canTrade && (

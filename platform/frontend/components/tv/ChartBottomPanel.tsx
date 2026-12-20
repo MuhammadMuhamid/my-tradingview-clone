@@ -152,6 +152,11 @@ export interface ChartBottomPanelProps {
 export type BottomTab = "trading" | "tester" | "pine";
 
 const TABS = [["trading", "Positions & Orders"], ["tester", "Strategy Tester"], ["pine", "Pine Editor"]] as const;
+/** R23 G1: narrow screens show a one-word label (the full name stays in the accessible name and tooltip). */
+const SHORT: Record<(typeof TABS)[number][0], string> = { trading: "Positions", tester: "Tester", pine: "Editor" };
+const TabLabel = ({ id, label }: { id: (typeof TABS)[number][0]; label: string }) => (
+  <><span className="sm:hidden" data-tab-short>{SHORT[id]}</span><span className="hidden sm:inline" data-tab-full>{label}</span></>
+);
 
 /**
  * The tab actually shown. A stored or defaulted Positions & Orders tab falls
@@ -380,8 +385,8 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
               onClick={() => { userChoseTab.current = true; setTab(id); setCollapsed(false); remember(bottomKey(), "0"); }}
               title={`Open ${label} (⇧⌥P toggles the panel)`}
               aria-label={`Open ${label}${id === "pine" && pineDirty ? " (unsaved changes)" : ""}`}
-              className="tvc-control flex h-6 items-center gap-1 rounded px-2 text-xs text-ink-muted hover:text-ink">
-              {label}
+              className="tvc-control flex h-6 items-center gap-1 whitespace-nowrap rounded px-2 text-xs text-ink-muted hover:text-ink">
+              <TabLabel id={id} label={label} />
               {id === "pine" && pineDirty && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-warn" />}
             </button>
           ))}

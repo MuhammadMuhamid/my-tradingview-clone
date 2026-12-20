@@ -974,7 +974,8 @@ with an inert control. Everything else in TradingView's flyouts exists here.
 Reference: `TradingView-Parity-TVP8-20260913/measurements/tv-watchlist-20260914.md`.
 
 - The right side is a **46px icon rail COLUMN** (Watchlist, Automations,
-  Indicators, Moving averages, Correlation, Order ticket; a bottom-anchored
+  Object tree, Indicators, Moving averages, Correlation, Technicals (R23 C1),
+  Order ticket; a bottom-anchored
   Help cell above a `--ts-line-strong` hairline) beside a **300px panel**.
   Of those 46 pixels, 1 is the `border-l` hairline that separates the rail
   from the panel and **45 are painted** — the reference's seam there is a
