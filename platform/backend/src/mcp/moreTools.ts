@@ -25,6 +25,7 @@ import { INTERVALS, INTERVAL_MS } from "../types/market";
 import type { DrawingState } from "../repositories/chartState";
 import type { WatchlistRow } from "../repositories/watchlists";
 import type { MaAlertRow } from "../types/maAlerts";
+import { SECRET_KEY, withoutSecretKeys } from "../research/secretKeys";
 
 interface Ctx {
   has: (...scopes: string[]) => boolean;
@@ -94,7 +95,9 @@ interface RunView {
 }
 const runSummary = (r: RunView) => ({
   run_id: r.id, status: r.status, symbol: r.symbol, timeframe: r.timeframe, start: r.startTime, end: r.endTime,
-  settings_tested: r.total, varied: r.varied, objective: r.objectiveText, error: r.error,
+  settings_tested: r.total,
+  // A varied setting named like a credential is left out, as in `settingsOf` (review LOW).
+  varied: Array.isArray(r.varied) ? (r.varied as { key?: unknown }[]).filter((v) => !SECRET_KEY.test(String(v?.key ?? ""))) : r.varied, objective: r.objectiveText, error: r.error,
   created_at: r.createdAt, finished_at: r.finishedAt,
 });
 
@@ -143,6 +146,78 @@ export function runSummaryOf(r: RunAnswer, last: number) {
  * The server (RESBT-01's validate) decides whether it can be simulated.
  */
 const RESEARCH_SYMBOL_RE = /^(?:[A-Za-z0-9]{2,30}|instrument:v1:[A-Za-z0-9_:.-]{10,180})$/;
+
+/** The provenance a search records (`optimizer/nativeInputs` InputManifest), the fields shown to an agent. */
+interface RunInputs {
+  engine?: { version?: string; fingerprint?: string };
+  dataset?: { provider?: string; symbol?: string; timeframe?: string; startMs?: number; endMs?: number;
+    requested?: { startMs?: number; endMs?: number } };
+}
+const isoMs = (ms: unknown) => (typeof ms === "number" && Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+
+/** What a search ran on: the engine and prices recorded at creation, and whether every setting saw the same. */
+export function provenanceOf(b: { inputs?: RunInputs | null; dataset: { fingerprint?: string | null; consistent?: boolean };
+  engine: { recorded?: string | null; consistent?: boolean }; applied?: { covered?: unknown } | null }) {
+  const ds = b.inputs?.dataset;
+  return {
+    engine: { version: b.inputs?.engine?.version ?? null, fingerprint: b.engine.recorded ?? b.inputs?.engine?.fingerprint ?? null,
+      consistent: b.engine.consistent ?? null },
+    prices: ds ? { provider: ds.provider ?? null, symbol: ds.symbol ?? null, timeframe: ds.timeframe ?? null,
+      start: isoMs(ds.startMs), end: isoMs(ds.endMs), requested_end: isoMs(ds.requested?.endMs),
+      fingerprint: b.dataset.fingerprint ?? null, consistent: b.dataset.consistent ?? null } : null,
+    covered: b.applied?.covered ?? null,
+  };
+}
+
+/**
+ * Settings as an agent may see them: a setting named like a credential, or
+ * holding one, is left out by the same rule as a research-file export
+ * (`research/secretKeys`), and named in `params_left_out`.
+ */
+function settingsOf(params: unknown): { params: Record<string, unknown>; params_left_out?: string[] } {
+  const { value, dropped } = withoutSecretKeys(params);
+  return { params: value, ...(dropped.length ? { params_left_out: dropped } : {}) };
+}
+function withoutSecretParams(row: unknown): unknown {
+  if (!row || typeof row !== "object" || !("params" in row)) return row;
+  return { ...(row as Record<string, unknown>), ...settingsOf((row as { params: unknown }).params) };
+}
+
+// ── stress (research:read) ─────────────────────────────────────────────────
+
+interface StressView {
+  id: string; strategyId: number; symbol: string; timeframe: string; status: string; error: string | null;
+  createdAt: string; finishedAt: string | null; benchmarkSymbol: string; benchmarkInterval: string;
+  params?: unknown; initialCapital?: number; commissionPct?: number; slippageTicks?: number; sourceBacktestId?: string | null;
+  windows?: unknown[];
+  discovery?: { benchmark?: unknown; searched?: { startMs: number; endMs: number; bars: number }; config?: unknown;
+    dataCompleteness?: unknown; epistemicNote?: string };
+}
+interface StressResult {
+  window?: { rank?: number; startMs?: number; endMs?: number; backtestId?: string };
+  backtest?: { status?: string; endReason?: string | null; error?: string | null; metrics?: Record<string, unknown> | null } | null;
+  target?: unknown;
+}
+const stressSummary = (r: StressView) => ({
+  stress_id: r.id, status: r.status, strategy_id: r.strategyId, symbol: r.symbol, timeframe: r.timeframe,
+  benchmark: { symbol: r.benchmarkSymbol, interval: r.benchmarkInterval }, windows_total: Array.isArray(r.windows) ? r.windows.length : null,
+  error: r.error, created_at: r.createdAt, finished_at: r.finishedAt,
+});
+const METRIC_KEYS = ["netProfitPct", "maxDrawdownPct", "totalTrades", "winRatePct", "profitFactor", "entries", "avgTradePct"] as const;
+function pickMetrics(m: Record<string, unknown> | null | undefined) {
+  if (!m) return null;
+  return Object.fromEntries(METRIC_KEYS.filter((k) => k in m).map((k) => [k, m[k]]));
+}
+
+// ── Shariah (shariah:read) ──────────────────────────────────────────────────
+
+interface ShariahAnswer {
+  symbol: string; buyAllowed: boolean; sellAllowed: boolean; buyBlockedReason: string | null;
+  shariah?: { effectiveStatus?: string; publicationId?: string | null; policyVersion?: string | null };
+  instrumentRule?: unknown;
+  equity?: { methodology: string; label: string; implementationVersion: string; sourceUrl: string; factSetId: string | null;
+    evaluation: unknown } | null;
+}
 
 export function registerMoreTools(server: McpServer, api: PlatformApi, { has, canWrite, journal }: Ctx): void {
   // ── run a script (research:run) ──────────────────────────────────────────
@@ -440,25 +515,69 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
     server.registerTool("research_list", {
       title: "List my research",
       description: "My recent optimization searches and backtests (a backtest is a search that tests one setting), newest first, with progress.",
-      inputSchema: z.object({ limit: z.number().int().min(1).max(20).default(10) }),
+      inputSchema: z.object({ limit: z.number().int().min(1).max(20).default(10),
+        offset: z.number().int().min(0).max(1000).default(0) }),
       annotations: READ,
-    }, ({ limit }) => run(async () => {
+    }, ({ limit, offset }) => run(async () => {
       const { runs } = (await api<{ runs: (RunView & { progress: unknown })[] }>("GET", "/api/optimizer/runs")).body;
-      return { total: runs.length, runs: runs.slice(0, limit).map((r) => ({ ...runSummary(r), progress: r.progress })) };
+      return { total: runs.length, runs: runs.slice(offset, offset + limit).map((r) => ({ ...runSummary(r), progress: r.progress })) };
     }));
 
     server.registerTool("research_get", {
       title: "Read research results",
-      description: "One search or backtest: status and progress (use it to poll a job), what it ran on, and the ranked results. Results are simulations, not promises.",
+      description: "One search or backtest: status and progress (use it to poll a job), what it ran on (provenance: engine version, price source and range, whether every setting saw the same prices), and the ranked results. Results are simulations, not promises.",
       inputSchema: z.object({ run_id: uuidArg("the run"), limit: z.number().int().min(1).max(50).default(10) }),
       annotations: READ,
     }, ({ run_id, limit }) => run(async () => {
       const b = (await api<{
         run: RunView; progress: unknown; caution: string; holdout: unknown;
-        dataset: { warning: string | null }; engine: { warning: string | null }; rows: unknown[];
+        dataset: { warning: string | null; fingerprint?: string | null; consistent?: boolean };
+        engine: { warning: string | null; recorded?: string | null; consistent?: boolean };
+        inputs?: RunInputs | null; applied?: { covered?: unknown } | null; rows: unknown[];
       }>("GET", `/api/optimizer/runs/${run_id}`)).body;
       return { ...runSummary(b.run), progress: b.progress, caution: b.caution, holdout: b.holdout,
-        warnings: [b.dataset.warning, b.engine.warning].filter(Boolean), rows_total: b.rows.length, rows: b.rows.slice(0, limit) };
+        provenance: provenanceOf(b), warnings: [b.dataset.warning, b.engine.warning].filter(Boolean),
+        rows_total: b.rows.length, rows: b.rows.slice(0, limit).map(withoutSecretParams) };
+    }));
+
+    server.registerTool("research_limits", {
+      title: "My research limits",
+      description: "The limits this account's backtests and searches run under (the same numbers the website's forms state and enforce): settings per search, waiting backtests, history and similar.",
+      inputSchema: z.object({}),
+      annotations: READ,
+    }, () => run(async () => ({ limits: (await api<{ limits: unknown }>("GET", "/api/optimizer/runs/limits")).body.limits })));
+
+    server.registerTool("stress_list", {
+      title: "List my stress analyses",
+      description: "My Stress analyses (a strategy replayed through the market's worst periods), newest first, with status. Read only: start them on the website.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(20).default(10), offset: z.number().int().min(0).max(1000).default(0) }),
+      annotations: READ,
+    }, ({ limit, offset }) => run(async () => {
+      const rows = (await api<StressView[]>("GET", "/api/stress/runs")).body;
+      return { total: rows.length, analyses: rows.slice(offset, offset + limit).map(stressSummary) };
+    }));
+
+    server.registerTool("stress_get", {
+      title: "Read a stress analysis",
+      description: "One Stress analysis: status (poll while running), how its windows were chosen (benchmark, searched range, method, data completeness), and per window the strategy's result against buy-and-hold. Simulations, not promises.",
+      inputSchema: z.object({ stress_id: uuidArg("the stress analysis") }),
+      annotations: READ,
+    }, ({ stress_id }) => run(async () => {
+      const b = (await api<StressView & { results: StressResult[]; epistemicNote?: string }>(
+        "GET", `/api/stress/runs/${stress_id}`)).body;
+      const d = b.discovery;
+      return {
+        ...stressSummary(b), ...settingsOf(b.params), initial_capital: b.initialCapital, commission_pct: b.commissionPct,
+        slippage_ticks: b.slippageTicks, source_backtest_id: b.sourceBacktestId ?? null,
+        provenance: d ? { benchmark: d.benchmark, searched: d.searched ? { start: isoMs(d.searched.startMs),
+          end: isoMs(d.searched.endMs), bars: d.searched.bars } : null, config: d.config, data_completeness: d.dataCompleteness ?? null } : null,
+        windows: (b.results ?? []).slice(0, 50).map((r) => ({
+          rank: r.window?.rank ?? null, start: isoMs(r.window?.startMs), end: isoMs(r.window?.endMs),
+          backtest_id: r.window?.backtestId ?? null, status: r.backtest?.status ?? null, end_reason: r.backtest?.endReason ?? null,
+          error: r.backtest?.error ?? null, metrics: pickMetrics(r.backtest?.metrics), buy_and_hold: r.target ?? null,
+        })),
+        note: b.epistemicNote ?? d?.epistemicNote ?? null,
+      };
     }));
 
     server.registerTool("research_strategies", {
@@ -488,6 +607,36 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
         suggestions: (b.suggestions ?? []).slice(0, 20).map((m) => ({ symbol: m.symbol, label: m.label, venue: m.venueId })),
         default_market: b.defaultMarket ? { symbol: b.defaultMarket.symbol, label: b.defaultMarket.label, reason: b.defaultMarket.reason } : null,
         fees: b.fees ?? {},
+      };
+    }));
+  }
+
+  // ── Shariah status (shariah:read) — read only ───────────────────────────
+  if (has("shariah:read")) {
+    server.registerTool("shariah_status", {
+      title: "Shariah status of markets",
+      description: "The Shariah status my account applies to each market, from its CURRENT published screening (or the instrument's type, or my stock methodology), exactly as the chart and order ticket show it: status, whether a buy would be allowed under my Shariah Mode right now, why not, and the source. Read only: it cannot change my Mode or settings, or review, approve or publish anything.",
+      inputSchema: z.object({
+        instruments: z.array(INSTRUMENT).min(1).max(20)
+          .describe("Binance Spot tickers (BTCUSDT) or canonical ids from market_search; never matched across venues"),
+      }),
+      annotations: READ,
+    }, ({ instruments }) => run(async () => {
+      const qs = new URLSearchParams({ symbols: [...new Set(instruments)].join(",") });
+      const b = (await api<{ mode: unknown; policyVersion: unknown; statuses: ShariahAnswer[] }>(
+        "GET", `/api/shariah/status?${qs}`)).body;
+      return {
+        mode: b.mode, policy: b.policyVersion,
+        statuses: b.statuses.map((a) => ({
+          instrument: a.symbol, status: a.shariah?.effectiveStatus ?? null, buy_allowed: a.buyAllowed, sell_allowed: a.sellAllowed,
+          reason: a.buyBlockedReason, decided_by: a.instrumentRule ? "instrument type" : a.equity ? "stock methodology"
+            : a.shariah?.publicationId ? "published screening" : "no published screening",
+          publication_id: a.shariah?.publicationId ?? null, policy_version: a.shariah?.policyVersion ?? null,
+          instrument_rule: a.instrumentRule ?? null,
+          methodology: a.equity ? { id: a.equity.methodology, label: a.equity.label, version: a.equity.implementationVersion,
+            source_url: a.equity.sourceUrl, fact_set_id: a.equity.factSetId, evaluation: a.equity.evaluation } : null,
+        })),
+        note: "Sells are never blocked. With Shariah Mode off, buys are not blocked, but the status is still what the screening says.",
       };
     }));
   }

@@ -41,6 +41,8 @@ export const AI_SCOPES = [
   // MCP-03 (migration 069). Never part of a preset: each is ticked by the
   // person when the connection is created, so no existing connection gains it.
   "drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run",
+  // R23 S6 (migration 098): read-only Shariah status, ticked like the MCP-03 abilities.
+  "shariah:read",
   // OWNER17:CMP-06 (migration 077): an enrolled computer's ONLY scope. Never in a
   // preset or an extra: it is given by `POST /api/compute/devices` alone, and a
   // token holding it is given nothing else.
@@ -61,7 +63,7 @@ export const AI_ACCESS_PRESETS: Record<"look" | "edit", readonly AiScope[]> = {
  * so (seeing research results is needed to start research).
  */
 export const AI_EXTRA_SCOPES: Readonly<Record<
-  "drawings:write" | "layouts:write" | "watchlists:write" | "alerts:write" | "research:read" | "research:run",
+  "drawings:write" | "layouts:write" | "watchlists:write" | "alerts:write" | "research:read" | "research:run" | "shariah:read",
   { label: string; help: string; needs: readonly AiScope[] }
 >> = {
   "drawings:write": { label: "Draw on my charts",
@@ -73,10 +75,13 @@ export const AI_EXTRA_SCOPES: Readonly<Record<
   "alerts:write": { label: "Change my alerts",
     help: "Create, change, pause and delete your chart alerts. Alerts that fire send you notifications.", needs: [] },
   "research:read": { label: "See my research results",
-    help: "Read your backtest and optimization results.", needs: [] },
+    help: "Read your backtest, optimization and Stress results, and the limits your research runs under.", needs: [] },
   "research:run": { label: "Run research",
     help: "Run your scripts on market data, and start or cancel backtests and optimizations. "
       + "This uses Trading Scene's computing time, with the same limits as the website.", needs: ["research:read"] },
+  "shariah:read": { label: "See Shariah status",
+    help: "Read the Shariah status your account applies to a market, with its source, as the chart and order ticket show it. "
+      + "It cannot change your Shariah Mode or settings, or review or approve anything.", needs: [] },
 };
 export type AiExtraScope = keyof typeof AI_EXTRA_SCOPES;
 export const isAiExtraScope = (s: unknown): s is AiExtraScope =>
@@ -122,6 +127,8 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/market/v1/search", "market:read"],
   ["GET /api/market/v1/instrument/:canonicalId", "market:read"],
   ["GET /api/market/v1/candles/:canonicalId", "market:read"],
+  // R23 S6: open or closed now, from the instrument's own trading calendar (reads no prices).
+  ["GET /api/market/v1/session/:canonicalId", "market:read"],
   ["GET /api/layouts", "workspace:read"],
   ["GET /api/layouts/:id", "workspace:read"],
   ["GET /api/chart-state/panes", "workspace:read"],
@@ -149,6 +156,13 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/optimizer/runs/data-source", "research:read"],
   // Review: the markets the Backtest/Optimize forms offer (RESBT-01), so an AI can find a valid one.
   ["GET /api/optimizer/runs/markets", "research:read"],
+  // R23 S6: the account's own limits, and its own Stress analyses (owner-scoped by the routes). Read only.
+  ["GET /api/optimizer/runs/limits", "research:read"],
+  ["GET /api/stress/runs", "research:read"],
+  ["GET /api/stress/runs/:id", "research:read"],
+  // R23 S6: the Shariah gate's own answer for the account (status, buy allowed, source). Never the Mode,
+  // review, approval or publication routes.
+  ["GET /api/shariah/status", "shariah:read"],
   ["POST /api/optimizer/runs/preview", "research:run"],
   ["POST /api/optimizer/runs", "research:run"],
   ["POST /api/optimizer/runs/:id/cancel", "research:run"],
