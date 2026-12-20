@@ -60,12 +60,12 @@ test("a freehand stroke's menu does not lead with an alert it can never carry", 
     canReorder: true, mac: true };
   const brush = drawingMenu({ ...base, freehand: true });
   assert.equal(brush.some((e) => e.id === "drawing:add-alert"), false);
-  assert.notEqual(brush[0]?.separator, true, "no orphaned separator at the top");
+  assert.notEqual((brush[0] as { separator?: boolean } | undefined)?.separator, true, "no orphaned separator at the top");
   for (const id of ["drawing:clone", "drawing:copy", "drawing:toggle-lock", "drawing:toggle-hidden", "drawing:remove", "drawing:template", "drawing:visibility", "drawing:object-tree", "drawing:settings"]) {
     assert.ok(brush.some((e) => e.id === id), `${id} is kept`);
   }
   // A trendline keeps its alert row (disabled, with the reason).
   const trend = drawingMenu({ ...base, toolName: "trendline" });
   assert.equal(trend[0]?.id, "drawing:add-alert");
-  assert.equal(trend[0]?.disabled, true);
+  assert.equal((trend[0] as { disabled?: boolean } | undefined)?.disabled, true);
 });
