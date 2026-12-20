@@ -160,7 +160,9 @@ test("Trading Scene MCP server", async (t) => {
 
   await t.test("tools/list shows only what the connection may do, with truthful annotations", async () => {
     const lookNames = (await look.listTools()).tools.map((x) => x.name).sort();
-    assert.deepEqual(lookNames, ["alert_list", "chart_get", "chart_list_layouts", "drawings_list", "market_candles",
+    // R24: the chart's instrument views (analysis_*) are market reads, offered with the Look preset.
+    assert.deepEqual(lookNames, ["alert_list", "analysis_reference", "analysis_seasonality", "analysis_technicals",
+      "chart_get", "chart_list_layouts", "drawings_list", "market_candles",
       "market_instrument", "market_search", "script_compile", "script_get", "script_list", "study_search", "ts_health", "ts_whoami", "watchlist_list"]);
     const tools = (await edit.listTools()).tools;
     assert.deepEqual(tools.map((x) => x.name).sort(), [...lookNames, "change_undo", "script_save", "study_apply"].sort());
