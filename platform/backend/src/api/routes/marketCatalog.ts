@@ -910,7 +910,13 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (!mapping) return reply.code(404).send({ error: "canonical instrument is not available" });
       return { contractVersion: MARKET_CONTRACT_VERSION, providerId: mapping.providerId,
         providerSymbol: mapping.providerSymbol, instrument: mapping.instrument };
-    } catch (error) { return reply.code(502).send({ error: safeError(error) }); }
+    } catch (error) {
+      // R22: a location refusal is a fact about this installation, said typed (X-08), as the candles route does.
+      if (error instanceof ProviderUnavailableError) {
+        return reply.code(422).send({ error: error.reason, unavailable: { kind: error.kind, reason: error.reason } });
+      }
+      return reply.code(502).send({ error: safeError(error) });
+    }
   });
 
   app.get("/api/market/v1/corporate-actions/:canonicalId", async (req, reply) => {

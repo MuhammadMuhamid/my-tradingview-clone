@@ -164,6 +164,10 @@ test("a location refusal from Coinbase is typed and reaches the candles route as
   const response = await app.inject({ method: "GET", url: `/api/market/v1/candles/${encodeURIComponent(GOL)}?interval=1h` });
   assert.equal(response.statusCode, 422);
   assert.equal(response.json().unavailable.kind, "restricted_location");
+  // R22: the instrument read answers the same refusal typed, not as a 502 fault.
+  const instrument = await app.inject({ method: "GET", url: `/api/market/v1/instrument/${encodeURIComponent(GOL)}` });
+  assert.equal(instrument.statusCode, 422);
+  assert.equal(instrument.json().unavailable.kind, "restricted_location");
   await app.close();
 });
 
