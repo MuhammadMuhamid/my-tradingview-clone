@@ -48,10 +48,15 @@ const FLOOR_SCOPE = {
     + "on its Shariah page and may differ.",
 } as const;
 
-export function BotStatusStrip({ panel, floorScope = "installation" }: {
+export function BotStatusStrip({ panel, floorScope = "installation", accountMode }: {
   panel: BotControlPanel;
   /** Which Bot floor `panel` was read for: the signed-in account's (/bot) or the installation's (Operations). */
   floorScope?: keyof typeof FLOOR_SCOPE;
+  /**
+   * R23 D3: the account's own Shariah Mode, read from the Platform (`GET /api/shariah/mode`) beside the
+   * Bot's floor, so the two scopes are each stated from their own authoritative read. Undefined = not read.
+   */
+  accountMode?: "enforce" | "off" | null;
 }) {
   const facts = panel.facts;
   const signedTone: Tone = panel.signed.state === "CONNECTED" ? "ink"
@@ -94,9 +99,11 @@ export function BotStatusStrip({ panel, floorScope = "installation" }: {
             + `${risk.latched ? " · latched" : ""}`
           : undefined} />
       <Item label="Shariah floor"
-        value={!facts ? UNKNOWN : facts.shariahFloor.mode === "enforce"
-          ? `Enforced${facts.shariahFloor.policyVersion ? ` (policy ${facts.shariahFloor.policyVersion})` : ""}` : "Off"}
-        tone={facts ? "ink" : "warn"} detail={facts ? FLOOR_SCOPE[floorScope] : undefined}
+        value={!facts ? UNKNOWN : `${facts.shariahFloor.mode === "enforce"
+          ? `Enforced${facts.shariahFloor.policyVersion ? ` (policy ${facts.shariahFloor.policyVersion})` : ""}` : "Off"}${
+          floorScope === "account" ? " · for your account" : " · installation-wide"}`}
+        tone={facts ? "ink" : "warn"} detail={facts ? `${floorScope === "account" && accountMode !== undefined
+          ? `Your Shariah Mode (Platform): ${accountMode === "enforce" ? "ON" : accountMode === "off" ? "OFF" : "could not be read"}. ` : ""}${FLOOR_SCOPE[floorScope]}` : undefined}
         help="The Execution Bot's own Shariah check on orders it receives, kept by the Bot separately from the Platform's Shariah Mode." />
       <Item label="TP/SL protection"
         value={!facts ? UNKNOWN : facts.halt.halted ? "NOT being checked (Bot halted)" : `Checked every ${facts.protection.intervalSec}s`}

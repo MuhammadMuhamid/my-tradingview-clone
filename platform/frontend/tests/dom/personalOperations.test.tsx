@@ -233,7 +233,13 @@ test("NAV-02: every account's Operations separates a source answering from a fea
   assert.doesNotMatch(row("screener"), /one shared list|not used by the Screener/);
   assert.match(row("screener"), /Not here/);
   assert.match(row("alerts"), /not perpetuals, futures or indices/);
-  assert.match(row("shariah"), /Exact spot listings on Binance \(USDT pairs\) and on Coinbase, Kraken\./);
+  assert.match(row("shariah"), /Crypto research batches: exact spot listings on Binance \(USDT pairs\) and on Coinbase, Kraken\./);
+  assert.match(row("shariah"), /U\.S\. stocks: a separate facts workflow/);
+  // R23 D3: each row is feature, what it supports and one status; which sources answer now is a drill-down.
+  for (const id of ["chart-history", "screener", "alerts", "shariah", "research"]) {
+    const now = card.querySelector(`[data-feature-now='${id}']`) as HTMLDetailsElement | null;
+    assert.ok(now && now.tagName === "DETAILS" && !now.open, `${id}: sources-now is a closed drill-down`);
+  }
   assert.match(row("research"), /Backtest, Optimize, Stress/);
   assert.equal(server.callsTo("/api/ops").length, 0, "the installation's operations view was read");
 });

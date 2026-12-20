@@ -477,8 +477,12 @@ test("NAV-02: each feature says what it supports, apart from which of its source
   assert.match(alerts.now, /Binance Spot alerts cannot be checked from here\.$/);
 
   const shariah = row("shariah");
-  assert.equal(shariah.supports, "Exact spot listings on Binance (USDT pairs) and on Coinbase, Kraken. "
-    + "Stocks, FX and derivatives cannot be researched yet.");
+  // R23 D3: crypto research batches and the separate stock facts workflow are named as two methods (was
+  // "Stocks, FX and derivatives cannot be researched yet", which hid the existing stock facts workflow).
+  assert.equal(shariah.supports, "Crypto research batches: exact spot listings on Binance (USDT pairs) and on Coinbase, Kraken. "
+    + "U.S. stocks: a separate facts workflow (sourced facts you import and adopt, and a stock screening method you choose). "
+    + "FX and derivatives: no screening method yet.");
+  assert.doesNotMatch(shariah.supports, /Eligible|ELIGIBLE/, "no eligibility is announced");
   assert.doesNotMatch(shariah.now, /Alpaca|Hyperliquid|Deribit/);
 
   const research = row("research");

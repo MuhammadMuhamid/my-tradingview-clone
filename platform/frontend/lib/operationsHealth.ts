@@ -771,8 +771,11 @@ export function featureSupport(providers: readonly MarketProviderHealth[] | unde
   const listings = shariahSources.filter((p) => p.id !== "binance-spot").map(shortName);
   const shariahRow: FeatureSupportRow = {
     id: "shariah", feature: "Shariah research",
-    supports: `Exact spot listings on Binance (USDT pairs)${listings.length > 0 ? ` and on ${nameList(listings, 3)}` : ""}. `
-      + "Stocks, FX and derivatives cannot be researched yet.",
+    // R23 D3: the crypto research batches and the separate stock facts workflow are two different methods;
+    // neither is a claim that anything is Eligible. FX and derivatives have no screening method here.
+    supports: `Crypto research batches: exact spot listings on Binance (USDT pairs)${listings.length > 0 ? ` and on ${nameList(listings, 3)}` : ""}. `
+      + "U.S. stocks: a separate facts workflow (sourced facts you import and adopt, and a stock screening method you choose). "
+      + "FX and derivatives: no screening method yet.",
     now: known ? `${shariah.now} Refreshing a market's list needs its source to answer; a stored list stays usable.` : shariah.now,
     tone: shariah.tone, status: shariah.status,
   };
