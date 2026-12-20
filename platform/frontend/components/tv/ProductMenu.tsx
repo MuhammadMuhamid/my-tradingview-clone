@@ -61,15 +61,15 @@
 import { useEdgeClamp } from "@/lib/useEdgeClamp";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { useOpsHealth, useStreamSummary } from "@/lib/navStatus";
-import { productMenuLinks, PRODUCT_NAME, SYSTEM_LINKS } from "@/lib/navigation";
+import { MANUAL_HREF, primaryFor, productMenuLinks, PRODUCT_NAME } from "@/lib/navigation";
 import { refreshSession, signOut as signOutSession, useIsOperator, useSession } from "@/lib/session";
 import { SESSION_UNREADABLE_NOTICE } from "@/components/AccountPage";
 import { Avatar, ProductMark } from "@/components/AuthShell";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
-import { THEME_KEY, type ThemeName } from "@/components/ThemeToggle";
+import { applyTheme, type ThemeName } from "@/components/ThemeToggle";
 import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
 
 /*
@@ -81,8 +81,7 @@ import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
  */
 const MENU_HELP = "Your account, every page you can open, the theme and sign out.";
 
-/** The manual. Read once, and then it stops asking. */
-const HELP_HREF = "/getting-started";
+/** Whether the manual has been opened: read once, and then it stops asking. */
 const FIRST_RUN_KEY = "ts.firstRun.v1";
 
 /**
@@ -152,13 +151,7 @@ function useTheme(): [ThemeName, () => void] {
   const toggle = (): void => {
     const next: ThemeName =
       document.documentElement.dataset.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = next;
-    document.documentElement.style.colorScheme = next;
-    try { localStorage.setItem(THEME_KEY, next); } catch { /* storage can be disabled */ }
-    document.querySelector('meta[name="theme-color"]')?.setAttribute(
-      "content", next === "dark" ? "#2e2e2e" : "#ebebeb"
-    );
-    window.dispatchEvent(new CustomEvent("trading-scene-theme", { detail: next }));
+    applyTheme(next);
     setTheme(next);
   };
 
@@ -239,7 +232,6 @@ export function ProductMenu(
   const shortcutHint = useShortcutHint();
   const bottomPanelHint = useShortcutHint("bottom-panel");
   const rail = variant === "rail";
-  const menuId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -538,34 +530,19 @@ export function ProductMenu(
           )}
 
           {/*
-            R20-10: Chart, Screener and Alerts first; then each destination
-            with tabs as a labelled group — Trading (Automations, Journal,
-            Execution Bot), Research (Backtest, Optimize, Stress, Results,
-            Computers) — so the purpose of every row is on the screen, not
-            implied by an indent. Same routes as before (`productMenuLinks`).
+            R23 V1: the top-level destinations, once each — Chart, Screener,
+            Trading, Alerts, Research, Operations, Shariah screening. A
+            destination's children (Automations · Journal · Execution Bot;
+            Backtest · Optimize · Stress · Results · Computers) live in that
+            section's own tabs, not in a second copy here (`productMenuLinks`).
           */}
-          {menuGroups(productMenuLinks().map(({ link, nested, group }) => ({ group, row: (
-            <MenuLink key={link.href} href={link.href} path={path} nested={nested} onDone={() => setOpen(false)}>
+          {productMenuLinks().filter((link) => link.href !== MANUAL_HREF).map((link) => (
+            <MenuLink key={link.href} href={link.href} path={path} onDone={() => setOpen(false)}>
               {link.label}
             </MenuLink>
-          ) })), menuId)}
+          ))}
 
           <Spacer />
-
-          {/* Operations and Shariah; the Manual opens the help group below. */}
-          {SYSTEM_LINKS.map((l) => (
-            <Fragment key={l.href}>
-              {l.href === HELP_HREF && <Spacer />}
-              <MenuLink
-                href={l.href}
-                path={path}
-                onDone={() => { if (l.href === HELP_HREF) markManualSeen(); setOpen(false); }}
-                note={l.href === HELP_HREF && firstRun ? "Start here" : undefined}
-              >
-                {l.label}
-              </MenuLink>
-            </Fragment>
-          ))}
 
           {/*
             The theme lives with the other shell controls, not floating over the
@@ -586,7 +563,7 @@ export function ProductMenu(
             role="menuitemcheckbox"
             aria-checked={theme === "dark"}
             onClick={toggleTheme}
-            className="mx-1.5 flex min-h-[40px] items-center gap-1 rounded-[var(--ts-workstation-radius)] py-0 pl-1 pr-2.5 text-left text-[14px] font-normal text-ink hover:bg-state-hover"
+            className="mx-1.5 flex min-h-[40px] w-[calc(100%-12px)] items-center gap-1 rounded-[var(--ts-workstation-radius)] py-0 pl-1 pr-2.5 text-left text-[14px] font-normal text-ink hover:bg-state-hover"
           >
             <Glyph>
               <path d="M20 14.2A8 8 0 019.3 3.5 8.5 8.5 0 1020 14.2z" />
@@ -594,6 +571,19 @@ export function ProductMenu(
             <span className="flex-1 truncate">Dark theme</span>
             <Switch on={theme === "dark"} />
           </button>
+
+          {/* Help: the Manual, with the first-run nudge until it has been opened. */}
+          {productMenuLinks().filter((link) => link.href === MANUAL_HREF).map((link) => (
+            <MenuLink
+              key={link.href}
+              href={link.href}
+              path={path}
+              onDone={() => { markManualSeen(); setOpen(false); }}
+              note={firstRun ? "Start here" : undefined}
+            >
+              {link.label}
+            </MenuLink>
+          ))}
 
           {onOpenShortcuts && shortcutHint && (
             <button
@@ -667,34 +657,6 @@ export function ProductMenu(
 const ROW_LABEL = "min-w-0 flex-1 py-1 leading-[18px] [overflow-wrap:anywhere]";
 
 /**
- * Rows in order, with each run that shares a `group` drawn under a heading
- * (`.tvc-menu-heading`) inside a `role="group"` the heading names.
- */
-function menuGroups(
-  rows: readonly { group?: string; row: React.ReactNode }[], idBase: string,
-): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  let i = 0;
-  while (i < rows.length) {
-    const group = rows[i]!.group;
-    if (!group) { out.push(rows[i]!.row); i += 1; continue; }
-    const members: React.ReactNode[] = [];
-    while (i < rows.length && rows[i]!.group === group) { members.push(rows[i]!.row); i += 1; }
-    const headingId = `${idBase}-${group.toLowerCase()}`;
-    out.push(
-      <Fragment key={`group:${group}`}>
-        <Spacer />
-        <div role="group" aria-labelledby={headingId} data-menu-group={group}>
-          <div id={headingId} className="tvc-menu-heading">{group}</div>
-          {members}
-        </div>
-      </Fragment>,
-    );
-  }
-  return out;
-}
-
-/**
  * The separator between sections: TV's is a 13px spacer row, which is exactly
  * what `.tvc-menu-sep` already is (a hairline with the menu's own 6px of air
  * above and below it).
@@ -759,27 +721,20 @@ function Switch({ on }: { on: boolean }) {
  * padding did, and TradingView's menu has no nesting.
  */
 function MenuLink(
-  { href, path, children, onDone, note, nested = false }:
+  { href, path, children, onDone, note }:
   {
     href: string; path: string; children: React.ReactNode;
     onDone: () => void; note?: string;
-    /**
-     * A section tab under its destination (Journal under Trading, Stress and
-     * Optimize, Stress and Results under Research). R20-10: said by the
-     * group's heading now (`menuGroups`), not by a 16px indent; kept as
-     * `data-nested` for anything that reads it.
-     */
-    nested?: boolean;
   },
 ) {
-  const current = path === href || path.startsWith(`${href}/`);
+  // R23 V1: a destination is current on its children's pages too (Trading on /journal).
+  const current = path === href || path.startsWith(`${href}/`) || primaryFor(path)?.href === href;
   return (
     <Link
       href={href}
       role="menuitem"
       aria-current={current ? "page" : undefined}
       onClick={onDone}
-      data-nested={nested ? "true" : undefined}
       className="tvc-menu-row gap-1 pl-1 pr-2.5 text-[14px] font-normal text-ink"
     >
       <Glyph>{GLYPHS[href] ?? GLYPHS.fallback}</Glyph>

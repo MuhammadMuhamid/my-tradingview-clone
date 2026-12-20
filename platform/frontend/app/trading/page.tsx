@@ -2,7 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { AccountPage } from "@/components/AccountPage";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, CardHeader, Empty, PageShell, PageHeader, Notice } from "@/components/ui";
+import { Button, Card, CardHeader, Empty, PageShell, PageHeader, Notice, Loading } from "@/components/ui";
 import { DeploymentForm } from "@/components/DeploymentForm";
 import { AlertFeed } from "@/components/AlertFeed";
 import { EditAlertModal } from "@/components/tv/EditAlertModal";
@@ -328,7 +328,7 @@ function AutomationsView() {
             Automations could not be read, so this is not a statement that you have none.
           </div>
         ) : deps.length === 0 && freshness.lastOkAt === null ? (
-          <div role="status" className="px-4 py-8 text-center text-sm text-ink-faint">Loading automations…</div>
+          <Loading>Loading automations…</Loading>
         ) : deps.length === 0 ? (
           <Empty>Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.</Empty>
         ) : (

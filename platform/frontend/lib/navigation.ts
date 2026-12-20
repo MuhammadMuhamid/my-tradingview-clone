@@ -163,40 +163,28 @@ export function sectionTabsFor(path: string): readonly NavLink[] | null {
   return SECTION_TABS[primary.href] ?? null;
 }
 
+/** The in-product manual: the account menu's help row, not a destination row. */
+export const MANUAL_HREF = "/getting-started";
+
 /**
- * Every destination the chart workspace's product menu offers, in order.
+ * The account menu's navigation: the TOP-LEVEL destinations, in order — Chart,
+ * Screener, Trading, Alerts, Research, then Operations and Shariah screening,
+ * then the Manual (which the menu draws with its help and settings rows).
  *
- * FC2-H3 removed the horizontal product bar from `/chart`, so this menu is the
- * ONLY navigation on the product's primary surface — and `/chart` is also the
- * manifest's `start_url`, so for an installed app it is the first thing there
- * is. It therefore has to reach everything, not just the five primary
- * destinations: a secondary tab such as the Journal or the optimizer results
- * is one click away from a page, and would otherwise be two pages away from
- * the chart. `nested` marks a section tab so the menu can indent it under its
- * destination rather than listing nine peers.
+ * ── R23 V1: children live in their section's tabs, not in this menu ───────
  *
- * `allNavLinks()` and this must offer the same set. `tests/renderedUx` asserts
- * exactly that, which is what stops a destination being added to one list and
- * silently missing from the workspace.
- *
- * R20-10: a destination WITH section tabs is a GROUP — its name is the group's
- * heading (`group`) and every one of its tabs is a row, the first included, so
- * `Trading` reads `Automations · Journal · Execution Bot` and `Research` reads
- * `Backtest · Optimize · Stress · Results · Computers` under their headings.
- * The same hrefs as before (the first tab IS the destination's own page), so
- * nothing is added or duplicated. Destinations without tabs (Chart, Screener,
- * Alerts) come first, ungrouped: they are where a day is spent.
+ * R20-10 listed every section tab here too, as Trading (Automations, Journal,
+ * Execution Bot) and Research (Backtest, Optimize, Stress, Results, Computers)
+ * groups, and the owner rejected the result: a page-height popover that
+ * repeated, in a third place, what the section's own tab strip already says.
+ * A destination's children are reached from the destination: `Nav`'s strip
+ * on /trading, /journal, /bot and /stress, and the Research page's own tabs.
+ * Every direct URL still works and nothing is removed from `allNavLinks()`;
+ * `tests/renderedUx.test.ts` asserts that every section tab is still reachable
+ * from a destination this menu offers.
  */
-export function productMenuLinks(): { link: NavLink; nested: boolean; group?: string }[] {
-  const single: { link: NavLink; nested: boolean; group?: string }[] = [];
-  const grouped: { link: NavLink; nested: boolean; group?: string }[] = [];
-  for (const primary of PRIMARY_LINKS) {
-    const tabs = SECTION_TABS[primary.href] ?? [];
-    if (tabs.length === 0) { single.push({ link: primary, nested: false }); continue; }
-    if (!tabs.some((tab) => tab.href === primary.href)) grouped.push({ link: primary, nested: true, group: primary.label });
-    for (const tab of tabs) grouped.push({ link: tab, nested: true, group: primary.label });
-  }
-  return [...single, ...grouped];
+export function productMenuLinks(): NavLink[] {
+  return [...PRIMARY_LINKS, ...SYSTEM_LINKS];
 }
 
 export function isSystemPath(path: string): boolean {

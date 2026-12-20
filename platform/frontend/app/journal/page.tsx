@@ -251,7 +251,7 @@ function JournalView() {
   const submit = (event: FormEvent) => { event.preventDefault(); void load(1); };
 
   return (
-    <PageShell width="narrow">
+    <PageShell>
       <header>
         <PageHeader
           title="Journal"
@@ -384,5 +384,5 @@ function JournalView() {
 
 /** OWNER17 ACCT-C: every signed-in account's own page (its own rows only, enforced by the backend and the Bot). */
 export default function JournalPage() {
-  return <AccountPage title="Journal" width="narrow"><JournalView /></AccountPage>;
+  return <AccountPage title="Journal"><JournalView /></AccountPage>;
 }

@@ -222,5 +222,5 @@ function MainnetConfirm({ value, onChange }: { value: string; onChange: (v: stri
 }
 
 export default function AccountsPage() {
-  return <AccountPage title="Execution Bot" width="narrow"><AccountsView /></AccountPage>;
+  return <AccountPage title="Execution Bot"><AccountsView /></AccountPage>;
 }

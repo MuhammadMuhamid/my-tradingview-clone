@@ -2,178 +2,128 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * ══ THE DESIGN SYSTEM'S TOKENS — one role-based set (R23 S1/A1) ═══════════
+ *
+ * Every first-party surface — the chart workstation, its menus and dialogs,
+ * and every internal page — paints from THIS set. Components reach it through
+ * the Tailwind names in `tailwind.config.ts`; the chart canvas reaches it
+ * through `lib/chartTheme.ts`, which reads these same custom properties off
+ * the document (a canvas cannot wear a class). A colour is never typed as a
+ * literal twice. Contract: docs/TRADING_SCENE_UI_UX_CONTRACT.md §2.
+ *
+ *   role                  token                       Tailwind
+ *   ───────────────────── ─────────────────────────── ─────────────────
+ *   plot (chart canvas)   --ts-plot                   plot
+ *   base (app ground)     --ts-bg                     bg
+ *   surface (chrome/page) --ts-surface                surface
+ *   elevated (raised)     --ts-surface-2 / -3         surface-2 / -3
+ *   overlay (menu/dialog) --ts-popover (+ -glass)     popover
+ *   border                --ts-line / -strong / -soft border / border-strong
+ *   form outline          --ts-control-border         control-border
+ *   text primary          --ts-ink                    ink
+ *   text secondary        --ts-ink-muted              ink-muted
+ *   text muted            --ts-ink-faint              ink-faint
+ *   utility icon at rest  --ts-icon                   icon
+ *   action / accent       --ts-accent                 accent
+ *   focus ring            --ts-focus                  (`:focus-visible`)
+ *   buy / sell action     --ts-buy / --ts-sell        buy / sell
+ *   gain / loss           --ts-positive / -negative   up / down
+ *   caution / unknown     --ts-caution                warn
+ *   hover / selected      --ts-state-hover / -active  state-hover / -active
+ *   disabled              --ts-disabled-opacity       (controls, buttons)
+ *   candle defaults       --ts-candle-up / -down      (chart settings)
+ *
+ * Density, type and radii are below (`--ts-workstation-*`): one 14px face,
+ * 34px controls, 38px chrome rows, 40px menu rows, radius 6.
+ *
+ * ── R23: why the values moved ────────────────────────────────────────────
+ *
+ * The owner rejected a grey ground showing as seams between black panels and
+ * walls of identical grey rectangles. Dark is now a DEEP near-black: the plot
+ * is the darkest thing on screen, the app ground a step above it, the chrome
+ * and page panels a restrained charcoal, raised panels and overlays one and
+ * two steps above that. The neutrals share one faint cool cast (blue channel
+ * about +7) — Trading Scene's own, quieter than the old navy (FC2) and not
+ * the reference's pure grey. Light is an off-white ground with white sheets
+ * and hairlines, measured for contrast rather than inverted. Primary text
+ * stays crisp; utility icons rest at `--ts-icon` (≈184, the colour audit's
+ * D08/D26 reference reading, where ours measured 219) and come up to ink on
+ * hover or selection.
+ *
+ * `-rgb` twins: Tailwind builds `rgb(var(--ts-X-rgb) / <alpha-value>)`, so a
+ * token used with an opacity utility is ALSO written as three numbers, and
+ * `tests/uiContract.test.ts` holds the two spellings equal.
+ */
 :root {
   color-scheme: dark;
-  /*
-   * The semantic palette, as custom properties.
-   *
-   * The Tailwind tokens in `tailwind.config.ts` are the same values and are
-   * what components use; these exist for the places a class cannot reach
-   * (scrollbars, the Scanner's own stylesheet, third-party canvases read
-   * `lib/chartTheme` instead) so a surface, line or status colour is never
-   * typed as a literal twice. Dark is the preserved default; the light block
-   * below overrides the same semantic roles rather than recolouring components.
-   *
-   * ── Why these are pure greys, and why `bg` is LIGHTER than `surface` ──────
-   *
-   * Both of those were wrong until FC2 measured them against the product this
-   * workspace is meant to sit beside.
-   *
-   * The dark ramp used to be a navy family — `#0b0e14 / #121722 / #1a2030`,
-   * every step at hue ~220 degrees and 16-31% saturation. It was not a taste
-   * decision that drifted: `--ts-surface: #121722` is one byte from
-   * TradingView's own PRE-2023 `#131722`, and the light block below is that
-   * legacy palette verbatim. The reference was accurate and out of date.
-   * TradingView's dark theme is now one pure-neutral scale it calls
-   * `cold-gray` — `#f2f2f2 . #dbdbdb . #8c8c8c . #4a4a4a . #2e2e2e . #1f1f1f .
-   * #0f0f0f` — where every step is exactly R = G = B. A uniform 220-degree
-   * cast on every surface, border, grid line and muted label does not read as
-   * "one blue element"; it reads as the whole application being a different,
-   * bluer product. So the neutrals here are now R = G = B to the byte, and the
-   * four semantic tokens below them (`accent`, `positive`, `negative`,
-   * `caution`) are deliberately NOT desaturated: chromatic colour in this
-   * product means something, and reserving it for meaning is the point.
-   *
-   * The second error was hierarchy. `--ts-bg` was DARKER than `--ts-surface`,
-   * so panels read as raised cards floating on a darker page — a dashboard
-   * idiom. A workstation is the other way round: the chart is the darkest
-   * thing on screen and the chrome around it is lighter, so the chart reads as
-   * the recessed working surface and not as a widget. `--ts-surface` is
-   * therefore `#0f0f0f` (TradingView's chart canvas exactly) and `--ts-bg` is
-   * `#2e2e2e`, the frame it sits in. The light block mirrors the same step:
-   * a white chart against an `#ebebeb` frame.
-   */
-  --ts-bg: #2e2e2e;
-  --ts-surface: #0f0f0f;
-  --ts-surface-2: #1f1f1f;
-  --ts-surface-3: #2e2e2e;
-  --ts-line: #2e2e2e;
-  --ts-line-strong: #4a4a4a;
-  /*
-   * R7b-13: the watchlist's row separator, and the selected row's ring.
-   *
-   * Both are `--ts-line` / `--ts-ink-faint` on dark and neither is on light:
-   * the reference's light watchlist separates rows with rgb(242,242,242) —
-   * a step SOFTER than `--ts-line` (225) — and rings the selected row in
-   * rgb(46,46,46), which is `--ts-ink`, not a faint grey. Mirroring the dark
-   * values gave a list whose separators were heavier than its text hierarchy
-   * and a selection ring that disappeared on white. Two tokens rather than
-   * two theme-conditional class strings, so the row says `var(--ts-ring)`
-   * once and each theme answers for itself.
-   */
-  --ts-line-soft: #2e2e2e;
-  --ts-ring: #8c8c8c;
-  /* R7b-15: what a neutral text field's border becomes while it holds focus.
-     The accent outline the global `:focus-visible` rule paints is the one
-     colour the contract reserves for meaning. */
-  --ts-control-border-strong: #8c8c8c;
-  /*
-   * The hairline between the drawing rail's blocks.
-   *
-   * Measured on the reference at 1440x900 dark: 1px x 36px, luminance 74
-   * (#4a4a4a), centred in a 13px cell gap. `--ts-line` (46) was what the rail
-   * used, and at that value the three blocks the rail is built from did not
-   * read as separated at all. It is its own token rather than `--ts-line-strong`
-   * because the light theme's strong line is #ebebeb, which is a divider on a
-   * white sheet and a ghost on the rail.
-   */
-  --ts-rail-separator: #4a4a4a;
-  /*
-   * The rail's tooltip pill (TVP8 R2c-07).
-   *
-   * Its own pair rather than `--ts-state-active` / `--ts-ink`, because the
-   * reference's pill is the ONE surface in the workstation whose ink is pure
-   * white in BOTH themes: it is a floating label over a chart, not a chip in a
-   * bar, and it has to stay legible against candles of any colour. Sampled on
-   * `rail-remove-hover-1440-dark` (ground 61 = #3d3d3d, ink 253+) and on
-   * `tv-rail-trend-flyout-light` (ground #2e2e2e, ink 255).
-   *
-   * Only the GROUND is a token. The pill's ink is pure white in both themes —
-   * that is the measurement, not an oversight — and a token whose two themes
-   * carry the same value is precisely what `tests/lightTheme.test.ts` exists
-   * to catch, so the ink is `text-white` at the call site and says so.
-   */
-  --ts-tooltip-bg: #3d3d3d;
-  --ts-ink: #dbdbdb;
-  --ts-ink-muted: #a8a8a8;
-  --ts-ink-faint: #8c8c8c;
-  --ts-accent: #4f8cff;
-  /* R7-15: the reference's dark up/down, measured on its watchlist. */
-  --ts-positive: #22ab94;
-  --ts-negative: #f7525f;
-  /* R7-07: the details block's `Market open` line is a stronger green than
-     a change cell, and its News card is a lavender tint with its own ink. */
+  --ts-plot: #08090b;
+  --ts-bg: #0b0d10;
+  --ts-surface: #111418;
+  --ts-surface-2: #171b21;
+  --ts-surface-3: #1e232a;
+  --ts-line: #22272e;
+  --ts-line-strong: #2c323a;
+  /* The watchlist's row separator (R7b-13) and the selected row's ring. */
+  --ts-line-soft: #1d2128;
+  --ts-ring: #7a828e;
+  /* A neutral text field's border while it holds focus (R7b-15). */
+  --ts-control-border-strong: #6e7682;
+  /* The hairline between the drawing rail's blocks: a line that must read on the rail. */
+  --ts-rail-separator: #2c323a;
+  /* The rail's tooltip pill (TVP8 R2c-07); its ink is white in both themes at the call site. */
+  --ts-tooltip-bg: #2a3039;
+  --ts-ink: #e4e7eb;
+  --ts-ink-muted: #a3aab4;
+  --ts-ink-faint: #808995;
+  --ts-icon: #b5bbc3;
+  --ts-accent: #518cf2;
+  --ts-focus: var(--ts-accent);
+  /* Gain / loss — text and readouts, theme-tuned for contrast. */
+  --ts-positive: #22a58d;
+  --ts-negative: #f0525e;
+  /* R7-07: `Market open` is a stronger green than a change cell; News is a lavender tint. */
   --ts-positive-strong: #089981;
   --ts-news-tint: rgba(179, 136, 255, 0.20);
   --ts-news-ink: #b388ff;
-  --ts-caution: #f0b90b;
-  --ts-bg-rgb: 46 46 46;
-  --ts-surface-rgb: 15 15 15;
-  --ts-surface-2-rgb: 31 31 31;
-  --ts-line-rgb: 46 46 46;
-  --ts-ink-rgb: 219 219 219;
-  --ts-ink-muted-rgb: 168 168 168;
-  --ts-ink-faint-rgb: 140 140 140;
-  --ts-accent-rgb: 79 140 255;
+  --ts-caution: #e6b23a;
+  --ts-plot-rgb: 8 9 11;
+  --ts-bg-rgb: 11 13 16;
+  --ts-surface-rgb: 17 20 24;
+  --ts-surface-2-rgb: 23 27 33;
+  --ts-line-rgb: 34 39 46;
+  --ts-ink-rgb: 228 231 235;
+  --ts-ink-muted-rgb: 163 170 180;
+  --ts-ink-faint-rgb: 128 137 149;
+  --ts-icon-rgb: 181 187 195;
+  --ts-accent-rgb: 81 140 242;
+  --ts-positive-rgb: 34 165 141;
+  --ts-negative-rgb: 240 82 94;
+  --ts-caution-rgb: 230 178 58;
   /*
-   * R7b-02: these are the values `text-up` / `text-down` PAINT.
-   *
-   * `--ts-positive` / `--ts-negative` above were moved to the reference's
-   * measured pair in round 1 and nothing on screen changed, because
-   * `tailwind.config.ts` builds every colour as `rgb(var(--ts-X-rgb) /
-   * <alpha-value>)` — the hex twins are read by nothing but `lib/chartTheme`
-   * and a handful of inline `var()`s. So the watchlist kept rendering
-   * rgb(46,189,133) under a token that said `#22ab94`. They are the same
-   * colour written twice now, and `tests/uiContract.test.ts` asserts that for
-   * every token that has both spellings.
+   * The chart canvas. `--ts-chart-black-*` is the default dark canvas (R22-03:
+   * `theme` and `black` follow it; `graphite` draws the surface with
+   * `--ts-chart-grid`). Its ground IS the plot role; the grid is a fine,
+   * low-salience dotted line. Light states its own canvas below.
    */
-  --ts-positive-rgb: 34 171 148;
-  --ts-negative-rgb: 247 82 95;
-  --ts-caution-rgb: 240 185 11;
-  --ts-chart-grid: #1e1e1e;
-  --ts-chart-crosshair: #5c5c5c;
-  --ts-chart-label: #3d3d3d;
-  --ts-chart-muted: #3a3a3a;
+  --ts-chart-grid: #1a1e23;
+  --ts-chart-crosshair: #6e7682;
+  --ts-chart-label: #2a3039;
+  --ts-chart-muted: #353b44;
+  --ts-chart-black-ground: var(--ts-plot);
+  --ts-chart-black-grid: #191c22;
   /*
-   * R20-10 / R22-03: the NEAR-BLACK chart canvas — the default dark canvas
-   * since R22-03 (Chart settings → Canvas → Graphite brings back the surface).
-   * A deeper ground than --ts-surface and a fine grid drawn dotted by default,
-   * for the dark theme only — `nearBlackCanvas()` does not read them in light,
-   * where the light block states its own canvas for them (complete theme).
-   */
-  --ts-chart-black-ground: #050505;
-  --ts-chart-black-grid: #1f1f1f;
-  /*
-   * How much of the direction colour survives in a volume bar.
-   *
-   * Volume is drawn UNDER the price series, so it has to recede. See
-   * `volumePalette` in `lib/chartTheme.ts` — the canvas mixes the user's own
-   * up/down colour toward the ground it is painted on by this much.
-   * R22-03: half strength, as on white — the owner's colour audit
-   * (R22 EVIDENCE/COLOR_AUDIT.md, D22/D23 vs L05/L06) measured the reference's
-   * dark and light volume as the same ~50% weight over each canvas. It was
-   * 0.28 here, which on the near-black ground read as near-invisible mud.
+   * How much of the direction colour survives in a volume bar, mixed toward
+   * the ground it is painted on (`volumePalette`). Half strength in both
+   * themes: the colour audit (D22/D23 against L05/L06) measured the
+   * reference's volume as ~50% over black and over white alike.
    */
   --ts-chart-volume-alpha: 0.5;
 
   /*
-   * Dense chart-workstation contract.
-   *
-   * TVP7: every number below was re-measured from the LIVE TradingView DOM at
-   * 1440x900 / dark / DPR 1 (getBoundingClientRect + getComputedStyle), not
-   * from a screenshot. Three of them were wrong and the errors were systemic
-   * rather than cosmetic:
-   *
-   *   toolbar-height was 42. The live header row is 38, and the 38px controls
-   *   inside it are full-bleed, so the extra 4px was pure air above the first
-   *   candle on every chart.
-   *
-   *   radius was 3. TradingView does not round its toolbar controls at all —
-   *   it paints state on a ::before pseudo-element inset 2px with a 6px
-   *   radius, which is why its hover reads as a chip INSIDE the hit zone
-   *   rather than as the hit zone lighting up. See `.tvc-control` below.
-   *
-   *   menu-row-height was 36. Live dropdown rows are 40.
+   * Dense chart-workstation contract — TVP7, re-measured from the live
+   * reference DOM at 1440x900 / DPR 1 (toolbar 38, menu row 40, radius 6).
+   * See contract §3 before changing any of these.
    */
   --ts-workstation-font-size: 14px;
   --ts-workstation-toolbar-height: 38px;
@@ -181,158 +131,129 @@
   --ts-workstation-menu-row-height: 40px;
   --ts-workstation-popover-padding: 6px;
   --ts-workstation-radius: 6px;
-  /*
-   * The phone action bar's height.
-   *
-   * Two rules needed this: the bar sized itself by it, and a floating theme
-   * toggle cleared it — that button is gone, moved into `ProductMenu` and
-   * `Nav` where the other shell controls live, so the overlap it was written
-   * to survive cannot happen. The token stays because the bar still sizes
-   * itself by it and the chart workspace still reserves the space.
-   */
+  /* The phone action bar's height; the chart workspace reserves the space. */
   --ts-phone-nav-height: 52px;
 
   /*
-   * Control state, as two neutrals.
-   *
-   * The single most visible difference between this workstation and
-   * TradingView's was not a colour value but WHICH colour means "selected".
-   * This product reached for `--ts-accent` at 15% and for `text-accent`
-   * wherever a control was active, so a toolbar with a couple of toggles on
-   * read as a row of blue lights. TradingView selects with grey — one step
-   * lighter than hover, both of them pure neutrals — and spends blue only on
-   * the primary action of a dialog and on data. Measured live:
-   *   hover    #2e2e2e (cold-gray-800)
-   *   selected #3d3d3d (cold-gray-750)
+   * Control state, as two neutrals (TVP7). Selection is a neutral chip one
+   * step above hover, never an accent wash: accent means an action, a link,
+   * focus or data that is "ours", not "this one is selected".
    */
-  --ts-state-hover: #2e2e2e;
-  --ts-state-active: #3d3d3d;
+  --ts-state-hover: #1c2026;
+  --ts-state-active: #262b33;
 
-  /* Popovers sit one step lighter than the bar they open from (#1f1f1f on
-     #0f0f0f), so a menu reads as raised without needing a border. */
-  --ts-popover: #1f1f1f;
-  --ts-popover-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  /* Overlays sit a step above the surface they open from, so a menu reads as raised. */
+  --ts-popover: #1a1e25;
+  --ts-popover-shadow: 0 8px 24px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
   /*
    * R22-03: CONTEXTUAL floating surfaces (menus, the drawing style bar, the
-   * calendar) are the popover ground at 92% with a hairline edge — modest
-   * translucency that keeps their rows legible over candles. Dense dialogs
-   * and confirmations keep the opaque --ts-popover / --ts-surface.
+   * calendar) are the overlay at 94% with a hairline edge — modest
+   * translucency that keeps rows legible over candles. Dialogs stay opaque.
    */
-  --ts-popover-glass: rgb(31 31 31 / 0.92);
+  --ts-popover-glass: rgb(26 30 37 / 0.94);
   --ts-popover-edge: rgb(255 255 255 / 0.07);
 
-  /* Outlined form controls inside dialogs: 1px solid, cold-gray-650. */
-  --ts-control-border: #575757;
+  /* Outlined form controls: 1px, transparent inside. */
+  --ts-control-border: #4a525e;
 
   /* A selected row in a dropdown is an INVERTED chip, not a tinted one. */
-  --ts-menu-selected-bg: #f2f2f2;
-  --ts-menu-selected-ink: #0f0f0f;
+  --ts-menu-selected-bg: #e4e7eb;
+  --ts-menu-selected-ink: #111418;
 }
 
+/*
+ * Light — measured for contrast, not mirrored. Off-white ground, white sheets,
+ * hairline separation, dark readable text. Secondary and muted text clear
+ * 4.5:1 on white; gain/loss text is darker than the candle pair for the same
+ * reason (a candle is a shape, a +0.42% is small text).
+ */
 :root[data-theme="light"] {
   color-scheme: light;
-  --ts-bg: #ebebeb;
+  --ts-plot: #ffffff;
+  --ts-bg: #f1f3f5;
   --ts-surface: #ffffff;
-  --ts-surface-2: #f2f2f2;
-  --ts-surface-3: #e6e6e6;
-  --ts-line: #e1e1e1;
-  --ts-ink: #0f0f0f;
-  --ts-ink-muted: #5c5c5c;
-  --ts-ink-faint: #787878;
-  --ts-accent: #2962ff;
-  /*
-   * R7b-02: measured on `tradingview/tv-shell-light-btc1h.png`, the light
-   * watchlist's change cells are rgb(36,172,149) — the SAME teal as dark, not
-   * the deeper `#089981`. Only `Market open` is `#089981` in both themes,
-   * which is why `--ts-positive-strong` below does not move.
-   *
-   * The light DOWN colour could not be measured: neither light reference
-   * capture holds a falling row. It stays at `#f23645` and is recorded as
-   * unmeasured in contract §7d rather than guessed at from the dark value.
-   */
-  --ts-positive: #22ab94;
-  --ts-negative: #f23645;
-  /* sampled from `tradingview/tv-shell-light-btc1h.png`: card rgb(231,225,243) on white, label ink rgb(69,39,160) */
+  --ts-surface-2: #f6f7f9;
+  --ts-surface-3: #eceef1;
+  --ts-line: #e3e6ea;
+  --ts-ink: #15181d;
+  --ts-ink-muted: #4b5461;
+  --ts-ink-faint: #646d7b;
+  --ts-icon: #555e6b;
+  --ts-accent: #2b6be0;
+  --ts-positive: #087f69;
+  --ts-negative: #d42f3c;
   --ts-positive-strong: #089981;
-  /* R7b-13: rgb(231,225,243) on white is 13% of #4527a0, not 10%. */
   --ts-news-tint: rgba(69, 39, 160, 0.13);
   --ts-news-ink: #4527a0;
   --ts-caution: #946200;
-  --ts-bg-rgb: 235 235 235;
+  --ts-plot-rgb: 255 255 255;
+  --ts-bg-rgb: 241 243 245;
   --ts-surface-rgb: 255 255 255;
-  --ts-surface-2-rgb: 242 242 242;
-  --ts-line-rgb: 225 225 225;
-  --ts-ink-rgb: 15 15 15;
-  --ts-ink-muted-rgb: 92 92 92;
-  --ts-ink-faint-rgb: 120 120 120;
-  --ts-accent-rgb: 41 98 255;
-  --ts-positive-rgb: 34 171 148;
-  --ts-negative-rgb: 242 54 69;
+  --ts-surface-2-rgb: 246 247 249;
+  --ts-line-rgb: 227 230 234;
+  --ts-ink-rgb: 21 24 29;
+  --ts-ink-muted-rgb: 75 84 97;
+  --ts-ink-faint-rgb: 100 109 123;
+  --ts-icon-rgb: 85 94 107;
+  --ts-accent-rgb: 43 107 224;
+  --ts-positive-rgb: 8 127 105;
+  --ts-negative-rgb: 212 47 60;
   --ts-caution-rgb: 148 98 0;
-  /* R22-03: one step firmer than #f0f0f0 — the default grid is dotted now, which halves its ink. */
-  --ts-chart-grid: #e6e6e6;
-  /* R20-10: near-black is a dark-theme choice; light keeps its own canvas. */
-  --ts-chart-black-ground: #ffffff;
-  --ts-chart-black-grid: #f0f0f0;
-  --ts-chart-crosshair: #9c9c9c;
-  --ts-chart-label: #5c5c5c;
-  --ts-chart-muted: #d1d1d1;
-  /*
-   * MEASURED, like the rest of this block — the WEIGHT is what was measured,
-   * not the colour. Sampling TradingView's own light chart canvas
-   * (BINANCE:BTCUSDT, `getImageData` over the volume band) returns
-   * rgb(131,204,192) as the dominant bar colour, which is their up colour
-   * `#089981` at exactly half strength over white. So light volume is half
-   * strength; the hue stays the user's own `upColor` / `downColor` chart
-   * setting, so the bars keep matching the candles they sit under.
-   */
+  /* The light canvas: white plot, a dotted grid a step firmer than a hairline (dots halve the ink). */
+  --ts-chart-grid: #e7eaee;
+  --ts-chart-black-ground: var(--ts-plot);
+  --ts-chart-black-grid: #e9ecef;
+  --ts-chart-crosshair: #9aa1ab;
+  --ts-chart-label: #4b5461;
+  --ts-chart-muted: #d3d7dd;
   --ts-chart-volume-alpha: 0.5;
 
-  /*
-   * The same two-neutral state contract, MEASURED rather than mirrored.
-   *
-   * These were first written by analogy from the dark values — index-mirroring
-   * cold-gray, which gave #ebebeb hover and #dbdbdb selected. An adversarial
-   * review flagged that as a guess wearing the word "measured", and it was:
-   * read off TradingView's own light theme the pair is one step lighter.
-   *
-   *   chrome background  #ffffff   (the toolbar's own groups)
-   *   hover              #f2f2f2   cold-gray-100
-   *   selected           #ebebeb   cold-gray-150 — also the page frame
-   *   separator          #ebebeb   a hairline on white, not the #b8b8b8 rule
-   *                                a mirror of the dark value would have given
-   *
-   * #dbdbdb as a selected fill on a white bar was a visibly heavier chip than
-   * the reference's, which is exactly the kind of error a mirror makes: the
-   * two themes are not reflections, they are two measured sets.
-   */
-  --ts-state-hover: #f2f2f2;
-  --ts-state-active: #ebebeb;
-  --ts-line-strong: #ebebeb;
-  /* R7b-13, measured on the light reference: separators rgb(242,242,242) and
-     a selected ring of rgb(46,46,46) — not a mirror of the dark pair. */
-  --ts-line-soft: #f2f2f2;
-  --ts-ring: #2e2e2e;
-  --ts-control-border-strong: #9c9c9c;
-  /*
-   * R2c-08: #ebebeb, not #d1d1d1.
-   *
-   * Sampled on `tv-rail-trend-flyout-light` at y=358: luminance 235. The light
-   * rail's hairline is the same value the light theme uses for every other
-   * divider on a white sheet; #d1d1d1 (209) was a mirror of the dark value's
-   * CONTRAST rather than a measurement, and it drew three hard rules down a
-   * white column the reference barely marks.
-   */
-  --ts-rail-separator: #ebebeb;
-  --ts-tooltip-bg: #2e2e2e;
+  --ts-state-hover: #f1f3f5;
+  --ts-state-active: #e6e9ed;
+  --ts-line-strong: #d6dae0;
+  /* R7b-13: a soft row separator lighter than the line, and a selected ring in near-ink. */
+  --ts-line-soft: #eef0f3;
+  --ts-ring: #2a3039;
+  --ts-control-border-strong: #8e96a2;
+  --ts-rail-separator: #e3e6ea;
+  /* A dark pill over a white chart: a step lighter than dark's, so it does not read as a hole. */
+  --ts-tooltip-bg: #353b44;
   --ts-popover: #ffffff;
-  --ts-popover-shadow: 0 2px 4px rgba(0, 0, 0, 0.16);
-  --ts-popover-glass: rgb(255 255 255 / 0.92);
-  --ts-popover-edge: rgb(0 0 0 / 0.08);
-  --ts-control-border: #c9c9c9;
+  --ts-popover-shadow: 0 8px 24px rgb(15 23 42 / 0.12), 0 1px 2px rgb(15 23 42 / 0.08);
+  --ts-popover-glass: rgb(255 255 255 / 0.96);
+  --ts-popover-edge: rgb(15 23 42 / 0.10);
+  --ts-control-border: #b3b9c2;
   /* Inverted, as in dark: the selected menu row is the opposite of the sheet. */
-  --ts-menu-selected-bg: #2e2e2e;
+  --ts-menu-selected-bg: #2a3039;
   --ts-menu-selected-ink: #ffffff;
+}
+
+/*
+ * Theme-INDEPENDENT roles: the same in both themes on purpose, so they sit in
+ * neither theme block.
+ *
+ * The default candle pair (A1) — the colour audit found the reference's
+ * candles identical over black and over white. A restrained teal and red: it
+ * read our previous #22ab94 bull at 74/170/149 against the reference's
+ * 60/152/130 on the same display. `CANDLE_UP` / `CANDLE_DOWN` in
+ * `lib/chartSettings.ts` are these values (`tests/designTokens.test.ts` holds
+ * them equal); a colour the user chose in Chart settings always wins.
+ *
+ * Buy / sell are ACTIONS (A3): a blue and a red FILL under white text,
+ * deliberately not the candle pair or the gain/loss text — both clear 4.5:1
+ * under white in either theme, so one pair serves both.
+ *
+ * Disabled is an opacity, not a colour, so it composites correctly over
+ * every surface and every control tone in either theme.
+ */
+:root {
+  --ts-candle-up: #15967e;
+  --ts-candle-down: #e8414e;
+  --ts-buy: #2b6be0;
+  --ts-sell: #d42f3c;
+  --ts-buy-rgb: 43 107 224;
+  --ts-sell-rgb: 212 47 60;
+  --ts-disabled-opacity: 0.45;
 }
 
 /*
@@ -537,7 +458,22 @@
 :is(.tv-workstation, .ts-app) .tvc-control:disabled,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-disabled="true"] {
   cursor: not-allowed;
-  opacity: 0.47;
+  opacity: var(--ts-disabled-opacity);
+}
+/*
+ * R23 A1: a utility GLYPH rests quieter than the words around it.
+ *
+ * The colour audit read our toolbar/menu icons at 219 against the
+ * reference's 184 on the same display, while the ticker, the interval chips
+ * and the layout name rightly stay at full ink. So an icon that is the direct
+ * glyph of an ink control rests at `--ts-icon` and comes up to the control's
+ * own ink under the pointer, on keyboard focus, and whenever the control is
+ * pressed, checked, selected, expanded or active — a lit control is never
+ * dimmed. A glyph that states its own colour (`text-accent`, `text-down` …)
+ * keeps it. One rule here, so no toolbar has to restate it.
+ */
+:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
+  color: var(--ts-icon);
 }
 
 /*
@@ -866,7 +802,7 @@ body {
  * the reason they can safely come back.
  */
 :focus-visible {
-  outline: 2px solid theme("colors.accent");
+  outline: 2px solid var(--ts-focus);
   outline-offset: 2px;
 }
 
@@ -1140,8 +1076,11 @@ select:not([multiple]):not([size]) {
  * over the other columns, so it must stay opaque — a translucent zebra on it
  * let the cells sliding underneath show through the symbol.
  */
-.scanner-workspace table.dense tbody tr:nth-child(odd) > td:not(.sticky-col) {
-  background: color-mix(in srgb, theme("colors.surface") 45%, transparent);
+/* R23 S1: the table sits on the page surface like every other page; the
+   zebra is half an elevated step MIXED INTO that surface — opaque, so the
+   sticky symbol column takes the same stripe as its row instead of a seam. */
+.scanner-workspace table.dense tbody tr:nth-child(odd) > td {
+  background: color-mix(in srgb, theme("colors.surface-2") 55%, theme("colors.surface"));
 }
 .scanner-workspace table.dense tbody tr:hover > td:not(.sticky-col) {
   background: theme("colors.surface-2");

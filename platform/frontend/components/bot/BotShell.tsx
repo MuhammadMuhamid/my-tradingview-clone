@@ -42,8 +42,9 @@ export function BotShell({ section, title, description, actions, leading, childr
   children: ReactNode;
 }) {
   useEffect(() => { forget(RETIRED_CLASSIC_APPEARANCE_KEY); }, []);
+  // R23 V2: the Trading section's three tabs share one page width (Automations and Journal are wide).
   return (
-    <PageShell width="narrow">
+    <PageShell>
       <header>
         <PageHeader title={title} description={description} actions={actions} leading={leading} />
         <nav aria-label="Execution Bot" className="mt-2 flex flex-wrap items-center justify-between gap-x-4 border-b border-border">

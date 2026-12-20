@@ -60,19 +60,26 @@ test("a Standard account on /research sees no section tabs either", async () => 
 });
 
 // OWNER17:ACCT-A superseded policy: a Standard account's menu had Research alone (no Optimize/Stress/Results rows,
-// no /stress or /optimizers). New regression: the same Research rows as the owner account.
-test("ACCT-A: a Standard account is offered all of Research — Optimize, Stress and Results rows too", async () => {
+// no /stress or /optimizers). R23 V1 moved those rows out of the menu into the section's own tabs, for every
+// account alike; the regression kept: a Standard account is offered Research and Trading, and all of Research's tasks.
+test("ACCT-A: a Standard account is offered all of Research — Optimize, Stress and Results too, in Research's tabs", async () => {
   account("user");
   render(<AppRoute path="/alerts"><Nav /></AppRoute>);
   await settle(6);
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
   const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
-  for (const href of ["/research", "/research?tab=optimize", "/stress", "/research?tab=results"]) {
-    assert.ok(row(href), `${href} is missing from a Standard account's menu`);
-  }
+  assert.ok(row("/research"), "Research is missing from a Standard account's menu");
   // OWNER17:ACCT-C (account cleanup Lane C): Trading is every account's own now.
   assert.ok(row("/trading"), "Trading is missing from a Standard account's menu");
+});
+
+test("ACCT-A: on /stress a Standard account's header strip offers every Research task", async () => {
+  account("user");
+  render(<AppRoute path="/stress"><Nav /></AppRoute>);
+  await settle(6);
+  assert.deepEqual(tabHrefs(),
+    ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
 });
 
 // LANE-D superseded "a session that could not be read draws no admin-only tabs": no tab is role-filtered,
@@ -112,27 +119,22 @@ test("JOURNEYS-C: /stress, which has no tabs of its own, keeps the Research stri
 
 // ── The product menu's nested rows (B11) ────────────────────────────────────
 
-// R20-10 superseded the 16px indent: a destination with tabs is a labelled GROUP
-// (`role="group"` named by its heading), its own page the group's first row.
-test("the menu groups a section tab under its destination's heading", async () => {
+// R20-10 superseded the 16px indent with labelled groups; R23 V1 (owner) supersedes the groups: the menu
+// offers each destination once, and a section's tabs are reached on that section's pages. Kept: the
+// retired destinations are offered nowhere, and no destination is nested under another in the menu.
+test("the menu offers destinations, not their section tabs, and no retired page", async () => {
   account("admin");
   render(<AppRoute path="/alerts"><Nav /></AppRoute>);
   await settle(6);
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
   const row = (href: string): Element | null => document.querySelector(`a[role="menuitem"][href="${href}"]`);
-  const groupOf = (href: string): string | null =>
-    row(href)?.closest('[role="group"]')?.getAttribute("data-menu-group") ?? null;
-  for (const href of ["/trading", "/journal", "/bot"]) {
-    assert.equal(groupOf(href), "Trading", `${href} is not under Trading`);
-    assert.equal(row(href)?.getAttribute("data-nested"), "true");
+  for (const top of ["/chart", "/screener", "/trading", "/alerts", "/research", "/operations", "/shariah"]) {
+    assert.ok(row(top), `${top} is missing from the menu`);
+    assert.equal(row(top)?.closest('[role="group"]'), null, `${top} is a destination of its own`);
   }
-  for (const href of ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]) {
-    assert.equal(groupOf(href), "Research", `${href} is not under Research`);
-  }
-  for (const top of ["/chart", "/screener", "/alerts"]) {
-    assert.equal(groupOf(top), null, `${top} is a destination of its own`);
-    assert.equal(row(top)?.getAttribute("data-nested"), null);
+  for (const child of ["/journal", "/bot", "/stress", "/research?tab=optimize", "/research?tab=results", "/research?tab=computers"]) {
+    assert.equal(row(child), null, `${child} lives in its section's tabs, not in the menu`);
   }
   for (const retired of ["/packages", "/portfolio", "/members"]) {
     assert.equal(row(retired), null, `${retired} is retired (§8.4) but still offered`);

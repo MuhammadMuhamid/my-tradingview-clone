@@ -9,17 +9,22 @@
  * was a different weight in each — so a change to the surface hierarchy had to
  * be made in four places and was in practice made in one.
  *
- * The values themselves are the Tailwind tokens in `tailwind.config.ts`, kept
- * as literals because lightweight-charts renders to a canvas and cannot read a
- * CSS custom property.
+ * R23 S1: the canvas paints from the SAME role tokens as the chrome around
+ * it (`app/globals.css`, contract §2). Every colour below is read off the
+ * document at render time — plot, grid, crosshair, scale text, borders, the
+ * gain/loss semantics — and a theme change re-applies them. The `CHART_*`
+ * literals are only the fallbacks for a render with no document (SSR, a unit
+ * test) and equal the dark tokens; `tests/designTokens.test.ts` holds them
+ * equal so the fallback cannot become a second palette. A colour the user
+ * chose in Chart settings always wins over these defaults.
  */
 import { ColorType, CrosshairMode, LineStyle, type DeepPartial, type ChartOptions, type IChartApi } from "lightweight-charts";
 
-export const CHART_SURFACE = "#0f0f0f";
-export const CHART_GRID = "#1e1e1e";
-export const CHART_BORDER = "#2e2e2e";
-export const CHART_TEXT = "#a8a8a8";
-export const CHART_TEXT_STRONG = "#dbdbdb";
+export const CHART_SURFACE = "#111418";
+export const CHART_GRID = "#1a1e23";
+export const CHART_BORDER = "#22272e";
+export const CHART_TEXT = "#a3aab4";
+export const CHART_TEXT_STRONG = "#e4e7eb";
 
 /**
  * The chart speaks the UI's voice, not a terminal's.
@@ -53,14 +58,15 @@ export const CHART_FONT =
  * Every series, marker and histogram reads these rather than its own literal,
  * so the product's meaning of green, red, blue and amber is decided once.
  */
-export const CHART_UP = "#22ab94";
-export const CHART_DOWN = "#f23645";
-export const CHART_ACCENT = "#4f8cff";
-export const CHART_CAUTION = "#f0b90b";
+/** The default candle pair: `--ts-candle-up` / `--ts-candle-down`. */
+export const CHART_UP = "#15967e";
+export const CHART_DOWN = "#e8414e";
+export const CHART_ACCENT = "#518cf2";
+export const CHART_CAUTION = "#e6b23a";
 /** A series with no direction yet (an empty volume histogram, a muted line). */
-export const CHART_MUTED = "#3a3a3a";
-export const CHART_CROSSHAIR = "#5c5c5c";
-export const CHART_LABEL_BG = "#3d3d3d";
+export const CHART_MUTED = "#353b44";
+export const CHART_CROSSHAIR = "#6e7682";
+export const CHART_LABEL_BG = "#2a3039";
 
 function cssToken(name: string, fallback: string): string {
   if (typeof document === "undefined") return fallback;
@@ -289,9 +295,21 @@ export function chartGridColor(): string {
   return cssToken("--ts-chart-grid", CHART_GRID);
 }
 
-/** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-chart-black-*`. */
-export const CHART_BLACK_GROUND = "#050505";
-export const CHART_BLACK_GRID = "#1f1f1f";
+/** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-plot` / `--ts-chart-black-grid`. */
+export const CHART_BLACK_GROUND = "#08090b";
+export const CHART_BLACK_GRID = "#191c22";
+
+/**
+ * R23 A1: how strongly a MEASUREMENT fills its area — the ruler and the
+ * price/date ranges — and how strongly a Fibonacci retracement fills its
+ * alternate bands. The colour audit found the reference's ruler and Fibonacci
+ * regions at about 20% of their hue over black and over white alike (D12–D19
+ * against L07–L17); ours were 14% and 7%/3%, which read as no fill at all on
+ * the near-black plot. Alpha of the drawing's own colour, so it composites on
+ * either theme's plot without a second palette.
+ */
+export const MEASURE_FILL_ALPHA = 0.2;
+export const FIB_BAND_FILL_ALPHA: readonly [number, number] = [0.14, 0.07];
 
 /**
  * The near-black canvas's ground and grid, or null where it does not apply.
@@ -302,7 +320,7 @@ export const CHART_BLACK_GRID = "#1f1f1f";
 export function nearBlackCanvas(): { ground: string; grid: string } | null {
   if (typeof document === "undefined" || document.documentElement.dataset.theme === "light") return null;
   return {
-    ground: cssToken("--ts-chart-black-ground", CHART_BLACK_GROUND),
+    ground: cssToken("--ts-plot", CHART_BLACK_GROUND),
     grid: cssToken("--ts-chart-black-grid", CHART_BLACK_GRID),
   };
 }

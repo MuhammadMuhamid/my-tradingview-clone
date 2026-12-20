@@ -8,6 +8,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        /*
+         * R23 S1: the role names of `app/globals.css`'s token table. `plot` is
+         * the chart canvas ground (the darkest surface), `icon` a utility
+         * glyph at rest, `buy` / `sell` the two order ACTIONS — blue and red,
+         * deliberately not the candle or gain/loss pair.
+         */
+        plot: token("plot"),
         bg: token("bg"),
         surface: token("surface"),
         "surface-2": token("surface-2"),
@@ -15,7 +22,10 @@ const config: Config = {
         ink: token("ink"),
         "ink-muted": token("ink-muted"),
         "ink-faint": token("ink-faint"),
+        icon: token("icon"),
         accent: token("accent"),
+        buy: token("buy"),
+        sell: token("sell"),
         up: token("positive"),
         down: token("negative"),
         /*

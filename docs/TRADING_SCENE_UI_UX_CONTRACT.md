@@ -57,7 +57,65 @@ Trading Scene is **one** premium workstation product.
 All in `app/globals.css`. Components read them through the Tailwind names in
 `tailwind.config.ts`; a colour is never typed as a literal twice.
 
-### Dark (default)
+### One role-based set (R23 S1/A1, owner direction 2026-12-20)
+
+The owner rejected the grey ground that showed as seams between black panels,
+walls of identical grey rectangles, over-bright utility icons and a too-bright
+default bull. R23 replaces the measured-reference greys (§7e) with Trading
+Scene's OWN role set, used by the chart chrome, every internal page and the
+chart canvas alike. The role table heads `app/globals.css`:
+
+| role | token | Tailwind | dark | light |
+|---|---|---|---|---|
+| plot (chart canvas) | `--ts-plot` | `plot` | `#08090b` | `#ffffff` |
+| base (app ground, gutters) | `--ts-bg` | `bg` | `#0b0d10` | `#f1f3f5` |
+| surface (chrome, rails, page panels) | `--ts-surface` | `surface` | `#111418` | `#ffffff` |
+| elevated | `--ts-surface-2` / `-3` | `surface-2` / `-3` | `#171b21` / `#1e232a` | `#f6f7f9` / `#eceef1` |
+| overlay (menu, dialog) | `--ts-popover` (+`-glass`) | `popover` | `#1a1e25` | `#ffffff` |
+| border | `--ts-line` / `-strong` / `-soft` | `border` / `border-strong` | `#22272e` / `#2c323a` | `#e3e6ea` / `#d6dae0` |
+| form outline | `--ts-control-border` | `control-border` | `#4a525e` | `#b3b9c2` |
+| text primary / secondary / muted | `--ts-ink` / `-muted` / `-faint` | `ink…` | `#e4e7eb` / `#a3aab4` / `#808995` | `#15181d` / `#4b5461` / `#646d7b` |
+| utility icon at rest | `--ts-icon` | `icon` | `#b5bbc3` | `#555e6b` |
+| action / accent | `--ts-accent` | `accent` | `#518cf2` | `#2b6be0` |
+| focus ring | `--ts-focus` (= accent) | `:focus-visible` | | |
+| gain / loss text | `--ts-positive` / `-negative` | `up` / `down` | `#22a58d` / `#f0525e` | `#087f69` / `#d42f3c` |
+| caution | `--ts-caution` | `warn` | `#e6b23a` | `#946200` |
+| hover / selected | `--ts-state-hover` / `-active` | `state-…` | `#1c2026` / `#262b33` | `#f1f3f5` / `#e6e9ed` |
+| buy / sell ACTION fill (both themes) | `--ts-buy` / `--ts-sell` | `buy` / `sell` | `#2b6be0` / `#d42f3c` | same |
+| default candles (both themes) | `--ts-candle-up` / `-down` | `CANDLE_UP` / `CANDLE_DOWN` | `#15967e` / `#e8414e` | same |
+| disabled | `--ts-disabled-opacity` | controls, `Button` | 0.45 | same |
+
+Rules that follow:
+
+- **Dark is deep near-black.** plot < base < surface < elevated < overlay, each a
+  restrained step. Gutters between panels are the base, so they read as depth,
+  never as grey seams.
+- **One faint cool cast** (blue channel about +7) on every neutral, in both
+  themes — Trading Scene's own, quieter than the old navy (FC2), not the
+  reference's pure grey. This replaces the R = G = B rule below for neutrals.
+- **Light is measured for contrast, not inverted**: off-white ground, white
+  sheets, hairlines; secondary/muted text and gain/loss text clear 4.5:1.
+- **Icons rest quieter than words.** A glyph that is the direct child of an
+  ink `.tvc-control` rests at `--ts-icon` (≈184 — the colour audit's reference
+  reading, where ours read 219) and returns to ink on hover, focus, and any
+  pressed/checked/selected/expanded/active state (one rule in `globals.css`).
+  Labels (ticker, interval chips, layout name) stay at ink.
+- **Theme-independent roles** (candles, buy/sell, disabled) live in their own
+  `:root` block, stated once.
+- **The theme switch is one function** (`applyTheme` in `ThemeToggle.tsx`);
+  the browser's `theme-color` is read from `--ts-bg`, never typed per theme.
+- Exceptions, documented: `app/global-error.tsx` (replaces the root layout, so
+  the stylesheet may be what failed) carries the dark tokens' values inline;
+  brand marks of third parties (Google, coin chips) keep their own colours.
+
+Tests: `tests/designTokens.test.ts`, `tests/dom/designTokens.test.tsx`.
+
+The historical TVP7/TVP8 tables below record how the previous values were
+measured; their VALUES are superseded by the table above, their structural
+rules (two state neutrals, measured-not-mirrored light, canvas follows theme)
+still hold.
+
+### Dark (default) — TVP7, values superseded by R23
 
 | role | token | value |
 |---|---|---|
@@ -75,11 +133,8 @@ All in `app/globals.css`. Components read them through the Tailwind names in
 
 ### Light — measured, not mirrored
 
-Light is **not** a reflection of dark. Measured from the live reference:
-chrome `#ffffff`, hover `#f2f2f2`, selected `#ebebeb`, separator `#ebebeb`,
-ink `#0f0f0f`. An index-mirror of the dark ramp gives `#ebebeb`/`#dbdbdb`,
-which is a visibly heavier chip than the reference's. If you change one theme,
-**measure** the other; do not derive it.
+Light is **not** a reflection of dark. If you change one theme, **measure**
+the other (contrast, hierarchy); do not derive it.
 
 ### The canvas is themed too
 
@@ -117,9 +172,17 @@ authored stylesheet is not what runs: `--ts-surface` is written `#ffffff` and
 arrives as `#fff`, and the first version of this mix silently no-opped on it
 while its unit test passed.
 
+**R23 S1:** the canvas's plot is `--ts-plot` (read directly by
+`nearBlackCanvas()`), its grid `--ts-chart-black-grid`, scale text
+`--ts-ink-muted`, scale border `--ts-line`, crosshair/label `--ts-chart-*`. The
+`CHART_*` literals in `lib/chartTheme.ts` are SSR/test fallbacks only and equal
+the dark tokens (`tests/designTokens.test.ts`). User chart colours win and are
+never rewritten; the ruler/range fill is 20% and Fibonacci bands 14%/7% of the
+drawing's colour (`MEASURE_FILL_ALPHA`, `FIB_BAND_FILL_ALPHA`, colour audit).
+
 ### The neutral rule
 
-Every surface, border and muted label is **R = G = B**. Chromatic colour means
+Every surface, border and muted label is a NEUTRAL (R23: one shared faint cool cast, §2; it was R = G = B). Chromatic colour means
 something in this product:
 
 - `accent` — a primary action, a link, a focus ring, and data that is
@@ -327,17 +390,21 @@ Both `.tv-workstation` and `.ts-app` are inside this grammar — see the
 `:is(…)` guards in `globals.css`. A button must not hover differently
 depending on which page it is on.
 
-### The product menu (R20-10)
+### The product menu (R23 V1, superseding R20-10's groups)
 
-The top-left account cell's menu offers every destination once: Chart ·
-Screener · Alerts; then **Trading** (Automations, Journal, Execution Bot) and
-**Research** (Backtest, Optimize, Stress, Results, Computers) as `role="group"`
-sections under a `.tvc-menu-heading`; Operations · Shariah screening; the
-Manual with the theme, shortcuts and Positions/tester/Pine rows; Sign out.
-Labels and the account identity WRAP — an ellipsis may not hide the word that
-says what a row opens, and the account row's tooltip carries name and address.
-The menu scrolls inside the window and closes on Escape (focus back to the
-cell), a press outside (pointer or touch) and a Tab out of it.
+The top-left account cell's menu: the brand row; the account row (Profile);
+the TOP-LEVEL destinations once each — Chart · Screener · Trading · Alerts ·
+Research · Operations · Shariah screening; then Dark theme (switch), the Manual
+(help, with the first-run `Start here`), and on the chart Keyboard shortcuts
+and Positions/tester/Pine; Sign out last. A destination's children
+(Automations · Journal · Execution Bot; Backtest · Optimize · Stress · Results ·
+Computers) are NOT repeated here: they live in the section's tab strip (`Nav`)
+or the Research page's own tabs, and the destination row is `aria-current` on
+its children's pages. Direct URLs, back navigation and role guards are
+unchanged. Labels and the account identity WRAP. The menu scrolls inside the
+window and closes on Escape (focus back to the cell), a press outside and a Tab
+out of it. The page header carries no global "Live data" chip: market-feed
+truth is shown where it is scoped (chart legend, Operations).
 
 ### Focus
 
@@ -495,6 +562,15 @@ rather than implying otherwise:
 | Research, Shariah, Trading, Alerts, Journal, Bot | `PageShell` | the six that adopted it; Research uses `PageHeader` |
 | Screener | its own `.scanner-workspace` | a full-bleed grid with a header of live filters, not a page title; `PageShell` would box it |
 | Optimizer, Operations, Getting started | hand-rolled `max-w-[1400px] px-4 py-6` | the same measurements `PageShell` applies, not yet the same component |
+
+**R23 V1/D3:** `PageShell` is LEFT-aligned at the rail on a 16/24px gutter (no
+`mx-auto` centring, which left a ~330px margin at 2048px); `wide` is 1680px,
+`narrow` 1100px for reading pages and forms. A section's tabs share one width
+(Automations, Journal and Execution Bot are all `wide`). `PageHeader`'s h1 is
+20px — one compact page title under the header row that already names the
+section. `Empty` / `Loading` are one 16px-padded line in the card's gutter, not
+a 100px centred room. The Screener's workspace sits on `surface` like every
+page; its zebra is opaque so the sticky column stripes with its row.
 
 The last row is an honest gap, not a decision. It was written here as done
 before it was, which is how it survived: a contract that describes an intention
@@ -1004,7 +1080,7 @@ Reference: `TradingView-Parity-TVP8-20260913/measurements/tv-watchlist-20260914.
   ideas / calendar / RSS / notifications / apps rail cells, which are
   destinations this product does not have.
 
-### 7e. The chrome converges on live TradingView (owner decision 2026-09-14)
+### 7e. The chrome converges on live TradingView (owner decision 2026-09-14) — palette superseded by R23 (§2)
 
 The owner resolved the open question of whether shared workstation chrome
 should keep Trading Scene's older neutral palette: **it follows the current
@@ -1115,7 +1191,9 @@ from being lost — §9 has the test:
 | the near-black canvas: default theme canvas for saved preferences, pinned colours win, light untouched, solid ↔ dotted grid | `tests/dom/chartCanvasTone.test.tsx`, `tests/chartSettings.test.ts` |
 | the bid/ask readout is a labelled quote or `No live quote`, offered only with a feed | `tests/dom/bidAskReadout.test.tsx` |
 | Buy/Sell open the existing ticket on the chosen side, never submit; quotes per venue feed, stale never live | `tests/dom/chartBuySell.test.tsx`, `tests/chartQuote.test.ts` |
-| the product menu groups Trading and Research, offers every route once, wraps the identity, closes on Escape / outside / Tab out | `tests/dom/productMenuGroups.test.tsx`, `tests/dom/navRoleLinks.test.tsx` |
+| the product menu offers each top-level destination once (no section children), the section is current on its children's pages, wraps the identity, closes on Escape / outside / Tab out; every section tab is reachable from a destination it offers | `tests/dom/productMenuGroups.test.tsx`, `tests/dom/navRoleLinks.test.tsx`, `tests/renderedUx.test.ts` |
+| one role-based token set: every role in both themes (or once, theme-independent), a Tailwind name per role, canvas fallbacks equal the dark tokens, candle defaults are the token pair, A1 direction (near-black plot, quiet icons, restrained bull, ~20% measurement fills), AA text contrast both themes, one theme switch, no global Live data chip | `tests/designTokens.test.ts` |
+| the canvas reads the resolved tokens (plot, grid, scale text/border, crosshair) and re-reads them on a theme change; a pinned user colour wins before and after the change | `tests/dom/designTokens.test.tsx` |
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |
 | the Classic Bot appearance is retired: no token block, setter or switch; a stored choice changes nothing and only its own key is removed; the Bot routes share one `h1` and one tab row | `tests/botControlUi.test.ts`, `tests/dom/botPageTruth.test.tsx` |

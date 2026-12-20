@@ -1,4 +1,5 @@
 import type { Trade } from "@/lib/types";
+import { Empty } from "@/components/ui";
 import { fmtPrice, fmtPct, fmtNum, fmtDateTime, fmtQty, signClass } from "@/lib/format";
 import { tradeNetPct } from "@/lib/backtestFigures";
 import { tradeFees } from "@/lib/tradeExport";
@@ -22,7 +23,7 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
   onJump?: (t: Trade) => void;
 }) {
   if (trades.length === 0) {
-    return <div className="px-4 py-8 text-center text-sm text-ink-faint">No trades in this backtest.</div>;
+    return <Empty>No trades in this backtest.</Empty>;
   }
   const hasShort = trades.some((t) => t.direction === "short");
   return (

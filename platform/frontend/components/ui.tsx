@@ -99,12 +99,22 @@ export function PageShell({
   role?: string;
   "aria-label"?: string;
 }) {
-  const max = width === "full" ? "" : width === "narrow" ? "max-w-[1100px]" : "max-w-[1400px]";
+  /*
+   * R23 V1/D3: the page starts at the rail, not in the middle of the window.
+   *
+   * `mx-auto` centred a 1400px column in whatever `main` was, so at the
+   * owner's 2048px the Automations page began ~330px right of the rail — a
+   * giant left margin over a page whose tables wanted the width. The shell is
+   * now LEFT-aligned on the same 16/24px gutter as the section header above
+   * it, and `wide` is 1680px so a wide table gets the room a wide window has;
+   * `narrow` keeps a reading measure for prose pages.
+   */
+  const max = width === "full" ? "" : width === "narrow" ? "max-w-[1100px]" : "max-w-[1680px]";
   return (
     <div
       role={role}
       aria-label={ariaLabel}
-      className={`ts-app mx-auto w-full ${max} space-y-5 px-4 py-5 sm:px-6 ${className}`}
+      className={`ts-app w-full ${max} space-y-5 px-4 py-5 sm:px-6 ${className}`}
     >
       {children}
     </div>
@@ -138,8 +148,9 @@ export function PageHeader({ title, description, actions, leading }: {
       <div className="flex min-w-0 items-center gap-3">
         {leading}
         <div className="min-w-0">
-        {/* TradingView's page title: 24px semibold over a 14px muted line. */}
-        <h1 className="text-[24px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+        {/* R23 V1: one compact page title — 20px semibold over a 14px muted line; the
+            section's name and tabs are already in the header row above it. */}
+        <h1 className="text-[20px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
         {description && (
           <p className="mt-1 max-w-3xl text-[14px] leading-snug text-ink-muted">{description}</p>
         )}
@@ -197,7 +208,7 @@ export function Notice({ tone = "info", children, onDismiss, role }: {
  */
 export function Loading({ children = "Loading…" }: { children?: ReactNode }) {
   return (
-    <p role="status" className="px-4 py-10 text-center text-sm text-ink-faint">{children}</p>
+    <p role="status" className="px-4 py-4 text-sm text-ink-faint">{children}</p>
   );
 }
 
@@ -322,7 +333,7 @@ export function Button({
       {...(title === undefined ? {} : { title })}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...(help === undefined ? {} : { "data-help": help })}
-      className={`inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed ${styles} ${className}`}
+      className={`inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium disabled:opacity-[var(--ts-disabled-opacity)] disabled:cursor-not-allowed ${styles} ${className}`}
     >
       {children}
     </button>
@@ -448,8 +459,14 @@ export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return <select {...props} className={`${FIELD} ${props.className ?? ""}`} />;
 }
 
+/*
+ * R23 V2: an empty list is a line, not a room. `py-10` and centred text made
+ * every empty card ~100px of bordered nothing (the owner's Automations
+ * screenshot: two enormous empty tables); the sentence now sits where the
+ * list's first row would, in the card's own gutter.
+ */
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="px-4 py-10 text-center text-sm text-ink-faint">{children}</div>;
+  return <div className="px-4 py-4 text-sm text-ink-muted">{children}</div>;
 }
 
 /**
@@ -499,7 +516,7 @@ export function IconButton({
       aria-label={label}
       title={label}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
-      className={`tvc-control flex h-7 w-7 shrink-0 items-center justify-center rounded-md disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`tvc-control flex h-7 w-7 shrink-0 items-center justify-center rounded-md disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)] ${
         danger
           ? "text-ink-faint hover:bg-down/15 hover:text-down"
           : active
@@ -648,7 +665,7 @@ export function Checkbox({ checked, onChange, label, disabled = false, id }: {
         className="peer h-[18px] w-[18px] shrink-0 cursor-pointer appearance-none rounded-[3px]
           border border-control-border bg-transparent
           checked:border-transparent checked:bg-[var(--ts-menu-selected-bg)]
-          disabled:cursor-not-allowed disabled:opacity-40"
+          disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]"
       />
       <svg
         width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"
@@ -737,10 +754,10 @@ export function Dropdown({
         style={variant === "inline" ? undefined : { width }}
         className={variant === "inline"
           ? `tvc-control -mx-0.5 inline-flex h-5 items-center gap-0.5 rounded-md px-0.5 text-[10px]
-            font-medium text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40`
+            font-medium text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]`
           : `tvc-control flex h-[34px] items-center justify-between gap-1.5 rounded-md
           border border-control-border bg-transparent px-2.5 text-sm text-ink
-          disabled:cursor-not-allowed disabled:opacity-40`}
+          disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]`}
       >
         <span className="truncate">{current?.label ?? value}</span>
         <CaretGlyph size={variant === "inline" ? 7 : 10} />
@@ -884,7 +901,7 @@ function Palette({ value, onChange, allowTheme, allowOpacity = false, onDone }: 
               onChange={(e) => onChange(withAlpha(hex, Number(e.target.value)))}
               style={{ background: six ? `linear-gradient(to right, ${hex}00, ${hex})` : undefined }}
               className="h-2 min-w-0 flex-1 cursor-pointer appearance-none rounded-full border border-control-border
-                disabled:cursor-not-allowed disabled:opacity-40
+                disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]
                 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none
                 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-black/30
                 [&::-webkit-slider-thumb]:bg-white
@@ -945,7 +962,7 @@ export function Swatch({
         title={value || effectiveColor || "Theme colour"}
         onClick={() => setOpen(!open)}
         className="tvc-control flex h-[34px] w-[34px] items-center justify-center rounded-md
-          border border-control-border disabled:cursor-not-allowed disabled:opacity-40"
+          border border-control-border disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]"
       >
         <span
           className="h-6 w-6 rounded-[3px] border border-black/20"
@@ -1028,7 +1045,7 @@ export function LineStyleButton({
         onClick={() => setOpen(!open)}
         className="tvc-control flex h-[34px] w-[75px] items-center justify-center rounded-md
           border border-control-border text-ink
-          disabled:cursor-not-allowed disabled:opacity-40"
+          disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]"
       >
         <svg width="40" height="12" viewBox="0 0 40 12" className="shrink-0" aria-hidden="true">
           <path
@@ -1309,7 +1326,7 @@ export function NumberField({
         style={{ width }}
         className="tabular h-[28px] rounded-md border border-control-border bg-transparent px-2
           text-right text-sm text-ink outline-none focus:border-accent
-          disabled:cursor-not-allowed disabled:opacity-40"
+          disabled:cursor-not-allowed disabled:opacity-[var(--ts-disabled-opacity)]"
       />
       {unit && <span className="text-sm text-ink-faint">{unit}</span>}
     </span>

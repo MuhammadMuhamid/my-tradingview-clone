@@ -490,9 +490,15 @@ export interface ChartSettings {
   tpoBlockMinutes: number;
 }
 
-/** R22-03: the default candle pair — the product's own up/down. */
-export const CANDLE_UP = "#22ab94";
-export const CANDLE_DOWN = "#f23645";
+/**
+ * The default candle pair — `--ts-candle-up` / `--ts-candle-down` in
+ * `app/globals.css` (R23 A1: a restrained teal and red; `tests/designTokens`
+ * holds the two spellings equal). A literal because a chart's settings are
+ * stored and compared as hex; a colour stored in a saved chart is kept as it
+ * is — these are only what a chart starts with.
+ */
+export const CANDLE_UP = "#15967e";
+export const CANDLE_DOWN = "#e8414e";
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   candleBody: true,
@@ -1077,8 +1083,8 @@ const THEME_GRADIENT_MIX = 0.14;
 export function resolveBackgroundGradient(top: string, bottom: string): {
   top: string; bottom: string;
 } {
-  const surface = themeToken("--ts-surface", "#0f0f0f");
-  const ink = themeToken("--ts-ink", "#dbdbdb");
+  const surface = themeToken("--ts-surface", "#111418");
+  const ink = themeToken("--ts-ink", "#e4e7eb");
   return {
     top: top || mix(surface, ink, THEME_GRADIENT_MIX),
     bottom: bottom || surface,
