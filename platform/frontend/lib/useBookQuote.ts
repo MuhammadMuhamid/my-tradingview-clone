@@ -34,7 +34,8 @@ export function useBookQuote(symbol: string): BookQuote | null {
 }
 
 export function useBookQuoteState(symbol: string): { quote: BookQuote | null; stream: StreamState } {
-  const [quote, setQuote] = useState<BookQuote | null>(null);
+  // Held with its symbol: the first render after a symbol change already has no quote (R22 review LOW-1).
+  const [held, setHeld] = useState<{ symbol: string; quote: BookQuote } | null>(null);
   const [stream, setStream] = useState<StreamState>(
     { status: "idle", origin: null, attempt: 0, everLive: false, refused: [] });
 
@@ -42,26 +43,26 @@ export function useBookQuoteState(symbol: string): { quote: BookQuote | null; st
     // A symbol change invalidates the previous quote immediately. Showing the
     // last instrument's bid beside this instrument's ticket would be worse
     // than showing nothing.
-    setQuote(null);
+    setHeld(null);
     if (!symbol || typeof window === "undefined") return;
     const release = marketStreams.subscribe(
       bookQuoteStreamKey(symbol), singleStreamPath(bookTickerStreamName(symbol)), {
         onState: (state) => {
           setStream(state);
           // A quote is only as current as the socket that delivered it.
-          if (state.status === "reconnecting" || state.status === "stale") setQuote(null);
+          if (state.status === "reconnecting" || state.status === "stale") setHeld(null);
         },
         onMessage: (data) => {
           try {
             const msg = JSON.parse(data) as { b?: string; a?: string };
             const bid = Number(msg.b);
             const ask = Number(msg.a);
-            if (bid > 0 && ask > 0) setQuote({ bid, ask, at: Date.now() });
+            if (bid > 0 && ask > 0) setHeld({ symbol, quote: { bid, ask, at: Date.now() } });
           } catch { /* ignore a malformed tick; the next one replaces it */ }
         },
       });
     return release;
   }, [symbol]);
 
-  return { quote, stream };
+  return { quote: held && held.symbol === symbol ? held.quote : null, stream };
 }

@@ -148,8 +148,11 @@ test("the quote comes from the live book stream, never from candle OHLC", () => 
   // Comments may discuss candles; the stream it opens must not be one.
   const code = hook.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
   assert.doesNotMatch(code, /@kline|klines|ohlc/i);
-  // A symbol change must clear the previous instrument's quote immediately.
-  assert.match(hook, /setQuote\(null\);/);
+  // A symbol change must clear the previous instrument's quote immediately —
+  // R22 review LOW-1: and it is held with its symbol, so not even the first
+  // render after the change can show the previous instrument's quote.
+  assert.match(hook, /setHeld\(null\);/);
+  assert.match(hook, /held && held\.symbol === symbol \? held\.quote : null/);
   const panel = read("components/tv/ManualTradingPanel.tsx");
   assert.match(panel, /useBookQuote\(symbol\)/);
   // When there is no quote the panel says so rather than showing a last trade

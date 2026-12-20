@@ -25,6 +25,7 @@ import {
   manualTradingPollingAllowed, noteManualTradingFailure,
 } from "@/lib/manualTradingPolling";
 import { displayTicker } from "@/lib/instrument";
+import type { TicketSideRequest } from "@/lib/chartQuote";
 import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
 import {
   positionProtection, protectionContextFor, ProtectionBadge, UNKNOWN_PROTECTION_CONTEXT,
@@ -123,7 +124,7 @@ function UnitField({
 
 export function ManualTradingPanel({
   symbol, lastPrice = null, targetNotice = null, onClose, onStateChange, onStagedChange,
-  initialSell = null, onInitialSellUsed,
+  initialSell = null, onInitialSellUsed, requestedSide = null, onSideUsed,
 }: {
   symbol: string;
   /** Latest close from the chart. Presentational context only — never submitted. */
@@ -155,6 +156,16 @@ export function ManualTradingPanel({
    */
   initialSell?: { accountId: string | null; positionId: string } | null;
   onInitialSellUsed?: () => void;
+  /**
+   * R22-02: the chart status line's Buy/Sell. Each new request (`seq`) does
+   * exactly what pressing that side's tab here does — including OD-7's SELL
+   * position preselection — also when the panel is already open and on every
+   * switch. It changes nothing the tab would not, never submits, and every
+   * check below (account, Shariah, halt, step-up, sizing) still applies.
+   */
+  requestedSide?: TicketSideRequest | null;
+  /** Called once the request is applied, so it is consumed and never replayed on a later open. */
+  onSideUsed?: (seq: number) => void;
 }) {
   const [state, setState] = useState<ManualTradingState | null>(null);
   const [accountId, setAccountId] = useState("");
@@ -439,6 +450,30 @@ export function ManualTradingPanel({
   const arm = <T,>(set: (value: T) => void) => (value: T) => {
     setArmedSymbol(symbol); setArmedAccountId(accountId); setDisarmedFrom(null); set(value);
   };
+
+  /*
+   * OD-7: the SELL tab preselects instead of clearing. One open position
+   * here: that one, its whole quantity. Several: none, and the operator
+   * must choose. None: a wallet sell, as before.
+   */
+  const chooseSell = () => {
+    setSide("SELL"); setWalletSell(false);
+    const only = sellTabPosition(activePositions);
+    if (only) { arm(setPositionId)(only.id); setAmount(wholeAmountOf(only)); setWholePosition(true); }
+    else { setPositionId(""); setWholePosition(false); }
+  };
+  const chooseBuy = () => { setSide("BUY"); setPositionId(""); setWalletSell(false); setWholePosition(false); };
+
+  /* R22-02: the chart's side, once per request; a SELL waits for the read that lists this account's positions. */
+  const appliedSide = useRef<number | null>(null);
+  useEffect(() => {
+    if (!requestedSide || appliedSide.current === requestedSide.seq) return;
+    if (requestedSide.side === "SELL" && !state) { setSide("SELL"); return; }
+    appliedSide.current = requestedSide.seq;
+    if (requestedSide.side === "SELL") chooseSell(); else chooseBuy();
+    onSideUsed?.(requestedSide.seq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedSide, state]);
 
   /**
    * The last gate, and deliberately not the only one.
@@ -801,17 +836,7 @@ export function ManualTradingPanel({
         */}
       <div className="grid grid-cols-[1fr_auto_1fr] gap-px overflow-hidden rounded-md border border-border bg-border"
         role="group" aria-label="Order side">
-        <button onClick={() => {
-          /*
-           * OD-7: the SELL tab preselects instead of clearing. One open position
-           * here: that one, its whole quantity. Several: none, and the operator
-           * must choose. None: a wallet sell, as before.
-           */
-          setSide("SELL"); setWalletSell(false);
-          const only = sellTabPosition(activePositions);
-          if (only) { arm(setPositionId)(only.id); setAmount(wholeAmountOf(only)); setWholePosition(true); }
-          else { setPositionId(""); setWholePosition(false); }
-        }} aria-pressed={side === "SELL"}
+        <button onClick={chooseSell} aria-pressed={side === "SELL"}
           className={`flex flex-col items-center py-1.5 transition-colors ${side === "SELL"
             ? "bg-down/20 text-down" : "bg-surface text-ink-muted hover:bg-state-hover hover:text-ink"}`}>
           <span className="text-sm font-semibold">SELL</span>
@@ -825,7 +850,7 @@ export function ManualTradingPanel({
               ? `${fmtPriceDelta(spread.absolute, quote.ask, false)} · ${spread.bps.toFixed(1)} bps`
               : "—"}</span>
         </div>
-        <button onClick={() => { setSide("BUY"); setPositionId(""); setWalletSell(false); setWholePosition(false); }}
+        <button onClick={chooseBuy}
           aria-pressed={side === "BUY"}
           className={`flex flex-col items-center py-1.5 transition-colors ${side === "BUY"
             ? "bg-up/20 text-up" : "bg-surface text-ink-muted hover:bg-state-hover hover:text-ink"}`}>

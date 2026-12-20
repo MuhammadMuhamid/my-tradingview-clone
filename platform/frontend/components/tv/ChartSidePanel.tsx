@@ -34,6 +34,7 @@ import type { MaType } from "@/lib/movingAverages";
 import type { SymbolInfo } from "@/lib/types";
 import type { IndicatorKind } from "@/components/tv/IndicatorAlertModal";
 import { canonicalDisplayParts, isCanonicalInstrumentId } from "@/lib/instrument";
+import { sideForTicket, type TicketSideRequest } from "@/lib/chartQuote";
 import { WorkstationOrderTicket } from "@/components/tv/WorkstationOrderTicket";
 import { ShortcutsSheet } from "@/components/tv/ShortcutsSheet";
 import {
@@ -96,6 +97,10 @@ export interface ChartSidePanelProps {
   /** OD-7: a "Close from the Trade panel" link's position, to preselect once on the SELL tab. */
   manualSellTarget?: { accountId: string | null; positionId: string } | null;
   onManualSellTargetUsed?: () => void;
+  /** R22-02: a side chosen on a chart's status line; applied only to a ticket for that same instrument. */
+  ticketSide?: TicketSideRequest | null;
+  /** The ticket applied request `seq`: it is consumed (one-shot). */
+  onTicketSideUsed?: (seq: number) => void;
 
   maLines: { type: MaType; length: number; visible: boolean }[];
   maValues: Record<string, number | null>;
@@ -175,6 +180,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
   }, [helpOpen]);
   const tradingIdentity = canonicalDisplayParts(props.tradingSymbol);
   const canonicalBinanceSpot = tradingIdentity?.venue === "BINANCE" && tradingIdentity.type === "spot";
+  // R22-02: never another instrument's side — a ticket pinned to a staged order elsewhere keeps its own.
+  const requestedSide = sideForTicket(props.ticketSide, props.tradingSymbol);
   /*
    * ── TVP8 R7-08: this rail is 46px, and the left one is 52 ─────────────────
    *
@@ -306,7 +313,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           )}
           {props.panel === "manual" && !props.replayActive && (isCanonicalInstrumentId(props.tradingSymbol)
             && !canonicalBinanceSpot
-            ? <WorkstationOrderTicket instrument={props.tradingSymbol} />
+            ? <WorkstationOrderTicket instrument={props.tradingSymbol} requestedSide={requestedSide}
+              onSideUsed={props.onTicketSideUsed} />
             : <ManualTradingPanel symbol={tradingIdentity
                 ? `${tradingIdentity.base}${tradingIdentity.quote}`
                 : props.tradingSymbol}
@@ -315,6 +323,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
                 onStagedChange={props.onTicketStagedChange}
                 onClose={props.onClosePanel}
                 initialSell={props.manualSellTarget ?? null}
+                requestedSide={requestedSide}
+                onSideUsed={props.onTicketSideUsed}
                 onInitialSellUsed={props.onManualSellTargetUsed}
                 onStateChange={props.onManualState} />)}
           {props.panel === "ma" && (

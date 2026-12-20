@@ -7,6 +7,7 @@ import {
 import { canonicalDisplayParts } from "@/lib/instrument";
 import { fmtNum, fmtPrice } from "@/lib/format";
 import { Button, TextInput } from "@/components/ui";
+import type { TicketSideRequest } from "@/lib/chartQuote";
 
 /**
  * R20-Q1 (owner decision 2026-12-20 §3): a MANUAL PAPER order for the chart's
@@ -31,9 +32,20 @@ const BASIS: Record<PaperQuote["reference"]["basis"], string> = {
   last_close: "close", ask_close: "ask close", bid_close: "bid close",
 };
 
-export function PaperOrderTicket({ instrument }: { instrument: string }) {
+export function PaperOrderTicket({ instrument, requestedSide = null, onSideUsed }: {
+  instrument: string;
+  /**
+   * R22-02: the chart's Buy/Sell. Each new request (`seq`) selects its side,
+   * exactly as pressing that side here would — also when the ticket is
+   * already open, and on every switch. It fills in nothing else and submits
+   * nothing: the order is placed only by `Place paper buy/sell` below.
+   */
+  requestedSide?: TicketSideRequest | null;
+  /** Called once the request is applied, so it is consumed and never replayed on a later open. */
+  onSideUsed?: (seq: number) => void;
+}) {
   const identity = canonicalDisplayParts(instrument);
-  const [side, setSide] = useState<"BUY" | "SELL">("BUY");
+  const [side, setSide] = useState<"BUY" | "SELL">(() => requestedSide?.side ?? "BUY");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT">("MARKET");
   const [quantity, setQuantity] = useState("");
   const [limitPrice, setLimitPrice] = useState("");
@@ -80,6 +92,18 @@ export function PaperOrderTicket({ instrument }: { instrument: string }) {
   }, [instrument, side]);
 
   const terms = (next: () => void) => () => { next(); key.current = newKey(); setResult(null); setFailure(null); };
+
+  const appliedSide = useRef<number | null>(requestedSide?.seq ?? null);
+  useEffect(() => {
+    if (!requestedSide) return;
+    // Applied by the initial state on mount, or here when the ticket is already open.
+    if (appliedSide.current !== requestedSide.seq) {
+      appliedSide.current = requestedSide.seq;
+      terms(() => setSide(requestedSide.side))();
+    }
+    onSideUsed?.(requestedSide.seq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedSide]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();

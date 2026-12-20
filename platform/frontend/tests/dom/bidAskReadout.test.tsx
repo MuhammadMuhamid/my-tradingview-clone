@@ -19,13 +19,23 @@ after(() => closeBrowser());
 const fmt = (n: number) => n.toFixed(2);
 
 test("a live quote reads bid, spread and ask, with its source and age on hover", () => {
-  const view = render(<BidAskReadout quote={{ bid: 100.1, ask: 100.3, at: 5_000 }} format={fmt} now={7_000} />);
+  const view = render(<BidAskReadout quote={{ bid: 100.1, ask: 100.3, at: 5_000, source: "Binance" }} format={fmt} now={7_000} />);
   const el = view.container.querySelector<HTMLElement>("[data-bid-ask]")!;
   assert.equal(el.getAttribute("data-bid-ask"), "live");
   assert.equal(el.textContent, "Bid 100.10 · 0.20 · Ask 100.30");
   assert.match(el.title, /Binance/);
   assert.match(el.title, /2s ago/);
   assert.match(el.title, /not a trade/);
+});
+
+test("R22-02: a quote past the freshness bound keeps its age beside it and is never called live", () => {
+  const view = render(<BidAskReadout quote={{ bid: 1.0841, ask: 1.0843, at: 5_000, source: "OANDA" }}
+    format={(n) => n.toFixed(4)} now={5_000 + 45_000} />);
+  const el = view.container.querySelector<HTMLElement>("[data-bid-ask]")!;
+  assert.equal(el.getAttribute("data-bid-ask"), "stale");
+  assert.match(el.textContent ?? "", /45s ago$/);
+  assert.match(el.title, /OANDA/);
+  assert.match(el.title, /not current/);
 });
 
 test("no quote is said, not invented", () => {
