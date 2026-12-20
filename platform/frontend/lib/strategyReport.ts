@@ -662,6 +662,42 @@ export function buyAndHold(
 
 export interface ReconcileCheck { label: string; ok: boolean; detail: string }
 
+/** R22-06: a position still open at the end that the run marked in its curve but did not record. */
+export interface OpenAtEnd {
+  /** Marked equity at the curve's last point − (capital + closed net): the open position's unrealized P&L. */
+  unrealized: number;
+  /** The curve's last point (the last close it was marked at). */
+  at: number;
+}
+
+/**
+ * R22-06: the unrealized P&L of a position open at the end, when the run did
+ * not record it as `openTrade` (a Pine run marks open positions in its curve
+ * — `strategy.equity` — and records none). Derived ONLY when realized P&L
+ * reconciles: the stored curve at the last exit (the first point at or after
+ * it; the first point when nothing closed) equals capital + closed net, so
+ * every later move of the curve is an open position's mark. Anything else is
+ * left to `reconcile` to report as a mismatch — nothing is explained away.
+ */
+export function openAtEnd(
+  bt: Pick<Backtest, "initialCapital" | "equityCurve"> & { metrics: BacktestMetrics },
+  trades: readonly Trade[],
+): OpenAtEnd | null {
+  const m = bt.metrics;
+  const curve = bt.equityCurve;
+  if (m.openTrade || !curve || curve.length < 2) return null;
+  const want = bt.initialCapital + m.netProfit;
+  const tol = Math.max(1e-6, Math.abs(want) * 1e-9);
+  const last = curve[curve.length - 1]!;
+  if (Math.abs(last.equity - want) <= tol) return null;
+  const closed = trades.filter(isClosedLeg);
+  const lastExit = closed.length > 0 ? Math.max(...closed.map((t) => t.exitTime)) : null;
+  if (lastExit === null && m.totalTrades > 0) return null;
+  const anchor = lastExit === null ? curve[0] : curve.find((p) => p.t >= lastExit);
+  if (!anchor || anchor === last || Math.abs(anchor.equity - want) > tol) return null;
+  return { unrealized: last.equity - want, at: last.t };
+}
+
 /**
  * The report's figures against the run's stored totals. Every check that can
  * be made is listed; a failure is shown on the report rather than smoothed
@@ -700,8 +736,11 @@ export function reconcile(
   if (curve && curve.length > 0 && !m.openTrade) {
     const end = curve[curve.length - 1]!.equity;
     const want = bt.initialCapital + m.netProfit;
-    checks.push({ label: "Final equity", ok: Math.abs(end - want) <= Math.max(tol, Math.abs(want) * 1e-9),
-      detail: `curve ends at ${end.toFixed(2)}; capital + net is ${want.toFixed(2)}` });
+    const open = openAtEnd(bt, trades);
+    checks.push({ label: "Final equity", ok: open !== null || Math.abs(end - want) <= Math.max(tol, Math.abs(want) * 1e-9),
+      detail: open
+        ? `curve ends at ${end.toFixed(2)}: capital + net ${want.toFixed(2)} plus ${open.unrealized.toFixed(2)} on a position open at the end`
+        : `curve ends at ${end.toFixed(2)}; capital + net is ${want.toFixed(2)}` });
   }
   return checks;
 }

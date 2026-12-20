@@ -124,8 +124,8 @@ test("a native run: breakevens said, both drawdowns named, periodic and time pat
   const winTile = screen.getByText("Win rate").parentElement!;
   assert.match(winTile.textContent ?? "", /3W \/ 2L \/ 1BE entries/, "the exactly-zero entry is a breakeven, not a loss");
   assert.match(metricRow("Wins / losses / breakevens"), /3 \/ 2 \/ 1/);
-  assert.match(metricRow("Max drawdown (closed trades)"), /−0\.30% · 3\.00 USDT/, "realized peak 1007 → 1004");
-  assert.match(metricRow("Max drawdown (marked)"), /−0\.30%/);
+  assert.match(metricRow("Max drawdown (closed trades only)"), /−0\.30% · 3\.00 USDT/, "realized peak 1007 → 1004");
+  assert.match(metricRow("Max drawdown (equity, incl. open)"), /−0\.30%/);
   assert.match(metricRow("Net P&L (closed)"), /6\.00 USDT/);
   assertAbsent(document.querySelector("[data-reconcile-failed]"), "rows, curve and totals agree");
 

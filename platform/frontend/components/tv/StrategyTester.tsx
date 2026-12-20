@@ -18,6 +18,7 @@ import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsM
 import { fmtNum, fmtPct, fmtPrice, fmtUtcStamp, signClass } from "@/lib/format";
 import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
+import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 
 function isoDaysAgo(days: number): string {
@@ -78,6 +79,7 @@ export function StrategyTester({
   onJumpTo?: (timeMs: number) => void;
 }) {
   const [tab, setTab] = useState<"overview" | "analysis" | "trades">("overview");
+  const [exportNote, setExportNote] = useState<string | null>(null);
   const [start, setStart] = useState(DEFAULT_START);
   const [end, setEnd] = useState(isoDaysAgo(0));
   const [run, setRun] = useState<Backtest | null>(null);
@@ -169,7 +171,7 @@ export function StrategyTester({
   /** Show a server run: its dates, and once finished its trades on the chart. */
   const show = async (found: Backtest, token: number) => {
     // Never pair this run's figures with the previous run's rows (review LOW-1).
-    if (found.id !== run?.id) setTrades([]);
+    if (found.id !== run?.id) { setTrades([]); setExportNote(null); }
     setRun(found);
     setStart(found.startTime.slice(0, 10));
     setEnd(found.endTime.slice(0, 10));
@@ -470,6 +472,7 @@ export function StrategyTester({
                 )}
                 <Metrics m={m} initialCapital={run.initialCapital} compact
                   currency={model?.currency ?? null} drawdown={model?.marked ?? null}
+                  openUnrealized={model?.openAtEnd?.unrealized ?? null}
                   breakevens={trades.length > 0 && model ? breakevensAmongLosses(m, model.stats) : null} />
                 {model && <ReconcileNotice checks={model.checks} />}
                 {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
@@ -496,10 +499,10 @@ export function StrategyTester({
                   </div>
                 )}
                 {model && (
-                  <ReportCurves key={run.id} bt={run} model={model} loadCandles={loadRunCandles}
+                  <ReportCurves key={`curves-${run.id}`} bt={run} model={model} loadCandles={loadRunCandles}
                     className={height && height > 520 ? "h-[300px]" : "h-[180px]"} />
                 )}
-                {model && <AllMetrics key={run.id} bt={{ ...run, metrics: m }} model={model} />}
+                {model && <AllMetrics key={`metrics-${run.id}`} bt={{ ...run, metrics: m }} model={model} />}
               </div>
             ) : (
               <div className="flex items-center justify-center px-4 text-center text-sm text-ink-faint">
@@ -513,10 +516,22 @@ export function StrategyTester({
               : <div className="px-4 py-6 text-center text-sm text-ink-faint">
                   {running ? "Backtest running — the analysis appears when it finishes." : "Run a backtest to analyse its trades."}
                 </div>
-          ) : (
+          ) : (<>
+            {/* R22-06: the same CSV export the Research page offers, built from the rows shown. */}
+            {run && trades.length > 0 && (
+              <div className="flex items-center justify-end gap-2 px-3 pt-1.5">
+                {exportNote && <span role="status" className="text-xs text-ink-faint">{exportNote}</span>}
+                <button type="button" title="Download every trade as a CSV file"
+                  onClick={() => setExportNote(downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
+                    ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file.")}
+                  className="tvc-control flex h-7 items-center rounded px-2 text-xs text-ink-muted hover:text-ink">
+                  Export trades (CSV)
+                </button>
+              </div>
+            )}
             <TradeList trades={trades} commissionPct={run?.commissionPct ?? null}
               {...(onJumpTo ? { onJump: (t: Trade) => onJumpTo(t.entryTime) } : {})} />
-          )}
+          </>)}
       </div>
     </div>
   );

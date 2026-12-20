@@ -494,7 +494,11 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
       feeds?: { warmupShortened?: { reason?: unknown }; closedDays?: { reason?: unknown }[] }[] };
     accountCurrency?: unknown; sizing?: { note?: unknown }; sessionMode?: unknown; adjustmentMode?: unknown;
     computedOn?: { where?: unknown; deviceName?: unknown; engineCheck?: unknown };
+    pine?: { name?: unknown; revision?: unknown };
   };
+  // R22-06: a Pine run has no catalog strategy; it is named by its script, as recorded.
+  const pineName = typeof prov.pine?.name === "string" && prov.pine.name.trim() !== "" ? prov.pine.name : null;
+  const pineRevision = typeof prov.pine?.revision === "string" || typeof prov.pine?.revision === "number" ? String(prov.pine.revision) : null;
   // OWNER17:CMP-06 review L2: a result one of the account's computers computed says so.
   const onDevice = prov.computedOn?.where === "device" ? prov.computedOn : null;
   // RESBT-01: where the bars came from and whose fee was charged, when the run recorded it.
@@ -536,8 +540,12 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
   return [
     {
       label: "Strategy",
-      value: strategy ? strategy.name : `Strategy #${bt.strategyId}`,
-      title: strategy ? `key ${strategy.key}` : "This strategy is no longer registered",
+      value: strategy ? strategy.name
+        : pineName ? `Pine: ${pineName}${pineRevision ? ` (revision ${pineRevision})` : ""}`
+          : bt.strategyId === null || bt.strategyId === undefined ? "Not recorded on this run" : `Strategy #${bt.strategyId}`,
+      title: strategy ? `key ${strategy.key}`
+        : pineName ? "A Pine script run; its source is recorded by digest with the result"
+          : "This strategy is no longer registered",
     },
     { label: "Symbol", value: runSymbolLabel(bt.symbol),
       ...(/^instrument:v1:/i.test(bt.symbol) ? { title: bt.symbol } : {}) },

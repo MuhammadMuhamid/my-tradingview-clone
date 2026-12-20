@@ -115,7 +115,7 @@ test("Optimize opens on the script, proposes its inputs, and its results apply b
     rows: [{ rank: 1, backtestId: "b1", settings: { fastLen: 1, slowLen: 3 },
       inSample: { netPct: 7.9, worstDropPct: 1.2, trades: 10, profitFactor: 3 }, outOfSample: { netPct: 1.5, trades: 3 },
       score: 7.9, infinite: false, unscored: null, fewTrades: true }],
-    holdout: null,
+    holdout: { backtestId: "b1", netPct: 0.4, trades: 2 },
   }));
   window.history.replaceState(null, "", `/research?tab=optimize&pine=${ID}&symbol=${encodeURIComponent(COINBASE)}&timeframe=1h`);
   render(<Route><ResearchPage /></Route>);
@@ -153,6 +153,12 @@ test("Optimize opens on the script, proposes its inputs, and its results apply b
   assert.deepEqual(again.settings, { commissionPct: 0.1 });
   assert.equal(parsePineApplyLink(new URL(apply.getAttribute("href")!, "http://x").search)?.window, undefined,
     "Apply only sets values");
+  // R22-06: the row's stored run opens in the shared report; so does the selected (rank 1) setting's holdout.
+  assert.equal(screen.getByRole("link", { name: "Open the report for Fast length 1, Slow length 3" }).getAttribute("href"), "/research/b1");
+  assert.equal(document.querySelector("[data-optimize-holdout-open]")?.getAttribute("href"), "/research/b1");
+  assert.match(document.querySelector("[data-optimize-holdout]")?.textContent ?? "", /Final check for rank 1 · \+0\.4 % · 2 trades/);
+  assert.equal(document.querySelector("[data-optimize-search-size]")?.textContent, "all 6 combinations; limit 50",
+    "the actual count against the possible and the ceiling");
   // A re-run reads the script as saved now; it says so, and warns that the script changed.
   assert.equal(screen.queryByRole("button", { name: "Run again with recorded inputs" }), null);
   screen.getByRole("button", { name: "Run again on the script as saved now" });

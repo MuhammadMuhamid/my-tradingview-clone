@@ -36,7 +36,7 @@ function Tile({ label, value, valueClass = "text-ink", sub, title, compact = fal
  * the last part of this same simulation, not a withheld one; saying so here is
  * what stops a reader taking the headline for a development-only figure.
  */
-export function Metrics({ m, initialCapital, currency = null, drawdown = null, breakevens = null, compact = false }: {
+export function Metrics({ m, initialCapital, currency = null, drawdown = null, breakevens = null, openUnrealized = null, compact = false }: {
   m: BacktestMetrics;
   initialCapital: number;
   /** R20-03A: the quote currency every amount is in (`reportCurrency`); null prints no unit. */
@@ -45,6 +45,8 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
   drawdown?: MarkedDrawdown | null;
   /** R20-03A: breakevens the stored headline counted as losses (`breakevensAmongLosses`). */
   breakevens?: number | null;
+  /** R22-06: a position open at the end that the curve marks but the run did not record (`openAtEnd`). */
+  openUnrealized?: number | null;
   /** The chart tester's one-row form of the same tiles. */
   compact?: boolean;
 }) {
@@ -65,22 +67,31 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
    */
   const ddAmount = drawdown && !drawdown.sampled && drawdown.amount !== null && drawdown.amount > 0
     ? `${fmtNum(drawdown.amount)}${cur}` : undefined;
+  /*
+   * R22-06: the basis is on the tile, not only in its tooltip — this is the
+   * drawdown of equity INCLUDING open positions, which is why it can exceed
+   * the closed-trade drawdown (All metrics shows both, named).
+   */
+  const ddBasis = m.maxDrawdownPct > 0 ? "equity incl. open" : "none";
+  // An exact zero (nothing traded) is neither a gain nor a loss.
+  const zeroTone = (n: number): string => (n === 0 ? "text-ink" : signClass(n));
+  const open = m.openTrade ? m.openTrade.unrealizedPnl : openUnrealized;
   const tiles = (
     <>
       <Tile
         compact={compact}
         label={compact ? "Total P&L" : "Net profit"}
         value={fmtPct(m.netProfitPct)}
-        valueClass={signClass(m.netProfitPct)}
-        sub={`${fmtNum(m.netProfit)}${cur} / ${fmtNum(initialCapital, 0)}`}
-        title="Closed trades, net of commission, slippage and spread, over the initial capital. An open position is not included."
+        valueClass={zeroTone(m.netProfitPct)}
+        sub={`${fmtNum(m.netProfit)}${cur} / ${fmtNum(initialCapital, 0)}${open !== null && open !== undefined && open !== 0 ? ` · open ${open > 0 ? "+" : ""}${fmtNum(open)}` : ""}`}
+        title={`Closed trades, net of commission, slippage and spread, over the initial capital. An open position is not included${open ? ` (open at the end: ${fmtNum(open)}${cur} unrealized, marked at the last close)` : ""}.`}
       />
       <Tile
         compact={compact}
         label="Max drawdown"
         value={drawdownText(m.maxDrawdownPct, (n) => fmtNum(n))}
         valueClass={m.maxDrawdownPct < 20 ? "text-ink" : "text-down"}
-        {...(ddAmount ? { sub: ddAmount } : {})}
+        sub={ddAmount ? `${ddAmount} · ${ddBasis}` : ddBasis}
         title="Marked equity (open positions at each bar's low), peak to trough, as a share of the peak. Every bar, before the stored curve was sampled."
       />
       <Tile
@@ -111,8 +122,8 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
       <Tile
         compact={compact}
         label={f.basis === "entries" && !avgIsLegMean(m) ? "Avg entry" : "Avg trade"}
-        value={fmtPct(f.avgPct)}
-        valueClass={signClass(f.avgPct)}
+        value={f.count === 0 ? "—" : fmtPct(f.avgPct)}
+        valueClass={f.count === 0 ? "text-ink-muted" : zeroTone(f.avgPct)}
         sub={`comm ${fmtNum(m.commissionPaid)}${cur}`}
         {...(avgIsLegMean(m) ? { title: "Per exit leg: this run did not record a per-entry mean." } : {})}
       />
