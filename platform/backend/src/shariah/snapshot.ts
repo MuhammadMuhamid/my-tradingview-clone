@@ -32,6 +32,7 @@
 import { createHash } from "node:crypto";
 import { effectiveShariahStatus, TS_SHARIAH_V1, type Classification, type Lifecycle, type PolicyVersion } from "./policy";
 import type { ShariahDbClient } from "./sync";
+import { reuseOutdatedColumn } from "./underlyingIdentity";
 
 /** pg returns timestamptz as a Date; SH-2 hands callers ISO-8601 text. */
 function iso(value: unknown): string {
@@ -79,6 +80,8 @@ export interface ShariahSnapshotSource {
   policy_version: PolicyVersion | null;
   binance_available: boolean;
   current_publication_id: string | number | null;
+  /** R21 review MEDIUM-1 (`underlyingIdentity.ts reuseOutdatedColumn`). */
+  reuse_outdated?: boolean | null;
 }
 
 /**
@@ -98,7 +101,7 @@ export function canonicalSnapshotEntries(rows: readonly ShariahSnapshotSource[])
     return {
       assetId: String(row.asset_id),
       baseAsset: row.base_asset,
-      effectiveStatus: effectiveShariahStatus({ classification, lifecycle }),
+      effectiveStatus: effectiveShariahStatus({ classification, lifecycle, reuseOutdated: row.reuse_outdated === true }),
       classification,
       lifecycle,
       binanceAvailable: row.binance_available,
@@ -147,7 +150,7 @@ export function snapshotContentHash(
 // has not decided reads UNSCREENED/REVIEW, never another account's or legacy.
 const SELECT_SNAPSHOT_SOURCE = `
   SELECT m.asset_id, m.base_asset, m.binance_available,
-         r.classification, r.lifecycle, r.policy_version, r.current_publication_id
+         r.classification, r.lifecycle, r.policy_version, r.current_publication_id,${reuseOutdatedColumn("r")}
     FROM shariah_asset_binance_mappings m
     LEFT JOIN shariah_account_records r ON r.asset_id = m.asset_id AND r.user_id = $1::uuid
 `;

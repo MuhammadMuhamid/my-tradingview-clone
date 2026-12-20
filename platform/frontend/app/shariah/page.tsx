@@ -1358,6 +1358,13 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
           <p><span className="font-medium text-ink">{asset.lifecycle}</span> — {LIFECYCLE_NOTE[asset.lifecycle]}</p>
           <p className="mt-1 text-ink" data-buy-permission>{buyPermissionLine(mode, asset.baseAsset, asset.effectiveStatus,
             detail.publications.some((p) => p.scope !== "legacy"))}</p>
+          {asset.reuseOutdated && (
+            <p className="mt-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-ink" role="status" data-reuse-outdated>
+              This decision reused your research on another venue, and that research has since changed: the finding this
+              reused has changed; review again. It counts as REVIEW until you reuse the newer finding (Status → Same asset
+              on other venues) or decide this listing yourself.
+            </p>
+          )}
           {asset.legacyReference && (
             <div className="mt-2 rounded-md border border-border bg-surface-2 px-3 py-2" data-legacy-reference>
               <p>

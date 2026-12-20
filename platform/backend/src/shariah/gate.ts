@@ -38,6 +38,7 @@ import {
 import { getShariahMode, type ShariahMode } from "./mode";
 import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../market/model";
 import * as shariahRepo from "../repositories/shariah";
+import { REUSE_OUTDATED_REASON } from "./underlyingIdentity";
 
 /** Spot sides. Deliberately only two — no futures, margin or short semantics exist here. */
 export type SpotSide = "BUY" | "SELL";
@@ -236,8 +237,12 @@ export function decideSpotExposure(input: {
   return { allowed: false, reason: null };
 }
 
-function refusalReason(context: ShariahRequestContext, symbol: string): string {
+function refusalReason(context: ShariahRequestContext, symbol: string, reuseOutdated = false): string {
   const name = context.baseAsset ?? symbol;
+  if (reuseOutdated && context.effectiveStatus === "REVIEW") {
+    return `Shariah Mode is on and ${name} is REVIEW: ${REUSE_OUTDATED_REASON} ` +
+      "New exposure is blocked. Selling or reducing an existing position is still allowed.";
+  }
   if (context.assetId === null) {
     return `Shariah Mode is on and ${symbol} has no Shariah registry identity ` +
       "(a decision covers one exact listing — venue, pair and type — and none is recorded for this one). " +
@@ -262,6 +267,8 @@ export interface ShariahGateDeps {
   lookupBaseAsset?: (baseAsset: string, userId: string | null) => Promise<{
     assetId: string; baseAsset: string;
     effectiveStatus: Classification; currentPublicationId: string | null;
+    /** R21 review MEDIUM-1: why a REVIEW is REVIEW, for the refusal's words only. */
+    reuseOutdated?: boolean;
   } | null>;
   /**
    * OWNER17 SH-01: an exact non-Binance spot listing by canonical id, while its
@@ -272,6 +279,7 @@ export interface ShariahGateDeps {
   lookupListing?: (instrumentId: string, userId: string | null) => Promise<{
     assetId: string; baseAsset: string; symbol: string;
     effectiveStatus: Classification; currentPublicationId: string | null;
+    reuseOutdated?: boolean;
   } | null>;
 }
 
@@ -280,6 +288,7 @@ async function defaultListingLookup(instrumentId: string, userId: string | null)
   return asset && asset.listing ? {
     assetId: asset.assetId, baseAsset: asset.baseAsset, symbol: asset.listing.symbol,
     effectiveStatus: asset.effectiveStatus, currentPublicationId: asset.currentPublicationId,
+    reuseOutdated: asset.reuseOutdated === true,
   } : null;
 }
 
@@ -327,7 +336,8 @@ export async function evaluateShariahGate(
     // The routed venue symbol must be this listing's own; a mismatch is unclassified.
     asset = found && (listing!.venueSymbol === null || compactSymbol(listing!.venueSymbol) === compactSymbol(found.symbol))
       ? { assetId: found.assetId, baseAsset: found.baseAsset,
-        effectiveStatus: found.effectiveStatus, currentPublicationId: found.currentPublicationId }
+        effectiveStatus: found.effectiveStatus, currentPublicationId: found.currentPublicationId,
+        reuseOutdated: found.reuseOutdated === true }
       : null;
   }
 
@@ -352,7 +362,7 @@ export async function evaluateShariahGate(
           `applies to ${String(intent.symbol).toUpperCase()} (decisions belong to one account; there is no ` +
           "installation-wide answer). New exposure is blocked until an administrator assigns the automation " +
           "to their account. Selling or reducing an existing position is still allowed."
-        : refusalReason(context, String(intent.symbol).toUpperCase()),
+        : refusalReason(context, String(intent.symbol).toUpperCase(), asset?.reuseOutdated === true),
     context,
   };
 }

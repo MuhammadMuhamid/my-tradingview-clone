@@ -31,13 +31,27 @@ export function CrossVenueReuse({ canManage, onDone, onError }: {
   onError: (headline: string, error: unknown) => void;
 }) {
   const [overview, setOverview] = useState<CrossVenueOverview | null>(null);
+  /** Review LOW-2: a failed read is said, never a silently missing card. */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const load = () => shariahApi.crossVenue().then(setOverview).catch(() => setOverview(null));
+  const load = () => shariahApi.crossVenue()
+    .then((o) => { setOverview(o); setLoadFailed(false); })
+    .catch(() => { setOverview(null); setLoadFailed(true); });
   useEffect(() => { void load(); }, []);
-  if (!overview) return null;
+  if (!overview) {
+    return loadFailed ? (
+      <Card>
+        <CardHeader title="Same asset on other venues" />
+        <p className="px-4 py-2 text-xs text-ink-muted" role="status" data-cross-venue-unavailable>
+          Research reuse across venues could not be loaded, so it is not shown. Nothing was changed.{" "}
+          <Button onClick={() => void load()}>Try again</Button>
+        </p>
+      </Card>
+    ) : null;
+  }
 
   const targets = overview.entries.flatMap((e) => e.targets.map((t) => ({ entry: e, target: t })));
   const chosen = targets.filter(({ target }) => selected.has(target.instrumentId) && canReuseCrossVenue(target));

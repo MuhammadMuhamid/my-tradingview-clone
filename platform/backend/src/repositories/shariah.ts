@@ -20,6 +20,7 @@ import {
   type ProhibitedCategory,
 } from "../shariah/policy";
 import type { ShariahSnapshot, ShariahSnapshotMeta } from "../shariah/snapshot";
+import { reuseOutdatedColumn } from "../shariah/underlyingIdentity";
 import type {
   ReviewPackPriorEvidence, ReviewPackPriorPublication,
 } from "../shariah/reviewPack";
@@ -54,6 +55,12 @@ export interface ShariahAssetState {
    * the gate. Null when there is no legacy publication.
    */
   legacyReference: ShariahLegacyReference | null;
+  /**
+   * R21 review MEDIUM-1: this account's decision here is a cross-venue reuse
+   * whose source finding has changed, so `effectiveStatus` is REVIEW
+   * (`underlyingIdentity.ts REUSE_OUTDATED_REASON`) until it is re-adopted.
+   */
+  reuseOutdated?: boolean;
 }
 
 export interface ShariahLegacyReference {
@@ -92,6 +99,7 @@ interface AssetStateRow {
   legacy_lifecycle?: Lifecycle | null;
   legacy_publication_id?: string | number | null;
   legacy_published_at?: string | Date | null;
+  reuse_outdated?: boolean | null;
 }
 
 /*
@@ -106,7 +114,7 @@ const STATE_COLUMNS = `
          r.prohibited_categories, r.reviewed_at, r.published_at,
          r.updated_at, r.current_publication_id,
          g.classification AS legacy_classification, g.lifecycle AS legacy_lifecycle,
-         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at`;
+         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at,${reuseOutdatedColumn("r")}`;
 
 const accountJoins = (alias: "m" | "l", accountParam: string): string => `
     LEFT JOIN shariah_account_records r ON r.asset_id = ${alias}.asset_id AND r.user_id = ${accountParam}::uuid
@@ -134,6 +142,7 @@ function toLegacyReference(row: AssetStateRow): ShariahLegacyReference | null {
 function toAssetState(row: AssetStateRow): ShariahAssetState {
   const classification = row.classification ?? "REVIEW";
   const lifecycle = row.lifecycle ?? "UNSCREENED";
+  const reuseOutdated = row.reuse_outdated === true;
   return {
     // pool.ts parses int8 as a JS number; the identity is TEXT everywhere it is
     // used — and the Bot's contract refuses a non-string `assetId` in the signed
@@ -145,7 +154,7 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
     binanceAvailable: row.binance_available,
     classification,
     lifecycle,
-    effectiveStatus: effectiveShariahStatus({ classification, lifecycle }),
+    effectiveStatus: effectiveShariahStatus({ classification, lifecycle, reuseOutdated }),
     policyVersion: row.policy_version ?? "TS_SHARIAH_V1",
     reason: row.reason,
     prohibitedCategories: row.prohibited_categories ?? [],
@@ -155,6 +164,7 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
       : row.updated_at === null ? null : String(row.updated_at),
     currentPublicationId: row.current_publication_id === null ? null : String(row.current_publication_id),
     legacyReference: toLegacyReference(row),
+    reuseOutdated,
   };
 }
 

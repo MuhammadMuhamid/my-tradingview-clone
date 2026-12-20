@@ -37,6 +37,12 @@ export interface ShariahAssetState {
    * read by enforcement — that the account may adopt deliberately.
    */
   legacyReference?: ShariahLegacyReference | null;
+  /**
+   * R21 review MEDIUM-1: this listing's decision reused research from another
+   * venue that has since changed, so its effective status is REVIEW until the
+   * newer finding is re-adopted (the server decides; this only explains).
+   */
+  reuseOutdated?: boolean;
 }
 
 export interface ShariahLegacyReference {

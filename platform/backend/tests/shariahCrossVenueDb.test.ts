@@ -62,8 +62,11 @@ const id = (venueId: string, base: string, quote: string) => `instrument:v1:${ve
 const catalogues: Record<string, () => readonly CanonicalInstrument[]> = {
   COINBASE: () => [spot("COINBASE", "BTC", "USD"), spot("COINBASE", "BTC", "EUR"), spot("COINBASE", "WBTC", "USD"),
     spot("COINBASE", "BTC3L", "USD"), spot("COINBASE", "ETH", "USD")],
-  KRAKEN: () => [spot("KRAKEN", "XBT", "USD", "XBT/USD"), spot("KRAKEN", "XBT", "EUR", "XBT/EUR"), spot("KRAKEN", "BTC", "USD", "BTC/USD")],
+  KRAKEN: () => [spot("KRAKEN", "XBT", "USD", "XBT/USD"), spot("KRAKEN", "XBT", "EUR", "XBT/EUR"), spot("KRAKEN", "BTC", "USD", "BTC/USD")]
+    .filter((i) => !krakenGone.has(i.identity.canonicalId)),
 };
+/** Kraken listings the next catalogue refresh no longer sees (delisting fixture). */
+const krakenGone = new Set<string>();
 
 async function appFor(): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
@@ -109,11 +112,12 @@ test("R21 item 4: cross-venue research reuse through a curated, evidence-backed 
   const enforcing = { readMode: async () => "enforce" as const };
   const buyAllowed = async (instrumentId: string, venue: string, symbol: string, userId = ADMIN) =>
     (await evaluateShariahGate({ symbol, canonicalInstrumentId: instrumentId, venue, side: "BUY", userId }, enforcing)).allowed;
-  const publish = async (assetId: string, classification: "ELIGIBLE" | "REVIEW", who: "admin" | "friend" = "admin") => {
+  const publish = async (assetId: string, classification: "ELIGIBLE" | "REVIEW" | "EXCLUDED", who: "admin" | "friend" = "admin") => {
     const ev = await post(`/api/shariah/assets/${assetId}/evidence`, { url: "https://example.invalid/fixture", title: "Synthetic fixture",
       publisher: "Test fixture", retrievedAt: FIXTURE_AT, excerpt: "Fixture only." }, who);
     assert.equal(ev.statusCode, 201, ev.body);
     const pub = await post(`/api/shariah/assets/${assetId}/publications`, { classification, reason: "LABELLED TEST FIXTURE — not research.",
+      prohibitedCategories: classification === "EXCLUDED" ? ["GAMBLING_BETTING_CASINO"] : [],
       evidenceIds: [ev.json().id], reviewedAt: FIXTURE_AT }, who);
     assert.equal(pub.statusCode, 201, pub.body);
     return { evidenceId: String(ev.json().id), publicationId: String(pub.json().publicationId) };
@@ -263,5 +267,76 @@ test("R21 item 4: cross-venue research reuse through a curated, evidence-backed 
     const res = (await post("/api/shariah/cross-venue/adopt", { items: [{ instrumentId: CB.eur, fromPublicationId: cbUsdPub }] })).json();
     assert.match(res.refused[0].reason, /differ between listings/);
     assert.equal(await buyAllowed(BN_BTC, "binance", "BTCUSDT"), false, "the account's own REVIEW decides Binance BTC");
+  });
+  const gate = async (instrumentId: string, venue: string, symbol: string, side: "BUY" | "SELL" = "BUY") =>
+    evaluateShariahGate({ symbol, canonicalInstrumentId: instrumentId, venue, side, userId: ADMIN }, enforcing);
+  const record = async (assetId: string) => (await query<{ classification: string; lifecycle: string; current_publication_id: string }>(
+    "SELECT classification, lifecycle, current_publication_id::text FROM shariah_account_records WHERE user_id = $1 AND asset_id = $2",
+    [ADMIN, assetId])).rows[0];
+
+  let reusedNow = "";
+  await t.test("review MEDIUM-1: when the reused finding changes, the reused listing reads REVIEW everywhere until re-adopted", async () => {
+    const krAsset = await listingAsset(KR.usd);
+    const before = await record(krAsset);
+    assert.equal(before!.classification, "ELIGIBLE");
+    assert.equal(await buyAllowed(KR.usd, "kraken", "XBT/USD"), true, "still in force while its source is current");
+    // The account re-publishes the original Coinbase research as EXCLUDED.
+    await publish(await listingAsset(CB.usd), "EXCLUDED");
+    const refused = await gate(KR.usd, "kraken", "XBT/USD");
+    assert.equal(refused.allowed, false);
+    assert.equal(refused.context.effectiveStatus, "REVIEW");
+    assert.match(refused.reason!, /the finding this reused has changed; review again/);
+    assert.equal((await gate(KR.usd, "kraken", "XBT/USD", "SELL")).allowed, true, "exits stay allowed");
+    assert.deepEqual(await record(krAsset), before, "no automatic write: the stored record is untouched");
+    const detail = (await get(`/api/shariah/assets/${krAsset}`)).json();
+    assert.equal(detail.asset.effectiveStatus, "REVIEW");
+    assert.equal(detail.asset.reuseOutdated, true);
+    const universe = (await get("/api/shariah/universe")).json();
+    assert.equal(universe.assets.find((a: { assetId: string }) => a.assetId === binanceBtc).effectiveStatus, "REVIEW",
+      "Binance BTC is the account's own REVIEW decision (not a reuse)");
+    // Findings now differ (Coinbase EXCLUDED, Binance REVIEW): the account settles Binance as EXCLUDED too…
+    const bn = await publish(binanceBtc, "EXCLUDED");
+    const btc = await btcOf();
+    const target = btc.targets.find((x) => x.instrumentId === KR.usd)!;
+    assert.equal(target.status, "outdated");
+    assert.equal(target.offerPublicationId, bn.publicationId);
+    // …and re-adopting the newer finding is what restores a settled status: it now follows EXCLUDED.
+    const res = (await post("/api/shariah/cross-venue/adopt", { items: [{ instrumentId: KR.usd, fromPublicationId: bn.publicationId }] })).json();
+    assert.equal(res.adopted.length, 1, JSON.stringify(res));
+    reusedNow = res.adopted[0].publicationId;
+    const after = await gate(KR.usd, "kraken", "XBT/USD");
+    assert.equal(after.context.effectiveStatus, "EXCLUDED");
+    assert.match(after.reason!, /is EXCLUDED/);
+    assert.equal((await get(`/api/shariah/assets/${krAsset}`)).json().asset.reuseOutdated, false);
+    assert.equal((await btcOf()).targets.find((x) => x.instrumentId === KR.usd)!.status, "adopted");
+  });
+
+  await t.test("review MEDIUM-1/2: a gone source listing, unavailable targets and a relisted (STALE) target", async () => {
+    const krAsset = await listingAsset(KR.usd);
+    // The source listing (Binance BTC) is gone from Binance: the reuse no longer stands.
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = false WHERE asset_id = $1", [binanceBtc]);
+    assert.equal((await get(`/api/shariah/assets/${krAsset}`)).json().asset.effectiveStatus, "REVIEW");
+    assert.match((await gate(KR.usd, "kraken", "XBT/USD")).reason!, /the finding this reused has changed; review again/);
+    await query("UPDATE shariah_asset_binance_mappings SET binance_available = true WHERE asset_id = $1", [binanceBtc]);
+    assert.equal((await gate(KR.usd, "kraken", "XBT/USD")).context.effectiveStatus, "EXCLUDED");
+
+    // Kraken drops both XBT pairs: neither is offered, and naming one is refused.
+    krakenGone.add(KR.usd); krakenGone.add(KR.eur);
+    assert.equal((await post("/api/shariah/catalog/refresh", { venue: "kraken-spot" })).statusCode, 200);
+    const gone = (await btcOf()).targets.map((x) => x.instrumentId);
+    assert.ok(!gone.includes(KR.usd) && !gone.includes(KR.eur), JSON.stringify(gone));
+    const refused = (await post("/api/shariah/cross-venue/adopt", { items: [{ instrumentId: KR.eur, fromPublicationId: reusedNow }] })).json();
+    assert.match(refused.refused[0].reason, /not listed on Kraken now/);
+
+    // XBT/USD comes back: the relisting makes its record STALE, and reuse is refused until it is researched again.
+    krakenGone.clear();
+    assert.equal((await post("/api/shariah/catalog/refresh", { venue: "kraken-spot" })).statusCode, 200);
+    assert.equal((await record(krAsset))!.lifecycle, "STALE");
+    const stale = (await btcOf()).targets.find((x) => x.instrumentId === KR.usd)!;
+    assert.equal(stale.status, "stale");
+    const offer = (await btcOf()).targets.find((x) => x.instrumentId === KR.eur)!.offerPublicationId!;
+    const res = (await post("/api/shariah/cross-venue/adopt", { items: [{ instrumentId: KR.usd, fromPublicationId: offer }] })).json();
+    assert.equal(res.adopted.length, 0);
+    assert.match(res.refused[0].reason, /research it again/);
   });
 });

@@ -141,3 +141,30 @@ test("a reused decision's history names the original research, the mapping versi
     /BTC on COINBASE → BTC on BINANCE: the same Bitcoin \(TS_UNDERLYING_IDENTITY_V1\)/);
   assert.ok(screen.getByText(/Original fixture source · Fixture publisher/));
 });
+
+test("review LOW-2: a failed read says so on the card instead of hiding it", async () => {
+  server.routes.set("GET /api/shariah/cross-venue", () => new Response(JSON.stringify({ error: "fixture failure" }), { status: 500 }));
+  await mount();
+  assert.match(document.querySelector("[data-cross-venue-unavailable]")?.textContent ?? "", /could not be loaded, so it is not shown\. Nothing was changed\./);
+  server.routes.set("GET /api/shariah/cross-venue", () => OVERVIEW);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await settle();
+  assertAbsent(document.querySelector("[data-cross-venue-unavailable]"), "loaded on retry");
+  assert.ok(document.querySelector("[data-cross-venue-entry='BTC']"));
+});
+
+test("review MEDIUM-1: a reuse whose source changed says why it is REVIEW on the listing itself", async () => {
+  const outdated = { ...BTC, effectiveStatus: "REVIEW" as const, reuseOutdated: true };
+  server.routes.set("GET /api/shariah/universe", () => ({
+    policyVersion: "TS_SHARIAH_V1", prohibitedCategories: ["LENDING"], reviewPolicy: { reviewMaxAgeDays: 365 },
+    counts: { total: 1, active: 1, eligible: 0, review: 1, excluded: 0, dueForReReview: 0, legacyAdoptable: 0 }, assets: [outdated],
+  }));
+  const detail = server.routes.get("GET /api/shariah/assets/7")!;
+  server.routes.set("GET /api/shariah/assets/7", async (body, url) => ({ ...(await detail(body, url) as object), asset: outdated }));
+  await mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^BTC/ }));
+  await settle();
+  assert.match(document.querySelector("[data-reuse-outdated]")?.textContent ?? "", /the finding this\s+reused has changed; review again/);
+});

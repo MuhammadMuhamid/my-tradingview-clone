@@ -150,6 +150,28 @@ export function parseInstrumentId(instrumentId: unknown): {
   return { venueId, instrumentType, baseAsset, quoteAsset, settlementAsset, series: parts.slice(7).join(":") };
 }
 
+/**
+ * Review R21 MEDIUM-1: a cross-venue reuse stands only while the finding it
+ * reused is still the account's current decision for a still-listed source
+ * listing. This SQL column (for an account record aliased `r`) is true when it
+ * is not — the source was re-published, superseded, withdrawn (STALE) or its
+ * listing is gone — and `policy.ts effectiveShariahStatus` then reads REVIEW.
+ * Nothing is written: re-adopting the newer finding restores a settled status.
+ */
+export const reuseOutdatedColumn = (r: string): string => `
+  COALESCE((SELECT NOT EXISTS (
+      SELECT 1 FROM shariah_account_records sr
+        LEFT JOIN shariah_asset_binance_mappings sm ON sm.asset_id = sr.asset_id
+        LEFT JOIN shariah_asset_listing_mappings sl ON sl.asset_id = sr.asset_id
+       WHERE sr.user_id = ${r}.user_id AND sr.current_publication_id = cp.adopted_from_publication_id
+         AND sr.lifecycle = 'SCREENED' AND (sm.binance_available OR sl.available))
+     FROM shariah_publications cp
+    WHERE cp.publication_id = ${r}.current_publication_id AND cp.source = 'cross_venue_adoption'), false) AS reuse_outdated`;
+
+export const REUSE_OUTDATED_REASON = "This listing's decision reused your research on another venue, and that research has " +
+  "since changed (re-published, out of date, or its listing is gone): the finding this reused has changed; review again. " +
+  "Until you re-adopt the newer finding or decide this listing yourself it counts as REVIEW.";
+
 /** The provenance recorded on a cross-venue adoption (migration 094): which mapping, which entry, which listings. */
 export interface IdentityMappingProvenance {
   version: string;
