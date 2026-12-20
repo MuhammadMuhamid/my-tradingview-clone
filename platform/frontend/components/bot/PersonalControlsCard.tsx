@@ -187,7 +187,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
                 {anyRunning && <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt all my automation…</Button>}
               </div>
               <p className="mt-2 text-xs text-ink-muted">{PERSONAL_HALT_POLICY}</p>
-              <p className="mt-1 text-xs text-ink-faint">{PERSONAL_HALT_DELIVERIES}</p>
+              <p className="mt-1 text-xs text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
             </div>
           </div>
           {risk && <div className="rounded-md border border-border p-3" data-control="personal-limits">
