@@ -17,6 +17,7 @@ import { fmtUtcStamp } from "@/lib/format";
 import { PreviewRow, StatusPill } from "@/components/shariah/PreviewRow";
 import { ResearchWorkflow } from "@/components/shariah/ResearchWorkflow";
 import { DecisionExchange } from "@/components/shariah/DecisionExchange";
+import { CrossVenueReuse } from "@/components/shariah/CrossVenueReuse";
 import { failureReason, ownRefusal } from "@/lib/errorCopy";
 import { refreshSession, useSessionRole } from "@/lib/session";
 
@@ -736,6 +737,12 @@ export default function ShariahPage() {
           onChanged={loadUniverse}
           onError={(headline, e) => setError(failed(headline, e))} />
       )}
+      {/* R21 item 4: research reuse across venues, only for assets the curated mapping verifies. */}
+      {view === "status" && !roleUnknown && (
+        <CrossVenueReuse canManage={canManage}
+          onDone={async (message) => { setNotice(message); await loadUniverse(); }}
+          onError={(headline, e) => setError(failed(headline, e))} />
+      )}
       {/* Every step of the batch review ends in a write to this account's own decisions. */}
       {screeningView && canManage && (
       <BatchReviewCard
@@ -1351,6 +1358,13 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
           <p><span className="font-medium text-ink">{asset.lifecycle}</span> — {LIFECYCLE_NOTE[asset.lifecycle]}</p>
           <p className="mt-1 text-ink" data-buy-permission>{buyPermissionLine(mode, asset.baseAsset, asset.effectiveStatus,
             detail.publications.some((p) => p.scope !== "legacy"))}</p>
+          {asset.reuseOutdated && (
+            <p className="mt-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-ink" role="status" data-reuse-outdated>
+              This decision reused your research on another venue, and that research has since changed: the finding this
+              reused has changed; review again. It counts as REVIEW until you reuse the newer finding (Status → Same asset
+              on other venues) or decide this listing yourself.
+            </p>
+          )}
           {asset.legacyReference && (
             <div className="mt-2 rounded-md border border-border bg-surface-2 px-3 py-2" data-legacy-reference>
               <p>
@@ -1507,6 +1521,12 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
                 {p.adoptedFromPublicationId ? ` #${p.adoptedFromPublicationId}` : ""}
                 {p.importedFrom?.sourceLabel ? ` (${p.importedFrom.sourceLabel})` : ""}
               </span>
+              {p.identityMapping && (
+                <span className="text-ink-faint" data-identity-mapping>
+                  {p.identityMapping.from.baseAsset} on {p.identityMapping.from.venueId} → {p.identityMapping.to.baseAsset} on{" "}
+                  {p.identityMapping.to.venueId}: the same {p.identityMapping.entryName} ({p.identityMapping.version})
+                </span>
+              )}
               {p.scope === "legacy" && (
                 <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-ink-faint" data-legacy-publication>
                   Legacy, installation-wide: reference only
@@ -1525,7 +1545,7 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
             </p>
             <details className="mt-1"><summary className="cursor-pointer">Citations for publication #{p.publicationId}</summary>
               {/* accent-is-meaning: publication citations are navigable links. */}
-              {p.evidenceIds.map((id) => { const e = detail.evidence.find((v) => v.id === id); return <p key={id} className="mt-1 break-all">{e ? <>{e.title ?? `Evidence #${id}`} · {e.publisher ?? "Publisher not recorded"} · retrieved {e.retrievedAt ? fmtUtcStamp(e.retrievedAt) : "not recorded"}{e.url && /^https?:\/\//i.test(e.url) && <> · <a className="text-accent underline" href={e.url} target="_blank" rel="noopener noreferrer nofollow">Open source</a></>}{e.excerpt && <span className="block">{e.excerpt}</span>}</> : `Evidence #${id} is not available in this response.`}</p>; })}
+              {p.evidenceIds.map((id) => { const e = detail.evidence.find((v) => v.id === id) ?? detail.citedEvidence?.find((v) => String(v.id) === String(id)); return <p key={id} className="mt-1 break-all">{e ? <>{e.title ?? `Evidence #${id}`} · {e.publisher ?? "Publisher not recorded"} · retrieved {e.retrievedAt ? fmtUtcStamp(e.retrievedAt) : "not recorded"}{e.url && /^https?:\/\//i.test(e.url) && <> · <a className="text-accent underline" href={e.url} target="_blank" rel="noopener noreferrer nofollow">Open source</a></>}{e.excerpt && <span className="block">{e.excerpt}</span>}</> : `Evidence #${id} is not available in this response.`}</p>; })}
             </details>
           </div>
         ))}

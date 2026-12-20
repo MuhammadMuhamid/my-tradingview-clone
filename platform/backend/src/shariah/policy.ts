@@ -85,6 +85,11 @@ export function isLifecycle(v: string): v is Lifecycle {
 export interface ShariahRecordState {
   classification: Classification;
   lifecycle: Lifecycle;
+  /**
+   * R21 review MEDIUM-1: a cross-venue reuse whose source finding is no longer
+   * the account's current decision (`underlyingIdentity.ts reuseOutdatedColumn`).
+   */
+  reuseOutdated?: boolean;
 }
 
 /**
@@ -98,6 +103,7 @@ export interface ShariahRecordState {
 export function effectiveShariahStatus(record: ShariahRecordState | null): Classification {
   if (!record) return "REVIEW";
   if (record.lifecycle !== "SCREENED") return "REVIEW";
+  if (record.reuseOutdated === true) return "REVIEW";
   return record.classification;
 }
 

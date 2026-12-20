@@ -20,6 +20,7 @@ import {
   type ProhibitedCategory,
 } from "../shariah/policy";
 import type { ShariahSnapshot, ShariahSnapshotMeta } from "../shariah/snapshot";
+import { reuseOutdatedColumn } from "../shariah/underlyingIdentity";
 import type {
   ReviewPackPriorEvidence, ReviewPackPriorPublication,
 } from "../shariah/reviewPack";
@@ -54,6 +55,12 @@ export interface ShariahAssetState {
    * the gate. Null when there is no legacy publication.
    */
   legacyReference: ShariahLegacyReference | null;
+  /**
+   * R21 review MEDIUM-1: this account's decision here is a cross-venue reuse
+   * whose source finding has changed, so `effectiveStatus` is REVIEW
+   * (`underlyingIdentity.ts REUSE_OUTDATED_REASON`) until it is re-adopted.
+   */
+  reuseOutdated?: boolean;
 }
 
 export interface ShariahLegacyReference {
@@ -92,6 +99,7 @@ interface AssetStateRow {
   legacy_lifecycle?: Lifecycle | null;
   legacy_publication_id?: string | number | null;
   legacy_published_at?: string | Date | null;
+  reuse_outdated?: boolean | null;
 }
 
 /*
@@ -106,7 +114,7 @@ const STATE_COLUMNS = `
          r.prohibited_categories, r.reviewed_at, r.published_at,
          r.updated_at, r.current_publication_id,
          g.classification AS legacy_classification, g.lifecycle AS legacy_lifecycle,
-         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at`;
+         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at,${reuseOutdatedColumn("r")}`;
 
 const accountJoins = (alias: "m" | "l", accountParam: string): string => `
     LEFT JOIN shariah_account_records r ON r.asset_id = ${alias}.asset_id AND r.user_id = ${accountParam}::uuid
@@ -134,6 +142,7 @@ function toLegacyReference(row: AssetStateRow): ShariahLegacyReference | null {
 function toAssetState(row: AssetStateRow): ShariahAssetState {
   const classification = row.classification ?? "REVIEW";
   const lifecycle = row.lifecycle ?? "UNSCREENED";
+  const reuseOutdated = row.reuse_outdated === true;
   return {
     // pool.ts parses int8 as a JS number; the identity is TEXT everywhere it is
     // used — and the Bot's contract refuses a non-string `assetId` in the signed
@@ -145,7 +154,7 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
     binanceAvailable: row.binance_available,
     classification,
     lifecycle,
-    effectiveStatus: effectiveShariahStatus({ classification, lifecycle }),
+    effectiveStatus: effectiveShariahStatus({ classification, lifecycle, reuseOutdated }),
     policyVersion: row.policy_version ?? "TS_SHARIAH_V1",
     reason: row.reason,
     prohibitedCategories: row.prohibited_categories ?? [],
@@ -155,6 +164,7 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
       : row.updated_at === null ? null : String(row.updated_at),
     currentPublicationId: row.current_publication_id === null ? null : String(row.current_publication_id),
     legacyReference: toLegacyReference(row),
+    reuseOutdated,
   };
 }
 
@@ -324,6 +334,24 @@ export async function listEvidence(assetId: string, userId: string | null): Prom
   return rows.map(toEvidence);
 }
 
+/**
+ * R21 item 4: evidence of ANOTHER asset that this account's own publications
+ * of `assetId` cite — the original research a cross-venue reuse names. Only
+ * this account's publications and its own (or legacy) evidence rows.
+ */
+export async function listCitedEvidenceFromOtherAssets(assetId: string, userId: string | null): Promise<ShariahEvidenceRecord[]> {
+  const { rows } = await query<EvidenceRow>(
+    `SELECT DISTINCT e.* FROM shariah_publications p
+       JOIN shariah_publication_evidence pe ON pe.publication_id = p.publication_id
+       JOIN shariah_evidence e ON e.id = pe.evidence_id
+      WHERE p.asset_id = $1 AND p.owner_user_id = $2::uuid AND e.asset_id <> $1
+        AND (e.created_by_user IS NULL OR e.created_by_user = $2::uuid)
+      ORDER BY e.created_at`,
+    [assetId, userId]
+  );
+  return rows.map(toEvidence);
+}
+
 // ── SH-2: published-decision history ────────────────────────────────────────
 
 export interface ShariahPublicationRecord {
@@ -365,14 +393,20 @@ export interface ShariahPublicationRecord {
    * recorded beside this account's adoption, never a ruling.
    */
   importedFrom: Record<string, unknown> | null;
+  /**
+   * R21 item 4: for a cross-venue reuse, the identity mapping version and
+   * entry that verified the target listing as the same underlying asset as
+   * the original research (`adoptedFromPublicationId`), with both sources.
+   */
+  identityMapping: Record<string, unknown> | null;
 }
 
-export type PublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import";
+export type PublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import" | "cross_venue_adoption";
 
 /** Anything but the values the CHECK constraint admits reads as unknown. */
 function toPublicationSource(value: unknown): PublicationSource | null {
   return value === "manual" || value === "review_import" || value === "legacy_adoption" || value === "account_import"
-    ? value : null;
+    || value === "cross_venue_adoption" ? value : null;
 }
 
 export interface PublicationRow {
@@ -392,6 +426,7 @@ export interface PublicationRow {
   owner_user_id?: string | null;
   adopted_from_publication_id?: string | number | null;
   import_source?: Record<string, unknown> | null;
+  identity_mapping?: Record<string, unknown> | null;
 }
 
 /** Exported so the row mapping — `source` included — is provable without PostgreSQL. */
@@ -414,6 +449,7 @@ export function toPublication(row: PublicationRow): ShariahPublicationRecord {
     scope: row.owner_user_id ? "account" : "legacy",
     adoptedFromPublicationId: row.adopted_from_publication_id == null ? null : String(row.adopted_from_publication_id),
     importedFrom: row.import_source ?? null,
+    identityMapping: row.identity_mapping ?? null,
   };
 }
 
