@@ -2642,6 +2642,8 @@ export interface ResearchRecipeRun {
   resultsScope?: "tree" | "run";
   /** OWNER17:D1: a run on one of the account's own computers — which computer, why it waits, how it ended (in words). */
   computer?: string | null; waiting?: string | null; note?: string | null;
+  /** D1 recheck: when that computer last reported. */
+  computerLastSeenAt?: string | null;
 }
 export interface ResearchRecipeStart {
   treeId: string; symbols: string[]; effort?: "quick" | "standard" | "thorough";

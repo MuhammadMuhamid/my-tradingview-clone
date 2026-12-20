@@ -240,6 +240,11 @@ test("research recipes run on the account's own computers; this server runs none
       await lapse(searchId);
       await runs(ada); // any read sweeps: the run waits again, held for this computer
       assert.equal((await row(searchId)).device_state, "queued");
+      if (blip === 0) {
+        const [held] = (await runs(ada)).filter((r) => r.id === searchId) as { waiting: string | null; computerLastSeenAt?: string | null }[];
+        assert.match(held!.waiting ?? "", /Waiting for your computer "Ada's Mac"/);
+        assert.ok(held!.computerLastSeenAt && Date.parse(held!.computerLastSeenAt) > Date.now() - 60_000, "says when that computer was last seen");
+      }
       assert.equal((await claim(adaPc, CATALOG)).recipe, null, "held for the computer whose Research service runs it");
       const back = await beat(adaMac, job, { state: "running", completed: 40 + blip, total: 100 });
       assert.equal(back.statusCode, 200, `blip ${blip}: the same attempt carries on (no "replaced", so no stop there): ${back.body}`);

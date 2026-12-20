@@ -584,6 +584,8 @@ export interface DeviceRecipeView {
   progress: { completed: number | null; total: number | null }; current: { symbol: string | null; fold: string | null };
   /** OWNER17:D1: where it runs, and why it waits or ended, in words. */
   computer: string | null; waiting: string | null; note: string | null;
+  /** Recheck LOW: when the computer it is held for (or runs on) last reported, or used its key. */
+  computerLastSeenAt: string | null;
 }
 
 /** The account's recipe runs on its computers, newest first (`runId`: just that one). */
@@ -592,12 +594,14 @@ export async function listDeviceRecipes(userId: string, runId?: string): Promise
   const { rows } = await query<{
     run_id: string; name: string | null; tree_id: string; created_at: Date; kind: string; device_state: string;
     started_at: Date | null; ended_at: Date | null; cancel_requested_at: Date | null; symbols: unknown; settings: Record<string, unknown>;
-    device_progress: Record<string, unknown> | null; device_note: string | null; computer: string | null;
+    device_progress: Record<string, unknown> | null; device_note: string | null; computer: string | null; last_seen: Date | null;
   }>(
     `SELECT q.run_id, q.name, q.tree_id, q.created_at, q.kind, q.device_state, q.started_at, q.ended_at, q.cancel_requested_at,
-            q.symbols, q.settings, q.device_progress, q.device_note, t.name AS computer
+            q.symbols, q.settings, q.device_progress, q.device_note, t.name AS computer,
+            GREATEST(cr.reported_at, t.last_used_at) AS last_seen
        FROM research_recipe_runs q
        LEFT JOIN ai_tokens t ON t.id = q.compute_device_id AND t.user_id = q.owner_user_id AND ${activeKey("t.id")}
+       LEFT JOIN compute_device_reports cr ON cr.device_id = t.id
       WHERE q.owner_user_id = $1 AND q.device_state IS NOT NULL ${runId ? "AND q.run_id = $2" : ""}
       ORDER BY q.created_at DESC LIMIT 20`, runId ? [userId, runId] : [userId]);
   return rows.map((r) => {
@@ -614,6 +618,7 @@ export async function listDeviceRecipes(userId: string, runId?: string): Promise
       progress: { completed: typeof p.completed === "number" ? p.completed : null, total: typeof p.total === "number" ? p.total : null },
       current: { symbol: typeof p.symbol === "string" ? p.symbol : null, fold: typeof p.fold === "string" ? p.fold : null },
       computer: r.computer,
+      computerLastSeenAt: r.computer ? r.last_seen?.toISOString() ?? null : null,
       waiting: r.device_state !== "queued" ? null
         : r.computer ? waitingForComputer(r.computer) : WAITING_FOR_RESEARCH_COMPUTER,
       note: r.device_note,

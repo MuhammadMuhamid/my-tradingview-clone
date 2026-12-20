@@ -1174,3 +1174,20 @@ test("D1: a hosted site's recipes run on your own computers: it says so, a waiti
   assert.match(document.querySelector("[data-recipe-results-computed-on]")?.textContent ?? "",
     /Computed on your computer .Ada's Mac. by its own Research service/);
 });
+
+test("D1 recheck: a run held for one computer says when that computer was last seen", async () => {
+  serve();
+  const HELD = "bt-20261219T130000Z-00000000d1d2";
+  server.routes.set("GET /api/research/optimize/recipes", () => ({ ...OWN_RECIPES, controller: null, resources: null, helpers: null,
+    runsOn: { sentence: "Recipes run on the Research service of one of your own connected computers.", computers: [{ name: "Ada's Mac", reportedAt: "" }] } }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [
+    { id: HELD, name: "Optimize ma_rr_v9 15m · quick", treeId: "optimizer1y15m", createdAt: "2026-12-19T13:00:00Z", state: "created",
+      startedAt: null, endedAt: null, stopReason: null, symbolCount: 1, kind: "search", resultsScope: "run", computer: "Ada's Mac",
+      computerLastSeenAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+      waiting: "Waiting for your computer \"Ada's Mac\", whose Research service holds this run.", note: null }] }));
+  server.routes.set(`GET /api/research/optimize/runs/${HELD}/results`, () => ({ id: HELD, scope: "run", state: "created", results: null }));
+  window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${HELD}`);
+  await mount();
+  await settle(8);
+  assert.match(document.querySelector("[data-recipe-progress]")?.textContent ?? "", /holds this run\. “Ada's Mac” was last seen 3h ago\./);
+});

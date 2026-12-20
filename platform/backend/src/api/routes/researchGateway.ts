@@ -968,7 +968,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       const [run] = await listDeviceRecipes(userIdOf(req), id);
       if (!run) return reply.code(404).send({ error: "optimization run not found" });
       return { id, state: run.state, createdAt: run.createdAt, startedAt: run.startedAt, endedAt: run.endedAt,
-        stopReason: run.stopReason, progress: run.progress, current: run.current, computer: run.computer, waiting: run.waiting, note: run.note };
+        stopReason: run.stopReason, progress: run.progress, current: run.current, computer: run.computer, computerLastSeenAt: run.computerLastSeenAt, waiting: run.waiting, note: run.note };
     }
     if ((await othersRecipeRuns(req, [id])).size > 0) return reply.code(404).send({ error: "optimization run not found" });
     try {

@@ -31,7 +31,7 @@ import { RecipeRunResults } from "@/components/research/RecipeRunResults";
 import { describeAction } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaField } from "@/lib/paramSchema";
 import { displayTicker } from "@/lib/instrument";
-import { fmtDate, fmtUtcStamp } from "@/lib/format";
+import { fmtAgo, fmtDate, fmtUtcStamp } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
@@ -1428,7 +1428,9 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                   <p role="status" data-recipe-progress className="text-ink">
                     {live
                       ? current.state === "created"
-                        ? current.waiting ? `${current.waiting} ` : "Waiting — another research run is using this computer; this one starts after it. "
+                        ? current.waiting
+                          ? `${current.waiting}${current.computer ? ` “${current.computer}” was last seen ${current.computerLastSeenAt ? fmtAgo(current.computerLastSeenAt) : "never"}.` : ""} `
+                          : "Waiting — another research run is using this computer; this one starts after it. "
                         : `Running${current.computer ? ` on your computer “${current.computer}”` : ""} — ${measuredProgress(current)}Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
                       : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${current.note ? `${current.note} ` : ""}${current.resultsScope === "run" ? "" : (current.kind ?? kind) === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is kept in the Research service's own records (shown on its technical monitor below). "}`}
                     {live && <Button variant="ghost" label="Stop this recipe run" onClick={() => void stop()}>Stop</Button>}

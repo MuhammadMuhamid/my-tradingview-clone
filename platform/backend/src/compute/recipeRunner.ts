@@ -53,11 +53,24 @@ export interface RecipeLaneDeps {
   pollMs?: number;
   heartbeatMs?: number;
   uploadPatienceMs?: number;
+  /** Review MEDIUM-4 (tests): how long the Research service may stop answering before the run is ended in words. */
+  serviceSilentMs?: number;
 }
 
 const FINAL = new Set(["completed", "stopped", "failed"]);
 const RUN_ID = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
 const TREE_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+/**
+ * Review MEDIUM-4: how long this computer's Research service may go without
+ * answering a status read while it runs a recipe. Past it, the runner stops
+ * beating for the run and reports, in words, that the service stopped
+ * answering (the run ends rather than showing "running" for ever). A read
+ * that succeeds before then carries on as normal.
+ */
+export const RESEARCH_SILENT_LIMIT_MS = 150_000;
+export const researchSilentMessage = (ms: number): string =>
+  `This computer's Research service stopped answering for ${Math.round(ms / 60_000 * 10) / 10} minutes while it ran this recipe, `
+  + "so it was ended here. Anything it wrote stays in that service's own records. Restart the Research service, then run the recipe again.";
 /** Review LOW-2: how many times a Stop is asked of the Research service before the runner stops asking. */
 const STOP_TRIES = 20;
 
@@ -203,8 +216,12 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
   async function follow(job: RecipeJob, cat: NonNullable<typeof catalog>): Promise<void> {
     const request = localRequest(job, resolveWorkers(job.request?.workers, cat));
     if (!request) {
-      // Not a job this runner takes (malformed id or request): nothing is sent to the Research service; its lease returns it.
+      // Not a job this runner takes: nothing is sent to the Research service. With a well-formed id it ends in words
+      // (recheck LOW); with a malformed id nothing can be addressed, and its lease returns it.
       log("recipe refused by this runner: malformed run id or request", { runId: String(job.id).slice(0, 60) });
+      if (typeof job.id === "string" && RUN_ID.test(job.id)) {
+        await upload({ kind: "error", message: "This computer's runner refused the recipe: its request was not one a recipe may make." });
+      }
       return;
     }
     log("recipe claimed", { runId: job.id, attemptId: job.attemptId, kind: job.kind, tree: job.treeId });
@@ -260,10 +277,20 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
       if (e instanceof Unavailable) { await handBack(job); return; }
       return await fail(`This computer's Research service could not create the recipe: ${(e as Error).message.slice(0, 300)}`);
     }
+    const silentLimit = deps.serviceSilentMs ?? RESEARCH_SILENT_LIMIT_MS;
+    let silentSince: number | null = null;
     for (;;) {
       if (stopping.aborted) { await handBack(job); return; }
       let st: { state: string; progress?: { completed?: number | null; total?: number | null }; current?: { symbol?: string | null; fold?: string | null } } | null = null;
       try { st = await ctl(`/api/runs/${job.id}/status`); } catch { st = null; } // the service may be restarting; its recovery decides
+      // Review MEDIUM-4: a service that stays silent past the limit ends the run in words (no more beats for it).
+      if (st) silentSince = null;
+      else if (silentSince === null) silentSince = Date.now();
+      else if (Date.now() - silentSince > silentLimit) {
+        log("Research service stopped answering: ending the recipe in words", { runId: job.id, silentMs: Date.now() - silentSince });
+        await upload({ kind: "error", message: researchSilentMessage(Date.now() - silentSince) });
+        return;
+      }
       if (st && FINAL.has(st.state)) break;
       let stop: string | null;
       try {

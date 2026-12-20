@@ -36,7 +36,11 @@ test("LOW-1: only the allowed fields reach the Research service, always for the 
   assert.equal(localRequest({ ...JOB, request: { ...JOB.request, tree: "other" } }, undefined), null, "tree must be the job's");
 });
 
-type Scenario = { beat: (n: number) => { status: number; json?: unknown }; stopFailures?: number; artifactDelayMs?: number };
+type Scenario = {
+  beat: (n: number) => { status: number; json?: unknown }; stopFailures?: number; artifactDelayMs?: number;
+  /** Status reads from this poll on fail (500), for `silentPolls` reads (Infinity: for good). */
+  silentFrom?: number; silentPolls?: number; serviceSilentMs?: number; job?: RecipeJob;
+};
 
 async function lane(sc: Scenario) {
   const seen: { method: string; path: string; body: unknown; at: number }[] = [];
@@ -65,6 +69,8 @@ async function lane(sc: Scenario) {
       }
       if (p === `/api/runs/${ID}/status`) {
         if (state === "absent") return send(404, { error: "run or experiment not found" });
+        if (state === "running" && sc.silentFrom !== undefined && polls + 1 >= sc.silentFrom
+          && polls + 1 < sc.silentFrom + (sc.silentPolls ?? Infinity)) { polls += 1; return send(500, { error: "down" }); }
         if (state === "running" && ++polls > 4 && sc.beat(0).status === 200) state = "completed";
         return send(200, { state, progress: { completed: polls, total: 10 } });
       }
@@ -83,13 +89,14 @@ async function lane(sc: Scenario) {
   let beats = 0;
   const done = runRecipeLane({
     controller: { url }, pollMs: 20, heartbeatMs: 30, stopping: stopping.signal, log: () => {},
+    ...(sc.serviceSilentMs !== undefined ? { serviceSilentMs: sc.serviceSilentMs } : {}),
     engine: () => ({ code: "x" }), report: () => ({}), isFatal: () => false,
     call: async (p, body) => {
       calls.push({ path: p, body: body as Record<string, unknown>, at: Date.now() });
       if (p === "/api/compute/claim") {
         if (claimed) { stopping.abort(); return { status: 200, json: { recipe: null } }; }
         claimed = true;
-        return { status: 200, json: { recipe: JOB } };
+        return { status: 200, json: { recipe: sc.job ?? JOB } };
       }
       if (p.endsWith("/heartbeat")) return sc.beat(++beats) as { status: number; json: unknown };
       if (p.endsWith("/result")) return { status: 200, json: { outcome: "accepted" } };
@@ -131,4 +138,27 @@ test("LOW-2: a Stop the Research service refused is asked again until it is acce
   assert.equal(seen.filter((r) => r.path === `/api/runs/${ID}/stop`).length, 3, "two refusals, then accepted");
   const uploaded = calls.find((c) => c.path.endsWith("/result"))!;
   assert.equal((uploaded.body.outcome as { state: string }).state, "stopped", "what it wrote is sent as stopped");
+});
+
+test("recheck MEDIUM-4: a Research service that stops answering ends the run in words, and its beats stop", async () => {
+  const { calls } = await lane({ beat: () => ({ status: 200 }), silentFrom: 2, serviceSilentMs: 150 });
+  const result = calls.find((c) => c.path.endsWith("/result"));
+  assert.ok(result, "the run is reported, not left 'running'");
+  assert.equal((result!.body.outcome as { kind: string }).kind, "error");
+  assert.match((result!.body.outcome as { message: string }).message, /Research service stopped answering/);
+  assert.equal(calls.filter((c) => c.path.endsWith("/heartbeat") && c.at > result!.at).length, 0, "no beat after it is reported");
+});
+
+test("recheck MEDIUM-4: a service that answers again before the limit carries on as normal", async () => {
+  const { calls } = await lane({ beat: () => ({ status: 200 }), silentFrom: 2, silentPolls: 2, serviceSilentMs: 2_000 });
+  const result = calls.find((c) => c.path.endsWith("/result"))!;
+  assert.deepStrictEqual([(result.body.outcome as { kind: string }).kind, (result.body.outcome as { state: string }).state], ["ok", "completed"]);
+});
+
+test("recheck LOW: a job the runner refuses as malformed is reported in words; nothing reaches the Research service", async () => {
+  const bad = { ...JOB, request: { ...JOB.request, tree: "someone-elses" } } as RecipeJob;
+  const { calls, seen } = await lane({ beat: () => ({ status: 200 }), job: bad });
+  const result = calls.find((c) => c.path.endsWith("/result"))!;
+  assert.match((result.body.outcome as { message: string }).message, /runner refused the recipe/);
+  assert.equal(seen.filter((r) => r.path.startsWith("/api/runs") || r.path === "/api/preflight").length, 0);
 });
