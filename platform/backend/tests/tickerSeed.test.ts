@@ -124,10 +124,9 @@ test("the upstream reader asks the configured host for the batch form and drops 
  * answer about every row of the batch, not a failure of the request. A caller
  * that opts in (`refusal=body`, the watchlist) gets it as a 200 with the typed
  * reason, so an expected refusal is not a red network error on every page
- * load; other callers keep the typed 422. A refusal the server already holds
- * is answered without asking Binance again. Genuine failures are unchanged.
+ * load; other callers keep the typed 422. Genuine failures are unchanged.
  */
-test("R22-01: an opted-in caller gets a recognised refusal as a typed 200, without a second upstream call", async (t) => {
+test("R22-01: an opted-in caller gets a recognised refusal as a typed 200", async (t) => {
   const { ProviderUnavailableError } = await import("../src/market/retry");
   let calls = 0;
   let known: string | null = null;
@@ -148,10 +147,6 @@ test("R22-01: an opted-in caller gets a recognised refusal as a typed 200, witho
     kind: "restricted_location", reason: "Binance is not available from this location" } });
   assert.equal(calls, 1);
 
-  const again = await app.inject({ method: "GET", url: "/api/symbols/tickers?symbols=SOLUSDT&refusal=body" });
-  assert.equal(again.statusCode, 200);
-  assert.equal(again.json().unavailable.reason, "Binance is not available from this location");
-  assert.equal(calls, 1, "a refusal the server already holds is not asked of Binance again");
 
   const legacy = await app.inject({ method: "GET", url: "/api/symbols/tickers?symbols=SOLUSDT" });
   assert.equal(legacy.statusCode, 422, "a caller that did not opt in keeps the typed 422");

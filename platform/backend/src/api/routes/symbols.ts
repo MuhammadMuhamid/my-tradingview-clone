@@ -202,10 +202,6 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
     const key = [...wanted].sort().join(",");
     const cached = ctx.tickerCache.get(key);
     if (cached && ctx.now() - cached.at <= TICKER_CACHE_TTL_MS) return cached.rows;
-    // A refusal this process observed moments ago is not asked of Binance again
-    // (the same memory the candle read below answers from).
-    const known = ctx.binanceRefusal();
-    if (known !== null) return refused("restricted_location", known);
     let rows: Ticker24h[];
     try {
       rows = await ctx.loadTickers(wanted);
