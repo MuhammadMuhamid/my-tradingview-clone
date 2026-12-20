@@ -80,6 +80,22 @@ const MIN_HEIGHT = 140;
 const DEFAULT_HEIGHT = 380;
 /** Never take the whole window: the chart must stay legible behind it. */
 const MAX_HEIGHT_FRACTION = 0.8;
+/**
+ * R24: the chart height a maximized or dragged dock always leaves.
+ *
+ * 80 % of a 900px window left the chart a ~100px strip in which the status
+ * line, the quote row and the indicator legends piled on top of each other —
+ * the expanded report must sit beside a MEANINGFUL chart (owner gate F), with
+ * no chart-control overlap (gate C). The toolbar, range row and tab strip are
+ * part of what the window must also hold, hence the allowance.
+ */
+const MIN_CHART_LEFT = 260;
+const CHROME_ALLOWANCE = 120;
+/** The tallest the dock may be in this window. */
+export function dockCap(windowHeight: number): number {
+  return Math.max(MIN_HEIGHT, Math.min(Math.round(windowHeight * MAX_HEIGHT_FRACTION),
+    windowHeight - MIN_CHART_LEFT - CHROME_ALLOWANCE));
+}
 
 /**
  * R24 F: a first open (no height the user dragged to) gives the dock about
@@ -96,7 +112,9 @@ function storedHeight(): number {
   try {
     const raw = recall(HEIGHT_KEY);
     const parsed = raw === null ? NaN : Number(raw);
-    return Number.isFinite(parsed) && parsed >= MIN_HEIGHT ? parsed : defaultHeight();
+    const h = Number.isFinite(parsed) && parsed >= MIN_HEIGHT ? parsed : defaultHeight();
+    // A height saved in a taller window must still leave this one a usable chart.
+    return Math.min(h, dockCap(window.innerHeight));
   } catch { return defaultHeight(); }
 }
 
@@ -286,7 +304,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
     if (!from) return;
     // Dragging UP makes it taller, which is why the delta is inverted.
     const next = Math.round(from.height + (from.y - event.clientY));
-    const cap = Math.round(window.innerHeight * MAX_HEIGHT_FRACTION);
+    const cap = dockCap(window.innerHeight);
     setHeight(Math.max(MIN_HEIGHT, Math.min(cap, next)));
   }, []);
 
@@ -301,7 +319,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
     setRestoreHeight((current) => {
       if (current !== null) { setHeight(current); return null; }
       const kept = height;
-      setHeight(Math.round(window.innerHeight * MAX_HEIGHT_FRACTION));
+      setHeight(dockCap(window.innerHeight));
       return kept;
     });
   }, [height]);
@@ -460,7 +478,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             const step = e.shiftKey ? 80 : 16;
             if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
             e.preventDefault();
-            const cap = Math.round(window.innerHeight * MAX_HEIGHT_FRACTION);
+            const cap = dockCap(window.innerHeight);
             setRestoreHeight(null);
             setHeight((current) => {
               const next = Math.max(MIN_HEIGHT,
