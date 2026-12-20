@@ -5144,17 +5144,20 @@ export function CandleChart({
             )}
           </div>
         )}
+        {/*
+          R22-02: Sell and Buy. Each opens the existing order ticket with that
+          side chosen; neither submits. Prices ride on them only with the
+          Status line's `Bid and ask` on, and only from a current quote.
+          R22-03: on the status line itself, after the values, rather than a
+          row of their own under it — that row cost every pane ~20px over the
+          candles. A pane too narrow for both wraps them under the values, as
+          a group, like the values under the title.
+        */}
+        {tradeSide && (
+          <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
+            quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
+        )}
       </div>
-      {/*
-        R22-02: Sell and Buy, under the title and values as the reference
-        places them. Each opens the existing order ticket with that side
-        chosen; neither submits. Prices ride on them only with the Status
-        line's `Bid and ask` on, and only from a current quote.
-      */}
-      {tradeSide && (
-        <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
-          quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
-      )}
       {/*
         FC2-M4: one line per series, with the explanation behind it.
 
