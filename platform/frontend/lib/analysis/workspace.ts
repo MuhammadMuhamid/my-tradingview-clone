@@ -27,7 +27,7 @@ export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
   seasonality: "How this listing's completed daily bars moved by calendar year and month. History, not a forecast.",
   asset: "Asset-level facts from public reference sources — about the asset, not this venue's listing.",
   filings: "A filing-based overview from SEC EDGAR: annual figures as reported, with the filing behind each.",
-  derivatives: "Perpetual contracts on the same underlying, per venue — read-only context, separate from spot.",
+  derivatives: "Perpetual-contract figures per venue (open interest, funding, basis) — read-only context, separate from spot.",
 };
 
 const ORIGINS: readonly AnalysisOrigin[] = ["chart", "screener", "watchlist"];
