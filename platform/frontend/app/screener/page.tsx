@@ -590,7 +590,8 @@ export default function ScannerPage() {
   }
 
   return (
-    <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-bg">
+    /* R22-04: on a phone the controls wrap tall, so the page scrolls and the table keeps a usable height (it scrolls sideways). */
+    <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-bg max-sm:overflow-y-auto">
       <header className="border-b border-border bg-surface px-3 py-2">
         {/*
           R22-04: the controls in the order they are used — WHAT is screened
@@ -764,7 +765,7 @@ export default function ScannerPage() {
             )}
 
             {operator && onStarter && <details className="relative">
-              <summary className="scanner-control cursor-pointer list-none" data-tooltip="Indicator timeframes"
+              <summary className="scanner-control cursor-pointer list-none text-xs" data-tooltip="Indicator timeframes"
                 data-help="The timeframe each single-timeframe column (EMA, RSI, MACD and the rest) is calculated on. Shared: a change applies for everyone.">
                 Indicator timeframes
               </summary>
@@ -920,7 +921,7 @@ export default function ScannerPage() {
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 max-sm:min-h-[80vh]">
         {!spotCategory ? (
           <div className="grid flex-1 place-items-center p-6 text-center">
             <div><p className="text-sm font-medium text-ink">No {categoryLabel} snapshot on this installation</p>
