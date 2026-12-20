@@ -171,7 +171,7 @@ test("choose 103 assets, see the exact split, and create one batch", async () =>
   assert.ok(screen.getByRole("columnheader", { name: "Select" }));
   assert.ok(button(/^Not yet researched 100$/), "the count is beside the selector");
   assert.ok(button(/^Due for re-review 2$/), "an aged decision and a relisted asset");
-  fireEvent.click(button(/^Select all shown \(103\)$/)!);
+  fireEvent.click(button(/^Select all matching \(103\)$/)!);
   await settle();
   assert.match(document.body.textContent ?? "", /103 assets selected/);
   assert.ok(screen.getByText("Split: 4 files — 26 · 26 · 26 · 25"));
@@ -304,9 +304,9 @@ test("an ordinary account gets every research step for its own research; the sha
   assert.ok(screen.queryByLabelText("Choose returned results files"), "the account imports its own results");
   assertAbsent(button("Refresh available assets"), "the installation-wide catalogue refresh");
   assertAbsent(screen.queryByText(/administrator/i), "any administrator wording");
-  // The list itself is readable, with plain status words and the code beside them.
-  assert.ok(screen.getByText("Needs fresh research (relisted)"));
-  assert.ok(screen.getAllByText("STALE").length > 0);
+  // The list itself is readable, with plain status words; R23 D5: the policy code is the word's definition, not glued beside it.
+  const stale = screen.getByText("Needs fresh research (relisted)");
+  assert.match(stale.getAttribute("aria-description") ?? "", /Policy state STALE/);
 });
 
 
@@ -530,9 +530,12 @@ test("OWNER17 SH-01: with Binance refusing, Coinbase spot is chosen, refreshed o
   // The USD pair used to read "Researched; buying refused · USD quote not covered" under a page notice that
   // USD pairs could not be bought; it now reads its own decision, and no quote notice is shown.
   const usdRow = within(region).getByRole("checkbox", { name: "Select SOL/USD" }).closest("tr")!;
-  assert.match(usdRow.textContent ?? "", /Eligible\s*ELIGIBLE/);
+  // R23 D5: one status word; the policy code is the status's definition (tooltip + accessible description).
+  assert.match(usdRow.textContent ?? "", /Eligible/);
+  assert.doesNotMatch(usdRow.textContent ?? "", /EligibleELIGIBLE|Eligible\s+ELIGIBLE/);
+  assert.match(usdRow.querySelector("[aria-description]")?.getAttribute("aria-description") ?? "", /ELIGIBLE/);
   assert.doesNotMatch(usdRow.textContent ?? "", /not covered|buying refused/);
-  assert.equal(usdRow.querySelector("[data-help]"), null);
+  for (const el of usdRow.querySelectorAll("[data-help]")) assert.doesNotMatch(el.getAttribute("data-help") ?? "", /quote|not covered/);
   assert.doesNotMatch(document.body.textContent ?? "", /does not yet\s+cover|quote not covered/);
   // R20-07: an asset's pairs on one market are researched together, but each pair is still decided (and can be
   // rejected) on its own; a decision never crosses markets. (Was: "never applies to … another pair".)
@@ -578,7 +581,8 @@ test("OWNER17 SH-01 review F4: a long venue list renders a bounded first page; s
   await settle(4);
   const region = screen.getByRole("region", { name: "Available assets" });
   assert.equal(within(region).getAllByRole("checkbox").length, 200, "only the first page is rendered");
-  assert.match(document.body.textContent ?? "", /450 assets shown · listing the first 200/);
+  // R23 D5: matching vs on screen are two numbers with two names (was "450 assets shown · listing the first 200").
+  assert.match(document.body.textContent ?? "", /450 listings match · 200 rows on screen/);
   fireEvent.click(button("Show more (250 more)")!);
   await settle();
   assert.equal(within(region).getAllByRole("checkbox").length, 400);
@@ -590,11 +594,11 @@ test("OWNER17 SH-01 review F4: a long venue list renders a bounded first page; s
   fireEvent.change(screen.getByRole("textbox", { name: "Search ticker" }), { target: { value: "K449" } });
   await settle();
   assert.deepEqual(within(region).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")), ["Select K449/USDT"]);
-  // "Select all shown" still means every matching row, rendered or not.
+  // "Select all matching" means every matching row, rendered or not.
   fireEvent.change(screen.getByRole("textbox", { name: "Search ticker" }), { target: { value: "" } });
   await settle();
   assert.equal(within(region).getAllByRole("checkbox").length, 200);
-  fireEvent.click(button(/^Select all shown \(450\)$/)!);
+  fireEvent.click(button(/^Select all matching \(450\)$/)!);
   await settle();
   assert.match(document.body.textContent ?? "", /450 assets selected/);
 });
@@ -654,8 +658,8 @@ test("R20-07: the page opens on a market that has a list, counts research subjec
   assert.equal(select().value, "coinbase-spot");
   assert.deepEqual(asked, ["binance", "coinbase-spot"]);
   assert.match(document.querySelector("[data-shariah-venue-note]")?.textContent ?? "",
-    /Showing Coinbase — Spot: Binance — Spot, USDT pairs has no list on this server yet/);
-  assert.match(document.body.textContent ?? "", /5 listings shown · 3 research subjects/);
+    /Opened on Coinbase — Spot because Binance — Spot, USDT pairs has no list on this server yet/);
+  assert.match(document.body.textContent ?? "", /5 listings match · 3 research subjects/);
   const region = screen.getByRole("region", { name: "Available assets" });
   const wbtc = within(region).getByRole("checkbox", { name: "Select WBTC/USD" }).closest("tr")!;
   assert.equal(wbtc.querySelector("[data-shariah-identity-check]")?.getAttribute("data-help"), "WBTC may be a wrapped, bridged or liquid-staking form of BTC.");
@@ -731,4 +735,107 @@ test("R20-07: a research subject's one result is reviewed once for its listings;
   fireEvent.click(button("Approve 2 classifications")!);
   await settle(6);
   assert.deepEqual(approved, { revision: "d".repeat(64), acknowledgedAssetIds: ["21", "23"] });
+});
+
+// ── R23 D5: selection semantics, one status, the active step and batch progress ──
+
+function krakenMarket(count: number): ShariahCatalogAsset[] {
+  const venues = [VENUES[0], { id: "kraken-spot", label: "Kraken — Spot", supported: true, reason: null, instrumentClass: "crypto_spot",
+    classLabel: SPOT, venueId: "KRAKEN" }];
+  const rows: ShariahCatalogAsset[] = Array.from({ length: count }, (_, i) => {
+    const base = `K${String(i).padStart(3, "0")}`;
+    const key = `instrument:v1:KRAKEN:spot:${base}:USDT:USDT:spot`;
+    return { ...row(base), key, pair: `${base}/USDT`, quoteAsset: "USDT", instrumentId: key, lifecycle: "UNSCREENED", effectiveStatus: "REVIEW", assetId: String(i + 1) };
+  });
+  server.routes.set("GET /api/shariah/catalog", (_body, url) => {
+    const kraken = url.searchParams.get("venue") === "kraken-spot";
+    return { policyVersion: "TS_SHARIAH_V1", venue: kraken ? { id: "kraken-spot", label: "Kraken — Spot" } : { id: VENUES[0]!.id, label: VENUES[0]!.label },
+      venues, researchFields: RESEARCH_FIELDS, lastRefreshedAt: null, assets: kraken ? rows : [] };
+  });
+  return rows;
+}
+
+test("R23 D5: 'Select the N on screen' vs 'Select all matching'; hidden selections are counted; the batch carries exactly the selected listings", async () => {
+  const rows = krakenMarket(450);
+  const sent: { body: Record<string, unknown> | null } = { body: null };
+  server.routes.set("POST /api/shariah/research-batches", (body) => {
+    sent.body = body as Record<string, unknown>;
+    return { batchId: BATCH, assetCount: 0, fileCount: 1, files: [], addedToRegistry: [] };
+  });
+  await mount();
+  fireEvent.change(screen.getByRole("combobox", { name: "Exchange or market" }), { target: { value: "kraken-spot" } });
+  await settle(4);
+  const count = () => document.querySelector("[data-shariah-match-count]")?.textContent ?? "";
+  assert.equal(count(), "450 listings match · 200 rows on screen");
+  assertAbsent(screen.queryByText(/Select all shown/), "the ambiguous 'Select all shown' label");
+  // On screen only: exactly the 200 rendered rows.
+  fireEvent.click(button("Select the 200 on screen")!);
+  await settle();
+  assert.match(document.body.textContent ?? "", /200 assets selected/);
+  // Narrow the view: the 200 stay selected, and the bar says how many the view hides.
+  fireEvent.change(screen.getByRole("textbox", { name: "Search ticker" }), { target: { value: "K44" } });
+  await settle();
+  assert.equal(count(), "10 listings match");
+  assertAbsent(button(/^Select the \d+ on screen$/), "the on-screen choice when every match is on screen");
+  assert.match(document.body.textContent ?? "", /200 assets selected · 200 not in this view/);
+  fireEvent.click(button("Select all matching (10)")!);
+  await settle();
+  assert.match(document.body.textContent ?? "", /210 assets selected · 200 not in this view/);
+  // Status: one word, its policy code as the definition.
+  const region = screen.getByRole("region", { name: "Available assets" });
+  const k440 = within(region).getByRole("checkbox", { name: "Select K440/USDT" }).closest("tr")!;
+  assert.doesNotMatch(k440.textContent ?? "", /UNSCREENED/);
+  assert.match(k440.textContent ?? "", /Not researched/);
+  assert.match(k440.querySelector("[aria-description]")?.getAttribute("aria-description") ?? "", /UNSCREENED.*counts as Needs review/);
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Number of files" }), { target: { value: "3" } });
+  await settle();
+  fireEvent.click(button("Create research files")!);
+  await settle(6);
+  const expected = [...rows.slice(0, 200), ...rows.slice(440, 450)].map((r) => r.instrumentId).sort();
+  assert.deepEqual(((sent.body?.instrumentIds as string[]) ?? []).slice().sort(), expected,
+    "exactly the selected listing identities, no more and no fewer");
+  assert.equal(sent.body?.venue, "kraken-spot");
+});
+
+test("R23 D5: the step the reader is on is marked, and an open batch reads as one progress line with per-file details on demand", async () => {
+  await mount();
+  const current = () => screen.getByRole("list", { name: "Research steps" }).querySelector("[aria-current='step']")?.textContent?.replace(/^\d/, "");
+  assert.equal(current(), "Choose market and assets", "nothing started: step 1");
+  assert.ok(document.querySelector("[data-shariah-step2-waiting]"), "step 2 says what it waits for");
+  assertAbsent(button("Create research files"), "the export form before anything is selected");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T000" }));
+  await settle();
+  assert.equal(current(), "Set up and export research files", "a selection is being made: step 2");
+  assert.ok(button("Create research files"), "the export form once something is selected");
+
+  // An open batch of 21 files, none back yet: step 3, one progress line, the file table folded.
+  resetBrowser(); resetSessionForTests(); seed(true); me("admin");
+  const files = Array.from({ length: 21 }, () => "not_returned");
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => ({ ...batchDetail(files), fileCount: 21 }));
+  await mount();
+  assert.equal(current(), "Import and check results");
+  assert.equal(document.querySelector("[data-shariah-batch-progress]")?.textContent,
+    `${BATCH} · 0 of 21 files back · 21 not returned yet`);
+  const details = screen.getByText("Per-file details (21)").closest("details")!;
+  assert.equal(details.open, false, "21 file rows are folded behind one line");
+  // The exact manifest is still all there.
+  assert.equal(within(screen.getByRole("region", { name: "Returned research files" })).getAllByRole("row").length, 22);
+});
+
+test("R23 D5: a ready file makes Review the current step and opens the per-file details", async () => {
+  seed(true);
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}`, () => batchDetail(["ready", "needs_attention", "approved", "not_returned"]));
+  server.routes.set(`GET /api/shariah/research-batches/${BATCH}/draft`, () => ({
+    batchId: BATCH, policyVersion: "TS_SHARIAH_V1", revision: "ab".repeat(32),
+    files: [{ fileNo: 1, fileId: `${BATCH}-F1`, researchCompletedAt: "2026-12-01T00:00:00.000Z",
+      results: [{ assetId: "12", baseAsset: "T001", classification: "REVIEW", reason: "Grounds.", answers: {}, prohibitedCategories: [],
+        evidenceCount: 1, evidence: [], unresolvedUncertainties: [], requiresAcknowledgement: false }] }],
+  }));
+  await mount();
+  assert.equal(screen.getByRole("list", { name: "Research steps" }).querySelector("[aria-current='step']")?.textContent?.replace(/^\d/, ""),
+    "Review: approve or reject");
+  assert.equal(document.querySelector("[data-shariah-batch-progress]")?.textContent,
+    `${BATCH} · 2 of 4 files back · 1 ready to review · 1 needs attention · 1 approved · 1 not returned yet`);
+  assert.equal(screen.getByText("Per-file details (4)").closest("details")!.open, true);
 });

@@ -29,6 +29,7 @@ import {
   type BotControlPanel, type BotRiskView, type BotSummary, type BotTradesPage, type BotViewBot, type BotViewTrade,
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import { shariahApi } from "@/lib/shariah";
 import { signClass } from "@/lib/format";
 
 import { BotStatusStrip } from "@/components/bot/BotStatusStrip";
@@ -82,14 +83,21 @@ function Pill({ children, tone }: { children: string; tone: "warn" | "down" | "n
  * gets them one click away behind a one-line state, opened by itself whenever something needs attention (a halt,
  * a latch, or a status that could not be read). The account's own view of the global halt/pause stays in "Your trading".
  */
+/*
+ * R22-05 folded the installation section for ordinary accounts. R23 D3 (owner: "explicit operator
+ * expansion") folds it for the operator too: the status, halt explanations, installation pause and
+ * emergency limits open on request — and by themselves on a Bot halt, Platform halt, installation
+ * pause, daily-loss latch or an unreadable status. The operator's emergency Halt/Resume Bot switch
+ * stays outside the fold, in the section's heading row, so it is always one click away.
+ */
 function InstallationScope({ operator, attention, summary, children }: {
   operator: boolean; attention: boolean; summary: string; children: ReactNode;
 }) {
-  if (operator) return <>{children}</>;
   return (
     <details open={attention || undefined} data-installation-details className="group">
       <summary className="cursor-pointer text-sm text-ink-muted hover:text-ink">
-        Installation status, halts and emergency limits <span className="text-ink-faint">· {summary}</span>
+        {operator ? "Installation status, halt scope, new-entry pause and emergency limits"
+          : "Installation status, halts and emergency limits"} <span className="text-ink-faint">· {summary}</span>
       </summary>
       <div className="mt-3 space-y-4">{children}</div>
     </details>
@@ -231,6 +239,14 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
     return () => { live = false; };
   }, [isOperator, panel]);
   const halted = facts?.halt.halted ?? null;
+  /* R23 D3: the account's own Shariah Mode, read once beside the Bot's account floor (never written here). */
+  const [accountMode, setAccountMode] = useState<"enforce" | "off" | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    shariahApi.mode().then((m) => { if (live) setAccountMode(m.mode === "enforce" || m.mode === "off" ? m.mode : null); },
+      () => { if (live) setAccountMode(null); });
+    return () => { live = false; };
+  }, []);
   const unreachable = overviewError && !connectionIsOff(overviewError);
   const off = connectionIsOff(overviewError);
   const lastPage = trades ? Math.max(1, Math.ceil(trades.total / trades.pageSize)) : 1;
@@ -328,14 +344,21 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
             : <span title={`The per-account routing could not be read. The Bot's process default is ${summary.mode.binanceTestnet ? "testnet" : "mainnet"}.`}>
               <Pill tone="warn">Routing unknown</Pill></span>}
         </div>} />
-        <div className="grid grid-cols-2 divide-border sm:grid-cols-3 lg:grid-cols-6">
+        {/* R23 D3: an account with no bots and no trades reads as one line, not six zeros. */}
+        {summary.stats.activeCount === 0 && summary.stats.closedCount === 0 && summary.stats.activeBotCount === 0
+          && summary.stats.stoppedBotCount === 0 && !summary.stats.upnl && !summary.stats.locked && !summary.stats.totalRealizedPnl
+          ? <p className="px-4 py-3 text-sm text-ink-muted" data-bot-summary-empty>
+              No bots and no trades on your account yet. Create one under <Link href="/bot/bots" className="text-ink underline">Bots</Link>;
+              exchange keys are added under <Link href="/bot/accounts" className="text-ink underline">Exchange accounts</Link> and stay on the Bot.
+            </p>
+          : <div className="grid grid-cols-2 divide-border sm:grid-cols-3 lg:grid-cols-6">
           <Figure label="Open P&L" value={money(summary.stats.upnl)} className={pnlClass(summary.stats.upnl)} />
           <Figure label="Realized P&L" value={money(summary.stats.totalRealizedPnl)} className={pnlClass(summary.stats.totalRealizedPnl)} />
           <Figure label="Realized today" value={money(summary.stats.todayPnl)} className={pnlClass(summary.stats.todayPnl)} />
           <Figure label="In open trades" value={dollars(summary.stats.locked)} />
           <Figure label="Trades" value={`${summary.stats.activeCount} open · ${summary.stats.closedCount} closed`} />
           <Figure label="Bots" value={`${summary.stats.activeBotCount} active · ${summary.stats.stoppedBotCount} stopped`} />
-        </div>
+        </div>}
       </Card>}
 
       {/*
@@ -348,20 +371,32 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
       {tradesCard}
       <ExecutionNotificationsCard />
       <section aria-labelledby="bot-installation-heading" data-bot-installation className="space-y-4">
-      <div className="border-t border-border pt-4">
-        <h2 id="bot-installation-heading" className="text-sm font-semibold text-ink">Whole installation</h2>
-        <p className="mt-1 text-xs text-ink-muted">
-          {isOperator ? "You operate these switches for every account on this installation."
-            : "Set by the operator for every account, including yours. Shown read-only."}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border pt-4">
+        <div>
+          <h2 id="bot-installation-heading" className="text-sm font-semibold text-ink">Whole installation</h2>
+          <p className="mt-1 text-xs text-ink-muted">
+            {isOperator ? "You operate these switches for every account on this installation."
+              : "Set by the operator for every account, including yours. Shown read-only."}
+          </p>
+        </div>
+        {/* R23 D3: the operator's emergency switch is never folded; what it stops is said beside it. */}
+        {isOperator && <div className="flex flex-wrap items-center gap-2" data-installation-emergency>
+          <span className="text-xs text-ink-muted">Bot halt · {halted === null ? "unknown" : halted ? "halted" : "not halted"} — stops every account&apos;s automated Bot orders; TP/SL is not checked while halted</span>
+          {halted !== false && <Button disabled={!canOperate} title={commandsBlocked ?? undefined}
+            onClick={() => setDialog({ type: "resume" })}>Resume Bot…</Button>}
+          <Button variant="danger" disabled={!canOperate} title={commandsBlocked ?? undefined}
+            onClick={() => { setReason(""); setDialog({ type: "halt" }); }}>Halt Bot…</Button>
+        </div>}
       </div>
-      <InstallationScope operator={isOperator} attention={!!panelError || halted === true || panel?.platformHalt?.halted === true || facts?.risk.latched === true}
-        summary={`Bot ${halted === null ? "halt unknown" : halted ? "halted" : "not halted"} · Platform ${panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "halt unknown"}${facts ? ` · ${facts.dryRun ? "dry run" : "live orders"}` : ""}`}>
+      <InstallationScope operator={isOperator} attention={!!panelError || halted === true || panel?.platformHalt?.halted === true
+        || panel?.platformEntries?.paused === true || facts?.entries?.paused === true || facts?.risk.latched === true}
+        summary={`Bot ${halted === null ? "halt unknown" : halted ? "halted" : "not halted"} · Platform ${panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "halt unknown"}${panel?.platformEntries?.paused || facts?.entries?.paused ? " · new entries paused"
+          : panel && (panel.platformEntries === null || (facts && !facts.entries)) ? " · new-entry pause unknown" : ""}${facts ? ` · ${facts.dryRun ? "dry run" : "live orders"}` : ""}`}>
       {/* ── status ───────────────────────────────────────────────────────── */}
       <Card>
         <CardHeader title="Bot status" right={panel ? <span className="text-xs text-ink-faint">Read {new Date(panel.readAt).toLocaleTimeString()}</span> : undefined} />
         <div className="px-4 py-3">
-          {panel ? <BotStatusStrip panel={panel} floorScope="account" />
+          {panel ? <BotStatusStrip panel={panel} floorScope="account" accountMode={accountMode} />
             : panelError ? <Notice tone="error" role="alert"><span title={messageOf(panelError)}>The Bot's status could not be read. Refresh to try again.</span></Notice>
               : <Loading>Reading the Bot's status…</Loading>}
         </div>
@@ -370,12 +405,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
 
       {/* ── the two halt switches ────────────────────────────────────────── */}
       <Card>
-        <CardHeader title="Halt" right={isOperator ? <div className="flex flex-wrap gap-2">
-          {halted !== false && <Button disabled={!canOperate} title={commandsBlocked ?? undefined}
-            onClick={() => setDialog({ type: "resume" })}>Resume Bot…</Button>}
-          <Button variant="danger" disabled={!canOperate} title={commandsBlocked ?? undefined}
-            onClick={() => { setReason(""); setDialog({ type: "halt" }); }}>Halt Bot…</Button>
-        </div> : undefined} />
+        <CardHeader title="Halt" />
         <div className="space-y-3 px-4 py-3">
           {halted && <Notice tone="error" role="status">
             The Bot is halted{facts?.halt.haltedBy ? ` by ${facts.halt.haltedBy === "daily_loss" ? "the daily-loss limit" : facts.halt.haltedBy}` : ""}.
@@ -386,7 +416,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
             <div className="rounded-md border border-border p-3">
               <h3 className="text-sm font-semibold text-ink">Bot halt <span className="font-normal text-ink-muted">· {halted === null ? "unknown" : halted ? "halted" : "not halted"}</span></h3>
               <p className="mt-1 text-xs text-ink-muted">{BOT_HALT_BLOCKS}</p>
-              <p className="mt-1 text-xs text-ink-faint">Switched here.</p>
+              <p className="mt-1 text-xs text-ink-faint">{isOperator ? "Switched with Halt Bot, above." : "Switched by the operator on this page."}</p>
             </div>
             <div className="rounded-md border border-border p-3">
               <h3 className="text-sm font-semibold text-ink">Platform halt <span className="font-normal text-ink-muted">· {panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "unknown"}</span></h3>

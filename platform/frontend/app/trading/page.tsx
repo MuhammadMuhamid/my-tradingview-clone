@@ -9,7 +9,7 @@ import { EditAlertModal } from "@/components/tv/EditAlertModal";
 import { StaleNotice } from "@/components/StaleNotice";
 import { TradeOrderTimeline } from "@/components/TradeOrderTimeline";
 import { api, type PaperResult } from "@/lib/api";
-import { useIsInstallationOwner } from "@/lib/session";
+import { useIsInstallationOwner, useIsOperator } from "@/lib/session";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { freshAt, type Freshness } from "@/lib/freshness";
 import { deliversLiveOrders } from "@/lib/types";
@@ -17,7 +17,7 @@ import type { Alert, Deployment, SymbolInfo } from "@/lib/types";
 import { fmtAgo, fmtPrice } from "@/lib/format";
 import { fmtChartBarTime, CHART_TIME_ZONE } from "@/lib/chartClock";
 import { INTERVAL_MS } from "@/lib/types";
-import { automationsHeadline, RUNNER_OFF_NOTICE, runnerOff } from "@/lib/evaluationState";
+import { automationsHeadline, RUNNER_OFF_NOTICE, runnerOff, runnerPhrase } from "@/lib/evaluationState";
 import { useStrategyRunner } from "@/lib/useEvaluationState";
 import {
   ActivationDialog, DeploymentStatusBadge, RunnerOffRowNote, type ActivationOutcome,
@@ -184,6 +184,13 @@ function AutomationsView() {
   };
 
   const activeCount = deps.filter((d) => d.status === "active").length;
+  const activePaper = deps.filter((d) => d.status === "active" && d.delivery === "paper").length;
+  const activeLive = deps.filter((d) => d.status === "active" && deliversLiveOrders(d.delivery)).length;
+  const activeOff = activeCount - activePaper - activeLive;
+  const isOperator = useIsOperator();
+  const loaded = freshness.lastOkAt !== null;
+  /** R23 D3: nothing saved and nothing signalled — one empty state, not two empty cards. */
+  const nothingYet = loaded && deps.length === 0 && alerts.length === 0;
 
   return (
     <PageShell>
@@ -191,19 +198,32 @@ function AutomationsView() {
           primary action beside it was the shape four pages hand-rolled. */}
       <PageHeader
         title="Automations"
-        description={`${automationsHeadline(activeCount, runner)} · a strategy watching one symbol and timeframe, acting on each confirmed bar close. Paper simulates fills; Live sends real Spot orders to the execution bot. Notification alerts are separate, under Alerts.`}
+        description="A strategy watching one symbol and timeframe, acting on each confirmed bar close. Notification alerts are separate, under Alerts."
         actions={
-          <Button variant={showForm ? "ghost" : "primary"} className="shrink-0 whitespace-nowrap" onClick={() => setShowForm((s) => !s)}>
+          <Button variant={showForm ? "ghost" : "primary"} className="shrink-0 whitespace-nowrap" onClick={() => setShowForm((s) => !s)}
+            help="Opens the form. A new automation is saved paused and does nothing until you activate it; Live also asks you to confirm.">
             {showForm ? "Cancel" : "+ New automation"}
           </Button>
         }
       />
 
-      {runnerOff(runner) && (
-        <div data-runner-off>
-          <Notice tone="info" role="status">{RUNNER_OFF_NOTICE}</Notice>
+      {/*
+        R23 D3: one status line — what this account has, what the installation does with it, and what
+        each mode means — instead of a prose header plus a separate full-width runner paragraph.
+      */}
+      <div role="status" data-automations-status
+        className="flex flex-col gap-1 rounded-md border border-border bg-surface px-4 py-2.5 text-sm">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <span data-automations-count><span className="text-ink-muted">Yours: {deps.length} saved · </span>
+            <span className="font-medium text-ink">{automationsHeadline(activeCount, runner)}</span>
+            {activeCount > 0 && <span className="text-ink-muted">{` · ${activePaper} paper, ${activeLive} live${activeOff > 0 ? `, ${activeOff} signals only` : ""}`}</span>}</span>
+          {/* Off and halted are already in the count's own words ("· runner off", "· trading halted"). */}
+          {!runnerOff(runner) && runner?.state !== "halted" && <span data-runner-state={runner?.state ?? "unknown"}>
+            <span className="text-ink-muted">Strategy runner: </span><span className="font-medium text-ink">{runnerPhrase(runner, isOperator)}</span></span>}
+          <span className="text-xs text-ink-faint">Paper simulates fills · Live sends real Spot orders to the execution bot · Off records signals only</span>
         </div>
-      )}
+        {runnerOff(runner) && <p data-runner-off className="text-xs text-ink-muted">{RUNNER_OFF_NOTICE}</p>}
+      </div>
       <StaleNotice state={freshness} />
       {actionError && (
         <Notice tone="error" role="alert" onDismiss={() => setActionError(null)}>
@@ -330,7 +350,8 @@ function AutomationsView() {
         ) : deps.length === 0 && freshness.lastOkAt === null ? (
           <Loading>Loading automations…</Loading>
         ) : deps.length === 0 ? (
-          <Empty>Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.</Empty>
+          <Empty>Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.
+            {nothingYet ? " Its buy and sell signals are listed here once it is active." : ""}</Empty>
         ) : (
           <div className="divide-y divide-border">
             {deps.map((d) => (
@@ -423,14 +444,14 @@ function AutomationsView() {
       <ActivationDialog deployment={activationTarget} runner={runner}
         onClose={closeActivation} onSettled={onActivationSettled} />
 
-      <Card>
+      {!nothingYet && <Card>
         {/* "Alert telemetry" beside a separate Alerts page read as the
             notification alerts. These are the automations' own signals. */}
         <CardHeader title="Strategy signals" right={<span className="text-xs text-ink-faint"
           data-help="Buy and sell signals your automations produced, newest first. Price and indicator notifications are on the Alerts page.">
           last {alerts.length} · updates every 5 s</span>} />
         <AlertFeed alerts={alerts} />
-      </Card>
+      </Card>}
 
       <EditAlertModal
         deployment={editing}

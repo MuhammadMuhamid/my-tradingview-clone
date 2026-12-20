@@ -882,8 +882,9 @@ export default function ScannerPage() {
         {spotCategory && shariahStatuses && (
           <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span>
+              {/* R23 D2: "OFF" ran into the next sentence ("Shariah Mode is OFF Screener rows …"). */}
               Shariah Mode is {shariahMode === "enforce" ? <span className="text-up">ON</span> : "OFF"}
-              {shariahMode === "enforce" ? " — only ELIGIBLE assets can be bought." : ""}
+              {shariahMode === "enforce" ? " — only ELIGIBLE assets can be bought." : "."}
               {" "}Screener rows are research, never a trade authorization.
             </span>
             <button

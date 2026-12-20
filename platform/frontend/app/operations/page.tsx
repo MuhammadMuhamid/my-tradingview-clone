@@ -103,7 +103,7 @@ function HealthBadge({ tone, children }: { tone: HealthTone; children: string })
 function Owner({ of }: { of: "platform" | "bot" }) {
   return (
     <span
-      className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+      className={`relative mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
         of === "bot"
           ? "bg-up/15 text-up"
           : "bg-surface-2 text-ink-faint"
@@ -113,6 +113,9 @@ function Owner({ of }: { of: "platform" | "bot" }) {
         : "Known to this platform only. It says what was emitted, never what the exchange did."}
     >
       {of === "bot" ? "Bot" : "Platform"}
+      {/* R23 D3: the tag and the title were one run of text ("PlatformSignal controls") to a screen
+          reader, a copy or a text search. The separator is heard and copied, not seen. */}
+      <span className="sr-only">: </span>
     </span>
   );
 }
@@ -526,7 +529,6 @@ function OperationsView() {
             <h2 className="text-sm font-semibold text-ink">Operational health</h2>
             <p className="mt-0.5 text-xs text-ink-muted">{overview.summary}</p>
           </div>
-          <span className="text-xs text-ink-faint">Evidence read {when(status.time)}</span>
         </div>
         <div className="divide-y divide-border/70">
           {overview.items.map((item) => (
@@ -857,8 +859,12 @@ function FeatureSupportCard({ providers, scanner }: { providers: ProviderEvidenc
               <span className="md:hidden"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
             </div>
             <div className="min-w-0">
-              <p className="text-sm text-ink"><span className="text-ink-muted">Supports: </span>{row.supports}</p>
-              <p className="mt-0.5 text-xs text-ink-faint">{row.now}</p>
+              <p className="text-sm text-ink">{row.supports}</p>
+              {/* R23 D3: which sources answer right now is the drill-down, not a second paragraph per row. */}
+              <details className="mt-0.5 text-xs text-ink-faint" data-feature-now={row.id}>
+                <summary className="w-fit cursor-pointer rounded text-ink-muted hover:text-ink">Sources right now</summary>
+                <p className="mt-1">{row.now}</p>
+              </details>
             </div>
             <span className="hidden md:block"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
           </div>

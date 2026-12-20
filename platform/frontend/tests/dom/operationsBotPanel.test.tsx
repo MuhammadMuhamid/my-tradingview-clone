@@ -121,3 +121,20 @@ test("R22-05: Operational health shows each row's sentence first and keeps its d
   const row = db.parentElement!;
   assert.match(row.querySelector("p")!.textContent ?? "", /Database is reachable/);
 });
+
+test("R23 D3: each section's owner tag is separated from its title for readers, copies and searches; one evidence time", async () => {
+  await show(ops(panel({}, { halted: false, dryRun: true })));
+  const titles = [...document.querySelectorAll("h2, h3, [role='heading']")].map((h) => (h.textContent ?? "").trim());
+  for (const glued of ["PlatformSignal", "BotExecution", "PlatformWebhook", "PlatformMarket", "PlatformLive", "PlatformUnresolved"]) {
+    assert.ok(!titles.some((t) => t.startsWith(glued)), `no glued "${glued}…" title`);
+    assert.ok(!(document.body.textContent ?? "").includes(glued), `no glued "${glued}…" anywhere`);
+  }
+  assert.ok(titles.includes("Platform: Signal controls"), titles.join(" | "));
+  assert.ok(titles.includes("Bot: Execution bot — authoritative"));
+  // Accessible names carry the separator too (some engines add a space around inline boxes).
+  assert.ok(screen.getByRole("heading", { name: /^Platform\s*:\s*Live runner$/ }));
+  // The read time is said once, in the page header, not again on the health card.
+  assert.doesNotMatch(document.body.textContent ?? "", /Evidence read/);
+  // The platform's own daily-loss absence stays explicit.
+  assert.match(document.body.textContent ?? "", /No platform daily-loss limit/);
+});

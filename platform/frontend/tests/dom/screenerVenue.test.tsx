@@ -185,6 +185,8 @@ test("R20-09: Shariah Mode OFF keeps every status in view (no eligible default)"
   assert.deepEqual(shariahCells(), { "SOL/USDT": "ELIGIBLE", "ETH/USDT": "UNKNOWN" });
   assert.ok(screen.getByRole("button", { name: "Shariah-eligible only" }));
   assert.equal(document.querySelector("[data-screener-shariah-research]"), null);
+  // R23 D2: two sentences, not "Shariah Mode is OFF Screener rows are research…".
+  assert.match(document.body.textContent ?? "", /Shariah Mode is OFF\. Screener rows are research, never a trade authorization\./);
 });
 
 // Was "an EXCLUDED decision on an uncovered quote still reads EXCLUDED"; the "uncovered quote" is
