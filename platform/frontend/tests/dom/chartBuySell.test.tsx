@@ -184,6 +184,38 @@ test("R23 A3: a silent trade stream is backed by the venue's book snapshot, with
   assert.equal(readout().getAttribute("data-bid-ask"), "none");
 });
 
+test("R24: a trade frame replayed on (re)subscribe is shown at its own old time and never holds off the book snapshot", async () => {
+  // Its own Coinbase product (fixture), so this file's earlier BTC-USD socket cannot be reused.
+  const SOL_CB = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
+  server.routes.set(`GET /api/market/v1/stream/${encodeURIComponent(SOL_CB)}`, () => ({
+    contractVersion: "market.v1", canonicalId: SOL_CB, providerId: "coinbase-spot", providerSymbol: "SOL-USDT", interval: "1m",
+    request: { origins: ["wss://fixture.invalid"], path: "", requiresBootstrapToken: false,
+      subscribeMessage: JSON.stringify({ type: "subscribe", product_ids: ["SOL-USDT"], channels: ["ticker", "heartbeat"] }) } }));
+  // The snapshot first has no book, so only the stream can quote.
+  snapshotTicker({ last: 59.99 });
+  render(<Probe symbol={SOL_CB} />);
+  await settle(6);
+  const socket = venueSockets()[0]!;
+  act(() => socket.open());
+  // Coinbase replays the LAST TRADE's ticker on subscribe: a thin pair's can be a minute old.
+  act(() => socket.deliver({ type: "ticker", product_id: "SOL-USDT", price: "59.99", best_bid: "59.97",
+    best_ask: "59.99", time: new Date(Date.now() - 60_000).toISOString() }));
+  // A heartbeat proves the socket open and says nothing about the market.
+  act(() => socket.deliver({ type: "heartbeat", product_id: "SOL-USDT", sequence: 1, last_trade_id: 1,
+    time: new Date().toISOString() }));
+  await settle(2);
+  assert.equal(readout().getAttribute("data-bid-ask"), "stale", "a minute-old bid/ask is never shown as live");
+  // The book is current: the next 5 s check reads it although a frame arrived just now.
+  snapshotTicker({ last: 59.99, bid: 59.98, ask: 59.99 }, Date.now());
+  const before = server.calls.filter((c) => c.path.startsWith("/api/market/v1/tickers")).length;
+  await advance(5_050);
+  await settle(2);
+  assert.equal(server.calls.filter((c) => c.path.startsWith("/api/market/v1/tickers")).length, before + 1);
+  assert.equal(readout().getAttribute("data-bid-ask"), "live");
+  assert.equal(readout().textContent, "Bid 59.98 · 0.01 · Ask 59.99");
+  assert.match(readout().title, /Coinbase Exchange \(book snapshot\)/);
+});
+
 test("R23 A3: Sell/Buy are quote controls — the current bid and ask ride on them in their own action colours", () => {
   const now = Date.now();
   const quote = { bid: 59.7, ask: 59.71, at: now, source: "Coinbase Exchange" };

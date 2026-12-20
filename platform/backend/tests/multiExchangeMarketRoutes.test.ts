@@ -92,6 +92,11 @@ test("stream config resolves only a registered canonical provider mapping", asyn
   assert.equal(response.json().providerId, "coinbase-spot");
   assert.deepEqual(response.json().request.origins, ["wss://ws-feed.exchange.coinbase.com"]);
   assert.match(response.json().request.subscribeMessage, /BTC-USD/);
+  // R24: Coinbase Exchange's feed has no candles channel, so no candle stream is offered.
+  const candle = await app.inject({ method: "GET",
+    url: `/api/market/v1/stream/${encodeURIComponent(id)}?kind=candle&interval=5m` });
+  assert.equal(candle.statusCode, 422);
+  assert.match(candle.json().error, /publishes no candles/);
   const missing = await app.inject({ method: "GET",
     url: `/api/market/v1/stream/${encodeURIComponent("instrument:v1:UNKNOWN:spot:BTC:USD:USD:spot")}?kind=ticker` });
   assert.equal(missing.statusCode, 404);
