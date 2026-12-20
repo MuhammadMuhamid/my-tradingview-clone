@@ -10,7 +10,7 @@ import type { ProviderRegistry } from "../../market/registry";
 import { providerRegistry } from "../../market/providers";
 import { equityCalendarDate, equitySessionPhase } from "../../market/usEquities";
 import * as liveSafety from "../../repositories/liveSafety";
-import { assertShariahScopeAllowed, ShariahExposureBlockedError,
+import { assertShariahScopeAllowed, evaluateShariahGate, ShariahExposureBlockedError,
   type ShariahGateDeps } from "../../shariah/gate";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -171,8 +171,25 @@ export async function equityExecutionRoutes(app: FastifyInstance, dependencies: 
     // No block travels: see the note in `derivativeExecution.ts`. A scope this
     // policy cannot speak to produces a refusal or silence, never a half
     // decision the far side will validate as a whole one.
-    await assertShariahScopeAllowed(
-      { scope: "equity", side: opening ? "BUY" : "SELL", userId: userIdOf(req) }, shariahDeps);
+    if (positionEffect === "OPEN_LONG" && instrument.identity.instrumentType === "stock") {
+      /*
+       * R20-08 (owner decision item 6): a long stock position is the one
+       * equity exposure a selected methodology can speak to, so it asks the
+       * ONE resolver — the same answer the status read and ticket show. With no
+       * methodology (the default) or no adopted facts it is REVIEW and refused
+       * exactly as before; only an ELIGIBLE evaluation passes. Nothing is
+       * signed onto the Bot request (a typed answer conveys no asset decision).
+       */
+      const decision = await evaluateShariahGate(
+        { symbol: canonicalInstrumentId, side: "BUY", userId: userIdOf(req) }, shariahDeps);
+      if (!decision.allowed) {
+        throw new ShariahExposureBlockedError(decision.reason ?? "blocked by Shariah Mode", decision.context);
+      }
+    } else {
+      // Short opens, ETFs and exits: unchanged (shorting is outside every adopted policy; exits are never gated).
+      await assertShariahScopeAllowed(
+        { scope: "equity", side: opening ? "BUY" : "SELL", userId: userIdOf(req) }, shariahDeps);
+    }
     const command: Record<string, unknown> = { environment: "paper", canonicalInstrumentId,
       providerSymbol: instrument.listing.providerSymbol,
       instrumentType: instrument.identity.instrumentType === "stock" ? "STOCK" : "ETF",

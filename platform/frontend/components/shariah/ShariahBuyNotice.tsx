@@ -19,11 +19,12 @@ export function ShariahBuyNotice({ status, href }: { status: ShariahSymbolStatus
       <span className="font-semibold">
         Shariah {status.shariah.effectiveStatus}
         {status.instrumentRule === "conventional_derivative" ? " · by instrument type" : ""}
+        {status.equity ? ` · ${status.equity.label}` : ""}
       </span>
       {status.buyBlockedReason
         ? <span className="block text-ink-muted">{status.buyBlockedReason}</span>
         : <span className="block text-ink-muted">
-            New exposure is allowed under {status.shariah.policyVersion}.
+            New exposure is allowed under {status.equity ? status.equity.label : status.shariah.policyVersion}.
           </span>}
       {/* accent-is-meaning: the blocked BUY recovery action is a link. */}
       {/* R20-09: a type rule has no decision or research to open. */}

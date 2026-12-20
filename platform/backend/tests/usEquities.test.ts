@@ -252,7 +252,7 @@ test("signed X4 proxy derives raw paper/session/asset truth before durable Bot d
     providerId: "alpaca-us-equities-fixture", now: () => Date.parse("2026-03-09T14:30:00.000Z"),
     // Equities are outside TS_SHARIAH_V1, so the route takes a MODE reader now
     // rather than an asset evaluator: the scope is what is checked.
-    shariah: { readMode: async () => "off" as const },
+    shariah: { readEquityMethodology: async () => null, readMode: async () => "off" as const },
     claimIntent: async () => { events.push("claim"); return { claimed: true, intent: pendingEquityIntent }; },
     botRequest: async (input) => { events.push("bot"); sent = input.body as Record<string, unknown>; return { status: "NEW" }; },
     resolveIntent: async (id, state) => { events.push("resolve"); assert.equal(id, 84); assert.equal(state, "delivered"); },
@@ -283,7 +283,7 @@ test("X4 proxy refuses closed sessions and caller-asserted provider semantics be
     providerId: "alpaca-us-equities-fixture", now: () => Date.parse("2026-11-26T15:00:00.000Z"),
     // Equities are outside TS_SHARIAH_V1, so the route takes a MODE reader now
     // rather than an asset evaluator: the scope is what is checked.
-    shariah: { readMode: async () => "off" as const },
+    shariah: { readEquityMethodology: async () => null, readMode: async () => "off" as const },
     claimIntent: async () => { claims += 1; return { claimed: true, intent: pendingEquityIntent }; },
     botRequest: async () => { botCalls += 1; return {}; }, resolveIntent: async () => {},
   }));
@@ -307,7 +307,7 @@ test("X4 proxy refuses unresolved duplicate intents without blind Bot replay", a
     providerId: "alpaca-us-equities-fixture", now: () => Date.parse("2026-03-09T14:30:00.000Z"),
     // Equities are outside TS_SHARIAH_V1, so the route takes a MODE reader now
     // rather than an asset evaluator: the scope is what is checked.
-    shariah: { readMode: async () => "off" as const }, claimIntent: async () => ({ claimed: false, existing: pendingEquityIntent }),
+    shariah: { readEquityMethodology: async () => null, readMode: async () => "off" as const }, claimIntent: async () => ({ claimed: false, existing: pendingEquityIntent }),
     botRequest: async () => { botCalls += 1; return {}; }, resolveIntent: async () => {},
   }));
   try {
@@ -349,7 +349,7 @@ for (const [positionEffect, side] of [
     await app.register(async (child) => equityExecutionRoutes(child, {
       registry: registry(), providerId: "alpaca-us-equities-fixture",
       now: () => Date.parse("2026-03-09T14:30:00.000Z"),
-      shariah: { readMode: async () => { modeWasRead = true; return "enforce" as const; } },
+      shariah: { readEquityMethodology: async () => null, readMode: async () => { modeWasRead = true; return "enforce" as const; } },
       claimIntent: async () => ({ claimed: true, intent: pendingEquityIntent }),
       botRequest: async () => { reachedBot = true; return { status: "NEW" }; },
       resolveIntent: async () => {},
@@ -378,7 +378,7 @@ for (const [positionEffect, side] of [
     await app.register(async (child) => equityExecutionRoutes(child, {
       registry: registry(), providerId: "alpaca-us-equities-fixture",
       now: () => Date.parse("2026-03-09T14:30:00.000Z"),
-      shariah: { readMode: async () => "enforce" as const },
+      shariah: { readEquityMethodology: async () => null, readMode: async () => "enforce" as const },
       claimIntent: async () => { throw new Error("a refused order must not claim an intent"); },
       botRequest: async () => { reachedBot = true; return { status: "NEW" }; },
       resolveIntent: async () => {},
@@ -393,3 +393,49 @@ for (const [positionEffect, side] of [
     } finally { config.equityPaperExecutionEnabled = old; await app.close(); }
   });
 }
+
+/*
+ * R20-08 (owner decision item 6): an OPEN_LONG on a stock asks the one resolver,
+ * so it agrees with the status read. The facts below are a SYNTHETIC fixture
+ * ("Fixture Co") injected for the fixture listing's id — not the issuer's real
+ * figures and not a classification of any real security.
+ */
+test("X4 OPEN_LONG under Mode ON follows the account's AAOIFI evaluation; OPEN_SHORT stays refused", async () => {
+  const { cleanFacts } = await import("./support/aaoifiFixtures");
+  const { parseEquityFacts } = await import("../src/shariah/equityFacts");
+  const old = config.equityPaperExecutionEnabled; config.equityPaperExecutionEnabled = true;
+  const run = async (facts: unknown, payload: Record<string, unknown>) => {
+    let reachedBot = false;
+    const app = Fastify();
+    await app.register(async (child) => equityExecutionRoutes(child, {
+      registry: registry(), providerId: "alpaca-us-equities-fixture",
+      now: () => Date.parse("2026-03-09T14:30:00.000Z"),
+      shariah: {
+        readMode: async () => "enforce" as const,
+        readEquityMethodology: async () => "AAOIFI_SS21_TS1" as const,
+        lookupEquityFacts: async (id) => facts ? { factSetId: "1",
+          facts: parseEquityFacts(cleanFacts((f) => { f.security.instrumentId = id; Object.assign(f, facts); }), new Date("2026-12-19T00:00:00Z")) } : null,
+        now: () => new Date("2026-12-19T00:00:00Z"),
+      },
+      claimIntent: async () => ({ claimed: true, intent: pendingEquityIntent }),
+      botRequest: async (input) => { reachedBot = true; assert.equal((input.body as Record<string, unknown>).shariah, undefined); return { status: "NEW" }; },
+      resolveIntent: async () => {},
+    }));
+    try {
+      const response = await app.inject({ method: "POST", url: "/api/equity-execution/v1/orders", payload });
+      return { response, reachedBot };
+    } finally { await app.close(); }
+  };
+  try {
+    const eligible = await run({}, equityOrder);
+    assert.equal(eligible.response.statusCode, 200, eligible.response.body);
+    assert.equal(eligible.reachedBot, true);
+    const review = await run(null, equityOrder);
+    assert.equal(review.response.statusCode, 403, review.response.body);
+    assert.equal(review.reachedBot, false);
+    assert.match(review.response.json().error, /No adopted facts for this exact listing/);
+    const short = await run({}, exitOrder("OPEN_SHORT", "SELL"));
+    assert.equal(short.response.statusCode, 403, "an ELIGIBLE stock never clears a short");
+    assert.equal(short.reachedBot, false);
+  } finally { config.equityPaperExecutionEnabled = old; }
+});

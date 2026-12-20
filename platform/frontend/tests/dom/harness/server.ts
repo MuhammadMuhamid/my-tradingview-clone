@@ -584,6 +584,10 @@ export class FixtureServer {
       return response instanceof Response ? response : json(200, response);
     }
 
+    // R20-08: an account with no stock methodology selected and no stock facts (the product default).
+    if (method === "GET" && path === "/api/shariah/equity-methodology") return json(200, { selected: null, profiles: [], changes: [] });
+    if (method === "GET" && path === "/api/shariah/equity-facts") return json(200, { selected: null, factSets: [] });
+
     const drawingMatch = /^\/api\/chart-state\/drawings\/(.+)$/.exec(path);
     if (drawingMatch) {
       const symbol = decodeURIComponent(drawingMatch[1]!);

@@ -18,6 +18,7 @@ import { PreviewRow, StatusPill } from "@/components/shariah/PreviewRow";
 import { ResearchWorkflow } from "@/components/shariah/ResearchWorkflow";
 import { DecisionExchange } from "@/components/shariah/DecisionExchange";
 import { CrossVenueReuse } from "@/components/shariah/CrossVenueReuse";
+import { EquityMethodology } from "@/components/shariah/EquityMethodology";
 import { failureReason, ownRefusal } from "@/lib/errorCopy";
 import { refreshSession, useSessionRole } from "@/lib/session";
 
@@ -741,6 +742,12 @@ export default function ShariahPage() {
       {view === "status" && !roleUnknown && (
         <CrossVenueReuse canManage={canManage}
           onDone={async (message) => { setNotice(message); await loadUniverse(); }}
+          onError={(headline, e) => setError(failed(headline, e))} />
+      )}
+      {/* R20-08: this account's stock screening methodology (AAOIFI SS 21) and its own stock facts. */}
+      {view === "status" && !roleUnknown && (
+        <EquityMethodology canManage={canManage}
+          onDone={(message) => setNotice(message)}
           onError={(headline, e) => setError(failed(headline, e))} />
       )}
       {/* Every step of the batch review ends in a write to this account's own decisions. */}

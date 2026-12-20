@@ -39,6 +39,9 @@ import { getShariahMode, type ShariahMode } from "./mode";
 import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../market/model";
 import * as shariahRepo from "../repositories/shariah";
 import { REUSE_OUTDATED_REASON } from "./underlyingIdentity";
+import { AAOIFI_SS21_PROFILE, type AaoifiEvaluation, type EquityMethodologyId } from "./aaoifi";
+import type { EquityFactsV1 } from "./equityFacts";
+import { evaluateUnder, getAdoptedEquityFacts, getEquityMethodology } from "./equityMethodology";
 
 /** Spot sides. Deliberately only two — no futures, margin or short semantics exist here. */
 export type SpotSide = "BUY" | "SELL";
@@ -54,8 +57,13 @@ export type SpotSide = "BUY" | "SELL";
  */
 export interface ShariahRequestContext {
   mode: ShariahMode;
-  /** TS_SHARIAH_V1 whenever mode is "enforce"; null when the mode is off. */
-  policyVersion: PolicyVersion | null;
+  /**
+   * TS_SHARIAH_V1 whenever mode is "enforce"; null when the mode is off.
+   * R20-08: a stock/fund answered under the account's selected methodology
+   * names THAT methodology (e.g. AAOIFI_SS21_TS1). Such an answer is a typed
+   * answer and is never signed onto a Bot request (`signableContext`).
+   */
+  policyVersion: PolicyVersion | EquityMethodologyId | null;
   /** The registry's own scalar identity, unconverted. Null when unresolvable. */
   assetId: string | null;
   baseAsset: string | null;
@@ -75,6 +83,22 @@ export interface ShariahGateDecision {
    * account decision was read). Not part of the signed wire block.
    */
   instrumentRule: InstrumentRule | null;
+  /**
+   * R20-08 (owner decision item 6): the account's selected stock-screening
+   * methodology when it decided a STOCK's status, with the per-condition
+   * evaluation. Null otherwise. Not part of the signed wire block.
+   */
+  equity?: EquityGateAnswer | null;
+}
+
+/** The methodology that answered for a stock, as the status read and the ticket show it. */
+export interface EquityGateAnswer {
+  methodology: EquityMethodologyId;
+  label: string;
+  implementationVersion: string;
+  sourceUrl: string;
+  factSetId: string | null;
+  evaluation: AaoifiEvaluation;
 }
 
 /** Raised by `assertShariahExposureAllowed`. Carries the signed context for logging. */
@@ -161,7 +185,9 @@ function listingOfIntent(intent: ShariahSpotIntent): { instrumentId: string; ven
  * app's own; it is the owner's adopted product policy, applied by type.
  */
 export type InstrumentRule =
-  | "conventional_derivative" | "reference_index" | "fx_metal_contract_unresolved" | "equity_fund_unassessed";
+  | "conventional_derivative" | "reference_index" | "fx_metal_contract_unresolved" | "equity_fund_unassessed"
+  /** R20-08: a stock evaluated under the account's selected methodology from its adopted facts. */
+  | "equity_methodology";
 
 const RULE_OF_TYPE: Record<string, InstrumentRule> = {
   perpetual: "conventional_derivative", future: "conventional_derivative", continuous_future: "conventional_derivative",
@@ -209,7 +235,22 @@ function instrumentRuleReason(rule: InstrumentRule, type: string, symbol: string
     case "equity_fund_unassessed":
       return `Shariah Mode is on and ${what} with no adopted stock/fund screening methodology yet, so it is ` +
         "unassessed and new exposure is blocked. Nothing is approved by ticker." + tail;
+    case "equity_methodology":
+      return `Shariah Mode is on and ${what}.` + tail;
   }
+}
+
+/** R20-08: why a stock under the account's methodology is not ELIGIBLE (or a fund under it stays REVIEW). */
+function equityMethodologyReason(symbol: string, type: string, answer: EquityGateAnswer | null, label: string): string {
+  const tail = " Charts, analysis, watchlists and research on it stay available. " +
+    "Closing or reducing an existing position is still allowed.";
+  if (!answer) {
+    return `Shariah Mode is on and ${symbol} is ${TYPE_WORDS[type] ?? "a fund"}. Your selected methodology (${label}) ` +
+      "is applied to individual stocks only: fund-level facts (holdings, mandate, structure) are not supported yet, " +
+      "so it is REVIEW and new exposure is blocked." + tail;
+  }
+  return `Shariah Mode is on and ${symbol} is ${answer.evaluation.status} under ${label}: ` +
+    `${answer.evaluation.summary} New exposure is blocked.` + tail;
 }
 
 /** Normalises the many spellings the call sites use ("buy", "BUY", "Sell"). */
@@ -281,6 +322,16 @@ export interface ShariahGateDeps {
     effectiveStatus: Classification; currentPublicationId: string | null;
     reuseOutdated?: boolean;
   } | null>;
+  /**
+   * R20-08: the acting account's selected stock-screening methodology (null:
+   * none — stocks stay unassessed) and its adopted facts for one exact stock
+   * listing. As with `lookupListing`, a test that injects `lookupBaseAsset`
+   * without these has injected the whole registry: no methodology, no facts.
+   */
+  readEquityMethodology?: (userId: string) => Promise<EquityMethodologyId | null>;
+  lookupEquityFacts?: (instrumentId: string, userId: string) => Promise<{ factSetId: string; facts: EquityFactsV1 } | null>;
+  /** The evaluation clock (staleness); production uses the wall clock. */
+  now?: () => Date;
 }
 
 async function defaultListingLookup(instrumentId: string, userId: string | null) {
@@ -318,13 +369,48 @@ export async function evaluateShariahGate(
    */
   const typed = instrumentRuleOf(intent.canonicalInstrumentId ?? intent.symbol);
   if (typed) {
+    const shown = displayOf(intent.canonicalInstrumentId ?? intent.symbol);
+    /*
+     * R20-08 (owner decision item 6): with a methodology SELECTED by this
+     * account, a stock is evaluated from this account's ADOPTED facts for this
+     * exact listing — read per intent, no cache, like every decision here. No
+     * methodology (the default) leaves today's "unassessed" answer unchanged.
+     * A fund stays REVIEW: fund-level facts are not supported.
+     */
+    const injectedRegistry = deps.lookupBaseAsset !== undefined;
+    const readMethodology = deps.readEquityMethodology
+      ?? (injectedRegistry ? async () => null : getEquityMethodology);
+    const methodology = typed.rule === "equity_fund_unassessed" && userId !== null ? await readMethodology(userId) : null;
+    if (methodology) {
+      const label = AAOIFI_SS21_PROFILE.shortLabel;
+      let equity: EquityGateAnswer | null = null;
+      if (typed.type === "stock") {
+        const lookupFacts = deps.lookupEquityFacts ?? (injectedRegistry ? async () => null : getAdoptedEquityFacts);
+        const instrumentId = normalizeCanonicalInstrumentId(intent.canonicalInstrumentId ?? intent.symbol)!;
+        const adopted = await lookupFacts(instrumentId, userId!);
+        // The adopted facts must name this exact listing; anything else is no facts.
+        const facts = adopted && adopted.facts.security?.instrumentId === instrumentId ? adopted : null;
+        equity = { methodology, label: AAOIFI_SS21_PROFILE.label,
+          implementationVersion: AAOIFI_SS21_PROFILE.implementationVersion, sourceUrl: AAOIFI_SS21_PROFILE.sourceUrl,
+          factSetId: facts?.factSetId ?? null,
+          evaluation: evaluateUnder(methodology, facts?.facts ?? null, (deps.now ?? (() => new Date()))()) };
+      }
+      const effectiveStatus = equity?.evaluation.status ?? "REVIEW";
+      const context: ShariahRequestContext = {
+        mode, policyVersion: mode === "enforce" ? methodology : null, assetId: null, baseAsset: null,
+        effectiveStatus, publicationId: null,
+      };
+      const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus });
+      return { allowed: decision.allowed, context, equity,
+        instrumentRule: equity ? "equity_methodology" : typed.rule,
+        reason: decision.allowed ? null : equityMethodologyReason(shown, typed.type, equity, label) };
+    }
     const context: ShariahRequestContext = {
       mode, policyVersion: mode === "enforce" ? TS_SHARIAH_V1 : null, assetId: null, baseAsset: null,
       effectiveStatus: typed.rule === "conventional_derivative" ? "EXCLUDED" : "REVIEW", publicationId: null,
     };
     const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus: context.effectiveStatus });
-    const shown = displayOf(intent.canonicalInstrumentId ?? intent.symbol);
-    return { allowed: decision.allowed, context, instrumentRule: typed.rule,
+    return { allowed: decision.allowed, context, instrumentRule: typed.rule, equity: null,
       reason: decision.allowed ? null : instrumentRuleReason(typed.rule, typed.type, shown) };
   }
   const baseAsset = screenedBaseOfIntent(intent);
@@ -355,6 +441,7 @@ export async function evaluateShariahGate(
   const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus: context.effectiveStatus });
   return {
     instrumentRule: null,
+    equity: null,
     allowed: decision.allowed,
     reason: decision.allowed ? null
       : userId === null
@@ -483,7 +570,9 @@ export async function assertShariahScopeAllowed(
  * (a typed BUY is refused), so this changes no reachable spot behaviour.
  */
 export function signableContext(decision: ShariahGateDecision): ShariahRequestContext | null {
-  return decision.instrumentRule !== null && decision.context.mode === "enforce" ? null : decision.context;
+  if (decision.instrumentRule !== null && decision.context.mode === "enforce") return null;
+  // Only the crypto policy is a signable answer; a methodology-labelled block never travels.
+  return decision.context.policyVersion === null || decision.context.policyVersion === TS_SHARIAH_V1 ? decision.context : null;
 }
 
 /**
