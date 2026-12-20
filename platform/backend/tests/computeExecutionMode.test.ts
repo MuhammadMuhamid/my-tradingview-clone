@@ -64,8 +64,16 @@ test("hosted control only: every in-process research entry point refuses before 
   assert.deepStrictEqual(out.queries, [], "no database query was made by any refused entry point");
   assert.deepStrictEqual(out.fetches, [], "no network request (no provider download, no Research controller)");
   assert.equal((out.queueThreadsUsed as { running: number }).running, 0, "no queue worker thread ran");
-  assert.deepStrictEqual(out.gatewayStart, { status: 409, code: "hosted_control_only" },
-    "the Research gateway does not start a recipe on this host");
+  /*
+   * OWNER17:D1 (owner decision 2026-12-20) supersedes CMP-06's 409
+   * hosted_control_only: a hosted gateway now QUEUES a recipe for the account's
+   * own computers (computeRecipesDb.test.ts). What stays pinned here: it never
+   * relays the recipe to a Research service on this host (no network request
+   * above) and starts nothing here — with this probe's database refusing every
+   * query, it cannot even queue.
+   */
+  assert.notEqual((out.gatewayStart as { status: number }).status, 201, "nothing was started or queued on this host");
+  assert.ok((out.gatewayQueries as string[]).length > 0, "the gateway went to its database queue, not to a Research service");
 });
 
 test("no override: changing the environment after start-up changes nothing", () => {

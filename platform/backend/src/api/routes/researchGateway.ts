@@ -36,6 +36,14 @@
  * helper work unit is the Binance-only full3y1h replay, so every run started
  * here uses this computer, and the page says why.
  *
+ * OWNER17:D1 (owner decision 2026-12-20): on a hosted-control-only server
+ * (COMPUTE_EXECUTION=devices) nothing is relayed to a Research service on this
+ * host. The recipes offered are the ones the account's own connected
+ * computers reported; a run is validated exactly as below, always for the
+ * account's own results (run scope), and queued for those computers
+ * (`compute/recipeJobs.ts`); its state, Stop and kept results are read here.
+ * A local install is unchanged.
+ *
  * OWNER17:ACCT-A: every account reaches the recipe RUN routes (list, read,
  * stop: `security/requestUser.ts`); each recipe run is its starter's
  * (`research_recipe_runs`, 078), and another account's run is "not found". A
@@ -76,9 +84,13 @@ import { query } from "../../db/pool";
 import { userIdOf } from "../../security/requestUser";
 import { ADMIN_USER_ID, isInstallationOwner } from "../../repositories/users";
 import { allResultFiles, MAX_RESULT_FILES, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
+import { ControllerRefused, RESEARCH_UNAVAILABLE, Unavailable, controller, controllerUrl } from "../../research/controllerClient";
+import {
+  PARENT_COMPUTER_GONE, RECIPES_OPEN_CAP, accountRecipeCatalog, cancelDeviceRecipe, listDeviceRecipes, newRecipeRunId, openDeviceRecipes, parentComputer,
+  queueDeviceRecipe, type DeviceRecipeRequest,
+} from "../../compute/recipeJobs";
 
-export const RESEARCH_UNAVAILABLE =
-  "Research recipes need the Research service, which is not running. Backtest, Optimize's own settings search and Stress work without it.";
+export { RESEARCH_UNAVAILABLE, controllerUrl };
 
 /** Effort → evaluations per symbol, the search recipe's own budget unit. Quick is the recipe default. */
 export const EFFORT = { quick: 50, standard: 200, thorough: 1000 } as const;
@@ -106,11 +118,21 @@ export function retestOwnSearchMessage(kind: string, source: string): string {
     + "run that search recipe first if you have none.";
 }
 
-/** OWNER17:CMP-06: why a hosted-control-only server does not start a recipe. */
-export const RECIPES_NOT_HOSTED =
-  "Recipes run on the Research service of the computer this site runs on, and this site only controls research: "
-  + "it does not run any itself. Start recipes from Trading Scene on your own computer. "
-  + "Backtests, settings searches (built-in and Pine) and Stress analyses still run on your connected computers.";
+/**
+ * OWNER17:D1 (supersedes CMP-06's "a hosted server does not start a recipe"):
+ * on a hosted-control-only server a recipe is queued for one of the account's
+ * own computers and runs on that computer's own Research service
+ * (`compute/recipeJobs.ts`). These are the sentences the page shows.
+ */
+export const NO_RESEARCH_COMPUTER =
+  "Recipes run on the Research service of one of your own connected computers, and none has reported one yet. "
+  + "On your computer, start the Research service (python3 -m backtester) and the compute runner (npm run compute-device "
+  + "in platform/backend); its recipes then appear here. Backtests, settings searches and Stress run on your computers without it.";
+export const RECIPES_ON_COMPUTERS =
+  "Recipes run on the Research service of one of your own connected computers, with that computer's own saved prices; "
+  + "this site only queues them, follows them and keeps their results as yours.";
+const NOT_ON_YOUR_COMPUTERS =
+  "None of your connected computers offers that recipe. Choose one listed here, or start the Research service on the computer that has it.";
 
 export const HELPERS_NOT_HERE =
   "Every run started here uses this computer only. Other computers can help only with the Binance-only "
@@ -118,47 +140,6 @@ export const HELPERS_NOT_HERE =
 
 const RUN_ID = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
 const TREE_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
-
-export function controllerUrl(): string {
-  return (process.env.RESEARCH_CONTROLLER_URL?.trim() || "http://127.0.0.1:8765").replace(/\/+$/, "");
-}
-
-class Unavailable extends Error {}
-class ControllerRefused extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
-}
-
-/** One call to the controller. Unreachable → `Unavailable`; a refusal → `ControllerRefused` with its words. */
-async function controller<T>(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
-  const token = process.env.RESEARCH_CONTROLLER_TOKEN?.trim();
-  let res: Response;
-  try {
-    res = await fetch(`${controllerUrl()}${path}`, {
-      method: init.method ?? "GET",
-      headers: {
-        accept: "application/json",
-        ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
-        ...(token ? { "x-backtester-token": token } : {}),
-      },
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(init.timeoutMs ?? 5_000),
-    });
-  } catch {
-    throw new Unavailable(RESEARCH_UNAVAILABLE);
-  }
-  let payload: unknown = null;
-  try { payload = await res.json(); } catch { payload = null; }
-  if (res.status === 401) {
-    throw new Unavailable(
-      "The Research service is running but refused this server's token. Set the same value in "
-      + "RESEARCH_CONTROLLER_TOKEN here and BACKTESTER_SERVICE_TOKEN on the Research service.");
-  }
-  if (!res.ok) {
-    const p = payload as { error?: string; errors?: string[] } | null;
-    throw new ControllerRefused(res.status, p?.errors?.join("; ") || p?.error || `Research refused the request (${res.status})`);
-  }
-  return payload as T;
-}
 
 function fail(reply: FastifyReply, error: unknown): FastifyReply {
   if (error instanceof Unavailable) {
@@ -647,11 +628,21 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
    */
   app.get("/api/research/optimize/recipes", async (req, reply) => {
     const me = userIdOf(req);
-    const owner = await isInstallationOwner(me);
+    // OWNER17:D1: hosted, the recipes are the ones the account's own computers' Research services offer; always its own results.
+    const hosted = isHostedControlOnly();
+    const owner = hosted ? false : await isInstallationOwner(me);
     let catalog: Catalog;
-    try {
-      catalog = await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
-    } catch (error) { return fail(reply, error); }
+    let computers: { name: string; reportedAt: string }[] | null = null;
+    if (hosted) {
+      const reported = await accountRecipeCatalog(me);
+      if (reported.trees.length === 0) return reply.code(409).send({ code: "no_research_computer", error: NO_RESEARCH_COMPUTER });
+      catalog = { trees: reported.trees as unknown as CatalogTree[] };
+      computers = reported.computers;
+    } else {
+      try {
+        catalog = await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
+      } catch (error) { return fail(reply, error); }
+    }
     const recipes = await Promise.all(catalog.trees
       .filter((t): t is CatalogTree & { kind: RecipeKind } => isRecipeKind(t.kind))
       // RES-02: a custom recipe is a definition the owner saved in the Research app: the owner's.
@@ -663,18 +654,21 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
           recipe.retestsOwn = t.sourceTree ? { sourceTree: t.sourceTree, runs: await ownSearchRuns(me, t.sourceTree) } : null;
           recipe.topN = recipe.topN === null ? null : Math.min(recipe.topN, 1000);
         }
+        // D1: hosted, the prices are the computer's own (its Research service reads them); this server's store is not asked.
+        if (hosted) return { ...recipe, history: null };
         // A store that cannot be read is said as such (null), never as "nothing saved".
         const history = await savedHistory(t, recipe.symbols, binanceState, true).catch(() => null);
         return { ...recipe, history };
       }));
     // Other computers are reported when the controller can say; a failure here never hides the recipes.
-    const helpers = await controller<ControllerDistributed>("/api/distributed", { timeoutMs: 5_000 })
+    const helpers = hosted ? null : await controller<ControllerDistributed>("/api/distributed", { timeoutMs: 5_000 })
       .then(helpersOf, () => null);
     const registered = await strategies.listStrategies();
     return {
-      controller: controllerUrl(),
-      resources: resourcesOf(catalog),
+      controller: hosted ? null : controllerUrl(),
+      resources: hosted ? null : resourcesOf(catalog),
       helpers,
+      ...(hosted ? { runsOn: { sentence: RECIPES_ON_COMPUTERS, computers } } : {}),
       strategies: registered.map((s) => {
         const own = recipes.filter((r) => r.strategy === s.key);
         return {
@@ -687,6 +681,8 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
 
   /** Recent recipe runs (the kinds this page can start), newest first, with measured progress. */
   app.get("/api/research/optimize/runs", async (req, reply) => {
+    // OWNER17:D1: hosted, the account's recipe runs are the ones queued for its own computers (no Research service here).
+    if (isHostedControlOnly()) return { runs: await listDeviceRecipes(userIdOf(req)) };
     try {
       const { runs } = await controller<{ runs: ControllerRun[] }>("/api/runs");
       // OWNER17:CMP-07: a run another account started is not listed.
@@ -722,10 +718,16 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
      * this server. A hosted-control-only server must not start it: refused
      * before anything is read or sent. Reads and Stop stay available.
      */
-    if (isHostedControlOnly()) return reply.code(409).send({ code: "hosted_control_only", error: RECIPES_NOT_HOSTED });
+    /*
+     * OWNER17:D1: a hosted-control-only server never relays to a Research
+     * service on its own host; it validates exactly as below against the
+     * recipes the account's own computers reported, then queues the run for
+     * them, always for the account's own results (run scope).
+     */
+    const hosted = isHostedControlOnly();
     // RES-02: whose results the run writes — the owner's leaderboards, or this account's own.
     const me = userIdOf(req);
-    const owner = await isInstallationOwner(me);
+    const owner = hosted ? false : await isInstallationOwner(me);
     const body = (req.body ?? {}) as {
       treeId?: unknown; symbols?: unknown; effort?: unknown; workers?: unknown; folds?: unknown; topN?: unknown; fromRun?: unknown;
     };
@@ -744,7 +746,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       return reply.code(400).send({ error: "Effort must be Quick, Standard or Thorough." });
     }
     if (body.workers !== undefined && !(PROFILES as readonly unknown[]).includes(body.workers)
-      && !(typeof body.workers === "number" && Number.isInteger(body.workers) && body.workers >= 1)) {
+      && !(typeof body.workers === "number" && Number.isInteger(body.workers) && body.workers >= 1 && body.workers <= 1024)) {
       return reply.code(400).send({ error: "Computer use must be Low, Balanced, Maximum or a whole number of workers from 1." });
     }
     if (body.folds !== undefined && (!Array.isArray(body.folds) || body.folds.length === 0
@@ -768,8 +770,15 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     }
     const symbols = [...new Set(body.symbols as string[])];
     try {
-      const catalog = await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
+      if (hosted && await openDeviceRecipes(me) >= RECIPES_OPEN_CAP) {
+        return reply.code(429).send({ code: "too_many_recipes",
+          error: `You already have ${RECIPES_OPEN_CAP} recipe runs waiting or running on your computers. Wait for one to finish or stop one.` });
+      }
+      const catalog: Catalog = hosted
+        ? { trees: (await accountRecipeCatalog(me)).trees as unknown as CatalogTree[] }
+        : await controller<Catalog>("/api/catalog", { timeoutMs: 15_000 });
       const tree = catalog.trees.find((t) => t.id === body.treeId);
+      if (hosted && !tree) return reply.code(422).send({ error: NOT_ON_YOUR_COMPUTERS });
       if (!tree || !isRecipeKind(tree.kind)) {
         return reply.code(422).send({ error: "That recipe cannot be run from here: only search, walk-forward, holdout and replay recipes can." });
       }
@@ -830,7 +839,8 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       }
 
       // CMP-01b: a holdout or replay reads saved prices only; refuse a symbol with none before anything starts.
-      if (RETESTS.has(kind)) {
+      // D1: hosted, the prices are the computer's own; its Research service reads only what it saved.
+      if (RETESTS.has(kind) && !hosted) {
         let history: SavedHistory;
         try {
           history = await savedHistory(tree, symbols, binanceState);
@@ -842,7 +852,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
 
       // The computer's share: never above the controller's own Maximum for this computer.
       let workers: { requested: Profile | number; effective: number; clamped: boolean } | null = null;
-      if (body.workers !== undefined) {
+      if (body.workers !== undefined && !hosted) {
         const resources = resourcesOf(catalog);
         if (!resources) {
           return reply.code(409).send({ error: "This Research service does not report its computer limits, so it runs each recipe with the recipe's own worker count. Leave computer use on the recipe default." });
@@ -856,6 +866,34 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       const name = kind === "search"
         ? `Optimize ${tree.strategy} ${tree.timeframe} · ${body.effort as string}`
         : `${kind[0]!.toUpperCase()}${kind.slice(1)} ${tree.strategy} ${tree.timeframe}`;
+
+      if (hosted) {
+        // D1: only what was validated above; a worker share is resolved (and capped) by the computer's own Research service.
+        const request: DeviceRecipeRequest = {
+          name, tree: tree.id, symbols, outputScope: "run",
+          ...(control.evaluationBudget !== undefined ? { evaluationBudget: control.evaluationBudget } : {}),
+          ...(body.workers !== undefined ? { workers: body.workers as Profile | number } : {}),
+          ...(control.algorithmOptions ? { algorithmOptions: control.algorithmOptions } : {}),
+          ...(fromRun ? { parentRunId: fromRun } : {}),
+        };
+        // A holdout/replay re-tests a search held by the computer that ran it: it runs there, or not at all.
+        const computer = fromRun ? await parentComputer(me, fromRun) : null;
+        if (fromRun && !computer) return reply.code(409).send({ code: "parent_computer_gone", error: PARENT_COMPUTER_GONE });
+        const id = newRecipeRunId();
+        await queueDeviceRecipe({
+          runId: id, ownerId: me, treeId: tree.id, kind, name, symbols, parentRunId: fromRun, request,
+          settings: { ...(body.effort !== undefined ? { effort: body.effort } : {}),
+            ...(body.workers !== undefined ? { workers: body.workers } : {}), ...(control.algorithmOptions ?? {}) },
+          computer,
+        });
+        const [view] = await listDeviceRecipes(me, id);
+        return reply.code(201).send({
+          run: { id, treeId: tree.id, kind, state: "created", startedAt: null, createdAt: view?.createdAt ?? null },
+          queued: true, evaluationBudget: control.evaluationBudget ?? null, symbols, workers: null,
+          resultsScope: "run", waiting: view?.waiting ?? null, ...(fromRun ? { fromRun } : {}),
+          ...(control.algorithmOptions ? { algorithmOptions: control.algorithmOptions } : {}),
+        });
+      }
       const created = await controller<{ manifest: { id: string } }>("/api/runs", {
         method: "POST", timeoutMs: 60_000,
         body: {
@@ -926,6 +964,12 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
   app.get("/api/research/optimize/runs/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    if (isHostedControlOnly()) {
+      const [run] = await listDeviceRecipes(userIdOf(req), id);
+      if (!run) return reply.code(404).send({ error: "optimization run not found" });
+      return { id, state: run.state, createdAt: run.createdAt, startedAt: run.startedAt, endedAt: run.endedAt,
+        stopReason: run.stopReason, progress: run.progress, current: run.current, computer: run.computer, computerLastSeenAt: run.computerLastSeenAt, waiting: run.waiting, note: run.note };
+    }
     if ((await othersRecipeRuns(req, [id])).size > 0) return reply.code(404).send({ error: "optimization run not found" });
     try {
       const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
@@ -946,8 +990,8 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const me = userIdOf(req);
     if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
-    const { rows: [run] } = await query<{ kind: string; output_scope: string; parent_run_id: string | null; tree_id: string; symbols: unknown; name: string | null }>(
-      "SELECT kind, output_scope, parent_run_id, tree_id, symbols, name FROM research_recipe_runs WHERE run_id = $1 AND owner_user_id = $2", [id, me]);
+    const { rows: [run] } = await query<{ kind: string; output_scope: string; parent_run_id: string | null; tree_id: string; symbols: unknown; name: string | null; device_state: string | null }>(
+      "SELECT kind, output_scope, parent_run_id, tree_id, symbols, name, device_state FROM research_recipe_runs WHERE run_id = $1 AND owner_user_id = $2", [id, me]);
     // Not recorded to this account (another account's, nobody's, or the Research app's): not found.
     if (!run) {
       if (await isInstallationOwner(me) && !(await othersRecipeRuns(req, [id])).has(id)) {
@@ -960,6 +1004,11 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     if (run.output_scope !== "run") return { ...about, scope: "tree", state: null, results: null };
     const kept = await keptResults(id, me);
     if (kept) return { ...about, scope: "run", state: kept.state, results: kept.results };
+    // D1: a run on one of the account's computers: its results are kept here once that computer sends them.
+    if (run.device_state !== null) {
+      const [live] = await listDeviceRecipes(me, id);
+      return { ...about, scope: "run", state: live?.state ?? run.device_state, results: null };
+    }
     try {
       const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
       if (status.state === "created") return { ...about, scope: "run", state: status.state, results: null };
@@ -972,6 +1021,10 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
   app.post("/api/research/optimize/runs/:id/stop", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    // OWNER17:D1: a run on the account's own computers is stopped here; that computer stops it at its next report.
+    const onComputer = await cancelDeviceRecipe(userIdOf(req), id);
+    if (onComputer) return { id, ...onComputer };
+    if (isHostedControlOnly()) return reply.code(404).send({ error: "optimization run not found" });
     // OWNER17:CMP-07: another account's run is not this account's to stop.
     if ((await othersRecipeRuns(req, [id])).size > 0) return reply.code(404).send({ error: "optimization run not found" });
     try {

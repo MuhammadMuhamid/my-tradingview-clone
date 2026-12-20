@@ -31,7 +31,7 @@ import { RecipeRunResults } from "@/components/research/RecipeRunResults";
 import { describeAction } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor, groupsFor, type Field as SchemaField } from "@/lib/paramSchema";
 import { displayTicker } from "@/lib/instrument";
-import { fmtDate, fmtUtcStamp } from "@/lib/format";
+import { fmtAgo, fmtDate, fmtUtcStamp } from "@/lib/format";
 import { INTERVAL_VALUES, type Interval, type Strategy, type SymbolInfo } from "@/lib/types";
 import { MarketDataNotice } from "@/components/research/MarketDataNotice";
 import { MarketPicker, useResearchMarketsRead } from "@/components/research/MarketPicker";
@@ -1107,7 +1107,8 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   onUse?: (recipe: ResearchRecipe, picked: readonly string[]) => void;
 }) {
   const [state, setState] = useState<
-    { strategies: ResearchRecipeStrategy[]; resources: ResearchResources | null; helpers: ResearchHelpers | null; controller: string | null } | { unavailable: string } | null
+    { strategies: ResearchRecipeStrategy[]; resources: ResearchResources | null; helpers: ResearchHelpers | null; controller: string | null;
+      runsOn: string | null } | { unavailable: string } | null
   >(null);
   const [treeId, setTreeId] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -1147,7 +1148,8 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     if (!open || asked.current) return;
     asked.current = true;
     researchApi.recipes()
-      .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null, controller: r.controller || null }))
+      .then((r) => setState({ strategies: r.strategies, resources: r.resources ?? null, helpers: r.helpers ?? null, controller: r.controller || null,
+        runsOn: r.runsOn ? `${r.runsOn.sentence}${r.runsOn.computers?.length ? ` Offered by: ${r.runsOn.computers.map((c) => c.name).join(", ")}.` : ""}` : null }))
       .catch((e) => setState({ unavailable: e instanceof ApiError && (e.status === 503 || e.status === 409)
         ? e.detail : describeAction(e, "reach the Research service").headline }));
     researchApi.recipeRuns().then((r) => setRuns(r.runs)).catch(() => {});
@@ -1280,6 +1282,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                   A recipe tests fixed lists of values over fixed dates; you start it, follow it and read its results here.
                   Changing a recipe&apos;s dates or ranges is done in the Research service itself.
                 </p>
+                {loaded?.runsOn && <p data-recipes-on-computers className="text-xs text-ink-muted">{loaded.runsOn}</p>}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <Field label="Recipe">
                     <Select aria-label="Recipe" value={recipe.treeId} onChange={(e) => setTreeId(e.target.value)}>
@@ -1425,9 +1428,11 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                   <p role="status" data-recipe-progress className="text-ink">
                     {live
                       ? current.state === "created"
-                        ? "Waiting — another research run is using this computer; this one starts after it. "
-                        : `Running — ${measuredProgress(current)}Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
-                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${current.resultsScope === "run" ? "" : (current.kind ?? kind) === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is kept in the Research service's own records (shown on its technical monitor below). "}`}
+                        ? current.waiting
+                          ? `${current.waiting}${current.computer ? ` “${current.computer}” was last seen ${current.computerLastSeenAt ? fmtAgo(current.computerLastSeenAt) : "never"}.` : ""} `
+                          : "Waiting — another research run is using this computer; this one starts after it. "
+                        : `Running${current.computer ? ` on your computer “${current.computer}”` : ""} — ${measuredProgress(current)}Started ${minutesSince(current.startedAt ?? current.createdAt) ?? 0} min ago. `
+                      : `Ended: ${current.state}${current.stopReason ? ` (${current.stopReason})` : ""}. ${current.note ? `${current.note} ` : ""}${current.resultsScope === "run" ? "" : (current.kind ?? kind) === "search" ? "What it wrote is in the leaderboard. " : "What it wrote is kept in the Research service's own records (shown on its technical monitor below). "}`}
                     {live && <Button variant="ghost" label="Stop this recipe run" onClick={() => void stop()}>Stop</Button>}
                   </p>
                 )}

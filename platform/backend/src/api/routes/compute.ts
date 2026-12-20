@@ -17,6 +17,12 @@
  *   POST /api/compute/jobs/:id/release     {attemptId, reason?}        → {released} (CMP-08: stopping;
  *                                                                        CMP-11: reason "input_unreadable")
  *
+ * OWNER17:D1 — a recipe run on the computer's own Research service (`compute/recipeJobs.ts`):
+ *   POST /api/compute/claim                {engine, recipes: true, recipeCatalog?} → {recipe} | {recipe: null}
+ *   POST /api/compute/recipes/:id/heartbeat {attemptId, progress?}     → {ok} | 409 {stop}
+ *   POST /api/compute/recipes/:id/result   {attemptId, requestSha256, outcome, engine} → accepted / duplicate / 409
+ *   POST /api/compute/recipes/:id/release  {attemptId}                 → {released} (its runner is stopping)
+ *
  * OWNER17:CMP-11: a claim may name `inputCache: {held: [sha256…]}` (the market
  * data columns the computer already holds, `compute/inputCache.ts`); the job
  * then comes as `inputParts` with references for those columns of ITS OWN
@@ -28,7 +34,7 @@
  * (`compute/telemetry.ts`: one row per computer, at most every 15 s).
  *
  * The token gate (`security/aiTokens.ts`) admits a computer to exactly these
- * four routes and nothing else — not even the "who am I" routes any other
+ * routes and nothing else — not even the "who am I" routes any other
  * connection may reach (review L3); these routes admit nothing but a computer.
  * The account a computer works for is its token's account: it is never read
  * from a body, and another account's job is "not found".
@@ -53,6 +59,12 @@ import {
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
 import { computeExecution } from "../../compute/executionMode";
+import {
+  RECIPE_RESULT_BODY_LIMIT, beatRecipeForDevice, claimRecipeForDevice, recordRecipeCatalog, releaseDeviceRecipes,
+  releaseRecipeForDevice, submitRecipeForDevice, type RecipeReport,
+} from "../../compute/recipeJobs";
+
+const RECIPE_RUN_ID = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -145,19 +157,35 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const mine = UUID.test(id) && (await aiTokens.listTokens(owner)).some((t) => t.id === id && isComputeDevice(t.scopes));
     if (!mine || !await aiTokens.revokeToken(owner, id)) return reply.code(404).send({ error: "computer not found" });
     const released = await releaseDeviceRuns(id);
-    req.log.info({ userId: owner, deviceId: id, released: released.length }, "computer disconnected");
-    return { ok: true, released: released.length };
+    // OWNER17:D1: the recipes it held wait for another of the account's computers.
+    const recipes = await releaseDeviceRecipes(id);
+    req.log.info({ userId: owner, deviceId: id, released: released.length, recipes: recipes.length }, "computer disconnected");
+    return { ok: true, released: released.length + recipes.length };
   });
 
   app.post("/api/compute/claim", async (req, reply) => {
     const device = deviceOf(req, reply);
     if (!device) return reply;
-    const body = (req.body ?? {}) as { engine?: unknown; report?: unknown; inputCache?: unknown; take?: unknown };
+    const body = (req.body ?? {}) as {
+      engine?: unknown; report?: unknown; inputCache?: unknown; take?: unknown; recipes?: unknown; recipeCatalog?: unknown;
+    };
     await storeReport(device.id, body.report, req.log);
     const match = engineMatches(body.engine);
     // CMP-08: the account's Computers list says when a computer is refused for its engine.
     try { await recordEngineCheck(device.id, match); } catch (e) { req.log.warn({ err: (e as Error).message }, "engine check not stored"); }
     if (!match) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
+    /*
+     * OWNER17:D1: a computer whose own Research service answers asks for recipe
+     * runs on their own lane (`recipes: true`), naming what that service offers
+     * (`recipeCatalog`, sent when it changed). Only recipes; never a backtest here.
+     */
+    if (body.recipes === true) {
+      if (body.recipeCatalog !== undefined) {
+        try { await recordRecipeCatalog(device.id, body.recipeCatalog); } catch (e) { req.log.warn({ err: (e as Error).message }, "recipe catalog not stored"); }
+      }
+      if (body.take === false) return { recipe: null };
+      return { recipe: await claimRecipeForDevice(device, req.log) };
+    }
     // CMP-11: the computer is only reporting in (its memory pressure is critical): nothing is handed over.
     if (body.take === false) return { job: null };
     // CMP-10: Pine search settings only to a computer on this server's Pine engine; sizes within its own report.
@@ -235,6 +263,59 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
       req.log.info({ backtestId: id, deviceId: device.id, why },
         why === "stopping" ? "computer stopping: run handed back" : "run handed back: its input could not be rebuilt on the computer");
     }
+    return released;
+  });
+  // ── OWNER17:D1: a recipe run on the computer's own Research service ─────────
+  app.post("/api/compute/recipes/:id/heartbeat", async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { attemptId?: unknown; progress?: unknown; report?: unknown };
+    if (!RECIPE_RUN_ID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)) {
+      return reply.code(400).send({ error: "run id and attemptId are required" });
+    }
+    await storeReport(device.id, body.report, req.log);
+    const beat = await beatRecipeForDevice(device, id, body.attemptId, body.progress);
+    if (beat === "not_found") return reply.code(404).send({ error: "run not found" });
+    if (!beat.ok) return reply.code(409).send({ stop: beat.stop });
+    return { ok: true };
+  });
+
+  app.post("/api/compute/recipes/:id/result", { bodyLimit: RECIPE_RESULT_BODY_LIMIT }, async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { attemptId?: unknown; requestSha256?: unknown; outcome?: unknown; engine?: unknown };
+    const o = body.outcome as Record<string, unknown> | undefined;
+    const report: RecipeReport | null = o?.kind === "ok" && typeof o.state === "string" && body.engine && typeof body.engine === "object"
+      ? { kind: "ok", state: o.state, files: o.files, totalFiles: o.totalFiles, previews: o.previews, research: o.research, engine: body.engine }
+      : o?.kind === "error"
+        ? { kind: "error", message: String(o.message ?? ""), engineChanged: o.engineChanged === true }
+        : null;
+    if (!RECIPE_RUN_ID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)
+      || typeof body.requestSha256 !== "string" || !SHA256.test(body.requestSha256) || !report) {
+      return reply.code(400).send({ error: "run id, attemptId, requestSha256, outcome and (for results) engine are required" });
+    }
+    const result = await submitRecipeForDevice(device, id, body.attemptId, body.requestSha256, report, req.log);
+    if (result.outcome === "not_found") return reply.code(404).send({ error: "run not found" });
+    if (result.outcome === "revoked") {
+      return reply.code(401).header("www-authenticate", 'Bearer error="invalid_token"').send({ code: "connection_invalid",
+        error: "This computer was disconnected from the account (or its key expired) before its results were stored. Nothing was kept." });
+    }
+    if (result.outcome === "refused") return reply.code(409).send(result);
+    return result;
+  });
+
+  app.post("/api/compute/recipes/:id/release", async (req, reply) => {
+    const device = deviceOf(req, reply);
+    if (!device) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { attemptId?: unknown };
+    if (!RECIPE_RUN_ID.test(id) || typeof body.attemptId !== "string" || !UUID.test(body.attemptId)) {
+      return reply.code(400).send({ error: "run id and attemptId are required" });
+    }
+    const released = await releaseRecipeForDevice(device, id, body.attemptId);
+    if (released === "not_found") return reply.code(404).send({ error: "run not found" });
     return released;
   });
 }

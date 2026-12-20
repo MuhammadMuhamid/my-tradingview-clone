@@ -2598,6 +2598,8 @@ export interface ResearchRecipeResults {
   kind: string; provisional: boolean; readAt: string;
   /** Review L1: what this summary does not hold, in words (null/absent: everything the run wrote). */
   incomplete?: string | null;
+  /** OWNER17:D1: computed on one of the account's own computers (its own Research service and data). */
+  computedOn?: { where: "device"; deviceName: string } | null;
   search?: { symbol: string; score: number | null; metrics: ResearchRecipeMetrics; inputs: Record<string, unknown> }[];
   folds?: {
     fold: string; symbol: string; skipped: string | null;
@@ -2638,6 +2640,10 @@ export interface ResearchRecipeRun {
   current?: { symbol: string | null; fold: string | null };
   /** RES-02: where its results went (absent from older servers: the leaderboards). */
   resultsScope?: "tree" | "run";
+  /** OWNER17:D1: a run on one of the account's own computers — which computer, why it waits, how it ended (in words). */
+  computer?: string | null; waiting?: string | null; note?: string | null;
+  /** D1 recheck: when that computer last reported. */
+  computerLastSeenAt?: string | null;
 }
 export interface ResearchRecipeStart {
   treeId: string; symbols: string[]; effort?: "quick" | "standard" | "thorough";
@@ -2692,8 +2698,10 @@ export const researchApi = {
     req<{ run: OptimizationRun; progress: OptimizationProgress; stopping: number }>(`/api/optimizer/runs/${id}/cancel`, { method: "POST", body: "{}" }),
 
   recipes: () => req<{
-    controller: string; strategies: ResearchRecipeStrategy[];
+    controller: string | null; strategies: ResearchRecipeStrategy[];
     resources?: ResearchResources | null; helpers?: ResearchHelpers | null;
+    /** OWNER17:D1: recipes run on the account's own computers (a hosted site): the sentence, and which computers offered them. */
+    runsOn?: { sentence: string; computers: { name: string; reportedAt: string }[] | null };
   }>("/api/research/optimize/recipes"),
   recipeRuns: () => req<{ runs: ResearchRecipeRun[] }>("/api/research/optimize/runs"),
   startRecipe: (body: ResearchRecipeStart) =>

@@ -72,6 +72,8 @@ async function main(): Promise<void> {
   const chart = await run.runPineInWorker({ ...pineReq, source: "//@version=5\nindicator(\"i\")\nplot(close)" });
   out.interactivePine = chart.kind;
 
+  // The entry points above ran before this line: what they asked of the database.
+  const entryPointQueries = [...queries];
   const app = Fastify({ logger: false });
   await app.register(researchGatewayRoutes);
   const res = await app.inject({ method: "POST", url: "/api/research/optimize/runs",
@@ -80,7 +82,9 @@ async function main(): Promise<void> {
   await app.close();
 
   out.queueThreadsUsed = run.backtestPoolState();
-  out.queries = queries;
+  out.queries = entryPointQueries;
+  // OWNER17:D1: a hosted gateway start queues in the database for the account's computers (never a Research service here).
+  out.gatewayQueries = queries.slice(entryPointQueries.length);
   out.fetches = fetches;
   process.stdout.write(`${JSON.stringify(out)}\n`);
   process.exit(0);

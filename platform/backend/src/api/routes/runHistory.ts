@@ -31,6 +31,7 @@ import { ownedBy } from "../optimizationOwnership";
 import { settleSearch } from "./optimizerRuns";
 import * as stressRepo from "../../repositories/stress";
 import { isRecipeRunId, listRecipeRuns, recordUnownedRecipeRuns } from "./researchGateway";
+import { isHostedControlOnly } from "../../compute/executionMode";
 
 export const RUN_KINDS = ["backtest", "search", "stress", "recipe"] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
@@ -124,9 +125,12 @@ const UNION = `
          NULL, NULL, NULL,
          q.tree_id, q.kind, q.name, q.settings,
          NULL, q.symbols, NULL, NULL, NULL,
-         'unknown', NULL, false, NULL,
-         0, 0, NULL,
-         NULL, NULL, NULL, NULL
+         -- OWNER17:D1: a run on one of the account's computers carries its own state here; others are read live.
+         COALESCE(q.device_state, 'unknown'), NULL, q.cancel_requested_at IS NOT NULL, q.device_note,
+         (q.device_state IS NOT NULL)::int, 0,
+         (SELECT t.name FROM ai_tokens t WHERE t.id = q.compute_device_id AND t.user_id = q.owner_user_id),
+         (q.device_progress->>'completed')::double precision, (q.device_progress->>'completed')::double precision, NULL,
+         (q.device_progress->>'total')::double precision
     FROM research_recipe_runs q
    WHERE q.owner_user_id = $1`;
 
@@ -174,6 +178,12 @@ export function recipeState(state: string | null | undefined): RunState {
 }
 
 function stateOf(r: HistoryRow, live: RecipeLive | undefined): RunState {
+  if (r.kind === "recipe" && r.status !== "unknown") {
+    // OWNER17:D1: on one of the account's computers (`compute/recipeJobs.ts`).
+    if (r.status === "queued") return "waiting";
+    if (r.status === "running") return r.cancel_requested ? "cancelling" : "running";
+    return r.status === "completed" ? "done" : r.status === "stopped" ? "stopped" : "failed";
+  }
   if (r.kind === "recipe") return recipeState(live?.state);
   if (r.kind === "backtest") {
     if (r.status === "queued") return r.cancel_requested ? "cancelling" : "waiting";
@@ -215,7 +225,7 @@ function view(r: HistoryRow, live: Map<string, RecipeLive> | null) {
     endTime: iso(r.end_time),
     state: stateOf(r, recipe),
     /** Why it ended, in the run's own words (bounded): an error, or a recipe's stop reason. */
-    reason: r.kind === "recipe" ? recipe?.stopReason ?? null : r.error ? r.error.slice(0, 300) : null,
+    reason: r.kind === "recipe" && r.status === "unknown" ? recipe?.stopReason ?? null : r.error ? r.error.slice(0, 300) : null,
     /**
      * Where it ran: this server, one of the account's computers, or both (a search's settings). Null before it
      * started, and for a recipe run, whose computers are not reported here yet (CMP-08; review L1).
@@ -280,7 +290,8 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
       before = { us: m[1]!, id: m[2]! };
     }
     await settleOpenParents(req);
-    const read = await recipeLive(req.log);
+    // OWNER17:D1: a hosted server has no Research service of its own; its recipe runs' state is in its database.
+    const read = isHostedControlOnly() ? { live: null, note: null } : await recipeLive(req.log);
     const rows = await readHistory(req, { limit: limit + 1, before });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
@@ -300,7 +311,7 @@ export async function runHistoryRoutes(app: FastifyInstance): Promise<void> {
     if (kind === "recipe" ? !isRecipeRunId(id) : !UUID.test(id)) return notFound();
     await settleOpenParents(req, kind === "stress");
     // Review L3: the service is read (and an unlisted run recorded) before the reference is looked up.
-    const read = kind === "recipe" ? await recipeLive(req.log) : { live: null, note: null };
+    const read = kind === "recipe" && !isHostedControlOnly() ? await recipeLive(req.log) : { live: null, note: null };
     const [row] = await readHistory(req, { limit: 1, ref: { kind, id: kind === "recipe" ? id : id.toLowerCase() } });
     if (!row) return notFound();
     return { run: view(row, read.live), recipesNote: read.note };
