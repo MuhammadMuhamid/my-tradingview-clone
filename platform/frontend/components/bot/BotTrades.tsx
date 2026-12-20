@@ -22,7 +22,8 @@ import { closedReasonLabel, fmtDuration } from "./botLogic";
 export type TradeTab = "active" | "closed";
 
 export function money(value: number): string {
-  return `${value >= 0 ? "+" : "−"}$${Math.abs(value).toLocaleString(undefined, {
+  // R22: zero is neither a gain nor a loss — no sign.
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}$${Math.abs(value).toLocaleString(undefined, {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
   })}`;
 }
