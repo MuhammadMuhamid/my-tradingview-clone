@@ -166,6 +166,8 @@ export async function adoptEquityFacts(userId: string, factSetId: string, adopte
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // One adoption at a time per account, so two concurrent adoptions for one listing cannot race the supersede.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('shariah_equity_facts:' || $1))", [userId]);
     const { rows } = await client.query<FactRow>(
       `SELECT ${FACT_COLUMNS} FROM shariah_equity_fact_sets WHERE fact_set_id = $1 AND user_id = $2 FOR UPDATE`,
       [factSetId, userId]);
