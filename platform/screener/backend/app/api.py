@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import auth
 from .config import ConfigError
-from .service import FrameCache, ScreenerService, row_freshness
+from .service import FrameCache, ScreenerService, SnapshotWarming, row_freshness
 from .timeframes import SUPPORTED, duration_ms
 from .indicators import candles as candle_patterns
 from .indicators import classical as classical_patterns
@@ -281,7 +281,14 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
         # Freshness is re-evaluated at serve time (svc.serve_snapshot): the
         # snapshot is rebuilt only when bars advance, so its own copy can be
         # minutes old.
-        return await asyncio.to_thread(svc.serve_snapshot)
+        try:
+            return await asyncio.to_thread(svc.serve_snapshot, False, False)
+        except SnapshotWarming as warming:
+            # R22: right after a restart the first table is still being built; say so at once
+            # (the page shows it and asks again) instead of queueing the reader past the
+            # Platform's request limit.
+            return {"warming": {"since": warming.since_ms, "now": int(time.time() * 1000),
+                                "retry_after_ms": 3000}}
 
     @app.get("/api/screener/requirements")
     async def screener_requirements() -> dict:

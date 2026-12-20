@@ -53,11 +53,18 @@ function symbolPath(symbol: string): string {
  */
 export const MINE_LIMITS = { timeoutMs: 120_000 };
 
+/** R22: the shared table's first build after a restart is still running (started `since`, server clock `now`). */
+export interface ScreenerWarming { warming: { since: number; now: number; retry_after_ms: number } }
+export const isWarming = (body: unknown): body is ScreenerWarming =>
+  Boolean(body && typeof body === "object" && "warming" in body && (body as ScreenerWarming).warming
+    && typeof (body as ScreenerWarming).warming.since === "number");
+
 export const api = {
   screenerSchema: (category: WorkstationCategory) => request<{ category: WorkstationCategory; fields: Array<{
     id: string; label: string; semantic: string }>; note: string }>(
     `/api/market/v1/screener/schema?category=${encodeURIComponent(category)}`),
-  screener: () => request<Snapshot>("/api/scanner"),
+  /** R22: right after a restart the service may answer `warming` while it builds its first table. */
+  screener: () => request<Snapshot | ScreenerWarming>("/api/scanner"),
   /** R20-02: this account's own Screener list and view. */
   preferences: () => request<ScreenerPreferences>("/api/scanner/preferences"),
   setPreferences: (change: Partial<ScreenerPreferences>) => request<ScreenerPreferences>("/api/scanner/preferences", {

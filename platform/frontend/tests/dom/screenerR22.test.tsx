@@ -238,3 +238,24 @@ test("a scan that could not read a provider says which, keeps what was read, and
   await settle(6);
   assert.equal(server.callsTo("/api/scanner/mine").at(-1)?.path, "/api/scanner/mine?refresh=1");
 });
+
+test("R22: opened while the shared table's first build is running, the page says so truthfully and recovers by itself", async () => {
+  user("user");
+  serve({ watchlistId: null, columnSet: "overview" }, [sharedRow("BTC/USDT", 1.5, 2_000_000, "bull")]);
+  const table = server.routes.get("GET /api/scanner")!;
+  let warmingAnswers = 2;
+  server.routes.set("GET /api/scanner", (...args: unknown[]) => warmingAnswers-- > 0
+    ? { warming: { since: 1_000, now: 13_000, retry_after_ms: 3_000 } }
+    : (table as (...a: unknown[]) => unknown)(...args));
+  render(<ScannerPage />);
+  await settle(10);
+  const wait = document.querySelector("[data-screener-wait]")?.textContent ?? "";
+  assert.match(wait, /^Preparing the shared table after a restart \(12 s so far\)\. This page updates by itself\.$/);
+  assert.equal(screen.queryAllByRole("alert").filter((el) => /unavailable/i.test(el.textContent ?? "")).length, 0,
+    "warming is not an outage");
+  await advance(3_100); await settle(10);   // second answer: still warming
+  await advance(3_100); await settle(10);   // third: the table — no reload, no click
+  assert.ok(screen.getByRole("row", { name: /^BTC/ }), "the table appeared by itself");
+  assert.equal(document.querySelector("[data-screener-wait]"), null);
+  assert.equal(server.callsTo("/api/scanner").filter((call) => call.path === "/api/scanner").length, 3, "asked again on the service's own hint, not in a storm");
+});
