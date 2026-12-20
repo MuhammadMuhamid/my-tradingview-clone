@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { evaluateAaoifiSs21, AAOIFI_SS21_PROFILE } from "../src/shariah/aaoifi";
 import { EquityFactsError, parseEquityFacts, type EquityFactsV1 } from "../src/shariah/equityFacts";
-import { evaluateShariahGate, type ShariahGateDeps } from "../src/shariah/gate";
+import { evaluateShariahGate, signableContext, type ShariahGateDeps } from "../src/shariah/gate";
 import type { ShariahMode } from "../src/shariah/mode";
 import { cleanFacts } from "./support/aaoifiFixtures";
 
@@ -213,4 +213,34 @@ test("gate: adopted facts naming a different listing are ignored (REVIEW), and a
   const perp = await evaluateShariahGate({ symbol: "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual", side: "BUY", userId: A }, d);
   assert.equal(perp.context.effectiveStatus, "EXCLUDED");
   assert.equal(perp.instrumentRule, "conventional_derivative");
+});
+
+test("review M1 (I-7): an unaudited latest-reported statement is REVIEW, never ELIGIBLE; a failing ratio still EXCLUDES", () => {
+  const interim = evalOf((f) => { f.financials.statementKind = "latest_reported"; });
+  assert.equal(interim.status, "REVIEW");
+  assert.match(outcome(interim, "audited_statement").reason, /not audited.*only an audited one can support ELIGIBLE/);
+  assert.equal(outcome(evalOf(), "audited_statement").outcome, "PASS");
+  assert.equal(evalOf((f) => { f.financials.statementKind = "latest_reported"; f.financials.interestBearingDebt = "450"; }).status, "EXCLUDED");
+  assert.ok(AAOIFI_SS21_PROFILE.interpretations.some((i) => /^I-7 .*AUDITED/.test(i)));
+});
+
+test("review L3 (I-8): §3/19 market values in another currency, at another date, or below the balance sheet's cash + receivables are REVIEW", () => {
+  for (const mutate of [
+    (f: Record<string, any>) => { f.tangibleAssetsMarketValue.currency = "EUR"; },
+    (f: Record<string, any>) => { f.tangibleAssetsMarketValue.asOf = "2026-12-01"; },
+    (f: Record<string, any>) => { f.tangibleAssetsMarketValue.totalAssets = "450"; f.tangibleAssetsMarketValue.tangibleAssets = "400"; },
+  ]) {
+    const e = evalOf(mutate);
+    assert.equal(e.status, "REVIEW");
+    assert.match(outcome(e, "tangible_assets").reason, /I-8/);
+  }
+});
+
+test("review L4: an AAOIFI answer names its own methodology version and is never signable", async () => {
+  const d = deps({ modes: { [A]: "enforce" }, methodology: { [A]: "AAOIFI_SS21_TS1" }, facts: { [A]: { [STOCK]: cleanFacts() } } });
+  const r = await evaluateShariahGate({ symbol: STOCK, side: "BUY", userId: A }, d);
+  assert.equal(r.context.policyVersion, "AAOIFI_SS21_TS1");
+  assert.equal(signableContext(r), null);
+  const none = await evaluateShariahGate({ symbol: STOCK, side: "BUY", userId: A }, { ...d, readEquityMethodology: async () => null });
+  assert.equal(none.context.policyVersion, "TS_SHARIAH_V1", "no methodology: the unassessed answer is unchanged");
 });

@@ -173,7 +173,10 @@ export async function adoptEquityFacts(userId: string, factSetId: string, adopte
       [factSetId, userId]);
     const target = rows[0];
     if (!target) throw new EquityMethodologyError("no such fact document for this account", 404);
-    if (target.superseded_at) throw new EquityMethodologyError("this fact document was superseded; import it again to re-adopt it", 409);
+    if (target.superseded_at) {
+      throw new EquityMethodologyError("this fact document was superseded by later adopted facts for the same listing; "
+        + "to change them, import and adopt a document whose balance sheet is at least as recent", 409);
+    }
     if (target.adopted_at) {
       await client.query("COMMIT");
       return toRow(target);
@@ -208,7 +211,7 @@ export async function adoptEquityFacts(userId: string, factSetId: string, adopte
 export async function listEquityFacts(userId: string): Promise<EquityFactSetRow[]> {
   const { rows } = await query<FactRow>(
     `SELECT ${FACT_COLUMNS} FROM shariah_equity_fact_sets WHERE user_id = $1
-      ORDER BY instrument_id, fact_set_id DESC LIMIT 500`, [userId]);
+      ORDER BY instrument_id, fact_set_id DESC LIMIT $2`, [userId, MAX_EQUITY_FACT_SETS_PER_ACCOUNT]);
   return rows.map(toRow);
 }
 

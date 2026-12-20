@@ -630,7 +630,7 @@ export interface EquityFactSet {
   instrumentId: string;
   /** The original imported document (TS_EQUITY_FACTS_V1), exportable as-is. */
   facts: { security: { instrumentId: string; issuerName: string; ticker: string };
-    financials: { balanceSheetDate: string; currency: string } } & Record<string, unknown>;
+    financials: { balanceSheetDate: string; currency: string; statementKind: "audited_annual" | "latest_reported" } } & Record<string, unknown>;
   factsSha256: string;
   sourceLabel: string | null;
   importedBy: string; importedAt: string;

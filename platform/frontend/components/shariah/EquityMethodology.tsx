@@ -153,7 +153,11 @@ export function EquityMethodology({ canManage, onDone, onError }: {
                 <span className="text-ink">{listingName(f.instrumentId)}</span>
                 <span className="text-ink-muted">{f.facts.security.issuerName} · balance sheet {f.facts.financials.balanceSheetDate}</span>
                 <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-ink-muted">{STATE_WORD[f.state]}</span>
-                <StatusPill status={f.preview.status} />
+                {/* Review L2: only an adopted document under a selected methodology is in force; anything else is a preview. */}
+                {f.state === "adopted" && selected
+                  ? <StatusPill status={f.preview.status} />
+                  : <span className="inline-flex items-center gap-1" data-equity-preview-pill>
+                      <span className="text-[11px] text-ink-faint">Preview</span><StatusPill status={f.preview.status} /></span>}
                 {canManage && f.state === "imported" && (
                   <Button disabled={busy} onClick={() => void adopt(f)}>Adopt</Button>
                 )}
@@ -163,6 +167,10 @@ export function EquityMethodology({ canManage, onDone, onError }: {
               </div>
               <details className="mt-0.5"><summary className="cursor-pointer text-ink-muted">
                 {f.state === "adopted" && selected ? "Why (in force)" : "Why (preview under AAOIFI SS 21)"}</summary>
+                <p className="mt-1 text-ink-faint" data-equity-statement-kind>
+                  Balance sheet {f.facts.financials.balanceSheetDate}: {f.facts.financials.statementKind === "audited_annual"
+                    ? "audited" : "latest reported, not audited (REVIEW: only an audited balance sheet can support ELIGIBLE)"}.
+                </p>
                 <ul className="mt-1">
                   {f.preview.conditions.map((c) => (
                     <li key={c.key} className="py-0.5" data-equity-condition={c.key}>

@@ -58,10 +58,12 @@ export const AAOIFI_SS21_PROFILE = {
     "I-5 (Q5): book values are NOT substituted for the market values §3/19 requires; without a cited market-value figure that condition is REVIEW.",
     "I-6 (Q7/Q11): no buffers or index-membership history; missing, stale, mismatched or undisclosed facts are REVIEW.",
     "P-1 (product freshness): a balance sheet more than 18 months old is stale (a newer one is due), so REVIEW.",
+    "I-7 (owner direction, §3/4/5 AR «مركز مالي مدقق» = audited): only an AUDITED balance sheet can support ELIGIBLE; a latest-reported (unaudited, e.g. interim) statement is REVIEW. An unaudited statement may still show a ratio failing.",
+    "I-8: §3/19 market values must be in the balance sheet's currency, measured at its date (≤ 4 days before), and their total cannot be below the cash and receivables on that balance sheet; otherwise REVIEW.",
   ],
   effect: "Selecting this applies only to stocks for YOUR account: each stock is evaluated from facts you have adopted for "
     + "that exact listing. Without adopted facts a stock stays REVIEW. Under the current interpretations a stock can be "
-    + "ELIGIBLE only when its facts include a cited MARKET value of tangible assets (§3/19), so most stocks will read "
+    + "ELIGIBLE only when its facts come from an AUDITED balance sheet and include a cited MARKET value of tangible assets (§3/19), so most stocks will read "
     + "REVIEW or EXCLUDED. Under Shariah Mode ON, REVIEW and EXCLUDED block new BUY exposure, checked again at the moment "
     + "of every order (including running automations); nothing is sold, no decision is re-approved, ETFs stay REVIEW, "
     + "and your crypto decisions and Mode are unchanged. Other accounts are not affected.",
@@ -74,7 +76,7 @@ export const AAOIFI_SS21_PROFILE = {
 } as const;
 
 export type ConditionKey =
-  | "freshness" | "activity" | "memorandum" | "interest_debt" | "interest_deposits" | "prohibited_income" | "tangible_assets";
+  | "freshness" | "audited_statement" | "activity" | "memorandum" | "interest_debt" | "interest_deposits" | "prohibited_income" | "tangible_assets";
 export type ConditionOutcome = "PASS" | "FAIL" | "REVIEW";
 
 export interface ConditionResult {
@@ -158,6 +160,14 @@ function marketCapRatio(
       : `${label} is 30% or more of market capitalisation (strict limit, interpretation I-1).` };
 }
 
+/** I-8: cash + receivables (face value) on the balance sheet exceed the stated market-value total assets. */
+function monetaryExceeds(total: Amount, unit: AmountUnit, fin: EquityFactsV1["financials"]): boolean {
+  const parts = [fin.cashAndEquivalents, fin.receivables].filter((v): v is Amount => typeof v === "string");
+  if (parts.length === 0) return false;
+  const sum = parts.map((v) => toFraction(v, fin.unit)).reduce((a, b) => ({ n: a.n * b.d + b.n * a.d, d: a.d * b.d }));
+  return compareFractions(sum, toFraction(total, unit)) > 0;
+}
+
 export function evaluateAaoifiSs21(facts: EquityFactsV1 | null, evaluatedAt: Date = new Date()): AaoifiEvaluation {
   const at = evaluatedAt.toISOString();
   const finish = (conditions: ConditionResult[], purificationPerShare: string | null = null): AaoifiEvaluation => {
@@ -181,6 +191,12 @@ export function evaluateAaoifiSs21(facts: EquityFactsV1 | null, evaluatedAt: Dat
   }
 
   const conditions: ConditionResult[] = [];
+  // I-7: the last AUDITED financial position (§3/4/5, owner direction); unaudited facts are unverified → REVIEW.
+  conditions.push(fin.statementKind === "audited_annual"
+    ? { key: "audited_statement", section: "§3/4/5", outcome: "PASS", inequality: null,
+      reason: `The figures come from the audited balance sheet of ${fin.balanceSheetDate}.` }
+    : { key: "audited_statement", section: "§3/4/5", outcome: "REVIEW", inequality: null,
+      reason: `The figures come from a latest-reported (not audited) balance sheet of ${fin.balanceSheetDate}; only an audited one can support ELIGIBLE (I-7).` });
   const act = facts.activities;
   // Activity (§2/1, §3/4/1 named examples; I-3).
   if (act.namedProhibitedActivity === "riba_interest_dealing" || act.namedProhibitedActivity === "pork"
@@ -250,9 +266,15 @@ export function evaluateAaoifiSs21(facts: EquityFactsV1 | null, evaluatedAt: Dat
   if (!tv) {
     conditions.push({ key: "tangible_assets", section: "§3/19", outcome: "REVIEW", inequality: null,
       reason: "SS 21 requires the MARKET value of tangible assets, benefits and rights to be at least 30% of total assets; no cited market value is adopted and book values are not substituted (I-5, Q5)." });
-  } else if (tv.asOf < staleBefore) {
+  } else if (tv.currency !== fin.currency) {
     conditions.push({ key: "tangible_assets", section: "§3/19", outcome: "REVIEW", inequality: null,
-      reason: `The market-value figures (${tv.asOf}) are stale (P-1).` });
+      reason: `The market values are in ${tv.currency} but the balance sheet is in ${fin.currency}; no conversion is assumed (I-8).` });
+  } else if (dayDiff(fin.balanceSheetDate, tv.asOf) < 0 || dayDiff(fin.balanceSheetDate, tv.asOf) > MARKET_CAP_DATE_TOLERANCE_DAYS) {
+    conditions.push({ key: "tangible_assets", section: "§3/19", outcome: "REVIEW", inequality: null,
+      reason: `The market values are dated ${tv.asOf}, not the balance-sheet date ${fin.balanceSheetDate} (I-8).` });
+  } else if (monetaryExceeds(tv.totalAssets, tv.unit, fin)) {
+    conditions.push({ key: "tangible_assets", section: "§3/19", outcome: "REVIEW", inequality: null,
+      reason: "The market-value total assets are below the cash and receivables on the same balance sheet, so the two sets of figures disagree (I-8)." });
   } else {
     const num = toFraction(tv.tangibleAssets, tv.unit);
     const den = toFraction(tv.totalAssets, tv.unit);

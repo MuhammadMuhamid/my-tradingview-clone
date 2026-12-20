@@ -50,7 +50,7 @@ const evaluation = (status: EquityEvaluation["status"]): EquityEvaluation => ({
 const factSet = (state: EquityFactSet["state"]): EquityFactSet => ({
   factSetId: "11", instrumentId: STOCK,
   facts: { schema: "TS_EQUITY_FACTS_V1", security: { instrumentId: STOCK, issuerName: "Fixture Co (SYNTHETIC)", ticker: "FIXT" },
-    financials: { balanceSheetDate: "2026-06-30", currency: "USD" } },
+    financials: { balanceSheetDate: "2026-06-30", currency: "USD", statementKind: "latest_reported" } },
   factsSha256: "a".repeat(64), sourceLabel: null, importedBy: "b@example.test", importedAt: "2026-12-19T00:00:00.000Z",
   adoptedBy: state === "imported" ? null : "b@example.test", adoptedAt: state === "imported" ? null : "2026-12-19T00:00:00.000Z",
   supersededAt: null, state, preview: evaluation("EXCLUDED"),
@@ -131,7 +131,9 @@ test("facts are imported (not in force), adopted explicitly, and each condition 
   await settle(6);
   assert.deepEqual(calls.map((c) => c.path), ["import"]);
   const row = document.querySelector("[data-equity-fact-set='11']");
-  assert.match(row?.textContent ?? "", /FIXT · NASDAQ.*Imported — not in force.*EXCLUDED/s);
+  assert.match(row?.textContent ?? "", /FIXT · NASDAQ.*Imported — not in force.*Preview.*EXCLUDED/s);
+  assert.ok(row?.querySelector("[data-equity-preview-pill]"), "an imported document's status is a preview (review L2)");
+  assert.match(row?.querySelector("[data-equity-statement-kind]")?.textContent ?? "", /latest reported, not audited \(REVIEW/);
   assert.doesNotMatch(row?.textContent ?? "", /instrument:v1:/, "a ticker, never the canonical id");
   assert.match(row?.querySelector("[data-equity-condition='interest_debt']")?.textContent ?? "",
     /FAIL.*§3\/4\/2.*= 30\.0000% < 30% → false/s);
@@ -139,6 +141,7 @@ test("facts are imported (not in force), adopted explicitly, and each condition 
   await settle(6);
   assert.deepEqual(calls.map((c) => c.path), ["import", "adopt"]);
   assert.match(document.querySelector("[data-equity-fact-set='11']")?.textContent ?? "", /Adopted/);
+  assert.ok(document.querySelector("[data-equity-preview-pill]"), "adopted but no methodology selected: still a preview");
   assertAbsent(screen.queryByRole("button", { name: "Adopt" }), "an adopted document is not offered again");
 });
 

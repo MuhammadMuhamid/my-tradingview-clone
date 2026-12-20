@@ -57,8 +57,13 @@ export type SpotSide = "BUY" | "SELL";
  */
 export interface ShariahRequestContext {
   mode: ShariahMode;
-  /** TS_SHARIAH_V1 whenever mode is "enforce"; null when the mode is off. */
-  policyVersion: PolicyVersion | null;
+  /**
+   * TS_SHARIAH_V1 whenever mode is "enforce"; null when the mode is off.
+   * R20-08: a stock/fund answered under the account's selected methodology
+   * names THAT methodology (e.g. AAOIFI_SS21_TS1). Such an answer is a typed
+   * answer and is never signed onto a Bot request (`signableContext`).
+   */
+  policyVersion: PolicyVersion | EquityMethodologyId | null;
   /** The registry's own scalar identity, unconverted. Null when unresolvable. */
   assetId: string | null;
   baseAsset: string | null;
@@ -392,7 +397,7 @@ export async function evaluateShariahGate(
       }
       const effectiveStatus = equity?.evaluation.status ?? "REVIEW";
       const context: ShariahRequestContext = {
-        mode, policyVersion: mode === "enforce" ? TS_SHARIAH_V1 : null, assetId: null, baseAsset: null,
+        mode, policyVersion: mode === "enforce" ? methodology : null, assetId: null, baseAsset: null,
         effectiveStatus, publicationId: null,
       };
       const decision = decideSpotExposure({ mode, side: intent.side, effectiveStatus });
@@ -565,7 +570,9 @@ export async function assertShariahScopeAllowed(
  * (a typed BUY is refused), so this changes no reachable spot behaviour.
  */
 export function signableContext(decision: ShariahGateDecision): ShariahRequestContext | null {
-  return decision.instrumentRule !== null && decision.context.mode === "enforce" ? null : decision.context;
+  if (decision.instrumentRule !== null && decision.context.mode === "enforce") return null;
+  // Only the crypto policy is a signable answer; a methodology-labelled block never travels.
+  return decision.context.policyVersion === null || decision.context.policyVersion === TS_SHARIAH_V1 ? decision.context : null;
 }
 
 /**

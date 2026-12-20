@@ -158,6 +158,9 @@ test("R20-08 AAOIFI: personal methodology, explicit fact adoption, per-account g
     assert.equal(list.find((r) => r.factSetId === adminFactSet)!.state, "superseded");
     // Re-import of the old document is a new row, but adopting it over a newer balance sheet is refused.
     const old = await send("POST", "/api/shariah/equity-facts/import", "admin", { facts: cleanFacts() });
+    const superseded = await send("POST", `/api/shariah/equity-facts/${adminFactSet}/adopt`, "admin");
+    assert.equal(superseded.statusCode, 409);
+    assert.match(superseded.json().error, /superseded by later adopted facts.*at least as recent/);
     const refused = await send("POST", `/api/shariah/equity-facts/${old.json().factSet.factSetId}/adopt`, "admin");
     assert.equal(refused.statusCode, 409);
     assert.match(refused.json().error, /older document cannot replace/);
