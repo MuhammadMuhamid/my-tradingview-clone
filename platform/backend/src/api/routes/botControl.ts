@@ -774,8 +774,10 @@ export async function botControlRoutes(app: FastifyInstance): Promise<void> {
     const answer = readAnswer(await botControlCommand({ method: "GET", path: `${BOT_BASE}/account/status`,
       accept: botControlReplies.accountStatus, timeoutMs: timeouts.defaultMs, account }));
     // R21 item 8: the Platform half of the same switches — this account's own automations' deliveries.
-    if (answer.status !== 200) return reply.code(answer.status).send(answer.payload);
-    return reply.send({ ...answer.payload, automationDeliveries: await liveSafety.getAccountAutomationControls(account) });
+    // It is answered even when the Bot's read failed (review MEDIUM-1): the Bot's status code and error
+    // stay as they are, so the Bot half is never pretended, and the delivery switch stays visible and usable.
+    const automationDeliveries = await liveSafety.getAccountAutomationControls(account);
+    return reply.code(answer.status).send({ ...answer.payload, automationDeliveries });
   });
   app.post("/api/bot/account/halt", async (req, reply) => runCommand(req, reply, accountHaltSpec));
   app.post("/api/bot/account/entries", async (req, reply) => runCommand(req, reply, accountEntriesSpec));

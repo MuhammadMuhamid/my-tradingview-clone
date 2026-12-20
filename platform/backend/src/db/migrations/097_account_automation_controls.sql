@@ -1,4 +1,4 @@
--- 096: R21 item 8 (owner decision 2026-12-20) — an account's own controls for
+-- 097: R21 item 8 (owner decision 2026-12-20) — an account's own controls for
 -- its OWN automations' external deliveries (3Commas, custom webhooks; and, at
 -- the same chokepoint, its paper/off automations).
 --

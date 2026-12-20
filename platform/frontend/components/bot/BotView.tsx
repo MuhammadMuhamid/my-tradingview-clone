@@ -25,7 +25,7 @@ import {
 } from "@/components/ui";
 import {
   api, ApiError, botControlApi,
-  type BotControlPanel, type BotSummary, type BotTradesPage, type BotViewBot, type BotViewTrade,
+  type BotControlPanel, type BotRiskView, type BotSummary, type BotTradesPage, type BotViewBot, type BotViewTrade,
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { signClass } from "@/lib/format";
@@ -197,6 +197,15 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
   const operatorOnly = isOperator ? commandsBlocked : "Set by the operator for the whole installation.";
 
   const facts = panel?.facts ?? null;
+  // R21 review LOW-1: the operator also sees the installation read (C3): every account's loss and what the
+  // emergency limit counts. Never fetched for an ordinary account (installation totals are not theirs).
+  const [installationRisk, setInstallationRisk] = useState<BotRiskView | null>(null);
+  useEffect(() => {
+    if (!isOperator || !panel) return;
+    let live = true;
+    botControlApi.riskLimits().then((r) => { if (live) setInstallationRisk(r); }, () => { if (live) setInstallationRisk(null); });
+    return () => { live = false; };
+  }, [isOperator, panel]);
   const halted = facts?.halt.halted ?? null;
   const unreachable = overviewError && !connectionIsOff(overviewError);
   const off = connectionIsOff(overviewError);
@@ -318,7 +327,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
       <EntriesCard panel={panel} operator={isOperator} canCommand={canOperate} commandsBlocked={commandsBlocked}
         twoFactorEnabled={!twoFactorOff} onChanged={refreshAfterCommand} />
 
-      <RiskLimitsCard risk={facts?.risk ?? null} disabled={!canOperate} disabledReason={operatorOnly ?? undefined}
+      <RiskLimitsCard risk={facts?.risk ?? null} installation={isOperator ? installationRisk : null} disabled={!canOperate} disabledReason={operatorOnly ?? undefined}
         onSubmit={(patch, credential) => commands.run({
           intent: `risk_limits:bot:${JSON.stringify(patch)}`, label: "Risk limits",
           send: (requestId) => botControlApi.setRiskLimits(requestId, patch, credential),

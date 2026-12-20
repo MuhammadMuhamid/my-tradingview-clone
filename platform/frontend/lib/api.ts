@@ -1561,6 +1561,13 @@ export interface BotRiskView {
   latched: boolean;
   /** The loss is at or past the limit right now (Bot OD-3 and later; absent on an older Bot). */
   dailyLossBreached?: boolean;
+  /** OWNER17 ACCT-C: "account" = `snapshot` is the signed-in account's own figures (an account-named C0). */
+  snapshotScope?: "account";
+  /**
+   * R21 item 7 (installation reads only): the rolling loss the emergency daily-loss limit counts —
+   * the accounts still trading, together. Absent on an account-named read and on an older Bot.
+   */
+  countedLossInWindow?: number;
 }
 /** C0, as the Bot reports it. `dryRun` and `halt` are independent facts. */
 export interface BotControlStatus {
@@ -1816,6 +1823,28 @@ export const botControlApi = {
       { requestId, archived, credential }),
   /** OWNER17 ACCT-C: this account's own halt / entries pause, beside the global ones. */
   accountStatus: () => req<BotAccountStatus>("/api/bot/account/status"),
+  /**
+   * R21 review MEDIUM-1: the same read, keeping the Platform half (this account's automations'
+   * deliveries) when the Bot's read failed. `status` is null and `botError` says why in that case.
+   */
+  accountStatusWithDeliveries: async (): Promise<{ status: BotAccountStatus | null; botError: string | null;
+    deliveries: BotAccountStatus["automationDeliveries"] | null }> => {
+    const path = "/api/bot/account/status";
+    let res: Response;
+    try { res = await fetch(path, { cache: "no-store" }); } catch {
+      return { status: null, botError: "Trading Scene could not be reached.", deliveries: null };
+    }
+    if (res.status === 401) { redirectToSignIn(path); }
+    let parsed: unknown;
+    try { parsed = await res.json(); } catch { parsed = undefined; }
+    const body = isPlainObject(parsed) ? parsed : {};
+    const d = body.automationDeliveries;
+    const deliveries = isPlainObject(d) && typeof d.halted === "boolean" && typeof d.entriesPaused === "boolean"
+      ? d as unknown as NonNullable<BotAccountStatus["automationDeliveries"]> : null;
+    if (res.ok) return { status: body as unknown as BotAccountStatus, botError: null, deliveries };
+    return { status: null, deliveries,
+      botError: typeof body.error === "string" ? body.error : `The Bot's status could not be read (${res.status}).` };
+  },
   /** R21 item 8: two halves — the account's own automations' deliveries (Platform) and the Bot. */
   setAccountHalt: (requestId: string, halted: boolean, reason: string, credential: BotCredential) =>
     botControlSendTwoHalves("/api/bot/account/halt",

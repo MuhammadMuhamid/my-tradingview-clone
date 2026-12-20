@@ -162,6 +162,12 @@ test("personal controls for the account's own automations' deliveries", async (t
         [true, 503, "bot_channel_not_configured"]);
       assert.equal(bot.requests.length, 0);
       assert.equal((await own(friendId)).entriesPaused, true);
+      // Review MEDIUM-1: the status read still carries the Platform half, beside the Bot's own failure.
+      const status = await call(friend, "GET", "/api/bot/account/status");
+      assert.notEqual(status.statusCode, 200, "the Bot half is not pretended");
+      assert.equal(typeof status.json().code, "string");
+      assert.deepEqual([status.json().automationDeliveries.halted, status.json().automationDeliveries.entriesPaused],
+        [true, true]);
     } finally { config.manualTradingBotUrl = bot.url; }
   });
 

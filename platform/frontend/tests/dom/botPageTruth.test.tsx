@@ -232,3 +232,27 @@ test("H2: the /bot server HTML hydrates without a mismatch, even with the retire
   await act(async () => { root?.unmount(); });
   container.remove();
 });
+
+test("R21 review LOW-1: the operator sees their own loss, every account's, and what the emergency limit counts", async () => {
+  account("admin");
+  const own = panel({}, { realisedPnlInWindow: -3 });
+  own.facts!.risk = { ...own.facts!.risk, snapshotScope: "account" };
+  botFixtures({ panel: own });
+  server.routes.set("GET /api/bot/control/risk-limits", () => ({ ...own.facts!.risk, snapshotScope: undefined,
+    snapshot: { openExposureQuote: 0, openTrades: 0, realisedPnlInWindow: -110 }, countedLossInWindow: 10 }));
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(8);
+  const card = screen.getByRole("heading", { name: "Risk limits" }).closest(".rounded-md") as HTMLElement;
+  assert.ok(within(card).getByText(/Daily loss, your account/));
+  assert.match(card.querySelector("[data-figure='every-account-loss']")?.textContent ?? "", /110 USDT/);
+  assert.match(card.querySelector("[data-figure='counted-loss']")?.textContent ?? "",
+    /Counted by the emergency limit \(accounts still trading\)10 USDT of 50 USDT/);
+});
+
+test("R21 review LOW-1: an ordinary account is never sent the installation read", async () => {
+  account("user");
+  botFixtures();
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  assert.equal(server.callsTo("/api/bot/control/risk-limits").length, 0);
+});

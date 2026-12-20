@@ -39,7 +39,7 @@ export type HaltSource = "operator" | "daily_loss" | "exposure" | "concurrency" 
 
 /**
  * R21 item 8: one account's own switches for ITS automations' deliveries
- * (migration 096). Set by the account itself from Trading Scene, beside the
+ * (migration 097). Set by the account itself from Trading Scene, beside the
  * same switches at the Bot. Neither touches another account, and neither
  * closes or changes anything at an external provider.
  */

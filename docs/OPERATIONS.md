@@ -103,7 +103,7 @@ operator's and apply to every account.
 
 | Switch | Stops | Does NOT stop |
 |---|---|---|
-| **Personal halt** — "Halt all my automation" (`/api/bot/account/halt`) | Two halves, answered separately. **Platform half** (R21 item 8, migration 096 `account_automation_controls`): every delivery of this account's own automations — 3Commas and custom-webhook (and paper/off) — entries AND exits. **Bot half**: this account's bots' webhook/Platform signals (BUY and SELL), its manual BUYs, and its TP/SL pollers (exactly the Bot halt, for one account) | Its own manual SELL / *Close* / *Partial*; any other account. **Nothing at an external provider**: Trading Scene cannot close or change a position held at 3Commas or behind a webhook, and that provider's own TP/SL keeps running. Exit signals missed while halted are not replayed |
+| **Personal halt** — "Halt all my automation" (`/api/bot/account/halt`) | Two halves, answered separately. **Platform half** (R21 item 8, migration 097 `account_automation_controls`): every delivery of this account's own automations — 3Commas and custom-webhook (and paper/off) — entries AND exits. **Bot half**: this account's bots' webhook/Platform signals (BUY and SELL), its manual BUYs, and its TP/SL pollers (exactly the Bot halt, for one account) | Its own manual SELL / *Close* / *Partial*; any other account. **Nothing at an external provider**: Trading Scene cannot close or change a position held at 3Commas or behind a webhook, and that provider's own TP/SL keeps running. Exit signals missed while halted are not replayed |
 | **Personal entries pause** — "Pause my new entries" (`/api/bot/account/entries`) | Platform half: this account's automations' ENTRY deliveries. Bot half: this account's BUYs at the Bot | Exits and protective deliveries (always sent), TP/SL, other accounts |
 | **Personal risk limits** (`PATCH /api/bot/account/risk-limits`, fresh code) | This account's new BUYs at the Bot when ITS OWN open exposure, open trades or rolling realised loss reach ITS limits. Reaching its daily-loss limit switches on its **personal** Bot halt (`haltedBy: daily_loss`); resuming it is refused (409 `still_breached`) while the loss is still at the limit | Exits; other accounts; the global halt; 3Commas / custom-webhook deliveries (Trading Scene does not see those trades' results) |
 | **Bot global halt / limits** (operator) | Every account at the Bot. The installation limits are the **emergency** backstop (values unchanged): exposure and open trades count every account together (refuse entries, never latch); the daily-loss limit counts the accounts **still trading** together and latches the global Bot halt for everyone | 3Commas / custom-webhook deliveries |
@@ -128,7 +128,12 @@ operator's and apply to every account.
   loss can only lower the total, so the backstop is never stricter than before;
   it is narrower by exactly those accounts, whose own latch holds them (their
   TP/SL is held as under the global latch). Exposure and open-trade totals are
-  unchanged and still count every account together.
+  unchanged and still count every account together. Consequence (review LOW-1):
+  the realised loss of accounts already at their own limit is not capped at the
+  installation level; they cannot enter again, and if the exposure cap is null
+  nothing else totals them. The operator's Risk limits card shows "Daily loss,
+  every account" beside "Counted by the emergency limit (accounts still
+  trading)" (Bot C3 `countedLossInWindow`, installation reads only).
 - **Deliveries (R21 item 8).** An account's halt / pause applies to its own
   automations at the live runner's one chokepoint, after the installation gate;
   a held signal is a `blocked` alert (`[blocked: account_halted]` /
@@ -140,8 +145,11 @@ operator's and apply to every account.
   are audited `platform.account_automations_*` / `platform.account_entries_*`.
   Step-up is unchanged (grant; the password is accepted only for halting /
   pausing). A Bot-host break-glass personal halt and the Bot's daily-loss latch
-  set only the Bot half. Halts set before migration 096 have no Platform half
-  until set again.
+  set only the Bot half. Halts set before migration 097 have no Platform half
+  until set again. The deliveries half is read and switched by Trading Scene
+  even while the Bot cannot be read (`/api/bot/account/status` keeps the Bot's
+  error status and adds `automationDeliveries`); the card then shows the Bot
+  half as "Bot unavailable" and states when the two halves differ.
 
 ### Pause new entries (added 2026-11-09, OD-3)
 

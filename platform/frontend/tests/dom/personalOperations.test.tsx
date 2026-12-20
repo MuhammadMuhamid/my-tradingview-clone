@@ -16,7 +16,7 @@ import OperationsPage from "@/app/operations/page";
 import { resetSessionForTests } from "@/lib/session";
 import {
   GLOBAL_HALT_NOTE, INSTALLATION_LIMITS_NOTE, PERSONAL_HALT_DELIVERIES, PERSONAL_HALT_POLICY, PERSONAL_LIMITS_NOTE,
-  PERSONAL_PAUSE_POLICY,
+  PERSONAL_PAUSE_POLICY, SPLIT_STATE_NOTE,
   personalLimitsPatch,
 } from "@/components/bot/PersonalControlsCard";
 import { ACCOUNT_STATUS, account } from "./botFixtures";
@@ -76,7 +76,7 @@ test("ACCT-C: halting one's own trading goes to the account route with a reason,
   assert.equal(payload.reason, "taking a break");
   assert.equal(server.callsTo("/api/bot/control/halt").length, 0);
   // Each half is reported from its own answer.
-  assert.match(body(), /Your 3Commas \/ webhook deliveries: halted \(nothing is sent; nothing is closed at the provider\)\./);
+  assert.match(body(), /Your automations' deliveries \(3Commas, webhook, paper\): halted \(nothing is sent; nothing is closed at the provider\)\./);
 });
 
 test("R21-8: the deliveries half is shown from its own state; a Bot half that was not sent is never shown as done", async () => {
@@ -93,7 +93,7 @@ test("R21-8: the deliveries half is shown from its own state; a Bot half that wa
   render(<AppRoute path="/operations"><OperationsPage /></AppRoute>);
   await settle(6);
   const own = document.querySelector("[data-control='deliveries']")!;
-  assert.match(own.textContent ?? "", /Your 3Commas \/ webhook deliveries · sending/);
+  assert.match(own.textContent ?? "", /Your automations' deliveries \(3Commas, webhook, paper\) · sending/);
   // The provider limitation and the pause/halt difference are stated at the control, not in a disclosure.
   for (const fact of [PERSONAL_HALT_DELIVERIES, PERSONAL_PAUSE_POLICY]) {
     const holder = [...document.querySelectorAll("p")].find((p) => p.textContent === fact);
@@ -114,13 +114,44 @@ test("R21-8: the deliveries half is shown from its own state; a Bot half that wa
   if (confirm && !(confirm as HTMLButtonElement).disabled) fireEvent.click(confirm);
   await settle(8);
 
-  assert.match(body(), /Your 3Commas \/ webhook deliveries: halted/);
+  assert.match(body(), /Your automations' deliveries \(3Commas, webhook, paper\): halted/);
   assert.match(document.querySelector("[data-control='deliveries']")!.textContent ?? "", /halted: nothing is sent/);
   assert.match(document.querySelector("[data-control='personal']")!.textContent ?? "", /Your Bot halt · not halted/,
     "the Bot half is not inferred from the Platform half");
   // One half is still running at the Bot, the other is halted: both actions are offered.
   assert.ok(screen.getByRole("button", { name: "Resume my automation…" }));
   assert.ok(screen.getByRole("button", { name: "Halt all my automation…" }));
+});
+
+test("R21 review MEDIUM-1: with the Bot unreadable, the deliveries half is still shown, settable and liftable", async () => {
+  account("user");
+  server.routes.set("GET /api/bot/account/status", () => new Response(JSON.stringify({
+    code: "bot_unreachable", error: "The execution bot could not be reached.",
+    automationDeliveries: { halted: true, haltedReason: "trip", haltedAt: null, entriesPaused: false,
+      entriesPausedReason: null, entriesPausedAt: null } }), { status: 502, headers: { "content-type": "application/json" } }));
+  render(<AppRoute path="/operations"><OperationsPage /></AppRoute>);
+  await settle(6);
+  assert.match(document.querySelector("[data-control='deliveries']")!.textContent ?? "", /halted: nothing is sent/);
+  assert.match(document.querySelector("[data-control='personal']")!.textContent ?? "", /Your Bot halt · Bot unavailable/,
+    "the Bot half is never pretended");
+  assert.match(body(), /can still be halted, paused or resumed/);
+  assert.ok(screen.getByRole("button", { name: "Resume my automation…" }), "a delivery halt can be lifted during a Bot outage");
+  assert.ok(screen.getByRole("button", { name: "Halt all my automation…" }));
+  assert.equal(document.querySelector("[data-control='global']"), null, "no Bot-only facts are invented");
+});
+
+test("R21 review LOW-3: a split state (Bot halted, deliveries sending) is stated, not contradicted", async () => {
+  account("user");
+  server.routes.set("GET /api/bot/account/status", () => ({ ...ACCOUNT_STATUS,
+    personal: { ...ACCOUNT_STATUS.personal, halted: true, haltedReason: "daily loss" },
+    automationDeliveries: { halted: false, haltedReason: null, haltedAt: null, entriesPaused: false,
+      entriesPausedReason: null, entriesPausedAt: null } }));
+  render(<AppRoute path="/operations"><OperationsPage /></AppRoute>);
+  await settle(6);
+  assert.ok(body().includes(SPLIT_STATE_NOTE));
+  assert.match(document.querySelector("[data-control='personal']")!.textContent ?? "", /Your Bot halt · halted/);
+  assert.match(document.querySelector("[data-control='deliveries']")!.textContent ?? "", /· sending/);
+  assert.match(PERSONAL_HALT_POLICY, /paper or off automations/, "LOW-4: every held delivery kind is named");
 });
 
 test("ACCT-E: an account sees and sets its OWN risk limits, with what each switch stops; never the installation's", async () => {

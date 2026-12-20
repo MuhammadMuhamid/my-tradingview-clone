@@ -48,8 +48,13 @@ export function riskPatch(limits: BotRiskLimitsView, draft: Draft):
   return { patch };
 }
 
-export function RiskLimitsCard({ risk, disabled, disabledReason, onSubmit }: {
+export function RiskLimitsCard({ risk, installation, disabled, disabledReason, onSubmit }: {
   risk: BotRiskView | null;
+  /**
+   * R21 review LOW-1: the installation read (C3, operator only): every account's loss and what the
+   * emergency daily-loss limit counts (the accounts still trading). Absent for an ordinary account.
+   */
+  installation?: BotRiskView | null;
   disabled: boolean;
   disabledReason?: string;
   onSubmit: (patch: Partial<BotRiskLimitsView>, credential: BotCredential) => Promise<DialogResult>;
@@ -85,8 +90,12 @@ export function RiskLimitsCard({ risk, disabled, disabledReason, onSubmit }: {
               <dd className="tabular text-ink">{usd(risk.snapshot.openExposureQuote)} of {risk.limits.maxTotalExposureQuote === null ? "no limit" : usd(risk.limits.maxTotalExposureQuote)}</dd></div>
             <div><dt className="text-xs text-ink-muted">Open trades (incl. pending entries)</dt>
               <dd className="tabular text-ink">{risk.snapshot.openTrades} of {risk.limits.maxConcurrentTrades ?? "no limit"}</dd></div>
-            <div><dt className="text-xs text-ink-muted">Daily loss, every account (rolling {risk.limits.dailyLossWindowHours} h)</dt>
+            <div><dt className="text-xs text-ink-muted">Daily loss, {risk.snapshotScope === "account" ? "your account" : "every account"} (rolling {risk.limits.dailyLossWindowHours} h)</dt>
               <dd className="tabular text-ink">{usd(countedLoss(risk.snapshot.realisedPnlInWindow))} of {risk.limits.maxDailyLossQuote === null ? "no limit (off)" : usd(risk.limits.maxDailyLossQuote)}</dd></div>
+            {installation && risk.snapshotScope === "account" && <div data-figure="every-account-loss"><dt className="text-xs text-ink-muted">Daily loss, every account (rolling {installation.limits.dailyLossWindowHours} h)</dt>
+              <dd className="tabular text-ink">{usd(countedLoss(installation.snapshot.realisedPnlInWindow))}</dd></div>}
+            {installation && typeof installation.countedLossInWindow === "number" && <div data-figure="counted-loss"><dt className="text-xs text-ink-muted">Counted by the emergency limit (accounts still trading)</dt>
+              <dd className="tabular text-ink">{usd(installation.countedLossInWindow)} of {installation.limits.maxDailyLossQuote === null ? "no limit (off)" : usd(installation.limits.maxDailyLossQuote)}</dd></div>}
             <div><dt className="text-xs text-ink-muted">Realised P&amp;L (rolling {risk.limits.dailyLossWindowHours} h, signed)</dt>
               <dd className={`tabular ${signClass(risk.snapshot.realisedPnlInWindow)}`}>{signedUsdt(risk.snapshot.realisedPnlInWindow)}</dd></div>
             <div><dt className="text-xs text-ink-muted">Daily-loss latch</dt>
