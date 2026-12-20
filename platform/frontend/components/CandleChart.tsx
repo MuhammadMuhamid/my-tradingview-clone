@@ -907,7 +907,7 @@ export function CandleChart({
   rangeRowTarget,
   identity,
   onLiveBarBoundary,
-  onCrosshairMove, crosshairTime,
+  onCrosshairMove, crosshairTime, crosshairSource,
   onVisibleRangeChange, visibleRange, followEdgeTime,
   onIndicatorPaneAction,
   onOpenObjectTree,
@@ -1054,6 +1054,12 @@ export function CandleChart({
    * at or before it rather than requiring an exact match.
    */
   crosshairTime?: number | null;
+  /**
+   * R23 S5: the same mirror, pushed rather than rendered — a subscription that
+   * hands this chart the other pane's time on every move, applied without a
+   * React render (`lib/paneSync` `crosshairBus`).
+   */
+  crosshairSource?: (listener: (time: number | null) => void) => () => void;
   /** Visible time span, emitted on scroll and zoom. */
   onVisibleRangeChange?: (range: { from: number; to: number }) => void;
   /** Adopt this exact visible span (date-range sync). */
@@ -4162,9 +4168,15 @@ export function CandleChart({
    * a different instrument, or history that starts later — the crosshair is
    * cleared rather than clamped to a bar the moment does not belong to.
    */
-  useEffect(() => {
+  /** The mirrored time on screen now, or null; see `crosshairSource`. */
+  const mirroredRef = useRef<number | null>(null);
+  const chartTypeForMirror = useRef(chartType);
+  chartTypeForMirror.current = chartType;
+  const applyMirror = useCallback((crosshairTime: number | null): void => {
+    const chartType = chartTypeForMirror.current;
     const chart = chartRef.current;
     const series = seriesRef.current;
+    mirroredRef.current = crosshairTime;
     if (!chart || !series) return;
 
     if (crosshairTime == null) {
@@ -4204,7 +4216,19 @@ export function CandleChart({
       Math.floor(bar.openTime / 1000) as UTCTimestamp,
       series
     );
-  }, [crosshairTime, chartReady, chartType]);
+  }, []);
+  useEffect(() => {
+    if (crosshairSource === undefined) applyMirror(crosshairTime ?? null);
+  }, [crosshairTime, crosshairSource, chartReady, chartType, applyMirror]);
+  useEffect(() => {
+    if (!crosshairSource) return undefined;
+    const stop = crosshairSource((time) => {
+      if (time === mirroredRef.current) return;
+      applyMirror(time);
+    });
+    // A new source (sync switched, pane re-keyed) starts from no mirror.
+    return () => { stop(); applyMirror(null); };
+  }, [crosshairSource, chartReady, chartType, applyMirror]);
 
   /*
    * ── TVP8 R1c-20 / R1b-08: no time label without a crosshair ──────────────
@@ -4227,7 +4251,7 @@ export function CandleChart({
    */
   useEffect(() => {
     if (chartReady === 0) return;
-    if (crosshairTime != null || indicatorHoverTime !== null) return;
+    if (crosshairTime != null || mirroredRef.current != null || indicatorHoverTime !== null) return;
     chartRef.current?.clearCrosshairPosition();
   }, [chartReady, crosshairTime, indicatorHoverTime, candles]);
 

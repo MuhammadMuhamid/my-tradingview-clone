@@ -361,6 +361,9 @@ export function LayoutMenu({
           {/*
             ── TVP8 R1c-11 / R8: the box, and where it hangs ────────────────
 
+            R23 S4: 216 wide, not 201 — "Download chart data…" is a working
+            row now and truncated to "Download chart dat…" at 201.
+
             `tradingview/layouts-menu-1440-dark.png` +
             `measurements/tv-layouts-menu-20260914.md`: [1106,40,201,523] — 201
             wide, its LEFT edge on the caret's left edge, 2px under the 38px
@@ -374,7 +377,7 @@ export function LayoutMenu({
           */}
           <div ref={menuRef} role="menu" aria-label="Saved layouts" onKeyDown={onMenuKeyDown}
             style={edgeClamp}
-            className="tvc-menu tvc-menu--compact absolute left-0 top-full z-40 mt-[2px] w-[201px]">
+            className="tvc-menu tvc-menu--compact absolute left-0 top-full z-40 mt-[2px] w-[216px]">
             {/* R23 S4: enabled with no layout too — a first save asks for a name. */}
             <Item onClick={onSaveNow} cap={saveCap}>Save layout</Item>
             <button

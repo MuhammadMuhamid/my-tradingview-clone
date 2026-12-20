@@ -62,7 +62,7 @@ import {
 } from "@/lib/deepLink";
 import { useIsMobile } from "@/lib/useIsMobile";
 import {
-  crosshairForPane, DEFAULT_SYNC, followEdgeForPane, loadSync,
+  crosshairBus, crosshairForPane, crosshairSyncActive, DEFAULT_SYNC, followEdgeForPane, loadSync,
   rangeSyncActive, saveSync, SYNC_LABELS, visibleRangeForPane,
   type CrosshairSignal, type RangeSignal, type SyncOptions,
 } from "@/lib/paneSync";
@@ -737,8 +737,16 @@ export default function TvWorkspace() {
    */
   const [cross, setCross] = useState<CrosshairSignal | null>(null);
   const [range, setRange] = useState<RangeSignal | null>(null);
-  const emitCrosshair = useCallback(
-    (paneId: string, time: number | null) => setCross({ paneId, time }), []);
+  /**
+   * R23 S5: a move goes to the other panes through `crosshairBus`, never
+   * through page state — see `lib/paneSync`. The page keeps the time only
+   * while the Data window is open, which is the one page-level reader.
+   */
+  const dataWindowOpenRef = useRef(false);
+  const emitCrosshair = useCallback((paneId: string, time: number | null) => {
+    crosshairBus.publish({ paneId, time });
+    if (dataWindowOpenRef.current) setCross({ paneId, time });
+  }, []);
   const emitRange = useCallback(
     (paneId: string, r: { from: number; to: number }) => setRange({ paneId, ...r }), []);
 
@@ -3053,7 +3061,23 @@ export default function TvWorkspace() {
 
   // The Data window needs the focused pane's cursor even in a one-pane layout.
   // `crosshairForPane` still decides whether sibling panes mirror this signal.
-  const publishCrosshair = emitCrosshair;
+  // R23 S5: and with neither a Data window nor a second chart following it,
+  // nothing listens, so a pointer move costs the page nothing at all.
+  dataWindowOpenRef.current = panel === "objects";
+  const crosshairMirrored = crosshairSyncActive(sync) && paneCount > 1 && workspace.maximizedPaneId === null;
+  const publishCrosshair = panel === "objects" || crosshairMirrored ? emitCrosshair : undefined;
+  /** One stable subscription per pane id; it re-subscribes only when sync changes. */
+  const crosshairSources = useMemo(() => {
+    const cache = new Map<string, (listener: (time: number | null) => void) => () => void>();
+    return (paneId: string) => {
+      let source = cache.get(paneId);
+      if (!source) {
+        source = (listener) => crosshairBus.subscribe((signal) => listener(crosshairForPane(signal, paneId, sync)));
+        cache.set(paneId, source);
+      }
+      return source;
+    };
+  }, [sync]);
   const publishRange = paneCount > 1 && rangeSyncActive(sync) ? emitRange : undefined;
 
   /*
@@ -3094,7 +3118,8 @@ export default function TvWorkspace() {
         replay={replay}
         replayDrawings={replayDrawings}
         onReplayDrawingsChange={updateReplayDrawings}
-        crosshairTime={crosshairForPane(cross, pane.id, sync)}
+        crosshairTime={null}
+        crosshairSource={crosshairMirrored ? crosshairSources(pane.id) : undefined}
         visibleRange={visibleRangeForPane(range, pane.id, sync)}
         followEdgeTime={followEdgeForPane(range, pane.id, sync)}
         onCrosshairMove={publishCrosshair}
@@ -3176,7 +3201,7 @@ export default function TvWorkspace() {
       />
     );
   }, [sharedRangeRow, rangeRowHost, comparePaneId, paneDecorations, workspace, paneCount, activatePane, changePaneInterval,
-    toggleMaximizePane, closePane, replay, replayDrawings, updateReplayDrawings, cross, range,
+    toggleMaximizePane, closePane, replay, replayDrawings, updateReplayDrawings, crosshairMirrored, crosshairSources, range,
     sync, publishCrosshair, publishRange, tool, clearDrawingTool, magnetMode, drawLocked,
     drawHidden, pickingLevel, pickLevel, pineStartTime, pineEndTime, registerIndicatorsApi,
     registerNativeApi, registerNativeChanged, panel, reportDataWindowPlots, noteDrawingSelection, openChartMenu,
@@ -3445,7 +3470,8 @@ export default function TvWorkspace() {
 
         {/* the panes */}
         <div className="relative flex min-h-0 flex-1 flex-col">
-          {symbolSettled ? <ChartWorkspace workspace={workspace} renderPane={renderPane} />
+          {symbolSettled ? <ChartWorkspace workspace={workspace} renderPane={renderPane}
+            compact={isMobile} onActivate={activatePane} />
             : <div role="status" data-opening-symbol="" className="flex flex-1 items-center justify-center text-sm text-ink-faint">Opening your chart…</div>}
           {sharedRangeRow && (
             <div ref={setRangeRowHost} data-shared-range-row="" className="flex min-h-[38px] shrink-0 flex-col" />

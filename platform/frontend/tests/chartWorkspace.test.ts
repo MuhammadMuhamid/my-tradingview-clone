@@ -385,7 +385,11 @@ test("NO SYNC CONTROL IS DECORATIVE", () => {
   }
   // And the page must actually hand the mirroring props to the panes, which is
   // the wiring that was missing before.
-  assert.match(page, /crosshairTime=\{crosshairForPane\(cross, pane\.id, sync\)\}/);
+  // R23 S5 (contract changed on purpose): the crosshair is pushed to each
+  // pane through `crosshairBus`, still resolved by `crosshairForPane`, rather
+  // than rendered through page state on every pointer move.
+  assert.match(page, /crosshairBus\.subscribe\(\(signal\) => listener\(crosshairForPane\(signal, paneId, sync\)\)\)/);
+  assert.match(page, /crosshairSource=\{crosshairMirrored \? crosshairSources\(pane\.id\) : undefined\}/);
   assert.match(page, /visibleRange=\{visibleRangeForPane\(range, pane\.id, sync\)\}/);
   assert.match(page, /followEdgeTime=\{followEdgeForPane\(range, pane\.id, sync\)\}/);
   assert.match(page, /onCrosshairMove=\{publishCrosshair\}/);
@@ -612,6 +616,8 @@ test("EVERY CHART ON SCREEN IS THE SAME FIRST-CLASS PANE COMPONENT", () => {
 
   // The page renders panes only through the workspace host's render callback.
   assert.match(page, /<ChartWorkspace workspace=\{workspace\} renderPane=\{renderPane\}/);
+  // R23 S5: a phone shows one chart of the layout at a time, with a strip to switch.
+  assert.match(page, /compact=\{isMobile\} onActivate=\{activatePane\}/);
   assert.match(page, /<ChartPane/);
   assert.equal((page.match(/<CandleChart/g) ?? []).length, 0,
     "the page mounts a chart directly, which is how a privileged main chart returns");

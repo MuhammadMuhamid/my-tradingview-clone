@@ -164,7 +164,9 @@ test("save, make a copy, rename, create, autosave and the recent list are all re
    * left edge, 2px under the 38px bar, 32px rows. Ours was 288 wide with
    * `right-0`, so it hung 264px to the left of the control that opened it.
    */
-  assert.match(source, /w-\[201px\]/);
+  // R23 S4: 216 rather than the measured 201 so the now-working
+  // "Download chart data…" row is not cut to "Download chart dat…".
+  assert.match(source, /w-\[216px\]/);
   assert.match(source, /tvc-menu--compact absolute left-0 top-full z-40 mt-\[2px\]/);
 
   /*

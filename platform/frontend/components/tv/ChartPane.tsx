@@ -167,6 +167,8 @@ export interface ChartPaneProps {
 
   // ── synchronisation, already resolved for this pane ──
   crosshairTime: number | null;
+  /** R23 S5: the pushed mirror (see `CandleChart.crosshairSource`). */
+  crosshairSource?: (listener: (time: number | null) => void) => () => void;
   visibleRange: { from: number; to: number } | null;
   followEdgeTime: number | null;
   onCrosshairMove?: (paneId: string, time: number | null) => void;
@@ -1769,6 +1771,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             onAnnotationSelect={props.onAnnotationSelect}
             onCrosshairMove={emitCrosshair}
             crosshairTime={props.crosshairTime}
+            crosshairSource={props.crosshairSource}
             onVisibleRangeChange={emitRange}
             visibleRange={props.visibleRange}
             followEdgeTime={props.followEdgeTime}
