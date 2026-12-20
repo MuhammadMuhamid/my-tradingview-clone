@@ -103,7 +103,7 @@ function HealthBadge({ tone, children }: { tone: HealthTone; children: string })
 function Owner({ of }: { of: "platform" | "bot" }) {
   return (
     <span
-      className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+      className={`relative mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
         of === "bot"
           ? "bg-up/15 text-up"
           : "bg-surface-2 text-ink-faint"
