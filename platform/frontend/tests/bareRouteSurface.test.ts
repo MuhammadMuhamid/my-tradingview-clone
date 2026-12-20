@@ -18,7 +18,9 @@ const read = (file: string) => fs.readFileSync(path.join(ROOT, file), "utf8");
 
 test("bare-route main is a flex column (the reason a root must not shrink)", () => {
   assert.match(read("components/PageFrame.tsx"),
-    /return main\("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden outline-none"\)/);
+    /return main\("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-surface outline-none"\)/);
+  // R22-03: and the scroll container itself is the page surface, so an
+  // overscroll bounce never shows the grey ground beneath a bare page.
 });
 
 test("Profile and the sign-in shell grow with their content instead of ending at one screen", () => {

@@ -62,7 +62,16 @@ export function Nav() {
       {/* The account cell: 52×38, the avatar and the whole product menu. */}
       <ProductMenu variant="rail" />
       <span aria-hidden="true" className="my-2 w-px shrink-0 bg-[var(--ts-rail-separator)]" />
-      <nav aria-label="This page" className="no-scrollbar flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto px-1.5">
+      {/*
+        R22-03: at 390px the strip scrolled its first tab under the edge beside
+        the avatar ("ations" against the separator, reading as the avatar
+        sitting on the label). Below `sm` the tabs are a little tighter, the
+        theme switch lives in the avatar menu (as it does on the chart), and a
+        tab that is still cut off fades out at the strip's edge instead of
+        being sliced against the account cell.
+      */}
+      <nav aria-label="This page" data-nav-strip=""
+        className="no-scrollbar flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto px-1.5">
         {title && (
           // With a tab strip beside it the section title repeats what the
           // active tab already says, and on a phone it is what pushed that
@@ -83,7 +92,7 @@ export function Nav() {
                   aria-current={active ? "page" : undefined}
                   aria-pressed={active}
                   data-help={t.help}
-                  className="tvc-control my-1 flex shrink-0 items-center whitespace-nowrap px-3 text-[14px] text-ink"
+                  className="tvc-control my-1 flex shrink-0 items-center whitespace-nowrap px-2.5 text-[14px] text-ink sm:px-3"
                 >
                   {t.label}
                 </Link>
@@ -94,7 +103,7 @@ export function Nav() {
       </nav>
       <div className="flex shrink-0 items-center gap-1 pr-2">
         <LiveDataChip />
-        <ThemeToggle className="tvc-control flex h-[30px] w-[30px] shrink-0 items-center justify-center text-ink" />
+        <ThemeToggle className="tvc-control hidden h-[30px] w-[30px] shrink-0 items-center justify-center text-ink sm:flex" />
         <Link
           href={HELP_HREF}
           aria-label="Manual"

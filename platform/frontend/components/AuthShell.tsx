@@ -8,11 +8,19 @@ import { PRODUCT_NAME } from "@/lib/navigation";
 import { ChromeTooltip } from "@/components/ui";
 
 export function ProductMark({ size = 28 }: { size?: number }) {
+  // R22-03: the favicon's mark (public/icon.svg) in the theme's own colours — rising candles and the amber light.
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="text-ink">
-      <rect x="2.5" y="3.5" width="19" height="17" rx="3" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M6.5 15.5l3.5-4 2.8 2.2L18 8.5" stroke="currentColor" strokeWidth="1.7"
-        strokeLinecap="round" strokeLinejoin="round" />
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" className="text-ink">
+      <rect x="2" y="2" width="60" height="60" rx="13" stroke="currentColor" strokeWidth="3.5" opacity="0.55" />
+      <g strokeWidth="3.5" strokeLinecap="round">
+        <path d="M15.5 36v21" stroke="var(--ts-negative)" />
+        <path d="M32 24v26" stroke="var(--ts-positive)" />
+        <path d="M48.5 8v33" stroke="var(--ts-positive)" />
+      </g>
+      <rect x="9" y="40" width="13" height="13" rx="2" fill="var(--ts-negative)" />
+      <rect x="25.5" y="28" width="13" height="18" rx="2" fill="var(--ts-positive)" />
+      <rect x="42" y="13" width="13" height="23" rx="2" fill="var(--ts-positive)" />
+      <circle cx="16" cy="18" r="6.5" fill="var(--ts-caution)" />
     </svg>
   );
 }
