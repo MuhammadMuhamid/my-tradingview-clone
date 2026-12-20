@@ -328,6 +328,12 @@ test("independent naive reference: SMA, EMA, Wilder RSI, momentum, %R, stochasti
     up = (up * 13 + Math.max(d, 0)) / 14; dn = (dn * 13 + Math.max(-d, 0)) / 14;
   }
   assert.ok(Math.abs(s.rsi[i]! - (100 - 100 / (1 + up / dn))) < 1e-9);
+  // CCI 20 on the typical price, 0.015 mean deviation
+  const tp = bars.map((b) => (b.high + b.low + b.close) / 3);
+  const win = tp.slice(i - 19, i + 1);
+  const mean = win.reduce((a, b) => a + b, 0) / 20;
+  const md = win.reduce((a, b) => a + Math.abs(b - mean), 0) / 20;
+  assert.ok(Math.abs(s.cci[i]! - (tp[i]! - mean) / (0.015 * md)) < 1e-9);
   // Momentum 10
   assert.ok(Math.abs(s.mom[i]! - (close[i]! - close[i - 10]!)) < 1e-12);
   // Williams %R 14

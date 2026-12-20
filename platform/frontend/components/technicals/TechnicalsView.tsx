@@ -261,7 +261,8 @@ function PivotTable({ model, decimals }: { model: ReturnType<typeof technicalsMo
           <p className="text-[10px] text-ink-faint" data-testid="pivot-basis">
             {PIVOT_PERIOD_LABEL[period]} pivots from the last completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} bar
             ({formatUtc(pivotSource.prev.openTime)} to {formatUtc(pivotSource.prev.closeTime + 1)}: its high, low and
-            close){pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}. Not part of the rating.
+            close){pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}{
+            partialNote(pivotSource.prev)}. Not part of the rating.
           </p>
           <div className="overflow-x-auto">
             <table className="mt-1 w-full min-w-[300px] border-collapse text-[10px] tabular-nums">
@@ -298,6 +299,13 @@ function PivotTable({ model, decimals }: { model: ReturnType<typeof technicalsMo
   );
 }
 
+/** A calendar bar built from fewer trading days than its period has says so. */
+function partialNote(bar: { sourceBarCount?: number; expectedSourceBarCount?: number }): string {
+  const have = bar.sourceBarCount, want = bar.expectedSourceBarCount;
+  return have !== undefined && want !== undefined && have < want
+    ? `; that bar was built from ${have} of ${want} trading days` : "";
+}
+
 function MethodNotes() {
   return (
     <details className="mt-3 text-[10px] text-ink-muted">
@@ -306,7 +314,7 @@ function MethodNotes() {
         <li>15 moving-average and 11 oscillator inputs each vote buy (+1), neutral (0) or sell (−1). Each group is the mean of its votes; the summary is the mean of the two groups.</li>
         <li>Strong sell below −0.5, sell to −0.1, neutral −0.1 to +0.1, buy to +0.5, strong buy above.</li>
         <li>An input without enough bars has no vote; its group and the summary are then withheld, not reweighted.</li>
-        <li>{METHOD.trendRule} (for Stochastic RSI and Bull Bear Power; the public rules do not define it). ADX follows the primary indicator article. Exact parity with any other platform is not claimed.</li>
+        <li>{METHOD.trendRule} (for Stochastic RSI and Bull Bear Power; the public rules do not define it). ADX follows the primary indicator article. {METHOD.aoRule}. {METHOD.cciSource}. Exact parity with any other platform is not claimed.</li>
         <li>Computed from up to {TECHNICALS_BARS} bars; long averages are seeded from the first bars loaded.</li>
         <li>{METHOD.disclaimer}</li>
         <li>Public rules: <a className="underline" href={METHOD.primarySource} target="_blank" rel="noreferrer">Technical Ratings</a> (checked {METHOD.checked}).</li>

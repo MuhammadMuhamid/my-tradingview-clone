@@ -34,6 +34,7 @@
  *               earlier, the same offset the chart's Ichimoku study plots), so
  *               nothing from the future is used.
  *  UO           the documented, unusual direction: > 70 buy, < 30 sell.
+ *  CCI source   typical price (hlc3), CCI's standard input; the rules name none.
  *  Missing      a constituent whose inputs are not yet defined (warm-up) or are
  *               invalid has NO vote — it is not neutral. Its group is then
  *               incomplete: counts and valid values are still shown, but the
@@ -58,6 +59,8 @@ export const METHOD = {
   primarySource: "https://www.tradingview.com/support/solutions/43000614331-technical-ratings/",
   secondarySource: "https://www.tradingview.com/support/solutions/43000475547-what-do-the-ratings-in-the-screener-mean/",
   trendRule: "Uptrend when close > EMA(50) on the evaluated bar, downtrend when close < EMA(50)",
+  aoRule: "AO 'turns upward' read as a direction change: the previous bar fell and this one rises (mirror for sell)",
+  cciSource: "CCI on the typical price (high + low + close) / 3",
   disclaimer: "Describes technical conditions only — not a probability, a recommendation to buy or sell, or Shariah clearance.",
 } as const;
 
@@ -323,7 +326,9 @@ export function ratingSeries(bars: readonly OhlcvBar[]): RatingSeries {
     },
     rsi: rsiSeries(close, 14),
     stochK: st.k, stochD: st.d,
-    cci: cciSeries(close, 20),
+    // CCI on the typical price (hlc3), its standard definition and the chart
+    // CCI study's default; the public rules name no source.
+    cci: cciSeries(high.map((h, i) => (h + low[i]! + close[i]!) / 3), 20),
     plusDi: dmi.plusDi, minusDi: dmi.minusDi, adx: dmi.adx,
     ao: awesomeOscillator(high, low, 5, 34),
     mom: momentum(close, 10),

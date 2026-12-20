@@ -75,6 +75,8 @@ export function autoPivotPeriod(intervalMs: number): PivotPeriod {
 export interface PeriodBar {
   openTime: number; closeTime: number;
   open: number; high: number; low: number; close: number;
+  /** Calendar bars: daily bars found / trading days in the period, when fewer. */
+  sourceBarCount?: number; expectedSourceBarCount?: number;
 }
 
 /**
