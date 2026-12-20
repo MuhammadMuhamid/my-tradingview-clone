@@ -225,6 +225,7 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
         await svc.startup()
         if schedule:
             svc.start_scheduler()
+            svc.warm_snapshot()  # R22: the first visitor no longer pays for (or times out on) the first build
         yield
         await svc.shutdown()
 

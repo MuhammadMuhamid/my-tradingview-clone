@@ -717,6 +717,31 @@ class ScreenerService:
                 self._snapshot = built
             return built
 
+    def warm_snapshot(self) -> threading.Thread | None:
+        """R22: build the first snapshot in a worker thread right after startup.
+
+        Without it the first GET /api/screener after a restart built the table
+        inline (seconds of arithmetic for every symbol and timeframe) and every
+        concurrent reader queued behind _snapshot_lock; on a loaded machine that
+        outlasted the Platform's 15 s request limit and the page saw 503s
+        (observed on the R22 final preview, 3 in a row). Readers that arrive
+        while it builds still wait for it, as before; nobody has to start it.
+        """
+        if self._snapshot is not None:
+            return None
+
+        def work() -> None:
+            started = time.perf_counter()
+            try:
+                self.snapshot()
+                log.info("startup snapshot built in %d ms", (time.perf_counter() - started) * 1000)
+            except Exception:  # the first read builds it instead, as before
+                log.exception("startup snapshot build failed")
+
+        thread = threading.Thread(target=work, name="screener-snapshot-warm", daemon=True)
+        thread.start()
+        return thread
+
     def _invalidate_snapshot(self) -> None:
         """The symbol set, config or calibration changed: the snapshot is wrong, not just old.
 

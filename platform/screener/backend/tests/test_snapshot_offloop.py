@@ -242,3 +242,31 @@ def test_a_failing_rebuild_does_not_loop(tmp_path, monkeypatch, isolated_config)
         assert len(builds) == 1, "a tick without new bars re-ran the failing build"
 
     asyncio.run(run())
+
+
+def test_startup_warms_the_snapshot_so_the_first_read_does_not_build_it(tmp_path, monkeypatch, isolated_config):
+    """R22 final preview: the first GET after a restart built the table inline and timed out (503 ×3)."""
+    svc = _service(tmp_path, monkeypatch, isolated_config)
+    _slow(svc, 1.0, monkeypatch)
+
+    async def run() -> float:
+        await svc.startup()
+        assert svc._snapshot is None
+        thread = svc.warm_snapshot()           # what the app's lifespan does after startup()
+        assert thread is not None
+        await asyncio.to_thread(thread.join, 10)
+        assert svc._snapshot is not None, "no snapshot after the startup warm-up"
+        assert svc.warm_snapshot() is None, "a second warm-up must not rebuild"
+        t0 = time.perf_counter()
+        await asyncio.to_thread(svc.serve_snapshot)  # the first visitor's GET /api/screener
+        return time.perf_counter() - t0
+
+    first_read = asyncio.run(run())
+    assert first_read < 0.5, f"first read still built the table ({first_read:.2f}s)"
+
+
+def test_the_scheduled_app_starts_the_warm_up():
+    import inspect
+    from app import api
+    src = inspect.getsource(api.create_app)
+    assert "svc.warm_snapshot()" in src.split("svc.start_scheduler()")[1].split("yield")[0]
