@@ -93,8 +93,12 @@ function Pill({ children, tone }: { children: string; tone: "warn" | "down" | "n
 function InstallationScope({ operator, attention, summary, children }: {
   operator: boolean; attention: boolean; summary: string; children: ReactNode;
 }) {
+  // R23 G1: attention OPENS the section; it never closes it under the operator. Bound as `open={attention}`,
+  // a resume (attention → false) or a poll snapped the section shut, hiding the outcome just acted on.
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { if (attention && ref.current) ref.current.open = true; }, [attention]);
   return (
-    <details open={attention || undefined} data-installation-details className="group">
+    <details ref={ref} data-installation-details className="group">
       <summary className="cursor-pointer text-sm text-ink-muted hover:text-ink">
         {operator ? "Installation status, halt scope, new-entry pause and emergency limits"
           : "Installation status, halts and emergency limits"} <span className="text-ink-faint">· {summary}</span>

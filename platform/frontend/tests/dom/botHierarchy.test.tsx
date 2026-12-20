@@ -181,3 +181,19 @@ test("R23 D3 review: an unread new-entry pause is said in the folded summary, ne
   const summary = document.querySelector("details[data-installation-details] summary")!;
   assert.match(summary.textContent ?? "", /new-entry pause unknown/);
 });
+
+test("R23 G1: when the attention ends (resume / refresh) the installation section stays open under the operator", async () => {
+  account("admin");
+  botFixtures({ panel: panel({}, { halted: true }) });
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  const details = document.querySelector("details[data-installation-details]") as HTMLDetailsElement;
+  assert.equal(details.open, true, "a halt opens it");
+  botFixtures({ panel: panel({}, { halted: false }) }); // the operator resumed; the next read says not halted
+  const { fireEvent } = await import("@testing-library/react");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await settle(6);
+  assert.match(document.body.textContent ?? "", /Bot halt · not halted/, "the new state was read");
+  assert.equal((document.querySelector("details[data-installation-details]") as HTMLDetailsElement).open, true,
+    "the section the operator is working in does not snap shut");
+});
