@@ -100,6 +100,8 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
     let poll: number | null = null;
     /** The newest quote time held, from either source — an older answer never replaces a newer one. */
     let lastQuoteAt = 0;
+    /** When the STREAM last carried a full quote: the snapshot backs it only while it is silent. */
+    let lastStreamAt = 0;
     const controller = new AbortController();
     void api.marketStream(instrument, "ticker", "1m", controller.signal).then((config) => {
       if (stopped) return;
@@ -116,7 +118,7 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
        * snapshot without both sides, or crossed, changes nothing.
        */
       const snapshot = async (): Promise<void> => {
-        if (stopped || Date.now() - lastQuoteAt < QUOTE_STALE_MS / 2) return;
+        if (stopped || Date.now() - lastStreamAt < QUOTE_STALE_MS / 2) return;
         if (typeof document !== "undefined" && document.hidden) return;
         try {
           const body = await api.marketTickers([instrument], controller.signal);
@@ -143,7 +145,9 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
           const pair = validQuote(event.bid, event.ask);
           if (pair) {
             const at = Math.min(event.observedAt, Date.now());
-            lastQuoteAt = Math.max(lastQuoteAt, at);
+            lastStreamAt = Date.now();
+            if (at < lastQuoteAt) return;   // a newer snapshot already stands
+            lastQuoteAt = at;
             set({ quote: { ...pair, at, source }, reason: null });
             return;
           }

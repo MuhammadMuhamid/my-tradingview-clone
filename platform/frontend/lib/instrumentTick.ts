@@ -16,6 +16,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api } from "./api";
 import { isCanonicalInstrumentId } from "./instrument";
 import { resolvePriceTick } from "./priceTick";
+import { autoPriceDigits, fmtPrice, fmtPriceAt } from "./format";
 import type { SymbolInfo } from "./types";
 
 type SymbolRow = Pick<SymbolInfo, "symbol" | "canonicalId" | "priceTick">;
@@ -46,7 +47,16 @@ export function createTickStore(sources: TickSources): TickStore {
   const listeners = new Set<() => void>();
   let symbols: Promise<readonly SymbolRow[]> | null = null;
 
-  const resolve = async (symbol: string): Promise<number | null> => {
+  // Review LOW-3: a long watchlist of venue listings asks the catalogue at most 6 at a time.
+  let running = 0;
+  const queue: (() => void)[] = [];
+  const slot = async <T,>(work: () => Promise<T>): Promise<T> => {
+    if (running >= 6) await new Promise<void>((ready) => queue.push(ready));
+    running += 1;
+    try { return await work(); } finally { running -= 1; queue.shift()?.(); }
+  };
+  const resolve = (symbol: string): Promise<number | null> => slot(() => resolveNow(symbol));
+  const resolveNow = async (symbol: string): Promise<number | null> => {
     if (isCanonicalInstrumentId(symbol)) return tickFromInstrument(await sources.instrument(symbol));
     symbols ??= sources.listSymbols().catch((error) => { symbols = null; throw error; });
     const rows = await symbols;
@@ -89,9 +99,7 @@ export const instrumentTicks = store;
 export function usePriceTick(symbol: string | null | undefined): number | null {
   const value = useSyncExternalStore(store.subscribe,
     () => (symbol ? store.get(symbol) : null), () => undefined);
-  useEffect(() => {
-    if (symbol && store.get(symbol) === undefined) void store.load(symbol);
-  }, [symbol]);
+  useEffect(() => retryUntilKnown(symbol ? [symbol] : []), [symbol]);
   return value ?? null;
 }
 
@@ -103,10 +111,42 @@ export function usePriceTicks(symbols: readonly string[]): (symbol: string) => n
   // A version number is the snapshot: any resolution re-renders the reader.
   useSyncExternalStore(store.subscribe, () => version, () => 0);
   const key = symbols.join("|");
-  useEffect(() => {
-    for (const symbol of key ? key.split("|") : []) if (store.get(symbol) === undefined) void store.load(symbol);
-  }, [key]);
+  useEffect(() => retryUntilKnown(key ? key.split("|") : []), [key]);
   return (symbol) => store.get(symbol) ?? null;
 }
 let version = 0;
+
+/** How long a failed tick read waits before it is asked again, and how often (review MEDIUM-1). */
+const TICK_RETRY_MS = 15_000;
+const TICK_RETRIES = 3;
+
+/**
+ * Load each symbol's tick; one that FAILED (still unknown after the read) is
+ * asked again after 15 s, three times at most, while the reader is mounted.
+ * Returns the effect's cleanup.
+ */
+function retryUntilKnown(symbols: readonly string[]): () => void {
+  let live = true;
+  const timers: number[] = [];
+  const attempt = (symbol: string, tries: number): void => {
+    if (store.get(symbol) !== undefined) return;
+    void store.load(symbol).then(() => {
+      if (live && store.get(symbol) === undefined && tries < TICK_RETRIES) {
+        timers.push(window.setTimeout(() => attempt(symbol, tries + 1), TICK_RETRY_MS));
+      }
+    });
+  };
+  for (const symbol of symbols) attempt(symbol, 0);
+  return () => { live = false; timers.forEach((timer) => window.clearTimeout(timer)); };
+}
 store.subscribe(() => { version += 1; });
+
+/**
+ * A price for a menu row or a copied value, to the instrument's own tick when
+ * known (R23 A4: `Copy price 59.76`, not the pixel's `59.7613`), else the
+ * magnitude rule. The VALUE an alert or order is armed at is not rounded here.
+ */
+export function formatInstrumentPrice(symbol: string, price: number): string {
+  const tick = store.get(symbol);
+  return tick ? fmtPriceAt(price, autoPriceDigits(tick)) : fmtPrice(price);
+}

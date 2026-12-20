@@ -19,7 +19,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { closeBrowser, FakeSocket, render, resetBrowser, server, settle } from "./harness/env";
+import { advance, closeBrowser, FakeSocket, render, resetBrowser, server, settle } from "./harness/env";
 import { idFor } from "./harness/market";
 import { mountChart } from "./harness/chart";
 import { BidAskReadout, ChartTradeButtons } from "@/components/tv/ChartQuoteTrade";
@@ -158,6 +158,11 @@ test("R23 A3: a silent trade stream is backed by the venue's book snapshot, with
   assert.match(readout().title, /Coinbase Exchange \(book snapshot\)/);
   const asked = server.calls.filter((c) => c.path.startsWith("/api/market/v1/tickers")).length;
   assert.equal(asked, 1, "one snapshot read on subscribe, not one per render");
+  // Review MEDIUM-2: while the stream stays silent the book is re-read every 10 s, not every 20.
+  await act(async () => { await advance(10_050); });
+  await settle(2);
+  assert.equal(server.calls.filter((c) => c.path.startsWith("/api/market/v1/tickers")).length, 2,
+    "a silent stream is backed every 10 s");
   cleanup();
 
   // A backend without the book's own time: the trade time stands, so an old one is shown stale, never live.

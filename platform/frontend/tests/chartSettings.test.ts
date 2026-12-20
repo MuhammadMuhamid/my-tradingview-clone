@@ -755,7 +755,7 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
    * move is not drawn there.
    */
   // SL-2: the pane's own legend is the identity the chart shows when it has one.
-  assert.match(pane, /titleForm=\{\(pane\.chartSettings\?\.statusTitle\) === "symbol" \? "symbol" : "ticker"\}/);
+  assert.match(pane, /titleForm=\{pane\.chartSettings\?\.statusTitle === "symbol" \|\| pane\.chartSettings\?\.statusTitle === "description"/);
   /*
    * R3b-25: `symbol` is the TICKER form now (`BTCUSDT`), not the qualified
    * `BINANCE:BTC/USDT · SPOT` — which is not one of the reference's three

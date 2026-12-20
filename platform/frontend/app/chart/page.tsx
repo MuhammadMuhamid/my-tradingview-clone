@@ -109,6 +109,7 @@ import {
   type SymbolInfo, type Trade,
 } from "@/lib/types";
 import { fmtPrice } from "@/lib/format";
+import { formatInstrumentPrice } from "@/lib/instrumentTick";
 import type { ChartOverlay } from "@/lib/chartSeries";
 import { dataWindowSeriesRows, dataWindowStudies } from "@/lib/dataWindow";
 import {
@@ -2021,8 +2022,8 @@ export default function TvWorkspace() {
    * non-secure origin or with the permission denied the menu closed and
    * nothing was on the clipboard, with nothing said about it.
    */
-  const copyPrice = useCallback((price: number) => {
-    const text = fmtPrice(price);
+  const copyPrice = useCallback((price: number, priceSymbol: string) => {
+    const text = formatInstrumentPrice(priceSymbol, price);
     const write = navigator.clipboard?.writeText(text);
     if (!write) {
       setToast("This browser will not let the page use the clipboard");
@@ -2229,7 +2230,7 @@ export default function TvWorkspace() {
           canPaste: clipboard.current !== null,
           lists: watchlists,
           price: event.price,
-          priceLabel: event.price === null ? "" : fmtPrice(event.price),
+          priceLabel: event.price === null ? "" : formatInstrumentPrice(paneSymbol, event.price),
           replayActive,
           tradingEnabled: manualState?.enabled === true,
         }),
@@ -2340,7 +2341,7 @@ export default function TvWorkspace() {
         canPaste: clipboard.current !== null,
         lists: watchlists,
         price: event.price,
-        priceLabel: event.price === null ? "" : fmtPrice(event.price),
+        priceLabel: event.price === null ? "" : formatInstrumentPrice(paneSymbol, event.price),
         replayActive,
       // The pane's real persisted axis, not a literal.
         autoScale: paneScale(paneId).autoScale,
@@ -2431,7 +2432,7 @@ export default function TvWorkspace() {
     switch (id) {
       case "chart:copy-price":
       case "series:copy-price":
-        if (price !== null) copyPrice(price);
+        if (price !== null) copyPrice(price, paneSymbol);
         return;
       case "chart:add-alert":
       case "series:add-alert":
