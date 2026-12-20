@@ -33,6 +33,7 @@ import {
   AI_EXTRA_SCOPES, AI_TOKEN_TTL_MS, MAX_ACTIVE_AI_TOKENS, hashAiToken, isAiExtraScope, isComputeDevice, newAiToken, scopesFor,
 } from "../../security/aiTokens";
 import { releaseDeviceRuns } from "../../compute/deviceJobs";
+import { releaseDeviceRecipes } from "../../compute/recipeJobs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -150,6 +151,8 @@ export async function aiConnectionRoutes(app: FastifyInstance): Promise<void> {
     }
     // OWNER17:CMP-06: if it was a computer, what it was running goes back to the queue now.
     await releaseDeviceRuns(id);
+    // OWNER17:D1 review MEDIUM-1: and the recipes it held wait for another of the account's computers.
+    await releaseDeviceRecipes(id);
     req.log.info({ userId: userIdOf(req), connectionId: id }, "AI connection revoked");
     return { ok: true };
   });

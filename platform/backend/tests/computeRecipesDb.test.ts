@@ -234,17 +234,32 @@ test("research recipes run on the account's own computers; this server runs none
     assert.equal((await submit(bobMac, job, okOutcome())).statusCode, 404);
   });
 
-  await t.test("lost lease: only the same computer re-takes it (it reattaches there); the old attempt's results are refused", async () => {
+  await t.test("review HIGH-1/MEDIUM-3: a lease lost while the runner is alive is resumed by its next beat, never a stop", async () => {
+    const before = (await row(searchId)).compute_attempts;
+    for (let blip = 0; blip < MAX_DEVICE_ATTEMPTS + 2; blip += 1) {
+      await lapse(searchId);
+      await runs(ada); // any read sweeps: the run waits again, held for this computer
+      assert.equal((await row(searchId)).device_state, "queued");
+      assert.equal((await claim(adaPc, CATALOG)).recipe, null, "held for the computer whose Research service runs it");
+      const back = await beat(adaMac, job, { state: "running", completed: 40 + blip, total: 100 });
+      assert.equal(back.statusCode, 200, `blip ${blip}: the same attempt carries on (no "replaced", so no stop there): ${back.body}`);
+      assert.equal((await row(searchId)).device_state, "running");
+    }
+    assert.equal((await row(searchId)).compute_attempts, before, "blips the same computer recovered from are not lost attempts");
+  });
+
+  await t.test("lost lease and the runner restarted: the same computer re-takes it and reattaches; the old attempt is told so, not to stop", async () => {
     await lapse(searchId);
-    assert.equal((await claim(adaPc, CATALOG)).recipe, null, "held for the computer whose Research service already runs it");
     const again = await claim(adaMac);
     assert.ok(again.recipe);
     assert.equal(again.recipe!.id, searchId, "the same run id: the computer finds the run it created, never creating it twice");
     assert.notEqual(again.recipe!.attemptId, job.attemptId);
-    assert.equal((await row(searchId)).compute_attempts, 2);
+    const old = await beat(adaMac, job);
+    assert.equal(old.statusCode, 409);
+    assert.deepStrictEqual(old.json(), { stop: "reattached" }, "the same computer follows it under its new attempt: the run is not stopped there");
     const stale = await submit(adaMac, job, okOutcome());
     assert.equal(stale.statusCode, 409, stale.body);
-    assert.equal((stale.json() as { reason: string }).reason, "replaced");
+    assert.equal((stale.json() as { reason: string }).reason, "reattached", "the old attempt's results are still refused");
     job = again.recipe!;
   });
 
@@ -330,6 +345,32 @@ test("research recipes run on the account's own computers; this server runs none
     assert.equal((await start(bob, { treeId: "full3y1h", symbols: ["SOLUSDT"], fromRun: searchId })).statusCode, 404,
       "another account's search is not found");
     await call(ada.cookie, "POST", `/api/research/optimize/runs/${id}/stop`, {});
+  });
+
+  await t.test("review MEDIUM-1: a pin to a key that no longer works never holds a run; revoking on the AI-connections page releases it", async () => {
+    await query("UPDATE research_recipe_runs SET device_state = 'stopped' WHERE device_state IN ('queued', 'running')");
+    const spare = await enroll(ada, "Ada's spare");
+    await claim(spare, CATALOG);
+    const id = await startSearch(ada);
+    assert.equal((await claim(spare)).recipe?.id, id);
+    const gone = await call(ada.cookie, "DELETE", `/api/auth/ai-connections/${spare.id}`);
+    assert.equal(gone.statusCode, 200, gone.body);
+    assert.deepStrictEqual(Object.values(await row(id)).slice(0, 2), ["queued", null], "released and unpinned at once");
+    const taken = (await claim(adaPc, CATALOG)).recipe!;
+    assert.equal(taken.id, id, "another of her computers takes it");
+    assert.equal((await submit(adaPc, taken, okOutcome())).statusCode, 200);
+    // A key that expired (or ended by "sign out everywhere") without anyone revoking it: its pin is ignored by a claim.
+    const old = await enroll(ada, "Ada's old laptop");
+    await claim(old, CATALOG);
+    const pinned = await startSearch(ada);
+    assert.equal((await claim(old)).recipe?.id, pinned);
+    await query("UPDATE research_recipe_runs SET device_state = 'queued', compute_attempt_id = NULL WHERE run_id = $1", [pinned]);
+    await query("UPDATE ai_tokens SET created_at = now() - interval '2 days', expires_at = now() - interval '1 minute' WHERE id = $1", [old.id]);
+    const [waiting] = (await runs(ada)).filter((r) => r.id === pinned);
+    assert.match(waiting!.waiting ?? "", /Waiting for one of your computers/, "not 'waiting for' a computer whose key no longer works");
+    const rescued = (await claim(adaPc)).recipe!;
+    assert.equal(rescued.id, pinned, "taken by a working computer");
+    assert.equal((await submit(adaPc, rescued, okOutcome())).statusCode, 200);
   });
 
   await t.test("disconnecting a computer releases what it held to the account's other computers", async () => {

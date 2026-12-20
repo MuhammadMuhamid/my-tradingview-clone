@@ -83,6 +83,15 @@ export interface ClaimedRecipe {
 }
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Review MEDIUM-1: the computer named by `col` still has a working key —
+ * not disconnected, not expired, not ended by "sign out everywhere". A run
+ * held for a computer whose key no longer works is held for nobody.
+ */
+const activeKey = (col: string): string =>
+  `EXISTS (SELECT 1 FROM ai_tokens k JOIN users ku ON ku.id = k.user_id
+            WHERE k.id = ${col} AND k.revoked_at IS NULL AND k.expires_at > now() AND k.session_version = ku.session_version)`;
 const requestHash = (request: unknown): string => sha256(JSON.stringify(request));
 
 type Log = { info: (o: object, m: string) => void; error: (o: object, m: string) => void };
@@ -104,6 +113,7 @@ const releasedRecipeNote = (name: string): string =>
   `The compute runner on your computer "${name.slice(0, 60)}" was stopped; the recipe keeps running in that computer's `
   + "Research service and is followed again when the runner starts.";
 const STOPPED_QUEUED = "Stopped before any computer took it.";
+const STOPPED_SILENT = "Stopped. The computer running it had stopped reporting; it stops the run there when it reports again.";
 const STOPPED_UNREACHABLE = "Stopped. The computer running it did not report back, so no results were kept here.";
 
 /** A computer's words, bounded, one line. */
@@ -227,7 +237,7 @@ export async function openDeviceRecipes(userId: string): Promise<number> {
 export async function parentComputer(userId: string, parentRunId: string): Promise<string | null> {
   const { rows: [row] } = await query<{ compute_device_id: string }>(
     `SELECT q.compute_device_id FROM research_recipe_runs q JOIN ai_tokens t ON t.id = q.compute_device_id AND t.user_id = q.owner_user_id
-      WHERE q.run_id = $1 AND q.owner_user_id = $2 AND q.device_state IS NOT NULL AND t.revoked_at IS NULL AND t.expires_at > now()`,
+      WHERE q.run_id = $1 AND q.owner_user_id = $2 AND q.device_state IS NOT NULL AND ${activeKey("q.compute_device_id")}`,
     [parentRunId, userId]);
   return row?.compute_device_id ?? null;
 }
@@ -249,9 +259,14 @@ export async function queueDeviceRecipe(run: {
 }
 
 /**
- * A computer silent for the lease loses its attempt. Stop asked: it ends
+ * A computer silent for the lease loses its lease. Stop asked: it ends
  * stopped. Otherwise it waits again for the SAME computer (whose Research
- * service is still running it), until `MAX_DEVICE_ATTEMPTS` are lost.
+ * service is still running it), and keeps its attempt id: review HIGH-1 —
+ * when that computer's runner was only cut off (asleep, offline), its next
+ * beat resumes the run under the same attempt, and nothing is stopped there.
+ * Review MEDIUM-3: `compute_attempts` counts claims in a row that never
+ * reported (a beat resets it), so only a computer that keeps taking the run
+ * and never reports ends it, after `MAX_DEVICE_ATTEMPTS`; blips never do.
  */
 export async function sweepLostRecipeAttempts(leaseMs = DEVICE_LEASE_MS): Promise<void> {
   await query(
@@ -261,7 +276,8 @@ export async function sweepLostRecipeAttempts(leaseMs = DEVICE_LEASE_MS): Promis
             device_note = CASE WHEN cancel_requested_at IS NOT NULL THEN $5
                                WHEN compute_attempts >= $2 THEN $3 ELSE $4 END,
             ended_at = CASE WHEN cancel_requested_at IS NOT NULL OR compute_attempts >= $2 THEN now() ELSE NULL END,
-            compute_attempt_id = NULL, heartbeat_at = NULL
+            compute_attempt_id = CASE WHEN cancel_requested_at IS NULL AND compute_attempts < $2 THEN compute_attempt_id END,
+            heartbeat_at = NULL
       WHERE device_state = 'running' AND COALESCE(heartbeat_at, started_at) < now() - make_interval(secs => $1)`,
     [leaseMs / 1000, MAX_DEVICE_ATTEMPTS, RECIPE_LOST_MESSAGE, RECIPE_REQUEUED_NOTE, STOPPED_UNREACHABLE]);
 }
@@ -280,7 +296,7 @@ export async function claimRecipeForDevice(device: Device, log: Log): Promise<Cl
     `WITH pick AS (
        SELECT q.run_id FROM research_recipe_runs q
         WHERE q.device_state = 'queued' AND q.owner_user_id = $1 AND q.cancel_requested_at IS NULL
-          AND (q.compute_device_id IS NULL OR q.compute_device_id = $2)
+          AND (q.compute_device_id IS NULL OR q.compute_device_id = $2 OR NOT ${activeKey("q.compute_device_id")})
           AND EXISTS (SELECT 1 FROM compute_device_reports r, jsonb_array_elements(COALESCE(r.recipe_catalog->'trees', '[]'::jsonb)) e
                        WHERE r.device_id = $2 AND e->>'id' = q.tree_id)
           AND NOT EXISTS (SELECT 1 FROM research_recipe_runs h WHERE h.compute_device_id = $2 AND h.device_state = 'running')
@@ -315,10 +331,21 @@ async function readRecipeAttempt(runId: string, device: Device, sql: typeof quer
   return row && row.owner_user_id === device.userId && row.device_state !== null ? row : null;
 }
 
-function recipeStop(row: RecipeAttemptRow, device: Device, attemptId: string): StopReason | null {
+/**
+ * Why an attempt must stop following the run, or null when it may go on.
+ * Review HIGH-1: only "replaced" (another computer, or none, holds it now),
+ * "cancelled" and "finished" mean the run should stop on this computer's
+ * Research service. "reattached": this same computer took the run again under
+ * a new attempt (its runner restarted), which now follows it there — the old
+ * attempt just lets go. A run waiting again after a lost lease, still under
+ * this attempt, is still this attempt's.
+ */
+export type RecipeStop = StopReason | "reattached";
+function recipeStop(row: RecipeAttemptRow, device: Device, attemptId: string): RecipeStop | null {
   const ours = row.compute_device_id === device.id && row.compute_attempt_id === attemptId;
-  if (row.device_state === "running" && ours) return null;
-  if (!ours) return "replaced";
+  const open = row.device_state === "running" || row.device_state === "queued";
+  if (ours && open) return null;
+  if (!ours) return row.compute_device_id === device.id && open && row.compute_attempt_id !== null ? "reattached" : "replaced";
   return row.device_state === "stopped" ? "cancelled" : "finished";
 }
 
@@ -341,10 +368,14 @@ export function recipeProgress(raw: unknown): Record<string, unknown> | null {
  * will send what it wrote), and is told to stop.
  */
 export async function beatRecipeForDevice(device: Device, runId: string, attemptId: string, progress: unknown):
-  Promise<{ ok: true } | { ok: false; stop: StopReason } | "not_found"> {
+  Promise<{ ok: true } | { ok: false; stop: RecipeStop } | "not_found"> {
+  // Review HIGH-1/MEDIUM-3: a beat after a lost lease (still this attempt's) resumes the run; any beat resets the count.
   const { rows: [beat] } = await query<{ cancelling: boolean }>(
-    `UPDATE research_recipe_runs SET heartbeat_at = now(), device_progress = COALESCE($4::jsonb, device_progress)
-      WHERE run_id = $1 AND compute_device_id = $2 AND compute_attempt_id = $3 AND device_state = 'running'
+    `UPDATE research_recipe_runs SET heartbeat_at = now(), device_progress = COALESCE($4::jsonb, device_progress),
+            device_state = 'running', compute_attempts = LEAST(compute_attempts, 1),
+            device_note = CASE WHEN device_state = 'queued' THEN NULL ELSE device_note END
+      WHERE run_id = $1 AND compute_device_id = $2 AND compute_attempt_id = $3
+        AND (device_state = 'running' OR (device_state = 'queued' AND cancel_requested_at IS NULL))
       RETURNING cancel_requested_at IS NOT NULL AS cancelling`,
     [runId, device.id, attemptId, JSON.stringify(recipeProgress(progress))]);
   if (beat) return beat.cancelling ? { ok: false, stop: "cancelled" } : { ok: true };
@@ -361,7 +392,7 @@ export type RecipeReport =
 export type RecipeResultOutcome =
   | { outcome: "accepted"; state: string }
   | { outcome: "duplicate" }
-  | { outcome: "refused"; reason: StopReason | "input_mismatch" | "invalid" | "lease_expired" | "engine_mismatch"; message: string }
+  | { outcome: "refused"; reason: RecipeStop | "input_mismatch" | "invalid" | "lease_expired" | "engine_mismatch"; message: string }
   | { outcome: "revoked" }
   | { outcome: "not_found" };
 
@@ -426,7 +457,9 @@ export async function submitRecipeForDevice(
     const stop = recipeStop(row, device, attemptId);
     if (stop) {
       await client.query("ROLLBACK");
-      return { outcome: "refused", reason: stop, message: "This attempt no longer holds the run; its results were not used." };
+      return { outcome: "refused", reason: stop, message: stop === "reattached"
+        ? "This computer took the run again under a newer attempt, which sends its results; these were not used."
+        : "This attempt no longer holds the run; its results were not used." };
     }
     if (!row.lease_current) {
       await client.query("ROLLBACK");
@@ -496,14 +529,14 @@ export async function submitRecipeForDevice(
  * the same computer re-takes it when its runner starts (not a lost attempt).
  */
 export async function releaseRecipeForDevice(device: Device, runId: string, attemptId: string):
-  Promise<{ released: true } | { released: false; stop: StopReason } | "not_found"> {
+  Promise<{ released: true } | { released: false; stop: RecipeStop } | "not_found"> {
   const { rows } = await query(
     `UPDATE research_recipe_runs SET
             device_state = CASE WHEN cancel_requested_at IS NOT NULL THEN 'stopped' ELSE 'queued' END,
             ended_at = CASE WHEN cancel_requested_at IS NOT NULL THEN now() ELSE NULL END,
             device_note = CASE WHEN cancel_requested_at IS NOT NULL THEN $5 ELSE $4 END,
             compute_attempt_id = NULL, heartbeat_at = NULL, compute_attempts = GREATEST(compute_attempts - 1, 0)
-      WHERE run_id = $1 AND compute_device_id = $2 AND compute_attempt_id = $3 AND device_state = 'running'
+      WHERE run_id = $1 AND compute_device_id = $2 AND compute_attempt_id = $3 AND device_state IN ('running', 'queued')
       RETURNING run_id`,
     [runId, device.id, attemptId, releasedRecipeNote(device.name), STOPPED_UNREACHABLE]);
   if (rows.length > 0) return { released: true };
@@ -531,10 +564,11 @@ export async function cancelDeviceRecipe(userId: string, runId: string): Promise
     `UPDATE research_recipe_runs SET
             device_state = CASE WHEN device_state = 'queued' THEN 'stopped' ELSE device_state END,
             ended_at = CASE WHEN device_state = 'queued' THEN now() ELSE ended_at END,
-            device_note = CASE WHEN device_state = 'queued' THEN $3 ELSE device_note END,
+            device_note = CASE WHEN device_state = 'queued' AND compute_attempt_id IS NOT NULL THEN $4
+                               WHEN device_state = 'queued' THEN $3 ELSE device_note END,
             cancel_requested_at = CASE WHEN device_state = 'running' THEN COALESCE(cancel_requested_at, now()) ELSE cancel_requested_at END
       WHERE run_id = $1 AND owner_user_id = $2 AND device_state IS NOT NULL
-      RETURNING device_state`, [runId, userId, STOPPED_QUEUED]);
+      RETURNING device_state`, [runId, userId, STOPPED_QUEUED, STOPPED_SILENT]);
   if (!row) return null;
   return row.device_state === "running"
     ? { state: "stop_requested", stopReason: "stopped-from-platform" }
@@ -562,7 +596,8 @@ export async function listDeviceRecipes(userId: string, runId?: string): Promise
   }>(
     `SELECT q.run_id, q.name, q.tree_id, q.created_at, q.kind, q.device_state, q.started_at, q.ended_at, q.cancel_requested_at,
             q.symbols, q.settings, q.device_progress, q.device_note, t.name AS computer
-       FROM research_recipe_runs q LEFT JOIN ai_tokens t ON t.id = q.compute_device_id AND t.user_id = q.owner_user_id
+       FROM research_recipe_runs q
+       LEFT JOIN ai_tokens t ON t.id = q.compute_device_id AND t.user_id = q.owner_user_id AND ${activeKey("t.id")}
       WHERE q.owner_user_id = $1 AND q.device_state IS NOT NULL ${runId ? "AND q.run_id = $2" : ""}
       ORDER BY q.created_at DESC LIMIT 20`, runId ? [userId, runId] : [userId]);
   return rows.map((r) => {

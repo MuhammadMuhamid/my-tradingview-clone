@@ -56,6 +56,35 @@ export interface RecipeLaneDeps {
 }
 
 const FINAL = new Set(["completed", "stopped", "failed"]);
+const RUN_ID = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
+const TREE_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+/** Review LOW-2: how many times a Stop is asked of the Research service before the runner stops asking. */
+const STOP_TRIES = 20;
+
+/**
+ * Review LOW-1: what this runner forwards to its own Research service — only
+ * the fields the Platform may ask for, re-checked here (a misbehaving site
+ * cannot ask for the installation's leaderboards or any other request field):
+ * output scope is always "run". Null when the job is not one this runner takes.
+ */
+export function localRequest(job: RecipeJob, workers: number | undefined): Record<string, unknown> | null {
+  const r = (job.request ?? {}) as Record<string, unknown>;
+  if (typeof job.id !== "string" || !RUN_ID.test(job.id) || typeof job.treeId !== "string" || !TREE_ID.test(job.treeId)
+    || r.tree !== job.treeId || typeof r.name !== "string" || r.name.length === 0 || r.name.length > 200
+    || !Array.isArray(r.symbols) || r.symbols.length === 0 || r.symbols.length > 500
+    || !r.symbols.every((x) => typeof x === "string" && /^[A-Za-z0-9._:-]{1,120}$/.test(x))) return null;
+  const out: Record<string, unknown> = { name: r.name, tree: job.treeId, symbols: r.symbols, outputScope: "run", runId: job.id };
+  if (Number.isInteger(r.evaluationBudget) && (r.evaluationBudget as number) >= 1) out.evaluationBudget = r.evaluationBudget;
+  if (workers !== undefined) out.workers = workers;
+  const o = (r.algorithmOptions && typeof r.algorithmOptions === "object" ? r.algorithmOptions : null) as Record<string, unknown> | null;
+  if (o) {
+    const folds = Array.isArray(o.folds) ? o.folds.filter((f) => typeof f === "string" && f.length > 0 && f.length <= 80).slice(0, 100) : null;
+    const topN = Number.isInteger(o.topN) && (o.topN as number) >= 1 ? o.topN : null;
+    if (folds || topN !== null) out.algorithmOptions = { ...(folds ? { folds } : {}), ...(topN !== null ? { topN } : {}) };
+  }
+  if (typeof r.parentRunId === "string" && RUN_ID.test(r.parentRunId)) out.parentRunId = r.parentRunId;
+  return out;
+}
 /** What one result upload may carry, below the Platform's 32 MB body limit. */
 const UPLOAD_BUDGET = 24 * 1024 * 1024;
 /** Send the catalog at least this often even when it did not change (the Platform keeps the latest). */
@@ -172,17 +201,38 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
 
   /** Create (or reattach to) the run on this computer's Research service, follow it, and send what it wrote. */
   async function follow(job: RecipeJob, cat: NonNullable<typeof catalog>): Promise<void> {
+    const request = localRequest(job, resolveWorkers(job.request?.workers, cat));
+    if (!request) {
+      // Not a job this runner takes (malformed id or request): nothing is sent to the Research service; its lease returns it.
+      log("recipe refused by this runner: malformed run id or request", { runId: String(job.id).slice(0, 60) });
+      return;
+    }
     log("recipe claimed", { runId: job.id, attemptId: job.attemptId, kind: job.kind, tree: job.treeId });
     let stopAsked = false;
+    let stopTries = 0;
+    let lastProgress: Record<string, unknown> | null = null;
+    /**
+     * One beat with the service's progress. Its answer: null (go on), "cancelled"
+     * (Stop on the site), "reattached" (this computer follows it under a newer
+     * attempt: let go, never stop it), or a reason the run is no longer this
+     * computer's (stop it here). Unreachable Platform: null (the lease decides).
+     */
+    const beatOnce = async (progress: Record<string, unknown> | null): Promise<string | null> => {
+      try {
+        const res = await deps.call(`/api/compute/recipes/${job.id}/heartbeat`,
+          { attemptId: job.attemptId, report: deps.report(), progress }, 15_000);
+        return res.status === 404 ? "not_found" : res.status === 409 ? (res.json as { stop?: string } | null)?.stop ?? "finished" : null;
+      } catch (e) {
+        if (deps.isFatal(e)) throw e;
+        return null;
+      }
+    };
     const fail = (message: string) => upload({ kind: "error", message });
     let manifest: Record<string, any>;
     try {
       let status: { state: string } | null = null;
       try { status = await ctl(`/api/runs/${job.id}/status`); } catch (e) { if (!(e instanceof ControllerRefused && e.status === 404)) throw e; }
       if (status === null) {
-        const workers = resolveWorkers(job.request.workers, cat);
-        const { workers: _named, ...rest } = job.request;
-        const request = { ...rest, ...(workers !== undefined ? { workers } : {}), runId: job.id };
         type Preflight = { ok: boolean; errors?: string[]; preview?: { provenance?: { engine?: { fileHashes?: unknown } } } };
         const pre = await ctl<Preflight>("/api/preflight", { method: "POST", body: request, timeoutMs: 60_000 })
           .catch((e: Error): Preflight => {
@@ -215,30 +265,41 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
       let st: { state: string; progress?: { completed?: number | null; total?: number | null }; current?: { symbol?: string | null; fold?: string | null } } | null = null;
       try { st = await ctl(`/api/runs/${job.id}/status`); } catch { st = null; } // the service may be restarting; its recovery decides
       if (st && FINAL.has(st.state)) break;
+      let stop: string | null;
       try {
-        const res = await deps.call(`/api/compute/recipes/${job.id}/heartbeat`, { attemptId: job.attemptId, report: deps.report(),
-          progress: st ? { state: st.state, completed: st.progress?.completed ?? null, total: st.progress?.total ?? null,
-            symbol: st.current?.symbol ?? null, fold: st.current?.fold ?? null } : null }, 15_000);
-        const stop = res.status === 404 ? "not_found" : res.status === 409 ? (res.json as { stop?: string } | null)?.stop ?? "finished" : null;
-        if (stop === "cancelled") {
-          if (!stopAsked) {
-            stopAsked = true;
-            log("Stop asked on the site: stopping the recipe here; what it wrote is kept", { runId: job.id });
-            await ctl(`/api/runs/${job.id}/stop`, { method: "POST", body: { reason: "stopped-from-platform" }, timeoutMs: 15_000 })
-              .catch(() => undefined);
-          }
-        } else if (stop) {
-          log("recipe no longer this computer's: stopping it here", { runId: job.id, why: stop });
-          await stopHere(job.id);
-          return;
+        if (st) lastProgress = { state: st.state, completed: st.progress?.completed ?? null, total: st.progress?.total ?? null,
+          symbol: st.current?.symbol ?? null, fold: st.current?.fold ?? null };
+        stop = await beatOnce(st ? lastProgress : null);
+      } catch (e) { await stopHere(job.id); throw e; }
+      if (stop === "cancelled") {
+        // Review LOW-2: asked again on later beats until the Research service accepts it (bounded).
+        if (!stopAsked && stopTries < STOP_TRIES) {
+          stopTries += 1;
+          if (stopTries === 1) log("Stop asked on the site: stopping the recipe here; what it wrote is kept", { runId: job.id });
+          stopAsked = await ctl(`/api/runs/${job.id}/stop`, { method: "POST", body: { reason: "stopped-from-platform" }, timeoutMs: 15_000 })
+            .then(() => true, () => false);
         }
-      } catch (e) {
-        if (deps.isFatal(e)) { await stopHere(job.id); throw e; }
-        // Platform unreachable: keep following; the lease decides.
+      } else if (stop === "reattached") {
+        // Review HIGH-1: this computer took the run again under a newer attempt, which follows it: let go, never stop it.
+        log("recipe followed under a newer attempt of this computer: letting go here", { runId: job.id });
+        return;
+      } else if (stop) {
+        log("recipe no longer this computer's: stopping it here", { runId: job.id, why: stop });
+        await stopHere(job.id);
+        return;
       }
       await sleep(heartbeatMs, stopping);
     }
     // The run ended here: what it wrote, read through the service's own path-checked routes.
+    // Review MEDIUM-2: the lease is kept by a beat on a timer until the upload is answered.
+    const keepLease = setInterval(() => { void beatOnce(lastProgress).catch(() => undefined); }, heartbeatMs);
+    try {
+      await finish();
+    } finally {
+      clearInterval(keepLease);
+    }
+
+    async function finish(): Promise<void> {
     let outcome: Record<string, unknown>;
     try {
       const final = await ctl<{ state: string }>(`/api/runs/${job.id}/status`);
@@ -267,6 +328,7 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
       outcome = { kind: "error", message: `The recipe ended, but its results could not be read here: ${(e as Error).message.slice(0, 300)}` };
     }
     await upload(outcome);
+    }
 
     async function engineDiffers(differ: string[]): Promise<void> {
       await upload({ kind: "error", engineChanged: true,

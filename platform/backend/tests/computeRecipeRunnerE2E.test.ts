@@ -194,6 +194,14 @@ test("same machine: site, a separately started runner and a real Research contro
     const listedThere = ((await ctl("/api/runs")).runs as { id: string }[]).filter((r) => r.id === id);
     assert.equal(listedThere.length, 1, "one run under that id on the computer");
 
+    // Review HIGH-1: a lease lost while the runner is alive (a blip) — its next beat resumes the run; nothing is stopped there.
+    await query("UPDATE research_recipe_runs SET heartbeat_at = now() - interval '5 minutes' WHERE run_id = $1", [id]);
+    await recipes.sweepLostRecipeAttempts();
+    assert.equal((await query<{ s: string }>("SELECT device_state AS s FROM research_recipe_runs WHERE run_id = $1", [id])).rows[0]!.s, "queued");
+    await until("the runner's next beat to resume it", async () => (await runState(id)) === "running");
+    assert.equal((await ctl(`/api/runs/${id}/status`)).state, "running", "still running on the computer's Research service");
+    assert.equal(logs.filter((l) => l.includes("stopping it here") || l.includes("letting go")).length, 0);
+
     // What it wrote so far (as a search writes its best setting per symbol), then Stop on the site.
     const best = path.join(controller.runs, id, "artifacts", "output", "best");
     mkdirSync(best, { recursive: true });
